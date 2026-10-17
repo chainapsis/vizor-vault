@@ -85,6 +85,8 @@ internal interface VaultNativeSessions {
     fun renderResponse(lease: ByteArray, response: ByteArray): ByteArray
     fun renderPairingContext(pairing: ByteArray): ByteArray =
         NativeBridge.vaultRenderPairingContext(pairing)
+    fun beginAccountExport(kind: Int, intent: ByteArray): ByteArray
+    fun cancelAccountExport(token: ByteArray): Int
     fun status(lease: ByteArray): Int
     fun abortSigning(lease: ByteArray, reason: Int): Int
     fun abortDraft(token: ByteArray): Int
@@ -116,6 +118,9 @@ private object DirectVaultNativeSessions : VaultNativeSessions {
     override fun renderResponse(lease: ByteArray, response: ByteArray) = NativeBridge.renderNativeResponse(lease, response)
     override fun renderPairingContext(pairing: ByteArray) =
         NativeBridge.vaultRenderPairingContext(pairing)
+    override fun beginAccountExport(kind: Int, intent: ByteArray) =
+        consumeNativeBeginPacket(NativeBridge.vaultExportBegin(kind, intent))
+    override fun cancelAccountExport(token: ByteArray) = NativeBridge.vaultExportCancel(token)
     override fun abortSigning(lease: ByteArray, reason: Int) = NativeBridge.abortNativeOperation(lease, reason)
     override fun abortDraft(token: ByteArray) = NativeBridge.vaultAbort(token)
     override fun cancelHandle(handle: ByteArray) = NativeBridge.cancelNativeHandle(handle)
@@ -146,6 +151,23 @@ internal fun consumeNativeDisplayPacket(packet: ByteArray): ByteArray {
         if (packet.size == 4) throw VaultFailure(VaultFailureCode.NATIVE)
         return packet.copyOfRange(4, packet.size)
     } finally { packet.fill(0) }
+}
+
+internal enum class AndroidAccountExportKind(val nativeValue: Int) {
+    ACCOUNT(1),
+    TEX_EXTENSION(6),
+    PAIRING_CONTEXT(9),
+}
+
+internal fun decodeAccountExportIntent(id: String): ByteArray {
+    if (id.length != 64 || id.any { it !in '0'..'9' && it !in 'a'..'f' }) {
+        throw VaultFailure(VaultFailureCode.NATIVE)
+    }
+    return ByteArray(32) { index ->
+        val high = id[index * 2].digitToInt(16)
+        val low = id[index * 2 + 1].digitToInt(16)
+        ((high shl 4) or low).toByte()
+    }
 }
 
 internal fun consumeNativeProductPacket(packet: ByteArray, maximumSize: Int): ByteArray {
@@ -252,8 +274,11 @@ internal class AndroidVaultCoordinator(
             val viewing: AndroidViewingInstallOwner,
         ) : Intent
         class ViewingInstall(val viewing: AndroidViewingInstallOwner) : Intent
-        data object AccountExport : Intent
-        data object PairingContextExport : Intent
+        class AccountExport(
+            val id: String,
+            val kind: AndroidAccountExportKind,
+            val token: ByteArray,
+        ) : Intent
         class SharedSpendSign(val id: String, val profile: SharedSpendProfile, val lease: ByteArray) : Intent
         class Sign(val lease: ByteArray) : Intent
         class PhraseReveal(val id: String, val handle: ByteArray, val conceal: (VaultFailureCode) -> Unit) : Intent
@@ -264,7 +289,7 @@ internal class AndroidVaultCoordinator(
                 is Sign -> lease.fill(0)
                 is SharedSpendSign -> lease.fill(0)
                 is PhraseReveal -> handle.fill(0)
-                AccountExport, PairingContextExport -> Unit
+                is AccountExport -> token.fill(0)
             }
         }
     }
@@ -479,20 +504,70 @@ internal class AndroidVaultCoordinator(
         return AndroidViewingInstallOwner(token, nativeAccess)
     }
 
-    fun exportAccount(completion: (Result<ByteArray?>) -> Unit) {
-        scheduler.requireMain()
-        start(Intent.AccountExport, completion)
-    }
+    fun exportAccount(id: String, deadline: Long, completion: (Result<ByteArray?>) -> Unit) =
+        beginAccountExport(id, deadline, AndroidAccountExportKind.ACCOUNT, completion)
+
+    fun exportTexAccountExtension(
+        id: String,
+        deadline: Long,
+        completion: (Result<ByteArray?>) -> Unit,
+    ) = beginAccountExport(id, deadline, AndroidAccountExportKind.TEX_EXTENSION, completion)
 
     /// Explicit re-pairing only. The raw kind-9 envelope remains owned by this
     /// coordinator and is erased after the native renderer consumes it.
-    fun exportPairingContext(completion: (Result<ByteArray?>) -> Unit) {
-        scheduler.requireMain()
-        start(Intent.PairingContextExport, { result ->
+    fun exportPairingContext(id: String, deadline: Long, completion: (Result<ByteArray?>) -> Unit) {
+        beginAccountExport(id, deadline, AndroidAccountExportKind.PAIRING_CONTEXT, { result ->
             val failure = result.exceptionOrNull()
             if (failure != null) completion(Result.failure(failure))
             else renderPairingContext(completion)
         })
+    }
+
+    private fun beginAccountExport(
+        id: String,
+        deadline: Long,
+        kind: AndroidAccountExportKind,
+        completion: (Result<ByteArray?>) -> Unit,
+    ) {
+        scheduler.requireMain()
+        val now = scheduler.now()
+        val failure = when {
+            cleanupFault -> VaultFailureCode.STORAGE
+            isBusy -> VaultFailureCode.BUSY
+            deadline <= now || deadline - now > 120_000 -> VaultFailureCode.EXPIRED
+            else -> null
+        }
+        if (failure != null) {
+            completion(Result.failure(VaultFailure(failure)))
+            return
+        }
+        val intentBytes = try { decodeAccountExportIntent(id) }
+        catch (failure: VaultFailure) { completion(Result.failure(failure)); return }
+        var reservation: Reservation? = null
+        var beginAttempted = false
+        val intent = try {
+            admission.transition {
+                val currentReservation = reserve(deadline)
+                reservation = currentReservation
+                onCustodyAdmission()
+                lifetime.requireActive(currentReservation.ticket)
+                beginAttempted = true
+                Intent.AccountExport(kind = kind, id = id,
+                    token = sessions.beginAccountExport(kind.nativeValue, intentBytes))
+            }
+        } catch (error: Exception) {
+            // A known rejection grants no token. An ambiguous JNI result cannot
+            // justify resetting another selected-context export owner.
+            if (beginAttempted && error !is VaultBeginRejection) cleanupFault = true
+            reservation?.let { lifetime.cancel(it.ticket); closeReservation(it) }
+            completion(Result.failure(when {
+                cleanupFault -> VaultFailure(VaultFailureCode.STORAGE)
+                error is VaultBeginRejection -> VaultFailure(error.code)
+                else -> stableFailure(error)
+            }))
+            return
+        } finally { intentBytes.fill(0) }
+        start(intent, completion, reservation)
     }
 
     fun revealPhrase(id: String, deadline: Long, conceal: (VaultFailureCode) -> Unit,
@@ -636,7 +711,8 @@ internal class AndroidVaultCoordinator(
     private fun renderPairingContext(completion: (Result<ByteArray?>) -> Unit) {
         scheduler.requireMain()
         val current = operation
-        if (current == null || current.intent != Intent.PairingContextExport ||
+        if (current == null || (current.intent as? Intent.AccountExport)?.kind !=
+            AndroidAccountExportKind.PAIRING_CONTEXT ||
             current.phase != Phase.RESPONDED || current.response == null) {
             completion(Result.failure(VaultFailure(VaultFailureCode.BUSY)))
             return
@@ -814,8 +890,7 @@ internal class AndroidVaultCoordinator(
                         SharedSpendProfile.TRANSPARENT_OPERATION_V1 ->
                             store.prepareTransparentOperationSigning(intent.lease)
                     }
-                    Intent.AccountExport -> store.prepareAccountExport()
-                    Intent.PairingContextExport -> store.preparePairingContextExport()
+                    is Intent.AccountExport -> store.prepareAccountExport(intent.token)
                     is Intent.PhraseReveal -> store.preparePhraseReveal(intent.handle)
                 }
                 current.prepared.set(prepared)
@@ -855,11 +930,14 @@ internal class AndroidVaultCoordinator(
             is Intent.SharedSpendSign -> "signing"
             else -> null
         }
-        val nativeHandoffPurpose = when (current.intent) {
+        val nativeHandoffPurpose = when (val intent = current.intent) {
             is Intent.Create -> "creation"
             is Intent.Sign -> "legacySigning"
-            Intent.AccountExport -> "accountExport"
-            Intent.PairingContextExport -> "pairingContextExport"
+            is Intent.AccountExport -> when (intent.kind) {
+                AndroidAccountExportKind.ACCOUNT -> "accountExport"
+                AndroidAccountExportKind.TEX_EXTENSION -> "texAccountExport"
+                AndroidAccountExportKind.PAIRING_CONTEXT -> "pairingContextExport"
+            }
             is Intent.PhraseReveal -> "phraseReveal"
             is Intent.ViewingInstall, is Intent.SharedSpendSign -> null
         }
@@ -1135,8 +1213,10 @@ internal class AndroidVaultCoordinator(
     private fun releaseNative(intent: Intent, reason: Int = 1): Boolean = admission.transition {
         // Review adoption can still be running on the serial worker. Its Read
         // retains the handle and cancels it after derivation drains in retire.
-        if (intent in setOf(Intent.AccountExport, Intent.PairingContextExport)) {
-            return@transition true
+        if (intent is Intent.AccountExport) {
+            return@transition runCatching {
+                sessions.cancelAccountExport(intent.token) in setOf(0, 5, 6)
+            }.getOrDefault(false)
         }
         if (intent is Intent.ViewingInstall) {
             return@transition intent.viewing.cancel()
@@ -1168,8 +1248,7 @@ internal class AndroidVaultCoordinator(
                     draft
                 }
                 is Intent.ViewingInstall -> error("Viewing install uses exact cleanup")
-                Intent.AccountExport,
-                Intent.PairingContextExport -> error("Protected exports are released above")
+                is Intent.AccountExport -> error("Account exports use exact cleanup")
             }
             status == 0 || status == 5
         }.getOrDefault(false)
@@ -1179,7 +1258,7 @@ internal class AndroidVaultCoordinator(
     private fun protectedCustodyFault(intent: Intent, code: VaultFailureCode): Boolean {
         val freshRead = intent is Intent.Sign || intent is Intent.SharedSpendSign ||
             intent is Intent.ViewingInstall || intent is Intent.PhraseReveal ||
-            intent == Intent.AccountExport || intent == Intent.PairingContextExport
+            intent is Intent.AccountExport
         return freshRead && code in setOf(
             VaultFailureCode.CUSTODY_MISSING,
             VaultFailureCode.CUSTODY_CORRUPT,
@@ -1251,8 +1330,11 @@ internal class AndroidVaultCoordinator(
             SharedSpendProfile.LINKED_TEX_V1 -> "Sign the reviewed linked TEX request."
             SharedSpendProfile.TRANSPARENT_OPERATION_V1 -> "Sign the reviewed transaction."
         }
-        Intent.AccountExport -> "Reveal this account's viewing key."
-        Intent.PairingContextExport -> "Pair this account for offline signing."
+        is Intent.AccountExport -> when (intent.kind) {
+            AndroidAccountExportKind.ACCOUNT -> "Reveal this account's viewing key."
+            AndroidAccountExportKind.TEX_EXTENSION -> "Reveal this account's TEX context."
+            AndroidAccountExportKind.PAIRING_CONTEXT -> "Pair this account for offline signing."
+        }
         is Intent.PhraseReveal -> "View your recovery phrase on this device."
     }
 

@@ -368,7 +368,12 @@ class RecoveryInstrumentation : Instrumentation() {
             }
             var account: ByteArray? = null
             stage = "explicit viewing-key export"
-            mainNow { activity.nativeVault.exportAccount { account = it.getOrThrow() } }
+            mainNow {
+                activity.nativeVault.exportAccount(
+                    "01".repeat(32),
+                    android.os.SystemClock.elapsedRealtime() + 120_000,
+                ) { account = it.getOrThrow() }
+            }
             allow(activity)
             await { account != null }
             val expected = targetContext.assets.open("native-vault/compiled-account-export.cbor").use { it.readBytes() }

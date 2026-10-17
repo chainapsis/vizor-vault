@@ -2387,11 +2387,6 @@ mod tests {
         let stored_legacy = legacy.to_vec();
         assert_eq!(&legacy[8..10], &1u16.to_be_bytes());
         assert_eq!(legacy[10], NetworkId::Testnet as u8);
-        let rejected = unsafe { super::super::seal_vault_export(legacy.as_ptr(), legacy.len()) };
-        assert_eq!(rejected.status, SealNativeStatus::AdoptionRequired);
-        assert!(rejected.response.data.is_null());
-        assert_eq!(*legacy, stored_legacy);
-
         let payload = Zeroizing::new(
             seal_core::native_vault::VaultMaterial::adopt_testnet_record_for_mainnet(&legacy)
                 .unwrap()
@@ -2402,7 +2397,12 @@ mod tests {
         assert_eq!(payload[10], NetworkId::Mainnet as u8);
 
         crate::install_viewing_for_test(payload.as_slice());
-        let exported = unsafe { super::super::seal_vault_export(payload.as_ptr(), payload.len()) };
+        let rejected = crate::export_api::export_for_test(1, legacy.as_slice());
+        assert_eq!(rejected.status, SealNativeStatus::AdoptionRequired);
+        assert!(rejected.response.data.is_null());
+        assert_eq!(*legacy, stored_legacy);
+
+        let exported = crate::export_api::export_for_test(1, payload.as_slice());
         assert_eq!(exported.status, SealNativeStatus::Ok);
         let account_wire = unsafe {
             std::slice::from_raw_parts(exported.response.data, exported.response.len).to_vec()

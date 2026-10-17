@@ -35,7 +35,7 @@ fn assert_pairing_extends_frozen_schema2(exported: &[u8], frozen: &[u8]) {
 
 fn assert_pairing_export(profile: NativeProducerProfile, payload: &[u8]) {
     crate::install_viewing_for_test(payload);
-    let exported = unsafe { seal_vault_export_pairing_context(payload.as_ptr(), payload.len()) };
+    let exported = crate::export_api::export_for_test(9, payload);
     assert_eq!(exported.status, SealNativeStatus::Ok);
     let bytes = copied_buffer(exported.response);
     assert_pairing_extends_frozen_schema2(&bytes, profile.pairing_bytes());
@@ -269,7 +269,7 @@ fn run_corpus_flow(case: NativeCorpusCase) {
     let payload = material.protected_payload().unwrap();
 
     crate::install_viewing_for_test(payload.as_slice());
-    let exported = unsafe { seal_vault_export_pairing_context(payload.as_ptr(), payload.len()) };
+    let exported = crate::export_api::export_for_test(9, payload.as_slice());
     assert_eq!(exported.status, SealNativeStatus::Ok, "{}", case.label());
     let pairing = copied_buffer(exported.response);
     assert_pairing_extends_frozen_schema2(&pairing, case.pairing_bytes());

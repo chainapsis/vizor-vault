@@ -783,11 +783,101 @@ private final class IOSSigningLeaseOwner {
   deinit { close() }
 }
 
+enum IOSAccountExportKind: UInt32 {
+  case account = 1
+  case texAccountExtension = 6
+  case pairingContext = 9
+}
+
+/// Owns one selected-context export lease from consent until the rendered QR
+/// is retired. Cancellation during a native finish suppresses publication;
+/// the serial worker performs the final close after that finish returns.
+private final class IOSAccountExportOwner {
+  private enum Phase: Equatable { case owned, finishing, consumed, closing, closed }
+  private let lock = NSLock()
+  private let cancelNative: (SealNativeToken) -> UInt32
+  let id: String
+  let kind: IOSAccountExportKind
+  let deadline: TimeInterval
+  private var token: SealNativeToken
+  private var phase = Phase.owned
+  private var cancelRequested = false
+  private var releaseVerified = true
+
+  init(id: String, kind: IOSAccountExportKind, deadline: TimeInterval,
+       token: inout SealNativeToken, cancel: @escaping (SealNativeToken) -> UInt32) {
+    self.id = id
+    self.kind = kind
+    self.deadline = deadline
+    self.token = token
+    cancelNative = cancel
+    withUnsafeMutableBytes(of: &token) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
+  }
+
+  /// Returns the native result and whether the exact owner still permits it
+  /// to be rendered. The borrowed token is erased before returning.
+  func finish<T>(_ body: (SealNativeToken) -> T) -> (result: T, publish: Bool)? {
+    lock.lock()
+    guard phase == .owned, !cancelRequested else { lock.unlock(); return nil }
+    phase = .finishing
+    var borrowed = token
+    lock.unlock()
+    let result = body(borrowed)
+    withUnsafeMutableBytes(of: &borrowed) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
+    lock.lock()
+    let publish = phase == .finishing && !cancelRequested
+    phase = .consumed
+    withUnsafeMutableBytes(of: &token) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
+    lock.unlock()
+    return (result, publish)
+  }
+
+  /// Requests cancellation without racing a finish that already owns the C
+  /// call. In that case the worker waits for finish, suppresses its output and
+  /// acknowledges cleanup only afterwards.
+  func requestCancellation() -> Bool {
+    lock.lock()
+    switch phase {
+    case .owned:
+      cancelRequested = true
+      phase = .closing
+      var owned = token
+      withUnsafeMutableBytes(of: &token) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
+      lock.unlock()
+      defer { withUnsafeMutableBytes(of: &owned) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
+      let released = [UInt32(0), 5, 6].contains(cancelNative(owned))
+      lock.lock(); releaseVerified = released; phase = .closed; lock.unlock()
+      return released
+    case .finishing:
+      cancelRequested = true
+      lock.unlock()
+      return true
+    case .closing:
+      lock.unlock()
+      return false
+    case .consumed, .closed:
+      let released = releaseVerified
+      lock.unlock()
+      return released
+    }
+  }
+
+  func close() -> Bool {
+    lock.lock()
+    let finishing = phase == .finishing
+    lock.unlock()
+    if finishing { return false }
+    return requestCancellation()
+  }
+
+  deinit { _ = requestCancellation() }
+}
+
 private enum IOSVaultReadIntent {
   case sign(IOSSigningLeaseOwner)
   case sharedSpendReview(IOSSharedSpendHandleOwner)
   case sharedSpendFinish(IOSSharedSpendLeaseOwner)
-  case exportAccount
+  case exportAccount(IOSAccountExportOwner)
   case reviewScan(IOSVaultScanHandleOwner, IOSVaultReviewProfile)
   case addressVerify(IOSAddressVerificationInput)
   case phrase(IOSPhraseOwner)
@@ -1527,16 +1617,22 @@ private final class IOSVaultStore {
           return sessions.finish(token, UnsafeBufferPointer(start: pointer, count: IOSVaultQueries.payloadBytes))
         }) else { return .failure(.cancelled) }
         result = finished
-      case .exportAccount:
-        let pairing = IOSNativeVaultBuffer(sessions.exportPairingContext(
-          UnsafeBufferPointer(start: pointer, count: IOSVaultQueries.payloadBytes)
-        ))
+      case .exportAccount(let owner):
+        guard let finished = owner.finish({ token in
+          sessions.finishAccountExport(
+            token, UnsafeBufferPointer(start: pointer, count: IOSVaultQueries.payloadBytes)
+          )
+        }) else { return .failure(.cancelled) }
+        let pairing = IOSNativeVaultBuffer(finished.result)
         defer { pairing.close() }
+        guard finished.publish else { return .failure(.cancelled) }
         guard pairing.status == 0 else { return pairing.publicResult() }
         let rendered: Result<IOSVaultReadResult, IOSVaultFailure>? = pairing.withBytes { bytes in
-          guard isCurrent() else { return .failure(.cancelled) }
+          guard isCurrent(), now() < owner.deadline else { return .failure(.cancelled) }
           let display = IOSNativeVaultBuffer(sessions.renderPairingContext(bytes))
-          guard isCurrent() else { display.close(); return .failure(.cancelled) }
+          guard isCurrent(), now() < owner.deadline else {
+            display.close(); return .failure(.cancelled)
+          }
           return display.publicResult(maximumBytes: 96 * 1024)
         }
         return rendered ?? .failure(.native)
@@ -1946,7 +2042,9 @@ protocol IOSVaultNativeSessions {
   func status(_ lease: SealNativeToken) -> UInt32
   func finishSpend(_ lease: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> SealNativeFinishResult
   func renderSpend(_ lease: SealNativeToken, _ response: UnsafeBufferPointer<UInt8>) -> SealNativeDisplayResult
-  func exportPairingContext(_ protected: UnsafeBufferPointer<UInt8>) -> SealNativeFinishResult
+  func beginAccountExport(_ kind: IOSAccountExportKind, _ intent: UnsafeBufferPointer<UInt8>) -> SealNativeLeaseResult
+  func finishAccountExport(_ lease: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> SealNativeFinishResult
+  func cancelAccountExport(_ lease: SealNativeToken) -> UInt32
   func renderPairingContext(_ pairing: UnsafeBufferPointer<UInt8>) -> SealNativeDisplayResult
   func phaseSpend(_ token: SealNativeToken) -> SealSpendPhaseResult
   func statusSpend(_ lease: SealNativeToken) -> UInt32
@@ -2000,8 +2098,14 @@ extension IOSVaultNativeSessions {
   func phaseSpend(_ token: SealNativeToken) -> SealSpendPhaseResult { seal_spend_phase(token) }
   func statusSpend(_ lease: SealNativeToken) -> UInt32 { seal_spend_status(lease) }
   func abortSpend(_ lease: SealNativeToken) -> UInt32 { seal_spend_abort(lease) }
-  func exportPairingContext(_ protected: UnsafeBufferPointer<UInt8>) -> SealNativeFinishResult {
-    seal_vault_export_pairing_context(protected.baseAddress, protected.count)
+  func beginAccountExport(_ kind: IOSAccountExportKind, _ intent: UnsafeBufferPointer<UInt8>) -> SealNativeLeaseResult {
+    seal_vault_export_begin(kind.rawValue, intent.baseAddress, intent.count)
+  }
+  func finishAccountExport(_ lease: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> SealNativeFinishResult {
+    seal_vault_export_finish(lease, protected.baseAddress, protected.count)
+  }
+  func cancelAccountExport(_ lease: SealNativeToken) -> UInt32 {
+    seal_vault_export_cancel(lease)
   }
   func renderPairingContext(_ pairing: UnsafeBufferPointer<UInt8>) -> SealNativeDisplayResult {
     seal_vault_render_pairing_context(pairing.baseAddress, pairing.count)
@@ -2050,6 +2154,21 @@ struct IOSAccountReveal {
           id.utf8.count == 64, id.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
     else { return nil }
     return id
+  }
+
+  static func intentBytes(_ id: String) -> [UInt8]? {
+    guard id.utf8.count == 64,
+          id.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
+    var result = [UInt8]()
+    result.reserveCapacity(32)
+    var index = id.startIndex
+    while index < id.endIndex {
+      let end = id.index(index, offsetBy: 2)
+      guard let byte = UInt8(id[index..<end], radix: 16) else { return nil }
+      result.append(byte)
+      index = end
+    }
+    return result.count == 32 ? result : nil
   }
 }
 
@@ -2940,20 +3059,55 @@ final class IOSVaultCoordinator {
     }
   }
 
-  func exportAccount(completion: @escaping Completion) {
+  func exportAccount(id: String, deadline: TimeInterval, completion: @escaping Completion) {
     precondition(Thread.isMainThread)
     if let failure = lifetime.admissionFailure { completion(.failure(failure)); return }
+    let currentTime = now()
+    guard deadline.isFinite, deadline > currentTime, deadline - currentTime <= 120 else {
+      completion(.failure(.expired)); return
+    }
+    guard var intent = IOSAccountReveal.intentBytes(id) else { completion(.failure(.native)); return }
+    defer { intent.withUnsafeMutableBytes { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
     let custody: Custody
     do { custody = try captureCustody() }
     catch { completion(.failure((error as? IOSVaultFailure) ?? .storage)); return }
-    let accepted = admission.transitionWithTicket { admissionTicket in
-      guard let ticket = lifetime.reserve(deadline: now() + 120) else { return false }
-      read(ticket: ticket, intent: .exportAccount, custody: custody,
+    var retained = false
+    defer { if !retained { custody.close(released: !hasCleanupFault) } }
+    let failure: IOSVaultFailure? = admission.transitionWithTicket { admissionTicket in
+      guard let ticket = lifetime.reserve(deadline: deadline) else { return .inactive }
+      var begin = intent.withUnsafeBufferPointer {
+        sessions.beginAccountExport(.pairingContext, $0)
+      }
+      defer { withUnsafeMutableBytes(of: &begin.lease) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
+      let nonzero = withUnsafeBytes(of: begin.lease) { $0.contains { $0 != 0 } }
+      guard begin.status == 0, nonzero else {
+        lifetime.cancel(ticket)
+        if nonzero {
+          _ = sessions.cancelAccountExport(begin.lease)
+          latchCleanupFault(custody)
+          return .storage
+        }
+        guard [UInt32(4), 7, 14, 15].contains(begin.status) else {
+          latchCleanupFault(custody)
+          return .storage
+        }
+        switch begin.status {
+        case 4: return .busy
+        case 7, 14, 15: return .unavailable
+        default: return .storage
+        }
+      }
+      let owner = IOSAccountExportOwner(
+        id: id, kind: .pairingContext, deadline: deadline, token: &begin.lease,
+        cancel: sessions.cancelAccountExport
+      )
+      read(ticket: ticket, intent: .exportAccount(owner), custody: custody,
            admissionTicket: admissionTicket,
            reason: "Authenticate to reveal this account's viewing key.", completion: displayCompletion(completion))
-      return true
+      retained = true
+      return nil
     }
-    if !accepted { custody.close(released: !hasCleanupFault); completion(.failure(.inactive)) }
+    if let failure { completion(.failure(failure)) }
   }
 
   func revealPhrase(id: String, deadline: TimeInterval, conceal: @escaping (IOSVaultFailure) -> Void,
@@ -3389,6 +3543,7 @@ final class IOSVaultCoordinator {
       if case .adopt(let owner) = operation.intent { self.store.rollbackStaged(owner) }
       let exactReleased: Bool
       if case .read(.reviewScan(let owner, _)) = operation.intent { exactReleased = owner.close() }
+      else if case .read(.exportAccount(let owner)) = operation.intent { exactReleased = owner.close() }
       else { exactReleased = true }
       let verifiedRelease = exactReleased && released && viewingReleased
       DispatchQueue.main.async {
@@ -3420,15 +3575,13 @@ final class IOSVaultCoordinator {
       return owner.withHandle { [UInt32(0), 2, 5].contains(sessions.cancelHandle($0)) } ?? false
     case .read(.viewingInstall(let owner)):
       return owner.cancel()
-    case .read(.exportAccount): break
+    case .read(.exportAccount(let owner)):
+      return owner.requestCancellation()
     case .read(.reviewScan): return true
     case .read(.addressVerify(let input)):
       return input.withToken { [UInt32(0), 2, 5].contains(sessions.cancelHandle($0)) } ?? false
     case .adopt(let owner): return owner.cancel(sessions)
     }
-    // One verified reset releases both the exact custody operation and any
-    // generic review/scan state, including an export with no signing lease.
-    return sessions.reset()
   }
 
   private func closeSharedSpend(_ owner: IOSSharedSpendLeaseOwner) -> Bool {

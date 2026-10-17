@@ -2542,11 +2542,17 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
     IOSNativeProducerE2E.recordSpendFinish(lease: lease, result: result)
     return result
   }
-  func exportPairingContext(_ protected: UnsafeBufferPointer<UInt8>) -> SealNativeFinishResult {
-    let result = seal_vault_export_pairing_context(protected.baseAddress, protected.count)
+  func beginAccountExport(_ kind: IOSAccountExportKind, _ intent: UnsafeBufferPointer<UInt8>) -> SealNativeLeaseResult {
+    seal_vault_export_begin(kind.rawValue, intent.baseAddress, intent.count)
+  }
+  func finishAccountExport(_ lease: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> SealNativeFinishResult {
+    let result = seal_vault_export_finish(lease, protected.baseAddress, protected.count)
     IOSCurrentSharedPairingE2E.recordPairingExport(result)
     IOSNativeProducerE2E.recordPairingExport(result)
     return result
+  }
+  func cancelAccountExport(_ lease: SealNativeToken) -> UInt32 {
+    seal_vault_export_cancel(lease)
   }
   func renderPairingContext(_ pairing: UnsafeBufferPointer<UInt8>) -> SealNativeDisplayResult {
     let result = seal_vault_render_pairing_context(pairing.baseAddress, pairing.count)

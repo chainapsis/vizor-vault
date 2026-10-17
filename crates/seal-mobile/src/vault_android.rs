@@ -1011,39 +1011,90 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultAbort<'local>(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultExport<'local>(
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultExportBegin<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
-    payload: JByteArray<'local>,
+    kind: jint,
+    intent: JByteArray<'local>,
 ) -> jbyteArray {
-    catch_unwind(AssertUnwindSafe(|| {
-        match fixed_bytes::<PAYLOAD_BYTES>(&env, &payload) {
-            // SAFETY: The zeroizing array remains valid for the borrowed call.
-            Ok(bytes) => buffer_packet(&env, unsafe {
-                seal_vault_export(bytes.as_ptr(), bytes.len())
-            }),
-            Err(status) => native_packet(&env, status, &[]).unwrap_or(ptr::null_mut()),
+    let mut accepted = None;
+    let packet = catch_unwind(AssertUnwindSafe(|| {
+        let result = if kind < 0 {
+            SealNativeLeaseResult::failure(SealNativeStatus::InvalidInput)
+        } else {
+            match fixed_bytes::<32>(&env, &intent) {
+                // SAFETY: The fixed native intent remains live for this call.
+                Ok(bytes) => unsafe {
+                    seal_vault_export_begin(kind as u32, bytes.as_ptr(), bytes.len())
+                },
+                Err(status) => SealNativeLeaseResult::failure(status),
+            }
+        };
+        if result.status == SealNativeStatus::Ok {
+            accepted = Some(result.lease);
         }
+        native_packet(&env, result.status, &result.lease.bytes).unwrap_or(ptr::null_mut())
     }))
-    .unwrap_or(ptr::null_mut())
+    .unwrap_or(ptr::null_mut());
+    if packet.is_null()
+        && let Some(lease) = accepted
+    {
+        let _ = seal_vault_export_cancel(lease);
+    }
+    packet
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultExportPairingContext<'local>(
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultExportFinish<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
-    payload: JByteArray<'local>,
+    lease: JByteArray<'local>,
+    payload: JByteBuffer<'local>,
 ) -> jbyteArray {
-    catch_unwind(AssertUnwindSafe(|| {
-        match fixed_bytes::<PAYLOAD_BYTES>(&env, &payload) {
-            // SAFETY: The zeroizing array remains valid for the borrowed call.
-            Ok(bytes) => buffer_packet(&env, unsafe {
-                seal_vault_export_pairing_context(bytes.as_ptr(), bytes.len())
-            }),
-            Err(status) => native_packet(&env, status, &[]).unwrap_or(ptr::null_mut()),
-        }
+    let mut accepted = None;
+    let packet = catch_unwind(AssertUnwindSafe(|| {
+        let lease = match native_token(&env, &lease) {
+            Ok(lease) => lease,
+            Err(status) => {
+                return native_packet(&env, status, &[]).unwrap_or(ptr::null_mut());
+            }
+        };
+        accepted = Some(lease);
+        let result = match direct_payload(&env, &payload) {
+            // SAFETY: Custody owns this exact direct buffer and wipes it after
+            // this synchronous call, including JNI and rendering failures.
+            Ok(payload) => unsafe {
+                seal_vault_export_finish(lease, payload.as_ptr(), payload.len())
+            },
+            Err(status) => {
+                let _ = seal_vault_export_cancel(lease);
+                SealNativeFinishResult::failure(status)
+            }
+        };
+        buffer_packet(&env, result)
     }))
-    .unwrap_or(ptr::null_mut())
+    .unwrap_or(ptr::null_mut());
+    if packet.is_null()
+        && let Some(lease) = accepted
+    {
+        // A failed JNI delivery must not leave this exact owner live. A late
+        // cancel cannot reset a replacement owner admitted after finish.
+        let _ = seal_vault_export_cancel(lease);
+    }
+    packet
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultExportCancel<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    lease: JByteArray<'local>,
+) -> jint {
+    catch_unwind(AssertUnwindSafe(|| match native_token(&env, &lease) {
+        Ok(lease) => seal_vault_export_cancel(lease),
+        Err(status) => status,
+    }))
+    .unwrap_or(SealNativeStatus::Internal) as jint
 }
 
 #[unsafe(no_mangle)]
@@ -1060,7 +1111,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultRenderPairingC
             return native_packet(&env, SealNativeStatus::InvalidInput, &[])
                 .unwrap_or(ptr::null_mut());
         }
-        let Ok(pairing) = env.convert_byte_array(&pairing) else {
+        let Ok(pairing) = env.convert_byte_array(&pairing).map(Zeroizing::new) else {
             return ptr::null_mut();
         };
         // SAFETY: The owned pairing bytes remain live through the native call.

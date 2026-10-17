@@ -8,6 +8,7 @@ compile_error!("seal-mobile requires either the mainnet or testnet feature");
 mod address_api;
 mod adoption_api;
 mod display;
+mod export_api;
 mod linked_tex_api;
 mod native_api;
 mod phrase_api;
@@ -27,6 +28,7 @@ pub use adoption_api::{
     SealAdoptionBeginResult, seal_vault_adopt_network, seal_vault_adoption_begin,
     seal_vault_adoption_verify,
 };
+pub use export_api::{seal_vault_export_begin, seal_vault_export_cancel, seal_vault_export_finish};
 pub use linked_tex_api::{seal_request_profile, seal_vault_linked_tex_review};
 pub use native_api::{
     SealNativeBatchBinding, SealNativeBinding, SealNativeDisplayResult, SealNativeFinishResult,
@@ -48,10 +50,9 @@ pub use vault_api::{
     SealVaultScanResult, seal_vault_abort, seal_vault_begin_independent_batch_review_scan,
     seal_vault_begin_linked_tex_review_scan, seal_vault_begin_multiple_recipient_review_scan,
     seal_vault_begin_review_scan, seal_vault_challenge, seal_vault_confirm, seal_vault_create,
-    seal_vault_dictionary, seal_vault_export, seal_vault_export_pairing_context,
-    seal_vault_export_tex_account_extension, seal_vault_network_status,
-    seal_vault_render_pairing_context, seal_vault_render_tex_account_extension, seal_vault_restore,
-    seal_vault_validate, seal_vault_words,
+    seal_vault_dictionary, seal_vault_network_status, seal_vault_render_pairing_context,
+    seal_vault_render_tex_account_extension, seal_vault_restore, seal_vault_validate,
+    seal_vault_words,
 };
 pub use viewing_api::{
     SealPassphraseContextBeginResult, SealPassphraseContextCloseResult,
@@ -326,6 +327,8 @@ enum SessionState {
     SpendAuthorizing(Box<spend_api::SpendAuthorizingSession>),
     SpendSigning(spend_api::SpendSigningSession),
     SpendResponded(spend_api::SpendRespondedSession),
+    ExportAuthorizing(export_api::ExportAuthorizingSession),
+    Exporting(export_api::ExportingSession),
 }
 
 #[derive(Default)]
@@ -891,6 +894,7 @@ impl SessionOwner {
                 now.saturating_duration_since(pending.opened_at) >= SESSION_TIMEOUT
             }
             state if spend_api::is_spend_state(state) => spend_api::is_expired(state, now),
+            state if export_api::is_export_state(state) => export_api::is_expired(state, now),
             _ => false,
         }
     }
@@ -913,6 +917,7 @@ impl SessionOwner {
             SessionState::Signing(pending) => Some(pending.handle),
             SessionState::Responded(pending) => Some(pending.handle),
             state if spend_api::is_spend_state(state) => spend_api::active_handle(state),
+            state if export_api::is_export_state(state) => export_api::active_handle(state),
             _ => None,
         }
     }
@@ -2391,7 +2396,9 @@ mod tests {
             "seal_native_abort",
             "seal_native_finish",
             "seal_native_begin_linked_tex(",
-            "seal_vault_export_tex_account_extension(",
+            "seal_vault_export_begin(",
+            "seal_vault_export_finish(",
+            "seal_vault_export_cancel(",
             "seal_vault_render_tex_account_extension(",
             "seal_native_begin_transparent_operation(",
             "seal_vault_transparent_operation_review(",
@@ -2418,6 +2425,9 @@ mod tests {
             "seal_native_authorize",
             "seal_mobile_recover",
             "seal_mobile_seed",
+            "seal_vault_export(",
+            "seal_vault_export_tex_account_extension(",
+            "seal_vault_export_pairing_context(",
             concat!("seal_vault_export_transparent_", "operation_account"),
             concat!("seal_vault_render_transparent_", "operation_account"),
         ] {

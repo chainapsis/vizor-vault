@@ -2,8 +2,8 @@
 
 use super::*;
 use seal_core::native_vault::{
-    CONFIRMATION_COUNT, PAYLOAD_BYTES, VaultDraft, VaultError, VaultMaterial,
-    VaultProcessViewingIdentity, WORD_COUNT, english_word,
+    CONFIRMATION_COUNT, PAYLOAD_BYTES, VaultDraft, VaultError, VaultMaterial, WORD_COUNT,
+    english_word,
 };
 use seal_protocol::{AccountCapabilities, AccountExport, AccountPairingEnvelopeV1};
 
@@ -285,21 +285,6 @@ fn buffer_result(result: Result<Zeroizing<Vec<u8>>, SealNativeStatus>) -> SealNa
     }
 }
 
-fn base_export_result(
-    result: Result<(viewing_api::BaseExportClaim, Zeroizing<Vec<u8>>), SealNativeStatus>,
-) -> SealNativeFinishResult {
-    match result {
-        Ok((claim, mut bytes)) => {
-            viewing_api::publish_base_export(claim, || SealNativeFinishResult {
-                status: SealNativeStatus::Ok,
-                response: into_buffer(std::mem::take(&mut *bytes)),
-            })
-            .unwrap_or_else(SealNativeFinishResult::failure)
-        }
-        Err(status) => SealNativeFinishResult::failure(status),
-    }
-}
-
 /// Public English dictionary only; individual words are static public data.
 #[unsafe(no_mangle)]
 pub extern "C" fn seal_vault_dictionary() -> SealNativeFinishResult {
@@ -420,60 +405,6 @@ pub extern "C" fn seal_vault_abort(token: SealNativeToken) -> SealNativeStatus {
     .unwrap_or(SealNativeStatus::Internal)
 }
 
-/// Protected payload only; no seed or entropy bytes are returned to callers.
-/// # Safety
-/// `input` must be readable for `len` bytes and cleared by the native caller.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn seal_vault_export(input: *const u8, len: usize) -> SealNativeFinishResult {
-    base_export_result(
-        catch_unwind(AssertUnwindSafe(|| {
-            if input.is_null() || len != PAYLOAD_BYTES {
-                return Err(SealNativeStatus::InvalidInput);
-            }
-            let (material, identity) =
-                base_export_material(unsafe { std::slice::from_raw_parts(input, len) })?;
-            let claim = viewing_api::begin_base_export(&identity)?;
-            let export = compiled_account_export(&material)?;
-            let bytes = Message::AccountExport(export)
-                .encode()
-                .map(Zeroizing::new)
-                .map_err(|_| SealNativeStatus::ResponseLimit)?;
-            Ok((claim, bytes))
-        }))
-        .unwrap_or(Err(SealNativeStatus::Internal)),
-    )
-}
-
-/// Exports only the distinct linked-TEX viewing extension after an explicit
-/// protected native reveal. Ordinary pairing and capabilities are unchanged.
-/// # Safety
-/// `input` must be readable for `len` bytes and cleared by the native caller.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn seal_vault_export_tex_account_extension(
-    input: *const u8,
-    len: usize,
-) -> SealNativeFinishResult {
-    base_export_result(
-        catch_unwind(AssertUnwindSafe(|| {
-            if input.is_null() || len != PAYLOAD_BYTES {
-                return Err(SealNativeStatus::InvalidInput);
-            }
-            let (material, identity) =
-                base_export_material(unsafe { std::slice::from_raw_parts(input, len) })?;
-            let claim = viewing_api::begin_base_export(&identity)?;
-            let extension = material
-                .tex_account_extension()
-                .map_err(|_| SealNativeStatus::Internal)?;
-            let bytes = Message::TexAccountExtension(extension)
-                .encode()
-                .map(Zeroizing::new)
-                .map_err(|_| SealNativeStatus::ResponseLimit)?;
-            Ok((claim, bytes))
-        }))
-        .unwrap_or(Err(SealNativeStatus::Internal)),
-    )
-}
-
 /// Renders a canonical linked-TEX extension without disclosing its CBOR to Dart.
 /// # Safety
 /// `input` must remain readable for `len` bytes during this call.
@@ -506,37 +437,6 @@ pub unsafe extern "C" fn seal_vault_render_tex_account_extension(
             display: SealMobileBuffer::empty(),
         },
     }
-}
-
-/// Exports one explicitly re-paired account envelope containing the unchanged
-/// Orchard-only account identity plus its authenticated Sapling review
-/// context. The protected seed and spending keys never cross this ABI; the
-/// public review key is emitted only inside the canonical pairing envelope.
-///
-/// # Safety
-/// `input` must be readable for `len` bytes and cleared by the native caller.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn seal_vault_export_pairing_context(
-    input: *const u8,
-    len: usize,
-) -> SealNativeFinishResult {
-    base_export_result(
-        catch_unwind(AssertUnwindSafe(|| {
-            if input.is_null() || len != PAYLOAD_BYTES {
-                return Err(SealNativeStatus::InvalidInput);
-            }
-            let (material, identity) =
-                base_export_material(unsafe { std::slice::from_raw_parts(input, len) })?;
-            let claim = viewing_api::begin_base_export(&identity)?;
-            let envelope = paired_account_envelope(&material)?;
-            let bytes = Message::AccountPairingEnvelopeV1(Box::new(envelope))
-                .encode()
-                .map(Zeroizing::new)
-                .map_err(|_| SealNativeStatus::ResponseLimit)?;
-            Ok((claim, bytes))
-        }))
-        .unwrap_or(Err(SealNativeStatus::Internal)),
-    )
 }
 
 /// Renders one canonical kind-9 pairing envelope for native QR presentation.
@@ -588,16 +488,6 @@ pub(super) fn selected_material(payload: &[u8]) -> Result<VaultMaterial, SealNat
     })
 }
 
-fn base_export_material(
-    payload: &[u8],
-) -> Result<(VaultMaterial, VaultProcessViewingIdentity), SealNativeStatus> {
-    let material = selected_material(payload)?;
-    let identity = material
-        .process_viewing_identity()
-        .map_err(|_| SealNativeStatus::Internal)?;
-    Ok((material, identity))
-}
-
 /// With exactly two networks, a mismatched record on a mainnet build is a
 /// testnet record: the bounded adoption intent is its only admissible use.
 const fn network_mismatch_status() -> SealNativeStatus {
@@ -628,11 +518,37 @@ pub(super) fn compiled_account_export(
     Ok(export)
 }
 
+pub(super) fn compiled_account_export_with_passphrase(
+    material: &VaultMaterial,
+    passphrase: &seal_core::passphrase::NativePassphrase,
+) -> Result<AccountExport, SealNativeStatus> {
+    let mut export = material
+        .account_export_with_passphrase(passphrase)
+        .map_err(|_| SealNativeStatus::Internal)?;
+    export.capabilities =
+        AccountCapabilities::new(export.capabilities.0 | AccountCapabilities::SIGN_SHARED_SPEND_V2)
+            .map_err(|_| SealNativeStatus::Internal)?;
+    Ok(export)
+}
+
 pub(super) fn paired_account_envelope(
     material: &VaultMaterial,
 ) -> Result<AccountPairingEnvelopeV1, SealNativeStatus> {
     material
         .account_pairing_envelope(compiled_account_export(material)?, true)
+        .map_err(|_| SealNativeStatus::SigningFailed)
+}
+
+pub(super) fn paired_account_envelope_with_passphrase(
+    material: &VaultMaterial,
+    passphrase: &seal_core::passphrase::NativePassphrase,
+) -> Result<AccountPairingEnvelopeV1, SealNativeStatus> {
+    material
+        .account_pairing_envelope_with_passphrase(
+            compiled_account_export_with_passphrase(material, passphrase)?,
+            true,
+            passphrase,
+        )
         .map_err(|_| SealNativeStatus::SigningFailed)
 }
 
@@ -991,9 +907,11 @@ mod tests {
             export_account(payload.as_slice()).err(),
             Some(expected_mismatch())
         );
+        let selected = network_payload(SIGNER_NETWORK);
+        crate::install_viewing_for_test(selected.as_slice());
         // SAFETY: Exact readable payload regions for every direct ABI call.
         unsafe {
-            let exported = seal_vault_export(payload.as_ptr(), payload.len());
+            let exported = crate::export_api::export_for_test(1, payload.as_slice());
             assert_eq!(exported.status, expected_mismatch());
             assert!(exported.response.data.is_null() && exported.response.len == 0);
             // Integrity validation is separate: the record is valid, not corrupt.
@@ -1103,8 +1021,7 @@ mod tests {
         let payload = review_payload();
         let original = *payload;
         crate::install_viewing_for_test(payload.as_slice());
-        let result =
-            unsafe { seal_vault_export_tex_account_extension(payload.as_ptr(), payload.len()) };
+        let result = crate::export_api::export_for_test(6, payload.as_slice());
         assert_eq!(result.status, SealNativeStatus::Ok);
         let wire = Zeroizing::new(
             unsafe { std::slice::from_raw_parts(result.response.data, result.response.len) }
@@ -1165,7 +1082,7 @@ mod tests {
         crate::install_viewing_for_test(payload.as_slice());
         // SAFETY: Exact protected payload and returned pairing regions remain
         // live for their calls; every owned result buffer is freed once.
-        let result = unsafe { seal_vault_export_pairing_context(payload.as_ptr(), payload.len()) };
+        let result = crate::export_api::export_for_test(9, payload.as_slice());
         assert_eq!(result.status, SealNativeStatus::Ok);
         let wire = Zeroizing::new(
             unsafe { std::slice::from_raw_parts(result.response.data, result.response.len) }

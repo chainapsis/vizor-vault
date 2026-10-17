@@ -812,9 +812,8 @@ class E2EMainActivity : MainActivity() {
             override fun confirm(token: ByteArray, answers: ByteArray) = NativeBridge.vaultConfirm(token, answers)
             override fun validate(payload: ByteArray) = NativeBridge.vaultValidate(payload)
             override fun networkStatus(payload: ByteArray) = NativeBridge.vaultNetworkStatus(payload)
-            override fun export(payload: ByteArray) = NativeBridge.vaultExport(payload)
-            override fun exportPairingContext(payload: ByteArray): ByteArray = try {
-                NativeBridge.vaultExportPairingContext(payload).also { packet ->
+            override fun exportFinish(token: ByteArray, payload: ByteBuffer): ByteArray = try {
+                NativeBridge.vaultExportFinish(token, payload).also { packet ->
                     pairingBoundaryDiagnostic.exportPacket(packet)
                     if (packet.size > 4 && ByteBuffer.wrap(packet).int == 0) {
                         pairingContextExport?.fill(0)
@@ -962,6 +961,9 @@ class E2EMainActivity : MainActivity() {
                 pairingBoundaryDiagnostic.renderFailure(error)
                 throw error
             }
+            override fun beginAccountExport(kind: Int, intent: ByteArray) =
+                consumeNativeBeginPacket(NativeBridge.vaultExportBegin(kind, intent))
+            override fun cancelAccountExport(token: ByteArray) = NativeBridge.vaultExportCancel(token)
             override fun abortSigning(lease: ByteArray, reason: Int) = NativeBridge.abortNativeOperation(lease, reason)
             override fun abortDraft(token: ByteArray) = NativeBridge.vaultAbort(token)
             override fun cancelHandle(handle: ByteArray) = NativeBridge.cancelNativeHandle(handle)

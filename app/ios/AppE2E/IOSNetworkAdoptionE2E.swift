@@ -213,7 +213,10 @@ enum IOSNetworkAdoptionE2E {
         }
         recordEvent(kind: "guard", label: "\(operation)-vault_adoption_uncertain")
       }
-      coordinator.exportAccount { requireUncertain("export", $0) }
+      coordinator.exportAccount(
+        id: String(repeating: "a", count: 64),
+        deadline: IOSMonotonicClock.now() + 30
+      ) { requireUncertain("export", $0) }
       coordinator.beginReviewScan(deadline: IOSMonotonicClock.now() + 30) {
         requireUncertain("review", $0)
       }

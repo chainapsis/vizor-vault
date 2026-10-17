@@ -8,6 +8,13 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
+private fun ByteBuffer.isZeroedDirectBuffer(): Boolean {
+    if (!isDirect) return false
+    val bytes = ByteArray(capacity())
+    duplicate().apply { clear() }.get(bytes)
+    return bytes.all { it == 0.toByte() }
+}
+
 private class ManualVaultScheduler : VaultScheduler {
     class Timer(val milliseconds: Long, val body: () -> Unit) : AutoCloseable {
         var cancelled = false
@@ -107,6 +114,23 @@ private class RecordingAccountChannelResult : io.flutter.plugin.common.MethodCha
 }
 
 private class SyntheticVaultSessions : VaultNativeSessions {
+    val exportBegins = mutableListOf<Pair<Int, ByteArray>>()
+    val exportTokens = mutableListOf<ByteArray>()
+    val cancelledExports = mutableListOf<ByteArray>()
+    var exportBeginRejection: Int? = null
+    var exportBeginThrows = false
+    var exportCancelStatus = 0
+    override fun beginAccountExport(kind: Int, intent: ByteArray): ByteArray {
+        exportBegins.add(kind to intent.copyOf())
+        exportBeginRejection?.let { throw VaultBeginRejection(it) }
+        if (exportBeginThrows) throw VaultFailure(VaultFailureCode.NATIVE)
+        return ByteArray(32) { index -> if (index == 0) kind.toByte() else (exportBegins.size + index).toByte() }
+            .also { exportTokens.add(it) }
+    }
+    override fun cancelAccountExport(token: ByteArray): Int {
+        cancelledExports.add(token.copyOf())
+        return exportCancelStatus
+    }
     var phraseBegins = 0
     var phraseBeginRejection: Int? = null
     var phraseBeginThrows = false
@@ -377,8 +401,9 @@ class VaultCoordinatorTest {
         verify { f ->
             f.coordinator.finishSigning(ByteArray(128), f.scheduler.now() + 120_000) {}
         }
-        verify { f -> f.coordinator.exportAccount {} }
-        verify { f -> f.coordinator.exportPairingContext {} }
+        verify { f -> f.coordinator.exportAccount("01".repeat(32), f.scheduler.now() + 120_000) {} }
+        verify { f -> f.coordinator.exportTexAccountExtension("06".repeat(32), f.scheduler.now() + 120_000) {} }
+        verify { f -> f.coordinator.exportPairingContext("09".repeat(32), f.scheduler.now() + 120_000) {} }
         verify { f ->
             f.coordinator.revealPhrase("ef".repeat(32), f.scheduler.now() + 120_000, {}) {}
         }
@@ -401,7 +426,7 @@ class VaultCoordinatorTest {
                 "\"ur:bytes/2-2/${"b".repeat(8000)}\"]}"
         ).encodeToByteArray()
         var result: Result<ByteArray?>? = null
-        f.coordinator.exportPairingContext { result = it }
+        f.coordinator.exportPairingContext("09".repeat(32), f.scheduler.now() + 120_000) { result = it }
         f.scheduler.drain()
         assertEquals(1, f.auth.prompts.size)
         f.success()
@@ -438,7 +463,7 @@ class VaultCoordinatorTest {
         assertFalse(f.coordinator.isBusy)
 
         var fresh: Result<ByteArray?>? = null
-        f.coordinator.exportPairingContext { fresh = it }
+        f.coordinator.exportPairingContext("09".repeat(32), f.scheduler.now() + 120_000) { fresh = it }
         f.scheduler.drain()
         assertEquals(2, f.auth.prompts.size)
         f.auth.prompts.last().let { it.success(it.cipher) }
@@ -449,12 +474,177 @@ class VaultCoordinatorTest {
         assertFalse(f.coordinator.isBusy)
     }
 
+    @Test fun accountExportReservesExactNativeOwnerBeforeProtectedReadAndFinishesOnce() {
+        val f = fixture()
+        f.existingVault()
+        val id = "09".repeat(32)
+        var result: Result<ByteArray?>? = null
+
+        f.coordinator.exportPairingContext(id, f.scheduler.now() + 120_000) { result = it }
+
+        assertEquals(1, f.sessions.exportBegins.size)
+        assertEquals(AndroidAccountExportKind.PAIRING_CONTEXT.nativeValue, f.sessions.exportBegins.single().first)
+        assertArrayEquals(ByteArray(32) { 9 }, f.sessions.exportBegins.single().second)
+        assertEquals(0, f.native.pairingExports)
+        assertTrue(f.auth.prompts.isEmpty())
+
+        f.scheduler.drain()
+        assertEquals(1, f.auth.prompts.size)
+        assertEquals(0, f.native.pairingExports)
+        f.success()
+
+        assertTrue(result!!.isSuccess)
+        assertEquals(1, f.native.pairingExports)
+        assertEquals(1, f.native.exportTokenReferences.size)
+        assertTrue(f.native.exportBuffersWereDirect)
+        assertTrue(f.native.exportBuffers.single().isZeroedDirectBuffer())
+        assertTrue(f.coordinator.isBusy)
+
+        f.sessions.exportCancelStatus = 6
+        f.coordinator.discardResponse { assertTrue(it.isSuccess) }
+        f.scheduler.drain()
+        assertEquals(1, f.sessions.cancelledExports.size)
+        assertEquals(AndroidAccountExportKind.PAIRING_CONTEXT.nativeValue.toByte(),
+            f.sessions.cancelledExports.single().first())
+        assertTrue(f.sessions.exportTokens.single().all { it == 0.toByte() })
+        assertEquals(0, f.sessions.resets)
+        assertFalse(f.coordinator.isBusy)
+    }
+
+    @Test fun accountExportRoutesOnlyTheThreeFixedNativeKinds() {
+        val cases = listOf(
+            AndroidAccountExportKind.ACCOUNT to "01".repeat(32),
+            AndroidAccountExportKind.TEX_EXTENSION to "06".repeat(32),
+            AndroidAccountExportKind.PAIRING_CONTEXT to "09".repeat(32),
+        )
+        for ((kind, id) in cases) {
+            val f = fixture()
+            f.existingVault()
+            when (kind) {
+                AndroidAccountExportKind.ACCOUNT ->
+                    f.coordinator.exportAccount(id, f.scheduler.now() + 120_000) {}
+                AndroidAccountExportKind.TEX_EXTENSION ->
+                    f.coordinator.exportTexAccountExtension(id, f.scheduler.now() + 120_000) {}
+                AndroidAccountExportKind.PAIRING_CONTEXT ->
+                    f.coordinator.exportPairingContext(id, f.scheduler.now() + 120_000) {}
+            }
+            assertEquals(kind.nativeValue, f.sessions.exportBegins.single().first)
+            assertArrayEquals(decodeAccountExportIntent(id), f.sessions.exportBegins.single().second)
+            f.coordinator.cancel()
+            f.scheduler.drain()
+            assertEquals(0, f.sessions.resets)
+        }
+    }
+
+    @Test fun accountExportRejectsUnboundIntentAndLifetimeBeforeNativeBegin() {
+        for ((id, deadline) in listOf(
+            "09".repeat(31) to 120_000L,
+            "ab".repeat(32).uppercase() to 120_000L,
+            "09".repeat(32) to 0L,
+            "09".repeat(32) to 120_001L,
+        )) {
+            val f = fixture()
+            f.existingVault()
+            var result: Result<ByteArray?>? = null
+            f.coordinator.exportPairingContext(id, f.scheduler.now() + deadline) { result = it }
+            assertTrue(result!!.isFailure)
+            assertTrue(f.sessions.exportBegins.isEmpty())
+            assertTrue(f.auth.prompts.isEmpty())
+            assertFalse(f.coordinator.isBusy)
+        }
+    }
+
+    @Test fun accountExportCancellationUsesOnlyItsExactTokenAndSuppressesLateFinish() {
+        val f = fixture()
+        f.existingVault()
+        var result: Result<ByteArray?>? = null
+        f.coordinator.exportAccount("01".repeat(32), f.scheduler.now() + 120_000) { result = it }
+        f.scheduler.drain()
+        val prompt = f.auth.prompts.single()
+        val token = f.sessions.exportTokens.single().copyOf()
+
+        var cleanup: Result<Unit>? = null
+        f.coordinator.cancel { cleanup = it }
+        prompt.success(prompt.cipher)
+        f.scheduler.drain()
+
+        assertTrue(cleanup!!.isSuccess)
+        assertEquals(VaultFailureCode.CANCELLED, (result!!.exceptionOrNull() as VaultFailure).code)
+        assertEquals(0, f.native.exports)
+        assertArrayEquals(token, f.sessions.cancelledExports.single())
+        assertTrue(f.sessions.exportTokens.single().all { it == 0.toByte() })
+        assertEquals(0, f.sessions.resets)
+        assertFalse(f.coordinator.isBusy)
+    }
+
+    @Test fun accountExportKnownBeginRejectionPreservesOwnerButAmbiguousResultsLatchFault() {
+        for ((status, expected) in listOf(
+            4 to VaultFailureCode.BUSY,
+            5 to VaultFailureCode.EXPIRED,
+            7 to VaultFailureCode.UNAVAILABLE,
+        )) {
+            val f = fixture()
+            f.existingVault()
+            f.sessions.exportBeginRejection = status
+            var result: Result<ByteArray?>? = null
+            f.coordinator.exportAccount("01".repeat(32), f.scheduler.now() + 120_000) { result = it }
+            assertEquals(expected, (result!!.exceptionOrNull() as VaultFailure).code)
+            assertFalse(f.coordinator.hasCleanupFault)
+            assertTrue(f.sessions.cancelledExports.isEmpty())
+            assertEquals(0, f.sessions.resets)
+        }
+
+        val ambiguous = fixture()
+        ambiguous.existingVault()
+        ambiguous.sessions.exportBeginThrows = true
+        var result: Result<ByteArray?>? = null
+        ambiguous.coordinator.exportAccount("01".repeat(32), ambiguous.scheduler.now() + 120_000) { result = it }
+        assertEquals(VaultFailureCode.STORAGE, (result!!.exceptionOrNull() as VaultFailure).code)
+        assertTrue(ambiguous.coordinator.hasCleanupFault)
+        assertTrue(ambiguous.sessions.cancelledExports.isEmpty())
+        assertEquals(0, ambiguous.sessions.resets)
+    }
+
+    @Test fun uncertainAccountExportCancellationBlocksReplacementWithoutGlobalReset() {
+        val f = fixture()
+        f.existingVault()
+        f.coordinator.exportAccount("01".repeat(32), f.scheduler.now() + 120_000) { f.results.add(it) }
+        f.scheduler.drain()
+        f.sessions.exportCancelStatus = 9
+        var cleanup: Result<Unit>? = null
+        f.coordinator.cancel { cleanup = it }
+        f.scheduler.drain()
+
+        assertEquals(VaultFailureCode.STORAGE, (cleanup!!.exceptionOrNull() as VaultFailure).code)
+        assertEquals(VaultFailureCode.STORAGE, f.failure())
+        assertTrue(f.coordinator.hasCleanupFault)
+        assertEquals(0, f.sessions.resets)
+        var replacement: Result<ByteArray?>? = null
+        f.coordinator.exportAccount("02".repeat(32), f.scheduler.now() + 120_000) { replacement = it }
+        assertEquals(VaultFailureCode.STORAGE, (replacement!!.exceptionOrNull() as VaultFailure).code)
+        assertEquals(1, f.sessions.exportBegins.size)
+    }
+
+    @Test fun staleSelectedAccountExportDoesNotInvalidateCurrentViewingContext() {
+        val f = fixture()
+        f.existingVault()
+        f.native.viewingReady = true
+        f.native.exportStatus = 15
+        f.coordinator.exportAccount("01".repeat(32), f.scheduler.now() + 120_000) { f.results.add(it) }
+        f.scheduler.drain()
+        f.success()
+
+        assertEquals(VaultFailureCode.UNAVAILABLE, f.failure())
+        assertTrue(f.native.viewingReady)
+        assertEquals(0, f.sessions.resets)
+    }
+
     @Test fun accountChannelPublishesNoDisplayAfterLifecycleInvalidationOrCleanupFailure() {
         for (cleanupFailure in listOf(false, true)) {
             val f = fixture()
             f.existingVault()
             var result: Result<ByteArray?>? = null
-            f.coordinator.exportPairingContext { result = it }
+            f.coordinator.exportPairingContext("09".repeat(32), f.scheduler.now() + 120_000) { result = it }
             f.scheduler.drain()
             f.auth.prompts.single().let { it.success(it.cipher) }
             f.scheduler.drain()
@@ -485,7 +675,7 @@ class VaultCoordinatorTest {
             assertFalse(f.coordinator.isBusy)
 
             var fresh: Result<ByteArray?>? = null
-            f.coordinator.exportPairingContext { fresh = it }
+            f.coordinator.exportPairingContext("09".repeat(32), f.scheduler.now() + 120_000) { fresh = it }
             if (cleanupFailure) {
                 assertEquals(VaultFailureCode.STORAGE, (fresh!!.exceptionOrNull() as VaultFailure).code)
             } else {
@@ -504,7 +694,7 @@ class VaultCoordinatorTest {
         val f = fixture()
         f.existingVault()
         var result: Result<ByteArray?>? = null
-        f.coordinator.exportPairingContext { result = it }
+        f.coordinator.exportPairingContext("09".repeat(32), f.scheduler.now() + 120_000) { result = it }
         f.scheduler.drain()
         val stalePrompt = f.auth.prompts.single()
         var cleanup: Result<Unit>? = null
@@ -701,7 +891,7 @@ class VaultCoordinatorTest {
             when (kind) {
                 0 -> f.coordinator.revealPhrase("ef".repeat(32), f.scheduler.now() + 120_000, {}) { result = it }
                 1 -> f.coordinator.finishSigning(ByteArray(128), f.scheduler.now() + 120_000) { result = it }
-                else -> f.coordinator.exportAccount { result = it }
+                else -> f.coordinator.exportAccount("01".repeat(32), f.scheduler.now() + 120_000) { result = it }
             }
             f.scheduler.drain()
             assertEquals(VaultFailureCode.CANCELLED, (result!!.exceptionOrNull() as VaultFailure).code)
@@ -730,7 +920,7 @@ class VaultCoordinatorTest {
 
     @Test fun rejectedProtectedReadCleanupDoesNotPublishItsPrivateOutput() {
         val f = fixture(); f.existingVault()
-        f.coordinator.exportAccount { f.results.add(it) }
+        f.coordinator.exportAccount("01".repeat(32), f.scheduler.now() + 120_000) { f.results.add(it) }
         f.scheduler.drain()
         f.auth.prompts.last().let { it.success(it.cipher) }
         f.scheduler.workerOne()
@@ -805,7 +995,7 @@ class VaultCoordinatorTest {
         var closed = false
         f.coordinator.closePhrase(phraseId) { closed = true }
         var rejected: Result<ByteArray?>? = null
-        f.coordinator.exportAccount { rejected = it }
+        f.coordinator.exportAccount("01".repeat(32), f.scheduler.now() + 120_000) { rejected = it }
         assertEquals(VaultFailureCode.BUSY, (rejected!!.exceptionOrNull() as VaultFailure).code)
         assertFalse(closed)
         f.scheduler.drain()
@@ -871,7 +1061,7 @@ class VaultCoordinatorTest {
         assertEquals(1, f.sessions.cancelledAddressHandles.size)
         assertTrue(f.coordinator.isBusy)
         f.coordinator.closePhrase(other) {}; f.scheduler.drain()
-        f.coordinator.exportAccount {}
+        f.coordinator.exportAccount("01".repeat(32), f.scheduler.now() + 120_000) {}
         f.scheduler.drain()
         f.coordinator.closePhrase(other) { assertTrue(it.isSuccess) }
         assertTrue(f.coordinator.isBusy)
@@ -918,7 +1108,7 @@ class VaultCoordinatorTest {
         assertTrue(f.native.phrasePackets.single().all { it == 0.toByte() })
         assertEquals(0, f.sessions.resets)
         var rejected: Result<ByteArray?>? = null
-        f.coordinator.exportAccount { rejected = it }
+        f.coordinator.exportAccount("01".repeat(32), f.scheduler.now() + 120_000) { rejected = it }
         assertEquals(VaultFailureCode.STORAGE, (rejected!!.exceptionOrNull() as VaultFailure).code)
     }
 
@@ -1858,7 +2048,7 @@ class VaultCoordinatorTest {
         f.scheduler.drain()
         assertEquals(VaultFailureCode.STORAGE, f.failure())
         var next: Result<ByteArray?>? = null
-        f.coordinator.exportAccount { next = it }
+        f.coordinator.exportAccount("01".repeat(32), f.scheduler.now() + 120_000) { next = it }
         assertEquals(VaultFailureCode.STORAGE, (next!!.exceptionOrNull() as VaultFailure).code)
         assertEquals(1, f.auth.prompts.size)
     }
@@ -1878,7 +2068,7 @@ class VaultCoordinatorTest {
     @Test fun exportDisplayIsOwnedAndErasedOnPauseWithoutAnotherCompletion() {
         val f = fixture()
         f.existingVault()
-        f.coordinator.exportAccount { f.results.add(it) }
+        f.coordinator.exportAccount("01".repeat(32), f.scheduler.now() + 120_000) { f.results.add(it) }
         f.scheduler.drain()
         f.success()
         val displayed = f.results.single().getOrThrow()!!
@@ -1953,7 +2143,7 @@ class VaultCoordinatorTest {
             f.scheduler.drain()
             assertEquals(VaultFailureCode.STORAGE, (cleanup!!.exceptionOrNull() as VaultFailure).code)
             assertTrue(f.coordinator.hasCleanupFault)
-            f.coordinator.exportAccount { f.results.add(it) }
+            f.coordinator.exportAccount("01".repeat(32), f.scheduler.now() + 120_000) { f.results.add(it) }
             assertEquals(VaultFailureCode.STORAGE, (f.results.last().exceptionOrNull() as VaultFailure).code)
             assertEquals(0, f.sessions.resets)
         }
@@ -2249,7 +2439,7 @@ class VaultCoordinatorTest {
         f.coordinator.cancel()
         f.scheduler.drain()
         assertEquals(VaultFailureCode.STORAGE, f.failure())
-        f.coordinator.exportAccount { f.results.add(it) }
+        f.coordinator.exportAccount("01".repeat(32), f.scheduler.now() + 120_000) { f.results.add(it) }
         assertEquals(VaultFailureCode.STORAGE, (f.results.last().exceptionOrNull() as VaultFailure).code)
     }
 
@@ -2280,7 +2470,7 @@ class VaultCoordinatorTest {
         assertEquals(VaultFailureCode.STORAGE, (discarded!!.exceptionOrNull() as VaultFailure).code)
         assertNull(f.results.single().getOrThrow())
         assertEquals(1, f.results.size)
-        f.coordinator.exportAccount { f.results.add(it) }
+        f.coordinator.exportAccount("01".repeat(32), f.scheduler.now() + 120_000) { f.results.add(it) }
         assertEquals(VaultFailureCode.STORAGE, (f.results.last().exceptionOrNull() as VaultFailure).code)
     }
 
@@ -2308,7 +2498,7 @@ class VaultCoordinatorTest {
         f.coordinator.finishSigning(ByteArray(128), f.scheduler.now() + 120_000) { f.results.add(it.map { null }) }
         assertEquals(VaultFailureCode.STORAGE, f.failure())
         assertTrue(f.sessions.hiddenOwner)
-        f.coordinator.exportAccount { f.results.add(it) }
+        f.coordinator.exportAccount("01".repeat(32), f.scheduler.now() + 120_000) { f.results.add(it) }
         assertEquals(VaultFailureCode.STORAGE, (f.results.last().exceptionOrNull() as VaultFailure).code)
         assertEquals(1, f.sessions.begins)
         assertEquals(0, f.sessions.resets)
@@ -2468,7 +2658,7 @@ class VaultCoordinatorTest {
         assertTrue(terminal.isEmpty())
         assertTrue(f.coordinator.isBusy)
         var rejected: Result<ByteArray?>? = null
-        f.coordinator.exportAccount { rejected = it }
+        f.coordinator.exportAccount("01".repeat(32), f.scheduler.now() + 120_000) { rejected = it }
         assertEquals(VaultFailureCode.BUSY, (rejected!!.exceptionOrNull() as VaultFailure).code)
         f.scheduler.drain()
         assertTrue(terminal.single().isSuccess)
@@ -2498,7 +2688,7 @@ class VaultCoordinatorTest {
         assertEquals(VaultFailureCode.STORAGE, (terminal.single().exceptionOrNull() as VaultFailure).code)
         assertTrue(f.coordinator.hasCleanupFault)
         assertTrue(f.auth.prompts.isEmpty())
-        f.coordinator.exportAccount { f.results.add(it) }
+        f.coordinator.exportAccount("01".repeat(32), f.scheduler.now() + 120_000) { f.results.add(it) }
         assertEquals(VaultFailureCode.STORAGE, f.failure())
     }
 
@@ -2520,7 +2710,7 @@ class VaultCoordinatorTest {
         assertTrue(f.coordinator.hasCleanupFault)
         assertEquals(0, f.native.confirmations)
         assertNull(f.keys.current)
-        f.coordinator.exportAccount { f.results.add(it) }
+        f.coordinator.exportAccount("01".repeat(32), f.scheduler.now() + 120_000) { f.results.add(it) }
         assertEquals(VaultFailureCode.STORAGE, f.failure())
     }
 }

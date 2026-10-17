@@ -1428,10 +1428,10 @@ final class NativeBridge {
     cameraAdmissions.invalidate()?()
     let cleared = rustAdmission.transition {
       NotificationCenter.default.post(name: Self.custodyAdmission, object: nil)
-      return root.isCurrent && IOSNativeOwner.reset()
+      return root.isCurrent
     }
     guard cleared else { recoveryAdmission.latchFault(); failed(.storage); return }
-    vault.withStorageOwner(root) { vault.exportAccount { completion in
+    vault.withStorageOwner(root) { vault.exportAccount(id: id, deadline: deadline) { completion in
       let buffer: IOSVaultDisplayBuffer?
       switch completion {
       case .failure(let failure): failed(failure); return

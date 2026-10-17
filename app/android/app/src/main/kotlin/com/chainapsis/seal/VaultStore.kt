@@ -501,9 +501,7 @@ internal interface VaultNativeAccess {
     fun confirm(token: ByteArray, answers: ByteArray): ByteArray
     fun validate(payload: ByteArray): Int
     fun networkStatus(payload: ByteArray): Int
-    fun export(payload: ByteArray): ByteArray
-    fun exportPairingContext(payload: ByteArray): ByteArray =
-        NativeBridge.vaultExportPairingContext(payload)
+    fun exportFinish(token: ByteArray, payload: ByteBuffer): ByteArray
     fun beginReviewScan(): ByteArray
     fun beginMultipleRecipientReviewScan(): ByteArray
     fun beginIndependentBatchReviewScan(): ByteArray
@@ -530,9 +528,8 @@ internal object DirectVaultNativeAccess : VaultNativeAccess {
     override fun confirm(token: ByteArray, answers: ByteArray) = NativeBridge.vaultConfirm(token, answers)
     override fun validate(payload: ByteArray) = NativeBridge.vaultValidate(payload)
     override fun networkStatus(payload: ByteArray) = NativeBridge.vaultNetworkStatus(payload)
-    override fun export(payload: ByteArray) = NativeBridge.vaultExport(payload)
-    override fun exportPairingContext(payload: ByteArray) =
-        NativeBridge.vaultExportPairingContext(payload)
+    override fun exportFinish(token: ByteArray, payload: ByteBuffer) =
+        NativeBridge.vaultExportFinish(token, payload)
     override fun beginReviewScan() = NativeBridge.vaultBeginReviewScan()
     override fun beginMultipleRecipientReviewScan() = NativeBridge.vaultBeginMultipleRecipientReviewScan()
     override fun beginIndependentBatchReviewScan() = NativeBridge.vaultBeginIndependentBatchReviewScan()
@@ -756,7 +753,6 @@ internal class AndroidVaultStore(
 
     internal enum class ReadPurpose {
         ACCOUNT_EXPORT,
-        PAIRING_CONTEXT_EXPORT,
         SHARED_SPEND_SIGN,
         LINKED_TEX_SIGN,
         TRANSPARENT_OPERATION_SIGN,
@@ -765,9 +761,10 @@ internal class AndroidVaultStore(
         PHRASE_REVEAL,
     }
 
-    fun prepareAccountExport(): Read = prepareRead(ReadPurpose.ACCOUNT_EXPORT)
-
-    fun preparePairingContextExport(): Read = prepareRead(ReadPurpose.PAIRING_CONTEXT_EXPORT)
+    fun prepareAccountExport(token: ByteArray): Read {
+        if (token.size != 32 || token.all { it == 0.toByte() }) throw VaultFailure(VaultFailureCode.NATIVE)
+        return prepareRead(ReadPurpose.ACCOUNT_EXPORT, token)
+    }
 
     fun preparePhraseReveal(handle: ByteArray): Read {
         if (handle.size != 32 || handle.all { it == 0.toByte() }) throw VaultFailure(VaultFailureCode.NATIVE)
@@ -881,9 +878,9 @@ internal class AndroidVaultStore(
                     }
                     lifetime.requireActive(ticket)
                     val result = when (purpose) {
-                        ReadPurpose.ACCOUNT_EXPORT -> nativePayload(native.export(payload))
-                        ReadPurpose.PAIRING_CONTEXT_EXPORT ->
-                            nativePayload(native.exportPairingContext(payload))
+                        ReadPurpose.ACCOUNT_EXPORT -> directSpendPayload(payload) {
+                            nativePayload(native.exportFinish(lease!!, it), viewingStaleIsUnavailable = true)
+                        }
                         ReadPurpose.SIGN -> nativePayload(native.finish(lease!!, payload), maximumSize = 1536)
                         ReadPurpose.SHARED_SPEND_SIGN -> directSpendPayload(payload) {
                             nativePayload(
@@ -1028,7 +1025,12 @@ internal class AndroidVaultStore(
             AndroidVaultStore(keys, blobs, DirectVaultNativeAccess, expectations, owner, network, pending)
         }
 
-        private fun nativePayload(packet: ByteArray, exactSize: Int? = null, maximumSize: Int = 70 * 1024): ByteArray {
+        private fun nativePayload(
+            packet: ByteArray,
+            exactSize: Int? = null,
+            maximumSize: Int = 70 * 1024,
+            viewingStaleIsUnavailable: Boolean = false,
+        ): ByteArray {
             try {
                 if (packet.size < 4 || packet.size > 4 + maximumSize) throw VaultFailure(VaultFailureCode.NATIVE)
                 when (ByteBuffer.wrap(packet).int) {
@@ -1037,7 +1039,9 @@ internal class AndroidVaultStore(
                     5 -> throw VaultFailure(VaultFailureCode.EXPIRED)
                     11, 12 -> throw VaultFailure(VaultFailureCode.NETWORK_MISMATCH)
                     14 -> throw VaultFailure(VaultFailureCode.UNAVAILABLE)
-                    15 -> throw VaultFailure(VaultFailureCode.CUSTODY_CORRUPT)
+                    15 -> throw VaultFailure(if (viewingStaleIsUnavailable) {
+                        VaultFailureCode.UNAVAILABLE
+                    } else VaultFailureCode.CUSTODY_CORRUPT)
                     else -> throw VaultFailure(VaultFailureCode.NATIVE)
                 }
                 if (packet.size == 4) throw VaultFailure(VaultFailureCode.NATIVE)

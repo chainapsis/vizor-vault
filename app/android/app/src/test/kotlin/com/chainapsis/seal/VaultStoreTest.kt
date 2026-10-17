@@ -11,6 +11,13 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
+private fun ByteBuffer.zeroedDirectBuffer(): Boolean {
+    if (!isDirect) return false
+    val bytes = ByteArray(capacity())
+    duplicate().apply { clear() }.get(bytes)
+    return bytes.all { it == 0.toByte() }
+}
+
 internal fun jvmVaultBlobs(
     path: Path,
     sync: (Path) -> Unit = { java.nio.channels.FileChannel.open(it, java.nio.file.StandardOpenOption.READ).use { channel -> channel.force(true) } },
@@ -212,6 +219,9 @@ internal class SyntheticVaultNative : VaultNativeAccess {
     var pairingExports = 0
     val pairingExportPackets = mutableListOf<ByteArray>()
     var pairingExportStatus = 0
+    var exportBuffersWereDirect = true
+    val exportBuffers = mutableListOf<ByteBuffer>()
+    val exportTokenReferences = mutableListOf<ByteArray>()
     var signingStatus = 0
     var validationStatus: Int? = null
     var signatures = 0
@@ -265,16 +275,23 @@ internal class SyntheticVaultNative : VaultNativeAccess {
         secretReferences.add(payload)
         return networkStatus
     }
-    override fun export(payload: ByteArray): ByteArray {
-        exports++
-        afterExport?.invoke()
-        return packet(byteArrayOf(0xa1.toByte(), 0x01), exportStatus).also(exportPackets::add)
-    }
-    override fun exportPairingContext(payload: ByteArray): ByteArray {
-        pairingExports++
-        secretReferences.add(payload)
-        return packet(byteArrayOf(0xa1.toByte(), 0x09), pairingExportStatus)
-            .also(pairingExportPackets::add)
+    override fun exportFinish(token: ByteArray, payload: ByteBuffer): ByteArray {
+        exportBuffersWereDirect = exportBuffersWereDirect && payload.isDirect
+        val protected = ByteArray(payload.remaining()).also(payload::get)
+        secretReferences.add(protected)
+        exportBuffers.add(payload)
+        exportTokenReferences.add(token)
+        return try {
+            afterExport?.invoke()
+            if (token.firstOrNull() == 9.toByte()) {
+                pairingExports++
+                packet(byteArrayOf(0xa1.toByte(), 0x09), pairingExportStatus)
+                    .also(pairingExportPackets::add)
+            } else {
+                exports++
+                packet(byteArrayOf(0xa1.toByte(), 0x01), exportStatus).also(exportPackets::add)
+            }
+        } finally { protected.fill(0) }
     }
     override fun validateAddressCandidate(address: ByteArray) = if (address.contentEquals(syntheticReceiveAddress())) 0 else 1
     override fun verifyAddress(handle: ByteArray, address: ByteArray): ByteArray {
@@ -411,7 +428,7 @@ class VaultStoreTest {
             f.create()
             f.native.validationStatus = status
             val reads = listOf<() -> AndroidVaultStore.Read>(
-                { f.store.prepareAccountExport() },
+                { f.store.prepareAccountExport(ByteArray(32) { 1 }) },
                 { f.store.preparePhraseReveal(ByteArray(32) { 7 }) },
                 { f.store.prepareSigning(ByteArray(32) { 7 }) },
             )
@@ -437,7 +454,7 @@ class VaultStoreTest {
             f.create()
             f.native.networkStatus = status
             val reads = listOf<() -> AndroidVaultStore.Read>(
-                { f.store.prepareAccountExport() },
+                { f.store.prepareAccountExport(ByteArray(32) { 1 }) },
                 { f.store.prepareSigning(ByteArray(32) { 7 }) },
             )
             for (prepare in reads) {
@@ -485,7 +502,7 @@ class VaultStoreTest {
             assertEquals(0, native.networkChecks)
             assertArrayEquals(record, blobs.record)
             assertEquals(form, expectations.form)
-            fails(VaultFailureCode.NETWORK_MISMATCH) { store.prepareAccountExport() }
+            fails(VaultFailureCode.NETWORK_MISMATCH) { store.prepareAccountExport(ByteArray(32) { 1 }) }
             assertEquals(0, native.exports)
             blobs.record.fill(0)
             record.fill(0)
@@ -521,10 +538,25 @@ class VaultStoreTest {
             val f = fixture()
             f.create()
             f.native.exportStatus = status
-            f.store.prepareAccountExport().use { read ->
+            f.store.prepareAccountExport(ByteArray(32) { 1 }).use { read ->
                 fails(VaultFailureCode.NETWORK_MISMATCH) { read.finish(read.cipher, f.lifetime, f.ticket) }
             }
             assertEquals(0, f.keys.deleted)
+        }
+    }
+
+    @Test fun selectedViewingContextUnavailableOrStaleIsNotClassifiedAsCustodyCorruption() {
+        for (status in listOf(14, 15)) {
+            val f = fixture()
+            f.create()
+            f.native.exportStatus = status
+            f.store.prepareAccountExport(ByteArray(32) { 1 }).use { read ->
+                fails(VaultFailureCode.UNAVAILABLE) { read.finish(read.cipher, f.lifetime, f.ticket) }
+            }
+            assertEquals(1, f.native.exports)
+            assertEquals(0, f.keys.deleted)
+            assertTrue(f.blobs.contains())
+            assertTrue(f.native.secretReferences.all { it.all { byte -> byte == 0.toByte() } })
         }
     }
 
@@ -533,7 +565,7 @@ class VaultStoreTest {
         f.create()
         val references = f.native.secretReferences.size
         f.expectations.readFailure = VaultFailureCode.NETWORK_MISMATCH
-        fails(VaultFailureCode.NETWORK_MISMATCH) { f.store.prepareAccountExport() }
+        fails(VaultFailureCode.NETWORK_MISMATCH) { f.store.prepareAccountExport(ByteArray(32) { 1 }) }
         fails(VaultFailureCode.NETWORK_MISMATCH) { f.store.preparePhraseReveal(ByteArray(32) { 7 }) }
         fails(VaultFailureCode.NETWORK_MISMATCH) { f.store.prepareSigning(ByteArray(32) { 7 }) }
         fails(VaultFailureCode.NETWORK_MISMATCH) { f.store.prepareCreation(AndroidVaultProfile.STRONGBOX) }
@@ -567,13 +599,13 @@ class VaultStoreTest {
         }
         val native = SyntheticVaultNative()
         val testnet = AndroidVaultStore(keys, blobs, native, expectations, AndroidVaultStorageGate().reserveOwner(), VaultNetwork.TESTNET)
-        testnet.prepareAccountExport().use { read ->
+        testnet.prepareAccountExport(ByteArray(32) { 1 }).use { read ->
             fails(VaultFailureCode.CUSTODY_CORRUPT) { read.finish(read.cipher, lifetime, ticket) }
         }
         assertEquals(0, native.exports)
         val same = SyntheticVaultNative()
         AndroidVaultStore(keys, blobs, same, expectations, AndroidVaultStorageGate().reserveOwner(), VaultNetwork.MAINNET)
-            .prepareAccountExport().use { read -> read.finish(read.cipher, lifetime, ticket).fill(0) }
+            .prepareAccountExport(ByteArray(32) { 1 }).use { read -> read.finish(read.cipher, lifetime, ticket).fill(0) }
         assertEquals(1, same.exports)
     }
 
@@ -581,7 +613,7 @@ class VaultStoreTest {
         val f = fixture()
         f.create()
         f.native.exportStatus = 1
-        f.store.prepareAccountExport().use { read ->
+        f.store.prepareAccountExport(ByteArray(32) { 1 }).use { read ->
             fails(VaultFailureCode.NATIVE) { read.finish(read.cipher, f.lifetime, f.ticket) }
         }
         f.native.signingStatus = 1
@@ -605,7 +637,7 @@ class VaultStoreTest {
             assertNotNull(f.keys.current)
             assertEquals(0, f.keys.deleted)
             fails(VaultFailureCode.ALREADY_EXISTS) { f.store.prepareCreation(AndroidVaultProfile.TEE) }
-            if (!afterWrite) fails(VaultFailureCode.CUSTODY_MISSING) { f.store.prepareAccountExport() }
+            if (!afterWrite) fails(VaultFailureCode.CUSTODY_MISSING) { f.store.prepareAccountExport(ByteArray(32) { 1 }) }
             assertEquals(0, f.native.exports)
         }
     }
@@ -616,14 +648,14 @@ class VaultStoreTest {
         val original = f.blobs.read()
         for (code in listOf(VaultFailureCode.CORRUPT, VaultFailureCode.UNAVAILABLE)) {
             f.expectations.readFailure = code
-            fails(if (code == VaultFailureCode.CORRUPT) VaultFailureCode.CUSTODY_CORRUPT else code) { f.store.prepareAccountExport() }
+            fails(if (code == VaultFailureCode.CORRUPT) VaultFailureCode.CUSTODY_CORRUPT else code) { f.store.prepareAccountExport(ByteArray(32) { 1 }) }
             fails(code) { f.store.prepareCreation(AndroidVaultProfile.STRONGBOX) }
         }
         f.expectations.readFailure = null
         f.expectations.profile = AndroidVaultProfile.TEE
-        fails(VaultFailureCode.CUSTODY_CORRUPT) { f.store.prepareAccountExport() }
+        fails(VaultFailureCode.CUSTODY_CORRUPT) { f.store.prepareAccountExport(ByteArray(32) { 1 }) }
         f.expectations.profile = AndroidVaultProfile.STRONGBOX
-        f.store.prepareAccountExport().use { read ->
+        f.store.prepareAccountExport(ByteArray(32) { 1 }).use { read ->
             f.expectations.profile = null
             fails(VaultFailureCode.CUSTODY_CORRUPT) { read.finish(read.cipher, f.lifetime, f.ticket) }
         }
@@ -660,7 +692,7 @@ class VaultStoreTest {
         val record = f.blobs.read()
         assertEquals(VaultEnvelope.BYTES, record.size)
         assertFalse(record.asList().windowed(80).any { it == f.native.expected.asList() })
-        f.store.prepareAccountExport().use { read ->
+        f.store.prepareAccountExport(ByteArray(32) { 1 }).use { read ->
             assertArrayEquals(byteArrayOf(0xa1.toByte(), 0x01), read.finish(read.cipher, f.lifetime, f.ticket))
             fails(VaultFailureCode.CANCELLED) { read.finish(read.cipher, f.lifetime, f.ticket) }
         }
@@ -670,6 +702,9 @@ class VaultStoreTest {
         }
         assertEquals(1, f.native.exports)
         assertEquals(1, f.native.signatures)
+        assertTrue(f.native.exportBuffersWereDirect)
+        assertTrue(f.native.exportBuffers.single().zeroedDirectBuffer())
+        assertTrue(f.native.exportTokenReferences.single().all { it == 0.toByte() })
         assertTrue(f.native.secretReferences.all { bytes -> bytes.all { it == 0.toByte() } })
         assertTrue(lease.all { it == 9.toByte() })
         assertEquals(0, f.keys.deleted)
@@ -678,7 +713,7 @@ class VaultStoreTest {
     @Test fun pairingContextExportUsesItsOwnProtectedPurposeAndWipesPlaintext() {
         val f = fixture()
         f.create()
-        f.store.preparePairingContextExport().use { read ->
+        f.store.prepareAccountExport(ByteArray(32) { 9 }).use { read ->
             assertArrayEquals(
                 byteArrayOf(0xa1.toByte(), 0x09),
                 read.finish(read.cipher, f.lifetime, f.ticket),
@@ -689,6 +724,9 @@ class VaultStoreTest {
         }
         assertEquals(0, f.native.exports)
         assertEquals(1, f.native.pairingExports)
+        assertTrue(f.native.exportBuffersWereDirect)
+        assertTrue(f.native.exportBuffers.single().zeroedDirectBuffer())
+        assertTrue(f.native.exportTokenReferences.single().all { it == 0.toByte() })
         assertTrue(f.native.secretReferences.all { secret -> secret.all { it == 0.toByte() } })
     }
 
@@ -804,7 +842,7 @@ class VaultStoreTest {
         assertArrayEquals(original, f.blobs.read())
         assertEquals(0, f.keys.deleted)
         f.keys.current = null
-        fails(VaultFailureCode.CUSTODY_MISSING) { f.store.prepareAccountExport() }
+        fails(VaultFailureCode.CUSTODY_MISSING) { f.store.prepareAccountExport(ByteArray(32) { 1 }) }
         fails(VaultFailureCode.ALREADY_EXISTS) { f.store.prepareCreation(AndroidVaultProfile.STRONGBOX) }
         val keyOnly = fixture()
         keyOnly.keys.generate(AndroidVaultProfile.STRONGBOX)
@@ -1693,7 +1731,7 @@ class VaultStoreTest {
             // The actual loaded observation must be rechecked on every use.
             f.keys.current = VaultWrappingKey(f.keys.current!!.key, f.keys.observed)
             fails(VaultFailureCode.CUSTODY_CORRUPT) {
-                f.store.prepareAccountExport().use { read -> read.finish(read.cipher, f.lifetime, f.ticket) }
+                f.store.prepareAccountExport(ByteArray(32) { 1 }).use { read -> read.finish(read.cipher, f.lifetime, f.ticket) }
             }
             assertEquals(0, f.native.exports)
             assertEquals(0, f.keys.deleted)
@@ -1707,18 +1745,18 @@ class VaultStoreTest {
         val original = f.blobs.read()
         for (size in listOf(0, VaultEnvelope.BYTES - 1, VaultEnvelope.BYTES + 1)) {
             Files.write(directory.resolve("vault.bin"), ByteArray(size))
-            fails(VaultFailureCode.CUSTODY_CORRUPT) { f.store.prepareAccountExport() }
+            fails(VaultFailureCode.CUSTODY_CORRUPT) { f.store.prepareAccountExport(ByteArray(32) { 1 }) }
         }
         for (index in listOf(0, 8, 9, 10)) {
             val malformed = original.copyOf().also { it[index] = 99 }
             Files.write(directory.resolve("vault.bin"), malformed)
-            fails(VaultFailureCode.CUSTODY_CORRUPT) { f.store.prepareAccountExport() }
+            fails(VaultFailureCode.CUSTODY_CORRUPT) { f.store.prepareAccountExport(ByteArray(32) { 1 }) }
         }
         Files.delete(directory.resolve("vault.bin"))
         val outside = temporary.newFile().toPath()
         Files.write(outside, original)
         Files.createSymbolicLink(directory.resolve("vault.bin"), outside)
-        fails(VaultFailureCode.CUSTODY_CORRUPT) { f.store.prepareAccountExport() }
+        fails(VaultFailureCode.CUSTODY_CORRUPT) { f.store.prepareAccountExport(ByteArray(32) { 1 }) }
         assertEquals(0, f.keys.deleted)
     }
 
@@ -1729,7 +1767,7 @@ class VaultStoreTest {
         assertTrue(f.blobs.contains())
         assertEquals(0, f.keys.deleted)
         fails(VaultFailureCode.ALREADY_EXISTS) { f.store.prepareCreation(AndroidVaultProfile.STRONGBOX) }
-        fails(VaultFailureCode.CUSTODY_MISSING) { f.store.prepareAccountExport() }
+        fails(VaultFailureCode.CUSTODY_MISSING) { f.store.prepareAccountExport(ByteArray(32) { 1 }) }
         assertNull(f.expectations.profile)
         assertEquals(0, f.native.exports)
     }
@@ -1896,12 +1934,12 @@ class VaultStoreTest {
     @Test fun cancelledReadCannotExportAndWrongCipherCannotBeReused() {
         val f = fixture()
         f.create()
-        val cancelled = f.store.prepareAccountExport()
+        val cancelled = f.store.prepareAccountExport(ByteArray(32) { 1 })
         f.lifetime.background()
         fails(VaultFailureCode.CANCELLED) { cancelled.finish(cancelled.cipher, f.lifetime, f.ticket) }
         f.lifetime.resume()
         f.ticket = f.lifetime.reserve()
-        val wrong = f.store.prepareAccountExport()
+        val wrong = f.store.prepareAccountExport(ByteArray(32) { 1 })
         fails(VaultFailureCode.DENIED) { wrong.finish(null, f.lifetime, f.ticket) }
         fails(VaultFailureCode.CANCELLED) { wrong.finish(wrong.cipher, f.lifetime, f.ticket) }
         assertEquals(0, f.native.exports)

@@ -977,12 +977,19 @@ open class MainActivity : FlutterActivity() {
                 result.error("vault_${code.name.lowercase(java.util.Locale.ROOT)}", "Account reveal did not complete.", null)
             }
         }
-        if (!runCatching { rustAdmission.transition { cameraAdmissions.invalidate()?.invoke(); NativeBridge.resetOwner() } }.getOrDefault(false)) {
+        val admitted = runCatching { rustAdmission.transition {
+            cameraAdmissions.invalidate()?.invoke()
+            nativeScope === scope && scope.owner.isCurrent
+        } }.getOrElse {
             recoveryFault = true
             failed(VaultFailureCode.STORAGE)
             return
         }
-        nativeVault.exportPairingContext { completion ->
+        if (!admitted) {
+            failed(VaultFailureCode.CANCELLED)
+            return
+        }
+        nativeVault.exportPairingContext(id, deadline) { completion ->
             val failure = completion.exceptionOrNull()
             if (failure != null) { failed((failure as? VaultFailure)?.code ?: VaultFailureCode.NATIVE); return@exportPairingContext }
             if (accountRevealId != id) { failed(VaultFailureCode.CANCELLED); return@exportPairingContext }

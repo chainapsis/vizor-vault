@@ -133,7 +133,7 @@ struct ViewingOwner {
     pending_hidden: Option<PendingHiddenContext>,
     active_hidden: Option<ActiveHiddenContext>,
     closing_hidden: Option<ClosingHiddenContext>,
-    base_export_claims: usize,
+    export_worker_claims: usize,
 }
 
 #[derive(Clone)]
@@ -149,6 +149,7 @@ pub(super) enum SelectedAuthorizationClaim {
     },
     Passphrase {
         generation: u64,
+        base_identity: Arc<VaultProcessViewingIdentity>,
         identity: Arc<VaultProcessViewingIdentity>,
         authorization: Arc<HiddenAuthorization>,
     },
@@ -156,20 +157,24 @@ pub(super) enum SelectedAuthorizationClaim {
     LegacyTest,
 }
 
-pub(super) struct BaseExportClaim {
-    generation: u64,
-    installed_base: Arc<VaultProcessViewingIdentity>,
-    released: bool,
+pub(super) struct SelectedExportClaim {
+    authorization: Option<SelectedAuthorizationClaim>,
 }
 
-impl Drop for BaseExportClaim {
+impl Drop for SelectedExportClaim {
     fn drop(&mut self) {
-        if self.released {
-            return;
-        }
+        drop(self.authorization.take());
         if let Ok(mut owner) = owner().lock() {
-            owner.base_export_claims = owner.base_export_claims.saturating_sub(1);
+            owner.export_worker_claims = owner.export_worker_claims.saturating_sub(1);
         }
+    }
+}
+
+impl SelectedExportClaim {
+    pub(super) fn authorization(&self) -> &SelectedAuthorizationClaim {
+        self.authorization
+            .as_ref()
+            .expect("selected export claim is live until drop")
     }
 }
 
@@ -196,6 +201,25 @@ impl SelectedAuthorizationClaim {
         }
     }
 
+    pub(super) fn matches_base_identity(&self, identity: &VaultProcessViewingIdentity) -> bool {
+        match self {
+            Self::Base {
+                identity: selected, ..
+            } => selected.matches(identity),
+            Self::Passphrase { base_identity, .. } => base_identity.matches(identity),
+            #[cfg(test)]
+            Self::LegacyTest => true,
+        }
+    }
+
+    pub(super) fn generation(&self) -> u64 {
+        match self {
+            Self::Base { generation, .. } | Self::Passphrase { generation, .. } => *generation,
+            #[cfg(test)]
+            Self::LegacyTest => 0,
+        }
+    }
+
     fn is_current(&self, owner: &ViewingOwner) -> bool {
         match self {
             Self::Base {
@@ -212,11 +236,16 @@ impl SelectedAuthorizationClaim {
             }
             Self::Passphrase {
                 generation,
+                base_identity,
                 identity,
                 authorization,
             } => {
                 owner.generation == *generation
                     && owner.closing_hidden.is_none()
+                    && owner
+                        .base_ready
+                        .as_ref()
+                        .is_some_and(|current| Arc::ptr_eq(current, base_identity))
                     && owner.active_hidden.as_ref().is_some_and(|current| {
                         Arc::ptr_eq(&current.identity, identity)
                             && Arc::ptr_eq(&current.authorization, authorization)
@@ -300,6 +329,11 @@ fn selected_authorization_claim(
     Ok(match owner.active_hidden.as_ref() {
         Some(hidden) => SelectedAuthorizationClaim::Passphrase {
             generation,
+            base_identity: owner
+                .base_ready
+                .as_ref()
+                .cloned()
+                .ok_or(SealNativeStatus::ViewingUnavailable)?,
             identity: Arc::clone(&hidden.identity),
             authorization: Arc::clone(&hidden.authorization),
         },
@@ -314,58 +348,51 @@ fn selected_authorization_claim(
     })
 }
 
+/// Begins a selected operation while atomically moving its authorization into
+/// the single shared session owner. The caller's closure must remain small and
+/// perform no derivation or encoding while either owner lock is held.
+pub(super) fn begin_selected_authorization<T>(
+    begin: impl FnOnce(&mut SessionOwner, SelectedAuthorizationClaim) -> T,
+) -> Result<T, SealNativeStatus> {
+    let viewing = owner().lock().map_err(|_| SealNativeStatus::Internal)?;
+    if selected_identity(&viewing).is_none() {
+        return Err(SealNativeStatus::ViewingUnavailable);
+    }
+    let claim = selected_authorization_claim(&viewing, viewing.generation)?;
+    let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
+    let mut session = session.lock().map_err(|_| SealNativeStatus::Internal)?;
+    Ok(begin(&mut session, claim))
+}
+
 #[cfg(test)]
 fn authorization_claim(generation: u64) -> Result<SelectedAuthorizationClaim, SealNativeStatus> {
     let owner = owner().lock().map_err(|_| SealNativeStatus::Internal)?;
     selected_authorization_claim(&owner, generation)
 }
 
-/// Base-only exports must not reveal the retained base account while a hidden
-/// context is selected or still draining.
-pub(super) fn begin_base_export(
-    export_identity: &VaultProcessViewingIdentity,
-) -> Result<BaseExportClaim, SealNativeStatus> {
-    let mut owner = owner().lock().map_err(|_| SealNativeStatus::Internal)?;
-    if owner.active_hidden.is_some() || owner.closing_hidden.is_some() {
+/// Moves one export authorization out of the shared session while atomically
+/// registering the worker drain checked by full viewing invalidation.
+pub(super) fn take_selected_export_authorization<T>(
+    take: impl FnOnce(&mut SessionOwner) -> Result<(SelectedAuthorizationClaim, T), SealNativeStatus>,
+) -> Result<(SelectedExportClaim, T), SealNativeStatus> {
+    let mut viewing = owner().lock().map_err(|_| SealNativeStatus::Internal)?;
+    let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
+    let mut session = session.lock().map_err(|_| SealNativeStatus::Internal)?;
+    if viewing.export_worker_claims == usize::MAX {
+        return Err(SealNativeStatus::ResourceLimit);
+    }
+    let (authorization, value) = take(&mut session)?;
+    if !authorization.is_current(&viewing) {
+        session.state = SessionState::Idle;
         return Err(SealNativeStatus::ViewingStale);
     }
-    let installed_base = owner
-        .base_ready
-        .as_ref()
-        .cloned()
-        .ok_or(SealNativeStatus::ViewingUnavailable)?;
-    if !installed_base.matches(export_identity) {
-        return Err(SealNativeStatus::BindingMismatch);
-    }
-    owner.base_export_claims = owner
-        .base_export_claims
-        .checked_add(1)
-        .ok_or(SealNativeStatus::ResourceLimit)?;
-    Ok(BaseExportClaim {
-        generation: owner.generation,
-        installed_base,
-        released: false,
-    })
-}
-
-pub(super) fn publish_base_export<T>(
-    mut claim: BaseExportClaim,
-    publish: impl FnOnce() -> T,
-) -> Result<T, SealNativeStatus> {
-    let mut owner = owner().lock().map_err(|_| SealNativeStatus::Internal)?;
-    let current = owner.generation == claim.generation
-        && owner.active_hidden.is_none()
-        && owner.closing_hidden.is_none()
-        && owner
-            .base_ready
-            .as_ref()
-            .is_some_and(|current| Arc::ptr_eq(current, &claim.installed_base));
-    owner.base_export_claims = owner.base_export_claims.saturating_sub(1);
-    claim.released = true;
-    if !current {
-        return Err(SealNativeStatus::ViewingStale);
-    }
-    Ok(publish())
+    viewing.export_worker_claims += 1;
+    Ok((
+        SelectedExportClaim {
+            authorization: Some(authorization),
+        },
+        value,
+    ))
 }
 
 /// The only nested lock order is ViewingOwner then SessionOwner. Validation
@@ -873,7 +900,7 @@ pub extern "C" fn seal_passphrase_context_commit(context: SealNativeToken) -> Se
         {
             return Err(SealNativeStatus::Pending);
         }
-        if owner.base_export_claims != 0 {
+        if owner.export_worker_claims != 0 {
             return Err(SealNativeStatus::Pending);
         }
         if owner.base_ready.is_none() {
@@ -1071,6 +1098,9 @@ pub extern "C" fn seal_viewing_invalidate() -> SealNativeStatus {
         }
         let mut session = session.lock().map_err(|_| SealNativeStatus::Internal)?;
         session.state = SessionState::Idle;
+        if owner.export_worker_claims != 0 {
+            return Ok(SealNativeStatus::Pending);
+        }
         if owner
             .closing_hidden
             .as_ref()
@@ -1625,69 +1655,6 @@ mod tests {
     }
 
     #[test]
-    fn base_export_publication_linearizes_before_hidden_commit() {
-        let _guard = crate::global_c_abi_test_guard();
-        let payload = payload();
-        crate::install_viewing_for_test(payload.as_slice());
-        let begun = seal_passphrase_context_begin();
-        assert_eq!(
-            submit(begun.context, b"hidden", b"hidden"),
-            SealNativeStatus::Ok
-        );
-        assert_eq!(
-            unsafe {
-                seal_vault_passphrase_context_prepare(
-                    begun.context,
-                    payload.as_ptr(),
-                    payload.len(),
-                )
-            },
-            SealNativeStatus::Ok
-        );
-
-        let export = begin_base_export(&snapshot().unwrap().identity).unwrap();
-        assert_eq!(
-            seal_passphrase_context_commit(begun.context),
-            SealNativeStatus::Pending
-        );
-        assert_eq!(publish_base_export(export, || 42).unwrap(), 42);
-        assert_eq!(
-            seal_passphrase_context_commit(begun.context),
-            SealNativeStatus::Ok
-        );
-        assert_eq!(
-            begin_base_export(&snapshot().unwrap().identity).err(),
-            Some(SealNativeStatus::ViewingStale)
-        );
-    }
-
-    #[test]
-    fn base_export_requires_ready_and_cannot_cross_full_invalidation() {
-        let _guard = crate::global_c_abi_test_guard();
-        let payload = payload();
-        let rejected = unsafe { crate::seal_vault_export(payload.as_ptr(), payload.len()) };
-        assert_eq!(rejected.status, SealNativeStatus::ViewingUnavailable);
-        assert!(rejected.response.data.is_null());
-        assert_eq!(rejected.response.len, 0);
-
-        crate::install_viewing_for_test(payload.as_slice());
-        let identity = snapshot().unwrap().identity;
-        assert_eq!(seal_viewing_invalidate(), SealNativeStatus::Ok);
-        assert_eq!(
-            begin_base_export(&identity).err(),
-            Some(SealNativeStatus::ViewingUnavailable)
-        );
-
-        crate::install_viewing_for_test(payload.as_slice());
-        let claim = begin_base_export(&snapshot().unwrap().identity).unwrap();
-        assert_eq!(seal_viewing_invalidate(), SealNativeStatus::Ok);
-        assert_eq!(
-            publish_base_export(claim, || 42).err(),
-            Some(SealNativeStatus::ViewingStale)
-        );
-    }
-
-    #[test]
     fn pending_prepare_claim_must_drain_before_cancel_expiry_or_invalidation_complete() {
         let _guard = crate::global_c_abi_test_guard();
         let payload = payload();
@@ -1841,39 +1808,6 @@ mod tests {
         );
         assert_eq!(
             seal_passphrase_context_cancel(replacement.context),
-            SealNativeStatus::Ok
-        );
-    }
-
-    #[test]
-    fn base_only_export_paths_return_no_bytes_while_hidden_or_closing() {
-        let _guard = crate::global_c_abi_test_guard();
-        let payload = payload();
-        crate::install_viewing_for_test(payload.as_slice());
-        open_hidden(payload.as_slice(), b"hidden", b"hidden");
-
-        let assert_rejected = |result: SealNativeFinishResult| {
-            assert_eq!(result.status, SealNativeStatus::ViewingStale);
-            assert!(result.response.data.is_null());
-            assert_eq!(result.response.len, 0);
-        };
-        assert_rejected(unsafe { crate::seal_vault_export(payload.as_ptr(), payload.len()) });
-        assert_rejected(unsafe {
-            crate::seal_vault_export_tex_account_extension(payload.as_ptr(), payload.len())
-        });
-        assert_rejected(unsafe {
-            crate::seal_vault_export_pairing_context(payload.as_ptr(), payload.len())
-        });
-
-        let claim = authorization_claim(snapshot().unwrap().generation).unwrap();
-        let closing = seal_passphrase_context_close_begin();
-        assert_eq!(closing.status, SealNativeStatus::Ok);
-        assert_rejected(unsafe {
-            crate::seal_vault_export_pairing_context(payload.as_ptr(), payload.len())
-        });
-        drop(claim);
-        assert_eq!(
-            seal_passphrase_context_close_commit(closing.close),
             SealNativeStatus::Ok
         );
     }

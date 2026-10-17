@@ -2315,8 +2315,7 @@ mod tests {
         let payload = material.protected_payload().unwrap();
         let historical = material.account_export().unwrap();
         crate::install_viewing_for_test(payload.as_slice());
-        let exported =
-            unsafe { seal_vault_export_pairing_context(payload.as_ptr(), payload.len()) };
+        let exported = crate::export_api::export_for_test(9, payload.as_slice());
         assert_eq!(exported.status, SealNativeStatus::Ok);
         let bytes = unsafe {
             std::slice::from_raw_parts(exported.response.data, exported.response.len).to_vec()

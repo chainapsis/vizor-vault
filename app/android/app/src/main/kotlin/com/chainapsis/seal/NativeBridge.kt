@@ -49,8 +49,9 @@ internal object NativeBridge {
     external fun vaultChallenge(token: ByteArray): ByteArray
     external fun vaultConfirm(token: ByteArray, answers: ByteArray): ByteArray
     external fun vaultAbort(token: ByteArray): Int
-    external fun vaultExport(authenticated: ByteArray): ByteArray
-    external fun vaultExportPairingContext(authenticated: ByteArray): ByteArray
+    external fun vaultExportBegin(kind: Int, intent: ByteArray): ByteArray
+    external fun vaultExportFinish(token: ByteArray, authenticated: ByteBuffer): ByteArray
+    external fun vaultExportCancel(token: ByteArray): Int
     external fun vaultRenderPairingContext(pairing: ByteArray): ByteArray
     external fun vaultBeginReviewScan(): ByteArray
     external fun vaultBeginMultipleRecipientReviewScan(): ByteArray

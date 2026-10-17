@@ -153,8 +153,16 @@ def main():
     library.seal_vault_confirm.restype = FinishResult
     library.seal_vault_abort.argtypes = [Token]
     library.seal_vault_abort.restype = ctypes.c_uint32
-    library.seal_vault_export.argtypes = [ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t]
-    library.seal_vault_export.restype = FinishResult
+    library.seal_vault_export_begin.argtypes = [
+        ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t,
+    ]
+    library.seal_vault_export_begin.restype = LeaseResult
+    library.seal_vault_export_finish.argtypes = [
+        Token, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t,
+    ]
+    library.seal_vault_export_finish.restype = FinishResult
+    library.seal_vault_export_cancel.argtypes = [Token]
+    library.seal_vault_export_cancel.restype = ctypes.c_uint32
     library.seal_vault_validate.argtypes = [ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t]
     library.seal_vault_validate.restype = ctypes.c_uint32
     library.seal_viewing_install_begin.argtypes = []
@@ -290,7 +298,27 @@ def main():
         assert secret_call(library.seal_vault_validate, (payload + bytes(81))[:length]) == 1
     historical_export = (fixture / "account-export.cbor").read_bytes()
     expected_mobile_export = shared_capability_export(historical_export)
-    export_status, mobile_export = take(secret_call(library.seal_vault_export, payload))
+    export_intent = bytes([0xA5]) * 32
+    unavailable_export = secret_call(library.seal_vault_export_begin, export_intent, 1)
+    assert unavailable_export.status == 14 and bytes(unavailable_export.lease.bytes) == bytes(32)
+    export_viewing = library.seal_viewing_install_begin()
+    assert export_viewing.status == 0
+    assert prepare_viewing(export_viewing.install, payload) == 0
+    assert library.seal_viewing_install_commit(export_viewing.install) == 0
+
+    def export_once(data):
+        reserved = secret_call(library.seal_vault_export_begin, export_intent, 1)
+        assert reserved.status == 0 and bytes(reserved.lease.bytes) != bytes(32)
+        try:
+            result = take(secret_call(library.seal_vault_export_finish, data, reserved.lease))
+            assert take(secret_call(
+                library.seal_vault_export_finish, data, reserved.lease,
+            )) == (6, b"")
+            return result
+        finally:
+            assert library.seal_vault_export_cancel(reserved.lease) in (0, 5, 6)
+
+    export_status, mobile_export = export_once(payload)
     assert export_status == 0 and mobile_export == expected_mobile_export
     historical_fields, _ = decode_account_export(historical_export)
     mobile_fields, _ = decode_account_export(mobile_export)
@@ -301,8 +329,9 @@ def main():
         corrupted = bytearray(payload)
         corrupted[index] ^= 1
         assert secret_call(library.seal_vault_validate, corrupted) == 1
-        assert take(secret_call(library.seal_vault_export, corrupted)) == (1, b"")
+        assert export_once(corrupted) == (1, b"")
         corrupted[:] = bytes(len(corrupted))
+    assert library.seal_viewing_invalidate() == 0
     draft = secret_call(library.seal_vault_restore, word_bytes).lease
     assert take(secret_call(library.seal_vault_confirm, bytes([7, 255])*3, draft)) == (1, b"")
     assert take(library.seal_vault_words(draft)) == (6, b"")

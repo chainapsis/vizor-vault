@@ -187,21 +187,19 @@ SealNativeFinishResult seal_vault_challenge(SealNativeToken token); /* 3 positio
 SealNativeFinishResult seal_vault_confirm(SealNativeToken token,
                                         const uint8_t *input, size_t len);
 uint32_t seal_vault_abort(SealNativeToken token);
-/* Explicit viewing-key disclosure after protected retrieval; canonical CBOR.
- * The native caller supplies exactly 80 bytes and clears its own plaintext. */
-/* Export, viewing installation and signing accept only a record encoded for
- * this build's network; there is no in-memory conversion. Review and address
- * verification consume the resulting viewing identity without protected bytes.
- * A foreign record returns 11 or 12 and, for signing, ends the exact lease. */
-SealNativeFinishResult seal_vault_export(const uint8_t *input, size_t len);
-/* Separate protected reveal; closed Testnet extension, never ordinary pairing. */
-SealNativeFinishResult seal_vault_export_tex_account_extension(
-    const uint8_t *input, size_t len);
+/* Explicit selected-context account disclosure. Kinds are canonical protocol
+ * kinds: 1 account, 6 TEX extension, 9 pairing envelope. Begin binds the kind,
+ * exact 32-byte UI intent, selected viewing generation and one original
+ * 120-second deadline. Finish consumes one fresh 80-byte protected record and
+ * returns canonical CBOR only when the full base family and selected identity
+ * still match. The native caller clears its own protected plaintext. */
+SealNativeLeaseResult seal_vault_export_begin(uint32_t kind,
+    const uint8_t *intent, size_t intent_len);
+SealNativeFinishResult seal_vault_export_finish(SealNativeToken lease,
+    const uint8_t *payload, size_t len);
+uint32_t seal_vault_export_cancel(SealNativeToken lease);
+/* Separate public renderer for a completed kind-6 disclosure. */
 SealNativeDisplayResult seal_vault_render_tex_account_extension(
-    const uint8_t *input, size_t len);
-/* Explicit re-pairing payload: the unchanged account identity plus an
- * authenticated public Sapling review context in canonical kind-9 CBOR. */
-SealNativeFinishResult seal_vault_export_pairing_context(
     const uint8_t *input, size_t len);
 /* Native QR renderer for the exact kind-9 bytes; returns bounded metadata and
  * modules without publishing the pairing CBOR through the Dart channel. */
