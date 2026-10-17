@@ -30,6 +30,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private var sharedSpendPath = false
     private var coldEntryPath = false
     private var nativeAccessibilityPath = false
+    private var nativeAccessibilityTheme = "dark"
     private var appFaultsPath = false
     private var sourcePartBoundaryPath = false
     private var intakeBudgetPath = false
@@ -59,6 +60,9 @@ class RecoveryInstrumentation : Instrumentation() {
         sharedSpendPath = lane == "shared-spend"
         coldEntryPath = lane == "cold-entry"
         nativeAccessibilityPath = lane == "native-accessibility"
+        nativeAccessibilityTheme = arguments?.getString("nativeAccessibilityTheme") ?: "dark"
+        check(nativeAccessibilityTheme in setOf("dark", "light"))
+        check(nativeAccessibilityPath || arguments?.getString("nativeAccessibilityTheme") == null)
         appFaultsPath = lane == "app-faults"
         sourcePartBoundaryPath = lane == "source-part-boundary"
         intakeBudgetPath = lane == "intake-budgets"
@@ -4186,7 +4190,8 @@ class RecoveryInstrumentation : Instrumentation() {
         val windowScale = animationScale(android.provider.Settings.Global.WINDOW_ANIMATION_SCALE)
         val transitionScale = animationScale(android.provider.Settings.Global.TRANSITION_ANIMATION_SCALE)
         val animatorScale = animationScale(android.provider.Settings.Global.ANIMATOR_DURATION_SCALE)
-        check(configuration.fontScale >= 1.99f && dark)
+        val expectedDark = nativeAccessibilityTheme == "dark"
+        check(configuration.fontScale >= 1.99f && dark == expectedDark)
         check(windowScale == 0f && transitionScale == 0f && animatorScale == 0f)
 
         stage = "native accessibility phrase page focus and backward navigation"
@@ -4254,7 +4259,14 @@ class RecoveryInstrumentation : Instrumentation() {
                 .put("schema", "seal.android-native-accessibility.v1")
                 .put("syntheticOnly", true)
                 .put("fontScale", configuration.fontScale.toDouble())
+                .put("requestedTheme", nativeAccessibilityTheme)
                 .put("dark", dark)
+                .put("activityUiMode", configuration.uiMode)
+                .put("activityUiModeNightMask", configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                .put("restoreBackgroundRgb", report.getString("restorePngBackgroundRgb"))
+                .put("confirmBackgroundRgb", report.getString("confirmPngBackgroundRgb"))
+                .put("phraseBackgroundRgb", report.getString("phraseAccessibilityPngBackgroundRgb"))
+                .put("retirementBackgroundRgb", report.getString("retirementAccessibilityPngBackgroundRgb"))
                 .put("windowAnimationScale", windowScale.toDouble())
                 .put("transitionAnimationScale", transitionScale.toDouble())
                 .put("animatorDurationScale", animatorScale.toDouble())
@@ -5184,6 +5196,17 @@ class RecoveryInstrumentation : Instrumentation() {
             view.draw(android.graphics.Canvas(bitmap))
             val output = ByteArrayOutputStream()
             bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)
+            if (nativeAccessibilityPath) {
+                val sampleX = (8 * activity.resources.displayMetrics.density).toInt().coerceIn(0, bitmap.width - 1)
+                val sampleY = (bitmap.height / 2).coerceIn(0, bitmap.height - 1)
+                val sampledRgb = bitmap.getPixel(sampleX, sampleY) and 0x00ffffff
+                val expectedRgb = if (nativeAccessibilityTheme == "dark") 0x151b1d else 0xf8f7f3
+                check(sampledRgb == expectedRgb) {
+                    "Native $nativeAccessibilityTheme overlay background differed for $key: " +
+                        "#%06X".format(java.util.Locale.ROOT, sampledRgb)
+                }
+                report.putString("${key}BackgroundRgb", "#%06X".format(java.util.Locale.ROOT, sampledRgb))
+            }
             bitmap.recycle()
             if (nativeAccessibilityPath) {
                 val file = java.io.File(activity.filesDir, "native-accessibility-$key.png")
