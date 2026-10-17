@@ -106,7 +106,7 @@ class AddressScreen extends StatelessWidget {
                         ),
                         const SizedBox(height: 12),
                         const Text(
-                          'Use the plain address QR for this $kSignerNetwork account. The camera stops before native authentication checks ownership.',
+                          'Use the plain address QR for this $kSignerNetwork account. The camera stops before this phone checks whether the address belongs to your wallet.',
                         ),
                         const SizedBox(height: 24),
                         SizedBox(
