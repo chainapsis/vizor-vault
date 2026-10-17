@@ -1192,56 +1192,14 @@ fn finish_spend(
     lease: SealNativeToken,
     payload: &[u8],
 ) -> Result<Zeroizing<Vec<u8>>, SealNativeStatus> {
-    let material = match vault_api::selected_material(payload) {
-        Ok(material) => material,
-        Err(status) => {
-            let aborted = native_api::with_owner(|owner| abort_authorizing_lease(owner, lease))?;
-            return Err(if aborted == SealNativeStatus::Ok {
-                status
-            } else {
-                aborted
-            });
-        }
-    };
     let generation = native_api::with_owner(|owner| match &owner.state {
         SessionState::SpendAuthorizing(value) if value.operation.matches_lease(&lease.bytes) => {
             Ok(value.viewing_generation)
         }
         _ => Err(SealNativeStatus::InvalidLease),
     })??;
-    let snapshot = viewing_api::snapshot()
-        .map_err(|_| SealNativeStatus::ViewingStale)
-        .and_then(|snapshot| {
-            if snapshot.generation == generation {
-                Ok(snapshot)
-            } else {
-                Err(SealNativeStatus::ViewingStale)
-            }
-        });
-    let snapshot = match snapshot {
-        Ok(snapshot) => snapshot,
-        Err(status) => {
-            let _ = native_api::with_owner(|owner| abort_authorizing_lease(owner, lease));
-            return Err(status);
-        }
-    };
-    let fresh_identity = match material.process_viewing_identity() {
-        Ok(identity) => identity,
-        Err(_) => {
-            let _ = native_api::with_owner(|owner| abort_authorizing_lease(owner, lease));
-            return Err(SealNativeStatus::SigningFailed);
-        }
-    };
-    if !snapshot.identity.matches(&fresh_identity) {
-        let _ = native_api::with_owner(|owner| abort_authorizing_lease(owner, lease));
-        return Err(SealNativeStatus::BindingMismatch);
-    }
-    let (handle, operation) =
-        viewing_api::with_base_publication_fence(generation, |owner, current| {
-            if !current {
-                let _ = abort_authorizing_lease(owner, lease);
-                return Err(SealNativeStatus::ViewingStale);
-            }
+    let (authorization, operation) =
+        viewing_api::take_selected_authorization(generation, |owner| {
             let now = Instant::now();
             if is_expired(&owner.state, now) {
                 owner.state = SessionState::Idle;
@@ -1269,17 +1227,54 @@ fn finish_spend(
                 review_context_commitment: value.review_context_commitment,
             });
             Ok((handle, value.operation))
-        })??;
-    let encoded = match operation {
-        SpendNativeOperation::Legacy(operation) => material
+        })?;
+    let (handle, operation) = operation?;
+    let material = match vault_api::selected_material(payload) {
+        Ok(material) => material,
+        Err(status) => {
+            let _ = native_api::with_owner(|owner| clear_exact_claim(owner, handle));
+            return Err(status);
+        }
+    };
+    let fresh_identity = match authorization.passphrase() {
+        Some(passphrase) => material.process_viewing_identity_with_passphrase(passphrase),
+        None => material.process_viewing_identity(),
+    };
+    let fresh_identity = match fresh_identity {
+        Ok(identity) => identity,
+        Err(_) => {
+            drop(material);
+            let _ = native_api::with_owner(|owner| clear_exact_claim(owner, handle));
+            return Err(SealNativeStatus::SigningFailed);
+        }
+    };
+    if !authorization.matches_identity(&fresh_identity) {
+        drop(material);
+        let _ = native_api::with_owner(|owner| clear_exact_claim(owner, handle));
+        return Err(SealNativeStatus::BindingMismatch);
+    }
+    if !viewing_api::selected_authorization_is_current(&authorization)? {
+        drop(material);
+        let _ = native_api::with_owner(|owner| clear_exact_claim(owner, handle));
+        return Err(SealNativeStatus::ViewingStale);
+    }
+    let response = match (operation, authorization.passphrase()) {
+        (SpendNativeOperation::Legacy(operation), Some(passphrase)) => material
+            .finish_spend_with_passphrase(operation, &lease.bytes, passphrase)
+            .map(Message::SigningResponse),
+        (SpendNativeOperation::Context(operation), Some(passphrase)) => material
+            .finish_context_spend_with_passphrase(operation, &lease.bytes, passphrase)
+            .map(Message::ContextSigningResponse),
+        (SpendNativeOperation::Legacy(operation), None) => material
             .finish_spend(operation, &lease.bytes)
             .map(Message::SigningResponse),
-        SpendNativeOperation::Context(operation) => material
+        (SpendNativeOperation::Context(operation), None) => material
             .finish_context_spend(operation, &lease.bytes)
             .map(Message::ContextSigningResponse),
     }
-    .map_err(|_| SealNativeStatus::SigningFailed)
-    .and_then(|message| {
+    .map_err(|_| SealNativeStatus::SigningFailed);
+    drop(material);
+    let encoded = response.and_then(|message| {
         message
             .encode()
             .map(Zeroizing::new)
@@ -1296,7 +1291,7 @@ fn finish_spend(
             return Err(status);
         }
     };
-    viewing_api::with_base_publication_fence(generation, |owner, current| {
+    viewing_api::publish_selected_authorization(&authorization, |owner, current| {
         if !current {
             clear_exact_claim(owner, handle);
             return Err(SealNativeStatus::ViewingStale);
@@ -1558,6 +1553,24 @@ mod tests {
         draft.confirm(answers.as_slice()).unwrap()
     }
 
+    fn other_vault_payload() -> Zeroizing<Vec<u8>> {
+        let draft = VaultDraft::generate_for_network(SIGNER_NETWORK).unwrap();
+        let words = draft.word_indices().unwrap();
+        let answers = Zeroizing::new(
+            draft
+                .confirmation_positions()
+                .map(|position| words[position as usize]),
+        );
+        Zeroizing::new(
+            draft
+                .confirm(answers.as_slice())
+                .unwrap()
+                .protected_payload()
+                .unwrap()
+                .to_vec(),
+        )
+    }
+
     fn request() -> seal_protocol::SigningRequest {
         let bytes = match SIGNER_NETWORK {
             NetworkId::Testnet => {
@@ -1571,11 +1584,10 @@ mod tests {
         request
     }
 
-    fn scan_and_review_with_installed_viewing(payload: &[u8]) -> SealSpendReviewResult {
-        crate::install_viewing_for_test(payload);
+    fn scan_and_review_request(request: SigningRequest) -> SealSpendReviewResult {
         let begun = seal_spend_scan_begin();
         let mut scanned = SealNativeStatus::Pending;
-        for fragment in encode_ur_fragments(&Message::SigningRequest(request())).unwrap() {
+        for fragment in encode_ur_fragments(&Message::SigningRequest(request)).unwrap() {
             scanned = unsafe {
                 seal_spend_scan_frame(begun.handle, fragment.as_ptr(), fragment.len()).status
             };
@@ -1590,17 +1602,32 @@ mod tests {
         reviewed
     }
 
-    fn open_empty_hidden_context(payload: &[u8]) -> SealNativeToken {
+    fn scan_and_review_with_installed_viewing(payload: &[u8]) -> SealSpendReviewResult {
+        crate::install_viewing_for_test(payload);
+        scan_and_review_request(request())
+    }
+
+    fn open_hidden_context(payload: &[u8], first: &[u8], confirmation: &[u8]) -> SealNativeToken {
         let begun = crate::seal_passphrase_context_begin();
         assert_eq!(begun.status, SealNativeStatus::Ok);
+        let first_ptr = if first.is_empty() {
+            std::ptr::null()
+        } else {
+            first.as_ptr()
+        };
+        let confirmation_ptr = if confirmation.is_empty() {
+            std::ptr::null()
+        } else {
+            confirmation.as_ptr()
+        };
         assert_eq!(
             unsafe {
                 crate::seal_passphrase_context_submit(
                     begun.context,
-                    std::ptr::null(),
-                    0,
-                    std::ptr::null(),
-                    0,
+                    first_ptr,
+                    first.len(),
+                    confirmation_ptr,
+                    confirmation.len(),
                 )
             },
             SealNativeStatus::Ok
@@ -1623,25 +1650,20 @@ mod tests {
     }
 
     #[test]
-    fn empty_hidden_context_cannot_use_base_spend_finish() {
+    fn empty_hidden_context_uses_selected_spend_finish_and_restores_base() {
         let _process_owner = lock_process_owner_for_test();
         let payload = vault_material().protected_payload().unwrap();
         crate::install_viewing_for_test(payload.as_slice());
-        let hidden = open_empty_hidden_context(payload.as_slice());
+        let hidden = open_hidden_context(payload.as_slice(), b"", b"");
 
         let reviewed = scan_and_review_with_installed_viewing(payload.as_slice());
         let approved = seal_spend_begin(reviewed.binding);
         assert_eq!(approved.status, SealNativeStatus::Ok);
         unsafe { seal_mobile_free(reviewed.review_json) };
-        let rejected =
+        let finished =
             unsafe { seal_vault_spend_finish(approved.lease, payload.as_ptr(), payload.len()) };
-        assert_eq!(rejected.status, SealNativeStatus::ViewingStale);
-        assert!(rejected.response.data.is_null());
-        assert_eq!(rejected.response.len, 0);
-        assert_eq!(
-            seal_spend_status(approved.lease),
-            SealNativeStatus::InvalidLease
-        );
+        assert_eq!(finished.status, SealNativeStatus::Ok);
+        unsafe { seal_mobile_free(finished.response) };
 
         let close = crate::seal_passphrase_context_close_begin();
         assert_eq!(close.status, SealNativeStatus::Ok);
@@ -1659,6 +1681,155 @@ mod tests {
             unsafe { seal_vault_spend_finish(approved.lease, payload.as_ptr(), payload.len()) };
         assert_eq!(finished.status, SealNativeStatus::Ok);
         unsafe { seal_mobile_free(finished.response) };
+    }
+
+    #[test]
+    fn nfkd_hidden_context_signs_and_finalizes_the_original_spend() {
+        let _process_owner = lock_process_owner_for_test();
+        let material = vault_material();
+        let payload = material.protected_payload().unwrap();
+        crate::install_viewing_for_test(payload.as_slice());
+        let context = open_hidden_context(payload.as_slice(), "Café".as_bytes(), b"Cafe\xcc\x81");
+        let passphrase =
+            seal_core::passphrase::NativePassphrase::from_utf8("Café".as_bytes().to_vec().into())
+                .unwrap();
+        let account = material
+            .account_export_with_passphrase(&passphrase)
+            .unwrap();
+        let seed = hex::decode(concat!(
+            "2027607ffd9ff66d6d1eac724af639883bf55433dc21e063afa8678d970e8c8f1",
+            "a6bb0904839814b4ea9dabed4f88f532c92209c2dcde33ce7161d89b2095df1"
+        ))
+        .unwrap();
+        let fixture = seal_test_host::fixture::build_independent_batch_item_for_seed_and_network(
+            &seed,
+            0,
+            true,
+            SIGNER_NETWORK,
+        )
+        .unwrap();
+        assert_eq!(account.canonical_ufvk, fixture.account_ufvk);
+        let request = SigningRequest::new(
+            RequestId::new([0x64; 32]),
+            SIGNER_NETWORK,
+            account.account_commitment,
+            fixture.signer_pczt.clone(),
+        )
+        .unwrap();
+        let reviewed = scan_and_review_request(request.clone());
+        let review_hash = ReviewHash::new(reviewed.binding.review_hash);
+        let approved = seal_spend_begin(reviewed.binding);
+        assert_eq!(approved.status, SealNativeStatus::Ok);
+        unsafe { seal_mobile_free(reviewed.review_json) };
+        let finished =
+            unsafe { seal_vault_spend_finish(approved.lease, payload.as_ptr(), payload.len()) };
+        assert_eq!(finished.status, SealNativeStatus::Ok);
+        let response_wire = unsafe {
+            std::slice::from_raw_parts(finished.response.data, finished.response.len).to_vec()
+        };
+        unsafe { seal_mobile_free(finished.response) };
+        let Message::SigningResponse(response) = Message::decode(&response_wire).unwrap() else {
+            panic!("kind-3 response")
+        };
+        let finalized = seal_test_host::finalization::verify_and_finalize(
+            &fixture.proven_pczt,
+            &request,
+            review_hash,
+            &response,
+        )
+        .unwrap();
+        assert_eq!(finalized.effect_hash, fixture.effect_hash);
+        assert_eq!(finalized.txid, fixture.effect_hash);
+        assert_eq!(seal_spend_abort(approved.lease), SealNativeStatus::Ok);
+
+        let reviewed = scan_and_review_request(request);
+        let approved = seal_spend_begin(reviewed.binding);
+        assert_eq!(approved.status, SealNativeStatus::Ok);
+        unsafe { seal_mobile_free(reviewed.review_json) };
+        let foreign = other_vault_payload();
+        let rejected =
+            unsafe { seal_vault_spend_finish(approved.lease, foreign.as_ptr(), foreign.len()) };
+        assert_eq!(rejected.status, SealNativeStatus::BindingMismatch);
+        assert!(rejected.response.data.is_null());
+        assert_eq!(rejected.response.len, 0);
+        let close = crate::seal_passphrase_context_close_begin();
+        assert_eq!(close.status, SealNativeStatus::Ok);
+        assert_eq!(close.close.bytes, context.bytes);
+        assert_eq!(
+            crate::seal_passphrase_context_close_commit(close.close),
+            SealNativeStatus::Ok
+        );
+    }
+
+    #[test]
+    fn hidden_spend_rejects_a_wrong_fresh_record_without_output() {
+        let _process_owner = lock_process_owner_for_test();
+        let payload = vault_material().protected_payload().unwrap();
+        crate::install_viewing_for_test(payload.as_slice());
+        let context = open_hidden_context(payload.as_slice(), b"", b"");
+        let reviewed = scan_and_review_with_installed_viewing(payload.as_slice());
+        let approved = seal_spend_begin(reviewed.binding);
+        assert_eq!(approved.status, SealNativeStatus::Ok);
+        unsafe { seal_mobile_free(reviewed.review_json) };
+        let foreign = other_vault_payload();
+        let rejected =
+            unsafe { seal_vault_spend_finish(approved.lease, foreign.as_ptr(), foreign.len()) };
+        assert_eq!(rejected.status, SealNativeStatus::BindingMismatch);
+        assert!(rejected.response.data.is_null());
+        assert_eq!(rejected.response.len, 0);
+        assert_eq!(
+            seal_spend_status(approved.lease),
+            SealNativeStatus::InvalidLease
+        );
+        let close = crate::seal_passphrase_context_close_begin();
+        assert_eq!(close.status, SealNativeStatus::Ok);
+        assert_eq!(close.close.bytes, context.bytes);
+        assert_eq!(
+            crate::seal_passphrase_context_close_commit(close.close),
+            SealNativeStatus::Ok
+        );
+    }
+
+    #[test]
+    fn closing_hidden_before_spend_take_retires_only_that_lease() {
+        let _process_owner = lock_process_owner_for_test();
+        let payload = vault_material().protected_payload().unwrap();
+        crate::install_viewing_for_test(payload.as_slice());
+        let context = open_hidden_context(payload.as_slice(), b"", b"");
+        let reviewed = scan_and_review_with_installed_viewing(payload.as_slice());
+        let approved = seal_spend_begin(reviewed.binding);
+        assert_eq!(approved.status, SealNativeStatus::Ok);
+        unsafe { seal_mobile_free(reviewed.review_json) };
+        let close = crate::seal_passphrase_context_close_begin();
+        assert_eq!(close.status, SealNativeStatus::Ok);
+        assert_eq!(close.close.bytes, context.bytes);
+        let rejected =
+            unsafe { seal_vault_spend_finish(approved.lease, payload.as_ptr(), payload.len()) };
+        assert_eq!(rejected.status, SealNativeStatus::InvalidLease);
+        assert!(rejected.response.data.is_null());
+        assert_eq!(rejected.response.len, 0);
+        assert_eq!(
+            crate::seal_passphrase_context_close_commit(close.close),
+            SealNativeStatus::Ok
+        );
+    }
+
+    #[test]
+    fn invalidating_hidden_before_spend_take_returns_no_response() {
+        let _process_owner = lock_process_owner_for_test();
+        let payload = vault_material().protected_payload().unwrap();
+        crate::install_viewing_for_test(payload.as_slice());
+        open_hidden_context(payload.as_slice(), b"", b"");
+        let reviewed = scan_and_review_with_installed_viewing(payload.as_slice());
+        let approved = seal_spend_begin(reviewed.binding);
+        assert_eq!(approved.status, SealNativeStatus::Ok);
+        unsafe { seal_mobile_free(reviewed.review_json) };
+        assert_eq!(seal_viewing_invalidate(), SealNativeStatus::Ok);
+        let rejected =
+            unsafe { seal_vault_spend_finish(approved.lease, payload.as_ptr(), payload.len()) };
+        assert_eq!(rejected.status, SealNativeStatus::InvalidLease);
+        assert!(rejected.response.data.is_null());
+        assert_eq!(rejected.response.len, 0);
     }
 
     #[test]

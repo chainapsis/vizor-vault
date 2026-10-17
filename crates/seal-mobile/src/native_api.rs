@@ -864,12 +864,21 @@ pub extern "C" fn seal_native_cancel_handle(handle: SealNativeToken) -> SealNati
 fn finish_authenticated(
     owner: &Mutex<SessionOwner>,
     lease: SealNativeToken,
-    mut authenticated: Zeroizing<Vec<u8>>,
+    authenticated: Zeroizing<Vec<u8>>,
 ) -> Result<Zeroizing<Vec<u8>>, SealNativeStatus> {
     let generation = owner
         .lock()
         .map_err(|_| SealNativeStatus::Internal)?
         .native_viewing_generation(lease, Instant::now())?;
+    let (authorization, operation) =
+        viewing_api::take_selected_authorization_for(owner, generation, |owner| {
+            owner.take_native_operation(lease, Instant::now())
+        })?;
+    // This local is declared after the authorization claim so every later
+    // early return erases the Rust-owned protected record before releasing the
+    // selected hidden authorization it was checked against.
+    let mut authenticated = authenticated;
+    let operation = operation?;
     let material = match vault_api::selected_material(&authenticated) {
         Ok(material) => material,
         Err(status) => {
@@ -885,9 +894,14 @@ fn finish_authenticated(
             });
         }
     };
-    let fresh_identity = match material.process_viewing_identity() {
+    let fresh_identity = match authorization.passphrase() {
+        Some(passphrase) => material.process_viewing_identity_with_passphrase(passphrase),
+        None => material.process_viewing_identity(),
+    };
+    let fresh_identity = match fresh_identity {
         Ok(identity) => identity,
         Err(_) => {
+            drop(material);
             authenticated.zeroize();
             let aborted = owner
                 .lock()
@@ -900,81 +914,66 @@ fn finish_authenticated(
             });
         }
     };
-    #[cfg(test)]
-    let viewing_status = if generation == 0 {
-        Ok(())
-    } else {
-        viewing_api::snapshot()
-            .map_err(|_| SealNativeStatus::ViewingStale)
-            .and_then(|viewing| {
-                if viewing.generation != generation {
-                    Err(SealNativeStatus::ViewingStale)
-                } else if !fresh_identity.matches(&viewing.identity) {
-                    Err(SealNativeStatus::BindingMismatch)
-                } else {
-                    Ok(())
-                }
-            })
-    };
-    #[cfg(not(test))]
-    let viewing_status = viewing_api::snapshot()
-        .map_err(|_| SealNativeStatus::ViewingStale)
-        .and_then(|viewing| {
-            if viewing.generation != generation {
-                Err(SealNativeStatus::ViewingStale)
-            } else if !fresh_identity.matches(&viewing.identity) {
-                Err(SealNativeStatus::BindingMismatch)
-            } else {
-                Ok(())
-            }
-        });
-    if let Err(status) = viewing_status {
+    if !authorization.matches_identity(&fresh_identity) {
+        drop(material);
         authenticated.zeroize();
         let aborted = owner
             .lock()
             .map_err(|_| SealNativeStatus::Internal)?
             .abort_native(lease, Instant::now());
         return Err(if aborted == SealNativeStatus::Ok {
-            status
+            SealNativeStatus::BindingMismatch
         } else {
             aborted
         });
     }
-    let operation =
-        viewing_api::with_base_publication_fence_for(owner, generation, |owner, current| {
-            if !current {
-                let _ = owner.abort_native(lease, Instant::now());
-                return Err(SealNativeStatus::ViewingStale);
-            }
-            owner.take_native_operation(lease, Instant::now())
-        })??;
+    if !viewing_api::selected_authorization_is_current(&authorization)? {
+        drop(material);
+        authenticated.zeroize();
+        let _ = owner
+            .lock()
+            .map_err(|_| SealNativeStatus::Internal)?
+            .abort_native(lease, Instant::now());
+        return Err(SealNativeStatus::ViewingStale);
+    }
     // Signing does not hold the owner lock: background/reset can invalidate it.
-    let response = match operation {
-        NativeSigningOperation::Ordinary(operation) => material
+    let response = match (operation, authorization.passphrase()) {
+        (NativeSigningOperation::Ordinary(operation), Some(passphrase)) => material
+            .finish_with_passphrase(operation, &lease.bytes, passphrase)
+            .map(Message::SigningResponse),
+        (NativeSigningOperation::IndependentBatch(operation), Some(passphrase)) => material
+            .finish_independent_batch_with_passphrase(operation, &lease.bytes, passphrase)
+            .map(Message::IndependentBatchResponse),
+        (NativeSigningOperation::LinkedTex(operation), Some(passphrase)) => material
+            .finish_linked_tex_with_passphrase(*operation, &lease.bytes, passphrase)
+            .map(|response| Message::LinkedTexResponse(Box::new(response))),
+        (NativeSigningOperation::TransparentOperation(operation), Some(passphrase)) => material
+            .finish_transparent_operation_with_passphrase(*operation, &lease.bytes, passphrase)
+            .map(|response| Message::TransparentOperationResponse(Box::new(response))),
+        (NativeSigningOperation::Ordinary(operation), None) => material
             .finish(operation, &lease.bytes)
-            .map(Message::SigningResponse)
-            .map_err(|_| SealNativeStatus::SigningFailed),
-        NativeSigningOperation::IndependentBatch(operation) => material
+            .map(Message::SigningResponse),
+        (NativeSigningOperation::IndependentBatch(operation), None) => material
             .finish_independent_batch(operation, &lease.bytes)
-            .map(Message::IndependentBatchResponse)
-            .map_err(|_| SealNativeStatus::SigningFailed),
-        NativeSigningOperation::LinkedTex(operation) => material
+            .map(Message::IndependentBatchResponse),
+        (NativeSigningOperation::LinkedTex(operation), None) => material
             .finish_linked_tex(*operation, &lease.bytes)
-            .map(|response| Message::LinkedTexResponse(Box::new(response)))
-            .map_err(|_| SealNativeStatus::SigningFailed),
-        NativeSigningOperation::TransparentOperation(operation) => material
+            .map(|response| Message::LinkedTexResponse(Box::new(response))),
+        (NativeSigningOperation::TransparentOperation(operation), None) => material
             .finish_transparent_operation(*operation, &lease.bytes)
-            .map(|response| Message::TransparentOperationResponse(Box::new(response)))
-            .map_err(|_| SealNativeStatus::SigningFailed),
+            .map(|response| Message::TransparentOperationResponse(Box::new(response))),
     };
+    drop(material);
     authenticated.zeroize();
-    let encoded = response.and_then(|response| {
-        response
-            .encode()
-            .map(Zeroizing::new)
-            .map_err(|_| SealNativeStatus::ResponseLimit)
-    });
-    viewing_api::with_base_publication_fence_for(owner, generation, |owner, current| {
+    let encoded = response
+        .map_err(|_| SealNativeStatus::SigningFailed)
+        .and_then(|response| {
+            response
+                .encode()
+                .map(Zeroizing::new)
+                .map_err(|_| SealNativeStatus::ResponseLimit)
+        });
+    viewing_api::publish_selected_authorization_for(owner, &authorization, |owner, current| {
         if !current {
             let _ = owner.abort_native(lease, Instant::now());
             return Err(SealNativeStatus::ViewingStale);
@@ -1182,18 +1181,28 @@ mod tests {
         )
     }
 
-    fn open_empty_hidden_context(payload: &[u8]) -> SealNativeToken {
+    fn open_hidden_context(payload: &[u8], first: &[u8], confirmation: &[u8]) -> SealNativeToken {
         crate::install_viewing_for_test(payload);
         let begun = crate::seal_passphrase_context_begin();
         assert_eq!(begun.status, SealNativeStatus::Ok);
+        let first_ptr = if first.is_empty() {
+            std::ptr::null()
+        } else {
+            first.as_ptr()
+        };
+        let confirmation_ptr = if confirmation.is_empty() {
+            std::ptr::null()
+        } else {
+            confirmation.as_ptr()
+        };
         assert_eq!(
             unsafe {
                 crate::seal_passphrase_context_submit(
                     begun.context,
-                    std::ptr::null(),
-                    0,
-                    std::ptr::null(),
-                    0,
+                    first_ptr,
+                    first.len(),
+                    confirmation_ptr,
+                    confirmation.len(),
                 )
             },
             SealNativeStatus::Ok
@@ -1435,10 +1444,10 @@ mod tests {
     }
 
     #[test]
-    fn empty_hidden_context_cannot_use_generic_base_finish() {
+    fn empty_hidden_context_uses_selected_generic_finish_and_restores_base() {
         let _guard = crate::global_c_abi_test_guard();
         let payload = synthetic_payload(true);
-        let context = open_empty_hidden_context(payload.as_slice());
+        let context = open_hidden_context(payload.as_slice(), b"", b"");
         let hidden_generation = viewing_api::snapshot().unwrap().generation;
 
         let mut current = SessionOwner::default();
@@ -1448,11 +1457,11 @@ mod tests {
         };
         authorizing.viewing_generation = hidden_generation;
         let owner = Mutex::new(current);
+        let response = finish_authenticated(&owner, lease, payload.clone()).unwrap();
         assert!(matches!(
-            finish_authenticated(&owner, lease, payload.clone()),
-            Err(SealNativeStatus::ViewingStale)
+            Message::decode(&response).unwrap(),
+            Message::LinkedTexResponse(_)
         ));
-        assert!(matches!(owner.lock().unwrap().state, SessionState::Idle));
 
         let close = crate::seal_passphrase_context_close_begin();
         assert_eq!(close.status, SealNativeStatus::Ok);
@@ -1470,6 +1479,252 @@ mod tests {
         };
         authorizing.viewing_generation = base_generation;
         assert!(finish_authenticated(&Mutex::new(current), lease, payload).is_ok());
+    }
+
+    #[test]
+    fn nfkd_hidden_context_signs_the_generic_multiple_recipient_profile() {
+        let _guard = crate::global_c_abi_test_guard();
+        let material = synthetic_vault(true);
+        let payload = material.protected_payload().unwrap();
+        let context = open_hidden_context(payload.as_slice(), "Café".as_bytes(), b"Cafe\xcc\x81");
+        let passphrase =
+            seal_core::passphrase::NativePassphrase::from_utf8("Café".as_bytes().to_vec().into())
+                .unwrap();
+        let account = material
+            .account_export_with_passphrase(&passphrase)
+            .unwrap();
+        let seed = hex::decode(concat!(
+            "2027607ffd9ff66d6d1eac724af639883bf55433dc21e063afa8678d970e8c8f1",
+            "a6bb0904839814b4ea9dabed4f88f532c92209c2dcde33ce7161d89b2095df1"
+        ))
+        .unwrap();
+        let fixture =
+            seal_test_host::fixture::build_multiple_recipient_vault_fixture_for_seed_and_network(
+                &seed,
+                4,
+                SIGNER_NETWORK,
+            )
+            .unwrap();
+        assert_eq!(fixture.account_ufvk, account.canonical_ufvk);
+        let request = SigningRequest::new(
+            RequestId::new([0x65; 32]),
+            SIGNER_NETWORK,
+            account.account_commitment,
+            fixture.signer_pczt.clone(),
+        )
+        .unwrap();
+        let account_context = AccountContext::from_ufvk(
+            account.network,
+            &account.canonical_ufvk,
+            account.account_commitment,
+        )
+        .unwrap();
+        let generation = viewing_api::snapshot().unwrap().generation;
+        let now = Instant::now();
+        let mut owner = SessionOwner::default();
+        let handle = owner
+            .scan_begin_account(
+                account_context,
+                SigningProfile::MultipleRecipientV1,
+                generation,
+                now,
+            )
+            .unwrap();
+        let mut review = Value::Null;
+        for fragment in
+            seal_protocol::encode_ur_fragments(&Message::SigningRequest(request.clone())).unwrap()
+        {
+            review = command(
+                &mut owner,
+                json!({
+                    "op": "scanframe", "handle": hex::encode(handle), "fragment": fragment,
+                }),
+                now,
+            );
+        }
+        assert_eq!(review["ok"], true);
+        let binding = SealNativeBinding {
+            handle: SealNativeToken {
+                bytes: review_field(&review, "handle"),
+            },
+            request_digest: review_field(&review, "requestDigest"),
+            review_hash: review_field(&review, "reviewHash"),
+            effect_hash: review_field(&review, "effectHash"),
+        };
+        let lease = owner.begin_native(binding, now).unwrap();
+        let response_wire =
+            finish_authenticated(&Mutex::new(owner), lease, Zeroizing::new(payload.to_vec()))
+                .unwrap();
+        let Message::SigningResponse(response) = Message::decode(&response_wire).unwrap() else {
+            panic!("kind-3 response")
+        };
+        let finalized = seal_test_host::finalization::verify_and_finalize(
+            &fixture.proven_pczt,
+            &request,
+            ReviewHash::new(binding.review_hash),
+            &response,
+        )
+        .unwrap();
+        assert_eq!(finalized.effect_hash, fixture.effect_hash);
+        assert!(!finalized.bytes.is_empty());
+        let close = crate::seal_passphrase_context_close_begin();
+        assert_eq!(close.status, SealNativeStatus::Ok);
+        assert_eq!(close.close.bytes, context.bytes);
+        assert_eq!(
+            crate::seal_passphrase_context_close_commit(close.close),
+            SealNativeStatus::Ok
+        );
+    }
+
+    #[test]
+    fn nfkd_hidden_context_signs_the_complete_generic_independent_batch() {
+        let _guard = crate::global_c_abi_test_guard();
+        let material = synthetic_vault(true);
+        let payload = material.protected_payload().unwrap();
+        let context = open_hidden_context(payload.as_slice(), "Café".as_bytes(), b"Cafe\xcc\x81");
+        let seed = hex::decode(concat!(
+            "2027607ffd9ff66d6d1eac724af639883bf55433dc21e063afa8678d970e8c8f1",
+            "a6bb0904839814b4ea9dabed4f88f532c92209c2dcde33ce7161d89b2095df1"
+        ))
+        .unwrap();
+        let fixture = seal_test_host::independent_batch_fixture::sign_independent_batch_fixture_for_seed_and_network(
+            &seed,
+            true,
+            SIGNER_NETWORK,
+        )
+        .unwrap();
+        let account_context = AccountContext::from_ufvk(
+            fixture.account_export.network,
+            &fixture.account_export.canonical_ufvk,
+            fixture.account_export.account_commitment,
+        )
+        .unwrap();
+        let generation = viewing_api::snapshot().unwrap().generation;
+        let now = Instant::now();
+        let mut owner = SessionOwner::default();
+        let handle = owner
+            .scan_begin_account(
+                account_context,
+                SigningProfile::IndependentTransactionBatchV1,
+                generation,
+                now,
+            )
+            .unwrap();
+        let mut review = Value::Null;
+        for fragment in seal_protocol::encode_ur_fragments(&Message::IndependentBatchRequest(
+            fixture.request.clone(),
+        ))
+        .unwrap()
+        {
+            review = command(
+                &mut owner,
+                json!({
+                    "op": "scanframe", "handle": hex::encode(handle), "fragment": fragment,
+                }),
+                now,
+            );
+        }
+        assert_eq!(review["ok"], true);
+        let binding = SealNativeBatchBinding {
+            handle: SealNativeToken {
+                bytes: review_field(&review, "handle"),
+            },
+            batch_digest: review_field(&review, "batchDigest"),
+            review_hash: review_field(&review, "reviewHash"),
+        };
+        let lease = owner.begin_native_independent_batch(binding, now).unwrap();
+        let response_wire =
+            finish_authenticated(&Mutex::new(owner), lease, Zeroizing::new(payload.to_vec()))
+                .unwrap();
+        let Message::IndependentBatchResponse(response) = Message::decode(&response_wire).unwrap()
+        else {
+            panic!("kind-13 response")
+        };
+        let originals = fixture
+            .fixtures
+            .iter()
+            .map(|item| item.proven_pczt.as_slice())
+            .collect::<Vec<_>>();
+        let finalized =
+            seal_test_host::independent_batch_fixture::verify_and_finalize_independent_batch(
+                &originals,
+                &fixture.request,
+                &response,
+                &fixture.fixtures[0].account_ufvk,
+            )
+            .unwrap();
+        assert_eq!(finalized.len(), fixture.fixtures.len());
+        let close = crate::seal_passphrase_context_close_begin();
+        assert_eq!(close.status, SealNativeStatus::Ok);
+        assert_eq!(close.close.bytes, context.bytes);
+        assert_eq!(
+            crate::seal_passphrase_context_close_commit(close.close),
+            SealNativeStatus::Ok
+        );
+    }
+
+    #[test]
+    fn closing_hidden_after_signing_fences_generic_response_publication() {
+        let _guard = crate::global_c_abi_test_guard();
+        let payload = synthetic_payload(true);
+        let context = open_hidden_context(payload.as_slice(), b"", b"");
+        let generation = viewing_api::snapshot().unwrap().generation;
+        let now = Instant::now();
+        let mut current = SessionOwner::default();
+        let (_, lease) = begin_linked_tex(&mut current, now);
+        let SessionState::Authorizing(authorizing) = &mut current.state else {
+            panic!("authorizing linked operation")
+        };
+        authorizing.viewing_generation = generation;
+        let owner = Mutex::new(current);
+        let (authorization, operation) =
+            viewing_api::take_selected_authorization_for(&owner, generation, |owner| {
+                owner.take_native_operation(lease, now)
+            })
+            .unwrap();
+        let NativeSigningOperation::LinkedTex(operation) = operation.unwrap() else {
+            panic!("linked operation")
+        };
+        let material = vault_api::selected_material(payload.as_slice()).unwrap();
+        let response = material
+            .finish_linked_tex_with_passphrase(
+                *operation,
+                &lease.bytes,
+                authorization.passphrase().unwrap(),
+            )
+            .unwrap();
+        drop(material);
+        let encoded = Zeroizing::new(
+            Message::LinkedTexResponse(Box::new(response))
+                .encode()
+                .unwrap(),
+        );
+        let close = crate::seal_passphrase_context_close_begin();
+        assert_eq!(close.status, SealNativeStatus::Ok);
+        assert_eq!(close.close.bytes, context.bytes);
+        assert_eq!(
+            crate::seal_passphrase_context_close_commit(close.close),
+            SealNativeStatus::Pending
+        );
+        let published = viewing_api::publish_selected_authorization_for(
+            &owner,
+            &authorization,
+            |owner, current| {
+                if !current {
+                    let _ = owner.abort_native(lease, now);
+                    return Err(SealNativeStatus::ViewingStale);
+                }
+                owner.commit_native_response(lease, Ok(encoded), now)
+            },
+        )
+        .unwrap();
+        assert_eq!(published, Err(SealNativeStatus::ViewingStale));
+        assert!(matches!(owner.lock().unwrap().state, SessionState::Idle));
+        drop(authorization);
+        assert_eq!(
+            crate::seal_passphrase_context_close_commit(close.close),
+            SealNativeStatus::Ok
+        );
     }
 
     #[test]

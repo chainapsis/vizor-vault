@@ -142,13 +142,18 @@ pub(super) struct ViewingSnapshot {
     pub(super) identity: Arc<VaultProcessViewingIdentity>,
 }
 
-#[cfg(test)]
 pub(super) enum SelectedAuthorizationClaim {
-    Base,
+    Base {
+        generation: u64,
+        identity: Arc<VaultProcessViewingIdentity>,
+    },
     Passphrase {
+        generation: u64,
         identity: Arc<VaultProcessViewingIdentity>,
         authorization: Arc<HiddenAuthorization>,
     },
+    #[cfg(test)]
+    LegacyTest,
 }
 
 pub(super) struct BaseExportClaim {
@@ -168,19 +173,57 @@ impl Drop for BaseExportClaim {
     }
 }
 
-#[cfg(test)]
 impl SelectedAuthorizationClaim {
     pub(super) fn passphrase(&self) -> Option<&NativePassphrase> {
         match self {
-            Self::Base => None,
+            Self::Base { .. } => None,
             Self::Passphrase { authorization, .. } => Some(&authorization.passphrase),
+            #[cfg(test)]
+            Self::LegacyTest => None,
         }
     }
 
-    pub(super) fn identity(&self) -> Option<&VaultProcessViewingIdentity> {
+    pub(super) fn matches_identity(&self, identity: &VaultProcessViewingIdentity) -> bool {
         match self {
-            Self::Base => None,
-            Self::Passphrase { identity, .. } => Some(identity),
+            Self::Base {
+                identity: selected, ..
+            }
+            | Self::Passphrase {
+                identity: selected, ..
+            } => selected.matches(identity),
+            #[cfg(test)]
+            Self::LegacyTest => true,
+        }
+    }
+
+    fn is_current(&self, owner: &ViewingOwner) -> bool {
+        match self {
+            Self::Base {
+                generation,
+                identity,
+            } => {
+                owner.generation == *generation
+                    && owner.active_hidden.is_none()
+                    && owner.closing_hidden.is_none()
+                    && owner
+                        .base_ready
+                        .as_ref()
+                        .is_some_and(|current| Arc::ptr_eq(current, identity))
+            }
+            Self::Passphrase {
+                generation,
+                identity,
+                authorization,
+            } => {
+                owner.generation == *generation
+                    && owner.closing_hidden.is_none()
+                    && owner.active_hidden.as_ref().is_some_and(|current| {
+                        Arc::ptr_eq(&current.identity, identity)
+                            && Arc::ptr_eq(&current.authorization, authorization)
+                    })
+            }
+            #[cfg(test)]
+            Self::LegacyTest => true,
         }
     }
 }
@@ -243,21 +286,38 @@ pub(super) fn snapshot() -> Result<ViewingSnapshot, SealNativeStatus> {
     })
 }
 
-#[cfg(test)]
-pub(super) fn authorization_claim(
+fn selected_authorization_claim(
+    owner: &ViewingOwner,
     generation: u64,
 ) -> Result<SelectedAuthorizationClaim, SealNativeStatus> {
-    let owner = owner().lock().map_err(|_| SealNativeStatus::Internal)?;
-    if owner.generation != generation || selected_identity(&owner).is_none() {
+    #[cfg(test)]
+    if generation == 0 {
+        return Ok(SelectedAuthorizationClaim::LegacyTest);
+    }
+    if owner.generation != generation {
         return Err(SealNativeStatus::ViewingStale);
     }
     Ok(match owner.active_hidden.as_ref() {
         Some(hidden) => SelectedAuthorizationClaim::Passphrase {
+            generation,
             identity: Arc::clone(&hidden.identity),
             authorization: Arc::clone(&hidden.authorization),
         },
-        None => SelectedAuthorizationClaim::Base,
+        None => SelectedAuthorizationClaim::Base {
+            generation,
+            identity: owner
+                .base_ready
+                .as_ref()
+                .cloned()
+                .ok_or(SealNativeStatus::ViewingUnavailable)?,
+        },
     })
+}
+
+#[cfg(test)]
+fn authorization_claim(generation: u64) -> Result<SelectedAuthorizationClaim, SealNativeStatus> {
+    let owner = owner().lock().map_err(|_| SealNativeStatus::Internal)?;
+    selected_authorization_claim(&owner, generation)
 }
 
 /// Base-only exports must not reveal the retained base account while a hidden
@@ -330,30 +390,57 @@ pub(super) fn with_publication_fence_for<T>(
     Ok(f(&mut session, current))
 }
 
-/// Interim base-only signing fence. Until selected passphrase finishing lands,
-/// an active or draining passphrase context cannot authorize base signing even
-/// when an empty passphrase derives the same full viewing identity.
-pub(super) fn with_base_publication_fence<T>(
+/// Acquires the exact selected authorization and moves the matching request
+/// phase while holding the one permitted `ViewingOwner -> SessionOwner` lock
+/// order. The returned claim keeps a hidden passphrase alive until its caller
+/// has completed the final publication attempt.
+pub(super) fn take_selected_authorization<T>(
     generation: u64,
-    f: impl FnOnce(&mut SessionOwner, bool) -> T,
-) -> Result<T, SealNativeStatus> {
+    take: impl FnOnce(&mut SessionOwner) -> T,
+) -> Result<(SelectedAuthorizationClaim, T), SealNativeStatus> {
     let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
-    with_base_publication_fence_for(session, generation, f)
+    take_selected_authorization_for(session, generation, take)
 }
 
-pub(super) fn with_base_publication_fence_for<T>(
+pub(super) fn take_selected_authorization_for<T>(
     session: &Mutex<SessionOwner>,
     generation: u64,
-    f: impl FnOnce(&mut SessionOwner, bool) -> T,
+    take: impl FnOnce(&mut SessionOwner) -> T,
+) -> Result<(SelectedAuthorizationClaim, T), SealNativeStatus> {
+    let viewing = owner().lock().map_err(|_| SealNativeStatus::Internal)?;
+    let claim = selected_authorization_claim(&viewing, generation)?;
+    let mut session = session.lock().map_err(|_| SealNativeStatus::Internal)?;
+    let value = take(&mut session);
+    Ok((claim, value))
+}
+
+/// Checks the exact selected generation, full identity, and hidden
+/// authorization before crypto begins. Signing still happens outside locks;
+/// the publication fence repeats the same check afterwards.
+pub(super) fn selected_authorization_is_current(
+    claim: &SelectedAuthorizationClaim,
+) -> Result<bool, SealNativeStatus> {
+    let owner = owner().lock().map_err(|_| SealNativeStatus::Internal)?;
+    Ok(claim.is_current(&owner))
+}
+
+pub(super) fn publish_selected_authorization<T>(
+    claim: &SelectedAuthorizationClaim,
+    publish: impl FnOnce(&mut SessionOwner, bool) -> T,
+) -> Result<T, SealNativeStatus> {
+    let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
+    publish_selected_authorization_for(session, claim, publish)
+}
+
+pub(super) fn publish_selected_authorization_for<T>(
+    session: &Mutex<SessionOwner>,
+    claim: &SelectedAuthorizationClaim,
+    publish: impl FnOnce(&mut SessionOwner, bool) -> T,
 ) -> Result<T, SealNativeStatus> {
     let viewing = owner().lock().map_err(|_| SealNativeStatus::Internal)?;
-    let current = cfg!(test) && generation == 0
-        || (viewing.generation == generation
-            && viewing.base_ready.is_some()
-            && viewing.active_hidden.is_none()
-            && viewing.closing_hidden.is_none());
+    let current = claim.is_current(&viewing);
     let mut session = session.lock().map_err(|_| SealNativeStatus::Internal)?;
-    Ok(f(&mut session, current))
+    Ok(publish(&mut session, current))
 }
 
 fn stage_base_identity(
@@ -1707,7 +1794,7 @@ mod tests {
         let hidden = snapshot().unwrap();
         let claim = authorization_claim(hidden.generation).unwrap();
         assert!(claim.passphrase().is_some());
-        assert!(claim.identity().unwrap().matches(&hidden.identity));
+        assert!(claim.matches_identity(&hidden.identity));
         let address = crate::seal_address_scan_begin();
         assert_eq!(address.status, SealNativeStatus::Ok);
         let closing = seal_passphrase_context_close_begin();
