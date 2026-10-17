@@ -30,6 +30,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private var appFaultsPath = false
     private var signingFaultPermissionPath = false
     private var signingFaultsPath = false
+    private val signingFaultStoppedActivity = java.util.concurrent.atomic.AtomicReference<Activity?>()
     private var signingFaultCompletedCases: org.json.JSONArray? = null
     private var nativeProducerProfile: String? = null
     private var nativeCorpusCase: String? = null
@@ -376,7 +377,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     report.putString("pairingBoundaryFailureDiagnostic", diagnostic)
                 }
             }
-            if (sharedSpendPath) {
+            if (sharedSpendPath || signingFaultsPath) {
                 runCatching {
                     currentActivity?.let { activity ->
                         report.putString(
@@ -406,6 +407,16 @@ class RecoveryInstrumentation : Instrumentation() {
             val location = error.stackTrace.firstOrNull { it.className.startsWith("com.chainapsis.seal") }
             report.putString("stream", "Native recovery component failed: ${error.javaClass.simpleName} ${(error as? VaultFailure)?.code?.name ?: ""} during $stage at ${location?.methodName}:${location?.lineNumber}; file ${currentActivity?.fileFailure ?: "none"}\n")
             finish(Activity.RESULT_CANCELED, report)
+        }
+    }
+
+    override fun callActivityOnStop(activity: Activity) {
+        super.callActivityOnStop(activity)
+        if (signingFaultsPath && activity === currentActivity &&
+            activity is E2EMainActivity &&
+            activity.signingFaultScenario == SigningFaultScenario.BACKGROUND_HELD_SIGN_COMPLETION) {
+            activity.signingFaultControl.record("backgroundActivityStopped")
+            signingFaultStoppedActivity.set(activity)
         }
     }
 
@@ -721,7 +732,11 @@ class RecoveryInstrumentation : Instrumentation() {
                     await { activity.testAuth.dialog?.isShowing == true }
                     allow(activity)
                     await { activity.signingFaultControl.finishResponsesHeld.get() == 1 }
+                    signingFaultStoppedActivity.set(null)
                     mainNow { activity.moveTaskToBack(true) }
+                    // onPause retires native work before Flutter receives its
+                    // paused lifecycle. Observe the actual stop before return.
+                    await { signingFaultStoppedActivity.get() === activity && !activity.hasWindowFocus() }
                     await {
                         val runtime = activity.signingFaultRuntimeDiagnostic()
                         runtime.getString("ownerPhase") == "RETIRING" &&

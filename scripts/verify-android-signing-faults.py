@@ -154,7 +154,7 @@ REQUIRED_EVENT_SUBSEQUENCES = {
     ],
     "background_held_sign_completion": [
         "reviewNativeSuccess", "signStage", "signKeyLoadAttempt", "signSeedReadSucceeded",
-        "signNativeSuccess", "finishResponseHeld", "backgroundRetirementObserved",
+        "signNativeSuccess", "finishResponseHeld", "backgroundActivityStopped", "backgroundRetirementObserved",
         "finishResponseReleased", "finishResponseDiscardedLate",
         "oldSigningCompletionDispatched", "oldCompletionIgnoredByReplacement",
     ],
