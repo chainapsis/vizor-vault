@@ -68,7 +68,7 @@ class AccountScreen extends StatelessWidget {
                     const SizedBox(height: 12),
                     const _AccountAside(
                       icon: Icons.account_tree_outlined,
-                      text: 'Your wallet app can also find this account’s public addresses, follow payments and refunds to them, and link those addresses to this account.',
+                      text: 'Public viewing information lets your wallet app create and track public receiving and refund addresses, follow their payments and refunds, and link them to this account.',
                     ),
                     SizedBox(height: compactConsent ? 16 : 28),
                     const _AccountFacts(

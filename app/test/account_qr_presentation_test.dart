@@ -130,7 +130,7 @@ void main() {
       await tester.pumpWidget(_host(rig));
       expect(
         find.text(
-          'Your wallet app can also find this account’s public addresses, follow payments and refunds to them, and link those addresses to this account.',
+          'Public viewing information lets your wallet app create and track public receiving and refund addresses, follow their payments and refunds, and link them to this account.',
         ),
         findsOneWidget,
       );

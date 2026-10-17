@@ -24,28 +24,28 @@ policy.
 The account remains the default shielded account zero. A transparent input or an
 intermediate transparent output is a request shape on that account, not another
 account type. The existing kind-9 account pairing envelope is the only Connect
-QR. It contains the original base account export, its policy-enabled Sapling
-review context and an optional transparent viewing component. There is no kind
-14, second account QR, pool choice or format choice.
+QR. It contains the kind-9 base account export, its policy-enabled Sapling
+review context and the transparent P2PKH component in the base UFVK. There is
+no kind 14, second account QR, pool choice or format choice.
 
-The transparent component contains the 65-byte serialized account public key.
-It uses the seed fingerprint in the base account export. The export's
-Orchard-only UFVK and commitment remain the stable account identity. Vizor
-combines the enabled public components into the SDK's full viewing key on the
-same account UUID; it verifies that exact combined key and projects its base
-identity back to the frozen export. An existing account's viewing-key upgrade,
-transparent address caches and pairing metadata are committed together. Its
-default receive address remains shielded. The native Vault derives all enabled
-components from the same freshly retrieved seed. This component is included by
-Vault policy, not a host-supplied ownership assertion.
+The kind-9 base export contains the exact canonical ZIP-316 UFVK with one
+Orchard FVK and one 65-byte P2PKH account public key. Its account commitment is
+computed over that complete UFVK. Vizor imports that key on the same account
+UUID and can derive and track the account's public receiving, change and refund
+addresses. Its default receive address remains shielded. The native Vault
+derives both UFVK components from the same freshly retrieved seed. They are
+Vault-selected public viewing information, not a host-supplied ownership
+assertion. Standalone kind-1 account export and the kind-6 linked-TEX extension
+keep their existing shapes and roles.
 
-The canonical kind-9 CBOR has four elements when transparent viewing data is not
-enabled. When enabled it appends one `[1, transparent_account_key]` component:
+The canonical kind-9 CBOR always has exactly four elements:
 
 ```text
-[version, 9, nested_kind_1_bytes, null | sapling_review_context,
- [1, transparent_account_key]]
+[version, 9, nested_kind_1_bytes, null | sapling_review_context]
 ```
+
+The earlier five-element draft with a separate transparent component is
+rejected. It has no compatibility decoder or migration path.
 
 The operation context commitment is SHA-256 over the ASCII domain
 `zcash-offline-signer/account-operation-context/v1`, a zero byte and the complete
@@ -53,18 +53,17 @@ canonical kind-9 Connect envelope. There is no independently paired transparent
 account identity. Fresh native signing independently checks derived keys against
 all public components. Public account material remains private wallet data.
 
-Before shipping, Connect must explain that this additional data lets Vizor
-derive account zero's external, change and ephemeral transparent addresses and
-watch their public-chain incoming payments, outgoing payments and refunds. It
-also lets Vizor link those public addresses to this shielded account. It reveals
-neither the recovery phrase nor spending keys. It is not a privacy-neutral
-addition to the previous shielded-only viewing context.
+Before shipping, Connect must explain that this public viewing information lets
+Vizor create and track account zero's external, change and ephemeral transparent
+addresses and follow their public-chain payments and refunds. It also lets Vizor
+link those public addresses to this shielded account. It reveals neither the
+recovery phrase nor spending keys and is not privacy-neutral.
 
-An account already connected without the required context is refreshed through
-the same Connect re-scan on the same account row. The companion offers one plain
-line once, when a send needs the context. It must not create another account or
-send the user to a separate transparent pairing path. Keys and fingerprints
-remain off product screens.
+The companion accepts only the current four-element Connect payload. A stale
+five-element draft is not upgraded in place; the user reconnects the account
+with the current QR. It must not create another account or send the user to a
+separate transparent pairing path. Keys and fingerprints remain off product
+screens.
 
 ## Request and response
 

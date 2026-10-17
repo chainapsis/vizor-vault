@@ -42,8 +42,11 @@ alone grants no new route or physical acceptance.
 One account pairing QR uses protocol version 1, message kind 9, and canonical
 CBOR array `[1, 9, base_account_v1_bytes, review_context_or_null]`.
 `base_account_v1_bytes` is the complete, unchanged canonical encoding of the
-kind-1 `AccountExport`; it remains the Orchard-only account-zero identity and
-keeps its existing account commitment. A present review context is the fixed
+kind-1 `AccountExport` shape. In kind 9, that export carries the exact
+account-zero ZIP-316 UFVK with Orchard and 65-byte P2PKH components, so it has
+its own full-UFVK account commitment. Standalone kind-1 exports remain the
+Orchard-only profile, and the kind-6 TEX extension remains a separate protocol
+message. A present review context is the fixed
 array `[base_account_commitment_32, canonical_sapling_dfvk_128,
 context_capabilities_u32, review_context_commitment_32]`. Context capability
 bit 0 means `VERIFY_SAPLING_OUTPUTS_V1`; it is the only accepted value. A
@@ -51,6 +54,12 @@ present context also requires `SIGN_SHARED_SPEND_V2` in the embedded base
 export. The encoded kind-9 envelope is limited to 2,048 bytes. Definite arrays,
 fixed byte lengths, canonical CBOR, known bits, a valid nested kind-1 export,
 and exact commitment equality are mandatory.
+
+Kind 9 has exactly four elements. The earlier five-element draft with a
+separate transparent component is rejected and has no compatibility or
+migration path. The Sapling DFVK remains separate from the base UFVK. Its
+schema and commitment formula are unchanged, while its base-account input and
+therefore its concrete commitment value change with the kind-9 UFVK.
 
 The review-context commitment is
 `SHA-256("zcash-offline-signer/review-context/v1" || 0x00 || cbor)`, where

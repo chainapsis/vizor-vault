@@ -122,7 +122,7 @@ Widget _captureShell(
 Finder _text(String value) => find.text(value, skipOffstage: false);
 
 const _accountPublicAddressDisclosure =
-    'Your wallet app can also find this account’s public addresses, follow payments and refunds to them, and link those addresses to this account.';
+    'Public viewing information lets your wallet app create and track public receiving and refund addresses, follow their payments and refunds, and link them to this account.';
 
 Future<void> _renderStableFrame(WidgetTester tester) async {
   await tester.pump();

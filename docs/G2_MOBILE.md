@@ -275,6 +275,14 @@ The installed process viewing identity coherently contains the ordinary account
 context and transparent extension derived from the same authenticated vault material. The ordinary export, protected record,
 network binding and capabilities remain unchanged. The product uses the same kind-9 Connect envelope and includes policy-enabled transparent viewing data for this same account; it never adds a second pairing path. Connect discloses the public-address and refund-tracking visibility described in [Transparent signing operations](TRANSPARENT_OPERATIONS.md). Historical separate-extension native primitives are not a product pairing surface.
 
+The kind-9 Connect envelope is an exact four-element message. Its nested
+account export uses an Orchard-plus-P2PKH ZIP-316 UFVK and the commitment over
+that complete key; it has no separate fifth transparent context. The
+standalone kind-1 Orchard export and kind-6 TEX extension retain their existing
+wire shapes. The separate Sapling review context keeps its schema and formula,
+but binds the new kind-9 base commitment. Five-element draft pairings are
+rejected without compatibility or migration.
+
 The shared channel carries a distinct `linked_tex_v1` review result containing
 only the profile, verified review, native remaining lifetime and exact
 `{profile, handle, linkedDigest, reviewHash}` binding. The ordinary seven-field

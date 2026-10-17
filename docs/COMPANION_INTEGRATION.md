@@ -373,6 +373,16 @@ The frozen initial product slice is the ordinary Ironwood reference in [G1_REFER
 
 The decoder checks the exact canonical v1 account array, real network-specific UFVK decoding/re-encoding, known capabilities and independently recomputed commitment. Capability value 3 identifies the deployed legacy ordinary profile and must not reveal expanded menus. Capability value 7 additionally identifies the shared-spend-v2 single-transaction profile. Companion admission for cap 7 must use the shared validator, schema-2 review binding and exact pool/action signature set; it must not route through the historical one-input verifier. The fingerprint is untrusted derivation metadata outside the account commitment; neither the commitment nor QR framing authenticates a peer. No birthday is inferred.
 
+The current kind-9 Connect payload is exactly
+`[1, 9, nested_kind_1_bytes, review_context_or_null]`. Its nested account
+export carries the canonical Orchard-plus-P2PKH ZIP-316 UFVK and commitment;
+the Sapling DFVK remains the separate review context. Vizor derives and tracks
+public receiving, change and refund addresses from that UFVK on the same
+account row. It rejects the earlier five-element draft with a separate
+transparent component and provides no compatibility or in-place migration for
+it. Standalone kind-1 export and kind-6 linked-TEX extension wire shapes remain
+unchanged.
+
 An owned scan is terminal after completion, error or cancellation. Its original 120-second monotonic lifetime includes the wait before the first frame. It validates the canonical `ur:bytes` wrapper and fountain metadata before fountain ingestion, rejects conflicting primary fragments and mixed sessions, and bounds account envelopes to 1,536 bytes, UFVKs to 1,024 bytes, frames to 4,096 bytes, source parts to 128, sequences to 1,024, unique fragments to 256, attempts to 512 and cumulative input to 512 KiB. Errors and diagnostics exclude the viewing key, fingerprint and account commitment. These software limits have no physical-camera measurement claim.
 
 ## Authoritative account storage and operation gates
