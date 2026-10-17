@@ -2,9 +2,11 @@
 
 ## Ephemeral passphrase-derived wallet
 
-Status: authorized post-MVP work on the isolated feature branch. The feature is
-not enabled and does not expand current MVP acceptance. Vizor Vault remains the
-temporary product name.
+Status: implemented on the isolated post-MVP feature branch, with native-only
+input and a shared Security entry. Implementation and software evidence do not
+expand the accepted MVP or establish physical custody, OS authentication,
+recovery or distribution acceptance. Vizor Vault remains the temporary product
+name.
 
 ### Priority and entry conditions
 
@@ -34,20 +36,22 @@ temporary product name.
   its secrets. Background retirement follows the existing native-memory security
   floor. Subsequent actions must not reuse the previous passphrase or derived keys.
 
-### Current baseline and derivation
+### Base wallet and derivation
 
-The current signer uses 24 English BIP39 words and an empty passphrase; native
-`VaultMaterial::seed` explicitly has no optional passphrase. The feedback's
-reference to existing “25th word” support does not establish support in this PoC.
+The base wallet uses 24 English BIP39 words and an empty passphrase. A selected
+passphrase context derives from that same mnemonic without changing its stored
+record. An explicitly opened empty-passphrase context retains its own session
+authority even though its account keys equal the base wallet's keys.
 
-Use standard mnemonic/passphrase seed derivation as the compatibility candidate,
-not an ad hoc transformation of the already-derived base seed. BIP39 specifies
+Use standard mnemonic/passphrase seed derivation. BIP39 specifies
 UTF-8 NFKD normalization and derives a valid seed for every passphrase; a typo
 therefore cannot be treated as a reliably detectable password error. See the
-[BIP39 specification](https://bips.dev/39/). Validate the pinned implementation,
-normalization, input bounds and independent vectors before selecting the profile.
+[BIP39 specification](https://bips.dev/39/). The native profile accepts at most
+256 raw UTF-8 bytes and 1,024 normalized bytes. Reject invalid encoding and
+over-limit input; never trim, case-fold, truncate or replace invalid characters.
+Compare the two inputs after the same NFKD normalization.
 
-### Proposed custody and privacy constraints
+### Custody and privacy constraints
 
 - Native input, derivation and secret ownership must retain the existing direct
   JNI/C ABI boundary. No passphrase or derived spending seed/key enters Dart,
@@ -66,8 +70,10 @@ normalization, input bounds and independent vectors before selecting the profile
   select a passphrase or switch contexts.
 - Before context replacement, lock, background retirement or removal completes, revoke presentation,
   drain accepted native work, zeroize owned secret buffers and suppress stale
-  callbacks. A bounded inactivity policy and its duration require later
-  UX/platform review; neither may refresh an operation's deadline.
+  callbacks. The opening attempt has one original 120-second deadline. An
+  already opened context has no elapsed-active timeout; lock or actual
+  background entry ends it. Neither authentication retries nor context changes
+  may refresh an operation's deadline.
   Process termination cannot depend on a final lifecycle callback for cleanup.
 - No silent fallback to the base wallet after a typo, expired session or failed
   authentication. Recovery requires both the mnemonic and the same passphrase;
@@ -103,6 +109,15 @@ and a new deliberate context-open authentication. No spending material is cached
 between these operations, and failed or mistyped openings never silently select
 the base wallet.
 
+Security exposes Open a passphrase wallet or Close passphrase wallet. Home and
+the signing-account row use the fixed local label Passphrase wallet (Account 0);
+the base wallet's saved account name is not edited or copied into hidden-wallet
+metadata. An unavailable native context shows Wallet unavailable and disables
+viewing actions until a keyless check confirms the selected context. Closing
+the context restores the retained base viewing identity without another warm
+entry prompt. Account QR consent still discloses durable watch-only access in
+the receiving wallet app; signer non-persistence does not erase that copy.
+
 ### Evidence required before implementation acceptance
 
 Verify independent mnemonic/passphrase/ZIP-32 vectors, Unicode normalization and
@@ -118,8 +133,9 @@ drill on each supported platform before enabling this feature.
 
 ## User-supplied physical dice entropy
 
-Status: authorized post-MVP work, recorded before implementation. This does not
-change the current native creation path or establish entropy quality on a device.
+Status: the native draft and mixing primitive are implemented on the isolated
+post-MVP feature branch. Platform input controls and complete creation-flow
+acceptance remain pending. This does not establish entropy quality on a device.
 
 Offer this from a secondary action on wallet creation. Keep the ordinary creation
 flow available. Accept physical six-sided dice rolls through native controls for

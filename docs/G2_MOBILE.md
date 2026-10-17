@@ -461,6 +461,39 @@ The review screen can load only the frozen synthetic account/request assets and 
 
 ## Platform probes and privacy
 
+### Native passphrase-wallet handoff
+
+The shared Security entry invokes `launchPassphraseWallet` with exactly
+`{version:1,id:<64 lowercase hex>}`. Native secure controls collect the two
+inputs, Rust validates their UTF-8 bounds and NFKD equivalence, and the platform
+performs the separate protected read needed to open the selected viewing
+context. The launch result contains only matching version/id and `opened` or
+`cancelled`. No text, length, normalized value, seed, UFVK or native custody
+token crosses the Flutter channel.
+
+`cancelPassphraseWallet` accepts the same shape and retires only the matching
+pending input owner. `closePassphraseWallet` uses a new correlation ID to close
+the currently selected hidden context; that ID is not the original opening
+token. Its native exact close token remains owned until worker drain completes.
+Both replies contain matching version/id and `closed` or `absent`; an ambiguous
+reply blocks custody instead of reporting successful cleanup.
+`passphraseWalletStatus` accepts only `{version:1}` and returns exactly
+`{version:1,kind:"base"|"passphrase"|"unavailable"}`. Pending, malformed or
+unknown native state is unavailable, never an inferred base account. Status
+checks do not retrieve protected data.
+
+The opening attempt retains its original 120-second deadline through input and
+credential denial/retry. Expiration initiates retirement; it neither renews the
+attempt nor proves that worker drain completed. The active hidden context has
+no elapsed session timeout. Actual background or lock closes it; its own credential
+handoff can preserve temporary inactivity only for the exact native intent.
+Warm return checks context without a new entry read. Signing and account
+sharing keep their own fresh post-approval protected reads. Both platforms'
+synthetic app lanes and unit tests remain separate from actual OS credential,
+keyboard/capture and physical-custody acceptance.
+
+### Device observations
+
 Every probe response includes `physicalValidation:false`. `available` describes local primitive observations only; it permits an exact-profile setup attempt but cannot authorize key access or signing. `unsupported` describes a known unmet prototype requirement, while incomplete/failed measurements remain `unverified`. Profiles are independent; neither platform silently selects a weaker profile after failure.
 
 | Platform | Prototype observations and controls | Mandatory remaining evidence |

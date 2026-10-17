@@ -153,6 +153,28 @@ Review and address verification consume the current viewing context without prot
 
 Account QR reveal remains consent plus its own fresh protected read; it cannot serialize the viewing cache. Recovery-word viewing remains a separate native protected intent. Software auth counters and simulator/emulator results do not prove physical OS-prompt enforcement or support for a phone model.
 
+An explicitly opened passphrase wallet retains one zeroizing normalized
+passphrase owner and a coherent viewing identity in native process memory.
+Opening has a separate device-credential protected read; native code retires the
+retrieved material before publishing the selected context. No spending seed is
+cached for review. Each later signing approval or account-QR consent performs
+its own fresh protected read, verifies the retained base identity and exact
+selected authority, then retires the temporary spending material before
+publication. The base record and stored account commitment remain unchanged.
+
+Native secure text fields pass bounded mutable UTF-8 directly to Rust; Flutter
+receives only opaque correlation IDs, fixed context kinds and terminal results.
+Owned input buffers are cleared on rejection and completion. Platform text and
+keyboard frameworks remain trusted and may make copies that the application
+cannot promise to erase. There is no clipboard export, persistent verifier,
+hidden-account registry, saved passphrase or last-selected marker. Actual
+background entry or lock retires the hidden context and drains its workers,
+then leaves only the retained base viewing identity. The exact owned credential
+sheet's temporary inactivity is distinct from background entry. Cancellation
+and closure retain their native token until pending work is drained; an expired
+opening status alone is not proof that cleanup completed. See
+[the passphrase-wallet contract](DEFERRED_CUSTODY.md).
+
 ## Protected custody faults and recovery guidance
 
 Public inventory and protected-record validation have distinct authority. Only the exact native `vault_custody_missing` and `vault_custody_corrupt` codes become a typed Flutter custody fault. Android emits them at protected store preparation, matching expectation rechecks, authenticated decryption and central record validation. iOS emits them at expectation rechecks, protected item absence/decode/shape checks and central `seal_vault_validate`. Both platforms validate the complete authenticated 80-byte record before installing a viewing context, exporting an account, showing a phrase or signing. Scan/review/address primitives use the already installed viewing identity and never retrieve that record themselves. Generic purpose-specific native status `1`, malformed output, rejected QR data and draft/creation failures remain operation failures; they do not prove stored-key corruption.
