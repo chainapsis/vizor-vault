@@ -4,6 +4,44 @@ This specification defines observable acceptance requirements for the Android/iO
 
 ## Current capability and evidence
 
+### Source-part boundary application checks, 2026-10-17 UTC
+
+Android emulator and iOS Simulator app cases accept the unchanged real-producer
+Testnet Immediate-17 request encoded into exactly 128 primary source parts,
+reject a 129-part encoding on its first frame, then accept a fresh 104-part
+encoding of the same request. Both accepted requests reach the exact native
+review and cancel without signing. Each scan uses a distinct native owner;
+the cases validate every intermediate native progress response and retirement
+before the next request. The rejected request performs no protected review
+read. Each accepted request performs one, after capture-stop acknowledgement.
+There is no signing or response-QR rendering in this lane.
+
+`seal-test-host source-part-boundary-fixtures` generates the carriers from the
+frozen 20,783-byte request. The raw upstream UR decoder independently restores
+the 129-part carrier to the same canonical payload; the bounded product
+receiver rejects its source count and resets before accepting the 128-part
+carrier. Only transport fragmentation changes. These tests do not establish
+acceptance of a maximum-byte PCZT or envelope, ingest-attempt/unique-fragment
+budgets, camera throughput, OS authentication or physical custody. The app
+still presents its generic request-verification error for the rejected carrier;
+a distinct product resource-limit category is not established here.
+
+Run the separate cases with `scripts/verify-android-source-parts.py` and
+`scripts/verify-ios-source-parts.py` on their explicitly owned software resources.
+They use public fixture custody and injected decoded frames. Android's actual
+execution was based at `58226ec07a1fa77c56ded376b7f6ba8475ed1daa`, and iOS's at
+`33a7be6af4084e413dd845e1c6c0818e4b932408`, with working test changes. All 306
+Android and 300 versioned iOS observed inputs match the committed implementation
+at `6ff0bf14903c70ff1672a0889b47ca2754de62e3`. Three unchanged, unversioned iOS
+observations are preserved separately, as in the creation-mode checkpoint
+below. This is source equality, not execution of a later Git HEAD.
+
+Five Android and ten iOS host-verifier tests pass. The unsigned Android
+Inspection APK and an unsigned Mainnet iPhoneOS Release/AOT bundle pass their
+artifact inspectors and exclude these test adapters and fixtures. Those builds
+use existing caches; this is not a new clean-build or reproduction claim. No
+physical app was installed, and the physical and final MVP gates remain open.
+
 ### Successful create-mode application composition, 2026-10-17 UTC
 
 Dedicated Android emulator and iOS Simulator cases now complete the create-mode

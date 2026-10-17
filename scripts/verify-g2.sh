@@ -17,6 +17,8 @@ if [[ "$lane" == host || "$lane" == all ]]; then
   python3 scripts/test-native-build-rustc.py
   python3 scripts/test-verify-android-creation-mode.py
   python3 scripts/test-verify-ios-creation-mode.py
+  python3 scripts/test-verify-android-source-parts.py
+  python3 scripts/test-verify-ios-source-parts.py
   cargo fmt --all -- --check
   cargo test --locked -p seal-mobile
   cargo test --locked -p seal-core --features native-vault
