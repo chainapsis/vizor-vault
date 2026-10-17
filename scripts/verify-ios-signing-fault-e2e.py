@@ -65,8 +65,8 @@ EXPECTED_UI = {
     "sign_auth_denied": ["Review send", "Signing stopped. Scan a new request when you are ready."],
     "background_held_sign_completion": ["Review send"],
     "expired_held_sign_completion": ["Review send", "Request expired. Scan it again to start a new review."],
-    "custody_missing_at_sign": ["Review send", "Could not open your wallet on this phone. Review recovery steps before trying again."],
-    "custody_corrupt_at_sign": ["Review send", "Could not open your wallet on this phone. Review recovery steps before trying again."],
+    "custody_missing_at_sign": ["Review send", "Protected storage is missing"],
+    "custody_corrupt_at_sign": ["Review send", "Vault data could not be validated"],
     "response_render_rejected": ["Review send", "Signed response unavailable. Check Vizor before signing again."],
     "consumed_lease_replay": ["Review send", "Show to Vizor"],
 }

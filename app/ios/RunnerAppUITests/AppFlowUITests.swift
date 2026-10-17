@@ -622,7 +622,7 @@ final class AppFlowUITests: XCTestCase {
     wait("Review send")
     if scenario == "custody_missing_at_sign" {
       slideToSign()
-      wait("Could not open your wallet on this phone. Review recovery steps before trying again.")
+      wait("Protected storage is missing")
       try proveSigningFaultReplacement()
       return
     }
@@ -658,7 +658,7 @@ final class AppFlowUITests: XCTestCase {
       return
     }
     if scenario == "custody_corrupt_at_sign" {
-      wait("Could not open your wallet on this phone. Review recovery steps before trying again.")
+      wait("Vault data could not be validated")
       try proveSigningFaultReplacement()
       return
     }

@@ -204,11 +204,11 @@ enum IOSSigningFaultE2E {
         exactUiStrings = ["Review send", "Signing stopped. Scan a new request when you are ready."]
       } else if selected == "custody_missing_at_sign" {
         terminal = "custody_missing"
-        exactUiStrings = ["Review send", "Could not open your wallet on this phone. Review recovery steps before trying again."]
+        exactUiStrings = ["Review send", "Protected storage is missing"]
         record("missingCustodyRejected")
       } else if selected == "custody_corrupt_at_sign" {
         terminal = "custody_corrupt"
-        exactUiStrings = ["Review send", "Could not open your wallet on this phone. Review recovery steps before trying again."]
+        exactUiStrings = ["Review send", "Vault data could not be validated"]
         record("corruptCustodyRejected")
       } else if selected == "response_render_rejected" {
         terminal = "response_render_rejected"
