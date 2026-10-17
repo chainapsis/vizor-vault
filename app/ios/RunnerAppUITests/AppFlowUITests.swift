@@ -355,6 +355,16 @@ final class AppFlowUITests: XCTestCase {
     continueAfterFailure = false
     app = XCUIApplication(bundleIdentifier: "com.chainapsis.seal.e2e")
     app.launchArguments = ["--seal-app-e2e"]
+    if name.contains("testSuccessfulCreationModeRestartAndRestore") {
+      app.launchArguments += ["--seal-create-mode-e2e"]
+      for key in ["SEAL_IOS_CREATION_RUN_ID", "SEAL_IOS_CREATION_NONCE"] {
+        let value = try XCTUnwrap(ProcessInfo.processInfo.environment[key])
+        guard value.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil else {
+          throw NSError(domain: "CreationModeTestSelection", code: 1)
+        }
+        app.launchEnvironment[key] = value
+      }
+    }
     if let iosIntakeFaultCase {
       app.launchArguments += ["--seal-ios-intake-fault-e2e", iosIntakeFaultCase]
     }
@@ -2655,6 +2665,101 @@ final class AppFlowUITests: XCTestCase {
 
   private func openSettings() {
     tap("Settings")
+  }
+
+  /// Only the create-mode draft source is deterministic. The native editor,
+  /// backup challenge, commit, restart and account export are real app paths.
+  func testSuccessfulCreationModeRestartAndRestore() throws {
+    XCTAssertNil(twoAppNamespace)
+    XCTAssertFalse(multipleRecipient || independentBatch)
+    wait("Your own path.")
+    tap("Create a wallet")
+    for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] {
+      tap(label)
+    }
+    tap("Check device protection"); tap("Inspect protection")
+    wait("Create wallet"); tap("Create wallet")
+    var pages: [Int] = []
+    for page in 0..<4 {
+      wait("Write down your recovery words")
+      reveal("Words \(page * 6 + 1)–\(page * 6 + 6) of 24")
+      let words = app.descendants(matching: .any)
+        .matching(NSPredicate(format: "label MATCHES %@", "^Recovery word [0-9]+$"))
+      XCTAssertEqual(words.count, 6)
+      for position in page * 6..<(page * 6 + 6) {
+        let item = words.matching(NSPredicate(format: "label == %@", "Recovery word \(position + 1)")).firstMatch
+        XCTAssertTrue(item.exists)
+        XCTAssertEqual(item.value as? String, position == 23 ? "art" : "abandon")
+      }
+      XCTAssertEqual(app.textFields.count, 0); XCTAssertEqual(app.textViews.count, 0)
+      pages.append(words.count)
+      tap(page < 3 ? "Next words" : "I've written all 24 words")
+    }
+    var challenges: [Int] = []
+    for _ in 0..<3 {
+      let challenge = app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", "^Enter word [0-9]+$")).firstMatch
+      XCTAssertTrue(challenge.waitForExistence(timeout: 10))
+      let position = try XCTUnwrap(Int(challenge.label.replacingOccurrences(of: "Enter word ", with: "")))
+      XCTAssertTrue((1...24).contains(position))
+      challenges.append(position)
+      word(position == 24)
+    }
+    XCTAssertEqual(Set(challenges).count, 3)
+    wait("Backup confirmed"); tap("Protect vault")
+    waitForLockedHome()
+    XCTAssertFalse(element("Write down your recovery words").exists)
+    captureCreationModeAccount("created")
+
+    app.terminate()
+    app.launchArguments = ["--seal-app-e2e", "--seal-create-mode-e2e", "--seal-create-mode-resume"]
+    app.launch()
+    waitForLockedHome()
+    XCTAssertFalse(element("Your own path.").exists)
+    captureCreationModeAccount("restarted")
+
+    // Remove only the isolated, public fixture before restoring the same
+    // account through the actual recovery input and confirmation controls.
+    openSettings(); removeFixture()
+    tap("Create a wallet")
+    for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] {
+      tap(label)
+    }
+    tap("Check device protection"); tap("Inspect protection")
+    restoreFixture()
+    captureCreationModeAccount("restored")
+    tap("Check receive address"); tap("Scan address")
+    allowCameraIfPrompted(); authenticate("Allow")
+    wait("This address belongs to Account\u{00A0}0")
+    let source = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "receive-addresses", withExtension: "json"))
+    let fixture = try JSONSerialization.jsonObject(with: Data(contentsOf: source)) as! [String: Any]
+    let cases = fixture["cases"] as! [[String: String]]
+    reveal(try XCTUnwrap(cases.first { $0["name"] == "rotated_external" }?["address"]))
+    tap("Hide and return home"); waitForLockedHome()
+    let receipt = try JSONSerialization.data(withJSONObject: [
+      "schema": "seal.ios-create-mode-ui.v1", "syntheticCustodyOnly": true,
+      "productionCreateExercised": false, "wordCounts": pages,
+      "challengePositions": challenges,
+      "cases": ["createModeReveal", "backupConfirmation", "protectedCommit", "accountQr",
+        "processRestart", "protectedAccountQrAfterRestart", "removePublicFixture",
+        "restoreSamePublicAccount", "rotatedAddressOwnership"],
+    ], options: [.sortedKeys])
+    let attachment = XCTAttachment(data: receipt, uniformTypeIdentifier: "public.json")
+    attachment.name = "creation-mode-ui.json"; attachment.lifetime = .keepAlways; add(attachment)
+  }
+
+  private func captureCreationModeAccount(_ stage: String) {
+    tap("Connect a wallet app"); tap("I understand this shares viewing access")
+    tap("Show account QR"); authenticate("Allow"); wait("Scan with Vizor")
+    tap("Pause QR"); wait("Play QR")
+    for index in 1...2 {
+      let label = "Account QR frame \(index) of 2. Scan with Vizor."
+      if !element(label).exists { tap("Next frame") }
+      wait(label)
+      let capture = XCTAttachment(screenshot: app.screenshot())
+      capture.name = "creation-\(stage)-account-\(index).png"
+      capture.lifetime = .keepAlways; add(capture)
+    }
+    tap("Done"); waitForLockedHome()
   }
 
   private func restoreFixture(captureDesign: Bool = false) {

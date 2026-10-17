@@ -286,9 +286,14 @@ final class NativeBridge {
       recoveryAdmission.finish(.failure(.storage)); completion(.failure(.storage)); return
     }
     let ownerTicket = rustAdmission.ticket()
-    let native = IOSDirectRecoveryNative { [rustAdmission] in
+    let directNative = IOSDirectRecoveryNative { [rustAdmission] in
       rustAdmission.dispatch(ownerTicket) { root.isCurrent && IOSNativeOwner.reset() } ?? false
     }
+    #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+    let native: IOSRecoveryNative = IOSAppE2E.recoveryNative(directNative)
+    #else
+    let native: IOSRecoveryNative = directNative
+    #endif
     weak var presented: IOSRecoveryViewController?
     let controller = IOSRecoveryViewController(mode: mode, native: native,
       committer: IOSRecoveryVaultCommitter(coordinator: vault, storageOwner: root),

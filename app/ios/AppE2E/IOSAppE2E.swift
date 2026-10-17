@@ -28,6 +28,75 @@ private var iosPresentationE2EFresh: Bool {
   ProcessInfo.processInfo.arguments.contains("--seal-presentation-fresh")
 }
 
+// This lane exercises the actual create-mode editor with a known public draft.
+// It does not exercise seal_vault_create() or make an entropy-quality claim.
+private enum IOSCreationModeE2E {
+  static var enabled: Bool { ProcessInfo.processInfo.arguments.contains("--seal-create-mode-e2e") }
+  static var resuming: Bool { ProcessInfo.processInfo.arguments.contains("--seal-create-mode-resume") }
+  static var phase: String { resuming ? "resume" : "fresh" }
+  static var createDraftCalls = 0
+  static var restoreDraftCalls = 0
+  static var runId: String { requiredEnvironment("SEAL_IOS_CREATION_RUN_ID") }
+  static var nonce: String { requiredEnvironment("SEAL_IOS_CREATION_NONCE") }
+  static var directory: URL {
+    FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+  }
+  static var fixture: URL { directory.appendingPathComponent("seal-create-mode-public-vault.bin") }
+  static func evidence(_ phase: String) -> URL {
+    directory.appendingPathComponent("seal-create-mode-\(phase).json")
+  }
+  static func validateLaunch() {
+    precondition(enabled && Bundle.main.bundleIdentifier == "com.chainapsis.seal.e2e")
+    precondition(!iosPresentationE2EEnabled)
+    _ = runId; _ = nonce
+    if resuming {
+      let bytes = try! Data(contentsOf: evidence("fresh"))
+      precondition(bytes.count <= 64 * 1024)
+      let record = try! JSONSerialization.jsonObject(with: bytes) as! [String: Any]
+      precondition(record["runId"] as? String == runId && record["nonce"] as? String == nonce)
+      precondition(record["createDraftCalls"] as? Int == 1 && record["storeCommits"] as? Int == 1)
+      precondition(record["protectedReads"] as? Int == 1 && record["removals"] as? Int == 0)
+    } else {
+      for file in [fixture, evidence("fresh"), evidence("resume")] {
+        if FileManager.default.fileExists(atPath: file.path) { try! FileManager.default.removeItem(at: file) }
+      }
+    }
+  }
+  private static func requiredEnvironment(_ name: String) -> String {
+    let value = ProcessInfo.processInfo.environment[name] ?? ""
+    precondition(value.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil)
+    return value
+  }
+}
+
+private struct IOSCreationModeRecoveryNative: IOSRecoveryNative {
+  let direct: IOSDirectRecoveryNative
+  func dictionary() -> SealNativeFinishResult { direct.dictionary() }
+  func create() -> SealNativeLeaseResult {
+    precondition(Thread.isMainThread && IOSCreationModeE2E.enabled && !IOSCreationModeE2E.resuming)
+    IOSCreationModeE2E.createDraftCalls += 1
+    // BIP39's public all-zero 256-bit entropy vector: 23 abandon, then art.
+    // Only the draft source changes; words, challenge and commit stay native.
+    var indices = [UInt8](repeating: 0, count: 48)
+    defer { indices.withUnsafeMutableBytes { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
+    indices[47] = 102
+    let result = indices.withUnsafeBytes { direct.restore($0) }
+    IOSAppE2E.flushEvidence()
+    return result
+  }
+  func restore(_ bytes: UnsafeRawBufferPointer) -> SealNativeLeaseResult {
+    precondition(Thread.isMainThread && IOSCreationModeE2E.enabled && IOSCreationModeE2E.resuming)
+    IOSCreationModeE2E.restoreDraftCalls += 1
+    let result = direct.restore(bytes)
+    IOSAppE2E.flushEvidence()
+    return result
+  }
+  func words(_ token: SealNativeToken) -> SealNativeFinishResult { direct.words(token) }
+  func challenge(_ token: SealNativeToken) -> SealNativeFinishResult { direct.challenge(token) }
+  func abort(_ token: SealNativeToken) -> UInt32 { direct.abort(token) }
+  func reset() -> Bool { direct.reset() }
+}
+
 // Compiled only for the isolated Simulator app. No system Keychain operation
 // is performed; the only stored phrase comes from public test UI input. The
 // focused presentation-preferences lane persists those public fixture bytes
@@ -418,6 +487,7 @@ enum IOSAppE2E {
   static func makeBridge() -> NativeBridge {
     precondition(Bundle.main.bundleIdentifier == "com.chainapsis.seal.e2e")
     precondition(ProcessInfo.processInfo.arguments.contains("--seal-app-e2e"))
+    if IOSCreationModeE2E.enabled { IOSCreationModeE2E.validateLaunch() }
     if IOSCurrentSharedPairingE2E.isEnabled {
       IOSCurrentSharedPairingE2E.awaitRuntimeVerification(
         protectedReads: { keychain.reads }, nativeCreations: { keychain.creations })
@@ -438,7 +508,8 @@ enum IOSAppE2E {
     // This excluded test package stores only a public fixture in memory. Reset
     // its matching installation marker together with that synthetic custody.
     let directory = IOSFileVaultExpectations.forApp().directory
-    let preservePresentationFixture = iosPresentationE2EEnabled && iosPresentationE2EResuming
+    let preservePresentationFixture = (iosPresentationE2EEnabled && iosPresentationE2EResuming)
+      || (IOSCreationModeE2E.enabled && IOSCreationModeE2E.resuming)
     if !preservePresentationFixture && FileManager.default.fileExists(atPath: directory.path) {
       try! FileManager.default.removeItem(at: directory)
     }
@@ -520,6 +591,11 @@ enum IOSAppE2E {
       })
     IOSSigningFaultE2E.configureRuntimeSnapshot { bridge.appE2ERuntimeSnapshot() }
     return bridge
+  }
+
+  static func recoveryNative(_ direct: IOSDirectRecoveryNative) -> IOSRecoveryNative {
+    if IOSCreationModeE2E.enabled { return IOSCreationModeRecoveryNative(direct: direct) }
+    return direct
   }
 
   static func begin(_ handle: String) -> Int {
@@ -1045,6 +1121,22 @@ enum IOSAppE2E {
       return
     }
     precondition(Thread.isMainThread)
+    if IOSCreationModeE2E.enabled {
+      writeAtomicJSON([
+        "schema": "seal.ios-create-mode-app.v1", "syntheticCustodyOnly": true,
+        "runId": IOSCreationModeE2E.runId, "nonce": IOSCreationModeE2E.nonce,
+        "phase": IOSCreationModeE2E.phase, "processId": ProcessInfo.processInfo.processIdentifier,
+        "draftSource": "native restore of public BIP39 vector in create mode",
+        "productionCreateExercised": false, "systemKeychainExercised": false,
+        "createDraftCalls": IOSCreationModeE2E.createDraftCalls,
+        "restoreDraftCalls": IOSCreationModeE2E.restoreDraftCalls,
+        "storeCommits": keychain.creations, "protectedReads": keychain.reads,
+        "removals": keychain.removals, "authenticationEvents": authenticationEvents,
+        "addressCaptures": addressCaptures,
+        "signingOperations": sharedSpendEvents.count + captures.count,
+      ], to: IOSCreationModeE2E.evidence(IOSCreationModeE2E.phase))
+      return
+    }
     if let intakeFault {
       guard let object = intakeFault.evidenceObject() else { return }
       writeAtomicJSON(object, to: intakeFaultEvidence)
@@ -1162,6 +1254,17 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
   private let persistedFixture: URL?
 
   init() {
+    if IOSCreationModeE2E.enabled {
+      let url = IOSCreationModeE2E.fixture
+      persistedFixture = url
+      guard IOSCreationModeE2E.resuming else { return }
+      guard let bytes = try? Data(contentsOf: url), bytes.count == IOSVaultQueries.payloadBytes else {
+        preconditionFailure("Missing durable public creation-mode fixture")
+      }
+      record = bytes
+      metadata = Self.fixtureMetadata()
+      return
+    }
     guard iosPresentationE2EEnabled else { persistedFixture = nil; return }
     let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
       .appendingPathComponent("seal-presentation-public-vault.bin")
