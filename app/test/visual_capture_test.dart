@@ -24,6 +24,7 @@ import 'support/custody_fakes.dart';
 import 'support/design_capture.dart';
 import 'support/request_fakes.dart';
 import 'account_service_test.dart' show fixture;
+import 'support/passphrase_fakes.dart';
 
 typedef _ProductRig = ({
   AppController app,
@@ -50,6 +51,7 @@ Future<_ProductRig> _productRig(String scenario) async {
   );
   final app = AppController(
     signer,
+    passphraseService: PassphraseFake(),
     vaultService: vault,
     accountService: accounts,
     addressService: addresses,

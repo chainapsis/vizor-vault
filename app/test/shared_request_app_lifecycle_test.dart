@@ -14,6 +14,7 @@ import 'support/custody_fakes.dart';
 import 'support/phrase_fakes.dart';
 import 'support/request_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
+import 'support/passphrase_fakes.dart';
 
 Future<void> _settle() async {
   await Future<void>.delayed(Duration.zero);
@@ -32,6 +33,7 @@ final class _LifecycleRig {
     request.installChannel();
     app = AppController(
       signer,
+      passphraseService: PassphraseFake(),
       vaultService: vault,
       accountService: account,
       phraseService: phrase,

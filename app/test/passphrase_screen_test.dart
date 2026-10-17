@@ -1,0 +1,142 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:seal/data/passphrase_service.dart';
+import 'package:seal/data/vault_service.dart';
+import 'package:seal/ui/app_controller.dart';
+import 'package:seal/ui/app_theme.dart';
+import 'package:seal/ui/product_shell.dart';
+import 'package:seal/ui/seal_controller.dart';
+
+import 'support/address_fakes.dart';
+import 'support/custody_fakes.dart';
+import 'support/design_capture.dart';
+import 'support/passphrase_fakes.dart';
+import 'support/shared_spend_fixture_service.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(loadCaptureFonts);
+  for (final viewport in captureViewports) {
+    testWidgets('unavailable wallet Home ${viewport.name}', (tester) async {
+      configureCaptureViewport(tester, viewport);
+      final native = PassphraseFake()..selected = WalletContextKind.unavailable;
+      final vault = MemoryVaultService(
+        state: VaultState.locked,
+        profile: 'android-strongbox',
+      );
+      final signer = SealController(CustodyObservationNative());
+      final app = AppController(
+        signer,
+        passphraseService: native,
+        vaultService: vault,
+        accountService: RecordingAccountService(),
+        addressService: RecordingAddressService(),
+        sharedSpendService: RecordingSharedSpendService(),
+      );
+      addTearDown(app.dispose);
+      addTearDown(signer.dispose);
+      await app.refreshInventory();
+      final boundary = GlobalKey();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(viewport.brightness),
+          home: RepaintBoundary(
+            key: boundary,
+            child: Scaffold(
+              body: ListenableBuilder(
+                listenable: app,
+                builder: (_, _) => HomeScreen(controller: app),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Wallet unavailable'), findsOneWidget);
+      expect(
+        tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
+        isNull,
+      );
+      await tester.ensureVisible(find.text('Check wallet'));
+      await captureDesignSurface(
+        tester,
+        boundaryKey: boundary,
+        scenario: 'passphrase-unavailable-home',
+        viewport: viewport,
+        primaryControls: const ['Check wallet'],
+        evidence: const {
+          'noBaseFallback': true,
+          'contextAuthority': 'fake-native',
+        },
+      );
+      native.selected = WalletContextKind.base;
+      await tester.tap(find.text('Check wallet'));
+      await tester.pumpAndSettle();
+      expect(app.hasViewingContext, isTrue);
+      expect(find.text('Wallet unavailable'), findsNothing);
+      expect(vault.authenticatedInspections, 0);
+    });
+    for (final derived in [false, true]) {
+      testWidgets(
+        'passphrase Security entry ${viewport.name} derived=$derived',
+        (tester) async {
+          configureCaptureViewport(tester, viewport);
+          final native = PassphraseFake()
+            ..selected = derived
+                ? WalletContextKind.passphrase
+                : WalletContextKind.base;
+          final signer = SealController(CustodyObservationNative());
+          final app = AppController(
+            signer,
+            passphraseService: native,
+            vaultService: MemoryVaultService(
+              state: VaultState.locked,
+              profile: 'android-strongbox',
+            ),
+            accountService: RecordingAccountService(),
+            addressService: RecordingAddressService(),
+            sharedSpendService: RecordingSharedSpendService(),
+          );
+          addTearDown(app.dispose);
+          addTearDown(signer.dispose);
+          await app.refreshInventory();
+          final boundary = GlobalKey();
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: buildAppTheme(viewport.brightness),
+              home: RepaintBoundary(
+                key: boundary,
+                child: Scaffold(body: SecurityScreen(controller: app)),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          final label = derived
+              ? 'Close passphrase wallet'
+              : 'Open a passphrase wallet';
+          await tester.scrollUntilVisible(find.text(label), 150);
+          await tester.ensureVisible(find.text(label));
+          await tester.pumpAndSettle();
+          expect(find.text(label).hitTestable(), findsOneWidget);
+          expect(find.byType(EditableText), findsNothing);
+          expect(app.hasPassphraseWallet, derived);
+          await captureDesignSurface(
+            tester,
+            boundaryKey: boundary,
+            scenario: 'passphrase-security-${derived ? 'derived' : 'base'}',
+            viewport: viewport,
+            primaryControls: [label],
+            evidence: const {
+              'nativeTextInputOnly': true,
+              'contextAuthority': 'fake-native',
+            },
+          );
+          await tester.tap(find.text(label));
+          await tester.pumpAndSettle();
+          expect(derived ? native.closures.length : native.launches.length, 1);
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+  }
+}

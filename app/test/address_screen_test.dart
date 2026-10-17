@@ -21,6 +21,7 @@ import 'support/address_fakes.dart';
 import 'support/custody_fakes.dart';
 import 'support/request_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
+import 'support/passphrase_fakes.dart';
 
 const _externalTitle = 'This address belongs to Account\u00A00';
 
@@ -359,6 +360,7 @@ void main() {
       );
       final app = AppController(
         signer,
+        passphraseService: PassphraseFake(),
         vaultService: vault,
         accountService: RecordingAccountService(),
         sharedSpendService: RecordingSharedSpendService(),
@@ -430,6 +432,7 @@ void main() {
       );
       final app = AppController(
         signer,
+        passphraseService: PassphraseFake(),
         vaultService: vault,
         accountService: RecordingAccountService(),
         sharedSpendService: RecordingSharedSpendService(),

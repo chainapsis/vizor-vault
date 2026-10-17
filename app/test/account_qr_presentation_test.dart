@@ -17,6 +17,7 @@ import 'package:seal/ui/seal_controller.dart';
 
 import 'account_service_test.dart' show fixture;
 import 'support/custody_fakes.dart';
+import 'support/passphrase_fakes.dart';
 
 class _Presentation implements QrPresentationService {
   final begins = <String>[];
@@ -46,6 +47,7 @@ class _Rig {
     account.onReveal = () async => AccountDisplay.fromNative(fixture());
     app = AppController(
       signer,
+      passphraseService: PassphraseFake(),
       vaultService: MemoryVaultService(
         state: VaultState.locked,
         profile: RecoveryProfile.androidStrongBox.wireId,

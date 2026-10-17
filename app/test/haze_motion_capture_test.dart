@@ -10,6 +10,7 @@ import 'package:seal/ui/vault_entry_transition.dart';
 
 import 'support/custody_fakes.dart';
 import 'support/design_capture.dart';
+import 'support/passphrase_fakes.dart';
 
 void main() {
   setUpAll(loadCaptureFonts);
@@ -25,6 +26,7 @@ void main() {
       final signer = SealController(CustodyObservationNative());
       final app = AppController(
         signer,
+        passphraseService: PassphraseFake(),
         vaultService: MemoryVaultService(
           state: VaultState.locked,
           profile: RecoveryProfile.androidStrongBox.wireId,

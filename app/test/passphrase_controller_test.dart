@@ -1,0 +1,221 @@
+import 'dart:async';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/widgets.dart';
+import 'package:seal/data/native_service.dart';
+import 'package:seal/data/passphrase_service.dart';
+import 'package:seal/data/vault_service.dart';
+import 'package:seal/ui/app_controller.dart';
+import 'package:seal/ui/seal_controller.dart';
+
+import 'support/address_fakes.dart';
+import 'support/custody_fakes.dart';
+import 'support/passphrase_fakes.dart';
+import 'support/shared_spend_fixture_service.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  late AppController app;
+  late SealController signer;
+  late PassphraseFake passphrase;
+  late MemoryVaultService vault;
+  var disposed = false;
+  setUp(() {
+    disposed = false;
+    passphrase = PassphraseFake();
+    signer = SealController(CustodyObservationNative());
+    vault = MemoryVaultService(
+      state: VaultState.locked,
+      profile: 'android-strongbox',
+    );
+    app = AppController(
+      signer,
+      vaultService: vault,
+      passphraseService: passphrase,
+      accountService: RecordingAccountService(),
+      addressService: RecordingAddressService(),
+      sharedSpendService: RecordingSharedSpendService(),
+    );
+  });
+  tearDown(() {
+    if (!disposed) app.dispose();
+    signer.dispose();
+  });
+
+  test('opening and closing preserve account zero and require no Dart credential read', () async {
+    await app.refreshInventory();
+    expect(app.canManagePassphraseWallet, isTrue);
+    final protectedReads = vault.authenticatedInspections;
+    await app.openPassphraseWallet();
+    expect(app.hasPassphraseWallet, isTrue);
+    expect(app.homeAccountLabel, 'Passphrase wallet (Account 0)');
+    expect(app.accountNameAvailable, isFalse);
+    expect(passphrase.launches.single, matches(RegExp(r'^[a-f0-9]{64}$')));
+    await app.openPassphraseWallet();
+    expect(passphrase.launches, hasLength(1));
+    await app.closePassphraseWallet();
+    expect(app.hasPassphraseWallet, isFalse);
+    expect(app.homeAccountLabel, 'Account 0');
+    expect(passphrase.closures, hasLength(1));
+    expect(vault.authenticatedInspections, protectedReads);
+  });
+
+  test('pending native input blocks routes, duplicate opens and inventory inspection', () async {
+    await app.refreshInventory();
+    final pending = Completer<PassphraseOutcome>();
+    passphrase.onLaunch = () => pending.future;
+    final opening = app.openPassphraseWallet();
+    await Future<void>.delayed(Duration.zero);
+    final reads = vault.inspections;
+    await app.openPassphraseWallet();
+    await app.refreshInventory();
+    await app.openRequestReview();
+    app.openPhraseView();
+    expect(app.busy, isTrue);
+    expect(app.stage, AppStage.shell);
+    expect(vault.inspections, reads);
+    expect(passphrase.launches, hasLength(1));
+    pending.complete(PassphraseOutcome.cancelled);
+    await opening;
+    expect(app.busy, isFalse);
+    expect(app.hasPassphraseWallet, isFalse);
+  });
+
+  test('owned native credential inactivity waits for active return without extra auth', () async {
+    await app.refreshInventory();
+    final pending = Completer<PassphraseOutcome>();
+    passphrase.onLaunch = () => pending.future;
+    final opening = app.openPassphraseWallet();
+    await Future<void>.delayed(Duration.zero);
+    app.setActive(false);
+    passphrase.selected = WalletContextKind.passphrase;
+    pending.complete(PassphraseOutcome.opened);
+    await Future<void>.delayed(Duration.zero);
+    expect(app.passphraseBusy, isTrue);
+    app.setActive(true);
+    await opening;
+    expect(app.hasPassphraseWallet, isTrue);
+    expect(vault.authenticatedInspections, 0);
+  });
+
+  test('native background closure is reflected on warm return without authentication', () async {
+    await app.refreshInventory();
+    await app.openPassphraseWallet();
+    app.setActive(false);
+    // The platform owns actual lifecycle close/drain. This fake supplies its
+    // terminal native selection; Dart never derives or retains a viewing key.
+    passphrase.selected = WalletContextKind.base;
+    app.setActive(true);
+    await Future<void>.delayed(Duration.zero);
+    await app.refreshInventory();
+    expect(app.hasPassphraseWallet, isFalse);
+    expect(vault.authenticatedInspections, 0);
+  });
+
+  test(
+    'ambiguous launch requires exact cancellation and blocks further custody',
+    () async {
+      await app.refreshInventory();
+      passphrase.onLaunch = () =>
+          Future.error(const NativeFailure('invalid_passphrase_result'));
+      await app.openPassphraseWallet();
+      expect(passphrase.cancellations, passphrase.launches);
+      expect(app.stage, AppStage.storageBlocked);
+      expect(app.canManagePassphraseWallet, isFalse);
+    },
+  );
+
+  test(
+    'ambiguous global close cannot be retried against a replacement',
+    () async {
+      await app.refreshInventory();
+      await app.openPassphraseWallet();
+      passphrase.onClose = () =>
+          Future.error(const NativeFailure('vault_storage'));
+      await app.closePassphraseWallet();
+      expect(passphrase.closures, hasLength(1));
+      expect(passphrase.cancellations, isEmpty);
+      expect(app.stage, AppStage.storageBlocked);
+    },
+  );
+
+  test('dispose cancels only the matching pending modal and ignores its late reply', () async {
+    await app.refreshInventory();
+    final pending = Completer<PassphraseOutcome>();
+    passphrase.onLaunch = () => pending.future;
+    final opening = app.openPassphraseWallet();
+    await Future<void>.delayed(Duration.zero);
+    app.dispose();
+    disposed = true;
+    pending.complete(PassphraseOutcome.opened);
+    await opening;
+    expect(passphrase.cancellations, passphrase.launches);
+  });
+
+  test('empty or unavailable storage never offers passphrase entry', () async {
+    vault.state = VaultState.empty;
+    vault.profile = null;
+    await app.refreshInventory();
+    expect(app.canManagePassphraseWallet, isFalse);
+    await app.openPassphraseWallet();
+    expect(passphrase.launches, isEmpty);
+  });
+
+  test(
+    'unavailable context has no base label or review, address or account route',
+    () async {
+      passphrase.selected = WalletContextKind.unavailable;
+      await app.refreshInventory();
+      expect(app.hasLockedVault, isTrue);
+      expect(app.hasViewingContext, isFalse);
+      expect(app.homeAccountLabel, 'Wallet unavailable');
+      expect(app.signingAccountLabel, 'Wallet unavailable');
+      expect(app.canManagePassphraseWallet, isFalse);
+      await app.openRequestReview();
+      app.openAddressCheck();
+      app.openAccountReveal();
+      expect(app.stage, AppStage.shell);
+      expect(app.requests.hasOwner, isFalse);
+      passphrase.onContext = () =>
+          Future.error(const NativeFailure('passphrase_unavailable'));
+      await app.refreshInventory();
+      expect(app.hasViewingContext, isFalse);
+      expect(app.homeAccountLabel, 'Wallet unavailable');
+    },
+  );
+
+  test('cancelled outcome with a selected passphrase context is an ambiguous transition', () async {
+    await app.refreshInventory();
+    passphrase.onLaunch = () async {
+      passphrase.selected = WalletContextKind.passphrase;
+      return PassphraseOutcome.cancelled;
+    };
+    await app.openPassphraseWallet();
+    expect(app.stage, AppStage.storageBlocked);
+    expect(passphrase.cancellations, passphrase.launches);
+    expect(app.passphraseMessage, isNot('Opening cancelled.'));
+  });
+
+  test('pre-background status cannot replace the context checked after warm return', () async {
+    await app.refreshInventory();
+    await app.openPassphraseWallet();
+    final stale = Completer<WalletContextKind>();
+    var reads = 0;
+    passphrase.onContext = () async {
+      if (++reads == 1) return stale.future;
+      return passphrase.selected;
+    };
+    final oldRefresh = app.refreshInventory();
+    await Future<void>.delayed(Duration.zero);
+    app.onLifecycle(AppLifecycleState.paused);
+    passphrase.selected = WalletContextKind.base;
+    app.onLifecycle(AppLifecycleState.resumed);
+    await Future<void>.delayed(Duration.zero);
+    expect(app.hasPassphraseWallet, isFalse);
+    stale.complete(WalletContextKind.passphrase);
+    await oldRefresh;
+    expect(app.hasViewingContext, isTrue);
+    expect(app.homeAccountLabel, 'Account 0');
+    expect(vault.authenticatedInspections, 0);
+  });
+}

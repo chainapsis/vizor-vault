@@ -17,6 +17,7 @@ import 'support/custody_fakes.dart';
 import 'support/phrase_fakes.dart';
 import 'support/request_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
+import 'support/passphrase_fakes.dart';
 
 Future<void> settle() => Future<void>.delayed(Duration.zero);
 
@@ -25,6 +26,7 @@ class FaultRig {
     request.installChannel();
     app = AppController(
       signer,
+      passphraseService: PassphraseFake(),
       vaultService: vault,
       phraseService: phrase,
       accountService: account,

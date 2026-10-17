@@ -14,6 +14,7 @@ import 'support/address_fakes.dart';
 import 'support/custody_fakes.dart';
 import 'support/phrase_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
+import 'support/passphrase_fakes.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -25,6 +26,7 @@ void main() {
     RecordingAdoptionService adoption,
   ) => AppController(
     signer,
+    passphraseService: PassphraseFake(),
     vaultService: vault,
     phraseService: phrase,
     adoptionService: adoption,

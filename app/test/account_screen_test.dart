@@ -18,6 +18,7 @@ import 'package:seal/ui/seal_controller.dart';
 
 import 'account_service_test.dart' show fixture;
 import 'support/custody_fakes.dart';
+import 'support/passphrase_fakes.dart';
 
 Future<void> _captureScreen(
   WidgetTester tester,
@@ -85,6 +86,7 @@ void main() {
     final signer = SealController(CustodyObservationNative());
     final controller = AppController(
       signer,
+      passphraseService: PassphraseFake(),
       accountService: account,
       initialStage: AppStage.accountReveal,
     )..accountMessage = 'The account could not be revealed.';
@@ -183,6 +185,7 @@ void main() {
           RepaintBoundary(
             key: captureKey,
             child: SealApp(
+              passphraseService: PassphraseFake(),
               controller: signer,
               accountService: account,
               vaultService: MemoryVaultService(

@@ -9,6 +9,7 @@ import 'package:seal/ui/account_name_editor.dart';
 import 'package:seal/ui/seal_controller.dart';
 
 import 'support/custody_fakes.dart';
+import 'support/passphrase_fakes.dart';
 
 final class ProductAccountDisplayNameStore implements AccountDisplayNameStore {
   ProductAccountDisplayNameStore({this.stored});
@@ -53,6 +54,7 @@ Future<void> pumpLockedProduct(
   addTearDown(signer.dispose);
   await tester.pumpWidget(
     SealApp(
+      passphraseService: PassphraseFake(),
       controller: signer,
       vaultService: MemoryVaultService(
         state: VaultState.locked,

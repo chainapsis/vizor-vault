@@ -15,6 +15,7 @@ import 'package:seal/ui/product_shell.dart';
 import 'package:seal/ui/seal_controller.dart';
 
 import 'support/custody_fakes.dart';
+import 'support/passphrase_fakes.dart';
 
 final class _DefaultAccountNameStore implements AccountDisplayNameStore {
   @override
@@ -124,6 +125,7 @@ void main() {
         final signer = SealController(CustodyObservationNative());
         final controller = AppController(
           signer,
+          passphraseService: PassphraseFake(),
           vaultService: MemoryVaultService(
             state: VaultState.locked,
             profile: RecoveryProfile.androidStrongBox.wireId,

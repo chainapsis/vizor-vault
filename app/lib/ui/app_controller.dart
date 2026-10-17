@@ -10,6 +10,7 @@ import '../data/camera_service.dart';
 import '../data/native_service.dart';
 import '../data/privacy_events.dart';
 import '../data/phrase_service.dart';
+import '../data/passphrase_service.dart';
 import '../data/recovery_service.dart';
 import '../data/retirement_service.dart';
 import '../data/shared_spend_service.dart';
@@ -114,6 +115,7 @@ class AppController extends ChangeNotifier {
     VaultService? vaultService,
     RecoveryService? recoveryService,
     PhraseService? phraseService,
+    PassphraseService? passphraseService,
     AdoptionService? adoptionService,
     RetirementService? retirementService,
     AccountService? accountService,
@@ -130,6 +132,7 @@ class AppController extends ChangeNotifier {
   }) : _vault = vaultService ?? PlatformVaultService(),
        _recovery = recoveryService ?? PlatformRecoveryService(),
        _phrase = phraseService ?? PlatformPhraseService(),
+       _passphrase = passphraseService ?? PlatformPassphraseService(),
        _adoption = adoptionService ?? PlatformAdoptionService(),
        _retirement = retirementService ?? PlatformRetirementService(),
        _account = accountService ?? PlatformAccountService(),
@@ -174,6 +177,16 @@ class AppController extends ChangeNotifier {
   final VaultService _vault;
   final RecoveryService _recovery;
   final PhraseService _phrase;
+  final PassphraseService _passphrase;
+  WalletContextKind _walletContext = WalletContextKind.unavailable;
+  bool passphraseBusy = false;
+  String? passphraseMessage;
+  String? _passphraseId;
+  int _passphraseEpoch = 0;
+  int _walletContextEpoch = 0;
+  static final _passphraseDisplayName = AccountDisplayName.fromLocalInput(
+    'Passphrase wallet',
+  );
   final AdoptionService _adoption;
   final RetirementService _retirement;
   final AccountService _account;
@@ -363,18 +376,35 @@ class AppController extends ChangeNotifier {
         : null;
   }
 
-  bool get accountNameAvailable => _accountNameAvailable;
-  AccountDisplayName get accountDisplayName => _accountNameAvailable
+  bool get hasPassphraseWallet =>
+      _walletContext == WalletContextKind.passphrase;
+  bool get hasViewingContext => _walletContext != WalletContextKind.unavailable;
+  bool get canManagePassphraseWallet =>
+      !busy &&
+      hasLockedVault &&
+      stage == AppStage.shell &&
+      !requests.hasOwner &&
+      !addresses.hasOwner &&
+      _walletContext != WalletContextKind.unavailable;
+  bool get accountNameAvailable =>
+      _accountNameAvailable && hasViewingContext && !hasPassphraseWallet;
+  AccountDisplayName get accountDisplayName => hasPassphraseWallet
+      ? _passphraseDisplayName
+      : _accountNameAvailable
       ? accountNames.value
       : AccountDisplayName.defaultAccount0;
-  String get homeAccountLabel => accountDisplayName.homeLabel;
-  String get signingAccountLabel => accountDisplayName.signingLabel;
+  String get homeAccountLabel =>
+      hasViewingContext ? accountDisplayName.homeLabel : 'Wallet unavailable';
+  String get signingAccountLabel => hasViewingContext
+      ? accountDisplayName.signingLabel
+      : 'Wallet unavailable';
   int get setupCompletionSerial => _setupCompletionSerial;
   bool get _privateWork =>
       _inventoryAuthenticating ||
       recoveryBusy ||
       adoptionBusy ||
       phraseBusy ||
+      passphraseBusy ||
       accountBusy ||
       _retirementAttempt != null ||
       _phraseId != null ||
@@ -496,6 +526,7 @@ class AppController extends ChangeNotifier {
       recoveryBusy ||
       adoptionBusy ||
       phraseBusy ||
+      passphraseBusy ||
       accountBusy ||
       retirementBusy ||
       _retirementAttempt != null ||
@@ -567,6 +598,7 @@ class AppController extends ChangeNotifier {
     if (_disposed) return;
     _active = active;
     if (!active) {
+      ++_walletContextEpoch;
       if (!_inventoryAuthenticating) {
         ++_inventoryEpoch;
         inventoryBusy = false;
@@ -589,6 +621,7 @@ class AppController extends ChangeNotifier {
           !adoptionBusy &&
           !_inventoryAuthenticating &&
           !phraseBusy &&
+          !passphraseBusy &&
           !accountBusy &&
           _retirementAttempt == null &&
           stage != AppStage.syntheticReview &&
@@ -628,6 +661,7 @@ class AppController extends ChangeNotifier {
         recoveryBusy ||
         adoptionBusy ||
         phraseBusy ||
+        passphraseBusy ||
         accountBusy ||
         _retirementAttempt != null ||
         stage == AppStage.retirement ||
@@ -772,6 +806,12 @@ class AppController extends ChangeNotifier {
       if (_establishedInventoryFault) recoveryMessage = null;
       _establishedInventoryFault = false;
     }
+    if (hasLockedVault) {
+      await _refreshWalletContext();
+    } else {
+      ++_walletContextEpoch;
+      _walletContext = WalletContextKind.unavailable;
+    }
     if (hasLockedVault && stage == AppStage.shell) {
       await _loadPresentationForVerifiedVault();
     }
@@ -823,6 +863,119 @@ class AppController extends ChangeNotifier {
 
   void _accountNameMutationFailed() {
     _invalidateAccountName(notify: true);
+  }
+
+  Future<void> _refreshWalletContext() async {
+    final epoch = ++_walletContextEpoch;
+    var context = WalletContextKind.unavailable;
+    try {
+      context = await _passphrase.context();
+    } catch (_) {
+      // No base label or viewing action follows an unavailable native result.
+    }
+    if (!_disposed && epoch == _walletContextEpoch) _walletContext = context;
+  }
+
+  Future<void> openPassphraseWallet() => _changePassphraseWallet(close: false);
+
+  Future<void> closePassphraseWallet() => _changePassphraseWallet(close: true);
+
+  Future<void> _changePassphraseWallet({required bool close}) async {
+    if (!canManagePassphraseWallet || close != hasPassphraseWallet) return;
+    final epoch = ++_passphraseEpoch;
+    ++_walletContextEpoch;
+    final id = newPrivateOperationId();
+    _passphraseId = id;
+    passphraseBusy = true;
+    _walletContext = WalletContextKind.unavailable;
+    passphraseMessage = null;
+    _newPrivateRoute();
+    notifyListeners();
+    try {
+      await signer.cancel();
+      if (_disposed || epoch != _passphraseEpoch || !_active) return;
+      var opened = false;
+      if (close) {
+        await _passphrase.close(id);
+      } else {
+        opened = await _passphrase.launch(id) == PassphraseOutcome.opened;
+      }
+      if (_disposed || epoch != _passphraseEpoch) return;
+      final contextEpoch = ++_walletContextEpoch;
+      final selected = await _passphrase.context();
+      if (_disposed ||
+          epoch != _passphraseEpoch ||
+          contextEpoch != _walletContextEpoch) {
+        return;
+      }
+      if (selected == WalletContextKind.unavailable ||
+          (!close && !opened && selected != WalletContextKind.base) ||
+          (close && selected != WalletContextKind.base)) {
+        throw const NativeFailure('invalid_passphrase_result');
+      }
+      _walletContext = selected;
+      passphraseMessage = close
+          ? 'Passphrase wallet closed.'
+          : opened
+          ? selected == WalletContextKind.passphrase
+                ? 'Passphrase wallet opened.'
+                : 'Passphrase wallet closed.'
+          : 'Opening cancelled.';
+    } on NativeFailure catch (failure) {
+      if (_disposed || epoch != _passphraseEpoch) return;
+      if (failure is CustodyFault) _ownCustodyFault ??= failure;
+      if (failure.code == 'vault_storage') _setupCleanupFault = true;
+      if (!PlatformPassphraseService.terminalFailures.contains(failure.code) &&
+          failure.code != 'passphrase_not_supported') {
+        _setupCleanupFault = true;
+        if (close) {
+          // A repeated global close could target a replacement context.
+          _setupCleanupFault = true;
+        } else {
+          try {
+            await _passphrase.cancel(id);
+          } catch (_) {
+            _setupCleanupFault = true;
+          }
+        }
+      }
+      if (_disposed || epoch != _passphraseEpoch) return;
+      passphraseMessage = switch (failure.code) {
+        'vault_denied' => 'Device authentication was cancelled. The passphrase wallet was not opened.',
+        'vault_expired' =>
+          'Opening expired. Enter the passphrase again to start over.',
+        'passphrase_not_supported' || 'vault_unavailable' =>
+          'Passphrase wallets are unavailable on this phone.',
+        _ => 'The wallet could not be changed. Close and reopen the app before continuing.',
+      };
+    } catch (_) {
+      if (_disposed || epoch != _passphraseEpoch) return;
+      _setupCleanupFault = true;
+      if (!close) {
+        try {
+          await _passphrase.cancel(id);
+        } catch (_) {
+          _setupCleanupFault = true;
+        }
+      } else {
+        _setupCleanupFault = true;
+      }
+      passphraseMessage = 'The wallet could not be changed. Close and reopen the app before continuing.';
+    } finally {
+      if (!_disposed && epoch == _passphraseEpoch) {
+        _passphraseId = null;
+        while (!_disposed && epoch == _passphraseEpoch && !_active) {
+          _resume ??= Completer<void>();
+          await _resume!.future;
+        }
+        if (!_disposed && epoch == _passphraseEpoch) {
+          passphraseBusy = false;
+          _blockAfterCleanup();
+          if (stage == AppStage.shell) await _refreshSessionInventory();
+          if (!_disposed) notifyListeners();
+        }
+      }
+    }
   }
 
   void selectRecoveryProfile(RecoveryProfile profile) {
@@ -1084,6 +1237,7 @@ class AppController extends ChangeNotifier {
   void openAccountReveal() {
     if (busy ||
         !hasLockedVault ||
+        !hasViewingContext ||
         stage != AppStage.shell ||
         _setupCleanupFault) {
       return;
@@ -1104,6 +1258,14 @@ class AppController extends ChangeNotifier {
       AppLifecycleState.detached,
     }.contains(state)) {
       _invalidateAccountName();
+      if (!_inventoryAuthenticating &&
+          !requests.hasCredentialHandoff &&
+          !accountBusy &&
+          !phraseBusy &&
+          !passphraseBusy) {
+        ++_walletContextEpoch;
+        _walletContext = WalletContextKind.unavailable;
+      }
       if (_inventoryAuthenticating &&
           (state == AppLifecycleState.detached ||
               !_hasEntryCredentialHandoff)) {
@@ -1126,6 +1288,7 @@ class AppController extends ChangeNotifier {
   Future<void> openRequestReview() async {
     if (busy ||
         !hasLockedVault ||
+        !hasViewingContext ||
         stage != AppStage.shell ||
         _setupCleanupFault ||
         requests.hasOwner) {
@@ -1140,6 +1303,7 @@ class AppController extends ChangeNotifier {
   void openAddressCheck() {
     if (busy ||
         !hasLockedVault ||
+        !hasViewingContext ||
         stage != AppStage.shell ||
         _setupCleanupFault ||
         addresses.hasOwner ||
@@ -1194,6 +1358,7 @@ class AppController extends ChangeNotifier {
   Future<void> revealAccount() async {
     if (busy ||
         !hasLockedVault ||
+        !hasViewingContext ||
         !accountAcknowledged ||
         stage != AppStage.accountReveal ||
         accountDisplay != null ||
@@ -1811,6 +1976,13 @@ class AppController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    ++_passphraseEpoch;
+    ++_walletContextEpoch;
+    final passphraseId = _passphraseId;
+    _passphraseId = null;
+    if (passphraseId != null) {
+      unawaited(_passphrase.cancel(passphraseId).catchError((_) {}));
+    }
     _clearEntryCredentialHandoff();
     unawaited(_credentialSubscription?.cancel());
     ++_navigationEpoch;

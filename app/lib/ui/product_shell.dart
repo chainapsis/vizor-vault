@@ -773,6 +773,19 @@ class HomeScreen extends StatelessWidget {
       const SizedBox(height: 24),
     ],
     if (controller.hasLockedVault) ...[
+      if (!controller.hasViewingContext) ...[
+        const Text(
+          'The wallet could not be checked. Check it again before continuing.',
+        ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton(
+            onPressed: controller.busy ? null : controller.refreshInventory,
+            child: const Text('Check wallet'),
+          ),
+        ),
+        const SizedBox(height: 16),
+      ],
       _HomePrimaryTask(controller: controller),
       const SizedBox(height: 16),
       HazeSurface(
@@ -789,7 +802,7 @@ class HomeScreen extends StatelessWidget {
               detail: controller.connectionIntroductionPending
                   ? 'Sign a payment from your wallet app'
                   : 'Your wallet app scans this account’s QR',
-              onTap: controller.busy
+              onTap: controller.busy || !controller.hasViewingContext
                   ? null
                   : controller.connectionIntroductionPending
                   ? controller.openRequestReview
@@ -800,7 +813,9 @@ class HomeScreen extends StatelessWidget {
               icon: Icons.shield_outlined,
               title: 'Check receive address',
               detail: 'Verify it belongs to this wallet',
-              onTap: controller.busy ? null : controller.openAddressCheck,
+              onTap: controller.busy || !controller.hasViewingContext
+                  ? null
+                  : controller.openAddressCheck,
             ),
           ],
         ),
@@ -856,7 +871,7 @@ class _HomePrimaryTask extends StatelessWidget {
           ),
           const SizedBox(height: 24),
           FilledButton(
-            onPressed: controller.busy
+            onPressed: controller.busy || !controller.hasViewingContext
                 ? null
                 : connecting
                 ? controller.openAccountReveal
@@ -1087,6 +1102,41 @@ class SecurityScreen extends StatelessWidget {
               ],
             ),
             if (controller.hasLockedVault) ...[
+              const SizedBox(height: 28),
+              Text(
+                'Passphrase wallet',
+                style: Theme.of(context).textTheme.labelMedium,
+              ),
+              const SizedBox(height: 10),
+              HazeSurface(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: _ActionRow(
+                  icon: Icons.key_outlined,
+                  title: controller.hasPassphraseWallet
+                      ? 'Close passphrase wallet'
+                      : 'Open a passphrase wallet',
+                  detail: controller.hasPassphraseWallet
+                      ? 'Return to your base wallet'
+                      : 'Uses your recovery words and a separate passphrase',
+                  onTap: controller.canManagePassphraseWallet
+                      ? () => unawaited(
+                          controller.hasPassphraseWallet
+                              ? controller.closePassphraseWallet()
+                              : controller.openPassphraseWallet(),
+                        )
+                      : null,
+                ),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                'The passphrase is never saved. The wallet closes when you lock, leave or close this app. To recover it, you need both your recovery words and the exact passphrase.',
+                style: Theme.of(context).textTheme.bodyMedium
+                    ?.copyWith(color: context.secondaryText),
+              ),
+              if (controller.passphraseMessage case final message?) ...[
+                const SizedBox(height: 10),
+                Text(message, style: Theme.of(context).textTheme.bodyMedium),
+              ],
               const SizedBox(height: 28),
               Text(
                 'Recovery backup',

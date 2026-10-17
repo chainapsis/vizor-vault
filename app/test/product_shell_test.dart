@@ -17,6 +17,7 @@ import 'package:seal/ui/vault_problem.dart';
 import 'support/custody_fakes.dart';
 import 'support/design_capture.dart';
 import 'support/request_fakes.dart';
+import 'support/passphrase_fakes.dart';
 
 Map<String, dynamic> _review() {
   return requestReviewFixture(List.filled(64, 'a').join());
@@ -152,7 +153,11 @@ void main() {
     addTearDown(controller.dispose);
 
     await tester.pumpWidget(
-      SealApp(controller: controller, vaultService: MemoryVaultService()),
+      SealApp(
+        passphraseService: PassphraseFake(),
+        controller: controller,
+        vaultService: MemoryVaultService(),
+      ),
     );
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
@@ -220,7 +225,11 @@ void main() {
       });
 
       await tester.pumpWidget(
-        SealApp(controller: controller, vaultService: MemoryVaultService()),
+        SealApp(
+          passphraseService: PassphraseFake(),
+          controller: controller,
+          vaultService: MemoryVaultService(),
+        ),
       );
       await tester.pumpAndSettle();
       await _reachProtection(tester);
@@ -271,7 +280,11 @@ void main() {
       controller.dispose();
     });
     await tester.pumpWidget(
-      SealApp(controller: controller, vaultService: MemoryVaultService()),
+      SealApp(
+        passphraseService: PassphraseFake(),
+        controller: controller,
+        vaultService: MemoryVaultService(),
+      ),
     );
     await tester.pumpAndSettle();
     await _reachProtection(tester);
@@ -316,7 +329,11 @@ void main() {
       controller.dispose();
     });
     await tester.pumpWidget(
-      SealApp(controller: controller, vaultService: MemoryVaultService()),
+      SealApp(
+        passphraseService: PassphraseFake(),
+        controller: controller,
+        vaultService: MemoryVaultService(),
+      ),
     );
     await _reachProtection(tester);
 
@@ -350,7 +367,11 @@ void main() {
           controller.dispose();
         });
         await tester.pumpWidget(
-          SealApp(controller: controller, vaultService: MemoryVaultService()),
+          SealApp(
+            passphraseService: PassphraseFake(),
+            controller: controller,
+            vaultService: MemoryVaultService(),
+          ),
         );
         await _reachProtection(tester, restoring: restoring);
         await tester.tap(find.text('Inspect protection'));
@@ -471,7 +492,11 @@ void main() {
       controller.dispose();
     });
     await tester.pumpWidget(
-      SealApp(controller: controller, vaultService: MemoryVaultService()),
+      SealApp(
+        passphraseService: PassphraseFake(),
+        controller: controller,
+        vaultService: MemoryVaultService(),
+      ),
     );
     await tester.pumpAndSettle();
     await tester.tap(find.text('Create a wallet'));
@@ -513,7 +538,11 @@ void main() {
     });
 
     await tester.pumpWidget(
-      SealApp(controller: controller, startInSyntheticReview: true),
+      SealApp(
+        passphraseService: PassphraseFake(),
+        controller: controller,
+        startInSyntheticReview: true,
+      ),
     );
     await tester.tap(find.byTooltip('Back to preview'));
     await native.resetStarted.future;
@@ -542,6 +571,7 @@ void main() {
       addTearDown(signer.dispose);
       await tester.pumpWidget(
         SealApp(
+          passphraseService: PassphraseFake(),
           controller: signer,
           vaultService: vault,
           recoveryService: recovery,
@@ -581,6 +611,7 @@ void main() {
     );
     await tester.pumpWidget(
       SealApp(
+        passphraseService: PassphraseFake(),
         key: const ValueKey('locked'),
         controller: signer,
         vaultService: vault,
@@ -643,6 +674,7 @@ void main() {
     vault.state = VaultState.inconsistent;
     await tester.pumpWidget(
       SealApp(
+        passphraseService: PassphraseFake(),
         key: const ValueKey('inconsistent'),
         controller: signer,
         vaultService: vault,
@@ -655,6 +687,7 @@ void main() {
     vault.state = VaultState.missing;
     await tester.pumpWidget(
       SealApp(
+        passphraseService: PassphraseFake(),
         key: const ValueKey('missing'),
         controller: signer,
         vaultService: vault,
@@ -683,7 +716,13 @@ void main() {
         'recoveryEligible': false,
         'inspectionCode': 'IOS-A04',
       });
-    await tester.pumpWidget(SealApp(controller: signer, vaultService: vault));
+    await tester.pumpWidget(
+      SealApp(
+        passphraseService: PassphraseFake(),
+        controller: signer,
+        vaultService: vault,
+      ),
+    );
     await tester.pumpAndSettle();
     expect(find.textContaining('Storage inspection code:'), findsNothing);
     await tester.tap(find.text('Details for support'));
@@ -725,7 +764,11 @@ void main() {
         await tester.pumpWidget(
           RepaintBoundary(
             key: boundary,
-            child: SealApp(controller: signer, vaultService: vault),
+            child: SealApp(
+              passphraseService: PassphraseFake(),
+              controller: signer,
+              vaultService: vault,
+            ),
           ),
         );
         await tester.pumpAndSettle();
@@ -790,7 +833,13 @@ void main() {
         'profile': 'ios-keychain-device-passcode',
         'recoveryEligible': true,
       });
-      await tester.pumpWidget(SealApp(controller: signer, vaultService: vault));
+      await tester.pumpWidget(
+        SealApp(
+          passphraseService: PassphraseFake(),
+          controller: signer,
+          vaultService: vault,
+        ),
+      );
       await tester.pumpAndSettle();
       expect(find.text('Vault locked'), findsOneWidget);
       expect(find.text('Vault setup is unverified'), findsNothing);
@@ -817,6 +866,7 @@ void main() {
     addTearDown(signer.dispose);
     await tester.pumpWidget(
       SealApp(
+        passphraseService: PassphraseFake(),
         controller: signer,
         vaultService: MemoryVaultService(
           state: VaultState.locked,
@@ -867,6 +917,7 @@ void main() {
     addTearDown(signer.dispose);
     await tester.pumpWidget(
       SealApp(
+        passphraseService: PassphraseFake(),
         controller: signer,
         vaultService: MemoryVaultService(
           state: VaultState.locked,
@@ -939,6 +990,7 @@ void main() {
       addTearDown(signer.dispose);
       await tester.pumpWidget(
         SealApp(
+          passphraseService: PassphraseFake(),
           controller: signer,
           vaultService: MemoryVaultService(
             state: VaultState.locked,

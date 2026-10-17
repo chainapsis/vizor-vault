@@ -21,6 +21,7 @@ import 'support/custody_fakes.dart';
 import 'support/independent_batch_fakes.dart';
 import 'support/multiple_recipient_fakes.dart';
 import 'support/request_fakes.dart';
+import 'support/passphrase_fakes.dart';
 
 Map<String, dynamic> jsonFixture(String path) =>
     jsonDecode(File(path).readAsStringSync()) as Map<String, dynamic>;
@@ -72,7 +73,11 @@ void main() {
       );
       vault.onVerifyNetwork = () =>
           Future.error(const NativeFailure('vault_network_mismatch'));
-      final app = AppController(signer, vaultService: vault);
+      final app = AppController(
+        signer,
+        passphraseService: PassphraseFake(),
+        vaultService: vault,
+      );
       addTearDown(app.dispose);
       addTearDown(signer.dispose);
       await app.refreshInventory();
@@ -222,6 +227,7 @@ void main() {
       addTearDown(signer.dispose);
       await tester.pumpWidget(
         SealApp(
+          passphraseService: PassphraseFake(),
           controller: signer,
           vaultService: MemoryVaultService(
             state: VaultState.locked,

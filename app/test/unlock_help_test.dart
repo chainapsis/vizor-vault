@@ -11,6 +11,7 @@ import 'package:seal/ui/vault_problem.dart';
 
 import 'support/custody_fakes.dart';
 import 'support/design_capture.dart';
+import 'support/passphrase_fakes.dart';
 
 void main() {
   setUpAll(loadCaptureFonts);
@@ -308,7 +309,12 @@ final class _UnlockHelpRig {
     signer = SealController(native);
     vault.onInventory = () async => _interactionRequiredInventory();
     vault.onInspect = onInspect;
-    app = AppController(signer, vaultService: vault, accountService: account);
+    app = AppController(
+      signer,
+      passphraseService: PassphraseFake(),
+      vaultService: vault,
+      accountService: account,
+    );
   }
 
   static Future<_UnlockHelpRig> create({

@@ -8,6 +8,7 @@ import 'data/native_service.dart';
 import 'data/recovery_service.dart';
 import 'data/retirement_service.dart';
 import 'data/phrase_service.dart';
+import 'data/passphrase_service.dart';
 import 'data/shared_spend_service.dart';
 import 'data/vault_service.dart';
 import 'data/signer_network.dart';
@@ -48,6 +49,7 @@ class SealApp extends StatefulWidget {
     this.vaultService,
     this.recoveryService,
     this.phraseService,
+    this.passphraseService,
     this.retirementService,
     this.accountService,
     this.accountDisplayNameStore,
@@ -64,6 +66,7 @@ class SealApp extends StatefulWidget {
   final VaultService? vaultService;
   final RecoveryService? recoveryService;
   final PhraseService? phraseService;
+  final PassphraseService? passphraseService;
   final RetirementService? retirementService;
   final AccountService? accountService;
   final AccountDisplayNameStore? accountDisplayNameStore;
@@ -83,6 +86,7 @@ class _SealAppState extends State<SealApp> with WidgetsBindingObserver {
     vaultService: widget.vaultService,
     recoveryService: widget.recoveryService,
     phraseService: widget.phraseService,
+    passphraseService: widget.passphraseService,
     retirementService: widget.retirementService,
     accountService: widget.accountService,
     accountDisplayNameStore: widget.accountDisplayNameStore,

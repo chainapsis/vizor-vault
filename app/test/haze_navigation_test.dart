@@ -7,6 +7,7 @@ import 'package:seal/ui/seal_controller.dart';
 import 'package:seal/ui/product_shell.dart';
 
 import 'support/custody_fakes.dart';
+import 'support/passphrase_fakes.dart';
 
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
@@ -26,6 +27,7 @@ void main() {
       addTearDown(signer.dispose);
       await tester.pumpWidget(
         SealApp(
+          passphraseService: PassphraseFake(),
           controller: signer,
           vaultService: MemoryVaultService(
             state: VaultState.locked,

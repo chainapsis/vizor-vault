@@ -16,6 +16,7 @@ import 'support/custody_fakes.dart';
 import 'support/phrase_fakes.dart';
 import 'support/request_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
+import 'support/passphrase_fakes.dart';
 
 const _token =
     'abababababababababababababababababababababababababababababababab';
@@ -72,6 +73,7 @@ final class _Rig {
     request.installChannel();
     app = AppController(
       signer,
+      passphraseService: PassphraseFake(),
       vaultService: vault,
       accountService: account,
       phraseService: phrase,
@@ -311,7 +313,14 @@ void main() {
       final signing = rig.app.requests.approve();
       await _settle();
       expect(rig.handoffs.send(_event(id: id, remainingMs: 1)), isTrue);
-      await Future<void>.delayed(const Duration(milliseconds: 5));
+      final cancelled = Completer<void>();
+      rig.request.onCancel = (cancelledId) async {
+        expect(cancelledId, id);
+        cancelled.complete();
+      };
+      // Observe expiry-triggered cancellation itself, not a 5ms scheduling
+      // assumption under concurrent capture and platform build load.
+      await cancelled.future.timeout(const Duration(seconds: 2));
       reply.completeError(const NativeFailure('vault_expired'));
       await signing;
       expect(rig.request.cancellations, [id]);

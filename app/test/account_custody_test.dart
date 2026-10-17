@@ -11,6 +11,7 @@ import 'package:seal/ui/seal_controller.dart';
 import 'account_service_test.dart' show fixture;
 import 'support/custody_fakes.dart';
 import 'support/address_fakes.dart';
+import 'support/passphrase_fakes.dart';
 
 void main() {
   late SealController signer;
@@ -33,6 +34,7 @@ void main() {
     account.onReveal = () async => AccountDisplay.fromNative(fixture());
     app = AppController(
       signer,
+      passphraseService: PassphraseFake(),
       addressService: RecordingAddressService(),
       vaultService: vault,
       accountService: account,

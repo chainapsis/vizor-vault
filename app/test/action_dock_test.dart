@@ -12,6 +12,7 @@ import 'support/custody_fakes.dart';
 import 'support/design_capture.dart';
 import 'support/request_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
+import 'support/passphrase_fakes.dart';
 
 void main() {
   setUpAll(loadCaptureFonts);
@@ -61,6 +62,7 @@ void main() {
         addTearDown(requests.dispose);
         final app = AppController(
           signer,
+          passphraseService: PassphraseFake(),
           vaultService: MemoryVaultService(
             state: scenario == 'storage'
                 ? VaultState.missing

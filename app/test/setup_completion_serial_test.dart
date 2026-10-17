@@ -11,6 +11,7 @@ import 'support/custody_fakes.dart';
 import 'support/phrase_fakes.dart';
 import 'support/request_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
+import 'support/passphrase_fakes.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -39,6 +40,7 @@ void main() {
     addressCamera = RequestCamera();
     app = AppController(
       signer,
+      passphraseService: PassphraseFake(),
       addressService: addresses,
       addressCameraService: addressCamera,
       vaultService: vault,

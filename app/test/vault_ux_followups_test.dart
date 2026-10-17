@@ -21,6 +21,7 @@ import 'support/design_capture.dart';
 import 'support/retirement_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/spend_review_fixtures.dart';
+import 'support/passphrase_fakes.dart';
 
 final class _AccountNameStore implements AccountDisplayNameStore {
   @override
@@ -86,6 +87,7 @@ void main() {
         ..installChannel();
       final app = AppController(
         signer,
+        passphraseService: PassphraseFake(),
         vaultService: vault,
         retirementService: retirement,
         sharedSpendService: shared,
@@ -174,6 +176,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.scrollUntilVisible(find.text('Recovery backup'), 180);
       expect(find.text('Recovery backup'), findsOneWidget);
+      await tester.scrollUntilVisible(find.text('View recovery words'), 180);
       expect(find.text('View recovery words'), findsOneWidget);
       await tester.scrollUntilVisible(
         find.text('Remove wallet from this phone'),
@@ -249,6 +252,7 @@ void main() {
         });
       final app = AppController(
         signer,
+        passphraseService: PassphraseFake(),
         vaultService: vault,
         adoptionService: RecordingAdoptionService(),
       );
@@ -378,7 +382,11 @@ void main() {
     tester,
   ) async {
     final signer = SealController(CustodyObservationNative());
-    final app = AppController(signer, vaultService: MemoryVaultService());
+    final app = AppController(
+      signer,
+      passphraseService: PassphraseFake(),
+      vaultService: MemoryVaultService(),
+    );
     addTearDown(() {
       app.dispose();
       signer.dispose();
@@ -407,7 +415,11 @@ void main() {
           'inspectionCode': 'IOS-N06',
           'recoveryEligible': false,
         });
-      final app = AppController(signer, vaultService: vault);
+      final app = AppController(
+        signer,
+        passphraseService: PassphraseFake(),
+        vaultService: vault,
+      );
       addTearDown(() {
         app.dispose();
         signer.dispose();

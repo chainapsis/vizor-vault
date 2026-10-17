@@ -19,6 +19,7 @@ import 'package:seal/ui/shared_request_controller.dart';
 import 'support/custody_fakes.dart';
 import 'support/request_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
+import 'support/passphrase_fakes.dart';
 
 const _sharedChannel = MethodChannel('com.chainapsis.seal/native');
 
@@ -138,6 +139,7 @@ void main() {
         CameraResult? cameraResult;
         await tester.pumpWidget(
           SealApp(
+            passphraseService: PassphraseFake(),
             controller: signer,
             vaultService: vault,
             accountService: RecordingAccountService(),

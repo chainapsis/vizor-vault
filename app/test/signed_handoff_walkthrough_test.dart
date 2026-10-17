@@ -17,6 +17,7 @@ import 'support/custody_fakes.dart';
 import 'support/design_capture.dart';
 import 'support/request_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
+import 'support/passphrase_fakes.dart';
 
 const _sharedChannel = MethodChannel('com.chainapsis.seal/native');
 
@@ -101,6 +102,7 @@ void main() {
         addTearDown(service.dispose);
         final app = AppController(
           signer,
+          passphraseService: PassphraseFake(),
           vaultService: MemoryVaultService(
             state: VaultState.locked,
             profile: RecoveryProfile.androidStrongBox.wireId,
@@ -235,6 +237,7 @@ void main() {
       addTearDown(signer.dispose);
       await tester.pumpWidget(
         SealApp(
+          passphraseService: PassphraseFake(),
           controller: signer,
           vaultService: MemoryVaultService(
             state: VaultState.locked,

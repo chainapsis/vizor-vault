@@ -17,6 +17,8 @@ import 'support/request_fakes.dart';
 
 import 'package:seal/ui/seal_controller.dart';
 
+import 'support/passphrase_fakes.dart';
+
 Map<String, dynamic> nativeReview({String? handle}) {
   return requestReviewFixture(handle ?? List.filled(64, 'a').join());
 }
@@ -205,7 +207,11 @@ void main() {
     final controller = controllerFor(native);
     addTearDown(controller.dispose);
     await tester.pumpWidget(
-      SealApp(controller: controller, startInSyntheticReview: true),
+      SealApp(
+        passphraseService: PassphraseFake(),
+        controller: controller,
+        startInSyntheticReview: true,
+      ),
     );
     final opening = controller.loadRequest();
     await tester.pump();
@@ -225,7 +231,11 @@ void main() {
     addTearDown(controller.dispose);
     await controller.loadRequest();
     await tester.pumpWidget(
-      SealApp(controller: controller, startInSyntheticReview: true),
+      SealApp(
+        passphraseService: PassphraseFake(),
+        controller: controller,
+        startInSyntheticReview: true,
+      ),
     );
     await tester.pump(const Duration(seconds: 120));
     expect(controller.review, isNull);
@@ -252,7 +262,11 @@ void main() {
       tester.platformDispatcher.textScaleFactorTestValue = 2;
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       await tester.pumpWidget(
-        SealApp(controller: controller, startInSyntheticReview: true),
+        SealApp(
+          passphraseService: PassphraseFake(),
+          controller: controller,
+          startInSyntheticReview: true,
+        ),
       );
       expect(
         MediaQuery.textScalerOf(tester.element(find.byType(ListView)))
@@ -338,7 +352,11 @@ void main() {
     await controller.loadRequest();
 
     await tester.pumpWidget(
-      SealApp(controller: controller, startInSyntheticReview: true),
+      SealApp(
+        passphraseService: PassphraseFake(),
+        controller: controller,
+        startInSyntheticReview: true,
+      ),
     );
 
     expect(tester.takeException(), isNull);
@@ -373,6 +391,7 @@ void main() {
       RepaintBoundary(
         key: boundary,
         child: SealApp(
+          passphraseService: PassphraseFake(),
           controller: controller,
           vaultService: MemoryVaultService(),
         ),

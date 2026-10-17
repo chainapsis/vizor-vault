@@ -16,6 +16,7 @@ import 'package:seal/ui/seal_controller.dart';
 
 import 'support/custody_fakes.dart';
 import 'support/retirement_fakes.dart';
+import 'support/passphrase_fakes.dart';
 
 void main() {
   setUpAll(() async {
@@ -43,6 +44,7 @@ void main() {
           final service = RecordingRetirementService();
           final app = AppController(
             signer,
+            passphraseService: PassphraseFake(),
             retirementService: service,
             vaultService: MemoryVaultService(
               state: VaultState.locked,

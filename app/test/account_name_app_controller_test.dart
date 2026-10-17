@@ -14,6 +14,7 @@ import 'package:seal/ui/seal_controller.dart';
 import 'support/custody_fakes.dart';
 import 'support/address_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
+import 'support/passphrase_fakes.dart';
 
 final class RecordingAccountDisplayNameStore
     implements AccountDisplayNameStore {
@@ -82,6 +83,7 @@ void main() {
     retirement = UncertainRetirementService();
     app = AppController(
       signer,
+      passphraseService: PassphraseFake(),
       vaultService: vault,
       retirementService: retirement,
       accountService: RecordingAccountService(),
@@ -101,7 +103,7 @@ void main() {
     () async {
       expect(app.accountNameAvailable, isFalse);
       expect(app.accountDisplayName, AccountDisplayName.defaultAccount0);
-      expect(app.homeAccountLabel, 'Account 0');
+      expect(app.homeAccountLabel, 'Wallet unavailable');
 
       await app.refreshInventory();
 
@@ -151,7 +153,7 @@ void main() {
       expect(app.accountNames.value.customLabel, 'Old vault');
       expect(app.accountNameAvailable, isFalse);
       expect(app.accountDisplayName, AccountDisplayName.defaultAccount0);
-      expect(app.homeAccountLabel, 'Account 0');
+      expect(app.homeAccountLabel, 'Wallet unavailable');
     },
   );
 
@@ -195,7 +197,7 @@ void main() {
 
       expect(app.stage, AppStage.storageBlocked);
       expect(app.accountNameAvailable, isFalse);
-      expect(app.homeAccountLabel, 'Account 0');
+      expect(app.homeAccountLabel, 'Wallet unavailable');
     },
   );
 
@@ -253,7 +255,11 @@ void main() {
   );
 
   test('SealApp accepts an injected account display-name store', () {
-    final widget = SealApp(controller: signer, accountDisplayNameStore: names);
+    final widget = SealApp(
+      passphraseService: PassphraseFake(),
+      controller: signer,
+      accountDisplayNameStore: names,
+    );
 
     expect(widget.accountDisplayNameStore, same(names));
   });

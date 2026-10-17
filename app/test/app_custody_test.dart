@@ -11,6 +11,7 @@ import 'package:seal/ui/seal_controller.dart';
 import 'support/custody_fakes.dart';
 import 'support/address_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
+import 'support/passphrase_fakes.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -27,6 +28,7 @@ void main() {
     recovery = RecordingRecoveryService();
     app = AppController(
       signer,
+      passphraseService: PassphraseFake(),
       addressService: RecordingAddressService(),
       vaultService: vault,
       recoveryService: recovery,
@@ -236,6 +238,7 @@ void main() {
       app.dispose();
       app = AppController(
         signer,
+        passphraseService: PassphraseFake(),
         addressService: RecordingAddressService(),
         vaultService: vault,
         recoveryService: recovery,

@@ -21,6 +21,7 @@ import 'support/phrase_fakes.dart';
 import 'support/request_fakes.dart';
 import 'support/retirement_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
+import 'support/passphrase_fakes.dart';
 
 Future<void> settle() => Future<void>.delayed(Duration.zero);
 
@@ -66,6 +67,7 @@ class RetirementRig {
     request.installChannel();
     app = AppController(
       signer,
+      passphraseService: PassphraseFake(),
       vaultService: vault,
       recoveryService: recovery,
       phraseService: phrase,
