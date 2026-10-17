@@ -1002,6 +1002,7 @@ class SharedSpendRun:
             "app/android/app/build.gradle.kts", "fixtures/native-vault/request.cbor",
             "fixtures/native-vault/request-frames.json",
             "scripts/two-app-android-signer-e2e.py",
+            "scripts/verify-shared-route-app-e2e.py",
             "scripts/verify-response-qr.py", "scripts/decode-qr-raster.swift",
         ))
         return {str(path.relative_to(ROOT)): digest(path) for path in sorted(set(paths))}

@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 
 
 SCRIPT = Path(__file__).with_name("two-app-android-signer-e2e.py")
@@ -66,6 +67,26 @@ class SignerReceiptTest(unittest.TestCase):
         altered["beforeSlide"]["protectedReads"] = 1
         with self.assertRaisesRegex(RuntimeError, "transition is incomplete"):
             MODULE.SharedSpendRun.verify_evidence(altered, review)
+
+    def test_viewing_verifier_changes_invalidate_source_identity(self):
+        helper = "scripts/verify-shared-route-app-e2e.py"
+        declared = MODULE.SharedSpendRun.source_identity()
+        self.assertIn(helper, declared)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in declared:
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"unchanged source")
+            with mock.patch.object(MODULE, "ROOT", root):
+                before = MODULE.SharedSpendRun.source_identity()
+                (root / helper).write_bytes(b"changed viewing validation")
+                after = MODULE.SharedSpendRun.source_identity()
+            self.assertEqual(set(before), set(after))
+            self.assertEqual(
+                {name for name in before if before[name] != after[name]},
+                {helper},
+            )
 
     def test_requires_exact_apk_package(self):
         MODULE.require_apk_package(
