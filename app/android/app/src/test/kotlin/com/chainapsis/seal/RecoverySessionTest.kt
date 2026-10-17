@@ -191,19 +191,38 @@ class RecoverySessionTest {
 
     @Test fun accessibilityFocusRequiresALiveVisibleForegroundRestoreSurface() {
         fun allowed(closed: Boolean = false, phase: AndroidRecoverySession.Phase = AndroidRecoverySession.Phase.ENTERING,
+                    now: Long = 99, deadline: Long = 100,
                     attached: Boolean = true, visible: Boolean = true, focused: Boolean = true,
                     targetAttached: Boolean = true, targetShown: Boolean = true) =
-            NativeRecoveryAccessibility.canMoveFocus(closed, phase, attached, visible, focused,
+            NativeRecoveryAccessibility.canMoveFocus(closed, phase, AndroidRecoverySession.Phase.ENTERING,
+                now, deadline, attached, visible, focused,
                 targetAttached, targetShown)
 
         assertTrue(allowed())
         assertFalse(allowed(closed = true))
         assertFalse(allowed(phase = AndroidRecoverySession.Phase.CONFIRMING))
+        assertFalse(allowed(now = 100))
         assertFalse(allowed(attached = false))
         assertFalse(allowed(visible = false))
         assertFalse(allowed(focused = false))
         assertFalse(allowed(targetAttached = false))
         assertFalse(allowed(targetShown = false))
+        assertFalse(NativeRecoveryAccessibility.canMoveFocus(false,
+            AndroidRecoverySession.Phase.REVEALING, AndroidRecoverySession.Phase.ENTERING,
+            99, 100, true, true, true, true, true))
+        assertTrue(NativeRecoveryAccessibility.canMoveFocus(false,
+            AndroidRecoverySession.Phase.REVEALING, AndroidRecoverySession.Phase.REVEALING,
+            99, 100, true, true, true, true, true))
+    }
+
+    @Test fun revealNavigationAtTheExactDeadlineFailsClosedAndErasesTheDraft() {
+        val f = Fixture(AndroidRecoverySession.Mode.CREATE)
+        assertEquals(AndroidRecoverySession.Phase.REVEALING, f.session.phase)
+        f.clock = f.session.deadline
+        assertCode(VaultFailureCode.EXPIRED) { f.session.requireLive() }
+        assertEquals(AndroidRecoverySession.Phase.CLOSED, f.session.phase)
+        assertEquals(1, f.native.aborts)
+        assertFalse(f.native.owned)
     }
 
     @Test fun inputIsBoundedAndCandidateSelectionIsRequired() {

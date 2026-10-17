@@ -62,6 +62,8 @@ internal class AndroidRecoveryOverlay(
     private var selectedWords: LinearLayout? = null
     private var primary: Button? = null
     private var restoreError: String? = null
+    private var revealHeading: TextView? = null
+    private var revealRange: TextView? = null
     private var reviewHeading: TextView? = null
     private val reviewWords = mutableMapOf<Int, View>()
     private val hiddenSiblings = mutableListOf<Pair<View, Int>>()
@@ -110,6 +112,9 @@ internal class AndroidRecoveryOverlay(
         parent.addView(this, ViewGroup.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         requestApplyInsets()
         requestFocus()
+        if (session.phase == AndroidRecoverySession.Phase.REVEALING) {
+            requestAccessibilityFocus(revealHeading, AndroidRecoverySession.Phase.REVEALING)
+        }
     }
 
     override fun close() = finish(failure(VaultFailureCode.CANCELLED))
@@ -126,7 +131,7 @@ internal class AndroidRecoveryOverlay(
             AndroidRecoverySession.Phase.REVEALING -> renderReveal()
             AndroidRecoverySession.Phase.ENTERING, AndroidRecoverySession.Phase.CONFIRMING -> renderInput()
             AndroidRecoverySession.Phase.COMMITTING -> {
-                column.addView(text("Protecting vault", 28f, semibold, heading, 28))
+                column.addView(heading("Protecting vault"))
                 column.addView(text("Complete the system key-access prompt on this device.", 16f, regular, body, 12))
             }
             AndroidRecoverySession.Phase.CLOSED -> Unit
@@ -134,22 +139,34 @@ internal class AndroidRecoveryOverlay(
     }
 
     private fun renderReveal() {
-        column.addView(text("Write down your recovery words", 28f, semibold, heading, 28))
+        revealHeading = heading("Write down your recovery words").also(column::addView)
         column.addView(text("Keep all 24 words in order on paper. Anyone with them can spend your funds.", 16f, regular, body, 12))
-        column.addView(text("Words ${page * 6 + 1}–${page * 6 + 6} of 24", 14f, medium, secondary, 24))
+        revealRange = text("Words ${page * 6 + 1}–${page * 6 + 6} of 24", 14f, medium, secondary, 24).apply {
+            isFocusable = true
+        }.also(column::addView)
         val words = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             background = surface(base)
         }
         repeat(6) { offset -> words.addView(WordView(page * 6 + offset)) }
         column.addView(words, rowParams(12))
-        if (page > 0) column.addView(button("Previous words", false) { page--; render() }, rowParams(16))
+        if (page > 0) column.addView(button("Previous words", false) {
+            mutate {
+                page--
+                render()
+                scroll.scrollTo(0, 0)
+                requestAccessibilityFocus(revealRange, AndroidRecoverySession.Phase.REVEALING)
+            }
+        }, rowParams(16))
         val label = if (page < 3) "Next words" else "I've written all 24 words"
         column.addView(button(label, true) {
             mutate {
                 if (page < 3) page++ else session.beginConfirmation()
                 render()
                 scroll.scrollTo(0, 0)
+                if (session.phase == AndroidRecoverySession.Phase.REVEALING) {
+                    requestAccessibilityFocus(revealRange, AndroidRecoverySession.Phase.REVEALING)
+                }
             }
         }, rowParams(16))
         column.addView(text("Do not photograph or share this screen.", 14f, regular, secondary, 16))
@@ -162,7 +179,7 @@ internal class AndroidRecoveryOverlay(
             return
         }
         if (!restoring && session.answerCount == 3) {
-            column.addView(text("Backup confirmed", 28f, semibold, heading, 28))
+            column.addView(heading("Backup confirmed"))
             column.addView(text("Protect your vault on this device to finish setup. Keep your written backup somewhere safe.",
                 16f, regular, body, 12))
             column.addView(button("Protect vault", true) { mutate { protectVault() } }, rowParams(20))
@@ -170,8 +187,7 @@ internal class AndroidRecoveryOverlay(
             return
         }
         val editing = restoring && session.editingPosition != null
-        column.addView(text(if (editing) "Edit recovery word" else if (restoring) "Restore your vault" else "Confirm your backup",
-            28f, semibold, heading, 28))
+        column.addView(heading(if (editing) "Edit recovery word" else if (restoring) "Restore your vault" else "Confirm your backup"))
         column.addView(text(if (editing) "Choose a replacement. The current word is kept until you select a new one."
             else if (restoring) "Enter your 24 English recovery words in their original order."
             else "Use your written backup to confirm the three requested words.", 16f, regular, body, 12))
@@ -219,7 +235,7 @@ internal class AndroidRecoveryOverlay(
     }
 
     private fun renderRestoreReview() {
-        reviewHeading = text("Review your recovery words", 28f, semibold, heading, 28).also {
+        reviewHeading = heading("Review your recovery words").also {
             it.isFocusable = true
             column.addView(it)
         }
@@ -253,7 +269,7 @@ internal class AndroidRecoveryOverlay(
                         restoreError = "These words are not a valid recovery phrase. Check all 24 words and their order."
                         render()
                         scroll.scrollTo(0, 0)
-                        requestAccessibilityFocus(reviewHeading)
+                        requestAccessibilityFocus(reviewHeading, AndroidRecoverySession.Phase.ENTERING)
                     } else throw error
                 }
             }
@@ -272,7 +288,7 @@ internal class AndroidRecoveryOverlay(
         if (restoring && session.selectedCount == 24 && session.editingPosition == null) {
             render()
             scroll.scrollTo(0, 0)
-            requestAccessibilityFocus(reviewHeading)
+            requestAccessibilityFocus(reviewHeading, AndroidRecoverySession.Phase.ENTERING)
             return
         }
         if (!restoring && session.answerCount == 3) {
@@ -358,6 +374,8 @@ internal class AndroidRecoveryOverlay(
         matches = null
         selectedWords = null
         primary = null
+        revealHeading = null
+        revealRange = null
         reviewHeading = null
         reviewWords.clear()
     }
@@ -408,7 +426,7 @@ internal class AndroidRecoveryOverlay(
                         session.beginEdit(position)
                         render()
                         scroll.scrollTo(0, 0)
-                        requestAccessibilityFocus(prefixView)
+                        requestAccessibilityFocus(prefixView, AndroidRecoverySession.Phase.ENTERING)
                     }
                 }
             }
@@ -499,6 +517,10 @@ internal class AndroidRecoveryOverlay(
         setTextIsSelectable(false)
     }
 
+    private fun heading(value: String) = text(value, 28f, semibold, heading, 28).apply {
+        isAccessibilityHeading = true
+    }
+
     private fun button(label: String, filled: Boolean, action: () -> Unit) = Button(activity).apply {
         text = label
         textSize = 16f
@@ -521,13 +543,23 @@ internal class AndroidRecoveryOverlay(
         topMargin = dp(top)
     }
     private fun focusReview(position: Int, announcement: String) {
-        requestAccessibilityFocus(reviewWords[position] ?: reviewHeading, announcement)
+        requestAccessibilityFocus(
+            reviewWords[position] ?: reviewHeading,
+            AndroidRecoverySession.Phase.ENTERING,
+            announcement,
+        )
     }
-    private fun requestAccessibilityFocus(target: View?, announcement: String? = null) {
+    private fun requestAccessibilityFocus(
+        target: View?,
+        expectedPhase: AndroidRecoverySession.Phase,
+        announcement: String? = null,
+    ) {
         target ?: return
         target.post {
-            if (!NativeRecoveryAccessibility.canMoveFocus(closed, session.phase, isAttachedToWindow,
-                    windowVisibility == View.VISIBLE, hasWindowFocus(), target.isAttachedToWindow, target.isShown)) return@post
+            if (!NativeRecoveryAccessibility.canMoveFocus(closed, session.phase, expectedPhase,
+                    SystemClock.elapsedRealtime(), session.deadline, isAttachedToWindow,
+                    windowVisibility == View.VISIBLE, hasWindowFocus(),
+                    target.isAttachedToWindow, target.isShown)) return@post
             target.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
             announcement?.let(target::announceForAccessibility)
         }
@@ -540,10 +572,12 @@ internal class AndroidRecoveryOverlay(
 }
 
 internal object NativeRecoveryAccessibility {
-    fun canMoveFocus(closed: Boolean, phase: AndroidRecoverySession.Phase, overlayAttached: Boolean,
+    fun canMoveFocus(closed: Boolean, phase: AndroidRecoverySession.Phase,
+                     expectedPhase: AndroidRecoverySession.Phase, now: Long, deadline: Long,
+                     overlayAttached: Boolean,
                      windowVisible: Boolean, hasWindowFocus: Boolean, targetAttached: Boolean,
                      targetShown: Boolean): Boolean =
-        !closed && phase == AndroidRecoverySession.Phase.ENTERING && overlayAttached &&
+        !closed && phase == expectedPhase && now < deadline && overlayAttached &&
             windowVisible && hasWindowFocus && targetAttached && targetShown
 }
 

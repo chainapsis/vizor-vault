@@ -220,6 +220,10 @@ private class RecordingCredentialHandoff : CredentialHandoff {
 }
 
 class VaultCoordinatorTest {
+    @Test fun credentialPromptUsesTheProductTitle() {
+        assertEquals("Unlock Vizor Vault", ANDROID_VAULT_PROMPT_TITLE)
+    }
+
     @get:Rule val temporary = TemporaryFolder()
 
     private class Fixture(

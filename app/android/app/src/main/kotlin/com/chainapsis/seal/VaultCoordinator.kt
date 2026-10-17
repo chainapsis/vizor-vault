@@ -12,6 +12,8 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicReference
 import javax.crypto.Cipher
 
+internal const val ANDROID_VAULT_PROMPT_TITLE = "Unlock Vizor Vault"
+
 internal interface VaultAuthenticator {
     fun authenticate(
         cipher: Cipher, reason: String,
@@ -26,7 +28,7 @@ private class SystemVaultAuthenticator(private val activity: Activity) : VaultAu
     ): AutoCloseable {
         val cancellation = CancellationSignal()
         val prompt = BiometricPrompt.Builder(activity)
-            .setTitle("Unlock key")
+            .setTitle(ANDROID_VAULT_PROMPT_TITLE)
             .setSubtitle(reason)
             .setAllowedAuthenticators(
                 BiometricManager.Authenticators.DEVICE_CREDENTIAL,

@@ -4,6 +4,26 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PhraseWordsTest {
+    @Test fun accessibilityFocusRequiresLiveWordsForegroundAndOriginalDeadline() {
+        fun allowed(closing: Boolean = false, hasWords: Boolean = true, foreground: Boolean = true,
+                    now: Long = 99, deadline: Long = 100, attached: Boolean = true,
+                    visible: Boolean = true, focused: Boolean = true, targetAttached: Boolean = true,
+                    targetShown: Boolean = true) = NativePhraseAccessibility.canMoveFocus(
+            closing, hasWords, foreground, now, deadline, attached, visible, focused,
+            targetAttached, targetShown,
+        )
+        assertTrue(allowed())
+        assertFalse(allowed(closing = true))
+        assertFalse(allowed(hasWords = false))
+        assertFalse(allowed(foreground = false))
+        assertFalse(allowed(now = 100))
+        assertFalse(allowed(attached = false))
+        assertFalse(allowed(visible = false))
+        assertFalse(allowed(focused = false))
+        assertFalse(allowed(targetAttached = false))
+        assertFalse(allowed(targetShown = false))
+    }
+
     @Test fun originalDeadlineAndClosedOwnerHideEveryWordAndEraseTheBorrowedPacket() {
         val packet = ByteArray(52).also { it[51] = 102 }
         var now = 100L

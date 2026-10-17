@@ -54,7 +54,9 @@ internal class AndroidRetirementOverlay(
         val scroll = ScrollView(activity).apply { isFillViewport = true; isSaveEnabled = false
             addView(column, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)) }
         addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        column.addView(text("Remove wallet from this phone", 28f, semibold, ink))
+        column.addView(text("Remove wallet from this phone", 28f, semibold, ink).apply {
+            isAccessibilityHeading = true
+        })
         column.addView(text("This phone will stop signing for this wallet. Keep a recovery copy, or verify that your funds have moved to another wallet, before continuing.", 16f, regular, body), row(20))
         column.addView(text("If your recovery words may be exposed, move funds to fresh recovery words first. Removal does not make exposed words secret again.", 16f, regular, body), row(16))
         column.addView(text("Only this phone’s copy is removed. Any other copies are unchanged.", 14f, regular, body), row(16))

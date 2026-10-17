@@ -46,6 +46,8 @@ internal class AndroidPhraseOverlay(
     private val scroll = ScrollView(activity)
     private var words: AndroidPhraseWords? = null
     private var page = 0
+    private var phraseHeading: TextView? = null
+    private var pageRange: TextView? = null
     private var closing = false
     private var finished: Result<Unit>? = null
     private val closeWaiters = mutableListOf<(Result<Unit>) -> Unit>()
@@ -71,7 +73,7 @@ internal class AndroidPhraseOverlay(
         scroll.addView(column, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         column.addView(button("Cancel", false) { close() })
-        column.addView(text("Unlock to view recovery words", 28f, semibold, heading, 28))
+        column.addView(heading("Unlock to view recovery words"))
         column.addView(text("Complete the system key-access prompt on this device.", 16f, regular, body, 12))
     }
 
@@ -95,6 +97,7 @@ internal class AndroidPhraseOverlay(
                 words = AndroidPhraseWords(result.getOrThrow() ?: throw VaultFailure(VaultFailureCode.NATIVE),
                     SystemClock::elapsedRealtime, deadline)
                 render()
+                requestAccessibilityFocus(phraseHeading)
             } catch (error: Exception) { finish(Result.failure(error as? VaultFailure ?: VaultFailure(VaultFailureCode.NATIVE))) }
         }
     }
@@ -121,9 +124,11 @@ internal class AndroidPhraseOverlay(
         }
         column.removeAllViews()
         column.addView(button("Hide recovery words", false) { finish(Result.success(Unit)) })
-        column.addView(text("Your recovery words", 28f, semibold, heading, 28))
+        phraseHeading = heading("Your recovery words").also(column::addView)
         column.addView(text("Anyone with these words can spend your funds. Keep them private and in order.", 16f, regular, body, 12))
-        column.addView(text("Words ${page * 6 + 1}–${page * 6 + 6} of 24", 14f, medium, secondary, 24))
+        pageRange = text("Words ${page * 6 + 1}–${page * 6 + 6} of 24", 14f, medium, secondary, 24).apply {
+            isFocusable = true
+        }.also(column::addView)
         val group = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             background = surface(base)
@@ -131,8 +136,12 @@ internal class AndroidPhraseOverlay(
         }
         repeat(6) { group.addView(WordView(page * 6 + it)) }
         column.addView(group, rowParams(12))
-        if (page > 0) column.addView(button("Previous words", false) { page--; render(); scroll.scrollTo(0, 0) }, rowParams(16))
-        if (page < 3) column.addView(button("Next words", true) { page++; render(); scroll.scrollTo(0, 0) }, rowParams(16))
+        if (page > 0) column.addView(button("Previous words", false) {
+            page--; render(); scroll.scrollTo(0, 0); requestAccessibilityFocus(pageRange)
+        }, rowParams(16))
+        if (page < 3) column.addView(button("Next words", true) {
+            page++; render(); scroll.scrollTo(0, 0); requestAccessibilityFocus(pageRange)
+        }, rowParams(16))
         else column.addView(button("Done viewing", true) { finish(Result.success(Unit)) }, rowParams(16))
         column.addView(text("Do not photograph or share this screen. It closes within two minutes of starting authentication.", 14f, regular, secondary, 16))
     }
@@ -196,6 +205,9 @@ internal class AndroidPhraseOverlay(
         setPadding(0, dp(top), 0, 0); setLineSpacing(0f, 1.2f)
         isSaveEnabled = false; setTextIsSelectable(false)
     }
+    private fun heading(value: String) = text(value, 28f, semibold, heading, 28).apply {
+        isAccessibilityHeading = true
+    }
     private fun button(label: String, filled: Boolean, action: () -> Unit) = Button(activity).apply {
         text = label; textSize = 16f; typeface = medium; isAllCaps = false
         setTextColor(if (filled) buttonInk else heading)
@@ -208,7 +220,26 @@ internal class AndroidPhraseOverlay(
     }
     private fun surface(fill: Int) = GradientDrawable().apply { setColor(fill); cornerRadius = dp(14).toFloat() }
     private fun rowParams(top: Int) = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = dp(top) }
+    private fun requestAccessibilityFocus(target: View?) {
+        target ?: return
+        target.post {
+            if (!NativePhraseAccessibility.canMoveFocus(
+                    closing, words != null, foreground(), SystemClock.elapsedRealtime(), deadline,
+                    isAttachedToWindow, windowVisibility == View.VISIBLE, hasWindowFocus(),
+                    target.isAttachedToWindow, target.isShown,
+                )) return@post
+            target.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
+        }
+    }
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
     private fun sp(value: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, value, resources.displayMetrics)
     private fun color(value: String) = android.graphics.Color.parseColor(value)
+}
+
+internal object NativePhraseAccessibility {
+    fun canMoveFocus(closing: Boolean, hasWords: Boolean, foreground: Boolean, now: Long,
+                     deadline: Long, overlayAttached: Boolean, windowVisible: Boolean,
+                     hasWindowFocus: Boolean, targetAttached: Boolean, targetShown: Boolean): Boolean =
+        !closing && hasWords && foreground && now < deadline && overlayAttached && windowVisible &&
+            hasWindowFocus && targetAttached && targetShown
 }
