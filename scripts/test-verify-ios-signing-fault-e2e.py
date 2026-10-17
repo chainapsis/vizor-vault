@@ -5,6 +5,7 @@ import importlib.util
 import json
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 
 SCRIPT = Path(__file__).with_name("verify-ios-signing-fault-e2e.py")
@@ -127,6 +128,45 @@ class OutputBoundaryTests(unittest.TestCase):
             self.assertEqual(value["executionFailure"], "ValueError: test failed")
             self.assertEqual(value["restorationFailure"], "RuntimeError: restore failed")
             self.assertIs(value["restorationAttempted"], True)
+
+    def test_owned_simulator_requires_manifest_owner_and_actual_metadata(self):
+        simulator = "12345678-1234-1234-1234-123456789ABC"
+        record = {"id": simulator, "name": "Fresh Fault Simulator", "model": "iPhone 17e",
+                  "runtime": "iOS 27.0", "owner": "root-task-owner",
+                  "purpose": "isolated-software-acceptance"}
+        inventory = {"devices": {"com.apple.CoreSimulator.SimRuntime.iOS-27-0": [{
+            "udid": simulator, "name": record["name"], "state": "Booted", "isAvailable": True,
+            "deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-17e"}]},
+            "devicetypes": [{"identifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-17e",
+                             "name": record["model"]}],
+            "runtimes": [{"identifier": "com.apple.CoreSimulator.SimRuntime.iOS-27-0",
+                          "name": record["runtime"], "isAvailable": True}]}
+        original = verifier.run
+        verifier.run = lambda *args, **kwargs: SimpleNamespace(
+            returncode=0, stderr="", stdout=json.dumps(inventory))
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                manifest = Path(directory) / "resources.json"
+                manifest.write_text(json.dumps({"ios_signing_fault_simulator": record}))
+                digest, selected = verifier.validate_owned_simulator(
+                    manifest, "ios_signing_fault_simulator", "root-task-owner", simulator)
+                self.assertEqual(digest, verifier.sha256(manifest.read_bytes()))
+                self.assertEqual(selected, record)
+                with self.assertRaises(RuntimeError):
+                    verifier.validate_owned_simulator(
+                        manifest, "ios_signing_fault_simulator", "another-owner", simulator)
+                changed = dict(record, purpose="shared")
+                manifest.write_text(json.dumps({"ios_signing_fault_simulator": changed}))
+                with self.assertRaises(RuntimeError):
+                    verifier.validate_owned_simulator(
+                        manifest, "ios_signing_fault_simulator", "root-task-owner", simulator)
+                manifest.write_text(json.dumps({"ios_signing_fault_simulator": record}))
+                inventory["devices"]["com.apple.CoreSimulator.SimRuntime.iOS-27-0"][0]["name"] = "Wrong"
+                with self.assertRaises(RuntimeError):
+                    verifier.validate_owned_simulator(
+                        manifest, "ios_signing_fault_simulator", "root-task-owner", simulator)
+        finally:
+            verifier.run = original
 
 
 if __name__ == "__main__":

@@ -14,6 +14,7 @@ import stat
 import subprocess
 import tempfile
 import time
+import re
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = "com.chainapsis.seal.e2e"
@@ -251,7 +252,8 @@ def claim_output(value):
     return output
 
 
-def write_failure(output, execution_error, restoration_error, restoration_attempted):
+def write_failure(output, execution_error, restoration_error, restoration_attempted,
+                  resource_manifest_sha256=None, resource_manifest_post_sha256=None):
     failure = {
         "schema": "seal.ios-signing-fault-failure.v1",
         "executionFailure": None if execution_error is None else
@@ -259,10 +261,52 @@ def write_failure(output, execution_error, restoration_error, restoration_attemp
         "restorationFailure": None if restoration_error is None else
             f"{type(restoration_error).__name__}: {restoration_error}",
         "restorationAttempted": restoration_attempted,
+        "resourceManifestSha256": resource_manifest_sha256,
+        "resourceManifestPostRestoreSha256": resource_manifest_post_sha256,
     }
     path = Path(output) / "failure.json"
     path.write_text(json.dumps(failure, indent=2, sort_keys=True) + "\n")
     return failure
+
+
+def validate_owned_simulator(manifest_path, resource_key, resource_owner, simulator):
+    if (not isinstance(resource_key, str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", resource_key)
+            or not isinstance(resource_owner, str) or not 1 <= len(resource_owner) <= 128):
+        raise RuntimeError("Invalid typed Simulator resource selection")
+    data = regular_bytes(manifest_path, 64 * 1024)
+    try: manifest = json.loads(data)
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise RuntimeError("Invalid Simulator resource manifest") from error
+    if not isinstance(manifest, dict) or resource_key not in manifest:
+        raise RuntimeError("Simulator resource key is absent")
+    record = manifest[resource_key]
+    keys = {"id", "name", "model", "runtime", "owner", "purpose"}
+    if (not isinstance(record, dict) or set(record) != keys
+            or any(not isinstance(record[key], str) or not 1 <= len(record[key]) <= 256 for key in keys)
+            or record["id"] != simulator or record["owner"] != resource_owner
+            or record["purpose"] != "isolated-software-acceptance"
+            or re.fullmatch(r"[0-9A-F]{8}(?:-[0-9A-F]{4}){3}-[0-9A-F]{12}", simulator) is None):
+        raise RuntimeError("Simulator resource record does not authorize this exact owned target")
+
+    inventory = json.loads(run(["xcrun", "simctl", "list", "--json"], timeout=60).stdout)
+    matches = []
+    runtime_identifier = None
+    for identifier, devices in inventory.get("devices", {}).items():
+        for device in devices:
+            if device.get("udid") == simulator:
+                matches.append(device); runtime_identifier = identifier
+    if len(matches) != 1:
+        raise RuntimeError("Owned Simulator is absent or ambiguous in simctl inventory")
+    device = matches[0]
+    device_types = {item.get("identifier"): item for item in inventory.get("devicetypes", [])}
+    runtimes = {item.get("identifier"): item for item in inventory.get("runtimes", [])}
+    device_type = device_types.get(device.get("deviceTypeIdentifier"), {})
+    runtime = runtimes.get(runtime_identifier, {})
+    if (device.get("name") != record["name"] or device.get("state") != "Booted"
+            or device.get("isAvailable") is not True or device_type.get("name") != record["model"]
+            or runtime.get("name") != record["runtime"] or runtime.get("isAvailable") is not True):
+        raise RuntimeError("Actual simctl metadata differs from the owned Simulator record")
+    return sha256(data), record
 
 
 def git(*args):
@@ -412,10 +456,24 @@ def main():
     parser.add_argument("--output", required=True)
     parser.add_argument("--source-revision", required=True)
     parser.add_argument("--source-tree", required=True)
+    parser.add_argument("--resource-manifest", required=True)
+    parser.add_argument("--resource-key", required=True)
+    parser.add_argument("--resource-owner", required=True)
     parser.add_argument("--fixture-root", default=os.environ.get("SEAL_IOS_INTAKE_FAULT_FIXTURE_ROOT"))
     args = parser.parse_args()
     verify_source(args.source_revision, args.source_tree)
     output = claim_output(args.output)  # Must precede every build/Simulator effect.
+    resource_manifest = Path(args.resource_manifest).resolve()
+    resource_manifest_sha256 = None
+    try:
+        resource_manifest_sha256 = sha256(regular_bytes(resource_manifest, 64 * 1024))
+        verified_sha256, resource_record = validate_owned_simulator(
+            resource_manifest, args.resource_key, args.resource_owner, args.simulator)
+        if verified_sha256 != resource_manifest_sha256:
+            raise RuntimeError("Simulator resource manifest changed during preflight")
+    except Exception as error:
+        write_failure(output, error, None, False, resource_manifest_sha256)
+        raise
     if not args.fixture_root: raise RuntimeError("Pass the existing frozen-v2 fixture root explicitly")
     fixture_root = Path(args.fixture_root).resolve()
     manifest = regular_bytes(fixture_root / "manifest.json")
@@ -436,6 +494,8 @@ def main():
         state = None
         execution_error = None
         restoration_error = None
+        post_resource_sha256 = None
+        report = None
         try:
             state = snapshot_install(args.simulator, temp)
             run([*base, "build-for-testing"])
@@ -466,9 +526,10 @@ def main():
                 shutil.copy2(source, output / f"{case}.json")
             report = {"schema": "seal.ios-signing-fault-e2e.report.v1", "sourceRevision": args.source_revision,
                       "sourceTree": args.source_tree, "fixtureManifestSha256": sha256(manifest),
+                      "resourceManifestSha256": resource_manifest_sha256,
+                      "resourceKey": args.resource_key, "resource": resource_record,
                       "simulator": args.simulator, "selectors": [CAMERA_SELECTOR, BATCH_SELECTOR],
                       "syntheticCustodyOnly": True, "osInvalidationCoverage": "unavailable", "cases": cases}
-            (output / "report.json.tmp").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
         except Exception as error:
             execution_error = error
         if state is not None:
@@ -476,12 +537,26 @@ def main():
                 restore_install(args.simulator, temp, state)
             except Exception as error:
                 restoration_error = error
+        try:
+            post_resource_sha256, post_resource_record = validate_owned_simulator(
+                resource_manifest, args.resource_key, args.resource_owner, args.simulator)
+            if (post_resource_sha256 != resource_manifest_sha256
+                    or post_resource_record != resource_record):
+                raise RuntimeError("Owned Simulator resource manifest changed during verification")
+        except Exception as error:
+            if execution_error is None: execution_error = error
+            else: execution_error = RuntimeError(f"{execution_error}; post-resource-check: {error}")
         if execution_error is not None or restoration_error is not None:
             failure = write_failure(
-                output, execution_error, restoration_error, state is not None)
+                output, execution_error, restoration_error, state is not None,
+                resource_manifest_sha256, post_resource_sha256)
             detail = "; ".join(value for value in
                 (failure["executionFailure"], failure["restorationFailure"]) if value is not None)
             raise RuntimeError(detail) from (restoration_error or execution_error)
+        if report is None or post_resource_sha256 is None:
+            raise RuntimeError("Verified report state was not retained")
+        report["resourceManifestPostRestoreSha256"] = post_resource_sha256
+        (output / "report.json.tmp").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
     verify_source(args.source_revision, args.source_tree)
     if (sha256(regular_bytes(fixture_root / "manifest.json")) != FROZEN_MANIFEST_SHA256
             or sha256(regular_bytes(fixture_root / "signer/valid-current-request/frames.json")) != VALID_FRAMES_SHA256
