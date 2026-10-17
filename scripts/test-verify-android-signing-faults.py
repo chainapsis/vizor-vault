@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 
 import importlib.util
+import io
 import json
 from pathlib import Path
 import re
+import tarfile
 import tempfile
 import unittest
 from unittest import mock
@@ -53,7 +55,9 @@ def valid_case(case_id):
         "responseRetained": False,
         "frameRetained": False,
         "cleanupFault": False,
-        "authenticationEvents": [],
+        "authenticationEvents": [
+            dict(event) for event in MODULE.EXPECTED_AUTHENTICATION_EVENTS[case_id]
+        ],
     })
     return values
 
@@ -156,6 +160,33 @@ class AndroidSigningFaultVerifierTest(unittest.TestCase):
         value = valid_evidence()
         value["cases"][7]["actualEventSequence"].reverse()
         with self.assertRaisesRegex(RuntimeError, "ordered boundary event"):
+            MODULE.verify_evidence(value)
+
+    def test_rejects_missing_malformed_or_wrong_authentication_events(self):
+        mutations = []
+        missing = valid_evidence()
+        missing["cases"][1]["authenticationEvents"] = []
+        mutations.append(missing)
+        wrong_outcome = valid_evidence()
+        wrong_outcome["cases"][2]["authenticationEvents"][-1]["source"] = "allow"
+        mutations.append(wrong_outcome)
+        merged_prompts = valid_evidence()
+        merged_prompts["cases"][7]["authenticationEvents"][2]["sequence"] = 1
+        mutations.append(merged_prompts)
+        extra_field = valid_evidence()
+        extra_field["cases"][1]["authenticationEvents"][0]["reason"] = "review"
+        mutations.append(extra_field)
+        for value in mutations:
+            with self.subTest(events=value["cases"][1]["authenticationEvents"]):
+                with self.assertRaisesRegex(RuntimeError, "authentication event sequence"):
+                    MODULE.verify_evidence(value)
+
+    def test_camera_case_requires_no_authentication_prompt(self):
+        value = valid_evidence()
+        value["cases"][0]["authenticationEvents"] = [
+            {"sequence": 1, "event": "presented"},
+        ]
+        with self.assertRaisesRegex(RuntimeError, "authentication event sequence"):
             MODULE.verify_evidence(value)
 
     def test_rejects_mocked_permission_denial(self):
@@ -261,6 +292,12 @@ class AndroidSigningFaultVerifierTest(unittest.TestCase):
             main_source.index("preserve_existing(target, output)"),
             main_source.index('"pm", "clear", PACKAGE'),
         )
+        self.assertLess(
+            main_source.index("restored_state = verify_restored_state(target, preserved)"),
+            main_source.index('report_value["preexistingStateRestored"] = True'),
+        )
+        self.assertIn('"complete-e2e-app-data.tar"', source)
+        self.assertNotIn('"public-e2e-testdata.tar"', source)
         self.assertEqual(source.count('"signing-fault-permission"'), 1)
         self.assertEqual(source.count('"signing-faults"'), 1)
         self.assertIn('"clear-permission-flags"', source)
@@ -270,6 +307,102 @@ class AndroidSigningFaultVerifierTest(unittest.TestCase):
             "scripts/verify-android-signing-faults.py",
             "scripts/test-verify-android-signing-faults.py",
         })
+
+    def test_archive_manifest_binds_all_files_and_rejects_links(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            archive = Path(temporary) / "data.tar"
+            with tarfile.open(archive, "w") as value:
+                directory = tarfile.TarInfo("./shared_prefs")
+                directory.type = tarfile.DIRTYPE
+                directory.mode = 0o700
+                value.addfile(directory)
+                payload = b"public synthetic state"
+                file_info = tarfile.TarInfo("./shared_prefs/state.xml")
+                file_info.mode = 0o600
+                file_info.size = len(payload)
+                value.addfile(file_info, io.BytesIO(payload))
+            manifest = MODULE._archive_manifest(archive)
+            self.assertEqual(manifest["shared_prefs/state.xml"]["size"], len(payload))
+            self.assertEqual(
+                manifest["shared_prefs/state.xml"]["sha256"],
+                MODULE.hashlib.sha256(payload).hexdigest(),
+            )
+
+            with tarfile.open(archive, "w") as value:
+                link = tarfile.TarInfo("./escape")
+                link.type = tarfile.SYMTYPE
+                link.linkname = "../outside"
+                value.addfile(link)
+            with self.assertRaisesRegex(RuntimeError, "unsupported entry"):
+                MODULE._archive_manifest(archive)
+
+    def test_camera_permission_snapshot_rejects_unrestorable_flags(self):
+        self.assertEqual(
+            MODULE._parse_camera_flags("Permission flags: [ USER_SET|USER_FIXED ]\n"),
+            {"user-set": True, "user-fixed": True},
+        )
+        with self.assertRaisesRegex(RuntimeError, "unsupported flags"):
+            MODULE._parse_camera_flags("Permission flags: [ USER_SET|ONE_TIME ]\n")
+
+    def test_verify_restored_state_compares_apks_data_and_permission(self):
+        original_manifest = {
+            ".": {"type": "directory", "mode": 0o700},
+            "files/state": {
+                "type": "file", "mode": 0o600, "size": 1,
+                "sha256": MODULE.hashlib.sha256(b"x").hexdigest(),
+            },
+        }
+        with tempfile.TemporaryDirectory(dir=MODULE.ROOT / "artifacts") as temporary:
+            archive = Path(temporary) / "data.tar"
+            with tarfile.open(archive, "w") as value:
+                root = tarfile.TarInfo(".")
+                root.type = tarfile.DIRTYPE
+                root.mode = 0o700
+                value.addfile(root)
+                item = tarfile.TarInfo("./files/state")
+                item.mode = 0o600
+                item.size = 1
+                value.addfile(item, io.BytesIO(b"x"))
+            relative = archive.relative_to(MODULE.ROOT)
+            preserved = {
+                "packages": [{"package": MODULE.PACKAGE, "sha256": "a" * 64}],
+                "appData": {
+                    "path": str(relative),
+                    "manifestSha256": MODULE._manifest_sha256(original_manifest),
+                },
+                "cameraPermission": {
+                    "granted": False,
+                    "flags": {"user-set": True, "user-fixed": False},
+                },
+            }
+
+            def capture(_target, destination):
+                destination.write_bytes(archive.read_bytes())
+
+            with mock.patch.object(MODULE, "collect_package_state", return_value=[{
+                    "package": MODULE.PACKAGE, "installed": True, "sha256": "a" * 64,
+                    "remotePath": "/data/app/base.apk",
+                }]), mock.patch.object(MODULE, "_capture_app_data", side_effect=capture), \
+                    mock.patch.object(MODULE, "_camera_permission_state",
+                                      return_value=preserved["cameraPermission"]):
+                verified = MODULE.verify_restored_state(["adb"], preserved)
+            self.assertEqual(
+                verified["appDataManifestSha256"], preserved["appData"]["manifestSha256"],
+            )
+
+            changed = dict(preserved)
+            changed["cameraPermission"] = {
+                "granted": True,
+                "flags": {"user-set": True, "user-fixed": False},
+            }
+            with mock.patch.object(MODULE, "collect_package_state", return_value=[{
+                    "package": MODULE.PACKAGE, "installed": True, "sha256": "a" * 64,
+                    "remotePath": "/data/app/base.apk",
+                }]), mock.patch.object(MODULE, "_capture_app_data", side_effect=capture), \
+                    mock.patch.object(MODULE, "_camera_permission_state",
+                                      return_value=preserved["cameraPermission"]), \
+                    self.assertRaisesRegex(RuntimeError, "CAMERA permission"):
+                MODULE.verify_restored_state(["adb"], changed)
 
 
 if __name__ == "__main__":

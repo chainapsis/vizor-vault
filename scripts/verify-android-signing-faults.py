@@ -10,6 +10,7 @@ import re
 import runpy
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 
@@ -21,6 +22,8 @@ INSTRUMENTATION = TEST_PACKAGE + "/com.chainapsis.seal.RecoveryInstrumentation"
 OWNED_SERIAL = "emulator-5582"
 OWNED_AVD = "vizor_offline_basic_01a12dcd_20261017"
 SIGNER_NETWORK = "testnet"
+CAMERA_PERMISSION = "android.permission.CAMERA"
+RESTORABLE_CAMERA_FLAGS = ("user-set", "user-fixed")
 CASE_ORDER = [
     "camera_permission_denied",
     "review_auth_denied",
@@ -89,6 +92,53 @@ EXPECTED_UI = {
         "Review send", "Signed response unavailable. Check Vizor before signing again.",
     ],
     "consumed_lease_replay": ["Review send", "Show to Vizor"],
+}
+EXPECTED_AUTHENTICATION_EVENTS = {
+    "camera_permission_denied": [],
+    "review_auth_denied": [
+        {"sequence": 1, "event": "presented"},
+        {"sequence": 1, "event": "resolved", "source": "deny"},
+    ],
+    "sign_auth_denied": [
+        {"sequence": 1, "event": "presented"},
+        {"sequence": 1, "event": "resolved", "source": "allow"},
+        {"sequence": 2, "event": "presented"},
+        {"sequence": 2, "event": "resolved", "source": "deny"},
+    ],
+    "background_held_sign_completion": [
+        {"sequence": 1, "event": "presented"},
+        {"sequence": 1, "event": "resolved", "source": "allow"},
+        {"sequence": 2, "event": "presented"},
+        {"sequence": 2, "event": "resolved", "source": "allow"},
+    ],
+    "expired_held_sign_completion": [
+        {"sequence": 1, "event": "presented"},
+        {"sequence": 1, "event": "resolved", "source": "allow"},
+        {"sequence": 2, "event": "presented"},
+        {"sequence": 2, "event": "resolved", "source": "allow"},
+    ],
+    "custody_missing_at_sign": [
+        {"sequence": 1, "event": "presented"},
+        {"sequence": 1, "event": "resolved", "source": "allow"},
+    ],
+    "custody_corrupt_at_sign": [
+        {"sequence": 1, "event": "presented"},
+        {"sequence": 1, "event": "resolved", "source": "allow"},
+        {"sequence": 2, "event": "presented"},
+        {"sequence": 2, "event": "resolved", "source": "allow"},
+    ],
+    "response_render_rejected": [
+        {"sequence": 1, "event": "presented"},
+        {"sequence": 1, "event": "resolved", "source": "allow"},
+        {"sequence": 2, "event": "presented"},
+        {"sequence": 2, "event": "resolved", "source": "allow"},
+    ],
+    "consumed_lease_replay": [
+        {"sequence": 1, "event": "presented"},
+        {"sequence": 1, "event": "resolved", "source": "allow"},
+        {"sequence": 2, "event": "presented"},
+        {"sequence": 2, "event": "resolved", "source": "allow"},
+    ],
 }
 REQUIRED_EVENT_SUBSEQUENCES = {
     "camera_permission_denied": ["cameraPermissionDenied"],
@@ -194,6 +244,7 @@ def _reject_sensitive_fields(value):
 def verify_case(case):
     if not isinstance(case, dict) or set(case) != CASE_FIELDS:
         raise RuntimeError("Unexpected Android signing-fault case shape")
+    _reject_sensitive_fields(case)
     case_id = case.get("id")
     if case_id not in EXPECTED_COUNTERS or case.get("terminal") != TERMINALS[case_id]:
         raise RuntimeError("Unknown signing-fault case or terminal")
@@ -213,8 +264,8 @@ def verify_case(case):
             raise RuntimeError(f"Missing ordered boundary event {required} in {case_id}") from error
     if case["exactUiStrings"] != EXPECTED_UI[case_id]:
         raise RuntimeError(f"Missing exact UI observations for {case_id}")
-    if not isinstance(case["authenticationEvents"], list):
-        raise RuntimeError(f"Missing authentication events for {case_id}")
+    if case["authenticationEvents"] != EXPECTED_AUTHENTICATION_EVENTS[case_id]:
+        raise RuntimeError(f"Unexpected authentication event sequence for {case_id}")
     for field in ("requestOwnersAfter", "cameraOwnersAfter"):
         if type(case[field]) is not int or case[field] != 0:
             raise RuntimeError(f"Owner leak in {case_id}")
@@ -265,7 +316,6 @@ def verify_case(case):
             raise RuntimeError("Consumed lease replay was not exact InvalidLease status 6")
     elif case["replayStatus"] is not None or case["replayResponseBytes"] is not None:
         raise RuntimeError(f"Unexpected replay result in {case_id}")
-    _reject_sensitive_fields(case)
     return case
 
 
@@ -377,8 +427,88 @@ def run_instrumentation(target, lane, raw_path, *, timeout):
     return result.stdout
 
 
+def _capture_app_data(target, destination):
+    with destination.open("wb") as archive:
+        result = subprocess.run(
+            [str(item) for item in target + [
+                "exec-out", "run-as", PACKAGE, "tar", "-cf", "-", ".",
+            ]],
+            cwd=ROOT,
+            stdout=archive,
+            stderr=subprocess.PIPE,
+            timeout=60,
+        )
+    if result.returncode:
+        raise RuntimeError("Could not preserve the complete pre-existing E2E app data")
+
+
+def _archive_manifest(archive):
+    manifest = {}
+    with tarfile.open(archive, "r:*") as value:
+        for member in value:
+            name = member.name.removeprefix("./").rstrip("/") or "."
+            path = Path(name)
+            if path.is_absolute() or ".." in path.parts or name in manifest:
+                raise RuntimeError("Pre-existing E2E app data archive has an unsafe path")
+            if member.isdir():
+                manifest[name] = {"type": "directory", "mode": member.mode & 0o777}
+            elif member.isfile():
+                source = value.extractfile(member)
+                if source is None:
+                    raise RuntimeError("Could not read pre-existing E2E app data archive")
+                payload = source.read()
+                manifest[name] = {
+                    "type": "file",
+                    "mode": member.mode & 0o777,
+                    "size": len(payload),
+                    "sha256": hashlib.sha256(payload).hexdigest(),
+                }
+            else:
+                raise RuntimeError("Pre-existing E2E app data contains an unsupported entry")
+    return manifest
+
+
+def _manifest_sha256(manifest):
+    return hashlib.sha256(json.dumps(
+        manifest, sort_keys=True, separators=(",", ":"),
+    ).encode()).hexdigest()
+
+
+def _parse_camera_flags(raw):
+    match = re.fullmatch(r"\s*Permission flags:\s*\[(.*?)\]\s*", raw, re.DOTALL)
+    if match is None:
+        raise RuntimeError("Could not read pre-existing CAMERA permission flags")
+    body = match.group(1).strip()
+    tokens = set()
+    if body:
+        tokens = {
+            item.strip().lower().replace("_", "-")
+            for item in body.split("|") if item.strip()
+        }
+    unsupported = tokens - set(RESTORABLE_CAMERA_FLAGS)
+    if unsupported:
+        raise RuntimeError(
+            f"Pre-existing CAMERA permission has unsupported flags: {sorted(unsupported)}"
+        )
+    return {flag: flag in tokens for flag in RESTORABLE_CAMERA_FLAGS}
+
+
+def _camera_permission_state(target):
+    status = run_optional(target + [
+        "shell", "pm", "check-permission", CAMERA_PERMISSION, PACKAGE,
+    ]).stdout.strip().lower()
+    if status not in {"granted", "denied"}:
+        raise RuntimeError("Could not read pre-existing CAMERA permission grant")
+    flags = run_optional(target + [
+        "shell", "pm", "get-permission-flags", PACKAGE, CAMERA_PERMISSION,
+    ])
+    if flags.returncode:
+        raise RuntimeError("Could not read pre-existing CAMERA permission flags")
+    return {"granted": status == "granted", "flags": _parse_camera_flags(flags.stdout)}
+
+
 def preserve_existing(target, output):
-    preserved = {"packages": [], "publicTestData": None}
+    preserved = {"packages": [], "appData": None, "cameraPermission": None}
     directory = output / "preexisting"
     directory.mkdir()
     for package in (PACKAGE, TEST_PACKAGE):
@@ -396,28 +526,16 @@ def preserve_existing(target, output):
                 "sha256": hashlib.sha256(local.read_bytes()).hexdigest(),
             })
     if any(item["package"] == PACKAGE for item in preserved["packages"]):
-        check = run_optional(target + [
-            "shell", "run-as", PACKAGE, "ls", "no_backup/e2e-recovery",
-        ])
-        if check.returncode == 0:
-            archive = directory / "public-e2e-testdata.tar"
-            with archive.open("wb") as destination:
-                result = subprocess.run(
-                    [str(item) for item in target + [
-                        "exec-out", "run-as", PACKAGE, "tar", "-cf", "-",
-                        "no_backup/e2e-recovery",
-                    ]],
-                    cwd=ROOT,
-                    stdout=destination,
-                    stderr=subprocess.PIPE,
-                    timeout=60,
-                )
-            if result.returncode:
-                raise RuntimeError("Could not preserve pre-existing public E2E test data")
-            preserved["publicTestData"] = {
-                "path": str(archive.relative_to(ROOT)),
-                "sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
-            }
+        archive = directory / "complete-e2e-app-data.tar"
+        _capture_app_data(target, archive)
+        manifest = _archive_manifest(archive)
+        preserved["appData"] = {
+            "path": str(archive.relative_to(ROOT)),
+            "archiveSha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
+            "manifestSha256": _manifest_sha256(manifest),
+            "entryCount": len(manifest),
+        }
+        preserved["cameraPermission"] = _camera_permission_state(target)
     return preserved
 
 
@@ -431,7 +549,7 @@ def restore_existing(target, preserved):
     if PACKAGE in by_package:
         run(target + ["install", "-r", "-d", by_package[PACKAGE]], timeout=120)
         run(target + ["shell", "pm", "clear", PACKAGE])
-        data = preserved.get("publicTestData")
+        data = preserved.get("appData")
         if data is not None:
             archive = ROOT / data["path"]
             result = subprocess.run(
@@ -445,6 +563,23 @@ def restore_existing(target, preserved):
             )
             if result.returncode:
                 raise RuntimeError("Could not restore pre-existing public E2E test data")
+        permission = preserved.get("cameraPermission")
+        if permission is None:
+            raise RuntimeError("Pre-existing E2E app has no CAMERA permission snapshot")
+        action = "grant" if permission["granted"] else "revoke"
+        run(target + ["shell", "pm", action, PACKAGE, CAMERA_PERMISSION])
+        run(target + [
+            "shell", "pm", "clear-permission-flags", PACKAGE,
+            CAMERA_PERMISSION, *RESTORABLE_CAMERA_FLAGS,
+        ])
+        selected = [
+            flag for flag in RESTORABLE_CAMERA_FLAGS if permission["flags"][flag]
+        ]
+        if selected:
+            run(target + [
+                "shell", "pm", "set-permission-flags", PACKAGE,
+                CAMERA_PERMISSION, *selected,
+            ])
     if TEST_PACKAGE in by_package:
         run(target + ["install", "-r", "-d", by_package[TEST_PACKAGE]], timeout=120)
 
@@ -470,6 +605,37 @@ def collect_package_state(target):
             "sha256": digest[0],
         })
     return state
+
+
+def verify_restored_state(target, preserved):
+    packages = collect_package_state(target)
+    expected = {item["package"]: item for item in preserved["packages"]}
+    for actual in packages:
+        prior = expected.get(actual["package"])
+        if prior is None:
+            if actual["installed"]:
+                raise RuntimeError("A package absent before the run remains installed")
+        elif not actual["installed"] or actual["sha256"] != prior["sha256"]:
+            raise RuntimeError("A restored package does not match its pre-run APK")
+
+    verification = {"packages": packages, "appDataManifestSha256": None,
+                    "cameraPermission": None}
+    data = preserved.get("appData")
+    if data is not None:
+        with tempfile.TemporaryDirectory(prefix="seal-restored-e2e-data-") as temporary:
+            restored = Path(temporary) / "restored.tar"
+            _capture_app_data(target, restored)
+            restored_manifest = _archive_manifest(restored)
+        expected_manifest = _archive_manifest(ROOT / data["path"])
+        if restored_manifest != expected_manifest:
+            raise RuntimeError("Restored E2E app data does not match its pre-run files")
+        verification["appDataManifestSha256"] = _manifest_sha256(restored_manifest)
+        if verification["appDataManifestSha256"] != data["manifestSha256"]:
+            raise RuntimeError("Restored E2E app data manifest identity changed")
+        verification["cameraPermission"] = _camera_permission_state(target)
+        if verification["cameraPermission"] != preserved["cameraPermission"]:
+            raise RuntimeError("Restored CAMERA permission state does not match its pre-run state")
+    return verification
 
 
 def main():
@@ -510,6 +676,7 @@ def main():
     run_started_ms = time.monotonic_ns() // 1_000_000
     run_finished_ms = None
     restore_error = None
+    restored_state = None
     report_value = None
     try:
         app_fault = runpy.run_path(str(ROOT / "scripts/verify-android-app-faults.py"))
@@ -652,6 +819,7 @@ def main():
     finally:
         try:
             restore_existing(target, preserved)
+            restored_state = verify_restored_state(target, preserved)
         except Exception as error:  # preserve run evidence and report restoration separately
             restore_error = f"{type(error).__name__}: {error}"
             (output / "restore-error.txt").write_text(restore_error + "\n")
@@ -660,7 +828,8 @@ def main():
     if report_value is None:
         raise RuntimeError("Signing-fault run produced no report")
     report_value["preexistingStateRestored"] = True
-    report_value["finalPackageState"] = collect_package_state(target)
+    report_value["finalPackageState"] = restored_state["packages"]
+    report_value["restorationVerification"] = restored_state
     (output / "report.json").write_text(json.dumps(report_value, indent=2) + "\n")
     print(f"Android signing-fault lane passed: {output / 'report.json'}")
 
