@@ -76,6 +76,39 @@ The [reference protocol](G1_REFERENCE.md) remains authoritative for canonical fr
 
 The camera adapters close frame admission immediately on stop. Hardware capture shutdown uses asynchronous OS APIs; a framework startup already in progress must return before capture can stop, and physical sensor-off latency remains unverified. The camera adapters use local single-flight admission/backpressure; raw images cannot create an unbounded callback queue. Oversized/non-ASCII decoded input fails before Rust parsing. These caps bound software work and allocation; they have not been calibrated against the user's Samsung phone or a physical iPhone. There is no compression, alternate transport, protocol downgrade or blind-sign escape hatch.
 
+### Intake-budget application cases
+
+`seal-test-host intake-budget-fixtures <fresh-directory>` produces deterministic
+carriers from the unchanged public Testnet Immediate-17 request. The compact
+carrier format retains bounded fragment seeds and zero-based schedules; it does
+not allocate a raw response log in either app adapter.
+
+The alternating two-primary-fragment cases avoid consecutive-repeat suppression.
+They admit 512 attempts before rejecting attempt 513, and admit 523,740 cumulative
+UR-text bytes before the next 2,030-byte fragment exceeds the 512 KiB budget.
+The cumulative case rejects at attempt 259, before the separate attempt limit.
+Both cases retain only two unique fragments. A separate upstream fountain
+carrier omits source index zero: 256 distinct unmodified parts remain incomplete
+and the 257th distinct ingested fragment reaches the unique-fragment budget.
+Its source count, sequence, attempt and cumulative-byte bounds remain below
+their respective limits.
+
+A synthetic 4,097-byte ASCII string separately probes decoded-input rejection.
+It is neither a producer UR carrier nor a renderable QR. The Android app case
+calls the direct-native/JNI length boundary through its excluded decoded-input
+adapter; it does not exercise the normal Android camera guard. The iOS app case
+uses the production frame coordinator and rejects before native submission.
+Both must produce the resource-limit guidance with no protected review read.
+
+After every rejected owner, a fresh 104-part carrier must restore the exact
+producer review and cancel without signing or rendering a response. Independent
+commands are `scripts/verify-android-intake-budgets.py` and
+`scripts/verify-ios-intake-budgets.py`, each restricted to its explicitly owned
+emulator or Simulator and a fresh evidence directory. These cases establish
+admission, cleanup and recovery using injected decoded input and synthetic
+custody/authentication. Maximum-byte PCZT/envelope admission and physical camera
+throughput remain separate acceptance requirements.
+
 ### Core-request resource measurement contract
 
 The paired ordinary/Core path must budget the canonical request envelope that

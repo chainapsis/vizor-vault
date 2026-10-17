@@ -4,6 +4,56 @@ This specification defines observable acceptance requirements for the Android/iO
 
 ## Current capability and evidence
 
+### Intake-budget application acceptance, 2026-10-17 UTC
+
+Android emulator and iOS Simulator app cases now verify four intake limits,
+exact resource-limit guidance, owner retirement and a fresh valid request after
+every rejection. They use the unchanged public 20,783-byte Testnet Immediate-17
+request for the three UR cases. Only its transport carriers change.
+
+| Case | Accepted before rejection | Rejected input |
+| --- | --- | --- |
+| Ingest attempts | 512 attempts; two unique fragments | Attempt 513 |
+| Cumulative UR text | 523,740 bytes over 258 attempts | Next 2,030 bytes exceed 512 KiB |
+| Unique fragments | 256 incomplete upstream fountain parts | Distinct ingested fragment 257 |
+| Decoded input | No accepted input | Synthetic 4,097-byte ASCII string |
+
+Each rejected case performs no protected review read, signing or response
+rendering. Each following 104-part request reaches the exact native review and
+is cancelled without signing. Eight distinct owners per platform separate the
+four failures from their recoveries. Android's decoded-length probe calls the
+direct-native/JNI guard through an excluded test adapter; it does not establish
+normal camera-guard coverage. iOS's production frame coordinator rejects that
+probe before native submission. All inputs are injected decoded text, with
+public fixture custody and synthetic authentication.
+
+The executions used working source based at
+`e5e33a766b88871bda8296fc5cc9f3f8fa34b233`. All 310 observed Android and 303
+versioned iOS source inputs match code commit
+`cf2d20b28df616da161677b5797d39ffe0a189c1`; three generated/unversioned iOS
+observations are retained separately. This does not claim app execution at a
+later Git HEAD. A subsequent host-only change moves an unchanged test module
+after CLI helpers: its non-test source and test bodies are preserved, and all
+eight regenerated fixture files match byte for byte.
+
+The host suite passes 100 tests with six existing ignored cases, separately
+from strict private Companion acceptance. Android and iOS verifier suites pass
+seven and eleven tests; their source-part verifier suites pass five and twelve.
+Affected compilation, formatting and warnings-denied all-target host Clippy
+pass. After the test-module move, two response tests and three intake-fixture
+tests pass. The first iOS wrapper run incorrectly expected an extra camera
+emission after the owner was retired; its failure is preserved. The verifier
+now checks the actual native terminal event and rejects stale camera emissions.
+The fresh final application run passes without changing product code.
+
+Unsigned Testnet Android Inspection and Mainnet iPhoneOS Release/AOT artifact
+inspection and test-adapter exclusion pass. They reuse existing build caches
+and establish neither a new clean reproduction nor a signed release identity.
+No physical device was installed or changed. Maximum-byte PCZT/envelope app
+acceptance, physical camera and OS authentication, hardware custody,
+distribution/update, named-chain confirmation and final audit/MVP gates remain
+open. The attended physical session remains deferred by the human.
+
 ### Typed scan resource-limit follow-up, 2026-10-17 UTC
 
 The shared scan now distinguishes a resource-budget rejection from malformed
@@ -44,9 +94,10 @@ test adapters/fixtures. The unstripped platform libraries pass the RNG-backend
 check. These builds reuse existing caches, claim no new clean reproduction,
 and were not installed on a physical device.
 
-Physical camera, OS authentication, hardware custody, maximum-byte and
-ingest-budget app acceptance, distribution/update and final MVP gates remain
-open. The earlier generic-error checkpoint below is a separate historical result.
+At that checkpoint, physical camera, OS authentication, hardware custody,
+maximum-byte and ingest-budget app acceptance, distribution/update and final MVP
+gates remained open. The intake-budget results above are a subsequent slice;
+the generic-error checkpoint below is a separate historical result.
 
 ### Source-part boundary application checks, 2026-10-17 UTC
 
