@@ -34,11 +34,12 @@ class AndroidSourcePartTests(unittest.TestCase):
         )):
             cases.append({
                 "id": identifier,
-                "terminal": "review_cancelled" if accepted else "transport_limit_rejected",
+                "terminal": "review_cancelled" if accepted else "resource_limit_rejected",
                 "sourceParts": parts, "deliveredFrames": delivered,
                 "ownerHandle": f"{index + 1:064x}", "freshOwner": True,
                 "nativeResponsesValidated": True, "uiObserved": True,
-                "genericProductError": not accepted, "reviewMatchedExpected": accepted,
+                "resourceLimitError": not accepted, "resourceLimitCopy": not accepted,
+                "reviewMatchedExpected": accepted,
                 "requestOwnersAfter": 0, "cameraOwnersAfter": 0,
                 "cameraStarts": 1, "cameraStops": 1,
                 "reviewProtectedReads": 1 if accepted else 0,
@@ -62,6 +63,8 @@ class AndroidSourcePartTests(unittest.TestCase):
     def test_first_frame_rejection_and_cleanup_are_mandatory(self):
         for mutate in (
             lambda value: value["cases"][1].__setitem__("deliveredFrames", 129),
+            lambda value: value["cases"][1].__setitem__("resourceLimitError", False),
+            lambda value: value["cases"][1].__setitem__("resourceLimitCopy", False),
             lambda value: value["cases"][1].__setitem__("reviewProtectedReads", 1),
             lambda value: value["cases"][2].__setitem__("requestOwnersAfter", 1),
             lambda value: value["cases"][0].__setitem__("finishCalls", 1),
@@ -113,6 +116,12 @@ class AndroidSourcePartTests(unittest.TestCase):
         self.assertIn('response.getInt("uniqueFragments") == 0', instrumentation)
         self.assertIn('response.getInt("expectedFragments") == 0', instrumentation)
         self.assertIn('response.getInt("uniqueFragments") == index + 1', instrumentation)
+        self.assertIn('response.getString("error") == "resource_limit"', instrumentation)
+        self.assertIn('capture.getJSONObject("final").getString("error") == "resource_limit"', instrumentation)
+        self.assertIn(
+            'This request exceeds the supported limits. Return to Vizor to prepare a new request.',
+            instrumentation,
+        )
 
 
 if __name__ == "__main__":

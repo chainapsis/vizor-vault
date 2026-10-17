@@ -60,7 +60,7 @@ def evidence(manifest, review):
         "case": "over-source-limit", "handle": handles[1], "id": "b" * 64,
         "eventCount": 1, "phaseCounts": {"error": 1},
         "firstProgress": None, "lastProgress": None, "scanReady": None, "review": None,
-        "error": {"code": "native"}, "revoked": None, "terminal": True,
+        "error": {"code": "resource_limit"}, "revoked": None, "terminal": True,
     }
     return {
         "schema": "seal.ios-source-part-boundary.v1",
@@ -125,6 +125,17 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
         value["captures"][1]["responses"].insert(0, progress(value["captures"][1]["handle"], 1, 129))
         with self.assertRaisesRegex(RuntimeError, "reject on its first frame"):
             LANE["verify_evidence"](value, self.manifest, self.review)
+
+    def test_over_limit_owner_requires_typed_resource_error(self):
+        value = evidence(self.manifest, self.review)
+        value["owners"][1]["error"] = {"code": "native"}
+        with self.assertRaisesRegex(RuntimeError, "transport rejection boundary"):
+            LANE["verify_evidence"](value, self.manifest, self.review)
+
+    def test_ui_and_controller_share_frozen_resource_limit_copy(self):
+        message = "This request exceeds the supported limits. Return to Vizor to prepare a new request."
+        self.assertIn(message, (ROOT / "app/lib/ui/shared_request_controller.dart").read_text())
+        self.assertIn(message, (ROOT / "app/ios/RunnerAppUITests/AppFlowUITests.swift").read_text())
 
     def test_review_must_match_generated_expected_review(self):
         value = evidence(self.manifest, self.review)

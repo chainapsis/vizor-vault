@@ -29,7 +29,7 @@ EVIDENCE_ORDER = ["at_source_limit", "over_source_limit", "recovery_request"]
 EVIDENCE_FIELDS = {
     "id", "terminal", "sourceParts", "deliveredFrames", "ownerHandle", "freshOwner",
     "nativeResponsesValidated", "uiObserved",
-    "genericProductError", "reviewMatchedExpected", "requestOwnersAfter",
+    "resourceLimitError", "resourceLimitCopy", "reviewMatchedExpected", "requestOwnersAfter",
     "cameraOwnersAfter", "cameraStarts", "cameraStops", "reviewProtectedReads",
     "reviewNativeCalls", "signProtectedReads", "finishCalls", "renderCalls",
     "responseRetained", "frameRetained", "cleanupFault",
@@ -182,11 +182,12 @@ def verify_evidence(value):
             raise RuntimeError("Android source-part case shape changed")
         parts, delivered, accepted = expectations[item["id"]]
         if item["sourceParts"] != parts or item["deliveredFrames"] != delivered or \
-                item["terminal"] != ("review_cancelled" if accepted else "transport_limit_rejected") or \
+                item["terminal"] != ("review_cancelled" if accepted else "resource_limit_rejected") or \
                 re.fullmatch(r"[0-9a-f]{64}", item["ownerHandle"]) is None or \
                 item["freshOwner"] is not True or item["nativeResponsesValidated"] is not True or \
                 item["uiObserved"] is not True or \
-                item["genericProductError"] is not (not accepted) or \
+                item["resourceLimitError"] is not (not accepted) or \
+                item["resourceLimitCopy"] is not (not accepted) or \
                 item["reviewMatchedExpected"] is not accepted:
             raise RuntimeError(f"Android source-part terminal changed for {item['id']}")
         expected_one = 1 if accepted else 0

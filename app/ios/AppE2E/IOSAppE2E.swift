@@ -645,7 +645,9 @@ enum IOSAppE2E {
           && Self.canonicalJSON(result["review"]) == Self.canonicalJSON(expectedReview))
         owners[index].review = result
       case "error":
-        precondition(owners[index].error == nil)
+        precondition(owners[index].caseName == "over-source-limit"
+          && owners[index].error == nil && Set(result.keys) == Set(["code"])
+          && result["code"] as? String == "resource_limit")
         owners[index].error = result
         owners[index].terminal = true
       case "revoked":
@@ -1823,6 +1825,9 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
       IOSAppE2E.record(response, index: self.capture)
     }
     self.channel.invokeMethod("result", arguments: FlutterStandardTypedData(bytes: response), result: { _ in delivered() })
+  }, onResourceLimit: { [weak self] in
+    guard let self else { return }
+    _ = self.bridge.rejectSharedSpendCameraResource(self.admission)
   }, stop: { [weak self] in self?.closed = true }, stopAddress: { [weak self] completed in
     guard let self else { return }
     self.closed = true

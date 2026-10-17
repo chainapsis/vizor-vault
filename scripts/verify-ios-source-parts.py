@@ -293,7 +293,7 @@ def verify_evidence(evidence, manifest, expected_review):
         if index == 1:
             if (owner["firstProgress"] is not None or owner["lastProgress"] is not None
                     or owner["scanReady"] is not None or owner["review"] is not None
-                    or owner["revoked"] is not None or owner["error"] != {"code": "native"}):
+                    or owner["revoked"] is not None or owner["error"] != {"code": "resource_limit"}):
                 raise RuntimeError("Over-limit request crossed the transport rejection boundary")
             continue
         first, last = owner["firstProgress"], owner["lastProgress"]

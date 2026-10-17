@@ -684,7 +684,9 @@ class RecoveryInstrumentation : Instrumentation() {
             clickFlutter("Scan request")
             var reviewMatched = false
             if (scenario == SourcePartBoundaryScenario.OVER_SOURCE_LIMIT) {
-                awaitFlutter("The request could not be verified. Try scanning again.")
+                awaitFlutter(
+                    "This request exceeds the supported limits. Return to Vizor to prepare a new request.",
+                )
                 awaitAppFaultRetired(activity)
             } else {
                 await { activity.testAuth.dialog?.isShowing == true }
@@ -757,20 +759,21 @@ class RecoveryInstrumentation : Instrumentation() {
                 } else {
                     check(index == 0)
                     check(!response.getBoolean("ok"))
-                    check(response.getString("error") == "native")
-                    check(capture.getJSONObject("final").getString("error") == "native")
+                    check(response.getString("error") == "resource_limit")
+                    check(capture.getJSONObject("final").getString("error") == "resource_limit")
                 }
             }
             cases.put(JSONObject()
                 .put("id", scenario.wireName)
-                .put("terminal", if (accepted) "review_cancelled" else "transport_limit_rejected")
+                .put("terminal", if (accepted) "review_cancelled" else "resource_limit_rejected")
                 .put("sourceParts", expectedParts.getValue(scenario.fixtureName))
                 .put("deliveredFrames", delivered)
                 .put("ownerHandle", ownerHandle)
                 .put("freshOwner", true)
                 .put("nativeResponsesValidated", true)
                 .put("uiObserved", true)
-                .put("genericProductError", !accepted)
+                .put("resourceLimitError", !accepted)
+                .put("resourceLimitCopy", !accepted)
                 .put("reviewMatchedExpected", reviewMatched)
                 .put("requestOwnersAfter", runtime.getInt("requestOwnersAfter"))
                 .put("cameraOwnersAfter", runtime.getInt("cameraOwnersAfter"))

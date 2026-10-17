@@ -785,7 +785,7 @@ final class AppFlowUITests: XCTestCase {
     waitForLockedHome()
 
     tap("Scan request")
-    wait("The request could not be verified. Try scanning again.")
+    wait("This request exceeds the supported limits. Return to Vizor to prepare a new request.")
     tap("Try again")
     authenticate("Allow", timeout: 30)
     wait("Review migration")
