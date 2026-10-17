@@ -8,6 +8,10 @@ private let iosSigningFaultSnapshotCallback: CFNotificationCallback = { _, _, _,
   IOSSigningFaultE2E.handleSnapshotRequest()
 }
 
+private let iosSigningFaultReleaseCallback: CFNotificationCallback = { _, _, _, _, _ in
+  IOSSigningFaultE2E.handleReleaseRequest()
+}
+
 /// Excluded Simulator-only adapter for the signing fault lane. It exercises the
 /// production shared-spend coordinator and native ABI with public frozen input.
 /// Keychain invalidation remains unavailable because this adapter never claims
@@ -146,13 +150,19 @@ enum IOSSigningFaultE2E {
     }
   }
 
+  fileprivate static func handleReleaseRequest() {
+    condition.lock()
+    releaseRequested = true
+    condition.broadcast()
+    condition.unlock()
+  }
+
   private static func installReleaseObserver() {
     guard !releaseObserverInstalled else { return }
     releaseObserverInstalled = true
     let name = "com.chainapsis.seal.signing-fault.\(runId).\(nonce).release" as CFString
     CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil,
-      { _, _, _, _, _ in condition.lock(); releaseRequested = true; condition.broadcast(); condition.unlock() },
-      name, nil, .deliverImmediately)
+      iosSigningFaultReleaseCallback, name, nil, .deliverImmediately)
   }
 
   private static func record(_ event: String) {
