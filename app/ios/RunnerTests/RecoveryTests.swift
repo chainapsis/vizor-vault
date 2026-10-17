@@ -103,6 +103,75 @@ private final class RecoveryFaultNative: IOSRecoveryNative {
 }
 
 final class RecoveryTests: XCTestCase {
+  func testRecoveryButtonRecalculatesConfigurationTypographyAndHeightForDynamicType() throws {
+    try IOSRecoveryStyle.registerFonts()
+    let scene = try waitForForegroundScene()
+    struct Measurement { let font: CGFloat; let height: CGFloat }
+    for (style, suffix) in [(UIUserInterfaceStyle.light, "light"), (.dark, "dark")] {
+      let (large, accessibility): (Measurement, Measurement) = try onMain {
+        let previousKeyWindow = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 320, height: 480)
+        let host = UIViewController()
+        let content = UIViewController()
+        window.rootViewController = host
+        host.addChild(content)
+        host.view.addSubview(content.view)
+        content.view.frame = window.bounds
+        content.didMove(toParent: host)
+        window.makeKeyAndVisible()
+        defer {
+          content.willMove(toParent: nil)
+          content.view.removeFromSuperview()
+          content.removeFromParent()
+          window.isHidden = true
+          previousKeyWindow?.makeKey()
+        }
+
+        let surface = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 104))
+        surface.backgroundColor = IOSRecoveryStyle.ground
+        content.view.addSubview(surface)
+        let button = IOSRecoveryButton(title: "I've written all 24 recovery words", filled: true)
+        button.translatesAutoresizingMaskIntoConstraints = false
+        surface.addSubview(button)
+        NSLayoutConstraint.activate([
+          button.topAnchor.constraint(equalTo: surface.topAnchor, constant: 24),
+          button.leadingAnchor.constraint(equalTo: surface.leadingAnchor, constant: 24),
+          button.trailingAnchor.constraint(equalTo: surface.trailingAnchor, constant: -24),
+          button.heightAnchor.constraint(greaterThanOrEqualToConstant: 56),
+        ])
+
+        func apply(_ category: UIContentSizeCategory, name: String) -> Measurement {
+          host.setOverrideTraitCollection(UITraitCollection(traitsFrom: [
+            UITraitCollection(preferredContentSizeCategory: category),
+            UITraitCollection(userInterfaceStyle: style),
+          ]), forChild: content)
+          host.view.setNeedsLayout(); host.view.layoutIfNeeded()
+          button.setNeedsLayout(); button.layoutIfNeeded()
+          let size = button.systemLayoutSizeFitting(
+            CGSize(width: 272, height: UIView.layoutFittingCompressedSize.height),
+            withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
+          surface.frame.size.height = max(104, ceil(size.height) + 48)
+          host.view.setNeedsLayout(); host.view.layoutIfNeeded()
+          let image = UIGraphicsImageRenderer(bounds: surface.bounds).image { _ in
+            surface.drawHierarchy(in: surface.bounds, afterScreenUpdates: true)
+          }
+          let attachment = XCTAttachment(image: image)
+          attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
+          return Measurement(font: button.titleLabel!.font.pointSize, height: button.bounds.height)
+        }
+
+        let large = apply(.large, name: "native-button-large-\(suffix)-320.png")
+        let accessibility = apply(.accessibilityExtraExtraExtraLarge,
+          name: "native-button-accessibility-xxxl-\(suffix)-320.png")
+        return (large, accessibility)
+      }
+      XCTAssertGreaterThan(accessibility.font, large.font)
+      XCTAssertGreaterThan(accessibility.height, large.height)
+      XCTAssertGreaterThanOrEqual(large.height, 56)
+    }
+  }
+
   func testRecoveryWordLayoutWrapsAtLargeTextWithoutShrinking() {
     let font = UIFont.systemFont(ofSize: 72, weight: .medium)
     let narrow = IOSRecoveryWordLayout.height("squirrel", font: font, width: 224)

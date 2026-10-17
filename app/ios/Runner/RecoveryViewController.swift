@@ -512,32 +512,7 @@ final class IOSRecoveryViewController: UIViewController {
     ])
   }
   private func button(_ title: String, filled: Bool, action: @escaping () -> Void) -> UIButton {
-    let button = UIButton(type: .custom)
-    var config = UIButton.Configuration.plain()
-    config.title = title
-    config.baseForegroundColor = filled ? IOSRecoveryStyle.buttonInk : IOSRecoveryStyle.heading
-    config.background.backgroundColor = filled ? IOSRecoveryStyle.buttonFill : .clear
-    config.background.cornerRadius = 14
-    config.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 0, bottom: 12, trailing: 0)
-    config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
-      var result = attributes; result.font = IOSRecoveryStyle.font(16, "Medium"); return result
-    }
-    button.configuration = config
-    button.configurationUpdateHandler = { button in
-      guard var configuration = button.configuration else { return }
-      let ink = button.isEnabled ? (filled ? IOSRecoveryStyle.buttonInk : IOSRecoveryStyle.heading) : IOSRecoveryStyle.secondary
-      configuration.baseForegroundColor = ink
-      configuration.background.backgroundColor = filled ? (button.isEnabled ? IOSRecoveryStyle.buttonFill : IOSRecoveryStyle.disabledFill) : .clear
-      configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
-        var result = attributes
-        result.font = IOSRecoveryStyle.font(16, "Medium")
-        result.foregroundColor = ink
-        return result
-      }
-      button.configuration = configuration
-    }
-    button.titleLabel?.numberOfLines = 0
-    button.titleLabel?.textAlignment = .center
+    let button = IOSRecoveryButton(title: title, filled: filled)
     button.heightAnchor.constraint(greaterThanOrEqualToConstant: filled ? 56 : 48).isActive = true
     button.addAction(UIAction { [weak self] _ in if self?.closed == false { action() } }, for: .touchUpInside)
     return button
@@ -570,6 +545,59 @@ enum IOSRecoveryStyle {
   static func font(_ size: CGFloat, _ weight: String) -> UIFont {
     UIFontMetrics(forTextStyle: size == 28 ? .title1 : .body).scaledFont(for: UIFont(name: "Geist-\(weight)", size: size)!)
   }
+  static func font(_ size: CGFloat, _ weight: String, compatibleWith traits: UITraitCollection) -> UIFont {
+    UIFontMetrics(forTextStyle: size == 28 ? .title1 : .body).scaledFont(
+      for: UIFont(name: "Geist-\(weight)", size: size)!, compatibleWith: traits)
+  }
+}
+
+final class IOSRecoveryButton: UIButton {
+  private let filled: Bool
+
+  init(title: String, filled: Bool) {
+    self.filled = filled
+    super.init(frame: .zero)
+    var configuration = UIButton.Configuration.plain()
+    configuration.title = title
+    configuration.background.cornerRadius = 14
+    configuration.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 0, bottom: 12, trailing: 0)
+    self.configuration = configuration
+    titleLabel?.adjustsFontForContentSizeCategory = true
+    titleLabel?.numberOfLines = 0
+    titleLabel?.textAlignment = .center
+    configurationUpdateHandler = { [weak self] _ in self?.refreshConfiguration() }
+    refreshConfiguration()
+  }
+
+  required init?(coder: NSCoder) { nil }
+
+  override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+    super.traitCollectionDidChange(previousTraitCollection)
+    guard previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory else { return }
+    refreshConfiguration()
+    invalidateIntrinsicContentSize()
+  }
+
+  private func refreshConfiguration(compatibleWith traits: UITraitCollection? = nil) {
+    guard var configuration else { return }
+    let environment = traits ?? traitCollection
+    let ink = isEnabled
+      ? (filled ? IOSRecoveryStyle.buttonInk : IOSRecoveryStyle.heading)
+      : IOSRecoveryStyle.secondary
+    configuration.baseForegroundColor = ink
+    configuration.background.backgroundColor = filled
+      ? (isEnabled ? IOSRecoveryStyle.buttonFill : IOSRecoveryStyle.disabledFill)
+      : .clear
+    configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+      var result = attributes
+      result.font = IOSRecoveryStyle.font(16, "Medium", compatibleWith: environment)
+      result.foregroundColor = ink
+      return result
+    }
+    self.configuration = configuration
+    setNeedsLayout()
+  }
+
 }
 
 enum IOSRecoveryWordLayout {
