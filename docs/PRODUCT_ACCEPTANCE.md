@@ -4,6 +4,26 @@ This specification defines observable acceptance requirements for the Android/iO
 
 ## Current capability and evidence
 
+### Android basic application checkpoint, 2026-10-17 UTC
+
+At Vault `3ec82ff6d63d3005cf7496d23a0a79a516a36ef5`, a fresh synthetic Testnet E2E build
+passes on a separate owned API-36 arm64 emulator in airplane mode. The app flow
+covers creation cancellation, confirmed restoration and fresh inventory,
+explicit account export with decoded displayed pairing QR pixels, address
+verification, authentication denial, four native phrase pages and concealment,
+background/Back cleanup, corrupt-custody guidance, cancelled/confirmed removal,
+fresh-empty observation and restoration. The native component sublane separately
+verifies publication, ownership, one-use signing and original-PCZT signatures;
+the basic Flutter flow performs no transaction signing.
+
+Earlier attempts remain failed: one stopped during test-directory cleanup and
+two reached stale Settings/removal navigation expectations. Their outputs are
+preserved. Repairs change test harnesses only. This current Android result does
+not replace the pending iOS basic run or remaining transaction-fault app matrix.
+Custody/authentication are synthetic; camera input is injected and permission is
+pre-granted. Physical hardware/authentication, camera acquisition and device air
+gap remain unverified.
+
 ### Canonical native integration checkpoint, 2026-10-17 UTC
 
 Pairing/verifier source `7e0b97eb7c48304f8f54fb637f7c7c1ba516058c` passes
