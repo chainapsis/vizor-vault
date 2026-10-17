@@ -1511,6 +1511,22 @@ enum IOSAppE2E {
   private static let sourcePartBoundary = SourcePartBoundaryContext()
   private static let intakeBudget = IntakeBudgetContext()
   private static let byteBoundary = ByteBoundaryContext()
+  fileprivate static let sharedRouteCase: String? = {
+    let arguments = ProcessInfo.processInfo.arguments
+    guard let index = arguments.firstIndex(of: "--seal-shared-route-e2e") else { return nil }
+    let allowed = [
+      "linked-ordinary-shielded-parent-testnet",
+      "linked-ordinary-transparent-parent-testnet",
+      "ordinary-transparent-external-testnet",
+      "shield-ephemeral-testnet",
+    ]
+    guard index + 1 < arguments.count, allowed.contains(arguments[index + 1]) else {
+      preconditionFailure("Missing or invalid shared-route fixture")
+    }
+    precondition(IOSVaultNetwork.selected == .testnet,
+      "Shared-route fixture differs from the compiled native network")
+    return arguments[index + 1]
+  }()
   private static var twoAppObserversInstalled = false
   private static let intakeFaultEvidence = evidence.deletingLastPathComponent()
     .appendingPathComponent("seal-ios-intake-fault-evidence.json")
@@ -2725,7 +2741,10 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
           && !IOSCurrentSharedPairingE2E.isEnabled {
         let fixture: String
         let subdirectory: String
-        if let producerFixture = IOSNativeProducerE2E.requestFramesResource {
+        if let sharedRouteCase = IOSAppE2E.sharedRouteCase {
+          fixture = "request-frames"
+          subdirectory = "seal-app-e2e/transparent-operations/\(sharedRouteCase)"
+        } else if let producerFixture = IOSNativeProducerE2E.requestFramesResource {
           fixture = producerFixture.name
           subdirectory = producerFixture.subdirectory
         } else if ProcessInfo.processInfo.arguments.contains("--seal-independent-batch-e2e") {
@@ -2740,7 +2759,12 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
         }
         let data = try! Data(contentsOf: Bundle.main.url(forResource: fixture, withExtension: "json", subdirectory: subdirectory)!)
         precondition(data.count <= 96 * 1024)
-        frames = (try! JSONSerialization.jsonObject(with: data) as! [String: Any])["frames"] as! [String]
+        let decoded = try! JSONSerialization.jsonObject(with: data)
+        if let array = decoded as? [String] {
+          frames = array
+        } else {
+          frames = (decoded as! [String: Any])["frames"] as! [String]
+        }
         precondition((1...128).contains(frames.count) && frames.allSatisfy(IOSQrFrameValidator.isValidFragment))
       }
     }

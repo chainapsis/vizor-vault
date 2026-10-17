@@ -21,7 +21,7 @@ if output.exists():
     shutil.rmtree(output)
 if enabled:
     corpus_mode = os.environ.get("SEAL_NATIVE_PRODUCER_CORPUS", "legacy")
-    if corpus_mode not in {"legacy", "native-roundtrip", "native-immediate"}:
+    if corpus_mode not in {"legacy", "native-roundtrip", "native-immediate", "shared-routes"}:
         raise RuntimeError("Unknown native-producer fixture corpus")
     generated = Path(os.environ["DERIVED_FILE_DIR"]) / "seal-app-e2e-qr"
     subprocess.run(["cargo", "run", "--locked", "-p", "seal-test-host", "--",
@@ -57,6 +57,18 @@ if enabled:
         ROOT / "crates/seal-mobile/test-fixtures/spend-v2-review.json",
         output / "shared-spend-v2-review.json",
     )
+    if corpus_mode == "shared-routes":
+        for case in (
+            "linked-ordinary-shielded-parent-testnet",
+            "linked-ordinary-transparent-parent-testnet",
+            "ordinary-transparent-external-testnet",
+            "shield-ephemeral-testnet",
+        ):
+            source = ROOT / "fixtures/transparent-operations" / case
+            target = output / "transparent-operations" / case
+            target.mkdir(parents=True)
+            for name in ("manifest.json", "review.json", "request-frames.json"):
+                shutil.copyfile(source / name, target / name)
     profiles = ("maximum-no-change", "v5-external-sapling", "v5-owned-internal-sapling") if corpus_mode == "legacy" else ()
     for profile in profiles:
         generated_profile = generated / "native-producer" / profile

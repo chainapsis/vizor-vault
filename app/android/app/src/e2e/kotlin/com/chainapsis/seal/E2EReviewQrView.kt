@@ -113,6 +113,16 @@ internal class E2EReviewQrView(
                     "independent-batch-native-vault/request-frames.json"
                 activity.intent.getBooleanExtra("sealMultipleRecipient", false) ->
                     "multiple-recipient-native-vault/request-frames.json"
+                activity.intent.getStringExtra("sealSharedRouteCase") != null -> {
+                    val case = checkNotNull(activity.intent.getStringExtra("sealSharedRouteCase"))
+                    check(case in setOf(
+                        "linked-ordinary-shielded-parent-testnet",
+                        "linked-ordinary-transparent-parent-testnet",
+                        "ordinary-transparent-external-testnet",
+                        "shield-ephemeral-testnet",
+                    ))
+                    "transparent-operations/$case/request-frames.json"
+                }
                 activity.intent.getStringExtra("sealNativeImmediateCase") != null -> {
                     val case = checkNotNull(activity.intent.getStringExtra("sealNativeImmediateCase"))
                     check(case in setOf(
@@ -151,7 +161,12 @@ internal class E2EReviewQrView(
         ).use {
             val bytes = it.readBytes()
             check(bytes.size in 1..96 * 1024)
-            val array = JSONObject(bytes.toString(Charsets.UTF_8)).getJSONArray("frames")
+            val encoded = bytes.toString(Charsets.UTF_8)
+            val array = if (encoded.trimStart().startsWith("[")) {
+                JSONArray(encoded)
+            } else {
+                JSONObject(encoded).getJSONArray("frames")
+            }
             check(array.length() in 1..if (activity.sourcePartBoundaryScenario == null) 128 else 129)
             List(array.length()) { index -> array.getString(index).also { frame ->
                 check(frame.length in 1..2048 && CameraFramePolicy.fragmentError(frame) == null)

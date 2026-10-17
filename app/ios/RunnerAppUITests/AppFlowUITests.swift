@@ -53,6 +53,18 @@ final class AppFlowUITests: XCTestCase {
     name.contains("testNativeProducerSigningProfiles") || name.contains("testNativeCorpusSigningProfiles")
       || name.contains("testNativeImmediateSigningProfiles")
   }
+  private var sharedRouteCase: String? {
+    guard name.contains("testSharedTransparentRouteFlow") else { return nil }
+    let value = ProcessInfo.processInfo.environment["SEAL_SHARED_ROUTE_CASE"]
+    let allowed = [
+      "linked-ordinary-shielded-parent-testnet",
+      "linked-ordinary-transparent-parent-testnet",
+      "ordinary-transparent-external-testnet",
+      "shield-ephemeral-testnet",
+    ]
+    precondition(value != nil && allowed.contains(value!))
+    return value
+  }
   private var iosIntakeFaultCase: String? {
     if name.contains("testIOSIntakeFaultWrongAccount") { return "wrong-account" }
     if name.contains("testIOSIntakeFaultWrongNetwork") { return "wrong-network" }
@@ -379,6 +391,9 @@ final class AppFlowUITests: XCTestCase {
     if let iosIntakeFaultCase {
       app.launchArguments += ["--seal-ios-intake-fault-e2e", iosIntakeFaultCase]
     }
+    if let sharedRouteCase {
+      app.launchArguments += ["--seal-shared-route-e2e", sharedRouteCase]
+    }
     if isIOSSourcePartBoundaryTest {
       app.launchArguments += ["--seal-ios-source-parts-e2e"]
     }
@@ -540,7 +555,8 @@ final class AppFlowUITests: XCTestCase {
   }
 
   override func record(_ issue: XCTIssue) {
-    if (isNativeProducerTest && nativeProducerLaunchAuthorized || isCurrentSharedPairingTest),
+    if (isNativeProducerTest && nativeProducerLaunchAuthorized || isCurrentSharedPairingTest
+        || name.contains("testSharedTransparentRouteFlow")),
        let app, app.state == .runningForeground {
       let screenshot = XCTAttachment(screenshot: app.screenshot())
       screenshot.name = "native-producer-failure.png"
@@ -582,7 +598,7 @@ final class AppFlowUITests: XCTestCase {
     // read, and the canonical response comes from seal_spend_render_response.
     tap("Scan request")
     authenticate("Allow")
-    wait("Review send")
+    wait("Review payment")
     for label in [
       "0.002 ZEC", "Tx fee", "0.0001 ZEC", "Change",
       "0.0079 ZEC", "Total leaving Account 0", "0.0021 ZEC",
@@ -597,7 +613,7 @@ final class AppFlowUITests: XCTestCase {
       .press(forDuration: 0.15, thenDragTo:
         slide.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)))
     authenticate("Allow")
-    wait("Show to Vizor")
+    wait("Show to your wallet app")
     let response = app.images.matching(
       NSPredicate(format: "label BEGINSWITH %@", "Signed response QR frame ")
     ).firstMatch
@@ -606,7 +622,7 @@ final class AppFlowUITests: XCTestCase {
     screenshot.name = "shared-spend-v2-response.png"
     screenshot.lifetime = .keepAlways
     add(screenshot)
-    tap("Done")
+    tap("My wallet scanned it")
     waitForLockedHome()
   }
 
@@ -657,7 +673,7 @@ final class AppFlowUITests: XCTestCase {
       return
     }
     authenticate("Allow")
-    wait("Review send")
+    wait("Review payment")
     if scenario == "custody_missing_at_sign" {
       slideToSign()
       wait("Protected storage is missing")
@@ -710,12 +726,12 @@ final class AppFlowUITests: XCTestCase {
       return
     }
     XCTAssertEqual(scenario, "consumed_lease_replay")
-    wait("Show to Vizor")
+    wait("Show to your wallet app")
     let responseQr = app.images
       .matching(NSPredicate(format: "label BEGINSWITH %@", "Signed response QR frame ")).firstMatch
     XCTAssertTrue(responseQr.waitForExistence(timeout: 15))
     try captureSigningFaultObservation("response-visible")
-    tap("Done")
+    tap("My wallet scanned it")
     waitForLockedHome()
     try captureSigningFaultObservation("response-closed")
     try proveSigningFaultReplacement(fromHome: true)
@@ -879,7 +895,7 @@ final class AppFlowUITests: XCTestCase {
     }
 
     if caseName == "valid-review-cancel" {
-      wait("Review send")
+      wait("Review payment")
       tap("Cancel request")
       waitForLockedHome()
       tap("Scan request")
@@ -903,6 +919,63 @@ final class AppFlowUITests: XCTestCase {
 
   func testNativeImmediateSigningProfiles() throws {
     try runNativeProducerSigningProfiles()
+  }
+
+  func testSharedTransparentRouteFlow() throws {
+    let fixture = try XCTUnwrap(sharedRouteCase)
+    let shielding = fixture == "shield-ephemeral-testnet"
+    let linked = fixture.hasPrefix("linked-")
+    let amount = shielding ? "0.00235 ZEC" : "0.001 ZEC"
+    let fee = linked ? "0.00025 ZEC" : "0.00015 ZEC"
+    let debit = shielding ? "0.00015 ZEC" : linked ? "0.00125 ZEC" : "0.00115 ZEC"
+    let retained = linked ? "0.00125 ZEC" : "0.00135 ZEC"
+    let recipient = "tmFxYdVvXwUpXC9DNuewqQoqPUBcxLsqV3L"
+
+    tap("Create a wallet")
+    for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] {
+      tap(label)
+    }
+    tap("Check device protection")
+    tap("Inspect protection")
+    restoreFixture()
+
+    tap("Scan request")
+    allowCameraIfPrompted()
+    authenticate("Allow")
+    wait(shielding ? "Review shielding" : "Review payment")
+    for label in [
+      "From Account 0, validated value in 0.0025 ZEC",
+      "Network fee, \(fee)",
+    ] {
+      reveal(label)
+    }
+    if shielding {
+      reveal("Stays with you, \(amount)")
+    } else {
+      reveal("To recipient, \(amount)")
+      reveal("Full address, \(recipient)")
+      reveal("Change retained, \(retained)")
+    }
+    reveal("Total leaving Account 0\n\(debit)")
+    reveal("Slide to sign")
+    let slide = element("Slide to sign")
+    XCTAssertTrue(slide.isEnabled && waitForStableAction("Slide to sign"))
+    slide.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5))
+      .press(forDuration: 0.15, thenDragTo:
+        slide.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)))
+    authenticate("Allow")
+    wait("Show to your wallet app")
+    let response = app.images.matching(
+      NSPredicate(format: "label BEGINSWITH %@", "Signed response QR frame ")
+    ).firstMatch
+    XCTAssertTrue(response.waitForExistence(timeout: 15))
+    let responseCapture = XCTAttachment(screenshot: app.screenshot())
+    responseCapture.name = "shared-route-\(fixture)-response.png"
+    responseCapture.lifetime = .keepAlways
+    add(responseCapture)
+    tap("My wallet scanned it")
+    waitForLockedHome()
+    XCTAssertFalse(element("Show to your wallet app").exists)
   }
 
   func testCurrentSharedPairingOrdinaryFlow() throws {
@@ -934,14 +1007,14 @@ final class AppFlowUITests: XCTestCase {
     let pairingFrames = captureCurrentSharedQr(
       namespace: namespace, label: "Account QR", suffix: "pairing")
     captureCurrentShared(prefix: prefix, label: "pairing")
-    tap("Done")
+    tap("Hide account QR")
     waitForLockedHome()
 
     let oracle = try awaitCurrentSharedUIOracle(namespace: namespace)
     tap("Scan request")
     allowCameraIfPrompted()
     authenticate("Allow", timeout: 100)
-    wait(profile == "immediate" ? "Review migration" : "Review send")
+    wait(profile == "immediate" ? "Review migration" : "Review payment")
     verifyCurrentSharedReview(oracle.expected)
     captureCurrentShared(prefix: prefix, label: "review")
     reveal("Slide to sign")
@@ -951,13 +1024,13 @@ final class AppFlowUITests: XCTestCase {
       .press(forDuration: 0.15, thenDragTo:
         slide.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)))
     authenticate("Allow")
-    wait("Show to Vizor")
+    wait("Show to your wallet app")
     let responseFrames = captureCurrentSharedQr(
       namespace: namespace, label: "Signed response QR", suffix: "response")
     let consumed = DarwinSignal(test: self, name: prefix + "response-consumed")
     captureCurrentShared(prefix: prefix, label: "response")
     wait(for: [consumed.expectation], timeout: 118)
-    tap("Done")
+    tap("My wallet scanned it")
     waitForLockedHome()
     captureCurrentShared(prefix: prefix, label: "complete")
     try recordPublicDesignReceipt([
@@ -1624,7 +1697,7 @@ final class AppFlowUITests: XCTestCase {
       let accountFrames = captureNativeProducerQr(profile: profile, label: "Account QR", suffix: "account")
       observed("account-qr-visible")
       captureNativeProducer(profile, "account")
-      tap("Done")
+      tap("Hide account QR")
       waitForLockedHome()
       observed("account-hidden-home")
 
@@ -1634,7 +1707,7 @@ final class AppFlowUITests: XCTestCase {
       authenticate("Allow")
       observed("review-authenticated")
       wait(Self.nativeCorpusDescriptor?.schema == "seal.ios-native-immediate-ui.v1"
-        ? "Review migration" : "Review send")
+        ? "Review migration" : "Review payment")
       verifyNativeProducerReview(profile)
       observed("review-visible")
       captureNativeProducer(profile, "review")
@@ -1647,7 +1720,7 @@ final class AppFlowUITests: XCTestCase {
       observed("slide-approved")
       authenticate("Allow")
       observed("finish-authenticated")
-      wait("Show to Vizor")
+      wait("Show to your wallet app")
       if Self.nativeCorpusDescriptor?.schema == "seal.ios-native-immediate-ui.v1",
          let expected = Self.nativeCorpusDescriptor?.cases.first(where: { $0.profile == profile }) {
         verifyNativeImmediateResponse(expected)
@@ -1656,9 +1729,9 @@ final class AppFlowUITests: XCTestCase {
         profile: profile, label: "Signed response QR", suffix: "signed-response")
       observed("response-visible")
       captureNativeProducer(profile, "response")
-      tap("Done")
+      tap("My wallet scanned it")
       waitForLockedHome()
-      XCTAssertFalse(element("Show to Vizor").exists)
+      XCTAssertFalse(element("Show to your wallet app").exists)
       observed("response-hidden-home")
       captureNativeProducer(profile, "complete")
       observed("native-cleanup-captured")

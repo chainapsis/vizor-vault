@@ -878,10 +878,22 @@ class E2EMainActivity : MainActivity() {
                 NativeBridge.vaultLinkedTexReview(handle, payload)
             override fun linkedTexFinish(lease: ByteArray, payload: ByteBuffer) =
                 NativeBridge.vaultLinkedTexFinish(lease, payload)
-            override fun transparentOperationReview(handle: ByteArray, payload: ByteBuffer) =
-                NativeBridge.vaultTransparentOperationReview(handle, payload)
-            override fun transparentOperationFinish(lease: ByteArray, payload: ByteBuffer) =
-                NativeBridge.vaultTransparentOperationFinish(lease, payload)
+            override fun transparentOperationReview(handle: ByteArray, payload: ByteBuffer): ByteArray {
+                val packet = NativeBridge.vaultTransparentOperationReview(handle, payload)
+                if (packet.size > 4 && ByteBuffer.wrap(packet).int == 0) {
+                    sharedSpendReviewPacket?.fill(0)
+                    sharedSpendReviewPacket = packet.copyOfRange(4, packet.size)
+                }
+                return packet
+            }
+            override fun transparentOperationFinish(lease: ByteArray, payload: ByteBuffer): ByteArray {
+                val packet = NativeBridge.vaultTransparentOperationFinish(lease, payload)
+                if (packet.size > 4 && ByteBuffer.wrap(packet).int == 0) {
+                    sharedSpendResponse?.fill(0)
+                    sharedSpendResponse = packet.copyOfRange(4, packet.size)
+                }
+                return packet
+            }
             override fun cancelHandle(handle: ByteArray) = NativeBridge.cancelNativeHandle(handle)
             override fun finish(lease: ByteArray, payload: ByteArray) = NativeBridge.finishNativeOperation(lease, payload)
         }

@@ -42,6 +42,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private var nativeProducerProfile: String? = null
     private var nativeCorpusCase: String? = null
     private var nativeImmediateCase: String? = null
+    private var sharedRouteCase: String? = null
     private var creationFilesystemNonce: String? = null
     private var twoAppNamespace: String? = null
     private var currentPairedNamespace: String? = null
@@ -66,6 +67,7 @@ class RecoveryInstrumentation : Instrumentation() {
         nativeProducerProfile = arguments?.getString("nativeProducerProfile")
         nativeCorpusCase = arguments?.getString("nativeCorpusCase")
         nativeImmediateCase = arguments?.getString("nativeImmediateCase")
+        sharedRouteCase = arguments?.getString("sharedRouteCase")
         creationFilesystemNonce = arguments?.getString("creationFilesystemNonce")
         if (lane == "creation-filesystem") {
             check(creationFilesystemNonce?.matches(Regex("^[0-9a-f]{32}$")) == true)
@@ -102,11 +104,20 @@ class RecoveryInstrumentation : Instrumentation() {
         check(nativeImmediateCase == null || sharedSpendPath) {
             "Native Immediate cases are limited to the excluded shared-spend lane"
         }
-        check(listOf(nativeProducerProfile, nativeCorpusCase, nativeImmediateCase).count { it != null } <= 1) {
+        check(sharedRouteCase == null || sharedRouteCase in setOf(
+            "linked-ordinary-shielded-parent-testnet",
+            "linked-ordinary-transparent-parent-testnet",
+            "ordinary-transparent-external-testnet",
+            "shield-ephemeral-testnet",
+        )) { "Unsupported shared transparent route case" }
+        check(sharedRouteCase == null || sharedSpendPath) {
+            "Shared transparent routes are limited to the excluded shared-spend lane"
+        }
+        check(listOf(nativeProducerProfile, nativeCorpusCase, nativeImmediateCase, sharedRouteCase).count { it != null } <= 1) {
             "Select one native producer fixture family"
         }
         check(!(appFaultsPath || sourcePartBoundaryPath || intakeBudgetPath || byteBoundaryPath || signingFaultPermissionPath || signingFaultsPath) || listOf(
-            nativeProducerProfile, nativeCorpusCase, nativeImmediateCase,
+            nativeProducerProfile, nativeCorpusCase, nativeImmediateCase, sharedRouteCase,
             creationFilesystemNonce,
         ).all { it == null }) { "Fault lanes do not accept another fixture selector" }
         check(transparentOperationCase == null || transparentOperationCase in setOf(
@@ -475,6 +486,7 @@ class RecoveryInstrumentation : Instrumentation() {
         .putExtra("sealNativeProducerProfile", nativeProducerProfile)
         .putExtra("sealNativeCorpusCase", nativeCorpusCase)
         .putExtra("sealNativeImmediateCase", nativeImmediateCase)
+        .putExtra("sealSharedRouteCase", sharedRouteCase)
         .putExtra("sealAppFaultScenario", appFaultScenario?.wireName)
         .putExtra("sealSourcePartBoundaryScenario", sourcePartBoundaryScenario?.wireName)
         .putExtra("sealIntakeBudgetScenario", intakeBudgetScenario)
@@ -529,7 +541,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 AppFaultScenario.VALID_A_REVIEW_CANCEL -> {
                     await { activity.testAuth.dialog?.isShowing == true }
                     allow(activity)
-                    awaitFlutter("Review send")
+                    awaitFlutter("Review payment")
                     check(activity.appFaultCounters.reviewProtectedReads.get() == 1)
                     check(uiAutomation.performGlobalAction(
                         android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK,
@@ -571,7 +583,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 check(activity.testAuth.snapshot().length() == 2)
             }
             if (scenario != AppFaultScenario.VALID_A_REVIEW_CANCEL) {
-                check(flutterNode("Review send") == null)
+                check(flutterNode("Review payment") == null)
             }
 
             mainNow { activity.pauseAppFaultReplacementFrames() }
@@ -1092,7 +1104,7 @@ class RecoveryInstrumentation : Instrumentation() {
             }
 
             allow(activity)
-            awaitFlutter("Review send")
+            awaitFlutter("Review payment")
             mainNow { activity.setSigningFaultStage(E2EProtectedStage.SIGN) }
             if (scenario in setOf(
                     SigningFaultScenario.CUSTODY_MISSING_AT_SIGN,
@@ -1112,7 +1124,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     awaitSigningFaultRetired(activity)
                     activity.signingFaultControl.record("signAuthenticationDenied")
                     cases.put(signingFaultCase(
-                        activity, scenario, "sign_auth_denied", listOf("Review send", message),
+                        activity, scenario, "sign_auth_denied", listOf("Review payment", message),
                     ))
                 }
                 SigningFaultScenario.CUSTODY_MISSING_AT_SIGN -> {
@@ -1121,7 +1133,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     awaitSigningFaultRetired(activity)
                     activity.signingFaultControl.record("missingCustodyRejected")
                     cases.put(signingFaultCase(
-                        activity, scenario, "custody_missing", listOf("Review send", message),
+                        activity, scenario, "custody_missing", listOf("Review payment", message),
                     ))
                 }
                 SigningFaultScenario.CUSTODY_CORRUPT_AT_SIGN -> {
@@ -1132,7 +1144,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     awaitSigningFaultRetired(activity)
                     activity.signingFaultControl.record("corruptCustodyRejected")
                     cases.put(signingFaultCase(
-                        activity, scenario, "custody_corrupt", listOf("Review send", message),
+                        activity, scenario, "custody_corrupt", listOf("Review payment", message),
                     ))
                 }
                 SigningFaultScenario.RESPONSE_RENDER_REJECTED -> {
@@ -1143,19 +1155,19 @@ class RecoveryInstrumentation : Instrumentation() {
                     awaitSigningFaultRetired(activity)
                     activity.signingFaultControl.record("responseConversionRejected")
                     cases.put(signingFaultCase(
-                        activity, scenario, "response_render_rejected", listOf("Review send", message),
+                        activity, scenario, "response_render_rejected", listOf("Review payment", message),
                     ))
                 }
                 SigningFaultScenario.CONSUMED_LEASE_REPLAY -> {
                     await { activity.testAuth.dialog?.isShowing == true }
                     allow(activity)
-                    awaitFlutter("Show to Vizor")
-                    clickFlutter("Done")
+                    awaitFlutter("Show to your wallet app")
+                    clickFlutter("My wallet scanned it")
                     stage = "signing-fault response acknowledged Home"
                     awaitSharedSpendHome(expectedHeading = "Connect your wallet app")
                     activity.signingFaultControl.record("firstResponseDisplayedAndClosed")
                     cases.put(signingFaultCase(
-                        activity, scenario, "response_acknowledged", listOf("Review send", "Show to Vizor"),
+                        activity, scenario, "response_acknowledged", listOf("Review payment", "Show to your wallet app"),
                     ))
                 }
                 SigningFaultScenario.BACKGROUND_HELD_SIGN_COMPLETION -> {
@@ -1217,7 +1229,7 @@ class RecoveryInstrumentation : Instrumentation() {
                         original,
                         scenario,
                         "background_revoked",
-                        listOf("Review send"),
+                        listOf("Review payment"),
                         ownerPhaseWhileHeld = ownerPhaseWhileHeld,
                         replacementAvailableWhileHeld = replacementAvailableWhileHeld,
                         oldCompletionAffectedReplacement = oldCompletionAffectedReplacement,
@@ -1241,7 +1253,7 @@ class RecoveryInstrumentation : Instrumentation() {
                         activity,
                         scenario,
                         "expired",
-                        listOf("Review send", message),
+                        listOf("Review payment", message),
                         configuredDeadlineMs = 120_000,
                         releasedAfterDeadline = checkNotNull(
                             activity.signingFaultControl.releasedAtElapsedMs,
@@ -1971,7 +1983,8 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         E2EVaultKeys.protectedReads.set(0)
         mainNow { activity.testAuth.resetEvidence() }
-        val noNativeFixture = if (nativeProducerProfile == null && nativeCorpusCase == null) {
+        val noNativeFixture = if (nativeProducerProfile == null && nativeCorpusCase == null &&
+            sharedRouteCase == null) {
             nativeImmediateCase == null
         } else false
 
@@ -2000,11 +2013,20 @@ class RecoveryInstrumentation : Instrumentation() {
         scrollFlutterToTop()
         clickFlutter("Scan request")
         allow(activity)
-        awaitFlutter(if (nativeImmediateCase == null) "Review send" else "Review migration")
+        val sharedRouteReview = sharedRouteCase?.let { case ->
+            targetContext.assets.open("transparent-operations/$case/review.json").use {
+                JSONObject(it.readBytes().toString(Charsets.UTF_8))
+            }
+        }
+        awaitFlutter(when {
+            nativeImmediateCase != null -> "Review migration"
+            sharedRouteReview?.getString("presentation_kind") == "shielding" -> "Review shielding"
+            else -> "Review payment"
+        })
         val reviewLabels = when {
             nativeProducerProfile != null ->
                 listOf("Tx fee", "Signing with", "Account 0 · Zcash testnet")
-            nativeCorpusCase != null || nativeImmediateCase != null -> emptyList()
+            nativeCorpusCase != null || nativeImmediateCase != null || sharedRouteCase != null -> emptyList()
             else -> listOf(
                 "0.002 ZEC", "Tx fee", "0.0001 ZEC", "Change",
                 "0.0079 ZEC", "Total leaving Account 0", "0.0021 ZEC",
@@ -2013,7 +2035,8 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         for (label in reviewLabels) revealFlutter(label)
         val reviewPacket = activity.sharedSpendReviewPacket ?: error("Missing native shared-spend review")
-        check(reviewPacket.size > SharedSpendBinding.BYTES)
+        if (sharedRouteCase == null) check(reviewPacket.size > SharedSpendBinding.BYTES)
+        else check(reviewPacket.size in 2..(128 * 1024))
         val corpusVisibility = nativeCorpusCase?.let { case ->
             verifyNativeCorpusReviewVisibility(
                 "native-producer-roundtrip", case, case.substringBefore('-'), reviewPacket,
@@ -2025,11 +2048,14 @@ class RecoveryInstrumentation : Instrumentation() {
                 immediateMigration = true,
             )
         }
+        val sharedRouteVisibility = sharedRouteReview?.let { review ->
+            verifySharedRouteReviewVisibility(review, reviewPacket)
+        }
 
         stage = "shared-spend assistive approval and fresh signing authentication"
         activateFlutterAssistive("Slide to sign")
         allow(activity)
-        awaitFlutter("Show to Vizor")
+        awaitFlutter("Show to your wallet app")
         if (nativeImmediateCase != null) {
             val targetAmount = nativeImmediateTargetAmount(reviewPacket)
             revealFlutter("Amount")
@@ -2039,11 +2065,11 @@ class RecoveryInstrumentation : Instrumentation() {
             revealFlutter("Signed migration details")
         }
         val response = activity.sharedSpendResponse ?: error("Missing native shared-spend response")
-        check(response.size in 1..(if (nativeImmediateCase == null) 1536 else 64 * 1024))
+        check(response.size in 1..(if (nativeImmediateCase == null && sharedRouteCase == null) 1536 else 64 * 1024))
         var matrices: JSONObject? = null
         mainNow { matrices = activity.sharedSpendFrameSnapshot() }
         val responseMatrices = matrices ?: error("Missing shared-spend response matrices")
-        clickFlutter("Done")
+        clickFlutter("My wallet scanned it")
         awaitSharedSpendHome()
         val closedRuntime = activity.sharedSpendRuntimeDiagnostic()
         check(closedRuntime.getInt("ownerCount") == 0)
@@ -2056,6 +2082,8 @@ class RecoveryInstrumentation : Instrumentation() {
                 "seal.android-native-producer-spend-e2e.v1"
             } else if (nativeCorpusCase != null) {
                 "seal.android-native-corpus-spend-e2e.v1"
+            } else if (sharedRouteCase != null) {
+                "seal.android-shared-route-app-e2e.v1"
             } else "seal.android-native-immediate-spend-e2e.v1")
             .put("syntheticOnly", if (noNativeFixture) true else org.json.JSONArray(
                 listOf("vault custody", "authentication", "decoded camera frames"),
@@ -2102,6 +2130,23 @@ class RecoveryInstrumentation : Instrumentation() {
                 .put("responsePixelEvidence", "native-matrix-snapshot-no-screenshot-decode")
                 .put("proofAndFinalTransaction", "not-verified-by-app-lane")
                 .put("allNoteSelectionAuthenticated", false)
+        }
+        if (sharedRouteCase != null) {
+            val responsePath = targetContext.filesDir.toPath()
+                .resolve("shared-route-$sharedRouteCase-response.cbor")
+            Files.write(responsePath, response)
+            evidence
+                .put("case", sharedRouteCase)
+                .put("network", "testnet")
+                .put("profile", "transparent_operation_v1")
+                .put("reviewVisibility", checkNotNull(sharedRouteVisibility))
+                .put("responsePath", responsePath.toString())
+                .put("responseBytes", response.size)
+                .put("responseSha256", sha256(response))
+                .put("responseHiddenOwnerCount", closedRuntime.getInt("ownerCount"))
+                .put("returnedHome", true)
+                .put("oneUseOwnerRetired", true)
+                .put("originalPcztResponseVerification", "pending-host-verifier")
         }
         reviewPacket.fill(0); activity.sharedSpendReviewPacket = null
         response.fill(0); activity.sharedSpendResponse = null
@@ -2178,7 +2223,7 @@ class RecoveryInstrumentation : Instrumentation() {
             scrollFlutterToTop()
             clickFlutter("Scan request")
             allow(activity)
-            awaitFlutter(if (profile == "immediate") "Review migration" else "Review send")
+            awaitFlutter(if (profile == "immediate") "Review migration" else "Review payment")
             val reviewPacket = activity.sharedSpendReviewPacket
                 ?: error("Missing current paired native review")
             check(reviewPacket.size == SharedSpendBinding.BYTES + request.nativeReview.size)
@@ -2218,7 +2263,7 @@ class RecoveryInstrumentation : Instrumentation() {
             stage = "current paired protected signing"
             activateFlutterAssistive("Slide to sign")
             allow(activity)
-            awaitFlutter("Show to Vizor")
+            awaitFlutter("Show to your wallet app")
             val response = activity.sharedSpendResponse?.copyOf()
                 ?: error("Missing current paired native response")
             val responseSha256 = CurrentPairedSigningContract.sha256(response)
@@ -2236,7 +2281,7 @@ class RecoveryInstrumentation : Instrumentation() {
             } finally {
                 mainNow { activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
             }
-            clickFlutter("Done")
+            clickFlutter("My wallet scanned it")
             awaitSharedSpendHome()
             val closed = activity.sharedSpendRuntimeDiagnostic()
             check(closed.getInt("ownerCount") == 0 && !closed.getBoolean("cleanupFault"))
@@ -2769,6 +2814,77 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         check(targets.size == 1 && targets.single().getLong("amount_zat") > 0)
         return targets.single().getLong("amount_zat")
+    }
+
+    private fun verifySharedRouteReviewVisibility(
+        expected: JSONObject,
+        reviewPacket: ByteArray,
+    ): JSONObject {
+        fun matchesExpectedJson(expectedValue: Any?, actualValue: Any?): Boolean = when {
+            expectedValue === JSONObject.NULL -> actualValue === JSONObject.NULL
+            expectedValue is JSONObject && actualValue is JSONObject -> {
+                val keys = expectedValue.keys().asSequence().toSet()
+                actualValue.keys().asSequence().toSet() == keys && keys.all { key ->
+                    matchesExpectedJson(expectedValue.get(key), actualValue.get(key))
+                }
+            }
+            expectedValue is org.json.JSONArray && actualValue is org.json.JSONArray ->
+                expectedValue.length() == actualValue.length() &&
+                    (0 until expectedValue.length()).all { index ->
+                        matchesExpectedJson(expectedValue.get(index), actualValue.get(index))
+                    }
+            expectedValue is Number && actualValue is Number ->
+                expectedValue.toLong() == actualValue.toLong()
+            else -> expectedValue == actualValue
+        }
+
+        val envelope = JSONObject(reviewPacket.toString(Charsets.UTF_8))
+        check(envelope.keys().asSequence().toSet() == setOf(
+            "ok", "handle", "profile", "operationDigest", "reviewHash", "review",
+        ))
+        check(envelope.getBoolean("ok"))
+        check(envelope.getString("profile") == "transparent_operation_v1")
+        check(envelope.getString("handle").matches(Regex("^[0-9a-f]{64}$")))
+        check(envelope.getString("operationDigest").matches(Regex("^[0-9a-f]{64}$")))
+        check(envelope.getString("reviewHash").matches(Regex("^[0-9a-f]{64}$")))
+        val actual = envelope.getJSONObject("review")
+        check(matchesExpectedJson(expected, actual)) {
+            "Native shared-route review differs from the committed fixture"
+        }
+
+        val shielding = expected.getString("presentation_kind") == "shielding"
+        val retained = expected.getJSONArray("owned_internal_outputs")
+        val selectedInput = expected.getLong("amount_zat") + expected.getLong("total_fee_zat") +
+            if (shielding) 0L else (0 until retained.length()).sumOf { index ->
+                retained.getJSONObject(index).getLong("amount_zat")
+            }
+        revealFlutter("From Account 0, validated value in ${formatZat(selectedInput)} ZEC")
+        revealFlutter("Network fee, ${formatZat(expected.getLong("total_fee_zat"))} ZEC")
+        if (shielding) {
+            revealFlutter("Stays with you, ${formatZat(expected.getLong("amount_zat"))} ZEC")
+        } else {
+            val recipient = expected.getJSONObject("recipient")
+            revealFlutter("To recipient, ${formatZat(expected.getLong("amount_zat"))} ZEC")
+            revealFlutter("Full address, ${recipient.getString("address")}")
+            if (retained.length() == 0) {
+                revealFlutter("No change returned")
+            } else {
+                val retainedAmount = (0 until retained.length()).sumOf { index ->
+                    retained.getJSONObject(index).getLong("amount_zat")
+                }
+                revealFlutter("Change retained, ${formatZat(retainedAmount)} ZEC")
+            }
+        }
+        revealFlutter("Total leaving Account 0\n${formatZat(expected.getLong("total_debit_zat"))} ZEC")
+        revealFlutter("Slide to sign")
+        return JSONObject()
+            .put("presentationKind", expected.getString("presentation_kind"))
+            .put("amountZat", expected.getLong("amount_zat"))
+            .put("totalFeeZat", expected.getLong("total_fee_zat"))
+            .put("totalDebitZat", expected.getLong("total_debit_zat"))
+            .put("transactionCount", expected.getInt("transaction_count"))
+            .put("recipientAddress", expected.optJSONObject("recipient")?.getString("address"))
+            .put("reviewSha256", sha256(expected.toString().encodeToByteArray()))
     }
 
     private fun formatZat(value: Long): String {
@@ -3543,6 +3659,7 @@ class RecoveryInstrumentation : Instrumentation() {
         fun matches(node: AccessibilityNodeInfo): Boolean {
             if (node.text?.toString() == label) return true
             val description = node.contentDescription?.toString() ?: return false
+            if (description == label) return true
             // Android joins a Flutter label and its semantic state with a comma.
             return description.lineSequence().any { it == label } || description.startsWith("$label, ")
         }
@@ -4288,7 +4405,7 @@ class RecoveryInstrumentation : Instrumentation() {
         return diagnostic
     }
 
-    private fun awaitSharedSpendHome(expectedHeading: String = "Sign a request") {
+    private fun awaitSharedSpendHome(expectedHeading: String = "Vizor Vault") {
         awaitFlutter(expectedHeading)
         awaitFlutterActions("Scan request", "Connect a wallet app")
         await {
