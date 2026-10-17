@@ -1,6 +1,7 @@
 //! Native-only volatile recovery drafts and authenticated vault payload access.
 
 use super::*;
+use seal_core::dice_entropy::DiceEntropyDraft;
 use seal_core::native_vault::{
     CONFIRMATION_COUNT, PAYLOAD_BYTES, VaultDraft, VaultError, VaultMaterial, WORD_COUNT,
     english_word,
@@ -24,6 +25,32 @@ impl SealVaultScanResult {
             handle: SealNativeToken {
                 bytes: [0; HANDLE_BYTES],
             },
+        }
+    }
+}
+
+/// Fixed, allocation-free result for one dice mutation.
+#[repr(C)]
+pub struct SealDiceMutationResult {
+    pub status: SealNativeStatus,
+    pub count: u16,
+    pub reserved: u16,
+}
+
+impl SealDiceMutationResult {
+    fn success(count: u16) -> Self {
+        Self {
+            status: SealNativeStatus::Ok,
+            count,
+            reserved: 0,
+        }
+    }
+
+    fn failure(status: SealNativeStatus) -> Self {
+        Self {
+            status,
+            count: 0,
+            reserved: 0,
         }
     }
 }
@@ -56,7 +83,12 @@ pub(super) fn deliver_scan_handle<T>(
 struct PendingDraft {
     token: Zeroizing<[u8; HANDLE_BYTES]>,
     opened_at: Instant,
-    draft: VaultDraft,
+    state: PendingDraftState,
+}
+
+enum PendingDraftState {
+    Dice(Box<DiceEntropyDraft>),
+    Backup(VaultDraft),
 }
 
 struct ConfirmingDraft {
@@ -106,7 +138,23 @@ impl DraftOwner {
         self.pending = Some(PendingDraft {
             token: Zeroizing::new(token),
             opened_at: now,
-            draft,
+            state: PendingDraftState::Backup(draft),
+        });
+        Ok(SealNativeToken { bytes: token })
+    }
+
+    fn begin_dice(&mut self, now: Instant) -> Result<SealNativeToken, SealNativeStatus> {
+        self.expire(now);
+        if self.pending.is_some() || self.confirming.is_some() {
+            return Err(SealNativeStatus::Pending);
+        }
+        let dice = DiceEntropyDraft::generate_for_network(SIGNER_NETWORK)
+            .map_err(|_| SealNativeStatus::Unavailable)?;
+        let token = random_handle().map_err(|_| SealNativeStatus::Unavailable)?;
+        self.pending = Some(PendingDraft {
+            token: Zeroizing::new(token),
+            opened_at: now,
+            state: PendingDraftState::Dice(Box::new(dice)),
         });
         Ok(SealNativeToken { bytes: token })
     }
@@ -132,14 +180,36 @@ impl DraftOwner {
             .ok_or(SealNativeStatus::InvalidLease)
     }
 
+    fn current_mut(
+        &mut self,
+        token: SealNativeToken,
+        now: Instant,
+    ) -> Result<&mut PendingDraft, SealNativeStatus> {
+        if self.expire(now) {
+            return Err(SealNativeStatus::Expired);
+        }
+        if self
+            .confirming
+            .as_ref()
+            .is_some_and(|pending| *pending.token == token.bytes)
+        {
+            return Err(SealNativeStatus::Pending);
+        }
+        self.pending
+            .as_mut()
+            .filter(|pending| *pending.token == token.bytes)
+            .ok_or(SealNativeStatus::InvalidLease)
+    }
+
     fn words(
         &mut self,
         token: SealNativeToken,
         now: Instant,
     ) -> Result<Zeroizing<Vec<u8>>, SealNativeStatus> {
-        let words = self
-            .current(token, now)?
-            .draft
+        let PendingDraftState::Backup(draft) = &self.current(token, now)?.state else {
+            return Err(SealNativeStatus::Pending);
+        };
+        let words = draft
             .word_indices()
             .map_err(|_| SealNativeStatus::Internal)?;
         let mut bytes = Zeroizing::new(Vec::with_capacity(WORD_COUNT * 2));
@@ -149,17 +219,90 @@ impl DraftOwner {
         Ok(bytes)
     }
 
+    fn dice_base_words(
+        &mut self,
+        token: SealNativeToken,
+        now: Instant,
+    ) -> Result<Zeroizing<Vec<u8>>, SealNativeStatus> {
+        let PendingDraftState::Dice(dice) = &self.current(token, now)?.state else {
+            return Err(SealNativeStatus::BindingMismatch);
+        };
+        let words = dice
+            .base_word_indices()
+            .map_err(|_| SealNativeStatus::Internal)?;
+        let mut bytes = Zeroizing::new(Vec::with_capacity(WORD_COUNT * 2));
+        for word in words.iter() {
+            bytes.extend_from_slice(&word.to_be_bytes());
+        }
+        Ok(bytes)
+    }
+
+    fn dice_append(
+        &mut self,
+        token: SealNativeToken,
+        face: u32,
+        now: Instant,
+    ) -> Result<u16, SealNativeStatus> {
+        let face = u8::try_from(face).map_err(|_| SealNativeStatus::InvalidInput)?;
+        let PendingDraftState::Dice(dice) = &mut self.current_mut(token, now)?.state else {
+            return Err(SealNativeStatus::BindingMismatch);
+        };
+        let count = dice.append_roll(face).map_err(|error| match error {
+            VaultError::InvalidDiceRoll => SealNativeStatus::InvalidInput,
+            VaultError::DiceRollLimit => SealNativeStatus::ResourceLimit,
+            _ => SealNativeStatus::Internal,
+        })?;
+        u16::try_from(count).map_err(|_| SealNativeStatus::Internal)
+    }
+
+    fn dice_undo(&mut self, token: SealNativeToken, now: Instant) -> Result<u16, SealNativeStatus> {
+        let PendingDraftState::Dice(dice) = &mut self.current_mut(token, now)?.state else {
+            return Err(SealNativeStatus::BindingMismatch);
+        };
+        dice.undo_roll().map_err(|_| SealNativeStatus::Internal)?;
+        u16::try_from(dice.roll_count()).map_err(|_| SealNativeStatus::Internal)
+    }
+
+    fn dice_finish(
+        &mut self,
+        token: SealNativeToken,
+        now: Instant,
+    ) -> Result<(), SealNativeStatus> {
+        let PendingDraftState::Dice(dice) = &self.current(token, now)?.state else {
+            return Err(SealNativeStatus::BindingMismatch);
+        };
+        dice.validate().map_err(|error| match error {
+            VaultError::InsufficientDiceRolls => SealNativeStatus::InsufficientDiceRolls,
+            VaultError::BiasedDiceRolls => SealNativeStatus::BiasedDiceRolls,
+            VaultError::DiceRollLimit => SealNativeStatus::ResourceLimit,
+            _ => SealNativeStatus::Internal,
+        })?;
+
+        let pending = self.pending.take().ok_or(SealNativeStatus::InvalidLease)?;
+        let PendingDraftState::Dice(dice) = pending.state else {
+            return Err(SealNativeStatus::BindingMismatch);
+        };
+        let draft = (*dice).finish().map_err(|error| match error {
+            VaultError::EntropyUnavailable => SealNativeStatus::Unavailable,
+            _ => SealNativeStatus::Internal,
+        })?;
+        self.pending = Some(PendingDraft {
+            token: pending.token,
+            opened_at: pending.opened_at,
+            state: PendingDraftState::Backup(draft),
+        });
+        Ok(())
+    }
+
     fn challenge(
         &mut self,
         token: SealNativeToken,
         now: Instant,
     ) -> Result<Zeroizing<Vec<u8>>, SealNativeStatus> {
-        Ok(Zeroizing::new(
-            self.current(token, now)?
-                .draft
-                .confirmation_positions()
-                .to_vec(),
-        ))
+        let PendingDraftState::Backup(draft) = &self.current(token, now)?.state else {
+            return Err(SealNativeStatus::Pending);
+        };
+        Ok(Zeroizing::new(draft.confirmation_positions().to_vec()))
     }
 
     fn take_confirmation(
@@ -167,13 +310,18 @@ impl DraftOwner {
         token: SealNativeToken,
         now: Instant,
     ) -> Result<VaultDraft, SealNativeStatus> {
-        self.current(token, now)?;
+        let PendingDraftState::Backup(_) = &self.current(token, now)?.state else {
+            return Err(SealNativeStatus::Pending);
+        };
         let pending = self.pending.take().ok_or(SealNativeStatus::InvalidLease)?;
         self.confirming = Some(ConfirmingDraft {
             token: pending.token,
             opened_at: pending.opened_at,
         });
-        Ok(pending.draft)
+        let PendingDraftState::Backup(draft) = pending.state else {
+            unreachable!("backup state checked before ownership transfer")
+        };
+        Ok(draft)
     }
 
     fn commit_confirmation(
@@ -265,6 +413,17 @@ fn begin(words: Option<&[u16]>) -> Result<SealNativeToken, SealNativeStatus> {
     })?
 }
 
+fn begin_dice() -> Result<SealNativeToken, SealNativeStatus> {
+    // All cross-owner acquisition uses request -> draft order.
+    native_api::with_owner(|owner| {
+        owner.clear_expired(Instant::now());
+        if !matches!(owner.state, SessionState::Idle) {
+            return Err(SealNativeStatus::Pending);
+        }
+        with_draft(|draft| draft.begin_dice(Instant::now()))?
+    })?
+}
+
 fn lease_result(result: Result<SealNativeToken, SealNativeStatus>) -> SealNativeLeaseResult {
     match result {
         Ok(lease) => SealNativeLeaseResult {
@@ -308,6 +467,58 @@ pub extern "C" fn seal_vault_dictionary() -> SealNativeFinishResult {
 #[unsafe(no_mangle)]
 pub extern "C" fn seal_vault_create() -> SealNativeLeaseResult {
     lease_result(catch_unwind(|| begin(None)).unwrap_or(Err(SealNativeStatus::Internal)))
+}
+
+/// Starts one optional physical-dice creation draft. The returned token and
+/// original 300-second lifetime continue through the ordinary backup flow.
+#[unsafe(no_mangle)]
+pub extern "C" fn seal_vault_create_dice() -> SealNativeLeaseResult {
+    lease_result(catch_unwind(begin_dice).unwrap_or(Err(SealNativeStatus::Internal)))
+}
+
+/// Returns the fresh raw 32-byte OS base as its reversible 24-word BIP39 index
+/// representation. These are pre-mix recomputation words, not the final backup.
+#[unsafe(no_mangle)]
+pub extern "C" fn seal_vault_dice_base_words(token: SealNativeToken) -> SealNativeFinishResult {
+    buffer_result(
+        catch_unwind(|| with_draft(|draft| draft.dice_base_words(token, Instant::now()))?)
+            .unwrap_or(Err(SealNativeStatus::Internal)),
+    )
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn seal_vault_dice_append(
+    token: SealNativeToken,
+    face: u32,
+) -> SealDiceMutationResult {
+    let result =
+        catch_unwind(|| with_draft(|draft| draft.dice_append(token, face, Instant::now()))?)
+            .unwrap_or(Err(SealNativeStatus::Internal));
+    match result {
+        Ok(count) => SealDiceMutationResult::success(count),
+        Err(status) => SealDiceMutationResult::failure(status),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn seal_vault_dice_undo(token: SealNativeToken) -> SealDiceMutationResult {
+    let result = catch_unwind(|| with_draft(|draft| draft.dice_undo(token, Instant::now()))?)
+        .unwrap_or(Err(SealNativeStatus::Internal));
+    match result {
+        Ok(count) => SealDiceMutationResult::success(count),
+        Err(status) => SealDiceMutationResult::failure(status),
+    }
+}
+
+/// Consumes a valid dice mix into the ordinary backup draft under the same
+/// token and deadline. Short or biased input remains editable.
+#[unsafe(no_mangle)]
+pub extern "C" fn seal_vault_dice_finish(token: SealNativeToken) -> SealNativeStatus {
+    match catch_unwind(|| with_draft(|draft| draft.dice_finish(token, Instant::now()))?) {
+        Ok(Ok(())) => SealNativeStatus::Ok,
+        Ok(Err(status)) => status,
+        Err(_) => SealNativeStatus::Internal,
+    }
 }
 
 fn decode_words(bytes: &[u8], count: usize) -> Result<Zeroizing<Vec<u16>>, SealNativeStatus> {
@@ -799,6 +1010,8 @@ pub unsafe extern "C" fn seal_vault_validate(input: *const u8, len: usize) -> Se
 #[cfg(test)]
 mod tests {
     use super::*;
+    use seal_core::dice_entropy::MAX_DICE_ROLLS;
+    use sha2::{Digest as _, Sha256};
 
     fn confirm(
         owner: &mut DraftOwner,
@@ -815,6 +1028,70 @@ mod tests {
         let mut words = Zeroizing::new(vec![0; WORD_COUNT]);
         words[23] = 102;
         words
+    }
+
+    fn packet_words(bytes: &[u8]) -> [u16; WORD_COUNT] {
+        assert_eq!(bytes.len(), WORD_COUNT * 2);
+        let mut words = [0; WORD_COUNT];
+        for (target, pair) in words.iter_mut().zip(bytes.chunks_exact(2)) {
+            *target = u16::from_be_bytes([pair[0], pair[1]]);
+        }
+        words
+    }
+
+    fn entropy_from_words(words: &[u16; WORD_COUNT]) -> [u8; 32] {
+        let mut entropy = [0; 32];
+        for (index, word) in words.iter().enumerate() {
+            for bit in 0..11 {
+                let offset = index * 11 + bit;
+                if offset < 256 {
+                    entropy[offset / 8] |= (((word >> (10 - bit)) & 1) as u8) << (7 - offset % 8);
+                }
+            }
+        }
+        let checksum = <[u8; 32]>::from(Sha256::digest(entropy));
+        assert_eq!((words[23] & 0xff) as u8, checksum[0]);
+        entropy
+    }
+
+    fn words_from_entropy(entropy: [u8; 32]) -> [u16; WORD_COUNT] {
+        let checksum = <[u8; 32]>::from(Sha256::digest(entropy));
+        let mut bits = [0; 33];
+        bits[..32].copy_from_slice(&entropy);
+        bits[32] = checksum[0];
+        let mut words = [0; WORD_COUNT];
+        for (index, target) in words.iter_mut().enumerate() {
+            let mut word = 0u16;
+            for bit in 0..11 {
+                let offset = index * 11 + bit;
+                word |= u16::from((bits[offset / 8] >> (7 - offset % 8)) & 1) << (10 - bit);
+            }
+            *target = word;
+        }
+        words
+    }
+
+    fn coldcard_result_words(base_words: &[u16; WORD_COUNT], rolls: &[u8]) -> [u16; WORD_COUNT] {
+        let mut user = Sha256::new();
+        user.update(b"CC\x01D");
+        user.update(rolls);
+        let user = <[u8; 32]>::from(user.finalize());
+
+        let mut mix = Sha256::new();
+        mix.update(b"CC\x01SMD");
+        mix.update(entropy_from_words(base_words));
+        mix.update(user);
+        let first = <[u8; 32]>::from(mix.finalize());
+        words_from_entropy(<[u8; 32]>::from(Sha256::digest(first)))
+    }
+
+    fn append_faces(owner: &mut DraftOwner, token: SealNativeToken, now: Instant, faces: &[u8]) {
+        for (index, face) in faces.iter().copied().enumerate() {
+            assert_eq!(
+                owner.dice_append(token, u32::from(face), now).unwrap(),
+                u16::try_from(index + 1).unwrap()
+            );
+        }
     }
 
     fn review_payload() -> Zeroizing<[u8; PAYLOAD_BYTES]> {
@@ -1587,5 +1864,198 @@ mod tests {
             );
             assert!(owner.words(next, later).is_ok());
         }
+    }
+
+    #[test]
+    fn dice_owner_recomputes_the_coldcard_mix_and_enters_the_existing_backup_flow() {
+        let mut owner = DraftOwner::default();
+        let now = Instant::now();
+        let token = owner.begin_dice(now).unwrap();
+        let base_packet = owner.dice_base_words(token, now).unwrap();
+        let base_words = packet_words(&base_packet);
+        assert_eq!(
+            owner.words(token, now).err(),
+            Some(SealNativeStatus::Pending)
+        );
+        assert_eq!(
+            owner.challenge(token, now).err(),
+            Some(SealNativeStatus::Pending)
+        );
+
+        let mut faces = (1u8..=6).cycle().take(50).collect::<Vec<_>>();
+        append_faces(&mut owner, token, now, &faces);
+        assert_eq!(owner.dice_undo(token, now).unwrap(), 49);
+        faces.pop();
+        let replacement = 6u8;
+        assert_eq!(
+            owner
+                .dice_append(token, u32::from(replacement), now)
+                .unwrap(),
+            50
+        );
+        faces.push(replacement);
+        let rolls = faces.iter().map(|face| b'0' + face).collect::<Vec<_>>();
+
+        let expected = coldcard_result_words(&base_words, &rolls);
+        owner.dice_finish(token, now).unwrap();
+        assert_eq!(packet_words(&owner.words(token, now).unwrap()), expected);
+        assert_eq!(
+            owner.dice_base_words(token, now).err(),
+            Some(SealNativeStatus::BindingMismatch)
+        );
+        assert_eq!(
+            owner.dice_append(token, 1, now).err(),
+            Some(SealNativeStatus::BindingMismatch)
+        );
+
+        let positions = owner.challenge(token, now).unwrap();
+        let answers = Zeroizing::new(
+            positions
+                .iter()
+                .map(|position| expected[*position as usize])
+                .collect::<Vec<_>>(),
+        );
+        let payload = confirm(&mut owner, token, &answers, now).unwrap();
+        assert_eq!(payload.len(), PAYLOAD_BYTES);
+        assert!(VaultMaterial::from_protected_payload(&payload).is_ok());
+    }
+
+    #[test]
+    fn dice_validation_limits_are_atomic_and_recoverable_under_the_same_token() {
+        let now = Instant::now();
+
+        let mut short = DraftOwner::default();
+        let token = short.begin_dice(now).unwrap();
+        let faces = (1..=6).cycle().take(49).collect::<Vec<_>>();
+        append_faces(&mut short, token, now, &faces);
+        assert_eq!(
+            short.dice_finish(token, now).err(),
+            Some(SealNativeStatus::InsufficientDiceRolls)
+        );
+        assert_eq!(short.dice_append(token, 2, now).unwrap(), 50);
+        short.dice_finish(token, now).unwrap();
+        assert!(short.words(token, now).is_ok());
+
+        let mut biased = DraftOwner::default();
+        let token = biased.begin_dice(now).unwrap();
+        let mut faces = vec![1; 16];
+        faces.extend((2..=6).cycle().take(34));
+        append_faces(&mut biased, token, now, &faces);
+        assert_eq!(
+            biased.dice_finish(token, now).err(),
+            Some(SealNativeStatus::BiasedDiceRolls)
+        );
+        for face in 2..=5 {
+            biased.dice_append(token, face, now).unwrap();
+        }
+        biased.dice_finish(token, now).unwrap();
+
+        let mut exact = DraftOwner::default();
+        let token = exact.begin_dice(now).unwrap();
+        let mut faces = vec![1; 15];
+        for face in 2..=6 {
+            faces.extend(std::iter::repeat_n(face, 7));
+        }
+        assert_eq!(faces.len(), 50);
+        append_faces(&mut exact, token, now, &faces);
+        exact.dice_finish(token, now).unwrap();
+
+        let mut bounded = DraftOwner::default();
+        let token = bounded.begin_dice(now).unwrap();
+        assert_eq!(bounded.dice_undo(token, now).unwrap(), 0);
+        for invalid in [0, 7, 256] {
+            assert_eq!(
+                bounded.dice_append(token, invalid, now).err(),
+                Some(SealNativeStatus::InvalidInput)
+            );
+        }
+        let faces = (1..=6).cycle().take(MAX_DICE_ROLLS).collect::<Vec<_>>();
+        append_faces(&mut bounded, token, now, &faces);
+        assert_eq!(
+            bounded.dice_append(token, 1, now).err(),
+            Some(SealNativeStatus::ResourceLimit)
+        );
+        assert_eq!(
+            bounded.dice_undo(token, now).unwrap(),
+            u16::try_from(MAX_DICE_ROLLS - 1).unwrap()
+        );
+    }
+
+    #[test]
+    fn dice_deadline_abort_and_stale_tokens_retire_only_the_exact_owner() {
+        let mut owner = DraftOwner::default();
+        let now = Instant::now();
+        let first = owner.begin_dice(now).unwrap();
+        assert_eq!(
+            owner.begin(Some(&words()), now).err(),
+            Some(SealNativeStatus::Pending)
+        );
+        assert_eq!(
+            owner
+                .dice_append(first, 1, now + DRAFT_TIMEOUT - Duration::from_nanos(1))
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            owner.dice_append(first, 2, now + DRAFT_TIMEOUT).err(),
+            Some(SealNativeStatus::Expired)
+        );
+        assert!(owner.pending.is_none());
+
+        let replacement = owner.begin_dice(now + DRAFT_TIMEOUT).unwrap();
+        assert_eq!(
+            owner.abort(first, now + DRAFT_TIMEOUT),
+            SealNativeStatus::InvalidLease
+        );
+        assert_eq!(
+            owner
+                .dice_append(replacement, 3, now + DRAFT_TIMEOUT)
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            owner.abort(replacement, now + DRAFT_TIMEOUT),
+            SealNativeStatus::Ok
+        );
+        assert!(owner.pending.is_none());
+    }
+
+    #[test]
+    fn dice_c_abi_has_fixed_shapes_and_reuses_exact_abort() {
+        let _global = crate::global_c_abi_test_guard();
+        reset_draft();
+        use std::mem::{align_of, offset_of, size_of};
+        assert_eq!(size_of::<SealDiceMutationResult>(), 8);
+        assert_eq!(align_of::<SealDiceMutationResult>(), 4);
+        assert_eq!(offset_of!(SealDiceMutationResult, status), 0);
+        assert_eq!(offset_of!(SealDiceMutationResult, count), 4);
+        assert_eq!(offset_of!(SealDiceMutationResult, reserved), 6);
+        assert_eq!(SealNativeStatus::InsufficientDiceRolls as u32, 17);
+        assert_eq!(SealNativeStatus::BiasedDiceRolls as u32, 18);
+
+        let begun = seal_vault_create_dice();
+        assert_eq!(begun.status, SealNativeStatus::Ok);
+        let base = seal_vault_dice_base_words(begun.lease);
+        assert_eq!(base.status, SealNativeStatus::Ok);
+        assert_eq!(base.response.len, WORD_COUNT * 2);
+        unsafe { seal_mobile_free(base.response) };
+        let appended = seal_vault_dice_append(begun.lease, 1);
+        assert_eq!(appended.status, SealNativeStatus::Ok);
+        assert_eq!(appended.count, 1);
+        assert_eq!(appended.reserved, 0);
+        let invalid = seal_vault_dice_append(begun.lease, 7);
+        assert_eq!(invalid.status, SealNativeStatus::InvalidInput);
+        assert_eq!(invalid.count, 0);
+        assert_eq!(invalid.reserved, 0);
+        assert_eq!(
+            seal_vault_dice_finish(begun.lease),
+            SealNativeStatus::InsufficientDiceRolls
+        );
+        assert_eq!(seal_vault_abort(begun.lease), SealNativeStatus::Ok);
+        assert_eq!(
+            seal_vault_dice_base_words(begun.lease).status,
+            SealNativeStatus::InvalidLease
+        );
+        reset_draft();
     }
 }

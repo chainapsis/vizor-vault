@@ -62,7 +62,8 @@ typedef struct SealNativeTransparentOperationBinding {
  * 12 network adoption required (valid testnet record, mainnet build),
  * 13 scan/preflight resource limit (the matched scan owner is discarded),
  * 14 process viewing identity unavailable, 15 stale viewing generation/install,
- * 16 passphrase entries differ after standard NFKD normalization.
+ * 16 passphrase entries differ after standard NFKD normalization,
+ * 17 fewer than 50 physical dice rolls, 18 a dice face exceeds 30 percent.
  * 11 and 12 describe a valid record and never mean corrupt custody.
  * Failure outputs are empty/zero. */
 typedef struct SealNativeLeaseResult {
@@ -177,6 +178,24 @@ uint32_t seal_spend_abort(SealNativeToken lease);
  * reset/background clears it. Words never cross a Flutter channel. */
 SealNativeFinishResult seal_vault_dictionary(void); /* 2048 public words + LF */
 SealNativeLeaseResult seal_vault_create(void);
+/* Optional physical-dice creation. The same token and original 300-second
+ * deadline continue into the ordinary backup-confirmation flow. */
+SealNativeLeaseResult seal_vault_create_dice(void);
+/* The raw 32-byte OS base represented reversibly as exactly 24 big-endian
+ * BIP39 word indices (48 secret bytes). These are pre-mix recomputation words,
+ * not the final wallet backup. */
+SealNativeFinishResult seal_vault_dice_base_words(SealNativeToken token);
+typedef struct SealDiceMutationResult {
+  uint32_t status;
+  uint16_t count;
+  uint16_t reserved;
+} SealDiceMutationResult;
+SealDiceMutationResult seal_vault_dice_append(SealNativeToken token,
+    uint32_t face);
+SealDiceMutationResult seal_vault_dice_undo(SealNativeToken token);
+/* Status 17 and 18 leave the same draft editable. Success transitions the
+ * same token to the ordinary backup draft without renewing its deadline. */
+uint32_t seal_vault_dice_finish(SealNativeToken token);
 /* Exactly 24 big-endian u16 English word indices: 48 borrowed secret bytes. */
 SealNativeLeaseResult seal_vault_restore(const uint8_t *input, size_t len);
 SealNativeFinishResult seal_vault_words(SealNativeToken token); /* 48 secret bytes */

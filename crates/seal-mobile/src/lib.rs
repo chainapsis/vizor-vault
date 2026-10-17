@@ -47,12 +47,14 @@ pub use spend_api::{
 };
 pub use transparent_operation_api::seal_vault_transparent_operation_review;
 pub use vault_api::{
-    SealVaultScanResult, seal_vault_abort, seal_vault_begin_independent_batch_review_scan,
-    seal_vault_begin_linked_tex_review_scan, seal_vault_begin_multiple_recipient_review_scan,
-    seal_vault_begin_review_scan, seal_vault_challenge, seal_vault_confirm, seal_vault_create,
-    seal_vault_dictionary, seal_vault_network_status, seal_vault_render_pairing_context,
-    seal_vault_render_tex_account_extension, seal_vault_restore, seal_vault_validate,
-    seal_vault_words,
+    SealDiceMutationResult, SealVaultScanResult, seal_vault_abort,
+    seal_vault_begin_independent_batch_review_scan, seal_vault_begin_linked_tex_review_scan,
+    seal_vault_begin_multiple_recipient_review_scan, seal_vault_begin_review_scan,
+    seal_vault_challenge, seal_vault_confirm, seal_vault_create, seal_vault_create_dice,
+    seal_vault_dice_append, seal_vault_dice_base_words, seal_vault_dice_finish,
+    seal_vault_dice_undo, seal_vault_dictionary, seal_vault_network_status,
+    seal_vault_render_pairing_context, seal_vault_render_tex_account_extension, seal_vault_restore,
+    seal_vault_validate, seal_vault_words,
 };
 pub use viewing_api::{
     SealPassphraseContextBeginResult, SealPassphraseContextCloseResult,
@@ -2399,6 +2401,11 @@ mod tests {
             "seal_vault_export_begin(",
             "seal_vault_export_finish(",
             "seal_vault_export_cancel(",
+            "seal_vault_create_dice(",
+            "seal_vault_dice_base_words(",
+            "seal_vault_dice_append(",
+            "seal_vault_dice_undo(",
+            "seal_vault_dice_finish(",
             "seal_vault_render_tex_account_extension(",
             "seal_native_begin_transparent_operation(",
             "seal_vault_transparent_operation_review(",
@@ -2416,6 +2423,9 @@ mod tests {
         assert!(compact.contains("seal_vault_spend_review(SealNativeToken handle);"));
         assert!(compact.contains("seal_vault_linked_tex_review(SealNativeToken handle);"));
         assert!(compact.contains("seal_vault_begin_review_scan(void);"));
+        assert!(compact.contains(
+            "SealDiceMutationResult seal_vault_dice_append(SealNativeToken token, uint32_t face);"
+        ));
         assert!(compact.contains(
             "seal_vault_verify_address(SealNativeToken handle, const uint8_t *address, size_t address_len);"
         ));

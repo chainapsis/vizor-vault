@@ -204,6 +204,10 @@ pub enum SealNativeStatus {
     ViewingStale = 15,
     /// The two native passphrase entries differ after standard NFKD.
     PassphraseMismatch = 16,
+    /// A dice mix has fewer than the required 50 physical rolls.
+    InsufficientDiceRolls = 17,
+    /// A dice mix has a face whose checked share exceeds 30 percent.
+    BiasedDiceRolls = 18,
 }
 
 #[repr(C)]
