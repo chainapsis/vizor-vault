@@ -45,6 +45,26 @@ binary result. Strict fmt and all-target Clippy remain failed, separately from
 this passing native lane. Physical and signed-distribution acceptance remain
 open. See [PRODUCT_ACCEPTANCE.md](PRODUCT_ACCEPTANCE.md) for the exact limits.
 
+### Reverse core app checkpoint — 2026-10-17 UTC
+
+Vault `1241acec` and PRIVATE Companion test candidate `1081cbd2` have
+independently accepted iOS-signer/Android-Vizor evidence for ordinary, self,
+actual Max, four internal changes, and Immediate with three and seventeen
+Orchard inputs. Five app runs finish normally. Ordinary's completed app results
+are separately recovered after a host output-observation error; its original
+harness remains failed. Every completed flow verifies displayed request/response
+pixels, the original-PCZT signature set, fresh proof/checkpoint, one loopback
+submission, history/ACK, empty outbox and both Homes.
+
+The candidate changes only three Android capture-test files; all other 3,955
+tracked leaf records match `31dbf2e2`. Native catalog and fixture execution retain
+that earlier revision. Candidate publication is limited to the private
+`rowan/offline-capture-surface-lifecycle` branch; the canonical paired branch and
+manifest remain at `31dbf2e2`, and SDK `e6a8719` is unchanged. Synthetic execution
+does not close physical, distribution, audit or existing formatting/Clippy gates.
+See [PRODUCT_ACCEPTANCE.md](PRODUCT_ACCEPTANCE.md) for exact source identities
+and the distinct ordinary recovery and 104-part host-capture boundaries.
+
 ### Android core app checkpoint — 2026-10-16 UTC
 
 Six fresh Android-signer/iOS-Vizor cases pass at Companion

@@ -4,6 +4,56 @@ This specification defines observable acceptance requirements for the Android/iO
 
 ## Current capability and evidence
 
+### iOS signer / Android Vizor core software checkpoint, 2026-10-17 UTC
+
+Six Mainnet synthetic app flows have independent acceptance at Vault
+`1241acec80748161bffc4c022b41de0112d80bcb` / tree
+`32c6caf5c3e67a557d93dd269293e94a16354a61`, PRIVATE Companion candidate
+`1081cbd2ee9d3c5ee142e9b5ee5b580d9f1ba754` / tree
+`04a987905a911522622d9beb8bc6ea13ecf6140e`, and canonical SDK
+`e6a8719d7ff8e59254a49f4e22875c469659cbe7`:
+
+| Case | Verified shape | Execution boundary |
+| --- | --- | --- |
+| Ordinary | Recipient payment and verified internal change | Completed app results recovered and independently accepted; original harness failure retained |
+| Self | Owned external payment and the complete required set, including an owned zero-value action | Terminal app E2E pass |
+| Max | Actual Max button and native ZIP-317 selection, with no change | Terminal app E2E pass |
+| Four changes | Four verified owned internal Ironwood outputs and each full address | Terminal app E2E pass |
+| Immediate, three inputs | Three required Orchard signatures and an owned Ironwood output | Terminal app E2E pass |
+| Immediate, seventeen inputs | Seventeen required Orchard signatures and an owned Ironwood output | Terminal app E2E pass |
+
+Every case connects through displayed account QR pixels, preserves the imported
+account across a cold restart, uses the existing native producer and verifies
+all required signatures against its retained original PCZT. Displayed request
+and response QR pixels match the canonical SDK. Fresh proof/extraction, durable
+checkpoint, exactly one loopback submission, native history, result ACK, empty
+outbox and both Homes complete. Ordinary's app driver had already exited
+successfully when the host checked liveness before reading its published
+completion files. Those immutable results were separately recovered and
+validated without restarting the app or resubmitting. That original harness
+report remains failed; the other five app runs have normal terminal passes.
+
+The seventeen-input request contains 104 primary QR parts. Host screenshots
+collect every exact part across repeated cycles, retaining actual observation
+order and timestamps before canonical sorting and independent SDK verification.
+This host collection takes about 61.7 seconds; it is neither a chronological
+single-cycle capture nor a physical phone-camera timing measurement. Earlier
+host-sampler and receipt-preflight failures remain failed and preserve their
+isolated data. They do not grant acceptance to an incomplete request.
+
+Companion candidate `1081cbd2` changes exactly three test files for Android
+screenshot-surface restoration. Its other 3,955 tracked leaf records are
+identical to `31dbf2e2`. The native fixture and complete catalog execution stay
+at `31dbf2e2`; they are not relabelled as native execution at the candidate.
+The candidate is published only on its private test branch. The canonical
+pairing manifest still pins `31dbf2e2`.
+
+Custody and key-access authentication are synthetic, camera input is injected,
+and RPC is loopback. Physical camera acquisition/timing, OS authentication,
+physical custody, offline iOS launch, update continuity, named-chain confirmation
+and full MVP acceptance remain open. The separate strict formatting/Clippy
+failures are unchanged. No physical device or real funds are used here.
+
 ### Mainnet release-mode artifact checkpoint, 2026-10-16 UTC
 
 Explicit Mainnet build commands and artifact inspections pass at Vault
