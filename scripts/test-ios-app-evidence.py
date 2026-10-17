@@ -2,6 +2,7 @@
 """Reject unrelated, skipped or ambiguously typed app test evidence."""
 import copy
 import json
+import os
 from pathlib import Path
 import runpy
 import unittest
@@ -12,6 +13,16 @@ ADDRESS_LANE = runpy.run_path(str(Path(__file__).with_name("verify-android-recov
 
 
 class AppEvidenceTests(unittest.TestCase):
+    def test_basic_build_selects_fixture_network_over_inherited_defines(self):
+        network = runpy.run_path(str(Path(__file__).with_name("read-signer-network.py")))["signer_network"]
+        with patch.dict(os.environ, {"DART_DEFINES": "U0VBTF9TSUdORVJfTkVUV09SSz1tYWlubmV0"}):
+            command = LANE["build_command"]("owned-simulator", Path("owned-build"))
+        definitions = [part.removeprefix("DART_DEFINES=") for part in command if part.startswith("DART_DEFINES=")]
+        self.assertEqual(len(definitions), 1)
+        self.assertEqual(network(definitions[0], require_explicit=True), "testnet")
+        self.assertIn("SEAL_APP_BUNDLE_IDENTIFIER=" + LANE["PACKAGE"], command)
+        self.assertIn("platform=iOS Simulator,id=owned-simulator", command)
+
     def setUp(self):
         self.device = {"deviceId": "owned-simulator", "platform": "iOS Simulator"}
         self.counts = {"passedTests": 1, "failedTests": 0, "skippedTests": 0, "expectedFailures": 0}

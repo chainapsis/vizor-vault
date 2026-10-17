@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run the non-signing basic Flutter/native UI flow on an owned iOS Simulator."""
 import argparse
+import base64
 import hashlib
 import json
 from pathlib import Path
@@ -15,6 +16,14 @@ ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = "com.chainapsis.seal.e2e"
 REQUIRED_TEST = "AppFlowUITests/testBasicRecoveryAccountAddressPhraseAndRetirementWithoutSigning()"
 TEST_SELECTOR = "RunnerAppUITests/" + REQUIRED_TEST.removesuffix("()")
+
+
+def build_command(simulator, build):
+    define = base64.b64encode(b"SEAL_SIGNER_NETWORK=testnet").decode("ascii")
+    return ["xcodebuild", "-workspace", "app/ios/Runner.xcworkspace", "-scheme", "RunnerAppE2E",
+            "-configuration", "Debug", "-sdk", "iphonesimulator", "-destination", f"platform=iOS Simulator,id={simulator}",
+            "-derivedDataPath", str(build), "CODE_SIGNING_ALLOWED=NO", "SEAL_APP_TEST_CONDITIONS=SEAL_APP_E2E",
+            "SEAL_APP_BUNDLE_IDENTIFIER=" + PACKAGE, f"DART_DEFINES={define}", "-parallel-testing-enabled", "NO"]
 
 
 def run(command, timeout=60, optional=False):
@@ -176,10 +185,7 @@ def main():
     build = output / "build"
     head = run(["git", "rev-parse", "HEAD"])
     source = source_identity()
-    command = ["xcodebuild", "-workspace", "app/ios/Runner.xcworkspace", "-scheme", "RunnerAppE2E",
-               "-configuration", "Debug", "-sdk", "iphonesimulator", "-destination", f"platform=iOS Simulator,id={args.simulator}",
-               "-derivedDataPath", str(build), "CODE_SIGNING_ALLOWED=NO", "SEAL_APP_TEST_CONDITIONS=SEAL_APP_E2E",
-               "SEAL_APP_BUNDLE_IDENTIFIER=" + PACKAGE, "-parallel-testing-enabled", "NO"]
+    command = build_command(args.simulator, build)
     with (current / "build.log").open("w") as log:
         subprocess.run(command + ["build-for-testing"], cwd=ROOT, stdout=log, stderr=subprocess.STDOUT,
                        check=True, timeout=600)
