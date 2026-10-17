@@ -48,6 +48,63 @@ fn run() -> Result<()> {
             }
             app_fault_fixture::write_fixtures(&destination)
         }
+        Some("companion-return-faults") => {
+            let mut pairing = None;
+            let mut pairing_sha256 = None;
+            let mut request = None;
+            let mut request_sha256 = None;
+            let mut response = None;
+            let mut response_sha256 = None;
+            let mut output = None;
+            while let Some(flag) = args.next() {
+                let value = args.next().with_context(|| {
+                    format!("missing value for companion-return-faults flag {flag}")
+                })?;
+                let slot = match flag.as_str() {
+                    "--pairing" => &mut pairing,
+                    "--pairing-sha256" => &mut pairing_sha256,
+                    "--request" => &mut request,
+                    "--request-sha256" => &mut request_sha256,
+                    "--response" => &mut response,
+                    "--response-sha256" => &mut response_sha256,
+                    "--output" => &mut output,
+                    _ => bail!("unknown companion-return-faults flag: {flag}"),
+                };
+                if slot.replace(value).is_some() {
+                    bail!("duplicate companion-return-faults flag: {flag}");
+                }
+            }
+            let required = |value: Option<String>, name: &str| {
+                value.with_context(|| format!("missing companion-return-faults flag: {name}"))
+            };
+            let inputs = app_fault_fixture::CompanionReturnFaultInputs {
+                pairing: app_fault_fixture::DigestedInput {
+                    path: PathBuf::from(required(pairing, "--pairing")?),
+                    sha256: app_fault_fixture::parse_sha256(&required(
+                        pairing_sha256,
+                        "--pairing-sha256",
+                    )?)?,
+                },
+                request: app_fault_fixture::DigestedInput {
+                    path: PathBuf::from(required(request, "--request")?),
+                    sha256: app_fault_fixture::parse_sha256(&required(
+                        request_sha256,
+                        "--request-sha256",
+                    )?)?,
+                },
+                response: app_fault_fixture::DigestedInput {
+                    path: PathBuf::from(required(response, "--response")?),
+                    sha256: app_fault_fixture::parse_sha256(&required(
+                        response_sha256,
+                        "--response-sha256",
+                    )?)?,
+                },
+            };
+            app_fault_fixture::write_companion_return_faults(
+                &inputs,
+                &PathBuf::from(required(output, "--output")?),
+            )
+        }
         Some("vault-shared-fixture") => {
             let destination = args
                 .next()

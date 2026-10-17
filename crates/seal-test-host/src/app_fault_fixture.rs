@@ -9,20 +9,29 @@
 //! finalization or PCZT effect verification.
 
 use std::{
-    fs,
+    fs::{self, File, Metadata, OpenOptions},
+    io::Read,
     path::{Path, PathBuf},
     time::Duration,
 };
 
+#[cfg(unix)]
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+
 use anyhow::{Context, Result, bail, ensure};
+use pczt::{
+    Pczt,
+    roles::signer::{Signer, SpendAuthSignature},
+};
 use seal_core::{
     AccountContext,
-    spend_v2::{SpendPolicyV2, preflight_context_spend_v2},
+    spend_v2::{ReviewPoolV2, SpendPolicyV2, ValidatedSpendV2, preflight_context_spend_v2},
 };
 use seal_protocol::{
-    AccountCommitment, ContextSigningRequest, ContextSigningResponse, Error as ProtocolError,
-    MAX_CUMULATIVE_UR_BYTES, MAX_ENVELOPE_BYTES, MAX_FRAGMENT_COUNT, MAX_FRAGMENT_DATA_BYTES,
-    MAX_UR_FRAGMENT_BYTES, Message, NetworkId, ReceiveStatus, UrReassembler,
+    AccountCommitment, ActionSignature, ContextSigningRequest, ContextSigningResponse,
+    Error as ProtocolError, MAX_CUMULATIVE_UR_BYTES, MAX_ENVELOPE_BYTES, MAX_FRAGMENT_COUNT,
+    MAX_FRAGMENT_DATA_BYTES, MAX_UR_FRAGMENT_BYTES, Message, NetworkId, PoolId, ReceiveStatus,
+    UrReassembler,
 };
 use seal_test_host::{
     fixture::sha256,
@@ -31,6 +40,7 @@ use seal_test_host::{
     },
 };
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 const FRAGMENT_DATA_BYTES: usize = 800;
 const APP_FRAME_BYTES: usize = 2_048;
@@ -50,6 +60,24 @@ struct TransportArtifact {
     maximum_frame_bytes: usize,
     frames_json_bytes: usize,
     app_qr_transport_eligible: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct DigestedInput {
+    pub path: PathBuf,
+    pub sha256: [u8; 32],
+}
+
+#[derive(Clone, Debug)]
+pub struct CompanionReturnFaultInputs {
+    pub pairing: DigestedInput,
+    pub request: DigestedInput,
+    pub response: DigestedInput,
+}
+
+struct InputBytes {
+    bytes: Vec<u8>,
+    sha256: String,
 }
 
 pub fn write_fixtures(destination: &Path) -> Result<()> {
@@ -455,6 +483,660 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
     Ok(())
 }
 
+pub fn parse_sha256(value: &str) -> Result<[u8; 32]> {
+    ensure!(
+        value.len() == 64
+            && value
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)),
+        "expected a lowercase SHA-256 digest"
+    );
+    let decoded = hex::decode(value)?;
+    decoded
+        .try_into()
+        .map_err(|_| anyhow::anyhow!("expected a 32-byte SHA-256 digest"))
+}
+
+pub fn write_companion_return_faults(
+    inputs: &CompanionReturnFaultInputs,
+    destination: &Path,
+) -> Result<()> {
+    ensure!(
+        !destination.exists(),
+        "destination already exists: {}",
+        destination.display()
+    );
+
+    let pairing_input = read_digested_input(&inputs.pairing, "pairing")?;
+    let request_input = read_digested_input(&inputs.request, "request")?;
+    let response_input = read_digested_input(&inputs.response, "response")?;
+
+    let pairing_message = decode_canonical(&pairing_input.bytes, "pairing")?;
+    let Message::AccountPairingEnvelopeV1(pairing) = pairing_message else {
+        bail!("pairing input is not current kind 9")
+    };
+    let request_message = decode_canonical(&request_input.bytes, "request")?;
+    let Message::ContextSigningRequest(request) = request_message else {
+        bail!("request input is not current kind 10")
+    };
+    let response_message = decode_canonical(&response_input.bytes, "response")?;
+    let Message::ContextSigningResponse(response) = response_message else {
+        bail!("response input is not current kind 11")
+    };
+
+    let account = AccountContext::from_pairing_envelope(&pairing)?;
+    ensure!(
+        account.network() == request.network,
+        "pairing and request networks differ"
+    );
+    let validated =
+        preflight_context_spend_v2(SpendPolicyV2::provisional(request.network), request.clone())?
+            .validate(&account)?;
+    verify_compact_response(&request, &response, &validated)
+        .context("baseline A compact response validation")?;
+
+    let donor = current_fixture(NativeProducerProfile::V5OwnedInternalSapling)?;
+    let donor_bytes = encode_response(&donor.response)?;
+    verify_response(donor.profile, &donor_bytes)?;
+
+    let wrong_request = donor.response.clone();
+    ensure!(
+        encode_response(&wrong_request)? == donor_bytes,
+        "whole B response substitution differs from the validated donor"
+    );
+    ensure!(
+        !response_changed_fields(&response, &wrong_request).is_empty(),
+        "frozen B response unexpectedly equals runtime A"
+    );
+    ensure_protocol_error(
+        wrong_request.verify_binding(&request, *validated.review_hash()),
+        ProtocolError::RequestBindingMismatch,
+        "whole B response substitution",
+    )?;
+
+    ensure!(
+        !response.signatures.is_empty() && !donor.response.signatures.is_empty(),
+        "runtime A and donor B must contain signatures"
+    );
+    let replaced_index = 0;
+    let donor_signature = donor.response.signatures[0].signature;
+    ensure!(
+        response.signatures[replaced_index].signature != donor_signature,
+        "selected B signature equals the selected A signature"
+    );
+    let mut foreign_signature = response.clone();
+    foreign_signature.signatures[replaced_index].signature = donor_signature;
+    ensure_signature_only_changed(&response, &foreign_signature, replaced_index)?;
+    verify_bindings_and_locations(&request, &foreign_signature, &validated)?;
+    ensure_compact_signature_rejected(
+        &request,
+        &foreign_signature.signatures[replaced_index],
+        &validated,
+    )?;
+
+    ensure!(
+        response.request_digest != donor.request.request_digest,
+        "B request digest is not distinct from runtime A"
+    );
+    let mut request_digest = response.clone();
+    request_digest.request_digest = donor.request.request_digest;
+    ensure_only_changed(&response, &request_digest, &["requestDigest"])?;
+    ensure_protocol_error(
+        request_digest.verify_binding(&request, *validated.review_hash()),
+        ProtocolError::RequestBindingMismatch,
+        "request digest substitution",
+    )?;
+
+    ensure!(
+        response.review_hash != donor.response.review_hash,
+        "B review hash is not distinct from runtime A"
+    );
+    let mut review_hash = response.clone();
+    review_hash.review_hash = donor.response.review_hash;
+    ensure_only_changed(&response, &review_hash, &["reviewHash"])?;
+    ensure_protocol_error(
+        review_hash.verify_binding(&request, *validated.review_hash()),
+        ProtocolError::ReviewBindingMismatch,
+        "review hash substitution",
+    )?;
+
+    fs::create_dir(destination).with_context(|| format!("create {}", destination.display()))?;
+    let result = write_companion_return_faults_inner(
+        destination,
+        &pairing_input,
+        &request_input,
+        &response_input,
+        &request,
+        &response,
+        &validated,
+        &wrong_request,
+        &foreign_signature,
+        &request_digest,
+        &review_hash,
+        replaced_index,
+        &donor_bytes,
+    );
+    if result.is_err() {
+        let _ = fs::remove_dir_all(destination);
+    }
+    result
+}
+
+#[allow(clippy::too_many_arguments)]
+fn write_companion_return_faults_inner(
+    destination: &Path,
+    pairing_input: &InputBytes,
+    request_input: &InputBytes,
+    response_input: &InputBytes,
+    request: &ContextSigningRequest,
+    response: &ContextSigningResponse,
+    validated: &ValidatedSpendV2,
+    wrong_request: &ContextSigningResponse,
+    foreign_signature: &ContextSigningResponse,
+    request_digest: &ContextSigningResponse,
+    review_hash: &ContextSigningResponse,
+    replaced_index: usize,
+    donor_bytes: &[u8],
+) -> Result<()> {
+    let baseline = write_return_artifact(
+        destination,
+        "baseline-a",
+        response,
+        "none",
+        "compact-validation-pass",
+        &[],
+    )?;
+    let wrong_request_changed = response_changed_fields(response, wrong_request);
+    let cases = vec![
+        write_return_artifact(
+            destination,
+            "wrong-request-response",
+            wrong_request,
+            "whole-sdk-valid-frozen-b-response-substitution",
+            "request-binding-mismatch",
+            &wrong_request_changed,
+        )?,
+        write_return_artifact(
+            destination,
+            "foreign-signature-response",
+            foreign_signature,
+            "one-verified-b-signature-byte-array-in-a",
+            "compact-signature-invalid",
+            &["signatures"],
+        )?,
+        write_return_artifact(
+            destination,
+            "request-digest-substitution",
+            request_digest,
+            "request-digest-only",
+            "request-binding-mismatch",
+            &["requestDigest"],
+        )?,
+        write_return_artifact(
+            destination,
+            "review-hash-substitution",
+            review_hash,
+            "review-hash-only",
+            "review-binding-mismatch",
+            &["reviewHash"],
+        )?,
+    ];
+
+    let selected = &response.signatures[replaced_index];
+    let donor_selected = donor_response_signature(donor_bytes, replaced_index)?;
+    let generator = generator_receipt()?;
+    let manifest = json!({
+        "schema": "vizor.companion-return-faults.v1",
+        "syntheticOnly": true,
+        "network": network_label(request.network),
+        "inputs": {
+            "pairing": input_receipt(pairing_input, 9),
+            "request": input_receipt(request_input, 10),
+            "response": input_receipt(response_input, 11),
+        },
+        "generator": generator,
+        "baseline": baseline,
+        "compactValidation": {
+            "pairingContextValidated": true,
+            "requestPreflightValidated": true,
+            "responseBindingValidated": true,
+            "requiredSignatureLocationsValidated": true,
+            "compactSignaturesValidated": true,
+            "reviewHash": hex::encode(validated.review_hash().as_bytes()),
+            "effectHash": hex::encode(validated.effect_hash()),
+            "shieldedSighash": hex::encode(validated.shielded_sighash()),
+            "requiredSignatureCount": validated.required_signatures().len(),
+            "scope": "displayed compact PCZT only",
+            "retainedOriginalCompared": false,
+            "finalEffectSubstitutionCovered": false,
+        },
+        "donor": {
+            "profile": NativeProducerProfile::V5OwnedInternalSapling.label(),
+            "sdkValidated": true,
+            "productAdmission": "refused-unsupportedRecipient",
+            "responseBytes": donor_bytes.len(),
+            "responseSha256": hex::encode(sha256(donor_bytes)),
+            "sameAEffectTest": false,
+        },
+        "foreignSignatureLocation": {
+            "pool": pool_label(selected.pool),
+            "actionIndex": selected.action_index,
+            "signatureIndex": replaced_index,
+            "donorPool": pool_label(donor_selected.pool),
+            "donorActionIndex": donor_selected.action_index,
+            "signatureCountOrderAndLocationsUnchanged": true,
+            "allOtherSignatureBytesUnchanged": true,
+        },
+        "cases": cases,
+        "applicationOutcomeEstablished": false,
+    });
+    fs::write(
+        destination.join("manifest.json"),
+        serde_json::to_vec_pretty(&manifest)?,
+    )?;
+    Ok(())
+}
+
+fn read_digested_input(input: &DigestedInput, name: &str) -> Result<InputBytes> {
+    let link_metadata = fs::symlink_metadata(&input.path)
+        .with_context(|| format!("inspect {name} input {}", input.path.display()))?;
+    ensure!(
+        !link_metadata.file_type().is_symlink() && link_metadata.file_type().is_file(),
+        "{name} input must be a regular non-symlink file"
+    );
+    ensure!(
+        link_metadata.len() > 0 && link_metadata.len() <= MAX_ENVELOPE_BYTES as u64,
+        "{name} input has an invalid byte length"
+    );
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    options.custom_flags(libc::O_NOFOLLOW);
+    let mut file = options
+        .open(&input.path)
+        .with_context(|| format!("open {name} input {}", input.path.display()))?;
+    let before = file.metadata()?;
+    ensure!(
+        before.is_file(),
+        "{name} input handle is not a regular file"
+    );
+    let mut bytes = Vec::with_capacity(before.len() as usize);
+    file.read_to_end(&mut bytes)?;
+    let after = file.metadata()?;
+    let final_path_metadata = fs::symlink_metadata(&input.path)?;
+    ensure!(
+        same_file_identity(&link_metadata, &before)
+            && same_file_identity(&before, &after)
+            && same_file_identity(&after, &final_path_metadata)
+            && !final_path_metadata.file_type().is_symlink()
+            && before.len() == after.len()
+            && before.modified().ok() == after.modified().ok()
+            && bytes.len() == after.len() as usize,
+        "{name} input changed while being read"
+    );
+    let actual = sha256(&bytes);
+    ensure!(actual == input.sha256, "{name} input digest mismatch");
+    Ok(InputBytes {
+        bytes,
+        sha256: hex::encode(actual),
+    })
+}
+
+#[cfg(unix)]
+fn same_file_identity(left: &Metadata, right: &Metadata) -> bool {
+    left.is_file()
+        && right.is_file()
+        && left.dev() == right.dev()
+        && left.ino() == right.ino()
+        && left.len() == right.len()
+}
+
+#[cfg(not(unix))]
+fn same_file_identity(left: &Metadata, right: &Metadata) -> bool {
+    left.is_file()
+        && right.is_file()
+        && left.len() == right.len()
+        && left.modified().ok() == right.modified().ok()
+}
+
+fn decode_canonical(bytes: &[u8], name: &str) -> Result<Message> {
+    let message = Message::decode(bytes).with_context(|| format!("decode {name} input"))?;
+    ensure!(message.encode()? == bytes, "{name} input is not canonical");
+    Ok(message)
+}
+
+fn verify_compact_response(
+    request: &ContextSigningRequest,
+    response: &ContextSigningResponse,
+    validated: &ValidatedSpendV2,
+) -> Result<()> {
+    verify_bindings_and_locations(request, response, validated)?;
+    apply_compact_signatures(request, response, validated)
+}
+
+fn verify_bindings_and_locations(
+    request: &ContextSigningRequest,
+    response: &ContextSigningResponse,
+    validated: &ValidatedSpendV2,
+) -> Result<()> {
+    response.verify_binding(request, *validated.review_hash())?;
+    let expected = validated
+        .required_signatures()
+        .iter()
+        .map(|location| {
+            Ok((
+                match location.pool {
+                    ReviewPoolV2::Orchard => PoolId::Orchard,
+                    ReviewPoolV2::Ironwood => PoolId::Ironwood,
+                    ReviewPoolV2::Transparent | ReviewPoolV2::Sapling => {
+                        bail!("compact response requires an unsupported signature pool")
+                    }
+                },
+                location.action_index,
+            ))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    response.verify_signature_locations(&expected)?;
+    Ok(())
+}
+
+fn apply_compact_signatures(
+    request: &ContextSigningRequest,
+    response: &ContextSigningResponse,
+    validated: &ValidatedSpendV2,
+) -> Result<()> {
+    let mut pczt = Pczt::parse(request.pczt())
+        .map_err(|error| anyhow::anyhow!("parse compact PCZT: {error:?}"))?;
+    pczt.resolve_fields()
+        .map_err(|error| anyhow::anyhow!("resolve compact PCZT: {error:?}"))?;
+    let mut signer = Signer::new(pczt)
+        .map_err(|error| anyhow::anyhow!("open compact PCZT signer: {error:?}"))?;
+    ensure!(
+        signer.shielded_sighash() == *validated.shielded_sighash(),
+        "compact signer sighash differs from validated review"
+    );
+    for signature in &response.signatures {
+        signer
+            .apply_orchard_spend_auth_signature(&to_spend_auth_signature(signature)?)
+            .map_err(|error| anyhow::anyhow!("compact signature invalid: {error:?}"))?;
+    }
+    let _ = signer.finish();
+    Ok(())
+}
+
+fn ensure_compact_signature_rejected(
+    request: &ContextSigningRequest,
+    signature: &ActionSignature,
+    validated: &ValidatedSpendV2,
+) -> Result<()> {
+    let mut pczt = Pczt::parse(request.pczt())
+        .map_err(|error| anyhow::anyhow!("parse compact PCZT: {error:?}"))?;
+    pczt.resolve_fields()
+        .map_err(|error| anyhow::anyhow!("resolve compact PCZT: {error:?}"))?;
+    let mut signer = Signer::new(pczt)
+        .map_err(|error| anyhow::anyhow!("open compact PCZT signer: {error:?}"))?;
+    ensure!(
+        signer.shielded_sighash() == *validated.shielded_sighash(),
+        "compact signer sighash differs from validated review"
+    );
+    let signature = to_spend_auth_signature(signature)?;
+    ensure!(
+        signer
+            .apply_orchard_spend_auth_signature(&signature)
+            .is_err(),
+        "foreign B signature unexpectedly verifies against compact A"
+    );
+    Ok(())
+}
+
+fn to_spend_auth_signature(signature: &ActionSignature) -> Result<SpendAuthSignature> {
+    let pool = match signature.pool {
+        PoolId::Orchard => orchard::ValuePool::Orchard,
+        PoolId::Ironwood => orchard::ValuePool::Ironwood,
+        PoolId::Transparent | PoolId::Sapling => bail!("unsupported response signature pool"),
+    };
+    Ok(SpendAuthSignature::from_parts(
+        pool,
+        usize::try_from(signature.action_index).context("signature action index")?,
+        signature.signature,
+    ))
+}
+
+fn ensure_protocol_error<T>(
+    result: std::result::Result<T, ProtocolError>,
+    expected: ProtocolError,
+    mutation: &str,
+) -> Result<()> {
+    let actual = result
+        .err()
+        .with_context(|| format!("{mutation} unexpectedly passed target validation"))?;
+    ensure!(
+        actual == expected,
+        "{mutation} failed at the wrong stage: {actual:?}"
+    );
+    Ok(())
+}
+
+fn response_changed_fields(
+    baseline: &ContextSigningResponse,
+    mutant: &ContextSigningResponse,
+) -> Vec<&'static str> {
+    let mut changed = Vec::new();
+    if baseline.request_id != mutant.request_id {
+        changed.push("requestId");
+    }
+    if baseline.account_commitment != mutant.account_commitment {
+        changed.push("accountCommitment");
+    }
+    if baseline.review_context_commitment != mutant.review_context_commitment {
+        changed.push("reviewContextCommitment");
+    }
+    if baseline.request_digest != mutant.request_digest {
+        changed.push("requestDigest");
+    }
+    if baseline.review_hash != mutant.review_hash {
+        changed.push("reviewHash");
+    }
+    if baseline.signatures != mutant.signatures {
+        changed.push("signatures");
+    }
+    changed
+}
+
+fn ensure_only_changed(
+    baseline: &ContextSigningResponse,
+    mutant: &ContextSigningResponse,
+    expected: &[&str],
+) -> Result<()> {
+    ensure!(
+        response_changed_fields(baseline, mutant) == expected,
+        "mutation changed fields outside its closed target"
+    );
+    Ok(())
+}
+
+fn ensure_signature_only_changed(
+    baseline: &ContextSigningResponse,
+    mutant: &ContextSigningResponse,
+    changed_index: usize,
+) -> Result<()> {
+    ensure_only_changed(baseline, mutant, &["signatures"])?;
+    ensure!(
+        baseline.signatures.len() == mutant.signatures.len()
+            && changed_index < baseline.signatures.len(),
+        "signature substitution changed the signature count"
+    );
+    for (index, (before, after)) in baseline
+        .signatures
+        .iter()
+        .zip(&mutant.signatures)
+        .enumerate()
+    {
+        ensure!(
+            before.pool == after.pool && before.action_index == after.action_index,
+            "signature substitution changed a signature location"
+        );
+        ensure!(
+            if index == changed_index {
+                before.signature != after.signature
+            } else {
+                before.signature == after.signature
+            },
+            "signature substitution changed the wrong signature bytes"
+        );
+    }
+    Ok(())
+}
+
+fn write_return_artifact(
+    destination: &Path,
+    name: &str,
+    response: &ContextSigningResponse,
+    mutation: &str,
+    expected_failure: &str,
+    changed_fields: &[&str],
+) -> Result<Value> {
+    let message = Message::ContextSigningResponse(response.clone());
+    let payload = message.encode()?;
+    ensure!(
+        decode_canonical(&payload, name)? == message,
+        "{name} typed round trip differs"
+    );
+    let frames = frames_for_message(&message)?;
+    ensure_frame_roundtrip(&frames, &payload, name)?;
+    let directory = destination.join(name);
+    fs::create_dir_all(&directory)?;
+    fs::write(directory.join("response.cbor"), &payload)?;
+    let frames_json = serde_json::to_vec_pretty(&json!({
+        "synthetic": true,
+        "messageKind": 11,
+        "frames": frames,
+    }))?;
+    fs::write(directory.join("frames.json"), &frames_json)?;
+    let frame_value: Value = serde_json::from_slice(&frames_json)?;
+    let frames = frame_value["frames"]
+        .as_array()
+        .context("generated frames are not an array")?;
+    let maximum_frame_bytes = frames
+        .iter()
+        .map(|frame| frame.as_str().map(str::len).unwrap_or_default())
+        .max()
+        .unwrap_or_default();
+    ensure!(
+        frames.len() <= MAX_FRAGMENT_COUNT as usize
+            && maximum_frame_bytes <= APP_FRAME_BYTES
+            && frames_json.len() <= APP_FRAMES_JSON_BYTES,
+        "{name} does not fit the existing app QR carrier"
+    );
+    Ok(json!({
+        "id": name,
+        "directory": name,
+        "response": "response.cbor",
+        "frames": "frames.json",
+        "messageKind": 11,
+        "mutation": mutation,
+        "changedFields": changed_fields,
+        "nonTargetFieldsUnchanged": true,
+        "expectedHostValidation": expected_failure,
+        "responseBytes": payload.len(),
+        "responseSha256": hex::encode(sha256(&payload)),
+        "frameCount": frames.len(),
+        "maximumFrameBytes": maximum_frame_bytes,
+        "framesJsonBytes": frames_json.len(),
+    }))
+}
+
+fn ensure_frame_roundtrip(frames: &[String], expected: &[u8], name: &str) -> Result<()> {
+    let mut reassembler = UrReassembler::new();
+    let mut complete = None;
+    for (index, frame) in frames.iter().enumerate() {
+        match reassembler.receive(frame, Duration::from_millis(index as u64))? {
+            ReceiveStatus::Incomplete { .. } | ReceiveStatus::Duplicate { .. } => {}
+            ReceiveStatus::Complete(message) => complete = Some(message.encode()?),
+        }
+    }
+    ensure!(
+        complete.as_deref() == Some(expected),
+        "{name} UR frames do not round trip to the typed response"
+    );
+    Ok(())
+}
+
+fn input_receipt(input: &InputBytes, kind: u8) -> Value {
+    json!({
+        "messageKind": kind,
+        "bytes": input.bytes.len(),
+        "sha256": input.sha256,
+    })
+}
+
+fn generator_receipt() -> Result<Value> {
+    let source = include_bytes!("app_fault_fixture.rs");
+    let executable = std::env::current_exe().context("resolve generator executable")?;
+    let (binary_sha256, binary_bytes) = sha256_regular_file(&executable)?;
+    Ok(json!({
+        "sourceBytes": source.len(),
+        "sourceSha256": hex::encode(sha256(source)),
+        "binaryBytes": binary_bytes,
+        "binarySha256": hex::encode(binary_sha256),
+    }))
+}
+
+fn sha256_regular_file(path: &Path) -> Result<([u8; 32], u64)> {
+    let mut file = File::open(path)?;
+    let metadata = file.metadata()?;
+    ensure!(
+        metadata.is_file(),
+        "generator executable is not a regular file"
+    );
+    let mut hasher = Sha256::new();
+    let mut buffer = [0_u8; 64 * 1024];
+    let mut bytes = 0_u64;
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+        bytes = bytes
+            .checked_add(read as u64)
+            .context("generator executable length overflow")?;
+    }
+    ensure!(
+        bytes == metadata.len(),
+        "generator executable changed while hashing"
+    );
+    Ok((hasher.finalize().into(), bytes))
+}
+
+fn network_label(network: NetworkId) -> &'static str {
+    match network {
+        NetworkId::Mainnet => "mainnet",
+        NetworkId::Testnet => "testnet",
+    }
+}
+
+fn pool_label(pool: PoolId) -> &'static str {
+    match pool {
+        PoolId::Transparent => "transparent",
+        PoolId::Sapling => "sapling",
+        PoolId::Orchard => "orchard",
+        PoolId::Ironwood => "ironwood",
+    }
+}
+
+fn donor_response_signature(bytes: &[u8], index: usize) -> Result<ActionSignature> {
+    let Message::ContextSigningResponse(response) = decode_canonical(bytes, "donor response")?
+    else {
+        bail!("donor response has the wrong kind")
+    };
+    response
+        .signatures
+        .get(index)
+        .cloned()
+        .context("donor response does not contain the selected signature")
+}
+
 fn current_fixture(profile: NativeProducerProfile) -> Result<CurrentFixture> {
     let fixture = validate_fixture(profile)?;
     let NativeProducerRequest::Context(request) = fixture.request else {
@@ -694,6 +1376,11 @@ mod tests {
                 first_path.display()
             );
         }
+        assert_eq!(
+            snapshot_digest(&first_snapshot),
+            "9c54c82f025529799b4a832c9371f8d0b10d930d00d8dd444c97e4110c785952",
+            "frozen app-fault-fixtures v2 output changed"
+        );
 
         let manifest: Value =
             serde_json::from_slice(&fs::read(first.join("manifest.json")).unwrap()).unwrap();
@@ -759,6 +1446,129 @@ mod tests {
     }
 
     #[test]
+    fn dynamic_return_faults_bind_explicit_a_and_are_deterministic() {
+        let root = tempfile::tempdir().unwrap();
+        let inputs = frozen_a_file_inputs();
+        let first = root.path().join("first");
+        let second = root.path().join("second");
+        write_companion_return_faults(&inputs, &first).unwrap();
+        write_companion_return_faults(&inputs, &second).unwrap();
+        assert_eq!(snapshot(&first), snapshot(&second));
+
+        let manifest: Value =
+            serde_json::from_slice(&fs::read(first.join("manifest.json")).unwrap()).unwrap();
+        assert_eq!(manifest["schema"], "vizor.companion-return-faults.v1");
+        assert_eq!(manifest["network"], "testnet");
+        assert_eq!(
+            manifest["compactValidation"]["compactSignaturesValidated"],
+            true
+        );
+        assert_eq!(
+            manifest["compactValidation"]["retainedOriginalCompared"],
+            false
+        );
+        assert_eq!(
+            manifest["compactValidation"]["finalEffectSubstitutionCovered"],
+            false
+        );
+        assert_eq!(
+            manifest["donor"]["productAdmission"],
+            "refused-unsupportedRecipient"
+        );
+        assert_eq!(manifest["applicationOutcomeEstablished"], false);
+        let cases = manifest["cases"].as_array().unwrap();
+        assert_eq!(
+            cases
+                .iter()
+                .map(|case| case["id"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            vec![
+                "wrong-request-response",
+                "foreign-signature-response",
+                "request-digest-substitution",
+                "review-hash-substitution",
+            ]
+        );
+        assert_eq!(cases[1]["changedFields"], json!(["signatures"]));
+        assert_eq!(cases[2]["changedFields"], json!(["requestDigest"]));
+        assert_eq!(cases[3]["changedFields"], json!(["reviewHash"]));
+        assert_eq!(
+            manifest["foreignSignatureLocation"]["signatureCountOrderAndLocationsUnchanged"],
+            true
+        );
+        let manifest_text = fs::read_to_string(first.join("manifest.json")).unwrap();
+        assert!(!manifest_text.to_ascii_lowercase().contains("ur:bytes/"));
+
+        let baseline = decode_response_file(&first.join("baseline-a/response.cbor"));
+        let foreign = decode_response_file(&first.join("foreign-signature-response/response.cbor"));
+        ensure_signature_only_changed(&baseline, &foreign, 0).unwrap();
+        let digest = decode_response_file(&first.join("request-digest-substitution/response.cbor"));
+        ensure_only_changed(&baseline, &digest, &["requestDigest"]).unwrap();
+        let review = decode_response_file(&first.join("review-hash-substitution/response.cbor"));
+        ensure_only_changed(&baseline, &review, &["reviewHash"]).unwrap();
+
+        assert!(write_companion_return_faults(&inputs, &first).is_err());
+    }
+
+    #[test]
+    fn dynamic_return_faults_reject_unbound_inputs_without_output() {
+        let root = tempfile::tempdir().unwrap();
+        let mut wrong_digest = frozen_a_file_inputs();
+        wrong_digest.response.sha256[0] ^= 1;
+        let digest_output = root.path().join("digest-output");
+        assert!(write_companion_return_faults(&wrong_digest, &digest_output).is_err());
+        assert!(!digest_output.exists());
+
+        let mut wrong_pairing = frozen_a_file_inputs();
+        wrong_pairing.pairing = digested_input(repo_path(
+            "fixtures/native-vault-producer/v5-external-sapling/request.cbor",
+        ));
+        let pairing_output = root.path().join("pairing-output");
+        assert!(write_companion_return_faults(&wrong_pairing, &pairing_output).is_err());
+        assert!(!pairing_output.exists());
+
+        let mut wrong_account = frozen_a_file_inputs();
+        let request_bytes = fs::read(&wrong_account.request.path).unwrap();
+        let Message::ContextSigningRequest(request) = Message::decode(&request_bytes).unwrap()
+        else {
+            panic!("frozen A request has the wrong kind")
+        };
+        let request = ContextSigningRequest::new(
+            request.request_id,
+            request.network,
+            AccountCommitment::new([0xa5; 32]),
+            request.review_context_commitment,
+            request.pczt().to_vec(),
+        )
+        .unwrap();
+        let wrong_account_path = root.path().join("wrong-account-request.cbor");
+        fs::write(
+            &wrong_account_path,
+            Message::ContextSigningRequest(request).encode().unwrap(),
+        )
+        .unwrap();
+        wrong_account.request = digested_input(wrong_account_path);
+        let account_output = root.path().join("account-output");
+        assert!(write_companion_return_faults(&wrong_account, &account_output).is_err());
+        assert!(!account_output.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dynamic_return_faults_reject_symlink_inputs() {
+        use std::os::unix::fs::symlink;
+
+        let root = tempfile::tempdir().unwrap();
+        let mut inputs = frozen_a_file_inputs();
+        let link = root.path().join("pairing-link.cbor");
+        symlink(&inputs.pairing.path, &link).unwrap();
+        inputs.pairing.path = link;
+        let output = root.path().join("output");
+        assert!(write_companion_return_faults(&inputs, &output).is_err());
+        assert!(!output.exists());
+    }
+
+    #[test]
     fn raw_envelope_boundaries_reach_the_intended_terminal_errors() {
         let malformed = vec![0x82, 0x01, 0x18, 0xfe];
         assert_eq!(
@@ -806,5 +1616,58 @@ mod tests {
         }
         files.sort_by(|left, right| left.0.cmp(&right.0));
         files
+    }
+
+    fn snapshot_digest(snapshot: &[(PathBuf, Vec<u8>)]) -> String {
+        let mut bytes = Vec::new();
+        for (path, contents) in snapshot {
+            let path = path.to_string_lossy();
+            bytes.extend_from_slice(&(path.len() as u64).to_be_bytes());
+            bytes.extend_from_slice(path.as_bytes());
+            bytes.extend_from_slice(&(contents.len() as u64).to_be_bytes());
+            bytes.extend_from_slice(contents);
+        }
+        hex::encode(sha256(&bytes))
+    }
+
+    fn frozen_a_file_inputs() -> CompanionReturnFaultInputs {
+        CompanionReturnFaultInputs {
+            pairing: digested_input(repo_path(
+                "fixtures/native-vault-producer/v5-external-sapling/account-pairing.cbor",
+            )),
+            request: digested_input(repo_path(
+                "fixtures/native-vault-producer/v5-external-sapling/request.cbor",
+            )),
+            response: digested_input(repo_path(
+                "fixtures/native-vault-producer-proofs/v5-external-sapling/response.cbor",
+            )),
+        }
+    }
+
+    fn digested_input(path: PathBuf) -> DigestedInput {
+        DigestedInput {
+            sha256: sha256(&fs::read(&path).unwrap()),
+            path,
+        }
+    }
+
+    fn repo_path(relative: &str) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(relative)
+    }
+
+    fn decode_response_file(path: &Path) -> ContextSigningResponse {
+        let bytes = fs::read(path).unwrap();
+        let Message::ContextSigningResponse(response) = Message::decode(&bytes).unwrap() else {
+            panic!("generated response has the wrong kind")
+        };
+        assert_eq!(
+            Message::ContextSigningResponse(response.clone())
+                .encode()
+                .unwrap(),
+            bytes
+        );
+        response
     }
 }
