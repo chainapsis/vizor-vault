@@ -19,6 +19,10 @@ if [[ "$lane" == host || "$lane" == all ]]; then
   python3 scripts/test-verify-ios-creation-mode.py
   python3 scripts/test-verify-android-source-parts.py
   python3 scripts/test-verify-ios-source-parts.py
+  python3 scripts/test-verify-android-intake-budgets.py
+  python3 scripts/test-verify-ios-intake-budgets.py
+  python3 scripts/test-verify-android-byte-boundaries.py
+  python3 scripts/test-verify-ios-byte-boundaries.py
   cargo fmt --all -- --check
   cargo test --locked -p seal-mobile
   cargo test --locked -p seal-core --features native-vault

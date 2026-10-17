@@ -67,6 +67,10 @@ final class AppFlowUITests: XCTestCase {
   private var isIOSIntakeBudgetTest: Bool {
     name.contains("testIOSIntakeBudgetRecovery")
   }
+
+  private var isIOSByteBoundaryTest: Bool {
+    name.contains("testIOSByteBoundaryRecovery")
+  }
   private var iosSigningFaultCase: String? {
     if name.contains("testIOSSigningFaultCameraPermissionDenied") {
       return "camera_permission_denied"
@@ -380,6 +384,9 @@ final class AppFlowUITests: XCTestCase {
     }
     if isIOSIntakeBudgetTest {
       app.launchArguments += ["--seal-ios-intake-budget-e2e"]
+    }
+    if isIOSByteBoundaryTest {
+      app.launchArguments += ["--seal-ios-byte-boundaries-e2e"]
     }
     if let iosSigningFaultCase {
       let valid = [
@@ -814,6 +821,39 @@ final class AppFlowUITests: XCTestCase {
       tap("Scan request")
       if index == 0 { allowCameraIfPrompted() }
       wait("This request exceeds the supported limits. Return to Vizor to prepare a new request.")
+      tap("Try again")
+      authenticate("Allow", timeout: 30)
+      wait("Review migration")
+      tap("Cancel request")
+      waitForLockedHome()
+    }
+  }
+
+  func testIOSByteBoundaryRecovery() throws {
+    XCTAssertTrue(isIOSByteBoundaryTest)
+    tap("Create a wallet")
+    for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] {
+      tap(label)
+    }
+    tap("Check device protection")
+    tap("Inspect protection")
+    restoreFixture()
+
+    tap("Scan request")
+    allowCameraIfPrompted()
+    authenticate("Allow", timeout: 30)
+    wait("Review migration")
+    tap("Cancel request")
+    waitForLockedHome()
+
+    let failureMessages = [
+      "This request exceeds the supported limits. Return to Vizor to prepare a new request.",
+      "The request could not be verified. Try scanning again.",
+      "This request exceeds the supported limits. Return to Vizor to prepare a new request.",
+    ]
+    for message in failureMessages {
+      tap("Scan request")
+      wait(message)
       tap("Try again")
       authenticate("Allow", timeout: 30)
       wait("Review migration")
