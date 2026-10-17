@@ -413,15 +413,16 @@ final class NativeBridge {
   func requestCameraPermission(reply: @escaping (Bool) -> Void) {
     precondition(Thread.isMainThread)
     guard canRequestCameraPermission else { reply(false); return }
+    let status = AVCaptureDevice.authorizationStatus(for: .video)
     do {
       try cameraPermission.request({ completed in
-        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        switch status {
         case .authorized: completed(true)
         case .notDetermined: AVCaptureDevice.requestAccess(for: .video, completionHandler: completed)
         case .denied, .restricted: completed(false)
         @unknown default: completed(false)
         }
-      }, reply: reply)
+      }, waitForForegroundReturn: status == .notDetermined, reply: reply)
     } catch { reply(false) }
   }
 
@@ -557,6 +558,7 @@ final class NativeBridge {
   }
 
   func willResignActive() {
+    cameraPermission.willResignActive()
     lifecycleGate.didBecomeInactive()
     let qrRevoked = qrPresentation?.revokeAll() == true
     #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
@@ -583,6 +585,7 @@ final class NativeBridge {
   func didBecomeActive() {
     lifecycleGate.didBecomeActive()
     vault.didBecomeActive()
+    cameraPermission.didBecomeActive()
   }
 
   func revokeAccountDisplay(cancelPending: Bool) {

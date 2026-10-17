@@ -106,6 +106,86 @@ final class NativeWorkTests: XCTestCase {
       let removal = try gate.reserveRemoval(); removal.close()
     }
   }
+  func testFirstPermissionCallbackBeforeInactivityWaitsForForegroundReturn() {
+    onMain {
+      let gate = IOSVaultStorageGate(), permission = IOSCameraPermissionOwner(gate: gate)
+      var callback: ((Bool) -> Void)?, results: [Bool] = []
+      try permission.request({ callback = $0 }, waitForForegroundReturn: true,
+        reply: { results.append($0) })
+      callback?(true)
+      XCTAssertTrue(results.isEmpty)
+      XCTAssertTrue(permission.isPending)
+      fails(.busy) { _ = try gate.reserveOwner() }
+      permission.didBecomeActive()
+      XCTAssertTrue(results.isEmpty)
+      permission.willResignActive()
+      XCTAssertTrue(results.isEmpty)
+      permission.didBecomeActive()
+      XCTAssertEqual(results, [true]); XCTAssertFalse(permission.isPending)
+      callback?(false); permission.didBecomeActive()
+      XCTAssertEqual(results, [true])
+      let removal = try gate.reserveRemoval(); removal.close()
+    }
+  }
+  func testFirstPermissionForegroundReturnBeforeCallbackStillWaitsForOs() {
+    onMain {
+      for granted in [false, true] {
+        let gate = IOSVaultStorageGate(), permission = IOSCameraPermissionOwner(gate: gate)
+        var callback: ((Bool) -> Void)?, results: [Bool] = []
+        try permission.request({ callback = $0 }, waitForForegroundReturn: true,
+          reply: { results.append($0) })
+        permission.willResignActive(); permission.didBecomeActive()
+        XCTAssertTrue(results.isEmpty); XCTAssertTrue(permission.isPending)
+        fails(.busy) { _ = try gate.reserveRemoval() }
+        callback?(granted)
+        XCTAssertEqual(results, [granted]); XCTAssertFalse(permission.isPending)
+        let removal = try gate.reserveRemoval(); removal.close()
+      }
+    }
+  }
+  func testFirstPermissionCallbackDuringInactivityWaitsForActive() {
+    onMain {
+      let gate = IOSVaultStorageGate(), permission = IOSCameraPermissionOwner(gate: gate)
+      var callback: ((Bool) -> Void)?, results: [Bool] = []
+      try permission.request({ callback = $0 }, waitForForegroundReturn: true,
+        reply: { results.append($0) })
+      permission.willResignActive(); callback?(true)
+      XCTAssertTrue(results.isEmpty); XCTAssertTrue(permission.isPending)
+      fails(.busy) { _ = try gate.reserveRemoval() }
+      permission.didBecomeActive()
+      XCTAssertEqual(results, [true]); XCTAssertFalse(permission.isPending)
+      let removal = try gate.reserveRemoval(); removal.close()
+    }
+  }
+  func testFirstPermissionBackgroundAfterCallbackNeverPublishesGrant() {
+    onMain {
+      let gate = IOSVaultStorageGate(), permission = IOSCameraPermissionOwner(gate: gate)
+      var callback: ((Bool) -> Void)?, results: [Bool] = []
+      try permission.request({ callback = $0 }, waitForForegroundReturn: true,
+        reply: { results.append($0) })
+      callback?(true); permission.willResignActive()
+      permission.interrupt()
+      XCTAssertEqual(results, [false]); XCTAssertFalse(permission.isPending)
+      permission.didBecomeActive(); callback?(true)
+      XCTAssertEqual(results, [false])
+      let removal = try gate.reserveRemoval(); removal.close()
+    }
+  }
+  func testFirstPermissionBackgroundBeforeCallbackRetainsExclusionUntilDrain() {
+    onMain {
+      let gate = IOSVaultStorageGate(), permission = IOSCameraPermissionOwner(gate: gate)
+      var callback: ((Bool) -> Void)?, results: [Bool] = []
+      try permission.request({ callback = $0 }, waitForForegroundReturn: true,
+        reply: { results.append($0) })
+      permission.willResignActive(); permission.interrupt()
+      permission.didBecomeActive()
+      XCTAssertEqual(results, [false]); XCTAssertTrue(permission.isPending)
+      fails(.busy) { _ = try gate.reserveRemoval() }
+      callback?(true)
+      XCTAssertEqual(results, [false]); XCTAssertFalse(permission.isPending)
+      let removal = try gate.reserveRemoval(); removal.close()
+    }
+  }
   func testPermissionSynchronousAndDuplicateCallbackCannotReleaseDuringReply() {
     onMain {
       let gate = IOSVaultStorageGate(), permission = IOSCameraPermissionOwner(gate: gate)

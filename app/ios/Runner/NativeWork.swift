@@ -95,26 +95,44 @@ final class IOSCameraPermissionOwner {
     var reply: ((Bool) -> Void)?
     var interrupted = false
     var finished = false
-    init(owner: IOSVaultStorageGate.Owner, use: IOSVaultStorageGate.Use, reply: @escaping (Bool) -> Void) {
-      self.owner = owner; self.use = use; self.reply = reply
+    let waitForForegroundReturn: Bool
+    var sawInactive = false
+    var returnedToForeground = false
+    var granted: Bool?
+    init(owner: IOSVaultStorageGate.Owner, use: IOSVaultStorageGate.Use,
+         waitForForegroundReturn: Bool, reply: @escaping (Bool) -> Void) {
+      self.owner = owner; self.use = use; self.waitForForegroundReturn = waitForForegroundReturn; self.reply = reply
     }
   }
   private let gate: IOSVaultStorageGate
   private var current: Request?
   init(gate: IOSVaultStorageGate) { self.gate = gate }
   var isPending: Bool { current != nil }
-  func request(_ osRequest: (@escaping (Bool) -> Void) -> Void, reply: @escaping (Bool) -> Void) throws {
+  func request(_ osRequest: (@escaping (Bool) -> Void) -> Void,
+               waitForForegroundReturn: Bool = false, reply: @escaping (Bool) -> Void) throws {
     precondition(Thread.isMainThread)
     guard current == nil else { throw IOSVaultFailure.busy }
     let owner = try gate.reserveOwner()
     let use: IOSVaultStorageGate.Use
     do { use = try owner.acquireUse() } catch { owner.close(); throw error }
-    let request = Request(owner: owner, use: use, reply: reply)
+    let request = Request(owner: owner, use: use, waitForForegroundReturn: waitForForegroundReturn, reply: reply)
     current = request
     osRequest { granted in
-      if Thread.isMainThread { self.finish(request, granted: granted) }
-      else { DispatchQueue.main.async { self.finish(request, granted: granted) } }
+      if Thread.isMainThread { self.receive(request, granted: granted) }
+      else { DispatchQueue.main.async { self.receive(request, granted: granted) } }
     }
+  }
+  func willResignActive() {
+    precondition(Thread.isMainThread)
+    guard let current, current.waitForForegroundReturn, !current.interrupted else { return }
+    current.sawInactive = true
+    current.returnedToForeground = false
+  }
+  func didBecomeActive() {
+    precondition(Thread.isMainThread)
+    guard let current, current.sawInactive, !current.interrupted else { return }
+    current.returnedToForeground = true
+    finishIfReady(current)
   }
   func interrupt() {
     precondition(Thread.isMainThread)
@@ -123,10 +141,20 @@ final class IOSCameraPermissionOwner {
     let reply = current.reply; current.reply = nil
     reply?(false)
     // The OS callback can still be outstanding. Keep both root and use.
+    finishIfReady(current)
   }
-  private func finish(_ request: Request, granted: Bool) {
+  private func receive(_ request: Request, granted: Bool) {
     precondition(Thread.isMainThread)
-    guard current === request, !request.finished else { return }
+    guard current === request, !request.finished, request.granted == nil else { return }
+    request.granted = granted
+    finishIfReady(request)
+  }
+  private func finishIfReady(_ request: Request) {
+    precondition(Thread.isMainThread)
+    guard current === request, !request.finished, let granted = request.granted else { return }
+    // A first-use OS callback can arrive before the prompt's inactive/active
+    // callbacks. Keep the keyless exclusion until that foreground return.
+    guard request.interrupted || !request.waitForForegroundReturn || request.returnedToForeground else { return }
     request.finished = true
     let reply = request.reply; request.reply = nil
     reply?(granted && !request.interrupted && request.use.isCurrent)

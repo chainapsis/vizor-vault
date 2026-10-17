@@ -15,6 +15,8 @@ The local HTML display embeds all generated SVGs and cycles primary fragments ev
 
 On the prototype, select **Scan QR request**. Camera permission is requested before creating a scan session. An OS permission prompt may temporarily make the app inactive. The UI stays covered and waits for an active app before creating a native scan; no request session exists during the prompt. Actual background/hidden/detached transitions discard this intent. An interrupted scan is never automatically resumed. The local fixture-load action remains available for development without a camera.
 
+On iOS, a first-use permission callback can precede the prompt's scene inactivity. The native permission owner retains its keyless exclusion until both the OS result and the observed inactive-to-active return arrive, in either order. Already-authorized access returns immediately. Actual background cancels the intent and retains exclusion only until an outstanding OS callback drains; it never starts or restores a scan.
+
 The camera preview and raw image/QR decoding stay native. Only a bounded native progress/review/error response crosses into Flutter. Flutter never receives raw frames or fragments. The offline app does not sync, contact RPC, prove, finalize or broadcast.
 
 ## Native scan contract
