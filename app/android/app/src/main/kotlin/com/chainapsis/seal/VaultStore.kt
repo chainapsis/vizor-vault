@@ -24,6 +24,7 @@ import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
 
 private const val MAX_SHARED_SPEND_RESPONSE_BYTES = 64 * 1024
+private const val MAX_TRANSPARENT_OPERATION_RESPONSE_BYTES = 8 * 1024
 
 internal class VaultWrappingKey(val key: SecretKey, val observation: VaultKeyObservation)
 
@@ -500,6 +501,10 @@ internal interface VaultNativeAccess {
     fun revealPhrase(handle: ByteArray, payload: ByteArray): ByteArray
     fun spendReview(handle: ByteArray, payload: ByteBuffer): ByteArray
     fun spendFinish(lease: ByteArray, payload: ByteBuffer): ByteArray
+    fun linkedTexReview(handle: ByteArray, payload: ByteBuffer): ByteArray
+    fun linkedTexFinish(lease: ByteArray, payload: ByteBuffer): ByteArray
+    fun transparentOperationReview(handle: ByteArray, payload: ByteBuffer): ByteArray
+    fun transparentOperationFinish(lease: ByteArray, payload: ByteBuffer): ByteArray
     fun cancelHandle(handle: ByteArray): Int
     fun finish(lease: ByteArray, payload: ByteArray): ByteArray
 }
@@ -521,6 +526,12 @@ private object DirectVaultNativeAccess : VaultNativeAccess {
     override fun revealPhrase(handle: ByteArray, payload: ByteArray) = NativeBridge.revealVaultPhrase(handle, payload)
     override fun spendReview(handle: ByteArray, payload: ByteBuffer) = NativeBridge.vaultSpendReview(handle, payload)
     override fun spendFinish(lease: ByteArray, payload: ByteBuffer) = NativeBridge.vaultSpendFinish(lease, payload)
+    override fun linkedTexReview(handle: ByteArray, payload: ByteBuffer) = NativeBridge.vaultLinkedTexReview(handle, payload)
+    override fun linkedTexFinish(lease: ByteArray, payload: ByteBuffer) = NativeBridge.vaultLinkedTexFinish(lease, payload)
+    override fun transparentOperationReview(handle: ByteArray, payload: ByteBuffer) =
+        NativeBridge.vaultTransparentOperationReview(handle, payload)
+    override fun transparentOperationFinish(lease: ByteArray, payload: ByteBuffer) =
+        NativeBridge.vaultTransparentOperationFinish(lease, payload)
     override fun cancelHandle(handle: ByteArray) = NativeBridge.cancelNativeHandle(handle)
     override fun finish(lease: ByteArray, payload: ByteArray) = NativeBridge.finishNativeOperation(lease, payload)
 }
@@ -704,6 +715,10 @@ internal class AndroidVaultStore(
         INDEPENDENT_BATCH_REVIEW_SCAN,
         SHARED_SPEND_REVIEW,
         SHARED_SPEND_SIGN,
+        LINKED_TEX_REVIEW,
+        LINKED_TEX_SIGN,
+        TRANSPARENT_OPERATION_REVIEW,
+        TRANSPARENT_OPERATION_SIGN,
         SIGN,
         ADDRESS_VERIFY,
         PHRASE_REVEAL,
@@ -745,6 +760,26 @@ internal class AndroidVaultStore(
     fun prepareSharedSpendSigning(lease: ByteArray): Read {
         if (lease.size != 32 || lease.all { it == 0.toByte() }) throw VaultFailure(VaultFailureCode.NATIVE)
         return prepareRead(ReadPurpose.SHARED_SPEND_SIGN, lease)
+    }
+
+    fun prepareLinkedTexReview(handle: ByteArray): Read {
+        if (handle.size != 32 || handle.all { it == 0.toByte() }) throw VaultFailure(VaultFailureCode.NATIVE)
+        return prepareRead(ReadPurpose.LINKED_TEX_REVIEW, handle)
+    }
+
+    fun prepareLinkedTexSigning(lease: ByteArray): Read {
+        if (lease.size != 32 || lease.all { it == 0.toByte() }) throw VaultFailure(VaultFailureCode.NATIVE)
+        return prepareRead(ReadPurpose.LINKED_TEX_SIGN, lease)
+    }
+
+    fun prepareTransparentOperationReview(handle: ByteArray): Read {
+        if (handle.size != 32 || handle.all { it == 0.toByte() }) throw VaultFailure(VaultFailureCode.NATIVE)
+        return prepareRead(ReadPurpose.TRANSPARENT_OPERATION_REVIEW, handle)
+    }
+
+    fun prepareTransparentOperationSigning(lease: ByteArray): Read {
+        if (lease.size != 32 || lease.all { it == 0.toByte() }) throw VaultFailure(VaultFailureCode.NATIVE)
+        return prepareRead(ReadPurpose.TRANSPARENT_OPERATION_SIGN, lease)
     }
 
     private fun prepareRead(purpose: ReadPurpose, lease: ByteArray? = null,
@@ -842,6 +877,24 @@ internal class AndroidVaultStore(
                             nativePayload(
                                 native.spendFinish(lease!!, it),
                                 maximumSize = MAX_SHARED_SPEND_RESPONSE_BYTES,
+                            )
+                        }
+                        ReadPurpose.LINKED_TEX_REVIEW -> directSpendPayload(payload) {
+                            nativePayload(native.linkedTexReview(lease!!, it), maximumSize = 128 * 1024)
+                        }
+                        ReadPurpose.LINKED_TEX_SIGN -> directSpendPayload(payload) {
+                            nativePayload(
+                                native.linkedTexFinish(lease!!, it),
+                                maximumSize = MAX_SHARED_SPEND_RESPONSE_BYTES,
+                            )
+                        }
+                        ReadPurpose.TRANSPARENT_OPERATION_REVIEW -> directSpendPayload(payload) {
+                            nativePayload(native.transparentOperationReview(lease!!, it), maximumSize = 128 * 1024)
+                        }
+                        ReadPurpose.TRANSPARENT_OPERATION_SIGN -> directSpendPayload(payload) {
+                            nativePayload(
+                                native.transparentOperationFinish(lease!!, it),
+                                maximumSize = MAX_TRANSPARENT_OPERATION_RESPONSE_BYTES,
                             )
                         }
                         ReadPurpose.ADDRESS_VERIFY -> {

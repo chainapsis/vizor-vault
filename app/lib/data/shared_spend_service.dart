@@ -3,15 +3,18 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 
 import 'custody_fault.dart';
+import 'linked_tex_review.dart';
 import 'native_service.dart';
 import 'native_spend_review.dart';
 import 'privacy_events.dart';
 import 'qr_frame.dart';
+import 'spend_review.dart';
+import 'transparent_operation_review.dart';
 
 const _maximumReviewJsonBytes = 128 * 1024;
-// Current native phase grants are scan 120s, review 300s, authorization 120s,
-// and response 120s (Phase ABI 84c58fd). A future QR budget needs a new frozen
-// contract rather than silently widening this parser.
+// Ordinary native phases grant at most 300s. Linked TEX keeps one 120s native
+// lifetime across review, authorization and response. A future QR budget needs
+// a new frozen contract rather than silently widening this parser.
 const _maximumRemainingMs = 300000;
 const _bindingKeys = {
   'handle',
@@ -21,6 +24,18 @@ const _bindingKeys = {
   'reviewHash',
   'effectHash',
   'shieldedSighash',
+};
+const _linkedTexBindingKeys = {
+  'profile',
+  'handle',
+  'linkedDigest',
+  'reviewHash',
+};
+const _transparentOperationBindingKeys = {
+  'profile',
+  'handle',
+  'operationDigest',
+  'reviewHash',
 };
 const _stableErrorCodes = {
   'inactive',
@@ -45,7 +60,15 @@ const _stableErrorCodes = {
   'resource_limit',
 };
 
-final class SharedSpendBinding {
+sealed class SharedRequestBinding {
+  const SharedRequestBinding();
+
+  String get handle;
+  String get reviewHash;
+  Map<String, String> toChannelValue();
+}
+
+final class SharedSpendBinding extends SharedRequestBinding {
   factory SharedSpendBinding.fromNative(Object? value) {
     try {
       final map = _exactMap(value, _bindingKeys);
@@ -89,15 +112,18 @@ final class SharedSpendBinding {
     required this.identity,
   });
 
+  @override
   final String handle;
   final String requestId;
   final String requestDigest;
   final String accountCommitment;
+  @override
   final String reviewHash;
   final String effectHash;
   final String shieldedSighash;
   final NativeSpendReviewIdentity identity;
 
+  @override
   Map<String, String> toChannelValue() => {
     'handle': handle,
     'requestId': requestId,
@@ -106,6 +132,82 @@ final class SharedSpendBinding {
     'reviewHash': reviewHash,
     'effectHash': effectHash,
     'shieldedSighash': shieldedSighash,
+  };
+}
+
+final class SharedLinkedTexBinding extends SharedRequestBinding {
+  factory SharedLinkedTexBinding.fromNative(Object? value) {
+    try {
+      final map = _exactMap(value, _linkedTexBindingKeys);
+      if (map['profile'] != LinkedTexReview.profileName) {
+        throw const FormatException();
+      }
+      return SharedLinkedTexBinding._(
+        handle: _hex64(map['handle']),
+        linkedDigest: _hex64(map['linkedDigest']),
+        reviewHash: _hex64(map['reviewHash']),
+      );
+    } catch (_) {
+      throw const NativeFailure('invalid_shared_linked_tex_binding');
+    }
+  }
+
+  const SharedLinkedTexBinding._({
+    required this.handle,
+    required this.linkedDigest,
+    required this.reviewHash,
+  });
+
+  @override
+  final String handle;
+  final String linkedDigest;
+  @override
+  final String reviewHash;
+
+  @override
+  Map<String, String> toChannelValue() => {
+    'profile': LinkedTexReview.profileName,
+    'handle': handle,
+    'linkedDigest': linkedDigest,
+    'reviewHash': reviewHash,
+  };
+}
+
+final class SharedTransparentOperationBinding extends SharedRequestBinding {
+  factory SharedTransparentOperationBinding.fromNative(Object? value) {
+    try {
+      final map = _exactMap(value, _transparentOperationBindingKeys);
+      if (map['profile'] != TransparentOperationReview.profileName) {
+        throw const FormatException();
+      }
+      return SharedTransparentOperationBinding._(
+        handle: _hex64(map['handle']),
+        operationDigest: _hex64(map['operationDigest']),
+        reviewHash: _hex64(map['reviewHash']),
+      );
+    } catch (_) {
+      throw const NativeFailure('invalid_shared_transparent_operation_binding');
+    }
+  }
+
+  const SharedTransparentOperationBinding._({
+    required this.handle,
+    required this.operationDigest,
+    required this.reviewHash,
+  });
+
+  @override
+  final String handle;
+  final String operationDigest;
+  @override
+  final String reviewHash;
+
+  @override
+  Map<String, String> toChannelValue() => {
+    'profile': TransparentOperationReview.profileName,
+    'handle': handle,
+    'operationDigest': operationDigest,
+    'reviewHash': reviewHash,
   };
 }
 
@@ -210,16 +312,75 @@ final class SharedSpendScanReady extends SharedSpendEvent {
   final int remainingMs;
 }
 
-final class SharedSpendReviewReady extends SharedSpendEvent {
+sealed class SharedReviewReady extends SharedSpendEvent {
+  const SharedReviewReady(super.id);
+
+  SharedRequestBinding get binding;
+  int get remainingMs;
+  SpendNetwork get network;
+  String get accountCommitmentHex;
+}
+
+final class SharedSpendReviewReady extends SharedReviewReady {
   const SharedSpendReviewReady._(
     super.id, {
     required this.binding,
     required this.review,
     required this.remainingMs,
   });
+  @override
   final SharedSpendBinding binding;
   final NativeSpendReview review;
+  @override
   final int remainingMs;
+
+  @override
+  SpendNetwork get network => review.review.network;
+
+  @override
+  String get accountCommitmentHex => binding.accountCommitment;
+}
+
+final class SharedLinkedTexReviewReady extends SharedReviewReady {
+  const SharedLinkedTexReviewReady._(
+    super.id, {
+    required this.binding,
+    required this.review,
+    required this.remainingMs,
+  });
+
+  @override
+  final SharedLinkedTexBinding binding;
+  final LinkedTexReview review;
+  @override
+  final int remainingMs;
+
+  @override
+  SpendNetwork get network => review.network;
+
+  @override
+  String get accountCommitmentHex => review.accountCommitmentHex;
+}
+
+final class SharedTransparentOperationReviewReady extends SharedReviewReady {
+  const SharedTransparentOperationReviewReady._(
+    super.id, {
+    required this.binding,
+    required this.review,
+    required this.remainingMs,
+  });
+
+  @override
+  final SharedTransparentOperationBinding binding;
+  final TransparentOperationReview review;
+  @override
+  final int remainingMs;
+
+  @override
+  SpendNetwork get network => review.network;
+
+  @override
+  String get accountCommitmentHex => review.accountCommitmentHex;
 }
 
 final class SharedSpendRevoked extends SharedSpendEvent {
@@ -236,7 +397,7 @@ abstract interface class SharedSpendService {
   Stream<SharedSpendEvent> get events;
   Future<SharedSpendScanSession> start(String id);
   Future<void> acknowledgeScanHidden(String id);
-  Future<SharedSpendResponse> finish(String id, SharedSpendBinding binding);
+  Future<SharedSpendResponse> finish(String id, SharedRequestBinding binding);
   Future<SharedSpendResponseFrame> responseFrame(
     String id,
     SharedSpendResponse response,
@@ -310,7 +471,7 @@ final class PlatformSharedSpendService implements SharedSpendService {
   @override
   Future<SharedSpendResponse> finish(
     String id,
-    SharedSpendBinding binding,
+    SharedRequestBinding binding,
   ) async {
     _requireId(id, 'invalid_shared_spend_response');
     final value = await _invoke('finishSharedSpend', {
@@ -328,13 +489,14 @@ final class PlatformSharedSpendService implements SharedSpendService {
       'remainingMs',
     }, 'invalid_shared_spend_response');
     final frameCount = reply['frameCount'];
+    const maximumFrames = 12;
     if (reply['version'] is! int ||
         reply['version'] != 1 ||
         reply['id'] != id ||
         reply['phase'] != 'response' ||
         frameCount is! int ||
         frameCount < 1 ||
-        frameCount > 12) {
+        frameCount > maximumFrames) {
       throw const NativeFailure('invalid_shared_spend_response');
     }
     return SharedSpendResponse._(
@@ -507,13 +669,40 @@ SharedSpendScanReady _scanReady(String id, Object? value) {
   );
 }
 
-SharedSpendReviewReady _reviewReady(String id, Object? value) {
-  final result = _exactMap(value, const {'binding', 'review', 'remainingMs'});
-  final binding = SharedSpendBinding.fromNative(result['binding']);
+SharedReviewReady _reviewReady(String id, Object? value) {
+  if (value is! Map) throw const FormatException();
+  final profile = value['profile'];
+  final result = switch (profile) {
+    LinkedTexReview.profileName || TransparentOperationReview.profileName =>
+      _exactMap(value, const {'profile', 'binding', 'review', 'remainingMs'}),
+    null => _exactMap(value, const {'binding', 'review', 'remainingMs'}),
+    _ => throw const FormatException(),
+  };
   final source = jsonEncode(result['review']);
   if (utf8.encode(source).length > _maximumReviewJsonBytes) {
     throw const FormatException();
   }
+  if (profile == LinkedTexReview.profileName) {
+    final binding = SharedLinkedTexBinding.fromNative(result['binding']);
+    return SharedLinkedTexReviewReady._(
+      id,
+      binding: binding,
+      review: LinkedTexReview.fromNative(result['review']),
+      remainingMs: _remaining(result['remainingMs']),
+    );
+  }
+  if (profile == TransparentOperationReview.profileName) {
+    final binding = SharedTransparentOperationBinding.fromNative(
+      result['binding'],
+    );
+    return SharedTransparentOperationReviewReady._(
+      id,
+      binding: binding,
+      review: TransparentOperationReview.fromNative(result['review']),
+      remainingMs: _remaining(result['remainingMs']),
+    );
+  }
+  final binding = SharedSpendBinding.fromNative(result['binding']);
   return SharedSpendReviewReady._(
     id,
     binding: binding,

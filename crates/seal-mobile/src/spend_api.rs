@@ -32,17 +32,20 @@ pub(super) struct SpendScanningSession {
 pub(super) struct SpendPreflightSession {
     pub(super) handle: [u8; HANDLE_BYTES],
     pub(super) opened_at: Instant,
-    request: SpendPreflightRequest,
+    pub(super) request: SpendPreflightRequest,
 }
 
-enum SpendPreflightRequest {
+pub(super) enum SpendPreflightRequest {
     Legacy(PreflightedSpendV2),
     Context(PreflightedContextSpendV2),
+    LinkedTex(Box<seal_core::linked_tex::PreflightedLinkedTexRequest>),
+    TransparentOperation(Box<seal_core::transparent_operation::PreflightedTransparentOperation>),
 }
 
 pub(super) struct SpendClaimSession {
     pub(super) handle: [u8; HANDLE_BYTES],
     pub(super) opened_at: Instant,
+    pub(super) profile: u32,
 }
 
 pub(super) struct SpendReviewSession {
@@ -234,7 +237,7 @@ pub(super) fn is_expired(state: &SessionState, now: Instant) -> bool {
     now.saturating_duration_since(opened_at) >= timeout
 }
 
-fn phase_snapshot(
+pub(super) fn phase_snapshot(
     state: &SessionState,
     token: &[u8; HANDLE_BYTES],
     now: Instant,
@@ -267,7 +270,7 @@ fn phase_snapshot(
         SessionState::SpendResponded(value) => {
             (&*value.lease == token, 8, value.opened_at, RESPONSE_TIMEOUT)
         }
-        _ => return None,
+        _ => return native_api::linked_tex_phase_snapshot(state, token, now),
     };
     if !matches {
         return None;
@@ -284,7 +287,7 @@ pub extern "C" fn seal_spend_phase(token: SealNativeToken) -> SealSpendPhaseResu
     catch_unwind(AssertUnwindSafe(|| {
         native_api::with_owner(|owner| {
             let now = Instant::now();
-            if is_expired(&owner.state, now) {
+            if owner.is_expired(now) {
                 owner.state = SessionState::Idle;
                 return SealSpendPhaseResult {
                     status: SealNativeStatus::Expired,
@@ -817,6 +820,23 @@ fn scan_transport_failure(error: seal_protocol::Error) -> SealNativeStatus {
     }
 }
 
+pub(super) fn transparent_operation_resource_failure(
+    error: &seal_core::transparent_operation::OperationError,
+) -> Option<SealNativeStatus> {
+    use seal_core::{spend_v2::SpendError as S, transparent_operation::OperationError as O};
+    match error {
+        O::Validation(
+            S::ResourceBytes(_)
+            | S::ResourceCollections
+            | S::ResourceActions
+            | S::ResourceSignatures
+            | S::ResourceReviewItems
+            | S::ResourceReviewBytes,
+        ) => Some(SealNativeStatus::ResourceLimit),
+        _ => None,
+    }
+}
+
 fn scan_preflight_failure(error: seal_core::spend_v2::SpendError) -> SealNativeStatus {
     use seal_core::spend_v2::SpendError as E;
     match error {
@@ -908,6 +928,36 @@ pub unsafe extern "C" fn seal_spend_scan_frame(
                     });
                     Ok((SealNativeStatus::Ok, 0, 0))
                 }
+                Ok(ReceiveStatus::Complete(Message::LinkedTexRequest(request))) => {
+                    let request = seal_core::linked_tex::preflight_linked_tex_request(
+                        Policy::nu6_3(SIGNER_NETWORK),
+                        *request,
+                    )
+                    .map_err(|_| SealNativeStatus::InvalidInput)?;
+                    owner.state = SessionState::SpendAwaitingCameraStop(SpendPreflightSession {
+                        handle: handle.bytes,
+                        opened_at: now,
+                        request: SpendPreflightRequest::LinkedTex(Box::new(request)),
+                    });
+                    Ok((SealNativeStatus::Ok, 0, 0))
+                }
+                Ok(ReceiveStatus::Complete(Message::TransparentOperationRequest(request))) => {
+                    let request =
+                        seal_core::transparent_operation::preflight_transparent_operation(
+                            SpendPolicyV2::provisional(SIGNER_NETWORK),
+                            *request,
+                        )
+                        .map_err(|error| {
+                            transparent_operation_resource_failure(&error)
+                                .unwrap_or(SealNativeStatus::InvalidInput)
+                        })?;
+                    owner.state = SessionState::SpendAwaitingCameraStop(SpendPreflightSession {
+                        handle: handle.bytes,
+                        opened_at: now,
+                        request: SpendPreflightRequest::TransparentOperation(Box::new(request)),
+                    });
+                    Ok((SealNativeStatus::Ok, 0, 0))
+                }
                 Ok(ReceiveStatus::Complete(_)) => Err(SealNativeStatus::InvalidInput),
                 Err(error) => Err(scan_transport_failure(error)),
             }
@@ -970,11 +1020,18 @@ fn validate_review(
         if value.handle != handle.bytes {
             return Err(SealNativeStatus::InvalidHandle);
         }
+        if matches!(
+            value.request,
+            SpendPreflightRequest::LinkedTex(_) | SpendPreflightRequest::TransparentOperation(_)
+        ) {
+            return Err(SealNativeStatus::BindingMismatch);
+        }
         let SessionState::SpendAwaitingReview(value) = std::mem::replace(
             &mut owner.state,
             SessionState::SpendReviewAuthenticating(SpendClaimSession {
                 handle: handle.bytes,
                 opened_at: now,
+                profile: 1,
             }),
         ) else {
             unreachable!()
@@ -997,6 +1054,8 @@ fn validate_review(
                     .map_err(|_| SealNativeStatus::SigningFailed)
             })
         }
+        SpendPreflightRequest::LinkedTex(_) => Err(SealNativeStatus::BindingMismatch),
+        SpendPreflightRequest::TransparentOperation(_) => Err(SealNativeStatus::BindingMismatch),
     });
     let validated = match result {
         Ok(value) => value,
@@ -1462,6 +1521,28 @@ mod tests {
     }
 
     #[test]
+    fn transparent_operation_typed_resource_errors_map_without_string_matching() {
+        use seal_core::{spend_v2::SpendError, transparent_operation::OperationError};
+        for error in [
+            SpendError::ResourceBytes("measured".to_owned()),
+            SpendError::ResourceCollections,
+            SpendError::ResourceActions,
+            SpendError::ResourceSignatures,
+            SpendError::ResourceReviewItems,
+            SpendError::ResourceReviewBytes,
+        ] {
+            assert_eq!(
+                transparent_operation_resource_failure(&OperationError::Validation(error)),
+                Some(SealNativeStatus::ResourceLimit)
+            );
+        }
+        assert_eq!(
+            transparent_operation_resource_failure(&OperationError::Topology("shape")),
+            None
+        );
+    }
+
+    #[test]
     fn scan_resource_failure_clears_only_the_matching_owner_and_allows_recovery() {
         let _process_owner = lock_process_owner_for_test();
         let frames = encode_ur_fragments(&Message::SigningRequest(request())).unwrap();
@@ -1659,6 +1740,37 @@ mod tests {
         }
         assert_eq!(seal_spend_abort(approved.lease), SealNativeStatus::Ok);
         response
+    }
+
+    #[test]
+    fn shared_spend_scan_excludes_the_closed_linked_tex_scan_owner() {
+        let now = Instant::now();
+        let handle = [0xa7; HANDLE_BYTES];
+        let mut owner = SessionOwner {
+            state: SessionState::SpendScanning(SpendScanningSession {
+                handle,
+                opened_at: now,
+                reassembler: UrReassembler::new(),
+            }),
+        };
+        let (account, extension) = vault_material().into_linked_tex_review_context().unwrap();
+        assert!(matches!(
+            owner.scan_begin_linked_tex(account, extension, now),
+            Err(StableError::SessionPending)
+        ));
+        assert_eq!(owner.active_handle(), Some(handle));
+        owner.cancel_handle(handle, now).unwrap();
+        let (account, extension) = vault_material().into_linked_tex_review_context().unwrap();
+        let linked = owner
+            .scan_begin_linked_tex(account, extension, now)
+            .unwrap();
+        assert!(matches!(owner.state, SessionState::Scanning(_)));
+        assert!(matches!(
+            owner.cancel_handle(handle, now),
+            Err(StableError::InvalidHandle)
+        ));
+        assert_eq!(owner.active_handle(), Some(linked));
+        owner.cancel_handle(linked, now).unwrap();
     }
 
     #[test]
@@ -1884,6 +1996,7 @@ mod tests {
             historical.seed_fingerprint
         );
         assert!(envelope.review_context.is_some());
+        assert!(envelope.transparent_context.is_some());
         assert!(display::account_display(&hex::encode(&bytes)).is_err());
         let rendered = unsafe { seal_vault_render_pairing_context(bytes.as_ptr(), bytes.len()) };
         assert_eq!(rendered.status, SealNativeStatus::Ok);
@@ -1892,10 +2005,9 @@ mod tests {
         };
         let display_json: Value = serde_json::from_slice(&display).unwrap();
         assert_eq!(display_json["kind"], "account");
-        assert_eq!(
-            display_json["accountCommitment"].as_str().unwrap().len(),
-            64
-        );
+        assert!(display_json.get("accountCommitment").is_none());
+        assert!(display_json.get("seedFingerprint").is_none());
+        assert!(display_json.get("transparentAccountPubkey").is_none());
         unsafe {
             seal_mobile_free(rendered.display);
             seal_mobile_free(exported.response);
@@ -1908,10 +2020,10 @@ mod tests {
 
     #[test]
     fn foreign_account_producer_fixtures_fail_at_protected_context_review() {
+        let _global = crate::global_c_abi_test_guard();
         if SIGNER_NETWORK == NetworkId::Mainnet {
             return;
         }
-        let _process_owner = lock_process_owner_for_test();
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../fixtures/producer-contract");
         for name in ["maximum-no-change", "v5-orchard-to-sapling"] {
@@ -2178,6 +2290,7 @@ mod tests {
 
     #[test]
     fn adapter_reviews_the_delivered_single_transaction_shapes() {
+        let _global = crate::global_c_abi_test_guard();
         if SIGNER_NETWORK == NetworkId::Mainnet {
             // The frozen producer-contract corpus is explicitly testnet; the
             // native-vault tests above exercise the separately built mainnet path.

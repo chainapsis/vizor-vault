@@ -137,6 +137,9 @@ final class NativeBridge {
     abortLease: { [unowned self] lease in
       self.rustAdmission.transition { seal_spend_abort(lease) }
     },
+    abortLinkedLease: { [unowned self] lease in
+      self.rustAdmission.transition { seal_native_abort(lease, 1) }
+    },
     clearCamera: { [unowned self] handle in
       let close = self.rustAdmission.transition { self.cameraAdmissions.clearHandle(handle) }
       close?()
@@ -1594,7 +1597,7 @@ final class NativeBridge {
       } else { cameraAdmissions.invalidate()?() }
       return .release
     case "displayaccount":
-      guard keys == ["ok", "kind", "protocolVersion", "network", "accountIndex", "accountCommitment", "seedFingerprint", "frames"],
+      guard keys == ["ok", "kind", "protocolVersion", "network", "accountIndex", "frames"],
             value["kind"] as? String == "account", value["frames"] is [[String: Any]] else { return nil }
       return scope.priorHandle.map { .retain($0) } ?? .release
     default: return nil

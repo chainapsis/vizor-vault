@@ -69,4 +69,5 @@ pub mod transport_boundary_fixture;
 pub mod qr_fixture;
 pub mod receive_fixture;
 pub(crate) mod schema2_review;
+pub mod transparent_operation;
 pub mod vault_fixture;

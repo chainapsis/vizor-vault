@@ -52,11 +52,49 @@ final class IOSSharedSpendBinding {
   ]
 
   private let lock = NSLock()
-  private var value: SealSpendBinding
+  enum Profile: String {
+    case ordinary = "ordinary"
+    case linkedTexV1 = "linked_tex_v1"
+    case transparentOperationV1 = "transparent_operation_v1"
+
+    var usesGenericNativeLifetime: Bool { self != .ordinary }
+  }
+
+  private enum Value {
+    case ordinary(OrdinaryBox)
+    case linkedTex(LinkedTexBox)
+    case transparentOperation(TransparentOperationBox)
+  }
+
+  private final class OrdinaryBox { var value: SealSpendBinding; init(_ value: SealSpendBinding) { self.value = value } }
+  private final class LinkedTexBox {
+    var value: SealNativeLinkedTexBinding
+    init(_ value: SealNativeLinkedTexBinding) { self.value = value }
+  }
+  private final class TransparentOperationBox {
+    var value: SealNativeTransparentOperationBinding
+    init(_ value: SealNativeTransparentOperationBinding) { self.value = value }
+  }
+
+  let profile: Profile
+  private var value: Value?
   private var closed = false
 
   init(taking value: inout SealSpendBinding) {
-    self.value = value
+    profile = .ordinary
+    self.value = .ordinary(OrdinaryBox(value))
+    withUnsafeMutableBytes(of: &value) { Self.erase($0) }
+  }
+
+  init(taking value: inout SealNativeLinkedTexBinding) {
+    profile = .linkedTexV1
+    self.value = .linkedTex(LinkedTexBox(value))
+    withUnsafeMutableBytes(of: &value) { Self.erase($0) }
+  }
+
+  init(taking value: inout SealNativeTransparentOperationBinding) {
+    profile = .transparentOperationV1
+    self.value = .transparentOperation(TransparentOperationBox(value))
     withUnsafeMutableBytes(of: &value) { Self.erase($0) }
   }
 
@@ -66,23 +104,77 @@ final class IOSSharedSpendBinding {
     lock.lock()
     guard !closed else { lock.unlock(); return }
     closed = true
-    withUnsafeMutableBytes(of: &value) { Self.erase($0) }
+    let owned = value
+    value = nil
+    switch owned {
+    case .ordinary(let box): withUnsafeMutableBytes(of: &box.value) { Self.erase($0) }
+    case .linkedTex(let box): withUnsafeMutableBytes(of: &box.value) { Self.erase($0) }
+    case .transparentOperation(let box): withUnsafeMutableBytes(of: &box.value) { Self.erase($0) }
+    case nil: break
+    }
     lock.unlock()
   }
 
   func withValue<T>(_ body: (SealSpendBinding) -> T) -> T? {
     lock.lock()
     guard !closed else { lock.unlock(); return nil }
-    var copy = value
+    guard let stored = value, case .ordinary(let box) = stored else { lock.unlock(); return nil }
+    var copy = box.value
     lock.unlock()
     defer { withUnsafeMutableBytes(of: &copy) { Self.erase($0) } }
     return body(copy)
   }
 
-  func handleHex() -> String? { withValue { Self.hex($0.handle) } }
+  func withLinkedTexValue<T>(_ body: (SealNativeLinkedTexBinding) -> T) -> T? {
+    lock.lock()
+    guard !closed else { lock.unlock(); return nil }
+    guard let stored = value, case .linkedTex(let box) = stored else { lock.unlock(); return nil }
+    var copy = box.value
+    lock.unlock()
+    defer { withUnsafeMutableBytes(of: &copy) { Self.erase($0) } }
+    return body(copy)
+  }
+
+  func withTransparentOperationValue<T>(_ body: (SealNativeTransparentOperationBinding) -> T) -> T? {
+    lock.lock()
+    guard !closed else { lock.unlock(); return nil }
+    guard let stored = value, case .transparentOperation(let box) = stored else { lock.unlock(); return nil }
+    var copy = box.value
+    lock.unlock()
+    defer { withUnsafeMutableBytes(of: &copy) { Self.erase($0) } }
+    return body(copy)
+  }
+
+  func handleHex() -> String? {
+    switch profile {
+    case .ordinary: return withValue { Self.hex($0.handle) }
+    case .linkedTexV1: return withLinkedTexValue { Self.hex($0.handle) }
+    case .transparentOperationV1: return withTransparentOperationValue { Self.hex($0.handle) }
+    }
+  }
 
   func dictionary() -> [String: String]? {
-    withValue { value in
+    if profile == .linkedTexV1 {
+      return withLinkedTexValue { value in
+        [
+          "profile": Profile.linkedTexV1.rawValue,
+          "handle": Self.hex(value.handle),
+          "linkedDigest": Self.hex(value.linked_digest),
+          "reviewHash": Self.hex(value.review_hash),
+        ]
+      }
+    }
+    if profile == .transparentOperationV1 {
+      return withTransparentOperationValue { value in
+        [
+          "profile": Profile.transparentOperationV1.rawValue,
+          "handle": Self.hex(value.handle),
+          "operationDigest": Self.hex(value.operation_digest),
+          "reviewHash": Self.hex(value.review_hash),
+        ]
+      }
+    }
+    return withValue { value in
       let bytes = withUnsafeBytes(of: value) { Array($0) }
       guard bytes.count == 32 * Self.fieldNames.count else { return [:] }
       var result: [String: String] = [:]
@@ -94,10 +186,17 @@ final class IOSSharedSpendBinding {
   }
 
   func matches(_ source: Any?) -> Bool {
-    guard let source = source as? [String: Any], Set(source.keys) == Set(Self.fieldNames),
+    let names: [String]
+    switch profile {
+    case .ordinary: names = Self.fieldNames
+    case .linkedTexV1: names = ["profile", "handle", "linkedDigest", "reviewHash"]
+    case .transparentOperationV1: names = ["profile", "handle", "operationDigest", "reviewHash"]
+    }
+    guard let source = source as? [String: Any], Set(source.keys) == Set(names),
           let expected = dictionary() else { return false }
-    return Self.fieldNames.allSatisfy {
-      guard let actual = source[$0] as? String, Self.isDigest(actual) else { return false }
+    return names.allSatisfy {
+      guard let actual = source[$0] as? String else { return false }
+      if $0 != "profile", !Self.isDigest(actual) { return false }
       return actual == expected[$0]
     }
   }
@@ -116,7 +215,7 @@ final class IOSSharedSpendBinding {
     bytes.map { String(format: "%02x", $0) }.joined()
   }
 
-  private static func erase(_ bytes: UnsafeMutableRawBufferPointer) {
+  static func erase(_ bytes: UnsafeMutableRawBufferPointer) {
     _ = memset_s(bytes.baseAddress, bytes.count, 0, bytes.count)
   }
 }
@@ -163,12 +262,132 @@ final class IOSSharedSpendReview {
     self.binding = binding
   }
 
+  init?(linkedTexBytes bytes: UnsafeBufferPointer<UInt8>) {
+    let envelopeFields: Set<String> = [
+      "ok", "handle", "profile", "linkedDigest", "reviewHash", "review",
+    ]
+    let reviewFields: Set<String> = [
+      "network", "account_commitment", "expiry_height", "funding_input_zat",
+      "shielded_change_zat", "ephemeral_value_zat", "funding_fee_zat",
+      "recipient_value_zat", "payment_fee_zat", "total_debit_zat",
+      "ephemeral_index", "ephemeral_output_index", "recipient_p2pkh_hash",
+      "recipient_tex_address",
+    ]
+    guard !bytes.isEmpty, bytes.count <= Self.maximumBytes,
+          let object = try? JSONSerialization.jsonObject(with: Data(buffer: bytes)),
+          let envelope = object as? [String: Any], Set(envelope.keys) == envelopeFields,
+          Self.boolean(envelope["ok"]) == true,
+          envelope["profile"] as? String == IOSSharedSpendBinding.Profile.linkedTexV1.rawValue,
+          let handle = envelope["handle"] as? String, IOSSharedSpendBinding.isDigest(handle),
+          let linkedDigest = envelope["linkedDigest"] as? String,
+          IOSSharedSpendBinding.isDigest(linkedDigest),
+          let reviewHash = envelope["reviewHash"] as? String,
+          IOSSharedSpendBinding.isDigest(reviewHash),
+          let review = envelope["review"] as? [String: Any], Set(review.keys) == reviewFields,
+          review["network"] as? String == IOSVaultNetwork.selected.label,
+          Self.byteArray(review["account_commitment"], count: 32),
+          Self.byteArray(review["recipient_p2pkh_hash"], count: 20),
+          let address = review["recipient_tex_address"] as? String,
+          Self.validTexAddress(address, network: IOSVaultNetwork.selected),
+          ["expiry_height", "funding_input_zat", "shielded_change_zat",
+           "ephemeral_value_zat", "funding_fee_zat", "recipient_value_zat",
+           "payment_fee_zat", "total_debit_zat", "ephemeral_index",
+           "ephemeral_output_index"].allSatisfy({
+             guard let value = Self.integer(review[$0]) else { return false }
+             return value >= 0
+           })
+    else { return nil }
+    var native = SealNativeLinkedTexBinding()
+    guard Self.decode(handle, into: &native.handle),
+          Self.decode(linkedDigest, into: &native.linked_digest),
+          Self.decode(reviewHash, into: &native.review_hash) else {
+      withUnsafeMutableBytes(of: &native) { IOSSharedSpendBinding.erase($0) }
+      return nil
+    }
+    self.review = review
+    self.binding = IOSSharedSpendBinding(taking: &native)
+  }
+
+  init?(transparentOperationBytes bytes: UnsafeBufferPointer<UInt8>) {
+    let envelopeFields: Set<String> = [
+      "ok", "handle", "profile", "operationDigest", "reviewHash", "review",
+    ]
+    let reviewFields: Set<String> = [
+      "schema_version", "network", "account_commitment", "presentation_kind",
+      "amount_zat", "total_fee_zat", "total_debit_zat", "recipient",
+      "owned_internal_outputs", "transaction_count", "transactions",
+    ]
+    guard !bytes.isEmpty, bytes.count <= Self.maximumBytes,
+          let object = try? JSONSerialization.jsonObject(with: Data(buffer: bytes)),
+          let envelope = object as? [String: Any], Set(envelope.keys) == envelopeFields,
+          Self.boolean(envelope["ok"]) == true,
+          envelope["profile"] as? String == IOSSharedSpendBinding.Profile.transparentOperationV1.rawValue,
+          let handle = envelope["handle"] as? String, IOSSharedSpendBinding.isDigest(handle),
+          let operationDigest = envelope["operationDigest"] as? String,
+          IOSSharedSpendBinding.isDigest(operationDigest),
+          let reviewHash = envelope["reviewHash"] as? String,
+          IOSSharedSpendBinding.isDigest(reviewHash),
+          let review = envelope["review"] as? [String: Any], Set(review.keys) == reviewFields,
+          Self.integer(review["schema_version"]) == 1,
+          review["network"] as? String == IOSVaultNetwork.selected.label,
+          Self.byteArray(review["account_commitment"], count: 32),
+          ["payment", "linked_payment", "shielding"].contains(review["presentation_kind"] as? String ?? ""),
+          ["amount_zat", "total_fee_zat", "total_debit_zat"].allSatisfy({
+            guard let value = Self.integer(review[$0]) else { return false }
+            return value >= 0
+          }),
+          let transactionCount = Self.integer(review["transaction_count"]),
+          (1...2).contains(transactionCount),
+          let transactions = review["transactions"] as? [[String: Any]],
+          transactions.count == transactionCount,
+          let outputs = review["owned_internal_outputs"] as? [[String: Any]], outputs.count <= 64,
+          Self.validateTransparentOperation(review, transactions: transactions, outputs: outputs)
+    else { return nil }
+    var native = SealNativeTransparentOperationBinding()
+    guard Self.decode(handle, into: &native.handle),
+          Self.decode(operationDigest, into: &native.operation_digest),
+          Self.decode(reviewHash, into: &native.review_hash) else {
+      withUnsafeMutableBytes(of: &native) { IOSSharedSpendBinding.erase($0) }
+      return nil
+    }
+    self.review = review
+    self.binding = IOSSharedSpendBinding(taking: &native)
+  }
+
   deinit { binding.close() }
   func close() { binding.close() }
 
   func channelResult() -> [String: Any]? {
     guard let binding = binding.dictionary() else { return nil }
-    return ["review": review, "binding": binding]
+    var result: [String: Any] = ["review": review, "binding": binding]
+    if self.binding.profile != .ordinary {
+      result["profile"] = self.binding.profile.rawValue
+    }
+    return result
+  }
+
+  private static func boolean(_ value: Any?) -> Bool? {
+    guard let value = value as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID() else { return nil }
+    return value.boolValue
+  }
+
+  private static func byteArray(_ value: Any?, count: Int) -> Bool {
+    guard let bytes = value as? [NSNumber], bytes.count == count else { return false }
+    return bytes.allSatisfy { integer($0).map { (0...255).contains($0) } == true }
+  }
+
+  private static func decode<T>(_ hex: String, into target: inout T) -> Bool {
+    guard IOSSharedSpendBinding.isDigest(hex) else { return false }
+    return withUnsafeMutableBytes(of: &target) { output in
+      guard output.count == 32 else { return false }
+      for index in 0..<32 {
+        let start = hex.index(hex.startIndex, offsetBy: index * 2)
+        let end = hex.index(start, offsetBy: 2)
+        guard let byte = UInt8(hex[start..<end], radix: 16) else { return false }
+        output[index] = byte
+      }
+      return true
+    }
   }
 
   private static func integer(_ value: Any?) -> Int? {
@@ -177,6 +396,103 @@ final class IOSSharedSpendReview {
           ["c", "s", "i", "l", "q", "C", "S", "I", "L", "Q"].contains(String(cString: value.objCType))
     else { return nil }
     return value.intValue
+  }
+
+  private static func validTexAddress(_ address: String, network: IOSVaultNetwork) -> Bool {
+    let prefix = network == .mainnet ? "tex1" : "textest1"
+    return address.range(
+      of: "^" + prefix + "[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{38}$",
+      options: .regularExpression
+    ) != nil
+  }
+
+  private static func validateTransparentOperation(
+    _ review: [String: Any], transactions: [[String: Any]], outputs: [[String: Any]]
+  ) -> Bool {
+    let transactionFields: Set<String> = [
+      "fee_zat", "expiry_height", "transparent_input_count", "shielded_input_count",
+      "temporary_output_zat", "temporary_input_zat",
+    ]
+    guard transactions.allSatisfy({ transaction in
+      Set(transaction.keys) == transactionFields && transactionFields.allSatisfy {
+        guard let value = integer(transaction[$0]) else { return false }
+        if ["transparent_input_count", "shielded_input_count"].contains($0) { return (0...64).contains(value) }
+        return value >= 0
+      }
+    }), outputs.allSatisfy({ output in
+      Set(output.keys) == ["pool", "amount_zat"] &&
+        ["transparent", "orchard", "ironwood"].contains(output["pool"] as? String ?? "") &&
+        (integer(output["amount_zat"]).map { $0 >= 0 } == true)
+    }) else { return false }
+    let recipient = review["recipient"]
+    let validRecipient: Bool
+    if recipient is NSNull { validRecipient = false }
+    else if let recipient = recipient as? [String: Any],
+            Set(recipient.keys) == ["kind", "address", "memo_kind", "memo"],
+            let kind = recipient["kind"] as? String,
+            ["unified", "sapling", "transparent", "tex"].contains(kind),
+            let network = review["network"] as? String,
+            validRecipientAddress(kind: kind, network: network, value: recipient["address"]),
+            validRecipientMemo(kind: kind, kindValue: recipient["memo_kind"], value: recipient["memo"]) {
+      validRecipient = true
+    } else { return false }
+    switch review["presentation_kind"] as? String {
+    case "payment": return validRecipient && transactions.count == 1
+    case "linked_payment": return validRecipient && transactions.count == 2
+    case "shielding":
+      return !validRecipient && outputs.contains {
+        ["orchard", "ironwood"].contains($0["pool"] as? String ?? "") &&
+          (integer($0["amount_zat"]).map { $0 > 0 } == true)
+      }
+    default: return false
+    }
+  }
+
+  private static func validRecipientAddress(kind: String, network: String, value: Any?) -> Bool {
+    guard let address = value as? String else { return false }
+    let bech32 = "[qpzry9x8gf2tvdw0s3jn54khce6mua7l]"
+    let base58 = "[123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz]"
+    let pattern: String
+    switch (kind, network) {
+    case ("transparent", "mainnet"): pattern = "^t[13]" + base58 + "{33}$"
+    case ("transparent", "testnet"): pattern = "^(tm|t2)" + base58 + "{33}$"
+    case ("tex", "mainnet"): pattern = "^tex1" + bech32 + "{38}$"
+    case ("tex", "testnet"): pattern = "^textest1" + bech32 + "{38}$"
+    case ("sapling", "mainnet"): pattern = "^zs1" + bech32 + "{75}$"
+    case ("sapling", "testnet"): pattern = "^ztestsapling1" + bech32 + "{74}$"
+    case ("unified", "mainnet"):
+      guard (106...512).contains(address.utf8.count) else { return false }
+      pattern = "^u1" + bech32 + "+$"
+    case ("unified", "testnet"):
+      guard (110...512).contains(address.utf8.count) else { return false }
+      pattern = "^utest1" + bech32 + "+$"
+    default: return false
+    }
+    return address.range(of: pattern, options: .regularExpression) != nil
+  }
+
+  private static func validRecipientMemo(kind: String, kindValue: Any?, value: Any?) -> Bool {
+    if ["transparent", "tex"].contains(kind) {
+      return kindValue as? String == "none" && value is NSNull
+    }
+    guard let memoKind = kindValue as? String,
+          let values = value as? [NSNumber], values.count == 512 else { return false }
+    let bytes: [UInt8] = values.compactMap { number in
+      guard let integer = integer(number), (0...255).contains(integer) else { return nil }
+      return UInt8(integer)
+    }
+    guard bytes.count == 512 else { return false }
+    let empty = bytes[0] == 0xf6 && bytes.dropFirst().allSatisfy { $0 == 0 }
+    switch memoKind {
+    case "empty": return empty
+    case "text":
+      guard !empty, bytes[0] <= 0xf4 else { return false }
+      var end = bytes.count
+      while end > 0 && bytes[end - 1] == 0 { end -= 1 }
+      return String(data: Data(bytes[..<end]), encoding: .utf8) != nil
+    case "arbitrary": return bytes[0] > 0xf4
+    default: return false
+    }
   }
 }
 
@@ -220,10 +536,12 @@ final class IOSSharedSpendHandleOwner {
 final class IOSSharedSpendLeaseOwner {
   private let lock = NSLock()
   private var token: SealNativeToken
+  let profile: IOSSharedSpendBinding.Profile
   private var transferred = false
   private var closed = false
-  init(taking token: inout SealNativeToken) {
+  init(taking token: inout SealNativeToken, profile: IOSSharedSpendBinding.Profile) {
     self.token = token
+    self.profile = profile
     withUnsafeMutableBytes(of: &token) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
   }
   deinit { withUnsafeMutableBytes(of: &token) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
@@ -275,10 +593,12 @@ final class IOSSharedSpendCanonicalResponse {
   private let lock = NSLock()
   private var allocation: SealMobileBuffer
   let status: UInt32
+  private let maximumBytes: Int
 
-  init(_ result: SealNativeFinishResult) {
+  init(_ result: SealNativeFinishResult, maximumBytes: Int = 64 * 1024) {
     status = result.status
     allocation = result.response
+    self.maximumBytes = maximumBytes
   }
 
   deinit { close() }
@@ -294,7 +614,7 @@ final class IOSSharedSpendCanonicalResponse {
   func withBytes<T>(_ body: (UnsafeBufferPointer<UInt8>) -> T) -> T? {
     lock.lock(); defer { lock.unlock() }
     guard status == 0, let data = allocation.data, allocation.len > 0,
-          allocation.len <= 64 * 1024 else { return nil }
+          allocation.len <= maximumBytes else { return nil }
     return body(UnsafeBufferPointer(start: data, count: allocation.len))
   }
 }
@@ -343,18 +663,51 @@ final class IOSSharedSpendFrames {
   init?(bytes: UnsafeBufferPointer<UInt8>, binding: IOSSharedSpendBinding) {
     guard !bytes.isEmpty, bytes.count <= Self.maximumDisplayBytes,
           let object = try? JSONSerialization.jsonObject(with: Data(buffer: bytes)),
-          let value = object as? [String: Any], Set(value.keys) == Self.fields,
-          Self.boolean(value["ok"]) == true, value["kind"] as? String == "signingResponse",
+          let value = object as? [String: Any], Self.boolean(value["ok"]) == true,
           Self.integer(value["protocolVersion"]) == 1,
           let expected = binding.dictionary(),
-          value["requestId"] as? String == expected["requestId"],
-          value["accountCommitment"] as? String == expected["accountCommitment"],
-          value["requestDigest"] as? String == expected["requestDigest"],
-          value["reviewHash"] as? String == expected["reviewHash"],
-          value["effectHash"] as? String == expected["effectHash"],
           let rawFrames = value["frames"] as? [[String: Any]],
           !rawFrames.isEmpty, rawFrames.count <= Self.maximumFrames
     else { return nil }
+    switch binding.profile {
+    case .ordinary:
+      guard Set(value.keys) == Self.fields, value["kind"] as? String == "signingResponse",
+            value["requestId"] as? String == expected["requestId"],
+            value["accountCommitment"] as? String == expected["accountCommitment"],
+            value["requestDigest"] as? String == expected["requestDigest"],
+            value["reviewHash"] as? String == expected["reviewHash"],
+            value["effectHash"] as? String == expected["effectHash"] else { return nil }
+    case .linkedTexV1:
+      let linkedFields: Set<String> = [
+        "ok", "kind", "protocolVersion", "profile", "requestId",
+        "accountCommitment", "texContextCommitment", "linkedDigest",
+        "reviewHash", "frames",
+      ]
+      guard Set(value.keys) == linkedFields, value["kind"] as? String == "linkedTexResponse",
+            value["profile"] as? String == IOSSharedSpendBinding.Profile.linkedTexV1.rawValue,
+            value["linkedDigest"] as? String == expected["linkedDigest"],
+            value["reviewHash"] as? String == expected["reviewHash"],
+            ["requestId", "accountCommitment", "texContextCommitment"].allSatisfy({
+              guard let digest = value[$0] as? String else { return false }
+              return IOSSharedSpendBinding.isDigest(digest)
+            }) else { return nil }
+    case .transparentOperationV1:
+      let transparentFields: Set<String> = [
+        "ok", "kind", "protocolVersion", "profile", "operationId",
+        "accountCommitment", "contextCommitment", "operationDigest",
+        "reviewHash", "transactionCount", "frames",
+      ]
+      guard Set(value.keys) == transparentFields,
+            value["kind"] as? String == "transparentOperationResponse",
+            value["profile"] as? String == IOSSharedSpendBinding.Profile.transparentOperationV1.rawValue,
+            value["operationDigest"] as? String == expected["operationDigest"],
+            value["reviewHash"] as? String == expected["reviewHash"],
+            ["operationId", "accountCommitment", "contextCommitment"].allSatisfy({
+              guard let digest = value[$0] as? String else { return false }
+              return IOSSharedSpendBinding.isDigest(digest)
+            }), let transactionCount = Self.integer(value["transactionCount"]),
+            (1...2).contains(transactionCount) else { return nil }
+    }
     var parsed: [IOSSharedSpendFrame] = []
     for frame in rawFrames {
       guard Set(frame.keys) == ["size", "modules"],
@@ -402,6 +755,7 @@ final class IOSSharedSpendCoordinator {
                       @escaping (Result<IOSSharedSpendFrames, IOSVaultFailure>) -> Void) -> Void
   typealias CancelProtected = (@escaping (Result<Void, IOSVaultFailure>) -> Void) -> Void
   typealias InspectPhase = (SealNativeToken) -> SealSpendPhaseResult
+  typealias InspectProfile = (SealNativeToken) -> UInt32
   typealias Event = ([String: Any]) -> Void
 
   private enum Phase {
@@ -419,6 +773,7 @@ final class IOSSharedSpendCoordinator {
     var frames: IOSSharedSpendFrames?
     var displayId: String?
     var responseLease: SealNativeToken?
+    var profile: IOSSharedSpendBinding.Profile?
     var reviewCompletion: ((Result<Void, IOSVaultFailure>) -> Void)?
     var finishCompletion: ((Result<[String: Any], IOSVaultFailure>) -> Void)?
     var cleanup: Result<Void, IOSVaultFailure>?
@@ -432,6 +787,7 @@ final class IOSSharedSpendCoordinator {
 
   private let now: () -> TimeInterval
   private let inspectPhase: InspectPhase
+  private let inspectProfile: InspectProfile
   private let foreground: () -> Bool
   private let reviewProtected: Review
   private let finishProtected: Finish
@@ -439,6 +795,7 @@ final class IOSSharedSpendCoordinator {
   private let cancelProtected: CancelProtected
   private let abortHandle: (SealNativeToken) -> UInt32
   private let abortLease: (SealNativeToken) -> UInt32
+  private let abortLinkedLease: (SealNativeToken) -> UInt32
   private let clearCamera: (String) -> Void
   private let makeDisplayId: () -> String?
   private let concealDisplay: (String) -> Void
@@ -448,20 +805,23 @@ final class IOSSharedSpendCoordinator {
 
   init(now: @escaping () -> TimeInterval = IOSMonotonicClock.now,
        inspectPhase: @escaping InspectPhase = seal_spend_phase,
+       inspectProfile: @escaping InspectProfile = seal_request_profile,
        foreground: @escaping () -> Bool, review: @escaping Review,
        finish: @escaping Finish, render: @escaping Render,
        cancelProtected: @escaping CancelProtected = { $0(.success(())) },
        abortHandle: @escaping (SealNativeToken) -> UInt32,
        abortLease: @escaping (SealNativeToken) -> UInt32,
+       abortLinkedLease: ((SealNativeToken) -> UInt32)? = nil,
        clearCamera: @escaping (String) -> Void,
        makeDisplayId: @escaping () -> String? = IOSSharedSpendCoordinator.randomDisplayId,
        concealDisplay: @escaping (String) -> Void = { _ in },
        event: @escaping Event) {
-    self.now = now; self.inspectPhase = inspectPhase
+    self.now = now; self.inspectPhase = inspectPhase; self.inspectProfile = inspectProfile
     self.foreground = foreground; reviewProtected = review
     finishProtected = finish; self.render = render; self.cancelProtected = cancelProtected
     self.abortHandle = abortHandle
-    self.abortLease = abortLease; self.clearCamera = clearCamera
+    self.abortLease = abortLease; self.abortLinkedLease = abortLinkedLease ?? abortLease
+    self.clearCamera = clearCamera
     self.makeDisplayId = makeDisplayId; self.concealDisplay = concealDisplay
     self.event = event
   }
@@ -587,6 +947,12 @@ final class IOSSharedSpendCoordinator {
         .merging(progress) { current, _ in current }
     case 0:
       guard IOSSharedSpendBinding.hex(result.handle) == handle else { retire(current, .native); return nil }
+      switch inspectProfile(result.handle) {
+      case 1: current.profile = .ordinary
+      case 2: current.profile = .linkedTexV1
+      case 3: current.profile = .transparentOperationV1
+      default: retire(current, .native); return nil
+      }
       let remainingMs: UInt32
       switch phase(current.handle, expected: 2) {
       case .success(let value): remainingMs = value
@@ -650,6 +1016,7 @@ final class IOSSharedSpendCoordinator {
       case .failure(let failure): self.retire(current, failure)
       case .success(let review):
         guard review.binding.handleHex() == current.handleHex,
+              review.binding.profile == current.profile,
               let payload = review.channelResult() else {
           self.retire(current, .native); return
         }
@@ -700,7 +1067,7 @@ final class IOSSharedSpendCoordinator {
       guard deliveryAccepted else {
         if case .success(let (lease, response)) = result {
           response.close()
-          if ![UInt32(0), 5, 6].contains(self.abortLease(lease)) {
+          if ![UInt32(0), 5, 6].contains(self.abort(lease, profile: review.binding.profile)) {
             self.hasCleanupFault = true; current.storageOwner.block()
           }
         }
@@ -870,7 +1237,9 @@ final class IOSSharedSpendCoordinator {
       guard self.operation === current, current.phase == .retiring else { return }
       let status: UInt32
       let hadLease = current.responseLease != nil
-      if let lease = current.responseLease { status = self.abortLease(lease) }
+      if let lease = current.responseLease {
+        status = self.abort(lease, profile: current.profile ?? .ordinary)
+      }
       else { status = self.abortHandle(current.handle) }
       let released = hadLease
         ? [UInt32(0), 5, 6].contains(status)
@@ -884,6 +1253,10 @@ final class IOSSharedSpendCoordinator {
     }
     reviewCompletion?(.failure(failure))
     finishCompletion?(.failure(failure))
+  }
+
+  private func abort(_ lease: SealNativeToken, profile: IOSSharedSpendBinding.Profile) -> UInt32 {
+    profile.usesGenericNativeLifetime ? abortLinkedLease(lease) : abortLease(lease)
   }
 
   private func sharedErrorCode(_ failure: IOSVaultFailure) -> String {

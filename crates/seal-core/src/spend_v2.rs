@@ -27,6 +27,10 @@ use zcash_protocol::{
     value::MAX_MONEY,
 };
 
+use crate::transparent_inputs::{
+    ReviewedTransparentInput, TransparentAccountContext, TransparentOutputClassification,
+    classify_transparent_outputs, sign_transparent_inputs, validate_transparent_inputs,
+};
 use crate::{
     AccountContext, MemoKind, ReviewNetwork, bounded, classify_memo, coin_type, custom,
     decode_global, derive_matching_spending_key, network_params, orchard_only_address, pczt_verify,
@@ -225,7 +229,8 @@ impl ReviewPoolV2 {
         match self {
             Self::Orchard => Some(PoolId::Orchard),
             Self::Ironwood => Some(PoolId::Ironwood),
-            Self::Transparent | Self::Sapling => None,
+            Self::Transparent => Some(PoolId::Transparent),
+            Self::Sapling => None,
         }
     }
 }
@@ -326,6 +331,9 @@ pub struct SpendReviewV2 {
     pub effect_hash: [u8; 32],
     pub shielded_sighash: [u8; 32],
     pub inputs: Vec<SpendInputV2>,
+    /// Outpoints and per-input sighashes are distinct from shielded nullifiers.
+    /// Present only in the separately authorized schema-3 operation profile.
+    pub transparent_inputs: Vec<ReviewedTransparentInput>,
     pub outputs: Vec<SpendOutputV2>,
     pub pool_balances: Vec<PoolBalanceV2>,
     pub fee_zat: u64,
@@ -353,6 +361,7 @@ pub struct ValidatedSpendV2 {
     review_context_commitment: Option<ReviewContextCommitment>,
     review_hash: ReviewHash,
     account: AccountContext,
+    transparent_context: Option<TransparentAccountContext>,
     review: SpendReviewV2,
 }
 
@@ -469,11 +478,29 @@ pub fn preflight_context_spend_v2(
 }
 
 fn preflight_spend_bytes(policy: SpendPolicyV2, bytes: &[u8]) -> Result<(), SpendError> {
+    preflight_spend_bytes_with_transparent(policy, bytes, false)
+}
+
+pub(crate) fn preflight_transparent_spend_bytes(
+    policy: SpendPolicyV2,
+    bytes: &[u8],
+) -> Result<(), SpendError> {
+    policy.validate()?;
+    preflight_spend_bytes_with_transparent(policy, bytes, true)
+}
+
+fn preflight_spend_bytes_with_transparent(
+    policy: SpendPolicyV2,
+    bytes: &[u8],
+    allow_transparent: bool,
+) -> Result<(), SpendError> {
     bounded::preflight(bytes, policy.max_signer_pczt_bytes).map_err(spend_preflight_error)?;
     let pczt = Pczt::parse(bytes).map_err(|e| SpendError::Parse(format!("{e:?}")))?;
     validate_global(policy, &pczt)?;
     validate_shape_limits(policy, &pczt, &SpendScopeV2::Single)?;
-    if !pczt.transparent().inputs().is_empty() || !pczt.sapling().spends().is_empty() {
+    if (!allow_transparent && !pczt.transparent().inputs().is_empty())
+        || !pczt.sapling().spends().is_empty()
+    {
         return Err(SpendError::UnsupportedInputPool);
     }
     let transparent_actions = transparent_logical_actions(&pczt)?;
@@ -685,6 +712,52 @@ fn validate_spend_request<R: SpendRequestView>(
     account: &AccountContext,
     scope: SpendScopeV2,
 ) -> Result<ValidatedSpendV2, SpendError> {
+    validate_spend_request_with_transparent(policy, request, account, scope, None)
+}
+
+/// The operation owner supplies the paired transparent context explicitly.
+/// Ordinary kind-2/kind-10 callers cannot activate this authority.
+pub(crate) fn validate_transparent_spend(
+    policy: SpendPolicyV2,
+    request: &SigningRequest,
+    account: &AccountContext,
+    transparent: &TransparentAccountContext,
+) -> Result<ValidatedSpendV2, SpendError> {
+    match account.review_context_commitment {
+        Some(context) => {
+            let request = ContextSigningRequest::new(
+                request.request_id,
+                request.network,
+                request.account_commitment,
+                context,
+                request.pczt().to_vec(),
+            )
+            .map_err(|error| SpendError::Protocol(error.to_string()))?;
+            validate_spend_request_with_transparent(
+                policy,
+                &request,
+                account,
+                SpendScopeV2::Single,
+                Some(transparent),
+            )
+        }
+        None => validate_spend_request_with_transparent(
+            policy,
+            request,
+            account,
+            SpendScopeV2::Single,
+            Some(transparent),
+        ),
+    }
+}
+
+fn validate_spend_request_with_transparent<R: SpendRequestView>(
+    policy: SpendPolicyV2,
+    request: &R,
+    account: &AccountContext,
+    scope: SpendScopeV2,
+    transparent_context: Option<&TransparentAccountContext>,
+) -> Result<ValidatedSpendV2, SpendError> {
     policy.validate()?;
     if request.network() != policy.network || account.network != policy.network {
         return Err(SpendError::NetworkMismatch);
@@ -705,9 +778,26 @@ fn validate_spend_request<R: SpendRequestView>(
     }
     validate_global(policy, &pczt)?;
     validate_shape_limits(policy, &pczt, &scope)?;
-    if !pczt.transparent().inputs().is_empty() || !pczt.sapling().spends().is_empty() {
+    if (transparent_context.is_none() && !pczt.transparent().inputs().is_empty())
+        || !pczt.sapling().spends().is_empty()
+    {
         return Err(SpendError::UnsupportedInputPool);
     }
+    let transparent_inputs = match transparent_context {
+        Some(context) => {
+            if context.account_commitment() != account.account_commitment {
+                return Err(SpendError::AccountMismatch);
+            }
+            validate_transparent_inputs(
+                policy.network,
+                &pczt,
+                context,
+                policy.max_required_signatures,
+            )
+            .map_err(|error| SpendError::TransparentInput(error.to_string()))?
+        }
+        None => Vec::new(),
+    };
 
     let orchard_memos = capture_memos(pczt.orchard());
     let ironwood_memos = capture_memos(pczt.ironwood());
@@ -735,7 +825,8 @@ fn validate_spend_request<R: SpendRequestView>(
     )?;
     let pczt = ironwood.pczt;
 
-    let transparent_outputs = analyze_transparent_outputs(policy.network, &pczt)?;
+    let transparent_outputs =
+        analyze_transparent_outputs(policy.network, &pczt, transparent_context)?;
     let sapling_outputs =
         analyze_sapling_outputs(policy.network, &pczt, account.sapling_fvk.as_ref())?;
     let transparent_actions = transparent_logical_actions(&pczt)?;
@@ -765,6 +856,10 @@ fn validate_spend_request<R: SpendRequestView>(
     outputs.extend(sapling_outputs);
     let mut required = orchard.required;
     required.extend(ironwood.required);
+    required.extend(transparent_inputs.iter().map(|input| SignatureLocationV2 {
+        pool: ReviewPoolV2::Transparent,
+        action_index: input.action_index,
+    }));
     required.sort_by_key(|location| (location.pool as u8, location.action_index));
     if required.windows(2).any(|pair| pair[0] == pair[1]) {
         return Err(SpendError::DuplicateInput);
@@ -775,9 +870,14 @@ fn validate_spend_request<R: SpendRequestView>(
 
     let transparent_output_zat = sum_outputs(&outputs, ReviewPoolV2::Transparent)?;
     let sapling_output_zat = sum_outputs(&outputs, ReviewPoolV2::Sapling)?;
+    let transparent_input_zat = transparent_inputs
+        .iter()
+        .try_fold(0u64, |sum, input| sum.checked_add(input.value_zat))
+        .ok_or(SpendError::Overflow)?;
     let total_input = orchard
         .input_zat
         .checked_add(ironwood.input_zat)
+        .and_then(|value| value.checked_add(transparent_input_zat))
         .ok_or(SpendError::Overflow)?;
     let total_output = orchard
         .output_zat
@@ -819,7 +919,11 @@ fn validate_spend_request<R: SpendRequestView>(
 
     let global = pczt.global();
     let mut review = SpendReviewV2 {
-        schema_version: SPEND_REVIEW_SCHEMA_VERSION,
+        schema_version: if transparent_context.is_some() {
+            3
+        } else {
+            SPEND_REVIEW_SCHEMA_VERSION
+        },
         request_id: *request.request_id().as_bytes(),
         request_digest: *request.request_digest().as_bytes(),
         network: policy.network.into(),
@@ -831,6 +935,7 @@ fn validate_spend_request<R: SpendRequestView>(
         effect_hash,
         shielded_sighash: sighash,
         inputs,
+        transparent_inputs,
         outputs,
         pool_balances: vec![
             pool_balance(ReviewPoolV2::Orchard, orchard.input_zat, orchard.output_zat),
@@ -839,7 +944,11 @@ fn validate_spend_request<R: SpendRequestView>(
                 ironwood.input_zat,
                 ironwood.output_zat,
             ),
-            pool_balance(ReviewPoolV2::Transparent, 0, transparent_output_zat),
+            pool_balance(
+                ReviewPoolV2::Transparent,
+                transparent_input_zat,
+                transparent_output_zat,
+            ),
             pool_balance(ReviewPoolV2::Sapling, 0, sapling_output_zat),
         ],
         fee_zat,
@@ -889,6 +998,7 @@ fn validate_spend_request<R: SpendRequestView>(
         review_context_commitment: request.review_context_commitment(),
         review_hash,
         account: account.clone(),
+        transparent_context: transparent_context.cloned(),
         review,
     })
 }
@@ -900,7 +1010,14 @@ pub fn sign_spend_v2(
     if authorized.validated.review_context_commitment.is_some() {
         return Err(SpendError::WrongRequestProfile);
     }
-    let signed = sign_validated_spend_v2(authorized.validated, seed)?;
+    sign_operation_member(authorized.validated, seed)
+}
+
+pub(crate) fn sign_operation_member(
+    validated: ValidatedSpendV2,
+    seed: &[u8],
+) -> Result<SigningResponse, SpendError> {
+    let signed = sign_validated_spend_v2(validated, seed)?;
     SigningResponse::new(
         signed.request_id,
         signed.account_commitment,
@@ -979,11 +1096,12 @@ fn sign_validated_spend_v2(
                 validated.exact_pczt.clone(),
             )
             .map_err(|e| SpendError::Protocol(e.to_string()))?;
-            validate_context_spend_v2(
+            validate_spend_request_with_transparent(
                 validated.policy,
                 &request,
                 &validated.account,
                 validated.review.scope.clone(),
+                validated.transparent_context.as_ref(),
             )?
         }
         None => {
@@ -994,11 +1112,12 @@ fn sign_validated_spend_v2(
                 validated.exact_pczt.clone(),
             )
             .map_err(|e| SpendError::Protocol(e.to_string()))?;
-            validate_spend_v2(
+            validate_spend_request_with_transparent(
                 validated.policy,
                 &request,
                 &validated.account,
                 validated.review.scope.clone(),
+                validated.transparent_context.as_ref(),
             )?
         }
     };
@@ -1013,6 +1132,18 @@ fn sign_validated_spend_v2(
         Pczt::parse(&validated.exact_pczt).map_err(|e| SpendError::Parse(format!("{e:?}")))?;
     pczt.resolve_fields()
         .map_err(|e| SpendError::InvalidCommitment(format!("field resolution: {e}")))?;
+    let transparent_signatures = match &validated.transparent_context {
+        Some(context) => sign_transparent_inputs(
+            validated.policy.network,
+            &pczt,
+            context,
+            &validated.account,
+            &validated.review.transparent_inputs,
+            seed,
+        )
+        .map_err(|error| SpendError::TransparentInput(error.to_string()))?,
+        None => Vec::new(),
+    };
     let mut signer = Signer::new(pczt).map_err(|e| SpendError::Signing(format!("{e:?}")))?;
     for location in &validated.review.required_signatures {
         match location.pool {
@@ -1022,7 +1153,8 @@ fn sign_validated_spend_v2(
             ReviewPoolV2::Ironwood => signer
                 .sign_ironwood(location.action_index as usize, &ask)
                 .map_err(|e| SpendError::Signing(format!("{e:?}")))?,
-            ReviewPoolV2::Transparent | ReviewPoolV2::Sapling => {
+            ReviewPoolV2::Transparent => {} // Signed and bound independently above.
+            ReviewPoolV2::Sapling => {
                 return Err(SpendError::UnsupportedInputPool);
             }
         }
@@ -1033,6 +1165,20 @@ fn sign_validated_spend_v2(
         .required_signatures
         .iter()
         .map(|location| {
+            if location.pool == ReviewPoolV2::Transparent {
+                let signature = transparent_signatures
+                    .iter()
+                    .find(|signature| signature.action_index == location.action_index)
+                    .ok_or(SpendError::MissingSignature {
+                        pool: location.pool,
+                        action_index: location.action_index,
+                    })?;
+                return Ok(ActionSignature {
+                    pool: PoolId::Transparent,
+                    action_index: location.action_index,
+                    signature: signature.signature,
+                });
+            }
             let bundle = match location.pool {
                 ReviewPoolV2::Orchard => signed.orchard(),
                 ReviewPoolV2::Ironwood => signed.ironwood(),
@@ -1136,6 +1282,10 @@ fn validate_shape_limits(
         return Err(SpendError::ResourceActions);
     }
     let transparent_outputs = pczt.transparent().outputs().len();
+    let transparent_inputs = pczt.transparent().inputs().len();
+    if transparent_inputs > policy.max_required_signatures {
+        return Err(SpendError::ResourceSignatures);
+    }
     let sapling_outputs = pczt.sapling().outputs().len();
     let orchard_items = orchard
         .checked_mul(2)
@@ -1145,6 +1295,7 @@ fn validate_shape_limits(
         .ok_or(SpendError::ResourceReviewItems)?;
     let mut review_items = orchard_items
         .checked_add(ironwood_items)
+        .and_then(|value| value.checked_add(transparent_inputs))
         .and_then(|value| value.checked_add(transparent_outputs))
         .and_then(|value| value.checked_add(sapling_outputs))
         .ok_or(SpendError::ResourceReviewItems)?;
@@ -1194,7 +1345,14 @@ fn transparent_logical_actions(pczt: &Pczt) -> Result<usize, SpendError> {
                     .and_then(|value| value.checked_add(script_len))
                     .ok_or(SpendError::Overflow)
             })?;
-    Ok(serialized_output_bytes.div_ceil(P2PKH_STANDARD_OUTPUT_SIZE))
+    // The operation profile admits only standard P2PKH inputs. ZIP-317 takes
+    // the larger transparent input/output action count, including shielding
+    // transactions with no transparent outputs.
+    Ok(pczt
+        .transparent()
+        .inputs()
+        .len()
+        .max(serialized_output_bytes.div_ceil(P2PKH_STANDARD_OUTPUT_SIZE)))
 }
 
 fn conventional_fee(logical_actions: usize) -> Result<u64, SpendError> {
@@ -1456,21 +1614,66 @@ fn analyze_pool(
 fn analyze_transparent_outputs(
     network: NetworkId,
     pczt: &Pczt,
+    context: Option<&TransparentAccountContext>,
 ) -> Result<Vec<SpendOutputV2>, SpendError> {
     let mut result = Vec::new();
+    let classifications = context
+        .map(|context| {
+            classify_transparent_outputs(network, pczt, context, PROVISIONAL_MAX_REVIEW_ITEMS)
+        })
+        .transpose()
+        .map_err(|error| SpendError::TransparentInput(error.to_string()))?;
     Verifier::new(pczt.clone())
         .with_transparent::<String, _>(|bundle| {
-            if !bundle.inputs().is_empty() {
+            if context.is_none() && !bundle.inputs().is_empty() {
                 return Err(pczt::roles::verifier::TransparentError::Custom(
                     "transparent inputs are unsupported".to_owned(),
                 ));
             }
             for (index, output) in bundle.outputs().iter().enumerate() {
-                let address = output.user_address().as_ref().ok_or_else(|| {
-                    pczt::roles::verifier::TransparentError::Custom(format!(
-                        "output {index}: missing user address"
-                    ))
-                })?;
+                let classification = classifications
+                    .as_ref()
+                    .map(|items| &items[index].classification);
+                let role = match classification {
+                    Some(TransparentOutputClassification::VerifiedChange { .. }) => {
+                        OutputRoleV2::OwnedInternal
+                    }
+                    Some(TransparentOutputClassification::OwnedExternal { .. }) => {
+                        OutputRoleV2::OwnedExternalPayment
+                    }
+                    _ => OutputRoleV2::ExternalPayment,
+                };
+                let derived_address = match classification {
+                    Some(TransparentOutputClassification::VerifiedChange { pubkey, .. })
+                    | Some(TransparentOutputClassification::OwnedExternal { pubkey, .. }) => {
+                        let pubkey = secp256k1::PublicKey::from_slice(pubkey)
+                            .expect("ownership validator checked compressed public key");
+                        Some(
+                            ZcashAddress::Transparent(
+                                transparent::address::TransparentAddress::from_pubkey(&pubkey),
+                            )
+                            .encode(&network_params(network)),
+                        )
+                    }
+                    _ if context.is_some() => {
+                        transparent::address::TransparentAddress::from_script_pubkey(
+                            output.script_pubkey(),
+                        )
+                        .map(|address| {
+                            ZcashAddress::Transparent(address).encode(&network_params(network))
+                        })
+                    }
+                    _ => None,
+                };
+                let address = output
+                    .user_address()
+                    .as_ref()
+                    .or(derived_address.as_ref())
+                    .ok_or_else(|| {
+                        pczt::roles::verifier::TransparentError::Custom(format!(
+                            "output {index}: missing user address"
+                        ))
+                    })?;
                 let decoded =
                     ZcashAddress::decode(&network_params(network), address).ok_or_else(|| {
                         pczt::roles::verifier::TransparentError::Custom(format!(
@@ -1482,10 +1685,17 @@ fn analyze_transparent_outputs(
                         "output {index}: non-canonical address"
                     )));
                 }
-                let ZcashAddress::Transparent(taddr) = decoded else {
-                    return Err(pczt::roles::verifier::TransparentError::Custom(format!(
-                        "output {index}: address is not transparent"
-                    )));
+                let (taddr, address_kind) = match decoded {
+                    ZcashAddress::Transparent(address) => (address, AddressKindV2::Transparent),
+                    ZcashAddress::Tex(hash) if context.is_some() => (
+                        transparent::address::TransparentAddress::PublicKeyHash(hash),
+                        AddressKindV2::Tex,
+                    ),
+                    _ => {
+                        return Err(pczt::roles::verifier::TransparentError::Custom(format!(
+                            "output {index}: address is not transparent"
+                        )));
+                    }
                 };
                 if taddr.script() != *output.script_pubkey() {
                     return Err(pczt::roles::verifier::TransparentError::Custom(format!(
@@ -1495,8 +1705,8 @@ fn analyze_transparent_outputs(
                 result.push(SpendOutputV2 {
                     pool: ReviewPoolV2::Transparent,
                     action_index: index as u32,
-                    role: OutputRoleV2::ExternalPayment,
-                    address_kind: AddressKindV2::Transparent,
+                    role,
+                    address_kind,
                     receiver_kind: ReceiverKindV2::Transparent,
                     address: address.clone(),
                     receiver: output.script_pubkey().to_bytes(),
@@ -1779,7 +1989,11 @@ fn validate_scope(
 fn hash_review(review: &SpendReviewV2) -> Result<[u8; 32], SpendError> {
     let encoded = encode_review_cbor(review)?;
     let mut hasher = Sha256::new();
-    hasher.update(b"zcash-offline-signer/spend-review/v2");
+    hasher.update(if review.schema_version == 3 {
+        b"zcash-offline-signer/spend-review/v3".as_slice()
+    } else {
+        b"zcash-offline-signer/spend-review/v2".as_slice()
+    });
     hasher.update([0]);
     hasher.update(encoded);
     Ok(hasher.finalize().into())
@@ -1876,7 +2090,7 @@ fn encode_review_cbor(review: &SpendReviewV2) -> Result<Vec<u8>, SpendError> {
 
     let mut e = minicbor::Encoder::new(Vec::new());
     let result: Result<(), CborError> = (|| {
-        e.array(22)?
+        e.array(if review.schema_version == 3 { 23 } else { 22 })?
             .u8(review.schema_version)?
             .bytes(&review.request_id)?
             .bytes(&review.request_digest)?
@@ -1951,6 +2165,26 @@ fn encode_review_cbor(review: &SpendReviewV2) -> Result<Vec<u8>, SpendError> {
             .u32(review.resource_usage.total_actions)?
             .u32(review.resource_usage.required_signatures)?
             .u32(review.resource_usage.review_cbor_bytes)?;
+        if review.schema_version == 3 {
+            e.array(review.transparent_inputs.len() as u64)?;
+            for input in &review.transparent_inputs {
+                use crate::transparent_inputs::TransparentInputScope;
+                e.array(9)?
+                    .u32(input.action_index)?
+                    .bytes(&input.prevout_txid)?
+                    .u32(input.prevout_index)?
+                    .u64(input.value_zat)?
+                    .bytes(&input.pubkey)?
+                    .u8(match input.scope {
+                        TransparentInputScope::External => 0,
+                        TransparentInputScope::Internal => 1,
+                        TransparentInputScope::Ephemeral => 2,
+                    })?
+                    .u32(input.child_index)?
+                    .u8(input.sighash_type)?
+                    .bytes(&input.sighash)?;
+            }
+        }
         Ok(())
     })();
     result.map_err(|e| SpendError::ReviewEncoding(e.to_string()))?;
@@ -1959,6 +2193,8 @@ fn encode_review_cbor(review: &SpendReviewV2) -> Result<Vec<u8>, SpendError> {
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum SpendError {
+    #[error("transparent input or ownership validation failed: {0}")]
+    TransparentInput(String),
     #[error("invalid policy field: {0}")]
     InvalidPolicy(&'static str),
     #[error("signer PCZT exceeds the byte budget: {0}")]

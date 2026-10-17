@@ -1,11 +1,12 @@
 package com.chainapsis.seal
 
+import org.json.JSONArray
 import org.junit.Assert.*
 import org.junit.Test
 import java.nio.ByteBuffer
 
 private class SharedSpendScheduler : VaultScheduler {
-    class Timer(private val body: () -> Unit) : AutoCloseable {
+    class Timer(val milliseconds: Long, private val body: () -> Unit) : AutoCloseable {
         var closed = false
         override fun close() { closed = true }
         fun fire() { if (!closed) body() }
@@ -20,7 +21,7 @@ private class SharedSpendScheduler : VaultScheduler {
     override fun main(body: () -> Unit) {
         if (onMain) body() else mainTasks.addLast(body)
     }
-    override fun timeout(milliseconds: Long, body: () -> Unit) = Timer(body).also(timers::add)
+    override fun timeout(milliseconds: Long, body: () -> Unit) = Timer(milliseconds, body).also(timers::add)
 
     fun workerCall(body: () -> Unit) {
         check(onMain)
@@ -46,8 +47,12 @@ private class SharedSpendNativeFake : SharedSpendNative {
     var begins = 0
     var aborts = 0
     var cancels = 0
+    var requestProfile = SharedSpendProfile.SHARED_SPEND
+    var begunProfile: SharedSpendProfile? = null
+    var renderedProfile: SharedSpendProfile? = null
     var render: ByteArray = ByteBuffer.allocate(5).putInt(0).put(1).array()
     var phase = 1
+    var remainingMs = 42_000
     override fun beginScan() = scanPacket(0, handle, 0, 0)
     override fun scanFrame(handle: ByteArray, fragment: ByteArray): ByteArray {
         onScan()
@@ -59,16 +64,19 @@ private class SharedSpendNativeFake : SharedSpendNative {
     }
     override fun cameraStopped(handle: ByteArray): Int { cameraStops++; phase = 3; return 0 }
     override fun phase(token: ByteArray): ByteArray = ByteBuffer.allocate(12)
-        .putInt(0).putInt(phase).putInt(42_000).array()
-    override fun begin(binding: ByteArray): ByteArray {
+        .putInt(0).putInt(phase).putInt(remainingMs).array()
+    override fun requestProfile(token: ByteArray) = requestProfile.nativeValue
+    override fun begin(profile: SharedSpendProfile, binding: ByteArray): ByteArray {
         begins++
+        begunProfile = profile
         phase = 6
         return ByteBuffer.allocate(36).putInt(0).put(lease).array()
     }
-    override fun status(lease: ByteArray) = 0
-    override fun abort(lease: ByteArray): Int { aborts++; return 0 }
+    override fun status(profile: SharedSpendProfile, lease: ByteArray) = 0
+    override fun abort(profile: SharedSpendProfile, lease: ByteArray): Int { aborts++; return 0 }
     override fun cancelHandle(handle: ByteArray): Int { cancels++; return 0 }
-    override fun render(lease: ByteArray, response: ByteArray) = render.copyOf().also { phase = 8 }
+    override fun render(profile: SharedSpendProfile, lease: ByteArray, response: ByteArray) =
+        render.copyOf().also { renderedProfile = profile; phase = 8 }
 
     companion object {
         fun scanPacket(status: Int, handle: ByteArray, unique: Int, expected: Int) =
@@ -84,20 +92,32 @@ private class SharedSpendProtectedFake : SharedSpendProtectedAccess {
     var reviewResult: Result<ByteArray> = Result.success(binding.copyOf())
     var finishResult: Result<ByteArray> = Result.success(byteArrayOf(7, 8, 9))
     var onReview: () -> Unit = {}
+    var onFinish: () -> Unit = {}
     var delayFinish = false
+    var delayReview = false
     var delayCancel = false
     private var finishCompletion: ((Result<ByteArray>) -> Unit)? = null
+    private var reviewCompletion: ((Result<ByteArray>) -> Unit)? = null
     private var cancelCompletion: ((Result<Unit>) -> Unit)? = null
     private var lastCancelCompletion: ((Result<Unit>) -> Unit)? = null
-    override fun review(handle: ByteArray, deadline: Long, completion: (Result<ByteArray>) -> Unit) {
+    var reviewProfile: SharedSpendProfile? = null
+    var finishProfile: SharedSpendProfile? = null
+    var reviewDeadline: Long? = null
+    var finishDeadline: Long? = null
+    override fun review(profile: SharedSpendProfile, handle: ByteArray, deadline: Long, completion: (Result<ByteArray>) -> Unit) {
         reviews++
+        reviewProfile = profile
+        reviewDeadline = deadline
         handle.fill(0)
         onReview()
-        completion(reviewResult)
+        if (delayReview) reviewCompletion = completion else completion(reviewResult)
     }
-    override fun finish(lease: ByteArray, deadline: Long, completion: (Result<ByteArray>) -> Unit) {
+    override fun finish(profile: SharedSpendProfile, lease: ByteArray, deadline: Long, completion: (Result<ByteArray>) -> Unit) {
         finishes++
+        finishProfile = profile
+        finishDeadline = deadline
         lease.fill(0)
+        onFinish()
         if (delayFinish) finishCompletion = completion else completion(finishResult)
     }
     override fun cancel(completion: ((Result<Unit>) -> Unit)?) {
@@ -106,38 +126,55 @@ private class SharedSpendProtectedFake : SharedSpendProtectedAccess {
         if (delayCancel) cancelCompletion = completion else completion?.invoke(Result.success(Unit))
     }
     fun completeFinish() { finishCompletion!!.also { finishCompletion = null }.invoke(finishResult) }
+    fun completeReview() { reviewCompletion!!.also { reviewCompletion = null }.invoke(reviewResult) }
     fun completeCancel() { cancelCompletion!!.also { cancelCompletion = null }.invoke(Result.success(Unit)) }
     fun replayLastCancel() { lastCancelCompletion!!.invoke(Result.success(Unit)) }
 
     companion object {
         val binding = listOf("01", "11", "22", "44", "33", "55", "66")
             .flatMap { value -> List(32) { value.toInt(16).toByte() } }.toByteArray()
+        val linkedBinding = listOf("01", "77", "33")
+            .flatMap { value -> List(32) { value.toInt(16).toByte() } }.toByteArray()
+        val transparentBinding = listOf("01", "88", "33")
+            .flatMap { value -> List(32) { value.toInt(16).toByte() } }.toByteArray()
 
     }
 }
 
 class SharedSpendCoordinatorTest {
-    private class Fixture {
+    private class Fixture(val profile: SharedSpendProfile = SharedSpendProfile.SHARED_SPEND) {
         val scheduler = SharedSpendScheduler()
         val native = SharedSpendNativeFake()
         val protected = SharedSpendProtectedFake()
         val events = mutableListOf<Map<String, Any?>>()
         var foreground = true
         var camera = false
+        init {
+            native.requestProfile = profile
+            protected.reviewResult = Result.success(
+                when (profile) {
+                    SharedSpendProfile.SHARED_SPEND -> SharedSpendProtectedFake.binding.copyOf()
+                    SharedSpendProfile.LINKED_TEX_V1 -> SharedSpendProtectedFake.linkedBinding.copyOf()
+                    SharedSpendProfile.TRANSPARENT_OPERATION_V1 -> SharedSpendProtectedFake.transparentBinding.copyOf()
+                },
+            )
+        }
         val coordinator = AndroidSharedSpendCoordinator(
             scheduler, native, protected, { foreground },
             { camera = true; true }, { camera = false }, events::add,
-            { bytes ->
-                SharedSpendBinding.parse(bytes)?.let { binding ->
-                    SharedSpendReview(binding, mapOf(
-                        "request_id" to "11".repeat(32),
-                        "request_digest" to "22".repeat(32),
-                    ))
-                }
+            { decodedProfile, bytes ->
+                when (decodedProfile) {
+                    SharedSpendProfile.SHARED_SPEND -> SharedSpendBinding.parse(bytes)
+                    SharedSpendProfile.LINKED_TEX_V1 -> LinkedTexBinding.parse(bytes)
+                    SharedSpendProfile.TRANSPARENT_OPERATION_V1 -> TransparentOperationBinding.parse(bytes)
+                }?.let { binding -> SharedSpendReview(binding, mapOf("network" to "testnet")) }
             },
-            { listOf(SharedSpendFrame(0, 1, 21, "1" + "0".repeat(440))) },
+            { _, _, _ -> listOf(SharedSpendFrame(0, 1, 21, "1" + "0".repeat(440))) },
         )
-        init { protected.onReview = { native.phase = 5 } }
+        init {
+            protected.onReview = { native.phase = 5 }
+            protected.onFinish = { native.phase = 8 }
+        }
         val id = "ab".repeat(32)
         val handle get() = native.handle.joinToString("") { "%02x".format(it) }
     }
@@ -462,6 +499,221 @@ class SharedSpendCoordinatorTest {
         f.protected.completeCancel()
         assertEquals(1, finishes.size)
         assertFalse(f.coordinator.hasOwner)
+    }
+
+    @Test fun linkedTexUsesTypedReviewAndFreshSigningAuthentication() {
+        val f = Fixture(SharedSpendProfile.LINKED_TEX_V1)
+        f.coordinator.start(f.id).getOrThrow()
+        f.coordinator.scanFrame(f.handle, byteArrayOf(1)).getOrThrow()
+        assertEquals(0, f.protected.reviews)
+        assertTrue(f.coordinator.cameraStopped(f.handle))
+        assertEquals(0, f.protected.reviews)
+        f.native.remainingMs = 31_000
+        assertTrue(f.coordinator.acknowledgeCaptureHidden(f.id))
+        assertEquals(1, f.protected.reviews)
+        assertEquals(SharedSpendProfile.LINKED_TEX_V1, f.protected.reviewProfile)
+        assertEquals(f.scheduler.clock + 31_000, f.protected.reviewDeadline)
+
+        @Suppress("UNCHECKED_CAST")
+        val result = f.events.last()["result"] as Map<String, Any?>
+        assertEquals("linked_tex_v1", result["profile"])
+        @Suppress("UNCHECKED_CAST")
+        val binding = result["binding"] as Map<String, String>
+        assertEquals(setOf("profile", "handle", "linkedDigest", "reviewHash"), binding.keys)
+        assertEquals("linked_tex_v1", binding["profile"])
+        assertEquals(31_000, f.scheduler.timers.last().milliseconds)
+
+        var finished: Result<SharedSpendResponse>? = null
+        f.native.remainingMs = 12_000
+        f.coordinator.finish(f.id, binding) { finished = it }
+        assertEquals(12_000, finished!!.getOrThrow().remainingMs)
+        assertEquals(12_000, f.scheduler.timers.last().milliseconds)
+        assertEquals(SharedSpendProfile.LINKED_TEX_V1, f.native.begunProfile)
+        assertEquals(SharedSpendProfile.LINKED_TEX_V1, f.protected.finishProfile)
+        assertEquals(f.scheduler.clock + 12_000, f.protected.finishDeadline)
+        assertEquals(SharedSpendProfile.LINKED_TEX_V1, f.native.renderedProfile)
+        assertEquals(1, f.protected.reviews)
+        assertEquals(1, f.protected.finishes)
+    }
+
+    @Test fun linkedTexMalformedAndCrossProfileApprovalsRejectBeforeProtectedRead() {
+        val f = Fixture(SharedSpendProfile.LINKED_TEX_V1)
+        f.coordinator.start(f.id).getOrThrow()
+        f.coordinator.scanFrame(f.handle, byteArrayOf(1)).getOrThrow()
+        f.coordinator.cameraStopped(f.handle)
+        f.coordinator.acknowledgeCaptureHidden(f.id)
+        @Suppress("UNCHECKED_CAST")
+        val binding = (f.events.last()["result"] as Map<String, Any?>)["binding"] as Map<String, String>
+
+        val malformed = binding + ("reviewHash" to "f".repeat(63))
+        var malformedResult: Result<SharedSpendResponse>? = null
+        f.coordinator.finish(f.id, malformed) { malformedResult = it }
+        assertEquals(VaultFailureCode.CANCELLED, (malformedResult!!.exceptionOrNull() as VaultFailure).code)
+
+        val ordinary = mapOf(
+            "handle" to binding.getValue("handle"),
+            "requestId" to "11".repeat(32),
+            "requestDigest" to "22".repeat(32),
+            "accountCommitment" to "44".repeat(32),
+            "reviewHash" to binding.getValue("reviewHash"),
+            "effectHash" to "55".repeat(32),
+            "shieldedSighash" to "66".repeat(32),
+        )
+        var crossProfile: Result<SharedSpendResponse>? = null
+        f.coordinator.finish(f.id, ordinary) { crossProfile = it }
+        assertEquals(VaultFailureCode.CANCELLED, (crossProfile!!.exceptionOrNull() as VaultFailure).code)
+        assertEquals(0, f.native.begins)
+        assertEquals(0, f.protected.finishes)
+        assertTrue(f.coordinator.hasOwner)
+    }
+
+    @Test fun transparentOperationUsesExactBindingAndGenericNativeLifecycle() {
+        val f = Fixture(SharedSpendProfile.TRANSPARENT_OPERATION_V1)
+        f.coordinator.start(f.id).getOrThrow()
+        f.coordinator.scanFrame(f.handle, byteArrayOf(1)).getOrThrow()
+        assertTrue(f.coordinator.cameraStopped(f.handle))
+        assertTrue(f.coordinator.acknowledgeCaptureHidden(f.id))
+        assertEquals(SharedSpendProfile.TRANSPARENT_OPERATION_V1, f.protected.reviewProfile)
+
+        @Suppress("UNCHECKED_CAST")
+        val result = f.events.last()["result"] as Map<String, Any?>
+        assertEquals("transparent_operation_v1", result["profile"])
+        @Suppress("UNCHECKED_CAST")
+        val binding = result["binding"] as Map<String, String>
+        assertEquals(setOf("profile", "handle", "operationDigest", "reviewHash"), binding.keys)
+
+        var rejected: Result<SharedSpendResponse>? = null
+        f.coordinator.finish(f.id, binding + ("profile" to "linked_tex_v1")) { rejected = it }
+        assertEquals(VaultFailureCode.CANCELLED, (rejected!!.exceptionOrNull() as VaultFailure).code)
+        assertEquals(0, f.protected.finishes)
+
+        var finished: Result<SharedSpendResponse>? = null
+        f.coordinator.finish(f.id, binding) { finished = it }
+        assertEquals(1, finished!!.getOrThrow().frameCount)
+        assertEquals(SharedSpendProfile.TRANSPARENT_OPERATION_V1, f.native.begunProfile)
+        assertEquals(SharedSpendProfile.TRANSPARENT_OPERATION_V1, f.protected.finishProfile)
+        assertEquals(SharedSpendProfile.TRANSPARENT_OPERATION_V1, f.native.renderedProfile)
+    }
+
+    @Test fun transparentOperationRecipientMemoContractIsStrict() {
+        fun review(recipient: Map<String, Any?>) = mapOf<String, Any?>(
+            "schema_version" to 1,
+            "network" to "testnet",
+            "account_commitment" to List(32) { 1 },
+            "presentation_kind" to "payment",
+            "amount_zat" to 75_000,
+            "total_fee_zat" to 1_000,
+            "total_debit_zat" to 76_000,
+            "recipient" to recipient,
+            "owned_internal_outputs" to emptyList<Map<String, Any?>>(),
+            "transaction_count" to 1,
+            "transactions" to listOf(
+                mapOf(
+                    "fee_zat" to 1_000,
+                    "expiry_height" to 100,
+                    "transparent_input_count" to 1,
+                    "shielded_input_count" to 0,
+                    "temporary_output_zat" to 0,
+                    "temporary_input_zat" to 0,
+                ),
+            ),
+        )
+        fun recipient(kind: String, memoKind: String, memo: Any?) = mapOf(
+            "kind" to kind,
+            "address" to when (kind) {
+                "transparent" -> "tm" + "1".repeat(33)
+                "sapling" -> "ztestsapling1" + "q".repeat(74)
+                else -> "utest1" + "q".repeat(104)
+            },
+            "memo_kind" to memoKind,
+            "memo" to memo,
+        )
+        val empty = listOf(0xf6) + List(511) { 0 }
+        val text = "hello".encodeToByteArray().map { it.toInt() } + List(507) { 0 }
+        val arbitrary = List(512) { 0xff }
+
+        assertTrue(validateTransparentOperationReview(review(recipient("unified", "empty", empty))))
+        assertTrue(validateTransparentOperationReview(review(recipient("sapling", "text", text))))
+        assertTrue(validateTransparentOperationReview(review(recipient("unified", "arbitrary", arbitrary))))
+        assertTrue(validateTransparentOperationReview(review(recipient("transparent", "none", null))))
+        assertFalse(validateTransparentOperationReview(review(recipient("transparent", "empty", empty))))
+        assertFalse(validateTransparentOperationReview(review(recipient("unified", "none", null))))
+        assertFalse(validateTransparentOperationReview(review(recipient("sapling", "text", empty))))
+        assertFalse(validateTransparentOperationReview(review(recipient("unified", "arbitrary", List(511) { 0xff }))))
+        assertFalse(validateTransparentOperationReview(review(
+            recipient("unified", "empty", empty) + ("address" to ("u1" + "q".repeat(104))),
+        )))
+    }
+
+    @Test fun linkedTexReviewRequiresSelectedNetworkAndTexAddressPrefix() {
+        fun review(network: String, address: String) = mapOf<String, Any?>(
+            "network" to network,
+            "account_commitment" to List(32) { 1 },
+            "expiry_height" to 100,
+            "funding_input_zat" to 100_000,
+            "shielded_change_zat" to 0,
+            "ephemeral_value_zat" to 85_000,
+            "funding_fee_zat" to 15_000,
+            "recipient_value_zat" to 75_000,
+            "payment_fee_zat" to 10_000,
+            "total_debit_zat" to 100_000,
+            "ephemeral_index" to 0,
+            "ephemeral_output_index" to 0,
+            "recipient_p2pkh_hash" to List(20) { 4 },
+            "recipient_tex_address" to address,
+        )
+        for (selected in listOf("mainnet", "testnet")) {
+            val selectedAddress = (if (selected == "mainnet") "tex1" else "textest1") + "q".repeat(38)
+            val other = if (selected == "mainnet") "testnet" else "mainnet"
+            val otherAddress = (if (other == "mainnet") "tex1" else "textest1") + "q".repeat(38)
+
+            assertTrue(validateLinkedTexReview(review(selected, selectedAddress), selected))
+            assertFalse(validateLinkedTexReview(review(other, otherAddress), selected))
+            assertFalse(validateLinkedTexReview(review(selected, otherAddress), selected))
+            assertFalse(validateLinkedTexReview(review(selected, selectedAddress.dropLast(1)), selected))
+            assertFalse(validateLinkedTexReview(review(selected, selectedAddress.dropLast(1) + "b"), selected))
+        }
+    }
+
+    @Test fun transparentResponseFramesKeepTheExistingTwelveFrameLimit() {
+        fun frames(count: Int) = JSONArray(List(count) {
+            mapOf("size" to 21, "modules" to "0".repeat(441))
+        })
+
+        assertEquals(12, parseSigningFrames(frames(12))?.size)
+        assertNull(parseSigningFrames(frames(13)))
+    }
+
+    @Test fun linkedTexBackgroundDuringReviewAuthenticationDiscardsLateResult() {
+        val f = Fixture(SharedSpendProfile.LINKED_TEX_V1)
+        f.protected.delayReview = true
+        f.coordinator.start(f.id).getOrThrow()
+        f.coordinator.scanFrame(f.handle, byteArrayOf(1)).getOrThrow()
+        f.coordinator.cameraStopped(f.handle)
+        assertTrue(f.coordinator.acknowledgeCaptureHidden(f.id))
+        f.foreground = false
+        f.coordinator.interrupt()
+        f.protected.completeReview()
+        assertEquals(0, f.native.begins)
+        assertEquals(0, f.protected.finishes)
+        assertFalse(f.coordinator.hasOwner)
+    }
+
+    @Test fun unknownCompletedProfileRetiresBeforeProtectedAuthentication() {
+        val f = Fixture()
+        // A profile getter outside the recognized 1/2/3 contract must fail closed.
+        val invalidNative = object : SharedSpendNative by f.native {
+            override fun requestProfile(token: ByteArray) = 0
+        }
+        val replacement = AndroidSharedSpendCoordinator(
+            f.scheduler, invalidNative, f.protected, { f.foreground },
+            { f.camera = true; true }, { f.camera = false }, f.events::add,
+            { _, _ -> null }, { _, _, _ -> null },
+        )
+        replacement.start(f.id).getOrThrow()
+        assertTrue(replacement.scanFrame(f.handle, byteArrayOf(1)).isFailure)
+        assertEquals(0, f.protected.reviews)
+        assertFalse(replacement.hasOwner)
     }
 
 }

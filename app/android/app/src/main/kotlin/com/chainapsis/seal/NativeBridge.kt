@@ -19,6 +19,8 @@ internal object NativeBridge {
     // Direct native custody entry points. Never dispatch these over a channel.
     external fun beginNativeOperation(binding: ByteArray): ByteArray
     external fun beginIndependentBatchOperation(binding: ByteArray): ByteArray
+    external fun beginLinkedTexOperation(binding: ByteArray): ByteArray
+    external fun beginTransparentOperation(binding: ByteArray): ByteArray
     external fun nativeOperationStatus(lease: ByteArray): Int
     external fun abortNativeOperation(lease: ByteArray, reason: Int): Int
     external fun finishNativeOperation(lease: ByteArray, authenticated: ByteArray): ByteArray
@@ -29,9 +31,14 @@ internal object NativeBridge {
     external fun spendScanFrame(handle: ByteArray, fragment: ByteArray): ByteArray
     external fun spendCameraStopped(handle: ByteArray): Int
     external fun spendPhase(token: ByteArray): ByteArray
+    external fun spendRequestProfile(token: ByteArray): Int
     external fun vaultSpendReview(handle: ByteArray, authenticated: ByteBuffer): ByteArray
+    external fun vaultLinkedTexReview(handle: ByteArray, authenticated: ByteBuffer): ByteArray
+    external fun vaultTransparentOperationReview(handle: ByteArray, authenticated: ByteBuffer): ByteArray
     external fun spendBegin(binding: ByteArray): ByteArray
     external fun vaultSpendFinish(lease: ByteArray, authenticated: ByteBuffer): ByteArray
+    external fun vaultLinkedTexFinish(lease: ByteArray, authenticated: ByteBuffer): ByteArray
+    external fun vaultTransparentOperationFinish(lease: ByteArray, authenticated: ByteBuffer): ByteArray
     external fun spendRenderResponse(lease: ByteArray, response: ByteArray): ByteArray
     external fun spendStatus(lease: ByteArray): Int
     external fun spendAbort(lease: ByteArray): Int

@@ -126,6 +126,12 @@ void main() {
       rig.account.onReveal = () => reveal.future;
       rig.presentation.onBegin = (_) => begin.future;
       await tester.pumpWidget(_host(rig));
+      expect(
+        find.text(
+          'Your wallet app can also find this account’s public addresses, follow payments and refunds to them, and link those addresses to this account.',
+        ),
+        findsOneWidget,
+      );
       expect(rig.app.accountDisplayId, isNull);
       expect(rig.presentation.begins, isEmpty);
       await tester.tap(find.byType(CheckboxListTile));

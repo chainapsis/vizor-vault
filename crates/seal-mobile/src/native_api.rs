@@ -2,13 +2,15 @@
 
 use super::*;
 use seal_core::native_operation::{
-    BeginError, IndependentBatchReviewBinding, NativeIndependentBatchOperation, NativeOperation,
-    ReviewBinding,
+    BeginError, IndependentBatchReviewBinding, LinkedTexReviewBinding,
+    NativeIndependentBatchOperation, NativeLinkedTexOperation, NativeOperation,
+    NativeTransparentOperation, ReviewBinding, TransparentOperationReviewBinding,
 };
 use sha2::{Digest, Sha256};
 
 const AUTHENTICATED_BYTES: usize = seal_core::native_vault::PAYLOAD_BYTES;
 pub(super) const MAX_RESPONSE_DISPLAY_INPUT: usize = 1536;
+pub(super) const MAX_TRANSPARENT_OPERATION_RESPONSE_DISPLAY_INPUT: usize = 8 * 1024;
 
 pub(super) struct AuthorizingSession {
     pub(super) handle: [u8; HANDLE_BYTES],
@@ -47,11 +49,14 @@ pub(super) struct RespondedSession {
 pub(super) struct ResponseAuthority {
     pub(super) profile: SigningProfile,
     pub(super) action_count: u32,
+    pub(super) linked_funding_index: Option<u32>,
 }
 
 enum NativeSigningOperation {
     Ordinary(NativeOperation),
     IndependentBatch(NativeIndependentBatchOperation),
+    LinkedTex(Box<NativeLinkedTexOperation>),
+    TransparentOperation(Box<NativeTransparentOperation>),
 }
 
 impl NativeSigningOperation {
@@ -59,6 +64,8 @@ impl NativeSigningOperation {
         match self {
             Self::Ordinary(operation) => operation.lease_bytes(),
             Self::IndependentBatch(operation) => operation.lease_bytes(),
+            Self::LinkedTex(operation) => operation.lease_bytes(),
+            Self::TransparentOperation(operation) => operation.lease_bytes(),
         }
     }
 
@@ -66,6 +73,8 @@ impl NativeSigningOperation {
         match self {
             Self::Ordinary(operation) => operation.matches_lease(candidate),
             Self::IndependentBatch(operation) => operation.matches_lease(candidate),
+            Self::LinkedTex(operation) => operation.matches_lease(candidate),
+            Self::TransparentOperation(operation) => operation.matches_lease(candidate),
         }
     }
 }
@@ -74,6 +83,8 @@ impl NativeSigningOperation {
 pub(super) enum NativeDisplayBinding {
     Ordinary(SealNativeBinding),
     IndependentBatch(SealNativeBatchBinding),
+    LinkedTex(SealNativeLinkedTexBinding),
+    TransparentOperation(SealNativeTransparentOperationBinding),
 }
 
 impl Zeroize for NativeDisplayBinding {
@@ -81,6 +92,8 @@ impl Zeroize for NativeDisplayBinding {
         match self {
             Self::Ordinary(binding) => binding.zeroize(),
             Self::IndependentBatch(binding) => binding.zeroize(),
+            Self::LinkedTex(binding) => binding.zeroize(),
+            Self::TransparentOperation(binding) => binding.zeroize(),
         }
     }
 }
@@ -106,6 +119,38 @@ pub struct SealNativeBatchBinding {
     pub handle: SealNativeToken,
     pub batch_digest: [u8; 32],
     pub review_hash: [u8; 32],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SealNativeLinkedTexBinding {
+    pub handle: SealNativeToken,
+    pub linked_digest: [u8; 32],
+    pub review_hash: [u8; 32],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SealNativeTransparentOperationBinding {
+    pub handle: SealNativeToken,
+    pub operation_digest: [u8; 32],
+    pub review_hash: [u8; 32],
+}
+
+impl Zeroize for SealNativeLinkedTexBinding {
+    fn zeroize(&mut self) {
+        self.handle.zeroize();
+        self.linked_digest.zeroize();
+        self.review_hash.zeroize();
+    }
+}
+
+impl Zeroize for SealNativeTransparentOperationBinding {
+    fn zeroize(&mut self) {
+        self.handle.zeroize();
+        self.operation_digest.zeroize();
+        self.review_hash.zeroize();
+    }
 }
 
 impl Zeroize for SealNativeToken {
@@ -183,6 +228,79 @@ impl SealNativeLeaseResult {
     }
 }
 
+pub(super) fn is_linked_tex_token(state: &SessionState, token: &[u8; HANDLE_BYTES]) -> bool {
+    match state {
+        SessionState::Reviewing(value) => {
+            value.handle == *token && matches!(value.request, PendingRequest::LinkedTex(_))
+        }
+        SessionState::Authorizing(value) => {
+            value.authority.profile == SigningProfile::LinkedTexV1
+                && (value.handle == *token || value.operation.matches_lease(token))
+        }
+        SessionState::Signing(value) => {
+            value.authority.profile == SigningProfile::LinkedTexV1
+                && (value.handle == *token || *value.lease == *token)
+        }
+        SessionState::Responded(value) => {
+            value.authority.profile == SigningProfile::LinkedTexV1
+                && (value.handle == *token || *value.lease == *token)
+        }
+        _ => false,
+    }
+}
+
+pub(super) fn is_transparent_operation_token(
+    state: &SessionState,
+    token: &[u8; HANDLE_BYTES],
+) -> bool {
+    match state {
+        SessionState::Reviewing(value) => {
+            value.handle == *token
+                && matches!(value.request, PendingRequest::TransparentOperation(_))
+        }
+        SessionState::Authorizing(value) => {
+            value.authority.profile == SigningProfile::TransparentOperationV1
+                && (value.handle == *token || value.operation.matches_lease(token))
+        }
+        SessionState::Signing(value) => {
+            value.authority.profile == SigningProfile::TransparentOperationV1
+                && (value.handle == *token || *value.lease == *token)
+        }
+        SessionState::Responded(value) => {
+            value.authority.profile == SigningProfile::TransparentOperationV1
+                && (value.handle == *token || *value.lease == *token)
+        }
+        _ => false,
+    }
+}
+
+pub(super) fn linked_tex_phase_snapshot(
+    state: &SessionState,
+    token: &[u8; HANDLE_BYTES],
+    now: Instant,
+) -> Option<(u32, u32)> {
+    if !is_linked_tex_token(state, token) && !is_transparent_operation_token(state, token) {
+        return None;
+    }
+    let (phase, opened_at, matches) = match state {
+        SessionState::Reviewing(value) => (5, value.opened_at, value.handle == *token),
+        SessionState::Authorizing(value) => {
+            (6, value.opened_at, value.operation.matches_lease(token))
+        }
+        SessionState::Signing(value) => (7, value.opened_at, *value.lease == *token),
+        SessionState::Responded(value) => (8, value.opened_at, *value.lease == *token),
+        _ => return None,
+    };
+    if !matches {
+        return None;
+    }
+    let remaining = SESSION_TIMEOUT.saturating_sub(now.saturating_duration_since(opened_at));
+    Some((
+        phase,
+        u32::try_from(remaining.as_millis()).unwrap_or(u32::MAX),
+    ))
+}
+
 impl SealNativeFinishResult {
     pub(super) fn failure(status: SealNativeStatus) -> Self {
         Self {
@@ -228,6 +346,7 @@ impl SessionOwner {
         let authority = ResponseAuthority {
             profile: pending.request.profile(),
             action_count: pending.request.action_count(),
+            linked_funding_index: None,
         };
         let observed = ReviewBinding::from_bytes(
             binding.request_digest,
@@ -239,7 +358,9 @@ impl SessionOwner {
             PendingRequest::MultipleRecipient(request) => {
                 NativeOperation::begin_multiple_recipient(request, observed)
             }
-            PendingRequest::IndependentBatch(_) => Err(BeginError::BindingMismatch),
+            PendingRequest::IndependentBatch(_)
+            | PendingRequest::LinkedTex(_)
+            | PendingRequest::TransparentOperation(_) => Err(BeginError::BindingMismatch),
         }
         .map_err(|error| match error {
             BeginError::BindingMismatch => SealNativeStatus::BindingMismatch,
@@ -288,6 +409,7 @@ impl SessionOwner {
         let authority = ResponseAuthority {
             profile: SigningProfile::IndependentTransactionBatchV1,
             action_count: request.review().items.len() as u32,
+            linked_funding_index: None,
         };
         let operation = NativeIndependentBatchOperation::begin(
             request,
@@ -305,6 +427,119 @@ impl SessionOwner {
             opened_at: pending.opened_at,
             operation: NativeSigningOperation::IndependentBatch(operation),
             binding: Zeroizing::new(NativeDisplayBinding::IndependentBatch(binding)),
+            authority,
+        });
+        Ok(lease)
+    }
+
+    fn begin_native_linked_tex(
+        &mut self,
+        binding: SealNativeLinkedTexBinding,
+        now: Instant,
+    ) -> Result<SealNativeToken, SealNativeStatus> {
+        self.native_expiry(now)?;
+        if matches!(
+            self.state,
+            SessionState::Authorizing(_) | SessionState::Signing(_)
+        ) {
+            return Err(SealNativeStatus::Pending);
+        }
+        let SessionState::Reviewing(pending) = &self.state else {
+            return Err(SealNativeStatus::InvalidHandle);
+        };
+        if pending.handle != binding.handle.bytes {
+            return Err(SealNativeStatus::InvalidHandle);
+        }
+        let SessionState::Reviewing(pending) =
+            std::mem::replace(&mut self.state, SessionState::Idle)
+        else {
+            unreachable!("review state checked above");
+        };
+        let PendingRequest::LinkedTex(request) = pending.request else {
+            return Err(SealNativeStatus::BindingMismatch);
+        };
+        let [funding_signature] = request.required_funding_signatures() else {
+            return Err(SealNativeStatus::BindingMismatch);
+        };
+        if funding_signature.pool != seal_protocol::PoolId::Ironwood {
+            return Err(SealNativeStatus::BindingMismatch);
+        }
+        let authority = ResponseAuthority {
+            profile: SigningProfile::LinkedTexV1,
+            action_count: 2,
+            linked_funding_index: Some(funding_signature.action_index),
+        };
+        let operation = NativeLinkedTexOperation::begin(
+            *request,
+            LinkedTexReviewBinding::from_bytes(binding.linked_digest, binding.review_hash),
+        )
+        .map_err(|error| match error {
+            BeginError::BindingMismatch => SealNativeStatus::BindingMismatch,
+            BeginError::EntropyUnavailable => SealNativeStatus::Unavailable,
+        })?;
+        let lease = SealNativeToken {
+            bytes: *operation.lease_bytes(),
+        };
+        self.state = SessionState::Authorizing(AuthorizingSession {
+            handle: pending.handle,
+            opened_at: pending.opened_at,
+            operation: NativeSigningOperation::LinkedTex(Box::new(operation)),
+            binding: Zeroizing::new(NativeDisplayBinding::LinkedTex(binding)),
+            authority,
+        });
+        Ok(lease)
+    }
+
+    fn begin_native_transparent_operation(
+        &mut self,
+        binding: SealNativeTransparentOperationBinding,
+        now: Instant,
+    ) -> Result<SealNativeToken, SealNativeStatus> {
+        self.native_expiry(now)?;
+        if matches!(
+            self.state,
+            SessionState::Authorizing(_) | SessionState::Signing(_)
+        ) {
+            return Err(SealNativeStatus::Pending);
+        }
+        let SessionState::Reviewing(pending) = &self.state else {
+            return Err(SealNativeStatus::InvalidHandle);
+        };
+        if pending.handle != binding.handle.bytes {
+            return Err(SealNativeStatus::InvalidHandle);
+        }
+        let SessionState::Reviewing(pending) =
+            std::mem::replace(&mut self.state, SessionState::Idle)
+        else {
+            unreachable!("review state checked above");
+        };
+        let PendingRequest::TransparentOperation(request) = pending.request else {
+            return Err(SealNativeStatus::BindingMismatch);
+        };
+        let authority = ResponseAuthority {
+            profile: SigningProfile::TransparentOperationV1,
+            action_count: request.members().len() as u32,
+            linked_funding_index: None,
+        };
+        let operation = NativeTransparentOperation::begin(
+            *request,
+            TransparentOperationReviewBinding::from_bytes(
+                binding.operation_digest,
+                binding.review_hash,
+            ),
+        )
+        .map_err(|error| match error {
+            BeginError::BindingMismatch => SealNativeStatus::BindingMismatch,
+            BeginError::EntropyUnavailable => SealNativeStatus::Unavailable,
+        })?;
+        let lease = SealNativeToken {
+            bytes: *operation.lease_bytes(),
+        };
+        self.state = SessionState::Authorizing(AuthorizingSession {
+            handle: pending.handle,
+            opened_at: pending.opened_at,
+            operation: NativeSigningOperation::TransparentOperation(Box::new(operation)),
+            binding: Zeroizing::new(NativeDisplayBinding::TransparentOperation(binding)),
             authority,
         });
         Ok(lease)
@@ -454,7 +689,20 @@ fn render_response_with(
     mut response: Zeroizing<Vec<u8>>,
     render: impl FnOnce(&[u8], &NativeDisplayBinding, ResponseAuthority) -> Result<Vec<u8>, StableError>,
 ) -> Result<Zeroizing<Vec<u8>>, SealNativeStatus> {
-    if response.is_empty() || response.len() > MAX_RESPONSE_DISPLAY_INPUT {
+    let input_limit =
+        owner
+            .lock()
+            .map_err(|_| SealNativeStatus::Internal)
+            .map(|owner| match &owner.state {
+                SessionState::Responded(value)
+                    if *value.lease == lease.bytes
+                        && value.authority.profile == SigningProfile::TransparentOperationV1 =>
+                {
+                    MAX_TRANSPARENT_OPERATION_RESPONSE_DISPLAY_INPUT
+                }
+                _ => MAX_RESPONSE_DISPLAY_INPUT,
+            })?;
+    if response.is_empty() || response.len() > input_limit {
         return Err(SealNativeStatus::ResponseLimit);
     }
     let mut accepted = false;
@@ -468,8 +716,16 @@ fn render_response_with(
         // QR construction never holds the owner lock or a protected seed.
         let output = render(&response, &binding, authority).map(Zeroizing::new);
         response.zeroize();
-        let output = output.map_err(|_| SealNativeStatus::ResponseLimit)?;
-        if output.is_empty() || output.len() > display::MAX_DISPLAY_BYTES {
+        let output = output.map_err(|error| match error {
+            StableError::TransportLimit => SealNativeStatus::ResourceLimit,
+            _ => SealNativeStatus::ResponseLimit,
+        })?;
+        let output_limit = if authority.profile == SigningProfile::TransparentOperationV1 {
+            display::MAX_TRANSPARENT_OPERATION_DISPLAY_BYTES
+        } else {
+            display::MAX_DISPLAY_BYTES
+        };
+        if output.is_empty() || output.len() > output_limit {
             return Err(SealNativeStatus::ResponseLimit);
         }
         owner
@@ -512,7 +768,7 @@ pub unsafe extern "C" fn seal_native_render_response(
         if input.is_null() || len == 0 {
             return Err(SealNativeStatus::InvalidInput);
         }
-        if len > MAX_RESPONSE_DISPLAY_INPUT {
+        if len > MAX_TRANSPARENT_OPERATION_RESPONSE_DISPLAY_INPUT {
             return Err(SealNativeStatus::ResponseLimit);
         }
         // SAFETY: The native caller supplies a bounded readable borrowed region.
@@ -593,6 +849,14 @@ fn finish_authenticated(
                 .finish_independent_batch(operation, &lease.bytes)
                 .map(Message::IndependentBatchResponse)
                 .map_err(|_| SealNativeStatus::SigningFailed),
+            NativeSigningOperation::LinkedTex(operation) => material
+                .finish_linked_tex(*operation, &lease.bytes)
+                .map(|response| Message::LinkedTexResponse(Box::new(response)))
+                .map_err(|_| SealNativeStatus::SigningFailed),
+            NativeSigningOperation::TransparentOperation(operation) => material
+                .finish_transparent_operation(*operation, &lease.bytes)
+                .map(|response| Message::TransparentOperationResponse(Box::new(response)))
+                .map_err(|_| SealNativeStatus::SigningFailed),
         });
     authenticated.zeroize();
     let encoded = response.and_then(|response| {
@@ -646,6 +910,42 @@ pub extern "C" fn seal_native_begin_independent_batch(
 ) -> SealNativeLeaseResult {
     let result = catch_unwind(AssertUnwindSafe(|| {
         with_owner(|owner| owner.begin_native_independent_batch(binding, Instant::now()))?
+    }));
+    match result {
+        Ok(Ok(lease)) => SealNativeLeaseResult {
+            status: SealNativeStatus::Ok,
+            lease,
+        },
+        Ok(Err(status)) => SealNativeLeaseResult::failure(status),
+        Err(_) => SealNativeLeaseResult::failure(SealNativeStatus::Internal),
+    }
+}
+
+/// Begins authorization for exactly one complete linked TEX pair.
+#[unsafe(no_mangle)]
+pub extern "C" fn seal_native_begin_linked_tex(
+    binding: SealNativeLinkedTexBinding,
+) -> SealNativeLeaseResult {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        with_owner(|owner| owner.begin_native_linked_tex(binding, Instant::now()))?
+    }));
+    match result {
+        Ok(Ok(lease)) => SealNativeLeaseResult {
+            status: SealNativeStatus::Ok,
+            lease,
+        },
+        Ok(Err(status)) => SealNativeLeaseResult::failure(status),
+        Err(_) => SealNativeLeaseResult::failure(SealNativeStatus::Internal),
+    }
+}
+
+/// Begins authorization for one complete general transparent operation.
+#[unsafe(no_mangle)]
+pub extern "C" fn seal_native_begin_transparent_operation(
+    binding: SealNativeTransparentOperationBinding,
+) -> SealNativeLeaseResult {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        with_owner(|owner| owner.begin_native_transparent_operation(binding, Instant::now()))?
     }));
     match result {
         Ok(Ok(lease)) => SealNativeLeaseResult {
@@ -904,6 +1204,393 @@ mod tests {
         )
     }
 
+    fn reviewed_linked_tex(
+        owner: &mut SessionOwner,
+        now: Instant,
+    ) -> (SealNativeLinkedTexBinding, Value) {
+        let (account, extension) = synthetic_vault(true)
+            .into_linked_tex_review_context()
+            .unwrap();
+        let request = Message::decode(&crate::tests::selected_linked_tex_wires().0).unwrap();
+        let Message::LinkedTexRequest(linked) = &request else {
+            panic!("linked TEX fixture request")
+        };
+        seal_core::linked_tex::validate_linked_tex_request(
+            Policy::nu6_3(SIGNER_NETWORK),
+            linked,
+            &extension,
+            &account,
+        )
+        .unwrap_or_else(|error| panic!("public synthetic linked TEX fixture: {error:?}"));
+        let handle = owner
+            .scan_begin_linked_tex(account, extension, now)
+            .unwrap();
+        let mut review = Value::Null;
+        for fragment in seal_protocol::encode_ur_fragments(&request).unwrap() {
+            review = command(
+                owner,
+                json!({
+                    "op": "scanframe", "handle": hex::encode(handle), "fragment": fragment,
+                }),
+                now,
+            );
+        }
+        assert_eq!(review["ok"], true, "{review}");
+        assert_eq!(review["profile"], "linked_tex_v1");
+        assert!(review.get("effectHash").is_none());
+        let field = |name: &str| -> [u8; 32] {
+            hex::decode(review[name].as_str().unwrap())
+                .unwrap()
+                .try_into()
+                .unwrap()
+        };
+        (
+            SealNativeLinkedTexBinding {
+                handle: SealNativeToken { bytes: handle },
+                linked_digest: field("linkedDigest"),
+                review_hash: field("reviewHash"),
+            },
+            review,
+        )
+    }
+
+    fn begin_linked_tex(
+        owner: &mut SessionOwner,
+        now: Instant,
+    ) -> (SealNativeLinkedTexBinding, SealNativeToken) {
+        let (binding, _) = reviewed_linked_tex(owner, now);
+        let lease = owner.begin_native_linked_tex(binding, now).unwrap();
+        (binding, lease)
+    }
+
+    fn responded_linked_tex() -> (
+        Arc<Mutex<SessionOwner>>,
+        SealNativeLinkedTexBinding,
+        SealNativeToken,
+        Zeroizing<Vec<u8>>,
+    ) {
+        let mut owner = SessionOwner::default();
+        let (binding, lease) = begin_linked_tex(&mut owner, Instant::now());
+        let owner = Arc::new(Mutex::new(owner));
+        let response = finish_authenticated(&owner, lease, synthetic_payload(true)).unwrap();
+        (owner, binding, lease, response)
+    }
+
+    #[test]
+    fn linked_tex_native_owner_signs_finalizes_and_renders_only_the_complete_pair() {
+        let now = Instant::now();
+        let mut owner = SessionOwner::default();
+        let (binding, review) = reviewed_linked_tex(&mut owner, now);
+        assert_eq!(review["review"]["total_debit_zat"], 100_000);
+        assert_eq!(review["review"]["funding_fee_zat"], 15_000);
+        assert_eq!(review["review"]["payment_fee_zat"], 10_000);
+        let lease = owner.begin_native_linked_tex(binding, now).unwrap();
+        let shared = Mutex::new(owner);
+        let response = finish_authenticated(&shared, lease, synthetic_payload(true)).unwrap();
+        assert!(response.len() <= MAX_RESPONSE_DISPLAY_INPUT);
+        assert!(matches!(
+            finish_authenticated(&shared, lease, synthetic_payload(true)),
+            Err(SealNativeStatus::InvalidLease)
+        ));
+        let Message::LinkedTexResponse(signed) = Message::decode(&response).unwrap() else {
+            panic!("complete linked response")
+        };
+        assert_eq!(signed.funding.signatures.len(), 1);
+        assert_eq!(signed.payment.input_index, 0);
+
+        let Message::LinkedTexRequest(request) =
+            Message::decode(&crate::tests::selected_linked_tex_wires().0).unwrap()
+        else {
+            panic!("linked request fixture")
+        };
+        assert_eq!(
+            review["review"]["recipient_tex_address"].as_str(),
+            Some(request.original_tex_address.as_str())
+        );
+        signed.verify_binding(&request).unwrap();
+        if SIGNER_NETWORK == NetworkId::Testnet {
+            let (funding, payment) =
+                seal_test_host::linked_tex_fixture::verify_and_finalize_linked_tex(
+                    include_bytes!("../test-fixtures/linked-tex-native-vault/funding-proven.pczt"),
+                    &request,
+                    &signed,
+                )
+                .unwrap();
+            assert_eq!(funding.effect_hash, *request.funding.effect_hash.as_bytes());
+            assert_eq!(payment.effect_hash, *request.payment.effect_hash.as_bytes());
+            assert!(!funding.bytes.is_empty());
+            assert!(!payment.bytes.is_empty());
+        }
+        if SIGNER_NETWORK == NetworkId::Testnet {
+            let mut invalid_signature = signed.clone();
+            let mut payment_signature = invalid_signature.payment.signature.as_bytes().to_vec();
+            *payment_signature.last_mut().unwrap() ^= 1;
+            invalid_signature.payment.signature =
+                seal_protocol::TransparentDerSignature::new(payment_signature).unwrap();
+            let error = seal_test_host::linked_tex_fixture::verify_and_finalize_linked_tex(
+                include_bytes!("../test-fixtures/linked-tex-native-vault/funding-proven.pczt"),
+                &request,
+                &invalid_signature,
+            )
+            .unwrap_err();
+            assert!(
+                error.to_string().contains("payment signature"),
+                "unexpected verification error: {error:#}"
+            );
+        }
+
+        let (retained, authority) = {
+            let owner = shared.lock().unwrap();
+            let SessionState::Responded(pending) = &owner.state else {
+                panic!("responded owner")
+            };
+            (*pending.binding, pending.authority)
+        };
+        let expected_funding_index = signed.funding.signatures[0].action_index;
+        assert_eq!(authority.action_count, 2);
+        assert_eq!(authority.linked_funding_index, Some(expected_funding_index));
+        let mut wrong_location = signed.clone();
+        wrong_location.funding.signatures[0].action_index ^= 1;
+        let wrong_location = Message::LinkedTexResponse(wrong_location).encode().unwrap();
+        assert!(display::signing_response_display(&wrong_location, &retained, authority).is_err());
+        let mut wrong_review = signed.clone();
+        wrong_review.payment.review_hash.0[0] ^= 1;
+        let wrong_review = Message::LinkedTexResponse(wrong_review).encode().unwrap();
+        assert!(display::signing_response_display(&wrong_review, &retained, authority).is_err());
+
+        let display = render_response_with(
+            &shared,
+            lease,
+            response.clone(),
+            display::signing_response_display,
+        )
+        .unwrap();
+        let display: Value = serde_json::from_slice(&display).unwrap();
+        assert_eq!(display["kind"], "linkedTexResponse");
+        assert_eq!(display["profile"], "linked_tex_v1");
+        assert_eq!(display["linkedDigest"], hex::encode(binding.linked_digest));
+        assert_eq!(display["reviewHash"], hex::encode(binding.review_hash));
+        assert!(display.get("effectHash").is_none());
+        assert!(matches!(
+            render_response_with(&shared, lease, response, display::signing_response_display),
+            Err(SealNativeStatus::InvalidLease)
+        ));
+        assert_eq!(
+            shared.lock().unwrap().abort_native(lease, Instant::now()),
+            SealNativeStatus::Ok
+        );
+    }
+
+    #[test]
+    fn linked_tex_native_bindings_and_profile_crossovers_fail_closed() {
+        let now = Instant::now();
+        for field in 0..2 {
+            let mut owner = SessionOwner::default();
+            let (mut binding, _) = reviewed_linked_tex(&mut owner, now);
+            if field == 0 {
+                binding.linked_digest[0] ^= 1;
+            } else {
+                binding.review_hash[0] ^= 1;
+            }
+            assert!(matches!(
+                owner.begin_native_linked_tex(binding, now),
+                Err(SealNativeStatus::BindingMismatch)
+            ));
+            assert!(matches!(owner.state, SessionState::Idle));
+        }
+
+        let mut owner = SessionOwner::default();
+        let (binding, _) = reviewed_linked_tex(&mut owner, now);
+        let ordinary = SealNativeBinding {
+            handle: binding.handle,
+            request_digest: binding.linked_digest,
+            review_hash: binding.review_hash,
+            effect_hash: [0; 32],
+        };
+        assert!(matches!(
+            owner.begin_native(ordinary, now),
+            Err(SealNativeStatus::BindingMismatch)
+        ));
+
+        let (binding, _) = reviewed_linked_tex(&mut owner, now);
+        let batch = SealNativeBatchBinding {
+            handle: binding.handle,
+            batch_digest: binding.linked_digest,
+            review_hash: binding.review_hash,
+        };
+        assert!(matches!(
+            owner.begin_native_independent_batch(batch, now),
+            Err(SealNativeStatus::BindingMismatch)
+        ));
+
+        let ordinary = reviewed(&mut owner, now);
+        let linked = SealNativeLinkedTexBinding {
+            handle: ordinary.handle,
+            linked_digest: ordinary.request_digest,
+            review_hash: ordinary.review_hash,
+        };
+        assert!(matches!(
+            owner.begin_native_linked_tex(linked, now),
+            Err(SealNativeStatus::BindingMismatch)
+        ));
+        assert!(matches!(owner.state, SessionState::Idle));
+    }
+
+    #[test]
+    fn linked_tex_wrong_seed_and_original_deadline_are_terminal() {
+        let now = Instant::now();
+        let mut owner = SessionOwner::default();
+        let (binding, _) = reviewed_linked_tex(&mut owner, now);
+        assert!(matches!(
+            owner.begin_native_linked_tex(binding, now + SESSION_TIMEOUT),
+            Err(SealNativeStatus::Expired)
+        ));
+        assert!(matches!(owner.state, SessionState::Idle));
+
+        let (binding, _) = reviewed_linked_tex(&mut owner, now);
+        let lease = owner.begin_native_linked_tex(binding, now).unwrap();
+        let shared = Mutex::new(owner);
+        assert!(matches!(
+            finish_authenticated(&shared, lease, synthetic_payload(false)),
+            Err(SealNativeStatus::SigningFailed)
+        ));
+        assert!(matches!(shared.lock().unwrap().state, SessionState::Idle));
+        assert!(matches!(
+            finish_authenticated(&shared, lease, synthetic_payload(true)),
+            Err(SealNativeStatus::InvalidLease)
+        ));
+    }
+
+    #[test]
+    fn linked_tex_cancelled_review_cannot_authorize_a_retry() {
+        let now = Instant::now();
+        let mut owner = SessionOwner::default();
+        let (old, _) = reviewed_linked_tex(&mut owner, now);
+        owner.cancel_handle(old.handle.bytes, now).unwrap();
+        let (current, _) = reviewed_linked_tex(&mut owner, now);
+        assert_ne!(old.handle.bytes, current.handle.bytes);
+        assert_eq!(old.linked_digest, current.linked_digest);
+        assert_eq!(old.review_hash, current.review_hash);
+        assert!(matches!(
+            owner.begin_native_linked_tex(old, now),
+            Err(SealNativeStatus::InvalidHandle)
+        ));
+        assert!(owner.review_for_handle(current.handle.bytes).is_ok());
+        let lease = owner.begin_native_linked_tex(current, now).unwrap();
+        let owner = Mutex::new(owner);
+        let response = finish_authenticated(&owner, lease, synthetic_payload(true)).unwrap();
+        assert!(matches!(
+            Message::decode(&response).unwrap(),
+            Message::LinkedTexResponse(_)
+        ));
+        assert_eq!(
+            owner.lock().unwrap().abort_native(lease, Instant::now()),
+            SealNativeStatus::Ok
+        );
+    }
+
+    #[test]
+    fn linked_tex_cancel_or_reset_discards_the_complete_late_pair() {
+        let now = Instant::now();
+        for reset in [false, true] {
+            let mut owner = SessionOwner::default();
+            let (binding, lease) = begin_linked_tex(&mut owner, now);
+            let operation = owner.take_native_operation(lease, now).unwrap();
+            assert_eq!(owner.native_status(lease, now), SealNativeStatus::Pending);
+            let interrupt = if reset {
+                json!({"op":"reset"})
+            } else {
+                json!({"op":"cancel", "handle":hex::encode(binding.handle.bytes)})
+            };
+            assert_eq!(command(&mut owner, interrupt, now), json!({"ok":true}));
+            let (_, replacement) = begin_linked_tex(&mut owner, now);
+            let NativeSigningOperation::LinkedTex(operation) = operation else {
+                panic!("linked TEX operation")
+            };
+            let complete = synthetic_vault(true)
+                .finish_linked_tex(*operation, &lease.bytes)
+                .unwrap();
+            assert_eq!(complete.funding.signatures.len(), 1);
+            assert_eq!(complete.payment.input_index, 0);
+            let response = Zeroizing::new(
+                Message::LinkedTexResponse(Box::new(complete))
+                    .encode()
+                    .unwrap(),
+            );
+            assert!(matches!(
+                owner.commit_native_response(lease, Ok(response), now),
+                Err(SealNativeStatus::InvalidLease)
+            ));
+            assert_eq!(
+                owner.abort_native(lease, now),
+                SealNativeStatus::InvalidLease
+            );
+            assert_eq!(owner.native_status(replacement, now), SealNativeStatus::Ok);
+            let owner = Mutex::new(owner);
+            assert!(finish_authenticated(&owner, replacement, synthetic_payload(true)).is_ok());
+            assert_eq!(
+                owner
+                    .lock()
+                    .unwrap()
+                    .abort_native(replacement, Instant::now()),
+                SealNativeStatus::Ok
+            );
+        }
+    }
+
+    #[test]
+    fn linked_tex_cancelled_render_cannot_publish_or_abort_a_replacement() {
+        let (owner, _, lease, response) = responded_linked_tex();
+        let (entered, ready) = std::sync::mpsc::sync_channel(0);
+        let (resume, resumed) = std::sync::mpsc::sync_channel(0);
+        let worker_owner = Arc::clone(&owner);
+        let worker = thread::spawn(move || {
+            render_response_with(
+                &worker_owner,
+                lease,
+                response,
+                |bytes, binding, authority| {
+                    entered.send(()).map_err(|_| StableError::InternalError)?;
+                    resumed
+                        .recv_timeout(Duration::from_secs(8))
+                        .map_err(|_| StableError::InternalError)?;
+                    display::signing_response_display(bytes, binding, authority)
+                },
+            )
+        });
+        ready
+            .recv_timeout(Duration::from_secs(8))
+            .expect("renderer reached the controlled boundary");
+        let replacement = {
+            let mut current = owner.lock().unwrap();
+            assert_eq!(
+                current.abort_native(lease, Instant::now()),
+                SealNativeStatus::Ok
+            );
+            begin_linked_tex(&mut current, Instant::now()).1
+        };
+        resume.send(()).unwrap();
+        assert!(matches!(
+            worker.join().unwrap(),
+            Err(SealNativeStatus::InvalidLease)
+        ));
+        assert_eq!(
+            owner
+                .lock()
+                .unwrap()
+                .native_status(replacement, Instant::now()),
+            SealNativeStatus::Ok
+        );
+        assert!(finish_authenticated(&owner, replacement, synthetic_payload(true)).is_ok());
+        assert_eq!(
+            owner
+                .lock()
+                .unwrap()
+                .abort_native(replacement, Instant::now()),
+            SealNativeStatus::Ok
+        );
+    }
+
     fn begin(owner: &mut SessionOwner, now: Instant) -> (SealNativeBinding, SealNativeToken) {
         let binding = reviewed(owner, now);
         let lease = owner.begin_native(binding, now).unwrap();
@@ -1015,18 +1702,23 @@ mod tests {
             ))
             .unwrap();
         }
-        let fixture =
-            seal_test_host::independent_batch_fixture::sign_independent_batch_fixture_for_seed_and_network(
-                &seal_test_host::fixture::SYNTHETIC_VAULT_SEED,
-                true,
-                SIGNER_NETWORK,
-            )
-            .unwrap();
-        assert_eq!(
-            fixture.account_export.account_commitment,
-            selected_account().account_commitment,
-        );
-        Message::IndependentBatchRequest(fixture.request)
+        static REQUEST: std::sync::OnceLock<Message> = std::sync::OnceLock::new();
+        REQUEST
+            .get_or_init(|| {
+                let fixture =
+                    seal_test_host::independent_batch_fixture::sign_independent_batch_fixture_for_seed_and_network(
+                        &seal_test_host::fixture::SYNTHETIC_VAULT_SEED,
+                        true,
+                        SIGNER_NETWORK,
+                    )
+                    .unwrap();
+                assert_eq!(
+                    fixture.account_export.account_commitment,
+                    selected_account().account_commitment,
+                );
+                Message::IndependentBatchRequest(fixture.request)
+            })
+            .clone()
     }
 
     fn scan_selected_profile(
@@ -1573,6 +2265,227 @@ mod tests {
         assert!(matches!(owner.state, SessionState::Idle));
     }
 
+    fn begin_independent_batch(
+        owner: &mut SessionOwner,
+        now: Instant,
+    ) -> (SealNativeBatchBinding, SealNativeToken) {
+        let (binding, _) = reviewed_independent_batch(owner, now);
+        let lease = owner.begin_native_independent_batch(binding, now).unwrap();
+        (binding, lease)
+    }
+
+    fn responded_independent_batch() -> (
+        Arc<Mutex<SessionOwner>>,
+        SealNativeToken,
+        Zeroizing<Vec<u8>>,
+    ) {
+        let mut owner = SessionOwner::default();
+        let (_, lease) = begin_independent_batch(&mut owner, Instant::now());
+        let owner = Arc::new(Mutex::new(owner));
+        let response = finish_authenticated(&owner, lease, synthetic_payload(true)).unwrap();
+        (owner, lease, response)
+    }
+
+    #[test]
+    fn independent_batch_cancelled_review_cannot_authorize_a_replacement() {
+        let now = Instant::now();
+        let mut owner = SessionOwner::default();
+        let (old, _) = reviewed_independent_batch(&mut owner, now);
+        owner.cancel_handle(old.handle.bytes, now).unwrap();
+        let (current, _) = reviewed_independent_batch(&mut owner, now);
+        assert_ne!(old.handle.bytes, current.handle.bytes);
+        assert_eq!(old.batch_digest, current.batch_digest);
+        assert_eq!(old.review_hash, current.review_hash);
+        assert!(matches!(
+            owner.begin_native_independent_batch(old, now),
+            Err(SealNativeStatus::InvalidHandle)
+        ));
+        assert!(owner.review_for_handle(current.handle.bytes).is_ok());
+        let lease = owner.begin_native_independent_batch(current, now).unwrap();
+        assert_eq!(owner.native_status(lease, now), SealNativeStatus::Ok);
+        assert_eq!(owner.abort_native(lease, now), SealNativeStatus::Ok);
+    }
+
+    #[test]
+    fn independent_batch_cancel_or_reset_discards_the_complete_late_signature_set() {
+        let now = Instant::now();
+        for reset in [false, true] {
+            let mut owner = SessionOwner::default();
+            let (binding, lease) = begin_independent_batch(&mut owner, now);
+            let operation = owner.take_native_operation(lease, now).unwrap();
+            assert_eq!(owner.native_status(lease, now), SealNativeStatus::Pending);
+            let cancel = if reset {
+                json!({"op":"reset"})
+            } else {
+                json!({"op":"cancel","handle":hex::encode(binding.handle.bytes)})
+            };
+            assert_eq!(command(&mut owner, cancel, now), json!({"ok":true}));
+            let (_, replacement) = begin_independent_batch(&mut owner, now);
+            let NativeSigningOperation::IndependentBatch(operation) = operation else {
+                panic!("batch operation")
+            };
+            let complete = synthetic_vault(true)
+                .finish_independent_batch(operation, &lease.bytes)
+                .unwrap();
+            assert_eq!(complete.items.len(), 3);
+            let response = Zeroizing::new(
+                Message::IndependentBatchResponse(complete)
+                    .encode()
+                    .unwrap(),
+            );
+            assert!(matches!(
+                owner.commit_native_response(lease, Ok(response), now),
+                Err(SealNativeStatus::InvalidLease)
+            ));
+            assert_eq!(
+                owner.abort_native(lease, now),
+                SealNativeStatus::InvalidLease
+            );
+            assert_eq!(owner.native_status(replacement, now), SealNativeStatus::Ok);
+            assert_eq!(owner.abort_native(replacement, now), SealNativeStatus::Ok);
+        }
+    }
+
+    #[test]
+    fn independent_batch_concurrent_finish_returns_one_complete_response() {
+        let mut owner = SessionOwner::default();
+        let (_, lease) = begin_independent_batch(&mut owner, Instant::now());
+        let owner = Arc::new(Mutex::new(owner));
+        let barrier = Arc::new(Barrier::new(3));
+        let workers = (0..2)
+            .map(|_| {
+                let owner = Arc::clone(&owner);
+                let barrier = Arc::clone(&barrier);
+                thread::spawn(move || {
+                    barrier.wait();
+                    finish_authenticated(&owner, lease, synthetic_payload(true))
+                })
+            })
+            .collect::<Vec<_>>();
+        barrier.wait();
+        let results = workers
+            .into_iter()
+            .map(|w| w.join().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1);
+        assert_eq!(
+            results
+                .iter()
+                .filter(|r| matches!(r, Err(SealNativeStatus::InvalidLease)))
+                .count(),
+            1
+        );
+        for response in results.into_iter().filter_map(Result::ok) {
+            let Message::IndependentBatchResponse(batch) = Message::decode(&response).unwrap()
+            else {
+                panic!("complete batch")
+            };
+            assert_eq!(batch.items.len(), 3);
+            let output = render_response_with(
+                &owner,
+                lease,
+                response.clone(),
+                display::signing_response_display,
+            )
+            .unwrap();
+            assert_eq!(
+                serde_json::from_slice::<Value>(&output).unwrap()["itemCount"],
+                3
+            );
+            assert!(matches!(
+                render_response_with(&owner, lease, response, display::signing_response_display),
+                Err(SealNativeStatus::InvalidLease)
+            ));
+        }
+        assert_eq!(
+            owner.lock().unwrap().abort_native(lease, Instant::now()),
+            SealNativeStatus::Ok
+        );
+    }
+
+    #[test]
+    fn independent_batch_render_after_cancel_cannot_publish_or_abort_a_replacement() {
+        let (owner, lease, response) = responded_independent_batch();
+        let (entered, ready) = std::sync::mpsc::sync_channel(0);
+        let (resume, resumed) = std::sync::mpsc::sync_channel(0);
+        let worker_owner = Arc::clone(&owner);
+        let worker = thread::spawn(move || {
+            render_response_with(
+                &worker_owner,
+                lease,
+                response,
+                |bytes, binding, authority| {
+                    entered.send(()).map_err(|_| StableError::InternalError)?;
+                    resumed
+                        .recv_timeout(Duration::from_secs(8))
+                        .map_err(|_| StableError::InternalError)?;
+                    display::signing_response_display(bytes, binding, authority)
+                },
+            )
+        });
+        ready
+            .recv_timeout(Duration::from_secs(8))
+            .expect("renderer reached the controlled boundary");
+        let replacement = {
+            let mut current = owner.lock().unwrap();
+            assert_eq!(
+                current.abort_native(lease, Instant::now()),
+                SealNativeStatus::Ok
+            );
+            begin_independent_batch(&mut current, Instant::now()).1
+        };
+        resume.send(()).unwrap();
+        assert!(matches!(
+            worker.join().unwrap(),
+            Err(SealNativeStatus::InvalidLease)
+        ));
+        let mut current = owner.lock().unwrap();
+        assert_eq!(
+            current.native_status(replacement, Instant::now()),
+            SealNativeStatus::Ok
+        );
+        assert_eq!(
+            current.abort_native(replacement, Instant::now()),
+            SealNativeStatus::Ok
+        );
+    }
+
+    #[test]
+    fn independent_batch_wrong_response_preserves_ready_owner_and_exact_abort_retires_it() {
+        let (owner, lease, response) = responded_independent_batch();
+        let mut changed = response.clone();
+        changed[0] ^= 1;
+        assert!(matches!(
+            render_response_with(&owner, lease, changed, display::signing_response_display),
+            Err(SealNativeStatus::BindingMismatch)
+        ));
+        assert!(
+            matches!(&owner.lock().unwrap().state, SessionState::Responded(p) if p.render_stage == RenderStage::Ready)
+        );
+        assert_eq!(
+            owner.lock().unwrap().abort_native(lease, Instant::now()),
+            SealNativeStatus::Ok
+        );
+        assert!(matches!(
+            render_response_with(&owner, lease, response, display::signing_response_display),
+            Err(SealNativeStatus::InvalidLease)
+        ));
+        let mut current = owner.lock().unwrap();
+        let (_, replacement) = begin(&mut current, Instant::now());
+        assert_eq!(
+            current.abort_native(lease, Instant::now()),
+            SealNativeStatus::InvalidLease
+        );
+        assert_eq!(
+            current.native_status(replacement, Instant::now()),
+            SealNativeStatus::Ok
+        );
+        assert_eq!(
+            current.abort_native(replacement, Instant::now()),
+            SealNativeStatus::Ok
+        );
+    }
+
     #[test]
     fn ordinary_and_multiple_recipient_validation_do_not_cross_profiles() {
         let now = Instant::now();
@@ -1696,7 +2609,11 @@ mod tests {
                 2 => Ok(vec![0; display::MAX_DISPLAY_BYTES + 1]),
                 _ => panic!("test renderer panic"),
             });
-            assert!(result.is_err());
+            if failure == 0 {
+                assert_eq!(result, Err(SealNativeStatus::ResourceLimit));
+            } else {
+                assert!(result.is_err());
+            }
             assert!(matches!(owner.lock().unwrap().state, SessionState::Idle));
             assert_eq!(
                 owner.lock().unwrap().native_status(lease, Instant::now()),

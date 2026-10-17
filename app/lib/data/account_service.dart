@@ -11,9 +11,7 @@ import 'signer_network.dart';
 /// Private viewing data, never a spending key. Only mutable owned module copies
 /// are erased; garbage-collected strings/engine copies have no erasure guarantee.
 class AccountDisplay {
-  AccountDisplay._(this.accountCommitment, this.seedFingerprint, this.frames);
-  final String accountCommitment;
-  final String seedFingerprint;
+  AccountDisplay._(this.frames);
   final List<QrFrame> frames;
   bool _closed = false;
   bool get isClosed => _closed;
@@ -58,12 +56,9 @@ class AccountDisplay {
         'protocolVersion',
         'network',
         'accountIndex',
-        'accountCommitment',
-        'seedFingerprint',
         'frames',
       };
       final rawFrames = source['frames'];
-      final hash = RegExp(r'^[0-9a-f]{64}$');
       if (source.length != keys.length ||
           !source.keys.every(keys.contains) ||
           source['ok'] != true ||
@@ -73,12 +68,6 @@ class AccountDisplay {
           source['network'] != kSignerNetwork ||
           source['accountIndex'] is! int ||
           source['accountIndex'] != 0 ||
-          source['accountCommitment'] is! String ||
-          (source['accountCommitment'] as String).length != 64 ||
-          !hash.hasMatch(source['accountCommitment'] as String) ||
-          source['seedFingerprint'] is! String ||
-          (source['seedFingerprint'] as String).length != 64 ||
-          !hash.hasMatch(source['seedFingerprint'] as String) ||
           rawFrames is! List ||
           rawFrames.isEmpty ||
           rawFrames.length > 6) {
@@ -87,11 +76,7 @@ class AccountDisplay {
       for (final value in rawFrames) {
         frames.add(QrFrame.fromNative(value));
       }
-      return AccountDisplay._(
-        source['accountCommitment'] as String,
-        source['seedFingerprint'] as String,
-        List.unmodifiable(frames),
-      );
+      return AccountDisplay._(List.unmodifiable(frames));
     } catch (_) {
       for (final frame in frames) {
         frame.close();

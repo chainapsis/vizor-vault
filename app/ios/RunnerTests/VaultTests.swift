@@ -15,7 +15,7 @@ private final class SyntheticVaultKeychain: IOSVaultKeychain {
   private var record: Data?
   private var recordIdentity: String?
   private(set) var additionMetadata: [[String: Any]] = []
-  private(set) var metadataPolicies: [(context: ObjectIdentifier, noninteractive: Bool, reuse: TimeInterval)] = []
+  private(set) var metadataPolicies: [(context: LAContext, noninteractive: Bool, reuse: TimeInterval)] = []
   private(set) var contexts: [LAContext] = []
   private(set) var creationPolicies: [(noninteractive: Bool, reuse: TimeInterval)] = []
   private(set) var readPolicies: [(context: ObjectIdentifier, noninteractive: Bool, reuse: TimeInterval, reason: String)] = []
@@ -51,7 +51,7 @@ private final class SyntheticVaultKeychain: IOSVaultKeychain {
     let snapshot = record
     let matches = recordIdentity == identity(values)
     if values[kSecReturnAttributes as String] as? Bool == true {
-      let policy = (ObjectIdentifier(context), context.interactionNotAllowed,
+      let policy = (context, context.interactionNotAllowed,
                     context.touchIDAuthenticationAllowableReuseDuration)
       metadataPolicies.append(policy)
       var attributes = additionMetadata.last
@@ -1780,7 +1780,7 @@ final class VaultTests: XCTestCase {
     XCTAssertTrue(keychain.metadataPolicies.allSatisfy { $0.noninteractive && $0.reuse == 0 })
     XCTAssertFalse(keychain.contexts[0] === keychain.contexts[1])
     XCTAssertEqual(Set(keychain.readPolicies.map(\.context)).count, 2)
-    let metadataContexts = Set(keychain.metadataPolicies.map(\.context))
+    let metadataContexts = Set(keychain.metadataPolicies.map { ObjectIdentifier($0.context) })
     XCTAssertTrue(keychain.readPolicies.allSatisfy {
       !$0.noninteractive && $0.reuse == 0 && $0.reason == "Authenticate to view your recovery words."
         && !metadataContexts.contains($0.context)
@@ -2296,21 +2296,22 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(pairing.contextBaseCommitment, base.accountCommitment)
     XCTAssertFalse(pairing.saplingDfvk.isEmpty)
     XCTAssertEqual(pairing.reviewContextCommitment.count, 32)
+    XCTAssertEqual(pairing.transparentAccountPublicKey.count, 65)
+    XCTAssertTrue([2, 3].contains(pairing.transparentAccountPublicKey[32]))
 
     let display = try XCTUnwrap(
       JSONSerialization.jsonObject(with: displayBytes) as? [String: Any]
     )
     XCTAssertEqual(Set(display.keys), [
-      "ok", "kind", "protocolVersion", "network", "accountIndex",
-      "accountCommitment", "seedFingerprint", "frames",
+      "ok", "kind", "protocolVersion", "network", "accountIndex", "frames",
     ])
     XCTAssertEqual(display["ok"] as? Bool, true)
     XCTAssertEqual(display["kind"] as? String, "account")
     XCTAssertEqual(display["protocolVersion"] as? Int, 1)
     XCTAssertEqual(display["network"] as? String, IOSVaultNetwork.selected.label)
     XCTAssertEqual(display["accountIndex"] as? Int, 0)
-    XCTAssertEqual(display["accountCommitment"] as? String, base.accountCommitment.hex)
-    XCTAssertEqual(display["seedFingerprint"] as? String, base.seedFingerprint.hex)
+    XCTAssertNil(display["accountCommitment"])
+    XCTAssertNil(display["seedFingerprint"])
     let frames = try XCTUnwrap(display["frames"] as? [[String: Any]])
     let evidence = try TestPairingQr.evidence(frames: frames, expected: pairingBytes)
     let attachment = XCTAttachment(data: evidence, uniformTypeIdentifier: "public.json")
@@ -5007,6 +5008,304 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(sessions.resets, 0)
   }
 
+  func testLinkedTexSharedSpendUsesFreshProtectedReviewAndSignThenExactResponseAck() {
+    guard seal_signer_network() == 2 else { return }
+    let keychain = SyntheticVaultKeychain()
+    let gate = IOSVaultStorageGate()
+    let vault = IOSVaultCoordinator(
+      testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), storageGate: gate
+    )
+    onMain { vault.didBecomeActive() }
+    create(vault)
+    var canonicalResponse: Data?
+    vault.beforeSharedSpendResponseRender = { canonicalResponse = Data(buffer: $0) }
+
+    var events: [[String: Any]] = []
+    let coordinator = IOSSharedSpendCoordinator(
+      foreground: { true },
+      review: { handle, deadline, owner, completion in
+        vault.withStorageOwner(owner) {
+          vault.reviewSharedSpend(handle: handle, deadline: deadline, completion: completion)
+        }
+      },
+      finish: { binding, deadline, owner, completion in
+        vault.withStorageOwner(owner) {
+          vault.finishSharedSpend(binding: binding, deadline: deadline, completion: completion)
+        }
+      },
+      render: { lease, response, binding, deadline, owner, completion in
+        vault.withStorageOwner(owner) {
+          vault.renderSharedSpend(
+            lease: lease, response: response, binding: binding,
+            deadline: deadline, completion: completion
+          )
+        }
+      },
+      cancelProtected: { vault.cancel(completion: $0) },
+      abortHandle: seal_native_cancel_handle,
+      abortLease: { seal_native_abort($0, 1) },
+      clearCamera: { _ in }, event: { events.append($0) }
+    )
+
+    var begin = seal_spend_scan_begin()
+    defer { withUnsafeMutableBytes(of: &begin.handle) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
+    XCTAssertEqual(begin.status, 0)
+    let id = String(repeating: "9", count: 64)
+    var handle = ""
+    onMain {
+      handle = try! coordinator.adopt(
+        id: id, begin: begin, storageOwner: try! gate.reserveOwner()
+      ).get().handle
+    }
+    let fixture = try! JSONSerialization.jsonObject(
+      with: linkedTexFixture("request-frames", "json")
+    ) as! [String: Any]
+    var terminal = SealSpendScanResult()
+    for frame in fixture["frames"] as! [String] {
+      let bytes = Array(frame.utf8)
+      terminal = bytes.withUnsafeBufferPointer {
+        seal_spend_scan_frame(begin.handle, $0.baseAddress, $0.count)
+      }
+      onMain { XCTAssertNotNil(coordinator.acceptFrame(terminal, handle: handle)) }
+    }
+    XCTAssertEqual(terminal.status, 0)
+    XCTAssertEqual(seal_request_profile(begin.handle), 2)
+    onMain {
+      XCTAssertTrue(coordinator.cameraStopped(
+        handle: handle, nativeStatus: seal_spend_camera_stopped(begin.handle)
+      ) { true })
+    }
+
+    let reviewed = expectation(description: "linked TEX review authenticated")
+    onMain { coordinator.acknowledgeHidden(id: id) { result in
+      XCTAssertNotNil(try? result.get()); reviewed.fulfill()
+    } }
+    wait(for: [reviewed], timeout: 8)
+    XCTAssertEqual(keychain.readPolicies.count, 1)
+    XCTAssertEqual(keychain.readPolicies.first?.reuse, 0)
+    XCTAssertTrue(keychain.readPolicies.first?.reason.contains("review") == true)
+    let reviewEvent = events.last!
+    let result = reviewEvent["result"] as! [String: Any]
+    XCTAssertEqual(result["profile"] as? String, "linked_tex_v1")
+    let binding = result["binding"] as! [String: Any]
+    XCTAssertEqual(Set(binding.keys), ["profile", "handle", "linkedDigest", "reviewHash"])
+
+    var changed = binding
+    changed["reviewHash"] = String(repeating: "0", count: 64)
+    var changedFailure: IOSVaultFailure?
+    onMain { coordinator.finish(id: id, binding: changed) { changedFailure = $0.failure } }
+    XCTAssertEqual(changedFailure, .native)
+    XCTAssertEqual(keychain.readPolicies.count, 1, "Changed binding must fail before signing authentication")
+
+    let signed = expectation(description: "linked TEX pair signed and rendered")
+    var response: [String: Any]?
+    onMain { coordinator.finish(id: id, binding: binding) { outcome in
+      response = try? outcome.get(); signed.fulfill()
+    } }
+    wait(for: [signed], timeout: 8)
+    let responseEvidence = try! XCTUnwrap(canonicalResponse)
+    let attachment = XCTAttachment(data: responseEvidence, uniformTypeIdentifier: "public.data")
+    attachment.name = "native-linked-tex-signing-response.cbor"
+    attachment.lifetime = .keepAlways
+    add(attachment)
+    XCTAssertEqual(keychain.readPolicies.count, 2)
+    XCTAssertNotEqual(keychain.readPolicies[0].context, keychain.readPolicies[1].context)
+    XCTAssertEqual(keychain.readPolicies[1].reuse, 0)
+    XCTAssertTrue(keychain.readPolicies[1].reason.contains("sign") == true)
+    let displayId = response!["displayId"] as! String
+    let frameCount = response!["frameCount"] as! Int
+    XCTAssertGreaterThan(frameCount, 0)
+    onMain {
+      for index in 0..<frameCount {
+        let frame = try! coordinator.frame(id: id, displayId: displayId, index: index).get()
+        XCTAssertEqual(frame["displayId"] as? String, displayId)
+        XCTAssertNotNil(frame["modules"] as? String)
+      }
+    }
+
+    let concealed = expectation(description: "exact linked TEX response retired")
+    onMain {
+      XCTAssertTrue(coordinator.acknowledgeConcealed(id: id, displayId: displayId) { outcome in
+        XCTAssertEqual(try? outcome.get(), true); concealed.fulfill()
+      })
+    }
+    wait(for: [concealed], timeout: 8)
+    XCTAssertFalse(coordinator.hasOwner)
+    XCTAssertFalse(gate.hasForeignOwner(nil))
+    var replacement = seal_spend_scan_begin()
+    XCTAssertEqual(replacement.status, 0)
+    XCTAssertEqual(seal_native_cancel_handle(replacement.handle), 0)
+    withUnsafeMutableBytes(of: &replacement.handle) {
+      _ = memset_s($0.baseAddress, $0.count, 0, $0.count)
+    }
+  }
+
+  func testTransparentOperationUsesActualCABIWithFreshProtectedReviewAndSign() {
+    guard seal_signer_network() == 2 else { return }
+    let keychain = SyntheticVaultKeychain()
+    let gate = IOSVaultStorageGate()
+    let vault = IOSVaultCoordinator(
+      testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), storageGate: gate
+    )
+    onMain { vault.didBecomeActive() }
+    create(vault)
+    var canonicalResponse: Data?
+    vault.beforeSharedSpendResponseRender = { canonicalResponse = Data(buffer: $0) }
+
+    var events: [[String: Any]] = []
+    let coordinator = IOSSharedSpendCoordinator(
+      foreground: { true },
+      review: { handle, deadline, owner, completion in
+        vault.withStorageOwner(owner) {
+          vault.reviewSharedSpend(handle: handle, deadline: deadline, completion: completion)
+        }
+      },
+      finish: { binding, deadline, owner, completion in
+        vault.withStorageOwner(owner) {
+          vault.finishSharedSpend(binding: binding, deadline: deadline, completion: completion)
+        }
+      },
+      render: { lease, response, binding, deadline, owner, completion in
+        vault.withStorageOwner(owner) {
+          vault.renderSharedSpend(
+            lease: lease, response: response, binding: binding,
+            deadline: deadline, completion: completion
+          )
+        }
+      },
+      cancelProtected: { vault.cancel(completion: $0) },
+      abortHandle: seal_native_cancel_handle,
+      abortLease: { seal_native_abort($0, 1) },
+      clearCamera: { _ in }, event: { events.append($0) }
+    )
+
+    var begin = seal_spend_scan_begin()
+    defer { withUnsafeMutableBytes(of: &begin.handle) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
+    XCTAssertEqual(begin.status, 0)
+    let id = String(repeating: "8", count: 64)
+    var handle = ""
+    onMain {
+      handle = try! coordinator.adopt(
+        id: id, begin: begin, storageOwner: try! gate.reserveOwner()
+      ).get().handle
+    }
+    let frames = try! JSONSerialization.jsonObject(
+      with: transparentOperationFixture("request-frames", "json")
+    ) as! [String]
+    var terminal = SealSpendScanResult()
+    for frame in frames {
+      let bytes = Array(frame.utf8)
+      terminal = bytes.withUnsafeBufferPointer {
+        seal_spend_scan_frame(begin.handle, $0.baseAddress, $0.count)
+      }
+      onMain { XCTAssertNotNil(coordinator.acceptFrame(terminal, handle: handle)) }
+    }
+    XCTAssertEqual(terminal.status, 0)
+    XCTAssertEqual(seal_request_profile(begin.handle), 3)
+    onMain {
+      XCTAssertTrue(coordinator.cameraStopped(
+        handle: handle, nativeStatus: seal_spend_camera_stopped(begin.handle)
+      ) { true })
+    }
+
+    let reviewed = expectation(description: "transparent operation review authenticated")
+    onMain { coordinator.acknowledgeHidden(id: id) { result in
+      XCTAssertNotNil(try? result.get()); reviewed.fulfill()
+    } }
+    wait(for: [reviewed], timeout: 8)
+    XCTAssertEqual(keychain.readPolicies.count, 1)
+    XCTAssertEqual(keychain.readPolicies.first?.reuse, 0)
+    XCTAssertTrue(keychain.readPolicies.first?.reason.contains("review") == true)
+    let reviewEvent = events.last!
+    let result = reviewEvent["result"] as! [String: Any]
+    XCTAssertEqual(result["profile"] as? String, "transparent_operation_v1")
+    let review = result["review"] as! [String: Any]
+    XCTAssertEqual(review["presentation_kind"] as? String, "shielding")
+    XCTAssertEqual(review["amount_zat"] as? Int, 235_000)
+    XCTAssertEqual(review["total_fee_zat"] as? Int, 15_000)
+    XCTAssertEqual(review["total_debit_zat"] as? Int, 15_000)
+    XCTAssertTrue(review["recipient"] is NSNull)
+    let binding = result["binding"] as! [String: Any]
+    XCTAssertEqual(Set(binding.keys), ["profile", "handle", "operationDigest", "reviewHash"])
+
+    var changed = binding
+    changed["reviewHash"] = String(repeating: "0", count: 64)
+    var changedFailure: IOSVaultFailure?
+    onMain { coordinator.finish(id: id, binding: changed) { changedFailure = $0.failure } }
+    XCTAssertEqual(changedFailure, .native)
+    XCTAssertEqual(keychain.readPolicies.count, 1, "Changed binding must fail before signing authentication")
+
+    let signed = expectation(description: "transparent operation signed and rendered")
+    var response: [String: Any]?
+    onMain { coordinator.finish(id: id, binding: binding) { outcome in
+      response = try? outcome.get(); signed.fulfill()
+    } }
+    wait(for: [signed], timeout: 8)
+    let responseEvidence = try! XCTUnwrap(canonicalResponse)
+    XCTAssertLessThanOrEqual(responseEvidence.count, 8 * 1024)
+    XCTAssertEqual(responseEvidence, transparentOperationFixture("response", "cbor"))
+    let attachment = XCTAttachment(data: responseEvidence, uniformTypeIdentifier: "public.data")
+    attachment.name = "native-transparent-operation-response.cbor"
+    attachment.lifetime = .keepAlways
+    add(attachment)
+    XCTAssertEqual(keychain.readPolicies.count, 2)
+    XCTAssertNotEqual(keychain.readPolicies[0].context, keychain.readPolicies[1].context)
+    XCTAssertEqual(keychain.readPolicies[1].reuse, 0)
+    XCTAssertTrue(keychain.readPolicies[1].reason.contains("sign") == true)
+    let displayId = response!["displayId"] as! String
+    let frameCount = response!["frameCount"] as! Int
+    XCTAssertGreaterThan(frameCount, 0)
+    XCTAssertLessThanOrEqual(frameCount, 24)
+    onMain {
+      for index in 0..<frameCount {
+        let frame = try! coordinator.frame(id: id, displayId: displayId, index: index).get()
+        XCTAssertEqual(frame["displayId"] as? String, displayId)
+        XCTAssertNotNil(frame["modules"] as? String)
+      }
+    }
+
+    let concealed = expectation(description: "exact transparent response retired")
+    onMain {
+      XCTAssertTrue(coordinator.acknowledgeConcealed(id: id, displayId: displayId) { outcome in
+        XCTAssertEqual(try? outcome.get(), true); concealed.fulfill()
+      })
+    }
+    wait(for: [concealed], timeout: 8)
+    XCTAssertFalse(coordinator.hasOwner)
+    XCTAssertFalse(gate.hasForeignOwner(nil))
+    var replacement = seal_spend_scan_begin()
+    XCTAssertEqual(replacement.status, 0)
+    XCTAssertEqual(seal_native_cancel_handle(replacement.handle), 0)
+    withUnsafeMutableBytes(of: &replacement.handle) {
+      _ = memset_s($0.baseAddress, $0.count, 0, $0.count)
+    }
+  }
+
+  func testLinkedTexMainnetBuildRejectsForeignTestnetFixtureBeforeProtectedReview() {
+    guard seal_signer_network() == 1 else { return }
+    var begin = seal_spend_scan_begin()
+    defer { withUnsafeMutableBytes(of: &begin.handle) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
+    XCTAssertEqual(begin.status, 0)
+    let fixture = try! JSONSerialization.jsonObject(
+      with: linkedTexFixture("request-frames", "json")
+    ) as! [String: Any]
+    var terminal = SealSpendScanResult()
+    for frame in fixture["frames"] as! [String] {
+      let bytes = Array(frame.utf8)
+      terminal = bytes.withUnsafeBufferPointer {
+        seal_spend_scan_frame(begin.handle, $0.baseAddress, $0.count)
+      }
+    }
+    XCTAssertEqual(terminal.status, 1)
+    XCTAssertEqual(seal_request_profile(begin.handle), 0)
+    var replacement = seal_spend_scan_begin()
+    XCTAssertEqual(replacement.status, 0)
+    XCTAssertEqual(seal_native_cancel_handle(replacement.handle), 0)
+    withUnsafeMutableBytes(of: &replacement.handle) {
+      _ = memset_s($0.baseAddress, $0.count, 0, $0.count)
+    }
+  }
+
   func testNativeGenericCameraLifecycleExactCleanupPreservesReplacement() {
     let admission = IOSRustAdmission()
     let sessions = FaultVaultSessions()
@@ -5338,6 +5637,22 @@ final class VaultTests: XCTestCase {
       return Data()
     }
     return data
+  }
+
+  private func linkedTexFixture(_ name: String, _ ext: String) -> Data {
+    let bundle = Bundle(for: VaultTests.self)
+    let url = bundle.url(
+      forResource: name, withExtension: ext, subdirectory: "linked-tex-native-vault"
+    )!
+    return try! Data(contentsOf: url)
+  }
+
+  private func transparentOperationFixture(_ name: String, _ ext: String) -> Data {
+    let bundle = Bundle(for: VaultTests.self)
+    let url = bundle.url(
+      forResource: name, withExtension: ext, subdirectory: "shield-ephemeral-testnet"
+    )!
+    return try! Data(contentsOf: url)
   }
 
   private func currentAccountPairingDisplayFixture() -> Data {
@@ -6553,10 +6868,11 @@ private struct TestPairingEnvelope {
   let contextBaseCommitment: Data
   let saplingDfvk: Data
   let reviewContextCommitment: Data
+  let transparentAccountPublicKey: Data
 
   init(_ bytes: Data) throws {
     var reader = TestCborReader(bytes)
-    guard try reader.array() == 4, try reader.unsigned() == 1,
+    guard try reader.array() == 5, try reader.unsigned() == 1,
           try reader.unsigned() == 9 else { throw TestPairingDecodeError.invalid }
     baseAccount = try reader.data()
     baseCommitment = try TestAccountExport(baseAccount).accountCommitment
@@ -6565,8 +6881,14 @@ private struct TestPairingEnvelope {
     saplingDfvk = try reader.data()
     _ = try reader.unsigned()
     reviewContextCommitment = try reader.data()
+    guard try reader.array() == 2, try reader.unsigned() == 1 else {
+      throw TestPairingDecodeError.invalid
+    }
+    transparentAccountPublicKey = try reader.data()
     try reader.finish()
-    guard contextBaseCommitment.count == 32, reviewContextCommitment.count == 32 else {
+    guard contextBaseCommitment.count == 32, reviewContextCommitment.count == 32,
+          transparentAccountPublicKey.count == 65,
+          [2, 3].contains(transparentAccountPublicKey[32]) else {
       throw TestPairingDecodeError.invalid
     }
   }

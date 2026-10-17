@@ -210,7 +210,7 @@ class VaultCoordinatorTest {
         val cameras = CameraAdmissionRegistry()
         val coordinator = AndroidVaultCoordinator(
             { exact -> check(exact === owner); store }, admission, auth, scheduler, sessions, { owner },
-            { cameras.invalidate()?.invoke() }, { 0 }, { 0 },
+            { cameras.invalidate()?.invoke() }, { _, _ -> 0 }, { _, _ -> 0 },
         )
         var foreground = true
         var registerSucceeds = true
@@ -386,7 +386,12 @@ class VaultCoordinatorTest {
         val f = fixture()
         f.existingVault()
         val reviewResults = mutableListOf<Result<ByteArray>>()
-        f.coordinator.review(ByteArray(32) { 7 }, f.scheduler.now() + 120_000, reviewResults::add)
+        f.coordinator.review(
+            SharedSpendProfile.SHARED_SPEND,
+            ByteArray(32) { 7 },
+            f.scheduler.now() + 120_000,
+            reviewResults::add,
+        )
         f.scheduler.drain()
         assertEquals(1, f.auth.prompts.size)
         f.auth.prompts.single().let { it.success(it.cipher) }
@@ -397,7 +402,12 @@ class VaultCoordinatorTest {
         assertFalse(f.coordinator.isBusy)
 
         val signResults = mutableListOf<Result<ByteArray>>()
-        f.coordinator.finish(ByteArray(32) { 8 }, f.scheduler.now() + 120_000, signResults::add)
+        f.coordinator.finish(
+            SharedSpendProfile.SHARED_SPEND,
+            ByteArray(32) { 8 },
+            f.scheduler.now() + 120_000,
+            signResults::add,
+        )
         f.scheduler.drain()
         assertEquals(2, f.auth.prompts.size)
         f.auth.prompts.last().let { it.success(it.cipher) }
@@ -409,6 +419,43 @@ class VaultCoordinatorTest {
         f.coordinator.discardResponse { discarded = it }
         f.scheduler.drain()
         assertTrue(discarded!!.isSuccess)
+        assertFalse(f.coordinator.isBusy)
+    }
+
+    @Test fun linkedTexReviewAndSigningRequireTwoFreshAuthenticatedDirectReads() {
+        val f = fixture()
+        f.existingVault()
+        val reviewResults = mutableListOf<Result<ByteArray>>()
+        f.coordinator.review(
+            SharedSpendProfile.LINKED_TEX_V1,
+            ByteArray(32) { 7 },
+            f.scheduler.now() + 120_000,
+            reviewResults::add,
+        )
+        f.scheduler.drain()
+        assertEquals("Authenticate to review a linked TEX request.", f.auth.reasons.single())
+        f.auth.prompts.single().let { it.success(it.cipher) }
+        f.scheduler.drain()
+        assertTrue(reviewResults.single().isSuccess)
+        assertEquals(1, f.native.linkedTexReviews)
+        assertFalse(f.coordinator.isBusy)
+
+        val signResults = mutableListOf<Result<ByteArray>>()
+        f.coordinator.finish(
+            SharedSpendProfile.LINKED_TEX_V1,
+            ByteArray(32) { 8 },
+            f.scheduler.now() + 120_000,
+            signResults::add,
+        )
+        f.scheduler.drain()
+        assertEquals(2, f.auth.prompts.size)
+        assertEquals("Sign the reviewed linked TEX request.", f.auth.reasons.last())
+        f.auth.prompts.last().let { it.success(it.cipher) }
+        f.scheduler.drain()
+        assertTrue(signResults.single().isSuccess)
+        assertEquals(1, f.native.linkedTexSignatures)
+        f.coordinator.discardResponse { assertTrue(it.isSuccess) }
+        f.scheduler.drain()
         assertFalse(f.coordinator.isBusy)
     }
 

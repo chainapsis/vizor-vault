@@ -9,10 +9,11 @@ use qrcode::{Color, EcLevel, QrCode};
 use seal_core::{
     AccountContext,
     spend_v2::{ReviewPoolV2, SignatureLocationV2},
+    transparent_operation::TransparentOperationContext,
 };
 use seal_protocol::{
-    AccountCapabilities, Message, NetworkId, PROTOCOL_VERSION, PoolId, ReviewContextCommitment,
-    UrFragmentEncoder,
+    AccountCapabilities, LINKED_TEX_SIGHASH_ALL, Message, NetworkId, PROTOCOL_VERSION, PoolId,
+    ReviewContextCommitment, UrFragmentEncoder,
 };
 use serde::Serialize;
 use zeroize::{Zeroize, Zeroizing};
@@ -22,9 +23,11 @@ const FRAGMENT_BYTES: usize = 256;
 const MAX_FRAMES: usize = 6;
 const SPEND_RESPONSE_FRAGMENT_BYTES: usize = 400;
 const MAX_SPEND_RESPONSE_FRAMES: usize = 12;
+const MAX_TRANSPARENT_OPERATION_RESPONSE_FRAMES: usize = 12;
 const MAX_SIDE: usize = 117;
 pub(super) const MAX_DISPLAY_BYTES: usize = 96 * 1024;
 pub(super) const MAX_SPEND_DISPLAY_BYTES: usize = 192 * 1024;
+pub(super) const MAX_TRANSPARENT_OPERATION_DISPLAY_BYTES: usize = 192 * 1024;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -34,8 +37,6 @@ struct AccountDisplay {
     protocol_version: u8,
     network: &'static str,
     account_index: u32,
-    account_commitment: String,
-    seed_fingerprint: String,
     frames: Vec<QrFrame>,
 }
 
@@ -65,6 +66,52 @@ struct IndependentBatchResponseDisplay {
     batch_digest: String,
     review_hash: String,
     item_count: usize,
+    frames: Vec<QrFrame>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TexAccountExtensionDisplay {
+    ok: bool,
+    kind: &'static str,
+    protocol_version: u8,
+    profile: &'static str,
+    network: &'static str,
+    account_index: u32,
+    ordinary_account_commitment: String,
+    tex_context_commitment: String,
+    capabilities: u32,
+    frames: Vec<QrFrame>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LinkedTexResponseDisplay {
+    ok: bool,
+    kind: &'static str,
+    protocol_version: u8,
+    profile: &'static str,
+    request_id: String,
+    account_commitment: String,
+    tex_context_commitment: String,
+    linked_digest: String,
+    review_hash: String,
+    frames: Vec<QrFrame>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TransparentOperationResponseDisplay {
+    ok: bool,
+    kind: &'static str,
+    protocol_version: u8,
+    profile: &'static str,
+    operation_id: String,
+    account_commitment: String,
+    context_commitment: String,
+    operation_digest: String,
+    review_hash: String,
+    transaction_count: usize,
     frames: Vec<QrFrame>,
 }
 
@@ -111,10 +158,12 @@ pub(super) fn pairing_account_display(bytes: &[u8]) -> Result<Vec<u8>, StableErr
     };
     if envelope.review_context.is_none()
         || envelope.base_account.capabilities.0 & AccountCapabilities::SIGN_SHARED_SPEND_V2 == 0
+        || envelope.transparent_context.is_none()
     {
         return Err(StableError::InvalidAccount);
     }
     AccountContext::from_pairing_envelope(envelope).map_err(|_| StableError::InvalidAccount)?;
+    TransparentOperationContext::from_pairing(envelope).map_err(|_| StableError::InvalidAccount)?;
     account_message_display(&message, &envelope.base_account, bytes)
 }
 
@@ -144,11 +193,39 @@ fn account_message_display(
             NetworkId::Testnet => "testnet",
         },
         account_index: account.account_index,
-        account_commitment: hex::encode(account.account_commitment.0),
-        seed_fingerprint: hex::encode(account.seed_fingerprint.0),
         frames,
     };
     bounded_output(&display)
+}
+
+pub(crate) fn tex_account_extension_display(bytes: &[u8]) -> Result<Vec<u8>, StableError> {
+    let message = Message::decode(bytes).map_err(|_| StableError::InvalidAccount)?;
+    let Message::TexAccountExtension(extension) = &message else {
+        return Err(StableError::InvalidAccount);
+    };
+    if extension.network != SIGNER_NETWORK
+        || extension.account_index != 0
+        || extension.capabilities.0 != seal_protocol::TexCapabilities::SIGN_LINKED_TEX
+        || Zeroizing::new(message.encode().map_err(|_| StableError::InvalidAccount)?).as_slice()
+            != bytes
+    {
+        return Err(StableError::InvalidAccount);
+    }
+    bounded_output(&TexAccountExtensionDisplay {
+        ok: true,
+        kind: "texAccountExtension",
+        protocol_version: PROTOCOL_VERSION,
+        profile: "linked_tex_v1",
+        network: match extension.network {
+            NetworkId::Mainnet => "mainnet",
+            NetworkId::Testnet => "testnet",
+        },
+        account_index: extension.account_index,
+        ordinary_account_commitment: hex::encode(extension.ordinary_account_commitment.0),
+        tex_context_commitment: hex::encode(extension.tex_context_commitment.0),
+        capabilities: extension.capabilities.0,
+        frames: qr_frames(&message)?,
+    })
 }
 
 fn qr_frames(message: &Message) -> Result<Vec<QrFrame>, StableError> {
@@ -160,6 +237,82 @@ fn spend_response_qr_frames(message: &Message) -> Result<Vec<QrFrame>, StableErr
         message,
         SPEND_RESPONSE_FRAGMENT_BYTES,
         MAX_SPEND_RESPONSE_FRAMES,
+    )
+}
+
+pub(super) fn transparent_operation_response_shape_fits(
+    signature_locations: &[&[SignatureLocationV2]],
+) -> Result<bool, StableError> {
+    Ok(
+        transparent_operation_response_fragment_count(signature_locations)?
+            <= MAX_TRANSPARENT_OPERATION_RESPONSE_FRAMES,
+    )
+}
+
+fn transparent_operation_response_fragment_count(
+    signature_locations: &[&[SignatureLocationV2]],
+) -> Result<usize, StableError> {
+    use seal_protocol::{
+        AccountCommitment, ActionSignature, OperationContextCommitment, OperationDigest,
+        RequestDigest, RequestId, ReviewHash, SigningResponse, TransparentOperationResponse,
+    };
+
+    let transactions = signature_locations
+        .iter()
+        .enumerate()
+        .map(|(index, locations)| {
+            let request_byte = u8::try_from(index)
+                .ok()
+                .and_then(|value| value.checked_add(1))
+                .ok_or(StableError::TransportLimit)?;
+            let signatures = locations
+                .iter()
+                .map(|location| {
+                    let pool = match location.pool {
+                        ReviewPoolV2::Transparent => PoolId::Transparent,
+                        ReviewPoolV2::Orchard => PoolId::Orchard,
+                        ReviewPoolV2::Ironwood => PoolId::Ironwood,
+                        ReviewPoolV2::Sapling => return Err(StableError::TransportLimit),
+                    };
+                    Ok(ActionSignature {
+                        pool,
+                        action_index: location.action_index,
+                        signature: [0; 64],
+                    })
+                })
+                .collect::<Result<Vec<_>, StableError>>()?;
+            SigningResponse::new(
+                RequestId::new([request_byte; 32]),
+                AccountCommitment::new([0x22; 32]),
+                RequestDigest::new([request_byte + 10; 32]),
+                ReviewHash::new([request_byte + 20; 32]),
+                signatures,
+            )
+            .map_err(|_| StableError::TransportLimit)
+        })
+        .collect::<Result<Vec<_>, StableError>>()?;
+    let response = TransparentOperationResponse::new(
+        RequestId::new([0x31; 32]),
+        AccountCommitment::new([0x22; 32]),
+        OperationContextCommitment([0x32; 32]),
+        OperationDigest([0x33; 32]),
+        ReviewHash::new([0x34; 32]),
+        transactions,
+    )
+    .map_err(|_| StableError::TransportLimit)?;
+    let message = Message::TransparentOperationResponse(Box::new(response));
+    let encoder = UrFragmentEncoder::new(&message, SPEND_RESPONSE_FRAGMENT_BYTES)
+        .map_err(|_| StableError::TransportLimit)?;
+    Ok(encoder.fragment_count())
+}
+
+fn transparent_operation_response_qr_frames(
+    message: &Message,
+) -> Result<Vec<QrFrame>, StableError> {
+    qr_frames_with(
+        message,
+        SPEND_RESPONSE_FRAGMENT_BYTES,
+        MAX_TRANSPARENT_OPERATION_RESPONSE_FRAMES,
     )
 }
 
@@ -204,6 +357,73 @@ pub(super) fn signing_response_display(
     authority: ResponseAuthority,
 ) -> Result<Vec<u8>, StableError> {
     let message = Message::decode(bytes).map_err(|_| StableError::InvalidInput)?;
+    if let (
+        NativeDisplayBinding::TransparentOperation(binding),
+        Message::TransparentOperationResponse(response),
+        SigningProfile::TransparentOperationV1,
+    ) = (binding, &message, authority.profile)
+    {
+        if response.operation_digest.0 != binding.operation_digest
+            || response.review_hash.as_bytes() != &binding.review_hash
+            || response.transactions.len() != authority.action_count as usize
+            || !(1..=2).contains(&response.transactions.len())
+            || Zeroizing::new(message.encode().map_err(|_| StableError::InvalidInput)?).as_slice()
+                != bytes
+        {
+            return Err(StableError::InvalidInput);
+        }
+        return bounded_output_with_limit(
+            &TransparentOperationResponseDisplay {
+                ok: true,
+                kind: "transparentOperationResponse",
+                protocol_version: PROTOCOL_VERSION,
+                profile: "transparent_operation_v1",
+                operation_id: hex::encode(response.operation_id.0),
+                account_commitment: hex::encode(response.account_commitment.0),
+                context_commitment: hex::encode(response.context_commitment.0),
+                operation_digest: hex::encode(response.operation_digest.0),
+                review_hash: hex::encode(response.review_hash.0),
+                transaction_count: response.transactions.len(),
+                frames: transparent_operation_response_qr_frames(&message)?,
+            },
+            MAX_TRANSPARENT_OPERATION_DISPLAY_BYTES,
+        );
+    }
+    if let (
+        NativeDisplayBinding::LinkedTex(binding),
+        Message::LinkedTexResponse(response),
+        SigningProfile::LinkedTexV1,
+    ) = (binding, &message, authority.profile)
+    {
+        let signatures_match = authority.action_count == 2
+            && response.funding.signatures.len() == 1
+            && response.funding.signatures[0].pool == PoolId::Ironwood
+            && Some(response.funding.signatures[0].action_index) == authority.linked_funding_index;
+        if response.linked_digest.as_bytes() != &binding.linked_digest
+            || response.funding.review_hash.as_bytes() != &binding.review_hash
+            || response.payment.review_hash.as_bytes() != &binding.review_hash
+            || response.funding.account_commitment != response.account_commitment
+            || !signatures_match
+            || response.payment.input_index != 0
+            || response.payment.sighash_type != LINKED_TEX_SIGHASH_ALL
+            || Zeroizing::new(message.encode().map_err(|_| StableError::InvalidInput)?).as_slice()
+                != bytes
+        {
+            return Err(StableError::InvalidInput);
+        }
+        return bounded_output(&LinkedTexResponseDisplay {
+            ok: true,
+            kind: "linkedTexResponse",
+            protocol_version: PROTOCOL_VERSION,
+            profile: "linked_tex_v1",
+            request_id: hex::encode(response.request_id.0),
+            account_commitment: hex::encode(response.account_commitment.0),
+            tex_context_commitment: hex::encode(response.tex_context_commitment.0),
+            linked_digest: hex::encode(response.linked_digest.0),
+            review_hash: hex::encode(binding.review_hash),
+            frames: qr_frames(&message)?,
+        });
+    }
     if let (
         NativeDisplayBinding::IndependentBatch(binding),
         Message::IndependentBatchResponse(response),
@@ -250,7 +470,9 @@ pub(super) fn signing_response_display(
                 (3..=5).contains(&authority.action_count)
                     && response.signatures[0].action_index < authority.action_count
             }
-            SigningProfile::IndependentTransactionBatchV1 => false,
+            SigningProfile::IndependentTransactionBatchV1
+            | SigningProfile::LinkedTexV1
+            | SigningProfile::TransparentOperationV1 => false,
         };
     if response.request_digest.as_bytes() != &binding.request_digest
         || response.review_hash.as_bytes() != &binding.review_hash
@@ -357,7 +579,15 @@ fn bounded_output_with_limit(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::native_api::{
+        MAX_RESPONSE_DISPLAY_INPUT, MAX_TRANSPARENT_OPERATION_RESPONSE_DISPLAY_INPUT,
+        SealNativeToken, SealNativeTransparentOperationBinding,
+    };
     use seal_core::native_vault::{VaultDraft, WORD_COUNT};
+    use seal_protocol::{
+        AccountCommitment, ActionSignature, OperationContextCommitment, OperationDigest,
+        RequestDigest, RequestId, ReviewHash, SigningResponse, TransparentOperationResponse,
+    };
 
     const ACCOUNT: &[u8] = include_bytes!("../../../fixtures/native-vault/account-export.cbor");
 
@@ -507,5 +737,182 @@ mod tests {
         let mut trailing = ACCOUNT.to_vec();
         trailing.push(0);
         assert!(account_display(&hex::encode(trailing)).is_err());
+    }
+
+    #[test]
+    fn maximum_transparent_operation_response_exceeding_twelve_frames_is_rejected() {
+        fn member(request: u8, first_action: u32) -> SigningResponse {
+            SigningResponse::new(
+                RequestId::new([request; 32]),
+                AccountCommitment::new([0x33; 32]),
+                RequestDigest::new([request + 10; 32]),
+                ReviewHash::new([request + 20; 32]),
+                (first_action..first_action + 32)
+                    .map(|action_index| ActionSignature {
+                        pool: PoolId::Transparent,
+                        action_index,
+                        signature: [action_index as u8; 64],
+                    })
+                    .collect(),
+            )
+            .unwrap()
+        }
+
+        let operation_digest = [0x55; 32];
+        let review_hash = [0x66; 32];
+        let message = Message::TransparentOperationResponse(Box::new(
+            TransparentOperationResponse::new(
+                RequestId::new([0x11; 32]),
+                AccountCommitment::new([0x33; 32]),
+                OperationContextCommitment([0x44; 32]),
+                OperationDigest(operation_digest),
+                ReviewHash::new(review_hash),
+                vec![member(0x21, 0), member(0x22, 32)],
+            )
+            .unwrap(),
+        ));
+        let encoded = message.encode().unwrap();
+        assert_eq!(encoded.len(), 4_918);
+        assert!(encoded.len() > MAX_RESPONSE_DISPLAY_INPUT);
+        assert!(encoded.len() <= MAX_TRANSPARENT_OPERATION_RESPONSE_DISPLAY_INPUT);
+
+        let first = (0..32)
+            .map(|action_index| SignatureLocationV2 {
+                pool: ReviewPoolV2::Transparent,
+                action_index,
+            })
+            .collect::<Vec<_>>();
+        let second = (32..64)
+            .map(|action_index| SignatureLocationV2 {
+                pool: ReviewPoolV2::Transparent,
+                action_index,
+            })
+            .collect::<Vec<_>>();
+        assert!(
+            !transparent_operation_response_shape_fits(&[first.as_slice(), second.as_slice()])
+                .unwrap()
+        );
+        assert!(matches!(
+            signing_response_display(
+                &encoded,
+                &NativeDisplayBinding::TransparentOperation(
+                    SealNativeTransparentOperationBinding {
+                        handle: SealNativeToken { bytes: [0x77; 32] },
+                        operation_digest,
+                        review_hash,
+                    },
+                ),
+                ResponseAuthority {
+                    profile: SigningProfile::TransparentOperationV1,
+                    action_count: 2,
+                    linked_funding_index: None,
+                },
+            ),
+            Err(StableError::TransportLimit)
+        ));
+
+        // The aggregate response keeps the existing twelve-frame presentation
+        // budget even though its bounded native input can exceed 1,536 bytes.
+        assert_eq!(FRAGMENT_BYTES, 256);
+        assert_eq!(MAX_FRAMES, 6);
+        assert_eq!(MAX_SPEND_RESPONSE_FRAMES, 12);
+        assert_eq!(MAX_TRANSPARENT_OPERATION_RESPONSE_FRAMES, 12);
+        assert_eq!(MAX_RESPONSE_DISPLAY_INPUT, 1_536);
+        assert_eq!(MAX_TRANSPARENT_OPERATION_RESPONSE_DISPLAY_INPUT, 8 * 1_024);
+        assert_eq!(MAX_SIDE, 117);
+    }
+
+    #[test]
+    fn transparent_response_projection_uses_exact_cbor_width_at_the_frame_boundary() {
+        fn locations(count: usize, high_indices: bool) -> Vec<Vec<SignatureLocationV2>> {
+            let mut members = vec![Vec::new(), Vec::new()];
+            for ordinal in 0..count {
+                let member = usize::from(ordinal >= 32);
+                let local = ordinal % 32;
+                let pool = match local % 3 {
+                    0 => ReviewPoolV2::Transparent,
+                    1 => ReviewPoolV2::Orchard,
+                    _ => ReviewPoolV2::Ironwood,
+                };
+                members[member].push(SignatureLocationV2 {
+                    pool,
+                    action_index: u32::try_from(local / 3).unwrap()
+                        + if high_indices { 24 } else { 0 },
+                });
+            }
+            members.retain(|member| !member.is_empty());
+            members
+        }
+
+        fn actual_fragment_count(locations: &[Vec<SignatureLocationV2>]) -> usize {
+            let transactions = locations
+                .iter()
+                .enumerate()
+                .map(|(index, member)| {
+                    let request_byte = u8::try_from(index).unwrap() + 1;
+                    SigningResponse::new(
+                        RequestId::new([request_byte; 32]),
+                        AccountCommitment::new([0x22; 32]),
+                        RequestDigest::new([request_byte + 10; 32]),
+                        ReviewHash::new([request_byte + 20; 32]),
+                        member
+                            .iter()
+                            .map(|location| ActionSignature {
+                                pool: match location.pool {
+                                    ReviewPoolV2::Transparent => PoolId::Transparent,
+                                    ReviewPoolV2::Orchard => PoolId::Orchard,
+                                    ReviewPoolV2::Ironwood => PoolId::Ironwood,
+                                    ReviewPoolV2::Sapling => unreachable!(),
+                                },
+                                action_index: location.action_index,
+                                signature: [0; 64],
+                            })
+                            .collect(),
+                    )
+                    .unwrap()
+                })
+                .collect::<Vec<_>>();
+            let message = Message::TransparentOperationResponse(Box::new(
+                TransparentOperationResponse::new(
+                    RequestId::new([0x31; 32]),
+                    AccountCommitment::new([0x22; 32]),
+                    OperationContextCommitment([0x32; 32]),
+                    OperationDigest([0x33; 32]),
+                    ReviewHash::new([0x34; 32]),
+                    transactions,
+                )
+                .unwrap(),
+            ));
+            UrFragmentEncoder::new(&message, SPEND_RESPONSE_FRAGMENT_BYTES)
+                .unwrap()
+                .fragment_count()
+        }
+
+        let boundary = (1..=64)
+            .find(|count| {
+                let count = *count;
+                let low = locations(count, false);
+                let high = locations(count, true);
+                let low_refs = low.iter().map(Vec::as_slice).collect::<Vec<_>>();
+                let high_refs = high.iter().map(Vec::as_slice).collect::<Vec<_>>();
+                let predicted_low =
+                    transparent_operation_response_fragment_count(&low_refs).unwrap();
+                let predicted_high =
+                    transparent_operation_response_fragment_count(&high_refs).unwrap();
+                assert_eq!(predicted_low, actual_fragment_count(&low));
+                assert_eq!(predicted_high, actual_fragment_count(&high));
+                predicted_low <= MAX_TRANSPARENT_OPERATION_RESPONSE_FRAMES
+                    && predicted_high > MAX_TRANSPARENT_OPERATION_RESPONSE_FRAMES
+            })
+            .expect("an action-index CBOR width change must cross the twelve-frame boundary");
+        assert_eq!(boundary, 62);
+        let low = locations(boundary, false);
+        let high = locations(boundary, true);
+        let low_refs = low.iter().map(Vec::as_slice).collect::<Vec<_>>();
+        let high_refs = high.iter().map(Vec::as_slice).collect::<Vec<_>>();
+        assert_eq!(actual_fragment_count(&low), 12);
+        assert_eq!(actual_fragment_count(&high), 13);
+        assert!(transparent_operation_response_shape_fits(&low_refs).unwrap());
+        assert!(!transparent_operation_response_shape_fits(&high_refs).unwrap());
     }
 }

@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 
 import '../data/account_display_name.dart';
-import '../data/review_memo.dart';
 import '../data/spend_review.dart';
 import 'app_theme.dart';
 import 'design_tokens.dart';
 import 'haze_components.dart';
+import 'review_memo_component.dart';
 import 'review_presentation.dart';
 
 /// Read-only presentation of normalized review facts, without signing authority.
@@ -120,7 +120,8 @@ class SpendReviewBody extends StatelessWidget {
                     title: const Text('Full address'),
                     children: [
                       HazeChunkedValue(output.address),
-                      if (output.memo case final memo?) _Memo(memo: memo),
+                      if (output.memo case final memo?)
+                        ReviewMemoComponent(memo: memo),
                     ],
                   ),
                 ],
@@ -240,33 +241,12 @@ class _Payment extends StatelessWidget {
       ),
       if (output.memo case final memo?) ...[
         const SizedBox(height: 16),
-        _Memo(memo: memo),
+        ReviewMemoComponent(memo: memo),
       ],
       if (feeZat case final fee?) ...[
         const SizedBox(height: 16),
         _Amount(label: 'Tx fee', amount: fee),
       ],
-    ],
-  );
-}
-
-class _Memo extends StatelessWidget {
-  const _Memo({required this.memo});
-  final ReviewMemo memo;
-
-  @override
-  Widget build(BuildContext context) => _Section(
-    children: [
-      const Text('Message'),
-      Text(
-        memo.kind == ReviewMemoKind.empty ? 'None' : memo.displayText,
-        textDirection: TextDirection.ltr,
-      ),
-      ExpansionTile(
-        tilePadding: EdgeInsets.zero,
-        title: const Text('Inspect memo bytes'),
-        children: [HazeChunkedValue(memo.hex)],
-      ),
     ],
   );
 }

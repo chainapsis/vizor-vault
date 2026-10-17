@@ -5,9 +5,10 @@
 
 use bip39::{Language, Mnemonic};
 use seal_protocol::{
-    AccountCapabilities, AccountExport, AccountPairingEnvelopeV1, IndependentBatchResponse,
-    LinkedTexResponse, ReviewContextCapabilities, SaplingReviewContextV1, SeedFingerprint,
-    SigningResponse,
+    AccountCapabilities, AccountExport, AccountPairingEnvelopeV1, AccountTransparentContextV1,
+    IndependentBatchResponse, LinkedTexResponse, ReviewContextCapabilities, SaplingReviewContextV1,
+    SeedFingerprint, SigningResponse, TexAccountExtension, TexCapabilities,
+    TransparentOperationResponse,
 };
 use sha2::{Digest as _, Sha256};
 use zcash_address::unified::{Encoding, Fvk, Ufvk};
@@ -18,8 +19,9 @@ use crate::{
     FullViewingKey, NetworkId,
     native_operation::{
         NativeContextSpendOperation, NativeIndependentBatchOperation, NativeLinkedTexOperation,
-        NativeOperation, NativeSpendOperation,
+        NativeOperation, NativeSpendOperation, NativeTransparentOperation,
     },
+    transparent_operation::TransparentOperationContext,
 };
 
 pub const WORD_COUNT: usize = 24;
@@ -172,17 +174,15 @@ impl VaultMaterial {
         Ok(words)
     }
 
-    /// Export is private wallet data and requires an explicit native reveal.
-    pub fn account_export(&self) -> Result<AccountExport, VaultError> {
-        let seed = self.seed()?;
+    fn account_export_from_seed(&self, seed: &[u8]) -> Result<AccountExport, VaultError> {
         let params = crate::network_params(self.network);
-        let key = crate::derive_spending_key(self.network, seed.as_slice())
+        let key = crate::derive_spending_key(self.network, seed)
             .map_err(|_| VaultError::DerivationFailed)?;
         // Receiver set must not depend on Cargo feature unification with a host.
         let ufvk = Ufvk::try_from_items(vec![Fvk::Orchard(FullViewingKey::from(&key).to_bytes())])
             .map_err(|_| VaultError::DerivationFailed)?
             .encode(&params.network_type());
-        let fingerprint = zip32::fingerprint::SeedFingerprint::from_seed(seed.as_slice())
+        let fingerprint = zip32::fingerprint::SeedFingerprint::from_seed(seed)
             .ok_or(VaultError::DerivationFailed)?;
         let capabilities = AccountCapabilities::new(
             AccountCapabilities::VERIFY_ORCHARD_RECEIVE | AccountCapabilities::SIGN_IRONWOOD,
@@ -198,6 +198,52 @@ impl VaultMaterial {
         .map_err(|_| VaultError::DerivationFailed)
     }
 
+    fn tex_account_extension_from_seed(
+        &self,
+        seed: &[u8],
+        ordinary_account_commitment: seal_protocol::AccountCommitment,
+    ) -> Result<TexAccountExtension, VaultError> {
+        let params = crate::network_params(self.network);
+        let transparent =
+            transparent::keys::AccountPrivKey::from_seed(&params, seed, zip32::AccountId::ZERO)
+                .map_err(|_| VaultError::DerivationFailed)?;
+        let transparent_account_pubkey = transparent
+            .to_account_pubkey()
+            .serialize()
+            .as_slice()
+            .try_into()
+            .map_err(|_| VaultError::DerivationFailed)?;
+        let capabilities = TexCapabilities::new(TexCapabilities::SIGN_LINKED_TEX)
+            .map_err(|_| VaultError::DerivationFailed)?;
+        TexAccountExtension::new(
+            self.network,
+            0,
+            ordinary_account_commitment,
+            transparent_account_pubkey,
+            capabilities,
+        )
+        .map_err(|_| VaultError::DerivationFailed)
+    }
+
+    /// Export is private wallet data and requires an explicit native reveal.
+    pub fn account_export(&self) -> Result<AccountExport, VaultError> {
+        let seed = self.seed()?;
+        self.account_export_from_seed(seed.as_slice())
+    }
+
+    /// Derives the linked-TEX viewing and routing extension for this exact
+    /// ordinary account on the protected record's network. The extension grants
+    /// no signing authority.
+    pub fn tex_account_extension(&self) -> Result<TexAccountExtension, VaultError> {
+        let seed = self.seed()?;
+        let export = self.account_export_from_seed(seed.as_slice())?;
+        let ordinary_account_commitment = export.account_commitment;
+        // The extension needs only the commitment. Erase the transient UFVK on
+        // success and on every later error path.
+        let _canonical = Zeroizing::new(export.canonical_ufvk);
+        self.tex_account_extension_from_seed(seed.as_slice(), ordinary_account_commitment)
+    }
+
     /// Builds one authenticated pairing payload around the caller-selected,
     /// compiled capability advertisement. The historical Orchard-only account
     /// identity must match exactly; only its known capability bits may differ.
@@ -206,7 +252,21 @@ impl VaultMaterial {
         base_account: AccountExport,
         include_sapling_review_context: bool,
     ) -> Result<AccountPairingEnvelopeV1, VaultError> {
-        let historical = self.account_export()?;
+        let seed = self.seed()?;
+        self.account_pairing_envelope_from_seed(
+            base_account,
+            include_sapling_review_context,
+            seed.as_slice(),
+        )
+    }
+
+    fn account_pairing_envelope_from_seed(
+        &self,
+        base_account: AccountExport,
+        include_sapling_review_context: bool,
+        seed: &[u8],
+    ) -> Result<AccountPairingEnvelopeV1, VaultError> {
+        let historical = self.account_export_from_seed(seed)?;
         if base_account.network != historical.network
             || base_account.account_index != historical.account_index
             || base_account.seed_fingerprint != historical.seed_fingerprint
@@ -221,14 +281,18 @@ impl VaultMaterial {
             .map_err(|_| VaultError::DerivationFailed)?;
 
         let review_context = if include_sapling_review_context {
-            let seed = self.seed()?;
+            if seed.len() != 64 {
+                return Err(VaultError::DerivationFailed);
+            }
+            let mut seed_copy = Zeroizing::new([0; 64]);
+            seed_copy.copy_from_slice(seed);
             let context = crate::AccountContext::from_ufvk(
                 base_account.network,
                 &base_account.canonical_ufvk,
                 base_account.account_commitment,
             )
             .map_err(|_| VaultError::DerivationFailed)?
-            .with_authenticated_seed(seed)
+            .with_authenticated_seed(seed_copy)
             .map_err(|_| VaultError::DerivationFailed)?;
             let sapling = context
                 .sapling_fvk
@@ -248,8 +312,31 @@ impl VaultMaterial {
         } else {
             None
         };
-        AccountPairingEnvelopeV1::new(base_account, review_context)
-            .map_err(|_| VaultError::DerivationFailed)
+        let include_transparent =
+            base_account.capabilities.0 & AccountCapabilities::SIGN_SHARED_SPEND_V2 != 0;
+        let mut envelope = AccountPairingEnvelopeV1::new(base_account, review_context)
+            .map_err(|_| VaultError::DerivationFailed)?;
+        if include_transparent {
+            let transparent = transparent::keys::AccountPrivKey::from_seed(
+                &crate::network_params(self.network),
+                seed,
+                zip32::AccountId::ZERO,
+            )
+            .map_err(|_| VaultError::DerivationFailed)?;
+            let pubkey = transparent
+                .to_account_pubkey()
+                .serialize()
+                .as_slice()
+                .try_into()
+                .map_err(|_| VaultError::DerivationFailed)?;
+            envelope = envelope
+                .with_transparent_context(Some(
+                    AccountTransparentContextV1::new(pubkey)
+                        .map_err(|_| VaultError::DerivationFailed)?,
+                ))
+                .map_err(|_| VaultError::DerivationFailed)?;
+        }
+        Ok(envelope)
     }
 
     /// Consumes authenticated material into a local viewing context. This grants
@@ -263,6 +350,54 @@ impl VaultMaterial {
             export.account_commitment,
         )
         .map_err(|_| VaultError::DerivationFailed)
+    }
+
+    /// Consumes authenticated material into the ordinary review context and
+    /// its linked-TEX extension on the protected record's network. Both
+    /// identities are derived from the same short-lived seed.
+    pub fn into_linked_tex_review_context(
+        self,
+    ) -> Result<(crate::AccountContext, TexAccountExtension), VaultError> {
+        let seed = self.seed()?;
+        let export = self.account_export_from_seed(seed.as_slice())?;
+        let network = export.network;
+        let ordinary_account_commitment = export.account_commitment;
+        // Own and erase the transient UFVK regardless of which later
+        // derivation or validation step fails.
+        let canonical = Zeroizing::new(export.canonical_ufvk);
+        let extension =
+            self.tex_account_extension_from_seed(seed.as_slice(), ordinary_account_commitment)?;
+        let context = crate::AccountContext::from_ufvk(
+            network,
+            canonical.as_str(),
+            ordinary_account_commitment,
+        )
+        .map_err(|_| VaultError::DerivationFailed)?;
+        Ok((context, extension))
+    }
+
+    /// Consumes authenticated material into the paired public context used by
+    /// general transparent operations. All public components are derived from
+    /// one freshly materialized seed on either supported network.
+    pub fn into_transparent_operation_context(
+        self,
+    ) -> Result<TransparentOperationContext, VaultError> {
+        let seed = self.seed()?;
+        let historical = self.account_export_from_seed(seed.as_slice())?;
+        let capabilities = AccountCapabilities::new(
+            AccountCapabilities::LEGACY_ORDINARY_MASK | AccountCapabilities::SIGN_SHARED_SPEND_V2,
+        )
+        .map_err(|_| VaultError::DerivationFailed)?;
+        let base = AccountExport::new(
+            historical.network,
+            historical.account_index,
+            historical.seed_fingerprint,
+            historical.canonical_ufvk,
+            capabilities,
+        )
+        .map_err(|_| VaultError::DerivationFailed)?;
+        let paired = self.account_pairing_envelope_from_seed(base, true, seed.as_slice())?;
+        TransparentOperationContext::from_pairing(&paired).map_err(|_| VaultError::DerivationFailed)
     }
 
     /// Consumes authenticated material into the private shared-spend review
@@ -474,6 +609,22 @@ impl VaultMaterial {
             .finish(lease, seed.as_slice())
             .map_err(|_| VaultError::SigningFailed)
     }
+
+    /// Consumes one general transparent operation after one protected read.
+    /// No member response escapes unless the complete operation signs.
+    pub fn finish_transparent_operation(
+        &self,
+        operation: NativeTransparentOperation,
+        lease: &[u8; 32],
+    ) -> Result<TransparentOperationResponse, VaultError> {
+        if operation.account_commitment() != self.account_export()?.account_commitment {
+            return Err(VaultError::SigningFailed);
+        }
+        let seed = self.seed()?;
+        operation
+            .finish(lease, seed.as_slice())
+            .map_err(|_| VaultError::SigningFailed)
+    }
 }
 
 /// Static public dictionary, not a phrase supplied by a user or vault.
@@ -484,6 +635,49 @@ pub fn english_word(index: u16) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn transparent_operation_context_is_complete_on_both_networks() {
+        let words = synthetic_words();
+        for network in [NetworkId::Mainnet, NetworkId::Testnet] {
+            let vault = confirmed_for_network(&words, network);
+            let historical = vault.account_export().unwrap();
+            let extended = AccountExport::new(
+                historical.network,
+                historical.account_index,
+                historical.seed_fingerprint,
+                historical.canonical_ufvk,
+                AccountCapabilities::new(
+                    AccountCapabilities::LEGACY_ORDINARY_MASK
+                        | AccountCapabilities::SIGN_SHARED_SPEND_V2,
+                )
+                .unwrap(),
+            )
+            .unwrap();
+            let account = vault.account_pairing_envelope(extended, true).unwrap();
+            assert_eq!(account.base_account.network, network);
+            assert_eq!(account.base_account.account_index, 0);
+            assert!(account.review_context.is_some());
+            assert_ne!(
+                account
+                    .transparent_context
+                    .as_ref()
+                    .unwrap()
+                    .transparent_account_pubkey,
+                [0; 65]
+            );
+            assert_ne!(account.operation_context_commitment().unwrap().0, [0; 32]);
+            assert_ne!(
+                account.base_account.capabilities.0 & AccountCapabilities::SIGN_SHARED_SPEND_V2,
+                0
+            );
+
+            let restored = confirmed_for_network(&words, network)
+                .into_transparent_operation_context()
+                .unwrap();
+            assert_eq!(restored.paired_account(), &account);
+        }
+    }
 
     #[test]
     fn address_errors_preserve_not_owned_and_unsupported_types() {
@@ -858,6 +1052,91 @@ mod tests {
             actual,
             include_bytes!("../../../fixtures/native-vault/account-export.cbor")
         );
+    }
+
+    #[test]
+    fn linked_tex_extension_and_review_context_share_the_exact_ordinary_identity() {
+        let words = synthetic_words();
+        let vault = confirmed(&words);
+        let ordinary = vault.account_export().unwrap();
+        let extension = vault.tex_account_extension().unwrap();
+
+        assert_eq!(extension.network, NetworkId::Testnet);
+        assert_eq!(extension.account_index, 0);
+        assert_eq!(
+            extension.ordinary_account_commitment,
+            ordinary.account_commitment
+        );
+        assert_eq!(extension.capabilities.0, TexCapabilities::SIGN_LINKED_TEX);
+        let seed = vault.seed().unwrap();
+        let expected_pubkey = transparent::keys::AccountPrivKey::from_seed(
+            &crate::network_params(NetworkId::Testnet),
+            seed.as_slice(),
+            zip32::AccountId::ZERO,
+        )
+        .unwrap()
+        .to_account_pubkey()
+        .serialize();
+        assert_eq!(
+            extension.transparent_account_pubkey.as_slice(),
+            expected_pubkey.as_slice()
+        );
+
+        let (context, context_extension) =
+            confirmed(&words).into_linked_tex_review_context().unwrap();
+        assert_eq!(context.account_commitment(), ordinary.account_commitment);
+        assert_eq!(context_extension, extension);
+
+        let encoded = seal_protocol::Message::TexAccountExtension(extension.clone())
+            .encode()
+            .unwrap();
+        let seal_protocol::Message::TexAccountExtension(decoded) =
+            seal_protocol::Message::decode(&encoded).unwrap()
+        else {
+            panic!("expected TEX account extension")
+        };
+        assert_eq!(decoded, extension);
+    }
+
+    #[test]
+    fn linked_tex_derivation_does_not_change_the_ordinary_account_export() {
+        let vault = confirmed(&synthetic_words());
+        let before = seal_protocol::Message::AccountExport(vault.account_export().unwrap())
+            .encode()
+            .unwrap();
+
+        let _ = vault.tex_account_extension().unwrap();
+
+        let after = seal_protocol::Message::AccountExport(vault.account_export().unwrap())
+            .encode()
+            .unwrap();
+        assert_eq!(after, before);
+        assert_eq!(
+            after,
+            include_bytes!("../../../fixtures/native-vault/account-export.cbor")
+        );
+    }
+
+    #[test]
+    fn linked_tex_native_context_uses_the_protected_records_exact_network() {
+        let words = synthetic_words();
+        for network in [NetworkId::Mainnet, NetworkId::Testnet] {
+            let vault = confirmed_for_network(&words, network);
+            let ordinary = vault.account_export().unwrap();
+            let extension = vault.tex_account_extension().unwrap();
+            assert_eq!(extension.network, network);
+            assert_eq!(
+                extension.ordinary_account_commitment,
+                ordinary.account_commitment
+            );
+
+            let (context, context_extension) = confirmed_for_network(&words, network)
+                .into_linked_tex_review_context()
+                .unwrap();
+            assert_eq!(context.network(), network);
+            assert_eq!(context.account_commitment(), ordinary.account_commitment);
+            assert_eq!(context_extension, extension);
+        }
     }
 
     #[test]

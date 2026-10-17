@@ -8,9 +8,11 @@ compile_error!("seal-mobile requires either the mainnet or testnet feature");
 mod address_api;
 mod adoption_api;
 mod display;
+mod linked_tex_api;
 mod native_api;
 mod phrase_api;
 mod spend_api;
+mod transparent_operation_api;
 #[cfg(target_os = "android")]
 mod vault_android;
 mod vault_api;
@@ -24,10 +26,13 @@ pub use adoption_api::{
     SealAdoptionBeginResult, seal_vault_adopt_network, seal_vault_adoption_begin,
     seal_vault_adoption_verify,
 };
+pub use linked_tex_api::{seal_request_profile, seal_vault_linked_tex_review};
 pub use native_api::{
     SealNativeBatchBinding, SealNativeBinding, SealNativeDisplayResult, SealNativeFinishResult,
-    SealNativeLeaseResult, SealNativeStatus, SealNativeToken, seal_native_abort, seal_native_begin,
-    seal_native_begin_independent_batch, seal_native_cancel_handle, seal_native_finish,
+    SealNativeLeaseResult, SealNativeLinkedTexBinding, SealNativeStatus, SealNativeToken,
+    SealNativeTransparentOperationBinding, seal_native_abort, seal_native_begin,
+    seal_native_begin_independent_batch, seal_native_begin_linked_tex,
+    seal_native_begin_transparent_operation, seal_native_cancel_handle, seal_native_finish,
     seal_native_render_response, seal_native_status,
 };
 pub use phrase_api::{SealPhraseBeginResult, seal_phrase_reveal_begin, seal_vault_reveal_phrase};
@@ -37,12 +42,15 @@ pub use spend_api::{
     seal_spend_render_response, seal_spend_scan_begin, seal_spend_scan_frame, seal_spend_status,
     seal_vault_spend_finish, seal_vault_spend_review,
 };
+pub use transparent_operation_api::seal_vault_transparent_operation_review;
 pub use vault_api::{
     SealVaultScanResult, seal_vault_abort, seal_vault_begin_independent_batch_review_scan,
-    seal_vault_begin_multiple_recipient_review_scan, seal_vault_begin_review_scan,
-    seal_vault_challenge, seal_vault_confirm, seal_vault_create, seal_vault_dictionary,
-    seal_vault_export, seal_vault_export_pairing_context, seal_vault_network_status,
-    seal_vault_render_pairing_context, seal_vault_restore, seal_vault_validate, seal_vault_words,
+    seal_vault_begin_linked_tex_review_scan, seal_vault_begin_multiple_recipient_review_scan,
+    seal_vault_begin_review_scan, seal_vault_challenge, seal_vault_confirm, seal_vault_create,
+    seal_vault_dictionary, seal_vault_export, seal_vault_export_pairing_context,
+    seal_vault_export_tex_account_extension, seal_vault_network_status,
+    seal_vault_render_pairing_context, seal_vault_render_tex_account_extension, seal_vault_restore,
+    seal_vault_validate, seal_vault_words,
 };
 
 use std::{
@@ -56,12 +64,16 @@ use seal_core::independent_batch::{
     IndependentBatchPolicy, IndependentBatchReview, ValidatedIndependentBatchRequest,
     validate_independent_batch_request,
 };
+use seal_core::linked_tex::{
+    LinkedTexReview, ValidatedLinkedTexRequest, validate_linked_tex_request,
+};
 use seal_core::multiple_recipient::{
     MultipleRecipientPolicy, MultipleRecipientReview, ValidatedMultipleRecipientRequest,
     validate_multiple_recipient_signing_request,
 };
+use seal_core::transparent_operation::{TransparentOperationReview, ValidatedTransparentOperation};
 use seal_core::{AccountContext, Policy, ValidatedRequest, validate_signing_request};
-use seal_protocol::{Message, NetworkId, ReceiveStatus, UrReassembler};
+use seal_protocol::{Message, NetworkId, ReceiveStatus, TexAccountExtension, UrReassembler};
 use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, Zeroizing};
 
@@ -87,7 +99,7 @@ static OWNER: OnceLock<Mutex<SessionOwner>> = OnceLock::new();
 static PROCESS_OWNER_TEST_LOCK: Mutex<()> = Mutex::new(());
 
 #[cfg(test)]
-struct ProcessOwnerTestGuard {
+pub(crate) struct ProcessOwnerTestGuard {
     _serial: std::sync::MutexGuard<'static, ()>,
 }
 
@@ -110,6 +122,11 @@ fn lock_process_owner_for_test() -> ProcessOwnerTestGuard {
     });
     reset_process_owner_for_test();
     ProcessOwnerTestGuard { _serial: serial }
+}
+
+#[cfg(test)]
+pub(crate) fn global_c_abi_test_guard() -> ProcessOwnerTestGuard {
+    lock_process_owner_for_test()
 }
 
 #[cfg(test)]
@@ -165,6 +182,8 @@ enum PendingRequest {
     Ordinary(ValidatedRequest),
     MultipleRecipient(ValidatedMultipleRecipientRequest),
     IndependentBatch(ValidatedIndependentBatchRequest),
+    LinkedTex(Box<ValidatedLinkedTexRequest>),
+    TransparentOperation(Box<ValidatedTransparentOperation>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -172,6 +191,8 @@ enum SigningProfile {
     Ordinary,
     MultipleRecipientV1,
     IndependentTransactionBatchV1,
+    LinkedTexV1,
+    TransparentOperationV1,
 }
 
 impl PendingRequest {
@@ -180,6 +201,8 @@ impl PendingRequest {
             Self::Ordinary(_) => SigningProfile::Ordinary,
             Self::MultipleRecipient(_) => SigningProfile::MultipleRecipientV1,
             Self::IndependentBatch(_) => SigningProfile::IndependentTransactionBatchV1,
+            Self::LinkedTex(_) => SigningProfile::LinkedTexV1,
+            Self::TransparentOperation(_) => SigningProfile::TransparentOperationV1,
         }
     }
 
@@ -188,6 +211,8 @@ impl PendingRequest {
             Self::Ordinary(request) => request.review().action_count,
             Self::MultipleRecipient(request) => request.review().action_count,
             Self::IndependentBatch(request) => request.review().items.len() as u32,
+            Self::LinkedTex(_) => 2,
+            Self::TransparentOperation(request) => request.members().len() as u32,
         }
     }
 
@@ -209,6 +234,32 @@ impl PendingRequest {
                 *request.review_hash(),
                 [0; 32],
             ),
+            Self::LinkedTex(request) => (
+                *request.request().linked_digest.as_bytes(),
+                *request.review_hash(),
+                [0; 32],
+            ),
+            Self::TransparentOperation(request) => (
+                request.operation_digest().0,
+                *request.review_hash().as_bytes(),
+                [0; 32],
+            ),
+        }
+    }
+}
+
+enum ScanAuthority {
+    Account(AccountContext),
+    LinkedTex {
+        account: AccountContext,
+        extension: TexAccountExtension,
+    },
+}
+
+impl ScanAuthority {
+    fn account(&self) -> &AccountContext {
+        match self {
+            Self::Account(account) | Self::LinkedTex { account, .. } => account,
         }
     }
 }
@@ -216,7 +267,7 @@ impl PendingRequest {
 struct ScanningSession {
     handle: [u8; HANDLE_BYTES],
     opened_at: Instant,
-    account: AccountContext,
+    authority: ScanAuthority,
     profile: SigningProfile,
     reassembler: UrReassembler,
 }
@@ -351,6 +402,37 @@ struct IndependentBatchReviewResponse<'a> {
     review_hash: String,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LinkedTexReviewResponse<'a> {
+    ok: bool,
+    handle: String,
+    profile: &'static str,
+    review: LinkedTexPresentation<'a>,
+    linked_digest: String,
+    review_hash: String,
+}
+
+#[derive(Serialize)]
+struct LinkedTexPresentation<'a> {
+    #[serde(flatten)]
+    review: &'a LinkedTexReview,
+    // The full address is validated against the payment script and bound by
+    // linkedDigest; presentation never changes the frozen core review hash.
+    recipient_tex_address: &'a str,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TransparentOperationReviewResponse<'a> {
+    ok: bool,
+    handle: String,
+    profile: &'static str,
+    review: &'a TransparentOperationReview,
+    operation_digest: String,
+    review_hash: String,
+}
+
 impl SessionOwner {
     fn dispatch(&mut self, command: &Command, now: Instant) -> Result<Vec<u8>, StableError> {
         match command {
@@ -447,18 +529,58 @@ impl SessionOwner {
         profile: SigningProfile,
         now: Instant,
     ) -> Result<[u8; HANDLE_BYTES], StableError> {
+        if profile == SigningProfile::LinkedTexV1 {
+            return Err(StableError::InvalidRequest);
+        }
+        self.scan_begin_authority(ScanAuthority::Account(account), profile, now)
+    }
+
+    fn scan_begin_linked_tex(
+        &mut self,
+        account: AccountContext,
+        extension: TexAccountExtension,
+        now: Instant,
+    ) -> Result<[u8; HANDLE_BYTES], StableError> {
+        self.scan_begin_authority(
+            ScanAuthority::LinkedTex { account, extension },
+            SigningProfile::LinkedTexV1,
+            now,
+        )
+    }
+
+    fn scan_begin_authority(
+        &mut self,
+        authority: ScanAuthority,
+        profile: SigningProfile,
+        now: Instant,
+    ) -> Result<[u8; HANDLE_BYTES], StableError> {
+        if !matches!(
+            (&authority, profile),
+            (ScanAuthority::LinkedTex { .. }, SigningProfile::LinkedTexV1)
+                | (ScanAuthority::Account(_), SigningProfile::Ordinary)
+                | (
+                    ScanAuthority::Account(_),
+                    SigningProfile::MultipleRecipientV1
+                )
+                | (
+                    ScanAuthority::Account(_),
+                    SigningProfile::IndependentTransactionBatchV1
+                )
+        ) {
+            return Err(StableError::InvalidRequest);
+        }
         self.clear_expired(now);
         if !matches!(self.state, SessionState::Idle) || vault_api::has_draft(now) {
             return Err(StableError::SessionPending);
         }
-        if account.network() != SIGNER_NETWORK {
+        if authority.account().network() != SIGNER_NETWORK {
             return Err(StableError::WrongNetwork);
         }
         let handle = random_handle()?;
         self.state = SessionState::Scanning(ScanningSession {
             handle,
             opened_at: now,
-            account,
+            authority,
             profile,
             reassembler: UrReassembler::new(),
         });
@@ -525,7 +647,7 @@ impl SessionOwner {
                         validate_signing_request(
                             Policy::nu6_3(SIGNER_NETWORK),
                             &signing_request,
-                            &scanning.account,
+                            scanning.authority.account(),
                         )
                         .map_err(|_| StableError::ValidationFailed)?,
                     ),
@@ -533,11 +655,13 @@ impl SessionOwner {
                         validate_multiple_recipient_signing_request(
                             MultipleRecipientPolicy::bounded(SIGNER_NETWORK),
                             &signing_request,
-                            &scanning.account,
+                            scanning.authority.account(),
                         )
                         .map_err(|_| StableError::ValidationFailed)?,
                     ),
-                    SigningProfile::IndependentTransactionBatchV1 => {
+                    SigningProfile::IndependentTransactionBatchV1
+                    | SigningProfile::LinkedTexV1
+                    | SigningProfile::TransparentOperationV1 => {
                         return Err(StableError::InvalidRequest);
                     }
                 };
@@ -557,9 +681,35 @@ impl SessionOwner {
                 let request = validate_independent_batch_request(
                     IndependentBatchPolicy::bounded(SIGNER_NETWORK),
                     &request,
-                    &scanning.account,
+                    scanning.authority.account(),
                 )
                 .map(PendingRequest::IndependentBatch)
+                .map_err(|_| StableError::ValidationFailed)?;
+                self.state = SessionState::Reviewing(PendingSession {
+                    handle,
+                    opened_at: scanning.opened_at,
+                    request,
+                });
+                self.review_for_handle(handle)
+            }
+            Ok(ReceiveStatus::Complete(Message::LinkedTexRequest(request))) => {
+                if scanning.profile != SigningProfile::LinkedTexV1 {
+                    return Err(StableError::InvalidRequest);
+                }
+                if request.network != SIGNER_NETWORK {
+                    return Err(StableError::WrongNetwork);
+                }
+                let ScanAuthority::LinkedTex { account, extension } = &scanning.authority else {
+                    return Err(StableError::InvalidRequest);
+                };
+                let request = validate_linked_tex_request(
+                    Policy::nu6_3(SIGNER_NETWORK),
+                    &request,
+                    extension,
+                    account,
+                )
+                .map(Box::new)
+                .map(PendingRequest::LinkedTex)
                 .map_err(|_| StableError::ValidationFailed)?;
                 self.state = SessionState::Reviewing(PendingSession {
                     handle,
@@ -639,6 +789,27 @@ impl SessionOwner {
                     review: request.review(),
                     batch_digest: hex::encode(request.batch_digest().as_bytes()),
                     review_hash: hex::encode(request.review_hash()),
+                })
+            }
+            PendingRequest::LinkedTex(request) => serialize_json(&LinkedTexReviewResponse {
+                ok: true,
+                handle: hex::encode(pending.handle),
+                profile: "linked_tex_v1",
+                review: LinkedTexPresentation {
+                    review: request.review(),
+                    recipient_tex_address: &request.request().original_tex_address,
+                },
+                linked_digest: hex::encode(request.request().linked_digest.as_bytes()),
+                review_hash: hex::encode(request.review_hash()),
+            }),
+            PendingRequest::TransparentOperation(request) => {
+                serialize_json(&TransparentOperationReviewResponse {
+                    ok: true,
+                    handle: hex::encode(pending.handle),
+                    profile: "transparent_operation_v1",
+                    review: request.review(),
+                    operation_digest: hex::encode(request.operation_digest().0),
+                    review_hash: hex::encode(request.review_hash().0),
                 })
             }
         }
@@ -989,6 +1160,74 @@ mod android {
     }
 
     #[unsafe(no_mangle)]
+    pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_beginLinkedTexOperation<'local>(
+        env: JNIEnv<'local>,
+        _object: JObject<'local>,
+        binding: JByteArray<'local>,
+    ) -> jbyteArray {
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            let bytes = fixed_bytes::<96>(&env, &binding)?;
+            let chunk = |offset| {
+                bytes[offset..offset + 32]
+                    .try_into()
+                    .map_err(|_| SealNativeStatus::InvalidInput)
+            };
+            Ok::<_, SealNativeStatus>(seal_native_begin_linked_tex(SealNativeLinkedTexBinding {
+                handle: SealNativeToken { bytes: chunk(0)? },
+                linked_digest: chunk(32)?,
+                review_hash: chunk(64)?,
+            }))
+        }));
+        let result = match result {
+            Ok(Ok(result)) => result,
+            Ok(Err(status)) => SealNativeLeaseResult::failure(status),
+            Err(_) => SealNativeLeaseResult::failure(SealNativeStatus::Internal),
+        };
+        native_packet(&env, result.status, &result.lease.bytes).unwrap_or_else(|_| {
+            if result.status == SealNativeStatus::Ok {
+                let _ = seal_native_abort(result.lease, 3);
+            }
+            ptr::null_mut()
+        })
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_beginTransparentOperation<
+        'local,
+    >(
+        env: JNIEnv<'local>,
+        _object: JObject<'local>,
+        binding: JByteArray<'local>,
+    ) -> jbyteArray {
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            let bytes = fixed_bytes::<96>(&env, &binding)?;
+            let chunk = |offset| {
+                bytes[offset..offset + 32]
+                    .try_into()
+                    .map_err(|_| SealNativeStatus::InvalidInput)
+            };
+            Ok::<_, SealNativeStatus>(seal_native_begin_transparent_operation(
+                SealNativeTransparentOperationBinding {
+                    handle: SealNativeToken { bytes: chunk(0)? },
+                    operation_digest: chunk(32)?,
+                    review_hash: chunk(64)?,
+                },
+            ))
+        }));
+        let result = match result {
+            Ok(Ok(result)) => result,
+            Ok(Err(status)) => SealNativeLeaseResult::failure(status),
+            Err(_) => SealNativeLeaseResult::failure(SealNativeStatus::Internal),
+        };
+        native_packet(&env, result.status, &result.lease.bytes).unwrap_or_else(|_| {
+            if result.status == SealNativeStatus::Ok {
+                let _ = seal_native_abort(result.lease, 3);
+            }
+            ptr::null_mut()
+        })
+    }
+
+    #[unsafe(no_mangle)]
     pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_nativeOperationStatus<'local>(
         env: JNIEnv<'local>,
         _object: JObject<'local>,
@@ -1066,7 +1305,12 @@ mod android {
             let length = env
                 .get_array_length(&response)
                 .map_err(|_| SealNativeStatus::InvalidInput)? as usize;
-            if length == 0 || length > native_api::MAX_RESPONSE_DISPLAY_INPUT {
+            let limit = if seal_request_profile(lease) == 3 {
+                native_api::MAX_TRANSPARENT_OPERATION_RESPONSE_DISPLAY_INPUT
+            } else {
+                native_api::MAX_RESPONSE_DISPLAY_INPUT
+            };
+            if length == 0 || length > limit {
                 return Err(SealNativeStatus::ResponseLimit);
             }
             let bytes = Zeroizing::new(
@@ -1286,6 +1530,35 @@ mod tests {
                 include_bytes!("../../../fixtures/native-vault/request.cbor").to_vec(),
             ),
             NetworkId::Mainnet => mainnet_vault_wires().clone(),
+        })
+    }
+
+    pub(crate) fn selected_linked_tex_wires() -> &'static (Vec<u8>, Vec<u8>) {
+        static WIRES: OnceLock<(Vec<u8>, Vec<u8>)> = OnceLock::new();
+        WIRES.get_or_init(|| match SIGNER_NETWORK {
+            NetworkId::Testnet => (
+                include_bytes!("../test-fixtures/linked-tex-native-vault/request.cbor").to_vec(),
+                include_bytes!(
+                    "../test-fixtures/linked-tex-native-vault/tex-account-extension.cbor"
+                )
+                .to_vec(),
+            ),
+            NetworkId::Mainnet => {
+                let fixture =
+                    seal_test_host::linked_tex_fixture::build_linked_tex_request_for_network(
+                        SIGNER_NETWORK,
+                    )
+                    .unwrap();
+                assert_eq!(fixture.seed, seal_test_host::fixture::SYNTHETIC_VAULT_SEED);
+                (
+                    Message::LinkedTexRequest(Box::new(fixture.request))
+                        .encode()
+                        .unwrap(),
+                    Message::TexAccountExtension(fixture.extension)
+                        .encode()
+                        .unwrap(),
+                )
+            }
         })
     }
 
@@ -2032,6 +2305,34 @@ mod tests {
     }
 
     #[test]
+    fn linked_tex_native_binding_has_a_distinct_fixed_layout() {
+        use std::mem::{align_of, offset_of, size_of};
+        assert_eq!(size_of::<SealNativeLinkedTexBinding>(), 96);
+        assert_eq!(align_of::<SealNativeLinkedTexBinding>(), 1);
+        assert_eq!(offset_of!(SealNativeLinkedTexBinding, handle), 0);
+        assert_eq!(offset_of!(SealNativeLinkedTexBinding, linked_digest), 32);
+        assert_eq!(offset_of!(SealNativeLinkedTexBinding, review_hash), 64);
+        assert_eq!(size_of::<SealNativeBatchBinding>(), 96);
+        assert_eq!(size_of::<SealNativeBinding>(), 128);
+    }
+
+    #[test]
+    fn transparent_operation_native_binding_has_a_fixed_layout() {
+        use std::mem::{align_of, offset_of, size_of};
+        assert_eq!(size_of::<SealNativeTransparentOperationBinding>(), 96);
+        assert_eq!(align_of::<SealNativeTransparentOperationBinding>(), 1);
+        assert_eq!(offset_of!(SealNativeTransparentOperationBinding, handle), 0);
+        assert_eq!(
+            offset_of!(SealNativeTransparentOperationBinding, operation_digest),
+            32
+        );
+        assert_eq!(
+            offset_of!(SealNativeTransparentOperationBinding, review_hash),
+            64
+        );
+    }
+
+    #[test]
     fn public_header_keeps_json_and_fixed_native_operations_separate() {
         let header = include_str!("../include/seal_mobile.h");
         for symbol in [
@@ -2041,6 +2342,12 @@ mod tests {
             "seal_native_status",
             "seal_native_abort",
             "seal_native_finish",
+            "seal_native_begin_linked_tex(",
+            "seal_vault_export_tex_account_extension(",
+            "seal_vault_render_tex_account_extension(",
+            "seal_native_begin_transparent_operation(",
+            "seal_vault_transparent_operation_review(",
+            "seal_vault_begin_linked_tex_review_scan(",
         ] {
             assert!(header.contains(symbol));
         }
@@ -2050,6 +2357,8 @@ mod tests {
             "seal_native_authorize",
             "seal_mobile_recover",
             "seal_mobile_seed",
+            concat!("seal_vault_export_transparent_", "operation_account"),
+            concat!("seal_vault_render_transparent_", "operation_account"),
         ] {
             assert!(!header.to_ascii_lowercase().contains(forbidden));
         }

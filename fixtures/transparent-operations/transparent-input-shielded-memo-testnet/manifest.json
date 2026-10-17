@@ -1,0 +1,66 @@
+{
+  "files": {
+    "account.cbor": {
+      "bytes": 550,
+      "sha256": "613944c75a47ae5e766d76ea6f59d129ca841f964d20daaa6bcc538f2b0d81e6"
+    },
+    "base.pczt": {
+      "bytes": 5236,
+      "sha256": "58e11df0594c46eebc0e134dc1d7f72142931ce9439f0eea6b60ef1ad8529986"
+    },
+    "final.tx": {
+      "bytes": 9314,
+      "sha256": "7826f14beecd557a64b1a28bf44c8e16cceb3f9a54def97849c1faf03352e759"
+    },
+    "proven.pczt": {
+      "bytes": 12502,
+      "sha256": "63bd22a3214d0b94d3ade8b100d76d4df909d7c0e83fed5d9cbe5be67ed1faac"
+    },
+    "request-frames.json": {
+      "bytes": 3887,
+      "sha256": "c441c9e46fbfa71c4efcee639d05e74ae8ba402570a42598f16d00a0eb4143db"
+    },
+    "request.cbor": {
+      "bytes": 1856,
+      "sha256": "689db38b858444da9d5932f67be46a9c0c6ac4afa434063007cbc9d7fa20b7f1"
+    },
+    "response.cbor": {
+      "bytes": 385,
+      "sha256": "721f1e9d1b87b4424ab69c3ea74f83c0c470d40eefb12f62179e0970395e04e2"
+    },
+    "review.json": {
+      "bytes": 5803,
+      "sha256": "f8a9ac035fadb1d68c0cdf6a8496eb7f6a86c5dffc8dd4482c8c694bfa83e945"
+    },
+    "signed.pczt": {
+      "bytes": 5396,
+      "sha256": "fea3e2037f3bb3b6f9646354410839f512ab8662aad2c06a51b5dc3f6e8ff590"
+    }
+  },
+  "fixture": "transparent-input-shielded-memo-testnet",
+  "native_vault_signing": true,
+  "network": "testnet",
+  "original_pczt_signatures_verified": true,
+  "producer_manifest": {
+    "account_index": 0,
+    "bytes": 5236,
+    "canonical_ufvk": "uviewtest1w4wqdd4qw09p5hwll0u5wgl9m359nzn0z5hevyllf9ymg7a2ep7ndk5rhh4gut0gaanep78eylutxdua5unlpcpj8gvh9tjwf7r20de8074g7g6ywvawjuhuxc0hlsxezvn64cdsr49pcyzncjx5q084fcnk9qwa2hj5ae3dplstlg9yv950hgs9jjfnxvtcvu79mdrq66ajh62t5zrvp8tqkqsgh8r4xa6dr2v0mdruac46qk4hlddm58h3khmrrn8awwdm20vfxsr9n6a94vkdf3dzyfpdul558zgxg80kkgth4ghzudd7nx5gvry49sxs78l9xft0lme0llmc5pkh0a4dv4ju6xv4a2y7xh6ekrnehnyrhwcfnpsqw4qwwm3q6c8r02fnqxt9adqwuj5hyzedt9ms9sk0j35ku7j6sm6z0m2x4cesch6nhe9ln44wpw8e7nnyak0up92d6mm6dwdx4r60pyaq7k8vj0r2neqxtqmsgcrd",
+    "fixture": "transparent-input-shielded-memo-testnet",
+    "ironwood_actions": 2,
+    "memo_kind": "text",
+    "memo_text": "Synthetic offline signer memo",
+    "mnemonic_entropy_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+    "network": "testnet",
+    "orchard_actions": 0,
+    "producer": "vizor wallet proposal + create_pczt_from_proposal",
+    "recipient_policy": "shielded unified address",
+    "seed_fingerprint_hex": "e62855dc1419972e2d8fd349b740de6a67d8cf6feaafe90cf2f37a2344566ccc",
+    "synthetic_only": true,
+    "transparent_account_pubkey_hex": "12ed17c3e72223beb38ea98ec1317581f02458f02b0ecf4abe02c6490eca170a03b9385a6fbee0caa6e79407f83b0053e2d864b6c7a8f32ce61c3f495b5dd5d027",
+    "transparent_input_scope": "external",
+    "transparent_inputs": 1,
+    "transparent_outputs": 0
+  },
+  "proof_and_final_transaction_verified": true,
+  "synthetic_only": true
+}

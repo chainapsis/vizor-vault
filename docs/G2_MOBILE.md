@@ -257,6 +257,68 @@ The JSON C ABI uses `seal_mobile_call` and `seal_mobile_free`, with a pointer/le
 
 The selected mobile graph excludes the proving host, database, network client and `test-authorization` feature. Only `seal-mobile` enables the privileged `seal-core/native-vault` feature; the independently selected core has no authorization feature. Its consuming `VaultMaterial` completion requires a confirmed canonical vault record; the raw-seed operation completion is crate-private. There is no public generic authorization constructor or signing/hash-signing command. The synthetic test-authorization capability remains unavailable through the app.
 
+## Selected-network linked-TEX request route
+
+The selected-network linked-TEX extension uses the same keyless Scan request route
+and process-wide request owner as ordinary shared-spend work. Complete QR
+reassembly performs bounded public-shape validation without reading custody.
+`seal_request_profile` distinguishes the exact current handle or lease only
+after native admission; neither Flutter nor the adapter guesses from a token's
+size. Stopped capture and a rendered-hidden acknowledgement precede fresh
+protected review access. `seal_vault_linked_tex_review` derives and verifies the
+account, transparent extension, both transactions and immutable review, then
+adopts the existing native linked-request owner. Its 96-byte binding contains the scan
+handle, linked digest and review hash; the equally sized independent-batch
+binding is a distinct type and cannot authorize a TEX pair.
+
+Protected retrieval derives the ordinary account context and transparent
+account extension from the same seed. The ordinary export, protected record,
+network binding and capabilities remain unchanged. The product uses the same kind-9 Connect envelope and includes policy-enabled transparent viewing data for this same account; it never adds a second pairing path. Connect discloses the public-address and refund-tracking visibility described in [Transparent signing operations](TRANSPARENT_OPERATIONS.md). Historical separate-extension native primitives are not a product pairing surface.
+
+The shared channel carries a distinct `linked_tex_v1` review result containing
+only the profile, verified review, native remaining lifetime and exact
+`{profile, handle, linkedDigest, reviewHash}` binding. The ordinary seven-field
+binding and schema-2 wire messages remain unchanged. Dart accepts Mainnet and Testnet with exact native network binding,
+checks integer balances and renders Amount, the TEX recipient with its full-address
+control, a plain public-payment disclosure and one Tx fee combining both fees.
+Verified change and one total debit follow under Not shown on Vizor. The linked
+dependency, temporary output/input, individual fees and funding facts stay in a
+collapsed Details for support control.
+The existing small X and Slide to sign control bind to the frozen review.
+
+Approval consumes the complete funding/payment pair. A second fresh protected retrieval
+produces both signatures or no response. Rendering requires the exact completed
+lease, canonical response hash, linked/review bindings and verified funding
+signature location. Original deadlines, one-use rendering and exact-owner
+cancellation apply through retry and delayed worker completion. QR and response
+limits are unchanged. The online-only test host independently verifies both
+signatures against the original PCZTs and extracts both effect transactions.
+
+Both platform custody coordinators dispatch review, signing, status, rendering
+and exact cleanup by the stored native profile. TEX uses the original
+120-second native review lifetime through authorization, signing and response;
+neither a platform callback nor Dart refreshes it. Responses remain native
+allocations; Flutter requests bounded QR matrices lazily and acknowledges exact
+concealment before replacement. Raw CBOR, keys and PCZTs do not cross the channel.
+
+Host tests independently verify the actual keyless-to-signing C ABI response
+against both original PCZTs. Flutter controller/widget tests cover typed review,
+ordinary regression, cancellation, native lifetimes and large-text layouts.
+The iOS Simulator native lane runs the real Rust scan/review/sign/render path
+with substituted Keychain/authentication and decoded camera input. These checks
+do not establish real OS authentication, sensor acquisition, physical QR exchange
+or physical Mainnet TEX acceptance.
+
+The excluded Android component lane also drives the production shared-request
+coordinator, strict linked review/display parsers and real JNI owner through
+scan, stopped/hidden capture, two synthetic protected reads, signing, lazy frame
+access, concealment acknowledgement and stale-lease replacement. Fresh responses
+from both platform lanes are independently verified against the two original
+public-fixture PCZTs, including signature verification, extraction and exact
+effect transaction IDs. Android's runtime lane substitutes protected reads;
+its separate JVM custody tests cover fresh authenticated Cipher/read dispatch.
+Neither layer proves actual Keystore or Keychain authentication enforcement.
+
 ## Direct native ordinary-signing boundary
 
 This interface implements shared signing mechanics, not platform authentication. Trusted Kotlin/Swift custody adapters must call it only after deliberate approval and actual protected retrieval; the native coordinators and the deliberate shared-app approval route implement that composition. Rust cannot verify an OS authentication result from plaintext bytes. A native process/OS compromise is outside this enforcement boundary.

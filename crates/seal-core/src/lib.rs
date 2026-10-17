@@ -9,6 +9,8 @@ pub mod independent_batch;
 pub mod linked_tex;
 pub mod multiple_recipient;
 pub mod spend_v2;
+pub mod transparent_inputs;
+pub mod transparent_operation;
 
 #[cfg(test)]
 mod operation_candidate;

@@ -216,6 +216,10 @@ internal class SyntheticVaultNative : VaultNativeAccess {
     var signatures = 0
     var spendReviews = 0
     var spendSignatures = 0
+    var linkedTexReviews = 0
+    var linkedTexSignatures = 0
+    var transparentOperationReviews = 0
+    var transparentOperationSignatures = 0
     var spendBuffersWereDirect = true
     val spendBuffers = mutableListOf<ByteBuffer>()
     var addressVerifications = 0
@@ -323,6 +327,22 @@ internal class SyntheticVaultNative : VaultNativeAccess {
             spendResponseOverride ?: byteArrayOf(0xa1.toByte(), 0x03),
             spendSigningStatus,
         ).also(spendSignPackets::add)
+    }
+    override fun linkedTexReview(handle: ByteArray, payload: ByteBuffer): ByteArray {
+        linkedTexReviews++
+        return spendReview(handle, payload)
+    }
+    override fun linkedTexFinish(lease: ByteArray, payload: ByteBuffer): ByteArray {
+        linkedTexSignatures++
+        return spendFinish(lease, payload)
+    }
+    override fun transparentOperationReview(handle: ByteArray, payload: ByteBuffer): ByteArray {
+        transparentOperationReviews++
+        return linkedTexReview(handle, payload)
+    }
+    override fun transparentOperationFinish(lease: ByteArray, payload: ByteBuffer): ByteArray {
+        transparentOperationSignatures++
+        return linkedTexFinish(lease, payload)
     }
     private fun packet(bytes: ByteArray, code: Int = 0) =
         ByteBuffer.allocate(4 + bytes.size).putInt(code).put(bytes).array()
@@ -688,6 +708,32 @@ class VaultStoreTest {
             val copy = buffer.duplicate()
             copy.clear()
             copy.get(bytes)
+            bytes.all { it == 0.toByte() }
+        })
+        assertTrue(f.native.secretReferences.all { bytes -> bytes.all { it == 0.toByte() } })
+        assertTrue(handle.all { it == 7.toByte() })
+        assertTrue(lease.all { it == 8.toByte() })
+    }
+
+    @Test fun linkedTexReviewAndSigningUseDistinctPurposeBoundDirectBuffers() {
+        val f = fixture()
+        f.create()
+        val handle = ByteArray(32) { 7 }
+        f.store.prepareLinkedTexReview(handle).use { read ->
+            assertEquals(224 + "{\"schema_version\":2}".length, read.finish(read.cipher, f.lifetime, f.ticket).size)
+        }
+        val lease = ByteArray(32) { 8 }
+        f.store.prepareLinkedTexSigning(lease).use { read ->
+            assertArrayEquals(byteArrayOf(0xa1.toByte(), 0x03), read.finish(read.cipher, f.lifetime, f.ticket))
+        }
+        assertEquals(1, f.native.linkedTexReviews)
+        assertEquals(1, f.native.linkedTexSignatures)
+        assertEquals(1, f.native.spendReviews)
+        assertEquals(1, f.native.spendSignatures)
+        assertTrue(f.native.spendBuffersWereDirect)
+        assertTrue(f.native.spendBuffers.all { buffer ->
+            val bytes = ByteArray(buffer.capacity())
+            buffer.duplicate().apply { clear() }.get(bytes)
             bytes.all { it == 0.toByte() }
         })
         assertTrue(f.native.secretReferences.all { bytes -> bytes.all { it == 0.toByte() } })

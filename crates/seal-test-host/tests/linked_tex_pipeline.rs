@@ -9,7 +9,7 @@ use seal_core::{
     AccountContext, Policy,
     linked_tex::{
         LinkedTexError, LinkedTexReview, compute_linked_tex_review_hash,
-        sign_linked_tex_authorized, validate_linked_tex_request,
+        preflight_linked_tex_request, sign_linked_tex_authorized, validate_linked_tex_request,
     },
 };
 use seal_protocol::{
@@ -147,6 +147,51 @@ fn rejects_a_valid_pair_under_the_other_network_policy() {
         ),
         Err(LinkedTexError::Pczt(seal_core::Error::NetworkMismatch))
     ));
+}
+
+#[test]
+fn keyless_preflight_bounds_shape_without_granting_ownership() {
+    let (_seed, account, extension, request) = request_fixture();
+    let preflight =
+        preflight_linked_tex_request(Policy::nu6_3(NetworkId::Testnet), request.clone()).unwrap();
+    assert!(preflight.validate(&extension, &account).is_ok());
+    let foreign = AccountContext::from_synthetic_seed(NetworkId::Testnet, &[1; 64]).unwrap();
+    let preflight =
+        preflight_linked_tex_request(Policy::nu6_3(NetworkId::Testnet), request.clone()).unwrap();
+    assert!(preflight.validate(&extension, &foreign).is_err());
+    assert!(
+        preflight_linked_tex_request(Policy::nu6_3(NetworkId::Mainnet), request.clone(),).is_err()
+    );
+
+    let mut corrupt_digest = request.clone();
+    corrupt_digest.linked_digest.0[0] ^= 1;
+    assert!(
+        preflight_linked_tex_request(Policy::nu6_3(NetworkId::Testnet), corrupt_digest,).is_err()
+    );
+
+    let mut bounded_policy = Policy::nu6_3(NetworkId::Testnet);
+    bounded_policy.max_actions = 0;
+    assert!(preflight_linked_tex_request(bounded_policy, request.clone()).is_err());
+    let mut bounded_policy = Policy::nu6_3(NetworkId::Testnet);
+    bounded_policy.max_pczt_bytes = 1;
+    assert!(preflight_linked_tex_request(bounded_policy, request.clone()).is_err());
+
+    // A canonical public shape still needs account/change ownership checks.
+    let mut wrong_account = request.clone();
+    wrong_account.account_commitment = AccountCommitment([0x6e; 32]);
+    assert!(
+        preflight_linked_tex_request(Policy::nu6_3(NetworkId::Testnet), wrong_account,).is_err()
+    );
+    let foreign_address = Address::Tex([5; 20])
+        .to_zcash_address(&TEST_NETWORK)
+        .encode();
+    let changed = rebind_linked_metadata(
+        &request,
+        request.network,
+        foreign_address,
+        request.payment.review_hash,
+    );
+    assert!(preflight_linked_tex_request(Policy::nu6_3(NetworkId::Testnet), changed,).is_err());
 }
 
 /// Rebuilds every host-controlled digest while preserving the actual payment

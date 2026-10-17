@@ -163,6 +163,8 @@ abstract class GenerateE2eAssets : DefaultTask() {
     @get:InputDirectory abstract val compiledAccountSource: DirectoryProperty
     @get:InputDirectory abstract val multipleRecipientSource: DirectoryProperty
     @get:InputDirectory abstract val independentBatchSource: DirectoryProperty
+    @get:InputDirectory abstract val linkedTexSource: DirectoryProperty
+    @get:InputDirectory abstract val transparentOperationSource: DirectoryProperty
     @get:InputDirectory abstract val nativeProducerSource: DirectoryProperty
     @get:InputDirectory abstract val nativeProducerQrSource: DirectoryProperty
     @get:InputDirectory abstract val nativeCorpusSource: DirectoryProperty
@@ -192,6 +194,25 @@ abstract class GenerateE2eAssets : DefaultTask() {
                 include("account-export.cbor", "request.cbor", "review.json", "request-frames.json")
             }
             into(output.dir("independent-batch-native-vault"))
+        }
+        files.sync {
+            from(linkedTexSource) {
+                include("manifest.json", "review.json", "request-frames.json")
+            }
+            into(output.dir("linked-tex-native-vault"))
+        }
+        listOf(
+            "linked-ordinary-shielded-parent-testnet",
+            "linked-ordinary-transparent-parent-testnet",
+            "ordinary-transparent-external-testnet",
+            "shield-ephemeral-testnet",
+        ).forEach { case ->
+            files.sync {
+                from(transparentOperationSource.dir(case)) {
+                    include("manifest.json", "review.json", "request-frames.json")
+                }
+                into(output.dir("transparent-operations/$case"))
+            }
         }
         listOf("maximum-no-change", "v5-external-sapling", "v5-owned-internal-sapling").forEach { profile ->
             files.sync {
@@ -462,6 +483,8 @@ val prepareE2eFixtures by tasks.registering(GenerateE2eAssets::class) {
     compiledAccountSource.set(e2eCompiledAccount)
     multipleRecipientSource.set(rootProject.file("../../crates/seal-mobile/test-fixtures/multiple-recipient-native-vault"))
     independentBatchSource.set(rootProject.file("../../crates/seal-mobile/test-fixtures/independent-batch-native-vault"))
+    linkedTexSource.set(rootProject.file("../../crates/seal-mobile/test-fixtures/linked-tex-native-vault"))
+    transparentOperationSource.set(rootProject.file("../../fixtures/transparent-operations"))
     nativeProducerSource.set(rootProject.file("../../fixtures/native-vault-producer"))
     nativeProducerQrSource.set(e2eNativeProducerQr)
     nativeCorpusSource.set(rootProject.file("../../fixtures/native-producer-roundtrip"))

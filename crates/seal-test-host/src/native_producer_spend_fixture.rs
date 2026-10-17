@@ -171,6 +171,10 @@ pub fn validate_fixture(profile: NativeProducerProfile) -> Result<ValidatedNativ
     let expected_pairing = material
         .account_pairing_envelope(account, true)
         .map_err(|_| anyhow::anyhow!("derive authenticated public pairing failed"))?;
+    // Preserve the frozen schema-2 corpus while the single Connect QR gains
+    // policy-enabled viewing data for the same account.
+    seal_core::transparent_operation::TransparentOperationContext::from_pairing(&expected_pairing)?;
+    let expected_pairing = expected_pairing.with_transparent_context(None)?;
     let pairing_message = Message::AccountPairingEnvelopeV1(Box::new(expected_pairing.clone()));
     ensure!(
         pairing_message.encode()? == profile.pairing_bytes(),

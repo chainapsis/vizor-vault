@@ -65,6 +65,11 @@ class AccountScreen extends StatelessWidget {
                       title: 'Vizor gets viewing access to this account’s activity, amounts and memos. Signing keys stay on this phone. Anyone who copies this viewing key keeps the same access.',
                       titleStyle: Theme.of(context).textTheme.bodyMedium,
                     ),
+                    const SizedBox(height: 12),
+                    const _AccountAside(
+                      icon: Icons.account_tree_outlined,
+                      text: 'Your wallet app can also find this account’s public addresses, follow payments and refunds to them, and link those addresses to this account.',
+                    ),
                     SizedBox(height: compactConsent ? 16 : 28),
                     const _AccountFacts(
                       rows: [

@@ -874,6 +874,14 @@ class E2EMainActivity : MainActivity() {
                 }
                 return packet
             }
+            override fun linkedTexReview(handle: ByteArray, payload: ByteBuffer) =
+                NativeBridge.vaultLinkedTexReview(handle, payload)
+            override fun linkedTexFinish(lease: ByteArray, payload: ByteBuffer) =
+                NativeBridge.vaultLinkedTexFinish(lease, payload)
+            override fun transparentOperationReview(handle: ByteArray, payload: ByteBuffer) =
+                NativeBridge.vaultTransparentOperationReview(handle, payload)
+            override fun transparentOperationFinish(lease: ByteArray, payload: ByteBuffer) =
+                NativeBridge.vaultTransparentOperationFinish(lease, payload)
             override fun cancelHandle(handle: ByteArray) = NativeBridge.cancelNativeHandle(handle)
             override fun finish(lease: ByteArray, payload: ByteArray) = NativeBridge.finishNativeOperation(lease, payload)
         }

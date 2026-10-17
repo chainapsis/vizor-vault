@@ -3,6 +3,7 @@ package com.chainapsis.seal
 import org.json.JSONArray
 import org.json.JSONObject
 import java.nio.ByteBuffer
+import java.nio.charset.CodingErrorAction
 import java.security.SecureRandom
 import java.util.Locale
 
@@ -16,12 +17,71 @@ internal data class SharedSpendScanProgress(
 internal data class SharedSpendResponse(val displayId: String, val frameCount: Int, val remainingMs: Int)
 private data class SharedSpendPhase(val value: Int, val remainingMs: Int)
 
+internal enum class SharedSpendProfile(val nativeValue: Int, val wireName: String) {
+    SHARED_SPEND(1, "shared_spend_v2"),
+    LINKED_TEX_V1(2, "linked_tex_v1"),
+    TRANSPARENT_OPERATION_V1(3, "transparent_operation_v1");
+
+    val usesGenericNativeLifetime get() = this != SHARED_SPEND
+
+    companion object {
+        fun fromNative(value: Int): SharedSpendProfile? = entries.singleOrNull { it.nativeValue == value }
+    }
+}
+
+internal class TransparentOperationBinding private constructor(
+    private val encoded: ByteArray,
+) : SharedSpendApprovalBinding {
+    override val profile = SharedSpendProfile.TRANSPARENT_OPERATION_V1
+    override val handleHex get() = encoded.copyOfRange(0, 32).hex()
+
+    override fun matches(value: Map<*, *>): Boolean {
+        if (value.keys != FIELD_NAMES.toSet() || value["profile"] != profile.wireName) return false
+        val candidate = ByteArray(BYTES)
+        return try {
+            BINARY_FIELDS.forEachIndexed { index, name ->
+                val hex = value[name] as? String ?: return false
+                if (!hex.decodeLowerHex(candidate, index * 32)) return false
+            }
+            encoded.contentEquals(candidate)
+        } finally { candidate.fill(0) }
+    }
+
+    override fun channelValue(): Map<String, String> = buildMap {
+        put("profile", profile.wireName)
+        BINARY_FIELDS.forEachIndexed { index, name ->
+            put(name, encoded.copyOfRange(index * 32, index * 32 + 32).hex())
+        }
+    }
+
+    override fun <T> withBytes(body: (ByteArray) -> T): T = body(encoded)
+    override fun close() = encoded.fill(0)
+
+    companion object {
+        const val BYTES = 3 * 32
+        val BINARY_FIELDS = listOf("handle", "operationDigest", "reviewHash")
+        val FIELD_NAMES = listOf("profile") + BINARY_FIELDS
+        fun parse(bytes: ByteArray): TransparentOperationBinding? =
+            bytes.takeIf { it.size == BYTES && it.any { byte -> byte != 0.toByte() } }
+                ?.let { TransparentOperationBinding(it.copyOf()) }
+    }
+}
+
+internal sealed interface SharedSpendApprovalBinding : AutoCloseable {
+    val profile: SharedSpendProfile
+    val handleHex: String
+    fun matches(value: Map<*, *>): Boolean
+    fun channelValue(): Map<String, String>
+    fun <T> withBytes(body: (ByteArray) -> T): T
+}
+
 internal class SharedSpendBinding private constructor(
     private val encoded: ByteArray,
-) : AutoCloseable {
-    val handleHex get() = encoded.copyOfRange(0, 32).hex()
+) : SharedSpendApprovalBinding {
+    override val profile = SharedSpendProfile.SHARED_SPEND
+    override val handleHex get() = encoded.copyOfRange(0, 32).hex()
 
-    fun matches(value: Map<*, *>): Boolean {
+    override fun matches(value: Map<*, *>): Boolean {
         if (value.keys != FIELD_NAMES.toSet()) return false
         val candidate = ByteArray(BYTES)
         return try {
@@ -35,11 +95,11 @@ internal class SharedSpendBinding private constructor(
         }
     }
 
-    fun channelValue(): Map<String, String> = FIELD_NAMES.mapIndexed { index, name ->
+    override fun channelValue(): Map<String, String> = FIELD_NAMES.mapIndexed { index, name ->
         name to encoded.copyOfRange(index * 32, index * 32 + 32).hex()
     }.toMap()
 
-    fun <T> withBytes(body: (ByteArray) -> T): T = body(encoded)
+    override fun <T> withBytes(body: (ByteArray) -> T): T = body(encoded)
 
     override fun close() = encoded.fill(0)
 
@@ -56,8 +116,50 @@ internal class SharedSpendBinding private constructor(
     }
 }
 
+internal class LinkedTexBinding private constructor(
+    private val encoded: ByteArray,
+) : SharedSpendApprovalBinding {
+    override val profile = SharedSpendProfile.LINKED_TEX_V1
+    override val handleHex get() = encoded.copyOfRange(0, 32).hex()
+
+    override fun matches(value: Map<*, *>): Boolean {
+        if (value.keys != FIELD_NAMES.toSet()) return false
+        if (value["profile"] != profile.wireName) return false
+        val candidate = ByteArray(BYTES)
+        return try {
+            BINARY_FIELDS.forEachIndexed { index, name ->
+                val hex = value[name] as? String ?: return false
+                if (!hex.decodeLowerHex(candidate, index * 32)) return false
+            }
+            encoded.contentEquals(candidate)
+        } finally {
+            candidate.fill(0)
+        }
+    }
+
+    override fun channelValue(): Map<String, String> = buildMap {
+        put("profile", profile.wireName)
+        BINARY_FIELDS.forEachIndexed { index, name ->
+            put(name, encoded.copyOfRange(index * 32, index * 32 + 32).hex())
+        }
+    }
+
+    override fun <T> withBytes(body: (ByteArray) -> T): T = body(encoded)
+    override fun close() = encoded.fill(0)
+
+    companion object {
+        const val BYTES = 3 * 32
+        val BINARY_FIELDS = listOf("handle", "linkedDigest", "reviewHash")
+        val FIELD_NAMES = listOf("profile") + BINARY_FIELDS
+
+        fun parse(bytes: ByteArray): LinkedTexBinding? =
+            bytes.takeIf { it.size == BYTES && it.any { byte -> byte != 0.toByte() } }
+                ?.let { LinkedTexBinding(it.copyOf()) }
+    }
+}
+
 internal data class SharedSpendReview(
-    val binding: SharedSpendBinding,
+    val binding: SharedSpendApprovalBinding,
     val review: Map<String, Any?>,
 )
 
@@ -73,11 +175,12 @@ internal interface SharedSpendNative {
     fun scanFrame(handle: ByteArray, fragment: ByteArray): ByteArray
     fun cameraStopped(handle: ByteArray): Int
     fun phase(token: ByteArray): ByteArray
-    fun begin(binding: ByteArray): ByteArray
-    fun status(lease: ByteArray): Int
-    fun abort(lease: ByteArray): Int
+    fun requestProfile(token: ByteArray): Int
+    fun begin(profile: SharedSpendProfile, binding: ByteArray): ByteArray
+    fun status(profile: SharedSpendProfile, lease: ByteArray): Int
+    fun abort(profile: SharedSpendProfile, lease: ByteArray): Int
     fun cancelHandle(handle: ByteArray): Int
-    fun render(lease: ByteArray, response: ByteArray): ByteArray
+    fun render(profile: SharedSpendProfile, lease: ByteArray, response: ByteArray): ByteArray
 }
 
 internal object DirectSharedSpendNative : SharedSpendNative {
@@ -85,17 +188,34 @@ internal object DirectSharedSpendNative : SharedSpendNative {
     override fun scanFrame(handle: ByteArray, fragment: ByteArray) = NativeBridge.spendScanFrame(handle, fragment)
     override fun cameraStopped(handle: ByteArray) = NativeBridge.spendCameraStopped(handle)
     override fun phase(token: ByteArray) = NativeBridge.spendPhase(token)
-    override fun begin(binding: ByteArray) = NativeBridge.spendBegin(binding)
-    override fun status(lease: ByteArray) = NativeBridge.spendStatus(lease)
-    override fun abort(lease: ByteArray) = NativeBridge.spendAbort(lease)
+    override fun requestProfile(token: ByteArray) = NativeBridge.spendRequestProfile(token)
+    override fun begin(profile: SharedSpendProfile, binding: ByteArray) = when (profile) {
+        SharedSpendProfile.SHARED_SPEND -> NativeBridge.spendBegin(binding)
+        SharedSpendProfile.LINKED_TEX_V1 -> NativeBridge.beginLinkedTexOperation(binding)
+        SharedSpendProfile.TRANSPARENT_OPERATION_V1 -> NativeBridge.beginTransparentOperation(binding)
+    }
+    override fun status(profile: SharedSpendProfile, lease: ByteArray) = when (profile) {
+        SharedSpendProfile.SHARED_SPEND -> NativeBridge.spendStatus(lease)
+        SharedSpendProfile.LINKED_TEX_V1,
+        SharedSpendProfile.TRANSPARENT_OPERATION_V1 -> NativeBridge.nativeOperationStatus(lease)
+    }
+    override fun abort(profile: SharedSpendProfile, lease: ByteArray) = when (profile) {
+        SharedSpendProfile.SHARED_SPEND -> NativeBridge.spendAbort(lease)
+        SharedSpendProfile.LINKED_TEX_V1,
+        SharedSpendProfile.TRANSPARENT_OPERATION_V1 -> NativeBridge.abortNativeOperation(lease, 1)
+    }
     override fun cancelHandle(handle: ByteArray) = NativeBridge.cancelNativeHandle(handle)
-    override fun render(lease: ByteArray, response: ByteArray) = NativeBridge.spendRenderResponse(lease, response)
+    override fun render(profile: SharedSpendProfile, lease: ByteArray, response: ByteArray) = when (profile) {
+        SharedSpendProfile.SHARED_SPEND -> NativeBridge.spendRenderResponse(lease, response)
+        SharedSpendProfile.LINKED_TEX_V1,
+        SharedSpendProfile.TRANSPARENT_OPERATION_V1 -> NativeBridge.renderNativeResponse(lease, response)
+    }
 }
 
 /** The storage owner implements this without exposing decrypted bytes. */
 internal interface SharedSpendProtectedAccess {
-    fun review(handle: ByteArray, deadline: Long, completion: (Result<ByteArray>) -> Unit)
-    fun finish(lease: ByteArray, deadline: Long, completion: (Result<ByteArray>) -> Unit)
+    fun review(profile: SharedSpendProfile, handle: ByteArray, deadline: Long, completion: (Result<ByteArray>) -> Unit)
+    fun finish(profile: SharedSpendProfile, lease: ByteArray, deadline: Long, completion: (Result<ByteArray>) -> Unit)
     fun cancel(completion: ((Result<Unit>) -> Unit)? = null)
 }
 
@@ -107,13 +227,14 @@ internal class AndroidSharedSpendCoordinator(
     private val registerCamera: (String) -> Boolean,
     private val clearCamera: (String) -> Unit,
     private val event: (Map<String, Any?>) -> Unit,
-    private val reviewDecoder: (ByteArray) -> SharedSpendReview? = ::parseSharedSpendReview,
-    private val displayDecoder: (ByteArray) -> List<SharedSpendFrame>? = ::parseSharedSpendDisplay,
+    private val reviewDecoder: (SharedSpendProfile, ByteArray) -> SharedSpendReview? = ::parseSigningReview,
+    private val displayDecoder: (SharedSpendProfile, ByteArray, SharedSpendApprovalBinding) -> List<SharedSpendFrame>? = ::parseSigningDisplay,
 ) {
     private enum class Phase { SCANNING, CAPTURE_STOPPING, CAPTURE_STOPPED, REVIEW_AUTH, REVIEW, SIGN_AUTH, RESPONSE, RETIRING }
     private class Operation(val id: String, val handle: ByteArray, var deadline: Long) {
         var phase = Phase.SCANNING
-        var binding: SharedSpendBinding? = null
+        var profile: SharedSpendProfile? = null
+        var binding: SharedSpendApprovalBinding? = null
         var lease: ByteArray? = null
         var displayId: String? = null
         var frames: List<SharedSpendFrame>? = null
@@ -190,7 +311,16 @@ internal class AndroidSharedSpendCoordinator(
             return Result.failure(VaultFailure(VaultFailureCode.NATIVE))
         }
         val progress = parsed.first.copy(remainingMs = phase.remainingMs)
-        if (progress.complete) current.phase = Phase.CAPTURE_STOPPING
+        if (progress.complete) {
+            val profile = runCatching { native.requestProfile(current.handle) }
+                .getOrNull()?.let(SharedSpendProfile::fromNative)
+            if (profile == null) {
+                retire(current, VaultFailureCode.NATIVE)
+                return Result.failure(VaultFailure(VaultFailureCode.NATIVE))
+            }
+            current.profile = profile
+            current.phase = Phase.CAPTURE_STOPPING
+        }
         else emit(current, "scanProgress", mapOf(
             "uniqueFragments" to progress.uniqueFragments,
             "expectedFragments" to progress.expectedFragments,
@@ -222,11 +352,16 @@ internal class AndroidSharedSpendCoordinator(
         }
         clearCamera(handle)
         current.phase = Phase.CAPTURE_STOPPED
-        current.deadline = scheduler.now() + REVIEW_TIMEOUT
-        arm(current, REVIEW_TIMEOUT)
         val phase = nativePhase(current.handle, 3) ?: run {
             retire(current, VaultFailureCode.NATIVE)
             return false
+        }
+        if (current.profile?.usesGenericNativeLifetime == true) {
+            current.deadline = scheduler.now() + phase.remainingMs
+            arm(current, phase.remainingMs.toLong())
+        } else {
+            current.deadline = scheduler.now() + REVIEW_TIMEOUT
+            arm(current, REVIEW_TIMEOUT)
         }
         emit(current, "scanReady", mapOf("handle" to handle, "remainingMs" to phase.remainingMs))
         return true
@@ -236,10 +371,22 @@ internal class AndroidSharedSpendCoordinator(
         scheduler.requireMain()
         val current = operation?.takeIf { it.id == id && it.phase == Phase.CAPTURE_STOPPED } ?: return false
         active(current)?.let { retire(current, it); return false }
+        val profile = current.profile ?: return false
+        val remainingMs = if (profile.usesGenericNativeLifetime) {
+            nativePhase(current.handle, 3)?.remainingMs ?: run {
+                retire(current, VaultFailureCode.NATIVE)
+                return false
+            }
+        } else null
         current.phase = Phase.REVIEW_AUTH
-        current.deadline = scheduler.now() + REVIEW_TIMEOUT
-        arm(current, REVIEW_TIMEOUT)
-        protected.review(current.handle.copyOf(), current.deadline) { result ->
+        if (remainingMs != null) {
+            current.deadline = scheduler.now() + remainingMs
+            arm(current, remainingMs.toLong())
+        } else {
+            current.deadline = scheduler.now() + REVIEW_TIMEOUT
+            arm(current, REVIEW_TIMEOUT)
+        }
+        protected.review(profile, current.handle.copyOf(), current.deadline) { result ->
             scheduler.requireMain()
             synchronized(this) {
                 if (operation !== current || current.phase != Phase.REVIEW_AUTH) {
@@ -252,7 +399,7 @@ internal class AndroidSharedSpendCoordinator(
                     retire(current, failure)
                     return@synchronized
                 }
-                val review = result.getOrNull()?.let(reviewDecoder)
+                val review = result.getOrNull()?.let { reviewDecoder(profile, it) }
                 result.getOrNull()?.fill(0)
                 if (review == null || review.binding.handleHex != current.handle.hex()) {
                     review?.binding?.close()
@@ -268,11 +415,19 @@ internal class AndroidSharedSpendCoordinator(
                     retire(current, VaultFailureCode.NATIVE)
                     return@synchronized
                 }
-                emit(current, "review", mapOf(
+                if (profile.usesGenericNativeLifetime) {
+                    current.deadline = scheduler.now() + phase.remainingMs
+                    arm(current, phase.remainingMs.toLong())
+                }
+                val reviewResult = mutableMapOf<String, Any?>(
                     "binding" to review.binding.channelValue(),
                     "review" to review.review,
                     "remainingMs" to phase.remainingMs,
-                ))
+                )
+                if (profile != SharedSpendProfile.SHARED_SPEND) {
+                    reviewResult["profile"] = profile.wireName
+                }
+                emit(current, "review", reviewResult)
             }
         }
         return operation === current && current.phase in setOf(Phase.REVIEW_AUTH, Phase.REVIEW)
@@ -287,7 +442,12 @@ internal class AndroidSharedSpendCoordinator(
             return
         }
         active(current)?.let { retire(current, it); completion(Result.failure(VaultFailure(it))); return }
-        val packet = held.withBytes(native::begin)
+        val profile = current.profile
+        if (profile == null || held.profile != profile) {
+            completion(Result.failure(VaultFailure(VaultFailureCode.CANCELLED)))
+            return
+        }
+        val packet = held.withBytes { native.begin(profile, it) }
         val lease = consumeFixedPacket(packet, 32)
         if (lease == null) {
             retire(current, VaultFailureCode.NATIVE)
@@ -296,9 +456,20 @@ internal class AndroidSharedSpendCoordinator(
         }
         current.lease = lease
         current.phase = Phase.SIGN_AUTH
-        current.deadline = scheduler.now() + AUTH_TIMEOUT
-        arm(current, AUTH_TIMEOUT)
-        protected.finish(lease.copyOf(), current.deadline) { result ->
+        if (profile.usesGenericNativeLifetime) {
+            val phase = nativePhase(lease, 6)
+            if (phase == null) {
+                retire(current, VaultFailureCode.NATIVE)
+                completion(Result.failure(VaultFailure(VaultFailureCode.NATIVE)))
+                return
+            }
+            current.deadline = scheduler.now() + phase.remainingMs
+            arm(current, phase.remainingMs.toLong())
+        } else {
+            current.deadline = scheduler.now() + AUTH_TIMEOUT
+            arm(current, AUTH_TIMEOUT)
+        }
+        protected.finish(profile, lease.copyOf(), current.deadline) { result ->
             scheduler.requireMain()
             synchronized(this) {
                 if (operation !== current || current.phase != Phase.SIGN_AUTH) {
@@ -314,9 +485,25 @@ internal class AndroidSharedSpendCoordinator(
                     return@synchronized
                 }
                 val response = result.getOrThrow()
-                val rendered = try { consumeVariablePacket(native.render(lease, response), MAX_DISPLAY_BYTES) }
+                if (profile.usesGenericNativeLifetime) {
+                    // The native finish call transitions synchronously through
+                    // signing and returns only after the bound response owner
+                    // is committed.
+                    val phase = nativePhase(lease, 8)
+                    if (phase == null) {
+                        response.fill(0)
+                        retire(current, VaultFailureCode.NATIVE)
+                        completion(Result.failure(VaultFailure(VaultFailureCode.NATIVE)))
+                        return@synchronized
+                    }
+                    current.deadline = scheduler.now() + phase.remainingMs
+                    arm(current, phase.remainingMs.toLong())
+                }
+                val rendered = try {
+                    consumeVariablePacket(native.render(profile, lease, response), profile.maximumDisplayBytes)
+                }
                     finally { response.fill(0) }
-                val frames = rendered?.let(displayDecoder)
+                val frames = rendered?.let { displayDecoder(profile, it, held) }
                 rendered?.fill(0)
                 if (frames == null) {
                     retire(current, VaultFailureCode.NATIVE)
@@ -326,13 +513,18 @@ internal class AndroidSharedSpendCoordinator(
                 current.frames = frames
                 current.displayId = randomId()
                 current.phase = Phase.RESPONSE
-                current.deadline = scheduler.now() + RESPONSE_TIMEOUT
-                arm(current, RESPONSE_TIMEOUT)
                 val phase = nativePhase(lease, 8)
                 if (phase == null) {
                     retire(current, VaultFailureCode.NATIVE)
                     completion(Result.failure(VaultFailure(VaultFailureCode.NATIVE)))
                     return@synchronized
+                }
+                if (profile.usesGenericNativeLifetime) {
+                    current.deadline = scheduler.now() + phase.remainingMs
+                    arm(current, phase.remainingMs.toLong())
+                } else {
+                    current.deadline = scheduler.now() + RESPONSE_TIMEOUT
+                    arm(current, RESPONSE_TIMEOUT)
                 }
                 completion(Result.success(SharedSpendResponse(current.displayId!!, frames.size, phase.remainingMs)))
             }
@@ -424,7 +616,8 @@ internal class AndroidSharedSpendCoordinator(
         // protected-storage cleanup to the main thread.
         val hasLease = current.lease != null
         val nativeStatus = runCatching {
-            current.lease?.let(native::abort) ?: native.cancelHandle(current.handle)
+            current.lease?.let { lease -> current.profile?.let { native.abort(it, lease) } }
+                ?: native.cancelHandle(current.handle)
         }.getOrNull()
         val accepted = if (hasLease) setOf(0, 5, 6) else setOf(0, 2, 5)
         if (nativeStatus !in accepted) cleanupFault = true
@@ -534,6 +727,7 @@ internal class AndroidSharedSpendCoordinator(
         private const val AUTH_TIMEOUT = 120_000L
         private const val RESPONSE_TIMEOUT = 120_000L
         private const val MAX_DISPLAY_BYTES = 192 * 1024
+        private val SharedSpendProfile.maximumDisplayBytes get() = MAX_DISPLAY_BYTES
         private fun randomId(): String = ByteArray(32).also(SecureRandom()::nextBytes).hex()
     }
 }
@@ -545,6 +739,150 @@ private val SHARED_SPEND_REVIEW_FIELDS = setOf(
     "fee_zat", "conventional_fee_zat", "fee_overpay_zat", "external_payment_zat",
     "external_debit_zat", "required_signatures", "action_counts", "resource_usage",
 )
+
+private val LINKED_TEX_REVIEW_ENVELOPE_FIELDS = setOf(
+    "ok", "handle", "profile", "linkedDigest", "reviewHash", "review",
+)
+
+private val LINKED_TEX_REVIEW_FIELDS = setOf(
+    "network", "account_commitment", "expiry_height", "funding_input_zat",
+    "shielded_change_zat", "ephemeral_value_zat", "funding_fee_zat",
+    "recipient_value_zat", "payment_fee_zat", "total_debit_zat",
+    "ephemeral_index", "ephemeral_output_index", "recipient_p2pkh_hash",
+    "recipient_tex_address",
+)
+
+private val TRANSPARENT_OPERATION_REVIEW_ENVELOPE_FIELDS = setOf(
+    "ok", "handle", "profile", "operationDigest", "reviewHash", "review",
+)
+
+private val TRANSPARENT_OPERATION_REVIEW_FIELDS = setOf(
+    "schema_version", "network", "account_commitment", "presentation_kind",
+    "amount_zat", "total_fee_zat", "total_debit_zat", "recipient",
+    "owned_internal_outputs", "transaction_count", "transactions",
+)
+
+private fun parseSigningReview(profile: SharedSpendProfile, packet: ByteArray): SharedSpendReview? = when (profile) {
+    SharedSpendProfile.SHARED_SPEND -> parseSharedSpendReview(packet)
+    SharedSpendProfile.LINKED_TEX_V1 -> parseLinkedTexReview(packet)
+    SharedSpendProfile.TRANSPARENT_OPERATION_V1 -> parseTransparentOperationReview(packet)
+}
+
+private fun parseTransparentOperationReview(packet: ByteArray): SharedSpendReview? {
+    if (packet.size !in 2..(128 * 1024)) return null
+    var binding: TransparentOperationBinding? = null
+    return try {
+        val root = JSONObject(packet.toString(Charsets.UTF_8))
+        if (root.keys().asSequence().toSet() != TRANSPARENT_OPERATION_REVIEW_ENVELOPE_FIELDS ||
+            root.optBoolean("ok") != true ||
+            root.optString("profile") != SharedSpendProfile.TRANSPARENT_OPERATION_V1.wireName) return null
+        val handle = root.optString("handle")
+        val operationDigest = root.optString("operationDigest")
+        val reviewHash = root.optString("reviewHash")
+        if (!handle.isLowerHex(32) || !operationDigest.isLowerHex(32) || !reviewHash.isLowerHex(32)) return null
+        val review = root.optJSONObject("review")?.toMap() ?: return null
+        if (!validateTransparentOperationReview(review)) return null
+        val raw = ByteArray(TransparentOperationBinding.BYTES)
+        try {
+            if (!handle.decodeLowerHex(raw, 0) || !operationDigest.decodeLowerHex(raw, 32) ||
+                !reviewHash.decodeLowerHex(raw, 64)) return null
+            binding = TransparentOperationBinding.parse(raw) ?: return null
+        } finally { raw.fill(0) }
+        val accepted = binding
+        binding = null
+        SharedSpendReview(accepted, review)
+    } catch (_: Exception) { null }
+    finally { binding?.close() }
+}
+
+internal fun validateTransparentOperationReview(value: Map<String, Any?>): Boolean {
+    fun Any?.uint() = (this is Int && this >= 0) || (this is Long && this >= 0)
+    fun Any?.byteArray(count: Int) = this is List<*> && size == count && all {
+        (it is Int && it in 0..255) || (it is Long && it in 0L..255L)
+    }
+    fun Any?.objects(): List<Map<String, Any?>>? = (this as? List<*>)?.map {
+        @Suppress("UNCHECKED_CAST")
+        it as? Map<String, Any?> ?: return null
+    }
+    fun Any?.memoBytes(): ByteArray? {
+        val values = this as? List<*> ?: return null
+        if (values.size != 512) return null
+        return ByteArray(values.size) { index ->
+            val value = values[index]
+            val integer = when (value) {
+                is Int -> value
+                is Long -> value.takeIf { it in 0L..255L }?.toInt()
+                else -> null
+            } ?: return null
+            if (integer !in 0..255) return null
+            integer.toByte()
+        }
+    }
+    fun validMemo(kind: String, memoKind: Any?, memo: Any?): Boolean {
+        if (kind == "transparent" || kind == "tex") return memoKind == "none" && memo == null
+        val bytes = memo.memoBytes() ?: return false
+        val empty = bytes[0] == 0xf6.toByte() && bytes.drop(1).all { it == 0.toByte() }
+        return when (memoKind) {
+            "empty" -> empty
+            "text" -> !empty && (bytes[0].toInt() and 0xff) <= 0xf4 && try {
+                var end = bytes.size
+                while (end > 0 && bytes[end - 1] == 0.toByte()) end--
+                Charsets.UTF_8.newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .decode(ByteBuffer.wrap(bytes, 0, end))
+                true
+            } catch (_: Exception) { false }
+            "arbitrary" -> (bytes[0].toInt() and 0xff) > 0xf4
+            else -> false
+        }
+    }
+    fun validAddress(kind: String, network: String, address: Any?): Boolean {
+        val text = address as? String ?: return false
+        val bech32 = "[qpzry9x8gf2tvdw0s3jn54khce6mua7l]"
+        val base58 = "[123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz]"
+        return when (kind to network) {
+            "transparent" to "mainnet" -> Regex("^t[13]$base58{33}$").matches(text)
+            "transparent" to "testnet" -> Regex("^(tm|t2)$base58{33}$").matches(text)
+            "tex" to "mainnet" -> Regex("^tex1$bech32{38}$").matches(text)
+            "tex" to "testnet" -> Regex("^textest1$bech32{38}$").matches(text)
+            "sapling" to "mainnet" -> Regex("^zs1$bech32{75}$").matches(text)
+            "sapling" to "testnet" -> Regex("^ztestsapling1$bech32{74}$").matches(text)
+            "unified" to "mainnet" -> text.length in 106..512 && Regex("^u1$bech32+$").matches(text)
+            "unified" to "testnet" -> text.length in 110..512 && Regex("^utest1$bech32+$").matches(text)
+            else -> false
+        }
+    }
+    if (value.keys != TRANSPARENT_OPERATION_REVIEW_FIELDS || value["schema_version"] != 1 ||
+        value["network"] !in setOf("mainnet", "testnet") || !value["account_commitment"].byteArray(32) ||
+        value["presentation_kind"] !in setOf("payment", "linked_payment", "shielding") ||
+        !value["amount_zat"].uint() || !value["total_fee_zat"].uint() || !value["total_debit_zat"].uint() ||
+        value["transaction_count"] !in setOf(1, 2)) return false
+    val recipient = value["recipient"]
+    if (recipient != null) {
+        @Suppress("UNCHECKED_CAST") val item = recipient as? Map<String, Any?> ?: return false
+        val kind = item["kind"] as? String ?: return false
+        if (item.keys != setOf("kind", "address", "memo_kind", "memo") || kind !in setOf("unified", "sapling", "transparent", "tex") ||
+            !validAddress(kind, value["network"] as String, item["address"]) ||
+            !validMemo(kind, item["memo_kind"], item["memo"])) return false
+    }
+    val outputs = value["owned_internal_outputs"].objects() ?: return false
+    if (outputs.size > 64 || outputs.any { it.keys != setOf("pool", "amount_zat") ||
+            it["pool"] !in setOf("transparent", "orchard", "ironwood") || !it["amount_zat"].uint() }) return false
+    val transactions = value["transactions"].objects() ?: return false
+    if (transactions.size != value["transaction_count"] || transactions.size !in 1..2 || transactions.any {
+            it.keys != setOf("fee_zat", "expiry_height", "transparent_input_count", "shielded_input_count", "temporary_output_zat", "temporary_input_zat") ||
+                !it.values.all { field -> field.uint() } ||
+                ((it["transparent_input_count"] as Number).toLong() > 64) ||
+                ((it["shielded_input_count"] as Number).toLong() > 64)
+        }) return false
+    return when (value["presentation_kind"]) {
+        "payment" -> recipient != null && transactions.size == 1
+        "linked_payment" -> recipient != null && transactions.size == 2
+        "shielding" -> recipient == null && outputs.any { it["pool"] in setOf("orchard", "ironwood") && (it["amount_zat"] as Number).toLong() > 0 }
+        else -> false
+    }
+}
 
 private fun parseSharedSpendReview(packet: ByteArray): SharedSpendReview? {
     if (packet.size !in (SharedSpendBinding.BYTES + 2)..(SharedSpendBinding.BYTES + 128 * 1024)) return null
@@ -571,6 +909,58 @@ private fun parseSharedSpendReview(packet: ByteArray): SharedSpendReview? {
         if (!accepted) binding.close()
         json.fill(0)
     }
+}
+
+private fun parseLinkedTexReview(packet: ByteArray): SharedSpendReview? {
+    if (packet.size !in 2..(128 * 1024)) return null
+    var binding: LinkedTexBinding? = null
+    return try {
+        val root = JSONObject(packet.toString(Charsets.UTF_8))
+        if (root.keys().asSequence().toSet() != LINKED_TEX_REVIEW_ENVELOPE_FIELDS ||
+            root.optBoolean("ok") != true || root.optString("profile") != SharedSpendProfile.LINKED_TEX_V1.wireName) return null
+        val handle = root.optString("handle")
+        val linkedDigest = root.optString("linkedDigest")
+        val reviewHash = root.optString("reviewHash")
+        if (!handle.isLowerHex(32) || !linkedDigest.isLowerHex(32) || !reviewHash.isLowerHex(32)) return null
+        val review = root.optJSONObject("review")?.toMap() ?: return null
+        if (!validateLinkedTexReview(review)) return null
+        val raw = ByteArray(LinkedTexBinding.BYTES)
+        try {
+            if (!handle.decodeLowerHex(raw, 0) || !linkedDigest.decodeLowerHex(raw, 32) ||
+                !reviewHash.decodeLowerHex(raw, 64)) return null
+            binding = LinkedTexBinding.parse(raw) ?: return null
+        } finally { raw.fill(0) }
+        val acceptedBinding = binding
+        binding = null
+        SharedSpendReview(acceptedBinding, review)
+    } catch (_: Exception) {
+        null
+    } finally {
+        binding?.close()
+    }
+}
+
+internal fun validateLinkedTexReview(
+    value: Map<String, Any?>,
+    selectedNetwork: String = VaultNetwork.selected().label,
+): Boolean {
+    fun Any?.uint() = (this is Int && this >= 0) || (this is Long && this >= 0)
+    fun Any?.byteArray(count: Int) = this is List<*> && size == count && all {
+        (it is Int && it in 0..255) || (it is Long && it in 0L..255L)
+    }
+    if (selectedNetwork !in setOf("mainnet", "testnet")) return false
+    val bech32 = "[qpzry9x8gf2tvdw0s3jn54khce6mua7l]"
+    val recipientPattern = if (selectedNetwork == "mainnet") "^tex1$bech32{38}$" else "^textest1$bech32{38}$"
+    return value.keys == LINKED_TEX_REVIEW_FIELDS &&
+        value["network"] == selectedNetwork &&
+        value["account_commitment"].byteArray(32) &&
+        value["recipient_p2pkh_hash"].byteArray(20) &&
+        (value["recipient_tex_address"] as? String)?.let(Regex(recipientPattern)::matches) == true &&
+        listOf(
+            "expiry_height", "funding_input_zat", "shielded_change_zat", "ephemeral_value_zat",
+            "funding_fee_zat", "recipient_value_zat", "payment_fee_zat", "total_debit_zat",
+            "ephemeral_index", "ephemeral_output_index",
+        ).all { value[it].uint() }
 }
 
 private fun validateSharedSpendReview(value: Map<String, Any?>): Boolean {
@@ -628,13 +1018,77 @@ private val SHARED_SPEND_DISPLAY_FIELDS = setOf(
     "reviewHash", "effectHash", "frames",
 )
 
-private fun parseSharedSpendDisplay(bytes: ByteArray): List<SharedSpendFrame>? = try {
+private val LINKED_TEX_DISPLAY_FIELDS = setOf(
+    "ok", "kind", "protocolVersion", "profile", "requestId", "accountCommitment",
+    "texContextCommitment", "linkedDigest", "reviewHash", "frames",
+)
+
+private val TRANSPARENT_OPERATION_DISPLAY_FIELDS = setOf(
+    "ok", "kind", "protocolVersion", "profile", "operationId", "accountCommitment",
+    "contextCommitment", "operationDigest", "reviewHash", "transactionCount", "frames",
+)
+
+private fun parseSigningDisplay(
+    profile: SharedSpendProfile,
+    bytes: ByteArray,
+    binding: SharedSpendApprovalBinding,
+): List<SharedSpendFrame>? = when (profile) {
+    SharedSpendProfile.SHARED_SPEND -> parseSharedSpendDisplay(bytes, binding as? SharedSpendBinding ?: return null)
+    SharedSpendProfile.LINKED_TEX_V1 -> parseLinkedTexDisplay(bytes, binding as? LinkedTexBinding ?: return null)
+    SharedSpendProfile.TRANSPARENT_OPERATION_V1 -> parseTransparentOperationDisplay(
+        bytes, binding as? TransparentOperationBinding ?: return null,
+    )
+}
+
+private fun parseTransparentOperationDisplay(
+    bytes: ByteArray,
+    binding: TransparentOperationBinding,
+): List<SharedSpendFrame>? = try {
+    val root = JSONObject(bytes.toString(Charsets.UTF_8))
+    if (root.keys().asSequence().toSet() != TRANSPARENT_OPERATION_DISPLAY_FIELDS ||
+        root.optBoolean("ok") != true || root.optString("kind") != "transparentOperationResponse" ||
+        root.optInt("protocolVersion") != 1 ||
+        root.optString("profile") != SharedSpendProfile.TRANSPARENT_OPERATION_V1.wireName) return null
+    val expected = binding.channelValue()
+    if (root.optString("operationDigest") != expected["operationDigest"] ||
+        root.optString("reviewHash") != expected["reviewHash"] ||
+        !root.optString("operationId").isLowerHex(32) ||
+        !root.optString("accountCommitment").isLowerHex(32) ||
+        !root.optString("contextCommitment").isLowerHex(32) ||
+        root.optInt("transactionCount") !in 1..2) return null
+    parseSigningFrames(root.optJSONArray("frames") ?: return null)
+} catch (_: Exception) { null }
+
+private fun parseSharedSpendDisplay(bytes: ByteArray, binding: SharedSpendBinding): List<SharedSpendFrame>? = try {
     val root = JSONObject(bytes.toString(Charsets.UTF_8))
     if (root.keys().asSequence().toSet() != SHARED_SPEND_DISPLAY_FIELDS || root.optBoolean("ok") != true ||
         root.optString("kind") != "signingResponse" || root.optInt("protocolVersion") != 1) return null
-    val values = root.optJSONArray("frames") ?: return null
-    if (values.length() !in 1..12) return null
-    List(values.length()) { index ->
+    val expected = binding.channelValue()
+    if (root.optString("requestId") != expected["requestId"] ||
+        root.optString("requestDigest") != expected["requestDigest"] ||
+        root.optString("accountCommitment") != expected["accountCommitment"] ||
+        root.optString("reviewHash") != expected["reviewHash"] ||
+        root.optString("effectHash") != expected["effectHash"]) return null
+    parseSigningFrames(root.optJSONArray("frames") ?: return null)
+} catch (_: Exception) { null }
+
+private fun parseLinkedTexDisplay(bytes: ByteArray, binding: LinkedTexBinding): List<SharedSpendFrame>? = try {
+    val root = JSONObject(bytes.toString(Charsets.UTF_8))
+    if (root.keys().asSequence().toSet() != LINKED_TEX_DISPLAY_FIELDS || root.optBoolean("ok") != true ||
+        root.optString("kind") != "linkedTexResponse" || root.optInt("protocolVersion") != 1 ||
+        root.optString("profile") != SharedSpendProfile.LINKED_TEX_V1.wireName) return null
+    val expected = binding.channelValue()
+    if (root.optString("linkedDigest") != expected["linkedDigest"] ||
+        root.optString("reviewHash") != expected["reviewHash"] ||
+        !root.optString("requestId").isLowerHex(32) ||
+        !root.optString("accountCommitment").isLowerHex(32) ||
+        !root.optString("texContextCommitment").isLowerHex(32)) return null
+    parseSigningFrames(root.optJSONArray("frames") ?: return null)
+} catch (_: Exception) { null }
+
+internal fun parseSigningFrames(values: JSONArray, maximumFrames: Int = 12): List<SharedSpendFrame>? {
+    if (values.length() !in 1..maximumFrames) return null
+    return List(values.length()) { index ->
         val frame = values.optJSONObject(index) ?: return null
         if (frame.keys().asSequence().toSet() != setOf("size", "modules")) return null
         val size = frame.optInt("size", 0)
@@ -643,7 +1097,7 @@ private fun parseSharedSpendDisplay(bytes: ByteArray): List<SharedSpendFrame>? =
             modules.any { it != '0' && it != '1' }) return null
         SharedSpendFrame(index, values.length(), size, modules)
     }
-} catch (_: Exception) { null }
+}
 
 private fun ByteArray.hex() = joinToString("") { "%02x".format(it) }
 
@@ -652,6 +1106,11 @@ private fun String.decodeLowerHex(destination: ByteArray, offset: Int): Boolean 
     repeat(32) { index -> destination[offset + index] = substring(index * 2, index * 2 + 2).toInt(16).toByte() }
     return true
 }
+
+private fun Any?.isLowerHex(bytes: Int): Boolean = this is String && isLowerHex(bytes)
+
+private fun String.isLowerHex(bytes: Int): Boolean =
+    length == bytes * 2 && all { it in '0'..'9' || it in 'a'..'f' }
 
 private fun JSONObject.toMap(): Map<String, Any?>? = keys().asSequence().associateWith { key ->
     when (val value = get(key)) {

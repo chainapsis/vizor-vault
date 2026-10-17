@@ -10,10 +10,16 @@ use std::time::Duration;
 
 mod linked_tex;
 mod resource_policy;
+pub mod transparent_operation;
 mod view_context;
 
 pub use resource_policy::{
     PhaseBudget, PhaseBudgetPolicy, QrTransportProfile, QrTransportShape, ResourcePolicyError,
+};
+pub use transparent_operation::{
+    OperationContextCommitment, OperationDigest, OperationEdge, OperationTransaction,
+    TransparentOperationRequest, TransparentOperationResponse,
+    compute_operation_context_commitment,
 };
 
 pub use linked_tex::{
@@ -22,11 +28,11 @@ pub use linked_tex::{
     TexCapabilities, TexContextCommitment, TransparentDerSignature,
 };
 pub use view_context::{
-    ACCOUNT_PAIRING_ENVELOPE_KIND, AccountPairingEnvelopeV1, CONTEXT_SIGNING_REQUEST_KIND,
-    CONTEXT_SIGNING_RESPONSE_KIND, ContextSigningRequest, ContextSigningResponse,
-    MAX_ACCOUNT_PAIRING_ENVELOPE_BYTES, ReviewContextCapabilities, ReviewContextCommitment,
-    SAPLING_DFVK_BYTES, SaplingReviewContextV1, compute_context_request_digest,
-    compute_review_context_commitment,
+    ACCOUNT_PAIRING_ENVELOPE_KIND, AccountPairingEnvelopeV1, AccountTransparentContextV1,
+    CONTEXT_SIGNING_REQUEST_KIND, CONTEXT_SIGNING_RESPONSE_KIND, ContextSigningRequest,
+    ContextSigningResponse, MAX_ACCOUNT_PAIRING_ENVELOPE_BYTES, ReviewContextCapabilities,
+    ReviewContextCommitment, SAPLING_DFVK_BYTES, SaplingReviewContextV1,
+    compute_context_request_digest, compute_review_context_commitment,
 };
 
 pub const PROTOCOL_VERSION: u8 = 1;
@@ -468,6 +474,8 @@ pub enum Message {
     AccountPairingEnvelopeV1(Box<AccountPairingEnvelopeV1>),
     ContextSigningRequest(ContextSigningRequest),
     ContextSigningResponse(ContextSigningResponse),
+    TransparentOperationRequest(Box<TransparentOperationRequest>),
+    TransparentOperationResponse(Box<TransparentOperationResponse>),
 }
 
 impl Message {
@@ -607,6 +615,12 @@ impl Message {
             }
             Self::ContextSigningResponse(value) => {
                 view_context::encode_response(&mut encoder, value)?
+            }
+            Self::TransparentOperationRequest(value) => {
+                transparent_operation::encode_request(&mut encoder, value)?
+            }
+            Self::TransparentOperationResponse(value) => {
+                transparent_operation::encode_response(&mut encoder, value)?
             }
         }
         let bytes = encoder.into_writer();
@@ -763,9 +777,12 @@ impl Message {
             8 if length == 8 => {
                 Self::LinkedTexResponse(Box::new(linked_tex::decode_response(&mut decoder)?))
             }
-            9 if length == 4 && bytes.len() <= MAX_ACCOUNT_PAIRING_ENVELOPE_BYTES => {
+            9 if (length == 4 || length == 5)
+                && bytes.len() <= MAX_ACCOUNT_PAIRING_ENVELOPE_BYTES =>
+            {
                 Self::AccountPairingEnvelopeV1(Box::new(view_context::decode_pairing(
                     &mut decoder,
+                    length == 5,
                 )?))
             }
             10 if length == 8 => {
@@ -774,10 +791,16 @@ impl Message {
             11 if length == 8 => {
                 Self::ContextSigningResponse(view_context::decode_response(&mut decoder)?)
             }
+            15 if length == 10 => Self::TransparentOperationRequest(Box::new(
+                transparent_operation::decode_request(&mut decoder)?,
+            )),
+            16 if length == 8 => Self::TransparentOperationResponse(Box::new(
+                transparent_operation::decode_response(&mut decoder)?,
+            )),
             9 if bytes.len() > MAX_ACCOUNT_PAIRING_ENVELOPE_BYTES => {
                 return Err(Error::AccountPairingEnvelopeTooLarge(bytes.len()));
             }
-            1..=11 => return Err(Error::CborShape),
+            1..=11 | 15..=16 => return Err(Error::CborShape),
             _ => return Err(Error::UnsupportedMessageKind(kind)),
         };
         if decoder.position() != bytes.len() {
@@ -859,6 +882,8 @@ impl Message {
             Self::AccountPairingEnvelopeV1(value) => value.validate()?,
             Self::ContextSigningRequest(value) => value.validate()?,
             Self::ContextSigningResponse(value) => value.validate()?,
+            Self::TransparentOperationRequest(value) => value.validate()?,
+            Self::TransparentOperationResponse(value) => value.validate()?,
         }
         Ok(())
     }
@@ -1642,6 +1667,7 @@ fn parse_canonical_u32(value: &str) -> Result<u32, Error> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
+    InvalidTransparentOperation(&'static str),
     UnsupportedVersion(u8),
     UnsupportedMessageKind(u8),
     UnsupportedNetwork(u8),

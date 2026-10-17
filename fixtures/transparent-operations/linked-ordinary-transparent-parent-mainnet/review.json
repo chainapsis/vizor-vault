@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "network": "mainnet",
+  "account_commitment": [
+    2,
+    19,
+    210,
+    188,
+    208,
+    137,
+    90,
+    48,
+    48,
+    103,
+    147,
+    14,
+    91,
+    218,
+    31,
+    231,
+    144,
+    87,
+    185,
+    93,
+    160,
+    180,
+    47,
+    255,
+    122,
+    222,
+    253,
+    217,
+    21,
+    202,
+    68,
+    223
+  ],
+  "presentation_kind": "linked_payment",
+  "amount_zat": 100000,
+  "total_fee_zat": 25000,
+  "total_debit_zat": 125000,
+  "recipient": {
+    "kind": "transparent",
+    "address": "t1bfC5T5w28d1JiUGC5anW4g4riMNswUyKH",
+    "memo_kind": "none",
+    "memo": null
+  },
+  "owned_internal_outputs": [
+    {
+      "pool": "ironwood",
+      "amount_zat": 125000
+    }
+  ],
+  "transaction_count": 2,
+  "transactions": [
+    {
+      "fee_zat": 15000,
+      "expiry_height": 3428283,
+      "transparent_input_count": 1,
+      "shielded_input_count": 0,
+      "temporary_output_zat": 110000,
+      "temporary_input_zat": 0
+    },
+    {
+      "fee_zat": 10000,
+      "expiry_height": 3428283,
+      "transparent_input_count": 1,
+      "shielded_input_count": 0,
+      "temporary_output_zat": 0,
+      "temporary_input_zat": 110000
+    }
+  ]
+}

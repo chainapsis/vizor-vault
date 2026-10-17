@@ -64,9 +64,8 @@ void main() {
       (v) => v['network'] = kSignerNetwork == 'mainnet' ? 'testnet' : 'mainnet',
       (v) => v['accountIndex'] = 1,
       (v) => v['accountIndex'] = 0.0,
-      (v) => v['accountCommitment'] = '${v['accountCommitment']}\n',
-      (v) =>
-          v['seedFingerprint'] = (v['seedFingerprint'] as String).toUpperCase(),
+      (v) => v['accountCommitment'] = '0' * 64,
+      (v) => v['seedFingerprint'] = '0' * 64,
       (v) => v['frames'] = [],
       (v) => v['frames'] = List.filled(7, (v['frames'] as List).first),
       (v) => v['frames'][0]['size'] = 69.0,

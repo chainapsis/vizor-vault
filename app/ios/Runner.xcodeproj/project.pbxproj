@@ -37,6 +37,8 @@
 		7D5345414C00000100000006 /* request.cbor in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000006 /* request.cbor */; };
 		7D5345414C0000010000000D /* request-frames.json in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C0000020000000D /* request-frames.json */; };
 		7D5345414C00000100000030 /* multiple-recipient-request-frames.json in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000030 /* multiple-recipient-request-frames.json */; };
+		7D48415A4500000100000041 /* linked-tex-native-vault in Resources */ = {isa = PBXBuildFile; fileRef = 7D48415A4500000200000041 /* linked-tex-native-vault */; };
+		7D54524E5350000100000045 /* transparent-operation-native-vault in Resources */ = {isa = PBXBuildFile; fileRef = 7D54524E5350000200000045 /* transparent-operation-native-vault */; };
 		7D5345414C00000100000021 /* receive-addresses.json in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000021 /* receive-addresses.json */; };
 		7D5345414C00000100000050 /* mainnet-account-export.cbor in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000050 /* mainnet-account-export.cbor */; };
 		7D5345414C00000100000051 /* mainnet-request.cbor in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000051 /* mainnet-request.cbor */; };
@@ -133,6 +135,8 @@
 		7D5345414C00000200000006 /* request.cbor */ = {isa = PBXFileReference; lastKnownFileType = file; path = "../../../fixtures/native-vault/request.cbor"; sourceTree = "<group>"; };
 		7D5345414C0000020000000D /* request-frames.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../../fixtures/native-vault/request-frames.json"; sourceTree = "<group>"; };
 		7D5345414C00000200000030 /* multiple-recipient-request-frames.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../../crates/seal-mobile/test-fixtures/multiple-recipient-native-vault/multiple-recipient-request-frames.json"; sourceTree = "<group>"; };
+		7D48415A4500000200000041 /* linked-tex-native-vault */ = {isa = PBXFileReference; lastKnownFileType = folder; path = "../../../crates/seal-mobile/test-fixtures/linked-tex-native-vault"; sourceTree = "<group>"; };
+		7D54524E5350000200000045 /* transparent-operation-native-vault */ = {isa = PBXFileReference; lastKnownFileType = folder; path = "../../../fixtures/transparent-operations/shield-ephemeral-testnet"; sourceTree = "<group>"; };
 		7D5345414C00000200000021 /* receive-addresses.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../../fixtures/native-vault/receive-addresses.json"; sourceTree = "<group>"; };
 		7D5345414C00000200000050 /* mainnet-account-export.cbor */ = {isa = PBXFileReference; lastKnownFileType = file; path = "../../../fixtures/native-vault-v2/mainnet/mainnet-account-export.cbor"; sourceTree = "<group>"; };
 		7D5345414C00000200000051 /* mainnet-request.cbor */ = {isa = PBXFileReference; lastKnownFileType = file; path = "../../../fixtures/native-vault-v2/mainnet/mainnet-request.cbor"; sourceTree = "<group>"; };
@@ -195,6 +199,8 @@
 				7D5345414C00000200000006 /* request.cbor */,
 				7D5345414C0000020000000D /* request-frames.json */,
 				7D5345414C00000200000030 /* multiple-recipient-request-frames.json */,
+				7D48415A4500000200000041 /* linked-tex-native-vault */,
+				7D54524E5350000200000045 /* transparent-operation-native-vault */,
 				7D5345414C00000200000021 /* receive-addresses.json */,
 				7D5345414C00000200000050 /* mainnet-account-export.cbor */,
 				7D5345414C00000200000051 /* mainnet-request.cbor */,
@@ -434,6 +440,8 @@
 				7D5345414C00000100000006 /* request.cbor in Resources */,
 				7D5345414C0000010000000D /* request-frames.json in Resources */,
 				7D5345414C00000100000030 /* multiple-recipient-request-frames.json in Resources */,
+				7D48415A4500000100000041 /* linked-tex-native-vault in Resources */,
+				7D54524E5350000100000045 /* transparent-operation-native-vault in Resources */,
 				7D5345414C00000100000021 /* receive-addresses.json in Resources */,
 				7D5345414C00000100000050 /* mainnet-account-export.cbor in Resources */,
 				7D5345414C00000100000051 /* mainnet-request.cbor in Resources */,

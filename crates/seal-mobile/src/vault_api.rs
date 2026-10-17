@@ -422,6 +422,67 @@ pub unsafe extern "C" fn seal_vault_export(input: *const u8, len: usize) -> Seal
     )
 }
 
+/// Exports only the distinct linked-TEX viewing extension after an explicit
+/// protected native reveal. Ordinary pairing and capabilities are unchanged.
+/// # Safety
+/// `input` must be readable for `len` bytes and cleared by the native caller.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn seal_vault_export_tex_account_extension(
+    input: *const u8,
+    len: usize,
+) -> SealNativeFinishResult {
+    buffer_result(
+        catch_unwind(AssertUnwindSafe(|| {
+            if input.is_null() || len != PAYLOAD_BYTES {
+                return Err(SealNativeStatus::InvalidInput);
+            }
+            let material = selected_material(unsafe { std::slice::from_raw_parts(input, len) })?;
+            let extension = material
+                .tex_account_extension()
+                .map_err(|_| SealNativeStatus::Internal)?;
+            Message::TexAccountExtension(extension)
+                .encode()
+                .map(Zeroizing::new)
+                .map_err(|_| SealNativeStatus::ResponseLimit)
+        }))
+        .unwrap_or(Err(SealNativeStatus::Internal)),
+    )
+}
+
+/// Renders a canonical linked-TEX extension without disclosing its CBOR to Dart.
+/// # Safety
+/// `input` must remain readable for `len` bytes during this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn seal_vault_render_tex_account_extension(
+    input: *const u8,
+    len: usize,
+) -> SealNativeDisplayResult {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        if input.is_null() || len == 0 || len > 1536 {
+            return Err(SealNativeStatus::InvalidInput);
+        }
+        display::tex_account_extension_display(unsafe { std::slice::from_raw_parts(input, len) })
+            .map_err(|_| SealNativeStatus::InvalidInput)
+    }))
+    .unwrap_or(Err(SealNativeStatus::Internal));
+    match result {
+        Ok(output) if !output.is_empty() && output.len() <= display::MAX_DISPLAY_BYTES => {
+            SealNativeDisplayResult {
+                status: SealNativeStatus::Ok,
+                display: into_buffer(output),
+            }
+        }
+        Ok(_) => SealNativeDisplayResult {
+            status: SealNativeStatus::ResponseLimit,
+            display: SealMobileBuffer::empty(),
+        },
+        Err(status) => SealNativeDisplayResult {
+            status,
+            display: SealMobileBuffer::empty(),
+        },
+    }
+}
+
 /// Exports one explicitly re-paired account envelope containing the unchanged
 /// Orchard-only account identity plus its authenticated Sapling review
 /// context. The protected seed and spending keys never cross this ABI; the
@@ -529,7 +590,7 @@ pub(super) fn compiled_account_export(
     Ok(export)
 }
 
-fn paired_account_envelope(
+pub(super) fn paired_account_envelope(
     material: &VaultMaterial,
 ) -> Result<AccountPairingEnvelopeV1, SealNativeStatus> {
     material
@@ -573,6 +634,55 @@ fn begin_review_scan(
             StableError::SessionPending => SealNativeStatus::Pending,
             _ => SealNativeStatus::Internal,
         })
+}
+
+fn begin_linked_tex_review_scan(
+    owner: &mut SessionOwner,
+    payload: &[u8],
+    now: Instant,
+) -> Result<SealNativeToken, SealNativeStatus> {
+    owner.clear_expired(now);
+    if !matches!(owner.state, SessionState::Idle) || has_draft(now) {
+        return Err(SealNativeStatus::Pending);
+    }
+    let (account, extension) = selected_material(payload)?
+        .into_linked_tex_review_context()
+        .map_err(|_| SealNativeStatus::Internal)?;
+    owner
+        .scan_begin_linked_tex(account, extension, now)
+        .map(|bytes| SealNativeToken { bytes })
+        .map_err(|error| match error {
+            StableError::SessionPending => SealNativeStatus::Pending,
+            _ => SealNativeStatus::Internal,
+        })
+}
+
+/// Opens the distinct complete linked-TEX scan using only locally derived
+/// account context. This native-only entry does not enable a product route.
+/// # Safety
+/// `input` must be readable for `len` bytes and cleared by the native caller.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn seal_vault_begin_linked_tex_review_scan(
+    input: *const u8,
+    len: usize,
+) -> SealVaultScanResult {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        if input.is_null() || len != PAYLOAD_BYTES {
+            return Err(SealNativeStatus::InvalidInput);
+        }
+        let payload = unsafe { std::slice::from_raw_parts(input, len) };
+        native_api::with_owner(|owner| {
+            begin_linked_tex_review_scan(owner, payload, Instant::now())
+        })?
+    }))
+    .unwrap_or(Err(SealNativeStatus::Internal));
+    match result {
+        Ok(handle) => SealVaultScanResult {
+            status: SealNativeStatus::Ok,
+            handle,
+        },
+        Err(status) => SealVaultScanResult::failure(status),
+    }
 }
 
 /// Adopts a vault-derived viewing context in the shared scan/review owner.
@@ -774,6 +884,7 @@ mod tests {
 
     #[test]
     fn selected_network_record_exports_and_opens_its_own_review_context() {
+        let _global = crate::global_c_abi_test_guard();
         let payload = network_payload(SIGNER_NETWORK);
         let stored = payload.to_vec();
         let historical = selected_material(payload.as_slice())
@@ -807,11 +918,12 @@ mod tests {
         let SessionState::Scanning(scanning) = &owner.state else {
             panic!("expected scanning owner")
         };
-        assert_eq!(scanning.account.network(), SIGNER_NETWORK);
+        assert_eq!(scanning.authority.account().network(), SIGNER_NETWORK);
     }
 
     #[test]
     fn foreign_network_record_is_rejected_by_export_review_and_typing_abi() {
+        let _global = crate::global_c_abi_test_guard();
         let payload = network_payload(foreign_network());
         let stored = *payload;
         assert_eq!(
@@ -875,13 +987,185 @@ mod tests {
                 panic!("expected a scanning owner");
             };
             assert_eq!(scanning.profile, profile);
-            assert_eq!(scanning.account.network(), SIGNER_NETWORK);
+            assert_eq!(scanning.authority.account().network(), SIGNER_NETWORK);
             assert!(owner.cancel_handle(token.bytes, now).is_ok());
         }
     }
 
     #[test]
+    fn linked_tex_protected_scan_uses_selected_network_and_cannot_replace_an_owner() {
+        let now = Instant::now();
+        let payload = review_payload();
+        let mut owner = SessionOwner::default();
+        let foreign = network_payload(foreign_network());
+        assert!(matches!(
+            begin_linked_tex_review_scan(&mut owner, foreign.as_slice(), now),
+            Err(status) if status == expected_mismatch()
+        ));
+        assert!(matches!(owner.state, SessionState::Idle));
+        let old = begin_linked_tex_review_scan(&mut owner, payload.as_slice(), now).unwrap();
+        // Busy is checked before custody parsing; a malformed late caller may
+        // neither replace this scan nor make the old handle unretirable.
+        assert!(matches!(
+            begin_linked_tex_review_scan(&mut owner, &[], now),
+            Err(SealNativeStatus::Pending)
+        ));
+        assert!(matches!(
+            begin_review_scan(
+                &mut owner,
+                payload.as_slice(),
+                SigningProfile::Ordinary,
+                now
+            ),
+            Err(SealNativeStatus::Pending)
+        ));
+        assert_eq!(owner.active_handle(), Some(old.bytes));
+        owner.cancel_handle(old.bytes, now).unwrap();
+        let current = begin_review_scan(
+            &mut owner,
+            payload.as_slice(),
+            SigningProfile::Ordinary,
+            now,
+        )
+        .unwrap();
+        assert_ne!(old.bytes, current.bytes);
+        assert!(matches!(
+            owner.cancel_handle(old.bytes, now),
+            Err(StableError::InvalidHandle)
+        ));
+        owner.cancel_handle(current.bytes, now).unwrap();
+    }
+
+    #[test]
+    fn linked_tex_reveal_and_render_preserve_the_ordinary_record_on_selected_network() {
+        let _global = crate::global_c_abi_test_guard();
+        let payload = review_payload();
+        let original = *payload;
+        let result =
+            unsafe { seal_vault_export_tex_account_extension(payload.as_ptr(), payload.len()) };
+        assert_eq!(result.status, SealNativeStatus::Ok);
+        let wire = Zeroizing::new(
+            unsafe { std::slice::from_raw_parts(result.response.data, result.response.len) }
+                .to_vec(),
+        );
+        unsafe { seal_mobile_free(result.response) };
+        assert_eq!(wire.as_slice(), crate::tests::selected_linked_tex_wires().1);
+        assert_eq!(*payload, original);
+        let display = unsafe { seal_vault_render_tex_account_extension(wire.as_ptr(), wire.len()) };
+        assert_eq!(display.status, SealNativeStatus::Ok);
+        let value: serde_json::Value = serde_json::from_slice(unsafe {
+            std::slice::from_raw_parts(display.display.data, display.display.len)
+        })
+        .unwrap();
+        unsafe { seal_mobile_free(display.display) };
+        assert_eq!(value["kind"], "texAccountExtension");
+        assert_eq!(value["profile"], "linked_tex_v1");
+        assert_eq!(
+            value["network"],
+            if SIGNER_NETWORK == NetworkId::Mainnet {
+                "mainnet"
+            } else {
+                "testnet"
+            }
+        );
+        assert!(!value["frames"].as_array().unwrap().is_empty());
+        assert!(value.get("transparentAccountPubkey").is_none());
+        let ordinary = export_account(payload.as_slice()).unwrap();
+        let Message::AccountExport(export) = Message::decode(&ordinary).unwrap() else {
+            panic!("ordinary export");
+        };
+        assert_eq!(
+            export.capabilities.0,
+            AccountCapabilities::LEGACY_ORDINARY_MASK | AccountCapabilities::SIGN_SHARED_SPEND_V2
+        );
+        assert_eq!(
+            export.account_commitment,
+            VaultMaterial::from_protected_payload(payload.as_slice())
+                .unwrap()
+                .account_export()
+                .unwrap()
+                .account_commitment
+        );
+        assert_eq!(*payload, original);
+        for bytes in [ordinary.as_slice(), &wire[..wire.len() - 1]] {
+            let rejected =
+                unsafe { seal_vault_render_tex_account_extension(bytes.as_ptr(), bytes.len()) };
+            assert_eq!(rejected.status, SealNativeStatus::InvalidInput);
+            assert!(rejected.display.data.is_null());
+        }
+    }
+
+    #[test]
+    fn one_pairing_qr_carries_the_policy_enabled_transparent_context() {
+        let _global = crate::global_c_abi_test_guard();
+        let payload = review_payload();
+        let original = *payload;
+        // SAFETY: Exact protected payload and returned pairing regions remain
+        // live for their calls; every owned result buffer is freed once.
+        let result = unsafe { seal_vault_export_pairing_context(payload.as_ptr(), payload.len()) };
+        assert_eq!(result.status, SealNativeStatus::Ok);
+        let wire = Zeroizing::new(
+            unsafe { std::slice::from_raw_parts(result.response.data, result.response.len) }
+                .to_vec(),
+        );
+        unsafe { seal_mobile_free(result.response) };
+        let message = Message::decode(wire.as_slice()).unwrap();
+        let Message::AccountPairingEnvelopeV1(account) = &message else {
+            panic!("account pairing envelope")
+        };
+        assert_eq!(account.base_account.network, SIGNER_NETWORK);
+        assert_eq!(account.base_account.account_index, 0);
+        assert!(account.review_context.is_some());
+        assert!(account.transparent_context.is_some());
+        assert_eq!(
+            account.base_account.capabilities.0,
+            AccountCapabilities::LEGACY_ORDINARY_MASK | AccountCapabilities::SIGN_SHARED_SPEND_V2
+        );
+        seal_core::transparent_operation::TransparentOperationContext::from_pairing(account)
+            .unwrap();
+        assert_eq!(message.encode().unwrap(), *wire);
+        assert_eq!(*payload, original);
+
+        let display = unsafe { seal_vault_render_pairing_context(wire.as_ptr(), wire.len()) };
+        assert_eq!(display.status, SealNativeStatus::Ok);
+        let value: serde_json::Value = serde_json::from_slice(unsafe {
+            std::slice::from_raw_parts(display.display.data, display.display.len)
+        })
+        .unwrap();
+        unsafe { seal_mobile_free(display.display) };
+        assert_eq!(value["kind"], "account");
+        assert_eq!(
+            value["network"],
+            if SIGNER_NETWORK == NetworkId::Mainnet {
+                "mainnet"
+            } else {
+                "testnet"
+            }
+        );
+        assert_eq!(value["accountIndex"], 0);
+        assert!(value.get("accountCommitment").is_none());
+        assert!(value.get("seedFingerprint").is_none());
+        assert!(value.get("transparentAccountPubkey").is_none());
+        assert!(value.get("contextCommitment").is_none());
+        assert!(value.get("profile").is_none());
+        assert!(!value["frames"].as_array().unwrap().is_empty());
+
+        let foreign = network_payload(foreign_network());
+        let foreign_material = VaultMaterial::from_protected_payload(foreign.as_slice()).unwrap();
+        let foreign_account = paired_account_envelope(&foreign_material).unwrap();
+        assert_ne!(
+            account.operation_context_commitment().unwrap(),
+            foreign_account.operation_context_commitment().unwrap()
+        );
+        assert_ne!(
+            account.base_account.account_commitment,
+            foreign_account.base_account.account_commitment
+        );
+    }
+
+    #[test]
     fn protected_review_scan_derives_the_local_account_and_only_reaches_review() {
+        let _global = crate::global_c_abi_test_guard();
         let now = Instant::now();
         let payload = review_payload();
         let mut owner = SessionOwner::default();
@@ -966,6 +1250,7 @@ mod tests {
 
     #[test]
     fn protected_multiple_recipient_scan_retains_its_explicit_profile() {
+        let _global = crate::global_c_abi_test_guard();
         let now = Instant::now();
         let payload = review_payload();
         let mut owner = SessionOwner::default();
@@ -1084,6 +1369,7 @@ mod tests {
 
     #[test]
     fn protected_scan_keeps_its_original_deadline_through_frames_and_duplicates() {
+        let _global = crate::global_c_abi_test_guard();
         let now = Instant::now();
         let payload = review_payload();
         let mut owner = SessionOwner::default();
@@ -1128,6 +1414,7 @@ mod tests {
 
     #[test]
     fn scan_abi_is_handle_only_and_rejects_invalid_regions_with_zero_output() {
+        let _global = crate::global_c_abi_test_guard();
         assert_eq!(std::mem::size_of::<SealVaultScanResult>(), 36);
         for length in [0, 32, 64, 79, 80, 81, usize::MAX] {
             // SAFETY: Null regions are rejected before any dereference.
