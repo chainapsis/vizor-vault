@@ -3408,8 +3408,9 @@ final class AppFlowUITests: XCTestCase {
     XCTFail("Public UI field is not visible: \(label)")
   }
   private func waitForLockedHome() {
+    reveal("Account\u{00A0}0")
+    XCTAssertTrue(element("Account\u{00A0}0").isHittable)
     reveal("Scan request")
-    XCTAssertTrue(element("Account\u{00A0}0").exists)
     XCTAssertFalse(app.alerts["Synthetic key access"].exists)
   }
 

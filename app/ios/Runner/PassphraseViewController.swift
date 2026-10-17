@@ -25,6 +25,8 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
   private let column = UIStackView()
   private let first = UITextField()
   private let confirmation = UITextField()
+  private lazy var firstLabel = inputLabel("Passphrase")
+  private lazy var confirmationLabel = inputLabel("Confirm passphrase")
   private let errorLabel = UILabel()
   private lazy var submitButton = IOSRecoveryButton(title: "Open wallet", filled: true)
   private lazy var cancelButton = IOSRecoveryButton(title: "Cancel", filled: false)
@@ -41,6 +43,8 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
   func testCaptureChanged() { captureChanged() }
   var testFirstField: UITextField { first }
   var testConfirmationField: UITextField { confirmation }
+  var testFirstLabel: UILabel { firstLabel }
+  var testConfirmationLabel: UILabel { confirmationLabel }
   var testScrollView: UIScrollView { scroll }
   var testSubmitButton: UIButton { submitButton }
   var testCancelButton: UIButton { cancelButton }
@@ -103,8 +107,8 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     column.addArrangedSubview(label("Enter the same passphrase twice. It is kept only while this wallet is open."))
     configure(first, label: "Passphrase")
     configure(confirmation, label: "Confirm passphrase")
-    column.addArrangedSubview(first)
-    column.addArrangedSubview(confirmation)
+    column.addArrangedSubview(inputGroup(label: firstLabel, field: first))
+    column.addArrangedSubview(inputGroup(label: confirmationLabel, field: confirmation))
     errorLabel.numberOfLines = 0
     errorLabel.textColor = IOSRecoveryStyle.role(0x963E49, 0xED9FA7)
     errorLabel.font = IOSRecoveryStyle.font(14, "Medium")
@@ -208,6 +212,22 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     field.font = IOSRecoveryStyle.font(18, "Regular")
     field.adjustsFontForContentSizeCategory = true
     field.heightAnchor.constraint(greaterThanOrEqualToConstant: 52).isActive = true
+  }
+
+  private func inputLabel(_ text: String) -> UILabel {
+    let value = label(text, size: 14, weight: "Medium")
+    // The secure field retains the spoken label. Keep this visible label out
+    // of the accessibility tree so VoiceOver does not announce it twice.
+    value.isAccessibilityElement = false
+    value.accessibilityElementsHidden = true
+    return value
+  }
+
+  private func inputGroup(label: UILabel, field: UITextField) -> UIStackView {
+    let group = UIStackView(arrangedSubviews: [label, field])
+    group.axis = .vertical
+    group.spacing = 8
+    return group
   }
 
   func textFieldShouldReturn(_ textField: UITextField) -> Bool {
