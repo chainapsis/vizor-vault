@@ -12,6 +12,7 @@ anyhow = "1"
 blake2b_simd = "1"
 hex = "0.4"
 incrementalmerkletree = "0.8"
+keystone-ur = "=0.1.1"
 libc = "0.2"
 nonempty = "0.11"
 orchard = { package = "zakura-orchard", version = "=2.0.0", features = ["weighted-merkle"] }

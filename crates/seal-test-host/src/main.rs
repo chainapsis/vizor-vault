@@ -23,6 +23,8 @@ use seal_test_host::{
 };
 use serde_json::json;
 
+mod app_fault_fixture;
+
 fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
@@ -36,6 +38,16 @@ fn main() -> ExitCode {
 fn run() -> Result<()> {
     let mut args = env::args().skip(1);
     match args.next().as_deref() {
+        Some("app-fault-fixtures") => {
+            let destination = args
+                .next()
+                .map(PathBuf::from)
+                .context("usage: seal-test-host app-fault-fixtures <destination>")?;
+            if args.next().is_some() {
+                bail!("usage: seal-test-host app-fault-fixtures <destination>");
+            }
+            app_fault_fixture::write_fixtures(&destination)
+        }
         Some("vault-shared-fixture") => {
             let destination = args
                 .next()
@@ -581,7 +593,7 @@ fn run() -> Result<()> {
             reprove(base)
         }
         _ => bail!(
-            "usage: seal-test-host <companion-account-vectors <destination.json> | generate [destination] | reprove [base.pczt] | qr-fixture [destination] | account-qr-fixture [destination] | vault-request-qr-fixture [destination] | native-producer-request-qr-fixture <profile> <destination> | native-producer-response-qr-fixture <profile> <response.cbor> <destination> | verify-native-producer-response-frames <profile> <decoded-frames.json> <response.cbor> | native-corpus-request-qr-fixture <case> <destination> | native-corpus-response-qr-fixture <case> <response.cbor> <destination> | verify-native-corpus-pairing-frames <case> <decoded-frames.json> | verify-native-corpus-response-frames <case> <decoded-frames.json> <response.cbor> | immediate-corpus-request-qr-fixture <case> <destination> | immediate-corpus-response-qr-fixture <case> <response.cbor> <destination> | verify-immediate-corpus-pairing-frames <case> <decoded-frames.json> | verify-immediate-corpus-response-frames <case> <decoded-frames.json> <response.cbor> | finalize-immediate-corpus-response <case> <response.cbor> | vault-pairing-context-qr-fixture [destination] | vault-compiled-account-fixture [destination] | response-qr-fixture <response.cbor> [destination] | verify-response-frames <decoded-frames.json> <response.cbor> | verify-response-transport <decoded-frames.json> <response.cbor> | verify-account-frames <decoded-frames.json> | verify-vault-request-frames <decoded-frames.json> | verify-pairing-frames <decoded-frames.json> <pairing.cbor> | verify-pairing-context-frames <decoded-frames.json> <expected-kind9.cbor> | vault-fixture [destination] | vault-mainnet-fixture [destination] | vault-testnet-catalog [destination] | verify-mobile-response <response.cbor> | verify-vault-response [--network testnet|mainnet] <response.cbor> | vault-shared-fixture [destination] | verify-vault-shared-response <response.cbor> | shared-response-qr-fixture <response.cbor> [destination] | verify-shared-response-frames <decoded-frames.json> <response.cbor>>"
+            "usage: seal-test-host <app-fault-fixtures <destination> | companion-account-vectors <destination.json> | generate [destination] | reprove [base.pczt] | qr-fixture [destination] | account-qr-fixture [destination] | vault-request-qr-fixture [destination] | native-producer-request-qr-fixture <profile> <destination> | native-producer-response-qr-fixture <profile> <response.cbor> <destination> | verify-native-producer-response-frames <profile> <decoded-frames.json> <response.cbor> | native-corpus-request-qr-fixture <case> <destination> | native-corpus-response-qr-fixture <case> <response.cbor> <destination> | verify-native-corpus-pairing-frames <case> <decoded-frames.json> | verify-native-corpus-response-frames <case> <decoded-frames.json> <response.cbor> | immediate-corpus-request-qr-fixture <case> <destination> | immediate-corpus-response-qr-fixture <case> <response.cbor> <destination> | verify-immediate-corpus-pairing-frames <case> <decoded-frames.json> | verify-immediate-corpus-response-frames <case> <decoded-frames.json> <response.cbor> | finalize-immediate-corpus-response <case> <response.cbor> | vault-pairing-context-qr-fixture [destination] | vault-compiled-account-fixture [destination] | response-qr-fixture <response.cbor> [destination] | verify-response-frames <decoded-frames.json> <response.cbor> | verify-response-transport <decoded-frames.json> <response.cbor> | verify-account-frames <decoded-frames.json> | verify-vault-request-frames <decoded-frames.json> | verify-pairing-frames <decoded-frames.json> <pairing.cbor> | verify-pairing-context-frames <decoded-frames.json> <expected-kind9.cbor> | vault-fixture [destination] | vault-mainnet-fixture [destination] | vault-testnet-catalog [destination] | verify-mobile-response <response.cbor> | verify-vault-response [--network testnet|mainnet] <response.cbor> | vault-shared-fixture [destination] | verify-vault-shared-response <response.cbor> | shared-response-qr-fixture <response.cbor> [destination] | verify-shared-response-frames <decoded-frames.json> <response.cbor>>"
         ),
     }
 }

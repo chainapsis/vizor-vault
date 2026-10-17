@@ -2014,6 +2014,7 @@ dependencies = [
  "blake2b_simd",
  "hex",
  "incrementalmerkletree",
+ "keystone-ur",
  "libc",
  "nonempty",
  "postcard",
