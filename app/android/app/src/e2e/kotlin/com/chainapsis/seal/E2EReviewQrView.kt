@@ -13,6 +13,7 @@ import io.flutter.plugin.platform.PlatformViewFactory
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 // This excluded source set substitutes decoded QR frames only. Flutter, native
 // custody, camera admission, Rust review and hidden-frame cleanup remain real.
@@ -103,6 +104,8 @@ internal class E2EReviewQrView(
     private val frames: List<String> = if (addressInput != null) emptyList() else
         activity.twoAppRequestFrames?.toList() ?: activity.assets.open(
             when {
+                activity.appFaultScenario != null ->
+                    "app-faults/signer/${checkNotNull(activity.appFaultScenario).fixtureName}/frames.json"
                 activity.intent.getBooleanExtra("sealIndependentBatch", false) ->
                     "independent-batch-native-vault/request-frames.json"
                 activity.intent.getBooleanExtra("sealMultipleRecipient", false) ->
@@ -154,6 +157,7 @@ internal class E2EReviewQrView(
     private var started = false
     private var syntheticCameraRunning = false
     @Volatile private var closed = false
+    private val stopCounted = AtomicBoolean()
 
     init {
         channel.setMethodCallHandler { call, result ->
@@ -163,6 +167,9 @@ internal class E2EReviewQrView(
                     result.success(null)
                     if (!started && !closed) {
                         started = true
+                        if (activity.appFaultScenario != null) {
+                            activity.appFaultCounters.cameraStarts.incrementAndGet()
+                        }
                         syntheticCameraRunning = true
                         submit(0)
                     }
@@ -202,6 +209,9 @@ internal class E2EReviewQrView(
             val payload = checkNotNull(
                 CameraFramePolicy.nativePayload(admission.purpose, admission.handle, frames[index]),
             )
+            if (activity.appFaultScenario != null) {
+                activity.appFaultCounters.deliveredFrames.incrementAndGet()
+            }
             val response = try { activity.dispatchCameraFrame(admission, payload) }
                 finally { payload.fill(0) }
             main.post {
@@ -210,7 +220,24 @@ internal class E2EReviewQrView(
                     return@post
                 }
                 val parsed = JSONObject(response.toString(Charsets.UTF_8))
-                check(parsed.getBoolean("ok") && parsed.getString("handle") == admission.handle)
+                check(parsed.getString("handle") == admission.handle)
+                if (!parsed.getBoolean("ok")) {
+                    captures.response(capture, response, true)
+                    response.fill(0)
+                    markStopped()
+                    closed = true
+                    syntheticCameraRunning = false
+                    worker.shutdown()
+                    val rejected = parsed.toString().encodeToByteArray()
+                    channel.invokeMethod("result", rejected, object : MethodChannel.Result {
+                        override fun success(result: Any?) { rejected.fill(0) }
+                        override fun error(code: String, message: String?, details: Any?) {
+                            rejected.fill(0)
+                        }
+                        override fun notImplemented() { rejected.fill(0) }
+                    })
+                    return@post
+                }
                 val sharedFinal = admission.purpose == CameraPurpose.SHARED_SPEND &&
                     parsed.getString("status") == "preflightComplete"
                 val admitted = if (sharedFinal) {
@@ -233,6 +260,7 @@ internal class E2EReviewQrView(
                             return@post
                         }
                         val confirmed = activity.confirmSharedSpendCameraStopped(admission)
+                        markStopped()
                         activity.sharedSpendStops.stopped(admission.handle, wasRunning, confirmed)
                         check(confirmed)
                         closed = true
@@ -270,6 +298,7 @@ internal class E2EReviewQrView(
     }
 
     fun closeForLifecycle() {
+        markStopped()
         closed = true
         syntheticCameraRunning = false
         worker.shutdown()
@@ -278,6 +307,12 @@ internal class E2EReviewQrView(
     private fun stop() {
         activity.releaseCamera(admission)
         closeForLifecycle()
+    }
+
+    private fun markStopped() {
+        if (started && stopCounted.compareAndSet(false, true) && activity.appFaultScenario != null) {
+            activity.appFaultCounters.cameraStops.incrementAndGet()
+        }
     }
 
     override fun dispose() {

@@ -27,6 +27,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private var independentBatch = false
     private var cameraPath = false
     private var sharedSpendPath = false
+    private var appFaultsPath = false
     private var nativeProducerProfile: String? = null
     private var nativeCorpusCase: String? = null
     private var nativeImmediateCase: String? = null
@@ -42,6 +43,7 @@ class RecoveryInstrumentation : Instrumentation() {
         appFlow = lane == "app"
         cameraPath = lane == "camera"
         sharedSpendPath = lane == "shared-spend"
+        appFaultsPath = lane == "app-faults"
         nativeProducerProfile = arguments?.getString("nativeProducerProfile")
         nativeCorpusCase = arguments?.getString("nativeCorpusCase")
         nativeImmediateCase = arguments?.getString("nativeImmediateCase")
@@ -84,8 +86,16 @@ class RecoveryInstrumentation : Instrumentation() {
         check(listOf(nativeProducerProfile, nativeCorpusCase, nativeImmediateCase).count { it != null } <= 1) {
             "Select one native producer fixture family"
         }
+        check(!appFaultsPath || listOf(
+            nativeProducerProfile, nativeCorpusCase, nativeImmediateCase,
+            creationFilesystemNonce,
+        ).all { it == null }) { "App-faults lane does not accept another fixture selector" }
         val requestedProfile = arguments?.getString("profile")
         val requestedImmediateNoteCount = arguments?.getString("immediateNoteCount")
+        check(!appFaultsPath || (
+            requestedProfile == null && requestedImmediateNoteCount == null &&
+                arguments?.getString("namespace") == null
+        )) { "App-faults lane does not accept profile or namespace inputs" }
         check(creationFilesystemNonce == null || requestedProfile == null)
         check(
             requestedProfile == null || requestedProfile in setOf(
@@ -140,6 +150,10 @@ class RecoveryInstrumentation : Instrumentation() {
                     currentPairedImmediateNoteCount,
                     report,
                 )
+                return
+            }
+            if (appFaultsPath) {
+                runAppFaults(report)
                 return
             }
             if (sharedSpendPath) {
@@ -370,12 +384,144 @@ class RecoveryInstrumentation : Instrumentation() {
         }
     }
 
-    private fun fixtureIntent() = Intent(targetContext, E2EMainActivity::class.java)
+    private fun fixtureIntent(appFaultScenario: AppFaultScenario? = null) =
+        Intent(targetContext, E2EMainActivity::class.java)
         .putExtra("sealMultipleRecipient", multipleRecipient)
         .putExtra("sealIndependentBatch", independentBatch)
         .putExtra("sealNativeProducerProfile", nativeProducerProfile)
         .putExtra("sealNativeCorpusCase", nativeCorpusCase)
         .putExtra("sealNativeImmediateCase", nativeImmediateCase)
+        .putExtra("sealAppFaultScenario", appFaultScenario?.wireName)
+
+    private fun runAppFaults(report: Bundle) {
+        check(targetContext.packageName == "com.chainapsis.seal.e2e")
+        val root = targetContext.noBackupFilesDir.toPath().resolve("e2e-recovery")
+        Files.deleteIfExists(root.resolve("vault/vault.bin"))
+        Files.deleteIfExists(root.resolve("vault/vault.expected"))
+        Files.deleteIfExists(root.resolve("key-marker"))
+
+        var activity = startActivitySync(
+            fixtureIntent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        ) as E2EMainActivity
+        currentActivity = activity
+        waitForIdleSync()
+        stage = "app-fault public fixture restoration"
+        verifyAppNavigation(activity)
+        enterAndConfirm(activity)
+        click(activity, "Protect vault")
+        allow(activity)
+        awaitSharedSpendHome()
+
+        val cases = org.json.JSONArray()
+        val ordered = listOf(
+            AppFaultScenario.WRONG_ACCOUNT,
+            AppFaultScenario.WRONG_NETWORK,
+            AppFaultScenario.MALFORMED_INPUT,
+            AppFaultScenario.VALID_A_REVIEW_CANCEL,
+        )
+        ordered.forEach { scenario ->
+            mainNow { activity.finish() }
+            await { activity.isDestroyed }
+            activity = startActivitySync(
+                fixtureIntent(scenario).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            ) as E2EMainActivity
+            currentActivity = activity
+            waitForIdleSync()
+            awaitSharedSpendHome()
+            E2EVaultKeys.protectedReads.set(0)
+            mainNow {
+                activity.testAuth.resetEvidence()
+                activity.appFaultCounters.reset()
+            }
+
+            stage = "app-fault ${scenario.wireName} scan"
+            scrollFlutterToTop()
+            clickFlutter("Scan request")
+            when (scenario) {
+                AppFaultScenario.VALID_A_REVIEW_CANCEL -> {
+                    await { activity.testAuth.dialog?.isShowing == true }
+                    allow(activity)
+                    awaitFlutter("Review send")
+                    check(activity.appFaultCounters.reviewProtectedReads.get() == 1)
+                    check(uiAutomation.performGlobalAction(
+                        android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK,
+                    ))
+                    awaitSharedSpendHome()
+                }
+                AppFaultScenario.WRONG_ACCOUNT -> {
+                    await { activity.testAuth.dialog?.isShowing == true }
+                    allow(activity)
+                    awaitFlutter("The request could not be verified. Try scanning again.")
+                    awaitAppFaultRetired(activity)
+                }
+                AppFaultScenario.WRONG_NETWORK,
+                AppFaultScenario.MALFORMED_INPUT -> {
+                    awaitFlutter("The request could not be verified. Try scanning again.")
+                    awaitAppFaultRetired(activity)
+                }
+            }
+
+            val runtime = activity.appFaultRuntimeDiagnostic()
+            check(runtime.getInt("requestOwnersAfter") == 0)
+            check(runtime.getInt("cameraOwnersAfter") == 0)
+            check(runtime.getInt("cameraStarts") == 1)
+            check(runtime.getInt("cameraStops") == 1)
+            check(runtime.getInt("deliveredFrames") > 0)
+            check(runtime.getInt("signProtectedReads") == 0)
+            check(runtime.getInt("finishCalls") == 0)
+            check(runtime.getInt("renderCalls") == 0)
+            check(!runtime.getBoolean("responseRetained"))
+            check(!runtime.getBoolean("frameRetained"))
+            check(!runtime.getBoolean("cleanupFault"))
+            if (scenario in setOf(AppFaultScenario.WRONG_NETWORK, AppFaultScenario.MALFORMED_INPUT)) {
+                check(runtime.getInt("reviewProtectedReads") == 0)
+                check(runtime.getInt("reviewNativeCalls") == 0)
+                check(activity.testAuth.snapshot().length() == 0)
+            } else {
+                check(runtime.getInt("reviewProtectedReads") == 1)
+                check(runtime.getInt("reviewNativeCalls") == 1)
+                check(activity.testAuth.snapshot().length() == 2)
+            }
+            if (scenario != AppFaultScenario.VALID_A_REVIEW_CANCEL) {
+                check(flutterNode("Review send") == null)
+            }
+            cases.put(org.json.JSONObject()
+                .put("id", scenario.wireName)
+                .put("terminal", when (scenario) {
+                    AppFaultScenario.WRONG_ACCOUNT -> "rejected"
+                    AppFaultScenario.WRONG_NETWORK -> "invalid_rejected"
+                    AppFaultScenario.MALFORMED_INPUT -> "malformed_rejected"
+                    AppFaultScenario.VALID_A_REVIEW_CANCEL -> "review_cancelled"
+                })
+                .put("uiObserved", true)
+                .put("requestOwnersAfter", runtime.getInt("requestOwnersAfter"))
+                .put("cameraOwnersAfter", runtime.getInt("cameraOwnersAfter"))
+                .put("reviewProtectedReads", runtime.getInt("reviewProtectedReads"))
+                .put("signProtectedReads", runtime.getInt("signProtectedReads"))
+                .put("finishCalls", runtime.getInt("finishCalls"))
+                .put("renderCalls", runtime.getInt("renderCalls"))
+                .put("responseRetained", false)
+                .put("frameRetained", false)
+                .put("staleCallbackAccepted", false)
+                .put("replacementOwnerPreserved", true)
+                .put("cleanupFault", false))
+        }
+        val evidence = org.json.JSONObject()
+            .put("schema", "seal.android-app-faults.v2")
+            .put("syntheticCustodyOnly", true)
+            .put("fixtureSchema", "vizor.app-fault-fixtures.v2")
+            .put("cases", cases)
+        report.putString("appFaultEvidence", evidence.toString())
+        finish(Activity.RESULT_OK, report)
+    }
+
+    private fun awaitAppFaultRetired(activity: E2EMainActivity) {
+        await {
+            val runtime = activity.appFaultRuntimeDiagnostic()
+            runtime.getInt("requestOwnersAfter") == 0 &&
+                runtime.getInt("cameraOwnersAfter") == 0
+        }
+    }
 
     private fun runSharedSpendPath(report: Bundle) {
         check(targetContext.packageName == "com.chainapsis.seal.e2e")

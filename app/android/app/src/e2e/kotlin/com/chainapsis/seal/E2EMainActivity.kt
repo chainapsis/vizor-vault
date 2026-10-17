@@ -4,6 +4,7 @@ import android.app.AlertDialog
 import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
+import android.os.Bundle
 import androidx.camera.view.PreviewView
 import java.nio.file.Files
 import java.nio.file.Path
@@ -23,7 +24,42 @@ internal data class E2ECameraRuntimeObservation(
     val runtime: org.json.JSONObject,
 )
 
-internal class E2EVaultKeys(private val path: Path) : VaultKeys, VaultRemovalKeys {
+internal enum class AppFaultScenario(val wireName: String, val fixtureName: String) {
+    VALID_A_REVIEW_CANCEL("valid_a_review_cancel", "valid-current-request"),
+    WRONG_ACCOUNT("wrong_account_request", "wrong-account-request"),
+    WRONG_NETWORK("wrong_network_request", "wrong-network-request"),
+    MALFORMED_INPUT("malformed_input", "malformed-envelope");
+
+    companion object {
+        fun parse(value: String?): AppFaultScenario? = value?.let { requested ->
+            entries.singleOrNull { it.wireName == requested }
+                ?: error("Unsupported app-fault scenario")
+        }
+    }
+}
+
+internal class E2EAppFaultCounters {
+    val cameraStarts = AtomicInteger()
+    val cameraStops = AtomicInteger()
+    val deliveredFrames = AtomicInteger()
+    val reviewNativeCalls = AtomicInteger()
+    val reviewProtectedReads = AtomicInteger()
+    val signProtectedReads = AtomicInteger()
+    val finishCalls = AtomicInteger()
+    val renderCalls = AtomicInteger()
+
+    fun reset() {
+        listOf(
+            cameraStarts, cameraStops, deliveredFrames, reviewNativeCalls, reviewProtectedReads,
+            signProtectedReads, finishCalls, renderCalls,
+        ).forEach { it.set(0) }
+    }
+}
+
+internal class E2EVaultKeys(
+    private val path: Path,
+    private val onProtectedRead: () -> Unit = {},
+) : VaultKeys, VaultRemovalKeys {
     var cleanupNoop = false
     @Volatile var beforeRemoval: (() -> Unit)? = null
     private val observation = VaultKeyObservation(36, 2, 256, 3, setOf("GCM"), setOf("NoPadding"),
@@ -35,7 +71,12 @@ internal class E2EVaultKeys(private val path: Path) : VaultKeys, VaultRemovalKey
         return observation
     }
     private fun key() = VaultWrappingKey(SecretKeySpec(ByteArray(32) { 0x35 }, "AES"), observation)
-    override fun load(): VaultWrappingKey { protectedReads.incrementAndGet(); check(contains()); return key() }
+    override fun load(): VaultWrappingKey {
+        protectedReads.incrementAndGet()
+        onProtectedRead()
+        check(contains())
+        return key()
+    }
     override fun generate(profile: AndroidVaultProfile): VaultWrappingKey {
         check(profile == AndroidVaultProfile.STRONGBOX && !contains())
         Files.createDirectories(path.parent)
@@ -221,6 +262,8 @@ internal class E2EPairingBoundaryDiagnostic {
 }
 
 class E2EMainActivity : MainActivity() {
+    internal val appFaultScenario by lazy { AppFaultScenario.parse(intent.getStringExtra("sealAppFaultScenario")) }
+    internal val appFaultCounters = E2EAppFaultCounters()
     internal val requestCaptures = E2EReviewCaptures()
     internal val addressCaptures = E2EAddressCaptures()
     internal val sharedSpendStops = E2ESharedSpendStops()
@@ -229,6 +272,11 @@ class E2EMainActivity : MainActivity() {
     internal val productionCameraViewCount = AtomicInteger()
     private val productionCameraHandles = mutableListOf<String>()
     private var productionCameraView: io.flutter.plugin.platform.PlatformView? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        appFaultScenario
+        super.onCreate(savedInstanceState)
+    }
     internal override fun createQrCameraViewFactory(
         messenger: io.flutter.plugin.common.BinaryMessenger,
     ): io.flutter.plugin.platform.PlatformViewFactory {
@@ -382,12 +430,37 @@ class E2EMainActivity : MainActivity() {
             .put("responsePresent", sharedSpendResponse != null)
     }
 
+    internal fun appFaultRuntimeDiagnostic(): org.json.JSONObject {
+        val shared = sharedSpendRuntimeDiagnostic()
+        val cameraAdmissions = MainActivity::class.java.getDeclaredField("cameraAdmissions").apply {
+            isAccessible = true
+        }.get(this) as CameraAdmissionRegistry
+        return org.json.JSONObject()
+            .put("requestOwnersAfter", shared.getInt("ownerCount"))
+            .put("cameraOwnersAfter", if (cameraAdmissions.hasOwner) 1 else 0)
+            .put("reviewProtectedReads", appFaultCounters.reviewProtectedReads.get())
+            .put("signProtectedReads", appFaultCounters.signProtectedReads.get())
+            .put("finishCalls", appFaultCounters.finishCalls.get())
+            .put("renderCalls", appFaultCounters.renderCalls.get())
+            .put("cameraStarts", appFaultCounters.cameraStarts.get())
+            .put("cameraStops", appFaultCounters.cameraStops.get())
+            .put("deliveredFrames", appFaultCounters.deliveredFrames.get())
+            .put("reviewNativeCalls", appFaultCounters.reviewNativeCalls.get())
+            .put("responseRetained", sharedSpendResponse != null)
+            .put("frameRetained", shared.getInt("ownerCount") != 0)
+            .put("cleanupFault", shared.getBoolean("cleanupFault"))
+    }
+
     internal val testRoot by lazy { noBackupFilesDir.toPath().resolve("e2e-recovery").also {
         Files.createDirectories(it)
         syncVaultDirectory(noBackupFilesDir.toPath())
     } }
     internal val testAuth by lazy { E2EVaultAuthenticator(this) }
-    internal val testKeys by lazy { E2EVaultKeys(testRoot.resolve("key-marker")) }
+    internal val testKeys by lazy {
+        E2EVaultKeys(testRoot.resolve("key-marker")) {
+            if (appFaultScenario != null) appFaultCounters.reviewProtectedReads.incrementAndGet()
+        }
+    }
     internal var recoveryResult: Result<Unit>? = null
     internal var fileFailure: String? = null
     internal val inventoryReads = java.util.concurrent.atomic.AtomicInteger()
@@ -448,6 +521,7 @@ class E2EMainActivity : MainActivity() {
             override fun verifyAddress(handle: ByteArray, payload: ByteArray, address: ByteArray) = NativeBridge.verifyVaultAddress(handle, payload, address)
             override fun revealPhrase(handle: ByteArray, payload: ByteArray) = NativeBridge.revealVaultPhrase(handle, payload)
             override fun spendReview(handle: ByteArray, payload: ByteBuffer): ByteArray {
+                if (appFaultScenario != null) appFaultCounters.reviewNativeCalls.incrementAndGet()
                 val packet = NativeBridge.vaultSpendReview(handle, payload)
                 if (packet.size > 4 && ByteBuffer.wrap(packet).int == 0) {
                     sharedSpendReviewPacket?.fill(0)
@@ -456,6 +530,10 @@ class E2EMainActivity : MainActivity() {
                 return packet
             }
             override fun spendFinish(lease: ByteArray, payload: ByteBuffer): ByteArray {
+                if (appFaultScenario != null) {
+                    appFaultCounters.signProtectedReads.incrementAndGet()
+                    appFaultCounters.finishCalls.incrementAndGet()
+                }
                 val packet = NativeBridge.vaultSpendFinish(lease, payload)
                 if (packet.size > 4 && ByteBuffer.wrap(packet).int == 0) {
                     sharedSpendResponse?.fill(0)
@@ -484,6 +562,7 @@ class E2EMainActivity : MainActivity() {
             }
             override fun status(lease: ByteArray) = NativeBridge.nativeOperationStatus(lease)
             override fun renderResponse(lease: ByteArray, response: ByteArray): ByteArray {
+                if (appFaultScenario != null) appFaultCounters.renderCalls.incrementAndGet()
                 signedFixtureResponse?.fill(0)
                 signedFixtureResponse = response.copyOf()
                 return NativeBridge.renderNativeResponse(lease, response)

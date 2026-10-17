@@ -1,4 +1,6 @@
+import java.security.MessageDigest
 import java.util.Properties
+import groovy.json.JsonSlurper
 
 plugins {
     id("com.android.application")
@@ -140,6 +142,7 @@ abstract class GenerateE2eAssets : DefaultTask() {
     @get:InputDirectory abstract val nativeCorpusSource: DirectoryProperty
     @get:InputDirectory abstract val nativeCorpusQrSource: DirectoryProperty
     @get:InputDirectory abstract val nativeImmediateQrSource: DirectoryProperty
+    @get:InputDirectory abstract val appFaultSource: DirectoryProperty
     @get:InputDirectory abstract val requestQr: DirectoryProperty
     @get:OutputDirectory abstract val output: DirectoryProperty
     @get:Inject abstract val files: FileSystemOperations
@@ -225,6 +228,64 @@ abstract class GenerateE2eAssets : DefaultTask() {
                 into(output.dir("native-immediate-producer/$case"))
             }
         }
+        val appFaultRoot = appFaultSource.get().asFile
+        val manifestFile = appFaultRoot.resolve("manifest.json")
+        check(manifestFile.isFile) { "Missing app-fault fixture manifest" }
+        @Suppress("UNCHECKED_CAST")
+        val manifest = JsonSlurper().parse(manifestFile) as Map<String, Any?>
+        check(manifest.keys == setOf(
+            "schema", "synthetic", "publicTestMaterialOnly", "protocol", "fieldSemantics", "source", "coverage",
+        )) { "Unknown app-fault manifest keys" }
+        check(manifest["schema"] == "vizor.app-fault-fixtures.v2")
+        check(manifest["synthetic"] == true && manifest["publicTestMaterialOnly"] == true)
+        @Suppress("UNCHECKED_CAST")
+        val coverage = manifest["coverage"] as Map<String, Any?>
+        check(coverage.keys == setOf(
+            "signerBoundary", "companionBoundary", "duplicateSemantics",
+            "finalEffectSubstitutionCovered", "finalEffectSubstitutionReason",
+            "nativeOriginalPcztMutationCovered",
+        )) { "Unknown app-fault coverage keys" }
+        @Suppress("UNCHECKED_CAST")
+        val cases = coverage["signerBoundary"] as List<Map<String, Any?>>
+        val selected = linkedMapOf(
+            "valid-current-request" to 10,
+            "wrong-account-request" to 10,
+            "wrong-network-request" to 10,
+            "malformed-envelope" to null,
+        )
+        check(cases.map { it["name"] }.toSet().containsAll(selected.keys))
+        selected.forEach { (name, kind) ->
+            val item = cases.single { it["name"] == name }
+            check(item.keys == setOf(
+                "name", "lane", "directory", "payload", "frames", "messageKind", "wireType",
+                "expectation", "directNativeOnly", "appQrTransportEligible", "productAdmission",
+                "payloadBytes", "payloadSha256", "frameCount", "maximumFrameBytes",
+                "framesJsonBytes", "details",
+            )) { "Unknown app-fault case keys" }
+            check(item["lane"] == "signer" && item["messageKind"] == kind)
+            check(item["directNativeOnly"] == false && item["appQrTransportEligible"] == true)
+            check(item["productAdmission"] == if (name == "valid-current-request") {
+                "accepted-current-testnet-platform-e2e"
+            } else "rejected")
+            val directory = item["directory"] as String
+            check(directory == "signer/$name")
+            val frames = appFaultRoot.resolve("$directory/frames.json")
+            val payload = appFaultRoot.resolve("$directory/payload.cbor")
+            check(frames.isFile && payload.isFile)
+            val digest = MessageDigest.getInstance("SHA-256").digest(payload.readBytes())
+                .joinToString("") { "%02x".format(it) }
+            check(digest == item["payloadSha256"])
+            check(frames.length() == (item["framesJsonBytes"] as Number).toLong())
+            check((item["frameCount"] as Number).toInt() in 1..128)
+            check((item["maximumFrameBytes"] as Number).toInt() in 1..2048)
+        }
+        files.sync {
+            from(appFaultRoot) {
+                include("manifest.json")
+                selected.keys.forEach { include("signer/$it/frames.json") }
+            }
+            into(output.dir("app-faults"))
+        }
     }
 }
 
@@ -233,6 +294,7 @@ val e2eCompiledAccount = layout.buildDirectory.dir("generated/e2eCompiledAccount
 val e2eNativeProducerQr = layout.buildDirectory.dir("generated/e2eNativeProducerQr")
 val e2eNativeCorpusQr = layout.buildDirectory.dir("generated/e2eNativeCorpusQr")
 val e2eNativeImmediateQr = layout.buildDirectory.dir("generated/e2eNativeImmediateQr")
+val e2eAppFaults = layout.buildDirectory.dir("generated/e2eAppFaults")
 val nativeProducerProfiles = listOf(
     "maximum-no-change",
     "v5-external-sapling",
@@ -325,6 +387,24 @@ val generateE2eCompiledAccount by tasks.registering(Exec::class) {
     outputs.upToDateWhen { false }
 }
 
+val generateE2eAppFaults by tasks.registering(Exec::class) {
+    workingDir = rootProject.file("../..")
+    doFirst { project.delete(e2eAppFaults) }
+    commandLine(
+        "cargo", "run", "--locked", "-p", "seal-test-host", "--",
+        "app-fault-fixtures", e2eAppFaults.get().asFile.absolutePath,
+    )
+    inputs.files(
+        rootProject.file("../../crates/seal-test-host/src/app_fault_fixture.rs"),
+        rootProject.file("../../fixtures/native-vault-producer/v5-external-sapling/request.cbor"),
+        rootProject.file("../../fixtures/native-vault-producer/v5-owned-internal-sapling/request.cbor"),
+        rootProject.file("../../fixtures/native-vault-producer-proofs/v5-external-sapling/response.cbor"),
+        rootProject.file("../../fixtures/native-vault-producer-proofs/v5-owned-internal-sapling/response.cbor"),
+    )
+    outputs.dir(e2eAppFaults)
+    outputs.upToDateWhen { false }
+}
+
 val generateE2eRequestQr by tasks.registering(Exec::class) {
     workingDir = rootProject.file("../..")
     commandLine("cargo", "run", "--locked", "-p", "seal-test-host", "--",
@@ -350,6 +430,7 @@ val prepareE2eFixtures by tasks.registering(GenerateE2eAssets::class) {
         *generateE2eNativeProducerQr.toTypedArray(),
         *generateE2eNativeCorpusQr.toTypedArray(),
         *generateE2eNativeImmediateQr.toTypedArray(),
+        generateE2eAppFaults,
     )
     source.set(rootProject.file("../../fixtures/native-vault"))
     compiledAccountSource.set(e2eCompiledAccount)
@@ -360,6 +441,7 @@ val prepareE2eFixtures by tasks.registering(GenerateE2eAssets::class) {
     nativeCorpusSource.set(rootProject.file("../../fixtures/native-producer-roundtrip"))
     nativeCorpusQrSource.set(e2eNativeCorpusQr)
     nativeImmediateQrSource.set(e2eNativeImmediateQr)
+    appFaultSource.set(e2eAppFaults)
     requestQr.set(e2eRequestQr)
     output.set(layout.buildDirectory.dir("generated/e2eAssets"))
 }
