@@ -581,3 +581,55 @@ fn malformed_bytewords_checksum_is_rejected() {
         Err(Error::InvalidUrFraming)
     );
 }
+
+#[test]
+fn completed_envelope_size_has_a_distinct_resource_error_and_resets() {
+    fn raw_frames(envelope: &[u8], trailing: bool) -> Vec<String> {
+        let mut wrapper = minicbor::Encoder::new(Vec::new());
+        wrapper.bytes(envelope).unwrap();
+        let mut payload = wrapper.into_writer();
+        if trailing {
+            payload.push(0);
+        }
+        let mut encoder = ur::Encoder::new(&payload, 1024, UR_TYPE).unwrap();
+        (0..encoder.fragment_count())
+            .map(|_| encoder.next_part().unwrap())
+            .collect()
+    }
+    let mut receiver = UrReassembler::new();
+    for (size, trailing, expected) in [
+        (
+            MAX_ENVELOPE_BYTES,
+            false,
+            Error::UnsupportedMessageKind(255),
+        ),
+        (
+            MAX_ENVELOPE_BYTES + 1,
+            false,
+            Error::EnvelopeTooLarge(MAX_ENVELOPE_BYTES + 1),
+        ),
+        (MAX_ENVELOPE_BYTES, true, Error::InvalidUrBytesCbor),
+        (MAX_ENVELOPE_BYTES + 1, true, Error::InvalidUrBytesCbor),
+    ] {
+        let mut envelope = vec![0; size];
+        envelope[..4].copy_from_slice(&[0x82, 1, 0x18, 255]);
+        let frames = raw_frames(&envelope, trailing);
+        assert!(frames.len() <= MAX_FRAGMENT_COUNT as usize);
+        for frame in &frames[..frames.len() - 1] {
+            assert!(matches!(
+                receiver.receive(frame, Duration::ZERO),
+                Ok(ReceiveStatus::Incomplete { .. })
+            ));
+        }
+        assert_eq!(
+            receiver.receive(frames.last().unwrap(), Duration::ZERO),
+            Err(expected)
+        );
+        let recovery = request(91, 1000);
+        let mut complete = None;
+        for frame in encode_ur_fragments(&recovery).unwrap() {
+            complete = Some(receiver.receive(&frame, Duration::ZERO).unwrap());
+        }
+        assert_eq!(complete, Some(ReceiveStatus::Complete(recovery)));
+    }
+}

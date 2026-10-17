@@ -247,7 +247,7 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
     let over_maximum_frames = frames_for_raw_envelope(&over_maximum)?;
     let over_maximum_error = reassembly_error(&over_maximum_frames)?;
     ensure!(
-        over_maximum_error == ProtocolError::InvalidUrBytesCbor,
+        over_maximum_error == ProtocolError::EnvelopeTooLarge(MAX_ENVELOPE_BYTES + 1),
         "over-maximum envelope failed unexpectedly: {over_maximum_error:?}"
     );
     signer_cases.push(write_case(
@@ -1378,7 +1378,7 @@ mod tests {
         }
         assert_eq!(
             snapshot_digest(&first_snapshot),
-            "9c54c82f025529799b4a832c9371f8d0b10d930d00d8dd444c97e4110c785952",
+            "3289993ac50c29467f6a2471607ea7c62f6195001a606b8260f2a0e74560a2c0",
             "frozen app-fault-fixtures v2 output changed"
         );
 
@@ -1594,7 +1594,7 @@ mod tests {
         over_maximum[..4].copy_from_slice(&[0x82, 0x01, 0x18, 0xff]);
         assert_eq!(
             reassembly_error(&frames_for_raw_envelope(&over_maximum).unwrap()).unwrap(),
-            ProtocolError::InvalidUrBytesCbor
+            ProtocolError::EnvelopeTooLarge(MAX_ENVELOPE_BYTES + 1)
         );
     }
 

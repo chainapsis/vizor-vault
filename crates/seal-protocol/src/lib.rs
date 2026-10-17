@@ -1621,8 +1621,11 @@ fn decode_ur_bytes_payload(bytes: &[u8]) -> Result<Message, Error> {
     }
     let mut decoder = minicbor::Decoder::new(bytes);
     let envelope = decoder.bytes().map_err(|_| Error::InvalidUrBytesCbor)?;
-    if decoder.position() != bytes.len() || envelope.len() > MAX_ENVELOPE_BYTES {
+    if decoder.position() != bytes.len() {
         return Err(Error::InvalidUrBytesCbor);
+    }
+    if envelope.len() > MAX_ENVELOPE_BYTES {
+        return Err(Error::EnvelopeTooLarge(envelope.len()));
     }
     if encode_ur_bytes_payload(envelope)?.as_slice() != bytes {
         return Err(Error::NonCanonicalCbor);
