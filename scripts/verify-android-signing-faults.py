@@ -85,11 +85,11 @@ EXPECTED_UI = {
     ],
     "custody_missing_at_sign": [
         "Review send",
-        "Could not open your wallet on this phone. Review recovery steps before trying again.",
+        "Protected storage is missing",
     ],
     "custody_corrupt_at_sign": [
         "Review send",
-        "Could not open your wallet on this phone. Review recovery steps before trying again.",
+        "Vault data could not be validated",
     ],
     "response_render_rejected": [
         "Review send", "Signed response unavailable. Check Vizor before signing again.",

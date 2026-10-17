@@ -686,7 +686,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     ))
                 }
                 SigningFaultScenario.CUSTODY_MISSING_AT_SIGN -> {
-                    val message = "Could not open your wallet on this phone. Review recovery steps before trying again."
+                    val message = "Protected storage is missing"
                     awaitFlutter(message)
                     awaitSigningFaultRetired(activity)
                     activity.signingFaultControl.record("missingCustodyRejected")
@@ -697,7 +697,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 SigningFaultScenario.CUSTODY_CORRUPT_AT_SIGN -> {
                     await { activity.testAuth.dialog?.isShowing == true }
                     allow(activity)
-                    val message = "Could not open your wallet on this phone. Review recovery steps before trying again."
+                    val message = "Vault data could not be validated"
                     awaitFlutter(message)
                     awaitSigningFaultRetired(activity)
                     activity.signingFaultControl.record("corruptCustodyRejected")
