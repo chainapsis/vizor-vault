@@ -2,6 +2,7 @@
 """Test iOS dice-creation evidence validation without an Apple toolchain."""
 import copy
 import importlib.util
+import json
 from pathlib import Path
 import plistlib
 import tempfile
@@ -140,6 +141,66 @@ class DiceCreationEvidenceTests(unittest.TestCase):
         source = Path(dice.__file__).read_text()
         self.assertNotIn('(output / "report.json")', source)
         self.assertNotIn("shutil.copyfile(current / \"report.json\"", source)
+
+    def test_result_settling_retries_a_changed_sample_then_accepts_stability(self):
+        snapshots = iter(({"a": "1"}, {"a": "2", "b": "3"},
+                          {"a": "2", "b": "3"}))
+        clock = iter((0.0, 0.1, 0.2, 0.3, 0.4))
+        observed, history = dice.settle_tree_hashes(
+            Path("unused"), interval=1, timeout=10,
+            sample=lambda _: next(snapshots), sleep=lambda _: None,
+            monotonic=lambda: next(clock))
+        self.assertEqual(observed, {"a": "2", "b": "3"})
+        self.assertEqual(history[1]["deltaFromPrevious"], {
+            "a": {"expected": "1", "observed": "2"},
+            "b": {"expected": None, "observed": "3"}})
+        self.assertEqual(history[2]["deltaFromPrevious"], {})
+
+    def test_result_settling_rejects_a_tree_that_never_stabilizes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            count = iter(range(100))
+            clock = iter((0.0, 0.1, 1.1))
+            record = root / "settling.json"
+            with self.assertRaisesRegex(RuntimeError, "did not settle"):
+                dice.settle_tree_hashes(
+                    Path("unused"), interval=1, timeout=1, record=record,
+                    sample=lambda _: {"a": str(next(count))}, sleep=lambda _: None,
+                    monotonic=lambda: next(clock))
+            evidence = json.loads(record.read_text())
+            self.assertEqual(evidence["samples"], [
+                {"sample": 1, "hashes": {"a": "0"}, "deltaFromPrevious": {}},
+                {"sample": 2, "hashes": {"a": "1"},
+                 "deltaFromPrevious": {
+                     "a": {"expected": "0", "observed": "1"}}},
+            ])
+
+    def test_result_settling_rejects_an_equal_sample_captured_after_deadline(self):
+        clock = iter((0.0, 0.1, 1.1))
+        with self.assertRaisesRegex(RuntimeError, "did not settle"):
+            dice.settle_tree_hashes(
+                Path("unused"), interval=1, timeout=1,
+                sample=lambda _: {"a": "fixed"}, sleep=lambda _: None,
+                monotonic=lambda: next(clock))
+
+    def test_final_tree_mismatch_names_input_and_persists_exact_diff(self):
+        for label, filename in (("Test runner", "Runner"),
+                                ("Test result", "database.sqlite3")):
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                evidence_tree = root / "evidence"
+                evidence_tree.mkdir()
+                changed = evidence_tree / filename
+                changed.write_bytes(b"before")
+                expected = dice.tree_hashes(evidence_tree)
+                changed.write_bytes(b"after")
+                diagnostic = root / "diff.json"
+                with self.assertRaisesRegex(RuntimeError, f"{label} changed"):
+                    dice.require_tree_unchanged(
+                        label, evidence_tree, expected, diagnostic)
+                self.assertEqual(
+                    json.loads(diagnostic.read_text())["diff"][filename],
+                    {"expected": expected[filename], "observed": dice.sha(changed)})
 
 
 if __name__ == "__main__":

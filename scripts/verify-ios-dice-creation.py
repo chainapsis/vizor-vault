@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = "com.chainapsis.seal.e2e"
@@ -129,12 +130,59 @@ def verify_ui(record):
 
 def tree_hashes(directory):
     if not directory.is_dir() or any(path.is_symlink() for path in directory.rglob("*")):
-        raise RuntimeError("Missing or linked test runner")
+        raise RuntimeError("Missing or linked evidence tree")
     result = {str(path.relative_to(directory)): sha(path)
               for path in sorted(directory.rglob("*")) if path.is_file()}
     if not result:
         raise RuntimeError("Empty test runner")
     return result
+
+
+def tree_diff(expected, observed):
+    return {name: {"expected": expected.get(name), "observed": observed.get(name)}
+            for name in sorted(set(expected) | set(observed))
+            if expected.get(name) != observed.get(name)}
+
+
+def settle_tree_hashes(directory, *, interval=1.0, timeout=10.0, record=None,
+                       sample=tree_hashes, sleep=time.sleep, monotonic=time.monotonic):
+    """Wait for two consecutive content-identical snapshots of a result tree."""
+    def persist():
+        if record is not None:
+            record.write_text(json.dumps({
+                "schema": "seal.ios-dice-xcresult-stabilization.v1",
+                "intervalSeconds": interval, "timeoutSeconds": timeout,
+                "samples": history,
+            }, indent=2, sort_keys=True) + "\n")
+
+    deadline = monotonic() + timeout
+    previous = sample(directory)
+    history = [{"sample": 1, "hashes": previous, "deltaFromPrevious": {}}]
+    persist()
+    while True:
+        if monotonic() >= deadline:
+            raise RuntimeError("Test result did not settle before the verification deadline")
+        sleep(interval)
+        observed = sample(directory)
+        difference = tree_diff(previous, observed)
+        history.append({"sample": len(history) + 1, "hashes": observed,
+                        "deltaFromPrevious": difference})
+        persist()
+        if monotonic() >= deadline:
+            raise RuntimeError("Test result did not settle before the verification deadline")
+        if not difference:
+            return observed, history
+        previous = observed
+
+
+def require_tree_unchanged(label, directory, expected, diagnostic):
+    observed = tree_hashes(directory)
+    difference = tree_diff(expected, observed)
+    if difference:
+        diagnostic.write_text(json.dumps({"schema": "seal.ios-dice-input-mismatch.v1",
+                                          "input": label, "diff": difference},
+                                         indent=2, sort_keys=True) + "\n")
+        raise RuntimeError(f"{label} changed during final dice verification")
 
 
 def verify_file_hashes(expected):
@@ -202,6 +250,9 @@ def main():
     selected_hash = sha(selected)
     runner = products / "Debug-iphonesimulator/RunnerAppUITests-Runner.app"
     runner_hashes = tree_hashes(runner)
+    runner_record = current / "test-runner-before.json"
+    runner_record.write_text(json.dumps(runner_hashes, indent=2, sort_keys=True) + "\n")
+    runner_record_hash = sha(runner_record)
     bundle = products / "Debug-iphonesimulator/Runner.app"
     expected_app = BASIC["identity"](bundle)
     run(["xcrun", "simctl", "install", args.simulator, bundle])
@@ -220,7 +271,9 @@ def main():
     with (current / "test.log").open("w") as log:
         subprocess.run(test_command, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT,
                        check=True, timeout=1200)
-    result_hashes = tree_hashes(result)
+    result_record = current / "xcresult-stabilization.json"
+    result_hashes, _ = settle_tree_hashes(result, record=result_record)
+    result_record_hash = sha(result_record)
     summary = json.loads(run(["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", result]))
     tests = json.loads(run(["xcrun", "xcresulttool", "get", "test-results", "tests", "--path", result]))
     BASIC["verify_test_result"](summary, tests, args.simulator, REQUIRED_TEST)
@@ -274,6 +327,7 @@ def main():
         native_path: native_receipt_hash, current / "native.json": native_receipt_hash,
         current / "ui-cases.json": ui_receipt_hash,
         captures / "decoded-frames.json": decoded_hash,
+        runner_record: runner_record_hash, result_record: result_record_hash,
     }
     immutable_files.update({oracle / name: digest for name, digest in oracle_hashes.items()})
     immutable_files.update({captures / name: digest for name, digest in capture_inputs.items()})
@@ -281,7 +335,9 @@ def main():
         "nativeArchive": native_hash, "hostVerifier": host_hash,
         "nativeReceipt": native_receipt_hash, "uiReceipt": ui_receipt_hash,
         "oracleFiles": oracle_hashes, "capturedQrInputs": capture_inputs,
-        "decodedFrames": decoded_hash, "xcresultFiles": result_hashes}
+        "decodedFrames": decoded_hash, "xcresultFiles": result_hashes,
+        "testRunnerBefore": runner_record_hash,
+        "xcresultStabilization": result_record_hash}
     report = {"schema": "seal.ios-dice-create-e2e.report.v1", "status": "pass",
               "head": head, "sourceHashes": source, "runId": run_id, "nonce": nonce,
               "buildCommand": command, "testCommand": test_command,
@@ -297,8 +353,10 @@ def main():
             raise RuntimeError("Source changed during final dice verification")
         if BASIC["identity"](bundle) != expected_app or installed_identity() != expected_app:
             raise RuntimeError("Built or installed app changed during final dice verification")
-        if tree_hashes(runner) != runner_hashes or tree_hashes(result) != result_hashes:
-            raise RuntimeError("Test runner or result changed during final dice verification")
+        require_tree_unchanged("Test runner", runner, runner_hashes,
+                               current / "test-runner-mismatch.json")
+        require_tree_unchanged("Test result", result, result_hashes,
+                               current / "xcresult-mismatch.json")
         verify_file_hashes(immutable_files)
 
     publish_checked_report(current / "report.json", report, revalidate_final_inputs)
