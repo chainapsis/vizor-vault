@@ -469,6 +469,39 @@ final class IOSSharedSpendCoordinator {
   var hasOwner: Bool { operation != nil }
   var requiresPrivacyCover: Bool { operation?.phase == .retiring || hasCleanupFault }
 
+  #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+  struct E2EDiagnostics {
+    let hasOwner: Bool
+    let phase: String?
+    let responseLeaseRetained: Bool
+    let framesRetained: Bool
+    let cleanupFault: Bool
+  }
+
+  /// Read-only state for the excluded Simulator fault lane. No production
+  /// callback or Flutter transport consumes this snapshot.
+  func e2eDiagnostics() -> E2EDiagnostics {
+    precondition(Thread.isMainThread)
+    let phase: String?
+    switch operation?.phase {
+    case .scanning?: phase = "scanning"
+    case .awaitingCameraStop?: phase = "awaitingCameraStop"
+    case .awaitingHidden?: phase = "awaitingHidden"
+    case .reviewing?: phase = "reviewing"
+    case .authorizing?: phase = "authorizing"
+    case .responded?: phase = "responded"
+    case .retiring?: phase = "retiring"
+    case nil: phase = nil
+    }
+    return E2EDiagnostics(
+      hasOwner: operation != nil,
+      phase: phase,
+      responseLeaseRetained: operation?.responseLease != nil,
+      framesRetained: operation?.frames != nil,
+      cleanupFault: hasCleanupFault)
+  }
+  #endif
+
   func adopt(id: String, begin: SealSpendScanResult,
              storageOwner: IOSVaultStorageGate.Owner) -> Result<Adoption, IOSVaultFailure> {
     precondition(Thread.isMainThread)

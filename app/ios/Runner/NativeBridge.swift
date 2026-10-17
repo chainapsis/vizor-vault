@@ -45,6 +45,18 @@ final class IOSLifecycleGate {
 ///
 /// Payloads stay as bounded UTF-8 JSON bytes. This bridge deliberately exposes
 /// no secret payload or generic signing/authorization operation.
+#if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+struct IOSAppE2ERuntimeSnapshot {
+  let sharedOwner: Bool
+  let sharedPhase: String?
+  let responseLeaseRetained: Bool
+  let framesRetained: Bool
+  let cleanupFault: Bool
+  let cameraOwner: Bool
+  let vaultBusy: Bool
+}
+#endif
+
 final class NativeBridge {
   #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
   static let shared = IOSAppE2E.makeBridge()
@@ -171,6 +183,23 @@ final class NativeBridge {
   }
   private var channel: FlutterMethodChannel?
   private var recoveryPresentationSource: () -> UIViewController? = { nil }
+
+  #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+  /// Direct, read-only diagnostics for excluded Simulator evidence. This is
+  /// deliberately absent from Flutter transport and every production build.
+  func appE2ERuntimeSnapshot() -> IOSAppE2ERuntimeSnapshot {
+    precondition(Thread.isMainThread)
+    let shared = sharedSpends.e2eDiagnostics()
+    return IOSAppE2ERuntimeSnapshot(
+      sharedOwner: shared.hasOwner,
+      sharedPhase: shared.phase,
+      responseLeaseRetained: shared.responseLeaseRetained,
+      framesRetained: shared.framesRetained,
+      cleanupFault: shared.cleanupFault,
+      cameraOwner: cameraAdmissions.hasOwner,
+      vaultBusy: vault.isBusy)
+  }
+  #endif
 
   private init() {
     let admission = IOSRustAdmission()
