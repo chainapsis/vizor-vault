@@ -47,6 +47,10 @@ rustup target list --installed | grep -qx "$task_target" || {
   echo "Missing Rust target; run: rustup target add $task_target" >&2
   exit 1
 }
+# Cargo resolves environment/config flags before this wrapper adds path maps.
+export SEAL_NATIVE_INHERITED_RUSTC_WRAPPER="${RUSTC_WRAPPER:-${CARGO_BUILD_RUSTC_WRAPPER:-}}"
+export RUSTC_WRAPPER="$task_root/scripts/native-build-rustc.py"
+
 if [[ "$task_action" == clippy ]]; then
   cargo clippy --locked --release -p seal-mobile "${task_features[@]}" --lib --target "$task_target" --target-dir "$task_root/target" -- -D warnings
   exit 0
