@@ -323,12 +323,27 @@ impl VaultMaterial {
     /// no signing authority.
     pub fn tex_account_extension(&self) -> Result<TexAccountExtension, VaultError> {
         let seed = self.seed()?;
-        let export = self.account_export_from_seed(seed.as_slice())?;
+        self.tex_account_extension_from_selected_seed(seed.as_slice())
+    }
+
+    pub fn tex_account_extension_with_passphrase(
+        &self,
+        passphrase: &crate::passphrase::NativePassphrase,
+    ) -> Result<TexAccountExtension, VaultError> {
+        let seed = self.seed_with_passphrase(passphrase)?;
+        self.tex_account_extension_from_selected_seed(seed.as_slice())
+    }
+
+    fn tex_account_extension_from_selected_seed(
+        &self,
+        seed: &[u8],
+    ) -> Result<TexAccountExtension, VaultError> {
+        let export = self.account_export_from_seed(seed)?;
         let ordinary_account_commitment = export.account_commitment;
         // The extension needs only the commitment. Erase the transient UFVK on
         // success and on every later error path.
         let _canonical = Zeroizing::new(export.canonical_ufvk);
-        self.tex_account_extension_from_seed(seed.as_slice(), ordinary_account_commitment)
+        self.tex_account_extension_from_seed(seed, ordinary_account_commitment)
     }
 
     /// Builds one authenticated pairing payload around the caller-selected,
