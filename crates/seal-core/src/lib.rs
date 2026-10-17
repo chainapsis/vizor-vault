@@ -6,6 +6,7 @@
 
 mod bounded;
 pub mod independent_batch;
+pub mod independent_spend_bundle;
 pub mod linked_tex;
 pub mod multiple_recipient;
 pub mod spend_v2;

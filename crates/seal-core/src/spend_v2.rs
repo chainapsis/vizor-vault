@@ -5,8 +5,10 @@
 //! the paired account viewing keys.
 
 use orchard::{
+    Note,
     keys::{Scope, SpendAuthorizingKey},
-    value::Sign,
+    note::ExtractedNoteCommitment,
+    value::{NoteValue, Sign},
 };
 use pczt::{
     Pczt,
@@ -363,6 +365,27 @@ pub struct ValidatedSpendV2 {
     account: AccountContext,
     transparent_context: Option<TransparentAccountContext>,
     review: SpendReviewV2,
+    dependency_metadata: SpendDependencyMetadataV2,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RequiredInputDependencyV2 {
+    pub(crate) pool: ReviewPoolV2,
+    pub(crate) nullifier: [u8; 32],
+    pub(crate) note_commitment: [u8; 32],
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct VerifiedOutputDependencyV2 {
+    pub(crate) pool: ReviewPoolV2,
+    pub(crate) note_commitment: [u8; 32],
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SpendDependencyMetadataV2 {
+    pub(crate) required_inputs: Vec<RequiredInputDependencyV2>,
+    pub(crate) verified_outputs: Vec<VerifiedOutputDependencyV2>,
+    pub(crate) review_items: usize,
 }
 
 /// An exact kind-2 request that passed every account-independent bound and
@@ -551,6 +574,12 @@ impl ValidatedSpendV2 {
     pub fn required_signatures(&self) -> &[SignatureLocationV2] {
         &self.review.required_signatures
     }
+    pub(crate) fn canonical_review_bytes(&self) -> Result<Vec<u8>, SpendError> {
+        encode_review_cbor(&self.review)
+    }
+    pub(crate) fn dependency_metadata(&self) -> &SpendDependencyMetadataV2 {
+        &self.dependency_metadata
+    }
     #[allow(dead_code)] // Used by the platform adapter once Root wires the native operation.
     pub(crate) fn account_commitment(&self) -> seal_protocol::AccountCommitment {
         self.account_commitment
@@ -604,6 +633,8 @@ struct PoolAnalysis {
     input_zat: u64,
     output_zat: u64,
     action_count: usize,
+    required_input_dependencies: Vec<RequiredInputDependencyV2>,
+    verified_output_dependencies: Vec<VerifiedOutputDependencyV2>,
 }
 
 trait SpendRequestView {
@@ -840,6 +871,22 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
     if total_actions > policy.max_total_actions {
         return Err(SpendError::ResourceActions);
     }
+    let review_items = orchard
+        .action_count
+        .checked_mul(2)
+        .and_then(|value| value.checked_add(ironwood.action_count.checked_mul(2)?))
+        .and_then(|value| value.checked_add(transparent_inputs.len()))
+        .and_then(|value| value.checked_add(pczt.transparent().outputs().len()))
+        .and_then(|value| value.checked_add(sapling_actions))
+        .ok_or(SpendError::ResourceReviewItems)?;
+    if review_items > policy.max_review_items {
+        return Err(SpendError::ResourceReviewItems);
+    }
+
+    let mut dependency_inputs = orchard.required_input_dependencies;
+    dependency_inputs.extend(ironwood.required_input_dependencies);
+    let mut dependency_outputs = orchard.verified_output_dependencies;
+    dependency_outputs.extend(ironwood.verified_output_dependencies);
 
     let mut inputs = orchard.inputs;
     inputs.extend(ironwood.inputs);
@@ -1000,6 +1047,11 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
         account: account.clone(),
         transparent_context: transparent_context.cloned(),
         review,
+        dependency_metadata: SpendDependencyMetadataV2 {
+            required_inputs: dependency_inputs,
+            verified_outputs: dependency_outputs,
+            review_items,
+        },
     })
 }
 
@@ -1429,6 +1481,8 @@ fn analyze_pool(
     let mut output_zat = 0u64;
     let mut action_count = 0usize;
     let mut declared = None;
+    let mut required_input_dependencies = Vec::new();
+    let mut verified_output_dependencies = Vec::new();
 
     let verify =
         |bundle: &orchard::pczt::Bundle| -> Result<_, pczt::roles::verifier::OrchardError<String>> {
@@ -1456,6 +1510,10 @@ fn analyze_pool(
                     .output()
                     .verify_note_commitment(action.spend())
                     .map_err(pczt_verify("note commitment", index))?;
+                verified_output_dependencies.push(VerifiedOutputDependencyV2 {
+                    pool,
+                    note_commitment: action.output().cmx().to_bytes(),
+                });
                 let spend_value = action
                     .spend()
                     .value()
@@ -1509,6 +1567,32 @@ fn analyze_pool(
                     required.push(SignatureLocationV2 {
                         pool,
                         action_index: index as u32,
+                    });
+                    let recipient = action.spend().recipient().ok_or_else(|| {
+                        custom(format!("action {index}: missing spend recipient"))
+                    })?;
+                    let rho = action
+                        .spend()
+                        .rho()
+                        .ok_or_else(|| custom(format!("action {index}: missing spend rho")))?;
+                    let rseed = action
+                        .spend()
+                        .rseed()
+                        .ok_or_else(|| custom(format!("action {index}: missing spend rseed")))?;
+                    let note = Note::from_parts(
+                        recipient,
+                        NoteValue::from_raw(spend_value),
+                        rho,
+                        rseed,
+                        *action.spend().note_version(),
+                    )
+                    .into_option()
+                    .ok_or_else(|| custom(format!("action {index}: invalid spend note")))?;
+                    required_input_dependencies.push(RequiredInputDependencyV2 {
+                        pool,
+                        nullifier: action.spend().nullifier().to_bytes(),
+                        note_commitment: ExtractedNoteCommitment::from(note.commitment())
+                            .to_bytes(),
                     });
                     inputs.push(SpendInputV2 {
                         pool,
@@ -1608,6 +1692,8 @@ fn analyze_pool(
         input_zat,
         output_zat,
         action_count,
+        required_input_dependencies,
+        verified_output_dependencies,
     })
 }
 
