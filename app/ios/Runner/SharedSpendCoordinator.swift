@@ -674,7 +674,15 @@ final class IOSSharedSpendCoordinator {
     current.timer?.cancel()
     current.finishCompletion = completion
     finishProtected(review.binding, current.deadline, current.storageOwner) { result in
-      guard self.operation === current, current.phase == .authorizing else {
+      let deliveryAccepted = self.operation === current && current.phase == .authorizing
+      #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+      let deliverySucceeded: Bool
+      if case .success = result { deliverySucceeded = true }
+      else { deliverySucceeded = false }
+      IOSSigningFaultE2E.observeFinishDelivery(
+        id: current.id, accepted: deliveryAccepted, succeeded: deliverySucceeded)
+      #endif
+      guard deliveryAccepted else {
         if case .success(let (lease, response)) = result {
           response.close()
           if ![UInt32(0), 5, 6].contains(self.abortLease(lease)) {

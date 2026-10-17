@@ -46,7 +46,13 @@ def evidence(case):
         "heldPhase": 8 if "held_sign" in case else None,
         "heldNativeRemainingMs": 120000 if "held_sign" in case else None,
         "heldElapsedMs": 120250 if case == "expired_held_sign_completion" else (500 if case == "background_held_sign_completion" else None),
-        "runtimeSnapshots": snapshots, "authenticationEvents": auth,
+        "runtimeSnapshots": snapshots,
+        "finishDeliveryObservations": ([{
+            "source": "IOSSharedSpendCoordinator.finishProtected.completion",
+            "primaryOwner": True,
+            "accepted": case == "expired_held_sign_completion", "outcome": "failure",
+        }] if "held_sign" in case else []),
+        "authenticationEvents": auth,
     }
     item.update(counters)
     return {"schema": "seal.ios-signing-faults.v1", "syntheticCustodyOnly": True,
@@ -78,6 +84,12 @@ class VerifyEvidenceTests(unittest.TestCase):
         self.rejected("expired_held_sign_completion", lambda x: x["case"].__setitem__("heldElapsedMs", 120249))
         self.rejected("expired_held_sign_completion", lambda x: x["case"].__setitem__("releasedAfterDeadline", False))
         self.rejected("background_held_sign_completion", lambda x: x["case"].__setitem__("oldCompletionAffectedReplacement", True))
+        self.rejected("background_held_sign_completion", lambda x: x["case"]["finishDeliveryObservations"][0].__setitem__("accepted", True))
+        self.rejected("expired_held_sign_completion", lambda x: x["case"]["finishDeliveryObservations"][0].__setitem__("accepted", False))
+        self.rejected("expired_held_sign_completion", lambda x: x["case"].__setitem__(
+            "actualEventSequence", ["signNativeSuccess", "finishResponseHeld",
+                                    "finishResponseDeliveredExpired", "finishResponseReleased",
+                                    "expiredResponseRejected"]))
 
     def test_rejects_incomplete_owner_drain_and_sensitive_material(self):
         self.rejected("response_render_rejected", lambda x: x["case"]["runtimeSnapshots"][-1].__setitem__("vaultBusy", True))
@@ -94,6 +106,22 @@ class VerifyEvidenceTests(unittest.TestCase):
 
 
 class OutputBoundaryTests(unittest.TestCase):
+    def test_finish_delivery_observation_is_linked_to_coordinator_guard(self):
+        source = """
+        finishProtected(review.binding, current.deadline, current.storageOwner) { result in
+          let deliveryAccepted = self.operation === current && current.phase == .authorizing
+          IOSSigningFaultE2E.observeFinishDelivery(
+            id: current.id, accepted: deliveryAccepted, succeeded: deliverySucceeded)
+          guard deliveryAccepted else {
+        """
+        verifier.verify_producer_linkage(source)
+        with self.assertRaises(RuntimeError):
+            verifier.verify_producer_linkage(source.replace(
+                "IOSSigningFaultE2E.observeFinishDelivery(", "observeSomethingElse("))
+        with self.assertRaises(RuntimeError):
+            verifier.verify_producer_linkage(source.replace(
+                "guard deliveryAccepted else {", "guard accepted else {"))
+
     def test_output_must_be_fresh_direct_artifact_child(self):
         with tempfile.TemporaryDirectory(dir=verifier.ROOT / "artifacts") as existing:
             with self.assertRaises(RuntimeError): verifier.claim_output(existing)

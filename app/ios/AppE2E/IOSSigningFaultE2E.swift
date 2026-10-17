@@ -64,6 +64,8 @@ enum IOSSigningFaultE2E {
   private static var primaryOwner: String?
   private static var replacementOwner: String?
   private static var runtimeSnapshots: [[String: Any]] = []
+  private static var finishDeliveryObservations: [[String: Any]] = []
+  private static var primaryLateFinishDiscarded = false
   private static var runtimeSnapshot: (() -> IOSAppE2ERuntimeSnapshot)?
   private static var start = DispatchTime.now()
   private static var markerDelete: (() -> Bool)?
@@ -97,7 +99,8 @@ enum IOSSigningFaultE2E {
     configuredDeadlineMs = nil
     terminal = "pending"; permissionDialog = false; start = .now(); releaseRequested = false
     cameraOwnerCount = 0; activeOwners = []; primaryOwner = nil; replacementOwner = nil
-    runtimeSnapshots = []
+    runtimeSnapshots = []; finishDeliveryObservations = []
+    primaryLateFinishDiscarded = false
     try? FileManager.default.removeItem(at: evidence)
     installReleaseObserver()
     if selected == "background_held_sign_completion" {
@@ -172,7 +175,7 @@ enum IOSSigningFaultE2E {
     else if id != primaryOwner && replacementOwner == nil {
       replacementOwner = id; activeOwners.insert(id); record("replacementOwnerAccepted")
       captureRuntime("replacementAccepted")
-      if selected == "background_held_sign_completion" {
+      if selected == "background_held_sign_completion" && primaryLateFinishDiscarded {
         oldCompletionAffectedReplacement = false
         record("oldCompletionIgnoredByReplacement")
       }
@@ -211,28 +214,45 @@ enum IOSSigningFaultE2E {
         terminal = "response_render_rejected"
         exactUiStrings = ["Review send", "Signed response unavailable. Check Vizor before signing again."]
         record("responseConversionRejected")
+      } else if selected == "expired_held_sign_completion" && code == "expired" {
+        terminal = "expired"
+        exactUiStrings = ["Review send", "Request expired. Scan it again to start a new review."]
+        record("expiredResponseRejected")
       }
       activeOwners.remove(id)
     case "revoked":
       captureRuntime("retiring")
-      if id == primaryOwner && (selected == "background_held_sign_completion"
-          || selected == "expired_held_sign_completion") {
-        if selected == "background_held_sign_completion" {
-          oldCompletionDispatched += 1
-          record("oldSigningCompletionDispatched")
-        }
-        finishResponsesDiscardedLate += 1
-        record("finishResponseDiscardedLate")
-      }
       if selected == "background_held_sign_completion" {
         terminal = "background_revoked"; exactUiStrings = ["Review send"]
-      } else if selected == "expired_held_sign_completion" {
-        terminal = "expired"; exactUiStrings = ["Review send", "Request expired. Scan it again to start a new review."]
-        record("expiredResponseRejected")
       }
       activeOwners.remove(id)
       if id == replacementOwner { record("replacementOwnerRetired") }
     default: break
+    }
+    writeEvidence()
+  }
+
+  /// Called at the coordinator's delivery guard, after the Vault worker has
+  /// returned the held finish result to the main queue.
+  static func observeFinishDelivery(id: String, accepted: Bool, succeeded: Bool) {
+    guard let selected,
+          selected == "background_held_sign_completion" || selected == "expired_held_sign_completion",
+          id == primaryOwner else { return }
+    finishDeliveryObservations.append([
+      "source": "IOSSharedSpendCoordinator.finishProtected.completion",
+      "primaryOwner": true, "accepted": accepted,
+      "outcome": succeeded ? "success" : "failure",
+    ])
+    if selected == "background_held_sign_completion" {
+      oldCompletionDispatched += 1
+      record("oldSigningCompletionDispatched")
+    } else if accepted && !succeeded {
+      record("finishResponseDeliveredExpired")
+    }
+    if !accepted {
+      primaryLateFinishDiscarded = true
+      finishResponsesDiscardedLate += 1
+      record("finishResponseDiscardedLate")
     }
     writeEvidence()
   }
@@ -364,6 +384,7 @@ enum IOSSigningFaultE2E {
       "replayStatus": nullable(replayStatus), "replayResponseBytes": nullable(replayResponseBytes),
       "heldPhase": nullable(heldPhase), "heldNativeRemainingMs": nullable(heldNativeRemainingMs),
       "heldElapsedMs": nullable(heldElapsedMs), "runtimeSnapshots": runtimeSnapshots,
+      "finishDeliveryObservations": finishDeliveryObservations,
       "authenticationEvents": authenticationEvents,
     ]
     counters.forEach { item[$0.key] = $0.value }

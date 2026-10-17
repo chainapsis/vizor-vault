@@ -42,7 +42,7 @@ EXPECTED_COUNTERS = {
     "review_auth_denied": (1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
     "sign_auth_denied": (1, 1, 1, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0),
     "background_held_sign_completion": (1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1),
-    "expired_held_sign_completion": (1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0),
+    "expired_held_sign_completion": (1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0),
     "custody_missing_at_sign": (1, 0, 1, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0),
     "custody_corrupt_at_sign": (1, 1, 1, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0),
     "response_render_rejected": (1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 0),
@@ -85,7 +85,7 @@ REQUIRED_EVENTS = {
     "review_auth_denied": ["reviewStage", "reviewKeyLoadAttempt", "reviewAuthenticationDenied"],
     "sign_auth_denied": ["reviewNativeSuccess", "signStage", "signKeyLoadAttempt", "signAuthenticationDenied"],
     "background_held_sign_completion": ["signNativeSuccess", "finishResponseHeld", "backgroundRetirementObserved", "finishResponseReleased", "oldSigningCompletionDispatched", "finishResponseDiscardedLate", "oldCompletionIgnoredByReplacement"],
-    "expired_held_sign_completion": ["signNativeSuccess", "finishResponseHeld", "finishResponseReleased", "finishResponseDiscardedLate", "expiredResponseRejected"],
+    "expired_held_sign_completion": ["signNativeSuccess", "finishResponseHeld", "finishResponseReleased", "finishResponseDeliveredExpired", "expiredResponseRejected"],
     "custody_missing_at_sign": ["reviewNativeSuccess", "custodyKeyMarkerDeleted", "missingCustodyRejected"],
     "custody_corrupt_at_sign": ["reviewNativeSuccess", "custodyCiphertextCorrupted", "corruptCustodyRejected"],
     "response_render_rejected": ["signNativeSuccess", "responseConversionFaultInjected", "responseConversionRejected"],
@@ -96,7 +96,7 @@ CASE_KEYS = {
     "oldCompletionAffectedReplacement", "configuredDeadlineMs", "releasedAfterDeadline",
     *COUNTERS, "replayStatus",
     "replayResponseBytes", "heldPhase", "heldNativeRemainingMs", "heldElapsedMs",
-    "runtimeSnapshots", "authenticationEvents",
+    "runtimeSnapshots", "finishDeliveryObservations", "authenticationEvents",
 }
 RUNTIME_SNAPSHOT_KEYS = {
     "witness", "source", "sharedOwner", "sharedPhase", "responseLeaseRetained",
@@ -181,6 +181,24 @@ def verify_case_evidence(document, case, run_id=None):
     if not isinstance(events, list) or not all(isinstance(x, str) and len(x) <= 80 for x in events):
         raise RuntimeError("Invalid event sequence")
     strict_subsequence(events, REQUIRED_EVENTS[case])
+    deliveries = item["finishDeliveryObservations"]
+    if not isinstance(deliveries, list):
+        raise RuntimeError("Invalid finish delivery observations")
+    if case in {"background_held_sign_completion", "expired_held_sign_completion"}:
+        expected_delivery = [{
+            "source": "IOSSharedSpendCoordinator.finishProtected.completion",
+            "primaryOwner": True,
+            "accepted": case == "expired_held_sign_completion", "outcome": "failure",
+        }]
+        if deliveries != expected_delivery:
+            raise RuntimeError("Held finish outcome was not observed at the actual coordinator delivery guard")
+        released = events.index("finishResponseReleased")
+        outcome = events.index("finishResponseDiscardedLate" if case == "background_held_sign_completion"
+                               else "finishResponseDeliveredExpired")
+        if released >= outcome:
+            raise RuntimeError("Held finish delivery outcome preceded the native finish return")
+    elif deliveries:
+        raise RuntimeError("Unexpected finish delivery observation")
     auth = item["authenticationEvents"]
     sources = EXPECTED_AUTH_SOURCES[case]
     if len(auth) != 2 * len(sources):
@@ -320,6 +338,28 @@ def verify_source(revision, tree):
         raise RuntimeError("Source revision/tree differs from explicit input")
     if git("status", "--porcelain=v1"):
         raise RuntimeError("Signing-fault verification requires the exact clean source revision/tree")
+
+
+def verify_producer_linkage(coordinator_source=None):
+    source = coordinator_source
+    if source is None:
+        source = regular_bytes(
+            ROOT / "app/ios/Runner/SharedSpendCoordinator.swift", 256 * 1024).decode()
+    producer = "finishProtected(review.binding, current.deadline, current.storageOwner) { result in"
+    ownership = "let deliveryAccepted = self.operation === current && current.phase == .authorizing"
+    observed = "IOSSigningFaultE2E.observeFinishDelivery("
+    observed_arguments = "id: current.id, accepted: deliveryAccepted, succeeded: deliverySucceeded)"
+    guard = "guard deliveryAccepted else {"
+    if (source.count(observed) != 1 or source.count(producer) != 1
+            or source.count(ownership) != 1 or source.count(observed_arguments) != 1
+            or source.count(guard) != 1):
+        raise RuntimeError("Held-finish producer linkage is absent or ambiguous")
+    producer_index = source.index(producer)
+    ownership_index = source.index(ownership)
+    observed_index = source.index(observed)
+    guard_index = source.index(guard)
+    if not producer_index < ownership_index < observed_index < guard_index:
+        raise RuntimeError("Held-finish observation is not attached to the coordinator delivery guard")
 
 
 def build_command(simulator, build, fixture_root):
@@ -462,6 +502,7 @@ def main():
     parser.add_argument("--fixture-root", default=os.environ.get("SEAL_IOS_INTAKE_FAULT_FIXTURE_ROOT"))
     args = parser.parse_args()
     verify_source(args.source_revision, args.source_tree)
+    verify_producer_linkage()
     output = claim_output(args.output)  # Must precede every build/Simulator effect.
     resource_manifest = Path(args.resource_manifest).resolve()
     resource_manifest_sha256 = None
