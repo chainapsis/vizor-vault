@@ -433,20 +433,59 @@ def app_container(simulator, kind):
     return Path(result.stdout.strip()) if result.returncode == 0 and result.stdout.strip() else None
 
 
-def simulator_sqlite(simulator, statement):
-    result = run(["xcrun", "simctl", "spawn", simulator, "sqlite3", "-separator", "\x1f",
-                  "Library/TCC/TCC.db", statement], check=False, timeout=30)
+def regular_tcc_database(path):
+    path = Path(path)
+    try: info = path.lstat()
+    except OSError as error:
+        raise RuntimeError("Simulator TCC database is unavailable") from error
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size == 0:
+        raise RuntimeError("Simulator TCC database is not an existing regular file")
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
+
+
+def simulator_tcc_database(simulator):
+    if (not isinstance(simulator, str)
+            or re.fullmatch(r"[0-9A-F]{8}(?:-[0-9A-F]{4}){3}-[0-9A-F]{12}", simulator) is None):
+        raise RuntimeError("Invalid Simulator UUID for TCC inspection")
+    try:
+        inventory = json.loads(run(["xcrun", "simctl", "list", "--json"], timeout=60).stdout)
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise RuntimeError("Could not read Simulator inventory for TCC inspection") from error
+    matches = [device for devices in inventory.get("devices", {}).values() for device in devices
+               if device.get("udid") == simulator]
+    if len(matches) != 1:
+        raise RuntimeError("TCC Simulator is absent or ambiguous in simctl inventory")
+    device = matches[0]
+    data_path = device.get("dataPath")
+    if (device.get("udid") != simulator or device.get("state") != "Booted"
+            or device.get("isAvailable") is not True or not isinstance(data_path, str)):
+        raise RuntimeError("TCC Simulator is not the exact available Booted target")
+    root = Path(data_path)
+    if not root.is_absolute() or root.name != "data" or root.parent.name != simulator:
+        raise RuntimeError("Simulator inventory returned an invalid dataPath")
+    database = root / "Library" / "TCC" / "TCC.db"
+    regular_tcc_database(database)
+    return database
+
+
+def simulator_sqlite(database, statement):
+    before = regular_tcc_database(database)
+    result = run(["/usr/bin/sqlite3", "-readonly", "-separator", "\x1f",
+                  database, statement], check=False, timeout=30)
     if result.returncode != 0 or result.stderr.strip():
         raise RuntimeError("Could not inspect the Simulator CAMERA TCC row before effects")
     if len(result.stdout.encode()) > 256 * 1024:
         raise RuntimeError("Simulator TCC inspection exceeded its bound")
+    if regular_tcc_database(database) != before:
+        raise RuntimeError("Simulator TCC database changed during inspection")
     return result.stdout
 
 
 def camera_tcc_snapshot(simulator):
+    database = simulator_tcc_database(simulator)
     schema_sql = simulator_sqlite(
-        simulator, "SELECT sql FROM sqlite_master WHERE type='table' AND name='access';")
-    table_info = simulator_sqlite(simulator, "PRAGMA table_info(access);")
+        database, "SELECT sql FROM sqlite_master WHERE type='table' AND name='access';")
+    table_info = simulator_sqlite(database, "PRAGMA table_info(access);")
     if not schema_sql.strip() or not table_info.strip():
         raise RuntimeError("Simulator TCC access schema is unavailable")
     columns = []
@@ -457,7 +496,7 @@ def camera_tcc_snapshot(simulator):
         columns.append(parts[1])
     quoted = ",".join(f"quote(\"{column}\")" for column in columns)
     predicate = "service='kTCCServiceCamera' AND client='" + PACKAGE + "'"
-    rows = simulator_sqlite(simulator, f"SELECT {quoted} FROM access WHERE {predicate};")
+    rows = simulator_sqlite(database, f"SELECT {quoted} FROM access WHERE {predicate};")
     if len([line for line in rows.splitlines() if line]) > 1:
         raise RuntimeError("Unexpected duplicate CAMERA TCC rows for the isolated bundle")
     return {"schemaSql": schema_sql, "tableInfo": table_info, "columns": columns, "rows": rows}

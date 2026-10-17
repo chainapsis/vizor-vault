@@ -197,10 +197,59 @@ class OutputBoundaryTests(unittest.TestCase):
             returncode = 1
             stdout = ""
             stderr = "database unavailable"
-        verifier.run = lambda *args, **kwargs: Result()
         try:
-            with self.assertRaisesRegex(RuntimeError, "before effects"):
-                verifier.camera_tcc_snapshot("owned-simulator")
+            with tempfile.TemporaryDirectory() as directory:
+                database = Path(directory) / "TCC.db"
+                database.write_bytes(b"not-empty")
+                verifier.run = lambda *args, **kwargs: Result()
+                with self.assertRaisesRegex(RuntimeError, "before effects"):
+                    verifier.simulator_sqlite(database, "SELECT 1;")
+        finally:
+            verifier.run = original
+
+    def test_tcc_path_comes_from_exact_booted_simulator_inventory(self):
+        simulator = "12345678-1234-1234-1234-123456789ABC"
+        original = verifier.run
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                data = Path(directory) / "Devices" / simulator / "data"
+                database = data / "Library" / "TCC" / "TCC.db"
+                database.parent.mkdir(parents=True)
+                database.write_bytes(b"sqlite")
+                device = {"udid": simulator, "state": "Booted", "isAvailable": True,
+                          "dataPath": str(data)}
+                inventory = {"devices": {"runtime": [device]}}
+                verifier.run = lambda *args, **kwargs: SimpleNamespace(
+                    returncode=0, stderr="", stdout=json.dumps(inventory))
+                self.assertEqual(verifier.simulator_tcc_database(simulator), database)
+                device["state"] = "Shutdown"
+                with self.assertRaisesRegex(RuntimeError, "exact available Booted"):
+                    verifier.simulator_tcc_database(simulator)
+                device["state"] = "Booted"
+                inventory["devices"]["other"] = [dict(device)]
+                with self.assertRaisesRegex(RuntimeError, "absent or ambiguous"):
+                    verifier.simulator_tcc_database(simulator)
+        finally:
+            verifier.run = original
+
+    def test_tcc_query_uses_host_sqlite_readonly_and_exact_path(self):
+        original = verifier.run
+        commands = []
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                database = Path(directory) / "TCC.db"
+                database.write_bytes(b"sqlite")
+                def fake_run(command, **kwargs):
+                    commands.append(command)
+                    return SimpleNamespace(returncode=0, stderr="", stdout="1\n")
+                verifier.run = fake_run
+                self.assertEqual(verifier.simulator_sqlite(database, "SELECT 1;"), "1\n")
+                self.assertEqual(commands, [["/usr/bin/sqlite3", "-readonly", "-separator",
+                                             "\x1f", database, "SELECT 1;"]])
+                link = Path(directory) / "linked.db"
+                link.symlink_to(database)
+                with self.assertRaisesRegex(RuntimeError, "regular file"):
+                    verifier.simulator_sqlite(link, "SELECT 1;")
         finally:
             verifier.run = original
 
