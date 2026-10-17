@@ -64,6 +64,55 @@ pub struct VaultMaterial {
     network: NetworkId,
 }
 
+/// Process-lived public identity derived coherently from one authenticated
+/// vault record. It contains viewing data only and has no serialization API.
+pub struct VaultProcessViewingIdentity {
+    legacy_account: crate::AccountContext,
+    paired_account: crate::AccountContext,
+    tex_extension: TexAccountExtension,
+    transparent_operation: TransparentOperationContext,
+    binding: VaultViewingIdentityBinding,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct VaultViewingIdentityBinding {
+    network: NetworkId,
+    account_index: u32,
+    account_commitment: seal_protocol::AccountCommitment,
+    orchard_fvk: [u8; 96],
+    sapling_dfvk: [u8; seal_protocol::SAPLING_DFVK_BYTES],
+    base_account_capabilities: u32,
+    review_context_commitment: seal_protocol::ReviewContextCommitment,
+    review_context_capabilities: u32,
+    seed_fingerprint: [u8; 32],
+    transparent_account_pubkey: [u8; 65],
+    tex_context_commitment: seal_protocol::TexContextCommitment,
+    tex_capabilities: u32,
+}
+
+impl VaultProcessViewingIdentity {
+    pub fn legacy_account(&self) -> &crate::AccountContext {
+        &self.legacy_account
+    }
+
+    pub fn paired_account(&self) -> &crate::AccountContext {
+        &self.paired_account
+    }
+
+    pub fn tex_extension(&self) -> &TexAccountExtension {
+        &self.tex_extension
+    }
+
+    pub fn transparent_operation(&self) -> &TransparentOperationContext {
+        &self.transparent_operation
+    }
+
+    /// Compares every public identity component needed by supported profiles.
+    pub fn matches(&self, other: &Self) -> bool {
+        self.binding == other.binding
+    }
+}
+
 impl VaultDraft {
     pub fn generate() -> Result<Self, VaultError> {
         Self::generate_for_network(NetworkId::Testnet)
@@ -337,6 +386,92 @@ impl VaultMaterial {
                 .map_err(|_| VaultError::DerivationFailed)?;
         }
         Ok(envelope)
+    }
+
+    /// Derives the complete viewing-only identity used for this process from
+    /// authenticated custody material. All views come from the same
+    /// short-lived seed before the seed is dropped.
+    pub fn process_viewing_identity(&self) -> Result<VaultProcessViewingIdentity, VaultError> {
+        let seed = self.seed()?;
+        let historical = self.account_export_from_seed(seed.as_slice())?;
+        let canonical = Zeroizing::new(historical.canonical_ufvk.clone());
+        let mut seed_copy = Zeroizing::new([0; 64]);
+        seed_copy.copy_from_slice(seed.as_slice());
+        let legacy_account = crate::AccountContext::from_ufvk(
+            historical.network,
+            canonical.as_str(),
+            historical.account_commitment,
+        )
+        .map_err(|_| VaultError::DerivationFailed)?
+        .with_authenticated_seed(seed_copy)
+        .map_err(|_| VaultError::DerivationFailed)?;
+
+        let capabilities = AccountCapabilities::new(
+            AccountCapabilities::LEGACY_ORDINARY_MASK | AccountCapabilities::SIGN_SHARED_SPEND_V2,
+        )
+        .map_err(|_| VaultError::DerivationFailed)?;
+        let base = AccountExport::new(
+            historical.network,
+            historical.account_index,
+            historical.seed_fingerprint,
+            historical.canonical_ufvk,
+            capabilities,
+        )
+        .map_err(|_| VaultError::DerivationFailed)?;
+        let paired = self.account_pairing_envelope_from_seed(base, true, seed.as_slice())?;
+        let paired_account = crate::AccountContext::from_pairing_envelope(&paired)
+            .map_err(|_| VaultError::DerivationFailed)?;
+        let transparent_operation = TransparentOperationContext::from_pairing(&paired)
+            .map_err(|_| VaultError::DerivationFailed)?;
+        let tex_extension = self.tex_account_extension_from_seed(
+            seed.as_slice(),
+            paired.base_account.account_commitment,
+        )?;
+        let review = paired
+            .review_context
+            .as_ref()
+            .ok_or(VaultError::DerivationFailed)?;
+        let transparent = paired
+            .transparent_context
+            .as_ref()
+            .ok_or(VaultError::DerivationFailed)?;
+        let sapling_dfvk = legacy_account
+            .sapling_fvk
+            .as_ref()
+            .ok_or(VaultError::DerivationFailed)?
+            .to_bytes();
+        if sapling_dfvk != review.canonical_sapling_dfvk
+            || legacy_account.review_context_commitment().is_some()
+            || paired_account.review_context_commitment() != Some(review.review_context_commitment)
+            || tex_extension.transparent_account_pubkey != transparent.transparent_account_pubkey
+        {
+            return Err(VaultError::DerivationFailed);
+        }
+        let binding = VaultViewingIdentityBinding {
+            network: paired.base_account.network,
+            account_index: paired.base_account.account_index,
+            account_commitment: paired.base_account.account_commitment,
+            orchard_fvk: legacy_account.orchard_fvk.to_bytes(),
+            sapling_dfvk,
+            base_account_capabilities: paired.base_account.capabilities.0,
+            review_context_commitment: review.review_context_commitment,
+            review_context_capabilities: review.capabilities.bits(),
+            seed_fingerprint: *paired.base_account.seed_fingerprint.as_bytes(),
+            transparent_account_pubkey: transparent.transparent_account_pubkey,
+            tex_context_commitment: tex_extension.tex_context_commitment,
+            tex_capabilities: tex_extension.capabilities.0,
+        };
+        Ok(VaultProcessViewingIdentity {
+            legacy_account,
+            paired_account,
+            tex_extension,
+            transparent_operation,
+            binding,
+        })
+    }
+
+    pub fn into_process_viewing_identity(self) -> Result<VaultProcessViewingIdentity, VaultError> {
+        self.process_viewing_identity()
     }
 
     /// Consumes authenticated material into a local viewing context. This grants
@@ -635,6 +770,40 @@ pub fn english_word(index: u16) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn process_viewing_identity_binds_every_view_beyond_account_commitment() {
+        for network in [NetworkId::Mainnet, NetworkId::Testnet] {
+            let first = confirmed_for_network(&synthetic_words(), network)
+                .into_process_viewing_identity()
+                .unwrap();
+            let mut substituted = confirmed_for_network(&synthetic_words(), network)
+                .into_process_viewing_identity()
+                .unwrap();
+            assert!(first.matches(&substituted));
+            assert!(first.legacy_account().sapling_fvk.is_some());
+            assert!(first.legacy_account().review_context_commitment().is_none());
+            assert!(first.paired_account().review_context_commitment().is_some());
+            assert_eq!(
+                first.paired_account().account_commitment(),
+                substituted.paired_account().account_commitment()
+            );
+            substituted.binding.transparent_account_pubkey[1] ^= 1;
+            assert!(!first.matches(&substituted));
+            assert_eq!(
+                first.paired_account().account_commitment(),
+                substituted.paired_account().account_commitment()
+            );
+            substituted.binding.transparent_account_pubkey[1] ^= 1;
+            substituted.binding.base_account_capabilities ^=
+                AccountCapabilities::SIGN_SHARED_SPEND_V2;
+            assert!(!first.matches(&substituted));
+            assert_eq!(
+                first.paired_account().account_commitment(),
+                substituted.paired_account().account_commitment()
+            );
+        }
+    }
 
     #[test]
     fn transparent_operation_context_is_complete_on_both_networks() {

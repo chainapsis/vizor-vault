@@ -388,6 +388,11 @@ impl AccountContext {
         self.review_context_commitment
     }
 
+    /// Checks a canonical Orchard-only address from viewing data alone.
+    pub fn verify_orchard_only_address(&self, encoded: &str) -> Result<AddressOwnership, Error> {
+        validate_orchard_only_address_with_fvk(self.network, encoded, &self.orchard_fvk)
+    }
+
     /// Enriches a private review context with the Sapling key derived from the
     /// already-authenticated seed. The paired Orchard key must match exactly;
     /// the exported Orchard-only UFVK and its account commitment stay unchanged.
@@ -654,6 +659,24 @@ pub fn validate_orchard_only_address(
     let receiver = decode_orchard_only_address(network, encoded)?;
     let sk = derive_spending_key(network, seed)?;
     let fvk = FullViewingKey::from(&sk);
+    classify_orchard_only_address(network, encoded, receiver, &fvk)
+}
+
+fn validate_orchard_only_address_with_fvk(
+    network: NetworkId,
+    encoded: &str,
+    fvk: &FullViewingKey,
+) -> Result<AddressOwnership, Error> {
+    let receiver = decode_orchard_only_address(network, encoded)?;
+    classify_orchard_only_address(network, encoded, receiver, fvk)
+}
+
+fn classify_orchard_only_address(
+    network: NetworkId,
+    encoded: &str,
+    receiver: orchard::Address,
+    fvk: &FullViewingKey,
+) -> Result<AddressOwnership, Error> {
     let (scope, diversifier_index) =
         if let Some(j) = fvk.to_ivk(Scope::External).diversifier_index(&receiver) {
             (AddressScope::External, *j.as_bytes())
