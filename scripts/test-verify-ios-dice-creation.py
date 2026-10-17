@@ -202,6 +202,89 @@ class DiceCreationEvidenceTests(unittest.TestCase):
                     json.loads(diagnostic.read_text())["diff"][filename],
                     {"expected": expected[filename], "observed": dice.sha(changed)})
 
+    def test_analysis_copy_initially_matches_the_sealed_raw_tree(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            raw, analysis = root / "raw.xcresult", root / "analysis.xcresult"
+            raw.mkdir()
+            (raw / "Info.plist").write_bytes(b"raw result")
+            expected = dice.tree_hashes(raw)
+            self.assertEqual(dice.copy_analysis_tree(raw, analysis, expected), expected)
+            self.assertEqual(dice.tree_hashes(raw), expected)
+
+    def test_raw_result_mutation_is_attributed_without_changing_analysis(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            raw, analysis = root / "raw.xcresult", root / "analysis.xcresult"
+            raw.mkdir()
+            (raw / "Info.plist").write_bytes(b"raw result")
+            expected = dice.tree_hashes(raw)
+            analysis_expected = dice.copy_analysis_tree(raw, analysis, expected)
+            (raw / "database.sqlite3").write_bytes(b"reader cache in wrong tree")
+            with self.assertRaisesRegex(RuntimeError, "Raw test result changed"):
+                dice.require_tree_unchanged(
+                    "Raw test result", raw, expected, root / "raw-diff.json")
+            self.assertEqual(dice.tree_hashes(analysis), analysis_expected)
+
+    def test_analysis_result_mutation_is_attributed_without_changing_raw(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            raw, analysis = root / "raw.xcresult", root / "analysis.xcresult"
+            raw.mkdir()
+            (raw / "Info.plist").write_bytes(b"raw result")
+            raw_expected = dice.tree_hashes(raw)
+            analysis_expected = dice.copy_analysis_tree(raw, analysis, raw_expected)
+            (analysis / "database.sqlite3").write_bytes(b"expected reader cache")
+            with self.assertRaisesRegex(RuntimeError, "Analysis test result changed"):
+                dice.require_tree_unchanged(
+                    "Analysis test result", analysis, analysis_expected,
+                    root / "analysis-diff.json")
+            self.assertEqual(dice.tree_hashes(raw), raw_expected)
+
+    def test_analysis_derivation_accepts_only_the_proven_reader_cache(self):
+        raw = {"Info.plist": "info", "Data/blob": "blob"}
+        self.assertEqual(dice.validate_analysis_derivation(raw, raw.copy()), {})
+        with_cache = {**raw, "database.sqlite3": "cache"}
+        self.assertEqual(dice.validate_analysis_derivation(raw, with_cache), {
+            "database.sqlite3": {"expected": None, "observed": "cache"}})
+
+    def test_analysis_derivation_rejects_changed_deleted_or_unexpected_files(self):
+        raw = {"Info.plist": "info", "Data/blob": "blob"}
+        cases = {
+            "changed original": {**raw, "Info.plist": "replacement"},
+            "deleted original": {"Info.plist": "info"},
+            "unexpected addition": {**raw, "reader.tmp": "extra"},
+            "changed original cache": {"Info.plist": "info",
+                                       "Data/blob": "blob",
+                                       "database.sqlite3": "cache-a"},
+        }
+        # Once a cache belongs to the raw tree, changing it is an original-file change.
+        raw_with_cache = {**raw, "database.sqlite3": "cache-a"}
+        cases["changed original cache"] = {**raw_with_cache,
+                                           "database.sqlite3": "cache-b"}
+        for name, analysis in cases.items():
+            with self.subTest(name=name), self.assertRaisesRegex(
+                    RuntimeError, "Unexpected analysis result change"):
+                dice.validate_analysis_derivation(
+                    raw_with_cache if name == "changed original cache" else raw,
+                    analysis)
+
+    def test_raw_source_change_after_analysis_copy_is_caught_immediately(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            raw, analysis = root / "raw.xcresult", root / "analysis.xcresult"
+            raw.mkdir()
+            source = raw / "Info.plist"
+            source.write_bytes(b"raw result")
+            expected = dice.tree_hashes(raw)
+            dice.copy_analysis_tree(raw, analysis, expected)
+            source.write_bytes(b"changed during copy boundary")
+            with self.assertRaisesRegex(
+                    RuntimeError, "Raw test result after analysis copy changed"):
+                dice.require_tree_unchanged(
+                    "Raw test result after analysis copy", raw, expected,
+                    root / "raw-post-copy-diff.json")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -185,6 +185,25 @@ def require_tree_unchanged(label, directory, expected, diagnostic):
         raise RuntimeError(f"{label} changed during final dice verification")
 
 
+def copy_analysis_tree(source, destination, expected):
+    if destination.exists():
+        raise RuntimeError("Analysis result destination already exists")
+    shutil.copytree(source, destination)
+    observed = tree_hashes(destination)
+    difference = tree_diff(expected, observed)
+    if difference:
+        raise RuntimeError("Analysis result copy differs from the sealed raw result")
+    return observed
+
+
+def validate_analysis_derivation(raw, analysis):
+    difference = tree_diff(raw, analysis)
+    for name, change in difference.items():
+        if name != "database.sqlite3" or change["expected"] is not None:
+            raise RuntimeError(f"Unexpected analysis result change: {name}")
+    return difference
+
+
 def verify_file_hashes(expected):
     for path, expected_hash in expected.items():
         if not path.is_file() or sha(path) != expected_hash:
@@ -274,8 +293,16 @@ def main():
     result_record = current / "xcresult-stabilization.json"
     result_hashes, _ = settle_tree_hashes(result, record=result_record)
     result_record_hash = sha(result_record)
-    summary = json.loads(run(["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", result]))
-    tests = json.loads(run(["xcrun", "xcresulttool", "get", "test-results", "tests", "--path", result]))
+    require_tree_unchanged("Raw test result", result, result_hashes,
+                           current / "raw-xcresult-copy-mismatch.json")
+    analysis_result = current / "DiceCreation.analysis.xcresult"
+    analysis_initial_hashes = copy_analysis_tree(result, analysis_result, result_hashes)
+    require_tree_unchanged("Raw test result after analysis copy", result, result_hashes,
+                           current / "raw-xcresult-post-copy-mismatch.json")
+    summary = json.loads(run(["xcrun", "xcresulttool", "get", "test-results", "summary",
+                              "--path", analysis_result]))
+    tests = json.loads(run(["xcrun", "xcresulttool", "get", "test-results", "tests",
+                            "--path", analysis_result]))
     BASIC["verify_test_result"](summary, tests, args.simulator, REQUIRED_TEST)
     (current / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     (current / "tests.json").write_text(json.dumps(tests, indent=2) + "\n")
@@ -291,7 +318,7 @@ def main():
     attachment_path = ROOT / "scripts/verify-ios-native-vault.py"
     attachment = load_checked_helper(
         attachment_path, source["scripts/verify-ios-native-vault.py"])["attachment"]
-    ui_bytes = attachment(result, REQUIRED_TEST, "*dice-creation-ui*", 4096)
+    ui_bytes = attachment(analysis_result, REQUIRED_TEST, "*dice-creation-ui*", 4096)
     (current / "ui-cases.json").write_bytes(ui_bytes)
     ui_receipt_hash = sha(current / "ui-cases.json")
     verify_ui(json.loads(ui_bytes))
@@ -312,7 +339,8 @@ def main():
     captures.mkdir()
     shutil.copyfile(oracle / "frames.json", captures / "frames.json")
     for index in range(1, frame_count + 1):
-        pixels = attachment(result, REQUIRED_TEST, f"*dice-created-account-{index}*", 16 * 1024 * 1024)
+        pixels = attachment(analysis_result, REQUIRED_TEST,
+                            f"*dice-created-account-{index}*", 16 * 1024 * 1024)
         if not pixels.startswith(b"\x89PNG\r\n\x1a\n"):
             raise RuntimeError("Actual account capture is not PNG")
         (captures / f"frame-{index - 1:03}.png").write_bytes(pixels)
@@ -322,12 +350,28 @@ def main():
     run([host, "verify-pairing-context-frames", captures / "decoded-frames.json",
          oracle / "pairing-context.cbor"], timeout=180)
 
+    analysis_stabilization_record = current / "xcresult-analysis-stabilization.json"
+    analysis_hashes, _ = settle_tree_hashes(
+        analysis_result, record=analysis_stabilization_record)
+    analysis_stabilization_hash = sha(analysis_stabilization_record)
+    analysis_difference = validate_analysis_derivation(result_hashes, analysis_hashes)
+    analysis_record = current / "xcresult-analysis.json"
+    analysis_record.write_text(json.dumps({
+        "schema": "seal.ios-dice-xcresult-analysis.v1",
+        "initialHashes": analysis_initial_hashes,
+        "finalHashes": analysis_hashes,
+        "rawToFinalAnalysisDiff": analysis_difference,
+    }, indent=2, sort_keys=True) + "\n")
+    analysis_record_hash = sha(analysis_record)
+
     immutable_files = {
         selected: selected_hash, native: native_hash, host: host_hash,
         native_path: native_receipt_hash, current / "native.json": native_receipt_hash,
         current / "ui-cases.json": ui_receipt_hash,
         captures / "decoded-frames.json": decoded_hash,
         runner_record: runner_record_hash, result_record: result_record_hash,
+        analysis_stabilization_record: analysis_stabilization_hash,
+        analysis_record: analysis_record_hash,
     }
     immutable_files.update({oracle / name: digest for name, digest in oracle_hashes.items()})
     immutable_files.update({captures / name: digest for name, digest in capture_inputs.items()})
@@ -336,13 +380,19 @@ def main():
         "nativeReceipt": native_receipt_hash, "uiReceipt": ui_receipt_hash,
         "oracleFiles": oracle_hashes, "capturedQrInputs": capture_inputs,
         "decodedFrames": decoded_hash, "xcresultFiles": result_hashes,
+        "analysisXcresultFiles": analysis_hashes,
+        "rawToFinalAnalysisDiff": analysis_difference,
         "testRunnerBefore": runner_record_hash,
-        "xcresultStabilization": result_record_hash}
+        "xcresultStabilization": result_record_hash,
+        "analysisXcresultStabilization": analysis_stabilization_hash,
+        "xcresultAnalysis": analysis_record_hash}
     report = {"schema": "seal.ios-dice-create-e2e.report.v1", "status": "pass",
               "head": head, "sourceHashes": source, "runId": run_id, "nonce": nonce,
               "buildCommand": command, "testCommand": test_command,
               "testManifestSha256": selected_hash, "testRunnerHashes": runner_hashes,
-              "installedAppHashes": expected_app, "xcresult": str(result.relative_to(ROOT)),
+              "installedAppHashes": expected_app,
+              "xcresult": str(result.relative_to(ROOT)),
+              "analysisXcresult": str(analysis_result.relative_to(ROOT)),
               "finalInputs": final_inputs, "syntheticCustodyOnly": True,
               "publicFinalVector": True, "productionDiceMixExercised": False,
               "verified": CASES + ["actual captured QR cycle matches the independent public account oracle"],
@@ -355,8 +405,10 @@ def main():
             raise RuntimeError("Built or installed app changed during final dice verification")
         require_tree_unchanged("Test runner", runner, runner_hashes,
                                current / "test-runner-mismatch.json")
-        require_tree_unchanged("Test result", result, result_hashes,
-                               current / "xcresult-mismatch.json")
+        require_tree_unchanged("Raw test result", result, result_hashes,
+                               current / "raw-xcresult-mismatch.json")
+        require_tree_unchanged("Analysis test result", analysis_result, analysis_hashes,
+                               current / "analysis-xcresult-mismatch.json")
         verify_file_hashes(immutable_files)
 
     publish_checked_report(current / "report.json", report, revalidate_final_inputs)
