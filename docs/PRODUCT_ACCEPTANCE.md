@@ -4,6 +4,46 @@ This specification defines observable acceptance requirements for the Android/iO
 
 ## Current capability and evidence
 
+### iOS signing-fault application checkpoint, 2026-10-17 UTC
+
+The excluded Testnet application lane independently accepts nine fault cases
+across two source-pinned executions on an owned iOS 27.0 Simulator. Eight
+immutable case records come from Vault
+`8d3d14e87400e5f41422b27395d5c94571efc76e`; the consumed-lease replay case
+comes from `1ab6e6e0522c5b00ff0a9d5f222be7ed18f6786b`. Only four excluded
+test/tool files differ, and their production source objects are identical.
+This is combined case acceptance, not one successful nine-case execution.
+
+The eight historical cases cover real system camera-permission denial,
+review and signing authentication denial, background retirement during held
+native signing completion, actual expiry, missing and corrupt synthetic
+custody at signing, and response-render rejection. The expiry holds the real
+120-second budget and releases after 120,255 ms. Its actual coordinator
+callback accepts an already-failed native result, followed by the typed
+expired screen; it never enters the successful-result phase. The corrected
+consumer validates those original bytes without rewriting or replaying them.
+The original wrapper remains failed, and its incomplete replay record remains
+rejected even though both original XCTest selectors passed.
+
+The separate replay execution passes exactly one focused XCTest selector and
+one strict case. Repeating the exact consumed native lease returns status 6
+and no response bytes, with two finish calls and only one successful result.
+The UI observes the actual signed-response QR image before Done and Home;
+native snapshots independently show the responded owner retaining its response
+and frames, then their removal after Done. A replacement scan succeeds and
+retires. Across the accepted cases, final native snapshots contain no request
+or camera owner, retained response or frames, busy custody or cleanup fault.
+Exact source, frozen input, fresh build-product identities, xctestrun
+product-path bindings and selector results bind each execution. Separate Root
+comparisons verify restoration of the prior absent app/data and exact
+camera-permission row and schema.
+
+Custody and key-access authentication are synthetic, and decoded camera input
+is injected. The real camera-permission API is exercised; key invalidation,
+OS key-access enforcement, physical camera exchange and the complete paired-app
+fault matrix remain unverified. Physical and distribution acceptance remain
+open.
+
 ### Android signing-fault application checkpoint, 2026-10-17 UTC
 
 At Vault `6e35c453c703600a4938752c41d44d46377a806a`, the excluded Testnet
