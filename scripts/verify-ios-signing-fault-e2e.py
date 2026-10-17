@@ -403,8 +403,64 @@ def build_command(simulator, build, fixture_root):
             f"SEAL_IOS_INTAKE_FAULT_FIXTURE_ROOT={fixture_root}", "-parallel-testing-enabled", "NO"]
 
 
-def test_command(base, selector, result):
-    return [*base, "-resultBundlePath", result, "-only-testing:" + selector, "test"]
+def inject_test_manifest(original, destination, selector, run_id, nonce):
+    original = Path(original); destination = Path(destination)
+    if (selector not in {CAMERA_SELECTOR, BATCH_SELECTOR}
+            or not is_hex64(run_id) or not is_hex64(nonce) or run_id == nonce):
+        raise RuntimeError("Invalid signing-fault test manifest binding")
+    if destination.exists() or destination.is_symlink() or original.parent != destination.parent:
+        raise RuntimeError("Effective test manifest must be new and beside its original")
+    original_bytes = regular_bytes(original, 8 * 1024 * 1024)
+    try: manifest = plistlib.loads(original_bytes)
+    except plistlib.InvalidFileException as error:
+        raise RuntimeError("Invalid original iOS test manifest") from error
+    if (not isinstance(manifest, dict)
+            or set(manifest) != {"RunnerAppUITests", "__xctestrun_metadata__"}
+            or not isinstance(manifest["RunnerAppUITests"], dict)
+            or not isinstance(manifest["__xctestrun_metadata__"], dict)
+            or manifest["__xctestrun_metadata__"].get("FormatVersion") != 1):
+        raise RuntimeError("Unexpected iOS test manifest schema")
+    target = manifest["RunnerAppUITests"]
+    bindings = {
+        "SEAL_IOS_SIGNING_FAULT_RUN_ID": run_id,
+        "SEAL_IOS_SIGNING_FAULT_NONCE": nonce,
+    }
+    for key in ("EnvironmentVariables", "TestingEnvironmentVariables",
+                "UITargetAppEnvironmentVariables"):
+        values = target.get(key, {})
+        if (not isinstance(values, dict)
+                or any(not isinstance(name, str) or not isinstance(value, str)
+                       for name, value in values.items())):
+            raise RuntimeError("Invalid iOS test manifest environment")
+        values = dict(values)
+        for name in bindings: values.pop(name, None)
+        if key != "UITargetAppEnvironmentVariables": values.update(bindings)
+        target[key] = values
+    target["OnlyTestIdentifiers"] = [selector.removeprefix("RunnerAppUITests/")]
+    target.pop("SkipTestIdentifiers", None)
+    target["UITargetAppCommandLineArguments"] = []
+    with destination.open("xb") as stream:
+        plistlib.dump(manifest, stream, sort_keys=True)
+    effective_bytes = regular_bytes(destination, 8 * 1024 * 1024)
+    effective = plistlib.loads(effective_bytes)
+    effective_target = effective["RunnerAppUITests"]
+    if (effective_target.get("OnlyTestIdentifiers") != [selector.removeprefix("RunnerAppUITests/")]
+            or "SkipTestIdentifiers" in effective_target
+            or effective_target.get("EnvironmentVariables", {}).get(
+                "SEAL_IOS_SIGNING_FAULT_RUN_ID") != run_id
+            or effective_target.get("TestingEnvironmentVariables", {}).get(
+                "SEAL_IOS_SIGNING_FAULT_NONCE") != nonce
+            or any(name in effective_target.get("UITargetAppEnvironmentVariables", {})
+                   for name in bindings)):
+        raise RuntimeError("Effective iOS test manifest binding changed")
+    return sha256(original_bytes), sha256(effective_bytes)
+
+
+def test_command(manifest, simulator, selector, result):
+    return ["xcodebuild", "test-without-building", "-xctestrun", manifest,
+            "-destination", f"platform=iOS Simulator,id={simulator}",
+            "-parallel-testing-enabled", "NO", "-only-testing:" + selector,
+            "-collect-test-diagnostics", "never", "-resultBundlePath", result]
 
 
 def verify_xcresult(path, expected_identifier):
@@ -606,6 +662,8 @@ def main():
     run_id = hashlib.sha256(f"{args.source_revision}:{time.monotonic_ns()}".encode()).hexdigest()
     nonce = os.urandom(32).hex()
     build = output / "build"
+    if build.exists() or build.is_symlink():
+        raise RuntimeError("Signing-fault build output must be fresh")
     base = build_command(args.simulator, build, fixture_root)
     with tempfile.TemporaryDirectory(prefix="seal-ios-signing-preserve-") as temp_name:
         temp = Path(temp_name)
@@ -623,17 +681,41 @@ def main():
                 raise RuntimeError(
                     f"Command failed ({build_result.returncode}): "
                     f"{Path(str(build_command_line[0])).name}\n{build_result.stderr[-2000:]}")
+            products = build / "Build" / "Products"
+            originals = list(products.glob("RunnerAppE2E_*.xctestrun"))
+            if len(originals) != 1:
+                raise RuntimeError("Expected exactly one fresh built iOS test manifest")
+            original_test_run = originals[0]
+            original_test_run_sha256 = sha256(
+                regular_bytes(original_test_run, 8 * 1024 * 1024))
             environment = os.environ.copy()
-            environment.update(SEAL_IOS_SIGNING_FAULT_RUN_ID=run_id,
-                               SEAL_IOS_SIGNING_FAULT_NONCE=nonce)
+            environment.pop("SEAL_IOS_SIGNING_FAULT_RUN_ID", None)
+            environment.pop("SEAL_IOS_SIGNING_FAULT_NONCE", None)
             # subprocess calls inherit through an explicit wrapper to avoid mutating the parent.
             run(["xcrun", "simctl", "privacy", args.simulator, "reset", "camera", PACKAGE])
+            effective_test_runs = {}
             for selector, name, timeout in ((CAMERA_SELECTOR, "camera", 900), (BATCH_SELECTOR, "batch", 1800)):
-                command = test_command(base, selector, output / f"{name}.xcresult")
+                effective_test_run = original_test_run.with_name(
+                    original_test_run.stem + f"-signing-fault-{name}.xctestrun")
+                original_hash, effective_hash = inject_test_manifest(
+                    original_test_run, effective_test_run, selector, run_id, nonce)
+                if original_hash != original_test_run_sha256:
+                    raise RuntimeError("Original iOS test manifest changed before selector execution")
+                effective_test_runs[name] = {
+                    "name": effective_test_run.name, "sha256": effective_hash,
+                    "selector": selector,
+                }
+                command = test_command(
+                    effective_test_run, args.simulator, selector, output / f"{name}.xcresult")
                 result = subprocess.run(command, cwd=ROOT, text=True, capture_output=True,
                                         timeout=timeout, env=environment)
                 (output / f"{name}.log").write_text(result.stdout + result.stderr)
                 if result.returncode: raise RuntimeError(f"Focused selector failed: {selector}")
+                if (sha256(regular_bytes(original_test_run, 8 * 1024 * 1024))
+                        != original_test_run_sha256
+                        or sha256(regular_bytes(effective_test_run, 8 * 1024 * 1024))
+                        != effective_hash):
+                    raise RuntimeError("iOS test manifest changed during selector execution")
                 verify_xcresult(output / f"{name}.xcresult", selector)
                 if selector == CAMERA_SELECTOR:
                     reset = run(["xcrun", "simctl", "privacy", args.simulator,
@@ -652,6 +734,9 @@ def main():
                       "sourceTree": args.source_tree, "fixtureManifestSha256": sha256(manifest),
                       "resourceManifestSha256": resource_manifest_sha256,
                       "resourceKey": args.resource_key, "resource": resource_record,
+                      "originalTestRunManifest": {
+                          "name": original_test_run.name, "sha256": original_test_run_sha256},
+                      "effectiveTestRunManifests": effective_test_runs,
                       "simulator": args.simulator, "selectors": [CAMERA_SELECTOR, BATCH_SELECTOR],
                       "syntheticCustodyOnly": True, "osInvalidationCoverage": "unavailable", "cases": cases}
         except Exception as error:

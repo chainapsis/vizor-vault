@@ -4,6 +4,7 @@ import copy
 import importlib.util
 import json
 from pathlib import Path
+import plistlib
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -114,6 +115,67 @@ class VerifyEvidenceTests(unittest.TestCase):
 
 
 class OutputBoundaryTests(unittest.TestCase):
+    def test_manifest_injects_exact_selector_run_id_and_nonce(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            original = root / "RunnerAppE2E_test.xctestrun"
+            destination = root / "RunnerAppE2E_test-signing-fault-camera.xctestrun"
+            manifest = {
+                "RunnerAppUITests": {
+                    "TestHostPath": "__TESTROOT__/RunnerAppUITests-Runner.app",
+                    "UITargetAppPath": "__TESTROOT__/Runner.app",
+                    "EnvironmentVariables": {"KEEP": "runner", "SEAL_IOS_SIGNING_FAULT_RUN_ID": "stale"},
+                    "TestingEnvironmentVariables": {"KEEP_TEST": "runner", "SEAL_IOS_SIGNING_FAULT_NONCE": "stale"},
+                    "UITargetAppEnvironmentVariables": {"KEEP_APP": "app", "SEAL_IOS_SIGNING_FAULT_RUN_ID": "stale"},
+                    "OnlyTestIdentifiers": ["Other/test"],
+                    "SkipTestIdentifiers": ["AppFlowUITests/testIOSSigningFaultBatch"],
+                    "UITargetAppCommandLineArguments": ["--stale"],
+                },
+                "__xctestrun_metadata__": {"FormatVersion": 1},
+            }
+            original.write_bytes(plistlib.dumps(manifest))
+            run_id, nonce = "a" * 64, "b" * 64
+            original_hash, effective_hash = verifier.inject_test_manifest(
+                original, destination, verifier.CAMERA_SELECTOR, run_id, nonce)
+            self.assertEqual(original_hash, verifier.sha256(original.read_bytes()))
+            self.assertEqual(effective_hash, verifier.sha256(destination.read_bytes()))
+            target = plistlib.loads(destination.read_bytes())["RunnerAppUITests"]
+            self.assertEqual(target["OnlyTestIdentifiers"], [
+                "AppFlowUITests/testIOSSigningFaultCameraPermissionDenied"])
+            self.assertNotIn("SkipTestIdentifiers", target)
+            for key in ("EnvironmentVariables", "TestingEnvironmentVariables"):
+                self.assertEqual(target[key]["SEAL_IOS_SIGNING_FAULT_RUN_ID"], run_id)
+                self.assertEqual(target[key]["SEAL_IOS_SIGNING_FAULT_NONCE"], nonce)
+            self.assertNotIn("SEAL_IOS_SIGNING_FAULT_RUN_ID", target["UITargetAppEnvironmentVariables"])
+            self.assertNotIn("SEAL_IOS_SIGNING_FAULT_NONCE", target["UITargetAppEnvironmentVariables"])
+            self.assertEqual(target["TestHostPath"], "__TESTROOT__/RunnerAppUITests-Runner.app")
+            self.assertEqual(target["UITargetAppPath"], "__TESTROOT__/Runner.app")
+            self.assertEqual(target["UITargetAppCommandLineArguments"], [])
+
+    def test_manifest_copy_is_same_parent_fresh_and_command_does_not_build(self):
+        with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as other:
+            root = Path(directory)
+            original = root / "RunnerAppE2E_test.xctestrun"
+            original.write_bytes(plistlib.dumps({
+                "RunnerAppUITests": {}, "__xctestrun_metadata__": {"FormatVersion": 1}}))
+            run_id, nonce = "a" * 64, "b" * 64
+            outside = Path(other) / "effective.xctestrun"
+            with self.assertRaisesRegex(RuntimeError, "new and beside"):
+                verifier.inject_test_manifest(
+                    original, outside, verifier.BATCH_SELECTOR, run_id, nonce)
+            existing = root / "existing.xctestrun"; existing.write_text("occupied")
+            with self.assertRaisesRegex(RuntimeError, "new and beside"):
+                verifier.inject_test_manifest(
+                    original, existing, verifier.BATCH_SELECTOR, run_id, nonce)
+            result = root / "result.xcresult"
+            command = verifier.test_command(
+                original, "12345678-1234-1234-1234-123456789ABC",
+                verifier.BATCH_SELECTOR, result)
+            self.assertEqual(command[:4], ["xcodebuild", "test-without-building", "-xctestrun", original])
+            self.assertNotIn("test", command)
+            self.assertNotIn("build-for-testing", command)
+            self.assertIn("-only-testing:" + verifier.BATCH_SELECTOR, command)
+
     def test_finish_delivery_observation_is_linked_to_coordinator_guard(self):
         source = """
         finishProtected(review.binding, current.deadline, current.storageOwner) { result in
