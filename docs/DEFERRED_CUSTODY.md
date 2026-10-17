@@ -133,18 +133,29 @@ drill on each supported platform before enabling this feature.
 
 ## User-supplied physical dice entropy
 
-Status: the native draft and mixing primitive are implemented on the isolated
-post-MVP feature branch. Platform input controls and complete creation-flow
-acceptance remain pending. This does not establish entropy quality on a device.
+Status: native ownership, mixing and Android/iOS creation controls are implemented
+on the isolated post-MVP feature branch. Complete assembled app acceptance and
+physical entropy/protection evidence remain separate gates. Implementation does
+not establish entropy quality on a device.
 
 Offer this from a secondary action on wallet creation. Keep the ordinary creation
 flow available. Accept physical six-sided dice rolls through native controls for
 digits 1 through 6, with a count and undo; do not use an IME or simulated dice.
-Require at least 50 rolls. Reject the sequence if any face occurs more than 30%
+Require 50 to 256 rolls. Reject the sequence if any face occurs more than 30%
 of the time; exactly 30% is allowed. Compare integer counts as
 `face_count * 10 > roll_count * 3`, using checked arithmetic. This rejection
 cannot certify randomness, and 50 rolls are not a claim of 256 bits of
 independently supplied entropy.
+
+The native flow previews the 24 starting words in four six-word pages, clears
+that preview before roll entry, and retains only an authoritative count in the
+platform UI. Undo and face entry update that count without moving the viewport
+or replacing the focused control. Short or biased sequences remain editable
+below the limit. A biased 256-roll sequence leaves only cancellation available.
+One original 300-second creation lifetime includes the preview, roll entry,
+final backup confirmation and protected creation; no transition renews it.
+Both ordinary and dice creation record the same created origin and month,
+without a dice flag or additional secret metadata.
 
 Mix the rolls with fresh OS CSPRNG entropy; never replace the OS source or relax
 the native RNG-backend guard. Show the pre-mixing base locally before the rolls

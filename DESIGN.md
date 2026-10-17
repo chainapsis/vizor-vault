@@ -112,6 +112,18 @@ Cold launch unlocks the stored vault with the phone’s passcode, PIN, pattern o
 
 Security offers **Open a passphrase wallet** through native secure input, with two entries and a separate device-credential read. The selected wallet uses the fixed **Passphrase wallet (Account 0)** label. Explain that the passphrase is not saved, leaving or locking the app closes this wallet, and recovery requires both the recovery words and the exact passphrase. Do not add a persistent hidden-wallet name, presence marker or account list. Closing restores the base viewing context without a warm entry prompt. Unknown context state shows **Wallet unavailable**, disables wallet actions and offers a keyless **Check wallet** retry; it must not display the base account as a fallback. Opening does not authorize a later signature or account QR reveal.
 
+### Optional physical-dice creation
+
+Device protection keeps **Create wallet** as the primary action. Its Other
+options group offers **Create with physical dice** only for creation. The native
+flow clearly distinguishes the 24 starting words used for offline recomputation
+from the final wallet backup, clears them before entry, and presents six physical
+face controls, a count and Undo. Repeated rolls preserve scroll position and
+control focus. The 50-to-256-roll range and native distribution rejection remain
+explicit; the check does not certify randomness. After mixing, reuse the ordinary
+backup and protection flow under its original lifetime. No dice input, starting
+words or final phrase belongs in Flutter or a QR payload.
+
 ## Motion
 
 Routine motion uses short, purposeful opacity/position feedback. Starting values are140ms for feedback,200ms for disclosure and220ms for safe non-private route changes, with small travel and deceleration. Tune against actual content; repeated input retargets from the current value. Do not retain an outgoing private screen in an AnimatedSwitcher, delay concealment/cleanup or animate QR modules, numbers and addresses.
