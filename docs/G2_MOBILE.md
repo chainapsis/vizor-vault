@@ -132,6 +132,24 @@ time; UI activity, duplicate frames and retries do not renew it. These phase
 limits differ from the historical ordinary entry point's original session
 deadline. A measured cycle-derived scan allowance remains separate work.
 
+Shared scan admission returns fixed native status `13` for a request that
+exceeds a transport or preflight resource bound. Its failure packet has a zero
+handle and zero fragment counts. Existing status numbers and packet layouts do
+not change. Malformed input remains invalid input; an upstream custom PCZT
+deserialization error alone is not evidence of a collection-budget breach.
+Only a matched current scan is discarded. A foreign or stale handle cannot
+retire another scan.
+
+Both platform coordinators publish the bounded `resource_limit` error after
+exact-owner retirement. The camera's decoded ASCII fragment limit uses
+`camera_resource_limit`; empty or non-ASCII frames remain invalid frames.
+Native camera admission retires the matched scanning owner with the resource
+reason before camera release can report ordinary cancellation. No additional
+Flutter command, protected read or signing authority is introduced. Flutter
+asks the user to return to Vizor and prepare a new request after cleanup. An
+error during signing retains the existing possible-handoff warning instead
+of suggesting a safe signing retry.
+
 Once Vizor has completely received the signed response, the user acknowledges
 the scan on the Vault to conceal it. That acknowledgement must not depend on
 Vizor's proof generation, submission or confirmation, and is not an authenticated

@@ -150,6 +150,17 @@ decisions and are not justified by these transport measurements. Independent
 batch admission needs per-item and aggregate budgets and remains lower priority
 than the ordinary/Core path.
 
+Shared mobile scan/preflight resource rejection has a distinct non-secret
+`resource_limit` category. It covers byte, source-part, fragment-data, sequence,
+unique-fragment, ingest-attempt, cumulative-input and transaction preflight
+allocation/review limits. Malformed or inconsistent framing is not promoted to
+that category merely because the parser uses a shared error variant. A matched
+scan is retired before a deliberate new request can start; no request data or
+raw parser error accompanies the product error. Signing/response failures keep
+their separate possible-handoff semantics. This classification changes neither
+the numerical limits nor the wire format, and does not establish physical
+camera performance at those limits.
+
 ## Platform adapters and privacy
 
 Android uses pinned **CameraX 1.6.2** and **ZXing Core 3.5.4**, with QR-only decoding and latest-frame image analysis. Every accepted ImageProxy is closed. Camera permission is explicit, and preview disposal releases its own camera resources. The final release APK must contain only the reviewed permission/library allowlist, including CAMERA, and exclude INTERNET, Bluetooth, microphone and NFC permissions. Existing screen/overlay and backup protections still apply. CameraX and ZXing are Apache-2.0. Consult the [CameraX release notes](https://developer.android.com/jetpack/androidx/releases/camera), [analysis/backpressure API](https://developer.android.com/media/camera/camerax/analyze) and [ZXing release/source](https://github.com/zxing/zxing/releases/tag/zxing-3.5.4).

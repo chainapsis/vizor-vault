@@ -4,6 +4,50 @@ This specification defines observable acceptance requirements for the Android/iO
 
 ## Current capability and evidence
 
+### Typed scan resource-limit follow-up, 2026-10-17 UTC
+
+The shared scan now distinguishes a resource-budget rejection from malformed
+input. Native status 13 publishes only the fixed `resource_limit` category;
+Flutter directs the user back to Vizor to prepare a new request after exact-owner
+cleanup. The decoded camera frame limit uses the same product guidance, with
+resource retirement preceding camera cancellation. Empty/non-ASCII frames and
+malformed PCZT custom deserialization errors do not acquire that category.
+An authorization/signing failure retains the possible-handoff warning.
+
+Host regressions cover exact-owner retirement and recovery, foreign-handle
+isolation, zero/inconsistent framing, malformed PCZT versus wrapper allocation
+limits, native packet shape, camera callback order, background/expiry precedence
+and Flutter error presentation. The Android JVM slice passes 17 tests; the iOS
+native slice passes 241. Flutter passes 56 tests and analysis; the full affected
+core suite passes 95, and mobile Rust passes 108 on each network. The host suite
+passes 97 with six existing ignored tests; this is not the strict private
+Companion acceptance command.
+
+Both isolated source-part app cases pass on the final working implementation:
+128-part admission reaches the exact review, the 129-part request produces the
+specific limit guidance before any protected review read, and a new 104-part
+request reaches the same review. Each accepted review is cancelled without
+signing or response rendering. Android's final run also includes the scan-return
+background/expiry correction; the earlier successful run is preserved separately.
+Actual app executions used working source based at
+`983a68a2cd38a30988070220fb8703f9fa287f44`. All 306 Android and 300 versioned
+iOS observed inputs match code commit
+`54ec04b68b55da544f863b8a745f3c08940ca1fb`; the three unversioned iOS observations
+are recorded separately. Source equality does not claim execution at a later
+Git HEAD.
+The dedicated camera-cap path has native component/widget evidence; these app
+cases exercise source-part rejection, not an oversized sensor-decoded frame.
+
+The unsigned Testnet Android Inspection APK and unsigned Mainnet iPhoneOS
+Release/AOT bundle pass their artifact inspectors and exclude the source-part
+test adapters/fixtures. The unstripped platform libraries pass the RNG-backend
+check. These builds reuse existing caches, claim no new clean reproduction,
+and were not installed on a physical device.
+
+Physical camera, OS authentication, hardware custody, maximum-byte and
+ingest-budget app acceptance, distribution/update and final MVP gates remain
+open. The earlier generic-error checkpoint below is a separate historical result.
+
 ### Source-part boundary application checks, 2026-10-17 UTC
 
 Android emulator and iOS Simulator app cases accept the unchanged real-producer
@@ -22,9 +66,10 @@ the 129-part carrier to the same canonical payload; the bounded product
 receiver rejects its source count and resets before accepting the 128-part
 carrier. Only transport fragmentation changes. These tests do not establish
 acceptance of a maximum-byte PCZT or envelope, ingest-attempt/unique-fragment
-budgets, camera throughput, OS authentication or physical custody. The app
-still presents its generic request-verification error for the rejected carrier;
-a distinct product resource-limit category is not established here.
+budgets, camera throughput, OS authentication or physical custody. At that
+checkpoint the app presented its generic request-verification error
+for the rejected carrier; that execution did not establish the distinct product
+resource-limit category described in the follow-up above.
 
 Run the separate cases with `scripts/verify-android-source-parts.py` and
 `scripts/verify-ios-source-parts.py` on their explicitly owned software resources.
