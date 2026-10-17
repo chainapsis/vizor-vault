@@ -651,6 +651,9 @@ pub fn sign_linked_tex_authorized(
 fn parse(policy: Policy, bytes: &[u8]) -> Result<Pczt, LinkedTexError> {
     bounded::preflight(bytes, seal_protocol::MAX_PCZT_BYTES)?;
     let pczt = Pczt::parse(bytes).map_err(|e| OrdinaryError::Parse(format!("{e:?}")))?;
+    if !pczt.sapling().spends().is_empty() || !pczt.sapling().outputs().is_empty() {
+        return Err(OrdinaryError::UnsupportedSapling.into());
+    }
     validate_global_fields(policy, &pczt)?;
     Ok(pczt)
 }
@@ -785,4 +788,23 @@ fn verify(
     e: VerifyError,
 ) -> pczt::roles::verifier::OrchardError<String> {
     custom(format!("action {index} {what}: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use seal_protocol::NetworkId;
+
+    #[test]
+    fn linked_tex_parse_preserves_the_typed_sapling_rejection() {
+        let bytes = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../fixtures/producer-contract/v5-orchard-to-sapling/signer.pczt"),
+        )
+        .unwrap();
+        assert!(matches!(
+            parse(Policy::nu6_3(NetworkId::Testnet), &bytes),
+            Err(LinkedTexError::Pczt(OrdinaryError::UnsupportedSapling))
+        ));
+    }
 }

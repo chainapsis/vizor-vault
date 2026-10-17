@@ -562,6 +562,7 @@ pub enum OperationError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::spend_v2::SpendError;
     use seal_protocol::{
         AccountCapabilities, AccountExport, AccountPairingEnvelopeV1, OperationEdge,
         OperationTransaction, RequestId,
@@ -667,6 +668,41 @@ mod tests {
         assert_eq!(validated.review.total_fee_zat, 10_000);
         assert_eq!(validated.review.total_debit_zat, 85_000);
         assert_eq!(validated.members[0].review().schema_version, 3);
+    }
+
+    #[test]
+    fn operation_preflight_preserves_the_typed_sapling_rejection() {
+        let (context, request) = fixture(false);
+        let sapling = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../fixtures/producer-contract/v5-orchard-to-sapling/signer.pczt"),
+        )
+        .unwrap();
+        let request = TransparentOperationRequest::new(
+            request.operation_id,
+            request.network,
+            request.account_commitment,
+            request.context_commitment,
+            vec![OperationTransaction::new(RequestId([0x77; 32]), sapling).unwrap()],
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(matches!(
+            preflight_transparent_operation(
+                SpendPolicyV2::provisional(request.network),
+                request.clone(),
+            ),
+            Err(OperationError::Validation(SpendError::UnsupportedSapling))
+        ));
+        assert!(matches!(
+            validate_transparent_operation(
+                SpendPolicyV2::provisional(request.network),
+                &request,
+                &context,
+            ),
+            Err(OperationError::Validation(SpendError::UnsupportedSapling))
+        ));
     }
 
     #[test]

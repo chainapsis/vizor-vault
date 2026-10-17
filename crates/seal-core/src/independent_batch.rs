@@ -540,6 +540,44 @@ mod tests {
     }
 
     #[test]
+    fn rejects_a_sapling_batch_item_with_its_exact_index() {
+        let (account, request) = account_and_request();
+        let sapling = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../fixtures/producer-contract/v5-orchard-to-sapling/signer.pczt"),
+        )
+        .unwrap();
+        let mut items = request.items.clone();
+        items[1] = IndependentBatchRequestItem::new(
+            1,
+            items[1].request_id,
+            request.network,
+            request.account_commitment,
+            sapling,
+            items[1].review_hash,
+            items[1].effect_hash,
+            items[1].recipient_zat,
+            items[1].fee_zat,
+            items[1].total_debit_zat,
+        )
+        .unwrap();
+        let request = IndependentBatchRequest::new(
+            request.batch_id,
+            request.network,
+            request.account_commitment,
+            items,
+        )
+        .unwrap();
+        assert!(matches!(
+            validate(&account, &request),
+            Err(IndependentBatchError::Ordinary {
+                index: 1,
+                source: OrdinaryError::UnsupportedSapling,
+            })
+        ));
+    }
+
+    #[test]
     fn rejects_foreign_account_conflicting_spend_and_foreign_seed_before_output() {
         let (account, request) = account_and_request();
         let foreign = AccountContext::from_synthetic_seed(NetworkId::Testnet, &[0x54; 32]).unwrap();
