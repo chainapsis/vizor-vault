@@ -125,7 +125,7 @@ internal class SyntheticVaultKeys : VaultKeys {
     companion object {
         fun observation() = VaultKeyObservation(
             31, 2, 256, 3, setOf("GCM"), setOf("NoPadding"), true, true,
-            true, 3, -1, true, false,
+            true, AndroidVaultPolicy.AUTHENTICATION_TYPES, -1, true, false,
         )
     }
 }
@@ -206,6 +206,7 @@ internal class SyntheticVaultNative : VaultNativeAccess {
     val secretReferences = mutableListOf<ByteArray>()
     var confirmations = 0
     var exports = 0
+    var afterExport: (() -> Unit)? = null
     val exportPackets = mutableListOf<ByteArray>()
     var exportStatus = 0
     var pairingExports = 0
@@ -219,6 +220,7 @@ internal class SyntheticVaultNative : VaultNativeAccess {
     var linkedTexReviews = 0
     var linkedTexSignatures = 0
     var transparentOperationReviews = 0
+    var enforceViewingForReviews = false
     var transparentOperationSignatures = 0
     var spendBuffersWereDirect = true
     val spendBuffers = mutableListOf<ByteBuffer>()
@@ -263,7 +265,11 @@ internal class SyntheticVaultNative : VaultNativeAccess {
         secretReferences.add(payload)
         return networkStatus
     }
-    override fun export(payload: ByteArray): ByteArray { exports++; return packet(byteArrayOf(0xa1.toByte(), 0x01), exportStatus).also(exportPackets::add) }
+    override fun export(payload: ByteArray): ByteArray {
+        exports++
+        afterExport?.invoke()
+        return packet(byteArrayOf(0xa1.toByte(), 0x01), exportStatus).also(exportPackets::add)
+    }
     override fun exportPairingContext(payload: ByteArray): ByteArray {
         pairingExports++
         secretReferences.add(payload)
@@ -271,15 +277,14 @@ internal class SyntheticVaultNative : VaultNativeAccess {
             .also(pairingExportPackets::add)
     }
     override fun validateAddressCandidate(address: ByteArray) = if (address.contentEquals(syntheticReceiveAddress())) 0 else 1
-    override fun verifyAddress(handle: ByteArray, payload: ByteArray, address: ByteArray): ByteArray {
+    override fun verifyAddress(handle: ByteArray, address: ByteArray): ByteArray {
         addressVerifications++
         addressReferences.add(handle); addressReferences.add(address)
-        secretReferences.add(payload)
         afterAddress?.invoke()
         return addressPacketOverride?.copyOf() ?: java.nio.ByteBuffer.allocate(140)
             .putInt(0).putInt(addressOwnership).putInt(address.size).put(address).array()
     }
-    override fun beginReviewScan(payload: ByteArray): ByteArray {
+    override fun beginReviewScan(): ByteArray {
         scans++
         val handle = ByteArray(32) { scans.toByte() }
         activeScan = handle.copyOf()
@@ -289,13 +294,13 @@ internal class SyntheticVaultNative : VaultNativeAccess {
         return result.also { secretReferences.add(it) }
     }
 
-    override fun beginMultipleRecipientReviewScan(payload: ByteArray): ByteArray {
+    override fun beginMultipleRecipientReviewScan(): ByteArray {
         multipleRecipientScans++
-        return beginReviewScan(payload)
+        return beginReviewScan()
     }
-    override fun beginIndependentBatchReviewScan(payload: ByteArray): ByteArray {
+    override fun beginIndependentBatchReviewScan(): ByteArray {
         independentBatchScans++
-        return beginReviewScan(payload)
+        return beginReviewScan()
     }
     override fun cancelHandle(handle: ByteArray): Int {
         cancelledHandles.add(handle.copyOf())
@@ -309,12 +314,9 @@ internal class SyntheticVaultNative : VaultNativeAccess {
         signatures++
         return packet(signResponseOverride ?: byteArrayOf(0xa1.toByte(), 0x02), signingStatus).also(signPackets::add)
     }
-    override fun spendReview(handle: ByteArray, payload: ByteBuffer): ByteArray {
+    override fun spendReview(handle: ByteArray): ByteArray {
         spendReviews++
-        spendBuffersWereDirect = spendBuffersWereDirect && payload.isDirect
-        val bytes = ByteArray(payload.remaining()).also(payload::get)
-        assert(bytes.contentEquals(expected))
-        spendBuffers.add(payload)
+        if (enforceViewingForReviews && !viewingReady) return packet(byteArrayOf(), 14)
         return packet(ByteArray(224) { 3 } + "{\"schema_version\":2}".encodeToByteArray())
     }
     override fun spendFinish(lease: ByteArray, payload: ByteBuffer): ByteArray {
@@ -328,22 +330,34 @@ internal class SyntheticVaultNative : VaultNativeAccess {
             spendSigningStatus,
         ).also(spendSignPackets::add)
     }
-    override fun linkedTexReview(handle: ByteArray, payload: ByteBuffer): ByteArray {
+    override fun linkedTexReview(handle: ByteArray): ByteArray {
         linkedTexReviews++
-        return spendReview(handle, payload)
+        if (enforceViewingForReviews && !viewingReady) return packet(byteArrayOf(), 14)
+        return spendReview(handle)
     }
     override fun linkedTexFinish(lease: ByteArray, payload: ByteBuffer): ByteArray {
         linkedTexSignatures++
         return spendFinish(lease, payload)
     }
-    override fun transparentOperationReview(handle: ByteArray, payload: ByteBuffer): ByteArray {
+    override fun transparentOperationReview(handle: ByteArray): ByteArray {
         transparentOperationReviews++
-        return linkedTexReview(handle, payload)
+        return linkedTexReview(handle)
     }
     override fun transparentOperationFinish(lease: ByteArray, payload: ByteBuffer): ByteArray {
         transparentOperationSignatures++
         return linkedTexFinish(lease, payload)
     }
+    var viewingReady = false
+    var viewingPrepares = 0
+    override fun viewingInstallBegin() = packet(ByteArray(32) { 0x55 })
+    override fun viewingInstallPrepare(token: ByteArray, payload: ByteBuffer): Int {
+        viewingPrepares++
+        return 0
+    }
+    override fun viewingInstallCommit(token: ByteArray): Int { viewingReady = true; return 0 }
+    override fun viewingInstallCancel(token: ByteArray): Int = 0
+    override fun viewingInvalidate(): Int { viewingReady = false; return 0 }
+    override fun viewingStatus(): Int = if (viewingReady) 0 else 14
     private fun packet(bytes: ByteArray, code: Int = 0) =
         ByteBuffer.allocate(4 + bytes.size).putInt(code).put(bytes).array()
 }
@@ -397,10 +411,9 @@ class VaultStoreTest {
             f.create()
             f.native.validationStatus = status
             val reads = listOf<() -> AndroidVaultStore.Read>(
-                { f.store.prepareAccountExport() }, { f.store.prepareReviewScan() },
+                { f.store.prepareAccountExport() },
                 { f.store.preparePhraseReveal(ByteArray(32) { 7 }) },
                 { f.store.prepareSigning(ByteArray(32) { 7 }) },
-                { f.store.prepareAddressVerification(ByteArray(32) { 7 }, syntheticReceiveAddress()) },
             )
             for (prepare in reads) {
                 prepare().use { read ->
@@ -424,10 +437,8 @@ class VaultStoreTest {
             f.create()
             f.native.networkStatus = status
             val reads = listOf<() -> AndroidVaultStore.Read>(
-                { f.store.prepareAccountExport() }, { f.store.prepareReviewScan() },
-                { f.store.prepareMultipleRecipientReviewScan() }, { f.store.prepareIndependentBatchReviewScan() },
+                { f.store.prepareAccountExport() },
                 { f.store.prepareSigning(ByteArray(32) { 7 }) },
-                { f.store.prepareAddressVerification(ByteArray(32) { 7 }, syntheticReceiveAddress()) },
             )
             for (prepare in reads) {
                 prepare().use { read ->
@@ -513,10 +524,6 @@ class VaultStoreTest {
             f.store.prepareAccountExport().use { read ->
                 fails(VaultFailureCode.NETWORK_MISMATCH) { read.finish(read.cipher, f.lifetime, f.ticket) }
             }
-            f.native.scanPacketOverride = ByteBuffer.allocate(36).putInt(status).array()
-            f.store.prepareReviewScan().use { read ->
-                fails(VaultFailureCode.NETWORK_MISMATCH) { read.finish(read.cipher, f.lifetime, f.ticket) }
-            }
             assertEquals(0, f.keys.deleted)
         }
     }
@@ -581,13 +588,9 @@ class VaultStoreTest {
         f.store.prepareSigning(ByteArray(32) { 7 }).use { read ->
             fails(VaultFailureCode.NATIVE) { read.finish(read.cipher, f.lifetime, f.ticket) }
         }
-        f.native.addressPacketOverride = ByteBuffer.allocate(140).putInt(1).array()
-        f.store.prepareAddressVerification(ByteArray(32) { 7 }, syntheticReceiveAddress()).use { read ->
-            fails(VaultFailureCode.NATIVE) { read.finish(read.cipher, f.lifetime, f.ticket) }
-        }
         assertEquals(1, f.native.exports)
         assertEquals(1, f.native.signatures)
-        assertEquals(1, f.native.addressVerifications)
+        assertEquals(0, f.native.addressVerifications)
         assertEquals(0, f.keys.deleted)
         assertTrue(f.native.secretReferences.all { it.all { byte -> byte == 0.toByte() } })
     }
@@ -692,15 +695,11 @@ class VaultStoreTest {
     @Test fun sharedSpendUsesPurposeBoundDirectBuffersAndWipesPlaintext() {
         val f = fixture()
         f.create()
-        val handle = ByteArray(32) { 7 }
-        f.store.prepareSharedSpendReview(handle).use { read ->
-            assertEquals(224 + "{\"schema_version\":2}".length, read.finish(read.cipher, f.lifetime, f.ticket).size)
-        }
         val lease = ByteArray(32) { 8 }
         f.store.prepareSharedSpendSigning(lease).use { read ->
             assertArrayEquals(byteArrayOf(0xa1.toByte(), 0x03), read.finish(read.cipher, f.lifetime, f.ticket))
         }
-        assertEquals(1, f.native.spendReviews)
+        assertEquals(0, f.native.spendReviews)
         assertEquals(1, f.native.spendSignatures)
         assertTrue(f.native.spendBuffersWereDirect)
         assertTrue(f.native.spendBuffers.all { buffer ->
@@ -711,24 +710,19 @@ class VaultStoreTest {
             bytes.all { it == 0.toByte() }
         })
         assertTrue(f.native.secretReferences.all { bytes -> bytes.all { it == 0.toByte() } })
-        assertTrue(handle.all { it == 7.toByte() })
         assertTrue(lease.all { it == 8.toByte() })
     }
 
     @Test fun linkedTexReviewAndSigningUseDistinctPurposeBoundDirectBuffers() {
         val f = fixture()
         f.create()
-        val handle = ByteArray(32) { 7 }
-        f.store.prepareLinkedTexReview(handle).use { read ->
-            assertEquals(224 + "{\"schema_version\":2}".length, read.finish(read.cipher, f.lifetime, f.ticket).size)
-        }
         val lease = ByteArray(32) { 8 }
         f.store.prepareLinkedTexSigning(lease).use { read ->
             assertArrayEquals(byteArrayOf(0xa1.toByte(), 0x03), read.finish(read.cipher, f.lifetime, f.ticket))
         }
-        assertEquals(1, f.native.linkedTexReviews)
+        assertEquals(0, f.native.linkedTexReviews)
         assertEquals(1, f.native.linkedTexSignatures)
-        assertEquals(1, f.native.spendReviews)
+        assertEquals(0, f.native.spendReviews)
         assertEquals(1, f.native.spendSignatures)
         assertTrue(f.native.spendBuffersWereDirect)
         assertTrue(f.native.spendBuffers.all { buffer ->
@@ -737,7 +731,6 @@ class VaultStoreTest {
             bytes.all { it == 0.toByte() }
         })
         assertTrue(f.native.secretReferences.all { bytes -> bytes.all { it == 0.toByte() } })
-        assertTrue(handle.all { it == 7.toByte() })
         assertTrue(lease.all { it == 8.toByte() })
     }
 
@@ -1627,6 +1620,14 @@ class VaultStoreTest {
         )) assertEquals(VaultFailureCode.UNAVAILABLE, AndroidVaultStore.failureCode(failure))
         assertEquals(VaultFailureCode.STORAGE, AndroidVaultStore.failureCode(java.io.IOException()))
         assertEquals(VaultFailureCode.DENIED, AndroidVaultStore.failureCode(VaultFailure(VaultFailureCode.DENIED)))
+        assertEquals(
+            VaultFailureCode.CUSTODY_CORRUPT,
+            protectedCustodyFailureCode(android.security.keystore.KeyPermanentlyInvalidatedException()),
+        )
+        assertEquals(
+            VaultFailureCode.UNAVAILABLE,
+            protectedCustodyFailureCode(java.security.InvalidKeyException()),
+        )
     }
 
     @Test fun wrongCryptoObjectConsumesCreationBeforeConfirmationAndErasesAnswers() {
@@ -1904,123 +1905,6 @@ class VaultStoreTest {
         fails(VaultFailureCode.DENIED) { wrong.finish(null, f.lifetime, f.ticket) }
         fails(VaultFailureCode.CANCELLED) { wrong.finish(wrong.cipher, f.lifetime, f.ticket) }
         assertEquals(0, f.native.exports)
-    }
-
-    @Test fun protectedReviewReadReturnsOnlyHandleAndCancelsUnlessTransferred() {
-        val f = fixture()
-        f.create()
-        val read = f.store.prepareReviewScan()
-        val handle = read.finish(read.cipher, f.lifetime, f.ticket)
-        assertEquals(32, handle.size)
-        assertArrayEquals(f.native.activeScan, handle)
-        assertEquals(0, f.native.exports)
-        assertEquals(0, f.native.signatures)
-        assertTrue(f.native.secretReferences.all { bytes -> bytes.all { it == 0.toByte() } })
-        read.close()
-        read.close()
-        assertNull(f.native.activeScan)
-        assertArrayEquals(handle, f.native.cancelledHandles.single())
-    }
-
-    @Test fun multipleRecipientReviewUsesOnlyItsExplicitNativePurpose() {
-        val f = fixture()
-        f.create()
-        val read = f.store.prepareMultipleRecipientReviewScan()
-        val handle = read.finish(read.cipher, f.lifetime, f.ticket)
-        assertEquals(1, f.native.multipleRecipientScans)
-        assertEquals(1, f.native.scans)
-        read.transferReviewScan(handle)
-        read.close()
-        assertTrue(f.native.cancelledHandles.isEmpty())
-    }
-
-    @Test fun independentBatchReviewUsesOnlyItsExplicitNativePurpose() {
-        val f = fixture()
-        f.create()
-        val read = f.store.prepareIndependentBatchReviewScan()
-        val handle = read.finish(read.cipher, f.lifetime, f.ticket)
-        assertEquals(1, f.native.independentBatchScans)
-        assertEquals(1, f.native.scans)
-        assertEquals(0, f.native.multipleRecipientScans)
-        read.transferReviewScan(handle)
-        read.close()
-        assertTrue(f.native.cancelledHandles.isEmpty())
-    }
-
-    @Test fun reviewReadTransfersOnlyTheExactAcceptedHandleOnce() {
-        val f = fixture()
-        f.create()
-        val read = f.store.prepareReviewScan()
-        val handle = read.finish(read.cipher, f.lifetime, f.ticket)
-        fails(VaultFailureCode.NATIVE) { read.transferReviewScan(ByteArray(32) { 9 }) }
-        read.transferReviewScan(handle)
-        fails(VaultFailureCode.NATIVE) { read.transferReviewScan(handle) }
-        read.close()
-        assertTrue(f.native.cancelledHandles.isEmpty())
-        assertArrayEquals(handle, f.native.activeScan)
-    }
-
-    @Test fun cancellationDuringNativeAdoptionDrainsIntoExactHandleCleanup() {
-        val f = fixture()
-        f.create()
-        val read = f.store.prepareReviewScan()
-        f.native.afterScan = { f.lifetime.background() }
-        fails(VaultFailureCode.CANCELLED) { read.finish(read.cipher, f.lifetime, f.ticket) }
-        assertNotNull(f.native.activeScan)
-        read.close()
-        assertNull(f.native.activeScan)
-        assertEquals(1, f.native.cancelledHandles.size)
-        assertTrue(f.native.secretReferences.all { bytes -> bytes.all { it == 0.toByte() } })
-    }
-
-    @Test fun unknownNativeScanDeliveryCannotBeReportedAsClean() {
-        val unknown = ByteBuffer.allocate(36).putInt(13).array()
-        val wrongPhase = ByteBuffer.allocate(36).putInt(5).array()
-        for (packet in listOf(ByteArray(4), ByteArray(36), ByteArray(37), unknown, wrongPhase)) {
-            val f = fixture()
-            f.create()
-            f.native.scanPacketOverride = packet
-            val read = f.store.prepareReviewScan()
-            fails(VaultFailureCode.STORAGE) { read.finish(read.cipher, f.lifetime, f.ticket) }
-            fails(VaultFailureCode.STORAGE) { read.close() }
-            assertNotNull(f.native.activeScan)
-        }
-        val f = fixture()
-        f.create()
-        f.native.scanThrows = true
-        val read = f.store.prepareReviewScan()
-        fails(VaultFailureCode.NATIVE) { read.finish(read.cipher, f.lifetime, f.ticket) }
-        fails(VaultFailureCode.STORAGE) { read.close() }
-    }
-
-    @Test fun onlyDocumentedRejectionWithZeroHandleProvesNoAdoption() {
-        for (status in listOf(1, 4, 9, 11, 12)) {
-            val f = fixture()
-            f.create()
-            f.native.scanPacketOverride = ByteBuffer.allocate(36).putInt(status).array()
-            f.native.afterScan = { f.native.activeScan = null }
-            val read = f.store.prepareReviewScan()
-            fails(if (status >= 11) VaultFailureCode.NETWORK_MISMATCH else VaultFailureCode.NATIVE) {
-                read.finish(read.cipher, f.lifetime, f.ticket)
-            }
-            read.close()
-            assertTrue(f.native.cancelledHandles.isEmpty())
-        }
-    }
-
-    @Test fun unconfirmedScanCancellationFailsWithoutResettingAnotherHandle() {
-        val f = fixture()
-        f.create()
-        val read = f.store.prepareReviewScan()
-        val handle = read.finish(read.cipher, f.lifetime, f.ticket)
-        f.native.cancelStatus = 9
-        fails(VaultFailureCode.STORAGE) { read.close() }
-        assertArrayEquals(handle, f.native.activeScan)
-        val replacement = ByteArray(32) { 8 }
-        f.native.activeScan = replacement
-        f.native.cancelStatus = 0
-        read.close()
-        assertArrayEquals(replacement, f.native.activeScan)
     }
 
     @Test fun nativeAdmissionAndForegroundCommitRejectStaleOperations() {

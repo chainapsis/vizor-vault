@@ -111,7 +111,7 @@ private class SharedSpendProtectedFake : SharedSpendProtectedAccess {
         onReview()
         if (delayReview) reviewCompletion = completion else completion(reviewResult)
     }
-    override fun finish(profile: SharedSpendProfile, lease: ByteArray, deadline: Long, completion: (Result<ByteArray>) -> Unit) {
+    override fun finish(id: String, profile: SharedSpendProfile, lease: ByteArray, deadline: Long, completion: (Result<ByteArray>) -> Unit) {
         finishes++
         finishProfile = profile
         finishDeadline = deadline

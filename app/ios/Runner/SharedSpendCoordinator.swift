@@ -1266,6 +1266,7 @@ final class IOSSharedSpendCoordinator {
     case .cancelled: return "cancelled"
     case .expired: return "expired"
     case .denied: return "denied"
+    case .authenticationRequired: return "authentication_required"
     case .unavailable: return "unavailable"
     case .alreadyExists: return "already_exists"
     case .missing: return "missing"

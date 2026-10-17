@@ -192,7 +192,7 @@ def verify_evidence(value):
             raise RuntimeError(f"Android source-part terminal changed for {item['id']}")
         expected_one = 1 if accepted else 0
         if item["cameraStarts"] != 1 or item["cameraStops"] != 1 or \
-                item["reviewProtectedReads"] != expected_one or \
+                item["reviewProtectedReads"] != 0 or \
                 item["reviewNativeCalls"] != expected_one:
             raise RuntimeError(f"Android source-part native path changed for {item['id']}")
         for field in (

@@ -278,6 +278,7 @@ internal class E2EReviewQrView(
                 val sharedFinal = admission.purpose == CameraPurpose.SHARED_SPEND &&
                     parsed.getString("status") == "preflightComplete"
                 val admitted = if (sharedFinal) {
+                    activity.vaultBusyAtSharedPreflight = activity.nativeVault.isBusy
                     activity.acceptSharedSpendPreflight(admission)
                 } else {
                     activity.isCameraActive(admission)
@@ -297,6 +298,7 @@ internal class E2EReviewQrView(
                             return@post
                         }
                         val confirmed = activity.confirmSharedSpendCameraStopped(admission)
+                        activity.vaultBusyAfterSharedCameraStop = activity.nativeVault.isBusy
                         markStopped()
                         activity.sharedSpendStops.stopped(admission.handle, wasRunning, confirmed)
                         check(confirmed)

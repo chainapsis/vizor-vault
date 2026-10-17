@@ -51,6 +51,7 @@ pub(super) struct SpendClaimSession {
 pub(super) struct SpendReviewSession {
     pub(super) handle: [u8; HANDLE_BYTES],
     pub(super) opened_at: Instant,
+    pub(super) viewing_generation: u64,
     request: ValidatedSpendV2,
 }
 
@@ -87,6 +88,7 @@ impl SpendNativeOperation {
 pub(super) struct SpendAuthorizingSession {
     pub(super) handle: [u8; HANDLE_BYTES],
     pub(super) opened_at: Instant,
+    pub(super) viewing_generation: u64,
     operation: SpendNativeOperation,
     binding: Zeroizing<SealSpendBinding>,
     required: Vec<SignatureLocationV2>,
@@ -1006,7 +1008,6 @@ pub extern "C" fn seal_spend_camera_stopped(handle: SealNativeToken) -> SealNati
 
 fn validate_review(
     handle: SealNativeToken,
-    payload: &[u8],
 ) -> Result<(SealSpendBinding, Vec<u8>), SealNativeStatus> {
     let request = native_api::with_owner(|owner| {
         let now = Instant::now();
@@ -1038,25 +1039,23 @@ fn validate_review(
         };
         Ok(value.request)
     })??;
-    let result = vault_api::selected_material(payload).and_then(|material| match request {
-        SpendPreflightRequest::Legacy(request) => material
-            .into_private_review_context()
-            .map_err(|_| SealNativeStatus::SigningFailed)
-            .and_then(|context| {
-                request
-                    .validate(&context)
-                    .map_err(|_| SealNativeStatus::SigningFailed)
-            }),
-        SpendPreflightRequest::Context(request) => {
-            vault_api::paired_review_account_context(&material).and_then(|context| {
-                request
-                    .validate(&context)
-                    .map_err(|_| SealNativeStatus::SigningFailed)
-            })
+    let snapshot = match viewing_api::snapshot() {
+        Ok(snapshot) => snapshot,
+        Err(status) => {
+            let _ = native_api::with_owner(|owner| clear_exact_claim(owner, handle.bytes));
+            return Err(status);
         }
+    };
+    let result = match request {
+        SpendPreflightRequest::Legacy(request) => request
+            .validate(snapshot.identity.legacy_account())
+            .map_err(|_| SealNativeStatus::SigningFailed),
+        SpendPreflightRequest::Context(request) => request
+            .validate(snapshot.identity.paired_account())
+            .map_err(|_| SealNativeStatus::SigningFailed),
         SpendPreflightRequest::LinkedTex(_) => Err(SealNativeStatus::BindingMismatch),
         SpendPreflightRequest::TransparentOperation(_) => Err(SealNativeStatus::BindingMismatch),
-    });
+    };
     let validated = match result {
         Ok(value) => value,
         Err(status) => {
@@ -1072,7 +1071,11 @@ fn validate_review(
             return Err(status);
         }
     };
-    native_api::with_owner(|owner| {
+    viewing_api::with_publication_fence(snapshot.generation, |owner, current| {
+        if !current {
+            clear_exact_claim(owner, handle.bytes);
+            return Err(SealNativeStatus::ViewingStale);
+        }
         let now = Instant::now();
         if is_expired(&owner.state, now) {
             owner.state = SessionState::Idle;
@@ -1087,6 +1090,7 @@ fn validate_review(
         owner.state = SessionState::SpendReviewing(Box::new(SpendReviewSession {
             handle: handle.bytes,
             opened_at: now,
+            viewing_generation: snapshot.generation,
             request: validated,
         }));
         Ok(())
@@ -1094,22 +1098,9 @@ fn validate_review(
     Ok((binding, review_json))
 }
 
-/// # Safety
-/// `payload` must be the borrowed 80-byte protected record and is cleared by
-/// the native caller after return.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn seal_vault_spend_review(
-    handle: SealNativeToken,
-    payload: *const u8,
-    len: usize,
-) -> SealSpendReviewResult {
-    let result = catch_unwind(AssertUnwindSafe(|| {
-        if payload.is_null() || len != seal_core::native_vault::PAYLOAD_BYTES {
-            return Err(SealNativeStatus::InvalidInput);
-        }
-        validate_review(handle, unsafe { std::slice::from_raw_parts(payload, len) })
-    }))
-    .unwrap_or_else(|_| {
+pub extern "C" fn seal_vault_spend_review(handle: SealNativeToken) -> SealSpendReviewResult {
+    let result = catch_unwind(AssertUnwindSafe(|| validate_review(handle))).unwrap_or_else(|_| {
         let _ = native_api::with_owner(|owner| clear_exact_claim(owner, handle.bytes));
         Err(SealNativeStatus::Internal)
     });
@@ -1126,7 +1117,21 @@ pub unsafe extern "C" fn seal_vault_spend_review(
 #[unsafe(no_mangle)]
 pub extern "C" fn seal_spend_begin(binding: SealSpendBinding) -> SealNativeLeaseResult {
     let result = catch_unwind(AssertUnwindSafe(|| {
-        native_api::with_owner(|owner| {
+        let generation = native_api::with_owner(|owner| match &owner.state {
+            SessionState::SpendReviewing(value) if value.handle == binding.handle.bytes => {
+                Ok(value.viewing_generation)
+            }
+            _ => Err(SealNativeStatus::InvalidHandle),
+        })??;
+        viewing_api::with_publication_fence(generation, |owner, current| {
+            if !current {
+                if matches!(&owner.state, SessionState::SpendReviewing(value)
+                    if value.handle == binding.handle.bytes)
+                {
+                    owner.state = SessionState::Idle;
+                }
+                return Err(SealNativeStatus::ViewingStale);
+            }
             let now = Instant::now();
             if is_expired(&owner.state, now) {
                 owner.state = SessionState::Idle;
@@ -1164,6 +1169,7 @@ pub extern "C" fn seal_spend_begin(binding: SealSpendBinding) -> SealNativeLease
             owner.state = SessionState::SpendAuthorizing(Box::new(SpendAuthorizingSession {
                 handle: binding.handle.bytes,
                 opened_at: now,
+                viewing_generation: generation,
                 operation,
                 binding: Zeroizing::new(binding),
                 required,
@@ -1197,35 +1203,73 @@ fn finish_spend(
             });
         }
     };
-    let (handle, operation) = native_api::with_owner(|owner| {
-        let now = Instant::now();
-        if is_expired(&owner.state, now) {
-            owner.state = SessionState::Idle;
-            return Err(SealNativeStatus::Expired);
+    let generation = native_api::with_owner(|owner| match &owner.state {
+        SessionState::SpendAuthorizing(value) if value.operation.matches_lease(&lease.bytes) => {
+            Ok(value.viewing_generation)
         }
-        let SessionState::SpendAuthorizing(value) = &owner.state else {
-            return Err(SealNativeStatus::InvalidLease);
-        };
-        if !value.operation.matches_lease(&lease.bytes) {
-            return Err(SealNativeStatus::InvalidLease);
-        }
-        let SessionState::SpendAuthorizing(value) =
-            std::mem::replace(&mut owner.state, SessionState::Idle)
-        else {
-            unreachable!()
-        };
-        let value = *value;
-        let handle = value.handle;
-        owner.state = SessionState::SpendSigning(SpendSigningSession {
-            handle,
-            opened_at: now,
-            lease: Zeroizing::new(lease.bytes),
-            binding: value.binding,
-            required: value.required,
-            review_context_commitment: value.review_context_commitment,
-        });
-        Ok((handle, value.operation))
+        _ => Err(SealNativeStatus::InvalidLease),
     })??;
+    let snapshot = viewing_api::snapshot()
+        .map_err(|_| SealNativeStatus::ViewingStale)
+        .and_then(|snapshot| {
+            if snapshot.generation == generation {
+                Ok(snapshot)
+            } else {
+                Err(SealNativeStatus::ViewingStale)
+            }
+        });
+    let snapshot = match snapshot {
+        Ok(snapshot) => snapshot,
+        Err(status) => {
+            let _ = native_api::with_owner(|owner| abort_authorizing_lease(owner, lease));
+            return Err(status);
+        }
+    };
+    let fresh_identity = match material.process_viewing_identity() {
+        Ok(identity) => identity,
+        Err(_) => {
+            let _ = native_api::with_owner(|owner| abort_authorizing_lease(owner, lease));
+            return Err(SealNativeStatus::SigningFailed);
+        }
+    };
+    if !snapshot.identity.matches(&fresh_identity) {
+        let _ = native_api::with_owner(|owner| abort_authorizing_lease(owner, lease));
+        return Err(SealNativeStatus::BindingMismatch);
+    }
+    let (handle, operation) =
+        viewing_api::with_publication_fence(generation, |owner, current| {
+            if !current {
+                let _ = abort_authorizing_lease(owner, lease);
+                return Err(SealNativeStatus::ViewingStale);
+            }
+            let now = Instant::now();
+            if is_expired(&owner.state, now) {
+                owner.state = SessionState::Idle;
+                return Err(SealNativeStatus::Expired);
+            }
+            let SessionState::SpendAuthorizing(value) = &owner.state else {
+                return Err(SealNativeStatus::InvalidLease);
+            };
+            if !value.operation.matches_lease(&lease.bytes) {
+                return Err(SealNativeStatus::InvalidLease);
+            }
+            let SessionState::SpendAuthorizing(value) =
+                std::mem::replace(&mut owner.state, SessionState::Idle)
+            else {
+                unreachable!()
+            };
+            let value = *value;
+            let handle = value.handle;
+            owner.state = SessionState::SpendSigning(SpendSigningSession {
+                handle,
+                opened_at: now,
+                lease: Zeroizing::new(lease.bytes),
+                binding: value.binding,
+                required: value.required,
+                review_context_commitment: value.review_context_commitment,
+            });
+            Ok((handle, value.operation))
+        })??;
     let encoded = match operation {
         SpendNativeOperation::Legacy(operation) => material
             .finish_spend(operation, &lease.bytes)
@@ -1243,13 +1287,20 @@ fn finish_spend(
     });
     let response = match encoded {
         Ok(value) if !value.is_empty() && value.len() <= MAX_OUTPUT_BYTES => value,
-        Ok(_) => return Err(SealNativeStatus::ResponseLimit),
+        Ok(_) => {
+            let _ = native_api::with_owner(|owner| clear_exact_claim(owner, handle));
+            return Err(SealNativeStatus::ResponseLimit);
+        }
         Err(status) => {
             let _ = native_api::with_owner(|owner| clear_exact_claim(owner, handle));
             return Err(status);
         }
     };
-    native_api::with_owner(|owner| {
+    viewing_api::with_publication_fence(generation, |owner, current| {
+        if !current {
+            clear_exact_claim(owner, handle);
+            return Err(SealNativeStatus::ViewingStale);
+        }
         let now = Instant::now();
         if is_expired(&owner.state, now) {
             owner.state = SessionState::Idle;
@@ -1520,6 +1571,53 @@ mod tests {
         request
     }
 
+    fn scan_and_review_with_installed_viewing(payload: &[u8]) -> SealSpendReviewResult {
+        crate::install_viewing_for_test(payload);
+        let begun = seal_spend_scan_begin();
+        let mut scanned = SealNativeStatus::Pending;
+        for fragment in encode_ur_fragments(&Message::SigningRequest(request())).unwrap() {
+            scanned = unsafe {
+                seal_spend_scan_frame(begun.handle, fragment.as_ptr(), fragment.len()).status
+            };
+        }
+        assert_eq!(scanned, SealNativeStatus::Ok);
+        assert_eq!(
+            seal_spend_camera_stopped(begun.handle),
+            SealNativeStatus::Ok
+        );
+        let reviewed = seal_vault_spend_review(begun.handle);
+        assert_eq!(reviewed.status, SealNativeStatus::Ok);
+        reviewed
+    }
+
+    #[test]
+    fn real_viewing_generation_is_required_at_approval_and_finish() {
+        let _process_owner = lock_process_owner_for_test();
+        let payload = vault_material().protected_payload().unwrap();
+
+        let reviewed = scan_and_review_with_installed_viewing(payload.as_slice());
+        assert_eq!(seal_viewing_invalidate(), SealNativeStatus::Ok);
+        assert_eq!(
+            seal_spend_begin(reviewed.binding).status,
+            SealNativeStatus::ViewingStale
+        );
+        unsafe { seal_mobile_free(reviewed.review_json) };
+
+        crate::install_viewing_for_test(payload.as_slice());
+        let reviewed = scan_and_review_with_installed_viewing(payload.as_slice());
+        let approved = seal_spend_begin(reviewed.binding);
+        assert_eq!(approved.status, SealNativeStatus::Ok);
+        unsafe { seal_mobile_free(reviewed.review_json) };
+        assert_eq!(seal_viewing_invalidate(), SealNativeStatus::Ok);
+        let finished =
+            unsafe { seal_vault_spend_finish(approved.lease, payload.as_ptr(), payload.len()) };
+        assert_eq!(finished.status, SealNativeStatus::ViewingStale);
+        assert_eq!(
+            seal_spend_status(approved.lease),
+            SealNativeStatus::InvalidLease
+        );
+    }
+
     #[test]
     fn transparent_operation_typed_resource_errors_map_without_string_matching() {
         use seal_core::{spend_v2::SpendError, transparent_operation::OperationError};
@@ -1693,8 +1791,8 @@ mod tests {
             seal_spend_camera_stopped(begun.handle),
             SealNativeStatus::Ok
         );
-        let reviewed =
-            unsafe { seal_vault_spend_review(begun.handle, payload.as_ptr(), payload.len()) };
+        crate::install_viewing_for_test(payload.as_slice());
+        let reviewed = seal_vault_spend_review(begun.handle);
         assert_eq!(reviewed.status, SealNativeStatus::Ok);
         let review_json = unsafe {
             std::slice::from_raw_parts(reviewed.review_json.data, reviewed.review_json.len).to_vec()
@@ -1755,14 +1853,14 @@ mod tests {
         };
         let (account, extension) = vault_material().into_linked_tex_review_context().unwrap();
         assert!(matches!(
-            owner.scan_begin_linked_tex(account, extension, now),
+            owner.scan_begin_linked_tex(account, extension, 0, now),
             Err(StableError::SessionPending)
         ));
         assert_eq!(owner.active_handle(), Some(handle));
         owner.cancel_handle(handle, now).unwrap();
         let (account, extension) = vault_material().into_linked_tex_review_context().unwrap();
         let linked = owner
-            .scan_begin_linked_tex(account, extension, now)
+            .scan_begin_linked_tex(account, extension, 0, now)
             .unwrap();
         assert!(matches!(owner.state, SessionState::Scanning(_)));
         assert!(matches!(
@@ -1918,8 +2016,8 @@ mod tests {
             SealNativeStatus::Ok
         );
         assert_eq!(seal_spend_phase(begun.handle).phase, 3);
-        let reviewed =
-            unsafe { seal_vault_spend_review(begun.handle, payload.as_ptr(), payload.len()) };
+        crate::install_viewing_for_test(payload.as_slice());
+        let reviewed = seal_vault_spend_review(begun.handle);
         assert_eq!(reviewed.status, SealNativeStatus::Ok);
         assert_eq!(seal_spend_phase(begun.handle).phase, 5);
         assert!(!reviewed.review_json.data.is_null());
@@ -2030,6 +2128,7 @@ mod tests {
             native_api::with_owner(|owner| owner.state = SessionState::Idle).unwrap();
             let material = vault_material();
             let payload = material.protected_payload().unwrap();
+            crate::install_viewing_for_test(payload.as_slice());
             let pczt = std::fs::read(root.join(name).join("signer.pczt")).unwrap();
             let request = context_request_for_pczt(pczt);
             let begun = seal_spend_scan_begin();
@@ -2045,8 +2144,7 @@ mod tests {
                 seal_spend_camera_stopped(begun.handle),
                 SealNativeStatus::Ok
             );
-            let reviewed =
-                unsafe { seal_vault_spend_review(begun.handle, payload.as_ptr(), payload.len()) };
+            let reviewed = seal_vault_spend_review(begun.handle);
             assert_eq!(reviewed.status, SealNativeStatus::SigningFailed, "{name}");
             native_api::with_owner(|owner| {
                 assert!(matches!(owner.state, SessionState::Idle), "{name}")
@@ -2060,6 +2158,7 @@ mod tests {
         let _process_owner = lock_process_owner_for_test();
         let material = vault_material();
         let payload = material.protected_payload().unwrap();
+        crate::install_viewing_for_test(payload.as_slice());
         let valid = context_request_for_pczt(request().into_pczt());
         let substituted = ContextSigningRequest::new(
             valid.request_id,
@@ -2077,8 +2176,7 @@ mod tests {
             seal_spend_camera_stopped(begun.handle),
             SealNativeStatus::Ok
         );
-        let rejected =
-            unsafe { seal_vault_spend_review(begun.handle, payload.as_ptr(), payload.len()) };
+        let rejected = seal_vault_spend_review(begun.handle);
         assert_eq!(rejected.status, SealNativeStatus::SigningFailed);
 
         let other_network = match SIGNER_NETWORK {
@@ -2115,8 +2213,8 @@ mod tests {
             seal_spend_camera_stopped(begun.handle),
             SealNativeStatus::Ok
         );
-        let reviewed =
-            unsafe { seal_vault_spend_review(begun.handle, payload.as_ptr(), payload.len()) };
+        crate::install_viewing_for_test(payload.as_slice());
+        let reviewed = seal_vault_spend_review(begun.handle);
         assert_eq!(reviewed.status, SealNativeStatus::Ok);
         unsafe { seal_mobile_free(reviewed.review_json) };
         let approved = seal_spend_begin(reviewed.binding);
@@ -2138,7 +2236,7 @@ mod tests {
                 foreign_payload.len(),
             )
         };
-        assert_eq!(rejected.status, SealNativeStatus::SigningFailed);
+        assert_eq!(rejected.status, SealNativeStatus::BindingMismatch);
         assert_eq!(
             seal_spend_status(approved.lease),
             SealNativeStatus::InvalidLease

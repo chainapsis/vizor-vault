@@ -213,25 +213,18 @@ void main() {
             boundaryKey: boundary,
           );
           final android = platform == TargetPlatform.android;
-          expect(
-            find.text(
-              android
-                  ? 'Fingerprint or face unlock didn’t work'
-                  : 'Face ID or Touch ID didn’t work',
-            ),
-            findsOneWidget,
-          );
+          expect(find.text('Unlocking didn’t finish'), findsOneWidget);
           expect(
             find.textContaining(
-              android ? 'Face ID' : 'Fingerprint or face unlock',
+              android ? 'passcode' : 'PIN, pattern or password',
             ),
             findsNothing,
           );
           expect(
             find.textContaining(
               android
-                  ? 'You can use your PIN, pattern or password'
-                  : 'You can use your device passcode',
+                  ? 'enter your phone’s PIN, pattern or password'
+                  : 'enter your phone’s passcode',
             ),
             findsOneWidget,
           );
@@ -270,12 +263,12 @@ void main() {
           for (final title
               in android
                   ? const [
-                      'Fingerprint or face unlock is locked',
+                      'Screen lock is temporarily locked',
                       'Screen lock was turned off',
                       'I forgot this phone’s screen lock',
                     ]
                   : const [
-                      'Face ID or passcode is locked',
+                      'The phone’s passcode is temporarily locked',
                       'The phone’s passcode was turned off',
                       'I forgot this phone’s passcode',
                     ]) {
@@ -296,7 +289,7 @@ void main() {
 final _lockedInventory = VaultInventory.fromNative({
   'version': 1,
   'state': 'locked',
-  'profile': 'ios-keychain-user-presence',
+  'profile': 'ios-keychain-device-passcode',
   'recoveryEligible': true,
 });
 

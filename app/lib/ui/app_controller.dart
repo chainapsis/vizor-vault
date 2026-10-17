@@ -123,6 +123,7 @@ class AppController extends ChangeNotifier {
     CameraService? requestCameraService,
     AddressService? addressService,
     CameraService? addressCameraService,
+    CredentialHandoffEvents? credentialHandoffEvents,
     Future<void> Function()? waitForHiddenFrame,
     Duration Function()? accountNow,
     AppStage initialStage = AppStage.loading,
@@ -160,6 +161,10 @@ class AppController extends ChangeNotifier {
         unawaited(closeAccountReveal());
       }
     });
+    _credentialSubscription =
+        (credentialHandoffEvents ?? PlatformPrivacyEvents.instance)
+            .credentialHandoffs
+            .listen(_acceptCredentialHandoff);
   }
 
   final SealController signer;
@@ -181,6 +186,12 @@ class AppController extends ChangeNotifier {
   static const _setupCompletedMessage =
       'Vault setup completed. Keep your recovery backup safe.';
   StreamSubscription<String>? _privacySubscription;
+  StreamSubscription<CredentialHandoffEvent>? _credentialSubscription;
+  String? _entryCredentialToken;
+  int? _entryCredentialEpoch;
+  int? _entryCredentialUsedEpoch;
+  bool _entryCredentialCompleted = false;
+  Timer? _entryCredentialTimer;
   AppStage stage;
   AppSection section = AppSection.home;
   VaultInventory? inventory;
@@ -189,9 +200,95 @@ class AppController extends ChangeNotifier {
   bool get requiresInventoryAuthentication => _inventoryRequiresAuthentication;
   int? _inventoryAuthenticationEpoch;
   bool get _inventoryAuthenticating => _inventoryAuthenticationEpoch != null;
-  // Public metadata only; every protected key operation still authenticates
-  // through its own native owner and fresh access-control context.
-  bool _verifiedIOSInventorySession = false;
+  // Controls the initial UI attempt only. Native process state decides whether
+  // viewing is ready; this flag grants no signing or key-access authority.
+  bool _coldEntryAttempted = false;
+
+  bool get _ownsEntryCredentialHandoff =>
+      _entryCredentialToken != null &&
+      _entryCredentialEpoch == _inventoryAuthenticationEpoch &&
+      _entryCredentialEpoch == _inventoryEpoch;
+
+  bool get _hasEntryCredentialHandoff =>
+      _ownsEntryCredentialHandoff && !_entryCredentialCompleted;
+
+  void _clearEntryCredentialHandoff() {
+    _entryCredentialTimer?.cancel();
+    _entryCredentialTimer = null;
+    _entryCredentialToken = null;
+    _entryCredentialEpoch = null;
+    _entryCredentialCompleted = false;
+  }
+
+  void _revokeEntryCredentialHandoff() {
+    final current = _ownsEntryCredentialHandoff;
+    _clearEntryCredentialHandoff();
+    if (current) {
+      ++_inventoryEpoch;
+      _inventoryAuthenticationEpoch = null;
+      inventoryBusy = false;
+    }
+  }
+
+  void _acceptCredentialHandoff(CredentialHandoffEvent event) {
+    if (_disposed) return;
+    if (event.begin && !_active) return;
+    if (event.purpose == CredentialHandoffPurpose.signing) {
+      if (stage != AppStage.requestReview) return;
+      final id = event.id!;
+      if (event.begin) {
+        if (requests.beginCredentialHandoff(
+          id,
+          event.token,
+          event.remainingMs!,
+        )) {
+          event.accept();
+        }
+      } else if (requests.endCredentialHandoff(
+        id,
+        event.token,
+        revoked: event.revoked,
+      )) {
+        event.accept();
+        if (event.revoked) unawaited(closeRequestReview());
+      }
+      return;
+    }
+    if (event.begin) {
+      if (!_active ||
+          !inventoryBusy ||
+          _inventoryAuthenticationEpoch == null ||
+          _inventoryAuthenticationEpoch != _inventoryEpoch ||
+          _entryCredentialUsedEpoch == _inventoryAuthenticationEpoch ||
+          _entryCredentialToken != null) {
+        return;
+      }
+      _entryCredentialToken = event.token;
+      _entryCredentialEpoch = _inventoryAuthenticationEpoch;
+      _entryCredentialUsedEpoch = _inventoryAuthenticationEpoch;
+      _entryCredentialCompleted = false;
+      _entryCredentialTimer = Timer(
+        Duration(milliseconds: event.remainingMs!),
+        () {
+          if (_entryCredentialToken == event.token) {
+            _revokeEntryCredentialHandoff();
+          }
+        },
+      );
+      event.accept();
+    } else if (_entryCredentialToken == event.token &&
+        (event.revoked || !_entryCredentialCompleted)) {
+      if (event.revoked) {
+        _revokeEntryCredentialHandoff();
+      } else {
+        // Flutter's resumed notification can follow native END. Keep the
+        // original timer through that tail, without granting another pause.
+        _entryCredentialCompleted = true;
+      }
+      event.accept();
+    }
+  }
+
   bool _networkVerified = false;
   RecoveryProfile? selectedProfile;
   String? recoveryMessage;
@@ -307,9 +404,13 @@ class AppController extends ChangeNotifier {
       return const VaultProblem.observation(VaultProblemKind.networkMismatch);
     }
     final inspectionCode = _inventoryFailure ?? inventory?.inspectionCode;
+    if (inspectionCode == VaultInspectionCode.iosLegacyProtection) {
+      return const VaultProblem.legacyProtection();
+    }
     if (_inventoryRequiresAuthentication &&
         const {
           VaultInspectionCode.iosInteractionRequired,
+          VaultInspectionCode.entryAuthenticationRequired,
           VaultInspectionCode.inspectionCancelled,
           VaultInspectionCode.inspectionDenied,
           VaultInspectionCode.inspectionExpired,
@@ -360,7 +461,6 @@ class AppController extends ChangeNotifier {
         _setupCleanupFault ||
         requests.hasCleanupFault ||
         addresses.hasCleanupFault) {
-      _verifiedIOSInventorySession = false;
       ++_inventoryEpoch;
       _invalidateAccountName();
       inventoryBusy = false;
@@ -516,15 +616,11 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> _refreshSessionInventory() =>
-      _refreshInventory(authenticate: false, reuseVerifiedSession: true);
+      _refreshInventory(authenticate: false);
 
-  Future<void> inspectStorage() =>
-      _refreshInventory(authenticate: _inventoryRequiresAuthentication);
+  Future<void> inspectStorage() => _refreshInventory(authenticate: true);
 
-  Future<void> _refreshInventory({
-    required bool authenticate,
-    bool reuseVerifiedSession = false,
-  }) async {
+  Future<void> _refreshInventory({required bool authenticate}) async {
     if (_disposed ||
         !_active ||
         inventoryBusy ||
@@ -544,42 +640,20 @@ class AppController extends ChangeNotifier {
         addresses.hasCleanupFault) {
       return;
     }
-    await _readInventory(
-      authenticate: authenticate,
-      reuseVerifiedSession: reuseVerifiedSession,
-    );
+    await _readInventory(authenticate: authenticate);
   }
 
-  Future<bool> _readInventory({
-    bool authenticate = false,
-    bool reuseVerifiedSession = false,
-  }) async {
-    if (!authenticate &&
-        reuseVerifiedSession &&
-        _active &&
-        !_disposed &&
-        _verifiedIOSInventorySession &&
-        !_establishedInventoryFault &&
-        !_inventoryRequiresAuthentication &&
-        hasLockedVault &&
-        inventory?.profile == RecoveryProfile.iosKeychain.wireId) {
-      if (stage == AppStage.loading) {
-        stage = AppStage.shell;
-        _returnToPreviewAfterInventory = false;
-      }
-      if (!_accountNameAvailable && stage == AppStage.shell) {
-        await _loadPresentationForVerifiedVault();
-      }
-      notifyListeners();
-      return true;
-    }
-    _verifiedIOSInventorySession = false;
+  Future<bool> _readInventory({bool authenticate = false}) async {
     _invalidateAccountName();
     final epoch = ++_inventoryEpoch;
     final routeOnLoad =
         stage == AppStage.loading || stage == AppStage.storageBlocked;
     inventoryBusy = true;
-    if (authenticate) _inventoryAuthenticationEpoch = epoch;
+    var entryRequested = authenticate;
+    if (entryRequested) {
+      _coldEntryAttempted = true;
+      _inventoryAuthenticationEpoch = epoch;
+    }
     notifyListeners();
     VaultInventory? observed;
     VaultInspectionCode? failureCode;
@@ -588,21 +662,46 @@ class AppController extends ChangeNotifier {
         await _vault.verifyNetwork();
         _networkVerified = true;
       }
-      observed = await (authenticate ? _vault.inspect() : _vault.inventory());
+      if (authenticate) {
+        observed = await _vault.inspect();
+      } else {
+        try {
+          observed = await _vault.inventory();
+        } on NativeFailure catch (failure) {
+          if (failure.code != 'vault_authentication_required' ||
+              _disposed ||
+              !_active ||
+              epoch != _inventoryEpoch ||
+              _coldEntryAttempted ||
+              stage != AppStage.loading ||
+              _expectedCreatedProfile != null ||
+              _establishedProfile != null) {
+            rethrow;
+          }
+          // Only the first cold entry attempts automatically. A cancelled
+          // attempt requires the user's explicit Unlock vault retry.
+          _coldEntryAttempted = true;
+          entryRequested = true;
+          _inventoryAuthenticationEpoch = epoch;
+          notifyListeners();
+          observed = await _vault.inspect();
+        }
+      }
     } on NativeFailure catch (failure) {
       failureCode = VaultInspectionCode.fromFailure(failure.code);
     } catch (_) {
       failureCode = VaultInspectionCode.channelUnavailable;
     }
-    if (authenticate && !_disposed && !_active) {
+    if (entryRequested && !_disposed && !_active) {
       _resume ??= Completer<void>();
       await _resume!.future;
     }
-    if (authenticate && _inventoryAuthenticationEpoch == epoch) {
+    if (entryRequested && _inventoryAuthenticationEpoch == epoch) {
+      _clearEntryCredentialHandoff();
       _inventoryAuthenticationEpoch = null;
     }
     if (_disposed || !_active || epoch != _inventoryEpoch) {
-      if (authenticate && !_disposed && _active && !inventoryBusy) {
+      if (entryRequested && !_disposed && _active && !inventoryBusy) {
         unawaited(refreshInventory());
       }
       return false;
@@ -610,8 +709,14 @@ class AppController extends ChangeNotifier {
     inventoryBusy = false;
     inventory = observed;
     _inventoryFailure = failureCode;
-    if (observed?.inspectionCode ==
-        VaultInspectionCode.iosInteractionRequired) {
+    if (const {
+          VaultInspectionCode.entryAuthenticationRequired,
+          VaultInspectionCode.inspectionCancelled,
+          VaultInspectionCode.inspectionDenied,
+          VaultInspectionCode.inspectionExpired,
+        }.contains(failureCode) ||
+        observed?.inspectionCode ==
+            VaultInspectionCode.iosInteractionRequired) {
       _inventoryRequiresAuthentication = true;
     } else if (observed != null && observed.state != VaultState.unavailable) {
       _inventoryRequiresAuthentication = false;
@@ -666,10 +771,6 @@ class AppController extends ChangeNotifier {
       _establishedProfile = observed!.profile;
       if (_establishedInventoryFault) recoveryMessage = null;
       _establishedInventoryFault = false;
-      _verifiedIOSInventorySession =
-          observed.profile == RecoveryProfile.iosKeychain.wireId &&
-          !requests.hasCleanupFault &&
-          !addresses.hasCleanupFault;
     }
     if (hasLockedVault && stage == AppStage.shell) {
       await _loadPresentationForVerifiedVault();
@@ -743,7 +844,6 @@ class AppController extends ChangeNotifier {
     _newPrivateRoute();
     _invalidateAccountName();
     final profile = selectedProfile!;
-    _verifiedIOSInventorySession = false;
     recoveryBusy = true;
     recoveryMessage = null;
     notifyListeners();
@@ -876,9 +976,7 @@ class AppController extends ChangeNotifier {
             _resume ??= Completer<void>();
             await _resume!.future;
           }
-          if (_disposed ||
-              epoch != _phraseEpoch ||
-              await _readInventory(reuseVerifiedSession: true)) {
+          if (_disposed || epoch != _phraseEpoch || await _readInventory()) {
             break;
           }
         }
@@ -1005,9 +1103,10 @@ class AppController extends ChangeNotifier {
       AppLifecycleState.paused,
       AppLifecycleState.detached,
     }.contains(state)) {
-      _verifiedIOSInventorySession = false;
       _invalidateAccountName();
-      if (_inventoryAuthenticating) {
+      if (_inventoryAuthenticating &&
+          (state == AppLifecycleState.detached ||
+              !_hasEntryCredentialHandoff)) {
         ++_inventoryEpoch;
         inventoryBusy = false;
       }
@@ -1018,7 +1117,8 @@ class AppController extends ChangeNotifier {
           AppLifecycleState.paused,
           AppLifecycleState.detached,
         }.contains(state) &&
-        stage == AppStage.requestReview) {
+        stage == AppStage.requestReview &&
+        !requests.hasCredentialHandoff) {
       unawaited(closeRequestReview());
     }
   }
@@ -1311,7 +1411,6 @@ class AppController extends ChangeNotifier {
       return attempt.task ?? Future<void>.value();
     }
     if (!canLaunchRetirement) return Future<void>.value();
-    _verifiedIOSInventorySession = false;
     final attempt = _RetirementAttempt(newPrivateOperationId());
     _retirementAttempt = attempt;
     final task = _awaitRetirement(attempt);
@@ -1712,6 +1811,8 @@ class AppController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _clearEntryCredentialHandoff();
+    unawaited(_credentialSubscription?.cancel());
     ++_navigationEpoch;
     ++_inventoryEpoch;
     _invalidateAccountName();

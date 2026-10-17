@@ -179,7 +179,7 @@ class _RequestScreenState extends State<RequestScreen> {
       const SizedBox(height: 24),
       const Align(
         alignment: Alignment.centerLeft,
-        child: Icon(Icons.fingerprint, size: 40),
+        child: Icon(Icons.lock_outline, size: 40),
       ),
       const SizedBox(height: 24),
       Text(
@@ -378,8 +378,7 @@ class _RequestScreenState extends State<RequestScreen> {
                         ],
                         Text(switch (controller.phase) {
                           RequestPhase.permission => 'Allow camera access',
-                          RequestPhase.authenticating =>
-                            'Unlock account review',
+                          RequestPhase.authenticating => 'Opening camera…',
                           RequestPhase.closing => 'Closing private request',
                           RequestPhase.blocked => 'Request access is blocked',
                           _ => 'Review before you sign',
@@ -387,7 +386,7 @@ class _RequestScreenState extends State<RequestScreen> {
                         const SizedBox(height: 12),
                         Text(
                           controller.phase == RequestPhase.authenticating
-                              ? 'Confirm the native authentication prompt to open this account. This does not sign a transaction.'
+                              ? 'The camera is opening to scan your request.'
                               : 'Create the payment in your wallet app, then scan its request QR here. Check the full recipient, amount and fee on this phone.',
                         ),
                         const SizedBox(height: 24),
@@ -1142,11 +1141,12 @@ class _ReturnedStatus extends StatelessWidget {
           'The request could not be opened',
           'Keep your recovery backup and retry while active.',
         ),
-    'Signed response unavailable. Check your wallet app before starting a new request.': (
-      Icons.error_outline,
-      'Signed response unavailable',
-      'Check your wallet app before starting a new request.',
-    ),
+    'Signed response unavailable. Check your wallet app before starting a new request.':
+        (
+          Icons.error_outline,
+          'Signed response unavailable',
+          'Check your wallet app before starting a new request.',
+        ),
     'Camera permission is required. Allow it in settings and retry.': (
       Icons.no_photography_outlined,
       'Camera permission is required',

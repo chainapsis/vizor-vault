@@ -109,10 +109,10 @@ internal object CapabilityClassifier {
         authentication: AuthenticationAvailability,
         probe: RawKeyProbe?,
     ): ProfileResult {
-        if (!authentication.combined) {
+        if (!authentication.deviceCredential) {
             return unsupportedProfile(
                 id = id,
-                reason = "Strong biometric or device credential authentication is unavailable.",
+                reason = "Device credential authentication is unavailable.",
             )
         }
         if (probe == null) {

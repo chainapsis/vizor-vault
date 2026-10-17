@@ -23,22 +23,29 @@ void main() {
   late RecordingSharedSpendService request;
   late RecordingAddressService address;
   late AppController app;
+  late bool viewingReady;
+
+  VaultInventory lockedInventory() => VaultInventory.fromNative({
+    'version': 1,
+    'state': 'locked',
+    'profile': 'ios-keychain-device-passcode',
+    'recoveryEligible': true,
+  });
 
   setUp(() {
     signer = SealController(CustodyObservationNative());
     vault = MemoryVaultService();
-    vault.onInventory = () async => VaultInventory.fromNative({
-      'version': 1,
-      'state': 'unavailable',
-      'recoveryEligible': false,
-      'inspectionCode': 'IOS-K03',
-    });
-    vault.onInspect = () async => VaultInventory.fromNative({
-      'version': 1,
-      'state': 'locked',
-      'profile': 'ios-keychain-user-presence',
-      'recoveryEligible': true,
-    });
+    viewingReady = false;
+    vault.onInventory = () async {
+      if (!viewingReady) {
+        throw const NativeFailure('vault_authentication_required');
+      }
+      return lockedInventory();
+    };
+    vault.onInspect = () async {
+      viewingReady = true;
+      return lockedInventory();
+    };
     account = RecordingAccountService();
     phrase = RecordingPhraseService();
     request = RecordingSharedSpendService()..installChannel();
@@ -67,14 +74,12 @@ void main() {
 
   Future<void> unlock() async {
     await app.refreshInventory();
-    expect(app.stage, AppStage.storageBlocked);
-    expect(app.hasLockedVault, isFalse);
-    await app.inspectStorage();
     expect(app.stage, AppStage.shell);
     expect(app.hasLockedVault, isTrue);
+    expect(vault.authenticatedInspections, 1);
   }
 
-  test('returning from basic routes reuses verified public metadata', () async {
+  test('cold entry authenticates once and routes use metadata only', () async {
     await unlock();
     app.openAccountReveal();
     await app.closeAccountReveal();
@@ -91,7 +96,7 @@ void main() {
     app.openRecoveryGuide();
     await app.closeRecoveryGuide();
     expect(app.stage, AppStage.shell);
-    expect(vault.inspections, 1);
+    expect(vault.inspections, 6);
     expect(vault.authenticatedInspections, 1);
     expect(account.reveals, isEmpty);
     expect(phrase.launches, isEmpty);
@@ -118,52 +123,124 @@ void main() {
       expect(app.phraseMessage, contains('denied'));
       await app.closePhraseView();
       expect(app.stage, AppStage.shell);
-      expect(vault.inspections, 1);
+      expect(vault.inspections, 4);
       expect(vault.authenticatedInspections, 1);
     },
   );
 
-  test(
-    'temporary inactivity preserves metadata but actual background clears it',
-    () async {
-      await unlock();
+  test('a ready native process opens without another protected read', () async {
+    viewingReady = true;
+    await app.refreshInventory();
+    expect(app.stage, AppStage.shell);
+    expect(vault.inspections, 1);
+    expect(vault.authenticatedInspections, 0);
+  });
+
+  for (final failure in ['vault_cancelled', 'vault_denied', 'vault_expired']) {
+    test('cold $failure requires an explicit retry after resume', () async {
+      vault.onInspect = () async => throw NativeFailure(failure);
+      await app.refreshInventory();
+      expect(app.stage, AppStage.storageBlocked);
+      expect(app.storageProblem.title, 'Vault locked');
+      expect(vault.authenticatedInspections, 1);
+
       app.onLifecycle(AppLifecycleState.inactive);
-      app.onLifecycle(AppLifecycleState.resumed);
-      await Future<void>.delayed(Duration.zero);
-      expect(app.stage, AppStage.shell);
-      expect(vault.inspections, 1);
       app.onLifecycle(AppLifecycleState.hidden);
       app.onLifecycle(AppLifecycleState.paused);
       app.onLifecycle(AppLifecycleState.resumed);
       await Future<void>.delayed(Duration.zero);
-      expect(vault.inspections, 2);
       expect(app.stage, AppStage.storageBlocked);
-      expect(app.hasLockedVault, isFalse);
-      expect(app.storageProblem.title, 'Vault locked');
+      expect(vault.authenticatedInspections, 1);
+
+      vault.onInspect = () async {
+        viewingReady = true;
+        return lockedInventory();
+      };
       await app.inspectStorage();
       expect(app.stage, AppStage.shell);
       expect(vault.authenticatedInspections, 2);
+    });
+  }
+
+  test('cold prompt completion stays covered until the host resumes', () async {
+    final result = Completer<VaultInventory>();
+    vault.onInspect = () => result.future;
+    final entry = app.refreshInventory();
+    await Future<void>.delayed(Duration.zero);
+    expect(vault.authenticatedInspections, 1);
+    app.onLifecycle(AppLifecycleState.inactive);
+    viewingReady = true;
+    result.complete(lockedInventory());
+    await Future<void>.delayed(Duration.zero);
+    expect(app.stage, AppStage.loading);
+    expect(app.hasLockedVault, isFalse);
+    app.onLifecycle(AppLifecycleState.resumed);
+    await entry;
+    expect(app.stage, AppStage.shell);
+    expect(vault.authenticatedInspections, 1);
+  });
+
+  test(
+    'a late cold inventory cannot start protected access in the background',
+    () async {
+      final metadata = Completer<VaultInventory>();
+      vault.onInventory = () => metadata.future;
+      final entry = app.refreshInventory();
+      await Future<void>.delayed(Duration.zero);
+      app.onLifecycle(AppLifecycleState.hidden);
+      metadata.completeError(
+        const NativeFailure('vault_authentication_required'),
+      );
+      await entry;
+      expect(vault.authenticatedInspections, 0);
+      expect(app.hasLockedVault, isFalse);
     },
   );
 
   test(
-    'an explicit inspection checks again instead of using the session',
+    'an established context never triggers automatic bootstrap again',
     () async {
       await unlock();
-      vault.onInventory = () async => VaultInventory.fromNative({
-        'version': 1,
-        'state': 'missing',
-        'recoveryEligible': false,
-        'inspectionCode': 'IOS-K01',
-      });
-      await app.inspectStorage();
-      expect(vault.inspections, 2);
+      viewingReady = false;
+      await app.refreshInventory();
       expect(app.stage, AppStage.storageBlocked);
       expect(app.hasLockedVault, isFalse);
-      await app.openRequestReview();
-      expect(app.stage, AppStage.storageBlocked);
+      expect(vault.authenticatedInspections, 1);
     },
   );
+
+  test('native viewing readiness survives inactivity and background without authentication', () async {
+    await unlock();
+    app.onLifecycle(AppLifecycleState.inactive);
+    app.onLifecycle(AppLifecycleState.resumed);
+    await Future<void>.delayed(Duration.zero);
+    expect(app.stage, AppStage.shell);
+    expect(vault.inspections, 2);
+    app.onLifecycle(AppLifecycleState.hidden);
+    app.onLifecycle(AppLifecycleState.paused);
+    app.onLifecycle(AppLifecycleState.resumed);
+    await Future<void>.delayed(Duration.zero);
+    expect(vault.inspections, 3);
+    expect(app.stage, AppStage.shell);
+    expect(app.hasLockedVault, isTrue);
+    expect(vault.authenticatedInspections, 1);
+  });
+
+  test('an explicit inspection cannot conceal a newly missing vault', () async {
+    await unlock();
+    vault.onInspect = () async => VaultInventory.fromNative({
+      'version': 1,
+      'state': 'missing',
+      'recoveryEligible': false,
+      'inspectionCode': 'IOS-K01',
+    });
+    await app.inspectStorage();
+    expect(vault.authenticatedInspections, 2);
+    expect(app.stage, AppStage.storageBlocked);
+    expect(app.hasLockedVault, isFalse);
+    await app.openRequestReview();
+    expect(app.stage, AppStage.storageBlocked);
+  });
 
   test(
     'a protected custody fault cannot be cleared by cached or fresh metadata',
@@ -219,7 +296,7 @@ void main() {
         request.acknowledgements.map((entry) => entry.displayId),
         everyElement(isNull),
       );
-      expect(vault.inspections, 1);
+      expect(vault.inspections, 2);
       expect(vault.authenticatedInspections, 1);
     },
   );

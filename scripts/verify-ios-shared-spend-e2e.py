@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Verify the isolated iOS app's native-owned shared-spend-v2 flow."""
 import argparse
+import base64
 import hashlib
 import json
 from pathlib import Path
@@ -13,6 +14,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = "com.chainapsis.seal.e2e"
+TESTNET_DEFINE = base64.b64encode(b"SEAL_SIGNER_NETWORK=testnet").decode("ascii")
 REQUIRED_TEST = "AppFlowUITests/testSharedSpendV2SigningFlow()"
 TEST_SELECTOR = "RunnerAppUITests/" + REQUIRED_TEST.removesuffix("()")
 HEX_FIELDS = {
@@ -54,6 +56,30 @@ def source_identity():
         ROOT / "scripts/decode-qr-raster.swift",
     ]
     return hashes(set(files), ROOT)
+
+
+def build_command(simulator, build):
+    return [
+        "xcodebuild", "-workspace", "app/ios/Runner.xcworkspace", "-scheme", "RunnerAppE2E",
+        "-configuration", "Debug", "-sdk", "iphonesimulator",
+        "-destination", f"platform=iOS Simulator,id={simulator}",
+        "-derivedDataPath", build, "CODE_SIGNING_ALLOWED=NO",
+        "SEAL_APP_TEST_CONDITIONS=SEAL_APP_E2E", f"SEAL_APP_BUNDLE_IDENTIFIER={PACKAGE}",
+        f"DART_DEFINES={TESTNET_DEFINE}", "-parallel-testing-enabled", "NO",
+    ]
+
+
+def verify_build_command(command):
+    definitions = [
+        str(part).removeprefix("DART_DEFINES=")
+        for part in command if str(part).startswith("DART_DEFINES=")
+    ]
+    if definitions != [TESTNET_DEFINE]:
+        raise RuntimeError("Shared-spend lane requires one exact Testnet Flutter build input")
+    parser = runpy.run_path(str(ROOT / "scripts/read-signer-network.py"))["signer_network"]
+    if parser(definitions[0], require_explicit=True) != "testnet":
+        raise RuntimeError("Shared-spend lane did not select explicit Testnet native features")
+    return hashlib.sha256(definitions[0].encode()).hexdigest()
 
 
 def app_identity(bundle):
@@ -107,15 +133,47 @@ def verify_native_evidence(evidence, expected_review):
         "schema", "captures", "addressCaptures", "sharedSpendEvents",
         "sharedSpendCameraStops", "sharedSpendRenderEvents", "authenticationEvents", "nativeCreations",
         "protectedReads", "corruptFixtureReads", "postFaultCustody",
-        "cameraAuthorization", "retirementReceipts", "retirementEmptyObservations",
+        "cameraAuthorization", "retirementReceipts", "retirementEmptyObservations", "scanResults",
+        "viewingStatusBeforeScans", "reviewCheckpoints", "afterSign",
     }
-    if not isinstance(evidence, dict) or set(evidence) != required or evidence["schema"] != "seal.ios-app-review.v1":
+    if not isinstance(evidence, dict) or set(evidence) != required or evidence["schema"] != "seal.ios-shared-spend-app-e2e.v2":
         raise RuntimeError("Invalid focused iOS evidence schema")
-    for key, value in {"nativeCreations": 1, "protectedReads": 4, "corruptFixtureReads": 0}.items():
+    for key, value in {"nativeCreations": 1, "protectedReads": 3, "corruptFixtureReads": 0}.items():
         if type(evidence[key]) is not int or evidence[key] != value:
             raise RuntimeError(f"Unexpected {key} count")
     if evidence["addressCaptures"] or evidence["postFaultCustody"] or evidence["retirementReceipts"] or evidence["retirementEmptyObservations"]:
         raise RuntimeError("Focused shared-spend lane contains unrelated evidence")
+
+    statuses = evidence["viewingStatusBeforeScans"]
+    if not isinstance(statuses, list) or len(statuses) != 3 or any(
+            type(status) is not int or status != 0 for status in statuses):
+        raise RuntimeError("Process viewing identity did not remain ready across all three scans")
+    checkpoints = evidence["reviewCheckpoints"]
+    if not isinstance(checkpoints, list) or len(checkpoints) != 3:
+        raise RuntimeError("Missing exact viewing-only review checkpoints")
+    for index, checkpoint in enumerate(checkpoints):
+        expected = {
+            "authenticationPresented": index, "authenticationResolved": index,
+            "protectedReads": index, "reviewNativeCalls": index + 1,
+            "reviewProtectedReads": 0,
+            "reviewPacketPresent": True,
+        }
+        if not isinstance(checkpoint, dict) or set(checkpoint) != set(expected) or any(
+                type(checkpoint[key]) is not type(value) or checkpoint[key] != value
+                for key, value in expected.items()):
+            raise RuntimeError("A review used protected custody or omitted its native review packet")
+    expected_after = {
+        "authenticationPresented": 3, "authenticationResolved": 3,
+        "protectedReads": 3, "priorAttemptProtectedReads": 2,
+        "reviewProtectedReads": 0,
+        "signProtectedReads": 1, "reviewNativeCalls": 3,
+        "finishCalls": 1, "responsePresent": True,
+    }
+    after = evidence["afterSign"]
+    if not isinstance(after, dict) or set(after) != set(expected_after) or any(
+            type(after[key]) is not type(value) or after[key] != value
+            for key, value in expected_after.items()):
+        raise RuntimeError("Final signing did not use one fresh protected read and one finish")
 
     captures = evidence["captures"]
     if not isinstance(captures, list) or len(captures) != 3:
@@ -133,6 +191,33 @@ def verify_native_evidence(evidence, expected_review):
         handles.append(handle)
     if len(set(handles)) != 3:
         raise RuntimeError("Each shared-spend attempt must use a distinct native handle")
+
+    scans = evidence["scanResults"]
+    scan_keys = {
+        "status", "handle", "uniqueFragments", "expectedFragments", "phaseStatus", "profile",
+    }
+    if not isinstance(scans, list) or len(scans) != 18:
+        raise RuntimeError("Missing exact native scan-result receipts")
+    for attempt, handle in enumerate(handles):
+        group = scans[attempt * 6:(attempt + 1) * 6]
+        for part, receipt in enumerate(group[:5], 1):
+            expected = {
+                "status": 4, "handle": handle, "uniqueFragments": part,
+                "expectedFragments": 6, "phaseStatus": 0, "profile": 0,
+            }
+            if not isinstance(receipt, dict) or set(receipt) != scan_keys or any(
+                    type(receipt[key]) is not type(value) or receipt[key] != value
+                    for key, value in expected.items()):
+                raise RuntimeError("Native request scan progress changed")
+        terminal = group[-1]
+        expected_terminal = {
+            "status": 0, "handle": handle, "uniqueFragments": 0,
+            "expectedFragments": 0, "phaseStatus": 0, "profile": 1,
+        }
+        if not isinstance(terminal, dict) or set(terminal) != scan_keys or any(
+                type(terminal[key]) is not type(value) or terminal[key] != value
+                for key, value in expected_terminal.items()):
+            raise RuntimeError("Native request scan did not reach the ordinary accepted phase")
 
     stops = evidence["sharedSpendCameraStops"]
     if not isinstance(stops, list) or len(stops) != 3:
@@ -153,8 +238,6 @@ def verify_native_evidence(evidence, expected_review):
         {"sequence": 2, "event": "lateIgnored", "source": "delayedAllow"},
         {"sequence": 3, "event": "presented"},
         {"sequence": 3, "event": "resolved", "source": "allow"},
-        {"sequence": 4, "event": "presented"},
-        {"sequence": 4, "event": "resolved", "source": "allow"},
     ]
     if auth != expected_auth:
         raise RuntimeError("Authentication denial/background/late-result ordering changed")
@@ -181,10 +264,9 @@ def verify_native_evidence(evidence, expected_review):
         raise RuntimeError("Expected three distinct shared-spend operation owners")
     sequences = [list(map(lambda event: event["phase"], group)) for group in by_id.values()]
     progress_prefix = ["scanProgress"] * 5
-    if sequences[:2] != [progress_prefix + ["scanReady", "revoked"]] * 2:
-        raise RuntimeError("Denial or background cancellation did not retire the exact owner")
-    if sequences[2] != progress_prefix + ["scanReady", "review", "revoked"]:
-        raise RuntimeError("Successful owner did not publish a schema-2 review")
+    expected_sequence = progress_prefix + ["scanReady", "review", "revoked"]
+    if sequences != [expected_sequence] * 3:
+        raise RuntimeError("Every owner must publish one viewing-only review before retirement")
     for index, group in enumerate(by_id.values()):
         if group[-1]["result"] != {} or group[5]["result"].get("handle") != handles[index]:
             raise RuntimeError("Camera-stop and exact terminal owner evidence diverged")
@@ -194,23 +276,24 @@ def verify_native_evidence(evidence, expected_review):
                     result["uniqueFragments"] != part or result["expectedFragments"] != 6 or
                     type(result["remainingMs"]) is not int or not 1 <= result["remainingMs"] <= 120_000):
                 raise RuntimeError("Fixed request progress did not match bounded source parts")
-    review_event = list(by_id.values())[2][-2]["result"]
-    if set(review_event) != {"review", "binding", "remainingMs"}:
-        raise RuntimeError("Invalid shared-spend review event")
-    review = review_event["review"]
-    binding = review_event["binding"]
-    if review != expected_review or not isinstance(binding, dict) or set(binding) != HEX_FIELDS:
-        raise RuntimeError("Native review differs from the frozen shared-spend-v2 fixture")
     mapping = {
         "requestId": "request_id", "requestDigest": "request_digest",
         "accountCommitment": "account_commitment", "reviewHash": "review_hash",
         "effectHash": "effect_hash", "shieldedSighash": "shielded_sighash",
     }
-    if binding["handle"] != handles[2] or any(
-        not is_hex64(binding[field]) or binding[field] != review[source]
-        for field, source in mapping.items()
-    ):
-        raise RuntimeError("Review and native binding identities diverged")
+    for index, group in enumerate(by_id.values()):
+        review_event = group[-2]["result"]
+        if set(review_event) != {"review", "binding", "remainingMs"}:
+            raise RuntimeError("Invalid shared-spend review event")
+        review = review_event["review"]
+        binding = review_event["binding"]
+        if review != expected_review or not isinstance(binding, dict) or set(binding) != HEX_FIELDS:
+            raise RuntimeError("Native review differs from the frozen shared-spend-v2 fixture")
+        if binding["handle"] != handles[index] or any(
+            not is_hex64(binding[field]) or binding[field] != review[source]
+            for field, source in mapping.items()
+        ):
+            raise RuntimeError("Review and native binding identities diverged")
 
 
 def main():
@@ -235,14 +318,8 @@ def main():
     build = output / "build"
     head = run(["git", "rev-parse", "HEAD"])
     source = source_identity()
-    command = [
-        "xcodebuild", "-workspace", "app/ios/Runner.xcworkspace", "-scheme", "RunnerAppE2E",
-        "-configuration", "Debug", "-sdk", "iphonesimulator",
-        "-destination", f"platform=iOS Simulator,id={args.simulator}",
-        "-derivedDataPath", build, "CODE_SIGNING_ALLOWED=NO",
-        "SEAL_APP_TEST_CONDITIONS=SEAL_APP_E2E", f"SEAL_APP_BUNDLE_IDENTIFIER={PACKAGE}",
-        "-parallel-testing-enabled", "NO",
-    ]
+    command = build_command(args.simulator, build)
+    network_input_sha256 = verify_build_command(command)
     with (current / "build.log").open("w") as log:
         subprocess.run(command + ["build-for-testing"], cwd=ROOT, stdout=log,
                        stderr=subprocess.STDOUT, check=True, timeout=600)
@@ -310,6 +387,7 @@ def main():
     report = {
         "schema": "seal.ios-shared-spend-e2e.v1", "status": "pass",
         "simulator": args.simulator, "head": head, "sourceHashes": source,
+        "network": "testnet", "networkInputSha256": network_input_sha256,
         "installedAppHashes": expected_app,
         "xcresult": str(result.relative_to(ROOT)),
         "nativeEvidence": str((current / "native-evidence.json").relative_to(ROOT)),
@@ -320,7 +398,7 @@ def main():
             "physical-stop fixture callback and native camera-stopped acknowledgement before scan-ready",
             "late synthetic authorization ignored after background cancellation",
             "schema-2 review and seven binding identities equal the frozen public fixture",
-            "fresh protected review and finish reads, canonical C response, and decoded response QR pixels",
+            "viewing-only reviews, three post-Slide protected reads, one canonical C finish, and decoded response QR pixels",
         ],
         "syntheticOnly": ["Keychain custody", "authentication", "camera sensor stop fixture"],
     }

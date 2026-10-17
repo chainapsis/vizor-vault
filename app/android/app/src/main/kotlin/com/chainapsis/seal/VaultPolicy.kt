@@ -2,6 +2,7 @@ package com.chainapsis.seal
 
 internal enum class VaultFailureCode {
     INACTIVE, BUSY, CANCELLED, EXPIRED, DENIED, UNAVAILABLE,
+    AUTHENTICATION_REQUIRED,
     ALREADY_EXISTS, MISSING, CORRUPT, CUSTODY_MISSING, CUSTODY_CORRUPT, STORAGE, NATIVE,
     RESOURCE_LIMIT,
     // Valid custody that is unbound or bound to another network; never corrupt.
@@ -41,7 +42,7 @@ internal data class VaultKeyObservation(
 internal object AndroidVaultPolicy {
     // Constants match KeyProperties; keeping this predicate free of Android
     // calls lets JVM tests exercise the same production acceptance rules.
-    const val AUTHENTICATION_TYPES = 1 or 2
+    const val AUTHENTICATION_TYPES = 1
     const val PURPOSES = 1 or 2
 
     fun accepts(profile: AndroidVaultProfile, key: VaultKeyObservation): Boolean =

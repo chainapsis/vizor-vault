@@ -89,6 +89,39 @@ class VaultStorageGateTest {
         rejects(VaultFailureCode.STORAGE) { gate.reserveOwner() }
     }
 
+    @Test fun coldBootstrapAuthenticationFailuresReleaseForExplicitRetryWithoutFault() {
+        for (code in listOf(
+            VaultFailureCode.CANCELLED,
+            VaultFailureCode.DENIED,
+            VaultFailureCode.EXPIRED,
+        )) {
+            val gate = AndroidVaultStorageGate()
+            val owner = gate.reserveOwner()
+            val outcome = Result.failure<Unit>(VaultFailure(code))
+            if (verifiedCustodyCleanup(outcome, cleanupFault = false)) owner.close()
+            else owner.abandon()
+
+            assertFalse("$code must not latch a storage fault", gate.hasCleanupFault)
+            gate.reserveOwner().close()
+        }
+    }
+
+    @Test fun coldBootstrapStorageOrUnknownCleanupFailurePoisonsTheGate() {
+        for (outcome in listOf(
+            Result.failure<Unit>(VaultFailure(VaultFailureCode.STORAGE)),
+            Result.failure<Unit>(IllegalStateException("unknown cleanup")),
+        )) {
+            val gate = AndroidVaultStorageGate()
+            val owner = gate.reserveOwner()
+            if (verifiedCustodyCleanup(outcome, cleanupFault = false)) owner.close()
+            else owner.abandon()
+
+            assertTrue(gate.hasCleanupFault)
+            rejects(VaultFailureCode.STORAGE) { gate.reserveOwner() }
+        }
+        assertFalse(verifiedCustodyCleanup(Result.success(Unit), cleanupFault = true))
+    }
+
     @Test fun finishedChildrenCannotPoisonTheirReplacementRoot() {
         val gate = AndroidVaultStorageGate()
         val old = gate.reserveOwner()
@@ -153,7 +186,7 @@ class VaultStorageGateTest {
         val f = fixture()
         f.create()
         val first = f.first.prepareAccountExport()
-        val second = f.second.prepareReviewScan()
+        val second = f.second.prepareAccountExport()
         rejects(VaultFailureCode.BUSY) { f.remove() }
         first.finish(first.cipher, f.lifetime, f.ticket).fill(0)
         first.close()
@@ -161,7 +194,7 @@ class VaultStorageGateTest {
         second.finish(second.cipher, f.lifetime, f.ticket).fill(0)
         rejects(VaultFailureCode.BUSY) { f.remove() }
         second.close()
-        assertNull(f.native.activeScan)
+        assertEquals(2, f.native.exports)
         f.remove().use { it.requireCurrent() }
     }
 
@@ -269,8 +302,8 @@ class VaultStorageGateTest {
         val drain = CountDownLatch(1)
         val closing = CountDownLatch(1)
         val worker = Executors.newFixedThreadPool(2)
-        val read = f.first.prepareReviewScan()
-        f.native.afterScan = { entered.countDown(); check(drain.await(5, TimeUnit.SECONDS)) }
+        val read = f.first.prepareAccountExport()
+        f.native.afterExport = { entered.countDown(); check(drain.await(5, TimeUnit.SECONDS)) }
         try {
             val use = worker.submit { read.finish(read.cipher, f.lifetime, f.ticket).fill(0) }
             assertTrue(entered.await(5, TimeUnit.SECONDS))
@@ -281,24 +314,9 @@ class VaultStorageGateTest {
             drain.countDown()
             use.get(5, TimeUnit.SECONDS)
             close.get(5, TimeUnit.SECONDS)
-            assertNull(f.native.activeScan)
-            assertEquals(1, f.native.cancelledHandles.size)
+            assertEquals(1, f.native.exports)
             f.remove().close()
         } finally { drain.countDown(); worker.shutdownNow() }
-    }
-
-    @Test fun uncertainExactCleanupBlocksRemovalAndOtherStoresForTheProcess() {
-        val f = fixture()
-        f.create()
-        val read = f.first.prepareReviewScan()
-        read.finish(read.cipher, f.lifetime, f.ticket).fill(0)
-        f.native.cancelThrows = true
-        rejects(VaultFailureCode.STORAGE) { read.close() }
-        rejects(VaultFailureCode.STORAGE) { f.remove() }
-        rejects(VaultFailureCode.STORAGE) { f.second.prepareAccountExport() }
-        rejects(VaultFailureCode.STORAGE) { f.second.prepareCreation(AndroidVaultProfile.STRONGBOX) }
-        assertNotNull(f.keys.current)
-        assertNotNull(f.expectations.profile)
     }
 
     @Test fun uncertainCreationCleanupBlocksOtherStoresInsteadOfGrantingRemoval() {

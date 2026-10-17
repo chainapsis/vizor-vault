@@ -938,9 +938,10 @@ void main() {
       await value.scanReady();
       await value.flush();
       await _pumpFrames(tester);
-      expect(value.controller.phase, RequestPhase.authenticating);
+      expect(value.controller.phase, RequestPhase.verifying);
       expect(find.byKey(const ValueKey('shared-camera-preview')), findsNothing);
-      expect(find.text('Unlock to review'), findsOneWidget);
+      expect(find.text('Verifying request…'), findsOneWidget);
+      expect(find.textContaining('system prompt'), findsNothing);
       expect(value.hiddenFrames, 1);
       expect(
         value.calls.where(

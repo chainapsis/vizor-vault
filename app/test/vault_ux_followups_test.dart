@@ -317,7 +317,7 @@ void main() {
       await app.closeRecoveryGuide();
       vault.onInventory = null;
       vault.state = VaultState.adoptionRequired;
-      vault.profile = 'ios-keychain-user-presence';
+      vault.profile = 'ios-keychain-device-passcode';
       vault.recoveryEligible = false;
       await app.refreshInventory();
       await tester.pumpAndSettle();
@@ -395,4 +395,40 @@ void main() {
     expect(find.text('View recovery words'), findsNothing);
     expect(find.text('My recovery words may be exposed'), findsNothing);
   });
+
+  testWidgets(
+    'an earlier phone-lock policy offers guidance without key access',
+    (tester) async {
+      final signer = SealController(CustodyObservationNative());
+      final vault = MemoryVaultService()
+        ..onInventory = () async => VaultInventory.fromNative({
+          'version': 1,
+          'state': 'unavailable',
+          'inspectionCode': 'IOS-N06',
+          'recoveryEligible': false,
+        });
+      final app = AppController(signer, vaultService: vault);
+      addTearDown(() {
+        app.dispose();
+        signer.dispose();
+      });
+      await app.refreshInventory();
+      await tester.pumpWidget(MaterialApp(home: ProductShell(controller: app)));
+      await tester.pumpAndSettle();
+      expect(app.stage, AppStage.storageBlocked);
+      expect(app.hasLockedVault, isFalse);
+      expect(app.canViewRecoveryWords, isFalse);
+      expect(app.canAdoptVaultNetwork, isFalse);
+      expect(find.text('Wallet setup needs attention'), findsOneWidget);
+      expect(find.text('View recovery words'), findsNothing);
+      expect(find.text('Inspect storage again'), findsNothing);
+      expect(find.text('Review recovery steps'), findsOneWidget);
+      expect(find.text('Remove wallet from this phone'), findsOneWidget);
+      expect(find.textContaining('IOS-N06'), findsNothing);
+      await tester.tap(find.text('Details for support'));
+      await tester.pumpAndSettle();
+      expect(find.text('Storage inspection code: IOS-N06'), findsOneWidget);
+      expect(vault.authenticatedInspections, 0);
+    },
+  );
 }

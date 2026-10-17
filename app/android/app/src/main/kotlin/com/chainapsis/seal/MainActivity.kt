@@ -14,7 +14,15 @@ import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.platform.PlatformViewFactory
 import org.json.JSONObject
+import java.security.SecureRandom
 import java.util.concurrent.Executors
+
+internal fun verifiedCustodyCleanup(outcome: Result<*>, cleanupFault: Boolean): Boolean {
+    if (cleanupFault) return false
+    if (outcome.isSuccess) return true
+    return (outcome.exceptionOrNull() as? VaultFailure)?.code
+        ?.let { it != VaultFailureCode.STORAGE } == true
+}
 
 internal fun publishAccountDisplayAfterRetirement(
     nativeDisplay: ByteArray,
@@ -89,11 +97,22 @@ open class MainActivity : FlutterActivity() {
     private val qrPresentation by lazy { QrPresentationController(AndroidWindowQrPresentationEffects(window)) }
     private val cameraAdmissions = CameraAdmissionRegistry()
     private val rustAdmission = AndroidRustAdmission()
-    internal val nativeVault by lazy { createNativeVault(rustAdmission, {
-        nativeScope?.owner ?: throw VaultFailure(VaultFailureCode.BUSY)
-    }) {
-        cameraAdmissions.invalidate()?.invoke()
-    } }
+    private val credentialHandoff: AndroidCredentialHandoff by lazy {
+        AndroidCredentialHandoff(
+            channel = { accountChannel },
+            foreground = { isForeground },
+            onRevoked = {
+                nativeVault.cancel()
+                sharedSpends.interrupt()
+            },
+        )
+    }
+    internal val nativeVault: AndroidVaultCoordinator by lazy { createNativeVault(
+        rustAdmission,
+        { nativeScope?.owner ?: throw VaultFailure(VaultFailureCode.BUSY) },
+        { cameraAdmissions.invalidate()?.invoke() },
+        credentialHandoff,
+    ) }
     private val reviewScans by lazy { AndroidVaultReviewScan(
         nativeVault, SystemVaultScheduler(), { isForeground }, { cameraAdmissions.hasOwner },
         { handle -> rustAdmission.transition { cameraAdmissions.beginScan(handle, CameraPurpose.REQUEST_REVIEW) } },
@@ -140,8 +159,10 @@ open class MainActivity : FlutterActivity() {
     }
     internal open fun createNativeVault(
         admission: AndroidRustAdmission, owner: () -> AndroidVaultStorageGate.Owner,
-        onAdmission: () -> Unit,
-    ): AndroidVaultCoordinator = AndroidVaultCoordinator.forActivity(this, admission, owner, onAdmission)
+        onAdmission: () -> Unit, handoff: CredentialHandoff,
+    ): AndroidVaultCoordinator = AndroidVaultCoordinator.forActivity(
+        this, admission, owner, onAdmission, handoff,
+    )
 
     internal open fun createRecoveryNative(resetIfOwned: () -> Boolean): RecoveryNative =
         DirectRecoveryNative(resetIfOwned)
@@ -875,10 +896,18 @@ open class MainActivity : FlutterActivity() {
                                     else if (!isForeground || !rustAdmission.isCurrent(ticket) || custodyBusy || storageTicket == null ||
                                         !AndroidVaultStorageGate.process.isObservationCurrent(storageTicket))
                                         result.error("vault_inactive", "Vault inventory was interrupted.", null)
-                                    else result.success(inventory.wire())
+                                    else if (inventory.state == VaultInventoryState.LOCKED) {
+                                        val failure = nativeVault.viewingInventoryFailure()
+                                        if (failure == null) result.success(inventory.wire())
+                                        else result.error(vaultChannelCode(failure), "Vault access is unavailable.", null)
+                                    } else result.success(inventory.wire())
                                 }
                             }
                         }
+                    }
+                    "vaultInspect" -> {
+                        if (call.arguments != null) result.error("invalid_argument", "Vault inspection takes no arguments.", null)
+                        else inspectVaultWithViewing(result)
                     }
                     "nativeCall" -> {
                         val payload = call.arguments as? ByteArray
@@ -1029,49 +1058,58 @@ open class MainActivity : FlutterActivity() {
         super.onResume()
         isForeground = true
         nativeVault.resume()
+        credentialHandoff.resumed()
         // Inactivity discards every review, camera and key-access intent.
         if (!custodyBusy) resetNativeSession()
     }
 
     override fun onPause() {
         isForeground = false
+        val credentialTransition = credentialHandoff.paused()
         qrPresentation.revokeAll()
         retirementFlow?.cancel {}
         val ownedReview = reviewScans.hasOwner || reviewScans.hasCleanupFault || sharedSpends.hasOwner || sharedSpends.hasCleanupFault || reviewPrivacyId != null || addressScans.hasOwner || addressScans.hasCleanupFault || addressPrivacyId != null || phraseOverlay != null || phraseStarting || phraseFault
         reviewScans.interrupt()
-        sharedSpends.interrupt()
+        if (!credentialTransition || !credentialHandoff.preservesSharedSpend) sharedSpends.interrupt()
         addressScans.interrupt()
         accountDisplayId?.let { id ->
             coverAccountDisplay()
             accountChannel?.invokeMethod("privacyRevoked", mapOf("version" to 1, "kind" to "account", "id" to id))
         }
-        recoveryOverlay?.close()
-        phraseOverlay?.close()
-        nativeVault.pause()
+        if (!credentialTransition || !credentialHandoff.preservesRecoveryOverlay) recoveryOverlay?.close()
+        if (!credentialTransition || !credentialHandoff.preservesPhraseOverlay) phraseOverlay?.close()
+        if (!credentialTransition || !credentialHandoff.preservesNativeVault) nativeVault.pause()
         cameraAdmissions.invalidate()?.invoke()
-        if (!ownedReview) resetNativeSession()
+        if (!ownedReview && (!credentialTransition || !credentialHandoff.preservesNativeVault)) resetNativeSession()
         super.onPause()
     }
 
     override fun onStop() {
         isForeground = false
+        val credentialTransition = credentialHandoff.stopped()
         qrPresentation.revokeAll()
         retirementFlow?.cancel {}
         val ownedReview = reviewScans.hasOwner || reviewScans.hasCleanupFault || sharedSpends.hasOwner || sharedSpends.hasCleanupFault || reviewPrivacyId != null || addressScans.hasOwner || addressScans.hasCleanupFault || addressPrivacyId != null || phraseOverlay != null || phraseStarting || phraseFault
         reviewScans.interrupt()
-        sharedSpends.interrupt()
+        if (!credentialTransition || !credentialHandoff.preservesSharedSpend) sharedSpends.interrupt()
         addressScans.interrupt()
         if (accountDisplayId != null) coverAccountDisplay()
-        recoveryOverlay?.close()
-        phraseOverlay?.close()
-        nativeVault.stop()
+        if (!credentialTransition || !credentialHandoff.preservesRecoveryOverlay) recoveryOverlay?.close()
+        if (!credentialTransition || !credentialHandoff.preservesPhraseOverlay) phraseOverlay?.close()
+        if (!credentialTransition || !credentialHandoff.preservesNativeVault) nativeVault.stop()
         cameraPermission.background()
         cameraAdmissions.invalidate()?.invoke()
-        if (!ownedReview) resetNativeSession()
+        if (!ownedReview && (!credentialTransition || !credentialHandoff.preservesNativeVault)) resetNativeSession()
         super.onStop()
     }
 
+    override fun onUserLeaveHint() {
+        credentialHandoff.userLeft()
+        super.onUserLeaveHint()
+    }
+
     override fun onDestroy() {
+        credentialHandoff.userLeft()
         qrPresentation.revokeAll()
         retirementFlow?.cancel {}
         accountExpiry?.let(accountHandler::removeCallbacks)
@@ -1396,6 +1434,63 @@ open class MainActivity : FlutterActivity() {
                     ).toMap()
                 },
         )
+
+    private fun inspectVaultWithViewing(result: MethodChannel.Result) {
+        if (custodyFault) {
+            result.error("vault_storage", "Custody cleanup was not confirmed.", null)
+            return
+        }
+        if (!isForeground || custodyBusy) {
+            result.error("vault_busy", "Vault inspection is unavailable now.", null)
+            return
+        }
+        val ticket = rustAdmission.ticket()
+        val storageTicket = AndroidVaultStorageGate.process.observationTicket()
+        probeExecutor.execute {
+            val inventory = inspectNativeInventory()
+            runOnUiThread {
+                if (!isForeground || custodyBusy || !rustAdmission.isCurrent(ticket) || storageTicket == null ||
+                    !AndroidVaultStorageGate.process.isObservationCurrent(storageTicket)) {
+                    result.error("vault_inactive", "Vault inspection was interrupted.", null)
+                    return@runOnUiThread
+                }
+                if (inventory.state != VaultInventoryState.LOCKED) {
+                    result.success(inventory.wire())
+                    return@runOnUiThread
+                }
+                if (nativeVault.viewingInventoryFailure() == null) {
+                    result.success(inventory.wire())
+                    return@runOnUiThread
+                }
+                val scope = try { reserveScope(ScopeKind.GENERIC, randomPrivateId()) }
+                catch (_: Exception) {
+                    result.error("vault_busy", "Vault inspection is unavailable now.", null)
+                    return@runOnUiThread
+                }
+                nativeVault.bootstrapViewing { outcome ->
+                    val failure = outcome.exceptionOrNull() as? VaultFailure
+                    finishScope(scope, verifiedCustodyCleanup(outcome, nativeVault.hasCleanupFault))
+                    if (outcome.isFailure) {
+                        result.error(vaultChannelCode(failure?.code ?: VaultFailureCode.NATIVE),
+                            "Vault inspection did not complete.", null)
+                    } else {
+                        probeExecutor.execute {
+                            val refreshed = inspectNativeInventory()
+                            runOnUiThread { result.success(refreshed.wire()) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun vaultChannelCode(code: VaultFailureCode): String = when (code) {
+        VaultFailureCode.AUTHENTICATION_REQUIRED -> "vault_authentication_required"
+        else -> "vault_${code.name.lowercase(java.util.Locale.ROOT)}"
+    }
+
+    private fun randomPrivateId(): String = ByteArray(32).also(SecureRandom()::nextBytes)
+        .joinToString("") { "%02x".format(it) }
 
     private companion object {
         const val CHANNEL_NAME = "com.chainapsis.seal/native"

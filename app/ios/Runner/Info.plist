@@ -26,8 +26,6 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
-	<key>NSFaceIDUsageDescription</key>
-	<string>Authenticate to access protected wallet material.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Scan QR requests for offline transaction review.</string>
 	<key>UIFileSharingEnabled</key>

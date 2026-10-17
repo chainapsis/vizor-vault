@@ -30,6 +30,7 @@ final class _SharedRequestOperation {
   Future<void>? cleanup;
   int? cleanupGeneration;
   bool awaitingNativeFailure = false;
+  bool revokedWhileSigning = false;
   CustodyFault? terminalFault;
 }
 
@@ -104,6 +105,11 @@ final class SharedRequestController extends ChangeNotifier {
   SharedReviewReady? _review;
   SharedSpendResponse? _response;
   SharedResponseFrameSource? _responseSource;
+  String? _credentialHandoffToken;
+  String? _credentialHandoffId;
+  bool _credentialHandoffUsed = false;
+  bool _credentialHandoffCompleted = false;
+  Timer? _credentialHandoffTimer;
   Duration? _deadline;
   int _generation = 0;
   int _budgetGeneration = 0;
@@ -128,6 +134,7 @@ final class SharedRequestController extends ChangeNotifier {
       const {
         RequestPhase.permission,
         RequestPhase.authenticating,
+        RequestPhase.verifying,
         RequestPhase.authorizing,
         RequestPhase.closing,
       }.contains(phase);
@@ -149,12 +156,71 @@ final class SharedRequestController extends ChangeNotifier {
 
   String? get operationId => _operation?.id;
   bool get awaitingReview =>
-      phase == RequestPhase.authenticating && _operation?.session != null;
+      phase == RequestPhase.verifying && _operation?.session != null;
   String? get scanHandle =>
       phase == RequestPhase.scanning ? _operation?.session?.handle : null;
   SharedReviewReady? get review => _review;
   SharedSpendResponse? get response => _response;
   SharedResponseFrameSource? get responseSource => _responseSource;
+
+  bool get hasCredentialHandoff =>
+      _credentialHandoffToken != null &&
+      _credentialHandoffId == _operation?.id &&
+      !_credentialHandoffCompleted &&
+      _operation?.cleanup == null &&
+      phase == RequestPhase.authorizing;
+
+  bool beginCredentialHandoff(String id, String token, int remainingMs) {
+    if (_disposed ||
+        !_active ||
+        phase != RequestPhase.authorizing ||
+        _operation?.id != id ||
+        _operation?.cleanup != null ||
+        _review == null ||
+        !isPrivateOperationId(token) ||
+        remainingMs < 1 ||
+        remainingMs > 120000 ||
+        _credentialHandoffUsed ||
+        _credentialHandoffToken != null) {
+      return false;
+    }
+    _credentialHandoffId = id;
+    _credentialHandoffToken = token;
+    _credentialHandoffUsed = true;
+    _credentialHandoffCompleted = false;
+    _credentialHandoffTimer = Timer(Duration(milliseconds: remainingMs), () {
+      if (_credentialHandoffId == id && _credentialHandoffToken == token) {
+        _clearCredentialHandoff();
+        unawaited(close(message: expiredMessage));
+      }
+    });
+    return true;
+  }
+
+  bool endCredentialHandoff(String id, String token, {required bool revoked}) {
+    if (_credentialHandoffId != id ||
+        _credentialHandoffToken != token ||
+        (_credentialHandoffCompleted && !revoked)) {
+      return false;
+    }
+    if (revoked) {
+      _clearCredentialHandoff();
+      unawaited(close());
+    } else {
+      // Native END may precede Flutter resume. Bound the delivery tail with
+      // the original timer, while removing the Activity-pause exemption.
+      _credentialHandoffCompleted = true;
+    }
+    return true;
+  }
+
+  void _clearCredentialHandoff() {
+    _credentialHandoffTimer?.cancel();
+    _credentialHandoffTimer = null;
+    _credentialHandoffId = null;
+    _credentialHandoffToken = null;
+    _credentialHandoffCompleted = false;
+  }
 
   /// Remaining time in the current native-granted phase.
   int get remainingMs {
@@ -255,23 +321,25 @@ final class SharedRequestController extends ChangeNotifier {
       return;
     }
     if (event is SharedSpendRevoked) {
+      current.revokedWhileSigning = phase == RequestPhase.authorizing;
       if (phase == RequestPhase.authenticating ||
+          phase == RequestPhase.verifying ||
           phase == RequestPhase.authorizing) {
         current.awaitingNativeFailure = true;
       }
       unawaited(
-        close(message: 'Request closed. Start a new scan when you are ready.'),
+        close(
+          message: current.revokedWhileSigning
+              ? 'Signing stopped. Scan a new request when you are ready.'
+              : 'Request closed. Start a new scan when you are ready.',
+        ),
       );
       return;
     }
 
     if (!_active) {
-      // Only an OS authentication handoff may be temporarily inactive. Native
-      // remains authoritative; the typed result is applied after resume.
-      if (phase == RequestPhase.authenticating && event is SharedReviewReady) {
-        unawaited(_applyReviewAfterResume(current, event));
-        return;
-      }
+      // Reviewing uses the process viewing context and has no OS prompt.
+      // An inactive host must not publish a late review result.
       unawaited(close());
       return;
     }
@@ -326,7 +394,7 @@ final class SharedRequestController extends ChangeNotifier {
       await _rejectCurrentEvent();
       return;
     }
-    phase = RequestPhase.authenticating;
+    phase = RequestPhase.verifying;
     // Native reports the authoritative remaining budget for the active
     // profile. Linked flows return the remainder of their original lifetime.
     _setPhaseBudget(event.remainingMs);
@@ -343,7 +411,7 @@ final class SharedRequestController extends ChangeNotifier {
           !identical(_operation, current) ||
           current.cleanup != null ||
           !_active ||
-          phase != RequestPhase.authenticating) {
+          phase != RequestPhase.verifying) {
         return;
       }
       // Both platform implementations may emit the review synchronously from
@@ -358,26 +426,8 @@ final class SharedRequestController extends ChangeNotifier {
     }
   }
 
-  Future<void> _applyReviewAfterResume(
-    _SharedRequestOperation current,
-    SharedReviewReady event,
-  ) async {
-    while (!_disposed &&
-        identical(_operation, current) &&
-        current.cleanup == null &&
-        !_active) {
-      await (_resume ??= Completer<void>()).future;
-    }
-    if (_disposed ||
-        !identical(_operation, current) ||
-        current.cleanup != null) {
-      return;
-    }
-    _acceptReview(current, event);
-  }
-
   void _acceptReview(_SharedRequestOperation current, SharedReviewReady event) {
-    if (phase != RequestPhase.authenticating ||
+    if (phase != RequestPhase.verifying ||
         !current.scanHiddenAcknowledgementStarted ||
         current.session?.handle != event.binding.handle ||
         event.network != _expectedNetwork) {
@@ -409,6 +459,9 @@ final class SharedRequestController extends ChangeNotifier {
     }
 
     phase = RequestPhase.authorizing;
+    // One credential Activity transition per approval. END cannot make a
+    // consumed ticket renewable while the same native finish call is pending.
+    _credentialHandoffUsed = false;
     message = null;
     // Native bounds authorization and returns the exact remaining response
     // budget. Do not extrapolate the visible review countdown across the OS
@@ -467,6 +520,7 @@ final class SharedRequestController extends ChangeNotifier {
         throw const NativeFailure('invalid_shared_spend_response');
       }
       _response = pending;
+      _clearCredentialHandoff();
       _responseSource = SharedResponseFrameSource(
         service: _service,
         response: pending,
@@ -487,6 +541,7 @@ final class SharedRequestController extends ChangeNotifier {
   }
 
   Future<void> close({String? message}) {
+    _clearCredentialHandoff();
     final current = _operation;
     if (current?.cleanup case final pending?) return pending;
     if (phase == RequestPhase.responded ||
@@ -608,6 +663,8 @@ final class SharedRequestController extends ChangeNotifier {
         ? cleanupMessage
         : _custodyFault != null
         ? walletAccessMessage
+        : current.revokedWhileSigning
+        ? _failureMessage(failure, signing: true)
         : 'Request closed. Start a new scan when you are ready.';
     _notify();
   }
@@ -726,6 +783,14 @@ final class SharedRequestController extends ChangeNotifier {
         (phase == RequestPhase.permission ||
             phase == RequestPhase.authenticating ||
             phase == RequestPhase.authorizing)) {
+      _notify();
+    } else if (hasCredentialHandoff &&
+        const {
+          AppLifecycleState.hidden,
+          AppLifecycleState.paused,
+        }.contains(state)) {
+      // Only a positively acknowledged native credential ticket can bridge
+      // its framework Activity transition. The content remains covered.
       _notify();
     } else {
       unawaited(close());

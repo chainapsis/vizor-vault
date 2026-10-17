@@ -31,6 +31,7 @@ IOS_EVIDENCE_KEYS = {
     "sharedSpendCameraStops", "sharedSpendRenderEvents", "authenticationEvents",
     "nativeCreations", "protectedReads", "corruptFixtureReads", "postFaultCustody",
     "cameraAuthorization", "retirementReceipts", "retirementEmptyObservations",
+    "viewingStatusBeforeScan", "beforeSlide", "afterSign",
 }
 
 
@@ -96,11 +97,34 @@ def verify_authentication(value: object) -> None:
     expected = [
         {"sequence": 1, "event": "presented"},
         {"sequence": 1, "event": "resolved", "source": "allow"},
-        {"sequence": 2, "event": "presented"},
-        {"sequence": 2, "event": "resolved", "source": "allow"},
     ]
     if value != expected:
-        raise RuntimeError("Review and signing did not use two fresh synthetic authentications")
+        raise RuntimeError("Signing did not use exactly one fresh synthetic authentication")
+
+
+
+def verify_viewing_transition(evidence: dict) -> None:
+    if type(evidence.get("viewingStatusBeforeScan")) is not int \
+            or evidence["viewingStatusBeforeScan"] != 0:
+        raise RuntimeError("Native process viewing identity was not ready before scan")
+    expected = {
+        "beforeSlide": {
+            "authenticationPresented": 0, "authenticationResolved": 0,
+            "protectedReads": 0, "reviewNativeCalls": 1, "reviewPacketPresent": True,
+        },
+        "afterSign": {
+            "authenticationPresented": 1, "authenticationResolved": 1,
+            "protectedReads": 1, "reviewProtectedReads": 0,
+            "signProtectedReads": 1, "finishCalls": 1, "responsePresent": True,
+        },
+    }
+    for label, fields in expected.items():
+        actual = evidence.get(label)
+        if not isinstance(actual, dict) or set(actual) != set(fields) or any(
+            type(actual[key]) is not type(value) or actual[key] != value
+            for key, value in fields.items()
+        ):
+            raise RuntimeError("Viewing-only review or fresh signing transition is incomplete")
 
 
 def verify_binding(binding: object, handle: str) -> None:
@@ -114,15 +138,16 @@ def verify_binding(binding: object, handle: str) -> None:
 
 
 def verify_ios(evidence: dict, review: dict, parts: int, response: bytes) -> dict:
-    if set(evidence) != IOS_EVIDENCE_KEYS or evidence.get("schema") != "seal.ios-app-review.v1":
+    if set(evidence) != IOS_EVIDENCE_KEYS or evidence.get("schema") != "seal.ios-shared-route-app-e2e.v2":
         raise RuntimeError("Invalid iOS shared-route evidence envelope")
-    if evidence.get("nativeCreations") != 1 or evidence.get("protectedReads") != 2 \
+    if evidence.get("nativeCreations") != 1 or evidence.get("protectedReads") != 1 \
             or evidence.get("corruptFixtureReads") != 0:
         raise RuntimeError("iOS synthetic custody read counts changed")
     if any(evidence.get(key) for key in (
         "addressCaptures", "postFaultCustody", "retirementReceipts", "retirementEmptyObservations",
     )):
         raise RuntimeError("iOS shared-route lane contains unrelated evidence")
+    verify_viewing_transition(evidence)
     verify_authentication(evidence.get("authenticationEvents"))
     handle = verify_capture(evidence.get("captures"), parts)
     if evidence.get("sharedSpendCameraStops") != [
@@ -201,16 +226,18 @@ def verify_android(evidence: dict, review: dict, parts: int, response: bytes) ->
         "assistiveApproval", "case", "network", "profile", "reviewVisibility",
         "responsePath", "responseBytes", "responseSha256", "responseHiddenOwnerCount",
         "returnedHome", "oneUseOwnerRetired", "originalPcztResponseVerification",
+        "viewingStatusBeforeScan", "beforeSlide", "afterSign",
     }
-    if set(evidence) != required or evidence.get("schema") != "seal.android-shared-route-app-e2e.v1":
+    if set(evidence) != required or evidence.get("schema") != "seal.android-shared-route-app-e2e.v2":
         raise RuntimeError("Invalid Android shared-route evidence envelope")
     if evidence.get("network") != "testnet" or evidence.get("profile") != "transparent_operation_v1" \
             or evidence.get("syntheticOnly") != ["vault custody", "authentication", "decoded camera frames"]:
         raise RuntimeError("Android route profile, network or synthetic boundary changed")
-    if evidence.get("protectedReads") != 2 or evidence.get("assistiveApproval") is not True \
+    if evidence.get("protectedReads") != 1 or evidence.get("assistiveApproval") is not True \
             or evidence.get("responseHiddenOwnerCount") != 0 or evidence.get("returnedHome") is not True \
             or evidence.get("oneUseOwnerRetired") is not True:
         raise RuntimeError("Android review, signing or retirement evidence is incomplete")
+    verify_viewing_transition(evidence)
     verify_authentication(evidence.get("authenticationEvents"))
     handle = verify_capture(evidence.get("captures"), parts)
     if evidence.get("cameraStops") != [{"handle": handle, "wasRunning": True, "confirmed": True}]:
@@ -271,13 +298,15 @@ def verify(platform: str, case: str, evidence_path: Path, response_path: Path,
     if report is not None:
         report.parent.mkdir(parents=True, exist_ok=True)
         report.write_text(json.dumps({
-            "schema": "seal.shared-route-app-e2e-verification.v1",
+            "schema": "seal.shared-route-app-e2e-verification.v2",
             "status": "pass", "platform": platform, "case": case,
             "fixtureReviewSha256": sha256((fixture_root / "review.json").read_bytes()),
             **details,
             "verified": [
                 "one admitted shared native kind-15 request reached the exact committed review",
-                "review and signing used distinct synthetic protected reads and authentications",
+                "native process viewing identity was ready before scanning",
+                "review used no protected read or authentication",
+                "post-approval signing used exactly one fresh synthetic protected read and authentication",
                 "the generic native response was exported, hidden and retired",
                 "the independent host verifier accepted the response against every original PCZT",
             ],

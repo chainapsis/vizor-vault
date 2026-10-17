@@ -21,12 +21,14 @@ internal class VaultAddressVerification private constructor(
             val ownership = fields.int
             val count = fields.int
             if (status != 0) {
-                if (status !in setOf(1, 2, 4, 5, 9) || (4 until packet.size).any { packet[it] != 0.toByte() }) {
+                if (status !in setOf(1, 2, 4, 5, 9, 14, 15) ||
+                    (4 until packet.size).any { packet[it] != 0.toByte() }) {
                     throw VaultFailure(VaultFailureCode.STORAGE)
                 }
                 throw VaultFailure(when (status) {
                     5 -> VaultFailureCode.EXPIRED
                     4 -> VaultFailureCode.BUSY
+                    14, 15 -> VaultFailureCode.UNAVAILABLE
                     else -> VaultFailureCode.NATIVE
                 })
             }
@@ -161,16 +163,12 @@ internal class AndroidVaultAddressScan(
                 activeFailure(current)?.let { retire(current, it); return@verifyAddress }
                 current.result = runCatching { VaultAddressVerification.parse(verified.getOrThrow()!!, current.candidate!!) }
                     .getOrElse { retire(current, VaultFailureCode.STORAGE); return@verifyAddress }
-                coordinator.discardResponse { cleanup ->
-                    if (operation !== current || current.phase != Phase.AUTHORIZING) return@discardResponse
-                    if (cleanup.isFailure) { retire(current, VaultFailureCode.STORAGE); return@discardResponse }
-                    activeFailure(current)?.let { retire(current, it); return@discardResponse }
-                    current.candidate?.fill(0); current.candidate = null
-                    current.phase = Phase.PRESENTING
-                    val callback = current.completion; current.completion = null
-                    if (runCatching { callback?.invoke(Result.success(current.result!!.presentation(current.hex!!, networkName()))) }.isFailure) {
-                        retire(current, VaultFailureCode.NATIVE)
-                    }
+                activeFailure(current)?.let { retire(current, it); return@verifyAddress }
+                current.candidate?.fill(0); current.candidate = null
+                current.phase = Phase.PRESENTING
+                val callback = current.completion; current.completion = null
+                if (runCatching { callback?.invoke(Result.success(current.result!!.presentation(current.hex!!, networkName()))) }.isFailure) {
+                    retire(current, VaultFailureCode.NATIVE)
                 }
             }
         } catch (_: Exception) { retire(current, VaultFailureCode.NATIVE) }

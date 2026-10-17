@@ -22,7 +22,7 @@ class CapabilityProfile {
   String get name => switch (id) {
     'android-strongbox' => 'Android StrongBox',
     'android-tee' => 'Android trusted environment',
-    'ios-keychain-user-presence' => 'iOS device-only Keychain',
+    'ios-keychain-device-passcode' => 'iOS device-only Keychain',
     _ => 'Unknown protection profile',
   };
 
@@ -189,7 +189,7 @@ class CapabilityAssessment {
         'android-strongbox',
         'android-tee',
       }.contains(id),
-      CapabilityPlatform.ios => id == 'ios-keychain-user-presence',
+      CapabilityPlatform.ios => id == 'ios-keychain-device-passcode',
       CapabilityPlatform.unknown => false,
     };
     if (!allowed) return null;

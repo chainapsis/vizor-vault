@@ -36,13 +36,13 @@ internal class CapabilityProbe(private val context: Context) {
         // API 30 cannot distinguish TEE from StrongBox with KeyInfo. Do not
         // infer a profile from the feature flag or from a requested key spec.
         val strongBoxProbe =
-            if (apiLevel >= 31 && hasStrongBox && authentication.combined) {
+            if (apiLevel >= 31 && hasStrongBox && authentication.deviceCredential) {
                 probeDisposableKey(requireStrongBox = true)
             } else {
                 null
             }
         val teeProbe =
-            if (apiLevel >= 31 && authentication.combined) {
+            if (apiLevel >= 31 && authentication.deviceCredential) {
                 probeDisposableKey(requireStrongBox = false)
             } else {
                 null
@@ -64,7 +64,7 @@ internal class CapabilityProbe(private val context: Context) {
                     "Android API level: $apiLevel",
                     "Strong biometric: ${availability(authentication.strongBiometric)}",
                     "Device credential: ${availability(authentication.deviceCredential)}",
-                    "Combined auth-per-use policy: ${availability(authentication.combined)}",
+                    "Device credential auth-per-use policy: ${availability(authentication.deviceCredential)}",
                     "StrongBox feature: ${availability(hasStrongBox)}",
                     "Capability probes do not establish supported custody.",
                 ),
@@ -93,8 +93,7 @@ internal class CapabilityProbe(private val context: Context) {
                     .setUserAuthenticationRequired(true)
                     .setUserAuthenticationParameters(
                         0,
-                        KeyProperties.AUTH_BIOMETRIC_STRONG or
-                            KeyProperties.AUTH_DEVICE_CREDENTIAL,
+                        KeyProperties.AUTH_DEVICE_CREDENTIAL,
                     ).setIsStrongBoxBacked(requireStrongBox)
                     .build()
             val key =
@@ -148,7 +147,6 @@ internal class CapabilityProbe(private val context: Context) {
 
     private companion object {
         const val ANDROID_KEY_STORE = "AndroidKeyStore"
-        const val REQUESTED_AUTHENTICATION_TYPES =
-            KeyProperties.AUTH_BIOMETRIC_STRONG or KeyProperties.AUTH_DEVICE_CREDENTIAL
+        const val REQUESTED_AUTHENTICATION_TYPES = KeyProperties.AUTH_DEVICE_CREDENTIAL
     }
 }

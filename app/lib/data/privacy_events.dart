@@ -7,6 +7,78 @@ import 'native_service.dart';
 
 enum PrivateOperation { account, reviewScan, addressScan }
 
+enum CredentialHandoffPurpose { entry, signing }
+
+/// A native credential UI transition, never authorization to read or sign.
+final class CredentialHandoffEvent {
+  CredentialHandoffEvent._(
+    this.purpose,
+    this.id,
+    this.token,
+    this.begin,
+    this.remainingMs,
+    this.revoked,
+  );
+
+  final CredentialHandoffPurpose purpose;
+  final String? id;
+  final String token;
+  final bool begin;
+  final int? remainingMs;
+  final bool revoked;
+  bool _accepted = false;
+  bool get accepted => _accepted;
+
+  void accept() => _accepted = true;
+
+  static CredentialHandoffEvent? parse(Object? arguments) {
+    if (arguments is! Map ||
+        arguments['version'] is! int ||
+        arguments['version'] != 1 ||
+        !isPrivateOperationId(arguments['token'])) {
+      return null;
+    }
+    final purpose = switch (arguments['purpose']) {
+      'entry' => CredentialHandoffPurpose.entry,
+      'signing' => CredentialHandoffPurpose.signing,
+      _ => null,
+    };
+    if (purpose == null ||
+        (purpose == CredentialHandoffPurpose.entry
+            ? arguments['id'] != null
+            : !isPrivateOperationId(arguments['id']))) {
+      return null;
+    }
+    final begin = arguments['phase'] == 'begin';
+    final keys = begin
+        ? const {'version', 'phase', 'purpose', 'id', 'token', 'remainingMs'}
+        : const {'version', 'phase', 'purpose', 'id', 'token', 'reason'};
+    if (arguments.length != keys.length ||
+        !arguments.keys.every(keys.contains)) {
+      return null;
+    }
+    if (begin) {
+      final remaining = arguments['remainingMs'];
+      if (remaining is! int || remaining < 1 || remaining > 120000) return null;
+    } else if (arguments['phase'] != 'end' ||
+        !const {'completed', 'revoked'}.contains(arguments['reason'])) {
+      return null;
+    }
+    return CredentialHandoffEvent._(
+      purpose,
+      arguments['id'] as String?,
+      arguments['token'] as String,
+      begin,
+      begin ? arguments['remainingMs'] as int : null,
+      arguments['reason'] == 'revoked',
+    );
+  }
+}
+
+abstract interface class CredentialHandoffEvents {
+  Stream<CredentialHandoffEvent> get credentialHandoffs;
+}
+
 String newPrivateOperationId() {
   final random = Random.secure();
   return hexBytes(
@@ -45,7 +117,7 @@ class PrivacyRevocation {
 
 /// The sole incoming handler for the shared native channel. Services subscribe
 /// by purpose and controllers match the exact current operation before hiding.
-class PlatformPrivacyEvents {
+class PlatformPrivacyEvents implements CredentialHandoffEvents {
   PlatformPrivacyEvents._() {
     _channel.setMethodCallHandler((call) async {
       if (call.method == 'privacyRevoked') {
@@ -53,17 +125,28 @@ class PlatformPrivacyEvents {
         if (event != null) _events.add(event);
       } else if (call.method == 'sharedSpendEvent') {
         _sharedSpendEvents.add(call.arguments);
+      } else if (call.method == 'credentialHandoff') {
+        final event = CredentialHandoffEvent.parse(call.arguments);
+        if (event != null) _credentialHandoffs.add(event);
+        return {'version': 1, 'accepted': event?.accepted ?? false};
       }
+      return null;
     });
   }
   static final instance = PlatformPrivacyEvents._();
   static const _channel = MethodChannel('com.chainapsis.seal/native');
   final _events = StreamController<PrivacyRevocation>.broadcast(sync: true);
   final _sharedSpendEvents = StreamController<Object?>.broadcast(sync: true);
+  final _credentialHandoffs =
+      StreamController<CredentialHandoffEvent>.broadcast(sync: true);
 
   Stream<String> forOperation(PrivateOperation kind) => _events.stream
       .where((event) => event.kind == kind)
       .map((event) => event.id);
 
   Stream<Object?> get sharedSpendEvents => _sharedSpendEvents.stream;
+
+  @override
+  Stream<CredentialHandoffEvent> get credentialHandoffs =>
+      _credentialHandoffs.stream;
 }

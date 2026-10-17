@@ -1,0 +1,487 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:seal/data/native_service.dart';
+import 'package:seal/data/privacy_events.dart';
+import 'package:seal/data/shared_spend_service.dart';
+import 'package:seal/data/vault_service.dart';
+import 'package:seal/ui/app_controller.dart';
+import 'package:seal/ui/request_controller.dart';
+import 'package:seal/ui/seal_controller.dart';
+
+import 'support/address_fakes.dart';
+import 'support/custody_fakes.dart';
+import 'support/phrase_fakes.dart';
+import 'support/request_fakes.dart';
+import 'support/shared_spend_fixture_service.dart';
+
+const _token =
+    'abababababababababababababababababababababababababababababababab';
+const _other =
+    'cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd';
+
+Map<String, Object?> _event({
+  String purpose = 'signing',
+  String? id,
+  String token = _token,
+  bool begin = true,
+  String reason = 'completed',
+  int remainingMs = 120000,
+}) => {
+  'version': 1,
+  'phase': begin ? 'begin' : 'end',
+  'purpose': purpose,
+  'id': id,
+  'token': token,
+  if (begin) 'remainingMs': remainingMs else 'reason': reason,
+};
+
+final class _Handoffs implements CredentialHandoffEvents {
+  final _events = StreamController<CredentialHandoffEvent>.broadcast(
+    sync: true,
+  );
+  @override
+  Stream<CredentialHandoffEvent> get credentialHandoffs => _events.stream;
+
+  bool send(Map<String, Object?> value) {
+    final event = CredentialHandoffEvent.parse(value);
+    if (event == null) return false;
+    _events.add(event);
+    return event.accepted;
+  }
+
+  Future<void> close() => _events.close();
+}
+
+Future<void> _settle() async {
+  await Future<void>.delayed(Duration.zero);
+  await Future<void>.delayed(Duration.zero);
+}
+
+VaultInventory _locked() => VaultInventory.fromNative({
+  'version': 1,
+  'state': 'locked',
+  'profile': 'android-strongbox',
+  'recoveryEligible': true,
+});
+
+final class _Rig {
+  _Rig() {
+    request.installChannel();
+    app = AppController(
+      signer,
+      vaultService: vault,
+      accountService: account,
+      phraseService: phrase,
+      sharedSpendService: request,
+      requestCameraService: RequestCamera(),
+      addressService: address,
+      addressCameraService: RequestCamera(),
+      credentialHandoffEvents: handoffs,
+    );
+  }
+
+  final signer = SealController(CustodyObservationNative());
+  final vault = MemoryVaultService(
+    state: VaultState.locked,
+    profile: 'android-strongbox',
+  );
+  final account = RecordingAccountService();
+  final phrase = RecordingPhraseService();
+  final address = RecordingAddressService();
+  final request = RecordingSharedSpendService();
+  final handoffs = _Handoffs();
+  late final AppController app;
+
+  Future<void> reviewing() async {
+    await app.refreshInventory();
+    await app.openRequestReview();
+    final id = app.requests.operationId!;
+    request.emitScanReady(id, remainingMs: 120000);
+    await _settle();
+    request.emitReview(id, remainingMs: 120000);
+    expect(app.requests.phase, RequestPhase.reviewing);
+  }
+
+  Future<void> dispose() async {
+    await app.requests.close();
+    await app.addresses.close();
+    app.dispose();
+    signer.dispose();
+    await account.privacy.close();
+    await address.privacy.close();
+    await request.dispose();
+    await handoffs.close();
+  }
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('credential events reject unbounded or expanded native payloads', () {
+    final valid = _event(id: _other);
+    expect(CredentialHandoffEvent.parse(valid), isNotNull);
+    for (final patch in <Map<String, Object?>>[
+      {'version': 1.0},
+      {'purpose': 'account'},
+      {'id': null},
+      {'id': 'other'},
+      {'token': 'AB' * 32},
+      {'remainingMs': 0},
+      {'remainingMs': 120001},
+      {'remainingMs': 1.0},
+      {'extra': 'provider context'},
+    ]) {
+      expect(CredentialHandoffEvent.parse({...valid, ...patch}), isNull);
+    }
+    expect(CredentialHandoffEvent.parse(_event(purpose: 'entry')), isNotNull);
+    expect(
+      CredentialHandoffEvent.parse(_event(purpose: 'entry', id: _other)),
+      isNull,
+    );
+    expect(
+      CredentialHandoffEvent.parse(
+        _event(id: _other, begin: false, reason: 'revoked'),
+      ),
+      isNotNull,
+    );
+    expect(
+      CredentialHandoffEvent.parse(
+        _event(id: _other, begin: false, reason: 'other'),
+      ),
+      isNull,
+    );
+  });
+
+  late _Rig rig;
+  setUp(() => rig = _Rig());
+  tearDown(() => rig.dispose());
+
+  test(
+    'only the exact native signing ticket bridges a credential Activity',
+    () async {
+      await rig.reviewing();
+      final id = rig.app.requests.operationId!;
+      expect(rig.handoffs.send(_event(id: id)), isFalse);
+      final reply = Completer<SharedSpendResponse>();
+      rig.request.onFinish = (_, _) => reply.future;
+      final signing = rig.app.requests.approve();
+      await _settle();
+      expect(rig.handoffs.send(_event(id: _other)), isFalse);
+      expect(rig.handoffs.send(_event(id: id)), isTrue);
+      expect(rig.handoffs.send(_event(id: id)), isFalse);
+      final frozen = rig.app.requests.review!;
+
+      rig.app.onLifecycle(AppLifecycleState.inactive);
+      rig.app.onLifecycle(AppLifecycleState.hidden);
+      rig.app.onLifecycle(AppLifecycleState.paused);
+      await _settle();
+      expect(rig.app.stage, AppStage.requestReview);
+      expect(rig.app.requests.covered, isTrue);
+      expect(rig.app.requests.review, same(frozen));
+      expect(rig.app.requests.response, isNull);
+      expect(rig.request.cancellations, isEmpty);
+      expect(
+        rig.handoffs.send(_event(id: id, token: _other, begin: false)),
+        isFalse,
+      );
+
+      final response = await rig.request.response(id, frozen.binding);
+      rig.app.onLifecycle(AppLifecycleState.resumed);
+      expect(rig.handoffs.send(_event(id: id, begin: false)), isTrue);
+      expect(rig.handoffs.send(_event(id: id)), isFalse);
+      expect(rig.handoffs.send(_event(id: id, token: _other)), isFalse);
+      reply.complete(response);
+      await signing;
+      expect(rig.app.requests.phase, RequestPhase.responded);
+      expect(rig.app.requests.hasCredentialHandoff, isFalse);
+      expect(rig.request.approvals, [id]);
+    },
+  );
+
+  test('authorizing alone does not survive actual background', () async {
+    await rig.reviewing();
+    final reply = Completer<SharedSpendResponse>();
+    rig.request.onFinish = (_, _) => reply.future;
+    final signing = rig.app.requests.approve();
+    await _settle();
+    rig.app.onLifecycle(AppLifecycleState.hidden);
+    await _settle();
+    reply.completeError(const NativeFailure('vault_cancelled'));
+    await signing;
+    expect(rig.app.requests.hasOwner, isFalse);
+    expect(rig.app.requests.response, isNull);
+    expect(rig.app.requests.review, isNull);
+  });
+
+  test('completed native authentication can precede Flutter resume', () async {
+    await rig.reviewing();
+    final id = rig.app.requests.operationId!;
+    final reply = Completer<SharedSpendResponse>();
+    rig.request.onFinish = (_, _) => reply.future;
+    final signing = rig.app.requests.approve();
+    await _settle();
+    expect(rig.handoffs.send(_event(id: id)), isTrue);
+    final binding = rig.app.requests.review!.binding;
+    rig.app.onLifecycle(AppLifecycleState.hidden);
+    rig.app.onLifecycle(AppLifecycleState.paused);
+    expect(rig.handoffs.send(_event(id: id, begin: false)), isTrue);
+    expect(rig.app.requests.hasCredentialHandoff, isFalse);
+    expect(rig.handoffs.send(_event(id: id, begin: false)), isFalse);
+    expect(rig.handoffs.send(_event(id: id, token: _other)), isFalse);
+    reply.complete(await rig.request.response(id, binding));
+    await _settle();
+    expect(rig.app.requests.response, isNull);
+    rig.app.onLifecycle(AppLifecycleState.resumed);
+    await signing;
+    expect(rig.app.requests.phase, RequestPhase.responded);
+  });
+
+  test(
+    'completed signing handoff keeps its deadline until resumed delivery',
+    () async {
+      await rig.reviewing();
+      final id = rig.app.requests.operationId!;
+      final reply = Completer<SharedSpendResponse>();
+      rig.request.onFinish = (_, _) => reply.future;
+      final signing = rig.app.requests.approve();
+      await _settle();
+      expect(rig.handoffs.send(_event(id: id, remainingMs: 1)), isTrue);
+      final binding = rig.app.requests.review!.binding;
+      rig.app.onLifecycle(AppLifecycleState.hidden);
+      rig.app.onLifecycle(AppLifecycleState.paused);
+      expect(rig.handoffs.send(_event(id: id, begin: false)), isTrue);
+      reply.complete(await rig.request.response(id, binding));
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      await signing;
+      await _settle();
+      expect(rig.app.requests.hasOwner, isFalse);
+      expect(rig.app.requests.response, isNull);
+      expect(rig.app.requests.hasUnconfirmedResponse, isTrue);
+      expect(rig.request.cancellations, [id]);
+      rig.app.onLifecycle(AppLifecycleState.resumed);
+      await _settle();
+      expect(rig.app.requests.response, isNull);
+    },
+  );
+
+  for (final detached in [false, true]) {
+    test(
+      'a credential ticket cannot survive ${detached ? 'detach' : 'user Home revocation'}',
+      () async {
+        await rig.reviewing();
+        final id = rig.app.requests.operationId!;
+        final reply = Completer<SharedSpendResponse>();
+        rig.request.onFinish = (_, _) => reply.future;
+        final signing = rig.app.requests.approve();
+        await _settle();
+        expect(rig.handoffs.send(_event(id: id)), isTrue);
+        if (detached) {
+          rig.app.onLifecycle(AppLifecycleState.detached);
+        } else {
+          rig.app.onLifecycle(AppLifecycleState.hidden);
+          expect(
+            rig.handoffs.send(_event(id: id, begin: false, reason: 'revoked')),
+            isTrue,
+          );
+        }
+        await _settle();
+        reply.completeError(const NativeFailure('vault_cancelled'));
+        await signing;
+        rig.app.onLifecycle(AppLifecycleState.resumed);
+        await _settle();
+        expect(rig.app.requests.response, isNull);
+        expect(rig.app.requests.review, isNull);
+        expect(rig.app.requests.hasCredentialHandoff, isFalse);
+        expect(rig.handoffs.send(_event(id: id, begin: false)), isFalse);
+        expect(rig.request.cancellations, [id]);
+      },
+    );
+  }
+
+  test(
+    'credential ticket expiry retires the exact request without extending it',
+    () async {
+      await rig.reviewing();
+      final id = rig.app.requests.operationId!;
+      final reply = Completer<SharedSpendResponse>();
+      rig.request.onFinish = (_, _) => reply.future;
+      final signing = rig.app.requests.approve();
+      await _settle();
+      expect(rig.handoffs.send(_event(id: id, remainingMs: 1)), isTrue);
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      reply.completeError(const NativeFailure('vault_expired'));
+      await signing;
+      expect(rig.request.cancellations, [id]);
+      await rig.app.requests.close();
+      expect(rig.app.requests.hasOwner, isFalse);
+      expect(rig.app.requests.hasCredentialHandoff, isFalse);
+      expect(rig.app.requests.response, isNull);
+      expect(rig.handoffs.send(_event(id: id)), isFalse);
+    },
+  );
+
+  test(
+    'cold entry bridges only its current native credential ticket',
+    () async {
+      final reply = Completer<VaultInventory>();
+      rig.vault.onInventory = () async =>
+          throw const NativeFailure('vault_authentication_required');
+      rig.vault.onInspect = () => reply.future;
+      expect(rig.handoffs.send(_event(purpose: 'entry')), isFalse);
+      final entry = rig.app.refreshInventory();
+      await _settle();
+      expect(rig.vault.authenticatedInspections, 1);
+      expect(rig.handoffs.send(_event(purpose: 'entry')), isTrue);
+      rig.app.onLifecycle(AppLifecycleState.inactive);
+      rig.app.onLifecycle(AppLifecycleState.hidden);
+      rig.app.onLifecycle(AppLifecycleState.paused);
+      reply.complete(_locked());
+      await _settle();
+      expect(rig.app.stage, AppStage.loading);
+      expect(rig.app.hasLockedVault, isFalse);
+      rig.app.onLifecycle(AppLifecycleState.resumed);
+      expect(rig.handoffs.send(_event(purpose: 'entry', begin: false)), isTrue);
+      expect(rig.handoffs.send(_event(purpose: 'entry')), isFalse);
+      expect(
+        rig.handoffs.send(_event(purpose: 'entry', token: _other)),
+        isFalse,
+      );
+      await entry;
+      expect(rig.app.stage, AppStage.shell);
+      expect(rig.vault.authenticatedInspections, 1);
+    },
+  );
+
+  test(
+    'user departure revokes a pending cold ticket without auto-reprompt',
+    () async {
+      final reply = Completer<VaultInventory>();
+      rig.vault.onInventory = () async =>
+          throw const NativeFailure('vault_authentication_required');
+      rig.vault.onInspect = () => reply.future;
+      final entry = rig.app.refreshInventory();
+      await _settle();
+      expect(rig.handoffs.send(_event(purpose: 'entry')), isTrue);
+      rig.app.onLifecycle(AppLifecycleState.hidden);
+      expect(
+        rig.handoffs.send(
+          _event(purpose: 'entry', begin: false, reason: 'revoked'),
+        ),
+        isTrue,
+      );
+      rig.vault.onInventory = () async =>
+          throw const NativeFailure('vault_cancelled');
+      reply.completeError(const NativeFailure('vault_cancelled'));
+      rig.app.onLifecycle(AppLifecycleState.resumed);
+      await entry;
+      await _settle();
+      expect(rig.app.stage, AppStage.storageBlocked);
+      expect(rig.app.hasLockedVault, isFalse);
+      expect(rig.vault.authenticatedInspections, 1);
+      expect(
+        rig.handoffs.send(_event(purpose: 'entry', begin: false)),
+        isFalse,
+      );
+    },
+  );
+
+  test('completed cold handoff retains the original resume deadline', () async {
+    final reply = Completer<VaultInventory>();
+    rig.vault.onInventory = () async =>
+        throw const NativeFailure('vault_authentication_required');
+    rig.vault.onInspect = () => reply.future;
+    final entry = rig.app.refreshInventory();
+    await _settle();
+    expect(rig.handoffs.send(_event(purpose: 'entry', remainingMs: 1)), isTrue);
+    rig.app.onLifecycle(AppLifecycleState.hidden);
+    rig.app.onLifecycle(AppLifecycleState.paused);
+    expect(rig.handoffs.send(_event(purpose: 'entry', begin: false)), isTrue);
+    reply.complete(_locked());
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    expect(rig.app.inventoryBusy, isFalse);
+    expect(rig.app.hasLockedVault, isFalse);
+    expect(rig.handoffs.send(_event(purpose: 'entry')), isFalse);
+    rig.app.onLifecycle(AppLifecycleState.resumed);
+    await entry;
+    await _settle();
+    expect(rig.vault.authenticatedInspections, 1);
+    expect(rig.app.stage, AppStage.storageBlocked);
+  });
+
+  test(
+    'an expired cold transition retires a lost reply without blocking retry',
+    () async {
+      final firstReply = Completer<VaultInventory>();
+      final secondReply = Completer<VaultInventory>();
+      rig.vault.onInventory = () async =>
+          throw const NativeFailure('vault_authentication_required');
+      rig.vault.onInspect = () => firstReply.future;
+      final firstEntry = rig.app.refreshInventory();
+      await _settle();
+      expect(
+        rig.handoffs.send(_event(purpose: 'entry', remainingMs: 1)),
+        isTrue,
+      );
+      rig.app.onLifecycle(AppLifecycleState.hidden);
+      rig.app.onLifecycle(AppLifecycleState.paused);
+      expect(rig.handoffs.send(_event(purpose: 'entry', begin: false)), isTrue);
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      rig.app.onLifecycle(AppLifecycleState.resumed);
+      await _settle();
+      expect(rig.vault.authenticatedInspections, 1);
+      rig.vault.onInspect = () => secondReply.future;
+      final retry = rig.app.inspectStorage();
+      await _settle();
+      expect(rig.vault.authenticatedInspections, 2);
+      expect(
+        rig.handoffs.send(_event(purpose: 'entry', token: _other)),
+        isTrue,
+      );
+      firstReply.completeError(const NativeFailure('vault_cancelled'));
+      await firstEntry;
+      expect(rig.app.inventoryBusy, isTrue);
+      expect(rig.app.hasLockedVault, isFalse);
+      secondReply.complete(_locked());
+      await retry;
+      expect(rig.app.stage, AppStage.shell);
+      expect(rig.vault.authenticatedInspections, 2);
+    },
+  );
+
+  test(
+    'the native channel acknowledges only a synchronously accepted ticket',
+    () async {
+      const channel = MethodChannel('com.chainapsis.seal/native');
+      const codec = StandardMethodCodec();
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final events = PlatformPrivacyEvents.instance;
+      final subscription = events.credentialHandoffs.listen((event) {
+        if (event.token == _token) event.accept();
+      });
+      addTearDown(subscription.cancel);
+      Future<Object?> send(Object? arguments) async {
+        final response = Completer<Object?>();
+        await messenger.handlePlatformMessage(
+          channel.name,
+          codec.encodeMethodCall(MethodCall('credentialHandoff', arguments)),
+          (bytes) => response.complete(codec.decodeEnvelope(bytes!)),
+        );
+        return response.future;
+      }
+
+      expect(await send(_event(id: _other)), {'version': 1, 'accepted': true});
+      expect(await send(_event(id: _other, token: _other)), {
+        'version': 1,
+        'accepted': false,
+      });
+      expect(await send({..._event(id: _other), 'remainingMs': 120001}), {
+        'version': 1,
+        'accepted': false,
+      });
+    },
+  );
+}

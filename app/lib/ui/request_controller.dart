@@ -15,6 +15,7 @@ enum RequestPhase {
   permission,
   authenticating,
   scanning,
+  verifying,
   reviewing,
   authorizing,
   responded,

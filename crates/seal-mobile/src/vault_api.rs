@@ -598,13 +598,6 @@ pub(super) fn paired_account_envelope(
         .map_err(|_| SealNativeStatus::SigningFailed)
 }
 
-pub(super) fn paired_review_account_context(
-    material: &VaultMaterial,
-) -> Result<AccountContext, SealNativeStatus> {
-    let envelope = paired_account_envelope(material)?;
-    AccountContext::from_pairing_envelope(&envelope).map_err(|_| SealNativeStatus::SigningFailed)
-}
-
 fn export_account(payload: &[u8]) -> Result<Zeroizing<Vec<u8>>, SealNativeStatus> {
     let material = selected_material(payload)?;
     let export = compiled_account_export(&material)?;
@@ -614,21 +607,19 @@ fn export_account(payload: &[u8]) -> Result<Zeroizing<Vec<u8>>, SealNativeStatus
         .map_err(|_| SealNativeStatus::ResponseLimit)
 }
 
-fn begin_review_scan(
+fn begin_review_scan_with_context(
     owner: &mut SessionOwner,
-    payload: &[u8],
+    account: AccountContext,
     profile: SigningProfile,
+    viewing_generation: u64,
     now: Instant,
 ) -> Result<SealNativeToken, SealNativeStatus> {
     owner.clear_expired(now);
     if !matches!(owner.state, SessionState::Idle) || has_draft(now) {
         return Err(SealNativeStatus::Pending);
     }
-    let context = selected_material(payload)?
-        .into_review_context()
-        .map_err(|_| SealNativeStatus::Internal)?;
     owner
-        .scan_begin_account(context, profile, now)
+        .scan_begin_account(account, profile, viewing_generation, now)
         .map(|bytes| SealNativeToken { bytes })
         .map_err(|error| match error {
             StableError::SessionPending => SealNativeStatus::Pending,
@@ -636,20 +627,19 @@ fn begin_review_scan(
         })
 }
 
-fn begin_linked_tex_review_scan(
+fn begin_linked_tex_review_scan_with_context(
     owner: &mut SessionOwner,
-    payload: &[u8],
+    account: AccountContext,
+    extension: TexAccountExtension,
+    viewing_generation: u64,
     now: Instant,
 ) -> Result<SealNativeToken, SealNativeStatus> {
     owner.clear_expired(now);
     if !matches!(owner.state, SessionState::Idle) || has_draft(now) {
         return Err(SealNativeStatus::Pending);
     }
-    let (account, extension) = selected_material(payload)?
-        .into_linked_tex_review_context()
-        .map_err(|_| SealNativeStatus::Internal)?;
     owner
-        .scan_begin_linked_tex(account, extension, now)
+        .scan_begin_linked_tex(account, extension, viewing_generation, now)
         .map(|bytes| SealNativeToken { bytes })
         .map_err(|error| match error {
             StableError::SessionPending => SealNativeStatus::Pending,
@@ -659,20 +649,21 @@ fn begin_linked_tex_review_scan(
 
 /// Opens the distinct complete linked-TEX scan using only locally derived
 /// account context. This native-only entry does not enable a product route.
-/// # Safety
-/// `input` must be readable for `len` bytes and cleared by the native caller.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn seal_vault_begin_linked_tex_review_scan(
-    input: *const u8,
-    len: usize,
-) -> SealVaultScanResult {
+pub extern "C" fn seal_vault_begin_linked_tex_review_scan() -> SealVaultScanResult {
     let result = catch_unwind(AssertUnwindSafe(|| {
-        if input.is_null() || len != PAYLOAD_BYTES {
-            return Err(SealNativeStatus::InvalidInput);
-        }
-        let payload = unsafe { std::slice::from_raw_parts(input, len) };
-        native_api::with_owner(|owner| {
-            begin_linked_tex_review_scan(owner, payload, Instant::now())
+        let snapshot = viewing_api::snapshot()?;
+        viewing_api::with_publication_fence(snapshot.generation, |owner, current| {
+            if !current {
+                return Err(SealNativeStatus::ViewingStale);
+            }
+            begin_linked_tex_review_scan_with_context(
+                owner,
+                snapshot.identity.legacy_account().clone(),
+                snapshot.identity.tex_extension().clone(),
+                snapshot.generation,
+                Instant::now(),
+            )
         })?
     }))
     .unwrap_or(Err(SealNativeStatus::Internal));
@@ -688,21 +679,21 @@ pub unsafe extern "C" fn seal_vault_begin_linked_tex_review_scan(
 /// Adopts a vault-derived viewing context in the shared scan/review owner.
 /// This performs no approval or signing. The trusted native caller must enforce
 /// protected retrieval and exact-owner transfer/cleanup before exposing a handle.
-/// # Safety
-/// `input` must be readable for `len` bytes and cleared by the native caller.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn seal_vault_begin_review_scan(
-    input: *const u8,
-    len: usize,
-) -> SealVaultScanResult {
+pub extern "C" fn seal_vault_begin_review_scan() -> SealVaultScanResult {
     let result = catch_unwind(AssertUnwindSafe(|| {
-        if input.is_null() || len != PAYLOAD_BYTES {
-            return Err(SealNativeStatus::InvalidInput);
-        }
-        // SAFETY: The native caller borrows this fixed payload for the call.
-        let payload = unsafe { std::slice::from_raw_parts(input, len) };
-        native_api::with_owner(|owner| {
-            begin_review_scan(owner, payload, SigningProfile::Ordinary, Instant::now())
+        let snapshot = viewing_api::snapshot()?;
+        viewing_api::with_publication_fence(snapshot.generation, |owner, current| {
+            if !current {
+                return Err(SealNativeStatus::ViewingStale);
+            }
+            begin_review_scan_with_context(
+                owner,
+                snapshot.identity.legacy_account().clone(),
+                SigningProfile::Ordinary,
+                snapshot.generation,
+                Instant::now(),
+            )
         })?
     }))
     .unwrap_or(Err(SealNativeStatus::Internal));
@@ -717,24 +708,19 @@ pub unsafe extern "C" fn seal_vault_begin_review_scan(
 
 /// Adopts a vault-derived context for the exact bounded two-to-four recipient
 /// profile. This entry point is native-only and is not dispatched by Flutter.
-/// # Safety
-/// `input` must be readable for `len` bytes and cleared by the native caller.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn seal_vault_begin_multiple_recipient_review_scan(
-    input: *const u8,
-    len: usize,
-) -> SealVaultScanResult {
+pub extern "C" fn seal_vault_begin_multiple_recipient_review_scan() -> SealVaultScanResult {
     let result = catch_unwind(AssertUnwindSafe(|| {
-        if input.is_null() || len != PAYLOAD_BYTES {
-            return Err(SealNativeStatus::InvalidInput);
-        }
-        // SAFETY: The native caller borrows this fixed payload for the call.
-        let payload = unsafe { std::slice::from_raw_parts(input, len) };
-        native_api::with_owner(|owner| {
-            begin_review_scan(
+        let snapshot = viewing_api::snapshot()?;
+        viewing_api::with_publication_fence(snapshot.generation, |owner, current| {
+            if !current {
+                return Err(SealNativeStatus::ViewingStale);
+            }
+            begin_review_scan_with_context(
                 owner,
-                payload,
+                snapshot.identity.legacy_account().clone(),
                 SigningProfile::MultipleRecipientV1,
+                snapshot.generation,
                 Instant::now(),
             )
         })?
@@ -751,24 +737,19 @@ pub unsafe extern "C" fn seal_vault_begin_multiple_recipient_review_scan(
 
 /// Adopts a vault-derived context for the exact bounded independent transaction
 /// batch profile. It performs no approval, signing, or response publication.
-/// # Safety
-/// `input` must be readable for `len` bytes and cleared by the native caller.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn seal_vault_begin_independent_batch_review_scan(
-    input: *const u8,
-    len: usize,
-) -> SealVaultScanResult {
+pub extern "C" fn seal_vault_begin_independent_batch_review_scan() -> SealVaultScanResult {
     let result = catch_unwind(AssertUnwindSafe(|| {
-        if input.is_null() || len != PAYLOAD_BYTES {
-            return Err(SealNativeStatus::InvalidInput);
-        }
-        // SAFETY: The native caller borrows this fixed payload for the call.
-        let payload = unsafe { std::slice::from_raw_parts(input, len) };
-        native_api::with_owner(|owner| {
-            begin_review_scan(
+        let snapshot = viewing_api::snapshot()?;
+        viewing_api::with_publication_fence(snapshot.generation, |owner, current| {
+            if !current {
+                return Err(SealNativeStatus::ViewingStale);
+            }
+            begin_review_scan_with_context(
                 owner,
-                payload,
+                snapshot.identity.legacy_account().clone(),
                 SigningProfile::IndependentTransactionBatchV1,
+                snapshot.generation,
                 Instant::now(),
             )
         })?
@@ -781,6 +762,40 @@ pub unsafe extern "C" fn seal_vault_begin_independent_batch_review_scan(
         },
         Err(status) => SealVaultScanResult::failure(status),
     }
+}
+
+#[cfg(test)]
+fn begin_review_scan(
+    owner: &mut SessionOwner,
+    payload: &[u8],
+    profile: SigningProfile,
+    now: Instant,
+) -> Result<SealNativeToken, SealNativeStatus> {
+    let identity = selected_material(payload)?
+        .into_process_viewing_identity()
+        .map_err(|_| SealNativeStatus::Internal)?;
+    begin_review_scan_with_context(owner, identity.legacy_account().clone(), profile, 0, now)
+}
+
+#[cfg(test)]
+fn begin_linked_tex_review_scan(
+    owner: &mut SessionOwner,
+    payload: &[u8],
+    now: Instant,
+) -> Result<SealNativeToken, SealNativeStatus> {
+    if !matches!(owner.state, SessionState::Idle) || has_draft(now) {
+        return Err(SealNativeStatus::Pending);
+    }
+    let identity = selected_material(payload)?
+        .into_process_viewing_identity()
+        .map_err(|_| SealNativeStatus::Internal)?;
+    begin_linked_tex_review_scan_with_context(
+        owner,
+        identity.legacy_account().clone(),
+        identity.tex_extension().clone(),
+        0,
+        now,
+    )
 }
 
 /// Checks an authenticated, already integrity-validated payload against the
@@ -1420,15 +1435,21 @@ mod tests {
     }
 
     #[test]
-    fn scan_abi_is_handle_only_and_rejects_invalid_regions_with_zero_output() {
+    fn scan_abi_is_handle_only_and_requires_process_viewing_identity() {
         let _global = crate::global_c_abi_test_guard();
         assert_eq!(std::mem::size_of::<SealVaultScanResult>(), 36);
-        for length in [0, 32, 64, 79, 80, 81, usize::MAX] {
-            // SAFETY: Null regions are rejected before any dereference.
-            let result = unsafe { seal_vault_begin_review_scan(std::ptr::null(), length) };
-            assert_eq!(result.status, SealNativeStatus::InvalidInput);
-            assert_eq!(result.handle.bytes, [0; HANDLE_BYTES]);
-        }
+        let result = seal_vault_begin_review_scan();
+        assert_eq!(result.status, SealNativeStatus::ViewingUnavailable);
+        assert_eq!(result.handle.bytes, [0; HANDLE_BYTES]);
+        let payload = review_payload();
+        crate::install_viewing_for_test(payload.as_slice());
+        let result = seal_vault_begin_review_scan();
+        assert_eq!(result.status, SealNativeStatus::Ok);
+        assert_ne!(result.handle.bytes, [0; HANDLE_BYTES]);
+        assert_eq!(
+            seal_native_cancel_handle(result.handle),
+            SealNativeStatus::Ok
+        );
     }
 
     #[test]

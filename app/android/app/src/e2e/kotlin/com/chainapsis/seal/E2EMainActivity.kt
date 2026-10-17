@@ -219,7 +219,7 @@ internal class E2EVaultKeys(
     var cleanupNoop = false
     @Volatile var beforeRemoval: (() -> Unit)? = null
     private val observation = VaultKeyObservation(36, 2, 256, 3, setOf("GCM"), setOf("NoPadding"),
-        true, true, true, 3, -1, true, false)
+        true, true, true, 1, -1, true, false)
     override fun contains() = Files.exists(path)
     override fun observationForInventory(): VaultKeyObservation { check(contains()); return observation }
     override fun observationForInventory(form: AndroidVaultStorageForm): VaultKeyObservation {
@@ -710,8 +710,14 @@ class E2EMainActivity : MainActivity() {
             .put("authenticationLateIgnored", lateIgnored)
             .put("protectedReads", E2EVaultKeys.protectedReads.get())
             .put("scanCaptures", requestCaptures.snapshot().length())
+            .put("scanResponses", requestCaptures.snapshot())
             .put("cameraStops", sharedSpendStops.snapshot().length())
             .put("reviewPacketPresent", sharedSpendReviewPacket != null)
+            .put("reviewStatus", sharedSpendReviewStatus ?: org.json.JSONObject.NULL)
+            .put("viewingStatusAfterReview", viewingStatusAfterReview ?: org.json.JSONObject.NULL)
+            .put("vaultBusyAtSharedPreflight", vaultBusyAtSharedPreflight ?: org.json.JSONObject.NULL)
+            .put("vaultBusyAfterSharedCameraStop", vaultBusyAfterSharedCameraStop ?: org.json.JSONObject.NULL)
+            .put("afterCameraStop", sharedSpendAfterCameraStop ?: org.json.JSONObject.NULL)
             .put("responsePresent", sharedSpendResponse != null)
     }
 
@@ -760,9 +766,6 @@ class E2EMainActivity : MainActivity() {
     internal val testKeys by lazy {
         E2EVaultKeys(testRoot.resolve("key-marker")) {
             if (signingFaultScenario != null) signingFaultControl.keyLoadAttempt()
-            else if (hasBoundaryDiagnostics) {
-                appFaultCounters.reviewProtectedReads.incrementAndGet()
-            }
         }
     }
     internal var recoveryResult: Result<Unit>? = null
@@ -770,6 +773,11 @@ class E2EMainActivity : MainActivity() {
     internal val inventoryReads = java.util.concurrent.atomic.AtomicInteger()
     @Volatile internal var signedFixtureResponse: ByteArray? = null
     @Volatile internal var sharedSpendReviewPacket: ByteArray? = null
+    @Volatile internal var sharedSpendReviewStatus: Int? = null
+    @Volatile internal var viewingStatusAfterReview: Int? = null
+    @Volatile internal var vaultBusyAtSharedPreflight: Boolean? = null
+    @Volatile internal var vaultBusyAfterSharedCameraStop: Boolean? = null
+    @Volatile internal var sharedSpendAfterCameraStop: org.json.JSONObject? = null
     @Volatile internal var sharedSpendResponse: ByteArray? = null
     @Volatile internal var pairingContextExport: ByteArray? = null
     @Volatile internal var twoAppRequestFrames: List<String>? = null
@@ -797,7 +805,8 @@ class E2EMainActivity : MainActivity() {
 
     internal var componentOwner: AndroidVaultStorageGate.Owner? = null
     internal override fun createNativeVault(admission: AndroidRustAdmission,
-        owner: () -> AndroidVaultStorageGate.Owner, onAdmission: () -> Unit): AndroidVaultCoordinator {
+        owner: () -> AndroidVaultStorageGate.Owner, onAdmission: () -> Unit,
+        handoff: CredentialHandoff): AndroidVaultCoordinator {
         val exactOwner = { componentOwner ?: owner() }
         val native = object : VaultNativeAccess {
             override fun confirm(token: ByteArray, answers: ByteArray) = NativeBridge.vaultConfirm(token, answers)
@@ -816,19 +825,21 @@ class E2EMainActivity : MainActivity() {
                 pairingBoundaryDiagnostic.exportFailure(error)
                 throw error
             }
-            override fun beginReviewScan(payload: ByteArray) = NativeBridge.vaultBeginReviewScan(payload)
-            override fun beginMultipleRecipientReviewScan(payload: ByteArray) =
-                NativeBridge.vaultBeginMultipleRecipientReviewScan(payload)
-            override fun beginIndependentBatchReviewScan(payload: ByteArray) =
-                NativeBridge.vaultBeginIndependentBatchReviewScan(payload)
+            override fun beginReviewScan() = NativeBridge.vaultBeginReviewScan()
+            override fun beginMultipleRecipientReviewScan() =
+                NativeBridge.vaultBeginMultipleRecipientReviewScan()
+            override fun beginIndependentBatchReviewScan() =
+                NativeBridge.vaultBeginIndependentBatchReviewScan()
             override fun validateAddressCandidate(address: ByteArray) = NativeBridge.validateAddressCandidate(address)
-            override fun verifyAddress(handle: ByteArray, payload: ByteArray, address: ByteArray) = NativeBridge.verifyVaultAddress(handle, payload, address)
+            override fun verifyAddress(handle: ByteArray, address: ByteArray) =
+                NativeBridge.verifyVaultAddress(handle, address)
             override fun revealPhrase(handle: ByteArray, payload: ByteArray) = NativeBridge.revealVaultPhrase(handle, payload)
-            override fun spendReview(handle: ByteArray, payload: ByteBuffer): ByteArray {
-                if (hasBoundaryDiagnostics) {
-                    appFaultCounters.reviewNativeCalls.incrementAndGet()
-                }
-                val packet = NativeBridge.vaultSpendReview(handle, payload)
+            override fun spendReview(handle: ByteArray): ByteArray {
+                appFaultCounters.reviewNativeCalls.incrementAndGet()
+                val packet = NativeBridge.vaultSpendReview(handle)
+                sharedSpendReviewStatus = packet.takeIf { it.size >= 4 }
+                    ?.let { ByteBuffer.wrap(it).int }
+                viewingStatusAfterReview = NativeBridge.viewingStatus()
                 if (signingFaultScenario != null) signingFaultControl.reviewNative(packet)
                 if (packet.size > 4 && ByteBuffer.wrap(packet).int == 0) {
                     sharedSpendReviewPacket?.fill(0)
@@ -837,8 +848,7 @@ class E2EMainActivity : MainActivity() {
                 return packet
             }
             override fun spendFinish(lease: ByteArray, payload: ByteBuffer): ByteArray {
-                if ((hasBoundaryDiagnostics) &&
-                    signingFaultScenario == null) {
+                if (signingFaultScenario == null) {
                     appFaultCounters.signProtectedReads.incrementAndGet()
                     appFaultCounters.finishCalls.incrementAndGet()
                 }
@@ -874,12 +884,25 @@ class E2EMainActivity : MainActivity() {
                 }
                 return packet
             }
-            override fun linkedTexReview(handle: ByteArray, payload: ByteBuffer) =
-                NativeBridge.vaultLinkedTexReview(handle, payload)
-            override fun linkedTexFinish(lease: ByteArray, payload: ByteBuffer) =
-                NativeBridge.vaultLinkedTexFinish(lease, payload)
-            override fun transparentOperationReview(handle: ByteArray, payload: ByteBuffer): ByteArray {
-                val packet = NativeBridge.vaultTransparentOperationReview(handle, payload)
+            override fun linkedTexReview(handle: ByteArray): ByteArray {
+                appFaultCounters.reviewNativeCalls.incrementAndGet()
+                val packet = NativeBridge.vaultLinkedTexReview(handle)
+                sharedSpendReviewStatus = packet.takeIf { it.size >= 4 }
+                    ?.let { ByteBuffer.wrap(it).int }
+                viewingStatusAfterReview = NativeBridge.viewingStatus()
+                return packet
+            }
+            override fun linkedTexFinish(lease: ByteArray, payload: ByteBuffer): ByteArray {
+                appFaultCounters.signProtectedReads.incrementAndGet()
+                appFaultCounters.finishCalls.incrementAndGet()
+                return NativeBridge.vaultLinkedTexFinish(lease, payload)
+            }
+            override fun transparentOperationReview(handle: ByteArray): ByteArray {
+                appFaultCounters.reviewNativeCalls.incrementAndGet()
+                val packet = NativeBridge.vaultTransparentOperationReview(handle)
+                sharedSpendReviewStatus = packet.takeIf { it.size >= 4 }
+                    ?.let { ByteBuffer.wrap(it).int }
+                viewingStatusAfterReview = NativeBridge.viewingStatus()
                 if (packet.size > 4 && ByteBuffer.wrap(packet).int == 0) {
                     sharedSpendReviewPacket?.fill(0)
                     sharedSpendReviewPacket = packet.copyOfRange(4, packet.size)
@@ -887,6 +910,8 @@ class E2EMainActivity : MainActivity() {
                 return packet
             }
             override fun transparentOperationFinish(lease: ByteArray, payload: ByteBuffer): ByteArray {
+                appFaultCounters.signProtectedReads.incrementAndGet()
+                appFaultCounters.finishCalls.incrementAndGet()
                 val packet = NativeBridge.vaultTransparentOperationFinish(lease, payload)
                 if (packet.size > 4 && ByteBuffer.wrap(packet).int == 0) {
                     sharedSpendResponse?.fill(0)
@@ -894,6 +919,13 @@ class E2EMainActivity : MainActivity() {
                 }
                 return packet
             }
+            override fun viewingInstallBegin() = NativeBridge.viewingInstallBegin()
+            override fun viewingInstallPrepare(token: ByteArray, payload: ByteBuffer) =
+                NativeBridge.vaultViewingInstallPrepare(token, payload)
+            override fun viewingInstallCommit(token: ByteArray) = NativeBridge.viewingInstallCommit(token)
+            override fun viewingInstallCancel(token: ByteArray) = NativeBridge.viewingInstallCancel(token)
+            override fun viewingInvalidate() = NativeBridge.viewingInvalidate()
+            override fun viewingStatus() = NativeBridge.viewingStatus()
             override fun cancelHandle(handle: ByteArray) = NativeBridge.cancelNativeHandle(handle)
             override fun finish(lease: ByteArray, payload: ByteArray) = NativeBridge.finishNativeOperation(lease, payload)
         }
@@ -953,7 +985,9 @@ class E2EMainActivity : MainActivity() {
                 }
             }
             AndroidVaultStore(testKeys, blobs, native, FileVaultExpectations(testRoot.resolve("vault"), VaultNetwork.selected()), storageOwner, VaultNetwork.selected())
-        }, admission, testAuth, E2EVaultScheduler(this), sessions, exactOwner, onAdmission)
+        }, admission, testAuth, E2EVaultScheduler(this), sessions, exactOwner, onAdmission,
+            nativeAccess = native,
+            credentialHandoff = handoff)
     }
 
     internal fun beginRestore() {

@@ -1101,12 +1101,15 @@ class SharedSpendRun:
             "schema", "syntheticOnly", "captures", "cameraStops",
             "authenticationEvents", "protectedReads", "reviewPacketHex",
             "responseHex", "responseMatrices", "assistiveApproval",
+            "viewingStatusBeforeScan", "beforeSlide", "afterSign",
+            "failureAuthenticationEvents", "failureProtectedReads",
         }
         if (not isinstance(evidence, dict) or set(evidence) != required or
-                evidence["schema"] != "seal.android-shared-spend-e2e.v1" or
+                evidence["schema"] != "seal.android-shared-spend-e2e.v2" or
                 evidence["syntheticOnly"] is not True):
             raise RuntimeError("Invalid focused Android shared-spend evidence")
-        if evidence["protectedReads"] != 4 or evidence["assistiveApproval"] is not True:
+        if type(evidence["protectedReads"]) is not int or evidence["protectedReads"] != 1 \
+                or evidence["assistiveApproval"] is not True:
             raise RuntimeError("Fresh protected reads or assistive approval are missing")
         captures = evidence["captures"]
         if not isinstance(captures, list) or len(captures) != 3:
@@ -1131,19 +1134,24 @@ class SharedSpendRun:
                     item["wasRunning"] is not True or item["confirmed"] is not True
                     for item in stops)):
             raise RuntimeError("Camera stop was not acknowledged before native scan-ready")
-        expected_auth = [
+        verify_transition = runpy.run_path(str(ROOT / "scripts/verify-shared-route-app-e2e.py"))["verify_viewing_transition"]
+        verify_transition(evidence)
+        if type(evidence["failureProtectedReads"]) is not int or evidence["failureProtectedReads"] != 2:
+            raise RuntimeError("Denied/background signing must use two separate protected reads")
+        expected_failures = [
             {"sequence": 1, "event": "presented"},
             {"sequence": 1, "event": "resolved", "source": "deny"},
             {"sequence": 2, "event": "presented"},
             {"sequence": 2, "event": "resolved", "source": "background"},
             {"sequence": 2, "event": "lateIgnored", "source": "delayedAllow"},
-            {"sequence": 3, "event": "presented"},
-            {"sequence": 3, "event": "resolved", "source": "allow"},
-            {"sequence": 4, "event": "presented"},
-            {"sequence": 4, "event": "resolved", "source": "allow"},
         ]
-        if evidence["authenticationEvents"] != expected_auth:
+        if evidence["failureAuthenticationEvents"] != expected_failures:
             raise RuntimeError("Authentication denial/background/late-result ordering changed")
+        if evidence["authenticationEvents"] != [
+            {"sequence": 1, "event": "presented"},
+            {"sequence": 1, "event": "resolved", "source": "allow"},
+        ]:
+            raise RuntimeError("Successful signing must use exactly one fresh authentication")
         packet = SharedSpendRun.hex_bytes(evidence["reviewPacketHex"], "review packet", 132 * 1024)
         if len(packet) <= 224:
             raise RuntimeError("Shared-spend review packet lacks its seven-field binding")
@@ -1452,9 +1460,9 @@ class SharedSpendRun:
             decodedFramesSha256=digest(decoded_frames),
             verified=[
                 "three native owners cover denial, background cancellation, and success",
-                "camera stop acknowledgement precedes every review authentication",
+                "camera stop acknowledgement precedes viewing-only review with no protected read",
                 "schema-2 review and seven identities equal the frozen public fixture",
-                "assistive activation performs a fresh protected finish read",
+                "assistive activation performs one fresh protected finish read after approval",
                 "actual native QR matrices rasterize, Vision-decode, and reassemble to the host-verified canonical response",
             ],
         )

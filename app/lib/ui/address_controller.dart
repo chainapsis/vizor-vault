@@ -14,7 +14,7 @@ enum AddressPhase {
   permission,
   starting,
   scanning,
-  authenticating,
+  verifying,
   presenting,
   closing,
   blocked,
@@ -49,7 +49,7 @@ class AddressController extends ChangeNotifier {
     _privacy = _service.privacyRevocations.listen((id) {
       final current = _operation;
       if (current?.id == id) {
-        if (phase == AddressPhase.authenticating && current!.cleanup == null) {
+        if (phase == AddressPhase.verifying && current!.cleanup == null) {
           current.awaitingNativeFailure = true;
         }
         unawaited(
@@ -89,7 +89,7 @@ class AddressController extends ChangeNotifier {
       const {
         AddressPhase.permission,
         AddressPhase.starting,
-        AddressPhase.authenticating,
+        AddressPhase.verifying,
         AddressPhase.closing,
       }.contains(phase);
   bool get canStart =>
@@ -208,7 +208,7 @@ class AddressController extends ChangeNotifier {
       _notify();
       return;
     }
-    phase = AddressPhase.authenticating;
+    phase = AddressPhase.verifying;
     message = null;
     _notify();
     unawaited(_verify(current));
@@ -217,7 +217,7 @@ class AddressController extends ChangeNotifier {
   Future<void> _verify(_AddressOperation current) async {
     try {
       // The native camera confirms its stopped state before emitting acceptance.
-      // Remove the platform view and render before requesting protected access.
+      // Remove the platform view before checking the native viewing context.
       await _hiddenFrame();
       if (!_current(current)) return;
       if (!_active || _now() >= current.deadline) {
@@ -252,7 +252,7 @@ class AddressController extends ChangeNotifier {
           current.cleanup != null &&
           _generation == current.cleanupGeneration) {
         if (failure is CustodyFault) current.terminalFault ??= failure;
-        // Native cover/revocation precedes the protected-read error. Retain
+        // Native cover/revocation can precede a verification error. Retain
         // its explanation only after cleanup and only for this last operation.
         await current.cleanup;
         if (!_disposed &&
@@ -371,8 +371,7 @@ class AddressController extends ChangeNotifier {
       }
       _notify();
     } else if (state == AppLifecycleState.inactive &&
-        (phase == AddressPhase.permission ||
-            phase == AddressPhase.authenticating)) {
+        phase == AddressPhase.permission) {
       _notify();
     } else {
       unawaited(close());

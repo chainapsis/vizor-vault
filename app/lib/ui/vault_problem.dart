@@ -5,6 +5,7 @@ enum VaultProblemKind {
   authenticationRequired,
   networkMismatch,
   storedNetworkMismatch,
+  legacyProtection,
   adoptionRequired,
   adoptionIncomplete,
   unavailable,
@@ -30,6 +31,10 @@ class VaultProblem {
     : kind = VaultProblemKind.cleanupUncertain,
       canInspect = false,
       inspectionCode = null;
+  const VaultProblem.legacyProtection()
+    : kind = VaultProblemKind.legacyProtection,
+      canInspect = false,
+      inspectionCode = VaultInspectionCode.iosLegacyProtection;
 
   final VaultProblemKind kind;
   final bool canInspect;
@@ -38,6 +43,7 @@ class VaultProblem {
   String get title => switch (kind) {
     VaultProblemKind.networkMismatch => 'Signing network mismatch',
     VaultProblemKind.storedNetworkMismatch => 'Vault network differs',
+    VaultProblemKind.legacyProtection => 'Wallet setup needs attention',
     VaultProblemKind.adoptionRequired => 'Vault update available',
     VaultProblemKind.adoptionIncomplete => 'Vault update incomplete',
     VaultProblemKind.authenticationRequired => 'Vault locked',
@@ -53,6 +59,7 @@ class VaultProblem {
   String get description => switch (kind) {
     VaultProblemKind.networkMismatch => 'This app and its native signing library use different networks. Install a matching build before continuing.',
     VaultProblemKind.storedNetworkMismatch => 'This protected vault belongs to another network. Signing stays blocked, but you can authenticate to view the original recovery words or remove the wallet.',
+    VaultProblemKind.legacyProtection => 'This wallet uses an earlier phone-lock policy and cannot be opened by this version. Keep your existing recovery backup. Review recovery steps before removing this wallet or setting up this phone again.',
     VaultProblemKind.adoptionRequired => 'This legacy vault can be updated for Zcash Mainnet after confirmation on this phone. No update happens automatically.',
     VaultProblemKind.adoptionIncomplete => 'A previous vault update did not finish cleanup. Continue the native update to verify the stored record and complete it before signing.',
     VaultProblemKind.authenticationRequired =>

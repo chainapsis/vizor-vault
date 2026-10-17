@@ -7,7 +7,7 @@ enum RecoveryMode { create, restore }
 enum RecoveryProfile {
   androidStrongBox('android-strongbox', 'StrongBox'),
   androidTee('android-tee', 'Trusted environment'),
-  iosKeychain('ios-keychain-user-presence', 'Device-only Keychain');
+  iosKeychain('ios-keychain-device-passcode', 'Device-only Keychain');
 
   const RecoveryProfile(this.wireId, this.label);
   final String wireId;

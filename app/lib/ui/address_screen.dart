@@ -131,16 +131,16 @@ class AddressScreen extends StatelessWidget {
                         const Icon(Icons.shield_outlined, size: 48),
                         const SizedBox(height: 28),
                         Text(
-                          controller.phase == AddressPhase.authenticating
+                          controller.phase == AddressPhase.verifying
                               ? 'Checking address ownership'
                               : 'Check a receiving address',
                           style: Theme.of(context).textTheme.headlineSmall,
                         ),
                         const SizedBox(height: 12),
                         Text(
-                          controller.phase == AddressPhase.authenticating
-                              ? 'The camera has stopped and the scanned address is fixed for this check. Confirm fresh device authentication to continue.'
-                              : 'Scan a receiving address shown by your wallet app. This signer will use fresh device authentication to check it against the local vault.',
+                          controller.phase == AddressPhase.verifying
+                              ? 'Checking that this address belongs to your wallet.'
+                              : 'Scan a receiving address shown by your wallet app to check that it belongs to your wallet.',
                         ),
                         const SizedBox(height: 28),
                         if (controller.busy)

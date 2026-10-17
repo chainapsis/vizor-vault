@@ -56,8 +56,9 @@ final class IOSAddressVerificationResult {
     let status = result.status, ownership = result.ownership, count = result.address_len
     return withUnsafeBytes(of: &result.canonical_address) { bytes in
       guard status == 0 else {
-        guard [UInt32(1), 2, 4, 5, 9].contains(status), ownership == 0,
+        guard [UInt32(1), 2, 4, 5, 9, 14, 15].contains(status), ownership == 0,
               count == 0, bytes.allSatisfy({ $0 == 0 }) else { return .failure(.storage) }
+        if status == 14 || status == 15 { return .failure(.unavailable) }
         return .failure(status == 5 ? .expired : (status == 4 ? .busy : .native))
       }
       guard [UInt32(1), 2, 3].contains(ownership), (1...128).contains(count),

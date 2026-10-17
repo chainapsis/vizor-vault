@@ -44,6 +44,7 @@ fn assert_pairing_export(profile: NativeProducerProfile, payload: &[u8]) {
 }
 
 fn scan_to_review(profile: NativeProducerProfile, payload: &[u8]) -> SealSpendReviewResult {
+    crate::install_viewing_for_test(payload);
     let message = Message::decode(profile.request_bytes()).unwrap();
     let begun = seal_spend_scan_begin();
     assert_eq!(begun.status, SealNativeStatus::Ok);
@@ -55,16 +56,14 @@ fn scan_to_review(profile: NativeProducerProfile, payload: &[u8]) -> SealSpendRe
     }
     assert_eq!(terminal, SealNativeStatus::Ok);
     assert_eq!(seal_spend_phase(begun.handle).phase, 2);
-    let premature =
-        unsafe { seal_vault_spend_review(begun.handle, payload.as_ptr(), payload.len()) };
+    let premature = seal_vault_spend_review(begun.handle);
     assert_eq!(premature.status, SealNativeStatus::InvalidHandle);
     assert_eq!(
         seal_spend_camera_stopped(begun.handle),
         SealNativeStatus::Ok
     );
     assert_eq!(seal_spend_phase(begun.handle).phase, 3);
-    let reviewed =
-        unsafe { seal_vault_spend_review(begun.handle, payload.as_ptr(), payload.len()) };
+    let reviewed = seal_vault_spend_review(begun.handle);
     assert_eq!(reviewed.status, SealNativeStatus::Ok);
     reviewed
 }
@@ -238,6 +237,7 @@ fn scan_corpus_to_review(
     case: NativeCorpusCase,
     payload: &[u8],
 ) -> (SealNativeToken, SealSpendReviewResult) {
+    crate::install_viewing_for_test(payload);
     let message = Message::decode(case.request_bytes()).unwrap();
     let begun = seal_spend_scan_begin();
     assert_eq!(begun.status, SealNativeStatus::Ok, "{}", case.label());
@@ -256,8 +256,7 @@ fn scan_corpus_to_review(
         case.label()
     );
     assert_eq!(seal_spend_phase(begun.handle).phase, 3, "{}", case.label());
-    let reviewed =
-        unsafe { seal_vault_spend_review(begun.handle, payload.as_ptr(), payload.len()) };
+    let reviewed = seal_vault_spend_review(begun.handle);
     assert_eq!(reviewed.status, SealNativeStatus::Ok, "{}", case.label());
     assert_eq!(seal_spend_phase(begun.handle).phase, 5, "{}", case.label());
     (begun.handle, reviewed)

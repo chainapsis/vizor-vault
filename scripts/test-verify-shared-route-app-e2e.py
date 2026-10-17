@@ -32,9 +32,18 @@ def auth() -> list[dict]:
     return [
         {"sequence": 1, "event": "presented"},
         {"sequence": 1, "event": "resolved", "source": "allow"},
-        {"sequence": 2, "event": "presented"},
-        {"sequence": 2, "event": "resolved", "source": "allow"},
     ]
+
+
+def viewing() -> dict:
+    return {
+        "viewingStatusBeforeScan": 0,
+        "beforeSlide": {"authenticationPresented": 0, "authenticationResolved": 0,
+                        "protectedReads": 0, "reviewNativeCalls": 1, "reviewPacketPresent": True},
+        "afterSign": {"authenticationPresented": 1, "authenticationResolved": 1,
+                      "protectedReads": 1, "reviewProtectedReads": 0,
+                      "signProtectedReads": 1, "finishCalls": 1, "responsePresent": True},
+    }
 
 
 class SharedRouteEvidenceTest(unittest.TestCase):
@@ -42,6 +51,33 @@ class SharedRouteEvidenceTest(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.fixture, cls.review, cls.parts = lane.fixture(CASE)
         cls.response = b"public synthetic response"
+
+    def test_viewing_transition_rejects_review_reads_repeated_signing_and_wrong_types(self) -> None:
+        for section, key, value in [
+            ("beforeSlide", "authenticationPresented", 1),
+            ("beforeSlide", "protectedReads", 1),
+            ("beforeSlide", "reviewNativeCalls", 0),
+            ("afterSign", "protectedReads", 2),
+            ("afterSign", "finishCalls", 2),
+            ("afterSign", "signProtectedReads", True),
+            ("afterSign", "responsePresent", False),
+        ]:
+            with self.subTest(section=section, key=key, value=value):
+                evidence = viewing()
+                evidence[section][key] = value
+                with self.assertRaisesRegex(RuntimeError, "transition is incomplete"):
+                    lane.verify_viewing_transition(evidence)
+        for status in [None, True, 14, 15]:
+            evidence = viewing()
+            evidence["viewingStatusBeforeScan"] = status
+            with self.assertRaisesRegex(RuntimeError, "not ready before scan"):
+                lane.verify_viewing_transition(evidence)
+
+    def test_authentication_requires_exactly_one_signing_prompt(self) -> None:
+        lane.verify_authentication(auth())
+        for events in [[], auth() + [{"sequence": 2, "event": "presented"}], auth() * 2]:
+            with self.assertRaisesRegex(RuntimeError, "exactly one"):
+                lane.verify_authentication(events)
 
     def test_ios_accepts_one_bound_native_owner(self) -> None:
         events = []
@@ -62,11 +98,11 @@ class SharedRouteEvidenceTest(unittest.TestCase):
             {"id": "aa" * 32, "phase": "revoked", "result": {}},
         ])
         evidence = {
-            "schema": "seal.ios-app-review.v1", "captures": capture(self.parts),
+            "schema": "seal.ios-shared-route-app-e2e.v2", "captures": capture(self.parts),
             "addressCaptures": [], "sharedSpendEvents": events,
             "sharedSpendCameraStops": [{"handle": HANDLE, "wasRunning": True, "confirmed": True}],
             "sharedSpendRenderEvents": [],
-            "authenticationEvents": auth(), "nativeCreations": 1, "protectedReads": 2,
+            **viewing(), "authenticationEvents": auth(), "nativeCreations": 1, "protectedReads": 1,
             "corruptFixtureReads": 0, "postFaultCustody": {}, "cameraAuthorization": 3,
             "retirementReceipts": [], "retirementEmptyObservations": [],
         }
@@ -84,11 +120,11 @@ class SharedRouteEvidenceTest(unittest.TestCase):
             "recipientAddress": self.review["recipient"]["address"], "reviewSha256": "44" * 32,
         }
         evidence = {
-            "schema": "seal.android-shared-route-app-e2e.v1",
+            "schema": "seal.android-shared-route-app-e2e.v2",
             "syntheticOnly": ["vault custody", "authentication", "decoded camera frames"],
             "captures": capture(self.parts),
             "cameraStops": [{"handle": HANDLE, "wasRunning": True, "confirmed": True}],
-            "authenticationEvents": auth(), "protectedReads": 2,
+            **viewing(), "authenticationEvents": auth(), "protectedReads": 1,
             "reviewPacketHex": json.dumps(envelope, separators=(",", ":")).encode().hex(),
             "responseHex": self.response.hex(),
             "responseMatrices": {"version": 1, "frames": [
@@ -115,11 +151,11 @@ class SharedRouteEvidenceTest(unittest.TestCase):
             "transactionCount": review["transaction_count"], "reviewSha256": "44" * 32,
         }
         evidence = {
-            "schema": "seal.android-shared-route-app-e2e.v1",
+            "schema": "seal.android-shared-route-app-e2e.v2",
             "syntheticOnly": ["vault custody", "authentication", "decoded camera frames"],
             "captures": capture(parts),
             "cameraStops": [{"handle": HANDLE, "wasRunning": True, "confirmed": True}],
-            "authenticationEvents": auth(), "protectedReads": 2,
+            **viewing(), "authenticationEvents": auth(), "protectedReads": 1,
             "reviewPacketHex": json.dumps(envelope, separators=(",", ":")).encode().hex(),
             "responseHex": self.response.hex(),
             "responseMatrices": {"version": 1, "frames": [
@@ -143,7 +179,7 @@ class SharedRouteEvidenceTest(unittest.TestCase):
         _, other, _ = lane.fixture("shield-ephemeral-testnet")
         with self.assertRaisesRegex(RuntimeError, "committed transparent-operation review"):
             evidence = {
-                "schema": "seal.ios-app-review.v1", "captures": capture(self.parts),
+                "schema": "seal.ios-shared-route-app-e2e.v2", "captures": capture(self.parts),
                 "addressCaptures": [], "sharedSpendEvents": [
                     {"id": "aa" * 32, "phase": "scanProgress", "result": {
                         "uniqueFragments": 1, "expectedFragments": self.parts,
@@ -162,7 +198,7 @@ class SharedRouteEvidenceTest(unittest.TestCase):
                 ],
                 "sharedSpendCameraStops": [{"handle": HANDLE, "wasRunning": True, "confirmed": True}],
                 "sharedSpendRenderEvents": [],
-                "authenticationEvents": auth(), "nativeCreations": 1, "protectedReads": 2,
+                **viewing(), "authenticationEvents": auth(), "nativeCreations": 1, "protectedReads": 1,
                 "corruptFixtureReads": 0, "postFaultCustody": {}, "cameraAuthorization": 3,
                 "retirementReceipts": [], "retirementEmptyObservations": [],
             }

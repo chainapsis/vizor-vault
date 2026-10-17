@@ -28,8 +28,8 @@ def evidence():
         cases.append(dict(id=name,ownerHandle=f'{index+1:064x}',nativeResponses=item['deliveredAttempts'],
             acceptedAttempts=item['acceptedAttempts'],acceptedCumulativeBytes=item['acceptedCumulativeBytes'],
             nativeTerminal='native' if item['expectedTerminal']=='invalid_input' else item['expectedTerminal'],nativeResponsesValidated=True,errorCopyObserved=not review,
-            reviewMatchedExpected=review,expectedReviewSha256=item['expectedReviewSha256'],authenticationEvents=2 if review else 0,
-            runtime=dict(requestOwnersAfter=0,cameraOwnersAfter=0,reviewProtectedReads=int(review),signProtectedReads=0,
+            reviewMatchedExpected=review,expectedReviewSha256=item['expectedReviewSha256'],authenticationEvents=0,
+            runtime=dict(requestOwnersAfter=0,cameraOwnersAfter=0,reviewProtectedReads=0,signProtectedReads=0,
                 finishCalls=0,renderCalls=0,cameraStarts=1,cameraStops=1,deliveredFrames=item['deliveredAttempts'],
                 reviewNativeCalls=int(review),responseRetained=False,frameRetained=False,cleanupFault=False)))
     return dict(schema='seal.android-byte-boundaries.v1',syntheticCustodyOnly=True,decodedFramesInjected=True,

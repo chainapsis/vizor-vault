@@ -55,8 +55,9 @@ normalization, input bounds and independent vectors before selecting the profile
 - Session-open authentication is not reusable signing/export authorization.
   After each immutable transaction review, freshly retrieve the protected base
   vault, combine it natively with the session passphrase, derive/sign briefly and
-  retire derived spending material. Export and address operations retain their
-  own fresh protected-access requirements. Preserve the base vault's record and commitment.
+  retire derived spending material. Consented account export retains its own
+  fresh protected read; review and address verification use only the coherent
+  derived viewing context. Preserve the base vault's record and commitment.
   Independently bind review, signing, account export and address verification to
   the derived context, account, network and exact session. A QR request cannot
   select a passphrase or switch contexts.
@@ -72,6 +73,18 @@ normalization, input bounds and independent vectors before selecting the profile
   may give Vizor durable watch-only data; this does not provide hidden existence,
   unlinkability or a guarantee against a compromised OS. Perfect memory erasure
   is not claimed.
+
+### Open authentication decision
+
+The current base-wallet contract permits credential prompts at cold launch,
+post-approval signing and post-consent account QR reveal, with phrase viewing
+remaining separate. Opening a new passphrase-derived viewing identity later in
+the process requires the protected mnemonic again; the base viewing key cannot
+derive it. The passphrase extension must reconcile that additional context-open
+intent with the agreed authentication points before activation. Do not retain
+base entropy or seed across review, reuse a signing authorization, silently add
+another prompt or substitute a different derivation to bypass this decision.
+This open extension decision does not block the base-wallet viewing boundary.
 
 ### Evidence required before implementation acceptance
 

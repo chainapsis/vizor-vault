@@ -146,6 +146,25 @@ class CapabilityClassifierTest {
     }
 
     @Test
+    fun `biometric availability cannot substitute for device credential`() {
+        val (status, profiles) =
+            CapabilityClassifier.classify(
+                apiLevel = 31,
+                hasStrongBoxFeature = true,
+                authentication = AuthenticationAvailability(
+                    strongBiometric = true,
+                    deviceCredential = false,
+                    combined = true,
+                ),
+                strongBoxProbe = matchingProbe(SecurityLevel.STRONGBOX),
+                teeProbe = matchingProbe(SecurityLevel.TRUSTED_ENVIRONMENT),
+            )
+
+        assertEquals(ProbeStatus.UNSUPPORTED, status)
+        assertTrue(profiles.all { it.status == ProbeStatus.UNSUPPORTED })
+    }
+
+    @Test
     fun `missing strongbox feature does not suppress an available tee`() {
         val (status, profiles) =
             CapabilityClassifier.classify(

@@ -273,7 +273,10 @@ void main() {
         // Rendered order below the plate: control bar, direction label,
         // heading. Off-viewport list children keep valid layout rects.
         final direction = find.byType(HazeDirectionLabel, skipOffstage: false);
-        final heading = find.text('Scan with your wallet app', skipOffstage: false);
+        final heading = find.text(
+          'Scan with your wallet app',
+          skipOffstage: false,
+        );
         expect(direction, findsOneWidget);
         expect(
           tester.widget<HazeDirectionLabel>(direction).direction,
@@ -292,7 +295,10 @@ void main() {
         await tester.drag(find.byType(ListView), const Offset(0, 1000));
         await tester.pumpAndSettle();
         await _captureScreen(tester, captureKey, 'account-display-$suffix');
-        await tester.scrollUntilVisible(find.text('Scan with your wallet app'), 150);
+        await tester.scrollUntilVisible(
+          find.text('Scan with your wallet app'),
+          150,
+        );
         expect(find.text('Scan with your wallet app'), findsOneWidget);
         await tester.scrollUntilVisible(
           find.textContaining(

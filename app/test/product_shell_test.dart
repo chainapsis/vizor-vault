@@ -787,7 +787,7 @@ void main() {
       vault.onInspect = () async => VaultInventory.fromNative({
         'version': 1,
         'state': 'locked',
-        'profile': 'ios-keychain-user-presence',
+        'profile': 'ios-keychain-device-passcode',
         'recoveryEligible': true,
       });
       await tester.pumpWidget(SealApp(controller: signer, vaultService: vault));

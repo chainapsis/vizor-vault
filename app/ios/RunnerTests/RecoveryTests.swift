@@ -137,12 +137,13 @@ final class RecoveryTests: XCTestCase {
   }
 
   func testRecoveryLaunchRejectsExpansionWrongPlatformAndNonintegerVersion() {
-    let request: [String: Any] = ["version": 1, "mode": "restore", "profile": "ios-keychain-user-presence"]
+    let request: [String: Any] = ["version": 1, "mode": "restore", "profile": "ios-keychain-device-passcode"]
     XCTAssertEqual(IOSRecoveryLaunch.parse(request)?.mode, .restore)
     XCTAssertEqual(IOSRecoveryLaunch.parse(request.merging(["mode": "create"]) { _, new in new })?.mode, .create)
     let changes: [[String: Any]] = [
       ["version": true], ["version": 1.0], ["version": 2], ["mode": "reveal"],
-      ["profile": "android-strongbox"], ["profile": "software"], ["words": Data()],
+      ["profile": "ios-keychain-user-presence"], ["profile": "android-strongbox"],
+      ["profile": "software"], ["words": Data()],
     ]
     for change in changes { XCTAssertNil(IOSRecoveryLaunch.parse(request.merging(change) { _, new in new })) }
     for invalid: Any? in [nil, Data(), [:], ["version": 1, "mode": "restore"]] {

@@ -355,6 +355,9 @@ final class NativeBridge {
         } ?? nil
         DispatchQueue.main.async {
           defer { frameUse.close() }
+          #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+          if let scan { IOSAppE2E.recordOrdinaryViewingScanResult(scan) }
+          #endif
           guard frameUse.isCurrent, self.lifecycleGate.isCurrent(ticket),
                 self.rustAdmission.isCurrent(admissionTicket), self.cameraAdmissions.isActive(admission),
                 let scan, let value = self.sharedSpends.acceptFrame(scan, handle: handle),
@@ -1327,7 +1330,11 @@ final class NativeBridge {
                 self.rustAdmission.isCurrent(ownerTicket), !self.custodyUnavailable else {
             result(Self.flutterError(code: "vault_inactive", message: "Vault inventory was interrupted.")); return
           }
-          result(inventory.wire)
+          switch self.vault.classifyInventory(inventory) {
+          case .success(let available): result(available.wire)
+          case .failure(let failure):
+            result(Self.flutterError(code: failure.channelCode, message: "Vault inventory requires an explicit unlock."))
+          }
         }
       }
     case "nativeCall":
@@ -1678,7 +1685,7 @@ struct IOSCapabilityReport: Equatable {
       "physicalValidation": false,
       "details": details,
       "profiles": [[
-        "id": "ios-keychain-user-presence",
+        "id": "ios-keychain-device-passcode",
         "status": profileStatus.rawValue,
         "reason": profileReason,
       ]],
@@ -1721,7 +1728,7 @@ enum IOSCapabilityClassifier {
       return IOSCapabilityReport(
         status: .unverified,
         details: [
-          "Simulator results cannot validate device custody or user-presence authentication.",
+          "Simulator results cannot validate device custody or passcode authentication.",
           probeDetail,
         ],
         profileStatus: .unverified,
@@ -1732,8 +1739,10 @@ enum IOSCapabilityClassifier {
     }
 
     guard probeSucceeded else {
-      let knownUnavailablePolicy = !policyAvailable
-        && policyErrorCode == LAError.Code.passcodeNotSet.rawValue
+      let knownUnavailablePolicy = (!policyAvailable
+        && policyErrorCode == LAError.Code.passcodeNotSet.rawValue)
+        || addStatus == errSecAuthFailed
+        || addStatus == errSecNotAvailable
       let failureStatus: IOSCapabilityReport.Status = knownUnavailablePolicy
         ? .unsupported
         : .unverified
@@ -1759,7 +1768,7 @@ enum IOSCapabilityClassifier {
     return IOSCapabilityReport(
       status: .available,
       details: [
-        "This runtime exposed device-owner authentication and accepted a disposable device-only, user-presence Keychain item.",
+        "This runtime accepted a disposable device-only, device-passcode Keychain item.",
         "API availability and item creation do not validate custody, prompt behavior, migration, backup, or update preservation.",
         "Physical G2 validation remains deferred.",
       ],
@@ -1784,7 +1793,7 @@ enum IOSCapabilityClassifier {
       return "The device-owner authentication policy could not be verified (LAError \(policyErrorCode.map(String.init) ?? "unknown"))."
     }
     if !accessControlCreated {
-      return "The runtime could not create a user-presence access-control policy."
+      return "The runtime could not create a device-passcode access-control policy."
     }
     if randomStatus != errSecSuccess {
       return "The runtime could not generate synthetic probe bytes (OSStatus \(randomStatus))."
@@ -1793,6 +1802,9 @@ enum IOSCapabilityClassifier {
       return "The runtime could not remove an item left by an earlier probe (OSStatus \(preflightCleanupStatus))."
     }
     if addStatus != errSecSuccess {
+      if addStatus == errSecAuthFailed || addStatus == errSecNotAvailable {
+        return "The device-passcode Keychain policy is unavailable. Confirm that a device passcode is set."
+      }
       return "The runtime rejected the disposable protected Keychain item (OSStatus \(addStatus))."
     }
     return "The runtime could not remove the disposable Keychain item (OSStatus \(cleanupStatus))."
@@ -1813,17 +1825,17 @@ enum IOSCapabilityProbe {
   private static func runSerially() -> IOSCapabilityReport {
     let context = LAContext()
     defer { context.invalidate() }
-    var policyError: NSError?
-    let policyAvailable = context.canEvaluatePolicy(
-      .deviceOwnerAuthentication,
-      error: &policyError
-    )
+    // Creating and exercising the exact Keychain ACL is the capability probe.
+    // A preliminary LA policy evaluation could show a second OS prompt and is
+    // not evidence that the protected record itself can be read.
+    let policyAvailable = true
+    let policyError: NSError? = nil
 
     var accessControlError: Unmanaged<CFError>?
     guard let accessControl = SecAccessControlCreateWithFlags(
       nil,
       kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly,
-      .userPresence,
+      .devicePasscode,
       &accessControlError
     ) else {
       return IOSCapabilityClassifier.classify(

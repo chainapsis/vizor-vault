@@ -285,6 +285,15 @@ final class AppFlowUITests: XCTestCase {
     String(format: "%lld.%08lld ZEC", value / 100_000_000, value % 100_000_000)
   }
 
+  private func semanticAmount(_ value: Int64) -> String {
+    let whole = value / 100_000_000
+    let remainder = value % 100_000_000
+    if remainder == 0 { return "\(whole) ZEC" }
+    var fraction = String(format: "%08lld", remainder)
+    while fraction.last == "0" { fraction.removeLast() }
+    return "\(whole).\(fraction) ZEC"
+  }
+
   private func verifyTransactionValueFlow(
     _ expected: ExpectedFlow,
     sharedFields: Bool = true,
@@ -292,29 +301,35 @@ final class AppFlowUITests: XCTestCase {
     capturePrefix: String? = nil
   ) {
     if sharedFields {
-      reveal("From Account 0, selected input \(amount(expected.input)), input pool Ironwood")
+      reveal("From Account 0, selected input \(semanticAmount(expected.input)), input pool Ironwood")
     }
     for (index, recipient) in expected.recipients.enumerated() {
       let role = expected.recipients.count == 1 ? "To recipient" : "Recipient \(index + 1)"
-      let summary = "\(role), \(amount(recipient.amount))"
+      let summary = "\(role), \(semanticAmount(recipient.amount))"
       reveal(summary)
       if expected.recipients.count > 1 && index > 0 { tap(summary) }
-      if sharedFields && index == 0 { reveal("Recipient output · Ironwood") }
-      reveal("Recipient address, \(recipient.address)")
+      if sharedFields && index == 0 { reveal("Recipient output, Ironwood") }
+      reveal("Full address, \(recipient.address)")
       if index == 0, let capturePrefix {
         recordDesignScreen("\(capturePrefix)-recipient-detail.png")
       }
     }
-    if sharedFields { reveal("Network fee, \(amount(expected.fee))") }
-    reveal("Change retained, \(amount(expected.change)), Returns to Account 0, " +
-      "change pool Ironwood, address \(expected.changeAddress)")
+    if sharedFields { reveal("Network fee, \(semanticAmount(expected.fee))") }
+    reveal("Change retained, \(semanticAmount(expected.change))")
+    reveal("Back to Account 0 · verified by this phone")
+    reveal("Change output, Ironwood")
+    reveal("Full address, \(expected.changeAddress)")
     if sharedFields {
-      reveal("Expiry height")
+      tap("Details for support")
+      reveal("Expires at block")
       reveal(String(expected.expiryHeight))
     }
     if includeDecisionTotal {
       reveal("Total leaving Account 0")
-      reveal(amount(expected.recipients.reduce(0) { $0 + $1.amount } + expected.fee))
+      let expectedTotal = "Total leaving Account 0\n" + semanticAmount(
+        expected.recipients.reduce(0) { $0 + $1.amount } + expected.fee
+      )
+      XCTAssertEqual(element("Total leaving Account 0").label, expectedTotal)
     }
   }
 
@@ -378,6 +393,9 @@ final class AppFlowUITests: XCTestCase {
     continueAfterFailure = false
     app = XCUIApplication(bundleIdentifier: "com.chainapsis.seal.e2e")
     app.launchArguments = ["--seal-app-e2e"]
+    if name.contains("testSharedSpendV2SigningFlow") {
+      app.launchArguments += ["--seal-ordinary-viewing-e2e"]
+    }
     if name.contains("testSuccessfulCreationModeRestartAndRestore") {
       app.launchArguments += ["--seal-create-mode-e2e"]
       for key in ["SEAL_IOS_CREATION_RUN_ID", "SEAL_IOS_CREATION_NONCE"] {
@@ -421,7 +439,8 @@ final class AppFlowUITests: XCTestCase {
       app.launchEnvironment["SEAL_IOS_SIGNING_FAULT_RUN_ID"] = runId
       app.launchEnvironment["SEAL_IOS_SIGNING_FAULT_NONCE"] = nonce
     }
-    if name.contains("testAccountNameAndQrPresentationLifetime") {
+    if name.contains("testAccountNameAndQrPresentationLifetime") ||
+       name.contains("testColdLaunchViewingLifetime") {
       app.launchArguments += ["--seal-presentation-preferences-e2e", "--seal-presentation-fresh"]
     }
     if isNativeProducerTest {
@@ -579,39 +598,46 @@ final class AppFlowUITests: XCTestCase {
     tap("Inspect protection")
     restoreFixture()
 
-    // First owner: the review read is denied and the exact request is retired.
+    // First owner: review uses the process viewing identity. The fresh read is
+    // denied only after the deliberate signing gesture.
     tap("Scan request")
     allowCameraIfPrompted()
+    wait("Review payment")
+    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    slideToSign()
     authenticate("Deny")
-    wait("Request closed. Start a new scan when you are ready.")
+    wait("Signing stopped. Scan a new request when you are ready.")
     tap("Try again")
 
     // Second owner: background cancellation wins while a delayed synthetic
     // authorization is still pending. Its later success must be ignored.
+    wait("Review payment")
+    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    slideToSign()
     authenticate("Allow after delay")
     XCUIDevice.shared.press(.home)
     Thread.sleep(forTimeInterval: 2.2)
     app.activate()
     waitForLockedHome()
 
-    // Third owner: review and finish each perform their own fresh protected
-    // read, and the canonical response comes from seal_spend_render_response.
+    // Third owner: review remains viewing-only. One fresh protected read after
+    // Slide revalidates and signs the exact request.
     tap("Scan request")
-    authenticate("Allow")
     wait("Review payment")
-    for label in [
-      "0.002 ZEC", "Tx fee", "0.0001 ZEC", "Change",
-      "0.0079 ZEC", "Total leaving Account 0", "0.0021 ZEC",
-      "Expires at block", "10000040", "Signing with", "Account 0 · Zcash testnet",
-    ] {
-      reveal(label)
-    }
+    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    verifyTransactionValueFlow(ExpectedFlow(
+      input: 1_000_000,
+      recipients: [ExpectedOutput(
+        amount: 200_000,
+        address: "utest1synx0adsrnsph3m9rtxkv5tqlllcncaddn7nkutp0u360r0m0t8w5ehzgqhe4z3ys67aqnzkxrx0hsg7zggy3z2w73qvuy05rukd64gj"
+      )],
+      fee: 10_000,
+      change: 790_000,
+      changeAddress: "utest1ha8pvk7kvp75ucl8skheqsvka4wjzdhx9dz2qtmg4qu66lsh77eugyqp5pxqvv6z0ed77qfel0jld456znzktzz2lsqrk2thwya3rkg3",
+      expiryHeight: 10_000_040
+    ))
     recordDesignScreen("shared-spend-v2-review.png")
-    let slide = element("Slide to sign")
-    XCTAssertTrue(slide.isEnabled && waitForStableAction("Slide to sign"))
-    slide.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5))
-      .press(forDuration: 0.15, thenDragTo:
-        slide.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)))
+    slideToSign()
     authenticate("Allow")
     wait("Show to your wallet app")
     let response = app.images.matching(
@@ -941,7 +967,6 @@ final class AppFlowUITests: XCTestCase {
 
     tap("Scan request")
     allowCameraIfPrompted()
-    authenticate("Allow")
     wait(shielding ? "Review shielding" : "Review payment")
     for label in [
       "From Account 0, validated value in 0.0025 ZEC",
@@ -957,6 +982,7 @@ final class AppFlowUITests: XCTestCase {
       reveal("Change retained, \(retained)")
     }
     reveal("Total leaving Account 0\n\(debit)")
+    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
     reveal("Slide to sign")
     let slide = element("Slide to sign")
     XCTAssertTrue(slide.isEnabled && waitForStableAction("Slide to sign"))
@@ -2284,6 +2310,45 @@ final class AppFlowUITests: XCTestCase {
     app.activate()
     waitForNamedHome()
     XCTAssertFalse(element("Scan with Vizor").exists)
+  }
+
+  func testColdLaunchViewingLifetime() throws {
+    XCTAssertNil(twoAppNamespace)
+    XCTAssertFalse(multipleRecipient || independentBatch)
+    tap("Create a wallet")
+    for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] {
+      tap(label)
+    }
+    tap("Check device protection")
+    tap("Inspect protection")
+    restoreFixture()
+
+    app.terminate()
+    app.launchArguments = [
+      "--seal-app-e2e", "--seal-presentation-preferences-e2e",
+      "--seal-presentation-resume", "--seal-cold-entry-e2e",
+    ]
+    app.launch()
+    XCTAssertTrue(app.alerts["Synthetic key access"].waitForExistence(timeout: 15))
+    captureColdEntrySnapshot("cold-pending")
+    authenticate("Allow")
+    waitForLockedHome()
+    captureColdEntrySnapshot("cold-ready")
+
+    XCUIDevice.shared.press(.home)
+    XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) ||
+                  app.state == .runningBackgroundSuspended)
+    app.activate()
+    waitForLockedHome()
+    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    captureColdEntrySnapshot("resume-ready")
+  }
+
+  private func captureColdEntrySnapshot(_ action: String) {
+    let prefix = "com.chainapsis.seal.presentation-e2e.custody-\(action)"
+    let written = DarwinSignal(test: self, name: prefix + "-written")
+    DarwinSignal.post(prefix)
+    wait(for: [written.expectation], timeout: 10)
   }
 
   /// Public fixtures cross the real Flutter route, native consent sheet and

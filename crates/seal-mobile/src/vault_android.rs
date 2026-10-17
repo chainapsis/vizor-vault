@@ -135,6 +135,85 @@ fn direct_payload<'local>(
     Ok(unsafe { std::slice::from_raw_parts(address.cast_const(), capacity) })
 }
 
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_viewingInstallBegin<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        let result = seal_viewing_install_begin();
+        native_packet(&env, result.status, &result.install.bytes).unwrap_or(ptr::null_mut())
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultViewingInstallPrepare<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    install: JByteArray<'local>,
+    payload: JByteBuffer<'local>,
+) -> jint {
+    catch_unwind(AssertUnwindSafe(|| {
+        let install = match native_token(&env, &install) {
+            Ok(install) => install,
+            Err(status) => return status as jint,
+        };
+        match direct_payload(&env, &payload) {
+            // SAFETY: The direct native buffer remains live through the call.
+            Ok(payload) => unsafe {
+                seal_vault_viewing_install_prepare(install, payload.as_ptr(), payload.len()) as jint
+            },
+            Err(status) => status as jint,
+        }
+    }))
+    .unwrap_or(SealNativeStatus::Internal as jint)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_viewingInstallCommit<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    install: JByteArray<'local>,
+) -> jint {
+    catch_unwind(AssertUnwindSafe(|| {
+        native_token(&env, &install)
+            .map(|install| seal_viewing_install_commit(install))
+            .unwrap_or_else(|status| status) as jint
+    }))
+    .unwrap_or(SealNativeStatus::Internal as jint)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_viewingInstallCancel<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    install: JByteArray<'local>,
+) -> jint {
+    catch_unwind(AssertUnwindSafe(|| {
+        native_token(&env, &install)
+            .map(|install| seal_viewing_install_cancel(install))
+            .unwrap_or_else(|status| status) as jint
+    }))
+    .unwrap_or(SealNativeStatus::Internal as jint)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_viewingInvalidate(
+    _env: JNIEnv<'_>,
+    _object: JObject<'_>,
+) -> jint {
+    seal_viewing_invalidate() as jint
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_viewingStatus(
+    _env: JNIEnv<'_>,
+    _object: JObject<'_>,
+) -> jint {
+    seal_viewing_status() as jint
+}
+
 fn spend_scan_packet(env: &JNIEnv<'_>, result: SealSpendScanResult) -> jbyteArray {
     let mut payload = Zeroizing::new(Vec::with_capacity(40));
     payload.extend_from_slice(&result.handle.bytes);
@@ -296,19 +375,12 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultLinkedTexRevie
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     handle: JByteArray<'local>,
-    payload: JByteBuffer<'local>,
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
         let Ok(handle) = native_token(&env, &handle) else {
             return ptr::null_mut();
         };
-        let result = match direct_payload(&env, &payload) {
-            // SAFETY: The exact borrowed 80-byte direct buffer stays live.
-            Ok(payload) => unsafe {
-                seal_vault_linked_tex_review(handle, payload.as_ptr(), payload.len())
-            },
-            Err(status) => SealNativeFinishResult::failure(status),
-        };
+        let result = seal_vault_linked_tex_review(handle);
         let accepted = result.status == SealNativeStatus::Ok;
         let packet = buffer_packet(&env, result);
         if packet.is_null() && accepted {
@@ -326,19 +398,12 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultTransparentOpe
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     handle: JByteArray<'local>,
-    payload: JByteBuffer<'local>,
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
         let Ok(handle) = native_token(&env, &handle) else {
             return ptr::null_mut();
         };
-        let result = match direct_payload(&env, &payload) {
-            // SAFETY: The exact borrowed 80-byte direct buffer stays live.
-            Ok(payload) => unsafe {
-                seal_vault_transparent_operation_review(handle, payload.as_ptr(), payload.len())
-            },
-            Err(status) => SealNativeFinishResult::failure(status),
-        };
+        let result = seal_vault_transparent_operation_review(handle);
         let accepted = result.status == SealNativeStatus::Ok;
         let packet = buffer_packet(&env, result);
         if packet.is_null() && accepted {
@@ -422,31 +487,12 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultSpendReview<'l
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     handle: JByteArray<'local>,
-    payload: JByteBuffer<'local>,
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
         let Ok(handle) = native_token(&env, &handle) else {
             return ptr::null_mut();
         };
-        let result = match direct_payload(&env, &payload) {
-            // SAFETY: The direct native buffer remains live through the call.
-            Ok(payload) => unsafe {
-                seal_vault_spend_review(handle, payload.as_ptr(), payload.len())
-            },
-            Err(status) => SealSpendReviewResult {
-                status,
-                binding: SealSpendBinding {
-                    handle: SealNativeToken { bytes: [0; 32] },
-                    request_id: [0; 32],
-                    request_digest: [0; 32],
-                    account_commitment: [0; 32],
-                    review_hash: [0; 32],
-                    effect_hash: [0; 32],
-                    shielded_sighash: [0; 32],
-                },
-                review_json: SealMobileBuffer::empty(),
-            },
-        };
+        let result = seal_vault_spend_review(handle);
         let result = NativeReviewBuffer(result);
         let mut output = Zeroizing::new(Vec::new());
         if result.0.status == SealNativeStatus::Ok {
@@ -686,30 +732,18 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_verifyVaultAddress<
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     handle: JByteArray<'local>,
-    payload: JByteArray<'local>,
     address: JByteArray<'local>,
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
         let Ok(handle) = native_token(&env, &handle) else {
             return ptr::null_mut();
         };
-        let result = match (
-            fixed_bytes::<PAYLOAD_BYTES>(&env, &payload),
-            address_bytes(&env, &address),
-        ) {
-            // SAFETY: Both owned zeroizing inputs remain immutable through return.
-            (Ok(payload), Ok(address)) => unsafe {
-                seal_vault_verify_address(
-                    handle,
-                    payload.as_ptr(),
-                    payload.len(),
-                    address.as_ptr(),
-                    address.len(),
-                )
+        let result = match address_bytes(&env, &address) {
+            // SAFETY: The owned zeroizing input remains immutable through return.
+            Ok(address) => unsafe {
+                seal_vault_verify_address(handle, address.as_ptr(), address.len())
             },
-            (Err(status), _) | (_, Err(status)) => {
-                address_api::SealAddressVerificationResult::failure(status)
-            }
+            Err(status) => address_api::SealAddressVerificationResult::failure(status),
         };
         address_api::deliver_address_result(
             result,
@@ -726,19 +760,9 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_verifyVaultAddress<
 pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultBeginReviewScan<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
-    payload: JByteArray<'local>,
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
-        let result = match fixed_bytes::<PAYLOAD_BYTES>(&env, &payload) {
-            // SAFETY: The owned zeroizing payload outlives this borrowed call.
-            Ok(bytes) => unsafe { seal_vault_begin_review_scan(bytes.as_ptr(), bytes.len()) },
-            Err(status) => SealVaultScanResult {
-                status,
-                handle: SealNativeToken {
-                    bytes: [0; HANDLE_BYTES],
-                },
-            },
-        };
+        let result = seal_vault_begin_review_scan();
         vault_api::deliver_scan_handle(
             result,
             |status, handle| native_packet(&env, status, handle),
@@ -755,21 +779,9 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultBeginMultipleR
 >(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
-    payload: JByteArray<'local>,
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
-        let result = match fixed_bytes::<PAYLOAD_BYTES>(&env, &payload) {
-            // SAFETY: The owned zeroizing payload outlives this borrowed call.
-            Ok(bytes) => unsafe {
-                seal_vault_begin_multiple_recipient_review_scan(bytes.as_ptr(), bytes.len())
-            },
-            Err(status) => SealVaultScanResult {
-                status,
-                handle: SealNativeToken {
-                    bytes: [0; HANDLE_BYTES],
-                },
-            },
-        };
+        let result = seal_vault_begin_multiple_recipient_review_scan();
         vault_api::deliver_scan_handle(
             result,
             |status, handle| native_packet(&env, status, handle),
@@ -786,21 +798,9 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultBeginIndepende
 >(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
-    payload: JByteArray<'local>,
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
-        let result = match fixed_bytes::<PAYLOAD_BYTES>(&env, &payload) {
-            // SAFETY: The owned zeroizing payload outlives this borrowed call.
-            Ok(bytes) => unsafe {
-                seal_vault_begin_independent_batch_review_scan(bytes.as_ptr(), bytes.len())
-            },
-            Err(status) => SealVaultScanResult {
-                status,
-                handle: SealNativeToken {
-                    bytes: [0; HANDLE_BYTES],
-                },
-            },
-        };
+        let result = seal_vault_begin_independent_batch_review_scan();
         vault_api::deliver_scan_handle(
             result,
             |status, handle| native_packet(&env, status, handle),

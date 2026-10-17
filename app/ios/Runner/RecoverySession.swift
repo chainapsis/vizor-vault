@@ -10,7 +10,7 @@ struct IOSRecoveryLaunch {
           CFGetTypeID(version) != CFBooleanGetTypeID(),
           ["c", "s", "i", "l", "q", "C", "S", "I", "L", "Q"].contains(String(cString: version.objCType)),
           version.int64Value == 1,
-          source["profile"] as? String == "ios-keychain-user-presence" else { return nil }
+          source["profile"] as? String == "ios-keychain-device-passcode" else { return nil }
     switch source["mode"] as? String {
     case "create": return Self(mode: .create)
     case "restore": return Self(mode: .restore)

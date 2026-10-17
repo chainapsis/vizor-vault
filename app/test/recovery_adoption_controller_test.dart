@@ -76,7 +76,7 @@ void main() {
       final signer = SealController(CustodyObservationNative());
       final vault = MemoryVaultService(
         state: VaultState.adoptionRequired,
-        profile: 'ios-keychain-user-presence',
+        profile: 'ios-keychain-device-passcode',
         recoveryEligible: true,
       );
       final phrase = RecordingPhraseService();
@@ -105,7 +105,7 @@ void main() {
     final signer = SealController(CustodyObservationNative());
     final vault = MemoryVaultService(
       state: VaultState.adoptionIncomplete,
-      profile: 'ios-keychain-user-presence',
+      profile: 'ios-keychain-device-passcode',
       recoveryEligible: false,
     );
     final adoption = RecordingAdoptionService(isSupported: false);
@@ -143,7 +143,7 @@ void main() {
       final signer = SealController(CustodyObservationNative());
       final vault = MemoryVaultService(
         state: VaultState.adoptionRequired,
-        profile: 'ios-keychain-user-presence',
+        profile: 'ios-keychain-device-passcode',
         recoveryEligible: true,
       );
       final completed = Completer<void>();
@@ -193,7 +193,7 @@ void main() {
     final signer = SealController(CustodyObservationNative());
     final vault = MemoryVaultService(
       state: VaultState.adoptionRequired,
-      profile: 'ios-keychain-user-presence',
+      profile: 'ios-keychain-device-passcode',
       recoveryEligible: true,
     );
     final adoption = RecordingAdoptionService()
@@ -238,7 +238,7 @@ void main() {
     final signer = SealController(CustodyObservationNative());
     final vault = MemoryVaultService(
       state: VaultState.adoptionIncomplete,
-      profile: 'ios-keychain-user-presence',
+      profile: 'ios-keychain-device-passcode',
       recoveryEligible: false,
     );
     final adoption = RecordingAdoptionService();
@@ -278,7 +278,7 @@ void main() {
       final signer = SealController(CustodyObservationNative());
       final vault = MemoryVaultService(
         state: VaultState.adoptionRequired,
-        profile: 'ios-keychain-user-presence',
+        profile: 'ios-keychain-device-passcode',
         recoveryEligible: true,
       );
       final adoption = RecordingAdoptionService();
@@ -303,7 +303,7 @@ void main() {
         VaultInventory.fromNative({
           'version': 1,
           'state': 'locked',
-          'profile': 'ios-keychain-user-presence',
+          'profile': 'ios-keychain-device-passcode',
           'recoveryEligible': true,
         }),
       );
@@ -330,7 +330,7 @@ void main() {
       final signer = SealController(CustodyObservationNative());
       final vault = MemoryVaultService(
         state: VaultState.adoptionRequired,
-        profile: 'ios-keychain-user-presence',
+        profile: 'ios-keychain-device-passcode',
         recoveryEligible: true,
       );
       final completed = Completer<void>();
@@ -361,7 +361,7 @@ void main() {
       final signer = SealController(CustodyObservationNative());
       final vault = MemoryVaultService(
         state: VaultState.adoptionRequired,
-        profile: 'ios-keychain-user-presence',
+        profile: 'ios-keychain-device-passcode',
         recoveryEligible: true,
       );
       final app = buildApp(

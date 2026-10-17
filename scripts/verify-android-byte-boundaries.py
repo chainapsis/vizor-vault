@@ -118,13 +118,13 @@ def verify_evidence(value, manifest=None):
         for key,wanted in {"nativeResponses":spec["deliveredAttempts"],"acceptedAttempts":spec["acceptedAttempts"],
             "acceptedCumulativeBytes":spec["acceptedCumulativeBytes"],"nativeTerminal":"native" if spec["expectedTerminal"] == "invalid_input" else spec["expectedTerminal"],
             "nativeResponsesValidated":True,"errorCopyObserved":not reviews,"reviewMatchedExpected":reviews,
-            "expectedReviewSha256":spec["expectedReviewSha256"],"authenticationEvents":2 if reviews else 0}.items(): equal(item[key],wanted)
+            "expectedReviewSha256":spec["expectedReviewSha256"],"authenticationEvents":0}.items(): equal(item[key],wanted)
         runtime = item["runtime"]
         if not isinstance(runtime,dict) or set(runtime) != runtime_fields:
             raise RuntimeError("Byte-boundary runtime evidence shape changed")
         expected = {k:0 for k in runtime_fields}
         expected.update(cameraStarts=1,cameraStops=1,deliveredFrames=spec["deliveredAttempts"],
-            reviewProtectedReads=1 if reviews else 0,reviewNativeCalls=1 if reviews else 0,
+            reviewProtectedReads=0,reviewNativeCalls=1 if reviews else 0,
             responseRetained=False,frameRetained=False,cleanupFault=False)
         for key,wanted in expected.items(): equal(runtime[key],wanted)
     return value

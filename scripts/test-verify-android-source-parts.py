@@ -42,7 +42,7 @@ class AndroidSourcePartTests(unittest.TestCase):
                 "reviewMatchedExpected": accepted,
                 "requestOwnersAfter": 0, "cameraOwnersAfter": 0,
                 "cameraStarts": 1, "cameraStops": 1,
-                "reviewProtectedReads": 1 if accepted else 0,
+                "reviewProtectedReads": 0,
                 "reviewNativeCalls": 1 if accepted else 0,
                 "signProtectedReads": 0, "finishCalls": 0, "renderCalls": 0,
                 "responseRetained": False, "frameRetained": False, "cleanupFault": False,
@@ -120,7 +120,7 @@ class AndroidSourcePartTests(unittest.TestCase):
         self.assertIn('response.getString("error") == "resource_limit"', instrumentation)
         self.assertIn('capture.getJSONObject("final").getString("error") == "resource_limit"', instrumentation)
         self.assertIn(
-            'This request exceeds the supported limits. Return to Vizor to prepare a new request.',
+            'This request exceeds the supported limits. Return to your wallet app to prepare a new request.',
             instrumentation,
         )
 

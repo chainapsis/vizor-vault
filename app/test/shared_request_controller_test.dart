@@ -317,7 +317,7 @@ void main() {
       expect(value.controller.phase, RequestPhase.scanning);
 
       await value.scanReady();
-      expect(value.controller.phase, RequestPhase.authenticating);
+      expect(value.controller.phase, RequestPhase.verifying);
       expect(value.controller.scanHandle, isNull);
       expect(value.hiddenFrames, 1);
       expect(
@@ -796,7 +796,7 @@ void main() {
   );
 
   test(
-    'background closes native authentication and late start cannot revive it',
+    'background closes camera startup and late start cannot revive it',
     () async {
       final start = Completer<Map<String, dynamic>>();
       final value = rig(startReply: start);
@@ -1036,6 +1036,41 @@ void main() {
       'Signed response unavailable. Check your wallet app before signing again.',
     );
   });
+
+  test(
+    'signing revocation keeps its stage when denial arrives later',
+    () async {
+      final (service, controller) = fixtureController();
+      final finishing = Completer<SharedSpendResponse>();
+      service.onFinish = (_, _) => finishing.future;
+      await controller.start();
+      final id = controller.operationId!;
+      service.emitScanReady(id);
+      await flush();
+      service.emitReview(id);
+      final approval = controller.approve();
+      await flush();
+      expect(controller.phase, RequestPhase.authorizing);
+
+      service.emitRevoked(id);
+      while (controller.hasOwner) {
+        await flush();
+      }
+      const expected =
+          'Signing stopped. Scan a new request when you are ready.';
+      expect(controller.message, expected);
+      expect(controller.phase, RequestPhase.idle);
+      expect(service.cancellations, [id]);
+
+      finishing.completeError(const NativeFailure('denied'));
+      await approval;
+      await flush();
+      expect(controller.message, expected);
+      expect(controller.canStart, isTrue);
+      expect(service.cancellations, [id]);
+      expect(controller.response, isNull);
+    },
+  );
 
   test('cancelled failures describe the stage that was cancelled', () async {
     final (openingService, openingController) = fixtureController();

@@ -36,6 +36,7 @@ enum VaultInspectionCode {
   iosLegacyResidue('IOS-N03', VaultState.adoptionIncomplete),
   iosForeignNetwork('IOS-N04', VaultState.networkMismatch),
   iosUnexpectedIdentity('IOS-N05', VaultState.inconsistent),
+  iosLegacyProtection('IOS-N06', VaultState.unavailable),
   channelBusy('APP-I01', VaultState.unavailable),
   channelInactive('APP-I02', VaultState.unavailable),
   channelStorage('APP-I03', VaultState.unavailable),
@@ -44,7 +45,8 @@ enum VaultInspectionCode {
   inspectionCancelled('APP-I06', VaultState.unavailable),
   inspectionDenied('APP-I07', VaultState.unavailable),
   inspectionExpired('APP-I08', VaultState.unavailable),
-  networkMismatch('APP-I09', VaultState.unavailable);
+  networkMismatch('APP-I09', VaultState.unavailable),
+  entryAuthenticationRequired('APP-I10', VaultState.unavailable);
 
   const VaultInspectionCode(this.wireId, this.state);
 
@@ -67,6 +69,7 @@ enum VaultInspectionCode {
     'vault_denied' => inspectionDenied,
     'vault_expired' => inspectionExpired,
     'vault_network_mismatch' => networkMismatch,
+    'vault_authentication_required' => entryAuthenticationRequired,
     _ => channelUnavailable,
   };
 }
@@ -118,7 +121,7 @@ class VaultInventory {
       if (!const {
         'android-strongbox',
         'android-tee',
-        'ios-keychain-user-presence',
+        'ios-keychain-device-passcode',
       }.contains(profile)) {
         throw const NativeFailure('invalid_vault_inventory');
       }
@@ -201,6 +204,7 @@ class PlatformVaultService implements VaultService {
               'vault_cancelled',
               'vault_denied',
               'vault_expired',
+              'vault_authentication_required',
               'invalid_vault_inventory',
               'invalid_argument',
             }.contains(error.code)

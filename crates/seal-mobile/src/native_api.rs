@@ -18,6 +18,7 @@ pub(super) struct AuthorizingSession {
     operation: NativeSigningOperation,
     binding: Zeroizing<NativeDisplayBinding>,
     authority: ResponseAuthority,
+    viewing_generation: u64,
 }
 
 pub(super) struct SigningSession {
@@ -197,6 +198,10 @@ pub enum SealNativeStatus {
     AdoptionRequired = 12,
     /// A scan or keyless preflight exceeded a supported resource bound.
     ResourceLimit = 13,
+    /// No process viewing identity has been installed.
+    ViewingUnavailable = 14,
+    /// The viewing generation or pending install has been retired.
+    ViewingStale = 15,
 }
 
 #[repr(C)]
@@ -376,6 +381,7 @@ impl SessionOwner {
             operation,
             binding: Zeroizing::new(NativeDisplayBinding::Ordinary(binding)),
             authority,
+            viewing_generation: pending.viewing_generation,
         });
         Ok(lease)
     }
@@ -428,6 +434,7 @@ impl SessionOwner {
             operation: NativeSigningOperation::IndependentBatch(operation),
             binding: Zeroizing::new(NativeDisplayBinding::IndependentBatch(binding)),
             authority,
+            viewing_generation: pending.viewing_generation,
         });
         Ok(lease)
     }
@@ -486,6 +493,7 @@ impl SessionOwner {
             operation: NativeSigningOperation::LinkedTex(Box::new(operation)),
             binding: Zeroizing::new(NativeDisplayBinding::LinkedTex(binding)),
             authority,
+            viewing_generation: pending.viewing_generation,
         });
         Ok(lease)
     }
@@ -541,6 +549,7 @@ impl SessionOwner {
             operation: NativeSigningOperation::TransparentOperation(Box::new(operation)),
             binding: Zeroizing::new(NativeDisplayBinding::TransparentOperation(binding)),
             authority,
+            viewing_generation: pending.viewing_generation,
         });
         Ok(lease)
     }
@@ -577,6 +586,21 @@ impl SessionOwner {
         }
         self.state = SessionState::Idle;
         SealNativeStatus::Ok
+    }
+
+    fn native_viewing_generation(
+        &mut self,
+        lease: SealNativeToken,
+        now: Instant,
+    ) -> Result<u64, SealNativeStatus> {
+        self.native_expiry(now)?;
+        let SessionState::Authorizing(pending) = &self.state else {
+            return Err(SealNativeStatus::InvalidLease);
+        };
+        if !pending.operation.matches_lease(&lease.bytes) {
+            return Err(SealNativeStatus::InvalidLease);
+        }
+        Ok(pending.viewing_generation)
     }
 
     fn take_native_operation(
@@ -794,6 +818,30 @@ pub(super) fn with_owner<T>(f: impl FnOnce(&mut SessionOwner) -> T) -> Result<T,
     Ok(f(&mut owner))
 }
 
+fn begin_with_viewing_generation(
+    handle: SealNativeToken,
+    begin: impl FnOnce(&mut SessionOwner) -> Result<SealNativeToken, SealNativeStatus>,
+) -> Result<SealNativeToken, SealNativeStatus> {
+    let generation = with_owner(|owner| match &owner.state {
+        SessionState::Reviewing(pending) if pending.handle == handle.bytes => {
+            Ok(pending.viewing_generation)
+        }
+        SessionState::Authorizing(_) | SessionState::Signing(_) => Err(SealNativeStatus::Pending),
+        _ => Err(SealNativeStatus::InvalidHandle),
+    })??;
+    viewing_api::with_publication_fence(generation, |owner, current| {
+        if !current {
+            if matches!(&owner.state, SessionState::Reviewing(pending)
+                if pending.handle == handle.bytes)
+            {
+                owner.state = SessionState::Idle;
+            }
+            return Err(SealNativeStatus::ViewingStale);
+        }
+        begin(owner)
+    })?
+}
+
 /// Exact request-handle cancellation; it never resets a replacement owner.
 #[unsafe(no_mangle)]
 pub extern "C" fn seal_native_cancel_handle(handle: SealNativeToken) -> SealNativeStatus {
@@ -816,12 +864,69 @@ fn finish_authenticated(
     lease: SealNativeToken,
     mut authenticated: Zeroizing<Vec<u8>>,
 ) -> Result<Zeroizing<Vec<u8>>, SealNativeStatus> {
-    // A record for another network ends this exact lease before the
-    // operation is taken; no signing key is derived for either network.
-    let material = vault_api::selected_material(&authenticated);
-    if let Err(status @ (SealNativeStatus::NetworkMismatch | SealNativeStatus::AdoptionRequired)) =
-        material
-    {
+    let generation = owner
+        .lock()
+        .map_err(|_| SealNativeStatus::Internal)?
+        .native_viewing_generation(lease, Instant::now())?;
+    let material = match vault_api::selected_material(&authenticated) {
+        Ok(material) => material,
+        Err(status) => {
+            authenticated.zeroize();
+            let aborted = owner
+                .lock()
+                .map_err(|_| SealNativeStatus::Internal)?
+                .abort_native(lease, Instant::now());
+            return Err(if aborted == SealNativeStatus::Ok {
+                status
+            } else {
+                aborted
+            });
+        }
+    };
+    let fresh_identity = match material.process_viewing_identity() {
+        Ok(identity) => identity,
+        Err(_) => {
+            authenticated.zeroize();
+            let aborted = owner
+                .lock()
+                .map_err(|_| SealNativeStatus::Internal)?
+                .abort_native(lease, Instant::now());
+            return Err(if aborted == SealNativeStatus::Ok {
+                SealNativeStatus::SigningFailed
+            } else {
+                aborted
+            });
+        }
+    };
+    #[cfg(test)]
+    let viewing_status = if generation == 0 {
+        Ok(())
+    } else {
+        viewing_api::snapshot()
+            .map_err(|_| SealNativeStatus::ViewingStale)
+            .and_then(|viewing| {
+                if viewing.generation != generation {
+                    Err(SealNativeStatus::ViewingStale)
+                } else if !fresh_identity.matches(&viewing.identity) {
+                    Err(SealNativeStatus::BindingMismatch)
+                } else {
+                    Ok(())
+                }
+            })
+    };
+    #[cfg(not(test))]
+    let viewing_status = viewing_api::snapshot()
+        .map_err(|_| SealNativeStatus::ViewingStale)
+        .and_then(|viewing| {
+            if viewing.generation != generation {
+                Err(SealNativeStatus::ViewingStale)
+            } else if !fresh_identity.matches(&viewing.identity) {
+                Err(SealNativeStatus::BindingMismatch)
+            } else {
+                Ok(())
+            }
+        });
+    if let Err(status) = viewing_status {
         authenticated.zeroize();
         let aborted = owner
             .lock()
@@ -833,31 +938,33 @@ fn finish_authenticated(
             aborted
         });
     }
-    let operation = owner
-        .lock()
-        .map_err(|_| SealNativeStatus::Internal)?
-        .take_native_operation(lease, Instant::now())?;
+    let operation =
+        viewing_api::with_publication_fence_for(owner, generation, |owner, current| {
+            if !current {
+                let _ = owner.abort_native(lease, Instant::now());
+                return Err(SealNativeStatus::ViewingStale);
+            }
+            owner.take_native_operation(lease, Instant::now())
+        })??;
     // Signing does not hold the owner lock: background/reset can invalidate it.
-    let response = material
-        .map_err(|_| SealNativeStatus::SigningFailed)
-        .and_then(|material| match operation {
-            NativeSigningOperation::Ordinary(operation) => material
-                .finish(operation, &lease.bytes)
-                .map(Message::SigningResponse)
-                .map_err(|_| SealNativeStatus::SigningFailed),
-            NativeSigningOperation::IndependentBatch(operation) => material
-                .finish_independent_batch(operation, &lease.bytes)
-                .map(Message::IndependentBatchResponse)
-                .map_err(|_| SealNativeStatus::SigningFailed),
-            NativeSigningOperation::LinkedTex(operation) => material
-                .finish_linked_tex(*operation, &lease.bytes)
-                .map(|response| Message::LinkedTexResponse(Box::new(response)))
-                .map_err(|_| SealNativeStatus::SigningFailed),
-            NativeSigningOperation::TransparentOperation(operation) => material
-                .finish_transparent_operation(*operation, &lease.bytes)
-                .map(|response| Message::TransparentOperationResponse(Box::new(response)))
-                .map_err(|_| SealNativeStatus::SigningFailed),
-        });
+    let response = match operation {
+        NativeSigningOperation::Ordinary(operation) => material
+            .finish(operation, &lease.bytes)
+            .map(Message::SigningResponse)
+            .map_err(|_| SealNativeStatus::SigningFailed),
+        NativeSigningOperation::IndependentBatch(operation) => material
+            .finish_independent_batch(operation, &lease.bytes)
+            .map(Message::IndependentBatchResponse)
+            .map_err(|_| SealNativeStatus::SigningFailed),
+        NativeSigningOperation::LinkedTex(operation) => material
+            .finish_linked_tex(*operation, &lease.bytes)
+            .map(|response| Message::LinkedTexResponse(Box::new(response)))
+            .map_err(|_| SealNativeStatus::SigningFailed),
+        NativeSigningOperation::TransparentOperation(operation) => material
+            .finish_transparent_operation(*operation, &lease.bytes)
+            .map(|response| Message::TransparentOperationResponse(Box::new(response)))
+            .map_err(|_| SealNativeStatus::SigningFailed),
+    };
     authenticated.zeroize();
     let encoded = response.and_then(|response| {
         response
@@ -865,10 +972,13 @@ fn finish_authenticated(
             .map(Zeroizing::new)
             .map_err(|_| SealNativeStatus::ResponseLimit)
     });
-    owner
-        .lock()
-        .map_err(|_| SealNativeStatus::Internal)?
-        .commit_native_response(lease, encoded, Instant::now())
+    viewing_api::with_publication_fence_for(owner, generation, |owner, current| {
+        if !current {
+            let _ = owner.abort_native(lease, Instant::now());
+            return Err(SealNativeStatus::ViewingStale);
+        }
+        owner.commit_native_response(lease, encoded, Instant::now())
+    })?
 }
 
 pub(super) fn finish_guarded(
@@ -890,7 +1000,9 @@ pub(super) fn finish_guarded(
 #[unsafe(no_mangle)]
 pub extern "C" fn seal_native_begin(binding: SealNativeBinding) -> SealNativeLeaseResult {
     let result = catch_unwind(AssertUnwindSafe(|| {
-        with_owner(|owner| owner.begin_native(binding, Instant::now()))?
+        begin_with_viewing_generation(binding.handle, |owner| {
+            owner.begin_native(binding, Instant::now())
+        })
     }));
     match result {
         Ok(Ok(lease)) => SealNativeLeaseResult {
@@ -909,7 +1021,9 @@ pub extern "C" fn seal_native_begin_independent_batch(
     binding: SealNativeBatchBinding,
 ) -> SealNativeLeaseResult {
     let result = catch_unwind(AssertUnwindSafe(|| {
-        with_owner(|owner| owner.begin_native_independent_batch(binding, Instant::now()))?
+        begin_with_viewing_generation(binding.handle, |owner| {
+            owner.begin_native_independent_batch(binding, Instant::now())
+        })
     }));
     match result {
         Ok(Ok(lease)) => SealNativeLeaseResult {
@@ -927,7 +1041,9 @@ pub extern "C" fn seal_native_begin_linked_tex(
     binding: SealNativeLinkedTexBinding,
 ) -> SealNativeLeaseResult {
     let result = catch_unwind(AssertUnwindSafe(|| {
-        with_owner(|owner| owner.begin_native_linked_tex(binding, Instant::now()))?
+        begin_with_viewing_generation(binding.handle, |owner| {
+            owner.begin_native_linked_tex(binding, Instant::now())
+        })
     }));
     match result {
         Ok(Ok(lease)) => SealNativeLeaseResult {
@@ -945,7 +1061,9 @@ pub extern "C" fn seal_native_begin_transparent_operation(
     binding: SealNativeTransparentOperationBinding,
 ) -> SealNativeLeaseResult {
     let result = catch_unwind(AssertUnwindSafe(|| {
-        with_owner(|owner| owner.begin_native_transparent_operation(binding, Instant::now()))?
+        begin_with_viewing_generation(binding.handle, |owner| {
+            owner.begin_native_transparent_operation(binding, Instant::now())
+        })
     }));
     match result {
         Ok(Ok(lease)) => SealNativeLeaseResult {
@@ -1123,7 +1241,7 @@ mod tests {
         )
         .unwrap();
         let handle = owner
-            .scan_begin_account(context, SigningProfile::MultipleRecipientV1, now)
+            .scan_begin_account(context, SigningProfile::MultipleRecipientV1, 0, now)
             .unwrap();
         let request = selected_multiple_recipient_request();
         let mut review = Value::Null;
@@ -1170,7 +1288,12 @@ mod tests {
         )
         .unwrap();
         let handle = owner
-            .scan_begin_account(context, SigningProfile::IndependentTransactionBatchV1, now)
+            .scan_begin_account(
+                context,
+                SigningProfile::IndependentTransactionBatchV1,
+                0,
+                now,
+            )
             .unwrap();
         let request = selected_independent_batch_request();
         let mut review = Value::Null;
@@ -1223,7 +1346,7 @@ mod tests {
         )
         .unwrap_or_else(|error| panic!("public synthetic linked TEX fixture: {error:?}"));
         let handle = owner
-            .scan_begin_linked_tex(account, extension, now)
+            .scan_begin_linked_tex(account, extension, 0, now)
             .unwrap();
         let mut review = Value::Null;
         for fragment in seal_protocol::encode_ur_fragments(&request).unwrap() {
@@ -1734,7 +1857,7 @@ mod tests {
             account.account_commitment,
         )
         .unwrap();
-        let handle = owner.scan_begin_account(context, profile, now).unwrap();
+        let handle = owner.scan_begin_account(context, profile, 0, now).unwrap();
         let mut review = Value::Null;
         for fragment in seal_protocol::encode_ur_fragments(request).unwrap() {
             review = command(
@@ -2498,7 +2621,7 @@ mod tests {
         )
         .unwrap();
         let handle = ordinary
-            .scan_begin_account(context, SigningProfile::Ordinary, now)
+            .scan_begin_account(context, SigningProfile::Ordinary, 0, now)
             .unwrap();
         let request = selected_multiple_recipient_request();
         let mut terminal = Value::Null;
@@ -2521,7 +2644,7 @@ mod tests {
         )
         .unwrap();
         let handle = multiple
-            .scan_begin_account(context, SigningProfile::MultipleRecipientV1, now)
+            .scan_begin_account(context, SigningProfile::MultipleRecipientV1, 0, now)
             .unwrap();
         let request = Message::decode(&ordinary_wires().1).unwrap();
         for fragment in seal_protocol::encode_ur_fragments(&request).unwrap() {

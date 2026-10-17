@@ -91,6 +91,10 @@ class ScanResult(ctypes.Structure):
     _fields_ = [("status", ctypes.c_uint32), ("handle", Token)]
 
 
+class ViewingInstallResult(ctypes.Structure):
+    _fields_ = [("status", ctypes.c_uint32), ("install", Token)]
+
+
 class FinishResult(ctypes.Structure):
     _fields_ = [("status", ctypes.c_uint32), ("response", Buffer)]
 
@@ -153,7 +157,21 @@ def main():
     library.seal_vault_export.restype = FinishResult
     library.seal_vault_validate.argtypes = [ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t]
     library.seal_vault_validate.restype = ctypes.c_uint32
-    library.seal_vault_begin_review_scan.argtypes = [ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t]
+    library.seal_viewing_install_begin.argtypes = []
+    library.seal_viewing_install_begin.restype = ViewingInstallResult
+    library.seal_vault_viewing_install_prepare.argtypes = [
+        Token, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t,
+    ]
+    library.seal_vault_viewing_install_prepare.restype = ctypes.c_uint32
+    library.seal_viewing_install_commit.argtypes = [Token]
+    library.seal_viewing_install_commit.restype = ctypes.c_uint32
+    library.seal_viewing_install_cancel.argtypes = [Token]
+    library.seal_viewing_install_cancel.restype = ctypes.c_uint32
+    library.seal_viewing_invalidate.argtypes = []
+    library.seal_viewing_invalidate.restype = ctypes.c_uint32
+    library.seal_viewing_status.argtypes = []
+    library.seal_viewing_status.restype = ctypes.c_uint32
+    library.seal_vault_begin_review_scan.argtypes = []
     library.seal_vault_begin_review_scan.restype = ScanResult
     assert ctypes.sizeof(ScanResult) == 36
 
@@ -171,6 +189,17 @@ def main():
         source = (ctypes.c_uint8 * len(data)).from_buffer_copy(data)
         try:
             return function(*prefix, source, len(data))
+        finally:
+            ctypes.memset(source, 0, ctypes.sizeof(source))
+
+    def prepare_viewing(install, data):
+        # Model the native platform boundary: protected plaintext is erased
+        # before the staged viewing identity can be committed as process Ready.
+        source = (ctypes.c_uint8 * len(data)).from_buffer_copy(data)
+        try:
+            return library.seal_vault_viewing_install_prepare(
+                install, source, len(data),
+            )
         finally:
             ctypes.memset(source, 0, ctypes.sizeof(source))
 
@@ -284,35 +313,82 @@ def main():
     assert take(library.seal_vault_words(newer))[0] == 0
     assert library.seal_vault_abort(newer) == 0
 
-    for length in (0, 32, 64, 79, 80, 81):
-        rejected = library.seal_vault_begin_review_scan(None, length)
-        assert rejected.status == 1 and bytes(rejected.handle.bytes) == bytes(32)
-    for source in (payload[:79], payload + b"\x00", bytes(80)):
-        rejected = secret_call(library.seal_vault_begin_review_scan, source)
-        assert rejected.status == 1 and bytes(rejected.handle.bytes) == bytes(32)
+    assert library.seal_viewing_status() == 14
+    unavailable = library.seal_vault_begin_review_scan()
+    assert unavailable.status == 14 and bytes(unavailable.handle.bytes) == bytes(32)
+
+    staged = library.seal_viewing_install_begin()
+    assert staged.status == 0 and bytes(staged.install.bytes) != bytes(32)
+    assert library.seal_viewing_status() == 4
+    unavailable = library.seal_vault_begin_review_scan()
+    assert unavailable.status == 14 and bytes(unavailable.handle.bytes) == bytes(32)
+    assert library.seal_vault_viewing_install_prepare(staged.install, None, 80) == 1
+    assert prepare_viewing(staged.install, payload[:79]) == 1
+    assert prepare_viewing(staged.install, payload) == 0
+    assert library.seal_viewing_status() == 4
+    unavailable = library.seal_vault_begin_review_scan()
+    assert unavailable.status == 14 and bytes(unavailable.handle.bytes) == bytes(32)
+    assert library.seal_viewing_install_commit(staged.install) == 0
+    assert library.seal_viewing_status() == 0
+    assert library.seal_viewing_install_commit(staged.install) == 15
+
+    cancelled = library.seal_viewing_install_begin()
+    assert cancelled.status == 0
+    assert prepare_viewing(cancelled.install, payload) == 0
+    assert library.seal_viewing_install_cancel(cancelled.install) == 0
+    assert library.seal_viewing_install_commit(cancelled.install) == 15
+    assert library.seal_viewing_install_cancel(cancelled.install) == 15
+    assert library.seal_viewing_status() == 0
+
+    invalidated = library.seal_viewing_install_begin()
+    assert invalidated.status == 0
+    assert prepare_viewing(invalidated.install, payload) == 0
+    assert library.seal_viewing_invalidate() == 0
+    assert library.seal_viewing_install_commit(invalidated.install) == 15
+    assert library.seal_viewing_status() == 14
+    unavailable = library.seal_vault_begin_review_scan()
+    assert unavailable.status == 14 and bytes(unavailable.handle.bytes) == bytes(32)
+
+    replacement = library.seal_viewing_install_begin()
+    assert replacement.status == 0
+    assert prepare_viewing(replacement.install, payload) == 0
+    assert library.seal_viewing_install_commit(replacement.install) == 0
+    assert library.seal_viewing_status() == 0
+
     draft = library.seal_vault_create().lease
-    rejected = secret_call(library.seal_vault_begin_review_scan, payload)
+    rejected = library.seal_vault_begin_review_scan()
     assert rejected.status == 4 and bytes(rejected.handle.bytes) == bytes(32)
     assert library.seal_vault_abort(draft) == 0
-    first = secret_call(library.seal_vault_begin_review_scan, payload)
+    first = library.seal_vault_begin_review_scan()
     assert first.status == 0 and bytes(first.handle.bytes) != bytes(32)
     assert library.seal_native_status(first.handle) == 6
     invalid_lease = secret_call(library.seal_native_finish, payload, first.handle)
     assert take(invalid_lease) == (6, b"")
-    rejected = secret_call(library.seal_vault_begin_review_scan, payload)
+    rejected = library.seal_vault_begin_review_scan()
     assert rejected.status == 4 and bytes(rejected.handle.bytes) == bytes(32)
     assert library.seal_vault_create().status == 4
     assert call(command) == {"ok": False, "error": "session_pending"}
     assert library.seal_native_cancel_handle(first.handle) == 0
-    second = secret_call(library.seal_vault_begin_review_scan, payload)
+    second = library.seal_vault_begin_review_scan()
     assert second.status == 0 and bytes(second.handle.bytes) != bytes(first.handle.bytes)
     assert library.seal_native_cancel_handle(first.handle) == 2
     assert library.seal_native_cancel_handle(second.handle) == 0
     assert call({"op": "vaultreviewscan"}) == {"ok": False, "error": "invalid_json"}
 
     def native_review():
-        opened = call(command)
+        begun = library.seal_vault_begin_review_scan()
+        assert begun.status == 0 and bytes(begun.handle.bytes) != bytes(32)
+        opened = None
+        frames = json.loads((fixture / "request-frames.json").read_text())["frames"]
+        for fragment in frames:
+            opened = call({
+                "op": "scanframe",
+                "handle": bytes(begun.handle.bytes).hex(),
+                "fragment": fragment,
+            })
+        assert opened is not None
         assert opened["ok"] is True
+        assert opened["handle"] == bytes(begun.handle.bytes).hex()
         array = ctypes.c_uint8 * 32
         return Binding(Token(array.from_buffer_copy(bytes.fromhex(opened["handle"]))),
                        array.from_buffer_copy(bytes.fromhex(opened["requestDigest"])),
@@ -395,7 +471,7 @@ def main():
             assert finish(lease, length=length, null=null) == (1, b"")
             assert library.seal_native_status(lease) == 6
         _, lease = native_begin()
-        assert finish(lease, wrong_account=True) == (8, b"")
+        assert finish(lease, wrong_account=True) == (3, b"")
         assert finish(lease) == (6, b"")
 
         binding, lease = native_begin()
@@ -434,6 +510,10 @@ def main():
         assert library.seal_native_status(newer) == 0
     finally:
         assert call({"op":"reset"}) == {"ok":True}
+        assert library.seal_viewing_invalidate() == 0
+        assert library.seal_viewing_status() == 14
+        unavailable = library.seal_vault_begin_review_scan()
+        assert unavailable.status == 14 and bytes(unavailable.handle.bytes) == bytes(32)
 
     destination = ROOT / "artifacts/mobile-abi.json"
     destination.parent.mkdir(exist_ok=True)
@@ -451,7 +531,11 @@ def main():
                    "payload metadata/entropy/account corruption", "raw seed rejected",
                    "exact completed-response hash/lease and original deadline",
                    "one-use bounded QR display, explicit free and retained response owner",
-                   "null/oversized/substituted response rejection without owner reset"],
+                   "null/oversized/substituted response rejection without owner reset",
+                   "process viewing unavailable and staged-not-ready rejection",
+                   "prepare plaintext cleared before commit", "cancelled install stale commit",
+                   "viewing invalidation/generation and replacement-owner preservation",
+                   "payload-free vault review scan with no signing authority"],
     }, indent=2) + "\n")
     print("Mobile C ABI: frozen review, vault-derived scan handles, BIP39 vault and direct native one-use signing passed.")
 

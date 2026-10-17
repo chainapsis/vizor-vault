@@ -425,9 +425,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                 RequestPhase.permission =>
                                   'Allow camera access',
                                 RequestPhase.authenticating =>
-                                  controller.awaitingReview
-                                      ? 'Unlock to review'
-                                      : 'Opening camera…',
+                                  'Opening camera…',
+                                RequestPhase.verifying => 'Verifying request…',
                                 RequestPhase.closing => 'Closing request…',
                                 RequestPhase.blocked =>
                                   'Could not open this request',
@@ -440,7 +439,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                               Text(message)
                             else if (controller.awaitingReview)
                               const Text(
-                                'Follow the system prompt. This does not sign anything.',
+                                'Checking the request before you review it.',
                               ),
                             if (controller.canStart) ...[
                               const SizedBox(height: 24),
@@ -580,8 +579,7 @@ class _ReviewPhaseSemantics extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final announcement = switch (phase) {
-      RequestPhase.authenticating =>
-        'Unlock to review. This does not sign anything.',
+      RequestPhase.verifying => 'Verifying the request before review.',
       RequestPhase.reviewing =>
         'Request ready for review. Check the request details before signing.',
       RequestPhase.authorizing =>

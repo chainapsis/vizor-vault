@@ -4,10 +4,15 @@ This specification defines observable acceptance requirements for the Android/iO
 
 ## Current capability and evidence
 
+Dated checkpoints below retain their exact source revisions and observed read
+counts. Checkpoints recorded before the process-viewing boundary used protected
+review/address reads; those receipts do not establish the current viewing-only
+path. Current authentication policy is defined in [SECURITY.md](SECURITY.md#process-viewing-identity-and-fresh-signing).
+
 ### Byte-boundary application acceptance and goal boundary, 2026-10-17 UTC
 
-Both Android emulator and iOS Simulator app lanes pass the exact-byte cases
-below, followed by a fresh unchanged producer request after each rejection.
+Before the process-viewing boundary, both Android emulator and iOS Simulator
+app lanes passed the exact-byte cases below, followed by a fresh unchanged producer request after each rejection.
 
 | Input | Observed application result |
 | --- | --- |
@@ -389,7 +394,7 @@ fault matrix. Physical and distribution acceptance remain open.
 
 ### iOS request-intake application checkpoint, 2026-10-17 UTC
 
-At Vault `fd1df875203da7d1b59bd36cabca2b4de5079c00`, the excluded Testnet
+At the pre-viewing-boundary Vault revision `fd1df875203da7d1b59bd36cabca2b4de5079c00`, the excluded Testnet
 application lane passes four focused cases on an owned iOS 27.0 Simulator:
 wrong account, wrong network, malformed input, and cancellation from a valid
 visible review. Wrong account and valid review each perform one synthetic
@@ -416,7 +421,7 @@ OS authentication, camera acquisition, air gap or distribution claim follows.
 
 ### Android request-intake application checkpoint, 2026-10-17 UTC
 
-At Vault `50d68273ed923320604ca03f2ffc98121f3dfe66`, the excluded Testnet
+At the pre-viewing-boundary Vault revision `50d68273ed923320604ca03f2ffc98121f3dfe66`, the excluded Testnet
 application lane passes four cases on a separate owned API-36 arm64 emulator:
 wrong-account request, wrong-network request, malformed input, and cancellation
 from the valid request's visible review. The wrong-account case requires one
@@ -898,11 +903,11 @@ below retain their recorded revisions and narrower evidence boundaries.
 | Shared Flutter product foundation | Vizor Vault Home, Settings/Security, preparation/protection, recovery and account/address tasks connected | Deterministic presentation cases across both themes and narrow/large text; actual Android/iOS basic flows and iOS dark/large-text navigation after synthetic protected restoration. Native words and credentials remain outside Flutter; physical acceptance is separate |
 | Vault and native recovery | Native create/restore/confirmation, protected phrase viewing and typed fault guidance connected to Flutter | Protected-store/coordinator, exact cleanup and native presentation tests; typed fault/late-reply and public-guidance controller/widget tests. Isolated app fault lanes use public fixtures and synthetic custody. Full invalidation and physical custody/recovery remain outstanding |
 | Deliberate wallet removal | Both native storage/admission/final-intent flows and shared Flutter receipt/fresh-empty flow implemented | Held-file, marker-last and provider-absence tests; exact iOS coordinator/presentation roots, queued dispatch, permission callback, detached camera shutdown, worker drain and terminal reentry tests; Android native component lifecycle/replay cases; strict Flutter service/controller and narrow/large-text widget checks. Both actual app lanes verify healthy cancellation, corrupt-vault removal, exact receipt/fresh-empty state clearing, restoration in the same engine and healthy removal with synthetic custody and no protected read during removal. iOS additionally verifies actual preconfirm Home/background/return, native UIKit attachment/dismissal, real-storage close/identity uncertainty, committed worker drain and immutable channel replay. Physical deletion acceptance remains outstanding |
-| Operation-bound platform authorization | Native coordinators and immutable ordinary approval connected through a continuous 1200ms hold or deliberate assistive-technology activation | Short release, secondary pointer, scroll drag, covered route, focus/lifecycle and changed-binding interruption checks; fresh synthetic protected retrieval/signing in both actual app lanes. Actual OS authentication and physical acceptance remain outstanding |
+| Operation-bound platform authorization | Native coordinators and immutable ordinary approval connected through deliberate slide-to-sign approval or assistive-technology activation | Short release, secondary pointer, scroll drag, covered route, focus/lifecycle and changed-binding interruption checks; fresh synthetic protected retrieval/signing in both actual app lanes. Actual OS authentication and physical acceptance remain outstanding |
 | Account QR reveal | Explicit warning, protected export and bounded transient display connected | Exact-owner/lifecycle tests and actual Android/iOS app reveal/denial/hide; independent account QR pixel decoding is Android-only. No physical capture or camera acceptance |
 | Protected account scan ownership | Native transfer, camera/review owners and shared Flutter presentation connected on both platforms | Native/widget and both app lanes verify review/discard/replacement with synthetic custody. The separate Android virtual-scene lane uses production CameraX/YUV/ZXing with no injected captures and verifies the exact original immutable review. iOS camera acquisition and physical acceptance remain outstanding |
 | Mobile signing response and response QR | Native exact-lease conversion, platform buffer transfer and strict Flutter display connected | Native ownership/erasure/deadline/cleanup tests, actual Flutter response screenshots independently decoded to fresh canonical CBOR and original-PCZT signatures/effects on both platforms. Synthetic custody only; the mobile graph excludes test authorization |
-| Receive-address ownership | Native-only candidate capture, fresh protected verification and Flutter result connected | Six original-vault vectors in Rust/C-ABI/iOS native tests; both app lanes require denial, rotated external, internal/change and not-owned results with full addresses, distinct owners and hidden ACK before Home. Plain QR inputs are Vision-decoded host rasters injected by excluded test views; real camera acquisition and OS authentication remain unverified |
+| Receive-address ownership | Native-only candidate capture, verification against the current process viewing identity with no protected read, and Flutter result connected | Six original-vault vectors in Rust/C-ABI/iOS native tests; historical app lanes required denial, rotated external, internal/change and not-owned results with full addresses, distinct owners and hidden ACK before Home. Their protected-address contract does not establish the current no-authentication path. Plain QR inputs are Vision-decoded host rasters injected by excluded test views; real camera acquisition remains unverified |
 | Real account pairing and Vizor companion flow | Native account import/storage, dedicated onboarding and scoped ordinary transaction UI implemented | Actual iOS import/locked restart with public synthetic input; Android-signer/iOS-companion, two-iOS and iOS-signer/Android-companion ordinary software lanes pass. Physical camera acceptance remains outstanding |
 | Native companion ordinary request/response | Authoritative immutable review, original-PCZT verification, real proof/extraction and typed ordinary API implemented | Native substitution/binding tests and both ordinary two-app software lanes verifying fresh native signatures and final transactions. Camera frames and custody are test substitutes |
 | Native ordinary proposal and QR ownership | Dedicated proposer, atomic input transfer, original lifetime, cancellation/drain and application ownership implemented | Native SQLite/QR/signature/proof races; focused Flutter lifecycle/route-container teardown and exact checkpoint-retirement tests; both ordinary two-app software lanes |
@@ -1359,8 +1364,8 @@ The same native owner must bind account, exact request bytes, immutable review, 
 
 | Boundary | Required acceptance |
 | --- | --- |
-| Android profile | On each named device/OS build, the actual AES wrapping key reports the selected TEE or StrongBox level and the configured authentication is hardware-enforced. Auth-per-use decryption uses the authenticated cryptographic operation. StrongBox is this project's preferred candidate, not a universal Android recommendation or an assumed feature of the user's Samsung phone |
-| iOS profile | Evidence names the exact Keychain accessibility class and access-control flags. The preferred candidate is `kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly` with `.userPresence`; `.biometryCurrentSet` is a separately documented enrollment-bound profile with its own invalidation/recovery tradeoff. Protected retrieval uses a fresh, nonreused authentication context for the reviewed request. Physical tests establish prompt/reuse behavior, reboot, passcode/enrollment changes or removal, update, uninstall/reinstall, backup/transfer and invalidation |
+| Android profile | On each named device/OS build, the actual AES wrapping key reports the selected TEE or StrongBox level and the configured authentication is hardware-enforced. Auth-per-use decryption uses the exact authenticated cryptographic operation with `AUTH_DEVICE_CREDENTIAL` key policy and a `DEVICE_CREDENTIAL`-only prompt. StrongBox is this project's preferred candidate, not a universal Android recommendation or an assumed feature of the user's Samsung phone |
+| iOS profile | Evidence names the exact Keychain accessibility class and access-control flags. The selected feature-branch policy is `kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly` with `.devicePasscode`; biometrics and installed user-presence-policy adoption are excluded. Protected retrieval uses a fresh, nonreused authentication context for the reviewed request. Physical tests establish prompt/reuse behavior, reboot, passcode/enrollment changes or removal, update, uninstall/reinstall, backup/transfer and invalidation |
 | Native secret boundary | Seed/recovery material never enters Dart, MethodChannel, logs, exceptions, clipboard or persistent UI state. Kotlin/JNI and Swift/C ABI ownership and copy lifetimes are reviewed; owned buffers are cleared on success, error, timeout and cancellation |
 | Unsupported protection | Software/unknown Android protection or an unverified platform profile cannot create a custody vault. An authentication failure does not silently change the configured profile |
 

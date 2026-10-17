@@ -30,7 +30,7 @@ void main() {
       VaultState.adoptionIncomplete,
       VaultState.networkMismatch,
     }.contains(state))
-      'profile': 'ios-keychain-user-presence',
+      'profile': 'ios-keychain-device-passcode',
     'inspectionCode': ?inspectionCode,
   };
 
@@ -54,7 +54,7 @@ void main() {
     for (final profile in [
       'android-strongbox',
       'android-tee',
-      'ios-keychain-user-presence',
+      'ios-keychain-device-passcode',
     ]) {
       final parsed = VaultInventory.fromNative({
         'version': 1,
@@ -111,6 +111,18 @@ void main() {
           'version': 1,
           'state': 'locked',
           'profile': 'ios-keychain-user-presence',
+          'recoveryEligible': true,
+        },
+        {
+          'version': 1,
+          'state': 'unavailable',
+          'inspectionCode': 'IOS-N06',
+          'recoveryEligible': true,
+        },
+        {
+          'version': 1,
+          'state': 'locked',
+          'profile': 'ios-keychain-device-passcode',
           'recoveryEligible': false,
         },
         {
@@ -123,7 +135,7 @@ void main() {
         {
           'version': 1,
           'state': 'adoptionIncomplete',
-          'profile': 'ios-keychain-user-presence',
+          'profile': 'ios-keychain-device-passcode',
           'recoveryEligible': true,
         },
         {'version': 1, 'state': 'networkMismatch', 'recoveryEligible': true},
@@ -160,7 +172,7 @@ void main() {
         return {
           'version': 1,
           'state': 'locked',
-          'profile': 'ios-keychain-user-presence',
+          'profile': 'ios-keychain-device-passcode',
           'recoveryEligible': true,
         };
       });
@@ -181,7 +193,7 @@ void main() {
               VaultState.adoptionIncomplete,
               VaultState.networkMismatch,
             }.contains(code.state)
-            ? 'ios-keychain-user-presence'
+            ? 'ios-keychain-device-passcode'
             : isNull,
       );
       for (final state in VaultState.values.where(
@@ -266,6 +278,7 @@ void main() {
       'vault_storage': 'APP-I03',
       'invalid_vault_inventory': 'APP-I04',
       'provider-private-context': 'APP-I05',
+      'vault_authentication_required': 'APP-I10',
     }.entries) {
       expect(VaultInspectionCode.fromFailure(entry.key).wireId, entry.value);
     }

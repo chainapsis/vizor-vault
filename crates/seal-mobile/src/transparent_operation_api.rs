@@ -37,10 +37,7 @@ fn admit_response_shape(
     }
 }
 
-fn protected_review(
-    handle: SealNativeToken,
-    payload: &[u8],
-) -> Result<Zeroizing<Vec<u8>>, SealNativeStatus> {
+fn protected_review(handle: SealNativeToken) -> Result<Zeroizing<Vec<u8>>, SealNativeStatus> {
     let (request, opened_at) = native_api::with_owner(|owner| {
         let now = Instant::now();
         owner.clear_expired(now);
@@ -71,17 +68,19 @@ fn protected_review(
         };
         Ok((*request, now))
     })??;
-    let validated = vault_api::selected_material(payload).and_then(|material| {
-        material
-            .into_transparent_operation_context()
-            .map_err(|_| SealNativeStatus::SigningFailed)
-            .and_then(|context| {
-                request.validate(&context).map_err(|error| {
-                    spend_api::transparent_operation_resource_failure(&error)
-                        .unwrap_or(SealNativeStatus::SigningFailed)
-                })
-            })
-    });
+    let snapshot = match viewing_api::snapshot() {
+        Ok(snapshot) => snapshot,
+        Err(status) => {
+            retire_claim(handle.bytes);
+            return Err(status);
+        }
+    };
+    let validated = request
+        .validate(snapshot.identity.transparent_operation())
+        .map_err(|error| {
+            spend_api::transparent_operation_resource_failure(&error)
+                .unwrap_or(SealNativeStatus::SigningFailed)
+        });
     let validated = match validated {
         Ok(value) => value,
         Err(status) => {
@@ -95,7 +94,15 @@ fn protected_review(
         .map(|member| member.required_signatures())
         .collect::<Vec<_>>();
     admit_response_shape(handle.bytes, &signature_locations)?;
-    native_api::with_owner(|owner| {
+    viewing_api::with_publication_fence(snapshot.generation, |owner, current| {
+        if !current {
+            if matches!(&owner.state, SessionState::SpendReviewAuthenticating(value)
+                if value.handle == handle.bytes && value.profile == 3)
+            {
+                owner.state = SessionState::Idle;
+            }
+            return Err(SealNativeStatus::ViewingStale);
+        }
         let now = Instant::now();
         if owner.is_expired(now) {
             owner.state = SessionState::Idle;
@@ -122,6 +129,7 @@ fn protected_review(
         owner.state = SessionState::Reviewing(PendingSession {
             handle: handle.bytes,
             opened_at,
+            viewing_generation: snapshot.generation,
             request: PendingRequest::TransparentOperation(Box::new(validated)),
         });
         Ok(Zeroizing::new(review))
@@ -129,23 +137,12 @@ fn protected_review(
 }
 
 /// Consumes only a keyless general transparent-operation request after capture
-/// has stopped and fresh protected access has succeeded. Returns review JSON.
-///
-/// # Safety
-/// `payload` must be readable for `len` bytes and cleared by its native owner.
+/// has stopped. Review uses the process viewing identity.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn seal_vault_transparent_operation_review(
+pub extern "C" fn seal_vault_transparent_operation_review(
     handle: SealNativeToken,
-    payload: *const u8,
-    len: usize,
 ) -> SealNativeFinishResult {
-    let result = catch_unwind(AssertUnwindSafe(|| {
-        if payload.is_null() || len != seal_core::native_vault::PAYLOAD_BYTES {
-            return Err(SealNativeStatus::InvalidInput);
-        }
-        protected_review(handle, unsafe { std::slice::from_raw_parts(payload, len) })
-    }))
-    .unwrap_or_else(|_| {
+    let result = catch_unwind(AssertUnwindSafe(|| protected_review(handle))).unwrap_or_else(|_| {
         retire_claim(handle.bytes);
         Err(SealNativeStatus::Internal)
     });
@@ -241,10 +238,8 @@ mod tests {
     }
 
     fn review(handle: SealNativeToken, payload: &[u8]) -> Result<Value, SealNativeStatus> {
-        // SAFETY: The synthetic protected payload remains live for the call.
-        let result = unsafe {
-            seal_vault_transparent_operation_review(handle, payload.as_ptr(), payload.len())
-        };
+        crate::install_viewing_for_test(payload);
+        let result = seal_vault_transparent_operation_review(handle);
         if result.status != SealNativeStatus::Ok {
             assert!(result.response.data.is_null());
             return Err(result.status);
@@ -283,18 +278,22 @@ mod tests {
         reset();
         let material = material();
         let payload = Zeroizing::new(material.protected_payload().unwrap().to_vec());
+        crate::install_viewing_for_test(payload.as_slice());
         let request = request(&material);
 
         let failed_review = scan(&request);
-        let mut invalid = payload.clone();
-        invalid[0] ^= 1;
-        assert!(review(failed_review, &invalid).is_err());
+        assert_eq!(seal_viewing_invalidate(), SealNativeStatus::Ok);
+        assert_eq!(
+            seal_vault_transparent_operation_review(failed_review).status,
+            SealNativeStatus::ViewingUnavailable
+        );
         assert_eq!(seal_request_profile(failed_review), 0);
         assert_eq!(
             seal_native_cancel_handle(failed_review),
             SealNativeStatus::InvalidHandle
         );
 
+        crate::install_viewing_for_test(payload.as_slice());
         let failed_binding = scan(&request);
         let reviewed = review(failed_binding, &payload).unwrap();
         let mut wrong = binding(&reviewed);

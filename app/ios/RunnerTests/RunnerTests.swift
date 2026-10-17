@@ -418,6 +418,8 @@ class RunnerTests: XCTestCase {
 
     XCTAssertEqual(report.status, .available)
     XCTAssertFalse(report.asDictionary["physicalValidation"] as? Bool ?? true)
+    let profiles = report.asDictionary["profiles"] as? [[String: Any]]
+    XCTAssertEqual(profiles?.first?["id"] as? String, "ios-keychain-device-passcode")
   }
 
   func testCleanupFailureIsUnverifiedAndDoesNotClaimRemoval() {
@@ -500,6 +502,22 @@ class RunnerTests: XCTestCase {
 
     XCTAssertEqual(report.status, .unverified)
     XCTAssertTrue(report.profileReason.contains("protected Keychain item"))
+  }
+
+  func testPasscodeUnavailableAddFailureIsUnsupported() {
+    let report = IOSCapabilityClassifier.classify(
+      isSimulator: false,
+      policyAvailable: true,
+      policyErrorCode: nil,
+      accessControlCreated: true,
+      randomStatus: errSecSuccess,
+      preflightCleanupStatus: errSecSuccess,
+      addStatus: errSecAuthFailed,
+      cleanupStatus: errSecSuccess
+    )
+
+    XCTAssertEqual(report.status, .unsupported)
+    XCTAssertTrue(report.profileReason.contains("device-passcode"))
   }
 
   func testPreviousProbeCleanupFailureIsUnverifiedAndReported() {

@@ -51,6 +51,7 @@ internal class NativeVaultRemovalFiles private constructor(private val token: By
 internal class AndroidVaultRemoval(
     private val gate: AndroidVaultStorageGate,
     private val keys: VaultRemovalKeys,
+    private val invalidateViewing: () -> Boolean = { true },
     private val files: () -> VaultRemovalFiles,
 ) {
     /// Holds the exact read-only directory/marker identity shown by this attempt.
@@ -98,6 +99,7 @@ internal class AndroidVaultRemoval(
                 storage.removeMarker()
                 storage.requireEmpty()
                 keys.requireAbsent()
+                if (!invalidateViewing()) throw VaultFailure(VaultFailureCode.STORAGE)
             }
         } } } catch (_: Throwable) { throw VaultFailure(VaultFailureCode.STORAGE) }
     }

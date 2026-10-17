@@ -28,6 +28,10 @@ private var iosPresentationE2EFresh: Bool {
   ProcessInfo.processInfo.arguments.contains("--seal-presentation-fresh")
 }
 
+private var iosColdEntryE2E: Bool {
+  ProcessInfo.processInfo.arguments.contains("--seal-cold-entry-e2e")
+}
+
 // This lane exercises the actual create-mode editor with a known public draft.
 // It does not exercise seal_vault_create() or make an entropy-quality claim.
 private enum IOSCreationModeE2E {
@@ -1489,6 +1493,16 @@ enum IOSAppE2E {
   private static var sharedSpendRenderEvents: [[String: Any]] = []
   private static var authenticationEvents: [[String: Any]] = []
   private static var authenticationSequence = 0
+  private static var sharedRouteViewingStatus: UInt32?
+  private static var sharedRouteBeforeSlide: [String: Any]?
+  private static var sharedRouteAfterSign: [String: Any]?
+  private static var sharedRouteReviewCalls = 0
+  private static var sharedRouteFinishCalls = 0
+  private static var ordinaryViewingStatuses: [Int] = []
+  private static var ordinaryViewingReadBaselines: [Int] = []
+  private static var ordinaryViewingReviews: [[String: Any]] = []
+  private static var ordinaryViewingAfterSign: [String: Any]?
+  private static var ordinaryViewingScanResults: [[String: Any]] = []
   private static var postFaultObservations = 0
   private static var postFaultCustody: [String: Any] = [:]
   private struct RetirementSnapshot { let record: Data?; let marker: Data?; let reads: Int; let removals: Int }
@@ -1527,6 +1541,9 @@ enum IOSAppE2E {
       "Shared-route fixture differs from the compiled native network")
     return arguments[index + 1]
   }()
+  private static let ordinaryViewingE2E = ProcessInfo.processInfo.arguments.contains(
+    "--seal-ordinary-viewing-e2e")
+  private static var viewingRouteE2E: Bool { sharedRouteCase != nil || ordinaryViewingE2E }
   private static var twoAppObserversInstalled = false
   private static let intakeFaultEvidence = evidence.deletingLastPathComponent()
     .appendingPathComponent("seal-ios-intake-fault-evidence.json")
@@ -1590,6 +1607,16 @@ enum IOSAppE2E {
     sharedSpendRenderEvents = []
     authenticationEvents = []
     authenticationSequence = 0
+    sharedRouteViewingStatus = nil
+    sharedRouteBeforeSlide = nil
+    sharedRouteAfterSign = nil
+    sharedRouteReviewCalls = 0
+    sharedRouteFinishCalls = 0
+    ordinaryViewingStatuses = []
+    ordinaryViewingReadBaselines = []
+    ordinaryViewingReviews = []
+    ordinaryViewingAfterSign = nil
+    ordinaryViewingScanResults = []
     postFaultObservations = 0
     postFaultCustody = [:]
     retirementSnapshots = [:]; retirementTerminals = [:]
@@ -1632,7 +1659,7 @@ enum IOSAppE2E {
       testCapabilities: {
         ["platform": "ios", "status": "available", "physicalValidation": false,
          "details": ["Synthetic test Keychain only. No OS custody evidence."],
-         "profiles": [["id": "ios-keychain-user-presence", "status": "available",
+         "profiles": [["id": "ios-keychain-device-passcode", "status": "available",
                        "reason": "Excluded Simulator test adapter."]]]
       }, testInventoryObservation: {
         let observation = IOSVaultInventory.observe(keychain: keychain, expectations: expectations)
@@ -1672,6 +1699,24 @@ enum IOSAppE2E {
     if let intakeBudget { return intakeBudget.begin(handle: handle) }
     if let byteBoundary { return byteBoundary.begin(handle: handle) }
     precondition(Thread.isMainThread && captures.count < 4)
+    if viewingRouteE2E {
+      let status = seal_viewing_status()
+      precondition(status == 0)
+      if ordinaryViewingE2E {
+        precondition(ordinaryViewingStatuses.count < 3)
+        let expected = ordinaryViewingStatuses.count
+        let presented = authenticationEvents.filter { $0["event"] as? String == "presented" }.count
+        let resolved = authenticationEvents.filter { $0["event"] as? String == "resolved" }.count
+        precondition(keychain.reads == expected && presented == expected && resolved == expected)
+        ordinaryViewingStatuses.append(Int(status))
+        ordinaryViewingReadBaselines.append(keychain.reads)
+      }
+    }
+    if sharedRouteCase != nil {
+      precondition(sharedRouteViewingStatus == nil)
+      sharedRouteViewingStatus = seal_viewing_status()
+      precondition(sharedRouteViewingStatus == 0 && keychain.reads == 0 && authenticationEvents.isEmpty)
+    }
     captures.append(["handle": handle, "responses": [[String: Any]]()])
     return captures.count - 1
   }
@@ -1760,11 +1805,40 @@ enum IOSAppE2E {
     CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil,
       iosPresentationE2ENotificationCallback,
       "com.chainapsis.seal.presentation-e2e.manual-brightness" as CFString, nil, .deliverImmediately)
+    for action in ["cold-pending", "cold-ready", "resume-ready"] {
+      CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil,
+        iosPresentationE2ENotificationCallback,
+        "com.chainapsis.seal.presentation-e2e.custody-\(action)" as CFString, nil, .deliverImmediately)
+    }
   }
 
   fileprivate static func handlePresentationNotification(_ name: CFNotificationName?) {
-    guard iosPresentationE2EEnabled,
-          name?.rawValue as String? == "com.chainapsis.seal.presentation-e2e.manual-brightness" else { return }
+    guard iosPresentationE2EEnabled, let raw = name?.rawValue as String? else { return }
+    let custodyPrefix = "com.chainapsis.seal.presentation-e2e.custody-"
+    if raw.hasPrefix(custodyPrefix) {
+      let action = String(raw.dropFirst(custodyPrefix.count))
+      guard iosColdEntryE2E, ["cold-pending", "cold-ready", "resume-ready"].contains(action) else {
+        preconditionFailure("Unexpected cold-entry snapshot")
+      }
+      DispatchQueue.main.async {
+        presentationEvents.append([
+          "kind": "custody", "action": action,
+          "protectedReads": keychain.reads,
+          "authenticationPresented": authenticationEvents.filter {
+            $0["event"] as? String == "presented"
+          }.count,
+          "authenticationResolved": authenticationEvents.filter {
+            $0["event"] as? String == "resolved"
+          }.count,
+          "viewingStatus": Int(seal_viewing_status()),
+        ])
+        writePresentationEvidence()
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+          CFNotificationName("\(raw)-written" as CFString), nil, nil, true)
+      }
+      return
+    }
+    guard raw == "com.chainapsis.seal.presentation-e2e.manual-brightness" else { return }
     DispatchQueue.main.async {
       guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
         .first(where: { $0.activationState == .foregroundActive }) else {
@@ -1787,6 +1861,17 @@ enum IOSAppE2E {
       "kind": "accountName", "operation": operation, "value": name ?? NSNull(),
     ])
     writePresentationEvidence()
+  }
+
+  static func recordColdViewingNative(action: String, status: UInt32) {
+    guard iosColdEntryE2E else { return }
+    let append = {
+      presentationEvents.append([
+        "kind": "viewing", "action": action, "status": Int(status),
+      ])
+      writePresentationEvidence()
+    }
+    if Thread.isMainThread { append() } else { DispatchQueue.main.async(execute: append) }
   }
 
   static func recordPresentationSnapshot(action: String, boostBrightnessRequested: Bool? = nil) {
@@ -1945,7 +2030,44 @@ enum IOSAppE2E {
     // review and binding for cross-layer verification, but never record the
     // protected phrase, canonical response CBOR, or signature bytes here.
     sharedSpendEvents.append(["id": id, "phase": phase, "result": result])
+    if phase == "review" && sharedRouteCase != nil {
+      precondition(sharedRouteBeforeSlide == nil)
+      sharedRouteBeforeSlide = [
+        "authenticationPresented": authenticationEvents.filter { $0["event"] as? String == "presented" }.count,
+        "authenticationResolved": authenticationEvents.filter { $0["event"] as? String == "resolved" }.count,
+        "protectedReads": keychain.reads, "reviewNativeCalls": sharedRouteReviewCalls,
+        "reviewPacketPresent": result["review"] != nil,
+      ]
+    }
+    if phase == "review" && ordinaryViewingE2E {
+      let expected = ordinaryViewingReviews.count
+      let presented = authenticationEvents.filter { $0["event"] as? String == "presented" }.count
+      let resolved = authenticationEvents.filter { $0["event"] as? String == "resolved" }.count
+      precondition(expected < 3 && keychain.reads == expected
+        && presented == expected && resolved == expected
+        && sharedRouteReviewCalls == expected + 1)
+      ordinaryViewingReviews.append([
+        "authenticationPresented": presented, "authenticationResolved": resolved,
+        "protectedReads": keychain.reads, "reviewNativeCalls": sharedRouteReviewCalls,
+        "reviewProtectedReads": keychain.reads - ordinaryViewingReadBaselines[expected],
+        "reviewPacketPresent": result["review"] != nil,
+      ])
+    }
     IOSSigningFaultE2E.observeSharedSpendEvent(event)
+    writeEvidence()
+  }
+
+  static func recordOrdinaryViewingScanResult(_ result: SealSpendScanResult) {
+    guard ordinaryViewingE2E else { return }
+    precondition(Thread.isMainThread && ordinaryViewingScanResults.count < 128)
+    ordinaryViewingScanResults.append([
+      "status": Int(result.status),
+      "handle": IOSSharedSpendBinding.hex(result.handle),
+      "uniqueFragments": Int(result.unique_fragments),
+      "expectedFragments": Int(result.expected_fragments),
+      "phaseStatus": Int(seal_spend_phase(result.handle).status),
+      "profile": Int(seal_request_profile(result.handle)),
+    ])
     writeEvidence()
   }
 
@@ -2095,6 +2217,14 @@ enum IOSAppE2E {
     }
   }
 
+  static func recordViewingRouteNativeCall(signing: Bool) {
+    guard viewingRouteE2E else { return }
+    precondition(!Thread.isMainThread)
+    DispatchQueue.main.sync {
+      if signing { sharedRouteFinishCalls += 1 } else { sharedRouteReviewCalls += 1 }
+    }
+  }
+
   static func recordSigningResponse(_ response: UnsafeBufferPointer<UInt8>) {
     if IOSCurrentSharedPairingE2E.isEnabled {
       IOSCurrentSharedPairingE2E.recordCanonicalResponse(response)
@@ -2111,6 +2241,30 @@ enum IOSAppE2E {
     let responseCount = response.count
     let digest = SHA256.hash(data: Data(buffer: response)).map { String(format: "%02x", $0) }.joined()
     DispatchQueue.main.async {
+      if sharedRouteCase != nil {
+        precondition(sharedRouteAfterSign == nil)
+        sharedRouteAfterSign = [
+          "authenticationPresented": authenticationEvents.filter { $0["event"] as? String == "presented" }.count,
+          "authenticationResolved": authenticationEvents.filter { $0["event"] as? String == "resolved" }.count,
+          "protectedReads": keychain.reads,
+          "reviewProtectedReads": sharedRouteBeforeSlide?["protectedReads"] ?? -1,
+          "signProtectedReads": keychain.reads - (sharedRouteBeforeSlide?["protectedReads"] as? Int ?? -1),
+          "finishCalls": sharedRouteFinishCalls, "responsePresent": responseCount > 0,
+        ]
+      }
+      if ordinaryViewingE2E {
+        precondition(ordinaryViewingAfterSign == nil && ordinaryViewingReviews.count == 3)
+        ordinaryViewingAfterSign = [
+          "authenticationPresented": authenticationEvents.filter { $0["event"] as? String == "presented" }.count,
+          "authenticationResolved": authenticationEvents.filter { $0["event"] as? String == "resolved" }.count,
+          "protectedReads": keychain.reads,
+          "priorAttemptProtectedReads": ordinaryViewingReviews.last?["protectedReads"] ?? -1,
+          "reviewProtectedReads": ordinaryViewingReviews.last?["reviewProtectedReads"] ?? -1,
+          "signProtectedReads": keychain.reads - (ordinaryViewingReviews.last?["protectedReads"] as? Int ?? -1),
+          "reviewNativeCalls": sharedRouteReviewCalls, "finishCalls": sharedRouteFinishCalls,
+          "responsePresent": responseCount > 0,
+        ]
+      }
       writeEvidence()
       if let twoApp {
         twoApp.nativeResponseBytes = responseCount
@@ -2285,8 +2439,10 @@ enum IOSAppE2E {
       writeAtomicJSON(object, to: byteBoundaryEvidence)
       return
     }
-    let bytes = try! JSONSerialization.data(withJSONObject: [
-      "schema": "seal.ios-app-review.v1", "captures": captures, "addressCaptures": addressCaptures,
+    var object: [String: Any] = [
+      "schema": ordinaryViewingE2E ? "seal.ios-shared-spend-app-e2e.v2"
+        : sharedRouteCase == nil ? "seal.ios-app-review.v1" : "seal.ios-shared-route-app-e2e.v2",
+      "captures": captures, "addressCaptures": addressCaptures,
       "sharedSpendEvents": sharedSpendEvents, "sharedSpendCameraStops": sharedSpendCameraStops,
       "sharedSpendRenderEvents": sharedSpendRenderEvents,
       "authenticationEvents": authenticationEvents,
@@ -2295,19 +2451,60 @@ enum IOSAppE2E {
       "postFaultCustody": postFaultCustody,
       "retirementReceipts": retirementReceipts, "retirementEmptyObservations": retirementEmptyObservations,
       "cameraAuthorization": AVCaptureDevice.authorizationStatus(for: .video).rawValue,
-    ], options: [.sortedKeys])
+    ]
+    if sharedRouteCase != nil {
+      object["viewingStatusBeforeScan"] = sharedRouteViewingStatus.map { Int($0) as Any } ?? NSNull()
+      object["beforeSlide"] = sharedRouteBeforeSlide.map { $0 as Any } ?? NSNull()
+      object["afterSign"] = sharedRouteAfterSign.map { $0 as Any } ?? NSNull()
+    }
+    if ordinaryViewingE2E {
+      object["viewingStatusBeforeScans"] = ordinaryViewingStatuses
+      object["scanResults"] = ordinaryViewingScanResults
+      object["reviewCheckpoints"] = ordinaryViewingReviews
+      object["afterSign"] = ordinaryViewingAfterSign.map { $0 as Any } ?? NSNull()
+    }
+    let bytes = try! JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
     precondition(bytes.count <= 256 * 1024)
     try! bytes.write(to: evidence, options: [.atomic])
   }
 }
 
 private struct IOSAppE2ESessions: IOSVaultNativeSessions {
+  func viewingInstallBegin() -> SealViewingInstallResult {
+    let result = seal_viewing_install_begin()
+    IOSAppE2E.recordColdViewingNative(action: "begin", status: result.status)
+    return result
+  }
+  func viewingInstallPrepare(
+    _ install: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>
+  ) -> UInt32 {
+    let status = seal_vault_viewing_install_prepare(
+      install, protected.baseAddress, protected.count)
+    IOSAppE2E.recordColdViewingNative(action: "prepare", status: status)
+    return status
+  }
+  func viewingInstallCommit(_ install: SealNativeToken) -> UInt32 {
+    let status = seal_viewing_install_commit(install)
+    IOSAppE2E.recordColdViewingNative(action: "commit", status: status)
+    return status
+  }
+  func viewingInstallCancel(_ install: SealNativeToken) -> UInt32 {
+    let status = seal_viewing_install_cancel(install)
+    IOSAppE2E.recordColdViewingNative(action: "cancel", status: status)
+    return status
+  }
   func begin(_ binding: SealNativeBinding) -> SealNativeLeaseResult { seal_native_begin(binding) }
   func beginIndependentBatch(_ binding: SealNativeBatchBinding) -> SealNativeLeaseResult {
     seal_native_begin_independent_batch(binding)
   }
   func finish(_ lease: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> SealNativeFinishResult {
-    seal_native_finish(lease, protected.baseAddress, protected.count)
+    IOSAppE2E.recordViewingRouteNativeCall(signing: true)
+    return seal_native_finish(lease, protected.baseAddress, protected.count)
+  }
+  func reviewTransparentOperation(_ handle: SealNativeToken) -> SealNativeFinishResult {
+    let result = seal_vault_transparent_operation_review(handle)
+    IOSAppE2E.recordViewingRouteNativeCall(signing: false)
+    return result
   }
   func renderResponse(_ lease: SealNativeToken, _ response: UnsafeBufferPointer<UInt8>) -> SealNativeDisplayResult {
     IOSAppE2E.recordSigningResponse(response)
@@ -2321,8 +2518,9 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
     IOSAppE2E.recordSigningResponse(response)
     return result
   }
-  func reviewSpend(_ handle: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> SealSpendReviewResult {
-    let result = seal_vault_spend_review(handle, protected.baseAddress, protected.count)
+  func reviewSpend(_ handle: SealNativeToken) -> SealSpendReviewResult {
+    let result = seal_vault_spend_review(handle)
+    IOSAppE2E.recordViewingRouteNativeCall(signing: false)
     IOSSigningFaultE2E.reviewed(result)
     IOSCurrentSharedPairingE2E.recordSpendReview(result)
     IOSNativeProducerE2E.recordSpendReview(result)
@@ -2336,6 +2534,7 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
     return result
   }
   func finishSpend(_ lease: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> SealNativeFinishResult {
+    IOSAppE2E.recordViewingRouteNativeCall(signing: true)
     let result = IOSSigningFaultE2E.finishSpend(lease: lease, protected: protected) {
       seal_vault_spend_finish(lease, protected.baseAddress, protected.count)
     }
@@ -2368,13 +2567,13 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
     return status
   }
   func beginPhrase() -> SealPhraseBeginResult { seal_phrase_reveal_begin() }
-  func beginReviewScan(_ profile: IOSVaultReviewProfile, _ protected: UnsafeBufferPointer<UInt8>) -> SealVaultScanResult {
+  func beginReviewScan(_ profile: IOSVaultReviewProfile) -> SealVaultScanResult {
     switch profile {
-    case .ordinary: return seal_vault_begin_review_scan(protected.baseAddress, protected.count)
+    case .ordinary: return seal_vault_begin_review_scan()
     case .multipleRecipientV1:
-      return seal_vault_begin_multiple_recipient_review_scan(protected.baseAddress, protected.count)
+      return seal_vault_begin_multiple_recipient_review_scan()
     case .independentTransactionBatchV1:
-      return seal_vault_begin_independent_batch_review_scan(protected.baseAddress, protected.count)
+      return seal_vault_begin_independent_batch_review_scan()
     }
   }
   func revealPhrase(_ handle: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>, _ output: UnsafeMutableBufferPointer<UInt8>) -> UInt32 {
@@ -2427,7 +2626,7 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
 
   private static func fixtureMetadata() -> [String: Any] {
     guard let access = SecAccessControlCreateWithFlags(
-      nil, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, .userPresence, nil
+      nil, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, .devicePasscode, nil
     ) else { preconditionFailure("Could not reconstruct public fixture metadata") }
     let identity = IOSVaultIdentity.bound(.selected)
     var values = IOSVaultQueries.identity(identity)
@@ -2475,7 +2674,9 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
     lock.lock()
     let data = record
     let attributes = metadata
-    let inventory = values[kSecReturnAttributes as String] as? Bool == true
+    let attributesRequested = values[kSecReturnAttributes as String] as? Bool == true
+    let dataRequested = values[kSecReturnData as String] as? Bool == true
+    let inventory = attributesRequested && !dataRequested
     let matchesIdentity = attributes.map { attributes in
       IOSVaultQueries.identity().keys.allSatisfy { key in
         (values[key] as? NSObject)?.isEqual(attributes[key]) == true
@@ -2488,6 +2689,7 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
       precondition(context.interactionNotAllowed && context.touchIDAuthenticationAllowableReuseDuration == 0)
       return (errSecSuccess, attributes as CFDictionary)
     }
+    precondition(attributesRequested && dataRequested)
     DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
     precondition(!Thread.isMainThread && !context.interactionNotAllowed && context.touchIDAuthenticationAllowableReuseDuration == 0)
     let (status, corruptFixture) = IOSAppE2EAuthentication().authorize()
@@ -2495,7 +2697,9 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
       let invalid = Data(repeating: 255, count: 80)
       lock.lock(); record = invalid; corruptReadCount += 1; lock.unlock()
       DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
-      return (status, invalid as CFData)
+      var result = attributes
+      result[kSecValueData as String] = invalid as CFData
+      return (status, result as CFDictionary)
     }
     if status == errSecSuccess && corruptFixture {
       // Persistent semantic corruption of this excluded public fixture only.
@@ -2503,10 +2707,15 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
       let invalid = Data(repeating: 255, count: 80)
       lock.lock(); record = invalid; corruptReadCount += 1; lock.unlock()
       DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
-      return (status, invalid as CFData)
+      var result = attributes
+      result[kSecValueData as String] = invalid as CFData
+      return (status, result as CFDictionary)
     }
     if status == errSecSuccess { IOSSigningFaultE2E.protectedReadSucceeded() }
-    return status == errSecSuccess ? (status, data as CFData) : (status, nil)
+    guard status == errSecSuccess else { return (status, nil) }
+    var result = attributes
+    result[kSecValueData as String] = data as CFData
+    return (status, result as CFDictionary)
   }
 
   func delete(_ query: CFDictionary) -> OSStatus {

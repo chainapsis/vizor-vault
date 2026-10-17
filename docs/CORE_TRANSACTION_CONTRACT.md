@@ -228,9 +228,11 @@ Vizor owns broadcast and confirmation status.
 
 The excluded Android and iOS native app lanes cover the real-producer
 Mainnet/Testnet Immediate fixtures with 3 and 17 required Orchard signatures.
-They execute account reveal, request accumulation, protected review, explicit
-approval, fresh signing and response cleanup, compare the complete 23-field
-native review, and verify each current app response against its retained
+The recorded pre-credential-boundary lanes executed account reveal, request
+accumulation, protected review, explicit approval, fresh signing and response
+cleanup. They are historical software evidence; the process-viewing boundary
+requires fresh current-source application execution. Those lanes compared the complete 23-field
+native review and verified each captured app response against its retained
 original PCZT. The online host then regenerates proofs and extracts the final
 transaction; the offline app does neither. Fixture custody and authentication
 are synthetic, and decoded camera input is injected. Android verifies native
@@ -303,10 +305,14 @@ One scan entry means signing requests only. Receiving-address verification and
 explicit viewing-key export retain their separate intent and ownership routes.
 A keyless native preflight may bound/decode QR and check envelope kind,
 version, build network and resource policy before protected access. It does
-not establish input ownership or authorize signing. Ownership validation still
-uses authenticated native account context; final signing retains fresh
-operation-bound key-access authentication. Do not remove an existing protected
-read merely to reduce prompt count without replacing its integrity boundary.
+not establish input ownership or authorize signing. Ownership validation uses the complete process viewing identity derived by the
+actual cold-entry protected read. Review and receiving-address checks perform no
+protected access. Final signing retains one fresh operation-bound protected read
+after approval. Before signing, compare every fresh identity component and the
+reviewed viewing generation, then revalidate all original PCZTs and immutable
+bindings. An ordered bundle binds membership and order to its digest and produces
+no partial response. Missing or stale viewing context fails closed without a
+lazy protected-read fallback. See [the viewing boundary](SECURITY.md#process-viewing-identity-and-fresh-signing).
 
 Freeze the native/channel contract before the Flutter model is changed. The
 handoff must include verified output pool and ownership role, every internal

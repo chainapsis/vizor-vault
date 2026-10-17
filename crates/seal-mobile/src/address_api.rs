@@ -1,10 +1,7 @@
 //! Native-only, one-use verification of a scanned receiving address.
 
 use super::*;
-use seal_core::{
-    AddressScope, MAX_RECEIVE_ADDRESS_BYTES,
-    native_vault::{PAYLOAD_BYTES, VaultAddressError},
-};
+use seal_core::{AddressScope, Error as CoreError, MAX_RECEIVE_ADDRESS_BYTES};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum AddressStage {
@@ -166,11 +163,10 @@ fn candidate(input: &[u8]) -> Result<&str, SealNativeStatus> {
 }
 
 fn compute(
-    payload: &[u8],
+    account: &AccountContext,
     address: &str,
 ) -> Result<SealAddressVerificationResult, SealNativeStatus> {
-    let material = vault_api::selected_material(payload)?;
-    match material.verify_address(address) {
+    match account.verify_orchard_only_address(address) {
         Ok(mut owned) => {
             let ownership = match owned.scope {
                 AddressScope::External => 1,
@@ -181,13 +177,11 @@ fn compute(
             owned.diversifier_index.zeroize();
             Ok(result)
         }
-        Err(VaultAddressError::NotOwned) => {
-            Ok(SealAddressVerificationResult::completed(3, address))
-        }
-        Err(VaultAddressError::InvalidAddress | VaultAddressError::UnsupportedReceiverSet) => {
+        Err(CoreError::AddressNotOwned) => Ok(SealAddressVerificationResult::completed(3, address)),
+        Err(CoreError::InvalidAddress | CoreError::UnsupportedReceiverSet) => {
             Err(SealNativeStatus::InvalidInput)
         }
-        Err(VaultAddressError::DerivationFailed) => Err(SealNativeStatus::Internal),
+        Err(_) => Err(SealNativeStatus::Internal),
     }
 }
 
@@ -231,39 +225,35 @@ pub unsafe extern "C" fn seal_address_validate_candidate(
     .unwrap_or(SealNativeStatus::Internal)
 }
 
-/// Requires fresh native protected retrieval for the frozen camera candidate.
-/// Derivation runs outside the owner mutex; cancellation suppresses late output.
+/// Uses the process viewing identity for the frozen camera candidate.
+/// Verification runs outside the owner mutex; cancellation suppresses late output.
 /// # Safety
-/// Both input regions must remain readable and unchanged for their exact lengths
-/// during the call. The native caller must clear protected bytes after return.
+/// `address` must remain readable and unchanged for `address_len` bytes during
+/// the call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn seal_vault_verify_address(
     handle: SealNativeToken,
-    payload: *const u8,
-    payload_len: usize,
     address: *const u8,
     address_len: usize,
 ) -> SealAddressVerificationResult {
     let mut admitted = false;
     let result = catch_unwind(AssertUnwindSafe(|| {
-        if payload.is_null()
-            || payload_len != PAYLOAD_BYTES
-            || address.is_null()
-            || address_len == 0
-            || address_len > MAX_RECEIVE_ADDRESS_BYTES
-        {
+        if address.is_null() || address_len == 0 || address_len > MAX_RECEIVE_ADDRESS_BYTES {
             return Err(SealNativeStatus::InvalidInput);
         }
         // SAFETY: The native caller owns both immutable borrowed input regions.
         let address = candidate(unsafe { std::slice::from_raw_parts(address, address_len) })?;
         native_api::with_owner(|owner| owner.address_claim(handle, Instant::now()))??;
         admitted = true;
-        // SAFETY: Exact canonical protected record, borrowed for this call only.
-        let result = compute(
-            unsafe { std::slice::from_raw_parts(payload, payload_len) },
-            address,
-        );
-        native_api::with_owner(|owner| owner.address_commit(handle, result, Instant::now()))?
+        let viewing = viewing_api::snapshot()?;
+        let result = compute(viewing.identity.legacy_account(), address);
+        viewing_api::with_publication_fence(viewing.generation, |owner, current| {
+            if !current {
+                let _ = owner.cancel_handle(handle.bytes, Instant::now());
+                return Err(SealNativeStatus::ViewingStale);
+            }
+            owner.address_commit(handle, result, Instant::now())
+        })?
     }))
     .unwrap_or(Err(SealNativeStatus::Internal));
     match result {
@@ -280,7 +270,17 @@ pub unsafe extern "C" fn seal_vault_verify_address(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use seal_core::native_vault::{VaultDraft, WORD_COUNT};
+    use seal_core::native_vault::{PAYLOAD_BYTES, VaultDraft, WORD_COUNT};
+
+    fn compute_payload(
+        payload: &[u8],
+        address: &str,
+    ) -> Result<SealAddressVerificationResult, SealNativeStatus> {
+        let identity = vault_api::selected_material(payload)?
+            .into_process_viewing_identity()
+            .map_err(|_| SealNativeStatus::Internal)?;
+        compute(identity.legacy_account(), address)
+    }
 
     fn payload() -> Zeroizing<[u8; PAYLOAD_BYTES]> {
         let mut words = Zeroizing::new([0u16; WORD_COUNT]);
@@ -325,12 +325,20 @@ mod tests {
             )
             .unwrap();
             candidate(own.as_bytes()).unwrap();
-            assert_eq!(compute(payload.as_slice(), &own).unwrap().ownership, 1);
+            assert_eq!(
+                compute_payload(payload.as_slice(), &own).unwrap().ownership,
+                1
+            );
             let other =
                 seal_core::derive_orchard_only_address(NetworkId::Mainnet, &[1; 64], [0; 11])
                     .unwrap();
             candidate(other.as_bytes()).unwrap();
-            assert_eq!(compute(payload.as_slice(), &other).unwrap().ownership, 3);
+            assert_eq!(
+                compute_payload(payload.as_slice(), &other)
+                    .unwrap()
+                    .ownership,
+                3
+            );
             return;
         }
         for case in vectors()["cases"].as_array().unwrap() {
@@ -341,7 +349,7 @@ mod tests {
             candidate(address.as_bytes()).unwrap();
             owner.address_claim(token, now).unwrap();
             let result = owner
-                .address_commit(token, compute(payload.as_slice(), address), now)
+                .address_commit(token, compute_payload(payload.as_slice(), address), now)
                 .unwrap();
             assert_eq!(result.status, SealNativeStatus::Ok);
             assert_eq!(
@@ -397,7 +405,7 @@ mod tests {
             seal_core::derive_orchard_only_address(SIGNER_NETWORK, &seed, [0; 11]).unwrap();
         candidate(address.as_bytes()).unwrap();
         let own = network_payload(SIGNER_NETWORK);
-        let result = compute(own.as_slice(), &address).unwrap();
+        let result = compute_payload(own.as_slice(), &address).unwrap();
         assert_eq!(result.ownership, 1);
 
         let (foreign, expected) = match SIGNER_NETWORK {
@@ -405,14 +413,17 @@ mod tests {
             NetworkId::Testnet => (NetworkId::Mainnet, SealNativeStatus::NetworkMismatch),
         };
         let foreign = network_payload(foreign);
-        assert_eq!(compute(foreign.as_slice(), &address).err(), Some(expected));
+        assert_eq!(
+            compute_payload(foreign.as_slice(), &address).err(),
+            Some(expected)
+        );
         let now = Instant::now();
         let mut owner = SessionOwner::default();
         let token = owner.address_begin(now).unwrap();
         owner.address_claim(token, now).unwrap();
         assert_eq!(
             owner
-                .address_commit(token, compute(foreign.as_slice(), &address), now)
+                .address_commit(token, compute_payload(foreign.as_slice(), &address), now)
                 .err(),
             Some(expected)
         );
@@ -510,7 +521,7 @@ mod tests {
         let mut owner = SessionOwner::default();
         let old = owner.address_begin(now).unwrap();
         owner.address_claim(old, now).unwrap();
-        let computed = compute(payload().as_slice(), &address());
+        let computed = compute_payload(payload().as_slice(), &address());
         owner.cancel_handle(old.bytes, now).unwrap();
         let replacement = owner.address_begin(now).unwrap();
         assert_ne!(old.bytes, replacement.bytes);
@@ -533,7 +544,7 @@ mod tests {
         bytes[48] ^= 1;
         assert_eq!(
             owner
-                .address_commit(token, compute(bytes.as_slice(), &address()), now)
+                .address_commit(token, compute_payload(bytes.as_slice(), &address()), now)
                 .err(),
             Some(SealNativeStatus::InvalidInput)
         );

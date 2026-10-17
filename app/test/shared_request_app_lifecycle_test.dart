@@ -61,6 +61,7 @@ final class _LifecycleRig {
     final id = app.requests.operationId!;
     request.emitScanReady(id);
     await _settleUntil(() => app.requests.awaitingReview);
+    if (phase == RequestPhase.verifying) return;
     request.emitReview(id);
     expect(app.requests.phase, RequestPhase.reviewing);
     if (phase == RequestPhase.reviewing) return;
@@ -94,6 +95,7 @@ void main() {
 
   for (final scenario in [
     (phase: RequestPhase.scanning, state: AppLifecycleState.hidden),
+    (phase: RequestPhase.verifying, state: AppLifecycleState.hidden),
     (phase: RequestPhase.reviewing, state: AppLifecycleState.paused),
     (phase: RequestPhase.responded, state: AppLifecycleState.detached),
   ]) {
@@ -113,6 +115,11 @@ void main() {
         expect(rig.app.requests.phase, RequestPhase.closing);
         expect(rig.app.requests.hasOwner, isTrue);
         expect(rig.request.cancellations, [id]);
+        if (phase == RequestPhase.verifying) {
+          rig.request.emitReview(id);
+          expect(rig.app.requests.review, isNull);
+          expect(rig.app.requests.canApprove, isFalse);
+        }
         expect(rig.request.acknowledgements, [
           (
             id: id,
@@ -158,6 +165,27 @@ void main() {
   }
 
   test(
+    'inactive verification retires its owner and rejects a late review',
+    () async {
+      await rig.openAt(RequestPhase.verifying);
+      final id = rig.app.requests.operationId!;
+      rig.app.onLifecycle(AppLifecycleState.inactive);
+      await _settleUntil(() => !rig.app.requests.hasOwner);
+      rig.request.emitReview(id);
+      rig.app.onLifecycle(AppLifecycleState.resumed);
+      await _settle();
+      expect(rig.app.stage, AppStage.requestReview);
+      expect(rig.app.requests.review, isNull);
+      expect(rig.app.requests.canApprove, isFalse);
+      expect(rig.request.cancellations, [id]);
+      expect(rig.request.acknowledgements, [(id: id, displayId: null)]);
+      expect(rig.request.approvals, isEmpty);
+      await rig.app.closeRequestReview();
+      expect(rig.app.stage, AppStage.shell);
+    },
+  );
+
+  test(
     'background cleanup failure blocks storage instead of returning Home',
     () async {
       await rig.openAt(RequestPhase.scanning);
@@ -178,35 +206,32 @@ void main() {
     },
   );
 
-  test(
-    'inactive native authentication handoff retains its owner and route',
-    () async {
-      final openingReply = Completer<SharedSpendScanSession>();
-      rig.request.onStart = (_) => openingReply.future;
-      final opening = rig.app.openRequestReview();
-      await _settle();
-      final id = rig.request.starts.single;
+  test('inactive camera startup retains its owner and route', () async {
+    final openingReply = Completer<SharedSpendScanSession>();
+    rig.request.onStart = (_) => openingReply.future;
+    final opening = rig.app.openRequestReview();
+    await _settle();
+    final id = rig.request.starts.single;
 
-      expect(rig.app.requests.phase, RequestPhase.authenticating);
-      rig.app.onLifecycle(AppLifecycleState.inactive);
-      await _settle();
+    expect(rig.app.requests.phase, RequestPhase.authenticating);
+    rig.app.onLifecycle(AppLifecycleState.inactive);
+    await _settle();
 
-      expect(rig.app.stage, AppStage.requestReview);
-      expect(rig.app.requests.hasOwner, isTrue);
-      expect(rig.app.requests.covered, isTrue);
-      expect(rig.request.cancellations, isEmpty);
-      expect(rig.request.acknowledgements, isEmpty);
+    expect(rig.app.stage, AppStage.requestReview);
+    expect(rig.app.requests.hasOwner, isTrue);
+    expect(rig.app.requests.covered, isTrue);
+    expect(rig.request.cancellations, isEmpty);
+    expect(rig.request.acknowledgements, isEmpty);
 
-      final session = await rig.request.session(id);
-      rig.app.onLifecycle(AppLifecycleState.resumed);
-      openingReply.complete(session);
-      await opening;
+    final session = await rig.request.session(id);
+    rig.app.onLifecycle(AppLifecycleState.resumed);
+    openingReply.complete(session);
+    await opening;
 
-      expect(rig.app.stage, AppStage.requestReview);
-      expect(rig.app.requests.phase, RequestPhase.scanning);
-      expect(rig.app.requests.operationId, id);
-      expect(rig.request.starts, [id]);
-      expect(rig.request.cancellations, isEmpty);
-    },
-  );
+    expect(rig.app.stage, AppStage.requestReview);
+    expect(rig.app.requests.phase, RequestPhase.scanning);
+    expect(rig.app.requests.operationId, id);
+    expect(rig.request.starts, [id]);
+    expect(rig.request.cancellations, isEmpty);
+  });
 }

@@ -28,6 +28,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private var independentBatch = false
     private var cameraPath = false
     private var sharedSpendPath = false
+    private var coldEntryPath = false
     private var appFaultsPath = false
     private var sourcePartBoundaryPath = false
     private var intakeBudgetPath = false
@@ -55,6 +56,7 @@ class RecoveryInstrumentation : Instrumentation() {
         appFlow = lane == "app"
         cameraPath = lane == "camera"
         sharedSpendPath = lane == "shared-spend"
+        coldEntryPath = lane == "cold-entry"
         appFaultsPath = lane == "app-faults"
         sourcePartBoundaryPath = lane == "source-part-boundary"
         intakeBudgetPath = lane == "intake-budgets"
@@ -225,6 +227,10 @@ class RecoveryInstrumentation : Instrumentation() {
             }
             if (sharedSpendPath) {
                 runSharedSpendPath(report)
+                return
+            }
+            if (coldEntryPath) {
+                runColdEntryPath(report)
                 return
             }
             if (cameraPath) {
@@ -539,18 +545,14 @@ class RecoveryInstrumentation : Instrumentation() {
             clickFlutter("Scan request")
             when (scenario) {
                 AppFaultScenario.VALID_A_REVIEW_CANCEL -> {
-                    await { activity.testAuth.dialog?.isShowing == true }
-                    allow(activity)
                     awaitFlutter("Review payment")
-                    check(activity.appFaultCounters.reviewProtectedReads.get() == 1)
+                    check(activity.appFaultCounters.reviewProtectedReads.get() == 0)
                     check(uiAutomation.performGlobalAction(
                         android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK,
                     ))
                     awaitSharedSpendHome()
                 }
                 AppFaultScenario.WRONG_ACCOUNT -> {
-                    await { activity.testAuth.dialog?.isShowing == true }
-                    allow(activity)
                     awaitFlutter("The request could not be verified. Try scanning again.")
                     awaitAppFaultRetired(activity)
                 }
@@ -578,9 +580,9 @@ class RecoveryInstrumentation : Instrumentation() {
                 check(runtime.getInt("reviewNativeCalls") == 0)
                 check(activity.testAuth.snapshot().length() == 0)
             } else {
-                check(runtime.getInt("reviewProtectedReads") == 1)
+                check(runtime.getInt("reviewProtectedReads") == 0)
                 check(runtime.getInt("reviewNativeCalls") == 1)
-                check(activity.testAuth.snapshot().length() == 2)
+                check(activity.testAuth.snapshot().length() == 0)
             }
             if (scenario != AppFaultScenario.VALID_A_REVIEW_CANCEL) {
                 check(flutterNode("Review payment") == null)
@@ -688,8 +690,6 @@ class RecoveryInstrumentation : Instrumentation() {
             clickFlutter("Scan request")
             var reviewMatched = false
             if (input.reviews) {
-                await { activity.testAuth.dialog?.isShowing == true }
-                allow(activity)
                 awaitFlutter("Review migration")
                 val expectedReview = checkNotNull(input.expectedReview)
                 val packet = checkNotNull(activity.sharedSpendReviewPacket)
@@ -704,7 +704,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 awaitSharedSpendHome()
             } else {
                 awaitFlutter(if (input.expected.getString("expectedTerminal") == "resource_limit")
-                    "This request exceeds the supported limits. Return to Vizor to prepare a new request."
+                    "This request exceeds the supported limits. Return to your wallet app to prepare a new request."
                     else "The request could not be verified. Try scanning again.")
             }
             awaitAppFaultRetired(activity)
@@ -712,12 +712,12 @@ class RecoveryInstrumentation : Instrumentation() {
             check(runtime.getInt("requestOwnersAfter") == 0 && runtime.getInt("cameraOwnersAfter") == 0)
             check(runtime.getInt("cameraStarts") == 1 && runtime.getInt("cameraStops") == 1)
             check(runtime.getInt("deliveredFrames") == input.attempts)
-            check(runtime.getInt("reviewProtectedReads") == if (input.reviews) 1 else 0)
+            check(runtime.getInt("reviewProtectedReads") == 0)
             check(runtime.getInt("reviewNativeCalls") == if (input.reviews) 1 else 0)
             check(runtime.getInt("signProtectedReads") == 0 && runtime.getInt("finishCalls") == 0)
             check(runtime.getInt("renderCalls") == 0 && !runtime.getBoolean("responseRetained"))
             check(!runtime.getBoolean("frameRetained") && !runtime.getBoolean("cleanupFault"))
-            check(activity.testAuth.snapshot().length() == if (input.reviews) 2 else 0)
+            check(activity.testAuth.snapshot().length() == 0)
             val capture = checkNotNull(activity.byteBoundaryCapture).snapshot()
             check(handles.add(capture.getString("ownerHandle")))
             evidenceCases.put(capture.put("runtime", runtime)
@@ -780,8 +780,6 @@ class RecoveryInstrumentation : Instrumentation() {
                 clickFlutter("Scan request")
                 var reviewMatched = false
                 if (input.recovery) {
-                    await { activity.testAuth.dialog?.isShowing == true }
-                    allow(activity)
                     awaitFlutter("Review migration")
                     val packet = checkNotNull(activity.sharedSpendReviewPacket)
                     check(packet.size == SharedSpendBinding.BYTES + expectedReview.size)
@@ -794,19 +792,19 @@ class RecoveryInstrumentation : Instrumentation() {
                     ))
                     awaitSharedSpendHome()
                 } else {
-                    awaitFlutter("This request exceeds the supported limits. Return to Vizor to prepare a new request.")
+                    awaitFlutter("This request exceeds the supported limits. Return to your wallet app to prepare a new request.")
                 }
                 awaitAppFaultRetired(activity)
                 val runtime = activity.appFaultRuntimeDiagnostic()
                 check(runtime.getInt("requestOwnersAfter") == 0 && runtime.getInt("cameraOwnersAfter") == 0)
                 check(runtime.getInt("cameraStarts") == 1 && runtime.getInt("cameraStops") == 1)
                 check(runtime.getInt("deliveredFrames") == input.attempts)
-                check(runtime.getInt("reviewProtectedReads") == if (input.recovery) 1 else 0)
+                check(runtime.getInt("reviewProtectedReads") == 0)
                 check(runtime.getInt("reviewNativeCalls") == if (input.recovery) 1 else 0)
                 check(runtime.getInt("signProtectedReads") == 0 && runtime.getInt("finishCalls") == 0)
                 check(runtime.getInt("renderCalls") == 0 && !runtime.getBoolean("responseRetained"))
                 check(!runtime.getBoolean("frameRetained") && !runtime.getBoolean("cleanupFault"))
-                check(activity.testAuth.snapshot().length() == if (input.recovery) 2 else 0)
+                check(activity.testAuth.snapshot().length() == 0)
                 val capture = checkNotNull(activity.intakeBudgetCapture).snapshot()
                 check(handles.add(capture.getString("ownerHandle")))
                 evidenceCases.put(capture.put("runtime", runtime)
@@ -913,12 +911,10 @@ class RecoveryInstrumentation : Instrumentation() {
             var reviewMatched = false
             if (scenario == SourcePartBoundaryScenario.OVER_SOURCE_LIMIT) {
                 awaitFlutter(
-                    "This request exceeds the supported limits. Return to Vizor to prepare a new request.",
+                    "This request exceeds the supported limits. Return to your wallet app to prepare a new request.",
                 )
                 awaitAppFaultRetired(activity)
             } else {
-                await { activity.testAuth.dialog?.isShowing == true }
-                allow(activity)
                 awaitFlutter("Review migration")
                 val packet = checkNotNull(activity.sharedSpendReviewPacket) {
                     "Missing native boundary review"
@@ -948,7 +944,7 @@ class RecoveryInstrumentation : Instrumentation() {
             check(runtime.getInt("cameraStarts") == 1)
             check(runtime.getInt("cameraStops") == 1)
             check(runtime.getInt("deliveredFrames") == delivered)
-            check(runtime.getInt("reviewProtectedReads") == if (accepted) 1 else 0)
+            check(runtime.getInt("reviewProtectedReads") == 0)
             check(runtime.getInt("reviewNativeCalls") == if (accepted) 1 else 0)
             check(runtime.getInt("signProtectedReads") == 0)
             check(runtime.getInt("finishCalls") == 0)
@@ -956,7 +952,7 @@ class RecoveryInstrumentation : Instrumentation() {
             check(!runtime.getBoolean("responseRetained"))
             check(!runtime.getBoolean("frameRetained"))
             check(!runtime.getBoolean("cleanupFault"))
-            check(activity.testAuth.snapshot().length() == if (accepted) 2 else 0)
+            check(activity.testAuth.snapshot().length() == 0)
             check(flutterNode("Review migration") == null)
             val captures = activity.requestCaptures.snapshot()
             check(captures.length() == 1) {
@@ -1501,12 +1497,13 @@ class RecoveryInstrumentation : Instrumentation() {
                 check(deadline > SystemClock.elapsedRealtime())
                 try {
                     completion(runCatching {
-                        read({ NativeBridge.vaultTransparentOperationReview(handle, it) }, 128 * 1024)
+                        statusBody(NativeBridge.vaultTransparentOperationReview(handle), 128 * 1024)
                     })
                 } finally { handle.fill(0) }
             }
 
             override fun finish(
+                id: String,
                 profile: SharedSpendProfile,
                 lease: ByteArray,
                 deadline: Long,
@@ -1571,7 +1568,7 @@ class RecoveryInstrumentation : Instrumentation() {
         var rejectedResult: Result<SharedSpendResponse>? = null
         mainValue { coordinator.finish(operationId, rejected) { rejectedResult = it } }
         check(checkNotNull(rejectedResult).isFailure && coordinator.hasOwner)
-        check(protectedReadCopies == 1)
+        check(protectedReadCopies == 0)
 
         stage = "transparent operation production coordinator finish"
         val completed = mainValue {
@@ -1586,7 +1583,7 @@ class RecoveryInstrumentation : Instrumentation() {
             check(frame.index == index && frame.count == completed.frameCount)
             check(frame.size in 21..117 && frame.modules.length == frame.size * frame.size)
         }
-        check(protectedReadCopies == 2)
+        check(protectedReadCopies == 1)
 
         val responsePath = targetContext.filesDir.toPath()
             .resolve("transparent-operation-$fixtureCase-response.cbor")
@@ -1789,17 +1786,8 @@ class RecoveryInstrumentation : Instrumentation() {
             phase(handle, 2)
             check(NativeBridge.spendCameraStopped(handle) == 0)
             phase(handle, 3)
-            val protected = publicRecord.copyOf()
-            val direct = ByteBuffer.allocateDirect(protected.size).apply { put(protected); flip() }
-            protected.fill(0)
-            val reviewPacket = try { NativeBridge.vaultLinkedTexReview(handle, direct) }
-                finally {
-                    direct.clear()
-                    repeat(direct.capacity()) { direct.put(0) }
-                    direct.clear()
-                }
+            val reviewPacket = NativeBridge.vaultLinkedTexReview(handle)
             val reviewBytes = statusBody(reviewPacket, 128 * 1024)
-            check((0 until direct.capacity()).all { direct.get(it) == 0.toByte() })
             val review = try { JSONObject(reviewBytes.toString(Charsets.UTF_8)) }
                 finally { reviewBytes.fill(0) }
             check(review.keys().asSequence().toSet() == setOf(
@@ -1844,11 +1832,12 @@ class RecoveryInstrumentation : Instrumentation() {
                 completion: (Result<ByteArray>) -> Unit,
             ) {
                 check(profile == SharedSpendProfile.LINKED_TEX_V1 && deadline > SystemClock.elapsedRealtime())
-                try { completion(runCatching { read({ NativeBridge.vaultLinkedTexReview(handle, it) }, 128 * 1024) }) }
+                try { completion(runCatching { statusBody(NativeBridge.vaultLinkedTexReview(handle), 128 * 1024) }) }
                 finally { handle.fill(0) }
             }
 
             override fun finish(
+                id: String,
                 profile: SharedSpendProfile,
                 lease: ByteArray,
                 deadline: Long,
@@ -1947,7 +1936,7 @@ class RecoveryInstrumentation : Instrumentation() {
             .put("syntheticOnly", true)
             .put("network", "testnet")
             .put("profile", "linked_tex_v1")
-            .put("freshProtectedReadCopies", protectedReadCopies + 1)
+            .put("freshProtectedReadCopies", protectedReadCopies)
             .put("responseBytes", Files.size(responsePath))
             .put("responseSha256", responseSha256)
             .put("responsePath", responsePath.toString())
@@ -1982,37 +1971,69 @@ class RecoveryInstrumentation : Instrumentation() {
             verifyNativeImmediatePairing(activity, it)
         }
         E2EVaultKeys.protectedReads.set(0)
-        mainNow { activity.testAuth.resetEvidence() }
+        mainNow {
+            activity.appFaultCounters.reset()
+            activity.testAuth.resetEvidence()
+        }
+        val viewingStatusBeforeScan = NativeBridge.viewingStatus()
+        check(viewingStatusBeforeScan == 0) { "Process viewing identity is not ready before request scan" }
         val noNativeFixture = if (nativeProducerProfile == null && nativeCorpusCase == null &&
             sharedRouteCase == null) {
             nativeImmediateCase == null
         } else false
+        var ordinaryFailureAuthentication: org.json.JSONArray? = null
+        var ordinaryFailureProtectedReads: Int? = null
 
         if (noNativeFixture) {
-            stage = "shared-spend denied review authentication"
+            stage = "shared-spend denied post-approval authentication"
             scrollFlutterToTop()
             clickFlutter("Scan request")
+            awaitFlutter("Review payment")
+            var diagnostic = activity.sharedSpendRuntimeDiagnostic()
+            check(diagnostic.getInt("authenticationPresented") == 0)
+            check(diagnostic.getInt("protectedReads") == 0)
+            activateFlutterAssistive("Slide to sign")
             await { activity.testAuth.dialog?.isShowing == true }
             mainNow { activity.testAuth.dialog!!.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).performClick() }
-            awaitFlutter("Authentication was cancelled. Start a new scan when you are ready.")
+            awaitFlutter("Signing stopped. Scan a new request when you are ready.")
             clickFlutter("Try again")
 
-            stage = "shared-spend background cancellation and late callback"
+            stage = "shared-spend post-approval background cancellation and late callback"
+            awaitFlutter("Review payment")
+            diagnostic = activity.sharedSpendRuntimeDiagnostic()
+            check(diagnostic.getInt("authenticationPresented") == 1)
+            check(diagnostic.getInt("protectedReads") == 1)
+            activateFlutterAssistive("Slide to sign")
             await { activity.testAuth.dialog?.isShowing == true }
             mainNow { activity.testAuth.dialog!!.getButton(android.content.DialogInterface.BUTTON_NEUTRAL).performClick() }
-            mainNow { activity.moveTaskToBack(true) }
+            check(uiAutomation.performGlobalAction(
+                android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME,
+            ))
             Thread.sleep(2200)
             targetContext.startActivity(fixtureIntent().addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT,
             ))
             await { activity.hasWindowFocus() }
             awaitSharedSpendHome()
+            Thread.sleep(1800)
+            ordinaryFailureAuthentication = activity.testAuth.snapshot()
+            ordinaryFailureProtectedReads = E2EVaultKeys.protectedReads.get()
+            check(ordinaryFailureProtectedReads == 2)
+            mainNow {
+                activity.appFaultCounters.reset()
+                activity.testAuth.resetEvidence()
+            }
+            E2EVaultKeys.protectedReads.set(0)
         }
 
         stage = "shared-spend schema-2 review"
         scrollFlutterToTop()
         clickFlutter("Scan request")
-        allow(activity)
+        if (sharedRouteCase != null) {
+            await { activity.sharedSpendStops.snapshot().length() == 1 }
+            Thread.sleep(500)
+            activity.sharedSpendAfterCameraStop = activity.sharedSpendRuntimeDiagnostic()
+        }
         val sharedRouteReview = sharedRouteCase?.let { case ->
             targetContext.assets.open("transparent-operations/$case/review.json").use {
                 JSONObject(it.readBytes().toString(Charsets.UTF_8))
@@ -2028,11 +2049,19 @@ class RecoveryInstrumentation : Instrumentation() {
                 listOf("Tx fee", "Signing with", "Account 0 · Zcash testnet")
             nativeCorpusCase != null || nativeImmediateCase != null || sharedRouteCase != null -> emptyList()
             else -> listOf(
-                "0.002 ZEC", "Tx fee", "0.0001 ZEC", "Change",
-                "0.0079 ZEC", "Total leaving Account 0", "0.0021 ZEC",
-                "Expires at block", "10000040", "Signing with", "Account 0 · Zcash testnet",
+                "From Account 0, selected input 0.01 ZEC, input pool Ironwood",
+                "To recipient, 0.002 ZEC",
+                "Full address, utest1synx0adsrnsph3m9rtxkv5tqlllcncaddn7nkutp0u360r0m0t8w5ehzgqhe4z3ys67aqnzkxrx0hsg7zggy3z2w73qvuy05rukd64gj",
+                "Network fee, 0.0001 ZEC",
+                "Change retained, 0.0079 ZEC",
+                "Back to Account 0 · verified by this phone",
+                "Change output, Ironwood",
+                "Full address, utest1ha8pvk7kvp75ucl8skheqsvka4wjzdhx9dz2qtmg4qu66lsh77eugyqp5pxqvv6z0ed77qfel0jld456znzktzz2lsqrk2thwya3rkg3",
+                "Signing with", "Account 0 · Zcash testnet",
+                "Total leaving Account 0", "0.0021 ZEC",
             )
         }
+        scrollFlutterToTop()
         for (label in reviewLabels) revealFlutter(label)
         val reviewPacket = activity.sharedSpendReviewPacket ?: error("Missing native shared-spend review")
         if (sharedRouteCase == null) check(reviewPacket.size > SharedSpendBinding.BYTES)
@@ -2051,11 +2080,28 @@ class RecoveryInstrumentation : Instrumentation() {
         val sharedRouteVisibility = sharedRouteReview?.let { review ->
             verifySharedRouteReviewVisibility(review, reviewPacket)
         }
+        val beforeSlide = activity.sharedSpendRuntimeDiagnostic()
+        if (sharedRouteCase != null || noNativeFixture) {
+            check(beforeSlide.getInt("authenticationPresented") == 0)
+            check(beforeSlide.getInt("authenticationResolved") == 0)
+            check(beforeSlide.getInt("protectedReads") == 0)
+            check(activity.appFaultCounters.reviewNativeCalls.get() == 1)
+            check(activity.appFaultCounters.reviewProtectedReads.get() == 0)
+        }
 
         stage = "shared-spend assistive approval and fresh signing authentication"
         activateFlutterAssistive("Slide to sign")
         allow(activity)
         awaitFlutter("Show to your wallet app")
+        val afterSign = activity.sharedSpendRuntimeDiagnostic()
+        if (sharedRouteCase != null || noNativeFixture) {
+            check(afterSign.getInt("authenticationPresented") == 1)
+            check(afterSign.getInt("authenticationResolved") == 1)
+            check(afterSign.getInt("protectedReads") == 1)
+            check(activity.appFaultCounters.reviewProtectedReads.get() == 0)
+            check(activity.appFaultCounters.signProtectedReads.get() == 1)
+            check(activity.appFaultCounters.finishCalls.get() == 1)
+        }
         if (nativeImmediateCase != null) {
             val targetAmount = nativeImmediateTargetAmount(reviewPacket)
             revealFlutter("Amount")
@@ -2077,13 +2123,13 @@ class RecoveryInstrumentation : Instrumentation() {
 
         val evidence = JSONObject()
             .put("schema", if (noNativeFixture) {
-                "seal.android-shared-spend-e2e.v1"
+                "seal.android-shared-spend-e2e.v2"
             } else if (nativeProducerProfile != null) {
                 "seal.android-native-producer-spend-e2e.v1"
             } else if (nativeCorpusCase != null) {
                 "seal.android-native-corpus-spend-e2e.v1"
             } else if (sharedRouteCase != null) {
-                "seal.android-shared-route-app-e2e.v1"
+                "seal.android-shared-route-app-e2e.v2"
             } else "seal.android-native-immediate-spend-e2e.v1")
             .put("syntheticOnly", if (noNativeFixture) true else org.json.JSONArray(
                 listOf("vault custody", "authentication", "decoded camera frames"),
@@ -2139,6 +2185,21 @@ class RecoveryInstrumentation : Instrumentation() {
                 .put("case", sharedRouteCase)
                 .put("network", "testnet")
                 .put("profile", "transparent_operation_v1")
+                .put("viewingStatusBeforeScan", viewingStatusBeforeScan)
+                .put("beforeSlide", JSONObject()
+                    .put("authenticationPresented", beforeSlide.getInt("authenticationPresented"))
+                    .put("authenticationResolved", beforeSlide.getInt("authenticationResolved"))
+                    .put("protectedReads", beforeSlide.getInt("protectedReads"))
+                    .put("reviewNativeCalls", activity.appFaultCounters.reviewNativeCalls.get())
+                    .put("reviewPacketPresent", true))
+                .put("afterSign", JSONObject()
+                    .put("authenticationPresented", afterSign.getInt("authenticationPresented"))
+                    .put("authenticationResolved", afterSign.getInt("authenticationResolved"))
+                    .put("protectedReads", afterSign.getInt("protectedReads"))
+                    .put("reviewProtectedReads", activity.appFaultCounters.reviewProtectedReads.get())
+                    .put("signProtectedReads", activity.appFaultCounters.signProtectedReads.get())
+                    .put("finishCalls", activity.appFaultCounters.finishCalls.get())
+                    .put("responsePresent", afterSign.getBoolean("responsePresent")))
                 .put("reviewVisibility", checkNotNull(sharedRouteVisibility))
                 .put("responsePath", responsePath.toString())
                 .put("responseBytes", response.size)
@@ -2148,9 +2209,83 @@ class RecoveryInstrumentation : Instrumentation() {
                 .put("oneUseOwnerRetired", true)
                 .put("originalPcztResponseVerification", "pending-host-verifier")
         }
+        if (noNativeFixture) {
+            evidence
+                .put("viewingStatusBeforeScan", viewingStatusBeforeScan)
+                .put("beforeSlide", JSONObject()
+                    .put("authenticationPresented", beforeSlide.getInt("authenticationPresented"))
+                    .put("authenticationResolved", beforeSlide.getInt("authenticationResolved"))
+                    .put("protectedReads", beforeSlide.getInt("protectedReads"))
+                    .put("reviewNativeCalls", activity.appFaultCounters.reviewNativeCalls.get())
+                    .put("reviewPacketPresent", true))
+                .put("afterSign", JSONObject()
+                    .put("authenticationPresented", afterSign.getInt("authenticationPresented"))
+                    .put("authenticationResolved", afterSign.getInt("authenticationResolved"))
+                    .put("protectedReads", afterSign.getInt("protectedReads"))
+                    .put("reviewProtectedReads", activity.appFaultCounters.reviewProtectedReads.get())
+                    .put("signProtectedReads", activity.appFaultCounters.signProtectedReads.get())
+                    .put("finishCalls", activity.appFaultCounters.finishCalls.get())
+                    .put("responsePresent", afterSign.getBoolean("responsePresent")))
+                .put("failureAuthenticationEvents", checkNotNull(ordinaryFailureAuthentication))
+                .put("failureProtectedReads", checkNotNull(ordinaryFailureProtectedReads))
+        }
         reviewPacket.fill(0); activity.sharedSpendReviewPacket = null
         response.fill(0); activity.sharedSpendResponse = null
         report.putString("sharedSpendEvidence", evidence.toString())
+        finish(Activity.RESULT_OK, report)
+    }
+
+    private fun runColdEntryPath(report: Bundle) {
+        check(targetContext.packageName == "com.chainapsis.seal.e2e")
+        val root = targetContext.noBackupFilesDir.toPath().resolve("e2e-recovery")
+        check(Files.exists(root.resolve("vault/vault.bin"))) {
+            "Cold-entry lane requires custody persisted by an earlier process"
+        }
+        E2EVaultKeys.protectedReads.set(0)
+        var activity = startActivitySync(
+            fixtureIntent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        ) as E2EMainActivity
+        currentActivity = activity
+        waitForIdleSync()
+
+        stage = "cold entry protected bootstrap"
+        await { activity.testAuth.dialog?.isShowing == true }
+        check(E2EVaultKeys.protectedReads.get() == 1)
+        check(NativeBridge.viewingStatus() != 0)
+        allow(activity)
+        awaitSharedSpendHome()
+        check(E2EVaultKeys.protectedReads.get() == 1)
+        check(NativeBridge.viewingStatus() == 0)
+        val coldAuthentication = activity.testAuth.snapshot()
+        check(coldAuthentication.length() == 2)
+
+        stage = "background resume keeps process viewing context"
+        check(uiAutomation.performGlobalAction(
+            android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME,
+        ))
+        Thread.sleep(750)
+        targetContext.startActivity(fixtureIntent().addFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT,
+        ))
+        await { activity.hasWindowFocus() }
+        awaitSharedSpendHome()
+        Thread.sleep(750)
+        check(E2EVaultKeys.protectedReads.get() == 1)
+        check(NativeBridge.viewingStatus() == 0)
+        check(activity.testAuth.snapshot().toString() == coldAuthentication.toString())
+
+        report.putString("coldEntryEvidence", JSONObject()
+            .put("schema", "seal.android-cold-entry-viewing.v1")
+            .put("syntheticOnly", true)
+            .put("persistedCustody", true)
+            .put("protectedReadsAtPrompt", 1)
+            .put("coldProtectedReads", 1)
+            .put("coldAuthenticationEvents", coldAuthentication)
+            .put("viewingStatusAfterColdBootstrap", NativeBridge.viewingStatus())
+            .put("resumeProtectedReads", E2EVaultKeys.protectedReads.get())
+            .put("resumeAuthenticationEvents", activity.testAuth.snapshot())
+            .put("returnedHome", true)
+            .toString())
         finish(Activity.RESULT_OK, report)
     }
 
@@ -2214,6 +2349,13 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         clickFlutter("Done")
         awaitSharedSpendHome()
+        E2EVaultKeys.protectedReads.set(0)
+        mainNow {
+            activity.appFaultCounters.reset()
+            activity.testAuth.resetEvidence()
+        }
+        val viewingStatusBeforeScan = NativeBridge.viewingStatus()
+        check(viewingStatusBeforeScan == 0) { "Process viewing identity is not ready before request scan" }
 
         stage = "current paired dynamic request"
         awaitTwoAppFile(120_000, contract::requestExists)
@@ -2224,6 +2366,11 @@ class RecoveryInstrumentation : Instrumentation() {
             clickFlutter("Scan request")
             allow(activity)
             awaitFlutter(if (profile == "immediate") "Review migration" else "Review payment")
+            val beforeSlide = activity.sharedSpendRuntimeDiagnostic()
+            check(beforeSlide.getInt("authenticationPresented") == 0)
+            check(beforeSlide.getInt("authenticationResolved") == 0)
+            check(beforeSlide.getInt("protectedReads") == 0)
+            check(activity.appFaultCounters.reviewNativeCalls.get() == 1)
             val reviewPacket = activity.sharedSpendReviewPacket
                 ?: error("Missing current paired native review")
             check(reviewPacket.size == SharedSpendBinding.BYTES + request.nativeReview.size)
@@ -2264,6 +2411,13 @@ class RecoveryInstrumentation : Instrumentation() {
             activateFlutterAssistive("Slide to sign")
             allow(activity)
             awaitFlutter("Show to your wallet app")
+            val afterSign = activity.sharedSpendRuntimeDiagnostic()
+            check(afterSign.getInt("authenticationPresented") == 1)
+            check(afterSign.getInt("authenticationResolved") == 1)
+            check(afterSign.getInt("protectedReads") == 1)
+            check(activity.appFaultCounters.reviewProtectedReads.get() == 0)
+            check(activity.appFaultCounters.signProtectedReads.get() == 1)
+            check(activity.appFaultCounters.finishCalls.get() == 1)
             val response = activity.sharedSpendResponse?.copyOf()
                 ?: error("Missing current paired native response")
             val responseSha256 = CurrentPairedSigningContract.sha256(response)
@@ -2285,6 +2439,27 @@ class RecoveryInstrumentation : Instrumentation() {
             awaitSharedSpendHome()
             val closed = activity.sharedSpendRuntimeDiagnostic()
             check(closed.getInt("ownerCount") == 0 && !closed.getBoolean("cleanupFault"))
+            val viewingEvidence = JSONObject()
+                .put("schema", "seal.android-current-paired-viewing.v1")
+                .put("viewingStatusBeforeScan", viewingStatusBeforeScan)
+                .put("beforeSlide", JSONObject()
+                    .put("authenticationPresented", beforeSlide.getInt("authenticationPresented"))
+                    .put("authenticationResolved", beforeSlide.getInt("authenticationResolved"))
+                    .put("protectedReads", beforeSlide.getInt("protectedReads"))
+                    .put("reviewNativeCalls", activity.appFaultCounters.reviewNativeCalls.get())
+                    .put("reviewPacketPresent", true))
+                .put("afterSign", JSONObject()
+                    .put("authenticationPresented", afterSign.getInt("authenticationPresented"))
+                    .put("authenticationResolved", afterSign.getInt("authenticationResolved"))
+                    .put("protectedReads", afterSign.getInt("protectedReads"))
+                    .put("reviewProtectedReads", activity.appFaultCounters.reviewProtectedReads.get())
+                    .put("signProtectedReads", activity.appFaultCounters.signProtectedReads.get())
+                    .put("finishCalls", activity.appFaultCounters.finishCalls.get())
+                    .put("responsePresent", afterSign.getBoolean("responsePresent")))
+                .put("authenticationEvents", activity.testAuth.snapshot())
+                .put("terminalOwnerCount", closed.getInt("ownerCount"))
+                .put("terminalCleanupFault", closed.getBoolean("cleanupFault"))
+            report.putString("currentPairedViewingEvidence", viewingEvidence.toString())
             contract.publishComplete(request.requestSha256, responseSha256)
             report.putString("currentPairedNamespace", namespace)
             report.putString("currentPairedProfile", profile)
@@ -4337,7 +4512,7 @@ class RecoveryInstrumentation : Instrumentation() {
             ?.take(160)
             ?.takeIf { it.isNotEmpty() }
         fun visit(node: AccessibilityNodeInfo, parent: Int, depth: Int) {
-            if (nodes.length() >= 128 || depth > 12) return
+            if (nodes.length() >= 128 || depth > 20) return
             val index = nodes.length()
             val bounds = android.graphics.Rect().also(node::getBoundsInScreen)
             nodes.put(

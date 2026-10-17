@@ -116,9 +116,7 @@ def verify_evidence(value):
             "finishCalls", "renderCalls",
         )):
             raise RuntimeError(f"Owner or signing work leaked in {case_id}")
-        expected_review_reads = 1 if case_id in {
-            "wrong_account_request", "valid_a_review_cancel",
-        } else 0
+        expected_review_reads = 0
         if type(case["reviewProtectedReads"]) is not int or \
                 case["reviewProtectedReads"] != expected_review_reads:
             raise RuntimeError(f"Unexpected protected review reads in {case_id}")

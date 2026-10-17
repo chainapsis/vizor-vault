@@ -68,7 +68,7 @@ void main() {
       final signer = SealController(CustodyObservationNative());
       final vault = MemoryVaultService(
         state: VaultState.locked,
-        profile: 'ios-keychain-user-presence',
+        profile: 'ios-keychain-device-passcode',
       );
       vault.onVerifyNetwork = () =>
           Future.error(const NativeFailure('vault_network_mismatch'));
@@ -225,7 +225,7 @@ void main() {
           controller: signer,
           vaultService: MemoryVaultService(
             state: VaultState.locked,
-            profile: 'ios-keychain-user-presence',
+            profile: 'ios-keychain-device-passcode',
           ),
         ),
       );

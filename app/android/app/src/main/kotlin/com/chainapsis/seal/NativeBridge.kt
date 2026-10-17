@@ -32,9 +32,9 @@ internal object NativeBridge {
     external fun spendCameraStopped(handle: ByteArray): Int
     external fun spendPhase(token: ByteArray): ByteArray
     external fun spendRequestProfile(token: ByteArray): Int
-    external fun vaultSpendReview(handle: ByteArray, authenticated: ByteBuffer): ByteArray
-    external fun vaultLinkedTexReview(handle: ByteArray, authenticated: ByteBuffer): ByteArray
-    external fun vaultTransparentOperationReview(handle: ByteArray, authenticated: ByteBuffer): ByteArray
+    external fun vaultSpendReview(handle: ByteArray): ByteArray
+    external fun vaultLinkedTexReview(handle: ByteArray): ByteArray
+    external fun vaultTransparentOperationReview(handle: ByteArray): ByteArray
     external fun spendBegin(binding: ByteArray): ByteArray
     external fun vaultSpendFinish(lease: ByteArray, authenticated: ByteBuffer): ByteArray
     external fun vaultLinkedTexFinish(lease: ByteArray, authenticated: ByteBuffer): ByteArray
@@ -52,15 +52,15 @@ internal object NativeBridge {
     external fun vaultExport(authenticated: ByteArray): ByteArray
     external fun vaultExportPairingContext(authenticated: ByteArray): ByteArray
     external fun vaultRenderPairingContext(pairing: ByteArray): ByteArray
-    external fun vaultBeginReviewScan(authenticated: ByteArray): ByteArray
-    external fun vaultBeginMultipleRecipientReviewScan(authenticated: ByteArray): ByteArray
-    external fun vaultBeginIndependentBatchReviewScan(authenticated: ByteArray): ByteArray
+    external fun vaultBeginReviewScan(): ByteArray
+    external fun vaultBeginMultipleRecipientReviewScan(): ByteArray
+    external fun vaultBeginIndependentBatchReviewScan(): ByteArray
     external fun beginPhraseReveal(): ByteArray
     // Fixed status + 48 secret bytes, native-only; the caller must clear it.
     external fun revealVaultPhrase(handle: ByteArray, authenticated: ByteArray): ByteArray
     external fun beginAddressScan(): ByteArray
     external fun validateAddressCandidate(address: ByteArray): Int
-    external fun verifyVaultAddress(handle: ByteArray, authenticated: ByteArray, address: ByteArray): ByteArray
+    external fun verifyVaultAddress(handle: ByteArray, address: ByteArray): ByteArray
     external fun cancelNativeHandle(handle: ByteArray): Int
     external fun vaultValidate(authenticated: ByteArray): Int
     // 0 build network, 1 invalid, 11 another network, 12 adoption required.
@@ -69,6 +69,12 @@ internal object NativeBridge {
     external fun beginVaultRemovalFiles(directory: ByteArray): ByteArray
     external fun stepVaultRemovalFiles(token: ByteArray, stage: Int): Int
     external fun closeVaultRemovalFiles(token: ByteArray): Int
+    external fun viewingInstallBegin(): ByteArray
+    external fun vaultViewingInstallPrepare(token: ByteArray, authenticated: ByteBuffer): Int
+    external fun viewingInstallCommit(token: ByteArray): Int
+    external fun viewingInstallCancel(token: ByteArray): Int
+    external fun viewingInvalidate(): Int
+    external fun viewingStatus(): Int
 
     fun resetOwner(): Boolean {
         val packet = call("{\"op\":\"reset\"}".encodeToByteArray())

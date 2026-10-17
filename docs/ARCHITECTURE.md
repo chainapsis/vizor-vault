@@ -114,16 +114,18 @@ The UFVK in an account QR is not a spending key, but it grants transaction viewi
 ## Review and Signing
 
 ```text
-Locked / idle
+Cold launch
+  -> Credential-protected read and process-only viewing identity
+  -> Clear seed material before Home
   -> Scan bounded request
   -> Parse and verify policy/ownership/commitments
   -> Freeze request and derive review model
   -> User review
-  -> Per-operation native authentication (G2)
-  -> Decrypt seed and recheck request/account binding
+  -> Deliberate approval and fresh credential-protected read
+  -> Recheck full viewing identity, generation and request/account binding
   -> Sign the approved immutable request
   -> Clear secrets and show response QR
-  -> Discard request / lock
+  -> Discard request; viewing identity remains process-only
 ```
 
 Review data must be derived from the PCZT's actual receiver and pool. If the original UA is supplied as auxiliary data, display it only after verifying that its receiver matches the actual output. Never infer ownership or change from a host summary, an `is_change` flag, or derivation metadata alone. Classify padding and dummy actions according to upstream rules as well.
@@ -152,11 +154,11 @@ Discard an in-progress request on cancellation, lock, timeout, or background tra
 
 ## Receiving-Address Verification
 
-Decode an Orchard-only UA and require canonical re-encoding and the supported receiver set. Derive the local account 0 FVK and scoped IVK from borrowed native seed bytes, then recover the diversifier index. The pinned IVK method rederives the receiver at that index and returns an index only when it matches. An API that only compares two host-supplied receivers does not prove ownership.
+Decode an Orchard-only UA and require canonical re-encoding and the supported receiver set. Use the local account 0 FVK and scoped IVK from the process-only viewing identity, then recover the diversifier index without seed access. The pinned IVK method rederives the receiver at that index and returns an index only when it matches. An API that only compares two host-supplied receivers does not prove ownership.
 
 This operation does not require the Vizor wallet database or its current address state. Both default and rotating addresses use the same key-derivation verification. The initial support scope excludes UAs for a different network or account and UAs containing transparent, Sapling, or unknown receivers.
 
-The native mobile primitive reserves a one-use address owner before key access, preflights a plain canonical UA and verifies it against the authenticated canonical vault record. Both platform owners freeze the candidate natively and wait for stopped capture before fresh protected retrieval. Flutter commands contain only version and operation id; the complete canonical address crosses into Dart only in the deliberate result presentation. External, internal/change and not-owned results remain distinct under the original 120-second deadline. Internal ownership does not certify a supported receive address. Exact Rust retirement and protected-worker drain precede result delivery; the private presentation shell remains until revoke, a rendered hidden frame and matching ACK. Native/public-vector, shared-controller/widget and isolated app tests cover these software boundaries on both platforms. OS authentication, physical cameras/custody and private companion composition remain unverified. See [G2_MOBILE.md](G2_MOBILE.md#native-receive-address-verification-primitive).
+The native mobile primitive reserves a one-use address owner before camera access, preflights a plain canonical UA and verifies it against the current process viewing identity. Both platform owners freeze the candidate natively and wait for stopped capture before viewing-only verification; no protected read or authentication prompt occurs. Flutter commands contain only version and operation id; the complete canonical address crosses into Dart only in the deliberate result presentation. External, internal/change and not-owned results remain distinct under the original 120-second deadline. Internal ownership does not certify a supported receive address. Exact Rust retirement and worker drain precede result delivery; the private presentation shell remains until revoke, a rendered hidden frame and matching ACK. Current-source software evidence and physical acceptance remain separate; historical protected-address app receipts do not establish this viewing-only path. Physical cameras/custody and private companion composition remain unverified. See [G2_MOBILE.md](G2_MOBILE.md#native-receive-address-verification-primitive).
 
 ## Resource and Parser Boundaries
 

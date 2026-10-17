@@ -18,6 +18,7 @@ mod vault_android;
 mod vault_api;
 #[cfg(any(target_os = "android", all(test, unix)))]
 mod vault_files;
+mod viewing_api;
 pub use address_api::{
     SealAddressVerificationResult, seal_address_scan_begin, seal_address_validate_candidate,
     seal_vault_verify_address,
@@ -51,6 +52,11 @@ pub use vault_api::{
     seal_vault_export_tex_account_extension, seal_vault_network_status,
     seal_vault_render_pairing_context, seal_vault_render_tex_account_extension, seal_vault_restore,
     seal_vault_validate, seal_vault_words,
+};
+pub use viewing_api::{
+    SealViewingInstallResult, seal_vault_viewing_install_prepare, seal_viewing_install_begin,
+    seal_viewing_install_cancel, seal_viewing_install_commit, seal_viewing_invalidate,
+    seal_viewing_status,
 };
 
 use std::{
@@ -112,6 +118,27 @@ fn reset_process_owner_for_test() {
     state.state = SessionState::Idle;
     drop(state);
     owner.clear_poison();
+    viewing_api::reset_for_test();
+}
+
+#[cfg(test)]
+pub(crate) fn install_viewing_for_test(payload: &[u8]) {
+    if seal_viewing_status() == SealNativeStatus::Ok {
+        return;
+    }
+    let begun = seal_viewing_install_begin();
+    assert_eq!(begun.status, SealNativeStatus::Ok);
+    // SAFETY: The test-owned protected record remains readable for this call.
+    assert_eq!(
+        unsafe {
+            seal_vault_viewing_install_prepare(begun.install, payload.as_ptr(), payload.len())
+        },
+        SealNativeStatus::Ok
+    );
+    assert_eq!(
+        seal_viewing_install_commit(begun.install),
+        SealNativeStatus::Ok
+    );
 }
 
 #[cfg(test)]
@@ -175,6 +202,7 @@ impl Drop for Command {
 struct PendingSession {
     handle: [u8; HANDLE_BYTES],
     opened_at: Instant,
+    viewing_generation: u64,
     request: PendingRequest,
 }
 
@@ -267,6 +295,7 @@ impl ScanAuthority {
 struct ScanningSession {
     handle: [u8; HANDLE_BYTES],
     opened_at: Instant,
+    viewing_generation: u64,
     authority: ScanAuthority,
     profile: SigningProfile,
     reassembler: UrReassembler,
@@ -489,6 +518,7 @@ impl SessionOwner {
         self.state = SessionState::Reviewing(PendingSession {
             handle,
             opened_at: now,
+            viewing_generation: 0,
             request: PendingRequest::Ordinary(validated),
         });
         self.review_for_handle(handle)
@@ -515,7 +545,7 @@ impl SessionOwner {
             account_export.account_commitment,
         )
         .map_err(|_| StableError::InvalidAccount)?;
-        let handle = self.scan_begin_account(account, SigningProfile::Ordinary, now)?;
+        let handle = self.scan_begin_account(account, SigningProfile::Ordinary, 0, now)?;
         serialize_json(&ScanBeginResponse {
             ok: true,
             handle: hex::encode(handle),
@@ -527,23 +557,31 @@ impl SessionOwner {
         &mut self,
         account: AccountContext,
         profile: SigningProfile,
+        viewing_generation: u64,
         now: Instant,
     ) -> Result<[u8; HANDLE_BYTES], StableError> {
         if profile == SigningProfile::LinkedTexV1 {
             return Err(StableError::InvalidRequest);
         }
-        self.scan_begin_authority(ScanAuthority::Account(account), profile, now)
+        self.scan_begin_authority(
+            ScanAuthority::Account(account),
+            profile,
+            viewing_generation,
+            now,
+        )
     }
 
     fn scan_begin_linked_tex(
         &mut self,
         account: AccountContext,
         extension: TexAccountExtension,
+        viewing_generation: u64,
         now: Instant,
     ) -> Result<[u8; HANDLE_BYTES], StableError> {
         self.scan_begin_authority(
             ScanAuthority::LinkedTex { account, extension },
             SigningProfile::LinkedTexV1,
+            viewing_generation,
             now,
         )
     }
@@ -552,6 +590,7 @@ impl SessionOwner {
         &mut self,
         authority: ScanAuthority,
         profile: SigningProfile,
+        viewing_generation: u64,
         now: Instant,
     ) -> Result<[u8; HANDLE_BYTES], StableError> {
         if !matches!(
@@ -580,6 +619,7 @@ impl SessionOwner {
         self.state = SessionState::Scanning(ScanningSession {
             handle,
             opened_at: now,
+            viewing_generation,
             authority,
             profile,
             reassembler: UrReassembler::new(),
@@ -668,6 +708,7 @@ impl SessionOwner {
                 self.state = SessionState::Reviewing(PendingSession {
                     handle,
                     opened_at: scanning.opened_at,
+                    viewing_generation: scanning.viewing_generation,
                     request,
                 });
                 self.review_for_handle(handle)
@@ -688,6 +729,7 @@ impl SessionOwner {
                 self.state = SessionState::Reviewing(PendingSession {
                     handle,
                     opened_at: scanning.opened_at,
+                    viewing_generation: scanning.viewing_generation,
                     request,
                 });
                 self.review_for_handle(handle)
@@ -714,6 +756,7 @@ impl SessionOwner {
                 self.state = SessionState::Reviewing(PendingSession {
                     handle,
                     opened_at: scanning.opened_at,
+                    viewing_generation: scanning.viewing_generation,
                     request,
                 });
                 self.review_for_handle(handle)
@@ -1433,7 +1476,7 @@ mod tests {
             .unwrap();
             let mut owner = SessionOwner::default();
             owner
-                .scan_begin_account(context, profile, Instant::now())
+                .scan_begin_account(context, profile, 0, Instant::now())
                 .unwrap();
             let export = account_for(foreign);
             let context = AccountContext::from_ufvk(
@@ -1444,7 +1487,7 @@ mod tests {
             .unwrap();
             let mut owner = SessionOwner::default();
             assert!(matches!(
-                owner.scan_begin_account(context, profile, Instant::now()),
+                owner.scan_begin_account(context, profile, 0, Instant::now()),
                 Err(StableError::WrongNetwork)
             ));
             assert!(matches!(owner.state, SessionState::Idle));
@@ -2348,9 +2391,22 @@ mod tests {
             "seal_native_begin_transparent_operation(",
             "seal_vault_transparent_operation_review(",
             "seal_vault_begin_linked_tex_review_scan(",
+            "seal_viewing_install_begin(",
+            "seal_vault_viewing_install_prepare(",
+            "seal_viewing_install_commit(",
+            "seal_viewing_install_cancel(",
+            "seal_viewing_invalidate(",
+            "seal_viewing_status(",
         ] {
             assert!(header.contains(symbol));
         }
+        let compact = header.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(compact.contains("seal_vault_spend_review(SealNativeToken handle);"));
+        assert!(compact.contains("seal_vault_linked_tex_review(SealNativeToken handle);"));
+        assert!(compact.contains("seal_vault_begin_review_scan(void);"));
+        assert!(compact.contains(
+            "seal_vault_verify_address(SealNativeToken handle, const uint8_t *address, size_t address_len);"
+        ));
         for forbidden in [
             "seal_mobile_sign",
             "seal_mobile_authorize",

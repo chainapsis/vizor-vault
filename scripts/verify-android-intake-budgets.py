@@ -111,14 +111,14 @@ def verify_evidence(value, manifest=None):
             "uniqueBeforeTerminal":103 if recovery else failure["uniqueBeforeRejection"],
             "nativeLengthProbe":not recovery and failure["id"]=="decoded-ascii-limit",
             "resourceLimitCopyObserved":not recovery,"reviewMatchedExpected":recovery,
-            "authenticationEvents":2 if recovery else 0}.items(): equal(item[key],expected)
+            "authenticationEvents":0}.items(): equal(item[key],expected)
         equal(item["acceptedCumulativeBytes"], 47166 if recovery else failure["acceptedCumulativeBytes"])
         runtime = item["runtime"]
         if not isinstance(runtime,dict) or set(runtime)!=runtime_fields:
             raise RuntimeError("Intake runtime evidence shape changed")
         expected = {k:0 for k in runtime_fields}
         expected.update(cameraStarts=1,cameraStops=1,deliveredFrames=count,
-            reviewProtectedReads=1 if recovery else 0,reviewNativeCalls=1 if recovery else 0,
+            reviewProtectedReads=0,reviewNativeCalls=1 if recovery else 0,
             responseRetained=False,frameRetained=False,cleanupFault=False)
         for key, wanted in expected.items(): equal(runtime[key],wanted)
     return value

@@ -215,7 +215,13 @@ internal object DirectSharedSpendNative : SharedSpendNative {
 /** The storage owner implements this without exposing decrypted bytes. */
 internal interface SharedSpendProtectedAccess {
     fun review(profile: SharedSpendProfile, handle: ByteArray, deadline: Long, completion: (Result<ByteArray>) -> Unit)
-    fun finish(profile: SharedSpendProfile, lease: ByteArray, deadline: Long, completion: (Result<ByteArray>) -> Unit)
+    fun finish(
+        id: String,
+        profile: SharedSpendProfile,
+        lease: ByteArray,
+        deadline: Long,
+        completion: (Result<ByteArray>) -> Unit,
+    )
     fun cancel(completion: ((Result<Unit>) -> Unit)? = null)
 }
 
@@ -469,7 +475,7 @@ internal class AndroidSharedSpendCoordinator(
             current.deadline = scheduler.now() + AUTH_TIMEOUT
             arm(current, AUTH_TIMEOUT)
         }
-        protected.finish(profile, lease.copyOf(), current.deadline) { result ->
+        protected.finish(current.id, profile, lease.copyOf(), current.deadline) { result ->
             scheduler.requireMain()
             synchronized(this) {
                 if (operation !== current || current.phase != Phase.SIGN_AUTH) {

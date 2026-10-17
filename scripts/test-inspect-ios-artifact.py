@@ -33,7 +33,6 @@ def production_info() -> dict:
         "CFBundleShortVersionString": "0.1.0",
         "LSSupportsOpeningDocumentsInPlace": False,
         "NSCameraUsageDescription": "Scan a QR code.",
-        "NSFaceIDUsageDescription": "Unlock the vault.",
         "UIFileSharingEnabled": False,
     }
 
@@ -170,6 +169,12 @@ class InfoPolicyTests(unittest.TestCase):
         self.assertFalse(result["backgroundModes"])
         self.assertFalse(result["appTransportSecurityOverrides"])
         self.assertFalse(result["documentTypes"])
+
+    def test_face_id_purpose_key_is_rejected_for_passcode_only_custody(self) -> None:
+        info = production_info()
+        info["NSFaceIDUsageDescription"] = "Unlock the vault."
+        with self.assertRaisesRegex(inspector.InspectionError, "NSFaceIDUsageDescription"):
+            inspector.validate_info(info)
 
     def test_every_forbidden_surface_fails_closed(self) -> None:
         values = {

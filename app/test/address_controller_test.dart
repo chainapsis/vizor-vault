@@ -57,13 +57,13 @@ void main() {
       expect(controller.canStart, isTrue);
     },
   );
-  test('candidate acceptance hides camera and waits for a rendered frame before native authentication', () async {
+  test('candidate acceptance hides camera and waits for a rendered frame before native viewing verification', () async {
     await controller.start();
     hidden = Completer<void>();
     accept();
     await settle();
     expect(controller.scanHandle, isNull);
-    expect(controller.phase, AddressPhase.authenticating);
+    expect(controller.phase, AddressPhase.verifying);
     expect(service.verifications, isEmpty);
     hidden!.complete();
     await settle();
@@ -72,7 +72,7 @@ void main() {
     expect(controller.verification!.address, addressFields()['address']);
     hidden = null;
   });
-  test('invalid candidate and stale or duplicate frames cannot start protected verification', () async {
+  test('invalid candidate and stale or duplicate frames cannot start viewing verification', () async {
     await controller.start();
     final handle = controller.scanHandle!, id = controller.operationId!;
     controller.acceptCameraResult(id, handle, {
@@ -158,7 +158,7 @@ void main() {
       expect(controller.message, isNull);
     },
   );
-  test('raw candidate or extra camera fields are rejected before native protected access', () async {
+  test('raw candidate or extra camera fields are rejected before native viewing access', () async {
     await controller.start();
     final handle = controller.scanHandle!, id = controller.operationId!;
     controller.acceptCameraResult(id, handle, {
@@ -172,24 +172,30 @@ void main() {
     expect(service.cancellations, [id]);
     expect(controller.hasOwner, isFalse);
   });
-  test('authentication result remains hidden during temporary inactivity and appears only after resume', () async {
-    final pending = Completer<AddressVerification>();
-    service.onVerify = (_, _) => pending.future;
-    await controller.start();
-    final id = controller.operationId!, handle = controller.scanHandle!;
-    accept();
-    await settle();
-    controller.onLifecycle(AppLifecycleState.inactive);
-    final value = addressResult(id, handle);
-    pending.complete(value);
-    await settle();
-    expect(controller.covered, isTrue);
-    expect(controller.verification, isNull);
-    expect(value.isClosed, isFalse);
-    controller.onLifecycle(AppLifecycleState.resumed);
-    await settle();
-    expect(controller.verification, same(value));
-  });
+  test(
+    'inactivity revokes viewing verification and closes a late result',
+    () async {
+      final pending = Completer<AddressVerification>();
+      service.onVerify = (_, _) => pending.future;
+      await controller.start();
+      final id = controller.operationId!, handle = controller.scanHandle!;
+      accept();
+      await settle();
+      controller.onLifecycle(AppLifecycleState.inactive);
+      final value = addressResult(id, handle);
+      pending.complete(value);
+      await settle();
+      expect(controller.covered, isTrue);
+      expect(controller.verification, isNull);
+      expect(value.isClosed, isTrue);
+      controller.onLifecycle(AppLifecycleState.resumed);
+      await settle();
+      expect(controller.verification, isNull);
+      expect(controller.hasOwner, isFalse);
+      expect(service.cancellations, [id]);
+      expect(service.acknowledgements, [id]);
+    },
+  );
   test('background cancels pending protected access and clears every late private result', () async {
     final pending = Completer<AddressVerification>();
     service.onVerify = (_, _) => pending.future;

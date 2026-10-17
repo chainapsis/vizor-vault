@@ -74,11 +74,11 @@ void main() {
       'status': 'available',
       'physicalValidation': false,
       'details': [
-        'A disposable device-only, user-presence item was created and removed.',
+        'A disposable device-only, device-passcode item was created and removed.',
       ],
       'profiles': [
         {
-          'id': 'ios-keychain-user-presence',
+          'id': 'ios-keychain-device-passcode',
           'status': 'available',
           'reason': 'Required primitives are available at runtime.',
         },

@@ -1198,7 +1198,7 @@ class _SecurityLead extends StatelessWidget {
 String _profileLabel(String? id) => switch (id) {
   'android-strongbox' => 'StrongBox',
   'android-tee' => 'trusted environment',
-  'ios-keychain-user-presence' => 'device-only Keychain',
+  'ios-keychain-device-passcode' => 'device-only Keychain',
   _ => 'unverified protection',
 };
 

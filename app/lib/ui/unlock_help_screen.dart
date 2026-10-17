@@ -55,20 +55,16 @@ class UnlockHelpScreen extends StatelessWidget {
                       const SizedBox(height: 16),
                     ],
                     _Cause(
-                      title: android
-                          ? 'Fingerprint or face unlock didn’t work'
-                          : 'Face ID or Touch ID didn’t work',
+                      title: 'Unlocking didn’t finish',
                       detail: android
-                          ? 'Tap Unlock vault to try again. You can use your PIN, '
-                                'pattern or password when the phone offers that option.'
-                          : 'Tap Unlock vault to try again. You can use your device '
-                                'passcode when the phone offers that option.',
+                          ? 'Tap Unlock vault and enter your phone’s PIN, pattern or password.'
+                          : 'Tap Unlock vault and enter your phone’s passcode.',
                     ),
                     const Divider(height: 1),
                     _Cause(
                       title: android
-                          ? 'Fingerprint or face unlock is locked'
-                          : 'Face ID or passcode is locked',
+                          ? 'Screen lock is temporarily locked'
+                          : 'The phone’s passcode is temporarily locked',
                       detail: android
                           ? 'Unlock this phone with your PIN, pattern or password, '
                                 'then come back and tap Unlock vault.'

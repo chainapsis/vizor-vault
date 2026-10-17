@@ -445,7 +445,7 @@ mod tests {
             .unwrap()
         };
         assert!(matches!(
-            owner.scan_begin_account(context(), SigningProfile::Ordinary, now),
+            owner.scan_begin_account(context(), SigningProfile::Ordinary, 0, now),
             Err(StableError::SessionPending)
         ));
         assert_eq!(
@@ -455,7 +455,7 @@ mod tests {
         assert!(owner.review(&hex::encode(handle.bytes), now).is_err());
         owner.cancel_handle(handle.bytes, now).unwrap();
         let request = owner
-            .scan_begin_account(context(), SigningProfile::Ordinary, now)
+            .scan_begin_account(context(), SigningProfile::Ordinary, 0, now)
             .unwrap();
         assert_eq!(
             owner.adoption_begin_for(NetworkId::Mainnet, now).err(),

@@ -60,7 +60,8 @@ typedef struct SealNativeTransparentOperationBinding {
  * 4 pending, 5 expired, 6 invalid lease, 7 unavailable, 8 operation failed,
  * 9 internal, 10 response limit, 11 protected record for another network,
  * 12 network adoption required (valid testnet record, mainnet build),
- * 13 scan/preflight resource limit (the matched scan owner is discarded).
+ * 13 scan/preflight resource limit (the matched scan owner is discarded),
+ * 14 process viewing identity unavailable, 15 stale viewing generation/install.
  * 11 and 12 describe a valid record and never mean corrupt custody.
  * Failure outputs are empty/zero. */
 typedef struct SealNativeLeaseResult {
@@ -79,14 +80,13 @@ SealNativeLeaseResult seal_native_begin_independent_batch(
 SealNativeLeaseResult seal_native_begin_linked_tex(SealNativeLinkedTexBinding binding);
 SealNativeLeaseResult seal_native_begin_transparent_operation(
     SealNativeTransparentOperationBinding binding);
-/* Complete keyless TEX capture must be stopped and acknowledged first.
- * Native callers enforce fresh protected retrieval; returns only review JSON. */
-SealNativeFinishResult seal_vault_linked_tex_review(
-    SealNativeToken handle, const uint8_t *payload, size_t len);
+/* Complete keyless capture must be stopped and acknowledged first. Reviews use
+ * the process viewing identity and perform no protected read. */
+SealNativeFinishResult seal_vault_linked_tex_review(SealNativeToken handle);
 /* General transparent-input, linked-pair and return-shielding review. The
  * complete kind-15 capture must be stopped and acknowledged first. */
 SealNativeFinishResult seal_vault_transparent_operation_review(
-    SealNativeToken handle, const uint8_t *payload, size_t len);
+    SealNativeToken handle);
 uint32_t seal_native_status(SealNativeToken lease);
 /* Exact originating request handle, never an authentication lease. */
 uint32_t seal_native_cancel_handle(SealNativeToken handle);
@@ -114,10 +114,11 @@ SealNativeDisplayResult seal_native_render_response(SealNativeToken lease,
 
 /* Schema-2 single-transaction path. Scanning is keyless. A complete kind-2
  * message is structurally preflighted before the platform stops and hides the
- * camera, acknowledges that transition, and performs fresh protected
- * retrieval for the review. No account, seed, PCZT or blind hash crosses a
- * Flutter channel. Scan, review/auth and response each have separate bounded
- * lifetimes. */
+ * camera, acknowledges that transition, and verifies the review using only
+ * the current process viewing identity. Fresh protected retrieval follows
+ * approval only. No account, seed, PCZT or blind hash crosses a Flutter
+ * channel. Scan, review, signing authentication and response each have
+ * separate bounded lifetimes. */
 typedef struct SealSpendScanResult {
   uint32_t status;
   SealNativeToken handle;
@@ -158,10 +159,9 @@ SealSpendScanResult seal_spend_scan_frame(SealNativeToken handle,
 SealSpendPhaseResult seal_spend_phase(SealNativeToken handle_or_lease);
 /* Call only after the platform has stopped and hidden the camera. */
 uint32_t seal_spend_camera_stopped(SealNativeToken handle);
-/* Fresh authenticated 80-byte protected record. Success returns bounded,
- * strict schema-2 JSON and its complete immutable native binding. */
-SealSpendReviewResult seal_vault_spend_review(SealNativeToken handle,
-    const uint8_t *payload, size_t len);
+/* Uses only the process viewing identity. Success returns bounded, strict
+ * schema-2 JSON and its complete immutable native binding. */
+SealSpendReviewResult seal_vault_spend_review(SealNativeToken handle);
 /* Deliberate approval starts a consumed operation. Finish requires another
  * fresh protected retrieval and returns only canonical wire-v1 response CBOR. */
 SealNativeLeaseResult seal_spend_begin(SealSpendBinding binding);
@@ -188,8 +188,9 @@ SealNativeFinishResult seal_vault_confirm(SealNativeToken token,
 uint32_t seal_vault_abort(SealNativeToken token);
 /* Explicit viewing-key disclosure after protected retrieval; canonical CBOR.
  * The native caller supplies exactly 80 bytes and clears its own plaintext. */
-/* Export, review admission, address verification and signing accept only a
- * record encoded for this build's network; there is no in-memory conversion.
+/* Export, viewing installation and signing accept only a record encoded for
+ * this build's network; there is no in-memory conversion. Review and address
+ * verification consume the resulting viewing identity without protected bytes.
  * A foreign record returns 11 or 12 and, for signing, ends the exact lease. */
 SealNativeFinishResult seal_vault_export(const uint8_t *input, size_t len);
 /* Separate protected reveal; closed Testnet extension, never ordinary pairing. */
@@ -262,31 +263,44 @@ SealPhraseBeginResult seal_phrase_reveal_begin(void);
 uint32_t seal_vault_reveal_phrase(SealNativeToken handle,
     const uint8_t *payload, size_t payload_len, uint8_t *output, size_t output_len);
 
+/* Process viewing identity installation. Prepare derives and stages viewing
+ * data but never publishes it. The platform clears protected plaintext and
+ * releases its storage owner before commit makes the identity available. */
+typedef struct SealViewingInstallResult {
+  uint32_t status;
+  SealNativeToken install;
+} SealViewingInstallResult;
+SealViewingInstallResult seal_viewing_install_begin(void);
+uint32_t seal_vault_viewing_install_prepare(SealNativeToken install,
+    const uint8_t *payload, size_t len);
+uint32_t seal_viewing_install_commit(SealNativeToken install);
+uint32_t seal_viewing_install_cancel(SealNativeToken install);
+uint32_t seal_viewing_invalidate(void);
+uint32_t seal_viewing_status(void);
+
 /* Viewing only: distinct from a draft token or signing authorization lease.
- * Consumes no transaction and exposes no account or protected payload bytes.
- * Native callers must transfer custody resources without resetting the adopted
- * scan, or verify exact-handle cancellation on a failed/late handoff. */
+ * These calls use the installed process identity and perform no protected read. */
 typedef struct SealVaultScanResult {
   uint32_t status;
   SealNativeToken handle;
 } SealVaultScanResult;
-SealVaultScanResult seal_vault_begin_review_scan(const uint8_t *input, size_t len);
+SealVaultScanResult seal_vault_begin_review_scan(void);
 /* Separate bounded 2..4-recipient authority. It shares the immutable owner and
  * v1 wire binding, but is not reachable through the ordinary Flutter route. */
 SealVaultScanResult seal_vault_begin_multiple_recipient_review_scan(
-    const uint8_t *input, size_t len);
+    void);
 /* Separate bounded 2..4 independent-transaction batch authority. */
 SealVaultScanResult seal_vault_begin_independent_batch_review_scan(
-    const uint8_t *input, size_t len);
+    void);
 
-/* Closed Testnet linked funding/payment pair; no product route admission. */
+/* Closed selected-network linked funding/payment pair. */
 SealVaultScanResult seal_vault_begin_linked_tex_review_scan(
-    const uint8_t *input, size_t len);
+    void);
 
-/* Plain canonical Testnet Orchard-only UA, 1..128 bytes; no URI/normalization.
+/* Plain canonical selected-network Orchard-only UA, 1..128 bytes; no URI/normalization.
  * Begin reserves camera ownership without key access. Candidate validation is
- * stateless. Verification consumes the exact address handle once after fresh
- * protected retrieval; it cannot authorize spending. Cancel with the exact
+ * stateless. Verification consumes the exact address handle once using the
+ * installed viewing identity; it cannot authorize spending. Cancel with the exact
  * originating handle. The original 120-second deadline is never renewed. */
 SealVaultScanResult seal_address_scan_begin(void);
 uint32_t seal_address_validate_candidate(const uint8_t *input, size_t len);
@@ -301,10 +315,9 @@ typedef struct SealAddressVerificationResult {
  * Invalid inputs rejected before claim leave the owner intact. Every platform
  * terminal path must cancel this exact handle and confirm status 0, 2 or 5;
  * unknown cleanup is a sticky custody fault, never a generic reset fallback.
- * Both borrowed inputs remain unchanged for this call; erase native protected
- * bytes and owned result copies after use. No UFVK/diversifier index is returned. */
+ * The borrowed address remains unchanged for this call; erase owned result
+ * copies after use. No UFVK/diversifier index is returned. */
 SealAddressVerificationResult seal_vault_verify_address(SealNativeToken handle,
-    const uint8_t *payload, size_t payload_len,
     const uint8_t *address, size_t address_len);
 
 #ifdef __cplusplus

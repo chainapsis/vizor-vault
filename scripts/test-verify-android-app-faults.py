@@ -22,9 +22,7 @@ def valid_case(case_id):
         "uiObserved": True,
         "requestOwnersAfter": 0,
         "cameraOwnersAfter": 0,
-        "reviewProtectedReads": 1 if case_id in {
-            "wrong_account_request", "valid_a_review_cancel",
-        } else 0,
+        "reviewProtectedReads": 0,
         "signProtectedReads": 0,
         "finishCalls": 0,
         "renderCalls": 0,
@@ -132,9 +130,9 @@ class AndroidAppFaultVerifierTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             MODULE.verify_evidence(value)
 
-    def test_rejects_missing_review_read_control(self):
+    def test_rejects_protected_review_read(self):
         value = valid_evidence()
-        value["cases"][-1]["reviewProtectedReads"] = 0
+        value["cases"][-1]["reviewProtectedReads"] = 1
         with self.assertRaises(RuntimeError):
             MODULE.verify_evidence(value)
 
