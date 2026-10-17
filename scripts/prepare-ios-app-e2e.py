@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import runpy
 import shutil
 import subprocess
 import sys
@@ -30,6 +31,10 @@ if enabled:
     subprocess.run(["xcrun", "--sdk", "macosx", "swift", "-sdk", host_sdk,
                     str(ROOT / "scripts/receive-address-qr.swift"), str(generated)], cwd=ROOT, check=True)
     output.mkdir(parents=True)
+    if intake_root := os.environ.get("SEAL_IOS_INTAKE_FAULT_FIXTURE_ROOT"):
+        lane = runpy.run_path(str(ROOT / "scripts/verify-ios-intake-fault-e2e.py"))
+        lane["package_intake_fault_fixtures"](
+            Path(intake_root), output / "intake-faults")
     shutil.copyfile(generated / "frames.json", output / "request-frames.json")
     shutil.copyfile(generated / "receive-qr-decoded.json", output / "receive-qr-decoded.json")
     shutil.copyfile(

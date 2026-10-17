@@ -92,6 +92,297 @@ enum IOSAppE2E {
     }
   }
 
+  fileprivate struct IntakeFaultViewInput {
+    let frames: [String]
+    let retiredAdmission: IOSCameraAdmission?
+    let retiredFrame: String?
+  }
+
+  private final class IntakeFaultContext {
+    private struct FixtureSpec {
+      let directory: String
+      let frameCount: Int
+      let framesJsonBytes: Int
+      let framesSha256: String
+      let payloadBytes: Int
+      let payloadSha256: String
+      let messageKind: Int?
+      let productAdmission: String
+      let wireType: String
+    }
+
+    private struct Counters {
+      let protectedReads: Int
+      let corruptFixtureReads: Int
+      let authenticationEvents: Int
+      let sharedSpendEvents: Int
+      let cameraStops: Int
+      let renderEvents: Int
+    }
+
+    private static let argument = "--seal-ios-intake-fault-e2e"
+    private static let specs: [String: FixtureSpec] = [
+      "valid-review-cancel": FixtureSpec(
+        directory: "valid-current-request", frameCount: 5, framesJsonBytes: 8265,
+        framesSha256: "0a5d8c85701879714ac77c122c5fff048827a8e896c50d8f800e853dbf4f0be8",
+        payloadBytes: 3930, payloadSha256: "644f880578e405c6299207236939a4987a2c8642ab8ebe3869ce1572dcef20c3",
+        messageKind: 10, productAdmission: "accepted-current-testnet-platform-e2e",
+        wireType: "ContextSigningRequest"),
+      "wrong-account": FixtureSpec(
+        directory: "wrong-account-request", frameCount: 5, framesJsonBytes: 8265,
+        framesSha256: "44f0b39387b46a9fc12428d408105c2d872d51430915458786c78c2bc57a1fb0",
+        payloadBytes: 3930, payloadSha256: "e272cb6812a403da09215e297df74aae49007597fbd400a9b8f3f5d801eb4eb8",
+        messageKind: 10, productAdmission: "rejected", wireType: "ContextSigningRequest"),
+      "wrong-network": FixtureSpec(
+        directory: "wrong-network-request", frameCount: 5, framesJsonBytes: 8265,
+        framesSha256: "3debc0380e9781c31f0af275fd5efb2ae66597dddfac2c605fdb20a93d962a3c",
+        payloadBytes: 3930, payloadSha256: "5c82e6d1c862f14e93e51b44ce052cb7e420012f9cf506aef5bd7712521e97db",
+        messageKind: 10, productAdmission: "rejected", wireType: "ContextSigningRequest"),
+      "malformed": FixtureSpec(
+        directory: "malformed-envelope", frameCount: 1, framesJsonBytes: 136,
+        framesSha256: "ed9ec56564c0278c33d6b8b8ef947bea59d69ca1d2f737cbf15021598b6e57ff",
+        payloadBytes: 4, payloadSha256: "944fd4763c9f554ffbfee4593f193d5e7c150c82a0ed88d66e0134d59c6bddb4",
+        messageKind: nil, productAdmission: "rejected", wireType: "raw-envelope"),
+    ]
+
+    let selectedCase: String
+    private let fixtureIdentity: [String: Any]
+    private let primaryFrames: [String]
+    private let validProbeFrame: String
+    private let validProbeFrameSha256: String
+    private var baseline: Counters?
+    private var retiredAdmission: IOSCameraAdmission?
+    private var retiredFrame: String?
+    private var replacementHandle: String?
+    private var staleAdmission: [String: Any]?
+    private var replacementProbe: [String: Any]?
+    private var viewCount = 0
+
+    init?() {
+      let arguments = ProcessInfo.processInfo.arguments
+      let positions = arguments.indices.filter { arguments[$0] == Self.argument }
+      guard !positions.isEmpty else { return nil }
+      guard positions.count == 1, positions[0] + 1 < arguments.count,
+            let spec = Self.specs[arguments[positions[0] + 1]] else {
+        preconditionFailure("Invalid iOS intake-fault launch selection")
+      }
+      selectedCase = arguments[positions[0] + 1]
+
+      let indexData = Self.readResource(
+        name: "index", subdirectory: "seal-app-e2e/intake-faults", maximum: 64 * 1024)
+      let index = try! JSONSerialization.jsonObject(with: indexData) as! [String: Any]
+      precondition(Set(index.keys) == [
+        "schema", "syntheticOnly", "sourceCommit", "manifestSha256", "validProbe", "cases",
+      ])
+      precondition(index["schema"] as? String == "seal.ios-intake-fault-fixtures.v1"
+        && index["syntheticOnly"] as? Bool == true
+        && index["sourceCommit"] as? String == "af2a2bd67c3a3190e5e8fd2e286904316e3749a6"
+        && index["manifestSha256"] as? String == "b5aeb9c19dea810ce6625380d51f04fb9d6af62ff97608464473c8220eb80629")
+      let records = index["cases"] as! [String: Any]
+      precondition(Set(records.keys) == Set(Self.specs.keys))
+      let record = records[selectedCase] as! [String: Any]
+      precondition(Self.matches(record, spec: spec))
+      let frameCount = record["frameCount"] as! Int
+      let framesJsonBytes = record["framesJsonBytes"] as! Int
+      precondition((1...128).contains(frameCount) && (1...(96 * 1024)).contains(framesJsonBytes))
+      let primaryData = Self.readResource(
+        name: "frames", subdirectory: "seal-app-e2e/intake-faults/\(spec.directory)", maximum: 96 * 1024)
+      precondition(primaryData.count == framesJsonBytes
+        && Self.digest(primaryData) == record["framesSha256"] as? String)
+      primaryFrames = Self.decodeFrames(primaryData, expectedCount: frameCount, wireType: record["wireType"] as! String)
+
+      let probe = index["validProbe"] as! [String: Any]
+      precondition(Set(probe.keys) == ["case", "directory", "frameIndex", "frameSha256", "framesSha256"]
+        && probe["case"] as? String == "valid-review-cancel"
+        && probe["directory"] as? String == "valid-current-request"
+        && probe["frameIndex"] as? Int == 0
+        && Self.isDigest(probe["frameSha256"] as? String)
+        && Self.isDigest(probe["framesSha256"] as? String))
+      let validRecord = records["valid-review-cancel"] as! [String: Any]
+      precondition(Self.matches(validRecord, spec: Self.specs["valid-review-cancel"]!))
+      precondition(probe["framesSha256"] as? String == validRecord["framesSha256"] as? String)
+      let validData = Self.readResource(
+        name: "frames", subdirectory: "seal-app-e2e/intake-faults/valid-current-request", maximum: 96 * 1024)
+      precondition(Self.digest(validData) == probe["framesSha256"] as? String)
+      let validFrames = Self.decodeFrames(
+        validData, expectedCount: validRecord["frameCount"] as! Int,
+        wireType: validRecord["wireType"] as! String)
+      validProbeFrame = validFrames[0]
+      validProbeFrameSha256 = Self.digest(Data(validProbeFrame.utf8))
+      precondition(validProbeFrameSha256 == probe["frameSha256"] as? String)
+      fixtureIdentity = index
+    }
+
+    func reset() {
+      baseline = nil
+      retiredAdmission = nil
+      retiredFrame = nil
+      replacementHandle = nil
+      staleAdmission = nil
+      replacementProbe = nil
+      viewCount = 0
+    }
+
+    func configure(admission: IOSCameraAdmission) -> IntakeFaultViewInput {
+      precondition(Thread.isMainThread && admission.purpose == .requestReview)
+      viewCount += 1
+      switch viewCount {
+      case 1:
+        baseline = Counters(
+          protectedReads: IOSAppE2E.keychain.reads,
+          corruptFixtureReads: IOSAppE2E.keychain.corruptReads,
+          authenticationEvents: IOSAppE2E.authenticationEvents.count,
+          sharedSpendEvents: IOSAppE2E.sharedSpendEvents.count,
+          cameraStops: IOSAppE2E.sharedSpendCameraStops.count,
+          renderEvents: IOSAppE2E.sharedSpendRenderEvents.count)
+        retiredAdmission = admission
+        retiredFrame = primaryFrames.last!
+        IOSAppE2E.writeEvidence()
+        return IntakeFaultViewInput(frames: primaryFrames, retiredAdmission: nil, retiredFrame: nil)
+      case 2:
+        guard let retiredAdmission, let retiredFrame,
+              retiredAdmission.handle != admission.handle else {
+          preconditionFailure("Replacement scan did not receive a distinct owner")
+        }
+        replacementHandle = admission.handle
+        IOSAppE2E.writeEvidence()
+        return IntakeFaultViewInput(
+          frames: [validProbeFrame], retiredAdmission: retiredAdmission, retiredFrame: retiredFrame)
+      default:
+        preconditionFailure("Unexpected extra intake-fault scan owner")
+      }
+    }
+
+    func recordStale(_ data: Data, retired: IOSCameraAdmission, replacement: IOSCameraAdmission) {
+      precondition(Thread.isMainThread && staleAdmission == nil && data.count <= IOSQrCameraResponse.maximumBytes)
+      let response = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
+      precondition(Set(response.keys) == ["ok", "error"] && response["ok"] as? Bool == false
+        && response["error"] as? String == "camera_inactive"
+        && retired.handle != replacement.handle && replacement.handle == replacementHandle)
+      staleAdmission = [
+        "retiredHandle": retired.handle,
+        "replacementHandle": replacement.handle,
+        "response": response,
+      ]
+      IOSAppE2E.writeEvidence()
+    }
+
+    func recordCameraResponse(_ response: [String: Any], captureIndex: Int, handle: String) {
+      precondition(Thread.isMainThread)
+      if captureIndex == 1 {
+        precondition(handle == replacementHandle && replacementProbe == nil)
+        replacementProbe = [
+          "handle": handle,
+          "frameSha256": validProbeFrameSha256,
+          "response": response,
+        ]
+      }
+    }
+
+    func evidenceObject() -> [String: Any]? {
+      guard let baseline else { return nil }
+      let current = Counters(
+        protectedReads: IOSAppE2E.keychain.reads,
+        corruptFixtureReads: IOSAppE2E.keychain.corruptReads,
+        authenticationEvents: IOSAppE2E.authenticationEvents.count,
+        sharedSpendEvents: IOSAppE2E.sharedSpendEvents.count,
+        cameraStops: IOSAppE2E.sharedSpendCameraStops.count,
+        renderEvents: IOSAppE2E.sharedSpendRenderEvents.count)
+      precondition(current.protectedReads >= baseline.protectedReads
+        && current.corruptFixtureReads >= baseline.corruptFixtureReads
+        && current.authenticationEvents >= baseline.authenticationEvents
+        && current.sharedSpendEvents >= baseline.sharedSpendEvents
+        && current.cameraStops >= baseline.cameraStops
+        && current.renderEvents >= baseline.renderEvents)
+      return [
+        "schema": "seal.ios-intake-fault.v1",
+        "case": selectedCase,
+        "fixture": fixtureIdentity,
+        "baseline": [
+          "protectedReads": baseline.protectedReads,
+          "corruptFixtureReads": baseline.corruptFixtureReads,
+          "authenticationEvents": baseline.authenticationEvents,
+          "sharedSpendEvents": baseline.sharedSpendEvents,
+          "cameraStops": baseline.cameraStops,
+          "renderEvents": baseline.renderEvents,
+        ],
+        "totals": [
+          "nativeCreations": IOSAppE2E.keychain.creations,
+          "protectedReads": current.protectedReads,
+          "corruptFixtureReads": current.corruptFixtureReads,
+          "authenticationEvents": current.authenticationEvents,
+          "sharedSpendEvents": current.sharedSpendEvents,
+          "cameraStops": current.cameraStops,
+          "renderEvents": current.renderEvents,
+        ],
+        "deltas": [
+          "protectedReads": current.protectedReads - baseline.protectedReads,
+          "corruptFixtureReads": current.corruptFixtureReads - baseline.corruptFixtureReads,
+          "authenticationEvents": current.authenticationEvents - baseline.authenticationEvents,
+          "sharedSpendEvents": current.sharedSpendEvents - baseline.sharedSpendEvents,
+          "cameraStops": current.cameraStops - baseline.cameraStops,
+          "renderEvents": current.renderEvents - baseline.renderEvents,
+        ],
+        "captures": IOSAppE2E.captures,
+        "sharedSpendEvents": Array(IOSAppE2E.sharedSpendEvents.dropFirst(baseline.sharedSpendEvents)),
+        "sharedSpendCameraStops": Array(IOSAppE2E.sharedSpendCameraStops.dropFirst(baseline.cameraStops)),
+        "sharedSpendRenderEvents": Array(IOSAppE2E.sharedSpendRenderEvents.dropFirst(baseline.renderEvents)),
+        "authenticationEvents": Array(IOSAppE2E.authenticationEvents.dropFirst(baseline.authenticationEvents)),
+        "staleAdmission": staleAdmission ?? NSNull(),
+        "replacementProbe": replacementProbe ?? NSNull(),
+        "cameraAuthorization": AVCaptureDevice.authorizationStatus(for: .video).rawValue,
+      ]
+    }
+
+    private static func readResource(name: String, subdirectory: String, maximum: Int) -> Data {
+      let url = Bundle.main.url(forResource: name, withExtension: "json", subdirectory: subdirectory)!
+      var info = stat()
+      precondition(lstat(url.path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG
+        && info.st_nlink == 1 && info.st_size > 0 && info.st_size <= maximum)
+      let data = try! Data(contentsOf: url, options: [.mappedIfSafe])
+      precondition(data.count == Int(info.st_size) && data.count <= maximum)
+      return data
+    }
+
+    private static func decodeFrames(_ data: Data, expectedCount: Int, wireType: String) -> [String] {
+      let object = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
+      precondition(Set(object.keys) == ["frames", "maxFragmentDataBytes", "message", "synthetic"]
+        && object["maxFragmentDataBytes"] as? Int == 800
+        && object["synthetic"] as? Bool == true)
+      let expectedMessage = wireType == "raw-envelope" ? "raw-envelope" : "ContextSigningRequest"
+      precondition(object["message"] as? String == expectedMessage)
+      let frames = object["frames"] as! [String]
+      precondition(frames.count == expectedCount && frames.allSatisfy {
+        IOSQrFrameValidator.isValidFragment($0) && $0.canBeConverted(to: .ascii)
+      })
+      return frames
+    }
+
+    private static func digest(_ data: Data) -> String {
+      SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func isDigest(_ value: String?) -> Bool {
+      value?.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil
+    }
+
+    private static func matches(_ record: [String: Any], spec: FixtureSpec) -> Bool {
+      guard Set(record.keys) == [
+        "directory", "frameCount", "framesJsonBytes", "framesSha256", "payloadBytes",
+        "payloadSha256", "messageKind", "productAdmission", "wireType",
+      ], record["directory"] as? String == spec.directory,
+      record["frameCount"] as? Int == spec.frameCount,
+      record["framesJsonBytes"] as? Int == spec.framesJsonBytes,
+      record["framesSha256"] as? String == spec.framesSha256,
+      record["payloadBytes"] as? Int == spec.payloadBytes,
+      record["payloadSha256"] as? String == spec.payloadSha256,
+      record["productAdmission"] as? String == spec.productAdmission,
+      record["wireType"] as? String == spec.wireType else { return false }
+      if let messageKind = spec.messageKind { return record["messageKind"] as? Int == messageKind }
+      return record["messageKind"] is NSNull
+    }
+  }
+
   static let keychain = IOSAppE2EKeychain()
   private static var captures: [[String: Any]] = []
   private static var addressCaptures: [[String: Any]] = []
@@ -118,7 +409,10 @@ enum IOSAppE2E {
   private static var presentationObserversInstalled = false
   private static var presentationBackgroundPending = false
   private static let twoApp = TwoAppContext()
+  private static let intakeFault = IntakeFaultContext()
   private static var twoAppObserversInstalled = false
+  private static let intakeFaultEvidence = evidence.deletingLastPathComponent()
+    .appendingPathComponent("seal-ios-intake-fault-evidence.json")
 
   static func makeBridge() -> NativeBridge {
     precondition(Bundle.main.bundleIdentifier == "com.chainapsis.seal.e2e")
@@ -135,7 +429,9 @@ enum IOSAppE2E {
     }
     precondition(!iosPresentationE2EEnabled || iosPresentationE2EFresh != iosPresentationE2EResuming)
     try! FileManager.default.createDirectory(at: evidence.deletingLastPathComponent(), withIntermediateDirectories: true)
-    for file in [evidence, signedResponse] {
+    var staleEvidence = [evidence, signedResponse]
+    if intakeFault != nil { staleEvidence.append(intakeFaultEvidence) }
+    for file in staleEvidence {
       if FileManager.default.fileExists(atPath: file.path) { try! FileManager.default.removeItem(at: file) }
     }
     // This excluded test package stores only a public fixture in memory. Reset
@@ -161,6 +457,7 @@ enum IOSAppE2E {
     postFaultCustody = [:]
     retirementSnapshots = [:]; retirementTerminals = [:]
     retirementReceipts = []; retirementEmptyObservations = []
+    intakeFault?.reset()
     if IOSCurrentSharedPairingE2E.isEnabled {
       IOSCurrentSharedPairingE2E.prepare()
     } else if IOSNativeProducerE2E.isEnabled {
@@ -228,6 +525,19 @@ enum IOSAppE2E {
     precondition(Thread.isMainThread && captures.count < 4)
     captures.append(["handle": handle, "responses": [[String: Any]]()])
     return captures.count - 1
+  }
+
+  fileprivate static func configureIntakeFault(
+    admission: IOSCameraAdmission
+  ) -> IntakeFaultViewInput? {
+    intakeFault?.configure(admission: admission)
+  }
+
+  fileprivate static func recordIntakeFaultStale(
+    _ data: Data, retired: IOSCameraAdmission, replacement: IOSCameraAdmission
+  ) {
+    guard let intakeFault else { preconditionFailure("Unexpected stale-admission observation") }
+    intakeFault.recordStale(data, retired: retired, replacement: replacement)
   }
 
   private static func installTwoAppObservers(_ context: TwoAppContext) {
@@ -543,11 +853,21 @@ enum IOSAppE2E {
     }
     precondition(Thread.isMainThread && data.count <= 128 * 1024)
     let response = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
-    precondition(response["ok"] as? Bool == true && response["handle"] as? String == captures[index]["handle"] as? String)
+    let handle = captures[index]["handle"] as! String
+    if intakeFault == nil {
+      precondition(response["ok"] as? Bool == true && response["handle"] as? String == handle)
+    } else if response["ok"] as? Bool == true {
+      precondition(response["handle"] as? String == handle)
+    } else {
+      precondition(Set(response.keys) == ["ok", "error"]
+        && response["ok"] as? Bool == false
+        && ["camera_native", "camera_inactive"].contains(response["error"] as? String))
+    }
     var responses = captures[index]["responses"] as! [[String: Any]]
     precondition(responses.count < 128)
     responses.append(response)
     captures[index]["responses"] = responses
+    intakeFault?.recordCameraResponse(response, captureIndex: index, handle: handle)
     if response["review"] != nil { captures[index]["final"] = response }
     writeEvidence()
     if let twoApp, response["review"] != nil {
@@ -710,6 +1030,11 @@ enum IOSAppE2E {
       return
     }
     precondition(Thread.isMainThread)
+    if let intakeFault {
+      guard let object = intakeFault.evidenceObject() else { return }
+      writeAtomicJSON(object, to: intakeFaultEvidence)
+      return
+    }
     let bytes = try! JSONSerialization.data(withJSONObject: [
       "schema": "seal.ios-app-review.v1", "captures": captures, "addressCaptures": addressCaptures,
       "sharedSpendEvents": sharedSpendEvents, "sharedSpendCameraStops": sharedSpendCameraStops,
@@ -1037,6 +1362,8 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
   private let admission: IOSCameraAdmission
   private let capture: Int
   private let addressCapture: Int?
+  private let retiredAdmission: IOSCameraAdmission?
+  private let retiredFrame: String?
   private var frames: [String] = []
   private var closed = false
   private var started = false
@@ -1087,6 +1414,11 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
     let handle = values["handle"] as! String
     admission = bridge.reserveCamera(viewId: viewId, handle: handle)!
     self.bridge = bridge
+    let intakeInput = admission.purpose == .requestReview
+      ? IOSAppE2E.configureIntakeFault(admission: admission)
+      : nil
+    retiredAdmission = intakeInput?.retiredAdmission
+    retiredFrame = intakeInput?.retiredFrame
     if admission.purpose == .receiveAddress {
       let input = IOSAppE2E.beginAddress(handle)
       addressCapture = input.0
@@ -1095,7 +1427,9 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
     } else {
       addressCapture = nil
       capture = IOSAppE2E.begin(handle)
-      if !ProcessInfo.processInfo.arguments.contains("--seal-two-app-e2e")
+      if let intakeInput {
+        frames = intakeInput.frames
+      } else if !ProcessInfo.processInfo.arguments.contains("--seal-two-app-e2e")
           && !IOSCurrentSharedPairingE2E.isEnabled {
         let fixture: String
         let subdirectory: String
@@ -1140,6 +1474,14 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
               case .success(let frames): self.frames = frames; self.submit(0)
               case .failure: self.surface.text = "Dynamic current request rejected. No frame was submitted."
               }
+            }
+          } else if let retiredAdmission = self.retiredAdmission,
+                    let retiredFrame = self.retiredFrame {
+            self.bridge.submitScanFrame(admission: retiredAdmission, fragment: retiredFrame) { [weak self] response in
+              guard let self, !self.closed else { return }
+              IOSAppE2E.recordIntakeFaultStale(
+                response, retired: retiredAdmission, replacement: self.admission)
+              self.submit(0)
             }
           } else if ProcessInfo.processInfo.arguments.contains("--seal-two-app-e2e") {
             IOSAppE2E.loadTwoAppRequest { [weak self] outcome in

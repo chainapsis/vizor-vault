@@ -53,6 +53,13 @@ final class AppFlowUITests: XCTestCase {
     name.contains("testNativeProducerSigningProfiles") || name.contains("testNativeCorpusSigningProfiles")
       || name.contains("testNativeImmediateSigningProfiles")
   }
+  private var iosIntakeFaultCase: String? {
+    if name.contains("testIOSIntakeFaultWrongAccount") { return "wrong-account" }
+    if name.contains("testIOSIntakeFaultWrongNetwork") { return "wrong-network" }
+    if name.contains("testIOSIntakeFaultMalformed") { return "malformed" }
+    if name.contains("testIOSIntakeFaultValidReviewCancel") { return "valid-review-cancel" }
+    return nil
+  }
   private struct NativeCorpusOutput: Decodable {
     let address: String
     let amountZat: Int64
@@ -338,6 +345,9 @@ final class AppFlowUITests: XCTestCase {
     continueAfterFailure = false
     app = XCUIApplication(bundleIdentifier: "com.chainapsis.seal.e2e")
     app.launchArguments = ["--seal-app-e2e"]
+    if let iosIntakeFaultCase {
+      app.launchArguments += ["--seal-ios-intake-fault-e2e", iosIntakeFaultCase]
+    }
     if name.contains("testAccountNameAndQrPresentationLifetime") {
       app.launchArguments += ["--seal-presentation-preferences-e2e", "--seal-presentation-fresh"]
     }
@@ -538,6 +548,53 @@ final class AppFlowUITests: XCTestCase {
     screenshot.lifetime = .keepAlways
     add(screenshot)
     tap("Done")
+    waitForLockedHome()
+  }
+
+  func testIOSIntakeFaultWrongAccount() throws {
+    runIOSIntakeFault(caseName: "wrong-account")
+  }
+
+  func testIOSIntakeFaultWrongNetwork() throws {
+    runIOSIntakeFault(caseName: "wrong-network")
+  }
+
+  func testIOSIntakeFaultMalformed() throws {
+    runIOSIntakeFault(caseName: "malformed")
+  }
+
+  func testIOSIntakeFaultValidReviewCancel() throws {
+    runIOSIntakeFault(caseName: "valid-review-cancel")
+  }
+
+  private func runIOSIntakeFault(caseName: String) {
+    XCTAssertEqual(iosIntakeFaultCase, caseName)
+    tap("Create a wallet")
+    for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] {
+      tap(label)
+    }
+    tap("Check device protection")
+    tap("Inspect protection")
+    restoreFixture()
+
+    tap("Scan request")
+    allowCameraIfPrompted()
+    if caseName == "wrong-account" || caseName == "valid-review-cancel" {
+      authenticate("Allow")
+    }
+
+    if caseName == "valid-review-cancel" {
+      wait("Review send")
+      tap("Cancel request")
+      waitForLockedHome()
+      tap("Scan request")
+    } else {
+      wait("The request could not be verified. Try scanning again.")
+      tap("Try again")
+    }
+
+    wait("Scanning… 20% estimated")
+    tap("Close request")
     waitForLockedHome()
   }
 
