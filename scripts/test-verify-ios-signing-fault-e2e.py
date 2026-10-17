@@ -41,6 +41,7 @@ def evidence(case):
         "actualEventSequence": list(verifier.REQUIRED_EVENTS[case]),
         "exactUiStrings": verifier.EXPECTED_UI[case],
         "permissionDialog": case == "camera_permission_denied",
+        "actualCameraAuthorizationStatus": 2 if case == "camera_permission_denied" else 3,
         "oldCompletionAffectedReplacement": False if case == "background_held_sign_completion" else None,
         "configuredDeadlineMs": 120000 if case == "expired_held_sign_completion" else None,
         "releasedAfterDeadline": case == "expired_held_sign_completion",
@@ -86,6 +87,12 @@ class VerifyEvidenceTests(unittest.TestCase):
         self.rejected("sign_auth_denied", lambda x: x["case"].__setitem__("signNativeCalls", 1))
         self.rejected("consumed_lease_replay", lambda x: x["case"].__setitem__("replayStatus", 0))
         self.rejected("review_auth_denied", lambda x: x["case"]["authenticationEvents"][1].__setitem__("source", "allow"))
+
+    def test_rejects_missing_wrong_or_typed_camera_authorization(self):
+        self.rejected("camera_permission_denied", lambda x: x["case"].pop("actualCameraAuthorizationStatus"))
+        self.rejected("camera_permission_denied", lambda x: x["case"].__setitem__("actualCameraAuthorizationStatus", 3))
+        self.rejected("review_auth_denied", lambda x: x["case"].__setitem__("actualCameraAuthorizationStatus", 2))
+        self.rejected("sign_auth_denied", lambda x: x["case"].__setitem__("actualCameraAuthorizationStatus", True))
 
     def test_rejects_forged_deadline_and_late_completion(self):
         self.rejected("expired_held_sign_completion", lambda x: x["case"].__setitem__("heldElapsedMs", 120249))

@@ -1,4 +1,5 @@
 #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+import AVFoundation
 import Darwin
 import Foundation
 import Security
@@ -63,6 +64,7 @@ enum IOSSigningFaultE2E {
   private static var configuredDeadlineMs: Int?
   private static var terminal = "pending"
   private static var permissionDialog = false
+  private static var actualCameraAuthorizationStatus: Int?
   private static var cameraOwnerCount = 0
   private static var activeOwners: Set<String> = []
   private static var primaryOwner: String?
@@ -101,7 +103,8 @@ enum IOSSigningFaultE2E {
     heldPhase = nil; heldNativeRemainingMs = nil; heldElapsedMs = nil
     releasedAfterDeadline = false; oldCompletionAffectedReplacement = nil
     configuredDeadlineMs = nil
-    terminal = "pending"; permissionDialog = false; start = .now(); releaseRequested = false
+    terminal = "pending"; permissionDialog = false; actualCameraAuthorizationStatus = nil
+    start = .now(); releaseRequested = false
     cameraOwnerCount = 0; activeOwners = []; primaryOwner = nil; replacementOwner = nil
     runtimeSnapshots = []; finishDeliveryObservations = []
     primaryLateFinishDiscarded = false
@@ -143,6 +146,19 @@ enum IOSSigningFaultE2E {
 
   fileprivate static func handleSnapshotRequest() {
     DispatchQueue.main.async {
+      let authorization = AVCaptureDevice.authorizationStatus(for: .video)
+      actualCameraAuthorizationStatus = authorization.rawValue
+      if selected == "camera_permission_denied" {
+        precondition(authorization == .denied,
+          "Camera-denial evidence requires the actual denied authorization status")
+        permissionDialog = true
+        terminal = "camera_permission_denied"
+        exactUiStrings = ["Camera permission is required. Allow it in settings and retry."]
+        record("cameraPermissionDenied")
+      } else {
+        precondition(authorization == .authorized,
+          "Injected-camera signing cases require actual authorized camera access")
+      }
       captureRuntime("drained")
       CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
         CFNotificationName("com.chainapsis.seal.signing-fault.\(runId).\(nonce).snapshot-written" as CFString),
@@ -202,11 +218,7 @@ enum IOSSigningFaultE2E {
     case "error":
       captureRuntime("retiring")
       let code = result["code"] as? String
-      if code == "camera_permission" {
-        permissionDialog = true; terminal = "camera_permission_denied"
-        exactUiStrings = ["Camera permission is required. Allow it in settings and retry."]
-        record("cameraPermissionDenied")
-      } else if selected == "review_auth_denied" {
+      if selected == "review_auth_denied" {
         terminal = "review_auth_denied"
         exactUiStrings = ["Authentication was cancelled. Start a new scan when you are ready."]
       } else if selected == "sign_auth_denied" {
@@ -402,6 +414,7 @@ enum IOSSigningFaultE2E {
     var item: [String: Any] = [
       "id": selected, "terminal": terminal, "actualEventSequence": events,
       "exactUiStrings": exactUiStrings, "permissionDialog": permissionDialog,
+      "actualCameraAuthorizationStatus": nullable(actualCameraAuthorizationStatus),
       "oldCompletionAffectedReplacement": nullable(oldCompletionAffectedReplacement),
       "configuredDeadlineMs": nullable(configuredDeadlineMs),
       "releasedAfterDeadline": releasedAfterDeadline,

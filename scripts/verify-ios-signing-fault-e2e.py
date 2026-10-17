@@ -93,6 +93,7 @@ REQUIRED_EVENTS = {
 }
 CASE_KEYS = {
     "id", "terminal", "actualEventSequence", "exactUiStrings", "permissionDialog",
+    "actualCameraAuthorizationStatus",
     "oldCompletionAffectedReplacement", "configuredDeadlineMs", "releasedAfterDeadline",
     *COUNTERS, "replayStatus",
     "replayResponseBytes", "heldPhase", "heldNativeRemainingMs", "heldElapsedMs",
@@ -174,6 +175,10 @@ def verify_case_evidence(document, case, run_id=None):
     if (item["exactUiStrings"] != EXPECTED_UI[case]
             or item["permissionDialog"] is not (case == "camera_permission_denied")):
         raise RuntimeError(f"Wrong UI evidence for {case}")
+    expected_camera_authorization = 2 if case == "camera_permission_denied" else 3
+    if (type(item["actualCameraAuthorizationStatus"]) is not int
+            or item["actualCameraAuthorizationStatus"] != expected_camera_authorization):
+        raise RuntimeError(f"Wrong actual camera authorization for {case}")
     for key, expected in zip(COUNTERS, EXPECTED_COUNTERS[case]):
         if type(item[key]) is not int or item[key] != expected:
             raise RuntimeError(f"Wrong {key} for {case}")
@@ -235,6 +240,8 @@ def verify_case_evidence(document, case, run_id=None):
         "vaultBusy": False,
     }:
         raise RuntimeError("Actual coordinator, camera, response, frame, or vault state did not drain")
+    if case == "camera_permission_denied" and snapshots != drained:
+        raise RuntimeError("Camera denial unexpectedly created shared-spend runtime evidence")
     if case != "camera_permission_denied":
         if not any(snapshot["witness"] == "retiring" and snapshot["sharedOwner"]
                    and snapshot["sharedPhase"] == "retiring" for snapshot in snapshots):
