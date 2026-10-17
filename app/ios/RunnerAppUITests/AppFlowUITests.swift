@@ -3190,15 +3190,20 @@ final class AppFlowUITests: XCTestCase {
     waitForLockedHome()
 
     tap("Connect a wallet app")
-    let createdGuidance = app.staticTexts.matching(NSPredicate(
-      format: "label BEGINSWITH %@", "This wallet was created on this phone in ")).firstMatch
-    XCTAssertTrue(createdGuidance.waitForExistence(timeout: 10))
     tap(renderedConditionalLabel(
       regular: "I understand this shares viewing access",
       compact: "Share viewing access"
     ))
     tap("Show account QR"); authenticate("Allow"); wait("Scan with your wallet app")
     let frames = captureAccountQrFrames(attachmentPrefix: "dice-created-account")
+    let createdGuidance = app.staticTexts.matching(NSPredicate(
+      format: "label MATCHES %@",
+      #"^This wallet was created on this phone in [0-9]{4}-(0[1-9]|1[0-2])\. In your wallet app, choose that month or an earlier one\.$"#
+    )).firstMatch
+    for _ in 0..<8 where !(createdGuidance.exists && createdGuidance.isHittable) {
+      app.swipeUp(velocity: .slow)
+    }
+    XCTAssertTrue(createdGuidance.exists && createdGuidance.isHittable)
     tap("Hide account QR"); waitForLockedHome()
 
     let receipt = try JSONSerialization.data(withJSONObject: [
