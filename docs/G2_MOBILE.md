@@ -22,6 +22,26 @@ The tracked Gradle 9.3.1 Wrapper JAR and distribution checksum match the [offici
 
 Native seed generation and signing use the platform-default RNG paths selected by `getrandom` 0.3 and 0.4. `crates/seal-mobile/build.rs` rejects a global `getrandom_backend` cfg, including 0.4's `extern_impl` selection. After each Cargo build and before copying its library into the app, `scripts/build-mobile-native.sh` runs `scripts/check-rng-backend.py` on that exact unstripped output and records `artifacts/rng-backend-<target>.json`. iOS must import `CCRandomGenerateBytes`; Android must import libc `getrandom` or resolve it through `dlsym`. The checker also rejects fixed custom-backend names for 0.2, 0.3 and 0.4 in symbols and raw bytes. Import presence is artifact-level evidence; attributing the seed/signing paths also depends on source inspection and the build guard. These checks assume the trusted Cargo/build-script and inspection-tool paths; direct compiler invocations, injected prebuilt objects or per-crate wrappers can bypass parts of that argument. Packaged Android libraries supply only positive import evidence because packaging strips the symbol table; a name-free binary alone does not rule out `extern_impl`.
 
+Native builds select `scripts/native-build-rustc.py` as their Cargo compiler
+wrapper. It appends source-root and Cargo-home path mappings to
+`/vizor-offline/source` and `/cargo` after Cargo resolves compiler flags from its
+environment and configuration. It does not replace `RUSTFLAGS` or
+`CARGO_ENCODED_RUSTFLAGS`; configured backend selections still reach the RNG
+build guard. An environment-selected outer compiler wrapper is chained, and
+Cargo retains its workspace wrapper. The native wrapper takes precedence over
+a file-configured outer wrapper. Real Cargo/host-compiler tests cover flag
+precedence, configured backend rejection, paths with spaces and nested roots.
+These tests establish tooling behavior, not reproducible release artifacts.
+
+The iOS Runner Release configuration enables Xcode deployment postprocessing
+with `STRIP_STYLE=debugging`. Xcode removes debug-map symbols from the shipped
+executable while retaining its global symbols for the existing artifact
+inspector. `dwarf-with-dsym` and the executable UUID remain enabled for external
+symbolication; copied frameworks retain their existing strip policy. Fresh
+Release comparisons must check the raw app bytes, matching executable/dSYM
+UUIDs and an app frame resolved through the dSYM. A dSYM's own byte identity
+is a separate claim from the installable app's reproducibility.
+
 ### Android release artifact inspection
 
 `scripts/inspect-android-artifact.py` inspects either the unsigned inspection

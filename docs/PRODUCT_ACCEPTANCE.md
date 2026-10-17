@@ -26,8 +26,8 @@ Byte-for-byte reproducibility is not achieved. The Android APKs have the same
 361-entry set; only the packaged `libseal_mobile.so` content differs. Both ELF
 libraries contain 106 build-directory-specific Cargo paths; their relocation,
 read-only data and code sections differ. The iOS bundles have the same 60 files;
-only `Runner` differs, in its UUID and C-string section, which includes source,
-Cargo and DerivedData paths. Completed binaries are preserved unchanged.
+only `Runner` differs, in its UUID, Rust/Cargo C strings and debug-map symbol
+strings containing source and DerivedData paths. Completed binaries are preserved unchanged.
 Compile-time path canonicalization and fresh comparison remain required.
 
 | Artifact | Build A SHA-256 | Build B SHA-256 |
