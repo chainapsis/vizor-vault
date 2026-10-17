@@ -160,8 +160,8 @@ def main():
     parser.add_argument("--simulator", required=True)
     args = parser.parse_args()
     ownership = json.loads((ROOT / "artifacts/platform-test-resources.json").read_text())
-    if args.simulator != ownership["ios_simulator"]["id"]:
-        raise RuntimeError("Simulator does not match this task's owned resource")
+    if args.simulator != ownership["ios_basic_simulator"]["id"]:
+        raise RuntimeError("Simulator does not match this task's owned basic resource")
     devices = json.loads(run(["xcrun", "simctl", "list", "devices", "available", "--json"]))["devices"]
     matches = [device for values in devices.values() for device in values if device["udid"] == args.simulator]
     if len(matches) != 1:
