@@ -41,15 +41,14 @@ impl TransparentOperationContext {
         let account = AccountContext::from_pairing_envelope(paired)
             .map_err(|error| OperationError::Context(error.to_string()))?;
         let base = &paired.base_account;
+        let transparent_account_pubkey = account
+            .transparent_account_pubkey()
+            .ok_or(OperationError::Binding("transparent context unavailable"))?;
         let transparent = TransparentAccountContext::new(
             &account,
             base.account_index,
             *base.seed_fingerprint.as_bytes(),
-            paired
-                .transparent_context
-                .as_ref()
-                .ok_or(OperationError::Binding("transparent context unavailable"))?
-                .transparent_account_pubkey,
+            transparent_account_pubkey,
         )
         .map_err(|error| OperationError::Context(error.to_string()))?;
         Ok(Self {
@@ -563,7 +562,13 @@ pub enum OperationError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use seal_protocol::{AccountPairingEnvelopeV1, OperationEdge, OperationTransaction, RequestId};
+    use seal_protocol::{
+        AccountCapabilities, AccountExport, AccountPairingEnvelopeV1, OperationEdge,
+        OperationTransaction, RequestId,
+    };
+    use zcash_address::unified::{Encoding, Fvk, Ufvk};
+    use zcash_keys::keys::UnifiedFullViewingKey;
+    use zcash_protocol::consensus::Parameters as _;
 
     const ACCOUNT: &[u8] = include_bytes!(
         "../../seal-mobile/test-fixtures/linked-tex-native-vault/account-export.cbor"
@@ -585,15 +590,23 @@ mod tests {
         let Message::TexAccountExtension(extension) = Message::decode(EXTENSION).unwrap() else {
             panic!()
         };
-        let paired = AccountPairingEnvelopeV1::new(account.clone(), None)
-            .unwrap()
-            .with_transparent_context(Some(
-                seal_protocol::AccountTransparentContextV1::new(
-                    extension.transparent_account_pubkey,
-                )
-                .unwrap(),
-            ))
-            .unwrap();
+        let params = network_params(account.network);
+        let decoded = UnifiedFullViewingKey::decode(&params, &account.canonical_ufvk).unwrap();
+        let paired_ufvk = Ufvk::try_from_items(vec![
+            Fvk::Orchard(decoded.orchard().unwrap().to_bytes()),
+            Fvk::P2pkh(extension.transparent_account_pubkey),
+        ])
+        .unwrap()
+        .encode(&params.network_type());
+        let paired_account = AccountExport::new(
+            account.network,
+            account.account_index,
+            account.seed_fingerprint,
+            paired_ufvk,
+            AccountCapabilities::new(AccountCapabilities::KNOWN_MASK).unwrap(),
+        )
+        .unwrap();
+        let paired = AccountPairingEnvelopeV1::new(paired_account, None).unwrap();
         let context = TransparentOperationContext::from_pairing(&paired).unwrap();
         let mut members = Vec::new();
         if linked {
@@ -620,7 +633,7 @@ mod tests {
         let request = TransparentOperationRequest::new(
             RequestId([3; 32]),
             account.network,
-            account.account_commitment,
+            paired.base_account.account_commitment,
             paired.operation_context_commitment().unwrap(),
             members,
             linked.then_some(OperationEdge {

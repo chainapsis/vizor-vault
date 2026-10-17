@@ -563,8 +563,9 @@ fn ensure_contexts(
 ) -> Result<(), IndependentSpendBundleError> {
     if legacy.network() != request.network
         || paired.network() != request.network
-        || legacy.account_commitment() != request.account_commitment
-        || paired.account_commitment() != request.account_commitment
+        || (legacy.account_commitment() != request.account_commitment
+            && paired.account_commitment() != request.account_commitment)
+        || legacy.orchard_fvk.to_bytes() != paired.orchard_fvk.to_bytes()
         || legacy.review_context_commitment().is_some()
         || paired.review_context_commitment().is_none()
     {
@@ -840,15 +841,30 @@ mod tests {
         let usk = UnifiedSpendingKey::from_seed(&network, &SEED, AccountId::ZERO).unwrap();
         let full = usk.to_unified_full_viewing_key();
         let orchard = full.orchard().unwrap();
-        let canonical = Ufvk::try_from_items(vec![Fvk::Orchard(orchard.to_bytes())])
+        let canonical_legacy = Ufvk::try_from_items(vec![Fvk::Orchard(orchard.to_bytes())])
             .unwrap()
             .encode(&network.network_type());
+        let transparent: [u8; 65] = full.transparent().unwrap().serialize().try_into().unwrap();
+        let canonical_paired = Ufvk::try_from_items(vec![
+            Fvk::Orchard(orchard.to_bytes()),
+            Fvk::P2pkh(transparent),
+        ])
+        .unwrap()
+        .encode(&network.network_type());
         let fingerprint = zip32::fingerprint::SeedFingerprint::from_seed(&SEED).unwrap();
+        let legacy_export = AccountExport::new(
+            NetworkId::Testnet,
+            0,
+            SeedFingerprint::new(fingerprint.to_bytes()),
+            canonical_legacy.clone(),
+            AccountCapabilities::new(AccountCapabilities::LEGACY_ORDINARY_MASK).unwrap(),
+        )
+        .unwrap();
         let base = AccountExport::new(
             NetworkId::Testnet,
             0,
             SeedFingerprint::new(fingerprint.to_bytes()),
-            canonical,
+            canonical_paired,
             AccountCapabilities::new(AccountCapabilities::KNOWN_MASK).unwrap(),
         )
         .unwrap();
@@ -859,8 +875,10 @@ mod tests {
                 .unwrap(),
         )
         .unwrap();
-        let legacy = AccountContext::from_pairing_envelope(
-            &AccountPairingEnvelopeV1::new(base.clone(), None).unwrap(),
+        let legacy = AccountContext::from_ufvk(
+            NetworkId::Testnet,
+            &canonical_legacy,
+            legacy_export.account_commitment,
         )
         .unwrap();
         let paired = AccountContext::from_pairing_envelope(
@@ -887,7 +905,7 @@ mod tests {
             .enumerate()
             .map(|(index, name)| {
                 let id = RequestId::new([index as u8 + 1; 32]);
-                let request = if context_at == Some(index) {
+                let request = if context_at.is_some() {
                     IndependentSpendRequest::Context(
                         ContextSigningRequest::new(
                             id,
@@ -918,14 +936,18 @@ mod tests {
         IndependentSpendBundleRequest::new(
             seal_protocol::independent_spend_bundle::IndependentSpendBundleId([0x44; 32]),
             NetworkId::Testnet,
-            legacy.account_commitment(),
+            if context_at.is_some() {
+                paired.account_commitment()
+            } else {
+                legacy.account_commitment()
+            },
             items,
         )
         .unwrap()
     }
 
     #[test]
-    fn validates_external_self_and_migration_totals_with_mixed_child_kinds() {
+    fn validates_external_self_and_migration_totals_for_both_child_profiles() {
         let (legacy, paired) = contexts();
         let external = validate_independent_spend_bundle(
             &bundle(

@@ -271,9 +271,10 @@ pub struct AccountContext {
     network: NetworkId,
     account_commitment: AccountCommitment,
     orchard_fvk: FullViewingKey,
-    // Native Vault exports are deliberately Orchard-only. Sapling ownership
-    // can only be classified when the paired UFVK actually carries this key.
+    // Sapling remains a separately committed review context. Kind-9 pairing
+    // carries the ZIP 316 transparent account key inside its canonical UFVK.
     sapling_fvk: Option<sapling::zip32::DiversifiableFullViewingKey>,
+    transparent_account_pubkey: Option<[u8; 65]>,
     review_context_commitment: Option<ReviewContextCommitment>,
 }
 
@@ -313,11 +314,21 @@ impl AccountContext {
             "UFVK has no Orchard key".to_owned(),
         ))?;
         let sapling_fvk = ufvk.sapling().cloned();
+        let transparent_account_pubkey = ufvk
+            .transparent()
+            .map(|key| key.serialize().try_into())
+            .transpose()
+            .map_err(|_| {
+                Error::InvalidAccountContext(
+                    "transparent account key has an invalid length".to_owned(),
+                )
+            })?;
         Ok(Self {
             network,
             account_commitment: actual,
             orchard_fvk,
             sapling_fvk,
+            transparent_account_pubkey,
             review_context_commitment: None,
         })
     }
@@ -340,12 +351,21 @@ impl AccountContext {
         let orchard = decoded.orchard().ok_or(Error::InvalidAccountContext(
             "base UFVK has no Orchard key".to_owned(),
         ))?;
-        let orchard_only = Ufvk::try_from_items(vec![Fvk::Orchard(orchard.to_bytes())])
-            .map_err(|e| Error::InvalidAccountContext(e.to_string()))?
-            .encode(&params.network_type());
-        if orchard_only != envelope.base_account.canonical_ufvk {
+        let transparent = decoded.transparent().ok_or(Error::InvalidAccountContext(
+            "base UFVK has no transparent account key".to_owned(),
+        ))?;
+        let transparent_bytes: [u8; 65] = transparent.serialize().try_into().map_err(|_| {
+            Error::InvalidAccountContext("invalid transparent account key length".to_owned())
+        })?;
+        let orchard_and_transparent = Ufvk::try_from_items(vec![
+            Fvk::Orchard(orchard.to_bytes()),
+            Fvk::P2pkh(transparent_bytes),
+        ])
+        .map_err(|e| Error::InvalidAccountContext(e.to_string()))?
+        .encode(&params.network_type());
+        if orchard_and_transparent != envelope.base_account.canonical_ufvk {
             return Err(Error::InvalidAccountContext(
-                "base UFVK is not Orchard-only".to_owned(),
+                "base UFVK is not the canonical Orchard and P2PKH profile".to_owned(),
             ));
         }
         let context = Self::from_ufvk(
@@ -395,6 +415,10 @@ impl AccountContext {
         self.review_context_commitment
     }
 
+    pub(crate) fn transparent_account_pubkey(&self) -> Option<[u8; 65]> {
+        self.transparent_account_pubkey
+    }
+
     /// Checks a canonical Orchard-only address from viewing data alone.
     pub fn verify_orchard_only_address(&self, encoded: &str) -> Result<AddressOwnership, Error> {
         validate_orchard_only_address_with_fvk(self.network, encoded, &self.orchard_fvk)
@@ -422,6 +446,17 @@ impl AccountContext {
         ))?;
         if derived_orchard.to_bytes() != self.orchard_fvk.to_bytes() {
             return Err(Error::AccountCommitmentMismatch);
+        }
+        if let Some(expected) = self.transparent_account_pubkey {
+            let actual: [u8; 65] = full
+                .transparent()
+                .ok_or(Error::AccountCommitmentMismatch)?
+                .serialize()
+                .try_into()
+                .map_err(|_| Error::AccountCommitmentMismatch)?;
+            if actual != expected {
+                return Err(Error::AccountCommitmentMismatch);
+            }
         }
         self.sapling_fvk = full.sapling().cloned();
         Ok(self)
@@ -615,11 +650,34 @@ fn derive_matching_spending_key(
     seed: &[u8],
 ) -> Result<SpendingKey, Error> {
     let sk = derive_spending_key(account.network, seed)?;
-    if FullViewingKey::from(&sk) == account.orchard_fvk {
-        Ok(sk)
-    } else {
-        Err(Error::SeedDoesNotMatchAccount)
+    if FullViewingKey::from(&sk) != account.orchard_fvk {
+        return Err(Error::SeedDoesNotMatchAccount);
     }
+    verify_matching_transparent_account_key(account, seed)?;
+    Ok(sk)
+}
+
+fn verify_matching_transparent_account_key(
+    account: &AccountContext,
+    seed: &[u8],
+) -> Result<(), Error> {
+    let Some(expected) = account.transparent_account_pubkey else {
+        return Ok(());
+    };
+    let actual: [u8; 65] = transparent::keys::AccountPrivKey::from_seed(
+        &network_params(account.network),
+        seed,
+        AccountId::ZERO,
+    )
+    .map_err(|_| Error::SeedDoesNotMatchAccount)?
+    .to_account_pubkey()
+    .serialize()
+    .try_into()
+    .map_err(|_| Error::SeedDoesNotMatchAccount)?;
+    if actual != expected {
+        return Err(Error::SeedDoesNotMatchAccount);
+    }
+    Ok(())
 }
 
 fn verify_matching_paired_review_context(
@@ -639,6 +697,7 @@ fn verify_matching_paired_review_context(
     if orchard != &account.orchard_fvk {
         return Err(Error::SeedDoesNotMatchAccount);
     }
+    verify_matching_transparent_account_key(account, seed)?;
     let sapling = full.sapling().ok_or(Error::SeedDoesNotMatchAccount)?;
     if account.sapling_fvk.as_ref() != Some(sapling) {
         return Err(Error::SeedDoesNotMatchAccount);

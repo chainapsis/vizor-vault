@@ -3,10 +3,10 @@ use seal_protocol::transparent_operation::{
 };
 use seal_protocol::{
     AccountCapabilities, AccountCommitment, AccountExport, AccountPairingEnvelopeV1,
-    AccountTransparentContextV1, ActionSignature, Error, MAX_ACTION_SIGNATURES, MAX_PCZT_BYTES,
-    Message, NetworkId, OperationEdge, OperationTransaction, PROTOCOL_VERSION, PoolId,
-    RequestDigest, RequestId, ReviewHash, SeedFingerprint, SigningResponse,
-    TransparentOperationRequest, TransparentOperationResponse,
+    ActionSignature, Error, MAX_ACTION_SIGNATURES, MAX_PCZT_BYTES, Message, NetworkId,
+    OperationEdge, OperationTransaction, PROTOCOL_VERSION, PoolId, RequestDigest, RequestId,
+    ReviewHash, SeedFingerprint, SigningResponse, TransparentOperationRequest,
+    TransparentOperationResponse,
 };
 
 fn pairing(network: NetworkId, account_index: u32) -> AccountPairingEnvelopeV1 {
@@ -14,7 +14,7 @@ fn pairing(network: NetworkId, account_index: u32) -> AccountPairingEnvelopeV1 {
         network,
         account_index,
         SeedFingerprint([0x11; 32]),
-        "synthetic-ufvk".to_owned(),
+        "synthetic-orchard-and-p2pkh-ufvk".to_owned(),
         AccountCapabilities(AccountCapabilities::KNOWN_MASK),
     )
     .unwrap();
@@ -22,11 +22,7 @@ fn pairing(network: NetworkId, account_index: u32) -> AccountPairingEnvelopeV1 {
 }
 
 fn account(network: NetworkId) -> AccountPairingEnvelopeV1 {
-    let mut key = [0x22; 65];
-    key[32] = 2;
     pairing(network, 0)
-        .with_transparent_context(Some(AccountTransparentContextV1::new(key).unwrap()))
-        .unwrap()
 }
 
 fn transaction(fill: u8, pczt_len: usize) -> OperationTransaction {
@@ -142,36 +138,30 @@ fn account_request_and_response_round_trip_on_both_networks() {
 fn same_account_context_is_policy_bound_without_another_account_kind() {
     let original = account(NetworkId::Testnet);
     let expected = original.operation_context_commitment().unwrap();
-    let mut changed = original.clone();
-    changed
-        .transparent_context
-        .as_mut()
-        .unwrap()
-        .transparent_account_pubkey[64] ^= 1;
+    let changed_base = AccountExport::new(
+        original.base_account.network,
+        original.base_account.account_index,
+        original.base_account.seed_fingerprint,
+        "synthetic-orchard-and-a-different-p2pkh-ufvk".to_owned(),
+        original.base_account.capabilities,
+    )
+    .unwrap();
+    let changed = AccountPairingEnvelopeV1::new(changed_base, None).unwrap();
     assert_ne!(changed.operation_context_commitment().unwrap(), expected);
-    assert_eq!(
+    assert_ne!(
         changed.base_account.account_commitment,
         original.base_account.account_commitment
     );
-    let disabled = pairing(NetworkId::Testnet, 0);
-    assert!(disabled.operation_context_commitment().is_err());
-    let wire = Message::AccountPairingEnvelopeV1(Box::new(disabled))
+    let wire = Message::AccountPairingEnvelopeV1(Box::new(original.clone()))
         .encode()
         .unwrap();
     assert_eq!(wire[0], 0x84);
-    let wire = Message::AccountPairingEnvelopeV1(Box::new(original))
-        .encode()
-        .unwrap();
-    assert_eq!(wire[0], 0x85);
-    let mut key = [0x22; 65];
-    key[32] = 4;
-    assert!(AccountTransparentContextV1::new(key).is_err());
-    key[32] = 3;
-    assert!(
-        pairing(NetworkId::Testnet, 1)
-            .with_transparent_context(Some(AccountTransparentContextV1::new(key).unwrap()))
-            .is_err()
-    );
+
+    let mut legacy_five_item = wire;
+    legacy_five_item[0] = 0x85;
+    legacy_five_item.extend_from_slice(&[0x82, 0x01, 0x58, 0x41]);
+    legacy_five_item.extend_from_slice(&[0x22; 65]);
+    assert_eq!(Message::decode(&legacy_five_item), Err(Error::CborShape));
     assert_eq!(
         Message::decode(&[0x82, PROTOCOL_VERSION, 14]),
         Err(Error::UnsupportedMessageKind(14))

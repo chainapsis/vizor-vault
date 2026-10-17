@@ -2426,6 +2426,8 @@ mod tests {
     };
     use serde_json::Value;
     use zcash_address::unified::{Encoding, Fvk, Ufvk};
+    #[cfg(feature = "native-vault")]
+    use zcash_keys::keys::UnifiedFullViewingKey;
     use zcash_keys::keys::UnifiedSpendingKey;
     use zcash_protocol::consensus::Parameters as _;
     use zip32::{AccountId, DiversifierIndex};
@@ -2488,15 +2490,19 @@ mod tests {
             UnifiedSpendingKey::from_seed(&network_params(network), seed, AccountId::ZERO).unwrap();
         let full = usk.to_unified_full_viewing_key();
         let orchard = full.orchard().unwrap();
-        let canonical_orchard = Ufvk::try_from_items(vec![Fvk::Orchard(orchard.to_bytes())])
-            .unwrap()
-            .encode(&network_params(network).network_type());
+        let transparent: [u8; 65] = full.transparent().unwrap().serialize().try_into().unwrap();
+        let canonical_paired = Ufvk::try_from_items(vec![
+            Fvk::Orchard(orchard.to_bytes()),
+            Fvk::P2pkh(transparent),
+        ])
+        .unwrap()
+        .encode(&network_params(network).network_type());
         let fingerprint = zip32::fingerprint::SeedFingerprint::from_seed(seed).unwrap();
         let base = AccountExport::new(
             network,
             0,
             SeedFingerprint::new(fingerprint.to_bytes()),
-            canonical_orchard,
+            canonical_paired,
             AccountCapabilities::new(AccountCapabilities::KNOWN_MASK).unwrap(),
         )
         .unwrap();
@@ -3049,6 +3055,50 @@ mod tests {
                 account.clone().with_authenticated_seed_and_review_context(
                     zeroize::Zeroizing::new(AUTHENTICATED_SEED),
                     foreign.review_context.as_ref().unwrap(),
+                ),
+                Err(crate::Error::AccountCommitmentMismatch)
+            ));
+
+            let params = network_params(network);
+            let correct_ufvk =
+                UnifiedFullViewingKey::decode(&params, &envelope.base_account.canonical_ufvk)
+                    .unwrap();
+            let foreign_ufvk =
+                UnifiedFullViewingKey::decode(&params, &foreign.base_account.canonical_ufvk)
+                    .unwrap();
+            let foreign_transparent: [u8; 65] = foreign_ufvk
+                .transparent()
+                .unwrap()
+                .serialize()
+                .try_into()
+                .unwrap();
+            let mixed_ufvk = Ufvk::try_from_items(vec![
+                Fvk::Orchard(correct_ufvk.orchard().unwrap().to_bytes()),
+                Fvk::P2pkh(foreign_transparent),
+            ])
+            .unwrap()
+            .encode(&params.network_type());
+            let mixed_base = AccountExport::new(
+                envelope.base_account.network,
+                envelope.base_account.account_index,
+                envelope.base_account.seed_fingerprint,
+                mixed_ufvk,
+                envelope.base_account.capabilities,
+            )
+            .unwrap();
+            let mixed_review = SaplingReviewContextV1::new(
+                mixed_base.account_commitment,
+                context.canonical_sapling_dfvk,
+                context.capabilities,
+            )
+            .unwrap();
+            let mixed_envelope =
+                AccountPairingEnvelopeV1::new(mixed_base, Some(mixed_review.clone())).unwrap();
+            let mixed_account = AccountContext::from_pairing_envelope(&mixed_envelope).unwrap();
+            assert!(matches!(
+                mixed_account.with_authenticated_seed_and_review_context(
+                    zeroize::Zeroizing::new(AUTHENTICATED_SEED),
+                    &mixed_review,
                 ),
                 Err(crate::Error::AccountCommitmentMismatch)
             ));

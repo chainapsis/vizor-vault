@@ -752,15 +752,19 @@ mod tests {
         let usk = UnifiedSpendingKey::from_seed(&params, &seed, AccountId::ZERO).unwrap();
         let full = usk.to_unified_full_viewing_key();
         let orchard = full.orchard().unwrap();
-        let orchard_only = Ufvk::try_from_items(vec![Fvk::Orchard(orchard.to_bytes())])
-            .unwrap()
-            .encode(&params.network_type());
+        let transparent: [u8; 65] = full.transparent().unwrap().serialize().try_into().unwrap();
+        let paired_ufvk = Ufvk::try_from_items(vec![
+            Fvk::Orchard(orchard.to_bytes()),
+            Fvk::P2pkh(transparent),
+        ])
+        .unwrap()
+        .encode(&params.network_type());
         let fingerprint = zip32::fingerprint::SeedFingerprint::from_seed(&seed).unwrap();
         let base = AccountExport::new(
             NetworkId::Testnet,
             0,
             SeedFingerprint::new(fingerprint.to_bytes()),
-            orchard_only,
+            paired_ufvk,
             AccountCapabilities::new(AccountCapabilities::KNOWN_MASK).unwrap(),
         )
         .unwrap();

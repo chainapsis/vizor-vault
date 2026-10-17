@@ -34,11 +34,11 @@ pub use linked_tex::{
     TexCapabilities, TexContextCommitment, TransparentDerSignature,
 };
 pub use view_context::{
-    ACCOUNT_PAIRING_ENVELOPE_KIND, AccountPairingEnvelopeV1, AccountTransparentContextV1,
-    CONTEXT_SIGNING_REQUEST_KIND, CONTEXT_SIGNING_RESPONSE_KIND, ContextSigningRequest,
-    ContextSigningResponse, MAX_ACCOUNT_PAIRING_ENVELOPE_BYTES, ReviewContextCapabilities,
-    ReviewContextCommitment, SAPLING_DFVK_BYTES, SaplingReviewContextV1,
-    compute_context_request_digest, compute_review_context_commitment,
+    ACCOUNT_PAIRING_ENVELOPE_KIND, AccountPairingEnvelopeV1, CONTEXT_SIGNING_REQUEST_KIND,
+    CONTEXT_SIGNING_RESPONSE_KIND, ContextSigningRequest, ContextSigningResponse,
+    MAX_ACCOUNT_PAIRING_ENVELOPE_BYTES, ReviewContextCapabilities, ReviewContextCommitment,
+    SAPLING_DFVK_BYTES, SaplingReviewContextV1, compute_context_request_digest,
+    compute_review_context_commitment,
 };
 
 pub const PROTOCOL_VERSION: u8 = 1;
@@ -760,12 +760,9 @@ impl Message {
             8 if length == 8 => {
                 Self::LinkedTexResponse(Box::new(linked_tex::decode_response(&mut decoder)?))
             }
-            9 if (length == 4 || length == 5)
-                && bytes.len() <= MAX_ACCOUNT_PAIRING_ENVELOPE_BYTES =>
-            {
+            9 if length == 4 && bytes.len() <= MAX_ACCOUNT_PAIRING_ENVELOPE_BYTES => {
                 Self::AccountPairingEnvelopeV1(Box::new(view_context::decode_pairing(
                     &mut decoder,
-                    length == 5,
                 )?))
             }
             10 if length == 8 => {

@@ -23,9 +23,6 @@ pub struct OperationDigest(pub [u8; 32]);
 pub fn compute_operation_context_commitment(
     pairing: &AccountPairingEnvelopeV1,
 ) -> Result<OperationContextCommitment, Error> {
-    if pairing.transparent_context.is_none() {
-        return Err(invalid("transparent context unavailable"));
-    }
     let bytes = Message::AccountPairingEnvelopeV1(Box::new(pairing.clone())).encode()?;
     let mut hash = Sha256::new();
     hash.update(b"zcash-offline-signer/account-operation-context/v1\0");
