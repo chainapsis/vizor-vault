@@ -97,12 +97,12 @@ internal class E2EReviewQrView(
     private val channel = MethodChannel(messenger, "com.chainapsis.seal/qr-camera/$viewId")
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
-    private val capture = if (activity.intakeBudgetInput == null && admission.purpose in setOf(CameraPurpose.REQUEST_REVIEW, CameraPurpose.SHARED_SPEND))
+    private val capture = if (activity.intakeBudgetInput == null && activity.byteBoundaryInput == null && admission.purpose in setOf(CameraPurpose.REQUEST_REVIEW, CameraPurpose.SHARED_SPEND))
         captures.begin(admission.handle) else -1
     private val addressInput = if (admission.purpose == CameraPurpose.RECEIVE_ADDRESS)
         activity.addressCaptures.begin(activity, admission.handle) else null
     private val frames: List<String> = if (addressInput != null) emptyList() else
-        activity.intakeBudgetInput?.let { input -> List(input.attempts, input::frame) }
+        activity.byteBoundaryInput?.frames ?: activity.intakeBudgetInput?.let { input -> List(input.attempts, input::frame) }
             ?: activity.twoAppRequestFrames?.toList() ?: activity.assets.open(
             when {
                 activity.sourcePartBoundaryScenario != null ->
@@ -164,6 +164,7 @@ internal class E2EReviewQrView(
 
     init {
         activity.intakeBudgetCapture?.begin(admission.handle)
+        activity.byteBoundaryCapture?.begin(admission.handle)
         if (activity.appFaultScenario != null) {
             activity.registerAppFaultCamera(admission, frames.first())
         }
@@ -227,6 +228,7 @@ internal class E2EReviewQrView(
             val response = try { activity.dispatchCameraFrame(admission, payload) }
                 finally { payload.fill(0) }
             activity.intakeBudgetCapture?.response(checkNotNull(response))
+            activity.byteBoundaryCapture?.response(checkNotNull(response))
             val boundaryErrorCaptured = response?.let { bytes ->
                 if (activity.sourcePartBoundaryScenario == null) false
                 else JSONObject(bytes.toString(Charsets.UTF_8)).let { parsed ->
@@ -318,7 +320,7 @@ internal class E2EReviewQrView(
     }
 
     private fun recordResponse(bytes: ByteArray, final: Boolean) {
-        if (activity.intakeBudgetInput == null) captures.response(capture, bytes, final)
+        if (activity.intakeBudgetInput == null && activity.byteBoundaryInput == null) captures.response(capture, bytes, final)
     }
 
     fun closeForLifecycle() {

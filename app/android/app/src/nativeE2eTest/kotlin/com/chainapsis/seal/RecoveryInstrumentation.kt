@@ -30,6 +30,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private var appFaultsPath = false
     private var sourcePartBoundaryPath = false
     private var intakeBudgetPath = false
+    private var byteBoundaryPath = false
     private var signingFaultPermissionPath = false
     private var signingFaultsPath = false
     private val signingFaultStoppedActivity = java.util.concurrent.atomic.AtomicReference<Activity?>()
@@ -52,6 +53,7 @@ class RecoveryInstrumentation : Instrumentation() {
         appFaultsPath = lane == "app-faults"
         sourcePartBoundaryPath = lane == "source-part-boundary"
         intakeBudgetPath = lane == "intake-budgets"
+        byteBoundaryPath = lane == "byte-boundaries"
         signingFaultPermissionPath = lane == "signing-fault-permission"
         signingFaultsPath = lane == "signing-faults"
         nativeProducerProfile = arguments?.getString("nativeProducerProfile")
@@ -96,13 +98,13 @@ class RecoveryInstrumentation : Instrumentation() {
         check(listOf(nativeProducerProfile, nativeCorpusCase, nativeImmediateCase).count { it != null } <= 1) {
             "Select one native producer fixture family"
         }
-        check(!(appFaultsPath || sourcePartBoundaryPath || intakeBudgetPath || signingFaultPermissionPath || signingFaultsPath) || listOf(
+        check(!(appFaultsPath || sourcePartBoundaryPath || intakeBudgetPath || byteBoundaryPath || signingFaultPermissionPath || signingFaultsPath) || listOf(
             nativeProducerProfile, nativeCorpusCase, nativeImmediateCase,
             creationFilesystemNonce,
         ).all { it == null }) { "Fault lanes do not accept another fixture selector" }
         val requestedProfile = arguments?.getString("profile")
         val requestedImmediateNoteCount = arguments?.getString("immediateNoteCount")
-        check(!(appFaultsPath || sourcePartBoundaryPath || intakeBudgetPath || signingFaultPermissionPath || signingFaultsPath) || (
+        check(!(appFaultsPath || sourcePartBoundaryPath || intakeBudgetPath || byteBoundaryPath || signingFaultPermissionPath || signingFaultsPath) || (
             requestedProfile == null && requestedImmediateNoteCount == null &&
                 arguments?.getString("namespace") == null
         )) { "Fault lanes do not accept profile or namespace inputs" }
@@ -164,6 +166,10 @@ class RecoveryInstrumentation : Instrumentation() {
             }
             if (appFaultsPath) {
                 runAppFaults(report)
+                return
+            }
+            if (byteBoundaryPath) {
+                runByteBoundaries(report)
                 return
             }
             if (intakeBudgetPath) {
@@ -437,6 +443,7 @@ class RecoveryInstrumentation : Instrumentation() {
         signingFaultScenario: SigningFaultScenario? = null,
         sourcePartBoundaryScenario: SourcePartBoundaryScenario? = null,
         intakeBudgetScenario: String? = null,
+        byteBoundaryScenario: String? = null,
     ) =
         Intent(targetContext, E2EMainActivity::class.java)
         .putExtra("sealMultipleRecipient", multipleRecipient)
@@ -447,6 +454,7 @@ class RecoveryInstrumentation : Instrumentation() {
         .putExtra("sealAppFaultScenario", appFaultScenario?.wireName)
         .putExtra("sealSourcePartBoundaryScenario", sourcePartBoundaryScenario?.wireName)
         .putExtra("sealIntakeBudgetScenario", intakeBudgetScenario)
+        .putExtra("sealByteBoundaryScenario", byteBoundaryScenario)
         .putExtra("sealSigningFaultScenario", signingFaultScenario?.wireName)
 
     private fun runAppFaults(report: Bundle) {
@@ -604,6 +612,92 @@ class RecoveryInstrumentation : Instrumentation() {
             .put("callbackKind", "native_camera_frame")
             .put("cases", cases)
         report.putString("appFaultEvidence", evidence.toString())
+        finish(Activity.RESULT_OK, report)
+    }
+
+    private fun runByteBoundaries(report: Bundle) {
+        check(targetContext.packageName == "com.chainapsis.seal.e2e")
+        val root = targetContext.noBackupFilesDir.toPath().resolve("e2e-recovery")
+        Files.deleteIfExists(root.resolve("vault/vault.bin"))
+        Files.deleteIfExists(root.resolve("vault/vault.expected"))
+        Files.deleteIfExists(root.resolve("key-marker"))
+        val manifestBytes = E2EByteBoundaryInput.read(targetContext.assets, "manifest.json", 16 * 1024)
+        val manifest = JSONObject(manifestBytes.toString(Charsets.UTF_8))
+        check(manifest.getString("schema") == "seal.byte-boundary-fixtures.v1")
+        var activity = startActivitySync(fixtureIntent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as E2EMainActivity
+        currentActivity = activity
+        waitForIdleSync()
+        stage = "byte boundary public fixture restoration"
+        verifyAppNavigation(activity)
+        enterAndConfirm(activity)
+        click(activity, "Protect vault")
+        allow(activity)
+        awaitSharedSpendHome(expectedHeading = "Connect your wallet app")
+        val evidenceCases = org.json.JSONArray()
+        val handles = mutableSetOf<String>()
+        E2EByteBoundaryInput.sequence.forEach { id ->
+            mainNow { activity.finish() }
+            await { activity.isDestroyed }
+            activity = startActivitySync(
+                fixtureIntent(byteBoundaryScenario = id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            ) as E2EMainActivity
+            currentActivity = activity
+            waitForIdleSync()
+            awaitSharedSpendHome()
+            val input = checkNotNull(activity.byteBoundaryInput)
+            E2EVaultKeys.protectedReads.set(0)
+            mainNow { activity.testAuth.resetEvidence(); activity.appFaultCounters.reset() }
+            stage = "byte boundary $id scan"
+            scrollFlutterToTop()
+            clickFlutter("Scan request")
+            var reviewMatched = false
+            if (input.reviews) {
+                await { activity.testAuth.dialog?.isShowing == true }
+                allow(activity)
+                awaitFlutter("Review migration")
+                val expectedReview = checkNotNull(input.expectedReview)
+                val packet = checkNotNull(activity.sharedSpendReviewPacket)
+                check(packet.size == SharedSpendBinding.BYTES + expectedReview.size)
+                reviewMatched = packet.copyOfRange(SharedSpendBinding.BYTES, packet.size).contentEquals(expectedReview)
+                check(reviewMatched)
+                packet.fill(0)
+                activity.sharedSpendReviewPacket = null
+                check(uiAutomation.performGlobalAction(
+                    android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK,
+                ))
+                awaitSharedSpendHome()
+            } else {
+                awaitFlutter(if (input.expected.getString("expectedTerminal") == "resource_limit")
+                    "This request exceeds the supported limits. Return to Vizor to prepare a new request."
+                    else "The request could not be verified. Try scanning again.")
+            }
+            awaitAppFaultRetired(activity)
+            val runtime = activity.appFaultRuntimeDiagnostic()
+            check(runtime.getInt("requestOwnersAfter") == 0 && runtime.getInt("cameraOwnersAfter") == 0)
+            check(runtime.getInt("cameraStarts") == 1 && runtime.getInt("cameraStops") == 1)
+            check(runtime.getInt("deliveredFrames") == input.attempts)
+            check(runtime.getInt("reviewProtectedReads") == if (input.reviews) 1 else 0)
+            check(runtime.getInt("reviewNativeCalls") == if (input.reviews) 1 else 0)
+            check(runtime.getInt("signProtectedReads") == 0 && runtime.getInt("finishCalls") == 0)
+            check(runtime.getInt("renderCalls") == 0 && !runtime.getBoolean("responseRetained"))
+            check(!runtime.getBoolean("frameRetained") && !runtime.getBoolean("cleanupFault"))
+            check(activity.testAuth.snapshot().length() == if (input.reviews) 2 else 0)
+            val capture = checkNotNull(activity.byteBoundaryCapture).snapshot()
+            check(handles.add(capture.getString("ownerHandle")))
+            evidenceCases.put(capture.put("runtime", runtime)
+                .put("errorCopyObserved", !input.reviews)
+                .put("reviewMatchedExpected", reviewMatched)
+                .put("expectedReviewSha256", input.expected.opt("expectedReviewSha256"))
+                .put("authenticationEvents", activity.testAuth.snapshot().length()))
+            input.expectedReview?.fill(0)
+        }
+        check(handles.size == 7)
+        report.putString("byteBoundaryEvidence", JSONObject()
+            .put("schema", "seal.android-byte-boundaries.v1")
+            .put("syntheticCustodyOnly", true).put("decodedFramesInjected", true)
+            .put("sourceRequestSha256", manifest.getString("sourceRequestSha256"))
+            .put("fixtureManifestSha256", sha256(manifestBytes))
+            .put("cases", evidenceCases).toString())
         finish(Activity.RESULT_OK, report)
     }
 

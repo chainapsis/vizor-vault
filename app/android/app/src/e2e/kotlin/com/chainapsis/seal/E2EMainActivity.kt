@@ -453,8 +453,12 @@ class E2EMainActivity : MainActivity() {
         intent.getStringExtra("sealIntakeBudgetScenario")?.let { E2EIntakeBudgetInput.parse(assets, it) }
     }
     internal val intakeBudgetCapture by lazy { intakeBudgetInput?.let(::E2EIntakeBudgetCapture) }
+    internal val byteBoundaryInput by lazy {
+        intent.getStringExtra("sealByteBoundaryScenario")?.let { E2EByteBoundaryInput.parse(assets, it) }
+    }
+    internal val byteBoundaryCapture by lazy { byteBoundaryInput?.let(::E2EByteBoundaryCapture) }
     internal val hasBoundaryDiagnostics get() =
-        appFaultScenario != null || sourcePartBoundaryScenario != null || intakeBudgetInput != null
+        appFaultScenario != null || sourcePartBoundaryScenario != null || intakeBudgetInput != null || byteBoundaryInput != null
     internal val signingFaultScenario by lazy {
         SigningFaultScenario.parse(intent.getStringExtra("sealSigningFaultScenario"))
     }

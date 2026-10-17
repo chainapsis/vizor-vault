@@ -17,6 +17,11 @@ val intakeBudgetE2e = providers.gradleProperty("sealIntakeBudgetE2e")
 require(!intakeBudgetE2e.get() || nativeE2e.get()) {
     "Intake-budget instrumentation requires the isolated native E2E source set."
 }
+val byteBoundaryE2e = providers.gradleProperty("sealByteBoundaryE2e")
+    .map { it.toBooleanStrict() }.orElse(false)
+require(!byteBoundaryE2e.get() || nativeE2e.get()) {
+    "Byte-boundary instrumentation requires the isolated native E2E source set."
+}
 val creationModeE2e = providers.gradleProperty("sealCreationModeE2e")
     .map { it.toBooleanStrict() }.orElse(false)
 require(!creationModeE2e.get() || nativeE2e.get()) {
@@ -493,6 +498,32 @@ if (intakeBudgetE2e.get()) {
     }
     androidComponents.onVariants(androidComponents.selector().withBuildType("e2e")) { variant ->
         variant.sources.assets?.addGeneratedSourceDirectory(generateIntakeBudgetAssets, GenerateIntakeBudgetAssets::output)
+    }
+}
+
+abstract class GenerateByteBoundaryAssets : DefaultTask() {
+    @get:OutputDirectory abstract val output: DirectoryProperty
+    @get:Inject abstract val exec: ExecOperations
+    @get:Inject abstract val files: FileSystemOperations
+    @TaskAction fun generate() {
+        val outputRoot = output.get().asFile
+        files.delete { delete(outputRoot) }
+        check(outputRoot.mkdirs())
+        exec.exec {
+            workingDir = project.rootProject.file("../..")
+            commandLine("cargo", "run", "--locked", "-p", "seal-test-host", "--",
+                "byte-boundary-fixtures", outputRoot.resolve("byte-boundaries").absolutePath)
+        }
+    }
+}
+if (byteBoundaryE2e.get()) {
+    val generateByteBoundaryAssets by tasks.registering(GenerateByteBoundaryAssets::class) {
+        inputs.files(rootProject.file("../../crates/seal-test-host/src/byte_boundary_fixture.rs"))
+        output.set(layout.buildDirectory.dir("generated/byteBoundaryAssets"))
+        outputs.upToDateWhen { false }
+    }
+    androidComponents.onVariants(androidComponents.selector().withBuildType("e2e")) { variant ->
+        variant.sources.assets?.addGeneratedSourceDirectory(generateByteBoundaryAssets, GenerateByteBoundaryAssets::output)
     }
 }
 

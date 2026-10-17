@@ -111,7 +111,7 @@ class AndroidSourcePartTests(unittest.TestCase):
         self.assertNotIn("NativeBridge.call(payload)", view)
         self.assertIn("val boundaryErrorCaptured = response?.let", view)
         self.assertIn("if (!boundaryErrorCaptured) recordResponse", view)
-        self.assertIn("if (activity.intakeBudgetInput == null) captures.response", view)
+        self.assertIn("if (activity.intakeBudgetInput == null && activity.byteBoundaryInput == null) captures.response", view)
         self.assertIn("sourcePartBoundaryScenario", activity)
         self.assertIn('lane == "source-part-boundary"', instrumentation)
         self.assertIn('response.getInt("uniqueFragments") == 0', instrumentation)
