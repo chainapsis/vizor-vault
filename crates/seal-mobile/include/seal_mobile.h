@@ -302,6 +302,10 @@ uint32_t seal_passphrase_context_submit(SealNativeToken context,
 uint32_t seal_vault_passphrase_context_prepare(SealNativeToken context,
     const uint8_t *payload, size_t len);
 uint32_t seal_passphrase_context_commit(SealNativeToken context);
+/* Cancel only a pending open; preserve any current base-wallet request.
+ * Close is global lock/background cleanup: revoke the selected hidden context
+ * (or pending open), cancel the current request, then drain authorization and
+ * viewing claims before close_commit reports success. */
 uint32_t seal_passphrase_context_cancel(SealNativeToken context);
 SealPassphraseContextCloseResult seal_passphrase_context_close_begin(void);
 uint32_t seal_passphrase_context_close_commit(SealNativeToken close);

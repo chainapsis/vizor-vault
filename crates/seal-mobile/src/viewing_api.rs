@@ -102,7 +102,20 @@ struct ActiveHiddenContext {
 struct ClosingHiddenContext {
     token: Zeroizing<[u8; HANDLE_BYTES]>,
     authorization: Option<Arc<HiddenAuthorization>>,
+    identity: Option<Arc<VaultProcessViewingIdentity>>,
     kind: ClosingKind,
+}
+
+impl ClosingHiddenContext {
+    fn has_claims(&self) -> bool {
+        self.authorization
+            .as_ref()
+            .is_some_and(|value| Arc::strong_count(value) != 1)
+            || self
+                .identity
+                .as_ref()
+                .is_some_and(|value| Arc::strong_count(value) != 1)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -204,6 +217,7 @@ fn expire_hidden(owner: &mut ViewingOwner, now: Instant) -> bool {
             owner.closing_hidden = Some(ClosingHiddenContext {
                 token: pending.token,
                 authorization: pending.authorization,
+                identity: pending.staged,
                 kind: ClosingKind::ContextCancel,
             });
         }
@@ -763,6 +777,15 @@ pub extern "C" fn seal_passphrase_context_commit(context: SealNativeToken) -> Se
         if pending.authorization.is_none() || pending.staged.is_none() {
             return Err(SealNativeStatus::Pending);
         }
+        // Each prepare claim spans its protected material and derived seed.
+        // Ready cannot be published until every prepare caller has retired.
+        if pending
+            .authorization
+            .as_ref()
+            .is_some_and(|authorization| Arc::strong_count(authorization) != 1)
+        {
+            return Err(SealNativeStatus::Pending);
+        }
         if owner.base_export_claims != 0 {
             return Err(SealNativeStatus::Pending);
         }
@@ -802,11 +825,7 @@ pub extern "C" fn seal_passphrase_context_cancel(context: SealNativeToken) -> Se
             if closing.kind != ClosingKind::ContextCancel || *closing.token != context.bytes {
                 return Err(SealNativeStatus::InvalidHandle);
             }
-            if closing
-                .authorization
-                .as_ref()
-                .is_some_and(|value| Arc::strong_count(value) != 1)
-            {
+            if closing.has_claims() {
                 return Err(SealNativeStatus::Pending);
             }
             owner.closing_hidden = None;
@@ -826,6 +845,7 @@ pub extern "C" fn seal_passphrase_context_cancel(context: SealNativeToken) -> Se
                     owner.closing_hidden = Some(ClosingHiddenContext {
                         token: pending.token,
                         authorization: pending.authorization,
+                        identity: pending.staged,
                         kind: ClosingKind::ContextCancel,
                     });
                     Err(SealNativeStatus::Pending)
@@ -858,11 +878,16 @@ pub extern "C" fn seal_passphrase_context_close_begin() -> SealPassphraseContext
             session.state = SessionState::Idle;
             return Ok(SealNativeToken { bytes: token });
         }
-        let (token, authorization, selected_changed) =
+        let (token, authorization, identity, selected_changed) =
             if let Some(active) = owner.active_hidden.take() {
-                (active.token, Some(active.authorization), true)
+                (
+                    active.token,
+                    Some(active.authorization),
+                    Some(active.identity),
+                    true,
+                )
             } else if let Some(pending) = owner.pending_hidden.take() {
-                (pending.token, pending.authorization, false)
+                (pending.token, pending.authorization, pending.staged, false)
             } else {
                 return Err(SealNativeStatus::ViewingStale);
             };
@@ -874,6 +899,7 @@ pub extern "C" fn seal_passphrase_context_close_begin() -> SealPassphraseContext
         owner.closing_hidden = Some(ClosingHiddenContext {
             token,
             authorization,
+            identity,
             kind: ClosingKind::ContextClose,
         });
         Ok(SealNativeToken {
@@ -907,11 +933,7 @@ pub extern "C" fn seal_passphrase_context_close_commit(close: SealNativeToken) -
         if closing.kind != ClosingKind::ContextClose {
             return Err(SealNativeStatus::ViewingStale);
         }
-        if closing
-            .authorization
-            .as_ref()
-            .is_some_and(|value| Arc::strong_count(value) != 1)
-        {
+        if closing.has_claims() {
             return Err(SealNativeStatus::Pending);
         }
         owner.closing_hidden = None;
@@ -941,6 +963,7 @@ pub extern "C" fn seal_viewing_invalidate() -> SealNativeStatus {
             owner.closing_hidden = Some(ClosingHiddenContext {
                 token: Zeroizing::new([0; HANDLE_BYTES]),
                 authorization: pending.authorization,
+                identity: pending.staged,
                 kind: ClosingKind::FullInvalidation,
             });
         }
@@ -948,6 +971,7 @@ pub extern "C" fn seal_viewing_invalidate() -> SealNativeStatus {
             owner.closing_hidden = Some(ClosingHiddenContext {
                 token: Zeroizing::new([0; HANDLE_BYTES]),
                 authorization: Some(active.authorization),
+                identity: Some(active.identity),
                 kind: ClosingKind::FullInvalidation,
             });
         }
@@ -960,12 +984,11 @@ pub extern "C" fn seal_viewing_invalidate() -> SealNativeStatus {
         }
         let mut session = session.lock().map_err(|_| SealNativeStatus::Internal)?;
         session.state = SessionState::Idle;
-        if owner.closing_hidden.as_ref().is_some_and(|closing| {
-            closing
-                .authorization
-                .as_ref()
-                .is_some_and(|value| Arc::strong_count(value) != 1)
-        }) {
+        if owner
+            .closing_hidden
+            .as_ref()
+            .is_some_and(ClosingHiddenContext::has_claims)
+        {
             return Ok(SealNativeStatus::Pending);
         }
         owner.closing_hidden = None;
@@ -1340,6 +1363,145 @@ mod tests {
     }
 
     #[test]
+    fn hidden_ready_waits_for_every_prepare_claim_to_retire() {
+        let _guard = crate::global_c_abi_test_guard();
+        let payload = payload();
+        crate::install_viewing_for_test(payload.as_slice());
+        let base = snapshot().unwrap();
+        assert_ne!(base.generation, 0);
+        let begun = seal_passphrase_context_begin();
+        assert_eq!(begun.status, SealNativeStatus::Ok);
+        assert_eq!(
+            submit(begun.context, b"hidden", b"hidden"),
+            SealNativeStatus::Ok
+        );
+        // Model a second accepted prepare holding its claim outside the lock.
+        // This is deterministic state/Arc coverage, not a thread-barrier test.
+        let second_prepare_claim = {
+            let owner = owner().lock().unwrap();
+            Arc::clone(
+                owner
+                    .pending_hidden
+                    .as_ref()
+                    .unwrap()
+                    .authorization
+                    .as_ref()
+                    .unwrap(),
+            )
+        };
+        assert_eq!(
+            unsafe {
+                seal_vault_passphrase_context_prepare(
+                    begun.context,
+                    payload.as_ptr(),
+                    payload.len(),
+                )
+            },
+            SealNativeStatus::Ok
+        );
+        assert_eq!(
+            seal_passphrase_context_commit(begun.context),
+            SealNativeStatus::Pending
+        );
+        let still_base = snapshot().unwrap();
+        assert_eq!(still_base.generation, base.generation);
+        assert!(still_base.identity.matches(&base.identity));
+        {
+            let owner = owner().lock().unwrap();
+            let pending = owner.pending_hidden.as_ref().unwrap();
+            assert_eq!(*pending.token, begun.context.bytes);
+            assert!(pending.staged.is_some());
+        }
+        drop(second_prepare_claim);
+        assert_eq!(
+            seal_passphrase_context_commit(begun.context),
+            SealNativeStatus::Ok
+        );
+        let ready = snapshot().unwrap();
+        assert_ne!(ready.generation, base.generation);
+        assert!(!ready.identity.matches(&base.identity));
+        assert_eq!(seal_passphrase_context_status().kind, 2);
+        drop(ready);
+        let close = seal_passphrase_context_close_begin();
+        assert_eq!(close.status, SealNativeStatus::Ok);
+        assert_eq!(
+            seal_passphrase_context_close_commit(close.close),
+            SealNativeStatus::Ok
+        );
+    }
+
+    #[test]
+    fn ordinary_hidden_snapshot_must_drain_before_close_or_invalidation() {
+        let _guard = crate::global_c_abi_test_guard();
+        let payload = payload();
+        crate::install_viewing_for_test(payload.as_slice());
+        let base = snapshot().unwrap();
+        open_hidden(payload.as_slice(), b"hidden", b"hidden");
+        let held_snapshot = snapshot().unwrap();
+        assert_ne!(held_snapshot.generation, 0);
+        let close = seal_passphrase_context_close_begin();
+        assert_eq!(close.status, SealNativeStatus::Ok);
+        assert!(snapshot().unwrap().identity.matches(&base.identity));
+        assert!(
+            !with_publication_fence(held_snapshot.generation, |_owner, current| current).unwrap()
+        );
+        assert_eq!(
+            seal_passphrase_context_close_commit(close.close),
+            SealNativeStatus::Pending
+        );
+        drop(held_snapshot);
+        assert_eq!(
+            seal_passphrase_context_close_commit(close.close),
+            SealNativeStatus::Ok
+        );
+
+        open_hidden(payload.as_slice(), b"hidden", b"hidden");
+        let held_snapshot = snapshot().unwrap();
+        assert_eq!(seal_viewing_invalidate(), SealNativeStatus::Pending);
+        assert_eq!(seal_viewing_status(), SealNativeStatus::ViewingUnavailable);
+        assert!(
+            !with_publication_fence(held_snapshot.generation, |_owner, current| current).unwrap()
+        );
+        drop(held_snapshot);
+        assert_eq!(seal_viewing_invalidate(), SealNativeStatus::Ok);
+    }
+
+    #[test]
+    fn pending_cancel_preserves_base_request_but_global_close_cancels_it() {
+        let _guard = crate::global_c_abi_test_guard();
+        let payload = payload();
+        crate::install_viewing_for_test(payload.as_slice());
+        let pending = seal_passphrase_context_begin();
+        assert_eq!(pending.status, SealNativeStatus::Ok);
+        let address = crate::seal_address_scan_begin();
+        assert_eq!(address.status, SealNativeStatus::Ok);
+        assert_eq!(
+            seal_passphrase_context_cancel(pending.context),
+            SealNativeStatus::Ok
+        );
+        assert_eq!(
+            crate::seal_native_cancel_handle(address.handle),
+            SealNativeStatus::Ok
+        );
+
+        let pending = seal_passphrase_context_begin();
+        assert_eq!(pending.status, SealNativeStatus::Ok);
+        let address = crate::seal_address_scan_begin();
+        assert_eq!(address.status, SealNativeStatus::Ok);
+        let close = seal_passphrase_context_close_begin();
+        assert_eq!(close.status, SealNativeStatus::Ok);
+        assert_eq!(
+            crate::seal_native_cancel_handle(address.handle),
+            SealNativeStatus::InvalidHandle
+        );
+        assert_eq!(
+            seal_passphrase_context_close_commit(close.close),
+            SealNativeStatus::Ok
+        );
+        assert_eq!(seal_viewing_status(), SealNativeStatus::Ok);
+    }
+
+    #[test]
     fn base_request_may_start_while_opening_but_hidden_commit_keeps_its_token() {
         let _guard = crate::global_c_abi_test_guard();
         let payload = payload();
@@ -1564,6 +1726,11 @@ mod tests {
         );
         assert!(!with_publication_fence(hidden.generation, |_owner, current| current).unwrap());
         drop(claim);
+        assert_eq!(
+            seal_passphrase_context_close_commit(closing.close),
+            SealNativeStatus::Pending
+        );
+        drop(hidden);
         assert_eq!(
             seal_passphrase_context_close_commit(closing.close),
             SealNativeStatus::Ok
