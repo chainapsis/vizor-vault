@@ -3109,9 +3109,11 @@ class RecoveryInstrumentation : Instrumentation() {
             Files.createDirectory(path); reject(); Files.delete(path)
             android.system.Os.mkfifo(path.toString(), 0x180); reject()
         } finally {
-            Files.deleteIfExists(alias)
-            Files.deleteIfExists(path)
-            Files.delete(directory)
+            // Failed publication conservatively retains its temporary. Remove
+            // only this test-owned directory after the storage assertions.
+            Files.walk(directory).use { entries ->
+                entries.sorted(java.util.Comparator.reverseOrder()).forEach { Files.delete(it) }
+            }
         }
     }
 
