@@ -394,6 +394,17 @@ private final class FaultVaultSessions: IOSVaultNativeSessions {
   var pairingExportOverride: (() -> SealNativeFinishResult)?
   var pairingExportBeginOverride: (() -> SealNativeLeaseResult)?
   var pairingRenderOverride: (() -> SealNativeDisplayResult)?
+  var passphraseBegins = 0
+  var passphraseSubmits = 0
+  var passphraseSubmitOverride: (() -> UInt32)?
+  var passphrasePrepares = 0
+  var passphraseCommits = 0
+  var passphraseCancels = 0
+  var passphraseCancelOverride: ((SealNativeToken) -> UInt32)?
+  var passphraseCloseBegins = 0
+  var passphraseCloseCommits = 0
+  var passphraseCloseCommitOverride: ((SealNativeToken) -> UInt32)?
+  var passphraseStatusOverride: (() -> SealPassphraseContextStateResult)?
   func finish(_ lease: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> SealNativeFinishResult {
     finishOverride?() ?? seal_native_finish(lease, protected.baseAddress, protected.count)
   }
@@ -437,6 +448,44 @@ private final class FaultVaultSessions: IOSVaultNativeSessions {
       ?? seal_vault_render_pairing_context(pairing.baseAddress, pairing.count)
     afterPairingRender?()
     return result
+  }
+  func beginPassphraseContext() -> SealPassphraseContextBeginResult {
+    passphraseBegins += 1
+    return seal_passphrase_context_begin()
+  }
+  func submitPassphraseContext(
+    _ context: SealNativeToken, _ first: UnsafeBufferPointer<UInt8>,
+    _ confirmation: UnsafeBufferPointer<UInt8>
+  ) -> UInt32 {
+    passphraseSubmits += 1
+    if let passphraseSubmitOverride { return passphraseSubmitOverride() }
+    return seal_passphrase_context_submit(
+      context, first.baseAddress, first.count, confirmation.baseAddress, confirmation.count)
+  }
+  func preparePassphraseContext(
+    _ context: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>
+  ) -> UInt32 {
+    passphrasePrepares += 1
+    return seal_vault_passphrase_context_prepare(context, protected.baseAddress, protected.count)
+  }
+  func commitPassphraseContext(_ context: SealNativeToken) -> UInt32 {
+    passphraseCommits += 1
+    return seal_passphrase_context_commit(context)
+  }
+  func cancelPassphraseContext(_ context: SealNativeToken) -> UInt32 {
+    passphraseCancels += 1
+    return passphraseCancelOverride?(context) ?? seal_passphrase_context_cancel(context)
+  }
+  func beginPassphraseContextClose() -> SealPassphraseContextCloseResult {
+    passphraseCloseBegins += 1
+    return seal_passphrase_context_close_begin()
+  }
+  func commitPassphraseContextClose(_ close: SealNativeToken) -> UInt32 {
+    passphraseCloseCommits += 1
+    return passphraseCloseCommitOverride?(close) ?? seal_passphrase_context_close_commit(close)
+  }
+  func passphraseContextStatus() -> SealPassphraseContextStateResult {
+    passphraseStatusOverride?() ?? seal_passphrase_context_status()
   }
   func begin(_ binding: SealNativeBinding) -> SealNativeLeaseResult {
     begins += 1
@@ -2033,6 +2082,501 @@ final class VaultTests: XCTestCase {
     let done = expectation(description: "exact phrase cleanup and worker drain")
     onMain { coordinator.closePhrase(id: id) { XCTAssertEqual($0.failure, expected); done.fulfill() } }
     wait(for: [done], timeout: 8)
+  }
+
+  private func beginPassphrase(
+    _ coordinator: IOSVaultCoordinator, id: String = "passphrase",
+    deadline: TimeInterval = IOSMonotonicClock.now() + 120,
+    terminal: @escaping (Result<Void, IOSVaultFailure>) -> Void
+  ) {
+    onMain {
+      XCTAssertNil(coordinator.beginPassphrase(
+        id: id, deadline: deadline, completion: terminal))
+    }
+  }
+
+  private func submitPassphrase(
+    _ coordinator: IOSVaultCoordinator, first: String, confirmation: String,
+    id: String = "passphrase", completion: @escaping (Result<Void, IOSVaultFailure>) -> Void
+  ) {
+    let firstBytes = IOSPassphraseUTF8(first)!, confirmationBytes = IOSPassphraseUTF8(confirmation)!
+    onMain {
+      coordinator.submitPassphrase(
+        id: id, first: firstBytes, confirmation: confirmationBytes, completion: completion)
+    }
+    firstBytes.close(); confirmationBytes.close()
+  }
+
+  func testPassphraseOpenUsesOneFreshReadAndGlobalCloseRestoresBase() {
+    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
+    onMain { coordinator.didBecomeActive() }; create(coordinator)
+    let baselineReads = keychain.readPolicies.count
+    let opened = expectation(description: "selected passphrase context opens")
+    beginPassphrase(coordinator) { result in XCTAssertNil(result.failure); opened.fulfill() }
+    submitPassphrase(coordinator, first: "秘密 e\u{301}", confirmation: "秘密 é") { result in
+      XCTFail("successful submit has no attempt-level terminal callback: \(result)")
+    }
+    wait(for: [opened], timeout: 8)
+    onMain { XCTAssertEqual(coordinator.passphraseContextKind(), .passphrase) }
+    XCTAssertEqual(keychain.readPolicies.count - baselineReads, 1)
+    XCTAssertEqual(sessions.passphraseBegins, 1)
+    XCTAssertEqual(sessions.passphraseSubmits, 1)
+    XCTAssertEqual(sessions.passphrasePrepares, 1)
+    XCTAssertEqual(sessions.passphraseCommits, 1)
+    let closed = expectation(description: "selected context drains")
+    onMain { coordinator.closePassphraseContext { result in
+      XCTAssertEqual(try? result.get(), true); closed.fulfill()
+    } }
+    wait(for: [closed], timeout: 8)
+    onMain { XCTAssertEqual(coordinator.passphraseContextKind(), .base) }
+    XCTAssertEqual(sessions.passphraseCloseBegins, 1)
+    XCTAssertEqual(sessions.passphraseCloseCommits, 1)
+  }
+
+  func testPassphrasePendingStatusNeverPublishesBaseOrPassphrase() {
+    let sessions = FaultVaultSessions()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
+      sessions: sessions)
+    sessions.passphraseStatusOverride = {
+      SealPassphraseContextStateResult(status: 4, kind: 1)
+    }
+    onMain { XCTAssertEqual(coordinator.passphraseContextKind(), .unavailable) }
+  }
+
+  func testPassphraseGlobalCloseUsesCurrentSelectionAndStalePendingCancelCannotCloseReplacement() {
+    let sessions = FaultVaultSessions()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
+      sessions: sessions)
+    onMain { coordinator.didBecomeActive() }; create(coordinator)
+    let opened = expectation(description: "first selection opens")
+    beginPassphrase(coordinator, id: "open-a") { result in
+      XCTAssertNil(result.failure); opened.fulfill()
+    }
+    submitPassphrase(coordinator, first: "same", confirmation: "same", id: "open-a") { _ in }
+    wait(for: [opened], timeout: 8)
+    let globallyClosed = expectation(description: "fresh close correlation closes current selection")
+    onMain { coordinator.closePassphraseContext { result in
+      XCTAssertEqual(try? result.get(), true); globallyClosed.fulfill()
+    } }
+    wait(for: [globallyClosed], timeout: 8)
+    onMain { XCTAssertEqual(coordinator.passphraseContextKind(), .base) }
+
+    let replacementCancelled = expectation(description: "replacement eventually cancelled")
+    beginPassphrase(coordinator, id: "open-b") { result in
+      XCTAssertEqual(result.failure, .cancelled); replacementCancelled.fulfill()
+    }
+    onMain {
+      coordinator.cancelPassphrase(id: "open-a") { result in
+        XCTAssertEqual(try? result.get(), false)
+      }
+      XCTAssertTrue(coordinator.isBusy)
+      coordinator.cancelPassphrase(id: "open-b") { result in
+        XCTAssertEqual(try? result.get(), true)
+      }
+    }
+    wait(for: [replacementCancelled], timeout: 8)
+    XCTAssertFalse(coordinator.isBusy)
+  }
+
+  func testPassphraseCloseKeepsExactTokenAndSelectionUntilPendingClaimsDrain() {
+    let sessions = FaultVaultSessions()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
+      sessions: sessions)
+    onMain { coordinator.didBecomeActive() }; create(coordinator)
+    let opened = expectation(description: "selection opens before bounded close")
+    beginPassphrase(coordinator) { result in XCTAssertNil(result.failure); opened.fulfill() }
+    submitPassphrase(coordinator, first: "same", confirmation: "same") { _ in }
+    wait(for: [opened], timeout: 8)
+
+    let terminalAttempt = expectation(description: "close reaches terminal attempt")
+    let allowTerminal = DispatchSemaphore(value: 0)
+    sessions.passphraseCloseCommitOverride = { token in
+      if sessions.passphraseCloseCommits < 3 { return 4 }
+      terminalAttempt.fulfill()
+      _ = allowTerminal.wait(timeout: .now() + 8)
+      return seal_passphrase_context_close_commit(token)
+    }
+    let closed = expectation(description: "close publishes only after terminal result")
+    var callbacks = 0
+    onMain {
+      coordinator.closePassphraseContext { result in
+        callbacks += 1
+        XCTAssertEqual(try? result.get(), true)
+        closed.fulfill()
+      }
+    }
+    wait(for: [terminalAttempt], timeout: 8)
+    XCTAssertEqual(callbacks, 0)
+    XCTAssertTrue(coordinator.isBusy)
+    XCTAssertEqual(sessions.passphraseCloseBegins, 1)
+    XCTAssertEqual(sessions.passphraseCloseCommits, 3)
+    allowTerminal.signal()
+    wait(for: [closed], timeout: 8)
+    onMain { XCTAssertEqual(coordinator.passphraseContextKind(), .base) }
+    XCTAssertEqual(callbacks, 1)
+    XCTAssertFalse(coordinator.isBusy)
+  }
+
+  func testPassphraseMismatchNeverReadsCustodyAndExactCancelDrainsToken() {
+    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
+    onMain { coordinator.didBecomeActive() }; create(coordinator)
+    let baselineReads = keychain.readPolicies.count
+    let terminal = expectation(description: "pending owner cancellation")
+    beginPassphrase(coordinator) { result in
+      XCTAssertEqual(result.failure, .cancelled); terminal.fulfill()
+    }
+    let mismatch = expectation(description: "Rust decides mismatch")
+    submitPassphrase(coordinator, first: "first", confirmation: "second") { result in
+      XCTAssertEqual(result.failure, .passphraseMismatch); mismatch.fulfill()
+    }
+    wait(for: [mismatch], timeout: 8)
+    XCTAssertEqual(keychain.readPolicies.count, baselineReads)
+    let drained = expectation(description: "exact pending token drain")
+    onMain { coordinator.cancelPassphrase(id: "passphrase") { result in
+      XCTAssertEqual(try? result.get(), true); drained.fulfill()
+    } }
+    wait(for: [terminal, drained], timeout: 8)
+    XCTAssertEqual(sessions.passphraseCancels, 1)
+    XCTAssertFalse(coordinator.isBusy)
+  }
+
+  func testPassphraseCancelKeepsExactTokenAcrossExpiredAndPendingUntilTerminalDrain() {
+    let sessions = FaultVaultSessions()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
+      sessions: sessions)
+    onMain { coordinator.didBecomeActive() }; create(coordinator)
+    let terminal = expectation(description: "pending passphrase retires after exact drain")
+    beginPassphrase(coordinator) { result in
+      XCTAssertEqual(result.failure, .cancelled); terminal.fulfill()
+    }
+    var exactToken: SealNativeToken?
+    let statuses: [UInt32] = [5, 4, 0]
+    sessions.passphraseCancelOverride = { token in
+      if let exactToken {
+        XCTAssertEqual(withUnsafeBytes(of: token) { Array($0) },
+                       withUnsafeBytes(of: exactToken) { Array($0) })
+      } else {
+        exactToken = token
+      }
+      return statuses[sessions.passphraseCancels - 1]
+    }
+    let drained = expectation(description: "expired claim remains owned until terminal cancel")
+    onMain { coordinator.cancelPassphrase(id: "passphrase") { result in
+      XCTAssertEqual(try? result.get(), true); drained.fulfill()
+    } }
+    wait(for: [terminal, drained], timeout: 8)
+    XCTAssertEqual(sessions.passphraseCancels, 3)
+    XCTAssertFalse(coordinator.isBusy)
+    sessions.passphraseCancelOverride = nil
+  }
+
+  func testPassphraseCancelKeepsExactTokenAcrossRepeatedPendingUntilTerminalDrain() {
+    let sessions = FaultVaultSessions()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
+      sessions: sessions)
+    onMain { coordinator.didBecomeActive() }; create(coordinator)
+    let terminal = expectation(description: "pending passphrase retires")
+    beginPassphrase(coordinator) { result in
+      XCTAssertEqual(result.failure, .cancelled); terminal.fulfill()
+    }
+    var exactToken: SealNativeToken?
+    let statuses: [UInt32] = [4, 4, 0]
+    sessions.passphraseCancelOverride = { token in
+      if let exactToken {
+        XCTAssertEqual(withUnsafeBytes(of: token) { Array($0) },
+                       withUnsafeBytes(of: exactToken) { Array($0) })
+      } else {
+        exactToken = token
+      }
+      return statuses[sessions.passphraseCancels - 1]
+    }
+    let drained = expectation(description: "pending claims drain before success")
+    onMain { coordinator.cancelPassphrase(id: "passphrase") { result in
+      XCTAssertEqual(try? result.get(), true); drained.fulfill()
+    } }
+    wait(for: [terminal, drained], timeout: 8)
+    XCTAssertEqual(sessions.passphraseCancels, 3)
+    XCTAssertFalse(coordinator.isBusy)
+    sessions.passphraseCancelOverride = nil
+  }
+
+  func testPassphraseCancelPollingNeverBlocksMainRetirement() {
+    let sessions = FaultVaultSessions()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
+      sessions: sessions)
+    onMain { coordinator.didBecomeActive() }; create(coordinator)
+    let terminal = expectation(description: "pending passphrase retires")
+    beginPassphrase(coordinator) { result in
+      XCTAssertEqual(result.failure, .cancelled); terminal.fulfill()
+    }
+    let workerEntered = expectation(description: "serial cleanup worker owns native cancel")
+    let mainReturned = expectation(description: "main retirement remains responsive")
+    let allowWorker = DispatchSemaphore(value: 0)
+    sessions.passphraseCancelOverride = { _ in
+      if sessions.passphraseCancels == 1 {
+        workerEntered.fulfill()
+        _ = allowWorker.wait(timeout: .now() + 8)
+        return 4
+      }
+      return 0
+    }
+    let drained = expectation(description: "worker publishes terminal cleanup once")
+    var callbacks = 0
+    onMain {
+      coordinator.cancelPassphrase(id: "passphrase") { result in
+        callbacks += 1
+        XCTAssertEqual(try? result.get(), true)
+        drained.fulfill()
+      }
+      mainReturned.fulfill()
+    }
+    wait(for: [mainReturned, workerEntered], timeout: 8)
+    XCTAssertEqual(callbacks, 0)
+    XCTAssertTrue(coordinator.isBusy)
+    allowWorker.signal()
+    wait(for: [terminal, drained], timeout: 8)
+    XCTAssertEqual(sessions.passphraseCancels, 2)
+    XCTAssertEqual(callbacks, 1)
+    XCTAssertFalse(coordinator.isBusy)
+    sessions.passphraseCancelOverride = nil
+  }
+
+  func testPassphraseCredentialDenialRetriesSameTokenAndOriginalDeadline() {
+    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions(), clock = VaultTestClock()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), now: clock.now,
+      sessions: sessions)
+    onMain { coordinator.didBecomeActive() }; create(coordinator, deadline: 400)
+    let opened = expectation(description: "retry opens selected context")
+    beginPassphrase(coordinator, deadline: clock.now() + 120) { result in
+      XCTAssertNil(result.failure); opened.fulfill()
+    }
+    keychain.copyFailure = errSecAuthFailed
+    let denied = expectation(description: "credential denial is retryable")
+    submitPassphrase(coordinator, first: "same", confirmation: "same") { result in
+      XCTAssertEqual(result.failure, .denied); denied.fulfill()
+    }
+    wait(for: [denied], timeout: 8)
+    XCTAssertTrue(coordinator.isBusy)
+    XCTAssertEqual(sessions.passphraseBegins, 1)
+    XCTAssertEqual(sessions.passphraseSubmits, 1)
+    keychain.copyFailure = nil
+    onMain { coordinator.retryPassphraseAuthentication(id: "passphrase") { result in
+      XCTFail("successful retry has no attempt-level terminal callback: \(result)")
+    } }
+    wait(for: [opened], timeout: 8)
+    XCTAssertEqual(keychain.readPolicies.suffix(2).count, 2)
+    XCTAssertEqual(sessions.passphraseBegins, 1)
+    XCTAssertEqual(sessions.passphraseSubmits, 1)
+    XCTAssertEqual(sessions.passphrasePrepares, 1)
+    let closed = expectation(description: "cleanup")
+    onMain { coordinator.closePassphraseContext { _ in closed.fulfill() } }
+    wait(for: [closed], timeout: 8)
+  }
+
+  func testPassphraseOriginalDeadlineExpiresWithoutProtectedReadOrReplacementToken() {
+    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions(), clock = VaultTestClock()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), now: clock.now,
+      sessions: sessions)
+    onMain { coordinator.didBecomeActive() }; create(coordinator, deadline: 400)
+    let terminal = expectation(description: "original token expires")
+    onMain {
+      XCTAssertNil(coordinator.beginPassphrase(id: "passphrase", deadline: 220) { result in
+        XCTAssertEqual(result.failure, .expired); terminal.fulfill()
+      })
+    }
+    clock.set(220)
+    submitPassphrase(coordinator, first: "same", confirmation: "same") { _ in
+      XCTFail("expired owner is terminal")
+    }
+    wait(for: [terminal], timeout: 8)
+    XCTAssertEqual(sessions.passphraseBegins, 1)
+    XCTAssertEqual(sessions.passphraseSubmits, 0)
+    XCTAssertTrue(keychain.readPolicies.isEmpty)
+    XCTAssertEqual(sessions.passphraseCancels, 1)
+  }
+
+  func testPassphraseNativeExpiryRetiresOriginalTokenWithoutProtectedRead() {
+    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
+    onMain { coordinator.didBecomeActive() }; create(coordinator)
+    sessions.passphraseSubmitOverride = { 5 }
+    let terminal = expectation(description: "native deadline retires original token")
+    beginPassphrase(coordinator) { result in
+      XCTAssertEqual(result.failure, .expired); terminal.fulfill()
+    }
+    submitPassphrase(coordinator, first: "same", confirmation: "same") { _ in
+      XCTFail("native expiry is terminal")
+    }
+    wait(for: [terminal], timeout: 8)
+    XCTAssertEqual(sessions.passphraseBegins, 1)
+    XCTAssertEqual(sessions.passphraseSubmits, 1)
+    XCTAssertTrue(keychain.readPolicies.isEmpty)
+    XCTAssertEqual(sessions.passphraseCancels, 1)
+    XCTAssertFalse(coordinator.isBusy)
+  }
+
+  func testPassphraseBackgroundDuringCredentialReadCancelsAndDrainsBeforeReplacement() {
+    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
+    onMain { coordinator.didBecomeActive() }; create(coordinator)
+    let reading = expectation(description: "fresh protected read")
+    let terminal = expectation(description: "late protected result rejected")
+    let drained = expectation(description: "exact pending owner drained")
+    let resume = DispatchSemaphore(value: 0)
+    keychain.onCopy = { reading.fulfill(); _ = resume.wait(timeout: .now() + 8) }
+    beginPassphrase(coordinator) { result in
+      XCTAssertEqual(result.failure, .cancelled); terminal.fulfill()
+    }
+    submitPassphrase(coordinator, first: "same", confirmation: "same") { _ in }
+    wait(for: [reading], timeout: 8)
+    onMain {
+      XCTAssertTrue(coordinator.willResignActive(allowIdleReset: false))
+      coordinator.didEnterBackground(allowIdleReset: false)
+      coordinator.cancelPassphrase(id: "passphrase") { result in
+        XCTAssertEqual(try? result.get(), true)
+        drained.fulfill()
+      }
+      coordinator.didBecomeActive()
+      XCTAssertNotNil(coordinator.beginPassphrase(
+        id: "replacement", deadline: IOSMonotonicClock.now() + 120) { _ in })
+    }
+    resume.signal()
+    wait(for: [terminal, drained], timeout: 8)
+    XCTAssertEqual(sessions.passphrasePrepares, 0)
+    XCTAssertEqual(sessions.passphraseCancels, 1)
+    XCTAssertFalse(coordinator.isBusy)
+  }
+
+  func testPassphraseSelectedContextClosesOnBackgroundAndReturnsToBaseWithoutBootstrap() {
+    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
+    onMain { coordinator.didBecomeActive() }; create(coordinator)
+    let opened = expectation(description: "selected context opens")
+    beginPassphrase(coordinator) { result in XCTAssertNil(result.failure); opened.fulfill() }
+    submitPassphrase(coordinator, first: "same", confirmation: "same") { _ in }
+    wait(for: [opened], timeout: 8)
+    let closed = expectation(description: "background close drain")
+    onMain {
+      coordinator.didEnterBackground(allowIdleReset: false)
+      func observe() {
+        if !coordinator.isBusy && coordinator.passphraseContextKind() == .base { closed.fulfill(); return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.01, execute: observe)
+      }
+      observe()
+    }
+    wait(for: [closed], timeout: 8)
+    XCTAssertEqual(sessions.passphraseCloseBegins, 1)
+    XCTAssertEqual(sessions.passphraseCloseCommits, 1)
+    XCTAssertEqual(keychain.readPolicies.count, 1)
+  }
+
+  func testPassphraseBackgroundCloseUsesNativeOwnerWhenPublicStatusIsUnavailable() {
+    let sessions = FaultVaultSessions()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
+      sessions: sessions)
+    onMain { coordinator.didBecomeActive() }; create(coordinator)
+    let opened = expectation(description: "selection opens before unavailable status")
+    beginPassphrase(coordinator) { result in XCTAssertNil(result.failure); opened.fulfill() }
+    submitPassphrase(coordinator, first: "same", confirmation: "same") { _ in }
+    wait(for: [opened], timeout: 8)
+    sessions.passphraseStatusOverride = {
+      SealPassphraseContextStateResult(status: 14, kind: 0)
+    }
+    let closed = expectation(description: "native owner closes despite unavailable public status")
+    onMain {
+      coordinator.didEnterBackground(allowIdleReset: false)
+      func observe() {
+        if sessions.passphraseCloseCommits > 0, !coordinator.isBusy {
+          closed.fulfill()
+          return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.01, execute: observe)
+      }
+      observe()
+    }
+    wait(for: [closed], timeout: 8)
+    sessions.passphraseStatusOverride = nil
+    onMain { XCTAssertEqual(coordinator.passphraseContextKind(), .base) }
+    XCTAssertEqual(sessions.passphraseCloseBegins, 1)
+    XCTAssertEqual(sessions.passphraseCloseCommits, 1)
+    XCTAssertFalse(coordinator.hasCleanupFault)
+  }
+
+  func testPassphraseOverlayBlocksMarkedTextAndConfiguresSecureFieldsWithoutSubmitting() throws {
+    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
+    onMain { coordinator.didBecomeActive() }; create(coordinator)
+    let baselineReads = keychain.readPolicies.count
+    let shown = expectation(description: "passphrase overlay presented")
+    let done = expectation(description: "passphrase overlay closes")
+    var controller: IOSPassphraseViewController!, window: UIWindow!, previous: UIWindow?
+    onMain {
+      let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        .first { $0.activationState == .foregroundActive }!
+      previous = scene.windows.first { $0.isKeyWindow }
+      let presenter = UIViewController()
+      window = UIWindow(windowScene: scene); window.rootViewController = presenter; window.makeKeyAndVisible()
+      controller = IOSPassphraseViewController(
+        id: "passphrase-overlay", coordinator: coordinator,
+        storageOwner: try! coordinator.storageGate.reserveOwner()
+      ) { result in
+        XCTAssertEqual(result.failure, .cancelled)
+        done.fulfill()
+      }
+      controller.setTestCapture { .safe }
+      controller.testFocus = { _ in }
+      if #available(iOS 17.0, *) {
+        controller.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+      }
+      presenter.present(controller, animated: false, completion: { shown.fulfill() })
+    }
+    wait(for: [shown], timeout: 8)
+    onMain {
+      for field in [controller.testFirstField, controller.testConfirmationField] {
+        XCTAssertTrue(field.isSecureTextEntry)
+        XCTAssertNil(field.textContentType)
+        XCTAssertEqual(field.autocorrectionType, .no)
+        XCTAssertEqual(field.spellCheckingType, .no)
+        XCTAssertEqual(field.smartQuotesType, .no)
+        XCTAssertEqual(field.smartDashesType, .no)
+        XCTAssertEqual(field.smartInsertDeleteType, .no)
+        XCTAssertEqual(field.autocapitalizationType, .none)
+        XCTAssertNil(field.restorationIdentifier)
+      }
+      controller.view.layoutIfNeeded()
+      XCTAssertTrue(controller.testFirstField.isDescendant(of: controller.testScrollView))
+      XCTAssertTrue(controller.testSubmitButton.isDescendant(of: controller.testScrollView))
+      XCTAssertTrue(controller.testCancelButton.isDescendant(of: controller.testScrollView))
+      XCTAssertGreaterThan(controller.testScrollView.contentSize.height, 0)
+      controller.testFirstField.text = "unfinished"
+      controller.testConfirmationField.text = "unfinished"
+      controller.testMarkedText = { true }
+      controller.testSubmit()
+      XCTAssertEqual(controller.testError, "Finish entering both passphrases before continuing.")
+      XCTAssertEqual(sessions.passphraseSubmits, 0)
+      XCTAssertEqual(keychain.readPolicies.count, baselineReads)
+      controller.close()
+    }
+    wait(for: [done], timeout: 8)
+    XCTAssertEqual(sessions.passphraseCancels, 1)
+    onMain { window.isHidden = true; previous?.makeKey() }
   }
 
   func testProtectedPhraseReadUsesFreshContextsExactOwnerAndOnlyIndividualIndices() throws {

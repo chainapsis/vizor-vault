@@ -64,6 +64,9 @@
 		7D5345414C00000100000022 /* receive-addresses.json in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000021 /* receive-addresses.json */; };
 		7D5345414C00000100000023 /* VaultPhrase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000023 /* VaultPhrase.swift */; };
 		7D5345414C00000100000024 /* PhraseViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000024 /* PhraseViewController.swift */; };
+		7D5041535300000100000060 /* VaultPassphrase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5041535300000200000060 /* VaultPassphrase.swift */; };
+		7D5041535300000100000061 /* PassphraseViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5041535300000200000061 /* PassphraseViewController.swift */; };
+		7D5041535300000100000062 /* PassphraseTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5041535300000200000062 /* PassphraseTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -128,6 +131,9 @@
 		97C147001CF9000F007C117D /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/LaunchScreen.storyboard; sourceTree = "<group>"; };
 		97C147021CF9000F007C117D /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		7D5345414C00000200000004 /* VaultTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultTests.swift; sourceTree = "<group>"; };
+		7D5041535300000200000060 /* VaultPassphrase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultPassphrase.swift; sourceTree = "<group>"; };
+		7D5041535300000200000061 /* PassphraseViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PassphraseViewController.swift; sourceTree = "<group>"; };
+		7D5041535300000200000062 /* PassphraseTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PassphraseTests.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000042 /* PresentationPreferencesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PresentationPreferencesTests.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000043 /* SharedSpendCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedSpendCoordinator.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000044 /* SharedSpendTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedSpendTests.swift; sourceTree = "<group>"; };
@@ -189,6 +195,7 @@
 			children = (
 				331C807B294A618700263BE5 /* RunnerTests.swift */,
 				7D5345414C00000200000004 /* VaultTests.swift */,
+				7D5041535300000200000062 /* PassphraseTests.swift */,
 				7D5345414C00000200000042 /* PresentationPreferencesTests.swift */,
 				7D5345414C00000200000044 /* SharedSpendTests.swift */,
 				7D5345414C00000200000027 /* VaultStorageGateTests.swift */,
@@ -291,6 +298,8 @@
 				7D5345414C00000200000040 /* NetworkAdoptionViewController.swift */,
 				7D5345414C0000020000002A /* VaultRetirement.swift */,
 				7D5345414C00000200000024 /* PhraseViewController.swift */,
+				7D5041535300000200000060 /* VaultPassphrase.swift */,
+				7D5041535300000200000061 /* PassphraseViewController.swift */,
 				7D5345414C00000200000023 /* VaultPhrase.swift */,
 				7D5345414C0000020000000C /* VaultReviewScan.swift */,
 				7D5345414C00000200000020 /* VaultAddressVerification.swift */,
@@ -558,6 +567,7 @@
 				7D5345414C00000100000029 /* NativeWorkTests.swift in Sources */,
 				7D5345414C0000010000002C /* RetirementTests.swift in Sources */,
 				7D5345414C00000100000008 /* RecoveryTests.swift in Sources */,
+				7D5041535300000100000062 /* PassphraseTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -580,6 +590,8 @@
 				7D5345414C00000100000040 /* NetworkAdoptionViewController.swift in Sources */,
 				7D5345414C0000010000002A /* VaultRetirement.swift in Sources */,
 				7D5345414C00000100000024 /* PhraseViewController.swift in Sources */,
+				7D5041535300000100000060 /* VaultPassphrase.swift in Sources */,
+				7D5041535300000100000061 /* PassphraseViewController.swift in Sources */,
 				7D5345414C00000100000023 /* VaultPhrase.swift in Sources */,
 				7D5345414C0000010000000C /* VaultReviewScan.swift in Sources */,
 				7D5345414C00000100000020 /* VaultAddressVerification.swift in Sources */,

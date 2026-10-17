@@ -1,0 +1,172 @@
+import Foundation
+
+/// A short-lived UTF-8 allocation owned by the app. UIKit and Foundation may
+/// retain their own text copies; this type only guarantees erasure of the
+/// allocation it owns.
+final class IOSPassphraseUTF8 {
+  static let maximumUTF16Units = 1024
+  private let pointer: UnsafeMutablePointer<UInt8>
+  private let capacity: Int
+  let count: Int
+  private var closed = false
+
+  init?(_ value: String) {
+    let source = value as CFString
+    let units = CFStringGetLength(source)
+    guard units <= Self.maximumUTF16Units else { return nil }
+    let capacity = CFStringGetMaximumSizeForEncoding(units, CFStringBuiltInEncodings.UTF8.rawValue)
+    guard capacity >= 0 else { return nil }
+    self.capacity = max(1, capacity)
+    pointer = .allocate(capacity: self.capacity)
+    var used = 0
+    let consumed = CFStringGetBytes(
+      source, CFRange(location: 0, length: units), CFStringBuiltInEncodings.UTF8.rawValue,
+      0, false, pointer, capacity, &used)
+    guard consumed == units else {
+      _ = memset_s(pointer, max(1, capacity), 0, max(1, capacity))
+      pointer.deallocate()
+      return nil
+    }
+    count = used
+  }
+
+  func withBytes<T>(_ body: (UnsafeBufferPointer<UInt8>) -> T) -> T? {
+    guard !closed else { return nil }
+    return body(UnsafeBufferPointer(start: pointer, count: count))
+  }
+
+  func close() {
+    guard !closed else { return }
+    closed = true
+    _ = memset_s(pointer, capacity, 0, capacity)
+  }
+
+  deinit {
+    close()
+    pointer.deallocate()
+  }
+}
+
+/// Owns exactly one pending passphrase-context token. A successful submit may
+/// retry platform authentication under the same token and original deadline.
+final class IOSPassphraseContextOwner {
+  enum Phase { case input, submitted, prepared, closing, closed }
+  let id: String
+  let deadline: TimeInterval
+  private let lock = NSLock()
+  private let cancelNative: (SealNativeToken) -> UInt32
+  private var token: SealNativeToken
+  private var phase: Phase = .input
+  private var cancelDeadline: TimeInterval?
+  private static let cleanupBudget: TimeInterval = 120
+  private static let retryDelay: TimeInterval = 0.01
+
+  init(
+    id: String, deadline: TimeInterval, token: inout SealNativeToken,
+    cancel: @escaping (SealNativeToken) -> UInt32
+  ) {
+    self.id = id
+    self.deadline = deadline
+    self.token = token
+    cancelNative = cancel
+    withUnsafeMutableBytes(of: &token) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
+  }
+
+  func submit(
+    first: UnsafeBufferPointer<UInt8>, confirmation: UnsafeBufferPointer<UInt8>,
+    body: (SealNativeToken, UnsafeBufferPointer<UInt8>, UnsafeBufferPointer<UInt8>) -> UInt32
+  ) -> UInt32? {
+    lock.lock()
+    guard phase == .input else { lock.unlock(); return nil }
+    var borrowed = token
+    lock.unlock()
+    let status = body(borrowed, first, confirmation)
+    withUnsafeMutableBytes(of: &borrowed) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
+    lock.lock()
+    defer { lock.unlock() }
+    guard phase == .input else { return nil }
+    if status == 0 { phase = .submitted }
+    return status
+  }
+
+  func prepare(_ body: (SealNativeToken) -> UInt32) -> UInt32? {
+    lock.lock()
+    guard phase == .submitted else { lock.unlock(); return nil }
+    var borrowed = token
+    lock.unlock()
+    let status = body(borrowed)
+    withUnsafeMutableBytes(of: &borrowed) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
+    lock.lock()
+    defer { lock.unlock() }
+    guard phase == .submitted else { return nil }
+    if status == 0 { phase = .prepared }
+    return status
+  }
+
+  func commit(_ body: (SealNativeToken) -> UInt32) -> Bool {
+    lock.lock()
+    guard phase == .prepared else { lock.unlock(); return false }
+    var owned = token
+    phase = .closed
+    withUnsafeMutableBytes(of: &token) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
+    lock.unlock()
+    defer { withUnsafeMutableBytes(of: &owned) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
+    guard body(owned) == 0 else {
+      _ = cancelNative(owned)
+      return false
+    }
+    return true
+  }
+
+  @discardableResult
+  func cancel() -> Bool {
+    lock.lock()
+    guard phase != .closed else { lock.unlock(); return true }
+    phase = .closing
+    let deadline = cancelDeadline ?? (IOSMonotonicClock.now() + Self.cleanupBudget)
+    cancelDeadline = deadline
+    var borrowed = token
+    lock.unlock()
+    defer { withUnsafeMutableBytes(of: &borrowed) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
+    while true {
+      let status = cancelNative(borrowed)
+      switch status {
+      case 0, 2, 15:
+        lock.lock()
+        guard phase == .closing else { lock.unlock(); return false }
+        phase = .closed
+        withUnsafeMutableBytes(of: &token) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
+        lock.unlock()
+        return true
+      case 4, 5:
+        guard IOSMonotonicClock.now() < deadline else { return false }
+        Thread.sleep(forTimeInterval: Self.retryDelay)
+      default:
+        return false
+      }
+    }
+  }
+
+  var canRetryAuthentication: Bool {
+    lock.lock(); defer { lock.unlock() }
+    return phase == .submitted
+  }
+
+  deinit {
+    _ = cancel()
+    withUnsafeMutableBytes(of: &token) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
+  }
+}
+
+enum IOSPassphraseContextKind: String { case base, passphrase, unavailable }
+
+enum IOSPassphraseRequest {
+  static func parsesStatus(_ arguments: Any?) -> Bool {
+    guard let source = arguments as? [String: Any], Set(source.keys) == ["version"],
+          let version = source["version"] as? NSNumber,
+          CFGetTypeID(version) != CFBooleanGetTypeID(),
+          ["c", "s", "i", "l", "q", "C", "S", "I", "L", "Q"].contains(String(cString: version.objCType)),
+          version.int64Value == 1 else { return false }
+    return true
+  }
+}

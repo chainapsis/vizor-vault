@@ -1,0 +1,79 @@
+import Foundation
+import XCTest
+@testable import Runner
+
+final class PassphraseTests: XCTestCase {
+  private func submit(
+    _ owner: IOSPassphraseContextOwner, _ first: IOSPassphraseUTF8, _ confirmation: IOSPassphraseUTF8,
+    _ body: (SealNativeToken, UnsafeBufferPointer<UInt8>, UnsafeBufferPointer<UInt8>) -> UInt32
+  ) -> UInt32? {
+    var status: UInt32?
+    _ = first.withBytes { lhs in
+      _ = confirmation.withBytes { rhs in status = owner.submit(first: lhs, confirmation: rhs, body: body) }
+    }
+    return status
+  }
+
+  func testUTF8AdapterPreservesUnicodeWhitespaceAndEmptyInputExactly() throws {
+    for value in ["", "  spaced\n", "秘密", "e\u{301}", "é", "🛡️"] {
+      let buffer = try XCTUnwrap(IOSPassphraseUTF8(value))
+      defer { buffer.close() }
+      let encoded = try XCTUnwrap(buffer.withBytes { Data(buffer: $0) })
+      XCTAssertEqual(encoded, value.data(using: .utf8))
+    }
+  }
+
+  func testUTF8AdapterRejectsOversizedInputBeforeEncodingWithoutTruncation() throws {
+    let admitted = String(repeating: "a", count: IOSPassphraseUTF8.maximumUTF16Units)
+    let buffer = try XCTUnwrap(IOSPassphraseUTF8(admitted))
+    defer { buffer.close() }
+    XCTAssertEqual(buffer.withBytes { $0.count }, IOSPassphraseUTF8.maximumUTF16Units)
+    XCTAssertNil(IOSPassphraseUTF8(admitted + "a"))
+  }
+
+  func testStatusRequestRequiresExactIntegerVersionPacket() {
+    XCTAssertTrue(IOSPassphraseRequest.parsesStatus(["version": NSNumber(value: 1)]))
+    XCTAssertFalse(IOSPassphraseRequest.parsesStatus(["version": true]))
+    XCTAssertFalse(IOSPassphraseRequest.parsesStatus(["version": 1, "id": "extra"]))
+    XCTAssertFalse(IOSPassphraseRequest.parsesStatus(nil))
+  }
+
+  func testContextOwnerKeepsOneTokenAcrossMismatchAndPreparedCommit() throws {
+    var token = SealNativeToken()
+    withUnsafeMutableBytes(of: &token.bytes) { $0[0] = 7 }
+    var cancelled = 0, submitted: [Data] = []
+    let owner = IOSPassphraseContextOwner(
+      id: "owner", deadline: 120, token: &token,
+      cancel: { _ in cancelled += 1; return 0 })
+    XCTAssertTrue(withUnsafeBytes(of: token.bytes) { $0.allSatisfy { $0 == 0 } })
+    let first = try XCTUnwrap(IOSPassphraseUTF8("e\u{301}"))
+    let second = try XCTUnwrap(IOSPassphraseUTF8("é"))
+    XCTAssertEqual(submit(owner, first, second) { _, left, right in
+      submitted = [Data(buffer: left), Data(buffer: right)]; return 16
+    }, 16)
+    XCTAssertTrue(owner.canRetryAuthentication == false)
+    XCTAssertEqual(submit(owner, first, second) { _, _, _ in 0 }, 0)
+    XCTAssertTrue(owner.canRetryAuthentication)
+    XCTAssertEqual(owner.prepare { _ in 0 }, 0)
+    XCTAssertTrue(owner.commit { _ in 0 })
+    XCTAssertEqual(submitted, [Data("e\u{301}".utf8), Data("é".utf8)])
+    XCTAssertTrue(owner.cancel())
+    XCTAssertEqual(cancelled, 0)
+  }
+
+  func testContextOwnerCancelsFailedCommitExactlyOnce() throws {
+    var token = SealNativeToken()
+    withUnsafeMutableBytes(of: &token.bytes) { $0[0] = 9 }
+    var cancelled = 0
+    let owner = IOSPassphraseContextOwner(
+      id: "owner", deadline: 120, token: &token,
+      cancel: { _ in cancelled += 1; return 0 })
+    let value = try XCTUnwrap(IOSPassphraseUTF8("same"))
+    XCTAssertEqual(submit(owner, value, value) { _, _, _ in 0 }, 0)
+    XCTAssertEqual(owner.prepare { _ in 0 }, 0)
+    XCTAssertFalse(owner.commit { _ in 5 })
+    XCTAssertEqual(cancelled, 1)
+    XCTAssertTrue(owner.cancel())
+    XCTAssertEqual(cancelled, 1)
+  }
+}

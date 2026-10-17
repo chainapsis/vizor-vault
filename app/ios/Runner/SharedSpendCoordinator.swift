@@ -1272,7 +1272,7 @@ final class IOSSharedSpendCoordinator {
     case .missing: return "missing"
     case .corrupt: return "corrupt"
     case .storage: return "storage"
-    case .native: return "native"
+    case .native, .invalidInput, .passphraseMismatch: return "native"
     case .resourceLimit: return "resource_limit"
     case .custodyMissing: return "custody_missing"
     case .custodyCorrupt: return "custody_corrupt"

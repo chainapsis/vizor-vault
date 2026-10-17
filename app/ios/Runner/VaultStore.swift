@@ -5,7 +5,7 @@ import Security
 
 enum IOSVaultFailure: Error, Equatable {
   case inactive, busy, cancelled, expired, denied, unavailable, authenticationRequired
-  case alreadyExists, missing, corrupt, storage, native
+  case alreadyExists, missing, corrupt, storage, native, invalidInput, passphraseMismatch
   case resourceLimit
   case custodyMissing, custodyCorrupt
   /// Valid custody for another network or an unbound form this build cannot use.
@@ -31,6 +31,8 @@ enum IOSVaultFailure: Error, Equatable {
     case .adoptionUncertain: return "vault_adoption_uncertain"
     case .adoptionNotRequired: return "vault_adoption_not_required"
     case .authenticationRequired: return "vault_authentication_required"
+    case .invalidInput: return "vault_invalid_input"
+    case .passphraseMismatch: return "vault_passphrase_mismatch"
     default: return "vault_\(self)"
     }
   }
@@ -730,6 +732,8 @@ fileprivate enum IOSVaultReadResult {
   case sharedSpendResponse(SealNativeToken, IOSSharedSpendCanonicalResponse)
   case viewingPrepared(IOSViewingInstallOwner, IOSVaultInventoryObservation)
   case creationViewingPrepared(IOSViewingInstallOwner)
+  case passphrasePrepared(IOSPassphraseContextOwner)
+  case passphraseOpened
 
   func closePresentation() {
     if case .display(let buffer) = self { buffer.close() }
@@ -739,6 +743,7 @@ fileprivate enum IOSVaultReadResult {
     if case .sharedSpendResponse(_, let response) = self { response.close() }
     if case .viewingPrepared(let owner, _) = self { owner.cancel() }
     if case .creationViewingPrepared(let owner) = self { owner.cancel() }
+    if case .passphrasePrepared(let owner) = self { _ = owner.cancel() }
   }
 }
 
@@ -882,6 +887,7 @@ private enum IOSVaultReadIntent {
   case addressVerify(IOSAddressVerificationInput)
   case phrase(IOSPhraseOwner)
   case viewingInstall(IOSViewingInstallOwner)
+  case passphrase(IOSPassphraseContextOwner)
 }
 
 final class IOSViewingInstallOwner {
@@ -1502,6 +1508,28 @@ private final class IOSVaultStore {
         default: return .failure(.native)
         }
       }
+      if case .passphrase(let owner) = intent {
+        guard admission.isCurrent(admissionTicket), isCurrent(), now() < owner.deadline else {
+          return .failure(.cancelled)
+        }
+        let status = owner.prepare {
+          sessions.preparePassphraseContext(
+            $0, UnsafeBufferPointer(start: pointer, count: IOSVaultQueries.payloadBytes))
+        }
+        guard admission.isCurrent(admissionTicket), isCurrent(), now() < owner.deadline else {
+          return .failure(.cancelled)
+        }
+        switch status {
+        case 0?: return .success(.passphrasePrepared(owner))
+        case 2?: return .failure(.cancelled)
+        case 3?: return .failure(.custodyCorrupt)
+        case 5?: return .failure(.expired)
+        case 7?, 14?, 15?: return .failure(.unavailable)
+        case 11?: return .failure(.networkMismatch)
+        case 12?: return .failure(.adoptionRequired)
+        default: return .failure(.native)
+        }
+      }
       if case .sharedSpendReview(let owner) = intent {
         guard admission.isCurrent(admissionTicket) else { return .failure(.cancelled) }
         let reviewed: Result<IOSVaultReadResult, IOSVaultFailure>? = owner.withToken { token in
@@ -1671,7 +1699,7 @@ private final class IOSVaultStore {
           return .failure(.cancelled)
         }
         return verified ?? .failure(.cancelled)
-      case .sharedSpendReview, .sharedSpendFinish, .viewingInstall:
+      case .sharedSpendReview, .sharedSpendFinish, .viewingInstall, .passphrase:
         return .failure(.native)
       }
       let buffer = IOSNativeVaultBuffer(result)
@@ -2046,6 +2074,17 @@ protocol IOSVaultNativeSessions {
   func finishAccountExport(_ lease: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> SealNativeFinishResult
   func cancelAccountExport(_ lease: SealNativeToken) -> UInt32
   func renderPairingContext(_ pairing: UnsafeBufferPointer<UInt8>) -> SealNativeDisplayResult
+  func beginPassphraseContext() -> SealPassphraseContextBeginResult
+  func submitPassphraseContext(
+    _ context: SealNativeToken, _ first: UnsafeBufferPointer<UInt8>,
+    _ confirmation: UnsafeBufferPointer<UInt8>
+  ) -> UInt32
+  func preparePassphraseContext(_ context: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> UInt32
+  func commitPassphraseContext(_ context: SealNativeToken) -> UInt32
+  func cancelPassphraseContext(_ context: SealNativeToken) -> UInt32
+  func beginPassphraseContextClose() -> SealPassphraseContextCloseResult
+  func commitPassphraseContextClose(_ close: SealNativeToken) -> UInt32
+  func passphraseContextStatus() -> SealPassphraseContextStateResult
   func phaseSpend(_ token: SealNativeToken) -> SealSpendPhaseResult
   func statusSpend(_ lease: SealNativeToken) -> UInt32
   func abortSpend(_ lease: SealNativeToken) -> UInt32
@@ -2110,6 +2149,26 @@ extension IOSVaultNativeSessions {
   func renderPairingContext(_ pairing: UnsafeBufferPointer<UInt8>) -> SealNativeDisplayResult {
     seal_vault_render_pairing_context(pairing.baseAddress, pairing.count)
   }
+  func beginPassphraseContext() -> SealPassphraseContextBeginResult { seal_passphrase_context_begin() }
+  func submitPassphraseContext(
+    _ context: SealNativeToken, _ first: UnsafeBufferPointer<UInt8>,
+    _ confirmation: UnsafeBufferPointer<UInt8>
+  ) -> UInt32 {
+    seal_passphrase_context_submit(
+      context, first.baseAddress, first.count, confirmation.baseAddress, confirmation.count)
+  }
+  func preparePassphraseContext(
+    _ context: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>
+  ) -> UInt32 {
+    seal_vault_passphrase_context_prepare(context, protected.baseAddress, protected.count)
+  }
+  func commitPassphraseContext(_ context: SealNativeToken) -> UInt32 { seal_passphrase_context_commit(context) }
+  func cancelPassphraseContext(_ context: SealNativeToken) -> UInt32 { seal_passphrase_context_cancel(context) }
+  func beginPassphraseContextClose() -> SealPassphraseContextCloseResult { seal_passphrase_context_close_begin() }
+  func commitPassphraseContextClose(_ close: SealNativeToken) -> UInt32 {
+    seal_passphrase_context_close_commit(close)
+  }
+  func passphraseContextStatus() -> SealPassphraseContextStateResult { seal_passphrase_context_status() }
 }
 
 private struct IOSDirectVaultSessions: IOSVaultNativeSessions {
@@ -2259,6 +2318,7 @@ final class IOSVaultCoordinator {
     var timer: DispatchWorkItem?
     var ready: Result<IOSVaultReadResult, IOSVaultFailure>?
     var response: IOSVaultReadResult?
+    var passphraseAttempt: ((Result<Void, IOSVaultFailure>) -> Void)?
     var delivered = false
     var responseStage = ResponseStage.raw
 
@@ -2284,8 +2344,12 @@ final class IOSVaultCoordinator {
   private var cleanupWaiters: [(Result<Void, IOSVaultFailure>) -> Void] = []
   private var inactiveResetAttempted = false
   private var retiringPhraseId: String?
+  private var retiringPassphraseId: String?
   private var creationReconciled = false
   private var viewingBootstrap = ViewingBootstrapState.unattempted
+  private var passphraseCloseInFlight = false
+  private var selectedPassphraseId: String?
+  private static let passphraseCloseBudget: TimeInterval = 120
 
   init(admission: IOSRustAdmission, storageGate: IOSVaultStorageGate = .process) {
     self.admission = admission
@@ -2345,7 +2409,7 @@ final class IOSVaultCoordinator {
     }
   }
 
-  var isBusy: Bool { lifetime.isBusy }
+  var isBusy: Bool { lifetime.isBusy || passphraseCloseInFlight }
   var hasCleanupFault: Bool { lifetime.hasCleanupFault || storageGate.hasCleanupFault }
 
   /// Presentation owners lend their exact root only during synchronous admission.
@@ -2431,10 +2495,21 @@ final class IOSVaultCoordinator {
   private func cancelAndResetOwner(allowIdleReset: Bool) {
     guard !inactiveResetAttempted else { return }
     inactiveResetAttempted = true
-    if let operation { retire(operation, failure: .cancelled) }
-    // Retirement owns exact cleanup. Do not admit an idle reset while its
-    // serial worker is draining or a signing response is still retained.
-    else if !isBusy, allowIdleReset { _ = resetNativeOwner() }
+    let closeThenResetIfAbsent = { [weak self] in
+      guard let self else { return }
+      self.closePassphraseContext { result in
+        if case .success(false) = result, allowIdleReset, !self.isBusy {
+          _ = self.resetNativeOwner()
+        }
+      }
+    }
+    if let operation {
+      // A public status read is informational and may itself be unavailable.
+      // The native close-begin result is the authority for hidden ownership.
+      cleanupWaiters.append { _ in closeThenResetIfAbsent() }
+      retire(operation, failure: .cancelled)
+    }
+    else { closeThenResetIfAbsent() }
   }
 
   func cancel(completion: ((Result<Void, IOSVaultFailure>) -> Void)? = nil) {
@@ -3110,6 +3185,206 @@ final class IOSVaultCoordinator {
     if let failure { completion(.failure(failure)) }
   }
 
+  /// Reserves the sole pending native context before the modal accepts input.
+  /// The completion is terminal for this id; attempt-level credential failures
+  /// are returned by `submitPassphrase`/`retryPassphraseAuthentication`.
+  func beginPassphrase(
+    id: String, deadline: TimeInterval,
+    completion: @escaping (Result<Void, IOSVaultFailure>) -> Void
+  ) -> IOSVaultFailure? {
+    precondition(Thread.isMainThread)
+    if let failure = lifetime.admissionFailure { return failure }
+    let currentTime = now()
+    guard deadline.isFinite, deadline > currentTime, deadline - currentTime <= 120 else { return .expired }
+    let custody: Custody
+    do { custody = try captureCustody() }
+    catch { return (error as? IOSVaultFailure) ?? .storage }
+    var retained = false
+    defer { if !retained { custody.close(released: !hasCleanupFault) } }
+    let failure: IOSVaultFailure? = admission.transitionWithTicket { _ in
+      guard let ticket = lifetime.reserve(deadline: deadline) else { return .inactive }
+      var begun = sessions.beginPassphraseContext()
+      defer { withUnsafeMutableBytes(of: &begun.context) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
+      let nonzero = withUnsafeBytes(of: begun.context) { $0.contains { $0 != 0 } }
+      guard begun.status == 0, nonzero else {
+        lifetime.cancel(ticket)
+        if nonzero {
+          _ = sessions.cancelPassphraseContext(begun.context)
+          latchCleanupFault(custody)
+          return .storage
+        }
+        switch begun.status {
+        case 4: return .busy
+        case 5: return .expired
+        case 7, 14, 15: return .unavailable
+        default: return .native
+        }
+      }
+      let owner = IOSPassphraseContextOwner(
+        id: id, deadline: deadline, token: &begun.context,
+        cancel: sessions.cancelPassphraseContext)
+      let operation = Operation(
+        ticket: ticket, intent: .read(.passphrase(owner)), custody: custody, context: nil
+      ) { result in
+        switch result {
+        case .success(.passphraseOpened): completion(.success(()))
+        case .failure(let failure): completion(.failure(failure))
+        case .success: completion(.failure(.storage))
+        }
+      }
+      start(operation)
+      retained = true
+      return nil
+    }
+    return failure
+  }
+
+  func submitPassphrase(
+    id: String, first: IOSPassphraseUTF8, confirmation: IOSPassphraseUTF8,
+    completion: @escaping (Result<Void, IOSVaultFailure>) -> Void
+  ) {
+    precondition(Thread.isMainThread)
+    guard let operation, case .read(.passphrase(let owner)) = operation.intent,
+          owner.id == id, operation.context == nil else {
+      completion(.failure(.cancelled)); return
+    }
+    if let failure = lifetime.currentFailure(operation.ticket) {
+      retire(operation, failure: failure)
+      return
+    }
+    var status: UInt32?
+    admission.transition {
+      _ = first.withBytes { firstBytes in
+        _ = confirmation.withBytes { confirmationBytes in
+          status = owner.submit(first: firstBytes, confirmation: confirmationBytes) {
+            sessions.submitPassphraseContext($0, $1, $2)
+          }
+        }
+      }
+    }
+    switch status {
+    case 0?: startPassphraseAuthentication(operation, completion: completion)
+    case 5?: retire(operation, failure: .expired)
+    case 13?: completion(.failure(.resourceLimit))
+    case 16?: completion(.failure(.passphraseMismatch))
+    case 1?: completion(.failure(.invalidInput))
+    case nil: completion(.failure(.cancelled))
+    default:
+      retire(operation, failure: .native)
+    }
+  }
+
+  func retryPassphraseAuthentication(
+    id: String, completion: @escaping (Result<Void, IOSVaultFailure>) -> Void
+  ) {
+    precondition(Thread.isMainThread)
+    guard let operation, case .read(.passphrase(let owner)) = operation.intent,
+          owner.id == id, owner.canRetryAuthentication, operation.context == nil else {
+      completion(.failure(.cancelled)); return
+    }
+    if let failure = lifetime.currentFailure(operation.ticket) {
+      retire(operation, failure: failure)
+      return
+    }
+    startPassphraseAuthentication(operation, completion: completion)
+  }
+
+  private func startPassphraseAuthentication(
+    _ operation: Operation, completion: @escaping (Result<Void, IOSVaultFailure>) -> Void
+  ) {
+    guard case .read(.passphrase(let owner)) = operation.intent,
+          operation.context == nil else { completion(.failure(.busy)); return }
+    let context = LAContext()
+    context.touchIDAuthenticationAllowableReuseDuration = 0
+    context.localizedReason = "Unlock Vizor Vault to open this passphrase wallet."
+    operation.context = context
+    operation.passphraseAttempt = completion
+    let admissionTicket = admission.ticket()
+    worker.async {
+      let result = self.store.useProtected(
+        context: context, intent: .passphrase(owner), admission: self.admission,
+        admissionTicket: admissionTicket,
+        isCurrent: { self.lifetime.isCurrent(operation.ticket) && operation.custody.isCurrent },
+        beginRead: { operation.custody.isCurrent && self.lifetime.beginProtectedRead(operation.ticket) },
+        endRead: { self.lifetime.endProtectedRead(operation.ticket) }, now: self.now)
+      DispatchQueue.main.async {
+        guard self.operation === operation else { (try? result.get())?.closePresentation(); return }
+        operation.ready = result
+        self.deliver(operation, result)
+      }
+    }
+  }
+
+  func cancelPassphrase(id: String, completion: @escaping (Result<Bool, IOSVaultFailure>) -> Void) {
+    precondition(Thread.isMainThread)
+    guard let operation, case .read(.passphrase(let owner)) = operation.intent, owner.id == id else {
+      if retiringPassphraseId == id { cleanupWaiters.append { completion($0.map { true }) } }
+      else { completion(hasCleanupFault ? .failure(.storage) : .success(false)) }
+      return
+    }
+    cleanupWaiters.append { completion($0.map { true }) }
+    retire(operation, failure: .cancelled)
+  }
+
+  func passphraseContextKind() -> IOSPassphraseContextKind {
+    precondition(Thread.isMainThread)
+    guard !hasCleanupFault else { return .unavailable }
+    let ticket = admission.ticket()
+    guard var state = admission.dispatch(ticket, { sessions.passphraseContextStatus() }) else { return .unavailable }
+    defer { withUnsafeMutableBytes(of: &state) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
+    guard state.status == 0 else { return .unavailable }
+    switch state.kind {
+    case 1:
+      selectedPassphraseId = nil
+      return .base
+    case 2:
+      return selectedPassphraseId == nil ? .unavailable : .passphrase
+    default: return .unavailable
+    }
+  }
+
+  func closePassphraseContext(completion: ((Result<Bool, IOSVaultFailure>) -> Void)?) {
+    precondition(Thread.isMainThread)
+    guard !passphraseCloseInFlight else { completion?(.failure(.busy)); return }
+    if let operation, case .read(.passphrase) = operation.intent {
+      cleanupWaiters.append { completion?($0.map { true }) }
+      retire(operation, failure: .cancelled)
+      return
+    }
+    guard operation == nil else { completion?(.failure(.busy)); return }
+    let closingId = selectedPassphraseId
+    var begun = admission.transition { sessions.beginPassphraseContextClose() }
+    let nonzero = withUnsafeBytes(of: begun.close) { $0.contains { $0 != 0 } }
+    guard begun.status == 0, nonzero else {
+      withUnsafeMutableBytes(of: &begun.close) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
+      if begun.status == 15, !nonzero, closingId == nil {
+        completion?(.success(false))
+      } else {
+        latchCleanupFault()
+        completion?(.failure(.storage))
+      }
+      return
+    }
+    passphraseCloseInFlight = true
+    let closeDeadline = now() + Self.passphraseCloseBudget
+    worker.async {
+      var status = self.sessions.commitPassphraseContextClose(begun.close)
+      while status == 4, self.now() < closeDeadline {
+        Thread.sleep(forTimeInterval: min(0.01, max(0, closeDeadline - self.now())))
+        status = self.sessions.commitPassphraseContextClose(begun.close)
+      }
+      withUnsafeMutableBytes(of: &begun.close) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
+      DispatchQueue.main.async {
+        self.passphraseCloseInFlight = false
+        let released = status == 0
+        if released, self.selectedPassphraseId == closingId { self.selectedPassphraseId = nil }
+        if !released { self.latchCleanupFault() }
+        completion?(released ? .success(true) : .failure(.storage))
+        self.notifyCleanupWaiters()
+      }
+    }
+  }
+
   func revealPhrase(id: String, deadline: TimeInterval, conceal: @escaping (IOSVaultFailure) -> Void,
                     completion: @escaping PhraseCompletion) {
     precondition(Thread.isMainThread)
@@ -3358,6 +3633,17 @@ final class IOSVaultCoordinator {
     guard lifetime.commitIfActive(operation.ticket, { true }) == true else { return }
     switch result {
     case .failure(let failure):
+      if case .read(.passphrase(let owner)) = operation.intent,
+         owner.canRetryAuthentication,
+         [.cancelled, .denied, .unavailable].contains(failure) {
+        operation.ready = nil
+        operation.context?.invalidate()
+        operation.context = nil
+        let callback = operation.passphraseAttempt
+        operation.passphraseAttempt = nil
+        callback?(.failure(failure))
+        return
+      }
       let invalidateViewing = protectedCustodyFault(operation.intent, failure)
       if invalidateViewing { viewingBootstrap = .invalidated }
       if case .read(.viewingInstall) = operation.intent {
@@ -3401,6 +3687,27 @@ final class IOSVaultCoordinator {
       operation.completion = nil
       callback?(committed ? .success(.created) : .failure(.storage))
       notifyCleanupWaiters()
+    case .success(.passphrasePrepared(let owner)):
+      // The protected query's autorelease scope and borrowed CFData have ended.
+      // Release platform custody before publishing the selected process view.
+      self.operation = nil
+      operation.ready = nil
+      operation.timer?.cancel()
+      operation.context?.invalidate()
+      operation.context = nil
+      operation.passphraseAttempt = nil
+      lifetime.beginCleanup(operation.ticket)
+      operation.custody.close(released: !hasCleanupFault)
+      let committed = admission.transition {
+        owner.commit { sessions.commitPassphraseContext($0) }
+      }
+      lifetime.finishCleanup(released: committed)
+      if committed { selectedPassphraseId = owner.id }
+      if !committed { latchCleanupFault() }
+      let callback = operation.completion
+      operation.completion = nil
+      callback?(committed ? .success(.passphraseOpened) : .failure(.storage))
+      notifyCleanupWaiters()
     case .success(.adoptionPrepared):
       // Hand one-use evidence to the native sheet only while active and current.
       guard case .adopt(let owner) = operation.intent, operation.consent == nil,
@@ -3426,7 +3733,7 @@ final class IOSVaultCoordinator {
       operation.completion = nil
       let releaseImmediately: Bool
       switch response {
-      case .created, .inventory, .sharedSpendReview, .sharedSpendResponse:
+      case .created, .inventory, .sharedSpendReview, .sharedSpendResponse, .passphraseOpened:
         releaseImmediately = true
       case .adopted:
         guard case .adopt(let owner) = operation.intent else {
@@ -3467,7 +3774,7 @@ final class IOSVaultCoordinator {
     let performsFreshProtectedRead: Bool
     switch intent {
     case .read(.sign), .read(.sharedSpendFinish), .read(.exportAccount),
-         .read(.phrase), .read(.viewingInstall):
+         .read(.phrase), .read(.viewingInstall), .read(.passphrase):
       performsFreshProtectedRead = true
     default:
       performsFreshProtectedRead = false
@@ -3495,10 +3802,12 @@ final class IOSVaultCoordinator {
     operation.consent?.revoke()
     operation.consent = nil
     operation.awaitConsent = nil
+    operation.passphraseAttempt = nil
     if case .read(.phrase(let owner)) = operation.intent {
       retiringPhraseId = owner.id
       owner.conceal(failure ?? .cancelled)
     }
+    if case .read(.passphrase(let owner)) = operation.intent { retiringPassphraseId = owner.id }
     operation.response?.closePresentation()
     operation.response = nil
     if case .success(let ready)? = operation.ready { ready.closePresentation() }
@@ -3544,12 +3853,16 @@ final class IOSVaultCoordinator {
       let exactReleased: Bool
       if case .read(.reviewScan(let owner, _)) = operation.intent { exactReleased = owner.close() }
       else if case .read(.exportAccount(let owner)) = operation.intent { exactReleased = owner.close() }
+      else if case .read(.passphrase(let owner)) = operation.intent { exactReleased = owner.cancel() }
       else { exactReleased = true }
       let verifiedRelease = exactReleased && released && viewingReleased
       DispatchQueue.main.async {
         self.lifetime.finishCleanup(released: verifiedRelease)
         operation.custody.close(released: verifiedRelease && !self.hasCleanupFault)
         if case .read(.phrase(let owner)) = operation.intent, self.retiringPhraseId == owner.id { self.retiringPhraseId = nil }
+        if case .read(.passphrase(let owner)) = operation.intent, self.retiringPassphraseId == owner.id {
+          self.retiringPassphraseId = nil
+        }
         self.notifyCleanupWaiters()
         if committedAdoption { callback?(self.hasCleanupFault ? .failure(.storage) : .success(.adopted)) }
         else if let failure { callback?(.failure(self.hasCleanupFault ? .storage : failure)) }
@@ -3575,6 +3888,10 @@ final class IOSVaultCoordinator {
       return owner.withHandle { [UInt32(0), 2, 5].contains(sessions.cancelHandle($0)) } ?? false
     case .read(.viewingInstall(let owner)):
       return owner.cancel()
+    case .read(.passphrase):
+      // The exact token may need bounded Pending/Expired polling while a
+      // prepare claim drains. The serial cleanup worker owns that wait.
+      return true
     case .read(.exportAccount(let owner)):
       return owner.requestCancellation()
     case .read(.reviewScan): return true
@@ -3600,6 +3917,7 @@ final class IOSVaultCoordinator {
            .success(.sharedSpendReview), .success(.sharedSpendResponse),
            .success(.viewingPrepared),
            .success(.creationViewingPrepared),
+           .success(.passphrasePrepared), .success(.passphraseOpened),
            .success(.adopted), .success(.adoptionPrepared), .success(.adoptionConsented),
            .success(.adoptionRead), .success(.adoptionVerified):
         self.latchCleanupFault()

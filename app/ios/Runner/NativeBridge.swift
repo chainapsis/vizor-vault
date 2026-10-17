@@ -82,6 +82,8 @@ final class NativeBridge {
   private var recoveryPresenter: IOSRecoveryViewController?
   private let phraseAdmission = IOSRecoveryAdmission()
   private var phrasePresenter: IOSPhraseViewController?
+  private let passphraseAdmission = IOSRecoveryAdmission()
+  private var passphrasePresenter: IOSPassphraseViewController?
   private var accountRevealId: String?
   private var accountDisplayId: String?
   private var responseDisplayId: String?
@@ -173,15 +175,15 @@ final class NativeBridge {
     })
   var hasPrivateAccountDisplay: Bool { accountDisplayId != nil || accountCleanup.isBusy }
   var hasAccountReveal: Bool { accountRevealId != nil || accountDisplayId != nil || accountCleanup.isBusy }
-  var hasPrivatePresentation: Bool { phraseAdmission.unavailable || hasAccountReveal || reviewScans.hasOwner || reviewScans.hasCleanupFault || sharedSpends.hasOwner || sharedSpends.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault }
+  var hasPrivatePresentation: Bool { phraseAdmission.unavailable || passphraseAdmission.unavailable || hasAccountReveal || reviewScans.hasOwner || reviewScans.hasCleanupFault || sharedSpends.hasOwner || sharedSpends.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault }
   var requiresPrivacyCover: Bool {
-    hasPrivateAccountDisplay || reviewScans.requiresPrivacyCover || sharedSpends.requiresPrivacyCover || addressScans.requiresPrivacyCover || recoveryAdmission.hasFault || phraseAdmission.hasFault || vault.hasCleanupFault
+    hasPrivateAccountDisplay || reviewScans.requiresPrivacyCover || sharedSpends.requiresPrivacyCover || addressScans.requiresPrivacyCover || recoveryAdmission.hasFault || phraseAdmission.hasFault || passphraseAdmission.hasFault || vault.hasCleanupFault
   }
   static let accountDisplayClosed = Notification.Name("com.chainapsis.seal.accountDisplayClosed")
   static let accountDisplayRevoked = Notification.Name("com.chainapsis.seal.accountDisplayRevoked")
   private var custodyUnavailable: Bool {
     vault.isBusy || vault.hasCleanupFault || storageGate.removalPending || adoptions.hasOwner || cameraPermission.isPending ||
-      recoveryAdmission.unavailable || phraseAdmission.unavailable || hasAccountReveal ||
+      recoveryAdmission.unavailable || phraseAdmission.unavailable || passphraseAdmission.unavailable || hasAccountReveal ||
       reviewScans.hasOwner || reviewScans.hasCleanupFault || sharedSpends.hasOwner || sharedSpends.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault
   }
   private var channel: FlutterMethodChannel?
@@ -201,6 +203,19 @@ final class NativeBridge {
       cleanupFault: shared.cleanupFault,
       cameraOwner: cameraAdmissions.hasOwner,
       vaultBusy: vault.isBusy)
+  }
+
+  func appE2EFillPassphrasePublicFixture() -> Bool {
+    precondition(Thread.isMainThread)
+    guard let passphrasePresenter, passphrasePresenter.viewIfLoaded?.window != nil else { return false }
+    passphrasePresenter.testFillPublicFixture()
+    return true
+  }
+
+  func appE2EPassphrasePresentationSource() -> UIViewController? {
+    precondition(Thread.isMainThread)
+    guard let passphrasePresenter, passphrasePresenter.viewIfLoaded?.window != nil else { return nil }
+    return passphrasePresenter
   }
   #endif
 
@@ -468,7 +483,7 @@ final class NativeBridge {
 
   private func cameraCanStart(_ handle: String) -> Bool {
     guard lifecycleGate.ticketIfActive() != nil, accountDisplayIsSafe, cameraAuthorized, !vault.isBusy,
-          !vault.hasCleanupFault, !recoveryAdmission.unavailable, !phraseAdmission.unavailable, !hasAccountReveal else { return false }
+          !vault.hasCleanupFault, !recoveryAdmission.unavailable, !phraseAdmission.unavailable, !passphraseAdmission.unavailable, !hasAccountReveal else { return false }
     guard !reviewScans.hasCleanupFault, !addressScans.hasCleanupFault else { return false }
     if addressScans.hasOwner { return addressScans.allowsCamera(handle) }
     if sharedSpends.hasOwner { return sharedSpends.allowsCamera(handle) }
@@ -594,7 +609,7 @@ final class NativeBridge {
     adoptions.interrupt()
     cameraPermission.interrupt()
     NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
-    let externalOwner = phraseAdmission.unavailable || reviewScans.hasOwner || reviewScans.hasCleanupFault || sharedSpends.hasOwner || sharedSpends.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || cameraAdmissions.hasOwner
+    let externalOwner = phraseAdmission.unavailable || passphraseAdmission.unavailable || reviewScans.hasOwner || reviewScans.hasCleanupFault || sharedSpends.hasOwner || sharedSpends.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || cameraAdmissions.hasOwner
     reviewScans.interrupt()
     sharedSpends.interrupt()
     addressScans.interrupt()
@@ -602,6 +617,7 @@ final class NativeBridge {
     revokeAccountDisplay(cancelPending: true)
     recoveryPresenter?.close()
     phrasePresenter?.close()
+    passphrasePresenter?.close()
     // Invalidate protected retrieval before waiting on Rust. Authentication runs
     // on its own worker, so this queue never waits on a Keychain prompt.
     vault.didEnterBackground(allowIdleReset: !externalOwner)
@@ -617,7 +633,7 @@ final class NativeBridge {
     retirements.interrupt()
     adoptions.interrupt()
     NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
-    let externalOwner = phraseAdmission.unavailable || reviewScans.hasOwner || reviewScans.hasCleanupFault || sharedSpends.hasOwner || sharedSpends.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || cameraAdmissions.hasOwner
+    let externalOwner = phraseAdmission.unavailable || passphraseAdmission.unavailable || reviewScans.hasOwner || reviewScans.hasCleanupFault || sharedSpends.hasOwner || sharedSpends.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || cameraAdmissions.hasOwner
     revokeAccountDisplay(cancelPending: false)
     recoveryPresenter?.close()
     // Only an expected protected Keychain read may survive temporary inactivity.
@@ -625,6 +641,7 @@ final class NativeBridge {
     closeGenericCamera()
     let handoff = vault.willResignActive(allowIdleReset: !externalOwner)
     phrasePresenter?.willResignActive(protectedReadHandoff: handoff)
+    passphrasePresenter?.willResignActive(protectedReadHandoff: handoff)
     reviewScans.interrupt(protectedReadHandoff: handoff)
     // Only the expected protected-read handoff preserves shared-spend ownership.
     // SceneDelegate covers inactivity; background always retires the owner.
@@ -656,6 +673,7 @@ final class NativeBridge {
     addressScans.interrupt()
     revokeAccountDisplay(cancelPending: true)
     phrasePresenter?.close()
+    passphrasePresenter?.close()
   }
 
   private func beginAccountCleanup(_ id: String) {
@@ -694,6 +712,16 @@ final class NativeBridge {
       guard let id = IOSAccountReveal.parse(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid wallet removal request.")); return
       }
+      if call.method == "launchVaultRetirement", vault.passphraseContextKind() == .passphrase {
+        vault.closePassphraseContext { completion in
+          switch completion {
+          case .success: self.handle(call, result: result)
+          case .failure:
+            result(Self.flutterError(code: "vault_storage", message: "Passphrase wallet cleanup was not confirmed."))
+          }
+        }
+        return
+      }
       let reply: IOSVaultRetirementFlow.Completion = { outcome in
         switch outcome {
         case .success(let status):
@@ -720,7 +748,7 @@ final class NativeBridge {
       if call.method == "cancelVaultRetirement" { retirements.cancel(id: id, completion: reply); return }
       retirements.launch(id: id, create: {
         guard !self.vault.hasCleanupFault, !self.reviewScans.hasCleanupFault, !self.addressScans.hasCleanupFault,
-              !self.recoveryAdmission.hasFault, !self.phraseAdmission.hasFault else { throw IOSVaultFailure.storage }
+              !self.recoveryAdmission.hasFault, !self.phraseAdmission.hasFault, !self.passphraseAdmission.hasFault else { throw IOSVaultFailure.storage }
         guard !self.custodyUnavailable, !self.cameraAdmissions.hasOwner, !self.genericWork.hasOwner else {
           throw IOSVaultFailure.busy
         }
@@ -746,7 +774,7 @@ final class NativeBridge {
       guard let id = IOSAccountReveal.parse(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid address scan.")); return
       }
-      guard !vault.hasCleanupFault, !reviewScans.hasCleanupFault, !addressScans.hasCleanupFault, !recoveryAdmission.hasFault, !phraseAdmission.hasFault else {
+      guard !vault.hasCleanupFault, !reviewScans.hasCleanupFault, !addressScans.hasCleanupFault, !recoveryAdmission.hasFault, !phraseAdmission.hasFault, !passphraseAdmission.hasFault else {
         result(Self.flutterError(code: "vault_storage", message: "Custody cleanup was not confirmed.")); return
       }
       guard !custodyUnavailable, !cameraAdmissions.hasOwner else {
@@ -792,7 +820,7 @@ final class NativeBridge {
       guard let id = IOSAccountReveal.parse(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid review scan.")); return
       }
-      guard !vault.hasCleanupFault, !reviewScans.hasCleanupFault, !addressScans.hasCleanupFault, !recoveryAdmission.hasFault, !phraseAdmission.hasFault else {
+      guard !vault.hasCleanupFault, !reviewScans.hasCleanupFault, !addressScans.hasCleanupFault, !recoveryAdmission.hasFault, !phraseAdmission.hasFault, !passphraseAdmission.hasFault else {
         result(Self.flutterError(code: "vault_storage", message: "Custody cleanup was not confirmed.")); return
       }
       guard !custodyUnavailable, !cameraAdmissions.hasOwner else {
@@ -814,7 +842,7 @@ final class NativeBridge {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid signing scan.")); return
       }
       guard !vault.hasCleanupFault, !reviewScans.hasCleanupFault, !sharedSpends.hasCleanupFault,
-            !addressScans.hasCleanupFault, !recoveryAdmission.hasFault, !phraseAdmission.hasFault else {
+            !addressScans.hasCleanupFault, !recoveryAdmission.hasFault, !phraseAdmission.hasFault, !passphraseAdmission.hasFault else {
         result(Self.sharedSpendError(id: id, code: "storage")); return
       }
       guard !custodyUnavailable, !cameraAdmissions.hasOwner else {
@@ -913,7 +941,7 @@ final class NativeBridge {
       guard let id = IOSAccountReveal.parse(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid multiple-recipient review scan.")); return
       }
-      guard !vault.hasCleanupFault, !reviewScans.hasCleanupFault, !addressScans.hasCleanupFault, !recoveryAdmission.hasFault, !phraseAdmission.hasFault else {
+      guard !vault.hasCleanupFault, !reviewScans.hasCleanupFault, !addressScans.hasCleanupFault, !recoveryAdmission.hasFault, !phraseAdmission.hasFault, !passphraseAdmission.hasFault else {
         result(Self.flutterError(code: "vault_storage", message: "Custody cleanup was not confirmed.")); return
       }
       guard !custodyUnavailable, !cameraAdmissions.hasOwner else {
@@ -936,7 +964,7 @@ final class NativeBridge {
       guard let id = IOSAccountReveal.parse(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid independent batch review scan.")); return
       }
-      guard !vault.hasCleanupFault, !reviewScans.hasCleanupFault, !addressScans.hasCleanupFault, !recoveryAdmission.hasFault, !phraseAdmission.hasFault else {
+      guard !vault.hasCleanupFault, !reviewScans.hasCleanupFault, !addressScans.hasCleanupFault, !recoveryAdmission.hasFault, !phraseAdmission.hasFault, !passphraseAdmission.hasFault else {
         result(Self.flutterError(code: "vault_storage", message: "Custody cleanup was not confirmed.")); return
       }
       guard !custodyUnavailable, !cameraAdmissions.hasOwner else {
@@ -1021,7 +1049,7 @@ final class NativeBridge {
       guard lifecycleGate.ticketIfActive() != nil else {
         result(Self.flutterError(code: "vault_inactive", message: "Account reveal is unavailable now.")); return
       }
-      guard !vault.hasCleanupFault, !reviewScans.hasCleanupFault, !addressScans.hasCleanupFault, !recoveryAdmission.hasFault, !phraseAdmission.hasFault else {
+      guard !vault.hasCleanupFault, !reviewScans.hasCleanupFault, !addressScans.hasCleanupFault, !recoveryAdmission.hasFault, !phraseAdmission.hasFault, !passphraseAdmission.hasFault else {
         result(Self.flutterError(code: "vault_storage", message: "Custody cleanup was not confirmed.")); return
       }
       guard !custodyUnavailable else {
@@ -1059,6 +1087,88 @@ final class NativeBridge {
       }) { return }
       if !hasAccountReveal { NotificationCenter.default.post(name: Self.accountDisplayClosed, object: nil) }
       result(["version": 1, "status": "absent"])
+    case "launchPassphraseWallet":
+      guard let id = IOSAccountReveal.parse(call.arguments) else {
+        result(Self.flutterError(code: "invalid_argument", message: "Invalid passphrase wallet request.")); return
+      }
+      guard lifecycleGate.ticketIfActive() != nil else {
+        result(Self.flutterError(code: "vault_inactive", message: "Passphrase wallet is unavailable now.")); return
+      }
+      guard !vault.hasCleanupFault, !reviewScans.hasCleanupFault, !addressScans.hasCleanupFault,
+            !recoveryAdmission.hasFault, !phraseAdmission.hasFault, !passphraseAdmission.hasFault else {
+        result(Self.flutterError(code: "vault_storage", message: "Custody cleanup was not confirmed.")); return
+      }
+      guard !custodyUnavailable, !cameraAdmissions.hasOwner else {
+        result(Self.flutterError(code: "vault_busy", message: "Passphrase wallet is unavailable now.")); return
+      }
+      guard accountDisplayIsSafe, let presenter = recoveryPresentationSource(), presenter.viewIfLoaded?.window != nil,
+            !presenter.isBeingDismissed, !presenter.isBeingPresented, presenter.presentedViewController == nil else {
+        result(Self.flutterError(code: "vault_unavailable", message: "Private input is unavailable now.")); return
+      }
+      let root: IOSVaultStorageGate.Owner
+      do { root = try storageGate.reserveOwner() }
+      catch {
+        result(Self.flutterError(code: ((error as? IOSVaultFailure) ?? .storage).channelCode,
+          message: "Passphrase wallet is unavailable now.")); return
+      }
+      if let failure = passphraseAdmission.reserve() {
+        root.close()
+        result(Self.flutterError(code: failure.channelCode, message: "Passphrase wallet is unavailable now.")); return
+      }
+      var presented: IOSPassphraseViewController!
+      let controller = IOSPassphraseViewController(
+        id: id, coordinator: vault, storageOwner: root
+      ) { [weak self] completion in
+        guard let self else { return }
+        if self.passphrasePresenter === presented { self.passphrasePresenter = nil }
+        self.passphraseAdmission.finish(completion)
+        if !self.requiresPrivacyCover { NotificationCenter.default.post(name: Self.accountDisplayClosed, object: nil) }
+        switch completion {
+        case .success: result(["version": 1, "id": id, "status": "opened"])
+        case .failure(.cancelled): result(["version": 1, "id": id, "status": "cancelled"])
+        case .failure(let failure):
+          result(Self.flutterError(code: failure.channelCode, message: "Passphrase wallet did not open."))
+        }
+      }
+      presented = controller
+      rustAdmission.transition { passphrasePresenter = controller }
+      presenter.present(controller, animated: false)
+    case "cancelPassphraseWallet":
+      guard let id = IOSAccountReveal.parse(call.arguments) else {
+        result(Self.flutterError(code: "invalid_argument", message: "Invalid passphrase wallet cancellation.")); return
+      }
+      guard let presenter = passphrasePresenter, presenter.id == id else {
+        if passphraseAdmission.hasFault || vault.hasCleanupFault {
+          result(Self.flutterError(code: "vault_storage", message: "Custody cleanup was not confirmed."))
+        } else { result(["version": 1, "id": id, "status": "absent"]) }
+        return
+      }
+      presenter.close { cleanup in
+        switch cleanup {
+        case .success: result(["version": 1, "id": id, "status": "closed"])
+        case .failure: result(Self.flutterError(code: "vault_storage", message: "Custody cleanup was not confirmed."))
+        }
+      }
+    case "passphraseWalletStatus":
+      guard IOSPassphraseRequest.parsesStatus(call.arguments) else {
+        result(Self.flutterError(code: "invalid_argument", message: "Invalid passphrase wallet status request.")); return
+      }
+      result(["version": 1, "kind": vault.passphraseContextKind().rawValue])
+    case "closePassphraseWallet":
+      guard let id = IOSAccountReveal.parse(call.arguments) else {
+        result(Self.flutterError(code: "invalid_argument", message: "Invalid passphrase wallet closure.")); return
+      }
+      guard passphrasePresenter == nil else {
+        result(Self.flutterError(code: "vault_busy", message: "Passphrase entry is still open.")); return
+      }
+      vault.closePassphraseContext { completion in
+        switch completion {
+        case .success(let closed):
+          result(["version": 1, "id": id, "status": closed ? "closed" : "absent"])
+        case .failure(let failure):
+          result(Self.flutterError(code: failure.channelCode, message: "Passphrase wallet did not close."))
+        }
+      }
     case "launchPhraseView":
       guard let id = IOSAccountReveal.parse(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid phrase viewing request.")); return
@@ -1067,7 +1177,7 @@ final class NativeBridge {
         result(Self.flutterError(code: "vault_inactive", message: "Phrase viewing is unavailable now.")); return
       }
       guard !vault.hasCleanupFault, !reviewScans.hasCleanupFault, !addressScans.hasCleanupFault,
-            !recoveryAdmission.hasFault, !phraseAdmission.hasFault else {
+            !recoveryAdmission.hasFault, !phraseAdmission.hasFault, !passphraseAdmission.hasFault else {
         result(Self.flutterError(code: "vault_storage", message: "Custody cleanup was not confirmed.")); return
       }
       guard !custodyUnavailable, !cameraAdmissions.hasOwner else {
@@ -1123,7 +1233,7 @@ final class NativeBridge {
       guard let ticket = lifecycleGate.ticketIfActive() else {
         result(Self.flutterError(code: "vault_inactive", message: "Recovery is unavailable now.")); return
       }
-      guard !vault.hasCleanupFault, !reviewScans.hasCleanupFault, !addressScans.hasCleanupFault, !recoveryAdmission.hasFault, !phraseAdmission.hasFault else {
+      guard !vault.hasCleanupFault, !reviewScans.hasCleanupFault, !addressScans.hasCleanupFault, !recoveryAdmission.hasFault, !phraseAdmission.hasFault, !passphraseAdmission.hasFault else {
         result(Self.flutterError(code: "vault_storage", message: "Recovery cleanup was not confirmed.")); return
       }
       guard !custodyUnavailable else {
@@ -1145,7 +1255,7 @@ final class NativeBridge {
           guard preflight.isCurrent, self.lifecycleGate.isCurrent(ticket), self.rustAdmission.isCurrent(ownerTicket) else {
             result(Self.flutterError(code: "vault_inactive", message: "Recovery was interrupted.")); return
           }
-          guard !self.vault.hasCleanupFault, !self.reviewScans.hasCleanupFault, !self.addressScans.hasCleanupFault, !self.recoveryAdmission.hasFault, !self.phraseAdmission.hasFault else {
+          guard !self.vault.hasCleanupFault, !self.reviewScans.hasCleanupFault, !self.addressScans.hasCleanupFault, !self.recoveryAdmission.hasFault, !self.phraseAdmission.hasFault, !self.passphraseAdmission.hasFault else {
             result(Self.flutterError(code: "vault_storage", message: "Recovery cleanup was not confirmed.")); return
           }
           guard !self.custodyUnavailable else {
@@ -1267,7 +1377,7 @@ final class NativeBridge {
       }
       adoptions.launch(id: id, create: {
         guard !self.vault.hasCleanupFault, !self.reviewScans.hasCleanupFault, !self.addressScans.hasCleanupFault,
-              !self.recoveryAdmission.hasFault, !self.phraseAdmission.hasFault else { throw IOSVaultFailure.storage }
+              !self.recoveryAdmission.hasFault, !self.phraseAdmission.hasFault, !self.passphraseAdmission.hasFault else { throw IOSVaultFailure.storage }
         guard !self.custodyUnavailable, !self.cameraAdmissions.hasOwner, !self.genericWork.hasOwner else {
           throw IOSVaultFailure.busy
         }
@@ -1361,7 +1471,7 @@ final class NativeBridge {
           result(Self.flutterError(code: storageGate.hasCleanupFault ? "native_failure" : "session_pending",
             message: "Native work is unavailable now.")); return
         }
-        if phraseAdmission.unavailable || reviewScans.hasOwner || reviewScans.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault {
+        if phraseAdmission.unavailable || passphraseAdmission.unavailable || reviewScans.hasOwner || reviewScans.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault {
           result(Self.flutterError(code: "session_pending", message: "A protected review is pending.")); return
         }
         let command = try? JSONSerialization.jsonObject(with: payload.data) as? [String: Any]
@@ -1369,7 +1479,7 @@ final class NativeBridge {
           recoveryPresenter?.close()
           vault.cancel { cleanup in
             guard self.lifecycleGate.isCurrent(ticket) else { result(Self.inactiveFlutterError()); return }
-            guard case .success = cleanup, !self.recoveryAdmission.hasFault, !self.phraseAdmission.hasFault else {
+            guard case .success = cleanup, !self.recoveryAdmission.hasFault, !self.phraseAdmission.hasFault, !self.passphraseAdmission.hasFault else {
               result(Self.flutterError(code: "native_failure", message: "Native custody cleanup could not be confirmed."))
               return
             }
