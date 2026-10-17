@@ -168,6 +168,16 @@ internal class AndroidSharedSpendCoordinator(
             retire(current, VaultFailureCode.NATIVE)
             return Result.failure(VaultFailure(VaultFailureCode.NATIVE))
         }
+        active(current)?.let {
+            packet.fill(0)
+            retire(current, it)
+            return Result.failure(VaultFailure(it))
+        }
+        if (isCanonicalResourceLimitPacket(packet)) {
+            packet.fill(0)
+            retire(current, VaultFailureCode.RESOURCE_LIMIT)
+            return Result.failure(VaultFailure(VaultFailureCode.RESOURCE_LIMIT))
+        }
         val parsed = parseScanPacket(packet, current.handle)
         packet.fill(0)
         if (parsed == null) {
@@ -356,6 +366,16 @@ internal class AndroidSharedSpendCoordinator(
         return true
     }
 
+    @Synchronized fun rejectResourceLimit(handle: String): Boolean {
+        scheduler.requireMain()
+        val current = operation?.takeIf { it.handle.hex() == handle && it.phase == Phase.SCANNING }
+            ?: return false
+        active(current)?.let { retire(current, it); return false }
+        if (nativePhase(current.handle, 1) == null) return false
+        retire(current, VaultFailureCode.RESOURCE_LIMIT)
+        return true
+    }
+
     @Synchronized fun acknowledgeHidden(
         id: String,
         displayId: String?,
@@ -472,6 +492,15 @@ internal class AndroidSharedSpendCoordinator(
             return null
         }
         return SharedSpendScanProgress(status == 0 && expectedHandle != null, unique, expected, 0) to handle
+    }
+
+    private fun isCanonicalResourceLimitPacket(packet: ByteArray): Boolean {
+        if (packet.size != 44) return false
+        val source = ByteBuffer.wrap(packet)
+        if (source.int != 13) return false
+        if ((4 until 36).any { packet[it] != 0.toByte() }) return false
+        source.position(36)
+        return source.int == 0 && source.int == 0
     }
 
     private fun consumeFixedPacket(packet: ByteArray, size: Int): ByteArray? = try {

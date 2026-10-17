@@ -85,6 +85,8 @@ final class SharedRequestController extends ChangeNotifier {
       'Could not open your wallet on this phone. Review recovery steps before trying again.';
   static const wrongNetworkMessage =
       'This request uses a different network. Check the network in Vizor, then scan a matching request.';
+  static const resourceLimitMessage =
+      'This request exceeds the supported limits. Return to Vizor to prepare a new request.';
   static const unconfirmedResponseMessage =
       'Check Vizor before signing this transaction again.';
 
@@ -621,6 +623,8 @@ final class SharedRequestController extends ChangeNotifier {
         NativeFailure(code: 'camera_permission') =>
           'Camera permission is required. Allow it in settings and retry.',
         NativeFailure(code: 'network_mismatch') => wrongNetworkMessage,
+        NativeFailure(code: 'resource_limit') when !signing =>
+          resourceLimitMessage,
         CustodyFault() => walletAccessMessage,
         _ =>
           signing

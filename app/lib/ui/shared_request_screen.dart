@@ -74,7 +74,10 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
     if (result['ok'] == false) {
       unawaited(
         controller.close(
-          message: 'Camera access is unavailable. Try scanning again.',
+          message:
+              result.length == 2 && result['error'] == 'camera_resource_limit'
+              ? SharedRequestController.resourceLimitMessage
+              : 'Camera access is unavailable. Try scanning again.',
         ),
       );
     }

@@ -543,6 +543,46 @@ void main() {
     },
   );
 
+  for (final extraDetail in [false, true]) {
+    testWidgets(
+      'camera resource limit uses only its fixed error envelope ($extraDetail)',
+      (tester) async {
+        final value = rig();
+        await value.controller.start();
+        await _mountScreen(tester, value);
+        value.camera.result!({
+          'ok': false,
+          'error': 'camera_resource_limit',
+          if (extraDetail) 'detail': 'private camera data',
+        });
+        await value.flush();
+        await _pumpFrames(tester);
+        expect(
+          find.byKey(const ValueKey('shared-camera-preview')),
+          findsNothing,
+        );
+        expect(find.byType(ReviewApprovalDock), findsNothing);
+        expect(find.text('private camera data'), findsNothing);
+        expect(
+          value.controller.message,
+          extraDetail
+              ? 'Camera access is unavailable. Try scanning again.'
+              : SharedRequestController.resourceLimitMessage,
+        );
+        expect(find.text(value.controller.message!), findsOneWidget);
+        expect(
+          value.calls.where((call) => call.method == 'finishSharedSpend'),
+          isEmpty,
+        );
+        expect(
+          value.calls.where((call) => call.method == 'cancelSigningScan'),
+          hasLength(1),
+        );
+        await _closeController(tester, value.controller);
+      },
+    );
+  }
+
   testWidgets(
     'scanReady hides the scanner before ACK and binds only the native review',
     (tester) async {

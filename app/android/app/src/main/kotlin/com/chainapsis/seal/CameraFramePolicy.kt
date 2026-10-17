@@ -9,13 +9,18 @@ internal object CameraFramePolicy {
     fun isValidHandle(handle: String): Boolean = handlePattern.matches(handle)
 
     fun fragmentError(fragment: String): String? {
-        if (fragment.isEmpty() ||
-            !fragment.isAscii() ||
-            fragment.toByteArray(Charsets.UTF_8).size > MAX_FRAGMENT_BYTES
-        ) {
+        if (fragment.isEmpty() || !fragment.isAscii()) {
             return "camera_invalid_fragment"
         }
+        if (fragment.toByteArray(Charsets.UTF_8).size > MAX_FRAGMENT_BYTES) {
+            return "camera_resource_limit"
+        }
         return null
+    }
+
+    fun channelError(fragment: String): String? = when (val error = fragmentError(fragment)) {
+        "camera_invalid_fragment" -> "camera_invalid_frame"
+        else -> error
     }
 
     /**

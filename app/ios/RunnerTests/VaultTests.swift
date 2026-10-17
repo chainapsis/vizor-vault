@@ -3459,6 +3459,7 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(IOSVaultFailure.corrupt.channelCode, "vault_corrupt")
     XCTAssertEqual(IOSVaultFailure.native.channelCode, "vault_native")
     XCTAssertEqual(IOSVaultFailure.alreadyExists.channelCode, "vault_already_exists")
+    XCTAssertEqual(IOSVaultFailure.resourceLimit.channelCode, "vault_resource_limit")
   }
 
   func testSemanticProtectedRecordCorruptionStopsEveryPurposeBeforeNativeUse() {

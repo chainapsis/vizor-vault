@@ -24,15 +24,18 @@ class CameraFramePolicyTest {
     }
 
     @Test
-    fun `fragment policy accepts bounded ascii and rejects oversize or unicode`() {
+    fun `fragment policy distinguishes resource limits from malformed input`() {
         assertNull(CameraFramePolicy.fragmentError("ur:bytes/abcd"))
         assertNull(CameraFramePolicy.fragmentError("a".repeat(4096)))
         assertEquals("camera_invalid_fragment", CameraFramePolicy.fragmentError(""))
         assertEquals(
-            "camera_invalid_fragment",
+            "camera_resource_limit",
             CameraFramePolicy.fragmentError("a".repeat(4097)),
         )
         assertEquals("camera_invalid_fragment", CameraFramePolicy.fragmentError("ur:bytes/한"))
+        assertEquals("camera_invalid_frame", CameraFramePolicy.channelError(""))
+        assertEquals("camera_invalid_frame", CameraFramePolicy.channelError("ur:bytes/한"))
+        assertEquals("camera_resource_limit", CameraFramePolicy.channelError("a".repeat(4097)))
     }
 
     @Test
@@ -46,6 +49,11 @@ class CameraFramePolicyTest {
         )
         assertNull(CameraFramePolicy.nativePayload(CameraPurpose.SHARED_SPEND, handle.uppercase(), fragment))
         assertNull(CameraFramePolicy.nativePayload(CameraPurpose.SHARED_SPEND, handle, "ur:bytes/한"))
+        assertArrayEquals(
+            "a".repeat(4096).encodeToByteArray(),
+            CameraFramePolicy.nativePayload(CameraPurpose.SHARED_SPEND, handle, "a".repeat(4096)),
+        )
+        assertNull(CameraFramePolicy.nativePayload(CameraPurpose.SHARED_SPEND, handle, "a".repeat(4097)))
     }
 
     @Test

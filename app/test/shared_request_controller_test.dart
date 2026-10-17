@@ -419,6 +419,66 @@ void main() {
   });
 
   test(
+    'resource limit retires the scan and permits a deliberate new request',
+    () async {
+      final value = rig();
+      await value.controller.start();
+      final previous = value.controller.operationId;
+      await value.emit(_event(value.id!, 'error', {'code': 'resource_limit'}));
+      await value.waitForClosed();
+      expect(
+        value.controller.message,
+        SharedRequestController.resourceLimitMessage,
+      );
+      expect(value.controller.phase, RequestPhase.idle);
+      expect(value.controller.review, isNull);
+      expect(value.controller.response, isNull);
+      expect(
+        value.calls.where((call) => call.method == 'finishSharedSpend'),
+        isEmpty,
+      );
+      expect(
+        value.calls.where((call) => call.method == 'cancelSigningScan'),
+        hasLength(1),
+      );
+      expect(
+        value.calls.where(
+          (call) => call.method == 'acknowledgeSharedSpendHidden',
+        ),
+        hasLength(1),
+      );
+      await value.controller.start();
+      expect(value.controller.operationId, isNot(previous));
+      expect(value.controller.phase, RequestPhase.scanning);
+      expect(value.controller.message, isNull);
+    },
+  );
+
+  test(
+    'a resource error during authorization keeps the signing warning',
+    () async {
+      final finish = Completer<Map<String, dynamic>>();
+      final value = rig(finishReply: finish);
+      await value.controller.start();
+      await value.scanReady();
+      await value.reviewReady();
+      final approval = value.controller.approve();
+      expect(value.controller.phase, RequestPhase.authorizing);
+      await value.emit(_event(value.id!, 'error', {'code': 'resource_limit'}));
+      await value.waitForClosed();
+      await approval;
+      expect(
+        value.controller.message,
+        contains('Check Vizor before signing again'),
+      );
+      expect(
+        value.controller.message,
+        isNot(SharedRequestController.resourceLimitMessage),
+      );
+    },
+  );
+
+  test(
     'close reclaims a finish reply that wins during the hidden frame',
     () async {
       final finish = Completer<Map<String, dynamic>>();

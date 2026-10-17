@@ -546,6 +546,16 @@ final class IOSSharedSpendCoordinator {
     return true
   }
 
+  @discardableResult
+  func rejectResourceLimit(handle: String) -> Bool {
+    precondition(Thread.isMainThread)
+    guard let current = operation, current.handleHex == handle, current.phase == .scanning,
+          foreground(), current.storageOwner.isCurrent,
+          (try? phase(current.handle, expected: 1).get()) != nil else { return false }
+    retire(current, .resourceLimit)
+    return true
+  }
+
   func acceptFrame(_ result: SealSpendScanResult, handle: String) -> [String: Any]? {
     precondition(Thread.isMainThread)
     guard let current = operation, current.handleHex == handle, current.phase == .scanning else { return nil }
@@ -553,6 +563,11 @@ final class IOSSharedSpendCoordinator {
       retire(current, current.storageOwner.isCurrent ? .cancelled : .storage); return nil
     }
     switch result.status {
+    case 13:
+      let zeroHandle = IOSSharedSpendBinding.hex(result.handle) == String(repeating: "0", count: 64)
+      let canonical = zeroHandle && result.unique_fragments == 0 && result.expected_fragments == 0
+      retire(current, canonical ? .resourceLimit : .native)
+      return nil
     case 4:
       guard IOSSharedSpendBinding.hex(result.handle) == handle else { retire(current, .native); return nil }
       let remainingMs: UInt32
@@ -884,6 +899,7 @@ final class IOSSharedSpendCoordinator {
     case .corrupt: return "corrupt"
     case .storage: return "storage"
     case .native: return "native"
+    case .resourceLimit: return "resource_limit"
     case .custodyMissing: return "custody_missing"
     case .custodyCorrupt: return "custody_corrupt"
     case .networkMismatch: return "network_mismatch"

@@ -512,6 +512,16 @@ final class NativeBridge {
     }
   }
 
+  @discardableResult
+  func rejectSharedSpendCameraResource(_ admission: IOSCameraAdmission) -> Bool {
+    precondition(Thread.isMainThread)
+    guard admission.purpose == .requestReview,
+          cameraAdmissions.isActive(admission),
+          lifecycleGate.ticketIfActive() != nil,
+          sharedSpends.ownsHandle(admission.handle) else { return false }
+    return sharedSpends.rejectResourceLimit(handle: admission.handle)
+  }
+
   func releaseCamera(_ admission: IOSCameraAdmission) {
     precondition(Thread.isMainThread)
     guard cameraAdmissions.release(admission) else { return }

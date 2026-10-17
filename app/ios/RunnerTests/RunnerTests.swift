@@ -213,6 +213,49 @@ class RunnerTests: XCTestCase {
     XCTAssertEqual(object["error"] as? String, "camera_invalid_frame")
   }
 
+  func testQrCoordinatorTypesOversizedDecodedFrameAsResourceLimit() {
+    var submissions = 0
+    var emitted: [Data] = []
+    var stops = 0
+    var events: [String] = []
+    let coordinator = IOSQrFrameCoordinator(
+      submit: { _, _ in submissions += 1 },
+      emit: { response, delivered in events.append("emit"); emitted.append(response); delivered() },
+      onResourceLimit: { events.append("resource") },
+      stop: { events.append("stop"); stops += 1 }, stopAddress: { $0() }
+    )
+
+    coordinator.receive(String(repeating: "a", count: IOSQrFrameValidator.maximumFragmentBytes + 1))
+    XCTAssertEqual(submissions, 0)
+    XCTAssertEqual(stops, 1)
+    let object = try! XCTUnwrap(
+      try! JSONSerialization.jsonObject(with: emitted[0]) as? [String: Any]
+    )
+    XCTAssertEqual(object as NSDictionary, ["ok": false, "error": "camera_resource_limit"] as NSDictionary)
+    XCTAssertEqual(IOSQrCameraResponse.classify(emitted[0]), .terminal)
+    XCTAssertEqual(events, ["resource", "stop", "emit"])
+  }
+
+  func testQrCoordinatorKeepsOversizedNonASCIIFrameInvalid() {
+    var submissions = 0
+    var emitted: [Data] = []
+    var resourceRejections = 0
+    let coordinator = IOSQrFrameCoordinator(
+      submit: { _, _ in submissions += 1 },
+      emit: { response, delivered in emitted.append(response); delivered() },
+      onResourceLimit: { resourceRejections += 1 },
+      stop: {}, stopAddress: { $0() }
+    )
+
+    coordinator.receive(String(repeating: "a", count: IOSQrFrameValidator.maximumFragmentBytes) + "é")
+    XCTAssertEqual(submissions, 0)
+    let object = try! XCTUnwrap(
+      try! JSONSerialization.jsonObject(with: emitted[0]) as? [String: Any]
+    )
+    XCTAssertEqual(object["error"] as? String, "camera_invalid_frame")
+    XCTAssertEqual(resourceRejections, 0)
+  }
+
   func testAddressAcceptanceReleasesFrameAndWaitsForActualStopBeforeDelivery() {
     let handle = String(repeating: "a", count: 64)
     let accepted = try! JSONSerialization.data(withJSONObject: ["ok": true, "handle": handle, "status": "addressAccepted"])

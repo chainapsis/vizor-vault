@@ -1225,6 +1225,10 @@ open class MainActivity : FlutterActivity() {
     internal fun isCameraActive(admission: CameraAdmission): Boolean =
         cameraAllowed(admission.handle) && cameraAdmissions.isActive(admission)
 
+    internal fun rejectSharedSpendCameraResource(admission: CameraAdmission): Boolean =
+        admission.purpose == CameraPurpose.SHARED_SPEND && isCameraActive(admission) &&
+            sharedSpends.rejectResourceLimit(admission.handle)
+
     private fun cameraAllowed(handle: String): Boolean =
         isForeground && !custodyUnavailable && !reviewScans.hasCleanupFault && !sharedSpends.hasCleanupFault && reviewPrivacyId == null &&
             !addressScans.hasCleanupFault && addressPrivacyId == null &&

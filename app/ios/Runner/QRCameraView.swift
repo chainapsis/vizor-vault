@@ -82,6 +82,7 @@ enum IOSQrCameraResponse {
       "camera_invalid_handle",
       "camera_native",
       "camera_permission",
+      "camera_resource_limit",
       "camera_unavailable",
     ]
     let error = allowed.contains(code) ? code : "camera_native"
@@ -196,12 +197,14 @@ final class IOSQrFrameCoordinator {
   typealias Stop = () -> Void
   typealias StopAddress = (@escaping () -> Void) -> Void
   typealias StopSharedSpend = (@escaping () -> Void) -> Void
+  typealias ResourceLimit = () -> Void
 
   private let submit: Submit
   private let emit: Emit
   private let stop: Stop
   private let stopAddress: StopAddress
   private let stopSharedSpend: StopSharedSpend
+  private let onResourceLimit: ResourceLimit
   private var active = true
   private var inFlight = false
   private var generation: UInt64 = 0
@@ -212,12 +215,14 @@ final class IOSQrFrameCoordinator {
   init(
     submit: @escaping Submit,
     emit: @escaping Emit,
+    onResourceLimit: @escaping ResourceLimit = {},
     stop: @escaping Stop,
     stopAddress: @escaping StopAddress,
     stopSharedSpend: @escaping StopSharedSpend = { _ in }
   ) {
     self.submit = submit
     self.emit = emit
+    self.onResourceLimit = onResourceLimit
     self.stop = stop
     self.stopAddress = stopAddress
     self.stopSharedSpend = stopSharedSpend
@@ -226,6 +231,16 @@ final class IOSQrFrameCoordinator {
   func receive(_ fragment: String, release: @escaping () -> Void = {}) {
     guard active, !inFlight else {
       release()
+      return
+    }
+    let bytes = fragment.utf8
+    guard !bytes.isEmpty, bytes.allSatisfy({ $0 < 128 }) else {
+      fail("camera_invalid_frame", release: IOSQrFrameRelease(release))
+      return
+    }
+    if bytes.count > IOSQrFrameValidator.maximumFragmentBytes {
+      onResourceLimit()
+      fail("camera_resource_limit", release: IOSQrFrameRelease(release))
       return
     }
     guard IOSQrFrameValidator.isValidFragment(fragment) else {
@@ -426,6 +441,10 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
         arguments: FlutterStandardTypedData(bytes: response),
         result: { _ in delivered() }
       )
+    },
+    onResourceLimit: { [weak self] in
+      guard let self, let admission = self.cameraAdmission else { return }
+      _ = self.bridge.rejectSharedSpendCameraResource(admission)
     },
     stop: { [weak self] in
       self?.stopCapture()

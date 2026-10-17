@@ -176,7 +176,7 @@ internal class QrCameraView(
                 releaseAfterAnalyze = false
                 return
             }
-            CameraFramePolicy.fragmentError(fragment)?.let {
+            CameraFramePolicy.channelError(fragment)?.let {
                 releaseAfterAnalyze = false
                 fatal(it)
                 return
@@ -322,7 +322,9 @@ internal class QrCameraView(
                 return@post
             }
             if (localAdmission != null && activity.isCameraActive(localAdmission)) {
-                activity.cancelCamera(localAdmission)
+                val rejected = error == "camera_resource_limit" &&
+                    activity.rejectSharedSpendCameraResource(localAdmission)
+                if (!rejected) activity.cancelCamera(localAdmission)
             }
             closeLocalCamera()
             emitResult(errorResponse(error))

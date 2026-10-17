@@ -379,6 +379,11 @@ void main() {
     expect(error.code, 'expired');
     expect(error.failure.code, 'expired');
 
+    final limited = SharedSpendEvent.fromNative(
+      _event('error', {'code': 'resource_limit'}),
+    ) as SharedSpendError;
+    expect(limited.failure.code, 'resource_limit');
+
     for (final invalid in <Object?>[
       null,
       {

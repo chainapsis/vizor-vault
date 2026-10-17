@@ -88,6 +88,18 @@ final class SharedSpendTests: XCTestCase {
     return result
   }
 
+  private func resourceLimitScan(malformed: Bool = false) -> SealSpendScanResult {
+    var result = SealSpendScanResult()
+    result.status = 13
+    if malformed {
+      result.unique_fragments = 1
+      _ = withUnsafeMutableBytes(of: &result.handle) {
+        $0.initializeMemory(as: UInt8.self, repeating: 3)
+      }
+    }
+    return result
+  }
+
   private func phase(_ value: UInt32, remainingMs: UInt32 = 42_000) -> SealSpendPhaseResult {
     SealSpendPhaseResult(status: 0, phase: value, remaining_ms: remainingMs)
   }
@@ -448,6 +460,101 @@ final class SharedSpendTests: XCTestCase {
       XCTAssertEqual((events.last?["result"] as? [String: Any])?["code"] as? String, "expired")
       XCTAssertFalse(events.contains { $0["phase"] as? String == "revoked" })
       coordinator.acknowledgeConcealed(id: id, displayId: nil) { _ = try? $0.get() }
+    }
+  }
+
+  func testCoordinatorTypesOnlyCanonicalResourceLimitAndRecoversAfterCleanup() {
+    onMain {
+      let gate = IOSVaultStorageGate()
+      var events: [[String: Any]] = []
+      var cleared: [String] = []
+      var aborts = 0
+      let coordinator = IOSSharedSpendCoordinator(
+        inspectPhase: { _ in self.phase(1) }, foreground: { true },
+        review: { _, _, _, _ in XCTFail("resource intake must not read protected review") },
+        finish: { _, _, _, _ in XCTFail("resource intake must not sign") },
+        render: { _, _, _, _, _, _ in XCTFail("resource intake must not render") },
+        abortHandle: { _ in aborts += 1; return 0 }, abortLease: { _ in 0 },
+        clearCamera: { cleared.append($0) }, event: { events.append($0) }
+      )
+
+      let firstId = String(repeating: "a", count: 64)
+      let first = try! coordinator.adopt(
+        id: firstId, begin: scan(), storageOwner: try! gate.reserveOwner()
+      ).get()
+      XCTAssertNil(coordinator.acceptFrame(resourceLimitScan(), handle: first.handle))
+      XCTAssertEqual((events.last?["result"] as? [String: Any])?["code"] as? String, "resource_limit")
+      var firstClosed = false
+      XCTAssertTrue(coordinator.acknowledgeConcealed(id: firstId, displayId: nil) {
+        firstClosed = (try? $0.get()) == true
+      })
+      XCTAssertTrue(firstClosed)
+      XCTAssertFalse(coordinator.hasOwner)
+
+      let secondId = String(repeating: "b", count: 64)
+      let second = try! coordinator.adopt(
+        id: secondId, begin: scan(seed: 2), storageOwner: try! gate.reserveOwner()
+      ).get()
+      XCTAssertNotEqual(first.handle, second.handle)
+      XCTAssertNil(coordinator.acceptFrame(resourceLimitScan(malformed: true), handle: second.handle))
+      XCTAssertEqual((events.last?["result"] as? [String: Any])?["code"] as? String, "native")
+      XCTAssertTrue(coordinator.acknowledgeConcealed(id: secondId, displayId: nil) { _ = try? $0.get() })
+      XCTAssertFalse(coordinator.hasOwner)
+      XCTAssertEqual(cleared, [first.handle, second.handle])
+      XCTAssertEqual(aborts, 2)
+    }
+  }
+
+  func testResourceLimitRejectionRequiresExactCurrentScanningOwnerAndRecoversAfterCleanup() {
+    onMain {
+      let gate = IOSVaultStorageGate()
+      var foreground = true
+      var nativePhase: UInt32 = 1
+      var events: [[String: Any]] = []
+      var cleared: [String] = []
+      let coordinator = IOSSharedSpendCoordinator(
+        inspectPhase: { _ in self.phase(nativePhase) }, foreground: { foreground },
+        review: { _, _, _, _ in XCTFail("camera resource rejection must not read review") },
+        finish: { _, _, _, _ in XCTFail("camera resource rejection must not sign") },
+        render: { _, _, _, _, _, _ in XCTFail("camera resource rejection must not render") },
+        abortHandle: { _ in 0 }, abortLease: { _ in 0 },
+        clearCamera: { cleared.append($0) }, event: { events.append($0) }
+      )
+      let firstId = String(repeating: "c", count: 64)
+      let first = try! coordinator.adopt(
+        id: firstId, begin: scan(), storageOwner: try! gate.reserveOwner()
+      ).get()
+
+      nativePhase = 2
+      XCTAssertFalse(coordinator.rejectResourceLimit(handle: first.handle))
+      nativePhase = 1
+      XCTAssertFalse(coordinator.rejectResourceLimit(handle: String(repeating: "f", count: 64)))
+      foreground = false
+      XCTAssertFalse(coordinator.rejectResourceLimit(handle: first.handle))
+      foreground = true
+      XCTAssertTrue(coordinator.rejectResourceLimit(handle: first.handle))
+      XCTAssertEqual(cleared, [first.handle])
+      XCTAssertEqual((events.last?["result"] as? [String: Any])?["code"] as? String, "resource_limit")
+      XCTAssertFalse(coordinator.rejectResourceLimit(handle: first.handle))
+
+      var firstClosed = false
+      XCTAssertTrue(coordinator.acknowledgeConcealed(id: firstId, displayId: nil) {
+        firstClosed = (try? $0.get()) == true
+      })
+      XCTAssertTrue(firstClosed)
+      XCTAssertFalse(coordinator.hasOwner)
+
+      let secondId = String(repeating: "d", count: 64)
+      let secondOwner = try! gate.reserveOwner()
+      let second = try! coordinator.adopt(
+        id: secondId, begin: scan(seed: 2), storageOwner: secondOwner
+      ).get()
+      XCTAssertNotEqual(first.handle, second.handle)
+      secondOwner.close()
+      XCTAssertFalse(coordinator.rejectResourceLimit(handle: second.handle))
+      XCTAssertTrue(coordinator.cancel(id: secondId))
+      XCTAssertTrue(coordinator.acknowledgeConcealed(id: secondId, displayId: nil) { _ = try? $0.get() })
+      XCTAssertFalse(coordinator.hasOwner)
     }
   }
 

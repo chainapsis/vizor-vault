@@ -42,6 +42,7 @@ const _stableErrorCodes = {
   'native',
   'camera_permission',
   'network_mismatch',
+  'resource_limit',
 };
 
 final class SharedSpendBinding {

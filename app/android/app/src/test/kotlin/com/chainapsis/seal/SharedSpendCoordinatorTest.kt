@@ -39,7 +39,9 @@ private class SharedSpendNativeFake : SharedSpendNative {
     val lease = ByteArray(32) { 2 }
     var completeFrame = true
     var malformedFrame = false
+    var framePacket: ByteArray? = null
     var throwOnFrame = false
+    var onScan: () -> Unit = {}
     var cameraStops = 0
     var begins = 0
     var aborts = 0
@@ -48,8 +50,10 @@ private class SharedSpendNativeFake : SharedSpendNative {
     var phase = 1
     override fun beginScan() = scanPacket(0, handle, 0, 0)
     override fun scanFrame(handle: ByteArray, fragment: ByteArray): ByteArray {
+        onScan()
         if (throwOnFrame) throw IllegalStateException("synthetic scan failure")
         if (malformedFrame) return byteArrayOf(1, 2, 3)
+        framePacket?.let { return it.copyOf() }
         return if (completeFrame) scanPacket(0, this.handle, 0, 0).also { phase = 2 }
         else scanPacket(4, this.handle, 2, 5)
     }
@@ -244,6 +248,126 @@ class SharedSpendCoordinatorTest {
                 expected.name.lowercase(),
                 (f.events.single()["result"] as Map<*, *>)["code"],
             )
+        }
+    }
+
+    @Test fun canonicalResourceLimitRetiresExactOwnerWithoutProtectedAccessAndAllowsFreshOwner() {
+        val f = Fixture()
+        f.native.framePacket = SharedSpendNativeFake.scanPacket(13, ByteArray(32), 0, 0)
+        f.coordinator.start(f.id).getOrThrow()
+        var outcome: Result<SharedSpendScanProgress>? = null
+
+        f.scheduler.workerCall {
+            outcome = f.coordinator.scanFrame(f.handle, "ur:bytes/test".encodeToByteArray())
+        }
+
+        assertEquals(
+            VaultFailureCode.RESOURCE_LIMIT,
+            (outcome!!.exceptionOrNull() as VaultFailure).code,
+        )
+        assertEquals(1, f.native.cancels)
+        assertEquals(0, f.native.begins)
+        assertEquals(0, f.protected.reviews)
+        assertEquals(0, f.protected.finishes)
+        assertEquals(0, f.protected.cancels)
+        assertTrue(f.coordinator.hasOwner)
+
+        f.scheduler.drainMain()
+        assertFalse(f.coordinator.hasOwner)
+        assertEquals(1, f.protected.cancels)
+        assertEquals("resource_limit", (f.events.single()["result"] as Map<*, *>)["code"])
+
+        f.native.framePacket = null
+        assertTrue(f.coordinator.start("cd".repeat(32)).isSuccess)
+        assertTrue(f.coordinator.hasOwner)
+        assertTrue(f.coordinator.allowsCamera(f.handle))
+    }
+
+    @Test fun cameraResourceLimitRetiresOnlyTheExactScanningOwnerBeforeCancellation() {
+        val f = Fixture()
+        f.coordinator.start(f.id).getOrThrow()
+        assertFalse(f.coordinator.rejectResourceLimit("ff".repeat(32)))
+        assertTrue(f.coordinator.hasOwner)
+        assertEquals(0, f.native.cancels)
+
+        f.native.phase = 2
+        assertFalse(f.coordinator.rejectResourceLimit(f.handle))
+        assertEquals(0, f.native.cancels)
+        f.native.phase = 1
+
+        assertTrue(f.coordinator.rejectResourceLimit(f.handle))
+        f.coordinator.cancelHandle(f.handle)
+        f.scheduler.drainMain()
+        assertEquals(1, f.native.cancels)
+        assertEquals(0, f.protected.reviews)
+        assertEquals(0, f.protected.finishes)
+        assertEquals("error", f.events.single()["phase"])
+        assertEquals("resource_limit", (f.events.single()["result"] as Map<*, *>)["code"])
+        assertFalse(f.coordinator.hasOwner)
+        assertFalse(f.coordinator.rejectResourceLimit(f.handle))
+
+        assertTrue(f.coordinator.start("cd".repeat(32)).isSuccess)
+        f.coordinator.scanFrame(f.handle, byteArrayOf(1)).getOrThrow()
+        assertFalse(f.coordinator.rejectResourceLimit(f.handle))
+        assertTrue(f.coordinator.awaitingCaptureStop(f.handle))
+        assertEquals(1, f.native.cancels)
+    }
+
+    @Test fun inactiveCameraResourceLimitKeepsTheLifecycleFailure() {
+        val f = Fixture()
+        f.coordinator.start(f.id).getOrThrow()
+        f.foreground = false
+        assertFalse(f.coordinator.rejectResourceLimit(f.handle))
+        f.scheduler.drainMain()
+        assertEquals("revoked", f.events.single()["phase"])
+        assertFalse(f.coordinator.hasOwner)
+    }
+
+    @Test fun lifecycleChangeDuringNativeScanTakesPrecedenceOverResourceFailure() {
+        listOf(false, true).forEach { expire ->
+            val f = Fixture()
+            f.native.framePacket = SharedSpendNativeFake.scanPacket(13, ByteArray(32), 0, 0)
+            f.native.onScan = {
+                if (expire) f.scheduler.clock += 120_001 else f.foreground = false
+            }
+            f.coordinator.start(f.id).getOrThrow()
+            var outcome: Result<SharedSpendScanProgress>? = null
+            f.scheduler.workerCall {
+                outcome = f.coordinator.scanFrame(f.handle, byteArrayOf(1))
+            }
+            assertEquals(
+                if (expire) VaultFailureCode.EXPIRED else VaultFailureCode.CANCELLED,
+                (outcome!!.exceptionOrNull() as VaultFailure).code,
+            )
+            f.scheduler.drainMain()
+            assertEquals(1, f.native.cancels)
+            assertEquals(0, f.protected.reviews)
+            assertEquals(0, f.protected.finishes)
+            assertFalse(f.coordinator.hasOwner)
+            val terminal = f.events.single()
+            assertEquals(if (expire) "error" else "revoked", terminal["phase"])
+            if (expire) assertEquals("expired", (terminal["result"] as Map<*, *>)["code"])
+        }
+    }
+
+    @Test fun malformedStatusThirteenPacketsRemainNativeFailures() {
+        val malformed = listOf(
+            SharedSpendNativeFake.scanPacket(13, ByteArray(32) { 1 }, 0, 0),
+            SharedSpendNativeFake.scanPacket(13, ByteArray(32), 1, 0),
+            SharedSpendNativeFake.scanPacket(13, ByteArray(32), 0, 1),
+            SharedSpendNativeFake.scanPacket(13, ByteArray(32), 0, 0).copyOf(43),
+        )
+        malformed.forEach { packet ->
+            val f = Fixture()
+            f.native.framePacket = packet
+            f.coordinator.start(f.id).getOrThrow()
+
+            val outcome = f.coordinator.scanFrame(f.handle, byteArrayOf(1))
+
+            assertEquals(VaultFailureCode.NATIVE, (outcome.exceptionOrNull() as VaultFailure).code)
+            assertEquals(1, f.native.cancels)
+            assertEquals(0, f.native.begins)
+            assertEquals(0, f.protected.reviews)
         }
     }
 
