@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 
 import importlib.util
+import json
 from pathlib import Path
+import tempfile
 import unittest
+import zipfile
 
 
 MODULE_PATH = Path(__file__).with_name("verify-android-app-faults.py")
@@ -68,6 +71,36 @@ def valid_manifest():
     }
 
 
+def write_fixture_set(root, *, replacement=None):
+    manifest = valid_manifest()
+    for item in manifest["coverage"]["signerBoundary"]:
+        name = item["name"]
+        carrier = json.dumps(
+            {"frames": [f"ur:bytes/{name}-a", f"ur:bytes/{name}-b"]},
+            separators=(",", ":"),
+        ).encode()
+        if replacement is not None and name == replacement[0]:
+            carrier = replacement[1]
+        item["framesJsonBytes"] = len(carrier)
+        item["maximumFrameBytes"] = max(
+            len(frame) for frame in json.loads(carrier)["frames"]
+        )
+        path = root / "signer" / name / "frames.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(carrier)
+    (root / "manifest.json").write_text(json.dumps(manifest, separators=(",", ":")))
+
+
+def write_fixture_apk(path, fixture_root, *, replacement=None):
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.write(fixture_root / "manifest.json", "assets/app-faults/manifest.json")
+        for name in MODULE.FIXTURE_NAMES:
+            frames = (fixture_root / "signer" / name / "frames.json").read_bytes()
+            if replacement is not None and name == replacement[0]:
+                frames = replacement[1]
+            archive.writestr(f"assets/app-faults/signer/{name}/frames.json", frames)
+
+
 class AndroidAppFaultVerifierTest(unittest.TestCase):
     def test_accepts_exact_subset(self):
         value = valid_evidence()
@@ -108,6 +141,27 @@ class AndroidAppFaultVerifierTest(unittest.TestCase):
         invalid["coverage"]["signerBoundary"][1]["directNativeOnly"] = True
         with self.assertRaises(RuntimeError):
             MODULE.verify_fixture_manifest(invalid)
+
+    def test_apk_carrier_must_match_fresh_generation_even_at_same_length(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            reference = root / "reference"
+            reference.mkdir()
+            write_fixture_set(reference)
+            apk = root / "fixtures.apk"
+            write_fixture_apk(apk, reference)
+            MODULE.verify_apk_fixtures(apk, reference)
+
+            original = (reference / "signer/wrong-network-request/frames.json").read_bytes()
+            mutant = original.replace(b"wrong-network-request", b"wrong-account-request")
+            self.assertEqual(len(mutant), len(original))
+            self.assertNotEqual(mutant, original)
+            write_fixture_apk(
+                apk, reference,
+                replacement=("wrong-network-request", mutant),
+            )
+            with self.assertRaisesRegex(RuntimeError, "fresh host generation"):
+                MODULE.verify_apk_fixtures(apk, reference)
 
 
 if __name__ == "__main__":

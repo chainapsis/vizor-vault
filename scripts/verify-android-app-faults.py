@@ -10,6 +10,7 @@ import re
 import runpy
 import subprocess
 import sys
+import tempfile
 import zipfile
 
 
@@ -22,6 +23,12 @@ CASE_ORDER = [
     "malformed_input",
     "valid_a_review_cancel",
 ]
+FIXTURE_NAMES = (
+    "valid-current-request",
+    "wrong-account-request",
+    "wrong-network-request",
+    "malformed-envelope",
+)
 TERMINALS = {
     "wrong_account_request": "rejected",
     "wrong_network_request": "invalid_rejected",
@@ -156,24 +163,41 @@ def verify_fixture_manifest(value):
     return by_name
 
 
-def verify_apk_fixtures(apk):
+def generate_reference_fixtures(output):
+    run([
+        "cargo", "run", "--locked", "-p", "seal-test-host", "--",
+        "app-fault-fixtures", output,
+    ], timeout=180)
+    manifest = output / "manifest.json"
+    if not manifest.is_file():
+        raise RuntimeError("Fresh host generation produced no app-fault manifest")
+    return output
+
+
+def verify_apk_fixtures(apk, reference):
+    reference_manifest = (reference / "manifest.json").read_bytes()
     with zipfile.ZipFile(apk) as archive:
         manifest_name = "assets/app-faults/manifest.json"
         matches = [entry for entry in archive.infolist() if entry.filename == manifest_name]
         if len(matches) != 1 or not 1 <= matches[0].file_size <= 128 * 1024:
             raise RuntimeError("E2E APK has no bounded unique app-fault manifest")
         manifest_bytes = archive.read(matches[0])
+        if manifest_bytes != reference_manifest:
+            raise RuntimeError("E2E APK fixture manifest differs from fresh host generation")
         cases = verify_fixture_manifest(json.loads(manifest_bytes))
         packaged = set()
-        for name in (
-            "valid-current-request", "wrong-account-request",
-            "wrong-network-request", "malformed-envelope",
-        ):
+        for name in FIXTURE_NAMES:
             path = f"assets/app-faults/signer/{name}/frames.json"
             entries = [entry for entry in archive.infolist() if entry.filename == path]
             if len(entries) != 1 or entries[0].file_size != cases[name]["framesJsonBytes"]:
                 raise RuntimeError(f"E2E APK has the wrong {name} frame asset")
-            frame_value = json.loads(archive.read(entries[0]))
+            frame_bytes = archive.read(entries[0])
+            reference_frames = reference / "signer" / name / "frames.json"
+            if not reference_frames.is_file() or frame_bytes != reference_frames.read_bytes():
+                raise RuntimeError(
+                    f"E2E APK {name} carrier differs from fresh host generation"
+                )
+            frame_value = json.loads(frame_bytes)
             frames = frame_value.get("frames") if isinstance(frame_value, dict) else None
             if not isinstance(frames, list) or len(frames) != cases[name]["frameCount"] or \
                     not all(isinstance(frame, str) and 1 <= len(frame) <= 2048 for frame in frames):
@@ -214,28 +238,31 @@ def main():
         (output / name).unlink(missing_ok=True)
     source = source_identity()
     head = run(["git", "rev-parse", "HEAD"]).strip()
-    with (output / "build.log").open("w") as log:
-        network_define = base64.b64encode(
-            f"SEAL_SIGNER_NETWORK={SIGNER_NETWORK}".encode()
-        ).decode("ascii")
-        subprocess.run(
-            [
-                "./gradlew", "-PsealNativeE2e=true",
-                f"-Pdart-defines={network_define}",
-                "assembleE2e", "assembleE2eAndroidTest",
-            ],
-            cwd=ROOT / "app/android", stdout=log, stderr=subprocess.STDOUT,
-            check=True, timeout=600,
-        )
-    if "Built testnet native session library for aarch64-linux-android." not in \
-            (output / "build.log").read_text(errors="replace"):
-        raise RuntimeError("Build log does not prove the exact Testnet native input")
-    verify_sources(source, head)
-    apks = [
-        ROOT / "app/build/app/outputs/apk/e2e/app-e2e.apk",
-        ROOT / "app/build/app/outputs/apk/androidTest/e2e/app-e2e-androidTest.apk",
-    ]
-    fixture_manifest_sha256 = verify_apk_fixtures(apks[0])
+    with tempfile.TemporaryDirectory(prefix="seal-app-fault-reference-") as temporary:
+        reference = generate_reference_fixtures(Path(temporary) / "fixtures")
+        verify_sources(source, head)
+        with (output / "build.log").open("w") as log:
+            network_define = base64.b64encode(
+                f"SEAL_SIGNER_NETWORK={SIGNER_NETWORK}".encode()
+            ).decode("ascii")
+            subprocess.run(
+                [
+                    "./gradlew", "-PsealNativeE2e=true",
+                    f"-Pdart-defines={network_define}",
+                    "assembleE2e", "assembleE2eAndroidTest",
+                ],
+                cwd=ROOT / "app/android", stdout=log, stderr=subprocess.STDOUT,
+                check=True, timeout=600,
+            )
+        if "Built testnet native session library for aarch64-linux-android." not in \
+                (output / "build.log").read_text(errors="replace"):
+            raise RuntimeError("Build log does not prove the exact Testnet native input")
+        verify_sources(source, head)
+        apks = [
+            ROOT / "app/build/app/outputs/apk/e2e/app-e2e.apk",
+            ROOT / "app/build/app/outputs/apk/androidTest/e2e/app-e2e-androidTest.apk",
+        ]
+        fixture_manifest_sha256 = verify_apk_fixtures(apks[0], reference)
     installed = []
     for apk, expected, filename in zip(
         apks, (PACKAGE, PACKAGE + ".test"), ("installed-app.apk", "installed-test.apk"),
