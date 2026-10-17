@@ -4,6 +4,30 @@ This specification defines observable acceptance requirements for the Android/iO
 
 ## Current capability and evidence
 
+### iOS basic application checkpoint, 2026-10-17 UTC
+
+At Vault `08fbd7bf91bada6ad8a761a9ca3936c0bab452fd`, a fresh synthetic Testnet
+E2E build passes the complete basic Flutter/native flow on a separate owned
+iOS 27.0 Simulator. The build explicitly selects the fixture network. Camera
+permission begins unset; the actual Korean system prompt is allowed before the
+first address scan. The app reaches the native address-authentication step without
+restarting the scan. The iOS permission owner now waits for both the OS result
+and the prompt's inactive-to-active return before releasing its keyless owner.
+The matching native permission patch, later committed as `280e86f` and unchanged
+in this app source, passed all 16 native-owner tests; five cover the new
+first-use ordering and background cases.
+
+The app verifies account QR pixels, four address operations including denied
+authentication, four six-word native phrase pages and concealment on hide and
+background, corrupt-custody guidance, cancelled/confirmed retirement, fresh empty
+inventory and restoration. Native evidence contains 11 protected reads and 22
+ordered authentication events. Basic Flutter performs no transaction signing.
+Earlier failed runs and their diagnostics remain preserved. Test custody and
+key-access authentication are synthetic; QR input is injected. The real camera
+permission API is exercised, but sensor decoding, physical custody/authentication,
+offline launch and phone-to-phone usability remain unverified. Build caches were
+reused; this is not an independent clean or reproducible build.
+
 ### Android basic application checkpoint, 2026-10-17 UTC
 
 At Vault `3ec82ff6d63d3005cf7496d23a0a79a516a36ef5`, a fresh synthetic Testnet E2E build
@@ -19,7 +43,7 @@ the basic Flutter flow performs no transaction signing.
 Earlier attempts remain failed: one stopped during test-directory cleanup and
 two reached stale Settings/removal navigation expectations. Their outputs are
 preserved. Repairs change test harnesses only. This current Android result does
-not replace the pending iOS basic run or remaining transaction-fault app matrix.
+not replace the separately recorded iOS run or remaining transaction-fault app matrix.
 Custody/authentication are synthetic; camera input is injected and permission is
 pre-granted. Physical hardware/authentication, camera acquisition and device air
 gap remain unverified.
