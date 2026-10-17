@@ -4,6 +4,33 @@ This specification defines observable acceptance requirements for the Android/iO
 
 ## Current capability and evidence
 
+### iOS request-intake application checkpoint, 2026-10-17 UTC
+
+At Vault `fd1df875203da7d1b59bd36cabca2b4de5079c00`, the excluded Testnet
+application lane passes four focused cases on an owned iOS 27.0 Simulator:
+wrong account, wrong network, malformed input, and cancellation from a valid
+visible review. Wrong account and valid review each perform one synthetic
+protected read and one ordered authentication prompt; network and malformed
+input perform none. No case signs or renders a response.
+
+Each case records the exact native camera-frame completion, rejects the retired
+native admission, and accepts the indexed valid first frame on a distinct
+replacement before cancelling it. The record distinguishes native completion
+from downstream UI emission: a rejected request can retire the view before its
+coordinator emits the terminal camera reply. Default app lanes retain their
+existing observation boundary. The visible review uses the public Cancel
+request control. Exact source, fixture and installed-bundle maps match the run;
+four focused XCTest results succeed with no skip or expected failure.
+
+Earlier failed runs remain preserved. The first rejected a valid empty Flutter
+Debug runtime file during bundle hashing, before cases; the next completed two
+UI tests but missed a terminal native reply by observing only the retired view's
+UI emission. Both corrections affect excluded test tooling only. Custody and
+key-access authentication are synthetic, sensor input is injected, and the lane
+does not measure final native owner counts, late protected-read completion,
+consumed signing-lease replay or a complete fault matrix. No physical custody,
+OS authentication, camera acquisition, air gap or distribution claim follows.
+
 ### Android request-intake application checkpoint, 2026-10-17 UTC
 
 At Vault `50d68273ed923320604ca03f2ffc98121f3dfe66`, the excluded Testnet
