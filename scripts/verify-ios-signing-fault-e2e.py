@@ -288,7 +288,8 @@ def claim_output(value):
 
 
 def write_failure(output, execution_error, restoration_error, restoration_attempted,
-                  resource_manifest_sha256=None, resource_manifest_post_sha256=None):
+                  resource_manifest_sha256=None, resource_manifest_post_sha256=None,
+                  partial_evidence_error=None):
     failure = {
         "schema": "seal.ios-signing-fault-failure.v1",
         "executionFailure": None if execution_error is None else
@@ -296,6 +297,8 @@ def write_failure(output, execution_error, restoration_error, restoration_attemp
         "restorationFailure": None if restoration_error is None else
             f"{type(restoration_error).__name__}: {restoration_error}",
         "restorationAttempted": restoration_attempted,
+        "partialEvidenceFailure": None if partial_evidence_error is None else
+            f"{type(partial_evidence_error).__name__}: {partial_evidence_error}",
         "resourceManifestSha256": resource_manifest_sha256,
         "resourceManifestPostRestoreSha256": resource_manifest_post_sha256,
     }
@@ -500,6 +503,40 @@ def app_container(simulator, kind):
     return Path(result.stdout.strip()) if result.returncode == 0 and result.stdout.strip() else None
 
 
+def capture_partial_case_evidence(simulator, output):
+    data = app_container(simulator, "data")
+    if data is None:
+        raise RuntimeError("Missing signing-fault app data container for partial evidence")
+    destination = Path(output) / "partial-case-evidence"
+    if destination.exists() or destination.is_symlink():
+        raise RuntimeError("Partial signing-fault evidence output must be fresh")
+    destination.mkdir(mode=0o700)
+    cases = []
+    for case in CASE_ORDER:
+        name = f"seal-ios-signing-fault-{case}.json"
+        source = data / "Documents" / name
+        try:
+            payload = regular_bytes(source, 128 * 1024)
+        except FileNotFoundError:
+            continue
+        target = destination / name
+        target.write_bytes(payload)
+        copied = regular_bytes(target, 128 * 1024)
+        if copied != payload:
+            raise RuntimeError("Partial signing-fault evidence changed while copying")
+        cases.append({"id": case, "file": name, "bytes": len(payload),
+                      "sha256": sha256(payload)})
+    index = {
+        "schema": "seal.ios-signing-fault-partial-evidence.v1",
+        "accepted": False,
+        "bundleIdentifier": PACKAGE,
+        "cases": cases,
+    }
+    (destination / "index.json").write_text(
+        json.dumps(index, indent=2, sort_keys=True) + "\n")
+    return index
+
+
 def regular_tcc_database(path):
     path = Path(path)
     try: info = path.lstat()
@@ -681,6 +718,8 @@ def main():
         state = None
         execution_error = None
         restoration_error = None
+        partial_evidence_error = None
+        selector_execution_started = False
         post_resource_sha256 = None
         report = None
         try:
@@ -718,6 +757,7 @@ def main():
                 }
                 command = test_command(
                     effective_test_run, args.simulator, selector, output / f"{name}.xcresult")
+                selector_execution_started = True
                 result = subprocess.run(command, cwd=ROOT, text=True, capture_output=True,
                                         timeout=timeout, env=environment)
                 (output / f"{name}.log").write_text(result.stdout + result.stderr)
@@ -752,6 +792,11 @@ def main():
                       "syntheticCustodyOnly": True, "osInvalidationCoverage": "unavailable", "cases": cases}
         except Exception as error:
             execution_error = error
+            if selector_execution_started:
+                try:
+                    capture_partial_case_evidence(args.simulator, output)
+                except Exception as partial_error:
+                    partial_evidence_error = partial_error
         if state is not None:
             try:
                 restore_install(args.simulator, temp, state)
@@ -771,7 +816,7 @@ def main():
         if execution_error is not None or restoration_error is not None:
             failure = write_failure(
                 output, execution_error, restoration_error, state is not None,
-                resource_manifest_sha256, post_resource_sha256)
+                resource_manifest_sha256, post_resource_sha256, partial_evidence_error)
             detail = "; ".join(value for value in
                 (failure["executionFailure"], failure["restorationFailure"]) if value is not None)
             raise RuntimeError(detail) from (restoration_error or execution_error)

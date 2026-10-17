@@ -335,11 +335,39 @@ class OutputBoundaryTests(unittest.TestCase):
     def test_failure_artifact_retains_execution_and_restoration_failures(self):
         with tempfile.TemporaryDirectory() as directory:
             verifier.write_failure(Path(directory), ValueError("test failed"),
-                                   RuntimeError("restore failed"), True)
+                                   RuntimeError("restore failed"), True,
+                                   partial_evidence_error=OSError("capture failed"))
             value = json.loads((Path(directory) / "failure.json").read_text())
             self.assertEqual(value["executionFailure"], "ValueError: test failed")
             self.assertEqual(value["restorationFailure"], "RuntimeError: restore failed")
+            self.assertEqual(value["partialEvidenceFailure"], "OSError: capture failed")
             self.assertIs(value["restorationAttempted"], True)
+
+    def test_partial_evidence_copies_only_fixed_existing_case_files(self):
+        original = verifier.app_container
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                data = root / "data"; documents = data / "Documents"; documents.mkdir(parents=True)
+                first, third = verifier.CASE_ORDER[0], verifier.CASE_ORDER[2]
+                payloads = {first: b'{"partial":1}\n', third: b'{"partial":3}\n'}
+                for case, payload in payloads.items():
+                    (documents / f"seal-ios-signing-fault-{case}.json").write_bytes(payload)
+                (documents / "unrelated.json").write_text("do not copy")
+                output = root / "output"; output.mkdir()
+                verifier.app_container = lambda simulator, kind: data
+                index = verifier.capture_partial_case_evidence("SIMULATOR", output)
+                self.assertEqual(index["accepted"], False)
+                self.assertEqual([item["id"] for item in index["cases"]], [first, third])
+                destination = output / "partial-case-evidence"
+                self.assertFalse((destination / "unrelated.json").exists())
+                for item in index["cases"]:
+                    copied = (destination / item["file"]).read_bytes()
+                    self.assertEqual(copied, payloads[item["id"]])
+                    self.assertEqual(item["sha256"], verifier.sha256(copied))
+                self.assertEqual(json.loads((destination / "index.json").read_text()), index)
+        finally:
+            verifier.app_container = original
 
     def test_owned_simulator_requires_manifest_owner_and_actual_metadata(self):
         simulator = "12345678-1234-1234-1234-123456789ABC"
