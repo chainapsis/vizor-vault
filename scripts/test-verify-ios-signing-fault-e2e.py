@@ -2,6 +2,7 @@
 """Pure verifier mutation tests for the iOS signing-fault lane."""
 import copy
 import importlib.util
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -19,13 +20,23 @@ def evidence(case):
     for sequence, source in enumerate(sources, 1):
         auth += [{"sequence": sequence, "event": "presented"},
                  {"sequence": sequence, "event": "resolved", "source": source}]
+    def snapshot(witness, owner, phase, *, response=False, frames=False, camera=False, busy=False):
+        return {"witness": witness, "source": "NativeBridge.appE2ERuntimeSnapshot",
+                "sharedOwner": owner, "sharedPhase": phase,
+                "responseLeaseRetained": response, "framesRetained": frames,
+                "cleanupFault": False, "cameraOwner": camera, "vaultBusy": busy}
+    snapshots = []
+    if "held_sign" in case:
+        snapshots.append(snapshot("held", True, "authorizing", busy=True))
+    if case != "camera_permission_denied":
+        snapshots += [snapshot("retiring", True, "retiring"),
+                      snapshot("replacementAccepted", True, "scanning", camera=True)]
+    snapshots.append(snapshot("drained", False, None))
     item = {
         "id": case, "terminal": verifier.TERMINALS[case],
         "actualEventSequence": list(verifier.REQUIRED_EVENTS[case]),
         "exactUiStrings": verifier.EXPECTED_UI[case],
         "permissionDialog": case == "camera_permission_denied",
-        "ownerPhaseWhileHeld": "authorizing" if "held_sign" in case else None,
-        "replacementAvailableWhileHeld": False if "held_sign" in case else None,
         "oldCompletionAffectedReplacement": False if case == "background_held_sign_completion" else None,
         "configuredDeadlineMs": 120000 if case == "expired_held_sign_completion" else None,
         "releasedAfterDeadline": case == "expired_held_sign_completion",
@@ -34,9 +45,7 @@ def evidence(case):
         "heldPhase": 8 if "held_sign" in case else None,
         "heldNativeRemainingMs": 120000 if "held_sign" in case else None,
         "heldElapsedMs": 120250 if case == "expired_held_sign_completion" else (500 if case == "background_held_sign_completion" else None),
-        "requestOwnersAfter": 0, "cameraOwnersAfter": 0, "nativeVaultBusyAfter": False,
-        "ownerPhase": "none", "responseRetained": False, "frameRetained": False,
-        "cleanupFault": False, "authenticationEvents": auth,
+        "runtimeSnapshots": snapshots, "authenticationEvents": auth,
     }
     item.update(counters)
     return {"schema": "seal.ios-signing-faults.v1", "syntheticCustodyOnly": True,
@@ -70,9 +79,14 @@ class VerifyEvidenceTests(unittest.TestCase):
         self.rejected("background_held_sign_completion", lambda x: x["case"].__setitem__("oldCompletionAffectedReplacement", True))
 
     def test_rejects_incomplete_owner_drain_and_sensitive_material(self):
-        self.rejected("response_render_rejected", lambda x: x["case"].__setitem__("nativeVaultBusyAfter", True))
+        self.rejected("response_render_rejected", lambda x: x["case"]["runtimeSnapshots"][-1].__setitem__("vaultBusy", True))
         self.rejected("response_render_rejected", lambda x: x["case"].__setitem__("payload", "secret"))
-        self.rejected("consumed_lease_replay", lambda x: x["case"].__setitem__("responseRetained", True))
+        self.rejected("consumed_lease_replay", lambda x: x["case"]["runtimeSnapshots"][-1].__setitem__("responseLeaseRetained", True))
+
+    def test_rejects_missing_or_forged_actual_observation(self):
+        self.rejected("sign_auth_denied", lambda x: x["case"].__setitem__("runtimeSnapshots", []))
+        self.rejected("sign_auth_denied", lambda x: x["case"]["runtimeSnapshots"][-1].__setitem__("source", "constant"))
+        self.rejected("sign_auth_denied", lambda x: x["case"]["runtimeSnapshots"][0].__setitem__("sharedPhase", "reviewing"))
 
     def test_rejects_boolean_as_integer(self):
         self.rejected("review_auth_denied", lambda x: x["case"].__setitem__("reviewKeyLoadAttempts", True))
@@ -89,7 +103,30 @@ class OutputBoundaryTests(unittest.TestCase):
             "app/ios/AppE2E/IOSSigningFaultE2E.swift", "app/ios/AppE2E/IOSAppE2E.swift",
             "app/ios/RunnerAppUITests/AppFlowUITests.swift", "app/ios/Runner.xcodeproj/project.pbxproj",
             "scripts/verify-ios-signing-fault-e2e.py", "scripts/test-verify-ios-signing-fault-e2e.py",
+            "app/ios/Runner/NativeBridge.swift", "app/ios/Runner/SharedSpendCoordinator.swift",
         })
+
+    def test_tcc_inspection_failure_is_not_absent(self):
+        original = verifier.run
+        class Result:
+            returncode = 1
+            stdout = ""
+            stderr = "database unavailable"
+        verifier.run = lambda *args, **kwargs: Result()
+        try:
+            with self.assertRaisesRegex(RuntimeError, "before effects"):
+                verifier.camera_tcc_snapshot("owned-simulator")
+        finally:
+            verifier.run = original
+
+    def test_failure_artifact_retains_execution_and_restoration_failures(self):
+        with tempfile.TemporaryDirectory() as directory:
+            verifier.write_failure(Path(directory), ValueError("test failed"),
+                                   RuntimeError("restore failed"), True)
+            value = json.loads((Path(directory) / "failure.json").read_text())
+            self.assertEqual(value["executionFailure"], "ValueError: test failed")
+            self.assertEqual(value["restorationFailure"], "RuntimeError: restore failed")
+            self.assertIs(value["restorationAttempted"], True)
 
 
 if __name__ == "__main__":

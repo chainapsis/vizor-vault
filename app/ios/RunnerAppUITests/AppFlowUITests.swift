@@ -583,6 +583,7 @@ final class AppFlowUITests: XCTestCase {
     tap("Scan request")
     denyOwnedCameraPrompt()
     wait("Camera permission is required. Allow it in settings and retry.")
+    try captureSigningFaultDrain()
   }
 
   func testIOSSigningFaultBatch() throws {
@@ -614,7 +615,7 @@ final class AppFlowUITests: XCTestCase {
     if scenario == "review_auth_denied" {
       authenticate("Deny")
       wait("Authentication was cancelled. Start a new scan when you are ready.")
-      proveSigningFaultReplacement()
+      try proveSigningFaultReplacement()
       return
     }
     authenticate("Allow")
@@ -622,14 +623,14 @@ final class AppFlowUITests: XCTestCase {
     if scenario == "custody_missing_at_sign" {
       slideToSign()
       wait("Could not open your wallet on this phone. Review recovery steps before trying again.")
-      proveSigningFaultReplacement()
+      try proveSigningFaultReplacement()
       return
     }
     slideToSign()
     if scenario == "sign_auth_denied" {
       authenticate("Deny")
       wait("Signing stopped. Scan a new request when you are ready.")
-      proveSigningFaultReplacement()
+      try proveSigningFaultReplacement()
       return
     }
     let nonce = app.launchEnvironment["SEAL_IOS_SIGNING_FAULT_NONCE"]!
@@ -646,38 +647,48 @@ final class AppFlowUITests: XCTestCase {
       Thread.sleep(forTimeInterval: 0.5)
       app.activate()
       waitForLockedHome()
-      proveSigningFaultReplacement(fromHome: true)
+      try proveSigningFaultReplacement(fromHome: true)
       return
     }
     if scenario == "expired_held_sign_completion" {
       Thread.sleep(forTimeInterval: 120.25)
       DarwinSignal.post(release)
       wait("Request expired. Scan it again to start a new review.")
-      proveSigningFaultReplacement()
+      try proveSigningFaultReplacement()
       return
     }
     if scenario == "custody_corrupt_at_sign" {
       wait("Could not open your wallet on this phone. Review recovery steps before trying again.")
-      proveSigningFaultReplacement()
+      try proveSigningFaultReplacement()
       return
     }
     if scenario == "response_render_rejected" {
       wait("Signed response unavailable. Check Vizor before signing again.")
-      proveSigningFaultReplacement()
+      try proveSigningFaultReplacement()
       return
     }
     XCTAssertEqual(scenario, "consumed_lease_replay")
     wait("Show to Vizor")
     tap("Done")
     waitForLockedHome()
-    proveSigningFaultReplacement(fromHome: true)
+    try proveSigningFaultReplacement(fromHome: true)
   }
 
-  private func proveSigningFaultReplacement(fromHome: Bool = false) {
+  private func proveSigningFaultReplacement(fromHome: Bool = false) throws {
     tap(fromHome ? "Scan request" : "Try again")
     wait("Scanning… 20% estimated")
     tap("Close request")
     waitForLockedHome()
+    try captureSigningFaultDrain()
+  }
+
+  private func captureSigningFaultDrain() throws {
+    let runId = try XCTUnwrap(app.launchEnvironment["SEAL_IOS_SIGNING_FAULT_RUN_ID"])
+    let nonce = try XCTUnwrap(app.launchEnvironment["SEAL_IOS_SIGNING_FAULT_NONCE"])
+    let prefix = "com.chainapsis.seal.signing-fault.\(runId).\(nonce)."
+    let written = DarwinSignal(test: self, name: prefix + "snapshot-written")
+    DarwinSignal.post(prefix + "snapshot")
+    wait(for: [written.expectation], timeout: 10)
   }
 
   private func signingFaultNonce(_ base: String, _ scenario: String) -> String {

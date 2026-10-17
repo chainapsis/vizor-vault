@@ -92,16 +92,20 @@ REQUIRED_EVENTS = {
 }
 CASE_KEYS = {
     "id", "terminal", "actualEventSequence", "exactUiStrings", "permissionDialog",
-    "ownerPhaseWhileHeld", "replacementAvailableWhileHeld", "oldCompletionAffectedReplacement",
-    "configuredDeadlineMs", "releasedAfterDeadline", *COUNTERS, "replayStatus",
+    "oldCompletionAffectedReplacement", "configuredDeadlineMs", "releasedAfterDeadline",
+    *COUNTERS, "replayStatus",
     "replayResponseBytes", "heldPhase", "heldNativeRemainingMs", "heldElapsedMs",
-    "requestOwnersAfter", "cameraOwnersAfter", "nativeVaultBusyAfter", "ownerPhase",
-    "responseRetained", "frameRetained", "cleanupFault", "authenticationEvents",
+    "runtimeSnapshots", "authenticationEvents",
+}
+RUNTIME_SNAPSHOT_KEYS = {
+    "witness", "source", "sharedOwner", "sharedPhase", "responseLeaseRetained",
+    "framesRetained", "cleanupFault", "cameraOwner", "vaultBusy",
 }
 ALLOWED_CHANGES = {
     "app/ios/AppE2E/IOSSigningFaultE2E.swift", "app/ios/AppE2E/IOSAppE2E.swift",
     "app/ios/RunnerAppUITests/AppFlowUITests.swift", "app/ios/Runner.xcodeproj/project.pbxproj",
     "scripts/verify-ios-signing-fault-e2e.py", "scripts/test-verify-ios-signing-fault-e2e.py",
+    "app/ios/Runner/NativeBridge.swift", "app/ios/Runner/SharedSpendCoordinator.swift",
 }
 FORBIDDEN_KEYS = {"payload", "request", "response", "frames", "qr", "seed", "mnemonic", "protected"}
 
@@ -186,18 +190,48 @@ def verify_case_evidence(document, case, run_id=None):
         resolved = auth[2 * index - 1]
         if resolved != {"sequence": index, "event": "resolved", "source": source}:
             raise RuntimeError("Authentication resolution order changed")
-    for key, expected in {
-        "requestOwnersAfter": 0, "cameraOwnersAfter": 0, "nativeVaultBusyAfter": False,
-        "ownerPhase": "none", "responseRetained": False, "frameRetained": False,
-        "cleanupFault": False,
-    }.items():
-        if item[key] != expected: raise RuntimeError(f"Owner did not drain: {key}")
+    snapshots = item["runtimeSnapshots"]
+    if not isinstance(snapshots, list) or not snapshots:
+        raise RuntimeError("Actual runtime observation is absent")
+    for snapshot in snapshots:
+        if (not isinstance(snapshot, dict) or set(snapshot) != RUNTIME_SNAPSHOT_KEYS
+                or snapshot["source"] != "NativeBridge.appE2ERuntimeSnapshot"
+                or snapshot["witness"] not in {"held", "retiring", "replacementAccepted", "drained"}
+                or not all(type(snapshot[key]) is bool for key in (
+                    "sharedOwner", "responseLeaseRetained", "framesRetained", "cleanupFault",
+                    "cameraOwner", "vaultBusy"))
+                or not (snapshot["sharedPhase"] is None or isinstance(snapshot["sharedPhase"], str))):
+            raise RuntimeError("Invalid actual runtime snapshot")
+    drained = [snapshot for snapshot in snapshots if snapshot["witness"] == "drained"]
+    if len(drained) != 1 or drained[0] != {
+        "witness": "drained", "source": "NativeBridge.appE2ERuntimeSnapshot",
+        "sharedOwner": False, "sharedPhase": None, "responseLeaseRetained": False,
+        "framesRetained": False, "cleanupFault": False, "cameraOwner": False,
+        "vaultBusy": False,
+    }:
+        raise RuntimeError("Actual coordinator, camera, response, frame, or vault state did not drain")
+    if case != "camera_permission_denied":
+        if not any(snapshot["witness"] == "retiring" and snapshot["sharedOwner"]
+                   and snapshot["sharedPhase"] == "retiring" for snapshot in snapshots):
+            raise RuntimeError("Actual coordinator retirement was not observed")
+        if not any(snapshot["witness"] == "replacementAccepted" and snapshot["sharedOwner"]
+                   for snapshot in snapshots):
+            raise RuntimeError("Actual replacement owner was not observed")
     if case == "expired_held_sign_completion":
-        if (item["configuredDeadlineMs"] != 120000 or item["releasedAfterDeadline"] is not True
-                or type(item["heldElapsedMs"]) is not int or item["heldElapsedMs"] < 120250):
+        held = [snapshot for snapshot in snapshots if snapshot["witness"] == "held"]
+        if (type(item["configuredDeadlineMs"]) is not int
+                or not 1 <= item["configuredDeadlineMs"] <= 120000
+                or item["releasedAfterDeadline"] is not True
+                or type(item["heldElapsedMs"]) is not int or item["heldElapsedMs"] < 120250
+                or item["heldElapsedMs"] < item["configuredDeadlineMs"]):
             raise RuntimeError("Deadline hold did not cross the real 120.25 second boundary")
+        if len(held) != 1 or not held[0]["sharedOwner"] or held[0]["sharedPhase"] != "authorizing":
+            raise RuntimeError("Deadline hold lacks an actual authorizing-owner observation")
     if case == "background_held_sign_completion":
-        if item["oldCompletionAffectedReplacement"] is not False or item["heldPhase"] != 8:
+        held = [snapshot for snapshot in snapshots if snapshot["witness"] == "held"]
+        if (item["oldCompletionAffectedReplacement"] is not False or item["heldPhase"] != 8
+                or len(held) != 1 or not held[0]["sharedOwner"]
+                or held[0]["sharedPhase"] != "authorizing"):
             raise RuntimeError("Background late completion isolation is absent")
     if case == "consumed_lease_replay" and (item["replayStatus"] != 6 or item["replayResponseBytes"] != 0):
         raise RuntimeError("Consumed lease did not reject the exact replay")
@@ -215,6 +249,20 @@ def claim_output(value):
         raise RuntimeError("Output must be a fresh direct child of ROOT/artifacts")
     output.mkdir(mode=0o700)
     return output
+
+
+def write_failure(output, execution_error, restoration_error, restoration_attempted):
+    failure = {
+        "schema": "seal.ios-signing-fault-failure.v1",
+        "executionFailure": None if execution_error is None else
+            f"{type(execution_error).__name__}: {execution_error}",
+        "restorationFailure": None if restoration_error is None else
+            f"{type(restoration_error).__name__}: {restoration_error}",
+        "restorationAttempted": restoration_attempted,
+    }
+    path = Path(output) / "failure.json"
+    path.write_text(json.dumps(failure, indent=2, sort_keys=True) + "\n")
+    return failure
 
 
 def git(*args):
@@ -269,6 +317,36 @@ def app_container(simulator, kind):
     return Path(result.stdout.strip()) if result.returncode == 0 and result.stdout.strip() else None
 
 
+def simulator_sqlite(simulator, statement):
+    result = run(["xcrun", "simctl", "spawn", simulator, "sqlite3", "-separator", "\x1f",
+                  "Library/TCC/TCC.db", statement], check=False, timeout=30)
+    if result.returncode != 0 or result.stderr.strip():
+        raise RuntimeError("Could not inspect the Simulator CAMERA TCC row before effects")
+    if len(result.stdout.encode()) > 256 * 1024:
+        raise RuntimeError("Simulator TCC inspection exceeded its bound")
+    return result.stdout
+
+
+def camera_tcc_snapshot(simulator):
+    schema_sql = simulator_sqlite(
+        simulator, "SELECT sql FROM sqlite_master WHERE type='table' AND name='access';")
+    table_info = simulator_sqlite(simulator, "PRAGMA table_info(access);")
+    if not schema_sql.strip() or not table_info.strip():
+        raise RuntimeError("Simulator TCC access schema is unavailable")
+    columns = []
+    for line in table_info.splitlines():
+        parts = line.split("\x1f")
+        if len(parts) < 2 or not parts[1].replace("_", "").isalnum():
+            raise RuntimeError("Unexpected Simulator TCC access schema")
+        columns.append(parts[1])
+    quoted = ",".join(f"quote(\"{column}\")" for column in columns)
+    predicate = "service='kTCCServiceCamera' AND client='" + PACKAGE + "'"
+    rows = simulator_sqlite(simulator, f"SELECT {quoted} FROM access WHERE {predicate};")
+    if len([line for line in rows.splitlines() if line]) > 1:
+        raise RuntimeError("Unexpected duplicate CAMERA TCC rows for the isolated bundle")
+    return {"schemaSql": schema_sql, "tableInfo": table_info, "columns": columns, "rows": rows}
+
+
 def tree_identity(root):
     root = Path(root)
     records = []
@@ -285,15 +363,18 @@ def tree_identity(root):
 
 def snapshot_install(simulator, temporary):
     app, data = app_container(simulator, "app"), app_container(simulator, "data")
-    state = {"installed": app is not None, "camera": "unknown"}
+    camera = camera_tcc_snapshot(simulator)
+    # simctl privacy can create/delete an owned row but cannot restore every
+    # schema-dependent column, timestamp and flag byte-for-byte. Refuse before
+    # any test/install/privacy effect when such a row already exists.
+    if camera["rows"]:
+        raise RuntimeError("Preexisting CAMERA TCC row is not exactly restorable; refusing effects")
+    state = {"installed": app is not None, "camera": camera}
     if app:
         shutil.copytree(app, temporary / "app", symlinks=True)
         shutil.copytree(data, temporary / "data", symlinks=True)
         state["appIdentity"] = tree_identity(temporary / "app")
         state["dataIdentity"] = tree_identity(temporary / "data")
-    query = run(["xcrun", "simctl", "spawn", simulator, "sqlite3",
-                 "Library/TCC/TCC.db", f"select auth_value from access where service='kTCCServiceCamera' and client='{PACKAGE}';"], check=False)
-    state["camera"] = query.stdout.strip() or "absent"
     return state
 
 
@@ -317,14 +398,12 @@ def restore_install(simulator, temporary, state):
             raise RuntimeError("Prior isolated app/data bytes were not restored exactly")
     elif app_container(simulator, "app") is not None:
         raise RuntimeError("Prior absent installation was not restored")
-    action = {"absent": "reset", "0": "deny", "2": "grant"}.get(state["camera"])
-    if action:
-        run(["xcrun", "simctl", "privacy", simulator, action, "camera", PACKAGE], check=False)
-        observed = run(["xcrun", "simctl", "spawn", simulator, "sqlite3", "Library/TCC/TCC.db",
-                        f"select auth_value from access where service='kTCCServiceCamera' and client='{PACKAGE}';"],
-                       check=False).stdout.strip() or "absent"
-        if observed != state["camera"]:
-            raise RuntimeError("Prior camera authorization state was not restored")
+    result = run(["xcrun", "simctl", "privacy", simulator, "reset", "camera", PACKAGE],
+                 check=False, timeout=30)
+    if result.returncode:
+        raise RuntimeError("Could not reset the isolated CAMERA TCC row during restoration")
+    if camera_tcc_snapshot(simulator) != state["camera"]:
+        raise RuntimeError("Prior complete CAMERA TCC row/schema was not restored exactly")
 
 
 def main():
@@ -353,9 +432,12 @@ def main():
     build = output / "build"
     base = build_command(args.simulator, build, fixture_root)
     with tempfile.TemporaryDirectory(prefix="seal-ios-signing-preserve-") as temp_name:
-        temp = Path(temp_name); state = snapshot_install(args.simulator, temp)
-        failed = None
+        temp = Path(temp_name)
+        state = None
+        execution_error = None
+        restoration_error = None
         try:
+            state = snapshot_install(args.simulator, temp)
             run([*base, "build-for-testing"])
             environment = os.environ.copy()
             environment.update(SEAL_IOS_SIGNING_FAULT_RUN_ID=run_id,
@@ -370,8 +452,10 @@ def main():
                 if result.returncode: raise RuntimeError(f"Focused selector failed: {selector}")
                 verify_xcresult(output / f"{name}.xcresult", selector)
                 if selector == CAMERA_SELECTOR:
-                    prior = {"absent": "reset", "0": "deny", "2": "grant"}.get(state["camera"])
-                    if prior: run(["xcrun", "simctl", "privacy", args.simulator, prior, "camera", PACKAGE], check=False)
+                    reset = run(["xcrun", "simctl", "privacy", args.simulator,
+                                 "reset", "camera", PACKAGE], check=False)
+                    if reset.returncode or camera_tcc_snapshot(args.simulator) != state["camera"]:
+                        raise RuntimeError("Camera selector TCC state did not return to its exact baseline")
             data = app_container(args.simulator, "data")
             if data is None: raise RuntimeError("Missing signing-fault app data container")
             cases = []
@@ -386,12 +470,18 @@ def main():
                       "syntheticCustodyOnly": True, "osInvalidationCoverage": "unavailable", "cases": cases}
             (output / "report.json.tmp").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
         except Exception as error:
-            failed = error
-            (output / "failure.json").write_text(json.dumps({"schema": "seal.ios-signing-fault-failure.v1",
-                "error": f"{type(error).__name__}: {error}"}, indent=2) + "\n")
-        finally:
-            restore_install(args.simulator, temp, state)
-        if failed: raise failed
+            execution_error = error
+        if state is not None:
+            try:
+                restore_install(args.simulator, temp, state)
+            except Exception as error:
+                restoration_error = error
+        if execution_error is not None or restoration_error is not None:
+            failure = write_failure(
+                output, execution_error, restoration_error, state is not None)
+            detail = "; ".join(value for value in
+                (failure["executionFailure"], failure["restorationFailure"]) if value is not None)
+            raise RuntimeError(detail) from (restoration_error or execution_error)
     verify_source(args.source_revision, args.source_tree)
     if (sha256(regular_bytes(fixture_root / "manifest.json")) != FROZEN_MANIFEST_SHA256
             or sha256(regular_bytes(fixture_root / "signer/valid-current-request/frames.json")) != VALID_FRAMES_SHA256

@@ -495,7 +495,7 @@ enum IOSAppE2E {
       }
     let admission = IOSRustAdmission()
     let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: expectations, admission: admission, sessions: IOSAppE2ESessions())
-    return NativeBridge(testVault: coordinator, admission: admission,
+    let bridge = NativeBridge(testVault: coordinator, admission: admission,
       testCapabilities: {
         ["platform": "ios", "status": "available", "physicalValidation": false,
          "details": ["Synthetic test Keychain only. No OS custody evidence."],
@@ -518,6 +518,8 @@ enum IOSAppE2E {
         }
         return observation
       })
+    IOSSigningFaultE2E.configureRuntimeSnapshot { bridge.appE2ERuntimeSnapshot() }
+    return bridge
   }
 
   static func begin(_ handle: String) -> Int {

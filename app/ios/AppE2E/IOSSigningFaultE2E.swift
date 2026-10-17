@@ -4,6 +4,10 @@ import Foundation
 import Security
 import UIKit
 
+private let iosSigningFaultSnapshotCallback: CFNotificationCallback = { _, _, _, _, _ in
+  IOSSigningFaultE2E.handleSnapshotRequest()
+}
+
 /// Excluded Simulator-only adapter for the signing fault lane. It exercises the
 /// production shared-spend coordinator and native ABI with public frozen input.
 /// Keychain invalidation remains unavailable because this adapter never claims
@@ -51,8 +55,6 @@ enum IOSSigningFaultE2E {
   private static var heldNativeRemainingMs: UInt32?
   private static var heldElapsedMs: Int?
   private static var releasedAfterDeadline = false
-  private static var ownerPhaseWhileHeld: String?
-  private static var replacementAvailableWhileHeld: Bool?
   private static var oldCompletionAffectedReplacement: Bool?
   private static var configuredDeadlineMs: Int?
   private static var terminal = "pending"
@@ -61,8 +63,8 @@ enum IOSSigningFaultE2E {
   private static var activeOwners: Set<String> = []
   private static var primaryOwner: String?
   private static var replacementOwner: String?
-  private static var nativeVaultBusyAfter = false
-  private static var observedLease: SealNativeToken?
+  private static var runtimeSnapshots: [[String: Any]] = []
+  private static var runtimeSnapshot: (() -> IOSAppE2ERuntimeSnapshot)?
   private static var start = DispatchTime.now()
   private static var markerDelete: (() -> Bool)?
   private static var releaseObserverInstalled = false
@@ -91,13 +93,11 @@ enum IOSSigningFaultE2E {
     finishResponsesDiscardedLate = 0; renderFaultsInjected = 0
     oldCompletionDispatched = 0; replayStatus = nil; replayResponseBytes = nil
     heldPhase = nil; heldNativeRemainingMs = nil; heldElapsedMs = nil
-    releasedAfterDeadline = false; ownerPhaseWhileHeld = nil
-    replacementAvailableWhileHeld = nil; oldCompletionAffectedReplacement = nil
-    configuredDeadlineMs = selected == "expired_held_sign_completion" ? 120_000 : nil
+    releasedAfterDeadline = false; oldCompletionAffectedReplacement = nil
+    configuredDeadlineMs = nil
     terminal = "pending"; permissionDialog = false; start = .now(); releaseRequested = false
     cameraOwnerCount = 0; activeOwners = []; primaryOwner = nil; replacementOwner = nil
-    nativeVaultBusyAfter = false
-    observedLease = nil
+    runtimeSnapshots = []
     try? FileManager.default.removeItem(at: evidence)
     installReleaseObserver()
     if selected == "background_held_sign_completion" {
@@ -106,6 +106,41 @@ enum IOSSigningFaultE2E {
       ) { _ in record("backgroundRetirementObserved") }
     }
     record("configured")
+  }
+
+  static func configureRuntimeSnapshot(_ snapshot: @escaping () -> IOSAppE2ERuntimeSnapshot) {
+    guard isEnabled else { return }
+    runtimeSnapshot = snapshot
+    installSnapshotObserver()
+  }
+
+  private static func captureRuntime(_ witness: String) {
+    precondition(Thread.isMainThread)
+    guard let value = runtimeSnapshot?() else { preconditionFailure("Missing runtime snapshot") }
+    runtimeSnapshots.append([
+      "witness": witness, "source": "NativeBridge.appE2ERuntimeSnapshot",
+      "sharedOwner": value.sharedOwner, "sharedPhase": value.sharedPhase ?? NSNull(),
+      "responseLeaseRetained": value.responseLeaseRetained,
+      "framesRetained": value.framesRetained, "cleanupFault": value.cleanupFault,
+      "cameraOwner": value.cameraOwner, "vaultBusy": value.vaultBusy,
+    ])
+    writeEvidence()
+  }
+
+  private static func installSnapshotObserver() {
+    let center = CFNotificationCenterGetDarwinNotifyCenter()
+    let request = "com.chainapsis.seal.signing-fault.\(runId).\(nonce).snapshot" as CFString
+    CFNotificationCenterAddObserver(
+      center, nil, iosSigningFaultSnapshotCallback, request, nil, .deliverImmediately)
+  }
+
+  fileprivate static func handleSnapshotRequest() {
+    DispatchQueue.main.async {
+      captureRuntime("drained")
+      CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+        CFNotificationName("com.chainapsis.seal.signing-fault.\(runId).\(nonce).snapshot-written" as CFString),
+        nil, nil, true)
+    }
   }
 
   private static func installReleaseObserver() {
@@ -136,7 +171,7 @@ enum IOSSigningFaultE2E {
     if primaryOwner == nil { primaryOwner = id; activeOwners.insert(id) }
     else if id != primaryOwner && replacementOwner == nil {
       replacementOwner = id; activeOwners.insert(id); record("replacementOwnerAccepted")
-      if let lease = observedLease { nativeVaultBusyAfter = seal_spend_status(lease) == 4 }
+      captureRuntime("replacementAccepted")
       if selected == "background_held_sign_completion" {
         oldCompletionAffectedReplacement = false
         record("oldCompletionIgnoredByReplacement")
@@ -152,6 +187,7 @@ enum IOSSigningFaultE2E {
         record("firstResponseDisplayedAndClosed")
       }
     case "error":
+      captureRuntime("retiring")
       let code = result["code"] as? String
       if code == "camera_permission" {
         permissionDialog = true; terminal = "camera_permission_denied"
@@ -178,6 +214,7 @@ enum IOSSigningFaultE2E {
       }
       activeOwners.remove(id)
     case "revoked":
+      captureRuntime("retiring")
       if id == primaryOwner && (selected == "background_held_sign_completion"
           || selected == "expired_held_sign_completion") {
         if selected == "background_held_sign_completion" {
@@ -252,7 +289,6 @@ enum IOSSigningFaultE2E {
   ) -> SealNativeFinishResult {
     guard let selected else { return call() }
     signNativeCalls += 1
-    observedLease = lease
     let result = call()
     if result.status == 0 { signNativeSuccesses += 1; record("signNativeSuccess") }
     else { record("signNativeFailure") }
@@ -269,9 +305,12 @@ enum IOSSigningFaultE2E {
     if selected == "background_held_sign_completion" || selected == "expired_held_sign_completion" {
       let phase = seal_spend_phase(lease)
       heldPhase = phase.phase; heldNativeRemainingMs = phase.remaining_ms
-      finishResponsesHeld += 1; ownerPhaseWhileHeld = "authorizing"
-      replacementAvailableWhileHeld = false
+      if selected == "expired_held_sign_completion" {
+        configuredDeadlineMs = Int(phase.remaining_ms)
+      }
+      finishResponsesHeld += 1
       record("finishResponseHeld")
+      DispatchQueue.main.sync { captureRuntime("held") }
       CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
         CFNotificationName("com.chainapsis.seal.signing-fault.\(runId).\(nonce).held" as CFString),
         nil, nil, true)
@@ -285,6 +324,7 @@ enum IOSSigningFaultE2E {
       precondition(released, "Signing-fault UI test did not release held native response")
       heldElapsedMs = Int((DispatchTime.now().uptimeNanoseconds - heldAt.uptimeNanoseconds) / 1_000_000)
       releasedAfterDeadline = selected == "expired_held_sign_completion"
+        && heldElapsedMs! >= Int(phase.remaining_ms)
       finishResponsesReleased += 1; record("finishResponseReleased")
     }
     return result
@@ -318,17 +358,13 @@ enum IOSSigningFaultE2E {
     var item: [String: Any] = [
       "id": selected, "terminal": terminal, "actualEventSequence": events,
       "exactUiStrings": exactUiStrings, "permissionDialog": permissionDialog,
-      "ownerPhaseWhileHeld": nullable(ownerPhaseWhileHeld),
-      "replacementAvailableWhileHeld": nullable(replacementAvailableWhileHeld),
       "oldCompletionAffectedReplacement": nullable(oldCompletionAffectedReplacement),
       "configuredDeadlineMs": nullable(configuredDeadlineMs),
       "releasedAfterDeadline": releasedAfterDeadline,
       "replayStatus": nullable(replayStatus), "replayResponseBytes": nullable(replayResponseBytes),
       "heldPhase": nullable(heldPhase), "heldNativeRemainingMs": nullable(heldNativeRemainingMs),
-      "heldElapsedMs": nullable(heldElapsedMs), "requestOwnersAfter": activeOwners.count,
-      "cameraOwnersAfter": activeOwners.count,
-      "nativeVaultBusyAfter": nativeVaultBusyAfter, "ownerPhase": "none", "responseRetained": false,
-      "frameRetained": false, "cleanupFault": false, "authenticationEvents": authenticationEvents,
+      "heldElapsedMs": nullable(heldElapsedMs), "runtimeSnapshots": runtimeSnapshots,
+      "authenticationEvents": authenticationEvents,
     ]
     counters.forEach { item[$0.key] = $0.value }
     let object: [String: Any] = [
