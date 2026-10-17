@@ -42,6 +42,8 @@ pub enum VaultError {
     InsufficientDiceRolls,
     BiasedDiceRolls,
     ArithmeticOverflow,
+    InvalidPassphraseEncoding,
+    PassphraseLimit,
     InvalidPayload,
     DerivationFailed,
     SigningFailed,
@@ -223,8 +225,23 @@ impl VaultMaterial {
     }
 
     fn seed(&self) -> Result<Zeroizing<[u8; 64]>, VaultError> {
-        // This profile has no optional BIP39 passphrase or alternate derivation.
-        Ok(Zeroizing::new(self.mnemonic()?.to_seed_normalized("")))
+        self.seed_with_normalized_passphrase("")
+    }
+
+    fn seed_with_normalized_passphrase(
+        &self,
+        normalized_passphrase: &str,
+    ) -> Result<Zeroizing<[u8; 64]>, VaultError> {
+        Ok(Zeroizing::new(
+            self.mnemonic()?.to_seed_normalized(normalized_passphrase),
+        ))
+    }
+
+    fn seed_with_passphrase(
+        &self,
+        passphrase: &crate::passphrase::NativePassphrase,
+    ) -> Result<Zeroizing<[u8; 64]>, VaultError> {
+        self.seed_with_normalized_passphrase(passphrase.normalized())
     }
 
     pub fn word_indices(&self) -> Result<Zeroizing<[u16; WORD_COUNT]>, VaultError> {
@@ -293,6 +310,14 @@ impl VaultMaterial {
         self.account_export_from_seed(seed.as_slice())
     }
 
+    pub fn account_export_with_passphrase(
+        &self,
+        passphrase: &crate::passphrase::NativePassphrase,
+    ) -> Result<AccountExport, VaultError> {
+        let seed = self.seed_with_passphrase(passphrase)?;
+        self.account_export_from_seed(seed.as_slice())
+    }
+
     /// Derives the linked-TEX viewing and routing extension for this exact
     /// ordinary account on the protected record's network. The extension grants
     /// no signing authority.
@@ -315,6 +340,20 @@ impl VaultMaterial {
         include_sapling_review_context: bool,
     ) -> Result<AccountPairingEnvelopeV1, VaultError> {
         let seed = self.seed()?;
+        self.account_pairing_envelope_from_seed(
+            base_account,
+            include_sapling_review_context,
+            seed.as_slice(),
+        )
+    }
+
+    pub fn account_pairing_envelope_with_passphrase(
+        &self,
+        base_account: AccountExport,
+        include_sapling_review_context: bool,
+        passphrase: &crate::passphrase::NativePassphrase,
+    ) -> Result<AccountPairingEnvelopeV1, VaultError> {
+        let seed = self.seed_with_passphrase(passphrase)?;
         self.account_pairing_envelope_from_seed(
             base_account,
             include_sapling_review_context,
@@ -406,10 +445,25 @@ impl VaultMaterial {
     /// short-lived seed before the seed is dropped.
     pub fn process_viewing_identity(&self) -> Result<VaultProcessViewingIdentity, VaultError> {
         let seed = self.seed()?;
-        let historical = self.account_export_from_seed(seed.as_slice())?;
+        self.process_viewing_identity_from_seed(seed.as_slice())
+    }
+
+    pub fn process_viewing_identity_with_passphrase(
+        &self,
+        passphrase: &crate::passphrase::NativePassphrase,
+    ) -> Result<VaultProcessViewingIdentity, VaultError> {
+        let seed = self.seed_with_passphrase(passphrase)?;
+        self.process_viewing_identity_from_seed(seed.as_slice())
+    }
+
+    fn process_viewing_identity_from_seed(
+        &self,
+        seed: &[u8],
+    ) -> Result<VaultProcessViewingIdentity, VaultError> {
+        let historical = self.account_export_from_seed(seed)?;
         let canonical = Zeroizing::new(historical.canonical_ufvk.clone());
         let mut seed_copy = Zeroizing::new([0; 64]);
-        seed_copy.copy_from_slice(seed.as_slice());
+        seed_copy.copy_from_slice(seed);
         let legacy_account = crate::AccountContext::from_ufvk(
             historical.network,
             canonical.as_str(),
@@ -431,15 +485,13 @@ impl VaultMaterial {
             capabilities,
         )
         .map_err(|_| VaultError::DerivationFailed)?;
-        let paired = self.account_pairing_envelope_from_seed(base, true, seed.as_slice())?;
+        let paired = self.account_pairing_envelope_from_seed(base, true, seed)?;
         let paired_account = crate::AccountContext::from_pairing_envelope(&paired)
             .map_err(|_| VaultError::DerivationFailed)?;
         let transparent_operation = TransparentOperationContext::from_pairing(&paired)
             .map_err(|_| VaultError::DerivationFailed)?;
-        let tex_extension = self.tex_account_extension_from_seed(
-            seed.as_slice(),
-            paired.base_account.account_commitment,
-        )?;
+        let tex_extension =
+            self.tex_account_extension_from_seed(seed, paired.base_account.account_commitment)?;
         let review = paired
             .review_context
             .as_ref()
@@ -685,12 +737,32 @@ impl VaultMaterial {
         operation: NativeOperation,
         lease: &[u8; 32],
     ) -> Result<SigningResponse, VaultError> {
-        if operation.account_commitment() != self.account_export()?.account_commitment {
+        let seed = self.seed()?;
+        self.finish_from_seed(operation, lease, seed.as_slice())
+    }
+
+    pub fn finish_with_passphrase(
+        &self,
+        operation: NativeOperation,
+        lease: &[u8; 32],
+        passphrase: &crate::passphrase::NativePassphrase,
+    ) -> Result<SigningResponse, VaultError> {
+        let seed = self.seed_with_passphrase(passphrase)?;
+        self.finish_from_seed(operation, lease, seed.as_slice())
+    }
+
+    fn finish_from_seed(
+        &self,
+        operation: NativeOperation,
+        lease: &[u8; 32],
+        seed: &[u8],
+    ) -> Result<SigningResponse, VaultError> {
+        if operation.account_commitment() != self.account_export_from_seed(seed)?.account_commitment
+        {
             return Err(VaultError::SigningFailed);
         }
-        let seed = self.seed()?;
         operation
-            .finish(lease, seed.as_slice())
+            .finish(lease, seed)
             .map_err(|_| VaultError::SigningFailed)
     }
 
@@ -701,12 +773,32 @@ impl VaultMaterial {
         operation: NativeSpendOperation,
         lease: &[u8; 32],
     ) -> Result<SigningResponse, VaultError> {
-        if operation.account_commitment() != self.account_export()?.account_commitment {
+        let seed = self.seed()?;
+        self.finish_spend_from_seed(operation, lease, seed.as_slice())
+    }
+
+    pub fn finish_spend_with_passphrase(
+        &self,
+        operation: NativeSpendOperation,
+        lease: &[u8; 32],
+        passphrase: &crate::passphrase::NativePassphrase,
+    ) -> Result<SigningResponse, VaultError> {
+        let seed = self.seed_with_passphrase(passphrase)?;
+        self.finish_spend_from_seed(operation, lease, seed.as_slice())
+    }
+
+    fn finish_spend_from_seed(
+        &self,
+        operation: NativeSpendOperation,
+        lease: &[u8; 32],
+        seed: &[u8],
+    ) -> Result<SigningResponse, VaultError> {
+        if operation.account_commitment() != self.account_export_from_seed(seed)?.account_commitment
+        {
             return Err(VaultError::SigningFailed);
         }
-        let seed = self.seed()?;
         operation
-            .finish(lease, seed.as_slice())
+            .finish(lease, seed)
             .map_err(|_| VaultError::SigningFailed)
     }
 
@@ -717,12 +809,32 @@ impl VaultMaterial {
         operation: NativeContextSpendOperation,
         lease: &[u8; 32],
     ) -> Result<seal_protocol::ContextSigningResponse, VaultError> {
-        if operation.account_commitment() != self.account_export()?.account_commitment {
+        let seed = self.seed()?;
+        self.finish_context_spend_from_seed(operation, lease, seed.as_slice())
+    }
+
+    pub fn finish_context_spend_with_passphrase(
+        &self,
+        operation: NativeContextSpendOperation,
+        lease: &[u8; 32],
+        passphrase: &crate::passphrase::NativePassphrase,
+    ) -> Result<seal_protocol::ContextSigningResponse, VaultError> {
+        let seed = self.seed_with_passphrase(passphrase)?;
+        self.finish_context_spend_from_seed(operation, lease, seed.as_slice())
+    }
+
+    fn finish_context_spend_from_seed(
+        &self,
+        operation: NativeContextSpendOperation,
+        lease: &[u8; 32],
+        seed: &[u8],
+    ) -> Result<seal_protocol::ContextSigningResponse, VaultError> {
+        if operation.account_commitment() != self.account_export_from_seed(seed)?.account_commitment
+        {
             return Err(VaultError::SigningFailed);
         }
-        let seed = self.seed()?;
         operation
-            .finish(lease, seed.as_slice())
+            .finish(lease, seed)
             .map_err(|_| VaultError::SigningFailed)
     }
 
@@ -733,12 +845,32 @@ impl VaultMaterial {
         operation: NativeIndependentBatchOperation,
         lease: &[u8; 32],
     ) -> Result<IndependentBatchResponse, VaultError> {
-        if operation.account_commitment() != self.account_export()?.account_commitment {
+        let seed = self.seed()?;
+        self.finish_independent_batch_from_seed(operation, lease, seed.as_slice())
+    }
+
+    pub fn finish_independent_batch_with_passphrase(
+        &self,
+        operation: NativeIndependentBatchOperation,
+        lease: &[u8; 32],
+        passphrase: &crate::passphrase::NativePassphrase,
+    ) -> Result<IndependentBatchResponse, VaultError> {
+        let seed = self.seed_with_passphrase(passphrase)?;
+        self.finish_independent_batch_from_seed(operation, lease, seed.as_slice())
+    }
+
+    fn finish_independent_batch_from_seed(
+        &self,
+        operation: NativeIndependentBatchOperation,
+        lease: &[u8; 32],
+        seed: &[u8],
+    ) -> Result<IndependentBatchResponse, VaultError> {
+        if operation.account_commitment() != self.account_export_from_seed(seed)?.account_commitment
+        {
             return Err(VaultError::SigningFailed);
         }
-        let seed = self.seed()?;
         operation
-            .finish(lease, seed.as_slice())
+            .finish(lease, seed)
             .map_err(|_| VaultError::SigningFailed)
     }
 
@@ -751,15 +883,31 @@ impl VaultMaterial {
         lease: &[u8; 32],
     ) -> Result<IndependentSpendBundleResponse, VaultError> {
         let seed = self.seed()?;
-        if operation.account_commitment()
-            != self
-                .account_export_from_seed(seed.as_slice())?
-                .account_commitment
+        self.finish_independent_spend_bundle_from_seed(operation, lease, seed.as_slice())
+    }
+
+    pub fn finish_independent_spend_bundle_with_passphrase(
+        &self,
+        operation: NativeIndependentSpendBundleOperation,
+        lease: &[u8; 32],
+        passphrase: &crate::passphrase::NativePassphrase,
+    ) -> Result<IndependentSpendBundleResponse, VaultError> {
+        let seed = self.seed_with_passphrase(passphrase)?;
+        self.finish_independent_spend_bundle_from_seed(operation, lease, seed.as_slice())
+    }
+
+    fn finish_independent_spend_bundle_from_seed(
+        &self,
+        operation: NativeIndependentSpendBundleOperation,
+        lease: &[u8; 32],
+        seed: &[u8],
+    ) -> Result<IndependentSpendBundleResponse, VaultError> {
+        if operation.account_commitment() != self.account_export_from_seed(seed)?.account_commitment
         {
             return Err(VaultError::SigningFailed);
         }
         operation
-            .finish(lease, seed.as_slice())
+            .finish(lease, seed)
             .map_err(|_| VaultError::SigningFailed)
     }
 
@@ -770,12 +918,32 @@ impl VaultMaterial {
         operation: NativeLinkedTexOperation,
         lease: &[u8; 32],
     ) -> Result<LinkedTexResponse, VaultError> {
-        if operation.account_commitment() != self.account_export()?.account_commitment {
+        let seed = self.seed()?;
+        self.finish_linked_tex_from_seed(operation, lease, seed.as_slice())
+    }
+
+    pub fn finish_linked_tex_with_passphrase(
+        &self,
+        operation: NativeLinkedTexOperation,
+        lease: &[u8; 32],
+        passphrase: &crate::passphrase::NativePassphrase,
+    ) -> Result<LinkedTexResponse, VaultError> {
+        let seed = self.seed_with_passphrase(passphrase)?;
+        self.finish_linked_tex_from_seed(operation, lease, seed.as_slice())
+    }
+
+    fn finish_linked_tex_from_seed(
+        &self,
+        operation: NativeLinkedTexOperation,
+        lease: &[u8; 32],
+        seed: &[u8],
+    ) -> Result<LinkedTexResponse, VaultError> {
+        if operation.account_commitment() != self.account_export_from_seed(seed)?.account_commitment
+        {
             return Err(VaultError::SigningFailed);
         }
-        let seed = self.seed()?;
         operation
-            .finish(lease, seed.as_slice())
+            .finish(lease, seed)
             .map_err(|_| VaultError::SigningFailed)
     }
 
@@ -786,12 +954,32 @@ impl VaultMaterial {
         operation: NativeTransparentOperation,
         lease: &[u8; 32],
     ) -> Result<TransparentOperationResponse, VaultError> {
-        if operation.account_commitment() != self.account_export()?.account_commitment {
+        let seed = self.seed()?;
+        self.finish_transparent_operation_from_seed(operation, lease, seed.as_slice())
+    }
+
+    pub fn finish_transparent_operation_with_passphrase(
+        &self,
+        operation: NativeTransparentOperation,
+        lease: &[u8; 32],
+        passphrase: &crate::passphrase::NativePassphrase,
+    ) -> Result<TransparentOperationResponse, VaultError> {
+        let seed = self.seed_with_passphrase(passphrase)?;
+        self.finish_transparent_operation_from_seed(operation, lease, seed.as_slice())
+    }
+
+    fn finish_transparent_operation_from_seed(
+        &self,
+        operation: NativeTransparentOperation,
+        lease: &[u8; 32],
+        seed: &[u8],
+    ) -> Result<TransparentOperationResponse, VaultError> {
+        if operation.account_commitment() != self.account_export_from_seed(seed)?.account_commitment
+        {
             return Err(VaultError::SigningFailed);
         }
-        let seed = self.seed()?;
         operation
-            .finish(lease, seed.as_slice())
+            .finish(lease, seed)
             .map_err(|_| VaultError::SigningFailed)
     }
 }
@@ -804,6 +992,113 @@ pub fn english_word(index: u16) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn native_passphrase(value: &str) -> crate::passphrase::NativePassphrase {
+        crate::passphrase::NativePassphrase::from_utf8(Zeroizing::new(value.as_bytes().to_vec()))
+            .unwrap()
+    }
+
+    fn decode_hex_64(value: &str) -> [u8; 64] {
+        assert_eq!(value.len(), 128);
+        let mut decoded = [0; 64];
+        for (index, target) in decoded.iter_mut().enumerate() {
+            *target = u8::from_str_radix(&value[index * 2..index * 2 + 2], 16).unwrap();
+        }
+        decoded
+    }
+
+    #[test]
+    fn passphrase_seed_matches_the_published_bip39_vector() {
+        let vault = confirmed(&synthetic_words());
+        let passphrase = native_passphrase("TREZOR");
+        let seed = vault.seed_with_passphrase(&passphrase).unwrap();
+        assert_eq!(
+            *seed,
+            decode_hex_64(concat!(
+                "bda85446c68413707090a52022edd26a1c9462295029f2e60cd7c4f2bbd30971",
+                "70af7a4d73245cafa9c3cca8d561a7c3de6f5d4a10be8ed2a5e608d68f92fcc8"
+            ))
+        );
+    }
+
+    #[test]
+    fn empty_passphrase_preserves_the_base_identity_on_both_networks() {
+        let empty = native_passphrase("");
+        assert!(std::mem::needs_drop::<crate::passphrase::NativePassphrase>());
+        for network in [NetworkId::Mainnet, NetworkId::Testnet] {
+            let vault = confirmed_for_network(&synthetic_words(), network);
+            assert_eq!(
+                vault.account_export_with_passphrase(&empty).unwrap(),
+                vault.account_export().unwrap()
+            );
+            let base = vault.process_viewing_identity().unwrap();
+            let selected = vault
+                .process_viewing_identity_with_passphrase(&empty)
+                .unwrap();
+            assert!(base.matches(&selected));
+        }
+    }
+
+    #[test]
+    fn nfkd_equivalence_and_exact_text_select_distinct_coherent_identities() {
+        let composed = native_passphrase("Café");
+        let decomposed = native_passphrase("Cafe\u{301}");
+        let spaced = native_passphrase(" Café ");
+        let typo = native_passphrase("Cafe");
+        for network in [NetworkId::Mainnet, NetworkId::Testnet] {
+            let vault = confirmed_for_network(&synthetic_words(), network);
+            let before = vault.protected_payload().unwrap();
+            let composed_view = vault
+                .process_viewing_identity_with_passphrase(&composed)
+                .unwrap();
+            let decomposed_view = vault
+                .process_viewing_identity_with_passphrase(&decomposed)
+                .unwrap();
+            let spaced_view = vault
+                .process_viewing_identity_with_passphrase(&spaced)
+                .unwrap();
+            let typo_view = vault
+                .process_viewing_identity_with_passphrase(&typo)
+                .unwrap();
+            assert!(composed_view.matches(&decomposed_view));
+            assert!(!composed_view.matches(&spaced_view));
+            assert!(!composed_view.matches(&typo_view));
+            assert_eq!(composed_view.paired_account().network(), network);
+            assert_eq!(*before, *vault.protected_payload().unwrap());
+        }
+    }
+
+    #[test]
+    fn passphrase_pairing_is_bound_to_the_derived_account() {
+        let passphrase = native_passphrase("context only");
+        for network in [NetworkId::Mainnet, NetworkId::Testnet] {
+            let vault = confirmed_for_network(&synthetic_words(), network);
+            let historical = vault.account_export_with_passphrase(&passphrase).unwrap();
+            let extended = AccountExport::new(
+                historical.network,
+                historical.account_index,
+                historical.seed_fingerprint,
+                historical.canonical_ufvk,
+                AccountCapabilities::new(
+                    AccountCapabilities::LEGACY_ORDINARY_MASK
+                        | AccountCapabilities::SIGN_SHARED_SPEND_V2,
+                )
+                .unwrap(),
+            )
+            .unwrap();
+            let envelope = vault
+                .account_pairing_envelope_with_passphrase(extended, true, &passphrase)
+                .unwrap();
+            let view = vault
+                .process_viewing_identity_with_passphrase(&passphrase)
+                .unwrap();
+            assert_eq!(envelope.base_account.network, network);
+            assert_eq!(
+                envelope.base_account.account_commitment,
+                view.paired_account().account_commitment()
+            );
+        }
+    }
 
     #[test]
     fn process_viewing_identity_binds_every_view_beyond_account_commitment() {
