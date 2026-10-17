@@ -30,6 +30,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private var appFaultsPath = false
     private var signingFaultPermissionPath = false
     private var signingFaultsPath = false
+    private var signingFaultCompletedCases: org.json.JSONArray? = null
     private var nativeProducerProfile: String? = null
     private var nativeCorpusCase: String? = null
     private var nativeImmediateCase: String? = null
@@ -390,6 +391,18 @@ class RecoveryInstrumentation : Instrumentation() {
                     )
                 }
             }
+            if (signingFaultsPath) {
+                runCatching {
+                    report.putString("signingFaultPartialEvidence", JSONObject()
+                        .put("partial", true)
+                        .put("completedCases", signingFaultCompletedCases ?: org.json.JSONArray())
+                        .put("stage", stage)
+                        .put("current", currentActivity?.signingFaultRuntimeDiagnostic())
+                        .toString())
+                }.onFailure { diagnosticFailure ->
+                    report.putString("signingFaultDiagnosticError", diagnosticFailure.javaClass.simpleName)
+                }
+            }
             val location = error.stackTrace.firstOrNull { it.className.startsWith("com.chainapsis.seal") }
             report.putString("stream", "Native recovery component failed: ${error.javaClass.simpleName} ${(error as? VaultFailure)?.code?.name ?: ""} during $stage at ${location?.methodName}:${location?.lineNumber}; file ${currentActivity?.fileFailure ?: "none"}\n")
             finish(Activity.RESULT_CANCELED, report)
@@ -606,7 +619,7 @@ class RecoveryInstrumentation : Instrumentation() {
 
     private fun runSigningFaults(report: Bundle) {
         check(targetContext.packageName == "com.chainapsis.seal.e2e")
-        val cases = org.json.JSONArray()
+        val cases = org.json.JSONArray().also { signingFaultCompletedCases = it }
         val ordered = listOf(
             SigningFaultScenario.REVIEW_AUTH_DENIED,
             SigningFaultScenario.SIGN_AUTH_DENIED,
@@ -697,7 +710,8 @@ class RecoveryInstrumentation : Instrumentation() {
                     allow(activity)
                     awaitFlutter("Show to Vizor")
                     clickFlutter("Done")
-                    awaitSharedSpendHome()
+                    stage = "signing-fault response acknowledged Home"
+                    awaitSharedSpendHome(expectedHeading = "Connect your wallet app")
                     activity.signingFaultControl.record("firstResponseDisplayedAndClosed")
                     cases.put(signingFaultCase(
                         activity, scenario, "response_acknowledged", listOf("Review send", "Show to Vizor"),
@@ -724,7 +738,8 @@ class RecoveryInstrumentation : Instrumentation() {
                         scenario,
                     ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
                     await { activity.hasWindowFocus() }
-                    awaitSharedSpendHome()
+                    stage = "signing-fault background returned Home"
+                    awaitSharedSpendHome(expectedHeading = "Connect your wallet app")
                     val original = activity
                     mainNow { original.finish() }
                     await { original.isDestroyed }
@@ -734,6 +749,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as E2EMainActivity
                     currentActivity = activity
                     waitForIdleSync()
+                    stage = "signing-fault replacement activity Home"
                     awaitSharedSpendHome()
                     mainNow { activity.setSigningFaultStage(E2EProtectedStage.REVIEW) }
                     scrollFlutterToTop()
