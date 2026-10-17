@@ -60,6 +60,9 @@ final class AppFlowUITests: XCTestCase {
     if name.contains("testIOSIntakeFaultValidReviewCancel") { return "valid-review-cancel" }
     return nil
   }
+  private var isIOSSourcePartBoundaryTest: Bool {
+    name.contains("testIOSSourcePartBoundaryRecovery")
+  }
   private var iosSigningFaultCase: String? {
     if name.contains("testIOSSigningFaultCameraPermissionDenied") {
       return "camera_permission_denied"
@@ -367,6 +370,9 @@ final class AppFlowUITests: XCTestCase {
     }
     if let iosIntakeFaultCase {
       app.launchArguments += ["--seal-ios-intake-fault-e2e", iosIntakeFaultCase]
+    }
+    if isIOSSourcePartBoundaryTest {
+      app.launchArguments += ["--seal-ios-source-parts-e2e"]
     }
     if let iosSigningFaultCase {
       let valid = [
@@ -759,6 +765,32 @@ final class AppFlowUITests: XCTestCase {
 
   func testIOSIntakeFaultValidReviewCancel() throws {
     runIOSIntakeFault(caseName: "valid-review-cancel")
+  }
+
+  func testIOSSourcePartBoundaryRecovery() throws {
+    XCTAssertTrue(isIOSSourcePartBoundaryTest)
+    tap("Create a wallet")
+    for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] {
+      tap(label)
+    }
+    tap("Check device protection")
+    tap("Inspect protection")
+    restoreFixture()
+
+    tap("Scan request")
+    allowCameraIfPrompted()
+    authenticate("Allow", timeout: 30)
+    wait("Review migration")
+    tap("Cancel request")
+    waitForLockedHome()
+
+    tap("Scan request")
+    wait("The request could not be verified. Try scanning again.")
+    tap("Try again")
+    authenticate("Allow", timeout: 30)
+    wait("Review migration")
+    tap("Cancel request")
+    waitForLockedHome()
   }
 
   private func runIOSIntakeFault(caseName: String) {

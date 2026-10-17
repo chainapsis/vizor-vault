@@ -453,6 +453,289 @@ enum IOSAppE2E {
     }
   }
 
+  fileprivate struct SourcePartBoundaryViewInput {
+    let frames: [String]
+  }
+
+  private final class SourcePartBoundaryContext {
+    private struct FixtureSpec {
+      let name: String
+      let count: Int
+      let fragmentBytes: Int
+      let framesBytes: Int
+      let framesSha256: String
+      let admission: String
+      let firstFrameRejects: Bool
+    }
+
+    private struct Counters {
+      let protectedReads: Int
+      let authenticationEvents: Int
+      let cameraStops: Int
+      let renderEvents: Int
+      let runtimeEvents: Int
+    }
+
+    private struct OwnerEvents {
+      let caseName: String
+      let handle: String
+      var id: String?
+      var count = 0
+      var phases: [String: Int] = [:]
+      var firstProgress: [String: Any]?
+      var lastProgress: [String: Any]?
+      var scanReady: [String: Any]?
+      var review: [String: Any]?
+      var error: [String: Any]?
+      var revoked: [String: Any]?
+      var terminal = false
+
+      func object() -> [String: Any] {
+        [
+          "case": caseName, "handle": handle, "id": id ?? NSNull(),
+          "eventCount": count, "phaseCounts": phases,
+          "firstProgress": firstProgress ?? NSNull(), "lastProgress": lastProgress ?? NSNull(),
+          "scanReady": scanReady ?? NSNull(), "review": review ?? NSNull(),
+          "error": error ?? NSNull(), "revoked": revoked ?? NSNull(),
+          "terminal": terminal,
+        ]
+      }
+    }
+
+    private static let argument = "--seal-ios-source-parts-e2e"
+    private static let specs = [
+      FixtureSpec(
+        name: "at-source-limit", count: 128, fragmentBytes: 163, framesBytes: 49_783,
+        framesSha256: "a6073f67c1643e52a7fa7d6f540242dfe45367bf77886b2fe44877210f5d7416",
+        admission: "review", firstFrameRejects: false),
+      FixtureSpec(
+        name: "over-source-limit", count: 129, fragmentBytes: 162, framesBytes: 49_914,
+        framesSha256: "bf8a5a434aad9ca2d8fa00d9419a6b13c7a82ecc082e9faf9ecb90131734d42e",
+        admission: "transport_limit", firstFrameRejects: true),
+      FixtureSpec(
+        name: "recovery-request", count: 104, fragmentBytes: 200, framesBytes: 48_143,
+        framesSha256: "4792c2b4c78e04310200b2bdfbe6b9bff96a78317804949c4f0ef04ac60978d5",
+        admission: "review", firstFrameRejects: false),
+    ]
+
+    private let manifest: [String: Any]
+    private let expectedReview: [String: Any]
+    private let carriers: [[String]]
+    private var baseline: Counters?
+    private var owners: [OwnerEvents] = []
+    private var cameraStopProtectedReads: [[String: Any]] = []
+    private var viewCount = 0
+
+    init?() {
+      let arguments = ProcessInfo.processInfo.arguments
+      let positions = arguments.indices.filter { arguments[$0] == Self.argument }
+      guard !positions.isEmpty else { return nil }
+      precondition(positions.count == 1)
+
+      let manifestData = Self.readResource(
+        name: "manifest", subdirectory: "seal-app-e2e/source-parts", maximum: 4 * 1024)
+      precondition(manifestData.count == 1_769
+        && Self.digest(manifestData) == "6a1008b6a0d7455a129b55c421a0e2536f956aeddec59d6fc7058978149748d9")
+      manifest = try! JSONSerialization.jsonObject(with: manifestData) as! [String: Any]
+      precondition(Set(manifest.keys) == Set([
+        "cases", "expectedReviewSha256", "notEstablished", "requestBytes", "requestSha256",
+        "requiredSignatures", "sameCanonicalRequestForEveryCarrier", "schema", "scope",
+        "sourceCase", "sourceIndexSha256", "sourcePartLimit", "sourceProducerCommit", "syntheticOnly",
+      ]))
+      precondition(manifest["schema"] as? String == "seal.source-part-boundary-fixtures.v1"
+        && manifest["syntheticOnly"] as? Bool == true
+        && manifest["sourcePartLimit"] as? Int == 128
+        && manifest["requestBytes"] as? Int == 20_783
+        && manifest["requestSha256"] as? String == "45f38013f2890ce00cf606a26bfaf2501fffa1d176dc4e4b198d31c2c143e9a9"
+        && manifest["requiredSignatures"] as? Int == 17
+        && manifest["sameCanonicalRequestForEveryCarrier"] as? Bool == true
+        && manifest["sourceCase"] as? String == "test-immediate-17"
+        && manifest["sourceIndexSha256"] as? String == "d1d19a8d8aa2ee65547bf369c5b3225fa15187ae9a03e5acadae8ea7dbaed3e3"
+        && manifest["sourceProducerCommit"] as? String == "553d0ca83db427fc1612ae3ed02d67581d89934c"
+        && manifest["expectedReviewSha256"] as? String == "7541fd182fc8984899b268a3c72813b90cc3b2066745544dade1e89821dcb971")
+      let caseRecords = manifest["cases"] as! [[String: Any]]
+      precondition(caseRecords.count == Self.specs.count)
+
+      var loaded: [[String]] = []
+      for (record, spec) in zip(caseRecords, Self.specs) {
+        precondition(Set(record.keys) == Set([
+          "appAdmission", "case", "firstFrameRejects", "fragmentDataBytes", "frames",
+          "framesSha256", "primarySourceParts",
+        ]))
+        precondition(record["appAdmission"] as? String == spec.admission
+          && record["case"] as? String == spec.name
+          && record["firstFrameRejects"] as? Bool == spec.firstFrameRejects
+          && record["fragmentDataBytes"] as? Int == spec.fragmentBytes
+          && record["frames"] as? String == "\(spec.name)/frames.json"
+          && record["framesSha256"] as? String == spec.framesSha256
+          && record["primarySourceParts"] as? Int == spec.count)
+        let data = Self.readResource(
+          name: "frames", subdirectory: "seal-app-e2e/source-parts/\(spec.name)", maximum: 64 * 1024)
+        precondition(data.count == spec.framesBytes && Self.digest(data) == spec.framesSha256)
+        let object = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
+        precondition(Set(object.keys) == Set([
+          "fragmentDataBytes", "frames", "primarySourceParts", "schema", "syntheticOnly",
+        ]))
+        let frames = object["frames"] as! [String]
+        precondition(object["schema"] as? String == "seal.source-part-carrier.v1"
+          && object["syntheticOnly"] as? Bool == true
+          && object["fragmentDataBytes"] as? Int == spec.fragmentBytes
+          && object["primarySourceParts"] as? Int == spec.count
+          && frames.count == spec.count
+          && frames.allSatisfy { IOSQrFrameValidator.isValidFragment($0) && $0.canBeConverted(to: .ascii) })
+        loaded.append(frames)
+      }
+      carriers = loaded
+
+      let reviewData = Self.readResource(
+        name: "expected-review", subdirectory: "seal-app-e2e/source-parts", maximum: 16 * 1024)
+      precondition(reviewData.count == 7_821
+        && Self.digest(reviewData) == manifest["expectedReviewSha256"] as? String)
+      expectedReview = try! JSONSerialization.jsonObject(with: reviewData) as! [String: Any]
+      precondition(expectedReview["network"] as? String == "testnet"
+        && expectedReview["schema_version"] as? Int == 2
+        && expectedReview["required_signatures"] as? [[String: Any]] != nil
+        && (expectedReview["required_signatures"] as! [[String: Any]]).count == 17
+        && expectedReview["review_hash"] as? String == "a3177bb47cc1f723488f5ed30ae35610065e630ed768dcf11d644405c3165926")
+    }
+
+    func reset() {
+      baseline = nil
+      owners = []
+      cameraStopProtectedReads = []
+      viewCount = 0
+    }
+
+    func configure(admission: IOSCameraAdmission) -> SourcePartBoundaryViewInput {
+      precondition(Thread.isMainThread && admission.purpose == .requestReview)
+      precondition(viewCount < Self.specs.count && (owners.last?.terminal ?? true))
+      if baseline == nil {
+        baseline = counters()
+      }
+      let index = viewCount
+      viewCount += 1
+      owners.append(OwnerEvents(caseName: Self.specs[index].name, handle: admission.handle))
+      IOSAppE2E.writeEvidence()
+      return SourcePartBoundaryViewInput(frames: index == 1 ? [carriers[index][0]] : carriers[index])
+    }
+
+    func recordEvent(_ event: [String: Any]) {
+      precondition(Thread.isMainThread && !owners.isEmpty)
+      guard Set(event.keys) == Set(["version", "kind", "id", "phase", "result"]),
+            event["version"] as? Int == 1, event["kind"] as? String == "sharedSpend",
+            let id = event["id"] as? String, Self.isDigest(id),
+            let phase = event["phase"] as? String, let result = event["result"] as? [String: Any] else {
+        preconditionFailure("Invalid source-part shared-spend event")
+      }
+      let index = owners.count - 1
+      precondition(!owners[index].terminal)
+      if let current = owners[index].id { precondition(current == id) } else { owners[index].id = id }
+      owners[index].count += 1
+      owners[index].phases[phase, default: 0] += 1
+      switch phase {
+      case "scanProgress":
+        precondition(Set(result.keys) == Set(["uniqueFragments", "expectedFragments", "remainingMs"]))
+        if owners[index].firstProgress == nil { owners[index].firstProgress = result }
+        owners[index].lastProgress = result
+      case "scanReady":
+        precondition(owners[index].scanReady == nil)
+        owners[index].scanReady = result
+      case "review":
+        precondition(owners[index].review == nil
+          && Self.canonicalJSON(result["review"]) == Self.canonicalJSON(expectedReview))
+        owners[index].review = result
+      case "error":
+        precondition(owners[index].error == nil)
+        owners[index].error = result
+        owners[index].terminal = true
+      case "revoked":
+        precondition(owners[index].revoked == nil)
+        owners[index].revoked = result
+        owners[index].terminal = true
+      default: preconditionFailure("Unexpected source-part shared-spend phase")
+      }
+    }
+
+    func allowsCameraError(_ response: [String: Any], captureIndex: Int) -> Bool {
+      captureIndex == 1 && Set(response.keys) == Set(["ok", "error"])
+        && response["ok"] as? Bool == false && response["error"] as? String == "camera_native"
+    }
+
+    func recordCameraStop(handle: String, confirmed: Bool) {
+      precondition(Thread.isMainThread && confirmed && cameraStopProtectedReads.count < 2)
+      cameraStopProtectedReads.append([
+        "handle": handle, "protectedReads": IOSAppE2E.keychain.reads,
+      ])
+    }
+
+    func evidenceObject() -> [String: Any]? {
+      guard let baseline else { return nil }
+      let current = counters()
+      return [
+        "schema": "seal.ios-source-part-boundary.v1",
+        "captureBoundary": "native-camera-completion",
+        "fixture": manifest,
+        "expectedReviewSha256": manifest["expectedReviewSha256"]!,
+        "baseline": Self.counterObject(baseline),
+        "totals": Self.counterObject(current).merging(["nativeCreations": IOSAppE2E.keychain.creations]) { a, _ in a },
+        "deltas": [
+          "protectedReads": current.protectedReads - baseline.protectedReads,
+          "authenticationEvents": current.authenticationEvents - baseline.authenticationEvents,
+          "cameraStops": current.cameraStops - baseline.cameraStops,
+          "renderEvents": current.renderEvents - baseline.renderEvents,
+          "runtimeEvents": current.runtimeEvents - baseline.runtimeEvents,
+        ],
+        "captures": IOSAppE2E.captures,
+        "owners": owners.map { $0.object() },
+        "cameraStopProtectedReads": cameraStopProtectedReads,
+        "sharedSpendCameraStops": Array(IOSAppE2E.sharedSpendCameraStops.dropFirst(baseline.cameraStops)),
+        "sharedSpendRenderEvents": Array(IOSAppE2E.sharedSpendRenderEvents.dropFirst(baseline.renderEvents)),
+        "authenticationEvents": Array(IOSAppE2E.authenticationEvents.dropFirst(baseline.authenticationEvents)),
+        "cameraAuthorization": AVCaptureDevice.authorizationStatus(for: .video).rawValue,
+      ]
+    }
+
+    private func counters() -> Counters {
+      Counters(
+        protectedReads: IOSAppE2E.keychain.reads,
+        authenticationEvents: IOSAppE2E.authenticationEvents.count,
+        cameraStops: IOSAppE2E.sharedSpendCameraStops.count,
+        renderEvents: IOSAppE2E.sharedSpendRenderEvents.count,
+        runtimeEvents: owners.reduce(0) { $0 + $1.count })
+    }
+
+    private static func counterObject(_ value: Counters) -> [String: Int] {
+      [
+        "protectedReads": value.protectedReads, "authenticationEvents": value.authenticationEvents,
+        "cameraStops": value.cameraStops, "renderEvents": value.renderEvents,
+        "runtimeEvents": value.runtimeEvents,
+      ]
+    }
+
+    private static func readResource(name: String, subdirectory: String, maximum: Int) -> Data {
+      let url = Bundle.main.url(forResource: name, withExtension: "json", subdirectory: subdirectory)!
+      var info = stat()
+      precondition(lstat(url.path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG
+        && info.st_nlink == 1 && info.st_size > 0 && info.st_size <= maximum)
+      let data = try! Data(contentsOf: url, options: [.mappedIfSafe])
+      precondition(data.count == Int(info.st_size) && data.count <= maximum)
+      return data
+    }
+
+    private static func digest(_ data: Data) -> String {
+      SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func isDigest(_ value: String) -> Bool {
+      value.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil
+    }
+
+    private static func canonicalJSON(_ value: Any?) -> Data? {
+      guard let value, JSONSerialization.isValidJSONObject(value) else { return nil }
+      return try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])
+    }
+  }
+
   static let keychain = IOSAppE2EKeychain()
   private static var captures: [[String: Any]] = []
   private static var addressCaptures: [[String: Any]] = []
@@ -480,9 +763,12 @@ enum IOSAppE2E {
   private static var presentationBackgroundPending = false
   private static let twoApp = TwoAppContext()
   private static let intakeFault = IntakeFaultContext()
+  private static let sourcePartBoundary = SourcePartBoundaryContext()
   private static var twoAppObserversInstalled = false
   private static let intakeFaultEvidence = evidence.deletingLastPathComponent()
     .appendingPathComponent("seal-ios-intake-fault-evidence.json")
+  private static let sourcePartBoundaryEvidence = evidence.deletingLastPathComponent()
+    .appendingPathComponent("seal-ios-source-parts-evidence.json")
 
   static func makeBridge() -> NativeBridge {
     precondition(Bundle.main.bundleIdentifier == "com.chainapsis.seal.e2e")
@@ -499,9 +785,11 @@ enum IOSAppE2E {
       return IOSNetworkAdoptionE2E.makeBridge()
     }
     precondition(!iosPresentationE2EEnabled || iosPresentationE2EFresh != iosPresentationE2EResuming)
+    precondition(intakeFault == nil || sourcePartBoundary == nil)
     try! FileManager.default.createDirectory(at: evidence.deletingLastPathComponent(), withIntermediateDirectories: true)
     var staleEvidence = [evidence, signedResponse]
     if intakeFault != nil { staleEvidence.append(intakeFaultEvidence) }
+    if sourcePartBoundary != nil { staleEvidence.append(sourcePartBoundaryEvidence) }
     for file in staleEvidence {
       if FileManager.default.fileExists(atPath: file.path) { try! FileManager.default.removeItem(at: file) }
     }
@@ -536,6 +824,7 @@ enum IOSAppE2E {
     retirementSnapshots = [:]; retirementTerminals = [:]
     retirementReceipts = []; retirementEmptyObservations = []
     intakeFault?.reset()
+    sourcePartBoundary?.reset()
     if IOSCurrentSharedPairingE2E.isEnabled {
       IOSCurrentSharedPairingE2E.prepare()
     } else if IOSNativeProducerE2E.isEnabled {
@@ -618,7 +907,15 @@ enum IOSAppE2E {
     intakeFault?.configure(admission: admission)
   }
 
-  fileprivate static var recordsIntakeFrameCompletions: Bool { intakeFault != nil }
+  fileprivate static func configureSourcePartBoundary(
+    admission: IOSCameraAdmission
+  ) -> SourcePartBoundaryViewInput? {
+    sourcePartBoundary?.configure(admission: admission)
+  }
+
+  fileprivate static var recordsIntakeFrameCompletions: Bool {
+    intakeFault != nil || sourcePartBoundary != nil
+  }
 
   fileprivate static func recordIntakeFaultStale(
     _ data: Data, retired: IOSCameraAdmission, replacement: IOSCameraAdmission
@@ -821,6 +1118,11 @@ enum IOSAppE2E {
       IOSNativeProducerE2E.recordSharedSpendEvent(event)
       return
     }
+    if let sourcePartBoundary {
+      sourcePartBoundary.recordEvent(event)
+      writeEvidence()
+      return
+    }
     precondition(Thread.isMainThread && sharedSpendEvents.count < 32)
     guard event["kind"] as? String == "sharedSpend",
           let id = event["id"] as? String,
@@ -845,6 +1147,7 @@ enum IOSAppE2E {
       IOSNativeProducerE2E.recordCameraStop(handle: handle, wasRunning: wasRunning, confirmed: confirmed)
       return
     }
+    sourcePartBoundary?.recordCameraStop(handle: handle, confirmed: confirmed)
     precondition(Thread.isMainThread && sharedSpendCameraStops.count < 8)
     sharedSpendCameraStops.append([
       "handle": handle, "wasRunning": wasRunning, "confirmed": confirmed,
@@ -945,7 +1248,9 @@ enum IOSAppE2E {
     precondition(Thread.isMainThread && data.count <= 128 * 1024)
     let response = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
     let handle = captures[index]["handle"] as! String
-    if intakeFault == nil {
+    if sourcePartBoundary != nil, response["ok"] as? Bool == false {
+      precondition(sourcePartBoundary!.allowsCameraError(response, captureIndex: index))
+    } else if intakeFault == nil {
       precondition(response["ok"] as? Bool == true && response["handle"] as? String == handle)
     } else if response["ok"] as? Bool == true {
       precondition(response["handle"] as? String == handle)
@@ -1140,6 +1445,11 @@ enum IOSAppE2E {
     if let intakeFault {
       guard let object = intakeFault.evidenceObject() else { return }
       writeAtomicJSON(object, to: intakeFaultEvidence)
+      return
+    }
+    if let sourcePartBoundary {
+      guard let object = sourcePartBoundary.evidenceObject() else { return }
+      writeAtomicJSON(object, to: sourcePartBoundaryEvidence)
       return
     }
     let bytes = try! JSONSerialization.data(withJSONObject: [
@@ -1555,7 +1865,10 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
     let signingInput = admission.purpose == .requestReview
       ? IOSSigningFaultE2E.cameraInput(owner: admission.handle)
       : nil
-    let intakeInput = admission.purpose == .requestReview && signingInput == nil
+    let sourcePartInput = admission.purpose == .requestReview && signingInput == nil
+      ? IOSAppE2E.configureSourcePartBoundary(admission: admission)
+      : nil
+    let intakeInput = admission.purpose == .requestReview && signingInput == nil && sourcePartInput == nil
       ? IOSAppE2E.configureIntakeFault(admission: admission)
       : nil
     retiredAdmission = intakeInput?.retiredAdmission
@@ -1570,6 +1883,8 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
       capture = IOSAppE2E.begin(handle)
       if let signingInput {
         frames = signingInput
+      } else if let sourcePartInput {
+        frames = sourcePartInput.frames
       } else if let intakeInput {
         frames = intakeInput.frames
       } else if !ProcessInfo.processInfo.arguments.contains("--seal-two-app-e2e")
