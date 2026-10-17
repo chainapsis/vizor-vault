@@ -24,6 +24,26 @@ The strict schema-3 `pairing.toml` pins the private repository and branch, exact
 
 The verifier runs directly against the clean, committed private companion checkout. It never applies patches, changes its refs or source, or reads/writes the original public checkout. Before and after testing it verifies the exact commit/tree, preserved source-history ancestry, sole private fetch/push URL, development branch, owned Git objects and installed guard. Dirty source, unexpected remotes, shared objects, symlinks or guard tampering fail. A separate remote-free assembly pins the canonical PoC; only this independent PoC source is copied for testing.
 
+### Canonical native catalog checkpoint — 2026-10-17 UTC
+
+The private canonical branch and schema-3 manifest now pin Companion
+`1081cbd2ee9d3c5ee142e9b5ee5b580d9f1ba754` / tree
+`04a987905a911522622d9beb8bc6ea13ecf6140e`. At pairing/verifier source
+`7e0b97eb7c48304f8f54fb637f7c7c1ba516058c`, the complete strict lane passes
+859 normal executions, seven resource executions and two compile-failure docs,
+with zero failed/ignored tests and all 31 checks passing. Independent receipt
+review verifies the exact catalogs, log/tool/resource hashes, preserved sources
+and independent complete private checkout.
+
+Only the Companion revision and tree change in the manifest. Canonical SDK
+`e6a8719`, generated snapshot, immutable native inventory, fixed commands and
+resource hashes stay unchanged. The inventory's embedded `31dbf2e2` revision is
+its original listing provenance; it is distinct from this new execution at
+`1081cbd2`. Cargo caches are reused with identity and lease checks, so this is
+not clean-cache or reproducibility evidence. Earlier app executions keep their
+recorded revisions. Current app/fault, full audit, formatting/Clippy, physical
+and signed-distribution acceptance remain separate.
+
 ### Complete native catalog checkpoint — 2026-10-16 UTC
 
 Verifier/pairing source `081b45063405ce744d8b4b305195b7d5aded5490` passes the

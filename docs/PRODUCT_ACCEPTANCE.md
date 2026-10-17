@@ -4,6 +4,29 @@ This specification defines observable acceptance requirements for the Android/iO
 
 ## Current capability and evidence
 
+### Canonical native integration checkpoint, 2026-10-17 UTC
+
+Pairing/verifier source `7e0b97eb7c48304f8f54fb637f7c7c1ba516058c` passes
+the full strict native lane at PRIVATE Companion
+`1081cbd2ee9d3c5ee142e9b5ee5b580d9f1ba754` / tree
+`04a987905a911522622d9beb8bc6ea13ecf6140e` and canonical SDK
+`e6a8719d7ff8e59254a49f4e22875c469659cbe7`. The private canonical branch and
+schema-3 manifest now name that exact Companion source.
+
+The run executes 859 normal tests, seven explicit resource tests and two
+compile-failure docs, with zero failed or ignored tests. All 31 checks pass,
+including exact test catalogs, verified public parameters, original-PCZT
+response/proof checks, generated vectors, dependency/source boundaries, complete
+independent Git objects, destination guards and before/after preservation.
+Independent receipt review passes. The native inventory retains its immutable
+`31dbf2e2` provenance because this Companion change touches only three Dart test
+files; the new native execution is attributed to `1081cbd2`.
+
+This is a cache-reused native software run, not a clean-cache rebuild or a new
+app execution. Current platform app/fault coverage, strict formatting/Clippy,
+final audit, physical custody/camera/authentication, offline launch,
+distribution/update and named-chain acceptance remain separate open gates.
+
 ### iOS signer / Android Vizor core software checkpoint, 2026-10-17 UTC
 
 Six Mainnet synthetic app flows have independent acceptance at Vault
@@ -45,8 +68,10 @@ Companion candidate `1081cbd2` changes exactly three test files for Android
 screenshot-surface restoration. Its other 3,955 tracked leaf records are
 identical to `31dbf2e2`. The native fixture and complete catalog execution stay
 at `31dbf2e2`; they are not relabelled as native execution at the candidate.
-The candidate is published only on its private test branch. The canonical
-pairing manifest still pins `31dbf2e2`.
+At this app checkpoint the candidate was published on its private test branch
+and the manifest pinned `31dbf2e2`. The later canonical native checkpoint above
+records its promotion and fresh native execution without changing these app
+execution revisions.
 
 Custody and key-access authentication are synthetic, camera input is injected,
 and RPC is loopback. Physical camera acquisition/timing, OS authentication,
