@@ -85,7 +85,7 @@ REQUIRED_EVENTS = {
     "review_auth_denied": ["reviewStage", "reviewKeyLoadAttempt", "reviewAuthenticationDenied"],
     "sign_auth_denied": ["reviewNativeSuccess", "signStage", "signKeyLoadAttempt", "signAuthenticationDenied"],
     "background_held_sign_completion": ["signNativeSuccess", "finishResponseHeld", "backgroundRetirementObserved", "finishResponseReleased", "oldSigningCompletionDispatched", "finishResponseDiscardedLate", "oldCompletionIgnoredByReplacement"],
-    "expired_held_sign_completion": ["signNativeSuccess", "finishResponseHeld", "finishResponseReleased", "finishResponseDeliveredExpired", "expiredResponseRejected"],
+    "expired_held_sign_completion": ["signNativeSuccess", "finishResponseHeld", "finishResponseReleased", "finishResponseDeliveredAfterDeadline", "finishResponseRejectedExpiredPhase", "expiredResponseRejected"],
     "custody_missing_at_sign": ["reviewNativeSuccess", "custodyKeyMarkerDeleted", "missingCustodyRejected"],
     "custody_corrupt_at_sign": ["reviewNativeSuccess", "custodyCiphertextCorrupted", "corruptCustodyRejected"],
     "response_render_rejected": ["signNativeSuccess", "responseConversionFaultInjected", "responseConversionRejected"],
@@ -187,14 +187,20 @@ def verify_case_evidence(document, case, run_id=None):
     if case in {"background_held_sign_completion", "expired_held_sign_completion"}:
         expected_delivery = [{
             "source": "IOSSharedSpendCoordinator.finishProtected.completion",
-            "primaryOwner": True,
-            "accepted": case == "expired_held_sign_completion", "outcome": "failure",
+            "stage": "callback", "primaryOwner": True,
+            "accepted": case == "expired_held_sign_completion",
+            "outcome": "success" if case == "expired_held_sign_completion" else "failure",
         }]
+        if case == "expired_held_sign_completion":
+            expected_delivery.append({
+                "source": "IOSSharedSpendCoordinator.phase8", "stage": "phase8",
+                "primaryOwner": True, "accepted": False, "outcome": "expired",
+            })
         if deliveries != expected_delivery:
             raise RuntimeError("Held finish outcome was not observed at the actual coordinator delivery guard")
         released = events.index("finishResponseReleased")
         outcome = events.index("finishResponseDiscardedLate" if case == "background_held_sign_completion"
-                               else "finishResponseDeliveredExpired")
+                               else "finishResponseDeliveredAfterDeadline")
         if released >= outcome:
             raise RuntimeError("Held finish delivery outcome preceded the native finish return")
     elif deliveries:
@@ -340,26 +346,52 @@ def verify_source(revision, tree):
         raise RuntimeError("Signing-fault verification requires the exact clean source revision/tree")
 
 
-def verify_producer_linkage(coordinator_source=None):
+def verify_producer_linkage(coordinator_source=None, adapter_source=None):
     source = coordinator_source
     if source is None:
         source = regular_bytes(
             ROOT / "app/ios/Runner/SharedSpendCoordinator.swift", 256 * 1024).decode()
+    adapter = adapter_source
+    if adapter is None:
+        adapter = regular_bytes(
+            ROOT / "app/ios/AppE2E/IOSSigningFaultE2E.swift", 256 * 1024).decode()
     producer = "finishProtected(review.binding, current.deadline, current.storageOwner) { result in"
     ownership = "let deliveryAccepted = self.operation === current && current.phase == .authorizing"
     observed = "IOSSigningFaultE2E.observeFinishDelivery("
     observed_arguments = "id: current.id, accepted: deliveryAccepted, succeeded: deliverySucceeded)"
     guard = "guard deliveryAccepted else {"
+    phase = "switch self.phase(lease, expected: 8) {"
+    phase_observed = "IOSSigningFaultE2E.observeFinishPhaseRejection("
+    phase_arguments = "id: current.id, code: self.sharedErrorCode(failure))"
+    rejected = "response.close(); self.retire(current, failure); return"
     if (source.count(observed) != 1 or source.count(producer) != 1
             or source.count(ownership) != 1 or source.count(observed_arguments) != 1
-            or source.count(guard) != 1):
+            or source.count(guard) != 1 or source.count(phase_observed) != 1
+            or source.count(phase_arguments) != 1):
         raise RuntimeError("Held-finish producer linkage is absent or ambiguous")
     producer_index = source.index(producer)
     ownership_index = source.index(ownership)
     observed_index = source.index(observed)
     guard_index = source.index(guard)
-    if not producer_index < ownership_index < observed_index < guard_index:
+    phase_index = source.index(phase, guard_index)
+    phase_observed_index = source.index(phase_observed)
+    rejected_index = source.index(rejected, phase_index)
+    if not (producer_index < ownership_index < observed_index < guard_index
+            < phase_index < phase_observed_index < rejected_index):
         raise RuntimeError("Held-finish observation is not attached to the coordinator delivery guard")
+    native_call = "let result = call()"
+    held = "finishResponsesHeld += 1"
+    released = 'finishResponsesReleased += 1; record("finishResponseReleased")'
+    returned = "return result"
+    expired_error = 'selected == "expired_held_sign_completion" && code == "expired"'
+    expired_receipt = 'record("expiredResponseRejected")'
+    markers = (native_call, held, released, returned, expired_error, expired_receipt)
+    if any(adapter.count(marker) != 1 for marker in markers):
+        raise RuntimeError("Held-finish adapter producer linkage is absent or ambiguous")
+    if not (adapter.index(native_call) < adapter.index(held) < adapter.index(released)
+            < adapter.index(returned)) or not (
+                adapter.index(expired_error) < adapter.index(expired_receipt)):
+        raise RuntimeError("Held-finish adapter does not preserve native, hold, release, and expiry order")
 
 
 def build_command(simulator, build, fixture_root):
@@ -504,10 +536,16 @@ def main():
     verify_source(args.source_revision, args.source_tree)
     verify_producer_linkage()
     output = claim_output(args.output)  # Must precede every build/Simulator effect.
-    resource_manifest = Path(args.resource_manifest).resolve()
+    resource_manifest_argument = Path(args.resource_manifest)
     resource_manifest_sha256 = None
     try:
-        resource_manifest_sha256 = sha256(regular_bytes(resource_manifest, 64 * 1024))
+        # Enforce the caller-path type before canonicalization. Resolving first
+        # would follow a caller-supplied symlink and hide it from lstat.
+        caller_manifest = regular_bytes(resource_manifest_argument, 64 * 1024)
+        resource_manifest = resource_manifest_argument.resolve(strict=True)
+        if regular_bytes(resource_manifest, 64 * 1024) != caller_manifest:
+            raise RuntimeError("Simulator resource manifest changed during canonicalization")
+        resource_manifest_sha256 = sha256(caller_manifest)
         verified_sha256, resource_record = validate_owned_simulator(
             resource_manifest, args.resource_key, args.resource_owner, args.simulator)
         if verified_sha256 != resource_manifest_sha256:
@@ -579,6 +617,8 @@ def main():
             except Exception as error:
                 restoration_error = error
         try:
+            if sha256(regular_bytes(resource_manifest_argument, 64 * 1024)) != resource_manifest_sha256:
+                raise RuntimeError("Caller resource manifest changed during verification")
             post_resource_sha256, post_resource_record = validate_owned_simulator(
                 resource_manifest, args.resource_key, args.resource_owner, args.simulator)
             if (post_resource_sha256 != resource_manifest_sha256

@@ -240,20 +240,34 @@ enum IOSSigningFaultE2E {
           id == primaryOwner else { return }
     finishDeliveryObservations.append([
       "source": "IOSSharedSpendCoordinator.finishProtected.completion",
+      "stage": "callback",
       "primaryOwner": true, "accepted": accepted,
       "outcome": succeeded ? "success" : "failure",
     ])
     if selected == "background_held_sign_completion" {
       oldCompletionDispatched += 1
       record("oldSigningCompletionDispatched")
-    } else if accepted && !succeeded {
-      record("finishResponseDeliveredExpired")
+    } else if accepted && succeeded {
+      record("finishResponseDeliveredAfterDeadline")
     }
     if !accepted {
       primaryLateFinishDiscarded = true
       finishResponsesDiscardedLate += 1
       record("finishResponseDiscardedLate")
     }
+    writeEvidence()
+  }
+
+  /// Called only when the coordinator's phase-8 validation rejects the raw
+  /// successful worker result before it can retain or render the response.
+  static func observeFinishPhaseRejection(id: String, code: String) {
+    guard selected == "expired_held_sign_completion", id == primaryOwner else { return }
+    finishDeliveryObservations.append([
+      "source": "IOSSharedSpendCoordinator.phase8",
+      "stage": "phase8", "primaryOwner": true,
+      "accepted": false, "outcome": code,
+    ])
+    if code == "expired" { record("finishResponseRejectedExpiredPhase") }
     writeEvidence()
   }
 

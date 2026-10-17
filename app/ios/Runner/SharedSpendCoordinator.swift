@@ -698,6 +698,10 @@ final class IOSSharedSpendCoordinator {
         switch self.phase(lease, expected: 8) {
         case .success(let value): remainingMs = value
         case .failure(let failure):
+          #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+          IOSSigningFaultE2E.observeFinishPhaseRejection(
+            id: current.id, code: self.sharedErrorCode(failure))
+          #endif
           response.close(); self.retire(current, failure); return
         }
         current.responseLease = lease

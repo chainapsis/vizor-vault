@@ -4,6 +4,7 @@ import copy
 import importlib.util
 import json
 from pathlib import Path
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -49,9 +50,13 @@ def evidence(case):
         "runtimeSnapshots": snapshots,
         "finishDeliveryObservations": ([{
             "source": "IOSSharedSpendCoordinator.finishProtected.completion",
-            "primaryOwner": True,
-            "accepted": case == "expired_held_sign_completion", "outcome": "failure",
-        }] if "held_sign" in case else []),
+            "stage": "callback", "primaryOwner": True,
+            "accepted": case == "expired_held_sign_completion",
+            "outcome": "success" if case == "expired_held_sign_completion" else "failure",
+        }] + ([{
+            "source": "IOSSharedSpendCoordinator.phase8", "stage": "phase8",
+            "primaryOwner": True, "accepted": False, "outcome": "expired",
+        }] if case == "expired_held_sign_completion" else []) if "held_sign" in case else []),
         "authenticationEvents": auth,
     }
     item.update(counters)
@@ -86,9 +91,12 @@ class VerifyEvidenceTests(unittest.TestCase):
         self.rejected("background_held_sign_completion", lambda x: x["case"].__setitem__("oldCompletionAffectedReplacement", True))
         self.rejected("background_held_sign_completion", lambda x: x["case"]["finishDeliveryObservations"][0].__setitem__("accepted", True))
         self.rejected("expired_held_sign_completion", lambda x: x["case"]["finishDeliveryObservations"][0].__setitem__("accepted", False))
+        self.rejected("expired_held_sign_completion", lambda x: x["case"]["finishDeliveryObservations"][0].__setitem__("outcome", "failure"))
+        self.rejected("expired_held_sign_completion", lambda x: x["case"]["finishDeliveryObservations"].pop())
         self.rejected("expired_held_sign_completion", lambda x: x["case"].__setitem__(
             "actualEventSequence", ["signNativeSuccess", "finishResponseHeld",
-                                    "finishResponseDeliveredExpired", "finishResponseReleased",
+                                    "finishResponseDeliveredAfterDeadline", "finishResponseReleased",
+                                    "finishResponseRejectedExpiredPhase",
                                     "expiredResponseRejected"]))
 
     def test_rejects_incomplete_owner_drain_and_sensitive_material(self):
@@ -113,14 +121,62 @@ class OutputBoundaryTests(unittest.TestCase):
           IOSSigningFaultE2E.observeFinishDelivery(
             id: current.id, accepted: deliveryAccepted, succeeded: deliverySucceeded)
           guard deliveryAccepted else {
+          switch self.phase(lease, expected: 8) {
+          IOSSigningFaultE2E.observeFinishPhaseRejection(
+            id: current.id, code: self.sharedErrorCode(failure))
+          response.close(); self.retire(current, failure); return
         """
-        verifier.verify_producer_linkage(source)
+        adapter = """
+        let result = call()
+        finishResponsesHeld += 1
+        finishResponsesReleased += 1; record("finishResponseReleased")
+        return result
+        selected == "expired_held_sign_completion" && code == "expired"
+        record("expiredResponseRejected")
+        """
+        verifier.verify_producer_linkage(source, adapter)
         with self.assertRaises(RuntimeError):
             verifier.verify_producer_linkage(source.replace(
-                "IOSSigningFaultE2E.observeFinishDelivery(", "observeSomethingElse("))
+                "IOSSigningFaultE2E.observeFinishDelivery(", "observeSomethingElse("), adapter)
         with self.assertRaises(RuntimeError):
             verifier.verify_producer_linkage(source.replace(
-                "guard deliveryAccepted else {", "guard accepted else {"))
+                "guard deliveryAccepted else {", "guard accepted else {"), adapter)
+        with self.assertRaises(RuntimeError):
+            verifier.verify_producer_linkage(source, adapter.replace(
+                "finishResponsesReleased += 1", "finishResponsesReleased -= 1"))
+
+    def test_main_rejects_resource_manifest_symlink_before_validation(self):
+        original_argv = sys.argv
+        original_verify_source = verifier.verify_source
+        original_verify_linkage = verifier.verify_producer_linkage
+        original_claim_output = verifier.claim_output
+        original_validate = verifier.validate_owned_simulator
+        validated = []
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                target = root / "manifest.json"
+                target.write_text("{}")
+                link = root / "manifest-link.json"
+                link.symlink_to(target)
+                verifier.verify_source = lambda *_: None
+                verifier.verify_producer_linkage = lambda: None
+                verifier.claim_output = lambda _: root
+                verifier.validate_owned_simulator = lambda *args: validated.append(args)
+                sys.argv = [str(SCRIPT), "--simulator", "12345678-1234-1234-1234-123456789ABC",
+                            "--output", "unused", "--source-revision", "a" * 40,
+                            "--source-tree", "b" * 40, "--resource-manifest", str(link),
+                            "--resource-key", "ios_signing_fault_simulator",
+                            "--resource-owner", "test-owner", "--fixture-root", str(root)]
+                with self.assertRaisesRegex(RuntimeError, "Unsafe evidence file"):
+                    verifier.main()
+                self.assertEqual(validated, [])
+        finally:
+            sys.argv = original_argv
+            verifier.verify_source = original_verify_source
+            verifier.verify_producer_linkage = original_verify_linkage
+            verifier.claim_output = original_claim_output
+            verifier.validate_owned_simulator = original_validate
 
     def test_output_must_be_fresh_direct_artifact_child(self):
         with tempfile.TemporaryDirectory(dir=verifier.ROOT / "artifacts") as existing:
