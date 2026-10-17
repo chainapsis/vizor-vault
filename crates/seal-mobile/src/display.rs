@@ -823,6 +823,186 @@ mod tests {
     }
 
     #[test]
+    fn independent_bundle_response_budget_measures_complete_typed_shapes() {
+        use seal_protocol::{
+            ContextSigningResponse,
+            independent_spend_bundle::{
+                IndependentSpendBundleDigest, IndependentSpendBundleId,
+                IndependentSpendBundleResponse, IndependentSpendBundleResponseItem,
+                IndependentSpendResponse,
+            },
+        };
+
+        // Public capacity fixtures with zero-filled signatures. They prove presentation
+        // geometry only, not admission, transaction validity, or signing.
+        fn response(
+            members: usize,
+            context_mask: usize,
+            signatures: usize,
+            high_indices: bool,
+        ) -> IndependentSpendBundleResponse {
+            let account = AccountCommitment([0x22; 32]);
+            let items = (0..members)
+                .map(|ordinal| {
+                    let marker = u8::try_from(ordinal).unwrap() + 1;
+                    let count = signatures / members + usize::from(ordinal < signatures % members);
+                    let signatures = (0..count)
+                        .map(|index| ActionSignature {
+                            pool: if ordinal.is_multiple_of(2) {
+                                PoolId::Orchard
+                            } else {
+                                PoolId::Ironwood
+                            },
+                            action_index: u32::try_from(index).unwrap()
+                                + if high_indices { 24 } else { 0 },
+                            signature: [0; 64],
+                        })
+                        .collect();
+                    let child = if context_mask & (1 << ordinal) == 0 {
+                        IndependentSpendResponse::Signing(
+                            SigningResponse::new(
+                                RequestId([marker; 32]),
+                                account,
+                                RequestDigest([marker + 10; 32]),
+                                ReviewHash([marker + 20; 32]),
+                                signatures,
+                            )
+                            .unwrap(),
+                        )
+                    } else {
+                        IndependentSpendResponse::Context(
+                            ContextSigningResponse::new(
+                                RequestId([marker; 32]),
+                                account,
+                                ReviewContextCommitment::new([marker + 30; 32]),
+                                RequestDigest([marker + 10; 32]),
+                                ReviewHash([marker + 20; 32]),
+                                signatures,
+                            )
+                            .unwrap(),
+                        )
+                    };
+                    IndependentSpendBundleResponseItem {
+                        ordinal: u32::try_from(ordinal).unwrap(),
+                        response: child,
+                    }
+                })
+                .collect();
+            IndependentSpendBundleResponse::new(
+                IndependentSpendBundleId([0x31; 32]),
+                SIGNER_NETWORK,
+                account,
+                IndependentSpendBundleDigest([0x33; 32]),
+                items,
+            )
+            .unwrap()
+        }
+
+        let mut measurements = Vec::new();
+        let mut width_boundary = None;
+        for members in 2usize..=4 {
+            for context_mask in [0, 1, (1 << members) - 1] {
+                for high_indices in [false, true] {
+                    let mut last_fitting = None;
+                    for signatures in members..=seal_protocol::MAX_ACTION_SIGNATURES {
+                        let response = response(members, context_mask, signatures, high_indices);
+                        let encoder = UrFragmentEncoder::for_independent_spend_bundle_response(
+                            &response,
+                            SPEND_RESPONSE_FRAGMENT_BYTES,
+                        )
+                        .unwrap();
+                        if encoder.fragment_count() <= MAX_SPEND_RESPONSE_FRAMES {
+                            last_fitting = Some((signatures, response.encode().unwrap().len()));
+                        }
+                        if !high_indices {
+                            let high = response_for_high(&response);
+                            let high_encoder =
+                                UrFragmentEncoder::for_independent_spend_bundle_response(
+                                    &high,
+                                    SPEND_RESPONSE_FRAGMENT_BYTES,
+                                )
+                                .unwrap();
+                            if encoder.fragment_count() == 12 && high_encoder.fragment_count() == 13
+                            {
+                                width_boundary = Some((response, high));
+                            }
+                        }
+                    }
+                    let (signatures, envelope_bytes) = last_fitting.unwrap();
+                    assert!(signatures < seal_protocol::MAX_ACTION_SIGNATURES);
+                    measurements.push(serde_json::json!({
+                        "members": members,
+                        "contextMask": context_mask,
+                        "highIndices": high_indices,
+                        "maxSignaturesWithin12Frames": signatures,
+                        "envelopeBytes": envelope_bytes,
+                    }));
+                }
+            }
+        }
+
+        fn response_for_high(
+            response: &IndependentSpendBundleResponse,
+        ) -> IndependentSpendBundleResponse {
+            let mut value = response.clone();
+            for item in &mut value.items {
+                let signatures = match &mut item.response {
+                    IndependentSpendResponse::Signing(child) => &mut child.signatures,
+                    IndependentSpendResponse::Context(child) => &mut child.signatures,
+                };
+                for signature in signatures {
+                    signature.action_index += 24;
+                }
+            }
+            value
+        }
+
+        let (low, high) = width_boundary.expect("exact indices must affect preapproval capacity");
+        for (response, expected_count) in [(low, 12), (high, 13)] {
+            let mut encoder = UrFragmentEncoder::for_independent_spend_bundle_response(
+                &response,
+                SPEND_RESPONSE_FRAGMENT_BYTES,
+            )
+            .unwrap();
+            assert_eq!(encoder.fragment_count(), expected_count);
+            let mut frames = Vec::with_capacity(expected_count);
+            for _ in 0..expected_count {
+                let text = Zeroizing::new(encoder.next_fragment().unwrap());
+                let qr = QrCode::with_error_correction_level(text.as_bytes(), EcLevel::M).unwrap();
+                assert!(qr.width() <= MAX_SIDE);
+                frames.push(QrFrame {
+                    size: qr.width(),
+                    modules: qr
+                        .into_colors()
+                        .into_iter()
+                        .map(|color| if color == Color::Dark { '1' } else { '0' })
+                        .collect(),
+                });
+            }
+            assert!(matches!(
+                encoder.next_fragment(),
+                Err(seal_protocol::Error::EncoderExhausted)
+            ));
+            let display = serde_json::json!({
+                "ok": true,
+                "kind": "independentSpendBundleResponse",
+                "protocolVersion": PROTOCOL_VERSION,
+                "bundleId": hex::encode(response.bundle_id.0),
+                "accountCommitment": hex::encode(response.account_commitment.0),
+                "bundleDigest": hex::encode(response.bundle_digest.0),
+                "reviewHash": hex::encode([0x44; 32]),
+                "itemCount": response.items.len(),
+                "frames": frames,
+            });
+            assert!(serde_json::to_vec(&display).unwrap().len() <= MAX_SPEND_DISPLAY_BYTES);
+        }
+        println!(
+            "bundle response capacity: {}",
+            serde_json::to_string(&measurements).unwrap()
+        );
+    }
+
+    #[test]
     fn transparent_response_projection_uses_exact_cbor_width_at_the_frame_boundary() {
         fn locations(count: usize, high_indices: bool) -> Vec<Vec<SignatureLocationV2>> {
             let mut members = vec![Vec::new(), Vec::new()];
