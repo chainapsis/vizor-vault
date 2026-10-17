@@ -1,0 +1,206 @@
+#!/usr/bin/env python3
+"""Focused regressions for the excluded iOS intake-budget verifier."""
+import copy
+import json
+import os
+from pathlib import Path
+import plistlib
+import runpy
+import shutil
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+ROOT = Path(__file__).resolve().parents[1]
+LANE = runpy.run_path(str(ROOT / "scripts/verify-ios-intake-budgets.py"))
+
+
+def response_progress(handle, unique, expected):
+    return {"ok": True, "handle": handle, "status": "incomplete",
+            "uniqueFragments": unique, "expectedFragments": expected, "remainingMs": 100_000}
+
+
+def event_progress(unique, expected):
+    return {"uniqueFragments": unique, "expectedFragments": expected, "remainingMs": 100_000}
+
+
+def review_owner(case, handle, identifier, review):
+    binding = {field: "c" * 64 for field in LANE["BINDING_FIELDS"]}
+    binding["handle"] = handle
+    return {
+        "case": case, "phase": "recovery", "handle": handle, "id": identifier,
+        "eventCount": 106, "phaseCounts": {"scanProgress": 103, "scanReady": 1, "review": 1, "revoked": 1},
+        "firstProgress": event_progress(1, 104), "lastProgress": event_progress(103, 104),
+        "scanReady": {"handle": handle, "remainingMs": 80_000},
+        "review": {"review": copy.deepcopy(review), "binding": binding, "remainingMs": 70_000},
+        "error": None, "revoked": {}, "nativeCompletions": 104, "cameraEmissions": 104,
+        "firstResponse": response_progress(handle, 1, 104),
+        "lastResponse": {"ok": True, "handle": handle, "status": "sharedSpendAccepted"},
+        "terminalResponse": None, "terminal": True,
+    }
+
+
+def failure_owner(case, handle, identifier):
+    name, _, accepted, delivered, _, _, unique, source_parts, *_ = case
+    camera_error = "camera_resource_limit" if accepted == 0 else "camera_native"
+    first = ({"ok": False, "error": camera_error} if accepted == 0
+             else response_progress(handle, 1, source_parts))
+    return {
+        "case": name, "phase": "failure", "handle": handle, "id": identifier,
+        "eventCount": accepted + 1 if accepted else 1,
+        "phaseCounts": ({"error": 1} if accepted == 0 else {"scanProgress": accepted, "error": 1}),
+        "firstProgress": None if accepted == 0 else event_progress(1, source_parts),
+        "lastProgress": None if accepted == 0 else event_progress(unique, source_parts),
+        "scanReady": None, "review": None, "error": {"code": "resource_limit"}, "revoked": None,
+        "nativeCompletions": 0 if accepted == 0 else delivered,
+        "cameraEmissions": delivered if accepted == 0 else accepted,
+        "firstResponse": first, "lastResponse": {"ok": False, "error": camera_error},
+        "terminalResponse": {"ok": False, "error": camera_error}, "terminal": True,
+    }
+
+
+def evidence(manifest, review):
+    handles = [f"{value:x}" * 64 for value in range(1, 9)]
+    handles = [value[:64] for value in handles]
+    owners = []
+    for index, case in enumerate(LANE["CASES"]):
+        owners += [failure_owner(case, handles[index * 2], "a" * 64),
+                   review_owner(case[0], handles[index * 2 + 1], "b" * 64, review)]
+    baseline = {"protectedReads": 7, "authenticationEvents": 3, "cameraStops": 2,
+                "renderEvents": 1, "runtimeEvents": 0}
+    deltas = {"protectedReads": 4, "authenticationEvents": 8, "cameraStops": 4,
+              "renderEvents": 0, "runtimeEvents": 1454}
+    totals = {key: baseline[key] + deltas[key] for key in baseline}
+    totals["nativeCreations"] = 1
+    recovery_handles = handles[1::2]
+    auth = []
+    for sequence in range(4, 8):
+        auth += [{"sequence": sequence, "event": "presented"},
+                 {"sequence": sequence, "event": "resolved", "source": "allow"}]
+    return {
+        "schema": "seal.ios-intake-budgets.v1", "captureBoundary": "bounded-native-completion-aggregates",
+        "fixture": manifest, "expectedReviewSha256": LANE["EXPECTED_REVIEW_SHA256"],
+        "baseline": baseline, "totals": totals, "deltas": deltas, "owners": owners,
+        "cameraStopProtectedReads": [
+            {"handle": handle, "protectedReads": baseline["protectedReads"] + offset}
+            for offset, handle in enumerate(recovery_handles)],
+        "sharedSpendCameraStops": [
+            {"handle": handle, "wasRunning": True, "confirmed": True} for handle in recovery_handles],
+        "sharedSpendRenderEvents": [], "authenticationEvents": auth, "cameraAuthorization": 3,
+    }
+
+
+class IOSIntakeBudgetVerifierTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.generated = tempfile.TemporaryDirectory(prefix="ios-intake-budgets-unit-")
+        cls.fixture = Path(cls.generated.name) / "fixture"
+        subprocess.run(["cargo", "run", "--locked", "-p", "seal-test-host", "--",
+                        "intake-budget-fixtures", cls.fixture], cwd=ROOT, check=True,
+                       capture_output=True, text=True, timeout=300)
+        cls.manifest, cls.review = LANE["validate_fixture_root"](cls.fixture)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.generated.cleanup()
+
+    def test_generated_fixture_and_complete_bounded_evidence_are_accepted(self):
+        LANE["verify_evidence"](evidence(self.manifest, self.review), self.manifest, self.review)
+
+    def test_adapter_uses_bounded_aggregates_outside_global_capture_arrays(self):
+        source = (ROOT / "app/ios/AppE2E/IOSAppE2E.swift").read_text()
+        self.assertIn("if let intakeBudget { return intakeBudget.begin(handle: handle) }", source)
+        self.assertIn("var firstResponse: [String: Any]?", source)
+        self.assertIn("var lastResponse: [String: Any]?", source)
+        self.assertIn("var terminalResponse: [String: Any]?", source)
+        self.assertNotIn('"responses": responses', source[source.index("private final class IntakeBudgetContext"):source.index("static let keychain")])
+
+    def test_native_resource_terminal_must_not_emit_after_owner_invalidation(self):
+        value = evidence(self.manifest, self.review)
+        value["owners"][0]["cameraEmissions"] += 1
+        with self.assertRaisesRegex(RuntimeError, "Failure boundary changed"):
+            LANE["verify_evidence"](value, self.manifest, self.review)
+
+    def test_decoded_ascii_must_stop_before_native_intake(self):
+        value = evidence(self.manifest, self.review)
+        value["owners"][6]["nativeCompletions"] = 1
+        with self.assertRaisesRegex(RuntimeError, "Failure boundary changed"):
+            LANE["verify_evidence"](value, self.manifest, self.review)
+
+    def test_each_failure_requires_a_distinct_recovery_owner(self):
+        value = evidence(self.manifest, self.review)
+        reused = value["owners"][1]["handle"]
+        value["owners"][7]["handle"] = reused
+        value["owners"][7]["lastResponse"]["handle"] = reused
+        value["owners"][7]["scanReady"]["handle"] = reused
+        value["owners"][7]["review"]["binding"]["handle"] = reused
+        value["cameraStopProtectedReads"][3]["handle"] = reused
+        value["sharedSpendCameraStops"][3]["handle"] = reused
+        with self.assertRaisesRegex(RuntimeError, "reused a native owner"):
+            LANE["verify_evidence"](value, self.manifest, self.review)
+
+    def test_unique_limit_requires_all_256_accepted_fragments(self):
+        value = evidence(self.manifest, self.review)
+        value["owners"][4]["lastProgress"]["uniqueFragments"] = 255
+        with self.assertRaisesRegex(RuntimeError, "Failure progress aggregate changed"):
+            LANE["verify_evidence"](value, self.manifest, self.review)
+
+    def test_fixture_manifest_tamper_is_rejected(self):
+        with tempfile.TemporaryDirectory(prefix="intake-budgets-tamper-") as temporary:
+            copied = Path(temporary) / "fixture"
+            shutil.copytree(self.fixture, copied)
+            manifest = json.loads((copied / "manifest.json").read_text())
+            manifest["limits"]["uniqueFragments"] = 255
+            (copied / "manifest.json").write_text(json.dumps(manifest))
+            with self.assertRaisesRegex(RuntimeError, "manifest digest"):
+                LANE["validate_fixture_root"](copied)
+
+    def test_app_identity_requires_injected_generated_fixture(self):
+        with tempfile.TemporaryDirectory(prefix="intake-budget-bundle-") as temporary:
+            bundle = Path(temporary) / "Runner.app"
+            bundle.mkdir()
+            (bundle / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": LANE["PACKAGE"]}))
+            with self.assertRaises(FileNotFoundError):
+                LANE["app_identity"](bundle)
+            shutil.copytree(self.fixture, bundle / "seal-app-e2e/intake-budgets")
+            identity = LANE["app_identity"](bundle)
+            self.assertIn("seal-app-e2e/intake-budgets/manifest.json", identity)
+
+    def test_build_command_ignores_inherited_mainnet(self):
+        with patch.dict(os.environ, {"DART_DEFINES": "U0VBTF9TSUdORVJfTkVUV09SSz1tYWlubmV0"}):
+            command = LANE["build_command"](LANE["OWNED_SIMULATOR"], Path("fresh-build"))
+        self.assertEqual([part for part in command if part.startswith("DART_DEFINES=")],
+                         ["DART_DEFINES=" + LANE["TESTNET_DEFINE"]])
+        self.assertEqual(len(LANE["verify_build_command"](command)), 64)
+
+    def test_result_requires_the_intake_budget_selector(self):
+        counts = {"failedTests": 0, "passedTests": 1, "skippedTests": 0, "expectedFailures": 0}
+        device = {"deviceId": LANE["OWNED_SIMULATOR"], "platform": "iOS Simulator"}
+        summary = {"result": "Passed", "totalTestCount": 1,
+                   "devicesAndConfigurations": [{**counts, "device": device}], **counts}
+        tests = {"devices": [device], "testNodes": [{"nodeType": "Test Case",
+                 "nodeIdentifier": LANE["TEST"], "result": "Passed", "children": []}]}
+        LANE["verify_test_result"](summary, tests, LANE["OWNED_SIMULATOR"])
+        tests["testNodes"][0]["nodeIdentifier"] = "AppFlowUITests/testIOSSourcePartBoundaryRecovery()"
+        with self.assertRaisesRegex(RuntimeError, "selector"):
+            LANE["verify_test_result"](summary, tests, LANE["OWNED_SIMULATOR"])
+
+    def test_existing_output_is_rejected_before_generator_runs(self):
+        artifacts = ROOT / "artifacts"
+        with tempfile.TemporaryDirectory(prefix="existing-intake-budget-output-", dir=artifacts) as temporary:
+            output = Path(temporary)
+            sentinel = output / "sentinel.txt"
+            sentinel.write_text("keep")
+            process = Mock(side_effect=AssertionError("subprocess must not run"))
+            argv = ["verify-ios-intake-budgets.py", "--simulator", LANE["OWNED_SIMULATOR"],
+                    "--output", str(output)]
+            with patch.object(LANE["sys"], "argv", argv), patch.object(LANE["subprocess"], "run", process):
+                with self.assertRaisesRegex(RuntimeError, "must be fresh"):
+                    LANE["main"]()
+            process.assert_not_called()
+            self.assertEqual(sentinel.read_text(), "keep")
+
+
+if __name__ == "__main__":
+    unittest.main()

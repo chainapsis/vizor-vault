@@ -738,6 +738,374 @@ enum IOSAppE2E {
     }
   }
 
+  fileprivate struct IntakeBudgetViewInput {
+    let frames: [String]
+  }
+
+  private final class IntakeBudgetContext {
+    private struct FixtureCase {
+      let id: String
+      let expectedError: String
+      let acceptedAttempts: Int
+      let deliveredAttempts: Int
+      let acceptedCumulativeBytes: Int
+      let rejectedFrameBytes: Int
+      let uniqueBeforeRejection: Int
+      let framesSha256: String
+      let frames: [String]
+      let schedule: [Int]
+    }
+
+    private struct Counters {
+      let protectedReads: Int
+      let authenticationEvents: Int
+      let cameraStops: Int
+      let renderEvents: Int
+      let runtimeEvents: Int
+    }
+
+    private struct OwnerEvents {
+      let caseName: String
+      let phase: String
+      let handle: String
+      var id: String?
+      var eventCount = 0
+      var phaseCounts: [String: Int] = [:]
+      var firstProgress: [String: Any]?
+      var lastProgress: [String: Any]?
+      var scanReady: [String: Any]?
+      var review: [String: Any]?
+      var error: [String: Any]?
+      var revoked: [String: Any]?
+      var nativeCompletions = 0
+      var cameraEmissions = 0
+      var firstResponse: [String: Any]?
+      var lastResponse: [String: Any]?
+      var terminalResponse: [String: Any]?
+      var terminal = false
+
+      func object() -> [String: Any] {
+        [
+          "case": caseName, "phase": phase, "handle": handle, "id": id ?? NSNull(),
+          "eventCount": eventCount, "phaseCounts": phaseCounts,
+          "firstProgress": firstProgress ?? NSNull(), "lastProgress": lastProgress ?? NSNull(),
+          "scanReady": scanReady ?? NSNull(), "review": review ?? NSNull(),
+          "error": error ?? NSNull(), "revoked": revoked ?? NSNull(),
+          "nativeCompletions": nativeCompletions, "cameraEmissions": cameraEmissions,
+          "firstResponse": firstResponse ?? NSNull(), "lastResponse": lastResponse ?? NSNull(),
+          "terminalResponse": terminalResponse ?? NSNull(), "terminal": terminal,
+        ]
+      }
+    }
+
+    private static let argument = "--seal-ios-intake-budget-e2e"
+    private static let caseIds = [
+      "ingest-attempt-limit", "cumulative-byte-limit", "unique-fragment-limit", "decoded-ascii-limit",
+    ]
+    private let manifest: [String: Any]
+    private let expectedReview: [String: Any]
+    private let cases: [FixtureCase]
+    private let recoveryFrames: [String]
+    private var baseline: Counters?
+    private var owners: [OwnerEvents] = []
+    private var cameraStopProtectedReads: [[String: Any]] = []
+    private var viewCount = 0
+
+    init?() {
+      let positions = ProcessInfo.processInfo.arguments.indices.filter {
+        ProcessInfo.processInfo.arguments[$0] == Self.argument
+      }
+      guard !positions.isEmpty else { return nil }
+      precondition(positions.count == 1)
+
+      let manifestData = Self.readResource(
+        name: "manifest", subdirectory: "seal-app-e2e/intake-budgets", maximum: 8 * 1024)
+      precondition(manifestData.count == 3_662
+        && Self.digest(manifestData) == "69d614ec5f63d29096d74b2a8a26606f5e316412b535cd590a2826d52fe89e21")
+      manifest = try! JSONSerialization.jsonObject(with: manifestData) as! [String: Any]
+      precondition(Set(manifest.keys) == Set([
+        "canonicalRequestRoundTrip", "expectedReviewSha256", "failureCases", "limits",
+        "notEstablished", "recovery", "requestBytes", "requestSha256", "requiredSignatures",
+        "sameCanonicalRequestForEveryUrCarrier", "schema", "scope", "sourceCase",
+        "sourceIndexSha256", "sourceProducerCommit", "syntheticOnly",
+        "upstreamUrPayloadMatchesProducerRequest", "urBytesPayloadSha256",
+      ]))
+      precondition(manifest["schema"] as? String == "seal.intake-budget-fixtures.v1"
+        && manifest["syntheticOnly"] as? Bool == true
+        && manifest["sourceCase"] as? String == "test-immediate-17"
+        && manifest["sourceProducerCommit"] as? String == "553d0ca83db427fc1612ae3ed02d67581d89934c"
+        && manifest["sourceIndexSha256"] as? String == "d1d19a8d8aa2ee65547bf369c5b3225fa15187ae9a03e5acadae8ea7dbaed3e3"
+        && manifest["requestBytes"] as? Int == 20_783
+        && manifest["requestSha256"] as? String == "45f38013f2890ce00cf606a26bfaf2501fffa1d176dc4e4b198d31c2c143e9a9"
+        && manifest["requiredSignatures"] as? Int == 17
+        && manifest["canonicalRequestRoundTrip"] as? Bool == true
+        && manifest["upstreamUrPayloadMatchesProducerRequest"] as? Bool == true
+        && manifest["sameCanonicalRequestForEveryUrCarrier"] as? Bool == true)
+      let limits = manifest["limits"] as! [String: Any]
+      precondition(limits as NSDictionary == [
+        "decodedAsciiBytes": 4096, "uniqueFragments": 256,
+        "ingestAttempts": 512, "cumulativeUrBytes": 524_288,
+      ] as NSDictionary)
+
+      let reviewData = Self.readResource(
+        name: "expected-review", subdirectory: "seal-app-e2e/intake-budgets", maximum: 16 * 1024)
+      precondition(reviewData.count == 7_821
+        && Self.digest(reviewData) == "7541fd182fc8984899b268a3c72813b90cc3b2066745544dade1e89821dcb971"
+        && Self.digest(reviewData) == manifest["expectedReviewSha256"] as? String)
+      expectedReview = try! JSONSerialization.jsonObject(with: reviewData) as! [String: Any]
+      precondition(expectedReview["network"] as? String == "testnet"
+        && expectedReview["schema_version"] as? Int == 2
+        && (expectedReview["required_signatures"] as? [[String: Any]])?.count == 17
+        && expectedReview["review_hash"] as? String
+          == "a3177bb47cc1f723488f5ed30ae35610065e630ed768dcf11d644405c3165926")
+
+      let recovery = manifest["recovery"] as! [String: Any]
+      precondition(Set(recovery.keys) == Set([
+        "exactProducerRequest", "fragmentDataBytes", "frames", "framesSha256", "freshReassembler",
+        "id", "producerDerived", "qrMRenderable", "sourceParts",
+      ]) && recovery["id"] as? String == "recovery-request"
+        && recovery["frames"] as? String == "recovery-request/frames.json"
+        && recovery["freshReassembler"] as? Bool == true
+        && recovery["sourceParts"] as? Int == 104
+        && recovery["fragmentDataBytes"] as? Int == 200
+        && recovery["producerDerived"] as? Bool == true
+        && recovery["qrMRenderable"] as? Bool == true
+        && recovery["exactProducerRequest"] as? Bool == true)
+      let loadedRecovery = Self.loadCarrier(
+        id: "recovery-request", expectedDigest: recovery["framesSha256"] as! String,
+        maximum: 64 * 1024)
+      precondition(loadedRecovery.frames.count == 104
+        && loadedRecovery.schedule == Array(0..<104))
+      recoveryFrames = loadedRecovery.schedule.map { loadedRecovery.frames[$0] }
+
+      let records = manifest["failureCases"] as! [[String: Any]]
+      precondition(records.count == Self.caseIds.count)
+      var loadedCases: [FixtureCase] = []
+      for (record, expectedId) in zip(records, Self.caseIds) {
+        precondition(Set(record.keys) == Set([
+          "acceptedAttempts", "acceptedCumulativeBytes", "deliveredAttempts", "expectedError",
+          "fragmentDataBytes", "frames", "framesSha256", "id", "producerDerived",
+          "qrMRenderable", "rejectedFrameBytes", "sourceParts", "uniqueBeforeRejection",
+        ]) && record["id"] as? String == expectedId
+          && record["frames"] as? String == "\(expectedId)/frames.json")
+        let carrier = Self.loadCarrier(
+          id: expectedId, expectedDigest: record["framesSha256"] as! String,
+          maximum: expectedId == "decoded-ascii-limit" ? 8 * 1024 : 512 * 1024)
+        let delivered = record["deliveredAttempts"] as! Int
+        precondition(carrier.schedule.count == delivered
+          && carrier.schedule.allSatisfy { carrier.frames.indices.contains($0) })
+        loadedCases.append(FixtureCase(
+          id: expectedId,
+          expectedError: record["expectedError"] as! String,
+          acceptedAttempts: record["acceptedAttempts"] as! Int,
+          deliveredAttempts: delivered,
+          acceptedCumulativeBytes: record["acceptedCumulativeBytes"] as! Int,
+          rejectedFrameBytes: record["rejectedFrameBytes"] as! Int,
+          uniqueBeforeRejection: record["uniqueBeforeRejection"] as! Int,
+          framesSha256: record["framesSha256"] as! String,
+          frames: carrier.frames,
+          schedule: carrier.schedule))
+      }
+      precondition(loadedCases[0].expectedError == "IngestAttemptLimit"
+        && loadedCases[0].acceptedAttempts == 512 && loadedCases[0].deliveredAttempts == 513
+        && loadedCases[0].acceptedCumulativeBytes == 230_912
+        && loadedCases[0].rejectedFrameBytes == 451
+        && loadedCases[0].framesSha256 == "e0bc864f64b9a471ac687a72bebbd7e1ec7210c0ded1c1ecd3800592c7b978fc"
+        && loadedCases[1].expectedError == "CumulativeByteLimit"
+        && loadedCases[1].acceptedAttempts == 258 && loadedCases[1].deliveredAttempts == 259
+        && loadedCases[1].acceptedCumulativeBytes == 523_740
+        && loadedCases[1].rejectedFrameBytes == 2_030
+        && loadedCases[1].framesSha256 == "4c0edd361a66a41ecc6a955cf0f8b25ec16674a2f5f24d87705d762e58adc4ac"
+        && loadedCases[2].expectedError == "UniqueFragmentLimit"
+        && loadedCases[2].acceptedAttempts == 256 && loadedCases[2].deliveredAttempts == 257
+        && loadedCases[2].uniqueBeforeRejection == 256
+        && loadedCases[2].acceptedCumulativeBytes == 116_396
+        && loadedCases[2].rejectedFrameBytes == 457
+        && loadedCases[2].framesSha256 == "374fd04bbfe4ce24bf4124eee178cfc07beadde307570098206128745ed350d4"
+        && loadedCases[3].expectedError == "UrFragmentTooLarge(4097)"
+        && loadedCases[3].acceptedAttempts == 0 && loadedCases[3].deliveredAttempts == 1
+        && loadedCases[3].acceptedCumulativeBytes == 0
+        && loadedCases[3].rejectedFrameBytes == 4097
+        && loadedCases[3].framesSha256 == "22ef240d2a3856de5ae23ef33b9bae5d7679b32fe1ddd74abd268dc90e1ef79b")
+      cases = loadedCases
+    }
+
+    func reset() {
+      baseline = nil
+      owners = []
+      cameraStopProtectedReads = []
+      viewCount = 0
+    }
+
+    func configure(admission: IOSCameraAdmission) -> IntakeBudgetViewInput {
+      precondition(Thread.isMainThread && admission.purpose == .requestReview)
+      precondition(viewCount < Self.caseIds.count * 2 && (owners.last?.terminal ?? true))
+      if baseline == nil { baseline = counters() }
+      let index = viewCount
+      let fixture = cases[index / 2]
+      let phase = index.isMultiple(of: 2) ? "failure" : "recovery"
+      viewCount += 1
+      owners.append(OwnerEvents(caseName: fixture.id, phase: phase, handle: admission.handle))
+      IOSAppE2E.writeEvidence()
+      let frames = phase == "failure"
+        ? fixture.schedule.map { fixture.frames[$0] }
+        : recoveryFrames
+      return IntakeBudgetViewInput(frames: frames)
+    }
+
+    func begin(handle: String) -> Int {
+      precondition(Thread.isMainThread && owners.last?.handle == handle)
+      return owners.count - 1
+    }
+
+    func recordNativeResponse(_ response: [String: Any], captureIndex: Int) {
+      precondition(Thread.isMainThread && owners.indices.contains(captureIndex))
+      var owner = owners[captureIndex]
+      precondition(owner.handle == owners.last?.handle)
+      owner.nativeCompletions += 1
+      if owner.firstResponse == nil { owner.firstResponse = response }
+      owner.lastResponse = response
+      if response["ok"] as? Bool == false { owner.terminalResponse = response }
+      owners[captureIndex] = owner
+    }
+
+    func recordCameraEmission(_ response: [String: Any], captureIndex: Int) {
+      precondition(Thread.isMainThread && owners.indices.contains(captureIndex))
+      var owner = owners[captureIndex]
+      owner.cameraEmissions += 1
+      if owner.firstResponse == nil { owner.firstResponse = response }
+      owner.lastResponse = response
+      if response["ok"] as? Bool == false { owner.terminalResponse = response }
+      owners[captureIndex] = owner
+      IOSAppE2E.writeEvidence()
+    }
+
+    func recordEvent(_ event: [String: Any]) {
+      precondition(Thread.isMainThread && !owners.isEmpty)
+      guard Set(event.keys) == Set(["version", "kind", "id", "phase", "result"]),
+            event["version"] as? Int == 1, event["kind"] as? String == "sharedSpend",
+            let id = event["id"] as? String, Self.isDigest(id),
+            let phase = event["phase"] as? String,
+            let result = event["result"] as? [String: Any] else {
+        preconditionFailure("Invalid intake-budget shared-spend event")
+      }
+      let index = owners.count - 1
+      precondition(!owners[index].terminal)
+      if let current = owners[index].id { precondition(current == id) } else { owners[index].id = id }
+      owners[index].eventCount += 1
+      owners[index].phaseCounts[phase, default: 0] += 1
+      switch phase {
+      case "scanProgress":
+        precondition(Set(result.keys) == Set(["uniqueFragments", "expectedFragments", "remainingMs"]))
+        if owners[index].firstProgress == nil { owners[index].firstProgress = result }
+        owners[index].lastProgress = result
+      case "scanReady":
+        precondition(owners[index].phase == "recovery" && owners[index].scanReady == nil)
+        owners[index].scanReady = result
+      case "review":
+        precondition(owners[index].phase == "recovery" && owners[index].review == nil
+          && Self.canonicalJSON(result["review"]) == Self.canonicalJSON(expectedReview))
+        owners[index].review = result
+      case "error":
+        precondition(owners[index].phase == "failure" && owners[index].error == nil
+          && result as NSDictionary == ["code": "resource_limit"] as NSDictionary)
+        owners[index].error = result
+        owners[index].terminal = true
+      case "revoked":
+        precondition(owners[index].phase == "recovery" && owners[index].revoked == nil)
+        owners[index].revoked = result
+        owners[index].terminal = true
+      default: preconditionFailure("Unexpected intake-budget shared-spend phase")
+      }
+    }
+
+    func recordCameraStop(handle: String, confirmed: Bool) {
+      precondition(Thread.isMainThread && confirmed && cameraStopProtectedReads.count < 8)
+      cameraStopProtectedReads.append(["handle": handle, "protectedReads": IOSAppE2E.keychain.reads])
+    }
+
+    func evidenceObject() -> [String: Any]? {
+      guard let baseline else { return nil }
+      let current = counters()
+      return [
+        "schema": "seal.ios-intake-budgets.v1",
+        "captureBoundary": "bounded-native-completion-aggregates",
+        "fixture": manifest,
+        "expectedReviewSha256": manifest["expectedReviewSha256"]!,
+        "baseline": Self.counterObject(baseline),
+        "totals": Self.counterObject(current).merging(["nativeCreations": IOSAppE2E.keychain.creations]) { a, _ in a },
+        "deltas": [
+          "protectedReads": current.protectedReads - baseline.protectedReads,
+          "authenticationEvents": current.authenticationEvents - baseline.authenticationEvents,
+          "cameraStops": current.cameraStops - baseline.cameraStops,
+          "renderEvents": current.renderEvents - baseline.renderEvents,
+          "runtimeEvents": current.runtimeEvents - baseline.runtimeEvents,
+        ],
+        "owners": owners.map { $0.object() },
+        "cameraStopProtectedReads": cameraStopProtectedReads,
+        "sharedSpendCameraStops": Array(IOSAppE2E.sharedSpendCameraStops.dropFirst(baseline.cameraStops)),
+        "sharedSpendRenderEvents": Array(IOSAppE2E.sharedSpendRenderEvents.dropFirst(baseline.renderEvents)),
+        "authenticationEvents": Array(IOSAppE2E.authenticationEvents.dropFirst(baseline.authenticationEvents)),
+        "cameraAuthorization": AVCaptureDevice.authorizationStatus(for: .video).rawValue,
+      ]
+    }
+
+    private func counters() -> Counters {
+      Counters(
+        protectedReads: IOSAppE2E.keychain.reads,
+        authenticationEvents: IOSAppE2E.authenticationEvents.count,
+        cameraStops: IOSAppE2E.sharedSpendCameraStops.count,
+        renderEvents: IOSAppE2E.sharedSpendRenderEvents.count,
+        runtimeEvents: owners.reduce(0) { $0 + $1.eventCount })
+    }
+
+    private static func counterObject(_ value: Counters) -> [String: Int] {
+      [
+        "protectedReads": value.protectedReads, "authenticationEvents": value.authenticationEvents,
+        "cameraStops": value.cameraStops, "renderEvents": value.renderEvents,
+        "runtimeEvents": value.runtimeEvents,
+      ]
+    }
+
+    private static func loadCarrier(
+      id: String, expectedDigest: String, maximum: Int
+    ) -> (frames: [String], schedule: [Int]) {
+      precondition(isDigest(expectedDigest))
+      let data = readResource(
+        name: "frames", subdirectory: "seal-app-e2e/intake-budgets/\(id)", maximum: maximum)
+      precondition(digest(data) == expectedDigest)
+      let object = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
+      precondition(object["schema"] as? String == "seal.intake-budget-carrier.v1"
+        && object["syntheticOnly"] as? Bool == true
+        && object["id"] as? String == id
+        && object["fragments"] is [String] && object["schedule"] is [Int])
+      return (object["fragments"] as! [String], object["schedule"] as! [Int])
+    }
+
+    private static func readResource(name: String, subdirectory: String, maximum: Int) -> Data {
+      let url = Bundle.main.url(forResource: name, withExtension: "json", subdirectory: subdirectory)!
+      var info = stat()
+      precondition(lstat(url.path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG
+        && info.st_nlink == 1 && info.st_size > 0 && info.st_size <= maximum)
+      let data = try! Data(contentsOf: url, options: [.mappedIfSafe])
+      precondition(data.count == Int(info.st_size) && data.count <= maximum)
+      return data
+    }
+
+    private static func digest(_ data: Data) -> String {
+      SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func isDigest(_ value: String) -> Bool {
+      value.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil
+    }
+
+    private static func canonicalJSON(_ value: Any?) -> Data? {
+      guard let value, JSONSerialization.isValidJSONObject(value) else { return nil }
+      return try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])
+    }
+  }
+
   static let keychain = IOSAppE2EKeychain()
   private static var captures: [[String: Any]] = []
   private static var addressCaptures: [[String: Any]] = []
@@ -766,11 +1134,14 @@ enum IOSAppE2E {
   private static let twoApp = TwoAppContext()
   private static let intakeFault = IntakeFaultContext()
   private static let sourcePartBoundary = SourcePartBoundaryContext()
+  private static let intakeBudget = IntakeBudgetContext()
   private static var twoAppObserversInstalled = false
   private static let intakeFaultEvidence = evidence.deletingLastPathComponent()
     .appendingPathComponent("seal-ios-intake-fault-evidence.json")
   private static let sourcePartBoundaryEvidence = evidence.deletingLastPathComponent()
     .appendingPathComponent("seal-ios-source-parts-evidence.json")
+  private static let intakeBudgetEvidence = evidence.deletingLastPathComponent()
+    .appendingPathComponent("seal-ios-intake-budgets-evidence.json")
 
   static func makeBridge() -> NativeBridge {
     precondition(Bundle.main.bundleIdentifier == "com.chainapsis.seal.e2e")
@@ -787,11 +1158,12 @@ enum IOSAppE2E {
       return IOSNetworkAdoptionE2E.makeBridge()
     }
     precondition(!iosPresentationE2EEnabled || iosPresentationE2EFresh != iosPresentationE2EResuming)
-    precondition(intakeFault == nil || sourcePartBoundary == nil)
+    precondition([intakeFault != nil, sourcePartBoundary != nil, intakeBudget != nil].filter { $0 }.count <= 1)
     try! FileManager.default.createDirectory(at: evidence.deletingLastPathComponent(), withIntermediateDirectories: true)
     var staleEvidence = [evidence, signedResponse]
     if intakeFault != nil { staleEvidence.append(intakeFaultEvidence) }
     if sourcePartBoundary != nil { staleEvidence.append(sourcePartBoundaryEvidence) }
+    if intakeBudget != nil { staleEvidence.append(intakeBudgetEvidence) }
     for file in staleEvidence {
       if FileManager.default.fileExists(atPath: file.path) { try! FileManager.default.removeItem(at: file) }
     }
@@ -827,6 +1199,7 @@ enum IOSAppE2E {
     retirementReceipts = []; retirementEmptyObservations = []
     intakeFault?.reset()
     sourcePartBoundary?.reset()
+    intakeBudget?.reset()
     if IOSCurrentSharedPairingE2E.isEnabled {
       IOSCurrentSharedPairingE2E.prepare()
     } else if IOSNativeProducerE2E.isEnabled {
@@ -898,6 +1271,7 @@ enum IOSAppE2E {
       IOSNativeProducerE2E.recordScanStarted(handle: handle)
       return -1
     }
+    if let intakeBudget { return intakeBudget.begin(handle: handle) }
     precondition(Thread.isMainThread && captures.count < 4)
     captures.append(["handle": handle, "responses": [[String: Any]]()])
     return captures.count - 1
@@ -915,8 +1289,21 @@ enum IOSAppE2E {
     sourcePartBoundary?.configure(admission: admission)
   }
 
+  fileprivate static func configureIntakeBudget(
+    admission: IOSCameraAdmission
+  ) -> IntakeBudgetViewInput? {
+    intakeBudget?.configure(admission: admission)
+  }
+
   fileprivate static var recordsIntakeFrameCompletions: Bool {
-    intakeFault != nil || sourcePartBoundary != nil
+    intakeFault != nil || sourcePartBoundary != nil || intakeBudget != nil
+  }
+
+  fileprivate static func recordIntakeBudgetCameraEmission(_ data: Data, captureIndex: Int) {
+    guard let intakeBudget else { return }
+    precondition(Thread.isMainThread && data.count <= 128 * 1024)
+    let response = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
+    intakeBudget.recordCameraEmission(response, captureIndex: captureIndex)
   }
 
   fileprivate static func recordIntakeFaultStale(
@@ -1125,6 +1512,11 @@ enum IOSAppE2E {
       writeEvidence()
       return
     }
+    if let intakeBudget {
+      intakeBudget.recordEvent(event)
+      writeEvidence()
+      return
+    }
     precondition(Thread.isMainThread && sharedSpendEvents.count < 32)
     guard event["kind"] as? String == "sharedSpend",
           let id = event["id"] as? String,
@@ -1150,6 +1542,7 @@ enum IOSAppE2E {
       return
     }
     sourcePartBoundary?.recordCameraStop(handle: handle, confirmed: confirmed)
+    intakeBudget?.recordCameraStop(handle: handle, confirmed: confirmed)
     precondition(Thread.isMainThread && sharedSpendCameraStops.count < 8)
     sharedSpendCameraStops.append([
       "handle": handle, "wasRunning": wasRunning, "confirmed": confirmed,
@@ -1249,6 +1642,11 @@ enum IOSAppE2E {
     }
     precondition(Thread.isMainThread && data.count <= 128 * 1024)
     let response = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
+    if let intakeBudget {
+      intakeBudget.recordNativeResponse(response, captureIndex: index)
+      writeEvidence()
+      return
+    }
     let handle = captures[index]["handle"] as! String
     if sourcePartBoundary != nil, response["ok"] as? Bool == false {
       precondition(sourcePartBoundary!.allowsCameraError(response, captureIndex: index))
@@ -1452,6 +1850,11 @@ enum IOSAppE2E {
     if let sourcePartBoundary {
       guard let object = sourcePartBoundary.evidenceObject() else { return }
       writeAtomicJSON(object, to: sourcePartBoundaryEvidence)
+      return
+    }
+    if let intakeBudget {
+      guard let object = intakeBudget.evidenceObject() else { return }
+      writeAtomicJSON(object, to: intakeBudgetEvidence)
       return
     }
     let bytes = try! JSONSerialization.data(withJSONObject: [
@@ -1821,6 +2224,7 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
     }
   }, emit: { [weak self] response, delivered in
     guard let self else { delivered(); return }
+    IOSAppE2E.recordIntakeBudgetCameraEmission(response, captureIndex: self.capture)
     if self.addressCapture == nil && !IOSAppE2E.recordsIntakeFrameCompletions {
       IOSAppE2E.record(response, index: self.capture)
     }
@@ -1873,7 +2277,11 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
     let sourcePartInput = admission.purpose == .requestReview && signingInput == nil
       ? IOSAppE2E.configureSourcePartBoundary(admission: admission)
       : nil
-    let intakeInput = admission.purpose == .requestReview && signingInput == nil && sourcePartInput == nil
+    let intakeBudgetInput = admission.purpose == .requestReview && signingInput == nil && sourcePartInput == nil
+      ? IOSAppE2E.configureIntakeBudget(admission: admission)
+      : nil
+    let intakeInput = admission.purpose == .requestReview && signingInput == nil
+        && sourcePartInput == nil && intakeBudgetInput == nil
       ? IOSAppE2E.configureIntakeFault(admission: admission)
       : nil
     retiredAdmission = intakeInput?.retiredAdmission
@@ -1890,6 +2298,8 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
         frames = signingInput
       } else if let sourcePartInput {
         frames = sourcePartInput.frames
+      } else if let intakeBudgetInput {
+        frames = intakeBudgetInput.frames
       } else if let intakeInput {
         frames = intakeInput.frames
       } else if !ProcessInfo.processInfo.arguments.contains("--seal-two-app-e2e")

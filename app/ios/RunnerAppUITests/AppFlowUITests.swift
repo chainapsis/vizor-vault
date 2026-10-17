@@ -63,6 +63,10 @@ final class AppFlowUITests: XCTestCase {
   private var isIOSSourcePartBoundaryTest: Bool {
     name.contains("testIOSSourcePartBoundaryRecovery")
   }
+
+  private var isIOSIntakeBudgetTest: Bool {
+    name.contains("testIOSIntakeBudgetRecovery")
+  }
   private var iosSigningFaultCase: String? {
     if name.contains("testIOSSigningFaultCameraPermissionDenied") {
       return "camera_permission_denied"
@@ -373,6 +377,9 @@ final class AppFlowUITests: XCTestCase {
     }
     if isIOSSourcePartBoundaryTest {
       app.launchArguments += ["--seal-ios-source-parts-e2e"]
+    }
+    if isIOSIntakeBudgetTest {
+      app.launchArguments += ["--seal-ios-intake-budget-e2e"]
     }
     if let iosSigningFaultCase {
       let valid = [
@@ -791,6 +798,28 @@ final class AppFlowUITests: XCTestCase {
     wait("Review migration")
     tap("Cancel request")
     waitForLockedHome()
+  }
+
+  func testIOSIntakeBudgetRecovery() throws {
+    XCTAssertTrue(isIOSIntakeBudgetTest)
+    tap("Create a wallet")
+    for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] {
+      tap(label)
+    }
+    tap("Check device protection")
+    tap("Inspect protection")
+    restoreFixture()
+
+    for index in 0..<4 {
+      tap("Scan request")
+      if index == 0 { allowCameraIfPrompted() }
+      wait("This request exceeds the supported limits. Return to Vizor to prepare a new request.")
+      tap("Try again")
+      authenticate("Allow", timeout: 30)
+      wait("Review migration")
+      tap("Cancel request")
+      waitForLockedHome()
+    }
   }
 
   private func runIOSIntakeFault(caseName: String) {
