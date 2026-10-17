@@ -4,6 +4,47 @@ This specification defines observable acceptance requirements for the Android/iO
 
 ## Current capability and evidence
 
+### Reproduced unsigned release outputs, 2026-10-17 UTC
+
+At Vault `86cf2ae6e1e6323e1e0b4b7bbd19247c296b4885`, two fresh standalone
+source copies produce byte-identical Mainnet Android unsigned Inspection APKs
+and identical unsigned iPhoneOS Release/AOT app trees. Independent comparison
+checks the original artifacts without rewriting paths, removing UUIDs or
+normalizing bytes. The app-tree comparison includes directory/file paths,
+types, modes and file contents, with no shared regular-file identities.
+
+All 1,731 tracked files match across copies and before/after execution. The
+38,779 selected Flutter/prebuilt, Cargo, Pub and Gradle inputs match across
+lanes and remain unchanged through each build. Native/app compiler outputs,
+Gradle generated caches, Xcode DerivedData and module caches start empty and
+remain separate. Shared pinned Rust, Xcode, Android/iOS SDKs, NDK and Java,
+and the declared prebuilt Flutter engine/tools remain inputs; this is a
+same-host reproduction, not a toolchain bootstrap from source.
+
+Both executions pass 22 recorded commands, including the unchanged artifact
+inspectors and native RNG checks. Rust path mapping preserves Cargo's resolved
+flags. Production iOS Release uses Xcode's debug-only stripping while retaining
+global symbols and its UUID. Each dSYM matches its executable UUID and resolves
+an actual app Swift frame. The two dSYM trees are preserved but are not
+byte-identical to each other.
+Unstripped Android and iOS native outputs also match across lanes; Android's
+AGP-stripped library matches the APK payload and is distinguished from its
+unstripped Cargo/JNI input.
+
+| Artifact | Identical A/B SHA-256 |
+| --- | --- |
+| Android unsigned APK | `d50bf4368b6775a4758492378629f7f9304c00adac70bee570b8dc4afaba6f19` |
+| iOS directory-aware app tree | `4e135e467a4feeff6a6af3417612f41924ecce21e1d976cefd5ad206b92b7d76` |
+| iOS Runner | `58eaf15d928bee69f601e1c1271a66acbdc3700c674eb2188c80fbb5fc40fce9` |
+
+Both APKs, app bundles, dSYMs, native libraries and generated configurations
+have verified exact preserved copies. These unsigned `0.1.0+1` outputs do not
+replace the separately signed Mainnet6 candidate. This comparison closes the
+recorded build-path mismatch for this source and input scope. It does not
+establish official signing/distribution, offline launch, physical update,
+custody, OS authentication, camera usability, named-chain acceptance or a
+completed audit/MVP. The earlier raw-byte failure below remains historical.
+
 ### Independent clean-output release comparison, 2026-10-17 UTC
 
 At Vault `70cc13567d5f1456818dc1d5e9bf10e655c98446`, two independently
