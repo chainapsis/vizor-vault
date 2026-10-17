@@ -15,10 +15,7 @@ use pczt::roles::signer::{Signer, SpendAuthSignature, extract_orchard_spend_auth
 use pczt::{Pczt, roles::verifier::Verifier};
 #[cfg(feature = "native-vault")]
 use seal_protocol::ActionSignature;
-use seal_protocol::{
-    AccountPairingEnvelopeV1, Message, PoolId, RequestId, ReviewContextCapabilities,
-    ReviewContextCommitment, SaplingReviewContextV1,
-};
+use seal_protocol::{Message, OperationContextCommitment, PoolId, RequestId};
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 
@@ -239,7 +236,7 @@ struct ScheduleResourceUsage {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ScheduleValidatedProjection {
     graph: OperationProjection,
-    review_context_commitment: ReviewContextCommitment,
+    operation_context_commitment: OperationContextCommitment,
     correlation_id: [u8; 32],
     keyless_candidate_digest: [u8; 32],
     schedule_origin_height: u32,
@@ -710,8 +707,7 @@ fn project_graph(graph_name: &str) -> Result<OperationProjection, ProjectionErro
 #[derive(Clone)]
 struct ApprovedFixtureEvidence {
     account: AccountContext,
-    review_context_commitment: ReviewContextCommitment,
-    #[cfg(feature = "native-vault")]
+    operation_context_commitment: OperationContextCommitment,
     pairing_bytes: Vec<u8>,
     candidate: KeylessOperationCandidate,
     projected: Vec<([u8; 32], ProjectedNode)>,
@@ -730,7 +726,7 @@ fn fixture_u64(value: &Value, field: &str) -> Result<u64, ProjectionError> {
 fn authenticated_pairing_context(
     pairing_bytes: &[u8],
     authenticated_seed: &[u8],
-) -> Result<(AccountContext, ReviewContextCommitment), ProjectionError> {
+) -> Result<(AccountContext, OperationContextCommitment), ProjectionError> {
     let Message::AccountPairingEnvelopeV1(pairing) =
         Message::decode(pairing_bytes).map_err(|_| ProjectionError::InvalidPairing)?
     else {
@@ -738,20 +734,32 @@ fn authenticated_pairing_context(
     };
     let account = AccountContext::from_pairing_envelope(&pairing)
         .map_err(|_| ProjectionError::InvalidPairing)?;
-    let derived = AccountContext::from_synthetic_seed(NetworkId::Testnet, authenticated_seed)
+    let params = crate::network_params(NetworkId::Testnet);
+    let usk = zcash_keys::keys::UnifiedSpendingKey::from_seed(
+        &params,
+        authenticated_seed,
+        zip32::AccountId::ZERO,
+    )
+    .map_err(|_| ProjectionError::InvalidPairing)?;
+    let full = usk.to_unified_full_viewing_key();
+    let derived_orchard = full.orchard().ok_or(ProjectionError::InvalidPairing)?;
+    let derived_transparent: [u8; 65] = full
+        .transparent()
+        .ok_or(ProjectionError::InvalidPairing)?
+        .serialize()
+        .try_into()
         .map_err(|_| ProjectionError::InvalidPairing)?;
     if account.network() != NetworkId::Testnet
         || account.account_commitment() != pairing.base_account.account_commitment
-        || account.orchard_fvk.to_bytes() != derived.orchard_fvk.to_bytes()
-        || account.sapling_fvk.as_ref().map(|key| key.to_bytes())
-            != derived.sapling_fvk.as_ref().map(|key| key.to_bytes())
+        || account.orchard_fvk.to_bytes() != derived_orchard.to_bytes()
+        || account.transparent_account_pubkey() != Some(derived_transparent)
     {
         return Err(ProjectionError::InvalidPairing);
     }
-    let review_context_commitment = account
-        .review_context_commitment()
-        .ok_or(ProjectionError::InvalidPairing)?;
-    Ok((account, review_context_commitment))
+    let operation_context_commitment = pairing
+        .operation_context_commitment()
+        .map_err(|_| ProjectionError::InvalidPairing)?;
+    Ok((account, operation_context_commitment))
 }
 
 fn load_approved_fixture(
@@ -772,7 +780,7 @@ fn load_approved_fixture(
 
     let pairing_bytes = fs::read(root.join("account-pairing.cbor"))
         .map_err(|e| ProjectionError::Fixture(e.to_string()))?;
-    let (account, review_context_commitment) =
+    let (account, operation_context_commitment) =
         authenticated_pairing_context(&pairing_bytes, authenticated_seed)?;
 
     let node_values = manifest["nodes"]
@@ -880,8 +888,7 @@ fn load_approved_fixture(
     }
     Ok(ApprovedFixtureEvidence {
         account,
-        review_context_commitment,
-        #[cfg(feature = "native-vault")]
+        operation_context_commitment,
         pairing_bytes,
         candidate,
         projected,
@@ -1185,10 +1192,15 @@ fn finalize_approved_schedule(
 ) -> Result<ScheduleValidatedProjection, ProjectionError> {
     revalidate_candidate(&evidence.candidate).map_err(|_| ProjectionError::KeylessCandidate)?;
     if evidence.candidate.network != evidence.account.network()
-        || evidence.review_context_commitment
-            != evidence
-                .account
-                .review_context_commitment()
+        || evidence.operation_context_commitment
+            != Message::decode(&evidence.pairing_bytes)
+                .ok()
+                .and_then(|message| match message {
+                    Message::AccountPairingEnvelopeV1(pairing) => {
+                        pairing.operation_context_commitment().ok()
+                    }
+                    _ => None,
+                })
                 .ok_or(ProjectionError::InvalidPairing)?
     {
         return Err(ProjectionError::InvalidPairing);
@@ -1300,7 +1312,7 @@ fn finalize_approved_schedule(
     let resources = schedule_resources(&evidence.candidate.resources)?;
     let approval_digest = hash_scheduled_operation(
         &graph,
-        evidence.review_context_commitment,
+        evidence.operation_context_commitment,
         evidence.candidate.correlation_id,
         evidence.candidate.candidate_digest,
         evidence.candidate.schedule_origin_height,
@@ -1309,7 +1321,7 @@ fn finalize_approved_schedule(
     );
     Ok(ScheduleValidatedProjection {
         graph,
-        review_context_commitment: evidence.review_context_commitment,
+        operation_context_commitment: evidence.operation_context_commitment,
         correlation_id: evidence.candidate.correlation_id,
         keyless_candidate_digest: evidence.candidate.candidate_digest,
         schedule_origin_height: evidence.candidate.schedule_origin_height,
@@ -1322,7 +1334,7 @@ fn finalize_approved_schedule(
 #[allow(clippy::too_many_arguments)]
 fn hash_scheduled_operation(
     graph: &OperationProjection,
-    review_context_commitment: ReviewContextCommitment,
+    operation_context_commitment: OperationContextCommitment,
     correlation_id: [u8; 32],
     candidate_digest: [u8; 32],
     schedule_origin_height: u32,
@@ -1333,7 +1345,7 @@ fn hash_scheduled_operation(
     hash.update(SCHEDULED_OPERATION_DOMAIN);
     hash.update([graph.network as u8]);
     hash.update(graph.account_commitment);
-    hash.update(review_context_commitment.as_bytes());
+    hash.update(operation_context_commitment.0);
     hash.update(correlation_id);
     hash.update(candidate_digest);
     hash.update(graph.digest);
@@ -1610,7 +1622,7 @@ impl WholeOperationSigningOwner {
             authenticated_pairing_context(&evidence.pairing_bytes, seed.as_slice())
                 .map_err(|_| OperationSigningError::PairingMismatch)?;
         evidence.account = fresh_account;
-        evidence.review_context_commitment = fresh_context;
+        evidence.operation_context_commitment = fresh_context;
         let rebuilt = finalize_approved_schedule(evidence.clone())
             .map_err(OperationSigningError::Projection)?;
         if rebuilt != frozen {
@@ -2263,41 +2275,6 @@ fn rejects_foreign_pairing_and_incomplete_or_mutated_terminal_mappings() {
         Err(ProjectionError::InvalidPairing)
     );
 
-    let pairing_bytes =
-        fs::read(approved_fixture_root().join("fanout/account-pairing.cbor")).unwrap();
-    let Message::AccountPairingEnvelopeV1(pairing) = Message::decode(&pairing_bytes).unwrap()
-    else {
-        panic!("fixture must contain the pairing envelope");
-    };
-    let without_review_context = Message::AccountPairingEnvelopeV1(Box::new(
-        AccountPairingEnvelopeV1::new(pairing.base_account.clone(), None).unwrap(),
-    ))
-    .encode()
-    .unwrap();
-    assert_eq!(
-        authenticated_pairing_context(&without_review_context, &FIXTURE_SEED).map(|_| ()),
-        Err(ProjectionError::InvalidPairing)
-    );
-
-    let foreign = AccountContext::from_synthetic_seed(NetworkId::Testnet, &[1; 32]).unwrap();
-    let foreign_review_context = SaplingReviewContextV1::new(
-        pairing.base_account.account_commitment,
-        foreign.sapling_fvk.unwrap().to_bytes(),
-        ReviewContextCapabilities::new(ReviewContextCapabilities::VERIFY_SAPLING_OUTPUTS_V1)
-            .unwrap(),
-    )
-    .unwrap();
-    let substituted_pairing = Message::AccountPairingEnvelopeV1(Box::new(
-        AccountPairingEnvelopeV1::new(pairing.base_account.clone(), Some(foreign_review_context))
-            .unwrap(),
-    ))
-    .encode()
-    .unwrap();
-    assert_eq!(
-        authenticated_pairing_context(&substituted_pairing, &FIXTURE_SEED).map(|_| ()),
-        Err(ProjectionError::InvalidPairing)
-    );
-
     let mut evidence = load_approved_fixture("fanout", &FIXTURE_SEED).unwrap();
     evidence.candidate.network = NetworkId::Mainnet;
     refresh_approved_candidate(&mut evidence).unwrap();
@@ -2307,7 +2284,7 @@ fn rejects_foreign_pairing_and_incomplete_or_mutated_terminal_mappings() {
     );
 
     let mut evidence = load_approved_fixture("fanout", &FIXTURE_SEED).unwrap();
-    evidence.review_context_commitment = ReviewContextCommitment::new([0x55; 32]);
+    evidence.operation_context_commitment = OperationContextCommitment([0x55; 32]);
     assert_eq!(
         finalize_approved_schedule(evidence),
         Err(ProjectionError::InvalidPairing)
@@ -2784,30 +2761,6 @@ fn rejects_approval_pairing_and_frozen_pczt_substitution() {
 
     let (lease, mut owner) = begin_whole_operation_signing(evidence.clone(), approval).unwrap();
     owner.evidence.pairing_bytes[0] ^= 1;
-    assert_eq!(
-        owner.finish(&lease, protected_fixture_seed(None)),
-        Err(OperationSigningError::PairingMismatch)
-    );
-
-    let (lease, mut owner) = begin_whole_operation_signing(evidence.clone(), approval).unwrap();
-    let Message::AccountPairingEnvelopeV1(pairing) =
-        Message::decode(&owner.evidence.pairing_bytes).unwrap()
-    else {
-        unreachable!()
-    };
-    let foreign = AccountContext::from_synthetic_seed(NetworkId::Testnet, &[1; 32]).unwrap();
-    let foreign_context = SaplingReviewContextV1::new(
-        pairing.base_account.account_commitment,
-        foreign.sapling_fvk.unwrap().to_bytes(),
-        ReviewContextCapabilities::new(ReviewContextCapabilities::VERIFY_SAPLING_OUTPUTS_V1)
-            .unwrap(),
-    )
-    .unwrap();
-    owner.evidence.pairing_bytes = Message::AccountPairingEnvelopeV1(Box::new(
-        AccountPairingEnvelopeV1::new(pairing.base_account.clone(), Some(foreign_context)).unwrap(),
-    ))
-    .encode()
-    .unwrap();
     assert_eq!(
         owner.finish(&lease, protected_fixture_seed(None)),
         Err(OperationSigningError::PairingMismatch)

@@ -34,11 +34,7 @@ pub use linked_tex::{
     TexCapabilities, TexContextCommitment, TransparentDerSignature,
 };
 pub use view_context::{
-    ACCOUNT_PAIRING_ENVELOPE_KIND, AccountPairingEnvelopeV1, CONTEXT_SIGNING_REQUEST_KIND,
-    CONTEXT_SIGNING_RESPONSE_KIND, ContextSigningRequest, ContextSigningResponse,
-    MAX_ACCOUNT_PAIRING_ENVELOPE_BYTES, ReviewContextCapabilities, ReviewContextCommitment,
-    SAPLING_DFVK_BYTES, SaplingReviewContextV1, compute_context_request_digest,
-    compute_review_context_commitment,
+    ACCOUNT_PAIRING_ENVELOPE_KIND, AccountPairingEnvelopeV1, MAX_ACCOUNT_PAIRING_ENVELOPE_BYTES,
 };
 
 pub const PROTOCOL_VERSION: u8 = 1;
@@ -482,8 +478,6 @@ pub enum Message {
     LinkedTexRequest(Box<LinkedTexRequest>),
     LinkedTexResponse(Box<LinkedTexResponse>),
     AccountPairingEnvelopeV1(Box<AccountPairingEnvelopeV1>),
-    ContextSigningRequest(ContextSigningRequest),
-    ContextSigningResponse(ContextSigningResponse),
     TransparentOperationRequest(Box<TransparentOperationRequest>),
     TransparentOperationResponse(Box<TransparentOperationResponse>),
 }
@@ -592,12 +586,6 @@ impl Message {
             Self::LinkedTexResponse(value) => linked_tex::encode_response(&mut encoder, value)?,
             Self::AccountPairingEnvelopeV1(value) => {
                 view_context::encode_pairing(&mut encoder, value)?
-            }
-            Self::ContextSigningRequest(value) => {
-                view_context::encode_request(&mut encoder, value)?
-            }
-            Self::ContextSigningResponse(value) => {
-                view_context::encode_response(&mut encoder, value)?
             }
             Self::TransparentOperationRequest(value) => {
                 transparent_operation::encode_request(&mut encoder, value)?
@@ -760,16 +748,10 @@ impl Message {
             8 if length == 8 => {
                 Self::LinkedTexResponse(Box::new(linked_tex::decode_response(&mut decoder)?))
             }
-            9 if length == 4 && bytes.len() <= MAX_ACCOUNT_PAIRING_ENVELOPE_BYTES => {
+            9 if length == 3 && bytes.len() <= MAX_ACCOUNT_PAIRING_ENVELOPE_BYTES => {
                 Self::AccountPairingEnvelopeV1(Box::new(view_context::decode_pairing(
                     &mut decoder,
                 )?))
-            }
-            10 if length == 8 => {
-                Self::ContextSigningRequest(view_context::decode_request(&mut decoder)?)
-            }
-            11 if length == 8 => {
-                Self::ContextSigningResponse(view_context::decode_response(&mut decoder)?)
             }
             15 if length == 10 => Self::TransparentOperationRequest(Box::new(
                 transparent_operation::decode_request(&mut decoder)?,
@@ -780,7 +762,8 @@ impl Message {
             9 if bytes.len() > MAX_ACCOUNT_PAIRING_ENVELOPE_BYTES => {
                 return Err(Error::AccountPairingEnvelopeTooLarge(bytes.len()));
             }
-            1..=11 | 15..=16 => return Err(Error::CborShape),
+            1..=9 | 15..=16 => return Err(Error::CborShape),
+            10 | 11 => return Err(Error::UnsupportedMessageKind(kind)),
             _ => return Err(Error::UnsupportedMessageKind(kind)),
         };
         if decoder.position() != bytes.len() {
@@ -860,8 +843,6 @@ impl Message {
             Self::LinkedTexRequest(value) => value.validate()?,
             Self::LinkedTexResponse(value) => value.validate()?,
             Self::AccountPairingEnvelopeV1(value) => value.validate()?,
-            Self::ContextSigningRequest(value) => value.validate()?,
-            Self::ContextSigningResponse(value) => value.validate()?,
             Self::TransparentOperationRequest(value) => value.validate()?,
             Self::TransparentOperationResponse(value) => value.validate()?,
         }
@@ -1947,7 +1928,6 @@ pub enum Error {
     UnsupportedNetwork(u8),
     UnsupportedPool(u8),
     UnsupportedCapabilities(u32),
-    UnsupportedReviewContextCapabilities(u32),
     CborEncode,
     CborDecode,
     CborShape,
@@ -1961,9 +1941,6 @@ pub enum Error {
     AccountPairingEnvelopeTooLarge(usize),
     InvalidCanonicalUfvk,
     AccountCommitmentMismatch,
-    ReviewContextCapabilityMissing,
-    ReviewContextAccountMismatch,
-    ReviewContextCommitmentMismatch,
     RequestDigestMismatch,
     RequestBindingMismatch,
     ReviewBindingMismatch,

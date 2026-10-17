@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 use minicbor::Encoder;
 #[cfg(feature = "native-vault")]
 use seal_protocol::{
-    ContextSigningResponse, MAX_ACTION_SIGNATURES, MAX_ENVELOPE_BYTES, PoolId, SigningResponse,
+    MAX_ACTION_SIGNATURES, MAX_ENVELOPE_BYTES, PoolId, SigningResponse,
     independent_spend_bundle::{
         IndependentSpendBundleResponse, IndependentSpendBundleResponseItem,
         IndependentSpendResponse,
@@ -36,8 +36,7 @@ use crate::{
         PROVISIONAL_MAX_ACTIONS_PER_POOL, PROVISIONAL_MAX_REQUIRED_SIGNATURES,
         PROVISIONAL_MAX_REVIEW_CBOR_BYTES, PROVISIONAL_MAX_REVIEW_ITEMS,
         PROVISIONAL_MAX_SIGNER_PCZT_BYTES, ReviewPoolV2, SignatureLocationV2, SpendError,
-        SpendPolicyV2, SpendReviewV2, SpendScopeV2, ValidatedSpendV2, validate_context_spend_v2,
-        validate_spend_v2,
+        SpendPolicyV2, SpendReviewV2, SpendScopeV2, ValidatedSpendV2, validate_spend_v2,
     },
 };
 
@@ -199,27 +198,13 @@ fn sign_independent_spend_bundle_with_observer(
             zeroize_signatures(&mut signatures);
             return Err(IndependentSpendBundleError::Signing { ordinal, source });
         }
-        let child_response = match &manifest.request {
-            IndependentSpendRequest::Signing(_) => {
-                IndependentSpendResponse::Signing(SigningResponse {
-                    request_id: signed.request_id,
-                    account_commitment: signed.account_commitment,
-                    request_digest: signed.request_digest,
-                    review_hash: signed.review_hash,
-                    signatures,
-                })
-            }
-            IndependentSpendRequest::Context(request) => {
-                IndependentSpendResponse::Context(ContextSigningResponse {
-                    request_id: signed.request_id,
-                    account_commitment: signed.account_commitment,
-                    review_context_commitment: request.review_context_commitment,
-                    request_digest: signed.request_digest,
-                    review_hash: signed.review_hash,
-                    signatures,
-                })
-            }
-        };
+        let child_response = IndependentSpendResponse::Signing(SigningResponse {
+            request_id: signed.request_id,
+            account_commitment: signed.account_commitment,
+            request_digest: signed.request_digest,
+            review_hash: signed.review_hash,
+            signatures,
+        });
         response
             .get_mut()
             .items
@@ -241,10 +226,8 @@ fn sign_independent_spend_bundle_with_observer(
                 "response ordinal binding".to_owned(),
             ));
         }
-        let actual_review_hash = match &signed.response {
-            IndependentSpendResponse::Signing(value) => value.review_hash,
-            IndependentSpendResponse::Context(value) => value.review_hash,
-        };
+        let IndependentSpendResponse::Signing(value) = &signed.response;
+        let actual_review_hash = value.review_hash;
         if actual_review_hash != expected.review_hash {
             return Err(IndependentSpendBundleError::Protocol(
                 "response review binding".to_owned(),
@@ -306,10 +289,9 @@ fn canonical_response_len(
                 "response item order".to_owned(),
             ));
         }
-        let (field_count, signatures) = match &item.response {
-            IndependentSpendResponse::Signing(value) => (7usize, value.signatures.as_slice()),
-            IndependentSpendResponse::Context(value) => (8usize, value.signatures.as_slice()),
-        };
+        let IndependentSpendResponse::Signing(value) = &item.response;
+        let field_count = 7usize;
+        let signatures = value.signatures.as_slice();
         if signatures.is_empty() || signatures.len() > MAX_ACTION_SIGNATURES {
             return Err(IndependentSpendBundleError::Protocol(
                 "response signature count".to_owned(),
@@ -331,16 +313,13 @@ fn canonical_response_len(
             }
         }
 
-        let fixed_fields = if field_count == 7 { 4usize } else { 5usize };
+        let fixed_fields = 4usize;
         let fixed_bytes = bytes32
             .checked_mul(fixed_fields)
             .ok_or(IndependentSpendBundleError::Overflow)?;
         let mut child_len = cbor_array_len(field_count)
             .checked_add(cbor_uint_len(seal_protocol::PROTOCOL_VERSION as u64))
-            .and_then(|value| {
-                let kind = if field_count == 7 { 3 } else { 11 };
-                value.checked_add(cbor_uint_len(kind))
-            })
+            .and_then(|value| value.checked_add(cbor_uint_len(3)))
             .and_then(|value| value.checked_add(fixed_bytes))
             .and_then(|value| value.checked_add(cbor_array_len(signatures.len())))
             .ok_or(IndependentSpendBundleError::Overflow)?;
@@ -457,10 +436,8 @@ fn zeroize_bundle_response(response: &mut IndependentSpendBundleResponse) {
 
 #[cfg(feature = "native-vault")]
 fn zeroize_response(response: &mut IndependentSpendResponse) {
-    let signatures = match response {
-        IndependentSpendResponse::Signing(value) => &mut value.signatures,
-        IndependentSpendResponse::Context(value) => &mut value.signatures,
-    };
+    let IndependentSpendResponse::Signing(value) = response;
+    let signatures = &mut value.signatures;
     zeroize_signatures(signatures);
 }
 
@@ -566,8 +543,6 @@ fn ensure_contexts(
         || (legacy.account_commitment() != request.account_commitment
             && paired.account_commitment() != request.account_commitment)
         || legacy.orchard_fvk.to_bytes() != paired.orchard_fvk.to_bytes()
-        || legacy.review_context_commitment().is_some()
-        || paired.review_context_commitment().is_none()
     {
         return Err(IndependentSpendBundleError::ContextMismatch);
     }
@@ -580,17 +555,17 @@ fn validate_item(
     legacy: &AccountContext,
     paired: &AccountContext,
 ) -> Result<ValidatedSpendV2, IndependentSpendBundleError> {
-    match &item.request {
-        IndependentSpendRequest::Signing(request) => {
-            validate_spend_v2(policy, request, legacy, SpendScopeV2::Single)
+    let IndependentSpendRequest::Signing(request) = &item.request;
+    let account = if request.account_commitment == paired.account_commitment() {
+        paired
+    } else {
+        legacy
+    };
+    validate_spend_v2(policy, request, account, SpendScopeV2::Single).map_err(|source| {
+        IndependentSpendBundleError::Member {
+            ordinal: item.ordinal,
+            source,
         }
-        IndependentSpendRequest::Context(request) => {
-            validate_context_spend_v2(policy, request, paired, SpendScopeV2::Single)
-        }
-    }
-    .map_err(|source| IndependentSpendBundleError::Member {
-        ordinal: item.ordinal,
-        source,
     })
 }
 
@@ -747,7 +722,6 @@ fn encode_bundle_review(
         .and_then(|value| value.array(items.len() as u64))
         .map_err(|_| IndependentSpendBundleError::ReviewEncoding)?;
     for (manifest, item) in request.items.iter().zip(items) {
-        let context = item.review_context_commitment();
         let member_review = item.canonical_review_bytes().map_err(|source| {
             IndependentSpendBundleError::Member {
                 ordinal: manifest.ordinal,
@@ -759,14 +733,9 @@ fn encode_bundle_review(
             .and_then(|value| value.u32(manifest.ordinal))
             .and_then(|value| value.bytes(item.request_digest().as_bytes()))
             .map_err(|_| IndependentSpendBundleError::ReviewEncoding)?;
-        match context {
-            Some(context) => encoder
-                .bytes(context.as_bytes())
-                .map_err(|_| IndependentSpendBundleError::ReviewEncoding)?,
-            None => encoder
-                .null()
-                .map_err(|_| IndependentSpendBundleError::ReviewEncoding)?,
-        };
+        encoder
+            .null()
+            .map_err(|_| IndependentSpendBundleError::ReviewEncoding)?;
         encoder
             .bytes(item.review_hash().as_bytes())
             .and_then(|value| value.bytes(item.effect_hash()))
@@ -821,14 +790,11 @@ const fn pool_index(pool: ReviewPoolV2) -> usize {
 mod tests {
     use super::*;
     use seal_protocol::{
-        AccountCapabilities, AccountExport, AccountPairingEnvelopeV1, ContextSigningRequest,
-        NetworkId, RequestId, ReviewContextCapabilities, SaplingReviewContextV1, SeedFingerprint,
-        SigningRequest,
+        AccountCapabilities, AccountExport, AccountPairingEnvelopeV1, NetworkId, RequestId,
+        SeedFingerprint, SigningRequest,
     };
     #[cfg(feature = "native-vault")]
-    use seal_protocol::{
-        AccountCommitment, ActionSignature, RequestDigest, ReviewContextCommitment,
-    };
+    use seal_protocol::{AccountCommitment, ActionSignature, RequestDigest};
     use zcash_address::unified::{Encoding, Fvk, Ufvk};
     use zcash_keys::keys::UnifiedSpendingKey;
     use zcash_protocol::consensus::{Network, Parameters as _};
@@ -868,23 +834,15 @@ mod tests {
             AccountCapabilities::new(AccountCapabilities::KNOWN_MASK).unwrap(),
         )
         .unwrap();
-        let context = SaplingReviewContextV1::new(
-            base.account_commitment,
-            full.sapling().unwrap().to_bytes(),
-            ReviewContextCapabilities::new(ReviewContextCapabilities::VERIFY_SAPLING_OUTPUTS_V1)
-                .unwrap(),
-        )
-        .unwrap();
         let legacy = AccountContext::from_ufvk(
             NetworkId::Testnet,
             &canonical_legacy,
             legacy_export.account_commitment,
         )
         .unwrap();
-        let paired = AccountContext::from_pairing_envelope(
-            &AccountPairingEnvelopeV1::new(base, Some(context)).unwrap(),
-        )
-        .unwrap();
+        let paired =
+            AccountContext::from_pairing_envelope(&AccountPairingEnvelopeV1::new(base).unwrap())
+                .unwrap();
         (legacy, paired)
     }
 
@@ -905,28 +863,20 @@ mod tests {
             .enumerate()
             .map(|(index, name)| {
                 let id = RequestId::new([index as u8 + 1; 32]);
-                let request = if context_at.is_some() {
-                    IndependentSpendRequest::Context(
-                        ContextSigningRequest::new(
-                            id,
-                            NetworkId::Testnet,
-                            paired.account_commitment(),
-                            paired.review_context_commitment().unwrap(),
-                            pczt(name),
-                        )
-                        .unwrap(),
-                    )
+                let account = if context_at.is_some() {
+                    &paired
                 } else {
-                    IndependentSpendRequest::Signing(
-                        SigningRequest::new(
-                            id,
-                            NetworkId::Testnet,
-                            legacy.account_commitment(),
-                            pczt(name),
-                        )
-                        .unwrap(),
-                    )
+                    &legacy
                 };
+                let request = IndependentSpendRequest::Signing(
+                    SigningRequest::new(
+                        id,
+                        NetworkId::Testnet,
+                        account.account_commitment(),
+                        pczt(name),
+                    )
+                    .unwrap(),
+                );
                 IndependentSpendBundleRequestItem {
                     ordinal: index as u32,
                     request,
@@ -1009,6 +959,25 @@ mod tests {
             owned.review().total_external_debit_zat,
             owned.review().total_fee_zat
         );
+    }
+
+    #[test]
+    fn rejects_a_sapling_member_with_its_exact_ordinal() {
+        let (legacy, paired) = contexts();
+        assert!(matches!(
+            validate_independent_spend_bundle(
+                &bundle(
+                    &["ordinary-positive-change", "v5-orchard-to-sapling"],
+                    Some(1),
+                ),
+                &legacy,
+                &paired,
+            ),
+            Err(IndependentSpendBundleError::Member {
+                ordinal: 1,
+                source: SpendError::UnsupportedSapling,
+            })
+        ));
     }
 
     #[test]
@@ -1116,7 +1085,7 @@ mod tests {
         assert_eq!(response.items[1].ordinal, 1);
         assert!(matches!(
             response.items[1].response,
-            IndependentSpendResponse::Context(_)
+            IndependentSpendResponse::Signing(_)
         ));
 
         for names in [
@@ -1132,21 +1101,9 @@ mod tests {
     }
 
     #[cfg(feature = "native-vault")]
+    #[cfg(feature = "native-vault")]
     #[test]
     fn maximum_signature_response_has_exact_bounded_canonical_length() {
-        fn replace_with_signing(response: &mut IndependentSpendResponse) {
-            let IndependentSpendResponse::Context(context) = response else {
-                unreachable!("the fixture starts with context responses")
-            };
-            *response = IndependentSpendResponse::Signing(SigningResponse {
-                request_id: context.request_id,
-                account_commitment: context.account_commitment,
-                request_digest: context.request_digest,
-                review_hash: context.review_hash,
-                signatures: context.signatures.clone(),
-            });
-        }
-
         fn assert_codec_length(response: &IndependentSpendBundleResponse) -> usize {
             let encoded = response.encode().unwrap();
             assert_eq!(canonical_response_len(response).unwrap(), encoded.len());
@@ -1156,30 +1113,23 @@ mod tests {
             );
             encoded.len()
         }
-
         let account_commitment = AccountCommitment::new([0x21; 32]);
         let items = (0..MAX_INDEPENDENT_SPEND_BUNDLE_ITEMS)
-            .map(|ordinal| {
-                let signatures = (48..64)
-                    .map(|action_index| ActionSignature {
-                        pool: PoolId::Ironwood,
-                        action_index,
-                        signature: [ordinal as u8 + 1; 64],
-                    })
-                    .collect();
-                IndependentSpendBundleResponseItem {
-                    ordinal: ordinal as u32,
-                    response: IndependentSpendResponse::Context(ContextSigningResponse {
-                        request_id: RequestId::new([ordinal as u8 + 1; 32]),
-                        account_commitment,
-                        review_context_commitment: ReviewContextCommitment::new(
-                            [ordinal as u8 + 5; 32],
-                        ),
-                        request_digest: RequestDigest::new([ordinal as u8 + 9; 32]),
-                        review_hash: ReviewHash::new([ordinal as u8 + 13; 32]),
-                        signatures,
-                    }),
-                }
+            .map(|ordinal| IndependentSpendBundleResponseItem {
+                ordinal: ordinal as u32,
+                response: IndependentSpendResponse::Signing(SigningResponse {
+                    request_id: RequestId::new([ordinal as u8 + 1; 32]),
+                    account_commitment,
+                    request_digest: RequestDigest::new([ordinal as u8 + 9; 32]),
+                    review_hash: ReviewHash::new([ordinal as u8 + 13; 32]),
+                    signatures: (48..64)
+                        .map(|action_index| ActionSignature {
+                            pool: PoolId::Ironwood,
+                            action_index,
+                            signature: [ordinal as u8 + 1; 64],
+                        })
+                        .collect(),
+                }),
             })
             .collect();
         let response = IndependentSpendBundleResponse {
@@ -1193,42 +1143,20 @@ mod tests {
             ),
             items,
         };
-
-        let all_context_len = assert_codec_length(&response);
-        assert_eq!(all_context_len, 5_303);
-        assert!(all_context_len < MAX_ENVELOPE_BYTES);
-
-        let mut all_signing = response.clone();
-        for item in &mut all_signing.items {
-            replace_with_signing(&mut item.response);
-        }
-        assert_eq!(assert_codec_length(&all_signing), 5_167);
-
-        let mut mixed = response.clone();
-        replace_with_signing(&mut mixed.items[0].response);
-        replace_with_signing(&mut mixed.items[2].response);
-        assert_eq!(assert_codec_length(&mixed), 5_235);
-
+        assert_eq!(assert_codec_length(&response), 5_167);
         let mut at_23 = response.clone();
-        let IndependentSpendResponse::Context(first) = &mut at_23.items[0].response else {
-            unreachable!("the fixture contains only context responses")
-        };
+        let IndependentSpendResponse::Signing(first) = &mut at_23.items[0].response;
         first.signatures[0].action_index = 23;
         let at_23_len = assert_codec_length(&at_23);
         let mut at_24 = at_23;
-        let IndependentSpendResponse::Context(first) = &mut at_24.items[0].response else {
-            unreachable!("the fixture contains only context responses")
-        };
+        let IndependentSpendResponse::Signing(first) = &mut at_24.items[0].response;
         first.signatures[0].action_index = 24;
         assert_eq!(assert_codec_length(&at_24), at_23_len + 1);
-
         let mut too_few = response;
         too_few.items.truncate(1);
-        assert!(matches!(
-            canonical_response_len(&too_few),
-            Err(IndependentSpendBundleError::Protocol(reason))
-                if reason == "response item count"
-        ));
+        assert!(
+            matches!(canonical_response_len(&too_few), Err(IndependentSpendBundleError::Protocol(reason)) if reason == "response item count")
+        );
     }
 
     #[cfg(feature = "native-vault")]

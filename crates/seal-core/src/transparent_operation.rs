@@ -519,8 +519,8 @@ pub fn sign_transparent_operation(
     }
     let mut responses = Vec::with_capacity(validated.members.len());
     for member in validated.members {
-        // Operation responses bind the public Sapling context at the enclosing
-        // group level. The nested response uses the member's actual digest.
+        // The enclosing operation binds the paired account context. Each nested
+        // response still binds the member's exact request digest.
         responses.push(sign_operation_member(member, seed).map_err(OperationError::Validation)?);
     }
     TransparentOperationResponse::new(
@@ -606,7 +606,7 @@ mod tests {
             AccountCapabilities::new(AccountCapabilities::KNOWN_MASK).unwrap(),
         )
         .unwrap();
-        let paired = AccountPairingEnvelopeV1::new(paired_account, None).unwrap();
+        let paired = AccountPairingEnvelopeV1::new(paired_account).unwrap();
         let context = TransparentOperationContext::from_pairing(&paired).unwrap();
         let mut members = Vec::new();
         if linked {

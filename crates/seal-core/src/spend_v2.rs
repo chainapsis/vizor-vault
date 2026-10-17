@@ -19,7 +19,6 @@ use sha2::{Digest as _, Sha256};
 use std::collections::BTreeSet;
 use thiserror::Error;
 use zcash_keys::address::Address as ZcashAddress;
-use zcash_note_encryption::{Domain, try_output_recovery_with_pkd_esk};
 use zcash_primitives::transaction::fees::zip317::{
     GRACE_ACTIONS, MARGINAL_FEE, P2PKH_STANDARD_OUTPUT_SIZE,
 };
@@ -36,14 +35,13 @@ use crate::transparent_inputs::{
 use crate::{
     AccountContext, MemoKind, ReviewNetwork, bounded, classify_memo, coin_type, custom,
     decode_global, derive_matching_spending_key, network_params, orchard_only_address, pczt_verify,
-    transaction_effect_hash, verify_matching_paired_review_context,
+    transaction_effect_hash,
 };
 use seal_protocol::{
-    ActionSignature, ContextSigningRequest, ContextSigningResponse, NetworkId, PoolId,
-    RequestDigest, RequestId, ReviewContextCommitment, ReviewHash, SigningRequest, SigningResponse,
+    ActionSignature, NetworkId, PoolId, RequestDigest, RequestId, ReviewHash, SigningRequest,
+    SigningResponse,
 };
 use zcash_script::script::Evaluable;
-use zip32::Scope as Zip32Scope;
 
 pub const SPEND_REVIEW_SCHEMA_VERSION: u8 = 2;
 pub const PROVISIONAL_MAX_SIGNER_PCZT_BYTES: usize = 64 * 1024;
@@ -360,7 +358,6 @@ pub struct ValidatedSpendV2 {
     request_id: RequestId,
     account_commitment: seal_protocol::AccountCommitment,
     request_digest: RequestDigest,
-    review_context_commitment: Option<ReviewContextCommitment>,
     review_hash: ReviewHash,
     account: AccountContext,
     transparent_context: Option<TransparentAccountContext>,
@@ -395,13 +392,6 @@ pub struct PreflightedSpendV2 {
     request: SigningRequest,
 }
 
-/// An exact kind-10 request that passed account-independent bounds. The paired
-/// review context and all ownership remain untrusted until `validate`.
-pub struct PreflightedContextSpendV2 {
-    policy: SpendPolicyV2,
-    request: ContextSigningRequest,
-}
-
 impl PreflightedSpendV2 {
     pub fn request_id(&self) -> &RequestId {
         &self.request.request_id
@@ -423,32 +413,6 @@ impl PreflightedSpendV2 {
     /// ownership, commitment, fee, effect and signature-set validation.
     pub fn validate(self, account: &AccountContext) -> Result<ValidatedSpendV2, SpendError> {
         validate_spend_v2(self.policy, &self.request, account, SpendScopeV2::Single)
-    }
-}
-
-impl PreflightedContextSpendV2 {
-    pub fn request_id(&self) -> &RequestId {
-        &self.request.request_id
-    }
-
-    pub fn request_digest(&self) -> &RequestDigest {
-        &self.request.request_digest
-    }
-
-    pub fn network(&self) -> NetworkId {
-        self.request.network
-    }
-
-    pub fn account_commitment(&self) -> seal_protocol::AccountCommitment {
-        self.request.account_commitment
-    }
-
-    pub fn review_context_commitment(&self) -> ReviewContextCommitment {
-        self.request.review_context_commitment
-    }
-
-    pub fn validate(self, account: &AccountContext) -> Result<ValidatedSpendV2, SpendError> {
-        validate_context_spend_v2(self.policy, &self.request, account, SpendScopeV2::Single)
     }
 }
 
@@ -477,29 +441,6 @@ pub fn preflight_spend_v2(
     Ok(PreflightedSpendV2 { policy, request })
 }
 
-pub fn preflight_context_spend_v2(
-    policy: SpendPolicyV2,
-    request: ContextSigningRequest,
-) -> Result<PreflightedContextSpendV2, SpendError> {
-    policy.validate()?;
-    if request.network != policy.network {
-        return Err(SpendError::NetworkMismatch);
-    }
-    let expected_digest = seal_protocol::compute_context_request_digest(
-        request.request_id,
-        request.network,
-        request.account_commitment,
-        request.review_context_commitment,
-        request.pczt(),
-    )
-    .map_err(|e| SpendError::Protocol(e.to_string()))?;
-    if request.request_digest != expected_digest {
-        return Err(SpendError::RequestDigestMismatch);
-    }
-    preflight_spend_bytes(policy, request.pczt())?;
-    Ok(PreflightedContextSpendV2 { policy, request })
-}
-
 fn preflight_spend_bytes(policy: SpendPolicyV2, bytes: &[u8]) -> Result<(), SpendError> {
     preflight_spend_bytes_with_transparent(policy, bytes, false)
 }
@@ -519,11 +460,12 @@ fn preflight_spend_bytes_with_transparent(
 ) -> Result<(), SpendError> {
     bounded::preflight(bytes, policy.max_signer_pczt_bytes).map_err(spend_preflight_error)?;
     let pczt = Pczt::parse(bytes).map_err(|e| SpendError::Parse(format!("{e:?}")))?;
+    if !pczt.sapling().spends().is_empty() || !pczt.sapling().outputs().is_empty() {
+        return Err(SpendError::UnsupportedSapling);
+    }
     validate_global(policy, &pczt)?;
     validate_shape_limits(policy, &pczt, &SpendScopeV2::Single)?;
-    if (!allow_transparent && !pczt.transparent().inputs().is_empty())
-        || !pczt.sapling().spends().is_empty()
-    {
+    if !allow_transparent && !pczt.transparent().inputs().is_empty() {
         return Err(SpendError::UnsupportedInputPool);
     }
     let transparent_actions = transparent_logical_actions(&pczt)?;
@@ -532,7 +474,6 @@ fn preflight_spend_bytes_with_transparent(
         .actions()
         .len()
         .checked_add(pczt.ironwood().actions().len())
-        .and_then(|value| value.checked_add(pczt.sapling().outputs().len()))
         .and_then(|value| value.checked_add(transparent_actions))
         .ok_or(SpendError::ResourceActions)?;
     if total_actions > policy.max_total_actions {
@@ -555,9 +496,6 @@ impl ValidatedSpendV2 {
     }
     pub fn request_digest(&self) -> &RequestDigest {
         &self.request_digest
-    }
-    pub fn review_context_commitment(&self) -> Option<ReviewContextCommitment> {
-        self.review_context_commitment
     }
     pub fn review_hash(&self) -> &ReviewHash {
         &self.review_hash
@@ -609,7 +547,6 @@ pub struct AuthorizedSpendV2 {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct BindingV2 {
     request_digest: RequestDigest,
-    review_context_commitment: Option<ReviewContextCommitment>,
     effect_hash: [u8; 32],
     sighash: [u8; 32],
     review_hash: ReviewHash,
@@ -621,7 +558,6 @@ impl From<&ValidatedSpendV2> for BindingV2 {
     fn from(value: &ValidatedSpendV2) -> Self {
         Self {
             request_digest: value.request_digest,
-            review_context_commitment: value.review_context_commitment,
             effect_hash: value.review.effect_hash,
             sighash: value.review.shielded_sighash,
             review_hash: value.review_hash,
@@ -648,7 +584,6 @@ trait SpendRequestView {
     fn network(&self) -> NetworkId;
     fn account_commitment(&self) -> seal_protocol::AccountCommitment;
     fn request_digest(&self) -> RequestDigest;
-    fn review_context_commitment(&self) -> Option<ReviewContextCommitment>;
     fn pczt(&self) -> &[u8];
     fn validate_digest(&self) -> Result<(), SpendError>;
 }
@@ -665,9 +600,6 @@ impl SpendRequestView for SigningRequest {
     }
     fn request_digest(&self) -> RequestDigest {
         self.request_digest
-    }
-    fn review_context_commitment(&self) -> Option<ReviewContextCommitment> {
-        None
     }
     fn pczt(&self) -> &[u8] {
         self.pczt()
@@ -687,59 +619,12 @@ impl SpendRequestView for SigningRequest {
     }
 }
 
-impl SpendRequestView for ContextSigningRequest {
-    fn request_id(&self) -> RequestId {
-        self.request_id
-    }
-    fn network(&self) -> NetworkId {
-        self.network
-    }
-    fn account_commitment(&self) -> seal_protocol::AccountCommitment {
-        self.account_commitment
-    }
-    fn request_digest(&self) -> RequestDigest {
-        self.request_digest
-    }
-    fn review_context_commitment(&self) -> Option<ReviewContextCommitment> {
-        Some(self.review_context_commitment)
-    }
-    fn pczt(&self) -> &[u8] {
-        self.pczt()
-    }
-    fn validate_digest(&self) -> Result<(), SpendError> {
-        let expected = seal_protocol::compute_context_request_digest(
-            self.request_id,
-            self.network,
-            self.account_commitment,
-            self.review_context_commitment,
-            self.pczt(),
-        )
-        .map_err(|e| SpendError::Protocol(e.to_string()))?;
-        if self.request_digest != expected {
-            return Err(SpendError::RequestDigestMismatch);
-        }
-        Ok(())
-    }
-}
-
 pub fn validate_spend_v2(
     policy: SpendPolicyV2,
     request: &SigningRequest,
     account: &AccountContext,
     scope: SpendScopeV2,
 ) -> Result<ValidatedSpendV2, SpendError> {
-    validate_spend_request(policy, request, account, scope)
-}
-
-pub fn validate_context_spend_v2(
-    policy: SpendPolicyV2,
-    request: &ContextSigningRequest,
-    account: &AccountContext,
-    scope: SpendScopeV2,
-) -> Result<ValidatedSpendV2, SpendError> {
-    if account.review_context_commitment != Some(request.review_context_commitment) {
-        return Err(SpendError::ReviewContextMismatch);
-    }
     validate_spend_request(policy, request, account, scope)
 }
 
@@ -760,32 +645,13 @@ pub(crate) fn validate_transparent_spend(
     account: &AccountContext,
     transparent: &TransparentAccountContext,
 ) -> Result<ValidatedSpendV2, SpendError> {
-    match account.review_context_commitment {
-        Some(context) => {
-            let request = ContextSigningRequest::new(
-                request.request_id,
-                request.network,
-                request.account_commitment,
-                context,
-                request.pczt().to_vec(),
-            )
-            .map_err(|error| SpendError::Protocol(error.to_string()))?;
-            validate_spend_request_with_transparent(
-                policy,
-                &request,
-                account,
-                SpendScopeV2::Single,
-                Some(transparent),
-            )
-        }
-        None => validate_spend_request_with_transparent(
-            policy,
-            request,
-            account,
-            SpendScopeV2::Single,
-            Some(transparent),
-        ),
-    }
+    validate_spend_request_with_transparent(
+        policy,
+        request,
+        account,
+        SpendScopeV2::Single,
+        Some(transparent),
+    )
 }
 
 fn validate_spend_request_with_transparent<R: SpendRequestView>(
@@ -807,17 +673,12 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
         .map_err(spend_preflight_error)?;
 
     let mut pczt = Pczt::parse(request.pczt()).map_err(|e| SpendError::Parse(format!("{e:?}")))?;
-    if request.review_context_commitment().is_none()
-        && account.review_context_commitment.is_some()
-        && !pczt.sapling().outputs().is_empty()
-    {
-        return Err(SpendError::WrongRequestProfile);
+    if !pczt.sapling().spends().is_empty() || !pczt.sapling().outputs().is_empty() {
+        return Err(SpendError::UnsupportedSapling);
     }
     validate_global(policy, &pczt)?;
     validate_shape_limits(policy, &pczt, &scope)?;
-    if (transparent_context.is_none() && !pczt.transparent().inputs().is_empty())
-        || !pczt.sapling().spends().is_empty()
-    {
+    if transparent_context.is_none() && !pczt.transparent().inputs().is_empty() {
         return Err(SpendError::UnsupportedInputPool);
     }
     let transparent_inputs = match transparent_context {
@@ -864,15 +725,11 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
 
     let transparent_outputs =
         analyze_transparent_outputs(policy.network, &pczt, transparent_context)?;
-    let sapling_outputs =
-        analyze_sapling_outputs(policy.network, &pczt, account.sapling_fvk.as_ref())?;
     let transparent_actions = transparent_logical_actions(&pczt)?;
-    let sapling_actions = pczt.sapling().outputs().len();
     let total_actions = orchard
         .action_count
         .checked_add(ironwood.action_count)
         .and_then(|v| v.checked_add(transparent_actions))
-        .and_then(|v| v.checked_add(sapling_actions))
         .ok_or(SpendError::ResourceActions)?;
     if total_actions > policy.max_total_actions {
         return Err(SpendError::ResourceActions);
@@ -883,7 +740,6 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
         .and_then(|value| value.checked_add(ironwood.action_count.checked_mul(2)?))
         .and_then(|value| value.checked_add(transparent_inputs.len()))
         .and_then(|value| value.checked_add(pczt.transparent().outputs().len()))
-        .and_then(|value| value.checked_add(sapling_actions))
         .ok_or(SpendError::ResourceReviewItems)?;
     if review_items > policy.max_review_items {
         return Err(SpendError::ResourceReviewItems);
@@ -906,7 +762,6 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
     let mut outputs = orchard.outputs;
     outputs.extend(ironwood.outputs);
     outputs.extend(transparent_outputs);
-    outputs.extend(sapling_outputs);
     let mut required = orchard.required;
     required.extend(ironwood.required);
     required.extend(transparent_inputs.iter().map(|input| SignatureLocationV2 {
@@ -922,7 +777,6 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
     }
 
     let transparent_output_zat = sum_outputs(&outputs, ReviewPoolV2::Transparent)?;
-    let sapling_output_zat = sum_outputs(&outputs, ReviewPoolV2::Sapling)?;
     let transparent_input_zat = transparent_inputs
         .iter()
         .try_fold(0u64, |sum, input| sum.checked_add(input.value_zat))
@@ -936,7 +790,6 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
         .output_zat
         .checked_add(ironwood.output_zat)
         .and_then(|v| v.checked_add(transparent_output_zat))
-        .and_then(|v| v.checked_add(sapling_output_zat))
         .ok_or(SpendError::Overflow)?;
     ensure_money(total_input)?;
     ensure_money(total_output)?;
@@ -1002,7 +855,6 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
                 transparent_input_zat,
                 transparent_output_zat,
             ),
-            pool_balance(ReviewPoolV2::Sapling, 0, sapling_output_zat),
         ],
         fee_zat,
         conventional_fee_zat,
@@ -1014,10 +866,6 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
             ActionCountV2 {
                 pool: ReviewPoolV2::Transparent,
                 actions: transparent_actions as u32,
-            },
-            ActionCountV2 {
-                pool: ReviewPoolV2::Sapling,
-                actions: sapling_actions as u32,
             },
             ActionCountV2 {
                 pool: ReviewPoolV2::Orchard,
@@ -1048,7 +896,6 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
         request_id: request.request_id(),
         account_commitment: request.account_commitment(),
         request_digest: request.request_digest(),
-        review_context_commitment: request.review_context_commitment(),
         review_hash,
         account: account.clone(),
         transparent_context: transparent_context.cloned(),
@@ -1065,9 +912,6 @@ pub fn sign_spend_v2(
     authorized: AuthorizedSpendV2,
     seed: &[u8],
 ) -> Result<SigningResponse, SpendError> {
-    if authorized.validated.review_context_commitment.is_some() {
-        return Err(SpendError::WrongRequestProfile);
-    }
     sign_operation_member(authorized.validated, seed)
 }
 
@@ -1086,48 +930,12 @@ pub(crate) fn sign_operation_member(
     .map_err(|e| SpendError::Protocol(e.to_string()))
 }
 
-pub fn sign_context_spend_v2(
-    authorized: AuthorizedSpendV2,
-    seed: &[u8],
-) -> Result<ContextSigningResponse, SpendError> {
-    let review_context_commitment = authorized
-        .validated
-        .review_context_commitment
-        .ok_or(SpendError::WrongRequestProfile)?;
-    let signed = sign_validated_spend_v2(authorized.validated, seed)?;
-    let response = ContextSigningResponse::new(
-        signed.request_id,
-        signed.account_commitment,
-        review_context_commitment,
-        signed.request_digest,
-        signed.review_hash,
-        signed.signatures,
-    )
-    .map_err(|e| SpendError::Protocol(e.to_string()))?;
-    let expected = signed
-        .required
-        .iter()
-        .map(|location| {
-            Ok((
-                location
-                    .pool
-                    .signature_pool()
-                    .ok_or(SpendError::UnsupportedInputPool)?,
-                location.action_index,
-            ))
-        })
-        .collect::<Result<Vec<_>, SpendError>>()?;
-    response
-        .verify_signature_locations(&expected)
-        .map_err(|e| SpendError::Protocol(e.to_string()))?;
-    Ok(response)
-}
-
 pub(crate) struct SignedSpendV2 {
     pub(crate) request_id: RequestId,
     pub(crate) account_commitment: seal_protocol::AccountCommitment,
     pub(crate) request_digest: RequestDigest,
     pub(crate) review_hash: ReviewHash,
+    #[cfg(feature = "native-vault")]
     pub(crate) required: Vec<SignatureLocationV2>,
     pub(crate) signatures: Vec<ActionSignature>,
 }
@@ -1160,50 +968,28 @@ pub(crate) fn revalidate_bundle_member(
     Ok(RevalidatedBundleMember { validated })
 }
 
-fn revalidate_validated_spend(validated: &ValidatedSpendV2, seed: &[u8]) -> Result<(), SpendError> {
+fn revalidate_validated_spend(
+    validated: &ValidatedSpendV2,
+    _seed: &[u8],
+) -> Result<(), SpendError> {
     if ReviewHash::new(hash_review(&validated.review)?) != validated.review_hash {
         return Err(SpendError::ReviewBinding);
     }
-    if let Some(context) = validated.review_context_commitment {
-        verify_matching_paired_review_context(&validated.account, seed, context)
-            .map_err(|_| SpendError::SeedMismatch)?;
-    }
     let expected = BindingV2::from(validated);
-    let fresh = match validated.review_context_commitment {
-        Some(context) => {
-            let request = ContextSigningRequest::new(
-                validated.request_id,
-                validated.policy.network,
-                validated.account_commitment,
-                context,
-                validated.exact_pczt.clone(),
-            )
-            .map_err(|e| SpendError::Protocol(e.to_string()))?;
-            validate_spend_request_with_transparent(
-                validated.policy,
-                &request,
-                &validated.account,
-                validated.review.scope.clone(),
-                validated.transparent_context.as_ref(),
-            )?
-        }
-        None => {
-            let request = SigningRequest::new(
-                validated.request_id,
-                validated.policy.network,
-                validated.account_commitment,
-                validated.exact_pczt.clone(),
-            )
-            .map_err(|e| SpendError::Protocol(e.to_string()))?;
-            validate_spend_request_with_transparent(
-                validated.policy,
-                &request,
-                &validated.account,
-                validated.review.scope.clone(),
-                validated.transparent_context.as_ref(),
-            )?
-        }
-    };
+    let request = SigningRequest::new(
+        validated.request_id,
+        validated.policy.network,
+        validated.account_commitment,
+        validated.exact_pczt.clone(),
+    )
+    .map_err(|e| SpendError::Protocol(e.to_string()))?;
+    let fresh = validate_spend_request_with_transparent(
+        validated.policy,
+        &request,
+        &validated.account,
+        validated.review.scope.clone(),
+        validated.transparent_context.as_ref(),
+    )?;
     if BindingV2::from(&fresh) != expected {
         return Err(SpendError::ReviewBinding);
     }
@@ -1303,6 +1089,7 @@ fn sign_revalidated_spend(
         account_commitment: validated.account_commitment,
         request_digest: validated.request_digest,
         review_hash: validated.review_hash,
+        #[cfg(feature = "native-vault")]
         required: validated.review.required_signatures,
         signatures,
     })
@@ -1384,7 +1171,6 @@ fn validate_shape_limits(
     if transparent_inputs > policy.max_required_signatures {
         return Err(SpendError::ResourceSignatures);
     }
-    let sapling_outputs = pczt.sapling().outputs().len();
     let orchard_items = orchard
         .checked_mul(2)
         .ok_or(SpendError::ResourceReviewItems)?;
@@ -1395,7 +1181,6 @@ fn validate_shape_limits(
         .checked_add(ironwood_items)
         .and_then(|value| value.checked_add(transparent_inputs))
         .and_then(|value| value.checked_add(transparent_outputs))
-        .and_then(|value| value.checked_add(sapling_outputs))
         .ok_or(SpendError::ResourceReviewItems)?;
     if let SpendScopeV2::Dependent(approved) = scope {
         if !policy.allow_dependent {
@@ -1861,183 +1646,6 @@ fn analyze_transparent_outputs(
     Ok(result)
 }
 
-fn sapling_owned_scope(
-    fvk: &sapling::zip32::DiversifiableFullViewingKey,
-    recipient: &sapling::PaymentAddress,
-) -> Option<Zip32Scope> {
-    // Compare the exact receiver under each IVK. The pinned DFVK
-    // `decrypt_diversifier` checks its internal index with the external IVK.
-    let diversifier = *recipient.diversifier();
-    if fvk.diversified_address(diversifier).as_ref() == Some(recipient) {
-        Some(Zip32Scope::External)
-    } else if fvk.diversified_change_address(diversifier).as_ref() == Some(recipient) {
-        Some(Zip32Scope::Internal)
-    } else {
-        None
-    }
-}
-
-fn analyze_sapling_outputs(
-    network: NetworkId,
-    pczt: &Pczt,
-    fvk: Option<&sapling::zip32::DiversifiableFullViewingKey>,
-) -> Result<Vec<SpendOutputV2>, SpendError> {
-    if !pczt.sapling().outputs().is_empty() && fvk.is_none() {
-        return Err(SpendError::MissingSaplingViewingKey);
-    }
-    let mut result = Vec::new();
-    Verifier::new(pczt.clone())
-        .with_sapling::<String, _>(|bundle| {
-            if !bundle.spends().is_empty() {
-                return Err(pczt::roles::verifier::SaplingError::Custom(
-                    "Sapling spends are unsupported".to_owned(),
-                ));
-            }
-            for (index, output) in bundle.outputs().iter().enumerate() {
-                output
-                    .verify_cv()
-                    .map_err(pczt::roles::verifier::SaplingError::Verifier)?;
-                output
-                    .verify_note_commitment()
-                    .map_err(pczt::roles::verifier::SaplingError::Verifier)?;
-                let value = output.value().ok_or_else(|| {
-                    pczt::roles::verifier::SaplingError::Custom(format!(
-                        "output {index}: missing value"
-                    ))
-                })?;
-                if value.inner() == 0 {
-                    continue;
-                }
-                ensure_money(value.inner()).map_err(|_| {
-                    pczt::roles::verifier::SaplingError::Custom(format!(
-                        "output {index}: value exceeds MAX_MONEY"
-                    ))
-                })?;
-                let recipient = output.recipient().ok_or_else(|| {
-                    pczt::roles::verifier::SaplingError::Custom(format!(
-                        "output {index}: missing recipient"
-                    ))
-                })?;
-                let owned_scope = sapling_owned_scope(
-                    fvk.expect("non-empty Sapling bundle checked above"),
-                    &recipient,
-                );
-                let (role, address, address_kind) = match owned_scope {
-                    Some(Zip32Scope::External) => (
-                        OutputRoleV2::OwnedExternalPayment,
-                        ZcashAddress::Sapling(recipient).encode(&network_params(network)),
-                        AddressKindV2::Sapling,
-                    ),
-                    Some(Zip32Scope::Internal) => (
-                        OutputRoleV2::OwnedInternal,
-                        ZcashAddress::Sapling(recipient).encode(&network_params(network)),
-                        AddressKindV2::Sapling,
-                    ),
-                    None => {
-                        let address = output.user_address().as_ref().ok_or_else(|| {
-                            pczt::roles::verifier::SaplingError::Custom(format!(
-                                "output {index}: missing user address"
-                            ))
-                        })?;
-                        let decoded = ZcashAddress::decode(&network_params(network), address)
-                            .ok_or_else(|| {
-                                pczt::roles::verifier::SaplingError::Custom(format!(
-                                    "output {index}: invalid address"
-                                ))
-                            })?;
-                        if decoded.encode(&network_params(network)) != *address {
-                            return Err(pczt::roles::verifier::SaplingError::Custom(format!(
-                                "output {index}: non-canonical address"
-                            )));
-                        }
-                        let matches = match &decoded {
-                            ZcashAddress::Sapling(payment_address) => *payment_address == recipient,
-                            ZcashAddress::Unified(unified) => unified.sapling() == Some(&recipient),
-                            _ => false,
-                        };
-                        if !matches {
-                            return Err(pczt::roles::verifier::SaplingError::Custom(format!(
-                                "output {index}: address/recipient mismatch"
-                            )));
-                        }
-                        (
-                            OutputRoleV2::ExternalPayment,
-                            address.clone(),
-                            classify_address_kind(network, address).map_err(|error| {
-                                pczt::roles::verifier::SaplingError::Custom(format!(
-                                    "output {index}: {error}"
-                                ))
-                            })?,
-                        )
-                    }
-                };
-                let description = sapling::bundle::OutputDescription::from_parts(
-                    output.cv().clone(),
-                    *output.cmu(),
-                    output.ephemeral_key().clone(),
-                    *output.enc_ciphertext(),
-                    *output.out_ciphertext(),
-                    [0; 192],
-                );
-                let rseed = output.rseed().ok_or_else(|| {
-                    pczt::roles::verifier::SaplingError::Custom(format!(
-                        "output {index}: missing rseed"
-                    ))
-                })?;
-                let disclosed_note =
-                    sapling::Note::from_parts(recipient, value, sapling::Rseed::AfterZip212(rseed));
-                let domain = sapling::note_encryption::SaplingDomain::new(
-                    sapling::note_encryption::Zip212Enforcement::On,
-                );
-                let esk = <sapling::note_encryption::SaplingDomain as Domain>::derive_esk(
-                    &disclosed_note,
-                )
-                .ok_or_else(|| {
-                    pczt::roles::verifier::SaplingError::Custom(format!(
-                        "output {index}: rseed does not derive an ephemeral key"
-                    ))
-                })?;
-                let (recovered_note, recovered_recipient, memo) =
-                    try_output_recovery_with_pkd_esk(&domain, *recipient.pk_d(), esk, &description)
-                        .ok_or_else(|| {
-                            pczt::roles::verifier::SaplingError::Custom(format!(
-                                "output {index}: ciphertext recovery failed"
-                            ))
-                        })?;
-                if recovered_recipient != recipient
-                    || recovered_note.value() != value
-                    || recovered_note.cmu() != *output.cmu()
-                {
-                    return Err(pczt::roles::verifier::SaplingError::Custom(format!(
-                        "output {index}: ciphertext plaintext mismatch"
-                    )));
-                }
-                let memo_kind = match classify_memo(memo).map_err(|e| {
-                    pczt::roles::verifier::SaplingError::Custom(format!("output {index}: {e}"))
-                })? {
-                    MemoKind::Empty => SpendMemoKindV2::Empty,
-                    MemoKind::Text => SpendMemoKindV2::Text,
-                    MemoKind::Arbitrary => SpendMemoKindV2::Arbitrary,
-                };
-                result.push(SpendOutputV2 {
-                    pool: ReviewPoolV2::Sapling,
-                    action_index: index as u32,
-                    role,
-                    address_kind,
-                    receiver_kind: ReceiverKindV2::Sapling,
-                    address,
-                    receiver: recipient.to_bytes().to_vec(),
-                    amount_zat: value.inner(),
-                    memo: Some(memo.to_vec()),
-                    memo_kind,
-                });
-            }
-            Ok(())
-        })
-        .map_err(|e| SpendError::InvalidCommitment(format!("{e:?}")))?;
-    Ok(result)
-}
-
 fn classify_address_kind(network: NetworkId, address: &str) -> Result<AddressKindV2, &'static str> {
     match ZcashAddress::decode(&network_params(network), address).ok_or("invalid address")? {
         ZcashAddress::Unified(_) => Ok(AddressKindV2::Unified),
@@ -2345,6 +1953,8 @@ pub enum SpendError {
     ResourceReviewBytes,
     #[error("unsupported input pool")]
     UnsupportedInputPool,
+    #[error("Sapling spends and outputs are not supported")]
+    UnsupportedSapling,
     #[error("duplicate shielded input")]
     DuplicateInput,
     #[error("unsupported transaction version")]
@@ -2355,8 +1965,6 @@ pub enum SpendError {
     NetworkMismatch,
     #[error("account mismatch")]
     AccountMismatch,
-    #[error("paired review context mismatch")]
-    ReviewContextMismatch,
     #[error("request digest mismatch")]
     RequestDigestMismatch,
     #[error("transaction remains modifiable")]
@@ -2384,8 +1992,6 @@ pub enum SpendError {
         conventional_zat: u64,
         allowed_overpay_zat: u64,
     },
-    #[error("Sapling outputs require an authenticated private Sapling viewing key")]
-    MissingSaplingViewingKey,
     #[error("integer overflow")]
     Overflow,
     #[error("review binding changed")]
@@ -2420,17 +2026,7 @@ pub enum SpendError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use seal_protocol::{
-        AccountCapabilities, AccountExport, AccountPairingEnvelopeV1, ReviewContextCapabilities,
-        SaplingReviewContextV1, SeedFingerprint,
-    };
     use serde_json::Value;
-    use zcash_address::unified::{Encoding, Fvk, Ufvk};
-    #[cfg(feature = "native-vault")]
-    use zcash_keys::keys::UnifiedFullViewingKey;
-    use zcash_keys::keys::UnifiedSpendingKey;
-    use zcash_protocol::consensus::Parameters as _;
-    use zip32::{AccountId, DiversifierIndex};
 
     const SEED: [u8; 32] = [0; 32];
 
@@ -2480,93 +2076,6 @@ mod tests {
             SpendScopeV2::Single,
         )
         .unwrap()
-    }
-
-    fn paired_context(
-        network: NetworkId,
-        seed: &[u8],
-    ) -> (AccountPairingEnvelopeV1, AccountContext) {
-        let usk =
-            UnifiedSpendingKey::from_seed(&network_params(network), seed, AccountId::ZERO).unwrap();
-        let full = usk.to_unified_full_viewing_key();
-        let orchard = full.orchard().unwrap();
-        let transparent: [u8; 65] = full.transparent().unwrap().serialize().try_into().unwrap();
-        let canonical_paired = Ufvk::try_from_items(vec![
-            Fvk::Orchard(orchard.to_bytes()),
-            Fvk::P2pkh(transparent),
-        ])
-        .unwrap()
-        .encode(&network_params(network).network_type());
-        let fingerprint = zip32::fingerprint::SeedFingerprint::from_seed(seed).unwrap();
-        let base = AccountExport::new(
-            network,
-            0,
-            SeedFingerprint::new(fingerprint.to_bytes()),
-            canonical_paired,
-            AccountCapabilities::new(AccountCapabilities::KNOWN_MASK).unwrap(),
-        )
-        .unwrap();
-        let review_context = SaplingReviewContextV1::new(
-            base.account_commitment,
-            full.sapling().unwrap().to_bytes(),
-            ReviewContextCapabilities::new(ReviewContextCapabilities::VERIFY_SAPLING_OUTPUTS_V1)
-                .unwrap(),
-        )
-        .unwrap();
-        let envelope = AccountPairingEnvelopeV1::new(base, Some(review_context)).unwrap();
-        let account = AccountContext::from_pairing_envelope(&envelope).unwrap();
-        (envelope, account)
-    }
-
-    fn context_fixture_request(
-        name: &str,
-    ) -> (
-        ContextSigningRequest,
-        AccountContext,
-        AccountPairingEnvelopeV1,
-    ) {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../fixtures/producer-contract")
-            .join(name)
-            .join("signer.pczt");
-        let bytes = std::fs::read(path).unwrap();
-        let (envelope, account) = paired_context(NetworkId::Testnet, &SEED);
-        let context = envelope.review_context.as_ref().unwrap();
-        let request = ContextSigningRequest::new(
-            RequestId::new([0x52; 32]),
-            NetworkId::Testnet,
-            envelope.base_account.account_commitment,
-            context.review_context_commitment,
-            bytes,
-        )
-        .unwrap();
-        (request, account, envelope)
-    }
-
-    #[cfg(feature = "native-vault")]
-    #[test]
-    fn orchard_only_native_vault_export_still_builds_review_context() {
-        let mut words = [0u16; crate::native_vault::WORD_COUNT];
-        words[23] = 102;
-        let draft = crate::native_vault::VaultDraft::restore(&words).unwrap();
-        let answers = draft
-            .confirmation_positions()
-            .map(|position| words[position as usize]);
-        let vault = draft.confirm(&answers).unwrap();
-        let export = vault.account_export().unwrap();
-        let context = vault.into_review_context().unwrap();
-
-        assert_eq!(context.network(), export.network);
-        assert_eq!(context.account_commitment(), export.account_commitment);
-        assert!(context.sapling_fvk.is_none());
-        let seed = bip39::Mnemonic::from_entropy(&[0; 32])
-            .unwrap()
-            .to_seed_normalized("");
-        let enriched = context
-            .with_authenticated_seed(zeroize::Zeroizing::new(seed))
-            .unwrap();
-        assert_eq!(enriched.account_commitment(), export.account_commitment);
-        assert!(enriched.sapling_fvk.is_some());
     }
 
     fn decode_hash(value: &str) -> [u8; 32] {
@@ -2663,9 +2172,7 @@ mod tests {
             "ordinary-self-payment",
             "ordinary-multi-input",
             "v5-orchard-to-transparent",
-            "v5-orchard-to-sapling",
             "v6-ironwood-to-transparent",
-            "v6-ironwood-to-sapling",
             "v6-both-input-pools",
             "immediate-migration-1-inputs",
             "immediate-migration-16-inputs",
@@ -2702,20 +2209,20 @@ mod tests {
     fn schema_two_review_hash_has_a_golden_value() {
         let review = fixture("ordinary-positive-change");
         let encoded = encode_review_cbor(review.review()).unwrap();
-        assert_eq!(encoded.len(), 1774);
+        assert_eq!(encoded.len(), 1766);
         assert_eq!(encoded[0], 0x96); // fixed array(22)
         assert_eq!(
             <[u8; 32]>::from(Sha256::digest(&encoded)),
             [
-                63, 102, 134, 36, 75, 133, 208, 76, 196, 125, 245, 27, 179, 198, 130, 128, 62, 96,
-                48, 113, 129, 229, 109, 112, 228, 98, 66, 13, 123, 158, 48, 231,
+                90, 242, 101, 24, 217, 178, 183, 251, 112, 185, 100, 54, 227, 14, 229, 163, 204,
+                24, 62, 215, 29, 233, 166, 7, 9, 131, 121, 72, 220, 145, 171, 87,
             ]
         );
         assert_eq!(
             *review.review_hash().as_bytes(),
             [
-                46, 55, 204, 47, 46, 38, 191, 30, 151, 7, 239, 228, 216, 75, 3, 168, 208, 0, 81,
-                233, 191, 0, 57, 90, 255, 149, 243, 111, 242, 153, 154, 131,
+                98, 219, 94, 116, 108, 16, 252, 8, 146, 2, 53, 169, 140, 233, 192, 200, 88, 73,
+                150, 73, 186, 23, 255, 211, 207, 86, 136, 22, 22, 242, 182, 145,
             ]
         );
     }
@@ -2749,360 +2256,42 @@ mod tests {
         );
     }
 
-    #[test]
-    fn sapling_output_requires_private_review_key() {
-        let (request, mut account) = fixture_request("v5-orchard-to-sapling");
-        account.sapling_fvk = None;
-        assert_eq!(
-            validate_spend_v2(
-                SpendPolicyV2::provisional(NetworkId::Testnet),
-                &request,
-                &account,
-                SpendScopeV2::Single,
-            )
-            .err()
-            .expect("Sapling output without a private review key must fail"),
-            SpendError::MissingSaplingViewingKey
-        );
-    }
-
-    #[test]
-    fn sapling_ownership_uses_the_exact_external_and_internal_receivers() {
-        let (_, account) = paired_context(NetworkId::Testnet, &SEED);
-        let fvk = account.sapling_fvk.as_ref().unwrap();
-        let (_, external_default) = fvk.default_address();
-        let (_, internal_default) = fvk.change_address();
-        let (_, diversified_external) = fvk.find_address(DiversifierIndex::from(123u32)).unwrap();
-        let diversified_internal = fvk
-            .diversified_change_address(*diversified_external.diversifier())
-            .unwrap();
-
-        assert_eq!(
-            sapling_owned_scope(fvk, &external_default),
-            Some(Zip32Scope::External)
-        );
-        assert_eq!(
-            sapling_owned_scope(fvk, &diversified_external),
-            Some(Zip32Scope::External)
-        );
-        assert_eq!(
-            sapling_owned_scope(fvk, &internal_default),
-            Some(Zip32Scope::Internal)
-        );
-        assert_eq!(
-            sapling_owned_scope(fvk, &diversified_internal),
-            Some(Zip32Scope::Internal)
-        );
-        assert_ne!(diversified_external, diversified_internal);
-
-        let (_, foreign) = paired_context(NetworkId::Testnet, &[0x77; 32]);
-        let foreign_fvk = foreign.sapling_fvk.as_ref().unwrap();
-        for recipient in [
-            external_default,
-            diversified_external,
-            internal_default,
-            diversified_internal,
-        ] {
-            assert_eq!(sapling_owned_scope(foreign_fvk, &recipient), None);
-        }
-    }
-
-    #[test]
-    fn sapling_foreign_output_does_not_trust_a_false_owned_address_annotation() {
-        let (request, account, envelope) = context_fixture_request("v5-orchard-to-sapling");
-        let owned_address = account.sapling_fvk.as_ref().unwrap().default_address().1;
-        let false_annotation =
-            ZcashAddress::Sapling(owned_address).encode(&network_params(NetworkId::Testnet));
-        let mutated = pczt::roles::updater::Updater::new(Pczt::parse(request.pczt()).unwrap())
-            .update_sapling_with(|mut bundle| {
-                bundle.update_output_with(0, |mut output| {
-                    output.set_user_address(false_annotation);
-                    Ok(())
-                })
-            })
-            .unwrap()
-            .finish()
-            .serialize()
-            .unwrap();
-        let context = envelope.review_context.unwrap();
-        let substituted = ContextSigningRequest::new(
-            request.request_id,
-            request.network,
-            request.account_commitment,
-            context.review_context_commitment,
-            mutated,
-        )
-        .unwrap();
-        assert!(matches!(
-            validate_context_spend_v2(
-                SpendPolicyV2::provisional(NetworkId::Testnet),
-                &substituted,
-                &account,
-                SpendScopeV2::Single,
-            ),
-            Err(SpendError::InvalidCommitment(_))
-        ));
-    }
-
-    #[test]
-    fn context_bound_request_validates_and_signs_actual_v5_sapling_fixture() {
-        let (request, account, _) = context_fixture_request("v5-orchard-to-sapling");
-        let validated = preflight_context_spend_v2(
-            SpendPolicyV2::provisional(NetworkId::Testnet),
-            request.clone(),
-        )
-        .unwrap()
-        .validate(&account)
-        .unwrap();
-        assert_eq!(
-            validated.review_context_commitment(),
-            Some(request.review_context_commitment)
-        );
-        assert_eq!(
-            validated.review().request_digest,
-            *request.request_digest.as_bytes()
-        );
-        assert!(
-            validated
-                .review()
-                .outputs
-                .iter()
-                .any(|output| output.pool == ReviewPoolV2::Sapling)
-        );
-
-        let review_hash = *validated.review_hash();
-        let expected = validated
-            .required_signatures()
-            .iter()
-            .map(|location| {
-                (
-                    location.pool.signature_pool().unwrap(),
-                    location.action_index,
-                )
-            })
-            .collect::<Vec<_>>();
-        let response = sign_context_spend_v2(validated.authorize_for_test(), &SEED).unwrap();
-        response.verify_binding(&request, review_hash).unwrap();
-        response.verify_signature_locations(&expected).unwrap();
-    }
-
-    #[test]
-    fn paired_sapling_review_context_cannot_downgrade_to_legacy_messages() {
-        let (context_request, account, envelope) = context_fixture_request("v5-orchard-to-sapling");
-        let legacy_sapling = SigningRequest::new(
-            context_request.request_id,
-            context_request.network,
-            context_request.account_commitment,
-            context_request.pczt().to_vec(),
-        )
-        .unwrap();
-        assert_eq!(
-            validate_spend_v2(
-                SpendPolicyV2::provisional(NetworkId::Testnet),
-                &legacy_sapling,
-                &account,
-                SpendScopeV2::Single,
-            )
-            .err(),
-            Some(SpendError::WrongRequestProfile)
-        );
-
-        let orchard_only_bytes = std::fs::read(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../fixtures/producer-contract/ordinary-positive-change/signer.pczt"),
-        )
-        .unwrap();
-        let legacy_orchard = SigningRequest::new(
-            RequestId::new([0x53; 32]),
-            NetworkId::Testnet,
-            envelope.base_account.account_commitment,
-            orchard_only_bytes,
-        )
-        .unwrap();
-        validate_spend_v2(
-            SpendPolicyV2::provisional(NetworkId::Testnet),
-            &legacy_orchard,
-            &account,
-            SpendScopeV2::Single,
-        )
-        .unwrap();
-    }
-
-    #[test]
-    fn signing_rejects_a_foreign_sapling_context_under_the_correct_orchard_account() {
-        let (request, _, legitimate) = context_fixture_request("v5-orchard-to-sapling");
-        let foreign_usk = UnifiedSpendingKey::from_seed(
-            &network_params(NetworkId::Testnet),
-            &[0x77; 32],
-            AccountId::ZERO,
-        )
-        .unwrap();
-        let foreign_sapling = foreign_usk
-            .to_unified_full_viewing_key()
-            .sapling()
-            .unwrap()
-            .to_bytes();
-        let foreign_context = SaplingReviewContextV1::new(
-            legitimate.base_account.account_commitment,
-            foreign_sapling,
-            ReviewContextCapabilities::new(ReviewContextCapabilities::VERIFY_SAPLING_OUTPUTS_V1)
-                .unwrap(),
-        )
-        .unwrap();
-        let substituted =
-            AccountPairingEnvelopeV1::new(legitimate.base_account, Some(foreign_context.clone()))
-                .unwrap();
-        let host_context = AccountContext::from_pairing_envelope(&substituted).unwrap();
-        let substituted_request = ContextSigningRequest::new(
-            request.request_id,
-            request.network,
-            request.account_commitment,
-            foreign_context.review_context_commitment,
-            request.pczt().to_vec(),
-        )
-        .unwrap();
-        let validated = validate_context_spend_v2(
-            SpendPolicyV2::provisional(NetworkId::Testnet),
-            &substituted_request,
-            &host_context,
-            SpendScopeV2::Single,
-        )
-        .unwrap();
-        assert_eq!(
-            sign_context_spend_v2(validated.authorize_for_test(), &SEED).err(),
-            Some(SpendError::SeedMismatch)
-        );
-    }
-
-    #[test]
-    fn context_substitution_account_network_and_receiver_fail_closed() {
-        let (request, account, envelope) = context_fixture_request("v5-orchard-to-sapling");
-        let (_, foreign_account) = paired_context(NetworkId::Testnet, &[7; 32]);
-        assert_eq!(
-            validate_context_spend_v2(
-                SpendPolicyV2::provisional(NetworkId::Testnet),
-                &request,
-                &foreign_account,
-                SpendScopeV2::Single,
-            )
-            .err()
-            .unwrap(),
-            SpendError::ReviewContextMismatch
-        );
-
-        let wrong_network = ContextSigningRequest::new(
-            request.request_id,
-            NetworkId::Mainnet,
-            request.account_commitment,
-            request.review_context_commitment,
-            request.pczt().to_vec(),
-        )
-        .unwrap();
-        assert_eq!(
-            preflight_context_spend_v2(
-                SpendPolicyV2::provisional(NetworkId::Testnet),
-                wrong_network,
-            )
-            .err()
-            .unwrap(),
-            SpendError::NetworkMismatch
-        );
-
-        let redacted = pczt::roles::redactor::Redactor::new(Pczt::parse(request.pczt()).unwrap())
-            .redact_sapling_with(|mut bundle| {
-                bundle.redact_output(0, |mut output| output.clear_recipient());
-            })
-            .finish()
-            .serialize()
-            .unwrap();
-        let context = envelope.review_context.unwrap();
-        let missing_receiver = ContextSigningRequest::new(
-            request.request_id,
-            request.network,
-            request.account_commitment,
-            context.review_context_commitment,
-            redacted,
-        )
-        .unwrap();
-        assert!(matches!(
-            validate_context_spend_v2(
-                SpendPolicyV2::provisional(NetworkId::Testnet),
-                &missing_receiver,
-                &account,
-                SpendScopeV2::Single,
-            ),
-            Err(SpendError::InvalidCommitment(_))
-        ));
-    }
-
     #[cfg(feature = "native-vault")]
     #[test]
-    fn authenticated_seed_must_match_the_explicit_pairing_context() {
-        const AUTHENTICATED_SEED: [u8; 64] = [0x31; 64];
-        for network in [NetworkId::Mainnet, NetworkId::Testnet] {
-            let (envelope, account) = paired_context(network, &AUTHENTICATED_SEED);
-            let context = envelope.review_context.as_ref().unwrap();
-            account
-                .clone()
-                .with_authenticated_seed_and_review_context(
-                    zeroize::Zeroizing::new(AUTHENTICATED_SEED),
-                    context,
-                )
-                .unwrap();
+    fn rejects_every_sapling_shape_before_review() {
+        let (request, account) = fixture_request("v5-orchard-to-sapling");
+        assert!(matches!(
+            validate_spend_v2(
+                SpendPolicyV2::provisional(NetworkId::Testnet),
+                &request,
+                &account,
+                SpendScopeV2::Single,
+            ),
+            Err(SpendError::UnsupportedSapling)
+        ));
 
-            let (foreign, _) = paired_context(network, &[7; 32]);
-            assert!(matches!(
-                account.clone().with_authenticated_seed_and_review_context(
-                    zeroize::Zeroizing::new(AUTHENTICATED_SEED),
-                    foreign.review_context.as_ref().unwrap(),
-                ),
-                Err(crate::Error::AccountCommitmentMismatch)
-            ));
-
-            let params = network_params(network);
-            let correct_ufvk =
-                UnifiedFullViewingKey::decode(&params, &envelope.base_account.canonical_ufvk)
-                    .unwrap();
-            let foreign_ufvk =
-                UnifiedFullViewingKey::decode(&params, &foreign.base_account.canonical_ufvk)
-                    .unwrap();
-            let foreign_transparent: [u8; 65] = foreign_ufvk
-                .transparent()
-                .unwrap()
-                .serialize()
-                .try_into()
-                .unwrap();
-            let mixed_ufvk = Ufvk::try_from_items(vec![
-                Fvk::Orchard(correct_ufvk.orchard().unwrap().to_bytes()),
-                Fvk::P2pkh(foreign_transparent),
-            ])
-            .unwrap()
-            .encode(&params.network_type());
-            let mixed_base = AccountExport::new(
-                envelope.base_account.network,
-                envelope.base_account.account_index,
-                envelope.base_account.seed_fingerprint,
-                mixed_ufvk,
-                envelope.base_account.capabilities,
-            )
-            .unwrap();
-            let mixed_review = SaplingReviewContextV1::new(
-                mixed_base.account_commitment,
-                context.canonical_sapling_dfvk,
-                context.capabilities,
-            )
-            .unwrap();
-            let mixed_envelope =
-                AccountPairingEnvelopeV1::new(mixed_base, Some(mixed_review.clone())).unwrap();
-            let mixed_account = AccountContext::from_pairing_envelope(&mixed_envelope).unwrap();
-            assert!(matches!(
-                mixed_account.with_authenticated_seed_and_review_context(
-                    zeroize::Zeroizing::new(AUTHENTICATED_SEED),
-                    &mixed_review,
-                ),
-                Err(crate::Error::AccountCommitmentMismatch)
-            ));
-        }
+        let mut pczt = Pczt::parse(request.pczt()).unwrap();
+        pczt = pczt::roles::redactor::Redactor::new(pczt)
+            .redact_sapling_with(|mut bundle| {
+                bundle.redact_outputs(|mut output| output.clear_value());
+            })
+            .finish();
+        let incomplete = SigningRequest::new(
+            RequestId::new([0x43; 32]),
+            NetworkId::Testnet,
+            account.account_commitment(),
+            pczt.serialize().unwrap(),
+        )
+        .unwrap();
+        assert!(matches!(
+            validate_spend_v2(
+                SpendPolicyV2::provisional(NetworkId::Testnet),
+                &incomplete,
+                &account,
+                SpendScopeV2::Single,
+            ),
+            Err(SpendError::UnsupportedSapling)
+        ));
     }
 
     #[test]
@@ -3198,17 +2387,25 @@ mod tests {
         assert_eq!(directories.len(), 98);
 
         let mut final_txids = 0;
+        let mut rejected_sapling = 0;
         for directory in directories {
             let name = directory.file_name().unwrap().to_str().unwrap();
             let manifest_bytes = std::fs::read(directory.join("manifest.json")).unwrap();
             let manifest: Value = serde_json::from_slice(&manifest_bytes).unwrap();
             let (request, account) = fixture_request(name);
-            let preview = preflight_spend_v2(
+            let preview = match preflight_spend_v2(
                 SpendPolicyV2::provisional(NetworkId::Testnet),
                 request.clone(),
             )
             .and_then(|preflight| preflight.validate(&account))
-            .unwrap_or_else(|error| panic!("{name}: keyless preview failed: {error}"));
+            {
+                Ok(preview) => preview,
+                Err(SpendError::UnsupportedSapling) => {
+                    rejected_sapling += 1;
+                    continue;
+                }
+                Err(error) => panic!("{name}: keyless preview failed: {error}"),
+            };
             let scope = if manifest["details"]["deferred"].as_bool().unwrap_or(false) {
                 synthetic_dependent_scope(&manifest_bytes, &manifest, &preview)
             } else {
@@ -3250,6 +2447,7 @@ mod tests {
             }
         }
         assert_eq!(final_txids, 19);
+        assert_eq!(rejected_sapling, 2);
     }
 
     #[test]

@@ -34,6 +34,7 @@ use sha2::{Digest as _, Sha256};
 use std::collections::BTreeMap;
 use thiserror::Error;
 use zcash_address::unified::{Address as RawUnifiedAddress, Encoding, Fvk, Receiver, Ufvk};
+#[cfg(any(test, feature = "native-vault", feature = "test-authorization"))]
 use zcash_keys::keys::UnifiedSpendingKey;
 use zcash_keys::{address::Address as ZcashAddress, keys::UnifiedFullViewingKey};
 use zcash_primitives::transaction::txid::{TxIdDigester, to_txid};
@@ -46,9 +47,8 @@ use zcash_protocol::{
 use zip32::AccountId;
 
 pub use seal_protocol::{
-    AccountCommitment, AccountPairingEnvelopeV1, ActionSignature, ContextSigningRequest,
-    ContextSigningResponse, NetworkId, PoolId, RequestDigest, RequestId, ReviewContextCapabilities,
-    ReviewContextCommitment, ReviewHash, SaplingReviewContextV1, SigningRequest, SigningResponse,
+    AccountCommitment, AccountPairingEnvelopeV1, ActionSignature, NetworkId, PoolId, RequestDigest,
+    RequestId, ReviewHash, SigningRequest, SigningResponse,
 };
 
 pub const MAX_PCZT_BYTES: usize = 64 * 1024;
@@ -271,11 +271,7 @@ pub struct AccountContext {
     network: NetworkId,
     account_commitment: AccountCommitment,
     orchard_fvk: FullViewingKey,
-    // Sapling remains a separately committed review context. Kind-9 pairing
-    // carries the ZIP 316 transparent account key inside its canonical UFVK.
-    sapling_fvk: Option<sapling::zip32::DiversifiableFullViewingKey>,
     transparent_account_pubkey: Option<[u8; 65]>,
-    review_context_commitment: Option<ReviewContextCommitment>,
 }
 
 impl AccountContext {
@@ -313,7 +309,6 @@ impl AccountContext {
         let orchard_fvk = ufvk.orchard().cloned().ok_or(Error::InvalidAccountContext(
             "UFVK has no Orchard key".to_owned(),
         ))?;
-        let sapling_fvk = ufvk.sapling().cloned();
         let transparent_account_pubkey = ufvk
             .transparent()
             .map(|key| key.serialize().try_into())
@@ -327,15 +322,12 @@ impl AccountContext {
             network,
             account_commitment: actual,
             orchard_fvk,
-            sapling_fvk,
             transparent_account_pubkey,
-            review_context_commitment: None,
         })
     }
 
-    /// Builds the host's non-secret review context from one explicitly paired
-    /// envelope. This verifies the two commitments but cannot prove publicly
-    /// that independently supplied Orchard and Sapling keys share a seed.
+    /// Builds the host's non-secret context from one explicitly paired
+    /// Orchard-plus-P2PKH account envelope.
     pub fn from_pairing_envelope(envelope: &AccountPairingEnvelopeV1) -> Result<Self, Error> {
         seal_protocol::Message::AccountPairingEnvelopeV1(Box::new(envelope.clone()))
             .encode()
@@ -368,51 +360,11 @@ impl AccountContext {
                 "base UFVK is not the canonical Orchard and P2PKH profile".to_owned(),
             ));
         }
-        let context = Self::from_ufvk(
+        Self::from_ufvk(
             envelope.base_account.network,
             &envelope.base_account.canonical_ufvk,
             envelope.base_account.account_commitment,
-        )?;
-        match &envelope.review_context {
-            Some(review_context) => context.with_paired_review_context(review_context),
-            None => Ok(context),
-        }
-    }
-
-    /// Adds an explicitly paired Sapling review component. Commitment checks
-    /// prevent substitution after pairing; they are not a same-seed proof.
-    pub fn with_paired_review_context(
-        mut self,
-        review_context: &SaplingReviewContextV1,
-    ) -> Result<Self, Error> {
-        if review_context.base_account_commitment != self.account_commitment {
-            return Err(Error::AccountCommitmentMismatch);
-        }
-        let expected = seal_protocol::compute_review_context_commitment(
-            self.account_commitment,
-            &review_context.canonical_sapling_dfvk,
-            review_context.capabilities,
         )
-        .map_err(|e| Error::Protocol(e.to_string()))?;
-        if expected != review_context.review_context_commitment {
-            return Err(Error::AccountCommitmentMismatch);
-        }
-        let sapling_fvk = sapling::zip32::DiversifiableFullViewingKey::from_bytes(
-            &review_context.canonical_sapling_dfvk,
-        )
-        .ok_or_else(|| Error::InvalidAccountContext("invalid canonical Sapling DFVK".to_owned()))?;
-        if sapling_fvk.to_bytes() != review_context.canonical_sapling_dfvk {
-            return Err(Error::InvalidAccountContext(
-                "non-canonical Sapling DFVK".to_owned(),
-            ));
-        }
-        self.sapling_fvk = Some(sapling_fvk);
-        self.review_context_commitment = Some(review_context.review_context_commitment);
-        Ok(self)
-    }
-
-    pub fn review_context_commitment(&self) -> Option<ReviewContextCommitment> {
-        self.review_context_commitment
     }
 
     pub(crate) fn transparent_account_pubkey(&self) -> Option<[u8; 65]> {
@@ -424,14 +376,12 @@ impl AccountContext {
         validate_orchard_only_address_with_fvk(self.network, encoded, &self.orchard_fvk)
     }
 
-    /// Enriches a private review context with the Sapling key derived from the
-    /// already-authenticated seed. The paired Orchard key must match exactly;
-    /// the exported Orchard-only UFVK and its account commitment stay unchanged.
-    /// The owned seed buffer is zeroized when this call returns.
+    /// Verifies that authenticated custody material derives the exact Orchard
+    /// and optional transparent keys carried by this account.
     #[cfg(feature = "native-vault")]
     #[allow(dead_code)] // Root-owned native custody wires this after its current writer lands.
     pub(crate) fn with_authenticated_seed(
-        mut self,
+        self,
         seed: zeroize::Zeroizing<[u8; 64]>,
     ) -> Result<Self, Error> {
         let usk = UnifiedSpendingKey::from_seed(
@@ -458,32 +408,7 @@ impl AccountContext {
                 return Err(Error::AccountCommitmentMismatch);
             }
         }
-        self.sapling_fvk = full.sapling().cloned();
         Ok(self)
-    }
-
-    #[cfg(feature = "native-vault")]
-    #[allow(dead_code)] // The platform adapter wires this with protected retrieval in a later unit.
-    pub(crate) fn with_authenticated_seed_and_review_context(
-        self,
-        seed: zeroize::Zeroizing<[u8; 64]>,
-        expected: &SaplingReviewContextV1,
-    ) -> Result<Self, Error> {
-        let mut matched = self.with_authenticated_seed(seed)?;
-        let sapling = matched.sapling_fvk.as_ref().ok_or_else(|| {
-            Error::InvalidAccountContext("derived UFVK has no Sapling key".to_owned())
-        })?;
-        let actual = SaplingReviewContextV1::new(
-            matched.account_commitment,
-            sapling.to_bytes(),
-            expected.capabilities,
-        )
-        .map_err(|e| Error::Protocol(e.to_string()))?;
-        if actual != *expected {
-            return Err(Error::AccountCommitmentMismatch);
-        }
-        matched.review_context_commitment = Some(actual.review_context_commitment);
-        Ok(matched)
     }
 
     #[cfg(any(test, feature = "test-authorization"))]
@@ -543,6 +468,9 @@ pub fn validate_signing_request(
     bounded::preflight(exact_pczt, policy.max_pczt_bytes)?;
 
     let mut pczt = Pczt::parse(exact_pczt).map_err(|e| Error::Parse(format!("{e:?}")))?;
+    if !pczt.sapling().spends().is_empty() || !pczt.sapling().outputs().is_empty() {
+        return Err(Error::UnsupportedSapling);
+    }
     validate_global(policy, &pczt)?;
     let memos = capture_ironwood_memos(&pczt)?;
     // The pinned builder does not populate OCK. The compact signer view instead
@@ -674,41 +602,6 @@ fn verify_matching_transparent_account_key(
     .serialize()
     .try_into()
     .map_err(|_| Error::SeedDoesNotMatchAccount)?;
-    if actual != expected {
-        return Err(Error::SeedDoesNotMatchAccount);
-    }
-    Ok(())
-}
-
-fn verify_matching_paired_review_context(
-    account: &AccountContext,
-    seed: &[u8],
-    expected: ReviewContextCommitment,
-) -> Result<(), Error> {
-    validate_seed(seed)?;
-    if account.review_context_commitment != Some(expected) {
-        return Err(Error::SeedDoesNotMatchAccount);
-    }
-    let usk =
-        UnifiedSpendingKey::from_seed(&network_params(account.network), seed, AccountId::ZERO)
-            .map_err(|e| Error::KeyDerivation(format!("{e:?}")))?;
-    let full = usk.to_unified_full_viewing_key();
-    let orchard = full.orchard().ok_or(Error::SeedDoesNotMatchAccount)?;
-    if orchard != &account.orchard_fvk {
-        return Err(Error::SeedDoesNotMatchAccount);
-    }
-    verify_matching_transparent_account_key(account, seed)?;
-    let sapling = full.sapling().ok_or(Error::SeedDoesNotMatchAccount)?;
-    if account.sapling_fvk.as_ref() != Some(sapling) {
-        return Err(Error::SeedDoesNotMatchAccount);
-    }
-    let actual = seal_protocol::compute_review_context_commitment(
-        account.account_commitment,
-        &sapling.to_bytes(),
-        ReviewContextCapabilities::new(ReviewContextCapabilities::VERIFY_SAPLING_OUTPUTS_V1)
-            .map_err(|error| Error::Protocol(error.to_string()))?,
-    )
-    .map_err(|error| Error::Protocol(error.to_string()))?;
     if actual != expected {
         return Err(Error::SeedDoesNotMatchAccount);
     }
@@ -1284,6 +1177,8 @@ pub enum Error {
     UnsupportedProprietaryFields,
     #[error("unsupported pool combination")]
     UnsupportedPools,
+    #[error("Sapling spends and outputs are not supported")]
+    UnsupportedSapling,
     #[error("unsupported transaction shape: {0}")]
     UnsupportedShape(&'static str),
     #[error("invalid transaction balance")]
@@ -1445,6 +1340,36 @@ mod tests {
         assert!(matches!(
             sign_authorized(AuthorizedRequest { validated }, &FROZEN_SEED),
             Err(Error::AuthorizationBindingMismatch)
+        ));
+    }
+
+    #[test]
+    fn legacy_and_multiple_recipient_profiles_reject_sapling_before_review() {
+        let bytes = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../fixtures/producer-contract/v5-orchard-to-sapling/signer.pczt"),
+        )
+        .unwrap();
+        let account = AccountContext::from_synthetic_seed(NetworkId::Testnet, &[0; 32]).unwrap();
+        let request = SigningRequest::new(
+            RequestId::new([0x5a; 32]),
+            NetworkId::Testnet,
+            account.account_commitment(),
+            bytes,
+        )
+        .unwrap();
+
+        assert!(matches!(
+            validate_signing_request(Policy::nu6_3(NetworkId::Testnet), &request, &account),
+            Err(Error::UnsupportedSapling)
+        ));
+        assert!(matches!(
+            multiple_recipient::validate_multiple_recipient_signing_request(
+                multiple_recipient::MultipleRecipientPolicy::bounded(NetworkId::Testnet),
+                &request,
+                &account,
+            ),
+            Err(Error::UnsupportedSapling)
         ));
     }
 

@@ -18,7 +18,7 @@ fn pairing(network: NetworkId, account_index: u32) -> AccountPairingEnvelopeV1 {
         AccountCapabilities(AccountCapabilities::KNOWN_MASK),
     )
     .unwrap();
-    AccountPairingEnvelopeV1::new(account, None).unwrap()
+    AccountPairingEnvelopeV1::new(account).unwrap()
 }
 
 fn account(network: NetworkId) -> AccountPairingEnvelopeV1 {
@@ -146,7 +146,7 @@ fn same_account_context_is_policy_bound_without_another_account_kind() {
         original.base_account.capabilities,
     )
     .unwrap();
-    let changed = AccountPairingEnvelopeV1::new(changed_base, None).unwrap();
+    let changed = AccountPairingEnvelopeV1::new(changed_base).unwrap();
     assert_ne!(changed.operation_context_commitment().unwrap(), expected);
     assert_ne!(
         changed.base_account.account_commitment,
@@ -155,10 +155,16 @@ fn same_account_context_is_policy_bound_without_another_account_kind() {
     let wire = Message::AccountPairingEnvelopeV1(Box::new(original.clone()))
         .encode()
         .unwrap();
-    assert_eq!(wire[0], 0x84);
+    assert_eq!(wire[0], 0x83);
+
+    let mut legacy_four_item = wire.clone();
+    legacy_four_item[0] = 0x84;
+    legacy_four_item.push(0xf6);
+    assert_eq!(Message::decode(&legacy_four_item), Err(Error::CborShape));
 
     let mut legacy_five_item = wire;
     legacy_five_item[0] = 0x85;
+    legacy_five_item.push(0xf6);
     legacy_five_item.extend_from_slice(&[0x82, 0x01, 0x58, 0x41]);
     legacy_five_item.extend_from_slice(&[0x22; 65]);
     assert_eq!(Message::decode(&legacy_five_item), Err(Error::CborShape));

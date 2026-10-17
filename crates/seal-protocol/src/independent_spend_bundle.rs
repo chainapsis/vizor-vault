@@ -11,10 +11,9 @@ use sha2::{Digest as _, Sha256};
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
-    AccountCommitment, ActionSignature, ContextSigningRequest, ContextSigningResponse, Error,
-    MAX_ACTION_SIGNATURES, MAX_ENVELOPE_BYTES, MAX_PCZT_BYTES, Message, NetworkId,
-    PROTOCOL_VERSION, PoolId, RequestDigest, RequestId, ReviewContextCommitment, ReviewHash,
-    SigningRequest, SigningResponse, encode_signing_response, read_fixed,
+    AccountCommitment, ActionSignature, Error, MAX_ACTION_SIGNATURES, MAX_ENVELOPE_BYTES,
+    MAX_PCZT_BYTES, Message, NetworkId, PROTOCOL_VERSION, PoolId, RequestDigest, RequestId,
+    ReviewHash, SigningRequest, SigningResponse, encode_signing_response, read_fixed,
     sensitive::{CountingWriter, SensitiveWriter},
     validate_action_signatures,
 };
@@ -35,49 +34,42 @@ pub struct IndependentSpendBundleDigest(pub [u8; 32]);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum IndependentSpendRequest {
     Signing(SigningRequest),
-    Context(ContextSigningRequest),
 }
 
 impl IndependentSpendRequest {
     fn encode(&self) -> Result<Vec<u8>, Error> {
         match self {
             Self::Signing(value) => Message::SigningRequest(value.clone()).encode(),
-            Self::Context(value) => Message::ContextSigningRequest(value.clone()).encode(),
         }
     }
 
     fn network(&self) -> NetworkId {
         match self {
             Self::Signing(value) => value.network,
-            Self::Context(value) => value.network,
         }
     }
 
     fn account_commitment(&self) -> AccountCommitment {
         match self {
             Self::Signing(value) => value.account_commitment,
-            Self::Context(value) => value.account_commitment,
         }
     }
 
     fn request_id(&self) -> RequestId {
         match self {
             Self::Signing(value) => value.request_id,
-            Self::Context(value) => value.request_id,
         }
     }
 
     fn request_digest(&self) -> RequestDigest {
         match self {
             Self::Signing(value) => value.request_digest,
-            Self::Context(value) => value.request_digest,
         }
     }
 
     fn pczt_len(&self) -> usize {
         match self {
             Self::Signing(value) => value.pczt().len(),
-            Self::Context(value) => value.pczt().len(),
         }
     }
 }
@@ -191,7 +183,6 @@ impl IndependentSpendBundleRequest {
         for (ordinal, child_bytes) in encoded_items {
             let request = match Message::decode(child_bytes)? {
                 Message::SigningRequest(value) => IndependentSpendRequest::Signing(value),
-                Message::ContextSigningRequest(value) => IndependentSpendRequest::Context(value),
                 _ => return Err(invalid("child request kind")),
             };
             items.push(IndependentSpendBundleRequestItem { ordinal, request });
@@ -214,13 +205,11 @@ impl IndependentSpendBundleRequest {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum IndependentSpendResponse {
     Signing(SigningResponse),
-    Context(ContextSigningResponse),
 }
 
 fn zeroize_response(response: &mut IndependentSpendResponse) {
     let signatures = match response {
         IndependentSpendResponse::Signing(value) => &mut value.signatures,
-        IndependentSpendResponse::Context(value) => &mut value.signatures,
     };
     for signature in signatures {
         signature.signature.zeroize();
@@ -360,28 +349,24 @@ impl IndependentSpendResponse {
     fn request_id(&self) -> RequestId {
         match self {
             Self::Signing(value) => value.request_id,
-            Self::Context(value) => value.request_id,
         }
     }
 
     fn account_commitment(&self) -> AccountCommitment {
         match self {
             Self::Signing(value) => value.account_commitment,
-            Self::Context(value) => value.account_commitment,
         }
     }
 
     fn request_digest(&self) -> RequestDigest {
         match self {
             Self::Signing(value) => value.request_digest,
-            Self::Context(value) => value.request_digest,
         }
     }
 
     fn signature_count(&self) -> usize {
         match self {
             Self::Signing(value) => value.signatures.len(),
-            Self::Context(value) => value.signatures.len(),
         }
     }
 }
@@ -521,26 +506,11 @@ impl IndependentSpendBundleResponse {
             if request_item.ordinal != response_item.ordinal {
                 return Err(invalid("response order"));
             }
-            let matches = match (&request_item.request, &response_item.response) {
-                (
-                    IndependentSpendRequest::Signing(request),
-                    IndependentSpendResponse::Signing(response),
-                ) => {
-                    response.request_id == request.request_id
-                        && response.account_commitment == request.account_commitment
-                        && response.request_digest == request.request_digest
-                }
-                (
-                    IndependentSpendRequest::Context(request),
-                    IndependentSpendResponse::Context(response),
-                ) => {
-                    response.request_id == request.request_id
-                        && response.account_commitment == request.account_commitment
-                        && response.review_context_commitment == request.review_context_commitment
-                        && response.request_digest == request.request_digest
-                }
-                _ => false,
-            };
+            let IndependentSpendRequest::Signing(request) = &request_item.request;
+            let IndependentSpendResponse::Signing(response) = &response_item.response;
+            let matches = response.request_id == request.request_id
+                && response.account_commitment == request.account_commitment
+                && response.request_digest == request.request_digest;
             if !matches {
                 return Err(invalid("child response binding"));
             }
@@ -581,7 +551,7 @@ fn inspect_request_child(bytes: &[u8]) -> Result<InspectedRequestChild, Error> {
         return Err(Error::UnsupportedVersion(version));
     }
     let kind = decoder.u8().map_err(|_| Error::CborDecode)?;
-    if !matches!((kind, length), (2, 7) | (10, 8)) {
+    if !matches!((kind, length), (2, 7)) {
         return if kind == INDEPENDENT_SPEND_BUNDLE_REQUEST_KIND {
             Err(Error::UnsupportedMessageKind(kind))
         } else {
@@ -591,9 +561,6 @@ fn inspect_request_child(bytes: &[u8]) -> Result<InspectedRequestChild, Error> {
     let request_id = RequestId(read_fixed::<32>(&mut decoder)?);
     let network = NetworkId::try_from(decoder.u8().map_err(|_| Error::CborDecode)?)?;
     let account_commitment = AccountCommitment(read_fixed::<32>(&mut decoder)?);
-    if kind == 10 {
-        let _ = read_fixed::<32>(&mut decoder)?;
-    }
     let pczt_len = decoder.bytes().map_err(|_| Error::CborDecode)?.len();
     if pczt_len == 0 {
         return Err(Error::EmptyPczt);
@@ -627,7 +594,6 @@ fn decode_response_child(bytes: &[u8]) -> Result<SensitiveResponse, Error> {
     let kind = decoder.u8().map_err(|_| Error::CborDecode)?;
     let response = match (kind, length) {
         (3, 7) => decode_signing_response_sensitive(&mut decoder)?,
-        (11, 8) => decode_context_response_sensitive(&mut decoder)?,
         (INDEPENDENT_SPEND_BUNDLE_RESPONSE_KIND, _) => {
             return Err(Error::UnsupportedMessageKind(kind));
         }
@@ -655,28 +621,6 @@ fn decode_signing_response_sensitive(
         SigningResponse {
             request_id,
             account_commitment,
-            request_digest,
-            review_hash,
-            signatures: signatures.take(),
-        },
-    )))
-}
-
-fn decode_context_response_sensitive(
-    decoder: &mut Decoder<'_>,
-) -> Result<SensitiveResponse, Error> {
-    let request_id = RequestId(read_fixed::<32>(decoder)?);
-    let account_commitment = AccountCommitment(read_fixed::<32>(decoder)?);
-    let review_context_commitment = ReviewContextCommitment::new(read_fixed::<32>(decoder)?);
-    let request_digest = RequestDigest(read_fixed::<32>(decoder)?);
-    let review_hash = ReviewHash(read_fixed::<32>(decoder)?);
-    let signatures = decode_action_signatures_sensitive(decoder)?;
-    validate_action_signatures(signatures.as_slice())?;
-    Ok(SensitiveResponse::new(IndependentSpendResponse::Context(
-        ContextSigningResponse {
-            request_id,
-            account_commitment,
-            review_context_commitment,
             request_digest,
             review_hash,
             signatures: signatures.take(),
@@ -769,9 +713,6 @@ fn validate_response_items(
             IndependentSpendResponse::Signing(value) => {
                 validate_action_signatures(&value.signatures)?;
             }
-            IndependentSpendResponse::Context(value) => {
-                validate_action_signatures(&value.signatures)?;
-            }
         }
         signature_count = signature_count
             .checked_add(item.response.signature_count())
@@ -860,9 +801,6 @@ fn encode_child_response<W: minicbor::encode::Write>(
 ) -> Result<(), Error> {
     match value {
         IndependentSpendResponse::Signing(value) => encode_signing_response(encoder, value),
-        IndependentSpendResponse::Context(value) => {
-            crate::view_context::encode_response(encoder, value)
-        }
     }
 }
 

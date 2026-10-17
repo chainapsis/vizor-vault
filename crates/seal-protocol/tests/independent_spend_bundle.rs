@@ -1,9 +1,9 @@
 use seal_protocol::independent_spend_bundle::*;
 use seal_protocol::{
-    AccountCommitment, ActionSignature, ContextSigningRequest, ContextSigningResponse, Error,
-    MAX_ACTION_SIGNATURES, MAX_ENVELOPE_BYTES, MAX_FRAGMENT_COUNT, MAX_FRAGMENT_DATA_BYTES,
-    MAX_PCZT_BYTES, Message, NetworkId, PoolId, ReceiveStatus, RequestId, ReviewContextCommitment,
-    ReviewHash, SigningRequest, SigningResponse, UR_TYPE, UrFragmentEncoder, UrReassembler,
+    AccountCommitment, ActionSignature, Error, MAX_ACTION_SIGNATURES, MAX_ENVELOPE_BYTES,
+    MAX_FRAGMENT_COUNT, MAX_FRAGMENT_DATA_BYTES, MAX_PCZT_BYTES, Message, NetworkId, PoolId,
+    ReceiveStatus, RequestId, ReviewHash, SigningRequest, SigningResponse, UR_TYPE,
+    UrFragmentEncoder, UrReassembler,
 };
 use std::time::Duration;
 
@@ -17,17 +17,6 @@ fn signing_request(fill: u8, pczt_len: usize) -> SigningRequest {
     .unwrap()
 }
 
-fn context_request(fill: u8, pczt_len: usize) -> ContextSigningRequest {
-    ContextSigningRequest::new(
-        RequestId([fill; 32]),
-        NetworkId::Testnet,
-        AccountCommitment([0x42; 32]),
-        ReviewContextCommitment::new([0x77; 32]),
-        vec![fill; pczt_len],
-    )
-    .unwrap()
-}
-
 fn request_items() -> Vec<IndependentSpendBundleRequestItem> {
     vec![
         IndependentSpendBundleRequestItem {
@@ -36,7 +25,7 @@ fn request_items() -> Vec<IndependentSpendBundleRequestItem> {
         },
         IndependentSpendBundleRequestItem {
             ordinal: 1,
-            request: IndependentSpendRequest::Context(context_request(0x22, 5)),
+            request: IndependentSpendRequest::Signing(signing_request(0x22, 5)),
         },
     ]
 }
@@ -64,12 +53,8 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 fn response(request: &IndependentSpendBundleRequest) -> IndependentSpendBundleResponse {
-    let IndependentSpendRequest::Signing(first) = &request.items[0].request else {
-        unreachable!()
-    };
-    let IndependentSpendRequest::Context(second) = &request.items[1].request else {
-        unreachable!()
-    };
+    let IndependentSpendRequest::Signing(first) = &request.items[0].request;
+    let IndependentSpendRequest::Signing(second) = &request.items[1].request;
     IndependentSpendBundleResponse::new(
         request.bundle_id,
         request.network,
@@ -91,11 +76,10 @@ fn response(request: &IndependentSpendBundleRequest) -> IndependentSpendBundleRe
             },
             IndependentSpendBundleResponseItem {
                 ordinal: 1,
-                response: IndependentSpendResponse::Context(
-                    ContextSigningResponse::new(
+                response: IndependentSpendResponse::Signing(
+                    SigningResponse::new(
                         second.request_id,
                         second.account_commitment,
-                        second.review_context_commitment,
                         second.request_digest,
                         ReviewHash([0x52; 32]),
                         vec![signature(0x62, 1)],
@@ -111,12 +95,8 @@ fn response(request: &IndependentSpendBundleRequest) -> IndependentSpendBundleRe
 fn response_with_signature_count(count: usize) -> IndependentSpendBundleResponse {
     assert!((2..=MAX_ACTION_SIGNATURES).contains(&count));
     let request = request();
-    let IndependentSpendRequest::Signing(first) = &request.items[0].request else {
-        unreachable!()
-    };
-    let IndependentSpendRequest::Context(second) = &request.items[1].request else {
-        unreachable!()
-    };
+    let IndependentSpendRequest::Signing(first) = &request.items[0].request;
+    let IndependentSpendRequest::Signing(second) = &request.items[1].request;
     IndependentSpendBundleResponse::new(
         request.bundle_id,
         request.network,
@@ -140,11 +120,10 @@ fn response_with_signature_count(count: usize) -> IndependentSpendBundleResponse
             },
             IndependentSpendBundleResponseItem {
                 ordinal: 1,
-                response: IndependentSpendResponse::Context(
-                    ContextSigningResponse::new(
+                response: IndependentSpendResponse::Signing(
+                    SigningResponse::new(
                         second.request_id,
                         second.account_commitment,
-                        second.review_context_commitment,
                         second.request_digest,
                         ReviewHash([0x52; 32]),
                         vec![signature(0x62, 0)],
@@ -192,16 +171,8 @@ fn response_children(response: &IndependentSpendBundleResponse) -> Vec<(u32, Vec
         .items
         .iter()
         .map(|item| {
-            let child = match &item.response {
-                IndependentSpendResponse::Signing(value) => {
-                    Message::SigningResponse(value.clone()).encode().unwrap()
-                }
-                IndependentSpendResponse::Context(value) => {
-                    Message::ContextSigningResponse(value.clone())
-                        .encode()
-                        .unwrap()
-                }
-            };
+            let IndependentSpendResponse::Signing(value) = &item.response;
+            let child = Message::SigningResponse(value.clone()).encode().unwrap();
             (item.ordinal, child)
         })
         .collect()
@@ -325,7 +296,7 @@ fn canonical_request_and_response_round_trip_but_global_decoder_stays_closed() {
 }
 
 #[test]
-fn response_children_remain_byte_identical_to_global_kind_three_and_eleven() {
+fn response_children_remain_byte_identical_to_global_kind_three() {
     let request = request();
     let response = response(&request);
     let encoded = response.encode().unwrap();
@@ -342,16 +313,8 @@ fn response_children_remain_byte_identical_to_global_kind_three_and_eleven() {
         assert_eq!(decoder.array().unwrap(), Some(2));
         assert_eq!(decoder.u32().unwrap(), item.ordinal);
         let child = decoder.bytes().unwrap();
-        let expected = match &item.response {
-            IndependentSpendResponse::Signing(value) => {
-                Message::SigningResponse(value.clone()).encode().unwrap()
-            }
-            IndependentSpendResponse::Context(value) => {
-                Message::ContextSigningResponse(value.clone())
-                    .encode()
-                    .unwrap()
-            }
-        };
+        let IndependentSpendResponse::Signing(value) = &item.response;
+        let expected = Message::SigningResponse(value.clone()).encode().unwrap();
         assert_eq!(child, expected);
     }
     assert_eq!(decoder.position(), encoded.len());
@@ -360,9 +323,7 @@ fn response_children_remain_byte_identical_to_global_kind_three_and_eleven() {
 #[test]
 fn typed_transport_revalidates_publicly_mutable_child_signatures() {
     let mut response = response(&request());
-    let IndependentSpendResponse::Signing(first) = &mut response.items[0].response else {
-        unreachable!()
-    };
+    let IndependentSpendResponse::Signing(first) = &mut response.items[0].response;
     first.signatures.push(first.signatures[0].clone());
 
     assert!(matches!(
@@ -380,9 +341,7 @@ fn response_constructor_rejects_an_invalid_later_child_before_releasing_items() 
     let request = request();
     let response = response(&request);
     let mut items = response.items;
-    let IndependentSpendResponse::Context(second) = &mut items[1].response else {
-        unreachable!()
-    };
+    let IndependentSpendResponse::Signing(second) = &mut items[1].response;
     second.signatures.push(second.signatures[0].clone());
 
     assert!(matches!(
@@ -575,7 +534,7 @@ fn request_digest_binds_the_exact_canonical_six_field_prefix() {
     let original = request();
     assert_eq!(
         hex(&original.bundle_digest.0),
-        "075fad80836b1d5c8899a56ac386a16e6524dd8e7f3827ecc5988a9afef17f3f"
+        "adbdc8a38536f3b20cba9af6f43f803f6d6991eff7f33691c5f80c2698aed31f"
     );
     let mut changed = request_items();
     changed.swap(0, 1);
@@ -732,7 +691,7 @@ fn nested_and_noncanonical_children_are_rejected_before_admission() {
     assert_eq!(noncanonical[37], NetworkId::Testnet as u8);
     noncanonical[37] = 0x18;
     noncanonical.insert(38, NetworkId::Testnet as u8);
-    let context = Message::ContextSigningRequest(context_request(4, 1))
+    let context = Message::SigningRequest(signing_request(4, 1))
         .encode()
         .unwrap();
     let raw = raw_request(&[(0, noncanonical), (1, context)], [0; 32]);
@@ -770,32 +729,8 @@ fn response_binding_checks_wrapper_kind_order_and_every_child_identity() {
         Err(Error::InvalidIndependentSpendBundle("response binding"))
     );
 
-    let mut wrong_kind = response.clone();
-    let IndependentSpendResponse::Signing(first) = wrong_kind.items[0].response.clone() else {
-        unreachable!()
-    };
-    wrong_kind.items[0].response = IndependentSpendResponse::Context(
-        ContextSigningResponse::new(
-            first.request_id,
-            first.account_commitment,
-            ReviewContextCommitment::new([0x77; 32]),
-            first.request_digest,
-            first.review_hash,
-            first.signatures,
-        )
-        .unwrap(),
-    );
-    assert_eq!(
-        wrong_kind.verify_binding(&request),
-        Err(Error::InvalidIndependentSpendBundle(
-            "child response binding"
-        ))
-    );
-
     let mut wrong_id = response.clone();
-    let IndependentSpendResponse::Signing(first) = &mut wrong_id.items[0].response else {
-        unreachable!()
-    };
+    let IndependentSpendResponse::Signing(first) = &mut wrong_id.items[0].response;
     first.request_id = RequestId([0xff; 32]);
     assert_eq!(
         wrong_id.verify_binding(&request),
@@ -815,12 +750,8 @@ fn response_binding_checks_wrapper_kind_order_and_every_child_identity() {
 #[test]
 fn response_rejects_aggregate_signature_overflow() {
     let request = request();
-    let IndependentSpendRequest::Signing(first) = &request.items[0].request else {
-        unreachable!()
-    };
-    let IndependentSpendRequest::Context(second) = &request.items[1].request else {
-        unreachable!()
-    };
+    let IndependentSpendRequest::Signing(first) = &request.items[0].request;
+    let IndependentSpendRequest::Signing(second) = &request.items[1].request;
     let signatures = |count: usize, fill: u8| {
         (0..count)
             .map(|index| signature(fill, index as u32))
@@ -842,11 +773,10 @@ fn response_rejects_aggregate_signature_overflow() {
         },
         IndependentSpendBundleResponseItem {
             ordinal: 1,
-            response: IndependentSpendResponse::Context(
-                ContextSigningResponse::new(
+            response: IndependentSpendResponse::Signing(
+                SigningResponse::new(
                     second.request_id,
                     second.account_commitment,
-                    second.review_context_commitment,
                     second.request_digest,
                     ReviewHash([2; 32]),
                     vec![signature(2, 0)],

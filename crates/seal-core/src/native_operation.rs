@@ -6,8 +6,7 @@
 //! Neither this surface nor its lease is exposed through the Dart JSON bridge.
 
 use seal_protocol::{
-    ContextSigningResponse, LinkedTexResponse, OperationDigest, ReviewHash, SigningResponse,
-    TransparentOperationResponse,
+    LinkedTexResponse, OperationDigest, ReviewHash, SigningResponse, TransparentOperationResponse,
 };
 use zeroize::Zeroize;
 
@@ -21,7 +20,7 @@ use crate::linked_tex::{ValidatedLinkedTexRequest, sign_linked_tex_authorized};
 use crate::multiple_recipient::{
     ValidatedMultipleRecipientRequest, sign_multiple_recipient_authorized,
 };
-use crate::spend_v2::{ValidatedSpendV2, sign_context_spend_v2, sign_spend_v2};
+use crate::spend_v2::{ValidatedSpendV2, sign_spend_v2};
 use crate::transparent_operation::{ValidatedTransparentOperation, sign_transparent_operation};
 use crate::{AuthorizedRequest, ValidatedRequest, sign_authorized};
 
@@ -195,14 +194,6 @@ pub struct NativeTransparentOperation {
 /// review hash. Raw PCZT signing is not exposed by this operation.
 #[allow(dead_code)] // Root owns the platform adapter seam that constructs and finishes this.
 pub struct NativeSpendOperation {
-    request: ValidatedSpendV2,
-    lease: NativeLease,
-}
-
-/// A distinct one-use owner for a context-bound shared spend. Keeping this
-/// separate prevents a kind-10 validation result from being completed through
-/// the legacy kind-2/kind-3 response profile.
-pub struct NativeContextSpendOperation {
     request: ValidatedSpendV2,
     lease: NativeLease,
 }
@@ -571,7 +562,7 @@ impl NativeSpendOperation {
         validated: ValidatedSpendV2,
         observed: SpendReviewBinding,
     ) -> Result<Self, BeginError> {
-        if validated.review_context_commitment().is_some() || !observed.matches(&validated) {
+        if !observed.matches(&validated) {
             return Err(BeginError::BindingMismatch);
         }
         let mut lease = NativeLease([0; 32]);
@@ -615,57 +606,6 @@ impl NativeSpendOperation {
     }
 }
 
-impl NativeContextSpendOperation {
-    /// Begins only a context-bound validated request. Legacy validation results
-    /// are consumed and rejected before a protected signing read begins.
-    pub fn begin(
-        validated: ValidatedSpendV2,
-        observed: SpendReviewBinding,
-    ) -> Result<Self, BeginError> {
-        if validated.review_context_commitment().is_none() || !observed.matches(&validated) {
-            return Err(BeginError::BindingMismatch);
-        }
-        let mut lease = NativeLease([0; 32]);
-        for _ in 0..3 {
-            getrandom::fill(&mut lease.0).map_err(|_| BeginError::EntropyUnavailable)?;
-            if lease.0 != [0; 32] {
-                return Ok(Self {
-                    request: validated,
-                    lease,
-                });
-            }
-        }
-        Err(BeginError::EntropyUnavailable)
-    }
-
-    pub fn lease_bytes(&self) -> &[u8; 32] {
-        &self.lease.0
-    }
-
-    pub fn matches_lease(&self, candidate: &[u8; 32]) -> bool {
-        self.lease.0 == *candidate
-    }
-
-    #[cfg(feature = "native-vault")]
-    pub(crate) fn account_commitment(&self) -> seal_protocol::AccountCommitment {
-        self.request.account_commitment()
-    }
-
-    /// Consumes the operation for every terminal outcome and can emit only the
-    /// kind-11 response profile.
-    pub(crate) fn finish(
-        self,
-        candidate: &[u8; 32],
-        authenticated_bytes: &[u8],
-    ) -> Result<ContextSigningResponse, FinishError> {
-        if !self.matches_lease(candidate) {
-            return Err(FinishError::LeaseMismatch);
-        }
-        sign_context_spend_v2(self.request.authorize_native(), authenticated_bytes)
-            .map_err(|_| FinishError::SigningFailed)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -673,19 +613,9 @@ mod tests {
     use crate::multiple_recipient::{
         MultipleRecipientPolicy, validate_multiple_recipient_signing_request,
     };
-    use crate::spend_v2::{
-        SpendPolicyV2, SpendScopeV2, validate_context_spend_v2, validate_spend_v2,
-    };
+    use crate::spend_v2::{SpendPolicyV2, SpendScopeV2, validate_spend_v2};
     use crate::{AccountContext, Policy, validate_signing_request};
-    use seal_protocol::{
-        AccountCapabilities, AccountExport, AccountPairingEnvelopeV1, ContextSigningRequest,
-        Message, NetworkId, RequestId, ReviewContextCapabilities, SaplingReviewContextV1,
-        SeedFingerprint, SigningRequest,
-    };
-    use zcash_address::unified::{Encoding, Fvk, Ufvk};
-    use zcash_keys::keys::UnifiedSpendingKey;
-    use zcash_protocol::consensus::Parameters as _;
-    use zip32::AccountId;
+    use seal_protocol::{Message, NetworkId, RequestId, SigningRequest};
 
     fn reviewed() -> ValidatedRequest {
         let Message::AccountExport(account) = Message::decode(include_bytes!(
@@ -733,60 +663,6 @@ mod tests {
         )
         .unwrap();
         validate_spend_v2(
-            SpendPolicyV2::provisional(NetworkId::Testnet),
-            &request,
-            &account,
-            SpendScopeV2::Single,
-        )
-        .unwrap()
-    }
-
-    fn reviewed_context_spend() -> crate::spend_v2::ValidatedSpendV2 {
-        let bytes = std::fs::read(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../fixtures/producer-contract/v5-orchard-to-sapling/signer.pczt"),
-        )
-        .unwrap();
-        let seed = [0; 32];
-        let params = crate::network_params(NetworkId::Testnet);
-        let usk = UnifiedSpendingKey::from_seed(&params, &seed, AccountId::ZERO).unwrap();
-        let full = usk.to_unified_full_viewing_key();
-        let orchard = full.orchard().unwrap();
-        let transparent: [u8; 65] = full.transparent().unwrap().serialize().try_into().unwrap();
-        let paired_ufvk = Ufvk::try_from_items(vec![
-            Fvk::Orchard(orchard.to_bytes()),
-            Fvk::P2pkh(transparent),
-        ])
-        .unwrap()
-        .encode(&params.network_type());
-        let fingerprint = zip32::fingerprint::SeedFingerprint::from_seed(&seed).unwrap();
-        let base = AccountExport::new(
-            NetworkId::Testnet,
-            0,
-            SeedFingerprint::new(fingerprint.to_bytes()),
-            paired_ufvk,
-            AccountCapabilities::new(AccountCapabilities::KNOWN_MASK).unwrap(),
-        )
-        .unwrap();
-        let review_context = SaplingReviewContextV1::new(
-            base.account_commitment,
-            full.sapling().unwrap().to_bytes(),
-            ReviewContextCapabilities::new(ReviewContextCapabilities::VERIFY_SAPLING_OUTPUTS_V1)
-                .unwrap(),
-        )
-        .unwrap();
-        let envelope =
-            AccountPairingEnvelopeV1::new(base.clone(), Some(review_context.clone())).unwrap();
-        let account = AccountContext::from_pairing_envelope(&envelope).unwrap();
-        let request = ContextSigningRequest::new(
-            RequestId::new([0x62; 32]),
-            NetworkId::Testnet,
-            base.account_commitment,
-            review_context.review_context_commitment,
-            bytes,
-        )
-        .unwrap();
-        validate_context_spend_v2(
             SpendPolicyV2::provisional(NetworkId::Testnet),
             &request,
             &account,
@@ -1030,52 +906,6 @@ mod tests {
         assert!(matches!(
             operation.finish(&wrong_lease, &[0; 32]),
             Err(FinishError::LeaseMismatch)
-        ));
-    }
-
-    #[test]
-    fn shared_spend_profiles_cannot_cross_route_at_begin_or_finish() {
-        let context = reviewed_context_spend();
-        let context_commitment = context.review_context_commitment().unwrap();
-        let observed = spend_binding(&context);
-        assert!(matches!(
-            NativeSpendOperation::begin(context, observed),
-            Err(BeginError::BindingMismatch)
-        ));
-
-        let legacy = reviewed_spend();
-        let observed = spend_binding(&legacy);
-        assert!(matches!(
-            NativeContextSpendOperation::begin(legacy, observed),
-            Err(BeginError::BindingMismatch)
-        ));
-
-        let context = reviewed_context_spend();
-        let observed = spend_binding(&context);
-        let required = context.required_signatures().len();
-        let operation = NativeContextSpendOperation::begin(context, observed).unwrap();
-        let lease = *operation.lease_bytes();
-        let response = operation.finish(&lease, &[0; 32]).unwrap();
-        assert_eq!(response.review_context_commitment, context_commitment);
-        assert_eq!(response.signatures.len(), required);
-
-        let context = reviewed_context_spend();
-        let observed = spend_binding(&context);
-        let operation = NativeContextSpendOperation::begin(context, observed).unwrap();
-        let mut wrong_lease = *operation.lease_bytes();
-        wrong_lease[0] ^= 1;
-        assert!(matches!(
-            operation.finish(&wrong_lease, &[0; 32]),
-            Err(FinishError::LeaseMismatch)
-        ));
-
-        let context = reviewed_context_spend();
-        let observed = spend_binding(&context);
-        let operation = NativeContextSpendOperation::begin(context, observed).unwrap();
-        let lease = *operation.lease_bytes();
-        assert!(matches!(
-            operation.finish(&lease, &[7; 32]),
-            Err(FinishError::SigningFailed)
         ));
     }
 }

@@ -160,6 +160,9 @@ pub fn validate_multiple_recipient_signing_request(
     let exact_pczt = request.pczt();
     bounded::preflight(exact_pczt, ordinary.max_pczt_bytes)?;
     let mut pczt = Pczt::parse(exact_pczt).map_err(|error| Error::Parse(format!("{error:?}")))?;
+    if !pczt.sapling().spends().is_empty() || !pczt.sapling().outputs().is_empty() {
+        return Err(Error::UnsupportedSapling);
+    }
     validate_global(ordinary, &pczt)?;
     let memos = capture_ironwood_memos(&pczt)?;
     pczt.resolve_fields()
