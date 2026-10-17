@@ -154,6 +154,28 @@ def verify_evidence(value):
             raise RuntimeError(f"Passphrase authentication source mismatch at {phase}")
 
 
+def verify_file_hashes(expected):
+    for path, expected_hash in expected.items():
+        if not path.is_file() or sha256(path) != expected_hash:
+            raise RuntimeError(f"Verification input changed: {path.name}")
+
+
+def publish_checked_report(path, report, revalidate):
+    """Atomically publish the one authoritative run receipt after final checks."""
+    encoded = json.dumps(report, indent=2, sort_keys=True) + "\n"
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", dir=path.parent,
+                                         prefix=".passphrase-report-", delete=False) as stream:
+            temporary = Path(stream.name)
+            stream.write(encoded)
+        revalidate()
+        temporary.replace(path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
 def observed_qr_decoder_source():
     """Return a bounded host-only decoder for three captured account QR PNGs."""
     return r'''import Foundation
@@ -336,8 +358,10 @@ def main():
         (qr / f"frame-{index - 1:03}.png").write_bytes(pixels)
     observed_decoder = current / "decode-observed-account-qr.swift"
     observed_decoder.write_text(observed_qr_decoder_source())
+    observed_decoder_hash = sha256(observed_decoder)
     run(["swift", observed_decoder, qr], timeout=180)
     decoded = qr / "decoded-frames.json"
+    decoded_hash = sha256(decoded)
     run([host, "verify-pairing-frames", decoded, EXPECTED_CBOR], timeout=180)
     for name in ("passphrase-overlay-light", "passphrase-overlay-retry"):
         pixels = attachment(result, REQUIRED_TEST, f"*{name}*", 16 * 1024 * 1024)
@@ -384,8 +408,8 @@ def main():
         "nativeLibrarySha256": native_hash, "hostVerifierSha256": host_hash,
         "expectedCborSha256": EXPECTED_CBOR_SHA256,
         "expectedCborSourceReceiptSha256": EXPECTED_RECEIPT_SHA256,
-        "observedQrDecoderSha256": sha256(observed_decoder),
-        "decodedFramesSha256": sha256(decoded), "frameCount": 3,
+        "observedQrDecoderSha256": observed_decoder_hash,
+        "decodedFramesSha256": decoded_hash, "frameCount": 3,
         "viewportPoints": viewport, "visualCaptures": visual_captures,
         "evidence": str((current / "native-evidence.json").relative_to(ROOT)),
         "syntheticCustodyOnly": True, "systemAuthenticationExercised": False,
@@ -394,8 +418,24 @@ def main():
             "runtime network isolation", "IME memory erasure", "camera sensor capture",
         ],
     }
-    (current / "report.json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
-    (output / "report.json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
+    def revalidate_final_inputs():
+        if source_identity() != sources or run(["git", "rev-parse", "HEAD"]) != head:
+            raise RuntimeError("Source changed during final passphrase verification")
+        if bundle_identity(bundle) != app_hashes:
+            raise RuntimeError("Built app changed during final passphrase verification")
+        final_runner = {str(path.relative_to(runner)): sha256(path)
+                        for path in sorted(runner.rglob("*")) if path.is_file()}
+        if final_runner != runner_hashes:
+            raise RuntimeError("UI test runner changed during final passphrase verification")
+        verify_file_hashes({
+            test_run: test_run_hash, native: native_hash, host: host_hash,
+            EXPECTED_CBOR: EXPECTED_CBOR_SHA256,
+            EXPECTED_RECEIPT: EXPECTED_RECEIPT_SHA256,
+            observed_decoder: observed_decoder_hash, decoded: decoded_hash,
+        })
+
+    publish_checked_report(
+        current / "report.json", report, revalidate_final_inputs)
     print(f"iOS passphrase app flow passed: {current / 'report.json'}")
 
 

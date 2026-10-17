@@ -80,6 +80,49 @@ class IOSPassphraseVerifierTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "counter mismatch"):
             MODULE["verify_evidence"](value)
 
+    def test_input_replaced_after_precheck_withholds_pass_report(self):
+        for name in ("expected.cbor", "expected-source.json", "host-verifier", "attachment-helper.py"):
+            with self.subTest(input=name), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                dependency = root / name
+                dependency.write_bytes(b"checked input")
+                expected = {dependency: MODULE["sha256"](dependency)}
+                MODULE["verify_file_hashes"](expected)
+                dependency.write_bytes(b"replacement after precheck")
+                report = root / "report.json"
+                report.write_text("previous receipt")
+                with self.assertRaisesRegex(RuntimeError, "Verification input changed"):
+                    MODULE["publish_checked_report"](
+                        report, {"status": "pass"},
+                        lambda: MODULE["verify_file_hashes"](expected))
+                self.assertEqual(report.read_text(), "previous receipt")
+                self.assertEqual(list(root.glob(".passphrase-report-*")), [])
+
+    def test_checked_report_is_complete_and_atomic_when_inputs_stay_fixed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            dependency = root / "expected.cbor"
+            dependency.write_bytes(b"checked input")
+            expected = {dependency: MODULE["sha256"](dependency)}
+            report = root / "report.json"
+            MODULE["publish_checked_report"](
+                report, {"status": "pass"},
+                lambda: MODULE["verify_file_hashes"](expected))
+            self.assertEqual(report.read_text(), '{\n  "status": "pass"\n}\n')
+            self.assertEqual(list(root.glob(".passphrase-report-*")), [])
+
+    def test_failed_atomic_replace_does_not_leave_a_pass_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            destination = root / "report.json"
+            destination.mkdir()
+            with self.assertRaises(OSError):
+                MODULE["publish_checked_report"](
+                    destination, {"status": "pass"}, lambda: None)
+            self.assertTrue(destination.is_dir())
+            self.assertEqual(list(destination.iterdir()), [])
+            self.assertEqual(list(root.glob(".passphrase-report-*")), [])
+
     def test_observed_qr_decoder_is_bounded_and_requires_three_single_payloads(self):
         source = MODULE["observed_qr_decoder_source"]()
         self.assertIn("for index in 0..<3", source)
