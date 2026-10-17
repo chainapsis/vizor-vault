@@ -2069,8 +2069,10 @@ final class AppFlowUITests: XCTestCase {
   func testPublicRecoveryDesign() throws {
     let revision = try restorePublicFixtureForDesign()
     assertPublicHomeAfterEntry()
-    openProtection()
+    openSettings()
+    tap("Protection")
     recordDesignScreen("haze-recovery-security.png")
+    tap("Back")
     tap("View recovery words")
     wait("View in private")
     recordDesignScreen("haze-recovery-consent.png")
@@ -2112,9 +2114,7 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertFalse(element("Your recovery words").exists)
     recordDesignScreen("haze-recovery-hidden.png")
     tap("Close phrase viewing")
-    wait("Protection")
-    tap("Back")
-    wait("Settings")
+    reveal("View recovery words")
     tap("Back")
     assertPublicHomeAfterEntry()
 
@@ -2312,7 +2312,7 @@ final class AppFlowUITests: XCTestCase {
       waitForLockedHome()
       XCTAssertFalse(element("Checked address").exists)
     }
-    openProtection()
+    openSettings()
     tap("View recovery words")
     wait("View in private")
     let consent = "I am in a private place and will keep these words secret"
@@ -2354,7 +2354,7 @@ final class AppFlowUITests: XCTestCase {
       "cases": ["denied", "fourPages", "hide", "background"], "wordCounts": pageCounts], options: [.sortedKeys])
     let record = XCTAttachment(data: phraseCases, uniformTypeIdentifier: "public.json")
     record.name = "app-phrase-cases.json"; record.lifetime = .keepAlways; add(record)
-    tap("Close phrase viewing"); wait("Protection")
+    tap("Close phrase viewing"); reveal("View recovery words")
     openRemoval()
     reveal("Remove wallet")
     XCTAssertFalse(app.buttons["Remove wallet"].isEnabled)
@@ -2362,7 +2362,7 @@ final class AppFlowUITests: XCTestCase {
     removalScreenshot.name = "app-retirement-confirm.png"; removalScreenshot.lifetime = .keepAlways; add(removalScreenshot)
     tap("Keep wallet")
     wait("Removal cancelled. Your wallet has not been removed by this attempt.")
-    tap("Keep wallet"); wait("Protection")
+    tap("Keep wallet"); reveal("View recovery words")
     openRemoval()
     tap("I have a recovery copy or have verified that my funds moved")
     XCTAssertTrue(app.buttons["Remove wallet"].isEnabled)
@@ -2370,7 +2370,7 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) || app.state == .runningBackgroundSuspended)
     app.activate()
     wait("Removal cancelled. Your wallet has not been removed by this attempt.")
-    tap("Keep wallet"); wait("Protection")
+    tap("Keep wallet"); reveal("View recovery words")
     tap("View recovery words"); tap(consent); tap("Authenticate to view words")
     authenticate("Return corrupt fixture")
     wait("Vault data could not be validated")
@@ -2400,7 +2400,7 @@ final class AppFlowUITests: XCTestCase {
     for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] { tap(label) }
     tap("Check device protection"); tap("Check protection again")
     restoreFixture()
-    openProtection(); wait("View recovery words")
+    openSettings(); reveal("View recovery words")
     removeFixture()
     XCTAssertFalse(element("Vault data could not be validated").exists)
     XCTAssertFalse(app.alerts["Synthetic key access"].exists)
@@ -2411,9 +2411,8 @@ final class AppFlowUITests: XCTestCase {
     retirementRecord.name = "app-retirement-cases.json"; retirementRecord.lifetime = .keepAlways; add(retirementRecord)
   }
 
-  private func openProtection() {
+  private func openSettings() {
     tap("Settings")
-    tap("Protection")
   }
 
   private func restoreFixture(captureDesign: Bool = false) {
