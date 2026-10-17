@@ -32,8 +32,9 @@ def evidence(case):
     if "held_sign" in case:
         snapshots.append(snapshot("held", True, "authorizing", busy=True))
     if case != "camera_permission_denied":
-        snapshots += [snapshot("retiring", True, "retiring"),
-                      snapshot("replacementAccepted", True, "scanning", camera=True)]
+        snapshots.append(snapshot("retiring", True, "retiring"))
+        if case not in {"custody_missing_at_sign", "custody_corrupt_at_sign"}:
+            snapshots.append(snapshot("replacementAccepted", True, "scanning", camera=True))
     snapshots.append(snapshot("drained", False, None))
     item = {
         "id": case, "terminal": verifier.TERMINALS[case],
@@ -109,6 +110,15 @@ class VerifyEvidenceTests(unittest.TestCase):
         self.rejected("sign_auth_denied", lambda x: x["case"].__setitem__("runtimeSnapshots", []))
         self.rejected("sign_auth_denied", lambda x: x["case"]["runtimeSnapshots"][-1].__setitem__("source", "constant"))
         self.rejected("sign_auth_denied", lambda x: x["case"]["runtimeSnapshots"][0].__setitem__("sharedPhase", "reviewing"))
+
+    def test_rejects_replacement_witness_after_typed_custody_fault(self):
+        for case in ("custody_missing_at_sign", "custody_corrupt_at_sign"):
+            self.rejected(case, lambda x: x["case"]["runtimeSnapshots"].insert(-1, {
+                "witness": "replacementAccepted", "source": "NativeBridge.appE2ERuntimeSnapshot",
+                "sharedOwner": True, "sharedPhase": "scanning",
+                "responseLeaseRetained": False, "framesRetained": False,
+                "cleanupFault": False, "cameraOwner": True, "vaultBusy": False,
+            }))
 
     def test_rejects_boolean_as_integer(self):
         self.rejected("review_auth_denied", lambda x: x["case"].__setitem__("reviewKeyLoadAttempts", True))

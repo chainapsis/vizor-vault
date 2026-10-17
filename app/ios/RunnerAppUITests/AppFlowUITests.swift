@@ -623,7 +623,9 @@ final class AppFlowUITests: XCTestCase {
     if scenario == "custody_missing_at_sign" {
       slideToSign()
       wait("Protected storage is missing")
-      try proveSigningFaultReplacement()
+      XCTAssertFalse(element("Scan request").exists)
+      XCTAssertFalse(element("Try again").exists)
+      try captureSigningFaultDrain()
       return
     }
     slideToSign()
@@ -659,7 +661,9 @@ final class AppFlowUITests: XCTestCase {
     }
     if scenario == "custody_corrupt_at_sign" {
       wait("Vault data could not be validated")
-      try proveSigningFaultReplacement()
+      XCTAssertFalse(element("Scan request").exists)
+      XCTAssertFalse(element("Try again").exists)
+      try captureSigningFaultDrain()
       return
     }
     if scenario == "response_render_rejected" {

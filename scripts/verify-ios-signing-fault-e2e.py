@@ -239,8 +239,12 @@ def verify_case_evidence(document, case, run_id=None):
         if not any(snapshot["witness"] == "retiring" and snapshot["sharedOwner"]
                    and snapshot["sharedPhase"] == "retiring" for snapshot in snapshots):
             raise RuntimeError("Actual coordinator retirement was not observed")
-        if not any(snapshot["witness"] == "replacementAccepted" and snapshot["sharedOwner"]
-                   for snapshot in snapshots):
+        replacements = [snapshot for snapshot in snapshots
+                        if snapshot["witness"] == "replacementAccepted"]
+        if case in {"custody_missing_at_sign", "custody_corrupt_at_sign"}:
+            if replacements:
+                raise RuntimeError("Custody-fault storage block unexpectedly admitted a replacement")
+        elif not any(snapshot["sharedOwner"] for snapshot in replacements):
             raise RuntimeError("Actual replacement owner was not observed")
     if case == "expired_held_sign_completion":
         held = [snapshot for snapshot in snapshots if snapshot["witness"] == "held"]
