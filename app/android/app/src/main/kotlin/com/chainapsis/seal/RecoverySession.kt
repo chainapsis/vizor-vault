@@ -5,6 +5,11 @@ import java.nio.ByteBuffer
 internal interface RecoveryNative {
     fun dictionary(): ByteArray
     fun create(): ByteArray
+    fun createDice(): ByteArray
+    fun diceBaseWords(token: ByteArray): ByteArray
+    fun diceAppend(token: ByteArray, face: Int): ByteArray
+    fun diceUndo(token: ByteArray): ByteArray
+    fun diceFinish(token: ByteArray): Int
     fun restore(indices: ByteArray): ByteArray
     fun words(token: ByteArray): ByteArray
     fun challenge(token: ByteArray): ByteArray
@@ -15,6 +20,11 @@ internal interface RecoveryNative {
 internal class DirectRecoveryNative(private val resetIfOwned: () -> Boolean) : RecoveryNative {
     override fun dictionary() = NativeBridge.vaultDictionary()
     override fun create() = NativeBridge.vaultCreate()
+    override fun createDice() = NativeBridge.vaultCreateDice()
+    override fun diceBaseWords(token: ByteArray) = NativeBridge.vaultDiceBaseWords(token)
+    override fun diceAppend(token: ByteArray, face: Int) = NativeBridge.vaultDiceAppend(token, face)
+    override fun diceUndo(token: ByteArray) = NativeBridge.vaultDiceUndo(token)
+    override fun diceFinish(token: ByteArray) = NativeBridge.vaultDiceFinish(token)
     override fun restore(indices: ByteArray) = NativeBridge.vaultRestore(indices)
     override fun words(token: ByteArray) = NativeBridge.vaultWords(token)
     override fun challenge(token: ByteArray) = NativeBridge.vaultChallenge(token)
@@ -29,12 +39,17 @@ internal class AndroidRecoverySession(
     private val now: () -> Long,
     val mode: Mode,
 ) : AutoCloseable {
-    enum class Mode { CREATE, RESTORE }
-    enum class Phase { ENTERING, REVEALING, CONFIRMING, COMMITTING, CLOSED }
+    enum class Mode { CREATE, CREATE_DICE, RESTORE }
+    enum class Phase { DICE_BASE, DICE_ENTRY, ENTERING, REVEALING, CONFIRMING, COMMITTING, CLOSED }
+    enum class DiceFinish { READY, TOO_FEW, BIASED }
 
     val dictionary: List<String>
     val deadline = now() + LIFETIME_MILLIS
-    var phase = if (mode == Mode.CREATE) Phase.REVEALING else Phase.ENTERING
+    var phase = when (mode) {
+        Mode.CREATE -> Phase.REVEALING
+        Mode.CREATE_DICE -> Phase.DICE_BASE
+        Mode.RESTORE -> Phase.ENTERING
+    }
         private set
     var selectedCount = 0
         private set
@@ -43,6 +58,10 @@ internal class AndroidRecoverySession(
     var prefixLength = 0
         private set
     var editingPosition: Int? = null
+        private set
+    var diceCount = 0
+        private set
+    var diceRestartRequired = false
         private set
 
     private val indices = ByteArray(48)
@@ -62,14 +81,74 @@ internal class AndroidRecoverySession(
             }
             words
         } finally { data.fill(0) }
-        if (mode == Mode.CREATE) {
+        if (mode == Mode.CREATE || mode == Mode.CREATE_DICE) {
             try {
-                takeDraft { native.create() }
-                readWords()
+                if (mode == Mode.CREATE) {
+                    takeDraft { native.create() }
+                    readWords()
+                } else {
+                    takeDraft { native.createDice() }
+                    readDiceBase()
+                }
             } catch (failure: Exception) {
                 val released = runCatching { close() }.isSuccess
                 throw if (released) failure else VaultFailure(VaultFailureCode.STORAGE)
             }
+        }
+    }
+
+    fun finishDiceBasePreview() {
+        requireLive()
+        if (mode != Mode.CREATE_DICE || phase != Phase.DICE_BASE || selectedCount != 24) {
+            throw VaultFailure(VaultFailureCode.CANCELLED)
+        }
+        indices.fill(0)
+        selectedCount = 0
+        phase = Phase.DICE_ENTRY
+    }
+
+    fun appendDice(face: Int): Boolean {
+        requireDiceEntry()
+        if (diceRestartRequired) return false
+        if (face !in 1..6) throw VaultFailure(VaultFailureCode.CORRUPT)
+        val current = token ?: throw VaultFailure(VaultFailureCode.NATIVE)
+        val updated = diceMutation(native.diceAppend(current, face)) ?: return false
+        if (updated != diceCount + 1 || updated !in 1..MAX_DICE_ROLLS) {
+            throw VaultFailure(VaultFailureCode.NATIVE)
+        }
+        diceCount = updated
+        return true
+    }
+
+    fun undoDice(): Boolean {
+        requireDiceEntry()
+        if (diceRestartRequired) return false
+        val current = token ?: throw VaultFailure(VaultFailureCode.NATIVE)
+        val updated = diceMutation(native.diceUndo(current))
+            ?: throw VaultFailure(VaultFailureCode.NATIVE)
+        if (updated != maxOf(0, diceCount - 1)) throw VaultFailure(VaultFailureCode.NATIVE)
+        diceCount = updated
+        return updated >= 0
+    }
+
+    fun finishDice(): DiceFinish {
+        requireDiceEntry()
+        val current = token ?: throw VaultFailure(VaultFailureCode.NATIVE)
+        return when (native.diceFinish(current)) {
+            0 -> {
+                readWords()
+                diceCount = 0
+                phase = Phase.REVEALING
+                DiceFinish.READY
+            }
+            17 -> DiceFinish.TOO_FEW
+            18 -> {
+                if (diceCount == MAX_DICE_ROLLS) diceRestartRequired = true
+                DiceFinish.BIASED
+            }
+            5 -> { close(); throw VaultFailure(VaultFailureCode.EXPIRED) }
+            13 -> throw VaultFailure(VaultFailureCode.RESOURCE_LIMIT)
+            else -> throw VaultFailure(VaultFailureCode.NATIVE)
         }
     }
 
@@ -142,7 +221,7 @@ internal class AndroidRecoverySession(
     // never receives the phrase, entropy or a joined recovery string.
     fun wordIndex(position: Int): Int? {
         requireLive()
-        if (phase !in setOf(Phase.ENTERING, Phase.REVEALING) || position !in 0 until selectedCount) return null
+        if (phase !in setOf(Phase.DICE_BASE, Phase.ENTERING, Phase.REVEALING) || position !in 0 until selectedCount) return null
         return readIndex(indices, position)
     }
 
@@ -314,11 +393,50 @@ internal class AndroidRecoverySession(
         selectedCount = 0
         answerCount = 0
         editingPosition = null
+        diceCount = 0
+        diceRestartRequired = false
         erasePrefix()
+    }
+
+    private fun requireDiceEntry() {
+        requireLive()
+        if (mode != Mode.CREATE_DICE || phase != Phase.DICE_ENTRY) {
+            throw VaultFailure(VaultFailureCode.CANCELLED)
+        }
+    }
+
+    private fun readDiceBase() {
+        val current = token ?: throw VaultFailure(VaultFailureCode.NATIVE)
+        val words = payload(native.diceBaseWords(current), 48)
+        try {
+            if ((0 until 24).any { readIndex(words, it) >= 2048 }) throw VaultFailure(VaultFailureCode.NATIVE)
+            words.copyInto(indices)
+            selectedCount = 24
+        } finally { words.fill(0) }
+    }
+
+    private fun diceMutation(packet: ByteArray): Int? {
+        try {
+            if (packet.size < 4 || packet.size > 6) throw VaultFailure(VaultFailureCode.NATIVE)
+            return when (ByteBuffer.wrap(packet).int) {
+                0 -> {
+                    if (packet.size != 6) throw VaultFailure(VaultFailureCode.NATIVE)
+                    ((packet[4].toInt() and 255) shl 8) or (packet[5].toInt() and 255)
+                }
+                5 -> { close(); throw VaultFailure(VaultFailureCode.EXPIRED) }
+                13 -> {
+                    if (packet.size != 4) throw VaultFailure(VaultFailureCode.NATIVE)
+                    null
+                }
+                else -> throw VaultFailure(VaultFailureCode.NATIVE)
+            }
+        } finally { packet.fill(0) }
     }
 
     companion object {
         const val LIFETIME_MILLIS = 300_000L
+        const val MIN_DICE_ROLLS = 50
+        const val MAX_DICE_ROLLS = 256
         private fun readIndex(bytes: ByteArray, position: Int): Int =
             ((bytes[position * 2].toInt() and 255) shl 8) or (bytes[position * 2 + 1].toInt() and 255)
 

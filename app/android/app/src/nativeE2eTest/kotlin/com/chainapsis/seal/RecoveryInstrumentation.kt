@@ -31,6 +31,8 @@ class RecoveryInstrumentation : Instrumentation() {
     private var coldEntryPath = false
     private var passphrasePath = false
     private var passphraseUiOnly = false
+    private var diceDraftPath = false
+    private var diceDirectPath = false
     private var nativeAccessibilityPath = false
     private var nativeAccessibilityTheme = "dark"
     private var appFaultsPath = false
@@ -63,6 +65,8 @@ class RecoveryInstrumentation : Instrumentation() {
         coldEntryPath = lane == "cold-entry"
         passphrasePath = lane == "passphrase"
         passphraseUiOnly = arguments?.getString("passphraseUiOnly") == "true"
+        diceDraftPath = lane == "dice-draft"
+        diceDirectPath = lane == "dice-direct"
         check(!passphraseUiOnly || passphrasePath)
         nativeAccessibilityPath = lane == "native-accessibility"
         nativeAccessibilityTheme = arguments?.getString("nativeAccessibilityTheme") ?: "dark"
@@ -190,6 +194,14 @@ class RecoveryInstrumentation : Instrumentation() {
     override fun onStart() {
         val report = Bundle()
         try {
+            if (diceDraftPath) {
+                runPublicDiceDraft(report)
+                return
+            }
+            if (diceDirectPath) {
+                runDirectDiceCreation(report)
+                return
+            }
             creationFilesystemNonce?.let { nonce ->
                 report.putString("creationFilesystemReport", CreationFilesystemProbe.run(targetContext, nonce).toString())
                 finish(Activity.RESULT_OK, report)
@@ -524,6 +536,7 @@ class RecoveryInstrumentation : Instrumentation() {
         .putExtra("sealNativeCorpusCase", nativeCorpusCase)
         .putExtra("sealNativeImmediateCase", nativeImmediateCase)
         .putExtra("sealSharedRouteCase", sharedRouteCase)
+        .putExtra("sealDirectDiceLane", diceDirectPath)
         .putExtra("sealAppFaultScenario", appFaultScenario?.wireName)
         .putExtra("sealSourcePartBoundaryScenario", sourcePartBoundaryScenario?.wireName)
         .putExtra("sealIntakeBudgetScenario", intakeBudgetScenario)
@@ -1407,6 +1420,382 @@ class RecoveryInstrumentation : Instrumentation() {
             Thread.sleep(50)
         }
         error("Real OS camera permission denial control unavailable")
+    }
+
+    private fun runDirectDiceCreation(report: Bundle) {
+        check(targetContext.packageName == "com.chainapsis.seal.e2e")
+        val root = targetContext.noBackupFilesDir.toPath().resolve("e2e-recovery")
+        listOf(root.resolve("vault/vault.bin"), root.resolve("vault/vault.expected"), root.resolve("key-marker"))
+            .forEach(Files::deleteIfExists)
+        E2EVaultKeys.protectedReads.set(0)
+        val activity = startActivitySync(fixtureIntent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as E2EMainActivity
+        currentActivity = activity
+        waitForIdleSync()
+        mainNow {
+            check(activity.directDiceLane)
+            activity.testAuth.resetEvidence()
+            activity.beginCreateDice()
+        }
+        try {
+            stage = "direct native dice base preview"
+            await { descendants(activity.window.decorView).any { it is TextView && it.text == "Write down the recomputation base" } }
+            repeat(3) { click(activity, "Next base words") }
+            click(activity, "I've written all 24 base words")
+
+            stage = "direct native dice entry"
+            await { descendants(activity.window.decorView).any { it is TextView && it.text == "Enter physical dice rolls" } }
+            repeat(50) { index -> click(activity, (index % 6 + 1).toString()) }
+            await { descendants(activity.window.decorView).any { it is TextView && it.text == "50 of at least 50 rolls" } }
+            click(activity, "Mix and show wallet backup")
+
+            stage = "direct native generated backup confirmation"
+            await { descendants(activity.window.decorView).any { it is TextView && it.text == "Write down your recovery words" } }
+            repeat(3) { click(activity, "Next words") }
+            click(activity, "I've written all 24 words")
+            repeat(3) {
+                mainNow { activity.answerDirectDiceConfirmation() }
+                waitForIdleSync()
+            }
+            await { descendants(activity.window.decorView).any { it is TextView && it.text == "Backup confirmed" } }
+
+            stage = "direct native dice protection"
+            click(activity, "Protect vault")
+            allow(activity)
+            await { activity.recoveryResult != null && !activity.nativeVault.isBusy }
+            mainNow {
+                activity.recoveryResult!!.getOrThrow()
+                check(activity.directDiceCounters().contentEquals(intArrayOf(1, 1, 0)))
+                check(activity.hasDirectDiceWords())
+                check(NativeBridge.viewingStatus() == 0)
+            }
+            check(Files.exists(root.resolve("vault/vault.bin")))
+            check(Files.exists(root.resolve("vault/vault.expected")))
+            check(Files.exists(root.resolve("key-marker")))
+
+            fun remove(id: String) {
+                var completed: Result<VaultRetirementOutcome>? = null
+                mainNow { activity.presentRetirement(id) { completed = it } }
+                await { descendants(activity.window.decorView).any { it is AndroidRetirementOverlay } }
+                mainNow {
+                    val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidRetirementOverlay>().single()
+                    val consent = descendants(overlay).filterIsInstance<android.widget.CheckBox>().single()
+                    check(consent.isEnabled && !consent.isChecked)
+                    consent.performClick()
+                    check(consent.isChecked)
+                    val remove = descendants(overlay).filterIsInstance<Button>().single { it.text == "Remove wallet" }
+                    check(remove.isEnabled && remove.performClick())
+                }
+                await { completed != null && !AndroidVaultStorageGate.process.removalPending }
+                check(completed!!.getOrThrow() == VaultRetirementOutcome.REMOVED)
+            }
+
+            stage = "remove direct dice vault before restore"
+            remove("d7".repeat(32))
+            check(!Files.exists(root.resolve("vault/vault.bin")))
+            check(!Files.exists(root.resolve("vault/vault.expected")))
+            check(!Files.exists(root.resolve("key-marker")))
+
+            stage = "restore direct dice backup without external secret transfer"
+            mainNow { activity.beginRestore() }
+            await { descendants(activity.window.decorView).any { it is TextView && it.text == "Restore your vault" } }
+            repeat(24) { position ->
+                mainNow { activity.enterDirectDiceRestoreWord(position) }
+                waitForIdleSync()
+            }
+            click(activity, "Confirm recovery words")
+            repeat(3) {
+                mainNow { activity.answerDirectDiceConfirmation() }
+                waitForIdleSync()
+            }
+            await { descendants(activity.window.decorView).any { it is TextView && it.text == "Backup confirmed" } }
+            click(activity, "Protect vault")
+            allow(activity)
+            await { activity.recoveryResult != null && !activity.nativeVault.isBusy }
+            mainNow {
+                activity.recoveryResult!!.getOrThrow()
+                check(activity.directDiceCounters().contentEquals(intArrayOf(1, 1, 1)))
+                check(NativeBridge.viewingStatus() == 0)
+            }
+
+            val authEvents = activity.testAuth.snapshot()
+            check(authEvents.length() == 4)
+            check(E2EVaultKeys.protectedReads.get() == 0)
+            mainNow { activity.clearDirectDiceWords() }
+            check(!activity.hasDirectDiceWords())
+
+            stage = "remove restored direct dice vault"
+            remove("d8".repeat(32))
+            check(!Files.exists(root.resolve("vault/vault.bin")))
+            check(!Files.exists(root.resolve("vault/vault.expected")))
+            check(!Files.exists(root.resolve("key-marker")))
+
+            report.putString("directDiceEvidence", JSONObject()
+                .put("schema", "seal.android-direct-dice-creation.v1")
+                .put("syntheticWrappingKeyAndAuthenticator", true)
+                .put("nativeCreateDiceCalls", activity.directDiceCounters()[0])
+                .put("nativeWordPackets", activity.directDiceCounters()[1])
+                .put("generatedWordPackets", 1)
+                .put("restoredWordPackets", 0)
+                .put("rollControlPresses", 50)
+                .put("backupChallenges", 2)
+                .put("credentialPrompts", 2)
+                .put("matchingNativeRestores", activity.directDiceCounters()[2])
+                .put("protectedReads", E2EVaultKeys.protectedReads.get())
+                .put("secretEvidenceRetained", false)
+                .put("finalStoreRemoved", true)
+                .toString())
+            finish(Activity.RESULT_OK, report)
+        } finally {
+            mainNow { activity.clearDirectDiceWords() }
+        }
+    }
+
+    private fun runPublicDiceDraft(report: Bundle) {
+        check(targetContext.packageName == "com.chainapsis.seal.e2e")
+        val activity = startActivitySync(fixtureIntent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as E2EMainActivity
+        currentActivity = activity
+        waitForIdleSync()
+        val native = PublicDiceRecoveryNative()
+        mainNow {
+            activity.recoveryNativeOverride = native
+            activity.beginCreateDice()
+        }
+        stage = "public dice recomputation base"
+        await { descendants(activity.window.decorView).any { it is TextView && it.text == "Write down the recomputation base" } }
+        val overlay = mainNowResult {
+            descendants(activity.window.decorView).filterIsInstance<AndroidRecoveryOverlay>().single()
+        }
+        mainNow {
+            check(descendants(overlay).none { it is android.widget.EditText })
+            check(overlay.importantForAutofill == View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS)
+            check(overlay.importantForContentCapture == View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS)
+        }
+        capture(activity, report, "diceBasePng")
+        repeat(3) { click(activity, "Next base words") }
+        click(activity, "I've written all 24 base words")
+        stage = "six fixed physical dice controls"
+        await { descendants(activity.window.decorView).any { it is TextView && it.text == "Enter physical dice rolls" } }
+        mainNow {
+            val labels = descendants(overlay).filterIsInstance<Button>().map { it.text.toString() }
+            check((1..6).all { it.toString() in labels })
+            check(descendants(overlay).none { it is android.widget.EditText })
+        }
+        fun revealControl(label: String): Pair<Button, android.widget.ScrollView> {
+            var control: Button? = null
+            var scroll: android.widget.ScrollView? = null
+            mainNow {
+                control = descendants(overlay).filterIsInstance<Button>().single {
+                    it.text.toString() == label || it.contentDescription?.toString() == label
+                }
+                scroll = descendants(overlay).filterIsInstance<android.widget.ScrollView>().single()
+                val target = checkNotNull(control)
+                check(target.isFocusable)
+                check(target.importantForAccessibility != View.IMPORTANT_FOR_ACCESSIBILITY_NO)
+                target.requestRectangleOnScreen(
+                    android.graphics.Rect(0, 0, target.width, target.height),
+                    true,
+                )
+            }
+            waitForIdleSync()
+            mainNow {
+                val target = checkNotNull(control)
+                val frame = android.graphics.Rect().also(activity.window.decorView::getWindowVisibleDisplayFrame)
+                val bounds = android.graphics.Rect()
+                check(target.getGlobalVisibleRect(bounds))
+                check(
+                    target.isShown && target.isEnabled &&
+                        bounds.left >= frame.left && bounds.top >= frame.top &&
+                        bounds.right <= frame.right && bounds.bottom <= frame.bottom,
+                )
+                val minimum = (48 * activity.resources.displayMetrics.density).toInt()
+                check(bounds.width() >= minimum && bounds.height() >= minimum) {
+                    "$label visible=${bounds.width()}x${bounds.height()} " +
+                        "measured=${target.measuredWidth}x${target.measuredHeight} " +
+                        "minimum=$minimum frame=$frame bounds=$bounds scrollY=${scroll!!.scrollY}"
+                }
+            }
+            return checkNotNull(control) to checkNotNull(scroll)
+        }
+        mainNow {
+            val heading = descendants(overlay).filterIsInstance<TextView>().single {
+                it.text.toString() == "Enter physical dice rolls"
+            }
+            val count = descendants(overlay).filterIsInstance<TextView>().single {
+                it.text.toString() == "0 of at least 50 rolls"
+            }
+            check(heading.isAccessibilityHeading)
+            check(count.accessibilityLiveRegion == View.ACCESSIBILITY_LIVE_REGION_POLITE)
+        }
+        (1..6).forEach { revealControl("Dice face $it") }
+        val (faceOne, diceScroll) = revealControl("Dice face 1")
+        val faceScrollY = mainNowResult { diceScroll.scrollY }
+        click(activity, "1")
+        mainNow {
+            check(descendants(overlay).filterIsInstance<Button>().single {
+                it.contentDescription?.toString() == "Dice face 1"
+            } === faceOne)
+            check(diceScroll.scrollY == faceScrollY)
+            check(descendants(overlay).filterIsInstance<TextView>().single {
+                it.text.toString() == "1 of at least 50 rolls"
+            }.accessibilityLiveRegion == View.ACCESSIBILITY_LIVE_REGION_POLITE)
+        }
+        val (undo, undoScroll) = revealControl("Undo last roll")
+        val undoScrollY = mainNowResult { undoScroll.scrollY }
+        click(activity, "Undo last roll")
+        mainNow {
+            check(descendants(overlay).filterIsInstance<Button>().single {
+                it.text.toString() == "Undo last roll"
+            } === undo)
+            check(undoScroll.scrollY == undoScrollY)
+            check(descendants(overlay).filterIsInstance<TextView>().single {
+                it.text.toString() == "0 of at least 50 rolls"
+            }.accessibilityLiveRegion == View.ACCESSIBILITY_LIVE_REGION_POLITE)
+        }
+        revealControl("Dice face 6")
+        PublicDiceRecoveryNative.PUBLIC_DICE_ROLLS.forEach { face -> click(activity, face.toString()) }
+        await { descendants(activity.window.decorView).any { it is TextView && it.text == "50 of at least 50 rolls" } }
+        capture(activity, report, "diceEntryPng")
+        revealControl("Mix and show wallet backup")
+        click(activity, "Mix and show wallet backup")
+        stage = "public dice result enters ordinary backup flow"
+        await { descendants(activity.window.decorView).any { it is TextView && it.text == "Write down your recovery words" } }
+        capture(activity, report, "diceFinalBackupPng")
+        click(activity, "Cancel")
+        await { activity.recoveryResult != null }
+        mainNow {
+            val failure = activity.recoveryResult?.exceptionOrNull() as? VaultFailure
+            check(failure?.code == VaultFailureCode.CANCELLED)
+            check(native.aborts == 1 && !native.owned)
+        }
+
+        stage = "discontinuous dice count exact overlay cleanup"
+        val discontinuous = PublicDiceRecoveryNative(discontinuousFirstAppend = true)
+        mainNow {
+            activity.recoveryNativeOverride = discontinuous
+            activity.beginCreateDice()
+        }
+        await { descendants(activity.window.decorView).any { it is TextView && it.text == "Write down the recomputation base" } }
+        repeat(3) { click(activity, "Next base words") }
+        click(activity, "I've written all 24 base words")
+        click(activity, "1")
+        await { activity.recoveryResult != null && descendants(activity.window.decorView).none { it is AndroidRecoveryOverlay } }
+        mainNow {
+            val failure = activity.recoveryResult?.exceptionOrNull() as? VaultFailure
+            check(failure?.code == VaultFailureCode.NATIVE)
+            check(discontinuous.diceAppendCalls == 1)
+            check(discontinuous.aborts == 1 && !discontinuous.owned)
+            check(!activity.nativeVault.isBusy)
+            activity.recoveryNativeOverride = null
+        }
+        report.putString("diceDraftEvidence", JSONObject()
+            .put("schema", "seal.android-dice-draft-ui.v1")
+            .put("syntheticOnly", true)
+            .put("vector", "incrementing-base-50")
+            .put("basePreviewPages", 4)
+            .put("rollCount", 50)
+            .put("undoVerified", true)
+            .put("allSixControlsHittable", true)
+            .put("countLiveRegionPolite", true)
+            .put("rollControlIdentityPreserved", true)
+            .put("talkBackFocusClaim", false)
+            .put("scrollOffsetPreserved", true)
+            .put("discontinuousCountCleanup", true)
+            .put("nativeTextInput", false)
+            .put("credentialPrompts", 0)
+            .put("persisted", false)
+            .put("displayWidthPixels", activity.resources.displayMetrics.widthPixels)
+            .put("densityDpi", activity.resources.displayMetrics.densityDpi)
+            .put(
+                "logicalWidthDp",
+                activity.resources.displayMetrics.widthPixels / activity.resources.displayMetrics.density,
+            )
+            .put("fontScale", activity.resources.configuration.fontScale)
+            .put(
+                "nightMode",
+                activity.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK,
+            )
+            .toString())
+        finish(Activity.RESULT_OK, report)
+    }
+
+    /** Public-vector UI adapter only. Cryptographic mixing is verified by the
+     * Rust vector tests; this adapter proves native screen transitions without
+     * capturing any non-public generated base or wallet words. */
+    private class PublicDiceRecoveryNative(
+        private val discontinuousFirstAppend: Boolean = false,
+    ) : RecoveryNative {
+        private val words = dictionaryWords()
+        private val token = ByteArray(32) { 0x5a }
+        private val rolls = mutableListOf<Int>()
+        var owned = false
+            private set
+        var aborts = 0
+            private set
+        var diceAppendCalls = 0
+            private set
+        private var mixed = false
+
+        override fun dictionary() = status(words.joinToString("\n").encodeToByteArray())
+        override fun create() = statusOnly(1)
+        override fun createDice(): ByteArray {
+            check(!owned)
+            owned = true
+            return status(token.copyOf())
+        }
+        override fun diceBaseWords(token: ByteArray) = status(indices(BASE_WORDS))
+        override fun diceAppend(token: ByteArray, face: Int): ByteArray {
+            check(owned && token.contentEquals(this.token) && face in 1..6 && rolls.size < 256)
+            diceAppendCalls++
+            rolls += face
+            return count(if (discontinuousFirstAppend && diceAppendCalls == 1) rolls.size + 4 else rolls.size)
+        }
+        override fun diceUndo(token: ByteArray): ByteArray {
+            check(owned && token.contentEquals(this.token))
+            if (rolls.isNotEmpty()) rolls.removeAt(rolls.lastIndex)
+            return count(rolls.size)
+        }
+        override fun diceFinish(token: ByteArray): Int {
+            check(owned && token.contentEquals(this.token))
+            if (rolls.size < 50) return 17
+            check(rolls.joinToString("") == PUBLIC_DICE_ROLLS)
+            mixed = true
+            return 0
+        }
+        override fun restore(indices: ByteArray) = statusOnly(1)
+        override fun words(token: ByteArray): ByteArray {
+            check(mixed && token.contentEquals(this.token))
+            return status(indices(RESULT_WORDS))
+        }
+        override fun challenge(token: ByteArray) = status(byteArrayOf(1, 12, 23))
+        override fun abort(token: ByteArray): Int {
+            check(this.token.contentEquals(token))
+            aborts++
+            owned = false
+            rolls.clear()
+            return 0
+        }
+        override fun reset(): Boolean { owned = false; rolls.clear(); return true }
+
+        private fun indices(phrase: String): ByteArray = ByteBuffer.allocate(48).apply {
+            phrase.split(' ').forEach { putShort(words.indexOf(it).also { index -> check(index >= 0) }.toShort()) }
+        }.array()
+        private fun count(value: Int) = status(byteArrayOf((value ushr 8).toByte(), value.toByte()))
+        private fun status(body: ByteArray) = ByteBuffer.allocate(4 + body.size).putInt(0).put(body).array()
+        private fun statusOnly(value: Int) = ByteBuffer.allocate(4).putInt(value).array()
+
+        companion object {
+            const val PUBLIC_DICE_ROLLS = "12345612345612345612345612345612345612345612345612"
+            private const val BASE_WORDS = "abandon amount liar amount expire adjust cage candy arch gather drum bullet absurd math era live bid rhythm alien crouch range attend journey unaware"
+            private const val RESULT_WORDS = "satisfy disorder absent crisp grunt hawk update motion large pair require sea property sustain skate trigger pelican roof volcano burst mix style sheriff elegant"
+            private fun dictionaryWords(): List<String> {
+                val packet = NativeBridge.vaultDictionary()
+                return try {
+                    check(packet.size in 5..(4 + 20 * 1024) && ByteBuffer.wrap(packet).int == 0)
+                    packet.copyOfRange(4, packet.size).toString(Charsets.US_ASCII).trimEnd('\n').split('\n')
+                        .also { check(it.size == 2048) }
+                } finally { packet.fill(0) }
+            }
+        }
     }
 
     private fun <T> mainNowResult(body: () -> T): T {

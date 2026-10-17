@@ -62,6 +62,12 @@ internal class AndroidRecoveryOverlay(
     private var selectedWords: LinearLayout? = null
     private var primary: Button? = null
     private var restoreError: String? = null
+    private var diceMessage: String? = null
+    private var diceCountView: TextView? = null
+    private var diceMessageView: TextView? = null
+    private val diceFaceControls = mutableListOf<Button>()
+    private var diceUndoControl: Button? = null
+    private var diceFinishControl: Button? = null
     private var revealHeading: TextView? = null
     private var revealRange: TextView? = null
     private var reviewHeading: TextView? = null
@@ -112,8 +118,9 @@ internal class AndroidRecoveryOverlay(
         parent.addView(this, ViewGroup.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         requestApplyInsets()
         requestFocus()
-        if (session.phase == AndroidRecoverySession.Phase.REVEALING) {
-            requestAccessibilityFocus(revealHeading, AndroidRecoverySession.Phase.REVEALING)
+        if (session.phase == AndroidRecoverySession.Phase.REVEALING ||
+            session.phase == AndroidRecoverySession.Phase.DICE_BASE) {
+            requestAccessibilityFocus(revealHeading, session.phase)
         }
     }
 
@@ -128,6 +135,8 @@ internal class AndroidRecoveryOverlay(
         clearColumn()
         addCloseControl()
         when (session.phase) {
+            AndroidRecoverySession.Phase.DICE_BASE -> renderDiceBase()
+            AndroidRecoverySession.Phase.DICE_ENTRY -> renderDiceEntry()
             AndroidRecoverySession.Phase.REVEALING -> renderReveal()
             AndroidRecoverySession.Phase.ENTERING, AndroidRecoverySession.Phase.CONFIRMING -> renderInput()
             AndroidRecoverySession.Phase.COMMITTING -> {
@@ -135,6 +144,139 @@ internal class AndroidRecoveryOverlay(
                 column.addView(text("Complete the system key-access prompt on this device.", 16f, regular, body, 12))
             }
             AndroidRecoverySession.Phase.CLOSED -> Unit
+        }
+    }
+
+    private fun renderDiceBase() {
+        revealHeading = heading("Write down the recomputation base").also(column::addView)
+        column.addView(text(
+            "These 24 words are input for independently recomputing the dice mix. They are not your wallet backup.",
+            16f, regular, body, 12,
+        ))
+        revealRange = text("Base words ${page * 6 + 1}–${page * 6 + 6} of 24", 14f, medium, secondary, 24).apply {
+            isFocusable = true
+        }.also(column::addView)
+        val words = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = surface(base)
+        }
+        repeat(6) { offset -> words.addView(WordView(page * 6 + offset)) }
+        column.addView(words, rowParams(12))
+        if (page > 0) column.addView(button("Previous base words", false) {
+            mutate {
+                page--
+                render()
+                scroll.scrollTo(0, 0)
+                requestAccessibilityFocus(revealRange, AndroidRecoverySession.Phase.DICE_BASE)
+            }
+        }, rowParams(16))
+        val label = if (page < 3) "Next base words" else "I've written all 24 base words"
+        column.addView(button(label, true) {
+            mutate {
+                if (page < 3) page++ else session.finishDiceBasePreview()
+                render()
+                scroll.scrollTo(0, 0)
+                val target = if (session.phase == AndroidRecoverySession.Phase.DICE_BASE) revealRange else revealHeading
+                requestAccessibilityFocus(target, session.phase)
+            }
+        }, rowParams(16))
+        column.addView(text(
+            "Keep the base and the ordered physical rolls on paper until you have independently checked the final wallet words.",
+            14f, regular, secondary, 16,
+        ))
+    }
+
+    private fun renderDiceEntry() {
+        revealHeading = heading("Enter physical dice rolls").also(column::addView)
+        column.addView(text(
+            "Roll a physical six-sided die and tap the matching face for every roll. Record the same ordered digits on paper for recomputation.",
+            16f, regular, body, 12,
+        ))
+        revealRange = text("${session.diceCount} of at least ${AndroidRecoverySession.MIN_DICE_ROLLS} rolls", 18f,
+            semibold, heading, 24).apply {
+            isFocusable = true
+            accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
+        }.also {
+            diceCountView = it
+            column.addView(it)
+        }
+        diceMessageView = text("", 15f, medium, heading, 12).apply {
+            accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_ASSERTIVE
+            visibility = View.GONE
+        }.also(column::addView)
+        listOf(listOf(1, 2, 3), listOf(4, 5, 6)).forEach { faces ->
+            val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+            faces.forEach { face ->
+                val key = button(face.toString(), false) {
+                    mutate {
+                        diceMessage = null
+                        session.appendDice(face)
+                        updateDiceEntryState()
+                    }
+                }.apply {
+                    contentDescription = "Dice face $face"
+                }.also(diceFaceControls::add)
+                row.addView(key, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginStart = dp(4); marginEnd = dp(4)
+                })
+            }
+            column.addView(row, rowParams(8))
+        }
+        diceUndoControl = button("Undo last roll", false) {
+            mutate {
+                diceMessage = null
+                session.undoDice()
+                updateDiceEntryState()
+            }
+        }.also { column.addView(it, rowParams(12)) }
+        diceFinishControl = button("Mix and show wallet backup", true) {
+            mutate {
+                diceMessage = when (session.finishDice()) {
+                    AndroidRecoverySession.DiceFinish.READY -> null
+                    AndroidRecoverySession.DiceFinish.TOO_FEW ->
+                        "Enter at least ${AndroidRecoverySession.MIN_DICE_ROLLS} physical rolls."
+                    AndroidRecoverySession.DiceFinish.BIASED -> if (session.diceCount < AndroidRecoverySession.MAX_DICE_ROLLS) {
+                        "One face appears too often. Add more physical rolls, then check again."
+                    } else {
+                        "The 256-roll sequence is still too uneven. Cancel and restart with new rolls."
+                    }
+                }
+                page = 0
+                if (session.phase == AndroidRecoverySession.Phase.DICE_ENTRY) {
+                    updateDiceEntryState()
+                } else {
+                    render()
+                    scroll.scrollTo(0, 0)
+                    requestAccessibilityFocus(revealHeading, session.phase)
+                }
+            }
+        }.also { column.addView(it, rowParams(20)) }
+        column.addView(text(
+            "This check rejects only an obvious imbalance. It does not certify that the rolls are random.",
+            14f, regular, secondary, 16,
+        ))
+        updateDiceEntryState()
+    }
+
+    private fun updateDiceEntryState() {
+        if (closed || session.phase != AndroidRecoverySession.Phase.DICE_ENTRY) return
+        diceCountView?.text = "${session.diceCount} of at least ${AndroidRecoverySession.MIN_DICE_ROLLS} rolls"
+        diceMessageView?.apply {
+            text = diceMessage.orEmpty()
+            visibility = if (diceMessage == null) View.GONE else View.VISIBLE
+        }
+        val restartRequired = session.diceRestartRequired
+        diceFaceControls.forEach { control ->
+            control.isEnabled = !restartRequired && session.diceCount < AndroidRecoverySession.MAX_DICE_ROLLS
+            control.alpha = if (control.isEnabled) 1f else 0.45f
+        }
+        diceUndoControl?.apply {
+            isEnabled = !restartRequired && session.diceCount > 0
+            alpha = if (isEnabled) 1f else 0.45f
+        }
+        diceFinishControl?.apply {
+            isEnabled = !restartRequired && session.diceCount >= AndroidRecoverySession.MIN_DICE_ROLLS
+            alpha = if (isEnabled) 1f else 0.45f
         }
     }
 
@@ -376,6 +518,11 @@ internal class AndroidRecoveryOverlay(
         primary = null
         revealHeading = null
         revealRange = null
+        diceCountView = null
+        diceMessageView = null
+        diceFaceControls.clear()
+        diceUndoControl = null
+        diceFinishControl = null
         reviewHeading = null
         reviewWords.clear()
     }
@@ -452,7 +599,9 @@ internal class AndroidRecoveryOverlay(
             super.onInitializeAccessibilityNodeInfo(info)
             val index = runCatching { session.wordIndex(position) }.getOrNull() ?: return
             val word = session.dictionary[index]
-            info.contentDescription = if (isClickable) {
+            info.contentDescription = if (session.phase == AndroidRecoverySession.Phase.DICE_BASE) {
+                "Recomputation base word ${position + 1}, $word"
+            } else if (isClickable) {
                 "Recovery word ${position + 1}, $word. Double tap to edit"
             } else "Recovery word ${position + 1}, $word"
             info.text = word

@@ -439,8 +439,79 @@ internal class E2EPairingBoundaryDiagnostic {
             .put("instrumentationFailureStage", instrumentationStage.substringBefore(" / expected=").take(160))
 }
 
+/**
+ * Test-source-only relay for one unfunded, randomly generated dice wallet.
+ * It retains only native word indices in this isolated app process so the UI
+ * can answer the backup challenge and later re-enter the same words. Nothing
+ * is returned through a channel, logged, serialized, captured or persisted.
+ */
+internal class E2EDirectDiceWordRelay {
+    private var words: ByteArray? = null
+    private var dictionary: List<String>? = null
+    var nativeDiceCreates = 0
+        private set
+    var nativeWordPackets = 0
+        private set
+    var matchingRestores = 0
+        private set
+
+    fun wrap(direct: RecoveryNative): RecoveryNative = object : RecoveryNative by direct {
+        override fun dictionary(): ByteArray = direct.dictionary().also(::captureDictionary)
+
+        override fun createDice(): ByteArray = direct.createDice().also { packet ->
+            if (isSuccessPacket(packet, 32)) nativeDiceCreates++
+        }
+
+        override fun words(token: ByteArray): ByteArray = direct.words(token).also { packet ->
+            if (!isSuccessPacket(packet, 48)) return@also
+            val captured = packet.copyOfRange(4, packet.size)
+            words?.fill(0)
+            words = captured
+            nativeWordPackets++
+        }
+
+        override fun restore(indices: ByteArray): ByteArray {
+            val retained = words ?: error("Dice recovery words are unavailable")
+            check(indices.contentEquals(retained))
+            return direct.restore(indices).also { packet ->
+                if (isSuccessPacket(packet, 32)) matchingRestores++
+            }
+        }
+    }
+
+    fun withWordAt(position: Int, action: (String) -> Unit) {
+        val retained = words ?: error("Dice recovery words are unavailable")
+        val publicDictionary = dictionary ?: error("Dictionary is unavailable")
+        check(position in 0 until 24 && retained.size == 48)
+        val offset = position * 2
+        val index = ((retained[offset].toInt() and 255) shl 8) or (retained[offset + 1].toInt() and 255)
+        check(index in publicDictionary.indices)
+        action(publicDictionary[index])
+    }
+
+    fun hasWords(): Boolean = words?.size == 48
+
+    fun clear() {
+        words?.fill(0)
+        words = null
+    }
+
+    private fun captureDictionary(packet: ByteArray) {
+        if (dictionary != null || packet.size !in 5..(4 + 20 * 1024) || ByteBuffer.wrap(packet).int != 0) return
+        val publicWords = packet.copyOfRange(4, packet.size).toString(Charsets.US_ASCII)
+            .trimEnd('\n').split('\n')
+        check(publicWords.size == 2048)
+        dictionary = publicWords
+    }
+
+    private fun isSuccessPacket(packet: ByteArray, expected: Int): Boolean =
+        packet.size == 4 + expected && ByteBuffer.wrap(packet).int == 0
+}
+
 class E2EMainActivity : MainActivity() {
     internal val creationMode by lazy { intent.getBooleanExtra("sealCreationMode", false) }
+    internal val directDiceLane by lazy { intent.getBooleanExtra("sealDirectDiceLane", false) }
+    private val directDiceRelay = E2EDirectDiceWordRelay()
     internal val creationModeLaunches = AtomicInteger()
     internal val nativePublicDraftRestores = AtomicInteger()
     internal val nativeProductionCreates = AtomicInteger()
@@ -476,6 +547,7 @@ class E2EMainActivity : MainActivity() {
     private var appFaultRetiredCamera: Pair<CameraAdmission, String>? = null
     private var appFaultReplacementCamera: CameraAdmission? = null
     private val appFaultPauseReplacementFrames = AtomicBoolean()
+    @Volatile internal var recoveryNativeOverride: RecoveryNative? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         appFaultScenario
@@ -486,8 +558,15 @@ class E2EMainActivity : MainActivity() {
         super.onCreate(savedInstanceState)
     }
 
+    override fun onDestroy() {
+        directDiceRelay.clear()
+        super.onDestroy()
+    }
+
     internal override fun createRecoveryNative(resetIfOwned: () -> Boolean): RecoveryNative {
+        recoveryNativeOverride?.let { return it }
         val direct = DirectRecoveryNative(resetIfOwned)
+        if (directDiceLane) return directDiceRelay.wrap(direct)
         if (!creationMode) return direct
         return object : RecoveryNative by direct {
             override fun create(): ByteArray {
@@ -500,6 +579,45 @@ class E2EMainActivity : MainActivity() {
                 }
             }
         }
+    }
+
+    internal fun answerDirectDiceConfirmation(): Int {
+        check(directDiceLane && directDiceRelay.hasWords())
+        val title = e2eViews(window.decorView).filterIsInstance<android.widget.TextView>()
+            .map { it.text.toString() }.single { it.matches(Regex("Enter word [0-9]+")) }
+        val position = title.substringAfterLast(' ').toInt() - 1
+        directDiceRelay.withWordAt(position, ::enterDirectDiceWord)
+        return position + 1
+    }
+
+    internal fun enterDirectDiceRestoreWord(position: Int) {
+        check(directDiceLane && directDiceRelay.hasWords())
+        val title = e2eViews(window.decorView).filterIsInstance<android.widget.TextView>()
+            .map { it.text.toString() }.single { it.matches(Regex("Enter word [0-9]+ of 24")) }
+        check(title == "Enter word ${position + 1} of 24")
+        directDiceRelay.withWordAt(position, ::enterDirectDiceWord)
+    }
+
+    internal fun clearDirectDiceWords() = directDiceRelay.clear()
+    internal fun hasDirectDiceWords() = directDiceRelay.hasWords()
+    internal fun directDiceCounters() = intArrayOf(
+        directDiceRelay.nativeDiceCreates,
+        directDiceRelay.nativeWordPackets,
+        directDiceRelay.matchingRestores,
+    )
+
+    private fun enterDirectDiceWord(word: String) {
+        word.forEach { letter -> check(e2eClickable(letter.toString()).performClick()) }
+        check(e2eClickable(word).performClick())
+    }
+
+    private fun e2eClickable(label: String): android.view.View = e2eViews(window.decorView).single {
+        it.isClickable && it.isEnabled && it is android.widget.TextView && it.text.toString() == label
+    }
+
+    private fun e2eViews(root: android.view.View): Sequence<android.view.View> = sequence {
+        yield(root)
+        if (root is android.view.ViewGroup) repeat(root.childCount) { yieldAll(e2eViews(root.getChildAt(it))) }
     }
     internal override fun createQrCameraViewFactory(
         messenger: io.flutter.plugin.common.BinaryMessenger,
@@ -1021,6 +1139,13 @@ class E2EMainActivity : MainActivity() {
     internal fun beginCreate() {
         recoveryResult = null
         presentRecovery(AndroidRecoverySession.Mode.CREATE, AndroidVaultProfile.STRONGBOX) { recoveryResult = it }
+    }
+
+    internal fun beginCreateDice() {
+        recoveryResult = null
+        presentRecovery(AndroidRecoverySession.Mode.CREATE_DICE, AndroidVaultProfile.STRONGBOX) {
+            recoveryResult = it
+        }
     }
 
     internal fun setSigningFaultStage(stage: E2EProtectedStage) {

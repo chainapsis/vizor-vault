@@ -7,13 +7,15 @@ class RecoveryLaunchTest {
     private val request = mapOf("version" to 1, "mode" to "restore", "profile" to "android-strongbox")
 
     @Test fun onlyExactVersionModeAndAndroidProfilesLaunch() {
-        for (mode in listOf("create", "restore")) for (profile in AndroidVaultProfile.entries) {
+        for (mode in listOf("create", "createDice", "restore")) for (profile in AndroidVaultProfile.entries) {
             val parsed = RecoveryLaunch.parse(request + mapOf("mode" to mode, "profile" to profile.wireId))!!
-            assertEquals(mode.uppercase(), parsed.mode.name)
+            val expected = if (mode == "createDice") "CREATE_DICE" else mode.uppercase()
+            assertEquals(expected, parsed.mode.name)
             assertEquals(profile, parsed.profile)
+            assertEquals(mode != "restore", RecoveryLaunch.isCreation(parsed.mode))
         }
         for (invalid in listOf(null, byteArrayOf(), emptyMap<String, Any>(), request + ("version" to true),
-            request + ("version" to 1.0), request + ("version" to 2), request - "mode", request + ("mode" to "reveal"),
+            request + ("version" to 1.0), request + ("version" to 2), request - "mode", request + ("mode" to "dice"),
             request + ("profile" to "ios-keychain-user-presence"), request + ("profile" to "software"),
             request + ("words" to byteArrayOf()))) assertNull(RecoveryLaunch.parse(invalid))
     }

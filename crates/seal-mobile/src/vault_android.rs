@@ -1113,6 +1113,74 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultCreate<'local>
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultCreateDice<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        lease_packet(&env, seal_vault_create_dice())
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultDiceBaseWords<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    token: JByteArray<'local>,
+) -> jbyteArray {
+    token_buffer(&env, &token, |token| seal_vault_dice_base_words(token))
+}
+
+fn dice_count_result(result: SealDiceMutationResult) -> SealNativeFinishResult {
+    if result.status == SealNativeStatus::Ok {
+        SealNativeFinishResult {
+            status: result.status,
+            response: into_buffer(result.count.to_be_bytes().to_vec()),
+        }
+    } else {
+        SealNativeFinishResult::failure(result.status)
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultDiceAppend<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    token: JByteArray<'local>,
+    face: jint,
+) -> jbyteArray {
+    token_buffer(&env, &token, |token| {
+        dice_count_result(seal_vault_dice_append(token, face as u32))
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultDiceUndo<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    token: JByteArray<'local>,
+) -> jbyteArray {
+    token_buffer(&env, &token, |token| {
+        dice_count_result(seal_vault_dice_undo(token))
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultDiceFinish<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    token: JByteArray<'local>,
+) -> jint {
+    catch_unwind(AssertUnwindSafe(|| {
+        native_token(&env, &token)
+            .map(|token| seal_vault_dice_finish(token))
+            .unwrap_or_else(|status| status)
+    }))
+    .unwrap_or(SealNativeStatus::Internal) as jint
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultRestore<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,

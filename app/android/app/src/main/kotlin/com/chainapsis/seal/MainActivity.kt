@@ -962,7 +962,7 @@ open class MainActivity : FlutterActivity() {
                                         else -> presentRecovery(launch.mode, launch.profile) { completion ->
                                             val value = RecoveryLaunch.completed(completion)
                                             if (value != null) {
-                                                val origin = if (launch.mode == AndroidRecoverySession.Mode.CREATE) {
+                                                val origin = if (RecoveryLaunch.isCreation(launch.mode)) {
                                                     VaultSetupOrigin.CREATED
                                                 } else VaultSetupOrigin.RESTORED
                                                 val bound = runCatching {

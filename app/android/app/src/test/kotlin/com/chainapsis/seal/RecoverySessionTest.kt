@@ -15,6 +15,12 @@ internal class SyntheticRecoveryNative : RecoveryNative {
     val tokenReferences = mutableListOf<ByteArray>()
     var owned = false
     var creates = 0
+    var diceCreates = 0
+    var diceRolls = 0
+    var diceAppendCalls = 0
+    var diceUndoCalls = 0
+    var diceFinishStatus = 0
+    var diceAppendStatus = 0
     var restores = 0
     var challenges = 0
     var aborts = 0
@@ -34,6 +40,32 @@ internal class SyntheticRecoveryNative : RecoveryNative {
         creates++
         owned = true
         return packet(ByteArray(tokenBytes) { 7 })
+    }
+    override fun createDice(): ByteArray {
+        diceCreates++
+        owned = true
+        return packet(ByteArray(tokenBytes) { 11 })
+    }
+    override fun diceBaseWords(token: ByteArray): ByteArray {
+        tokenReferences.add(token)
+        return packet(ByteBuffer.allocate(48).apply { repeat(24) { putShort(wordValue.toShort()) } }.array())
+    }
+    override fun diceAppend(token: ByteArray, face: Int): ByteArray {
+        tokenReferences.add(token)
+        diceAppendCalls++
+        if (diceAppendStatus != 0) return packet(byteArrayOf(), diceAppendStatus)
+        diceRolls++
+        return packet(byteArrayOf((diceRolls ushr 8).toByte(), diceRolls.toByte()))
+    }
+    override fun diceUndo(token: ByteArray): ByteArray {
+        tokenReferences.add(token)
+        diceUndoCalls++
+        diceRolls = maxOf(0, diceRolls - 1)
+        return packet(byteArrayOf((diceRolls ushr 8).toByte(), diceRolls.toByte()))
+    }
+    override fun diceFinish(token: ByteArray): Int {
+        tokenReferences.add(token)
+        return diceFinishStatus
     }
     override fun restore(indices: ByteArray): ByteArray {
         restores++
@@ -99,6 +131,121 @@ class RecoverySessionTest {
         assertEquals(1, f.native.aborts)
         assertTrue(f.native.tokenReferences.all { bytes -> bytes.all { it == 0.toByte() } })
         assertTrue(f.native.packets.all { bytes -> bytes.all { it == 0.toByte() } })
+    }
+
+    @Test fun diceCreationKeepsOneTokenAndDeadlineAcrossBaseRollsAndBackup() {
+        val f = Fixture(AndroidRecoverySession.Mode.CREATE_DICE)
+        assertEquals(AndroidRecoverySession.Phase.DICE_BASE, f.session.phase)
+        assertEquals(24, f.session.selectedCount)
+        assertEquals(0, f.session.wordIndex(23))
+        val deadline = f.session.deadline
+        f.session.finishDiceBasePreview()
+        assertEquals(AndroidRecoverySession.Phase.DICE_ENTRY, f.session.phase)
+        assertEquals(0, f.session.selectedCount)
+        assertNull(f.session.wordIndex(0))
+        repeat(50) { index -> assertTrue(f.session.appendDice(index % 6 + 1)) }
+        assertEquals(50, f.session.diceCount)
+        assertEquals(AndroidRecoverySession.DiceFinish.READY, f.session.finishDice())
+        assertEquals(AndroidRecoverySession.Phase.REVEALING, f.session.phase)
+        assertEquals(24, f.session.selectedCount)
+        assertEquals(0, f.session.diceCount)
+        assertEquals(deadline, f.session.deadline)
+        assertEquals(1, f.native.diceCreates)
+        assertEquals(0, f.native.creates)
+        assertTrue(f.native.tokenReferences.all { it === f.native.tokenReferences.first() })
+        f.session.close()
+        assertEquals(1, f.native.aborts)
+        assertTrue(f.native.tokenReferences.all { bytes -> bytes.all { it == 0.toByte() } })
+    }
+
+    @Test fun shortAndBiasedFinishKeepTheExactDiceDraftEditable() {
+        val f = Fixture(AndroidRecoverySession.Mode.CREATE_DICE)
+        f.session.finishDiceBasePreview()
+        repeat(49) { f.session.appendDice(it % 6 + 1) }
+        f.native.diceFinishStatus = 17
+        assertEquals(AndroidRecoverySession.DiceFinish.TOO_FEW, f.session.finishDice())
+        assertEquals(AndroidRecoverySession.Phase.DICE_ENTRY, f.session.phase)
+        assertEquals(49, f.session.diceCount)
+        f.session.appendDice(2)
+        f.native.diceFinishStatus = 18
+        assertEquals(AndroidRecoverySession.DiceFinish.BIASED, f.session.finishDice())
+        assertEquals(AndroidRecoverySession.Phase.DICE_ENTRY, f.session.phase)
+        assertEquals(50, f.session.diceCount)
+        f.native.diceFinishStatus = 0
+        assertEquals(AndroidRecoverySession.DiceFinish.READY, f.session.finishDice())
+        f.session.close()
+    }
+
+    @Test fun diceUndoAndLimitUseOnlyAuthoritativeNativeCount() {
+        val f = Fixture(AndroidRecoverySession.Mode.CREATE_DICE)
+        f.session.finishDiceBasePreview()
+        assertTrue(f.session.appendDice(6))
+        assertEquals(1, f.session.diceCount)
+        assertTrue(f.session.undoDice())
+        assertEquals(0, f.session.diceCount)
+        f.native.diceAppendStatus = 13
+        assertFalse(f.session.appendDice(1))
+        assertEquals(0, f.session.diceCount)
+        assertEquals(AndroidRecoverySession.Phase.DICE_ENTRY, f.session.phase)
+        assertCode(VaultFailureCode.CORRUPT) { f.session.appendDice(0) }
+        f.session.close()
+    }
+
+    @Test fun diceErrorOrStaleCountNeverOverwritesTheLastAuthoritativeCount() {
+        val stale = Fixture(AndroidRecoverySession.Mode.CREATE_DICE)
+        stale.session.finishDiceBasePreview()
+        stale.session.appendDice(1)
+        stale.native.diceAppendStatus = 2
+        assertCode(VaultFailureCode.NATIVE) { stale.session.appendDice(2) }
+        assertEquals(1, stale.session.diceCount)
+        assertEquals(AndroidRecoverySession.Phase.DICE_ENTRY, stale.session.phase)
+        stale.session.close()
+
+        val discontinuous = Fixture(AndroidRecoverySession.Mode.CREATE_DICE)
+        discontinuous.session.finishDiceBasePreview()
+        discontinuous.native.diceRolls = 4
+        assertCode(VaultFailureCode.NATIVE) { discontinuous.session.appendDice(1) }
+        assertEquals(0, discontinuous.session.diceCount)
+        assertEquals(AndroidRecoverySession.Phase.DICE_ENTRY, discontinuous.session.phase)
+        discontinuous.session.close()
+    }
+
+    @Test fun biasedMaximumCannotAcceptAnotherRollAndRequiresCancellation() {
+        val f = Fixture(AndroidRecoverySession.Mode.CREATE_DICE)
+        f.session.finishDiceBasePreview()
+        repeat(AndroidRecoverySession.MAX_DICE_ROLLS) { f.session.appendDice(it % 6 + 1) }
+        f.native.diceFinishStatus = 18
+        assertEquals(AndroidRecoverySession.DiceFinish.BIASED, f.session.finishDice())
+        assertEquals(AndroidRecoverySession.MAX_DICE_ROLLS, f.session.diceCount)
+        assertTrue(f.session.diceRestartRequired)
+        val appendCalls = f.native.diceAppendCalls
+        f.native.diceAppendStatus = 13
+        assertFalse(f.session.appendDice(1))
+        assertFalse(f.session.undoDice())
+        assertEquals(appendCalls, f.native.diceAppendCalls)
+        assertEquals(0, f.native.diceUndoCalls)
+        assertEquals(AndroidRecoverySession.MAX_DICE_ROLLS, f.session.diceCount)
+        f.session.close()
+        assertEquals(AndroidRecoverySession.Phase.CLOSED, f.session.phase)
+        assertFalse(f.native.owned)
+    }
+
+    @Test fun diceExactDeadlineClosesAndWipesBaseOrCountWithoutRenewal() {
+        val base = Fixture(AndroidRecoverySession.Mode.CREATE_DICE)
+        base.clock = base.session.deadline
+        assertCode(VaultFailureCode.EXPIRED) { base.session.finishDiceBasePreview() }
+        assertEquals(AndroidRecoverySession.Phase.CLOSED, base.session.phase)
+        assertEquals(0, base.session.selectedCount)
+        assertEquals(1, base.native.aborts)
+
+        val rolls = Fixture(AndroidRecoverySession.Mode.CREATE_DICE)
+        rolls.session.finishDiceBasePreview()
+        rolls.session.appendDice(1)
+        rolls.clock = rolls.session.deadline
+        assertCode(VaultFailureCode.EXPIRED) { rolls.session.undoDice() }
+        assertEquals(AndroidRecoverySession.Phase.CLOSED, rolls.session.phase)
+        assertEquals(0, rolls.session.diceCount)
+        assertEquals(1, rolls.native.aborts)
     }
 
     @Test fun restoreUsesExactIndicesThenClearsPhraseBeforeConfirmation() {

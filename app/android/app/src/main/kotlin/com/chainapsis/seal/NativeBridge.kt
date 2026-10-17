@@ -44,6 +44,15 @@ internal object NativeBridge {
     external fun spendAbort(lease: ByteArray): Int
     external fun vaultDictionary(): ByteArray
     external fun vaultCreate(): ByteArray
+    external fun vaultCreateDice(): ByteArray
+    external fun vaultDiceBaseWords(token: ByteArray): ByteArray
+    // Success is status u32 BE plus authoritative count u16 BE. An error is
+    // status only and must never overwrite the Kotlin count.
+    external fun vaultDiceAppend(token: ByteArray, face: Int): ByteArray
+    external fun vaultDiceUndo(token: ByteArray): ByteArray
+    // 0 success, 17 too few rolls, 18 biased. The latter two keep the same
+    // native draft live under its original deadline.
+    external fun vaultDiceFinish(token: ByteArray): Int
     external fun vaultRestore(words: ByteArray): ByteArray
     external fun vaultWords(token: ByteArray): ByteArray
     external fun vaultChallenge(token: ByteArray): ByteArray
