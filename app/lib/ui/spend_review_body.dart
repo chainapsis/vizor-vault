@@ -26,6 +26,11 @@ class SpendReviewBody extends StatelessWidget {
   Widget build(BuildContext context) {
     final payments = review.payments;
     final migrationOutput = review.orchardToIronwoodOutput;
+    final activePoolBalances = review.poolBalances
+        .where((balance) => balance.inputZat != 0 || balance.outputZat != 0)
+        .toList(growable: false);
+    final showsCrossPoolAmounts =
+        activePoolBalances.where((balance) => balance.netZat != 0).length > 1;
     // Keep review facts separate when a scrolling ancestor accepts annotations.
     // Native accessibility must not receive one combined payment/change label.
     return Semantics(
@@ -138,28 +143,24 @@ class SpendReviewBody extends StatelessWidget {
                 value:
                     '${accountName.signingLabel} · ${_networkLabel(review.network)}',
               ),
-              if (review.poolBalances
-                      .where(
-                        (balance) =>
-                            balance.inputZat != 0 || balance.outputZat != 0,
-                      )
-                      .length >
-                  1) ...[
+              if (activePoolBalances.length > 1) ...[
                 _Fact(
                   label: 'Input pools',
-                  value: review.poolBalances
+                  value: activePoolBalances
                       .where((balance) => balance.inputZat != 0)
                       .map((balance) => _poolLabel(balance.pool))
                       .join(', '),
                 ),
                 _Fact(
                   label: 'Output pools',
-                  value: review.poolBalances
+                  value: activePoolBalances
                       .where((balance) => balance.outputZat != 0)
                       .map((balance) => _poolLabel(balance.pool))
                       .join(', '),
                 ),
               ],
+              if (showsCrossPoolAmounts)
+                const Text('Cross-pool amounts are public.'),
             ],
           ),
           const SizedBox(height: 24),
@@ -185,17 +186,20 @@ class SpendReviewBody extends StatelessWidget {
                 title: const Text('How this is funded'),
                 children: [
                   Text(_requiredInputCount(review)),
-                  for (final balance in review.poolBalances)
-                    if (balance.inputZat != 0 || balance.outputZat != 0) ...[
-                      _Amount(
-                        label: '${_poolLabel(balance.pool)} inputs',
-                        amount: balance.inputZat,
-                      ),
-                      _Amount(
-                        label: '${_poolLabel(balance.pool)} outputs',
-                        amount: balance.outputZat,
-                      ),
-                    ],
+                  for (final balance in activePoolBalances) ...[
+                    _Amount(
+                      label: '${_poolLabel(balance.pool)} inputs',
+                      amount: balance.inputZat,
+                    ),
+                    _Amount(
+                      label: '${_poolLabel(balance.pool)} outputs',
+                      amount: balance.outputZat,
+                    ),
+                    _PoolNet(balance: balance),
+                  ],
+                  const Text(
+                    'Pool net is inputs minus outputs. The sum of pool nets equals the verified Tx fee.',
+                  ),
                 ],
               ),
             ],
@@ -316,6 +320,31 @@ class _Fact extends StatelessWidget {
       children: [Text(label), Text(value)],
     ),
   );
+}
+
+class _PoolNet extends StatelessWidget {
+  const _PoolNet({required this.balance});
+
+  final SpendPoolBalance balance;
+
+  @override
+  Widget build(BuildContext context) {
+    final net = balance.netZat;
+    final label = switch (net.sign) {
+      1 => '${_poolLabel(balance.pool)} net out',
+      -1 => '${_poolLabel(balance.pool)} net in',
+      _ => '${_poolLabel(balance.pool)} net',
+    };
+    final sign = switch (net.sign) {
+      1 => '+',
+      -1 => '−',
+      _ => '',
+    };
+    return _Fact(
+      label: label,
+      value: '$sign${formatReviewZecAmount(net.abs())} ZEC',
+    );
+  }
 }
 
 class _Section extends StatelessWidget {

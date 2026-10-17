@@ -369,6 +369,51 @@ void main() {
     expect(find.text('2 inputs'), findsNothing);
   });
 
+  testWidgets('mixed pools disclose public movement and signed pool nets', (
+    tester,
+  ) async {
+    await tester.pumpWidget(frame(spendReviewFixture('mixed-pools')));
+    expect(find.text('Cross-pool amounts are public.'), findsOneWidget);
+    await tester.ensureVisible(find.text('How this is funded'));
+    await tester.tap(find.text('How this is funded'));
+    await tester.pumpAndSettle();
+    expect(find.text('Orchard net out'), findsOneWidget);
+    expect(find.text('+0.0011 ZEC'), findsOneWidget);
+    expect(find.text('Ironwood net in'), findsOneWidget);
+    expect(find.text('−0.001 ZEC'), findsOneWidget);
+    expect(
+      find.text(
+        'Pool net is inputs minus outputs. The sum of pool nets equals the verified Tx fee.',
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('pool movement presents both verified pool directions', (
+    tester,
+  ) async {
+    await tester.pumpWidget(frame(spendReviewFixture('pool-movement')));
+    expect(find.text('Cross-pool amounts are public.'), findsOneWidget);
+    await tester.ensureVisible(find.text('How this is funded'));
+    await tester.tap(find.text('How this is funded'));
+    await tester.pumpAndSettle();
+    expect(find.text('Orchard net out'), findsOneWidget);
+    expect(find.text('+0.01 ZEC'), findsOneWidget);
+    expect(find.text('Ironwood net in'), findsOneWidget);
+    expect(find.text('−0.0099 ZEC'), findsOneWidget);
+  });
+
+  testWidgets('ordinary review keeps one-pool funding concise', (tester) async {
+    await tester.pumpWidget(frame(spendReviewFixture('ordinary')));
+    expect(find.text('Cross-pool amounts are public.'), findsNothing);
+    await tester.ensureVisible(find.text('How this is funded'));
+    await tester.tap(find.text('How this is funded'));
+    await tester.pumpAndSettle();
+    expect(find.text('Ironwood net out'), findsOneWidget);
+    expect(find.text('+0.0001 ZEC'), findsOneWidget);
+    expect(find.textContaining('Orchard net'), findsNothing);
+  });
+
   testWidgets('transparent output has no message and shows its public pool', (
     tester,
   ) async {
@@ -555,6 +600,39 @@ void main() {
             'numericDock': false,
           },
         );
+        if (scenario == 'mixed-pools' || scenario == 'pool-movement') {
+          final warning = find.text('Cross-pool amounts are public.');
+          await tester.ensureVisible(warning);
+          await tester.pumpAndSettle();
+          await captureDesignSurface(
+            tester,
+            boundaryKey: boundary,
+            scenario: 'core-spend-$scenario-cross-pool',
+            viewport: viewport,
+            primaryControls: ['Slide to sign', 'Cancel request'],
+            evidence: {
+              'presentationOnly': true,
+              'crossPoolWarningVisible': true,
+            },
+          );
+          final funding = find.text('How this is funded');
+          await tester.ensureVisible(funding);
+          await tester.tap(funding);
+          await tester.pumpAndSettle();
+          await tester.ensureVisible(find.text('Ironwood net in'));
+          await tester.pumpAndSettle();
+          await captureDesignSurface(
+            tester,
+            boundaryKey: boundary,
+            scenario: 'core-spend-$scenario-funding',
+            viewport: viewport,
+            primaryControls: ['Slide to sign', 'Cancel request'],
+            evidence: {
+              'presentationOnly': true,
+              'poolNetsExpanded': true,
+            },
+          );
+        }
         if (scenario == 'multiple-change') {
           for (var index = 1; index <= 2; index++) {
             final heading = find.text('Change $index of 2');
