@@ -469,8 +469,7 @@ pub fn preflight_context_spend_v2(
 }
 
 fn preflight_spend_bytes(policy: SpendPolicyV2, bytes: &[u8]) -> Result<(), SpendError> {
-    bounded::preflight(bytes, policy.max_signer_pczt_bytes)
-        .map_err(|e| SpendError::ResourceBytes(e.to_string()))?;
+    bounded::preflight(bytes, policy.max_signer_pczt_bytes).map_err(spend_preflight_error)?;
     let pczt = Pczt::parse(bytes).map_err(|e| SpendError::Parse(format!("{e:?}")))?;
     validate_global(policy, &pczt)?;
     validate_shape_limits(policy, &pczt, &SpendScopeV2::Single)?;
@@ -490,6 +489,14 @@ fn preflight_spend_bytes(policy: SpendPolicyV2, bytes: &[u8]) -> Result<(), Spen
         return Err(SpendError::ResourceActions);
     }
     Ok(())
+}
+
+fn spend_preflight_error(error: crate::Error) -> SpendError {
+    match error {
+        crate::Error::PcztTooLarge => SpendError::ResourceBytes(error.to_string()),
+        crate::Error::CollectionTooLarge => SpendError::ResourceCollections,
+        _ => SpendError::Parse(error.to_string()),
+    }
 }
 
 impl ValidatedSpendV2 {
@@ -687,7 +694,7 @@ fn validate_spend_request<R: SpendRequestView>(
     }
     request.validate_digest()?;
     bounded::preflight(request.pczt(), policy.max_signer_pczt_bytes)
-        .map_err(|e| SpendError::ResourceBytes(e.to_string()))?;
+        .map_err(spend_preflight_error)?;
 
     let mut pczt = Pczt::parse(request.pczt()).map_err(|e| SpendError::Parse(format!("{e:?}")))?;
     if request.review_context_commitment().is_none()
@@ -1956,6 +1963,8 @@ pub enum SpendError {
     InvalidPolicy(&'static str),
     #[error("signer PCZT exceeds the byte budget: {0}")]
     ResourceBytes(String),
+    #[error("signer PCZT exceeds the collection allocation budget")]
+    ResourceCollections,
     #[error("online proven PCZT exceeds the separate host allocation budget")]
     OnlineProvenResourceBytes,
     #[error("transaction exceeds the action budget")]
@@ -2054,6 +2063,26 @@ mod tests {
     use zip32::{AccountId, DiversifierIndex};
 
     const SEED: [u8; 32] = [0; 32];
+
+    #[test]
+    fn bounded_preflight_distinguishes_malformed_pczt_from_resource_limits() {
+        let policy = SpendPolicyV2::provisional(NetworkId::Testnet);
+        for bytes in [b"not a PCZT".as_slice(), b"PCZT\xff\xff\xff\xff".as_slice()] {
+            assert!(matches!(
+                preflight_spend_bytes(policy, bytes),
+                Err(SpendError::Parse(_))
+            ));
+        }
+        let oversized = vec![0; policy.max_signer_pczt_bytes + 1];
+        assert!(matches!(
+            preflight_spend_bytes(policy, &oversized),
+            Err(SpendError::ResourceBytes(_))
+        ));
+        assert_eq!(
+            spend_preflight_error(crate::Error::CollectionTooLarge),
+            SpendError::ResourceCollections
+        );
+    }
 
     fn fixture_request(name: &str) -> (SigningRequest, AccountContext) {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

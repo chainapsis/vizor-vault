@@ -42,7 +42,8 @@ typedef struct SealNativeBatchBinding {
 /* Status: 0 ok, 1 invalid input, 2 invalid handle, 3 binding mismatch,
  * 4 pending, 5 expired, 6 invalid lease, 7 unavailable, 8 operation failed,
  * 9 internal, 10 response limit, 11 protected record for another network,
- * 12 network adoption required (valid testnet record, mainnet build).
+ * 12 network adoption required (valid testnet record, mainnet build),
+ * 13 scan/preflight resource limit (the matched scan owner is discarded).
  * 11 and 12 describe a valid record and never mean corrupt custody.
  * Failure outputs are empty/zero. */
 typedef struct SealNativeLeaseResult {

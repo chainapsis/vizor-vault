@@ -4,6 +4,8 @@
 //! input can therefore claim a very large `Vec` length. This wrapper checks
 //! every sequence/map hint before the derived PCZT deserializer allocates.
 
+use std::cell::Cell;
+
 use serde::de::{
     self, Deserialize, DeserializeSeed, Deserializer, EnumAccess, MapAccess, SeqAccess,
     VariantAccess, Visitor,
@@ -25,14 +27,18 @@ pub(crate) fn preflight(bytes: &[u8], max_bytes: usize) -> Result<(), Error> {
     }
     let version = u32::from_le_bytes(bytes[4..8].try_into().expect("header length checked"));
     let mut deserializer = postcard::Deserializer::from_bytes(&bytes[HEADER_LEN..]);
-    let limited = Limited::new(&mut deserializer);
+    // Postcard collapses every custom deserialization failure into one variant.
+    // Track only limits raised by this wrapper so upstream validation failures
+    // cannot be mistaken for allocation bounds.
+    let limit_exceeded = Cell::new(false);
+    let limited = Limited::new(&mut deserializer, &limit_exceeded);
     match version {
         1 => pczt::v1::Pczt::deserialize(limited)
             .map(|_| ())
-            .map_err(map_preflight_error)?,
+            .map_err(|error| map_preflight_error(error, limit_exceeded.get()))?,
         2 => pczt::v2::Pczt::deserialize(limited)
             .map(|_| ())
-            .map_err(map_preflight_error)?,
+            .map_err(|error| map_preflight_error(error, limit_exceeded.get()))?,
         _ => return Err(Error::UnsupportedPcztEncoding),
     }
     let remaining = deserializer
@@ -44,31 +50,38 @@ pub(crate) fn preflight(bytes: &[u8], max_bytes: usize) -> Result<(), Error> {
     Ok(())
 }
 
-fn map_preflight_error(error: postcard::Error) -> Error {
-    if error == postcard::Error::SerdeDeCustom {
+fn map_preflight_error(error: postcard::Error, limit_exceeded: bool) -> Error {
+    if limit_exceeded && error == postcard::Error::SerdeDeCustom {
         Error::CollectionTooLarge
     } else {
         Error::Preflight(error.to_string())
     }
 }
 
-struct Limited<D> {
+struct Limited<'limit, D> {
     inner: D,
     sequence_limit: usize,
+    limit_exceeded: &'limit Cell<bool>,
 }
 
-impl<D> Limited<D> {
-    fn new(inner: D) -> Self {
+impl<'limit, D> Limited<'limit, D> {
+    fn new(inner: D, limit_exceeded: &'limit Cell<bool>) -> Self {
         Self {
             inner,
             sequence_limit: MAX_COLLECTION_ITEMS,
+            limit_exceeded,
         }
     }
 
-    fn with_sequence_limit(inner: D, sequence_limit: usize) -> Self {
+    fn with_sequence_limit(
+        inner: D,
+        sequence_limit: usize,
+        limit_exceeded: &'limit Cell<bool>,
+    ) -> Self {
         Self {
             inner,
             sequence_limit,
+            limit_exceeded,
         }
     }
 }
@@ -80,13 +93,13 @@ macro_rules! deserialize_scalar {
             where
                 V: Visitor<'de>,
             {
-                self.inner.$name(LimitedVisitor::new(visitor))
+                self.inner.$name(LimitedVisitor::new(visitor, self.limit_exceeded))
             }
         )*
     };
 }
 
-impl<'de, D> Deserializer<'de> for Limited<D>
+impl<'de, 'limit, D> Deserializer<'de> for Limited<'limit, D>
 where
     D: Deserializer<'de>,
 {
@@ -126,6 +139,7 @@ where
             .deserialize_seq(LimitedVisitor::with_sequence_limit(
                 visitor,
                 self.sequence_limit,
+                self.limit_exceeded,
             ))
     }
 
@@ -133,7 +147,8 @@ where
     where
         V: Visitor<'de>,
     {
-        self.inner.deserialize_map(LimitedVisitor::new(visitor))
+        self.inner
+            .deserialize_map(LimitedVisitor::new(visitor, self.limit_exceeded))
     }
 
     fn deserialize_unit_struct<V>(
@@ -145,7 +160,7 @@ where
         V: Visitor<'de>,
     {
         self.inner
-            .deserialize_unit_struct(name, LimitedVisitor::new(visitor))
+            .deserialize_unit_struct(name, LimitedVisitor::new(visitor, self.limit_exceeded))
     }
 
     fn deserialize_newtype_struct<V>(
@@ -157,16 +172,16 @@ where
         V: Visitor<'de>,
     {
         self.inner
-            .deserialize_newtype_struct(name, LimitedVisitor::new(visitor))
+            .deserialize_newtype_struct(name, LimitedVisitor::new(visitor, self.limit_exceeded))
     }
 
     fn deserialize_tuple<V>(self, len: usize, visitor: V) -> Result<V::Value, Self::Error>
     where
         V: Visitor<'de>,
     {
-        check_len::<D::Error>(len)?;
+        check_len::<D::Error>(len, self.limit_exceeded)?;
         self.inner
-            .deserialize_tuple(len, LimitedVisitor::new(visitor))
+            .deserialize_tuple(len, LimitedVisitor::new(visitor, self.limit_exceeded))
     }
 
     fn deserialize_tuple_struct<V>(
@@ -178,9 +193,12 @@ where
     where
         V: Visitor<'de>,
     {
-        check_len::<D::Error>(len)?;
-        self.inner
-            .deserialize_tuple_struct(name, len, LimitedVisitor::new(visitor))
+        check_len::<D::Error>(len, self.limit_exceeded)?;
+        self.inner.deserialize_tuple_struct(
+            name,
+            len,
+            LimitedVisitor::new(visitor, self.limit_exceeded),
+        )
     }
 
     fn deserialize_struct<V>(
@@ -192,12 +210,12 @@ where
     where
         V: Visitor<'de>,
     {
-        check_len::<D::Error>(fields.len())?;
+        check_len::<D::Error>(fields.len(), self.limit_exceeded)?;
         let action_field = is_orchard_bundle(name, fields).then_some(0);
         self.inner.deserialize_struct(
             name,
             fields,
-            LimitedVisitor::with_struct_fields(visitor, fields, action_field),
+            LimitedVisitor::with_struct_fields(visitor, fields, action_field, self.limit_exceeded),
         )
     }
 
@@ -210,9 +228,12 @@ where
     where
         V: Visitor<'de>,
     {
-        check_len::<D::Error>(variants.len())?;
-        self.inner
-            .deserialize_enum(name, variants, LimitedVisitor::new(visitor))
+        check_len::<D::Error>(variants.len(), self.limit_exceeded)?;
+        self.inner.deserialize_enum(
+            name,
+            variants,
+            LimitedVisitor::new(visitor, self.limit_exceeded),
+        )
     }
 
     fn is_human_readable(&self) -> bool {
@@ -220,29 +241,36 @@ where
     }
 }
 
-struct LimitedVisitor<V> {
+struct LimitedVisitor<'limit, V> {
     inner: V,
     sequence_limit: usize,
     struct_fields: Option<&'static [&'static str]>,
     action_field: Option<usize>,
+    limit_exceeded: &'limit Cell<bool>,
 }
 
-impl<V> LimitedVisitor<V> {
-    fn new(inner: V) -> Self {
+impl<'limit, V> LimitedVisitor<'limit, V> {
+    fn new(inner: V, limit_exceeded: &'limit Cell<bool>) -> Self {
         Self {
             inner,
             sequence_limit: MAX_COLLECTION_ITEMS,
             struct_fields: None,
             action_field: None,
+            limit_exceeded,
         }
     }
 
-    fn with_sequence_limit(inner: V, sequence_limit: usize) -> Self {
+    fn with_sequence_limit(
+        inner: V,
+        sequence_limit: usize,
+        limit_exceeded: &'limit Cell<bool>,
+    ) -> Self {
         Self {
             inner,
             sequence_limit,
             struct_fields: None,
             action_field: None,
+            limit_exceeded,
         }
     }
 
@@ -250,12 +278,14 @@ impl<V> LimitedVisitor<V> {
         inner: V,
         fields: &'static [&'static str],
         action_field: Option<usize>,
+        limit_exceeded: &'limit Cell<bool>,
     ) -> Self {
         Self {
             inner,
             sequence_limit: MAX_COLLECTION_ITEMS,
             struct_fields: Some(fields),
             action_field,
+            limit_exceeded,
         }
     }
 }
@@ -273,7 +303,7 @@ macro_rules! visit_scalar {
     };
 }
 
-impl<'de, V> Visitor<'de> for LimitedVisitor<V>
+impl<'de, 'limit, V> Visitor<'de> for LimitedVisitor<'limit, V>
 where
     V: Visitor<'de>,
 {
@@ -304,7 +334,7 @@ where
     where
         E: de::Error,
     {
-        check_len::<E>(value.len())?;
+        check_len::<E>(value.len(), self.limit_exceeded)?;
         self.inner.visit_str(value)
     }
 
@@ -312,7 +342,7 @@ where
     where
         E: de::Error,
     {
-        check_len::<E>(value.len())?;
+        check_len::<E>(value.len(), self.limit_exceeded)?;
         self.inner.visit_borrowed_str(value)
     }
 
@@ -320,7 +350,7 @@ where
     where
         E: de::Error,
     {
-        check_len::<E>(value.len())?;
+        check_len::<E>(value.len(), self.limit_exceeded)?;
         self.inner.visit_string(value)
     }
 
@@ -328,7 +358,7 @@ where
     where
         E: de::Error,
     {
-        check_len::<E>(value.len())?;
+        check_len::<E>(value.len(), self.limit_exceeded)?;
         self.inner.visit_bytes(value)
     }
 
@@ -336,7 +366,7 @@ where
     where
         E: de::Error,
     {
-        check_len::<E>(value.len())?;
+        check_len::<E>(value.len(), self.limit_exceeded)?;
         self.inner.visit_borrowed_bytes(value)
     }
 
@@ -344,7 +374,7 @@ where
     where
         E: de::Error,
     {
-        check_len::<E>(value.len())?;
+        check_len::<E>(value.len(), self.limit_exceeded)?;
         self.inner.visit_byte_buf(value)
     }
 
@@ -359,7 +389,8 @@ where
     where
         D: Deserializer<'de>,
     {
-        self.inner.visit_some(Limited::new(deserializer))
+        self.inner
+            .visit_some(Limited::new(deserializer, self.limit_exceeded))
     }
 
     fn visit_unit<E>(self) -> Result<Self::Value, E>
@@ -373,7 +404,8 @@ where
     where
         D: Deserializer<'de>,
     {
-        self.inner.visit_newtype_struct(Limited::new(deserializer))
+        self.inner
+            .visit_newtype_struct(Limited::new(deserializer, self.limit_exceeded))
     }
 
     fn visit_seq<A>(self, seq: A) -> Result<Self::Value, A::Error>
@@ -381,7 +413,7 @@ where
         A: SeqAccess<'de>,
     {
         let has_size_hint = if let Some(len) = seq.size_hint() {
-            check_limit::<A::Error>(len, self.sequence_limit)?;
+            check_limit::<A::Error>(len, self.sequence_limit, self.limit_exceeded)?;
             true
         } else {
             false
@@ -393,6 +425,7 @@ where
             enforce_incrementally: !has_size_hint,
             struct_fields: self.struct_fields,
             action_field: self.action_field,
+            limit_exceeded: self.limit_exceeded,
         })
     }
 
@@ -401,11 +434,12 @@ where
         A: MapAccess<'de>,
     {
         if let Some(len) = map.size_hint() {
-            check_len::<A::Error>(len)?;
+            check_len::<A::Error>(len, self.limit_exceeded)?;
         }
         self.inner.visit_map(LimitedMap {
             inner: map,
             seen: 0,
+            limit_exceeded: self.limit_exceeded,
         })
     }
 
@@ -413,16 +447,20 @@ where
     where
         A: EnumAccess<'de>,
     {
-        self.inner.visit_enum(LimitedEnum { inner: data })
+        self.inner.visit_enum(LimitedEnum {
+            inner: data,
+            limit_exceeded: self.limit_exceeded,
+        })
     }
 }
 
-struct LimitedSeed<S> {
+struct LimitedSeed<'limit, S> {
     inner: S,
     sequence_limit: usize,
+    limit_exceeded: &'limit Cell<bool>,
 }
 
-impl<'de, S> DeserializeSeed<'de> for LimitedSeed<S>
+impl<'de, 'limit, S> DeserializeSeed<'de> for LimitedSeed<'limit, S>
 where
     S: DeserializeSeed<'de>,
 {
@@ -435,20 +473,22 @@ where
         self.inner.deserialize(Limited::with_sequence_limit(
             deserializer,
             self.sequence_limit,
+            self.limit_exceeded,
         ))
     }
 }
 
-struct LimitedSeq<A> {
+struct LimitedSeq<'limit, A> {
     inner: A,
     seen: usize,
     limit: usize,
     enforce_incrementally: bool,
     struct_fields: Option<&'static [&'static str]>,
     action_field: Option<usize>,
+    limit_exceeded: &'limit Cell<bool>,
 }
 
-impl<'de, A> SeqAccess<'de> for LimitedSeq<A>
+impl<'de, 'limit, A> SeqAccess<'de> for LimitedSeq<'limit, A>
 where
     A: SeqAccess<'de>,
 {
@@ -459,7 +499,7 @@ where
         T: DeserializeSeed<'de>,
     {
         if self.enforce_incrementally {
-            check_limit::<A::Error>(self.seen.saturating_add(1), self.limit)?;
+            check_limit::<A::Error>(self.seen.saturating_add(1), self.limit, self.limit_exceeded)?;
         }
         let sequence_limit = if self.action_field == Some(self.seen) {
             MAX_PREFLIGHT_ACTIONS
@@ -469,6 +509,7 @@ where
         let value = self.inner.next_element_seed(LimitedSeed {
             inner: seed,
             sequence_limit,
+            limit_exceeded: self.limit_exceeded,
         })?;
         if value.is_some() {
             self.seen += 1;
@@ -485,12 +526,13 @@ where
     }
 }
 
-struct LimitedMap<A> {
+struct LimitedMap<'limit, A> {
     inner: A,
     seen: usize,
+    limit_exceeded: &'limit Cell<bool>,
 }
 
-impl<'de, A> MapAccess<'de> for LimitedMap<A>
+impl<'de, 'limit, A> MapAccess<'de> for LimitedMap<'limit, A>
 where
     A: MapAccess<'de>,
 {
@@ -503,10 +545,11 @@ where
         let key = self.inner.next_key_seed(LimitedSeed {
             inner: seed,
             sequence_limit: MAX_COLLECTION_ITEMS,
+            limit_exceeded: self.limit_exceeded,
         })?;
         if key.is_some() {
             self.seen += 1;
-            check_len::<A::Error>(self.seen)?;
+            check_len::<A::Error>(self.seen, self.limit_exceeded)?;
         }
         Ok(key)
     }
@@ -518,6 +561,7 @@ where
         self.inner.next_value_seed(LimitedSeed {
             inner: seed,
             sequence_limit: MAX_COLLECTION_ITEMS,
+            limit_exceeded: self.limit_exceeded,
         })
     }
 
@@ -526,16 +570,17 @@ where
     }
 }
 
-struct LimitedEnum<A> {
+struct LimitedEnum<'limit, A> {
     inner: A,
+    limit_exceeded: &'limit Cell<bool>,
 }
 
-impl<'de, A> EnumAccess<'de> for LimitedEnum<A>
+impl<'de, 'limit, A> EnumAccess<'de> for LimitedEnum<'limit, A>
 where
     A: EnumAccess<'de>,
 {
     type Error = A::Error;
-    type Variant = LimitedVariant<A::Variant>;
+    type Variant = LimitedVariant<'limit, A::Variant>;
 
     fn variant_seed<V>(self, seed: V) -> Result<(V::Value, Self::Variant), Self::Error>
     where
@@ -544,16 +589,24 @@ where
         let (value, variant) = self.inner.variant_seed(LimitedSeed {
             inner: seed,
             sequence_limit: MAX_COLLECTION_ITEMS,
+            limit_exceeded: self.limit_exceeded,
         })?;
-        Ok((value, LimitedVariant { inner: variant }))
+        Ok((
+            value,
+            LimitedVariant {
+                inner: variant,
+                limit_exceeded: self.limit_exceeded,
+            },
+        ))
     }
 }
 
-struct LimitedVariant<A> {
+struct LimitedVariant<'limit, A> {
     inner: A,
+    limit_exceeded: &'limit Cell<bool>,
 }
 
-impl<'de, A> VariantAccess<'de> for LimitedVariant<A>
+impl<'de, 'limit, A> VariantAccess<'de> for LimitedVariant<'limit, A>
 where
     A: VariantAccess<'de>,
 {
@@ -570,6 +623,7 @@ where
         self.inner.newtype_variant_seed(LimitedSeed {
             inner: seed,
             sequence_limit: MAX_COLLECTION_ITEMS,
+            limit_exceeded: self.limit_exceeded,
         })
     }
 
@@ -577,8 +631,9 @@ where
     where
         V: Visitor<'de>,
     {
-        check_len::<A::Error>(len)?;
-        self.inner.tuple_variant(len, LimitedVisitor::new(visitor))
+        check_len::<A::Error>(len, self.limit_exceeded)?;
+        self.inner
+            .tuple_variant(len, LimitedVisitor::new(visitor, self.limit_exceeded))
     }
 
     fn struct_variant<V>(
@@ -589,18 +644,23 @@ where
     where
         V: Visitor<'de>,
     {
-        check_len::<A::Error>(fields.len())?;
+        check_len::<A::Error>(fields.len(), self.limit_exceeded)?;
         self.inner
-            .struct_variant(fields, LimitedVisitor::new(visitor))
+            .struct_variant(fields, LimitedVisitor::new(visitor, self.limit_exceeded))
     }
 }
 
-fn check_len<E: de::Error>(len: usize) -> Result<(), E> {
-    check_limit::<E>(len, MAX_COLLECTION_ITEMS)
+fn check_len<E: de::Error>(len: usize, limit_exceeded: &Cell<bool>) -> Result<(), E> {
+    check_limit::<E>(len, MAX_COLLECTION_ITEMS, limit_exceeded)
 }
 
-fn check_limit<E: de::Error>(len: usize, limit: usize) -> Result<(), E> {
+fn check_limit<E: de::Error>(
+    len: usize,
+    limit: usize,
+    limit_exceeded: &Cell<bool>,
+) -> Result<(), E> {
     if len > limit {
+        limit_exceeded.set(true);
         Err(E::custom("Seal collection limit exceeded"))
     } else {
         Ok(())
@@ -666,9 +726,11 @@ mod tests {
         let mut bytes = vec![u8::try_from(MAX_PREFLIGHT_ACTIONS + 1).expect("small limit")];
         bytes.resize(MAX_PREFLIGHT_ACTIONS + 2, 0);
         let mut deserializer = postcard::Deserializer::from_bytes(&bytes);
-        let error = Bundle::deserialize(Limited::new(&mut deserializer))
+        let limit_exceeded = Cell::new(false);
+        let error = Bundle::deserialize(Limited::new(&mut deserializer, &limit_exceeded))
             .expect_err("65 actions must exceed the allocation ceiling");
         assert_eq!(error, postcard::Error::SerdeDeCustom);
+        assert!(limit_exceeded.get());
     }
 
     #[test]
@@ -678,9 +740,11 @@ mod tests {
         let mut bytes = vec![u8::try_from(MAX_PREFLIGHT_ACTIONS).expect("small limit")];
         bytes.resize(MAX_PREFLIGHT_ACTIONS + 1, 0);
         let mut deserializer = postcard::Deserializer::from_bytes(&bytes);
-        let error = Bundle::deserialize(Limited::new(&mut deserializer))
+        let limit_exceeded = Cell::new(false);
+        let error = Bundle::deserialize(Limited::new(&mut deserializer, &limit_exceeded))
             .expect_err("elements are intentionally omitted");
         assert!(!error.to_string().contains("Seal collection limit"));
+        assert!(!limit_exceeded.get());
     }
 
     #[test]
@@ -702,9 +766,12 @@ mod tests {
             .collect::<BTreeMap<_, _>>();
         let bytes = postcard::to_allocvec(&expected).expect("serialize map");
         let mut deserializer = postcard::Deserializer::from_bytes(&bytes);
-        let actual = BTreeMap::<u16, u8>::deserialize(Limited::new(&mut deserializer))
-            .expect("the inclusive map limit must parse");
+        let limit_exceeded = Cell::new(false);
+        let actual =
+            BTreeMap::<u16, u8>::deserialize(Limited::new(&mut deserializer, &limit_exceeded))
+                .expect("the inclusive map limit must parse");
         assert_eq!(actual, expected);
+        assert!(!limit_exceeded.get());
     }
 
     #[test]
@@ -714,9 +781,35 @@ mod tests {
             .collect::<BTreeMap<_, _>>();
         let bytes = postcard::to_allocvec(&oversized).expect("serialize map");
         let mut deserializer = postcard::Deserializer::from_bytes(&bytes);
-        let error = BTreeMap::<u16, u8>::deserialize(Limited::new(&mut deserializer))
-            .expect_err("a map above the generic cap must be rejected");
+        let limit_exceeded = Cell::new(false);
+        let error =
+            BTreeMap::<u16, u8>::deserialize(Limited::new(&mut deserializer, &limit_exceeded))
+                .expect_err("a map above the generic cap must be rejected");
         assert_eq!(error, postcard::Error::SerdeDeCustom);
+        assert!(limit_exceeded.get());
+        assert!(matches!(
+            map_preflight_error(error, limit_exceeded.get()),
+            Error::CollectionTooLarge
+        ));
+    }
+
+    #[test]
+    fn upstream_custom_deserialization_error_is_not_a_collection_limit() {
+        let bytes = postcard::to_allocvec(&vec![1u8, 0]).expect("serialize malformed memo");
+        let mut deserializer = postcard::Deserializer::from_bytes(&bytes);
+        let limit_exceeded = Cell::new(false);
+        let error = pczt::orchard::MemoPlaintext::deserialize(Limited::new(
+            &mut deserializer,
+            &limit_exceeded,
+        ))
+        .expect_err("a memo plaintext with a trailing zero is noncanonical");
+
+        assert_eq!(error, postcard::Error::SerdeDeCustom);
+        assert!(!limit_exceeded.get());
+        assert!(matches!(
+            map_preflight_error(error, limit_exceeded.get()),
+            Error::Preflight(_)
+        ));
     }
 
     #[test]

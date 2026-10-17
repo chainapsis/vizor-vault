@@ -150,6 +150,8 @@ pub enum SealNativeStatus {
     /// A valid testnet record under a mainnet build: only the separate
     /// bounded adoption intent may use it, never a normal operation.
     AdoptionRequired = 12,
+    /// A scan or keyless preflight exceeded a supported resource bound.
+    ResourceLimit = 13,
 }
 
 #[repr(C)]

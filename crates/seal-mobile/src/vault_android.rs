@@ -226,15 +226,11 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_spendScanFrame<'loc
             return ptr::null_mut();
         };
         if length <= 0 || length as usize > seal_protocol::MAX_UR_FRAGMENT_BYTES {
-            return spend_scan_packet(
-                &env,
-                SealSpendScanResult {
-                    status: SealNativeStatus::InvalidInput,
-                    handle: SealNativeToken { bytes: [0; 32] },
-                    unique_fragments: 0,
-                    expected_fragments: 0,
-                },
-            );
+            // SAFETY: Out-of-range lengths are not read. Reuse exact-owner
+            // retirement without allocating or copying an oversized array.
+            return spend_scan_packet(&env, unsafe {
+                seal_spend_scan_frame(handle, ptr::null(), length.max(0) as usize)
+            });
         }
         let Ok(fragment) = env.convert_byte_array(&fragment) else {
             return ptr::null_mut();

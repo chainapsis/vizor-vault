@@ -788,8 +788,52 @@ pub extern "C" fn seal_spend_scan_begin() -> SealSpendScanResult {
     }
 }
 
+fn scan_transport_failure(error: seal_protocol::Error) -> SealNativeStatus {
+    use seal_protocol::Error as E;
+    match error {
+        E::PcztTooLarge(_)
+        | E::EnvelopeTooLarge(_)
+        | E::AccountPairingEnvelopeTooLarge(_)
+        | E::IndependentBatchPcztBytes(_)
+        | E::LinkedTexPcztBytes(_)
+        | E::UrFragmentTooLarge(_)
+        | E::UniqueFragmentLimit
+        | E::IngestAttemptLimit
+        | E::CumulativeByteLimit => SealNativeStatus::ResourceLimit,
+        E::FragmentDataLimit(value) if value > seal_protocol::MAX_FRAGMENT_DATA_BYTES => {
+            SealNativeStatus::ResourceLimit
+        }
+        E::FragmentCountLimit(value) if value > seal_protocol::MAX_FRAGMENT_COUNT => {
+            SealNativeStatus::ResourceLimit
+        }
+        E::SequenceNumberLimit(value) if value > seal_protocol::MAX_SEQUENCE_NUMBER => {
+            SealNativeStatus::ResourceLimit
+        }
+        E::ClaimedMessageLength(value) if value as usize > seal_protocol::MAX_UR_PAYLOAD_BYTES => {
+            SealNativeStatus::ResourceLimit
+        }
+        E::SessionTimedOut => SealNativeStatus::Expired,
+        _ => SealNativeStatus::InvalidInput,
+    }
+}
+
+fn scan_preflight_failure(error: seal_core::spend_v2::SpendError) -> SealNativeStatus {
+    use seal_core::spend_v2::SpendError as E;
+    match error {
+        E::ResourceBytes(_)
+        | E::ResourceCollections
+        | E::ResourceActions
+        | E::ResourceSignatures
+        | E::ResourceReviewItems
+        | E::ResourceReviewBytes => SealNativeStatus::ResourceLimit,
+        _ => SealNativeStatus::InvalidInput,
+    }
+}
+
 /// # Safety
-/// `fragment` must remain readable for `len` bytes during this call.
+/// For a nonzero in-range length, `fragment` must remain readable for `len`
+/// bytes during this call. An out-of-range length is never read and may use
+/// a null pointer, so native adapters can reject it without copying input.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn seal_spend_scan_frame(
     handle: SealNativeToken,
@@ -797,11 +841,6 @@ pub unsafe extern "C" fn seal_spend_scan_frame(
     len: usize,
 ) -> SealSpendScanResult {
     let result = catch_unwind(AssertUnwindSafe(|| {
-        if fragment.is_null() || len == 0 || len > seal_protocol::MAX_UR_FRAGMENT_BYTES {
-            return Err(SealNativeStatus::InvalidInput);
-        }
-        let fragment = std::str::from_utf8(unsafe { std::slice::from_raw_parts(fragment, len) })
-            .map_err(|_| SealNativeStatus::InvalidInput)?;
         native_api::with_owner(|owner| {
             let now = Instant::now();
             if is_expired(&owner.state, now) {
@@ -819,6 +858,15 @@ pub unsafe extern "C" fn seal_spend_scan_frame(
             else {
                 unreachable!()
             };
+            if len > seal_protocol::MAX_UR_FRAGMENT_BYTES {
+                return Err(SealNativeStatus::ResourceLimit);
+            }
+            if fragment.is_null() || len == 0 {
+                return Err(SealNativeStatus::InvalidInput);
+            }
+            let fragment =
+                std::str::from_utf8(unsafe { std::slice::from_raw_parts(fragment, len) })
+                    .map_err(|_| SealNativeStatus::InvalidInput)?;
             let elapsed = now.saturating_duration_since(session.opened_at);
             match session.reassembler.receive(fragment, elapsed) {
                 Ok(ReceiveStatus::Incomplete {
@@ -839,7 +887,7 @@ pub unsafe extern "C" fn seal_spend_scan_frame(
                 Ok(ReceiveStatus::Complete(Message::SigningRequest(request))) => {
                     let request =
                         preflight_spend_v2(SpendPolicyV2::provisional(SIGNER_NETWORK), request)
-                            .map_err(|_| SealNativeStatus::InvalidInput)?;
+                            .map_err(scan_preflight_failure)?;
                     owner.state = SessionState::SpendAwaitingCameraStop(SpendPreflightSession {
                         handle: handle.bytes,
                         opened_at: now,
@@ -852,7 +900,7 @@ pub unsafe extern "C" fn seal_spend_scan_frame(
                         SpendPolicyV2::provisional(SIGNER_NETWORK),
                         request,
                     )
-                    .map_err(|_| SealNativeStatus::InvalidInput)?;
+                    .map_err(scan_preflight_failure)?;
                     owner.state = SessionState::SpendAwaitingCameraStop(SpendPreflightSession {
                         handle: handle.bytes,
                         opened_at: now,
@@ -861,7 +909,7 @@ pub unsafe extern "C" fn seal_spend_scan_frame(
                     Ok((SealNativeStatus::Ok, 0, 0))
                 }
                 Ok(ReceiveStatus::Complete(_)) => Err(SealNativeStatus::InvalidInput),
-                Err(_) => Err(SealNativeStatus::InvalidInput),
+                Err(error) => Err(scan_transport_failure(error)),
             }
         })?
     }))
@@ -1385,7 +1433,7 @@ mod tests {
     use seal_protocol::{
         AccountCommitment, ActionSignature, ContextSigningRequest, ContextSigningResponse,
         MAX_ACTION_SIGNATURES, Message, PoolId, RequestDigest, RequestId, ReviewHash,
-        SigningResponse, encode_ur_fragments,
+        SigningRequest, SigningResponse, encode_ur_fragments,
     };
 
     fn vault_material() -> seal_core::native_vault::VaultMaterial {
@@ -1411,6 +1459,119 @@ mod tests {
             panic!("kind-2 request")
         };
         request
+    }
+
+    #[test]
+    fn scan_resource_failure_clears_only_the_matching_owner_and_allows_recovery() {
+        let _process_owner = lock_process_owner_for_test();
+        let frames = encode_ur_fragments(&Message::SigningRequest(request())).unwrap();
+        let (_, body) = frames[0]
+            .strip_prefix("ur:bytes/")
+            .unwrap()
+            .split_once('/')
+            .unwrap();
+        let over_parts = format!("ur:bytes/1-129/{body}").into_bytes();
+        let oversized = vec![b'a'; seal_protocol::MAX_UR_FRAGMENT_BYTES + 1];
+        for fragment in [over_parts, oversized] {
+            let scan = seal_spend_scan_begin();
+            assert_eq!(scan.status, SealNativeStatus::Ok);
+            let mut foreign = scan.handle;
+            foreign.bytes[0] ^= 1;
+            let rejected =
+                unsafe { seal_spend_scan_frame(foreign, fragment.as_ptr(), fragment.len()) };
+            assert_eq!(rejected.status, SealNativeStatus::InvalidHandle);
+            assert_eq!(seal_spend_phase(scan.handle).phase, 1);
+            let rejected =
+                unsafe { seal_spend_scan_frame(scan.handle, fragment.as_ptr(), fragment.len()) };
+            assert_eq!(rejected.status, SealNativeStatus::ResourceLimit);
+            assert_eq!(rejected.handle.bytes, [0; 32]);
+            assert_eq!(
+                (rejected.unique_fragments, rejected.expected_fragments),
+                (0, 0)
+            );
+            assert_eq!(
+                seal_spend_phase(scan.handle).status,
+                SealNativeStatus::InvalidHandle
+            );
+
+            let fresh = seal_spend_scan_begin();
+            assert_eq!(fresh.status, SealNativeStatus::Ok);
+            assert_ne!(fresh.handle.bytes, scan.handle.bytes);
+            for fragment in &frames {
+                unsafe { seal_spend_scan_frame(fresh.handle, fragment.as_ptr(), fragment.len()) };
+            }
+            assert_eq!(seal_spend_phase(fresh.handle).phase, 2);
+            native_api::with_owner(|owner| owner.state = SessionState::Idle).unwrap();
+        }
+        let scan = seal_spend_scan_begin();
+        let rejected = unsafe {
+            seal_spend_scan_frame(
+                scan.handle,
+                std::ptr::null(),
+                seal_protocol::MAX_UR_FRAGMENT_BYTES + 1,
+            )
+        };
+        assert_eq!(rejected.status, SealNativeStatus::ResourceLimit);
+        assert_eq!(
+            seal_spend_phase(scan.handle).status,
+            SealNativeStatus::InvalidHandle
+        );
+    }
+
+    #[test]
+    fn zero_or_inconsistent_transport_metadata_is_malformed_not_a_resource_limit() {
+        use seal_protocol::Error as E;
+        for error in [
+            E::FragmentCountLimit(0),
+            E::FragmentDataLimit(0),
+            E::SequenceNumberLimit(0),
+            E::ClaimedMessageLength(0),
+            E::ClaimedMessageLength(100),
+            E::InvalidUrFraming,
+        ] {
+            assert_eq!(
+                scan_transport_failure(error),
+                SealNativeStatus::InvalidInput
+            );
+        }
+        for error in [
+            E::FragmentCountLimit(129),
+            E::FragmentDataLimit(1537),
+            E::SequenceNumberLimit(1025),
+            E::ClaimedMessageLength(seal_protocol::MAX_UR_PAYLOAD_BYTES as u32 + 1),
+            E::UniqueFragmentLimit,
+            E::IngestAttemptLimit,
+            E::CumulativeByteLimit,
+        ] {
+            assert_eq!(
+                scan_transport_failure(error),
+                SealNativeStatus::ResourceLimit
+            );
+        }
+    }
+
+    #[test]
+    fn malformed_pczt_is_rejected_without_reporting_a_resource_limit() {
+        let _process_owner = lock_process_owner_for_test();
+        let request = request();
+        let request = SigningRequest::new(
+            request.request_id,
+            request.network,
+            request.account_commitment,
+            b"not a PCZT".to_vec(),
+        )
+        .unwrap();
+        let scan = seal_spend_scan_begin();
+        let mut status = SealNativeStatus::Pending;
+        for frame in encode_ur_fragments(&Message::SigningRequest(request)).unwrap() {
+            status =
+                unsafe { seal_spend_scan_frame(scan.handle, frame.as_ptr(), frame.len()) }.status;
+        }
+        assert_eq!(status, SealNativeStatus::InvalidInput);
+        assert_eq!(
+            seal_spend_phase(scan.handle).status,
+            SealNativeStatus::InvalidHandle
+        );
     }
 
     fn context_request_for_pczt(pczt: Vec<u8>) -> ContextSigningRequest {
