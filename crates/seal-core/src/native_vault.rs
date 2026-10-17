@@ -37,6 +37,11 @@ pub enum VaultError {
     EntropyUnavailable,
     InvalidWords,
     InvalidConfirmation,
+    InvalidDiceRoll,
+    DiceRollLimit,
+    InsufficientDiceRolls,
+    BiasedDiceRolls,
+    ArithmeticOverflow,
     InvalidPayload,
     DerivationFailed,
     SigningFailed,
@@ -122,7 +127,7 @@ impl VaultDraft {
     pub fn generate_for_network(network: NetworkId) -> Result<Self, VaultError> {
         let mut entropy = Zeroizing::new([0; 32]);
         getrandom::fill(entropy.as_mut()).map_err(|_| VaultError::EntropyUnavailable)?;
-        Self::new(VaultMaterial { entropy, network })
+        Self::from_entropy_for_network(entropy, network)
     }
 
     /// Word indices avoid building an immutable full-phrase string in an IME.
@@ -148,6 +153,13 @@ impl VaultDraft {
         if (words[23] & 0xff) as u8 != checksum[0] {
             return Err(VaultError::InvalidWords);
         }
+        Self::from_entropy_for_network(entropy, network)
+    }
+
+    pub(crate) fn from_entropy_for_network(
+        entropy: Zeroizing<[u8; 32]>,
+        network: NetworkId,
+    ) -> Result<Self, VaultError> {
         Self::new(VaultMaterial { entropy, network })
     }
 

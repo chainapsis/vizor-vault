@@ -176,6 +176,9 @@ pub enum ReviewPool {
 }
 
 #[cfg(feature = "native-vault")]
+pub mod dice_entropy;
+
+#[cfg(feature = "native-vault")]
 pub mod native_operation;
 
 #[cfg(feature = "native-vault")]
