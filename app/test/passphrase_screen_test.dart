@@ -16,6 +16,52 @@ import 'support/shared_spend_fixture_service.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadCaptureFonts);
+  testWidgets(
+    'Security removes stale opening feedback after native background close',
+    (tester) async {
+      final native = PassphraseFake();
+      final signer = SealController(CustodyObservationNative());
+      final app = AppController(
+        signer,
+        passphraseService: native,
+        vaultService: MemoryVaultService(
+          state: VaultState.locked,
+          profile: 'android-strongbox',
+        ),
+        accountService: RecordingAccountService(),
+        addressService: RecordingAddressService(),
+        sharedSpendService: RecordingSharedSpendService(),
+      );
+      addTearDown(app.dispose);
+      addTearDown(signer.dispose);
+      await app.refreshInventory();
+      await app.openPassphraseWallet();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: Scaffold(
+            body: ListenableBuilder(
+              listenable: app,
+              builder: (_, _) => SecurityScreen(controller: app),
+            ),
+          ),
+        ),
+      );
+      await tester.scrollUntilVisible(
+        find.text('Passphrase wallet opened.'),
+        150,
+      );
+      expect(find.text('Passphrase wallet opened.'), findsOneWidget);
+      app.onLifecycle(AppLifecycleState.paused);
+      native.selected = WalletContextKind.base;
+      app.onLifecycle(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(find.text('Open a passphrase wallet'), findsOneWidget);
+      expect(find.text('Close passphrase wallet'), findsNothing);
+      expect(find.text('Passphrase wallet opened.'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
   for (final viewport in captureViewports) {
     testWidgets('unavailable wallet Home ${viewport.name}', (tester) async {
       configureCaptureViewport(tester, viewport);

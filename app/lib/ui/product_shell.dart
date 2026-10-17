@@ -1258,6 +1258,7 @@ class SettingsScreen extends StatelessWidget {
   final AppController controller;
 
   Future<void> _editAccountName(BuildContext context) async {
+    if (controller.hasPassphraseWallet) return;
     if (!controller.accountNameAvailable) {
       await controller.refreshAccountName();
     }
@@ -1303,7 +1304,9 @@ class SettingsScreen extends StatelessWidget {
             child: _ActionRow(
               icon: Icons.edit_outlined,
               title: 'Account name',
-              detail: controller.accountNames.busy
+              detail: controller.hasPassphraseWallet
+                  ? controller.accountDisplayName.signingLabel
+                  : controller.accountNames.busy
                   ? 'Loading account name…'
                   : controller.accountNameAvailable
                   ? controller.accountDisplayName.customLabel ?? 'Account 0'
@@ -1311,6 +1314,7 @@ class SettingsScreen extends StatelessWidget {
               onTap:
                   controller.busy ||
                       controller.accountNames.busy ||
+                      controller.hasPassphraseWallet ||
                       !controller.hasLockedVault
                   ? null
                   : () => _editAccountName(context),

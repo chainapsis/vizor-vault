@@ -181,6 +181,7 @@ class AppController extends ChangeNotifier {
   WalletContextKind _walletContext = WalletContextKind.unavailable;
   bool passphraseBusy = false;
   String? passphraseMessage;
+  WalletContextKind? _passphraseMessageContext;
   String? _passphraseId;
   int _passphraseEpoch = 0;
   int _walletContextEpoch = 0;
@@ -873,7 +874,14 @@ class AppController extends ChangeNotifier {
     } catch (_) {
       // No base label or viewing action follows an unavailable native result.
     }
-    if (!_disposed && epoch == _walletContextEpoch) _walletContext = context;
+    if (!_disposed && epoch == _walletContextEpoch) {
+      _walletContext = context;
+      if (_passphraseMessageContext != null &&
+          _passphraseMessageContext != context) {
+        passphraseMessage = null;
+        _passphraseMessageContext = null;
+      }
+    }
   }
 
   Future<void> openPassphraseWallet() => _changePassphraseWallet(close: false);
@@ -889,6 +897,7 @@ class AppController extends ChangeNotifier {
     passphraseBusy = true;
     _walletContext = WalletContextKind.unavailable;
     passphraseMessage = null;
+    _passphraseMessageContext = null;
     _newPrivateRoute();
     notifyListeners();
     try {
@@ -914,6 +923,7 @@ class AppController extends ChangeNotifier {
         throw const NativeFailure('invalid_passphrase_result');
       }
       _walletContext = selected;
+      _passphraseMessageContext = selected;
       passphraseMessage = close
           ? 'Passphrase wallet closed.'
           : opened

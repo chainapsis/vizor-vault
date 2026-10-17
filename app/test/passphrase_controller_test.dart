@@ -101,6 +101,7 @@ void main() {
   test('native background closure is reflected on warm return without authentication', () async {
     await app.refreshInventory();
     await app.openPassphraseWallet();
+    expect(app.passphraseMessage, 'Passphrase wallet opened.');
     app.setActive(false);
     // The platform owns actual lifecycle close/drain. This fake supplies its
     // terminal native selection; Dart never derives or retains a viewing key.
@@ -109,8 +110,23 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     await app.refreshInventory();
     expect(app.hasPassphraseWallet, isFalse);
+    expect(app.passphraseMessage, isNot('Passphrase wallet opened.'));
     expect(vault.authenticatedInspections, 0);
   });
+
+  test(
+    'an opening failure remains visible after a base-context check',
+    () async {
+      await app.refreshInventory();
+      passphrase.onLaunch = () =>
+          Future.error(const NativeFailure('vault_denied'));
+      await app.openPassphraseWallet();
+      expect(app.hasPassphraseWallet, isFalse);
+      expect(app.passphraseMessage, contains('authentication was cancelled'));
+      await app.refreshInventory();
+      expect(app.passphraseMessage, contains('authentication was cancelled'));
+    },
+  );
 
   test(
     'ambiguous launch requires exact cancellation and blocks further custody',

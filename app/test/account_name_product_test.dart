@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:seal/data/account_display_name.dart';
 import 'package:seal/data/native_service.dart';
+import 'package:seal/data/passphrase_service.dart';
 import 'package:seal/data/recovery_service.dart';
 import 'package:seal/data/vault_service.dart';
 import 'package:seal/main.dart';
@@ -48,13 +49,14 @@ final class ProductAccountDisplayNameStore implements AccountDisplayNameStore {
 
 Future<void> pumpLockedProduct(
   WidgetTester tester,
-  ProductAccountDisplayNameStore names,
-) async {
+  ProductAccountDisplayNameStore names, {
+  PassphraseFake? passphrase,
+}) async {
   final signer = SealController(CustodyObservationNative());
   addTearDown(signer.dispose);
   await tester.pumpWidget(
     SealApp(
-      passphraseService: PassphraseFake(),
+      passphraseService: passphrase ?? PassphraseFake(),
       controller: signer,
       vaultService: MemoryVaultService(
         state: VaultState.locked,
@@ -107,6 +109,37 @@ void main() {
     expect(names.loads, 1);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'passphrase wallet name is fixed and cannot retry the base alias',
+    (tester) async {
+      final names = ProductAccountDisplayNameStore(
+        stored: AccountDisplayName.fromLocalInput('Base alias'),
+      );
+      final native = PassphraseFake()..selected = WalletContextKind.passphrase;
+      await pumpLockedProduct(tester, names, passphrase: native);
+      await tester.tap(find.byTooltip('Settings'));
+      await pumpProductFrames(tester);
+      await tester.scrollUntilVisible(find.text('Account name'), 180);
+      expect(find.text('Passphrase wallet (Account 0)'), findsOneWidget);
+      expect(find.text('Tap to try again'), findsNothing);
+      expect(find.text('Base alias'), findsNothing);
+      final row = tester.widget<ListTile>(
+        find.ancestor(
+          of: find.text('Account name'),
+          matching: find.byType(ListTile),
+        ),
+      );
+      expect(row.enabled, isFalse);
+      expect(row.onTap, isNull);
+      final loads = names.loads;
+      await tester.tap(find.text('Account name'));
+      await pumpProductFrames(tester);
+      expect(names.loads, loads);
+      expect(find.byType(AccountNameEditor), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('Settings saves a custom alias and Home uses it', (tester) async {
     final names = ProductAccountDisplayNameStore();
