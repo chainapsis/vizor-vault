@@ -564,6 +564,17 @@ class _ProtectionOptions extends StatelessWidget {
                 )
               : null,
         ),
+      if (hasProfiles && setupMode == RecoveryMode.create)
+        _ActionRow(
+          icon: Icons.casino_outlined,
+          title: 'Create with physical dice',
+          detail: 'Add rolls from your own six-sided die.',
+          minTileHeight: 48,
+          verticalPadding: 4,
+          onTap: controller.canAttemptRecovery
+              ? () => controller.launchRecovery(RecoveryMode.createDice)
+              : null,
+        ),
       _ActionRow(
         title: 'Check protection again',
         trailingIcon: Icons.refresh,

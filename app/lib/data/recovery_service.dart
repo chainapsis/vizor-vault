@@ -2,7 +2,7 @@ import 'package:flutter/services.dart';
 
 import 'native_service.dart';
 
-enum RecoveryMode { create, restore }
+enum RecoveryMode { create, restore, createDice }
 
 enum RecoveryProfile {
   androidStrongBox('android-strongbox', 'StrongBox'),
