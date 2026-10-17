@@ -4,6 +4,47 @@ This specification defines observable acceptance requirements for the Android/iO
 
 ## Current capability and evidence
 
+### Independent clean-output release comparison, 2026-10-17 UTC
+
+At Vault `70cc13567d5f1456818dc1d5e9bf10e655c98446`, two independently
+initialized source/build directories on one host each pass Mainnet Android
+unsigned Inspection and unsigned iPhoneOS Release/AOT compilation, both artifact
+inspectors and the unstripped native RNG checks. All 1,729 tracked files match
+before and after each execution. Each directory starts without native/app
+outputs and has separate Flutter SDK, Cargo, Pub and Gradle mutable caches,
+Rust targets, Xcode DerivedData and Swift/Clang module-cache paths.
+
+Independent review compares 40,508 selected source/tool/dependency input entries:
+project source, Flutter sources and prebuilt tools/engine, locked Cargo source
+and archives, locked Pub sources and Gradle artifacts. Their content, types and
+modes match, with no shared regular-file identities or hard links. Rust 1.95.0,
+Xcode 27.0, Android/iOS SDKs, NDK and OpenJDK 17.0.15 are shared pinned toolchain
+inputs. Flutter 3.47.2 and its prebuilt engine and Maven dependencies are declared
+inputs; this does not bootstrap the entire toolchain from source.
+
+Byte-for-byte reproducibility is not achieved. The Android APKs have the same
+361-entry set; only the packaged `libseal_mobile.so` content differs. Both ELF
+libraries contain 106 build-directory-specific Cargo paths; their relocation,
+read-only data and code sections differ. The iOS bundles have the same 60 files;
+only `Runner` differs, in its UUID and C-string section, which includes source,
+Cargo and DerivedData paths. Completed binaries are preserved unchanged.
+Compile-time path canonicalization and fresh comparison remain required.
+
+| Artifact | Build A SHA-256 | Build B SHA-256 |
+| --- | --- | --- |
+| Android unsigned APK | `c3e61e78ea4d017eff25ee377fd42f9dcaf79cfd2212a9da9f61bb2e04241ba6` | `a8c3e10b92677d1c516a1c659b17b34abc092c14eefa4443ce2b57bf2bcf19fb` |
+| iOS directory-aware app tree | `311f2fc2c985fff7598c3e11aa1f42f34734c99172046ce8605813e695961443` | `e1eb6d251dc22aba25876a37a4347d16ec9b306a04ab1ff11e8294d024f40f13` |
+
+The empty-cache attempt exposed a missing locked dependency archive before Rust
+compilation. A target-specific locked fetch restored it without changing source
+or `Cargo.lock`; 298 present archives independently match their lock checksums.
+Partial generated outputs were discarded before the successful clean attempts;
+failed logs and records remain preserved. Each final APK, bundle, native library
+and generated configuration has an exact frozen copy verified against its
+original. These unsigned builds do not replace the signed Mainnet6 candidate
+or establish installation, physical custody, OS authentication, offline launch,
+official distribution or MVP acceptance.
+
 ### iOS signing-fault application checkpoint, 2026-10-17 UTC
 
 The excluded Testnet application lane independently accepts nine fault cases
