@@ -2726,7 +2726,8 @@ final class AppFlowUITests: XCTestCase {
     tap("Show account QR")
     authenticate("Allow")
     wait("Scan with your wallet app")
-    XCTAssertEqual(captureAccountQrFrames(attachmentPrefix: "passphrase-account"), 3)
+    let accountQrFrames = captureAccountQrFrames(attachmentPrefix: "passphrase-account")
+    XCTAssertTrue((1...6).contains(accountQrFrames))
     capturePassphraseEvidence("account")
     tap("Hide account QR")
     waitForPassphraseHome()
@@ -2748,6 +2749,7 @@ final class AppFlowUITests: XCTestCase {
       "systemAuthenticationExercised": false,
       "passphraseFixture": "public Unicode fixture with preserved surrounding spaces",
       "passphraseInput": "injected into the actual native secure fields by the excluded E2E adapter",
+      "accountQrFrames": accountQrFrames,
       "viewportPoints": ["width": Double(app.frame.width), "height": Double(app.frame.height)],
       "cases": [
         "mismatchBeforeAuthentication", "nativeFieldPublicFixtureInjection",

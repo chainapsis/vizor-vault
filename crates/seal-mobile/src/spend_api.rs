@@ -1047,9 +1047,20 @@ fn validate_review(
         }
     };
     let result = match request {
-        SpendPreflightRequest::Legacy(request) => request
-            .validate(snapshot.identity.legacy_account())
-            .map_err(|_| SealNativeStatus::SigningFailed),
+        SpendPreflightRequest::Legacy(request) => {
+            let commitment = request.account_commitment();
+            let account = if commitment == snapshot.identity.paired_account().account_commitment() {
+                snapshot.identity.paired_account()
+            } else if commitment == snapshot.identity.legacy_account().account_commitment() {
+                snapshot.identity.legacy_account()
+            } else {
+                let _ = native_api::with_owner(|owner| clear_exact_claim(owner, handle.bytes));
+                return Err(SealNativeStatus::SigningFailed);
+            };
+            request
+                .validate(account)
+                .map_err(|_| SealNativeStatus::SigningFailed)
+        }
         SpendPreflightRequest::Context(request) => request
             .validate(snapshot.identity.paired_account())
             .map_err(|_| SealNativeStatus::SigningFailed),
@@ -1584,6 +1595,18 @@ mod tests {
         request
     }
 
+    fn paired_request() -> seal_protocol::SigningRequest {
+        let request = request();
+        let paired = vault_material().paired_account_export().unwrap();
+        SigningRequest::new(
+            request.request_id,
+            request.network,
+            paired.account_commitment,
+            request.into_pczt(),
+        )
+        .unwrap()
+    }
+
     fn scan_and_review_request(request: SigningRequest) -> SealSpendReviewResult {
         let begun = seal_spend_scan_begin();
         let mut scanned = SealNativeStatus::Pending;
@@ -1694,7 +1717,7 @@ mod tests {
             seal_core::passphrase::NativePassphrase::from_utf8("Café".as_bytes().to_vec().into())
                 .unwrap();
         let account = material
-            .account_export_with_passphrase(&passphrase)
+            .paired_account_export_with_passphrase(&passphrase)
             .unwrap();
         let seed = hex::decode(concat!(
             "2027607ffd9ff66d6d1eac724af639883bf55433dc21e063afa8678d970e8c8f1",
@@ -1708,7 +1731,6 @@ mod tests {
             SIGNER_NETWORK,
         )
         .unwrap();
-        assert_eq!(account.canonical_ufvk, fixture.account_ufvk);
         let request = SigningRequest::new(
             RequestId::new([0x64; 32]),
             SIGNER_NETWORK,
@@ -1997,9 +2019,7 @@ mod tests {
 
     fn context_request_for_pczt(pczt: Vec<u8>) -> ContextSigningRequest {
         let material = vault_material();
-        let envelope = material
-            .account_pairing_envelope(vault_api::compiled_account_export(&material).unwrap(), true)
-            .unwrap();
+        let envelope = vault_api::paired_account_envelope(&material).unwrap();
         let commitment = envelope
             .review_context
             .expect("authenticated Sapling review context")
@@ -2246,7 +2266,7 @@ mod tests {
             SealNativeStatus::InvalidHandle
         );
         let mut scanned = SealNativeStatus::Pending;
-        for fragment in encode_ur_fragments(&Message::SigningRequest(request())).unwrap() {
+        for fragment in encode_ur_fragments(&Message::SigningRequest(paired_request())).unwrap() {
             let result =
                 unsafe { seal_spend_scan_frame(begun.handle, fragment.as_ptr(), fragment.len()) };
             scanned = result.status;
@@ -2309,11 +2329,46 @@ mod tests {
     }
 
     #[test]
+    fn ordinary_review_selects_only_an_exact_legacy_or_paired_commitment() {
+        let _process_owner = lock_process_owner_for_test();
+        let material = vault_material();
+        let payload = material.protected_payload().unwrap();
+        crate::install_viewing_for_test(payload.as_slice());
+
+        let historical = scan_and_review_request(request());
+        assert_eq!(historical.status, SealNativeStatus::Ok);
+        unsafe { seal_mobile_free(historical.review_json) };
+        native_api::with_owner(|owner| owner.state = SessionState::Idle).unwrap();
+
+        let request = request();
+        let foreign = SigningRequest::new(
+            request.request_id,
+            request.network,
+            seal_protocol::AccountCommitment::new([0x91; 32]),
+            request.into_pczt(),
+        )
+        .unwrap();
+        let begun = seal_spend_scan_begin();
+        for fragment in encode_ur_fragments(&Message::SigningRequest(foreign)).unwrap() {
+            let _ =
+                unsafe { seal_spend_scan_frame(begun.handle, fragment.as_ptr(), fragment.len()) };
+        }
+        assert_eq!(
+            seal_spend_camera_stopped(begun.handle),
+            SealNativeStatus::Ok
+        );
+        assert_eq!(
+            seal_vault_spend_review(begun.handle).status,
+            SealNativeStatus::SigningFailed
+        );
+    }
+
+    #[test]
     fn protected_pairing_export_and_context_flow_work_on_the_selected_network() {
         let _process_owner = lock_process_owner_for_test();
         let material = vault_material();
         let payload = material.protected_payload().unwrap();
-        let historical = material.account_export().unwrap();
+        let historical = material.paired_account_export().unwrap();
         crate::install_viewing_for_test(payload.as_slice());
         let exported = crate::export_api::export_for_test(9, payload.as_slice());
         assert_eq!(exported.status, SealNativeStatus::Ok);
@@ -2336,7 +2391,8 @@ mod tests {
             historical.seed_fingerprint
         );
         assert!(envelope.review_context.is_some());
-        assert!(envelope.transparent_context.is_some());
+        seal_core::transparent_operation::TransparentOperationContext::from_pairing(&envelope)
+            .unwrap();
         assert!(display::account_display(&hex::encode(&bytes)).is_err());
         let rendered = unsafe { seal_vault_render_pairing_context(bytes.as_ptr(), bytes.len()) };
         assert_eq!(rendered.status, SealNativeStatus::Ok);

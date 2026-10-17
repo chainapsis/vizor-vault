@@ -123,13 +123,35 @@ class IOSPassphraseVerifierTests(unittest.TestCase):
             self.assertEqual(list(destination.iterdir()), [])
             self.assertEqual(list(root.glob(".passphrase-report-*")), [])
 
-    def test_observed_qr_decoder_is_bounded_and_requires_three_single_payloads(self):
-        source = MODULE["observed_qr_decoder_source"]()
-        self.assertIn("for index in 0..<3", source)
+    def test_observed_qr_decoder_is_bounded_by_the_reported_cycle(self):
+        source = MODULE["observed_qr_decoder_source"](6)
+        self.assertIn("for index in 0..<6", source)
         self.assertIn("width <= 4096, height <= 4096", source)
         self.assertIn("results.count == 1", source)
         self.assertIn('"decoded-frames.json"', source)
         self.assertNotIn('root.appendingPathComponent("frames.json")', source)
+
+    def test_observed_qr_decoder_rejects_out_of_range_or_boolean_counts(self):
+        for count in (0, 7, True):
+            with self.subTest(count=count), self.assertRaises(ValueError):
+                MODULE["observed_qr_decoder_source"](count)
+
+    def test_public_receipt_requires_the_actual_bounded_frame_count(self):
+        value = {
+            "schema": "seal.ios-passphrase-ui.v1",
+            "syntheticOnly": True,
+            "systemAuthenticationExercised": False,
+            "passphraseFixture": "public fixture",
+            "passphraseInput": "excluded E2E adapter",
+            "accountQrFrames": 4,
+            "viewportPoints": {"width": 390, "height": 844},
+            "cases": [],
+        }
+        self.assertEqual(MODULE["verify_public_receipt"](value), (4, {"width": 390, "height": 844}))
+        for count in (0, 7, False):
+            value["accountQrFrames"] = count
+            with self.subTest(count=count), self.assertRaisesRegex(RuntimeError, "frame count"):
+                MODULE["verify_public_receipt"](value)
 
 
 if __name__ == "__main__":

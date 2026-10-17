@@ -158,7 +158,6 @@ pub(super) fn pairing_account_display(bytes: &[u8]) -> Result<Vec<u8>, StableErr
     };
     if envelope.review_context.is_none()
         || envelope.base_account.capabilities.0 & AccountCapabilities::SIGN_SHARED_SPEND_V2 == 0
-        || envelope.transparent_context.is_none()
     {
         return Err(StableError::InvalidAccount);
     }

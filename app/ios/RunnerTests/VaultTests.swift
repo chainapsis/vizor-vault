@@ -3222,8 +3222,6 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(pairing.contextBaseCommitment, base.accountCommitment)
     XCTAssertFalse(pairing.saplingDfvk.isEmpty)
     XCTAssertEqual(pairing.reviewContextCommitment.count, 32)
-    XCTAssertEqual(pairing.transparentAccountPublicKey.count, 65)
-    XCTAssertTrue([2, 3].contains(pairing.transparentAccountPublicKey[32]))
 
     let display = try XCTUnwrap(
       JSONSerialization.jsonObject(with: displayBytes) as? [String: Any]
@@ -7460,11 +7458,10 @@ private struct TestPairingEnvelope {
   let contextBaseCommitment: Data
   let saplingDfvk: Data
   let reviewContextCommitment: Data
-  let transparentAccountPublicKey: Data
 
   init(_ bytes: Data) throws {
     var reader = TestCborReader(bytes)
-    guard try reader.array() == 5, try reader.unsigned() == 1,
+    guard try reader.array() == 4, try reader.unsigned() == 1,
           try reader.unsigned() == 9 else { throw TestPairingDecodeError.invalid }
     baseAccount = try reader.data()
     baseCommitment = try TestAccountExport(baseAccount).accountCommitment
@@ -7473,14 +7470,8 @@ private struct TestPairingEnvelope {
     saplingDfvk = try reader.data()
     _ = try reader.unsigned()
     reviewContextCommitment = try reader.data()
-    guard try reader.array() == 2, try reader.unsigned() == 1 else {
-      throw TestPairingDecodeError.invalid
-    }
-    transparentAccountPublicKey = try reader.data()
     try reader.finish()
-    guard contextBaseCommitment.count == 32, reviewContextCommitment.count == 32,
-          transparentAccountPublicKey.count == 65,
-          [2, 3].contains(transparentAccountPublicKey[32]) else {
+    guard contextBaseCommitment.count == 32, reviewContextCommitment.count == 32 else {
       throw TestPairingDecodeError.invalid
     }
   }

@@ -18,19 +18,13 @@ fn copied_buffer(buffer: SealMobileBuffer) -> Vec<u8> {
     bytes
 }
 
-fn assert_pairing_extends_frozen_schema2(exported: &[u8], frozen: &[u8]) {
+fn assert_pairing_matches_current_schema(exported: &[u8], expected: &[u8]) {
     let Message::AccountPairingEnvelopeV1(envelope) = Message::decode(exported).unwrap() else {
         panic!("kind-9 pairing envelope")
     };
-    assert!(envelope.transparent_context.is_some());
     seal_core::transparent_operation::TransparentOperationContext::from_pairing(&envelope).unwrap();
-    let projected = envelope.with_transparent_context(None).unwrap();
-    assert_eq!(
-        Message::AccountPairingEnvelopeV1(Box::new(projected))
-            .encode()
-            .unwrap(),
-        frozen
-    );
+    assert_eq!(exported.first().copied(), Some(0x84));
+    assert_eq!(exported, expected);
 }
 
 fn assert_pairing_export(profile: NativeProducerProfile, payload: &[u8]) {
@@ -38,7 +32,7 @@ fn assert_pairing_export(profile: NativeProducerProfile, payload: &[u8]) {
     let exported = crate::export_api::export_for_test(9, payload);
     assert_eq!(exported.status, SealNativeStatus::Ok);
     let bytes = copied_buffer(exported.response);
-    assert_pairing_extends_frozen_schema2(&bytes, profile.pairing_bytes());
+    assert_pairing_matches_current_schema(&bytes, profile.pairing_bytes());
     let rendered = unsafe { seal_vault_render_pairing_context(bytes.as_ptr(), bytes.len()) };
     assert_eq!(rendered.status, SealNativeStatus::Ok);
     assert!(!copied_buffer(rendered.display).is_empty());
@@ -272,7 +266,7 @@ fn run_corpus_flow(case: NativeCorpusCase) {
     let exported = crate::export_api::export_for_test(9, payload.as_slice());
     assert_eq!(exported.status, SealNativeStatus::Ok, "{}", case.label());
     let pairing = copied_buffer(exported.response);
-    assert_pairing_extends_frozen_schema2(&pairing, case.pairing_bytes());
+    assert_pairing_matches_current_schema(&pairing, case.pairing_bytes());
     let pairing_display =
         unsafe { seal_vault_render_pairing_context(pairing.as_ptr(), pairing.len()) };
     assert_eq!(

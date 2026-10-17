@@ -21,10 +21,10 @@ REQUIRED_TEST = "AppFlowUITests/testPassphraseWalletNativeFlow()"
 TEST_SELECTOR = "RunnerAppUITests/" + REQUIRED_TEST.removesuffix("()")
 VISUAL_TEST = "AppFlowUITests/testPassphraseOverlayVisualOnly()"
 VISUAL_SELECTOR = "RunnerAppUITests/" + VISUAL_TEST.removesuffix("()")
-EXPECTED_CBOR = ROOT / "artifacts/passphrase-wallet-d6/expected-account/fresh-source/fresh-EXPECTED.cbor"
-EXPECTED_CBOR_SHA256 = "be4c1b23338efe7b8eb36428189cd19eb9aa552c9ba87381a3606a7049a5bea7"
-EXPECTED_RECEIPT = ROOT / "artifacts/passphrase-wallet-d6/expected-account/fresh-source/AUTHORITATIVE-FRESH-SOURCE-RECEIPT.json"
-EXPECTED_RECEIPT_SHA256 = "df4615aa498eb421dc80e76cf8629cee4b995ece09de2e685c08afec9ec46718"
+EXPECTED_CBOR = ROOT / "artifacts/standard-ufvk-20261018/hidden-account/account-pairing.cbor"
+EXPECTED_CBOR_SHA256 = "0605aa2f828f138f64b44d8b33bc132df70b7ca0ce5e73da6f9d1c1970d803f3"
+EXPECTED_RECEIPT = ROOT / "artifacts/standard-ufvk-20261018/hidden-account/SOURCE-RECEIPT.json"
+EXPECTED_RECEIPT_SHA256 = "22d5e0a65d8298980787fe2b9934b25439ef4b92198bb4d68fbb661ad5943094"
 
 
 def sha256(path):
@@ -176,8 +176,10 @@ def publish_checked_report(path, report, revalidate):
             temporary.unlink(missing_ok=True)
 
 
-def observed_qr_decoder_source():
-    """Return a bounded host-only decoder for three captured account QR PNGs."""
+def observed_qr_decoder_source(frame_count):
+    """Return a bounded host-only decoder for the reported account QR cycle."""
+    if type(frame_count) is not int or not 1 <= frame_count <= 6:
+        raise ValueError("Invalid account QR frame count")
     return r'''import Foundation
 import CoreGraphics
 import Vision
@@ -185,7 +187,7 @@ import ImageIO
 
 let root = URL(fileURLWithPath: CommandLine.arguments[1])
 var decoded: [String] = []
-for index in 0..<3 {
+for index in 0..<__FRAME_COUNT__ {
   let url = root.appendingPathComponent(String(format: "frame-%03d.png", index))
   guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
         let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any],
@@ -211,8 +213,27 @@ let result: [String: Any] = [
 ]
 try JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys])
   .write(to: root.appendingPathComponent("decoded-frames.json"))
-print("Decoded three captured QR rasters; camera behavior remains unverified.")
-'''
+print("Decoded the complete captured QR cycle; camera behavior remains unverified.")
+'''.replace("__FRAME_COUNT__", str(frame_count))
+
+
+def verify_public_receipt(value):
+    expected_public_keys = {
+        "schema", "syntheticOnly", "systemAuthenticationExercised", "passphraseFixture",
+        "passphraseInput", "accountQrFrames", "viewportPoints", "cases",
+    }
+    if set(value) != expected_public_keys or value["schema"] != "seal.ios-passphrase-ui.v1" \
+            or value["syntheticOnly"] is not True \
+            or value["systemAuthenticationExercised"] is not False:
+        raise RuntimeError("Invalid public passphrase UI receipt")
+    frame_count = value["accountQrFrames"]
+    if type(frame_count) is not int or not 1 <= frame_count <= 6:
+        raise RuntimeError("Invalid public passphrase account QR frame count")
+    viewport = value["viewportPoints"]
+    if not isinstance(viewport, dict) or set(viewport) != {"width", "height"} \
+            or any(type(viewport[key]) not in (int, float) or viewport[key] <= 0 for key in viewport):
+        raise RuntimeError("Invalid actual Simulator viewport")
+    return frame_count, viewport
 
 
 def main():
@@ -349,15 +370,19 @@ def main():
         raise RuntimeError("Native library or host verifier changed during execution")
 
     attachment = runpy.run_path(str(ROOT / "scripts/verify-ios-native-vault.py"))["attachment"]
+    public_receipt = attachment(result, REQUIRED_TEST, "*passphrase-ui*", 16 * 1024)
+    public_value = json.loads(public_receipt)
+    frame_count, viewport = verify_public_receipt(public_value)
+    (current / "passphrase-ui.json").write_bytes(public_receipt)
     qr = current / "account-qr"
     qr.mkdir()
-    for index in range(1, 4):
+    for index in range(1, frame_count + 1):
         pixels = attachment(result, REQUIRED_TEST, f"*passphrase-account-{index}*", 16 * 1024 * 1024)
         if not pixels.startswith(b"\x89PNG\r\n\x1a\n"):
             raise RuntimeError("Selected-account QR capture is not PNG")
         (qr / f"frame-{index - 1:03}.png").write_bytes(pixels)
     observed_decoder = current / "decode-observed-account-qr.swift"
-    observed_decoder.write_text(observed_qr_decoder_source())
+    observed_decoder.write_text(observed_qr_decoder_source(frame_count))
     observed_decoder_hash = sha256(observed_decoder)
     run(["swift", observed_decoder, qr], timeout=180)
     decoded = qr / "decoded-frames.json"
@@ -383,22 +408,6 @@ def main():
             "sha256": hashlib.sha256(pixels).hexdigest(),
             "xcresult": str(visual_result.relative_to(ROOT)), "command": visual_command,
         })
-    public_receipt = attachment(result, REQUIRED_TEST, "*passphrase-ui*", 16 * 1024)
-    public_value = json.loads(public_receipt)
-    expected_public_keys = {
-        "schema", "syntheticOnly", "systemAuthenticationExercised", "passphraseFixture",
-        "passphraseInput", "viewportPoints", "cases",
-    }
-    if set(public_value) != expected_public_keys or public_value["schema"] != "seal.ios-passphrase-ui.v1" \
-            or public_value["syntheticOnly"] is not True \
-            or public_value["systemAuthenticationExercised"] is not False:
-        raise RuntimeError("Invalid public passphrase UI receipt")
-    viewport = public_value["viewportPoints"]
-    if not isinstance(viewport, dict) or set(viewport) != {"width", "height"} \
-            or any(type(viewport[key]) not in (int, float) or viewport[key] <= 0 for key in viewport):
-        raise RuntimeError("Invalid actual Simulator viewport")
-    (current / "passphrase-ui.json").write_bytes(public_receipt)
-
     report = {
         "schema": "seal.ios-passphrase-app-e2e.v1", "status": "pass",
         "head": head, "simulator": args.simulator, "sourceHashes": sources,
@@ -409,7 +418,7 @@ def main():
         "expectedCborSha256": EXPECTED_CBOR_SHA256,
         "expectedCborSourceReceiptSha256": EXPECTED_RECEIPT_SHA256,
         "observedQrDecoderSha256": observed_decoder_hash,
-        "decodedFramesSha256": decoded_hash, "frameCount": 3,
+        "decodedFramesSha256": decoded_hash, "frameCount": frame_count,
         "viewportPoints": viewport, "visualCaptures": visual_captures,
         "evidence": str((current / "native-evidence.json").relative_to(ROOT)),
         "syntheticCustodyOnly": True, "systemAuthenticationExercised": False,

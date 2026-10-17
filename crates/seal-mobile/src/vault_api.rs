@@ -742,11 +742,36 @@ pub(super) fn compiled_account_export_with_passphrase(
     Ok(export)
 }
 
+fn compiled_paired_account_export(
+    material: &VaultMaterial,
+) -> Result<AccountExport, SealNativeStatus> {
+    let mut export = material
+        .paired_account_export()
+        .map_err(|_| SealNativeStatus::Internal)?;
+    export.capabilities =
+        AccountCapabilities::new(export.capabilities.0 | AccountCapabilities::SIGN_SHARED_SPEND_V2)
+            .map_err(|_| SealNativeStatus::Internal)?;
+    Ok(export)
+}
+
+fn compiled_paired_account_export_with_passphrase(
+    material: &VaultMaterial,
+    passphrase: &seal_core::passphrase::NativePassphrase,
+) -> Result<AccountExport, SealNativeStatus> {
+    let mut export = material
+        .paired_account_export_with_passphrase(passphrase)
+        .map_err(|_| SealNativeStatus::Internal)?;
+    export.capabilities =
+        AccountCapabilities::new(export.capabilities.0 | AccountCapabilities::SIGN_SHARED_SPEND_V2)
+            .map_err(|_| SealNativeStatus::Internal)?;
+    Ok(export)
+}
+
 pub(super) fn paired_account_envelope(
     material: &VaultMaterial,
 ) -> Result<AccountPairingEnvelopeV1, SealNativeStatus> {
     material
-        .account_pairing_envelope(compiled_account_export(material)?, true)
+        .account_pairing_envelope(compiled_paired_account_export(material)?, true)
         .map_err(|_| SealNativeStatus::SigningFailed)
 }
 
@@ -756,7 +781,7 @@ pub(super) fn paired_account_envelope_with_passphrase(
 ) -> Result<AccountPairingEnvelopeV1, SealNativeStatus> {
     material
         .account_pairing_envelope_with_passphrase(
-            compiled_account_export_with_passphrase(material, passphrase)?,
+            compiled_paired_account_export_with_passphrase(material, passphrase)?,
             true,
             passphrase,
         )
@@ -1352,7 +1377,7 @@ mod tests {
     }
 
     #[test]
-    fn one_pairing_qr_carries_the_policy_enabled_transparent_context() {
+    fn one_pairing_qr_carries_the_exact_unified_viewing_context() {
         let _global = crate::global_c_abi_test_guard();
         let payload = review_payload();
         let original = *payload;
@@ -1373,13 +1398,13 @@ mod tests {
         assert_eq!(account.base_account.network, SIGNER_NETWORK);
         assert_eq!(account.base_account.account_index, 0);
         assert!(account.review_context.is_some());
-        assert!(account.transparent_context.is_some());
         assert_eq!(
             account.base_account.capabilities.0,
             AccountCapabilities::LEGACY_ORDINARY_MASK | AccountCapabilities::SIGN_SHARED_SPEND_V2
         );
         seal_core::transparent_operation::TransparentOperationContext::from_pairing(account)
             .unwrap();
+        assert_eq!(wire.first().copied(), Some(0x84));
         assert_eq!(message.encode().unwrap(), *wire);
         assert_eq!(*payload, original);
 

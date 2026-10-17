@@ -203,9 +203,6 @@ impl Drop for ZeroizingExportMessage {
                 if let Some(review) = envelope.review_context.as_mut() {
                     review.canonical_sapling_dfvk.zeroize();
                 }
-                if let Some(transparent) = envelope.transparent_context.as_mut() {
-                    transparent.transparent_account_pubkey.zeroize();
-                }
             }
             _ => {}
         }
@@ -537,13 +534,23 @@ mod tests {
         else {
             panic!("kind 9 pairing envelope")
         };
+        let expected_paired = vault.paired_account_export().unwrap();
         assert_eq!(base_pairing.base_account.capabilities.0, 7);
         assert_eq!(
+            base_pairing.base_account.account_commitment,
+            expected_paired.account_commitment
+        );
+        assert_eq!(
+            base_pairing.base_account.canonical_ufvk,
+            expected_paired.canonical_ufvk
+        );
+        assert_ne!(
             base_pairing.base_account.account_commitment,
             base.account_commitment
         );
         assert!(base_pairing.review_context.is_some());
-        assert!(base_pairing.transparent_context.is_some());
+        seal_core::transparent_operation::TransparentOperationContext::from_pairing(&base_pairing)
+            .unwrap();
 
         let context = open_hidden(payload.as_slice(), "Café".as_bytes(), b"Cafe\xcc\x81");
         let passphrase = NativePassphrase::from_utf8("Café".as_bytes().to_vec().into()).unwrap();
@@ -574,9 +581,20 @@ mod tests {
         };
         let expected_pairing =
             vault_api::paired_account_envelope_with_passphrase(&vault, &passphrase).unwrap();
+        let expected_paired = vault
+            .paired_account_export_with_passphrase(&passphrase)
+            .unwrap();
         assert_eq!(*hidden_pairing, expected_pairing);
         assert_eq!(hidden_pairing.base_account.capabilities.0, 7);
         assert_eq!(
+            hidden_pairing.base_account.account_commitment,
+            expected_paired.account_commitment
+        );
+        assert_eq!(
+            hidden_pairing.base_account.canonical_ufvk,
+            expected_paired.canonical_ufvk
+        );
+        assert_ne!(
             hidden_pairing.base_account.account_commitment,
             hidden.account_commitment
         );
