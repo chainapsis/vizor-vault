@@ -4,6 +4,58 @@ This specification defines observable acceptance requirements for the Android/iO
 
 ## Current capability and evidence
 
+### Byte-boundary application acceptance and goal boundary, 2026-10-17 UTC
+
+Both Android emulator and iOS Simulator app lanes pass the exact-byte cases
+below, followed by a fresh unchanged producer request after each rejection.
+
+| Input | Observed application result |
+| --- | --- |
+| Valid 65,536-byte PCZT | Exact native review; cancel without signing |
+| PCZT field of 65,537 bytes | Resource-limit rejection before protected review retrieval |
+| Raw 71,680-byte envelope with unknown message kind | Complete reassembly, then semantic rejection; no protected review retrieval |
+| Raw 71,681-byte envelope | Resource-limit rejection before protected review retrieval |
+
+The positive PCZT is an explicitly mutated public Testnet Immediate-17 vector.
+Bounded unknown global metadata raises its serialized size to exactly 64 KiB;
+independent shared-spend validation confirms the original effect, shielded
+sighash, inputs, outputs, amounts, fee and 17 required signatures. The request
+digest, review hash and byte-resource fields change and have their own exact
+review oracle. This is neither an unchanged producer request nor a 64-input
+capacity result. The raw envelope vectors are deliberately invalid messages;
+70 KiB reassembly does not establish acceptance of a valid transaction at that
+size. Recovery uses the unchanged 20,783-byte producer request and exact review.
+
+Each platform exercises seven distinct owners: one accepted boundary review,
+three rejected requests, and three successful recovery reviews. Rejections do
+not read protected custody; all accepted reviews cancel without signing or
+response rendering. The lanes substitute public fixture custody/authentication
+and decoded text, and establish no physical camera or OS-authentication result.
+The one-byte-over envelope previously returned `InvalidUrBytesCbor`; the
+protocol now returns `EnvelopeTooLarge(71681)`, preserving malformed/trailing
+CBOR errors. The first Android run used a wrong test-adapter expectation for
+semantic errors: the platform normalizes them to `native`. Its crash evidence
+is retained; a corrected excluded adapter/verifier and a fresh full run pass.
+No product Android code changed for that correction.
+
+Executions used working source based at
+`d12b54d` and match committed application code
+`f3cb12c8629be4e5a4060a6ba6bde1c3de5470bd`. Generated/unversioned observations are recorded
+separately; this does not claim execution at a later HEAD. Protocol tests,
+103 host tests with six existing ignored cases, 108 mobile tests per network,
+formatting and warnings-denied all-target protocol/host Clippy pass. Android
+and iOS byte-verifier suites pass eight and eleven tests. These are separate
+from the strict private Companion acceptance command.
+
+The human separated physical acceptance from the software goal. Its closeout
+requires these byte cases, the classification fix, one final main-pin static
+security/privacy review, and a same-team signed/inspected Mainnet iOS candidate
+without installation or launch. Goal closure must not be reported as full MVP
+or supported-device acceptance. Native Reduce Motion; native dark mode and
+accessible recovery; Companion saved-response reuse; real-producer 64-input
+capacity; and all physical acceptance remain incomplete and require separate
+work. Development signing does not establish offline launch or distribution.
+
 ### Intake-budget application acceptance, 2026-10-17 UTC
 
 Android emulator and iOS Simulator app cases now verify four intake limits,

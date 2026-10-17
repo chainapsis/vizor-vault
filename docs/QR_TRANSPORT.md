@@ -109,6 +109,31 @@ admission, cleanup and recovery using injected decoded input and synthetic
 custody/authentication. Maximum-byte PCZT/envelope admission and physical camera
 throughput remain separate acceptance requirements.
 
+### Exact PCZT and envelope byte cases
+
+`seal-test-host byte-boundary-fixtures <fresh-directory>` generates a valid
+65,536-byte PCZT by adding bounded unknown global metadata to the public
+Immediate-17 vector. It validates unchanged transaction effects and economic
+fields while deriving a distinct request digest and exact native review. This
+is an explicit test mutation, not a new transaction producer or 64-input case.
+
+Separate canonical UR byte-string carriers contain a 65,537-byte PCZT field,
+a raw 71,680-byte unknown-kind envelope, and that raw envelope plus one byte.
+The oversized PCZT/envelope must produce resource-limit guidance; the raw
+at-limit envelope must finish reassembly and produce the semantic-error path.
+Malformed byte-string framing and trailing CBOR remain malformed-input errors.
+These cases do not claim that the unknown-kind envelopes are valid messages.
+
+The boundary carriers use 1,024-byte fragment-data settings and at most 71
+source parts. Their largest decoded frame is 2,081 ASCII bytes, within the
+unchanged 4,096-byte product cap. Dedicated excluded adapters admit at most
+256 KiB per carrier file without widening the older static-fixture contract.
+Both `scripts/verify-android-byte-boundaries.py` and
+`scripts/verify-ios-byte-boundaries.py` require exact review/cancellation for
+the positive case and fresh unchanged 104-part recovery after every rejection.
+They are software application cases with synthetic custody and decoded input;
+physical scanning and actual 64-input producer capacity remain separate.
+
 ### Core-request resource measurement contract
 
 The paired ordinary/Core path must budget the canonical request envelope that
