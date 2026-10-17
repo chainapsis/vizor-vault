@@ -410,7 +410,7 @@ class RecoveryInstrumentation : Instrumentation() {
         enterAndConfirm(activity)
         click(activity, "Protect vault")
         allow(activity)
-        awaitSharedSpendHome()
+        awaitSharedSpendHome(expectedHeading = "Connect your wallet app")
 
         val cases = org.json.JSONArray()
         val ordered = listOf(
