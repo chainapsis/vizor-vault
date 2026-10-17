@@ -135,6 +135,201 @@ fn direct_payload<'local>(
     Ok(unsafe { std::slice::from_raw_parts(address.cast_const(), capacity) })
 }
 
+fn direct_passphrase<'local>(
+    env: &JNIEnv<'local>,
+    buffer: &JByteBuffer<'local>,
+    length: jint,
+) -> Result<&'local [u8], SealNativeStatus> {
+    let length = usize::try_from(length).map_err(|_| SealNativeStatus::InvalidInput)?;
+    if length > seal_core::passphrase::MAX_RAW_PASSPHRASE_BYTES {
+        return Err(SealNativeStatus::ResourceLimit);
+    }
+    let capacity = env
+        .get_direct_buffer_capacity(buffer)
+        .map_err(|_| SealNativeStatus::InvalidInput)?;
+    if length > capacity {
+        return Err(SealNativeStatus::InvalidInput);
+    }
+    if length == 0 {
+        return Ok(&[]);
+    }
+    let address = env
+        .get_direct_buffer_address(buffer)
+        .map_err(|_| SealNativeStatus::InvalidInput)?;
+    if address.is_null() {
+        return Err(SealNativeStatus::InvalidInput);
+    }
+    // SAFETY: The native input overlay owns the live direct allocation for this
+    // synchronous call. Only its explicitly bounded prefix is borrowed. Kotlin
+    // wipes the whole allocation after return, including rejected submissions.
+    Ok(unsafe { std::slice::from_raw_parts(address.cast_const(), length) })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_passphraseBegin<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+) -> jbyteArray {
+    let mut accepted = None;
+    let packet = catch_unwind(AssertUnwindSafe(|| {
+        let result = seal_passphrase_context_begin();
+        if result.status == SealNativeStatus::Ok {
+            accepted = Some(result.context);
+        }
+        native_packet(&env, result.status, &result.context.bytes).unwrap_or(ptr::null_mut())
+    }))
+    .unwrap_or(ptr::null_mut());
+    if packet.is_null()
+        && let Some(context) = accepted
+    {
+        let _ = seal_passphrase_context_cancel(context);
+    }
+    packet
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_passphraseSubmit<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    context: JByteArray<'local>,
+    first: JByteBuffer<'local>,
+    first_length: jint,
+    confirmation: JByteBuffer<'local>,
+    confirmation_length: jint,
+) -> jint {
+    catch_unwind(AssertUnwindSafe(|| {
+        let context = native_token(&env, &context)?;
+        let first = direct_passphrase(&env, &first, first_length)?;
+        let confirmation = direct_passphrase(&env, &confirmation, confirmation_length)?;
+        // SAFETY: Both direct slices remain live until the native input overlay
+        // wipes them after this call. Rust copies only into zeroizing owners.
+        Ok::<_, SealNativeStatus>(unsafe {
+            seal_passphrase_context_submit(
+                context,
+                first.as_ptr(),
+                first.len(),
+                confirmation.as_ptr(),
+                confirmation.len(),
+            )
+        })
+    }))
+    .unwrap_or(Err(SealNativeStatus::Internal))
+    .unwrap_or_else(|status| status) as jint
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_passphrasePrepare<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    context: JByteArray<'local>,
+    payload: JByteBuffer<'local>,
+) -> jint {
+    catch_unwind(AssertUnwindSafe(|| {
+        let context = native_token(&env, &context)?;
+        let payload = direct_payload(&env, &payload)?;
+        // SAFETY: This exact protected record is borrowed synchronously; its
+        // native platform owner retires the buffer before context commit.
+        Ok::<_, SealNativeStatus>(unsafe {
+            seal_vault_passphrase_context_prepare(context, payload.as_ptr(), payload.len())
+        })
+    }))
+    .unwrap_or(Err(SealNativeStatus::Internal))
+    .unwrap_or_else(|status| status) as jint
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_passphraseCommit<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    context: JByteArray<'local>,
+) -> jint {
+    catch_unwind(AssertUnwindSafe(|| {
+        native_token(&env, &context)
+            .map(|token| seal_passphrase_context_commit(token))
+            .unwrap_or_else(|status| status)
+    }))
+    .unwrap_or(SealNativeStatus::Internal) as jint
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_passphraseCancel<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    context: JByteArray<'local>,
+) -> jint {
+    catch_unwind(AssertUnwindSafe(|| {
+        native_token(&env, &context)
+            .map(|token| seal_passphrase_context_cancel(token))
+            .unwrap_or_else(|status| status)
+    }))
+    .unwrap_or(SealNativeStatus::Internal) as jint
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_passphraseCloseBegin<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+) -> jbyteArray {
+    let mut accepted = None;
+    let packet = catch_unwind(AssertUnwindSafe(|| {
+        // Allocate the JVM destination before changing native selection. The
+        // fixed-size encode below needs no further application allocation.
+        let output = match env.new_byte_array(36) {
+            Ok(output) => output,
+            Err(_) => return ptr::null_mut(),
+        };
+        let result = seal_passphrase_context_close_begin();
+        if result.status == SealNativeStatus::Ok {
+            accepted = Some(result.close);
+        }
+        let mut bytes = [0u8; 36];
+        bytes[..4].copy_from_slice(&(result.status as u32).to_be_bytes());
+        bytes[4..].copy_from_slice(&result.close.bytes);
+        let bytes = bytes.map(|value| value as i8);
+        match env.set_byte_array_region(&output, 0, &bytes) {
+            Ok(()) => output.into_raw(),
+            Err(_) => ptr::null_mut(),
+        }
+    }))
+    .unwrap_or(ptr::null_mut());
+    if packet.is_null()
+        && let Some(close) = accepted
+    {
+        // Attempt only exact-owner retirement. Pending remains unavailable;
+        // the platform must report a cleanup fault and drain its lifetime
+        // before treating this as closed. A stale delivery must never reset
+        // an unrelated replacement viewing identity.
+        let _ = seal_passphrase_context_close_commit(close);
+    }
+    packet
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_passphraseCloseCommit<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    close: JByteArray<'local>,
+) -> jint {
+    catch_unwind(AssertUnwindSafe(|| {
+        native_token(&env, &close)
+            .map(|token| seal_passphrase_context_close_commit(token))
+            .unwrap_or_else(|status| status)
+    }))
+    .unwrap_or(SealNativeStatus::Internal) as jint
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_passphraseStatus<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        let result = seal_passphrase_context_status();
+        native_packet(&env, result.status, &result.kind.to_be_bytes()).unwrap_or(ptr::null_mut())
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_viewingInstallBegin<'local>(
     env: JNIEnv<'local>,

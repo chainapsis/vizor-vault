@@ -171,6 +171,23 @@ class CredentialHandoffTest {
         assertFalse(handoff.isActive)
     }
 
+    @Test fun `passphrase handoff preserves only its exact native modal`() {
+        val handoff = AndroidCredentialHandoff(
+            channel = { null }, foreground = { true }, onRevoked = {}, now = { 100L },
+        )
+        var ticket: CredentialHandoffTicket? = null
+        handoff.beginNative("passphraseOpen", 120_000) { ticket = it.getOrThrow() }
+
+        assertNotNull(ticket)
+        assertTrue(handoff.preservesNativeVault)
+        assertTrue(handoff.preservesPassphraseOverlay)
+        assertFalse(handoff.preservesPhraseOverlay)
+        assertFalse(handoff.preservesRecoveryOverlay)
+        assertFalse(handoff.preservesSharedSpend)
+        assertTrue(handoff.paused())
+        assertTrue(handoff.stopped())
+    }
+
     @Test fun `native only handoff revokes on genuine user leave`() {
         val transport = Transport()
         var revocations = 0

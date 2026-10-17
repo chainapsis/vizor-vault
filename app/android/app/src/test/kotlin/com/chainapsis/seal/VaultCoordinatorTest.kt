@@ -114,6 +114,62 @@ private class RecordingAccountChannelResult : io.flutter.plugin.common.MethodCha
 }
 
 private class SyntheticVaultSessions : VaultNativeSessions {
+    val passphraseToken = ByteArray(32) { 0x5a }
+    var passphraseSubmitStatus = 0
+    var passphraseCommitStatus = 0
+    var passphraseCancelStatus = 0
+    var passphraseBegins = 0
+    var passphraseCommits = 0
+    var passphraseCancels = 0
+    var passphraseCloseBeginStatus = 15
+    var passphraseCloseBeginPacketOverride: ByteArray? = null
+    val passphraseClosePackets = mutableListOf<ByteArray>()
+    var passphraseCloseCommitStatus = 0
+    var passphraseCloseCommits = 0
+    var passphraseKind = 1
+    var passphraseStatusThrows = false
+    var passphraseStatusQueries = 0
+    val passphraseInputs = mutableListOf<Pair<ByteArray, ByteArray>>()
+    override fun beginPassphrase(): ByteArray {
+        passphraseBegins++
+        return passphraseToken.copyOf()
+    }
+    override fun submitPassphrase(
+        token: ByteArray,
+        first: ByteBuffer,
+        firstLength: Int,
+        confirmation: ByteBuffer,
+        confirmationLength: Int,
+    ): Int {
+        assertArrayEquals(passphraseToken, token)
+        val firstCopy = ByteArray(firstLength).also { first.duplicate().get(it) }
+        val confirmationCopy = ByteArray(confirmationLength).also { confirmation.duplicate().get(it) }
+        passphraseInputs.add(firstCopy to confirmationCopy)
+        return passphraseSubmitStatus
+    }
+    override fun commitPassphrase(token: ByteArray): Int {
+        assertArrayEquals(passphraseToken, token)
+        passphraseCommits++
+        return passphraseCommitStatus
+    }
+    override fun cancelPassphrase(token: ByteArray): Int {
+        passphraseCancels++
+        return passphraseCancelStatus
+    }
+    override fun beginPassphraseClose(): ByteArray = (passphraseCloseBeginPacketOverride?.copyOf()
+        ?: ByteBuffer.allocate(36)
+            .putInt(passphraseCloseBeginStatus)
+            .apply { if (passphraseCloseBeginStatus == 0) put(passphraseToken) }
+            .array()).also(passphraseClosePackets::add)
+    override fun commitPassphraseClose(token: ByteArray): Int {
+        passphraseCloseCommits++
+        return passphraseCloseCommitStatus
+    }
+    override fun passphraseStatus(): ByteArray {
+        passphraseStatusQueries++
+        if (passphraseStatusThrows) throw IllegalStateException()
+        return ByteBuffer.allocate(8).putInt(0).putInt(passphraseKind).array()
+    }
     val exportBegins = mutableListOf<Pair<Int, ByteArray>>()
     val exportTokens = mutableListOf<ByteArray>()
     val cancelledExports = mutableListOf<ByteArray>()
@@ -416,6 +472,169 @@ class VaultCoordinatorTest {
         assertEquals(1, creation.auth.prompts.size)
         creation.coordinator.cancel()
         creation.scheduler.drain()
+    }
+
+    @Test fun passphraseOpenSubmitsBeforeOneProtectedReadAndCommitsAfterCleanup() {
+        val f = fixture()
+        f.existingVault()
+        val retries = mutableListOf<VaultFailureCode>()
+        var final: Result<ByteArray?>? = null
+        val id = "ab".repeat(32)
+
+        assertTrue(f.coordinator.beginPassphrase(
+            id,
+            f.scheduler.now() + 120_000,
+            retries::add,
+        ) { final = it })
+        assertEquals(1, f.sessions.passphraseBegins)
+        assertTrue(f.auth.prompts.isEmpty())
+        assertEquals(0, f.native.passphrasePrepares)
+
+        val first = ByteBuffer.allocateDirect(5).put("alpha".encodeToByteArray()).apply { flip() }
+        val confirmation = ByteBuffer.allocateDirect(5).put("alpha".encodeToByteArray()).apply { flip() }
+        var submitted: Result<AndroidPassphraseSubmitResult>? = null
+        f.coordinator.submitPassphrase(id, first, 5, confirmation, 5) { submitted = it }
+
+        assertEquals(AndroidPassphraseSubmitResult.ACCEPTED, submitted!!.getOrThrow())
+        assertArrayEquals("alpha".encodeToByteArray(), f.sessions.passphraseInputs.single().first)
+        assertTrue(f.auth.prompts.isEmpty())
+        f.scheduler.drain()
+        assertEquals(0, f.native.passphrasePrepares)
+        assertEquals(1, f.auth.prompts.size)
+        assertEquals("Open this passphrase wallet.", f.auth.reasons.single())
+        assertEquals(1, f.handoff.nativeBegins)
+        assertNull(final)
+
+        f.success()
+
+        assertTrue(final!!.isSuccess)
+        assertEquals(1, f.native.passphrasePrepares)
+        assertTrue(f.native.passphraseBufferWasDirect)
+        assertEquals(1, f.sessions.passphraseCommits)
+        assertEquals(0, f.sessions.passphraseCancels)
+        assertTrue(f.sessions.passphraseToken.all { it == 0x5a.toByte() })
+        assertTrue(retries.isEmpty())
+        assertFalse(f.coordinator.isBusy)
+    }
+
+    @Test fun cancelledPassphraseCredentialRetriesTheSameTokenAndDeadline() {
+        val f = fixture()
+        f.existingVault()
+        val retries = mutableListOf<VaultFailureCode>()
+        var final: Result<ByteArray?>? = null
+        val id = "cd".repeat(32)
+        f.coordinator.beginPassphrase(id, f.scheduler.now() + 120_000, retries::add) { final = it }
+        val empty = ByteBuffer.allocateDirect(1).apply { limit(0) }
+        f.coordinator.submitPassphrase(id, empty, 0, empty.duplicate(), 0) {}
+        f.scheduler.drain()
+
+        f.auth.prompts.single().failure(VaultFailureCode.CANCELLED)
+        f.scheduler.drain()
+        assertEquals(listOf(VaultFailureCode.CANCELLED), retries)
+        assertNull(final)
+        assertEquals(1, f.sessions.passphraseBegins)
+        assertEquals(0, f.native.passphrasePrepares)
+
+        assertTrue(f.coordinator.retryPassphraseAuthentication(id))
+        assertEquals(2, f.auth.prompts.size)
+        f.auth.prompts.last().success(f.auth.prompts.last().cipher)
+        f.scheduler.drain()
+
+        assertTrue(final!!.isSuccess)
+        assertEquals(1, f.sessions.passphraseBegins)
+        assertEquals(1, f.native.passphrasePrepares)
+        assertEquals(1, f.sessions.passphraseCommits)
+    }
+
+    @Test fun passphraseCancellationWaitsForPreparedReadBeforeExactTokenRetirement() {
+        val f = fixture()
+        f.existingVault()
+        var final: Result<ByteArray?>? = null
+        val id = "ef".repeat(32)
+        f.coordinator.beginPassphrase(id, f.scheduler.now() + 120_000, {}) { final = it }
+        val input = ByteBuffer.allocateDirect(1).put('x'.code.toByte()).apply { flip() }
+        f.coordinator.submitPassphrase(id, input, 1, input.duplicate(), 1) {}
+        f.scheduler.drain()
+
+        var cleanup: Result<Unit>? = null
+        f.coordinator.cancel { cleanup = it }
+        assertEquals(0, f.sessions.passphraseCancels)
+        f.scheduler.drain()
+
+        assertTrue(cleanup!!.isSuccess)
+        assertEquals(VaultFailureCode.CANCELLED, (final!!.exceptionOrNull() as VaultFailure).code)
+        assertEquals(1, f.sessions.passphraseCancels)
+        assertEquals(0, f.sessions.passphraseCommits)
+        assertFalse(f.coordinator.isBusy)
+    }
+
+    @Test fun passphraseStatusAndCloseAcceptOnlyCanonicalNativePackets() {
+        val f = fixture()
+        f.sessions.passphraseKind = 1
+        assertEquals(AndroidPassphraseContextKind.BASE, f.coordinator.passphraseContextKind())
+        f.sessions.passphraseKind = 2
+        assertEquals(AndroidPassphraseContextKind.PASSPHRASE, f.coordinator.passphraseContextKind())
+
+        var absent: Result<Boolean>? = null
+        f.coordinator.closePassphraseContext(f.scheduler.now() + 120_000) { absent = it }
+        assertFalse(absent!!.getOrThrow())
+        assertEquals(0, f.sessions.passphraseCloseCommits)
+
+        f.sessions.passphraseCloseBeginStatus = 0
+        var closed: Result<Boolean>? = null
+        f.coordinator.closePassphraseContext(f.scheduler.now() + 120_000) { closed = it }
+        assertNull(closed)
+        f.scheduler.drain()
+        assertTrue(closed!!.getOrThrow())
+        assertEquals(1, f.sessions.passphraseCloseCommits)
+    }
+
+    @Test fun pendingPassphraseStatusWithRetiringBaseIsUnavailable() {
+        val packet = ByteBuffer.allocate(8).putInt(4).putInt(1).array()
+        assertEquals(AndroidPassphraseContextKind.UNAVAILABLE, consumePassphraseStatusPacket(packet))
+        assertTrue(packet.all { it == 0.toByte() })
+        assertThrows(VaultFailure::class.java) {
+            consumePassphraseStatusPacket(ByteBuffer.allocate(8).putInt(5).putInt(1).array())
+        }
+    }
+
+    @Test fun lostPassphraseCloseTokenFullyInvalidatesBeforeReportingStorageFault() {
+        val f = fixture()
+        f.sessions.passphraseCloseBeginPacketOverride = byteArrayOf()
+        f.native.viewingReady = true
+        f.native.viewingInvalidateStatuses.addAll(listOf(4, 4, 0))
+        var result: Result<Boolean>? = null
+
+        f.coordinator.closePassphraseContext(f.scheduler.now() + 120_000) { result = it }
+        assertNull(result)
+        assertTrue(f.coordinator.isBusy)
+        f.scheduler.workerOne()
+        assertNull(result)
+        assertTrue(f.coordinator.isBusy)
+        assertEquals(3, f.native.viewingInvalidates)
+        f.scheduler.mainOne()
+
+        assertFalse(f.native.viewingReady)
+        assertTrue(f.sessions.passphraseClosePackets.single().all { it == 0.toByte() })
+        assertEquals(VaultFailureCode.STORAGE, (result!!.exceptionOrNull() as VaultFailure).code)
+        assertTrue(f.coordinator.hasCleanupFault)
+        assertFalse(f.coordinator.isBusy)
+    }
+
+    @Test fun backgroundRetiresPassphraseWithoutDependingOnPublicStatusDelivery() {
+        val f = fixture()
+        f.sessions.passphraseStatusThrows = true
+        f.sessions.passphraseCloseBeginStatus = 0
+        f.native.viewingReady = true
+
+        f.coordinator.stop()
+        assertTrue(f.coordinator.isBusy)
+        f.scheduler.drain()
+
+        assertEquals(0, f.sessions.passphraseStatusQueries)
+        assertEquals(1, f.sessions.passphraseCloseCommits)
+        assertFalse(f.coordinator.hasCleanupFault)
+        assertFalse(f.coordinator.isBusy)
     }
 
     @Test fun accountChannelSerializesIndependentPairingDisplayAfterNativeRetirement() {
@@ -1466,6 +1685,27 @@ class VaultCoordinatorTest {
         f.success()
         assertTrue(f.results.single().isSuccess)
         assertNull(f.results.single().getOrThrow())
+    }
+
+    @Test fun selectedContextStaleSigningDoesNotInvalidateHealthyBaseViewing() {
+        val f = fixture()
+        f.existingVault()
+        f.native.viewingReady = true
+        f.native.signingStatus = 15
+        val before = f.native.viewingInvalidates
+
+        f.coordinator.finishSigning(ByteArray(128), f.scheduler.now() + 120_000) {
+            f.results.add(it.map { null })
+        }
+        f.scheduler.drain()
+        f.success()
+        f.scheduler.drain()
+
+        assertEquals(VaultFailureCode.UNAVAILABLE, f.failure())
+        assertEquals(before, f.native.viewingInvalidates)
+        assertTrue(f.native.viewingReady)
+        assertFalse(f.coordinator.hasCleanupFault)
+        assertFalse(f.coordinator.isBusy)
     }
 
     @Test fun signReadyCallbackThrowAndReentrantRenderOrCancelCannotLeakResponse() {

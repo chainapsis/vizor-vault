@@ -67,6 +67,7 @@ internal class AndroidCredentialHandoff(
     val preservesSharedSpend: Boolean get() = active?.ticket?.purpose == "signing"
     val preservesRecoveryOverlay: Boolean get() = active?.ticket?.purpose == "creation"
     val preservesPhraseOverlay: Boolean get() = active?.ticket?.purpose == "phraseReveal"
+    val preservesPassphraseOverlay: Boolean get() = active?.ticket?.purpose == "passphraseOpen"
 
     override fun begin(
         purpose: String,
@@ -212,6 +213,7 @@ internal class AndroidCredentialHandoff(
     private companion object {
         val NATIVE_PURPOSES = setOf(
             "creation", "legacySigning", "accountExport", "pairingContextExport", "phraseReveal",
+            "passphraseOpen",
         )
     }
 }

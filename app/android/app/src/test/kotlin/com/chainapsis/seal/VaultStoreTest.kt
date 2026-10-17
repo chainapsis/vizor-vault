@@ -366,6 +366,11 @@ internal class SyntheticVaultNative : VaultNativeAccess {
     }
     var viewingReady = false
     var viewingPrepares = 0
+    var viewingInvalidates = 0
+    val viewingInvalidateStatuses = ArrayDeque<Int>()
+    var passphrasePrepares = 0
+    var passphrasePrepareStatus = 0
+    var passphraseBufferWasDirect = true
     override fun viewingInstallBegin() = packet(ByteArray(32) { 0x55 })
     override fun viewingInstallPrepare(token: ByteArray, payload: ByteBuffer): Int {
         viewingPrepares++
@@ -373,8 +378,19 @@ internal class SyntheticVaultNative : VaultNativeAccess {
     }
     override fun viewingInstallCommit(token: ByteArray): Int { viewingReady = true; return 0 }
     override fun viewingInstallCancel(token: ByteArray): Int = 0
-    override fun viewingInvalidate(): Int { viewingReady = false; return 0 }
+    override fun viewingInvalidate(): Int {
+        viewingInvalidates++
+        val status = viewingInvalidateStatuses.removeFirstOrNull() ?: 0
+        if (status == 0) viewingReady = false
+        return status
+    }
     override fun viewingStatus(): Int = if (viewingReady) 0 else 14
+    override fun passphrasePrepare(token: ByteArray, payload: ByteBuffer): Int {
+        passphrasePrepares++
+        passphraseBufferWasDirect = passphraseBufferWasDirect && payload.isDirect
+        secretReferences.add(ByteArray(payload.remaining()).also(payload::get))
+        return passphrasePrepareStatus
+    }
     private fun packet(bytes: ByteArray, code: Int = 0) =
         ByteBuffer.allocate(4 + bytes.size).putInt(code).put(bytes).array()
 }
@@ -831,6 +847,34 @@ class VaultStoreTest {
             })
             assertTrue(f.native.secretReferences.all { bytes -> bytes.all { it == 0.toByte() } })
             assertTrue(lease.all { it == 8.toByte() })
+        }
+    }
+
+    @Test fun selectedContextStaleIsUnavailableForEverySigningRoute() {
+        data class Route(
+            val prepare: (Fixture, ByteArray) -> AndroidVaultStore.Read,
+            val makeStale: (SyntheticVaultNative) -> Unit,
+        )
+        val routes = listOf(
+            Route({ f, lease -> f.store.prepareSigning(lease) }, { it.signingStatus = 15 }),
+            Route({ f, lease -> f.store.prepareSharedSpendSigning(lease) }, { it.spendSigningStatus = 15 }),
+            Route({ f, lease -> f.store.prepareLinkedTexSigning(lease) }, { it.spendSigningStatus = 15 }),
+            Route({ f, lease -> f.store.prepareTransparentOperationSigning(lease) }, { it.spendSigningStatus = 15 }),
+        )
+        routes.forEach { route ->
+            val f = fixture()
+            f.create()
+            route.makeStale(f.native)
+            val lease = ByteArray(32) { 8 }
+            route.prepare(f, lease).use { read ->
+                fails(VaultFailureCode.UNAVAILABLE) {
+                    read.finish(read.cipher, f.lifetime, f.ticket)
+                }
+            }
+            assertTrue(lease.all { it == 8.toByte() })
+            assertTrue(f.native.secretReferences.all { bytes -> bytes.all { it == 0.toByte() } })
+            assertTrue(f.native.signPackets.all { packet -> packet.all { it == 0.toByte() } })
+            assertTrue(f.native.spendSignPackets.all { packet -> packet.all { it == 0.toByte() } })
         }
     }
 

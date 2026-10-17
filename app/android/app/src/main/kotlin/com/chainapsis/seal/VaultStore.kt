@@ -520,6 +520,8 @@ internal interface VaultNativeAccess {
     fun viewingInstallCancel(token: ByteArray): Int
     fun viewingInvalidate(): Int
     fun viewingStatus(): Int
+    fun passphrasePrepare(token: ByteArray, payload: ByteBuffer): Int =
+        throw VaultFailure(VaultFailureCode.NATIVE)
     fun cancelHandle(handle: ByteArray): Int
     fun finish(lease: ByteArray, payload: ByteArray): ByteArray
 }
@@ -550,6 +552,8 @@ internal object DirectVaultNativeAccess : VaultNativeAccess {
     override fun viewingInstallCancel(token: ByteArray) = NativeBridge.viewingInstallCancel(token)
     override fun viewingInvalidate() = NativeBridge.viewingInvalidate()
     override fun viewingStatus() = NativeBridge.viewingStatus()
+    override fun passphrasePrepare(token: ByteArray, payload: ByteBuffer) =
+        NativeBridge.passphrasePrepare(token, payload)
     override fun cancelHandle(handle: ByteArray) = NativeBridge.cancelNativeHandle(handle)
     override fun finish(lease: ByteArray, payload: ByteArray) = NativeBridge.finishNativeOperation(lease, payload)
 }
@@ -759,6 +763,7 @@ internal class AndroidVaultStore(
         VIEWING_INSTALL,
         SIGN,
         PHRASE_REVEAL,
+        PASSPHRASE_OPEN,
     }
 
     fun prepareAccountExport(token: ByteArray): Read {
@@ -794,6 +799,11 @@ internal class AndroidVaultStore(
     fun prepareViewingInstall(token: ByteArray): Read {
         if (token.size != 32 || token.all { it == 0.toByte() }) throw VaultFailure(VaultFailureCode.NATIVE)
         return prepareRead(ReadPurpose.VIEWING_INSTALL, token)
+    }
+
+    fun preparePassphraseOpen(token: ByteArray): Read {
+        if (token.size != 32 || token.all { it == 0.toByte() }) throw VaultFailure(VaultFailureCode.NATIVE)
+        return prepareRead(ReadPurpose.PASSPHRASE_OPEN, token)
     }
 
     private fun prepareRead(purpose: ReadPurpose, lease: ByteArray? = null,
@@ -881,23 +891,30 @@ internal class AndroidVaultStore(
                         ReadPurpose.ACCOUNT_EXPORT -> directSpendPayload(payload) {
                             nativePayload(native.exportFinish(lease!!, it), viewingStaleIsUnavailable = true)
                         }
-                        ReadPurpose.SIGN -> nativePayload(native.finish(lease!!, payload), maximumSize = 1536)
+                        ReadPurpose.SIGN -> nativePayload(
+                            native.finish(lease!!, payload),
+                            maximumSize = 1536,
+                            viewingStaleIsUnavailable = true,
+                        )
                         ReadPurpose.SHARED_SPEND_SIGN -> directSpendPayload(payload) {
                             nativePayload(
                                 native.spendFinish(lease!!, it),
                                 maximumSize = MAX_SHARED_SPEND_RESPONSE_BYTES,
+                                viewingStaleIsUnavailable = true,
                             )
                         }
                         ReadPurpose.LINKED_TEX_SIGN -> directSpendPayload(payload) {
                             nativePayload(
                                 native.linkedTexFinish(lease!!, it),
                                 maximumSize = MAX_SHARED_SPEND_RESPONSE_BYTES,
+                                viewingStaleIsUnavailable = true,
                             )
                         }
                         ReadPurpose.TRANSPARENT_OPERATION_SIGN -> directSpendPayload(payload) {
                             nativePayload(
                                 native.transparentOperationFinish(lease!!, it),
                                 maximumSize = MAX_TRANSPARENT_OPERATION_RESPONSE_BYTES,
+                                viewingStaleIsUnavailable = true,
                             )
                         }
                         ReadPurpose.VIEWING_INSTALL -> directSpendPayload(payload) {
@@ -913,6 +930,16 @@ internal class AndroidVaultStore(
                             val packet = native.revealPhrase(phraseHandle!!, payload)
                             try { AndroidPhraseWords.validate(packet); packet }
                             catch (failure: Exception) { packet.fill(0); throw failure }
+                        }
+                        ReadPurpose.PASSPHRASE_OPEN -> directSpendPayload(payload) {
+                            when (native.passphrasePrepare(lease!!, it)) {
+                                0 -> ByteArray(0)
+                                3 -> throw VaultFailure(VaultFailureCode.CUSTODY_CORRUPT)
+                                4 -> throw VaultFailure(VaultFailureCode.BUSY)
+                                5 -> throw VaultFailure(VaultFailureCode.EXPIRED)
+                                7, 14, 15 -> throw VaultFailure(VaultFailureCode.UNAVAILABLE)
+                                else -> throw VaultFailure(VaultFailureCode.NATIVE)
+                            }
                         }
                     }
                     if (!lifetime.isActive(ticket)) {

@@ -76,6 +76,20 @@ internal object NativeBridge {
     external fun viewingInstallCancel(token: ByteArray): Int
     external fun viewingInvalidate(): Int
     external fun viewingStatus(): Int
+    external fun passphraseBegin(): ByteArray
+    external fun passphraseSubmit(
+        token: ByteArray,
+        first: ByteBuffer,
+        firstLength: Int,
+        confirmation: ByteBuffer,
+        confirmationLength: Int,
+    ): Int
+    external fun passphrasePrepare(token: ByteArray, protectedRecord: ByteBuffer): Int
+    external fun passphraseCommit(token: ByteArray): Int
+    external fun passphraseCancel(token: ByteArray): Int
+    external fun passphraseCloseBegin(): ByteArray
+    external fun passphraseCloseCommit(token: ByteArray): Int
+    external fun passphraseStatus(): ByteArray
 
     fun resetOwner(): Boolean {
         val packet = call("{\"op\":\"reset\"}".encodeToByteArray())

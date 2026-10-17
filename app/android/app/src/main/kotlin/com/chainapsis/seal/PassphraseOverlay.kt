@@ -1,0 +1,308 @@
+package com.chainapsis.seal
+
+import android.app.Activity
+import android.content.res.Configuration
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.StateListDrawable
+import android.os.Looper
+import android.os.SystemClock
+import android.text.InputType
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.inputmethod.EditorInfo
+import android.widget.Button
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+
+internal class AndroidPassphraseOverlay(
+    private val activity: Activity,
+    val id: String,
+    private val coordinator: AndroidVaultCoordinator,
+    private val foreground: () -> Boolean,
+    private var completion: ((Result<Unit>) -> Unit)?,
+) : FrameLayout(activity), AutoCloseable {
+    private val deadline = SystemClock.elapsedRealtime() + 120_000
+    private val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
+        Configuration.UI_MODE_NIGHT_YES
+    private val ground = android.graphics.Color.parseColor(if (dark) "#151B1D" else "#F8F7F3")
+    private val headingInk = android.graphics.Color.parseColor(if (dark) "#F2F1EA" else "#1F2B2D")
+    private val bodyInk = android.graphics.Color.parseColor(if (dark) "#C5CDCD" else "#425457")
+    private val fieldFill = android.graphics.Color.parseColor(if (dark) "#1D2527" else "#F0F1ED")
+    private val buttonFill = android.graphics.Color.parseColor(if (dark) "#E7ECE8" else "#283334")
+    private val buttonInk = android.graphics.Color.parseColor(if (dark) "#151B1D" else "#F8F7F3")
+    private val regular = Typeface.createFromAsset(activity.assets, "flutter_assets/assets/fonts/Geist-Regular.ttf")
+    private val medium = Typeface.createFromAsset(activity.assets, "flutter_assets/assets/fonts/Geist-Medium.ttf")
+    private val column = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+    private val scroll = ScrollView(activity)
+    private val first = SecretEditText("Passphrase")
+    private val confirmation = SecretEditText("Confirm passphrase")
+    private val status = TextView(activity).apply {
+        textSize = 14f
+        typeface = regular
+        setTextColor(bodyInk)
+        isSaveEnabled = false
+        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+    }
+    private val submit = button("Continue") { submit() }
+    private val hiddenSiblings = mutableListOf<Pair<View, Int>>()
+    private var closing = false
+    private var accepted = false
+    private var finished: Result<Unit>? = null
+    private val closeWaiters = mutableListOf<(Result<Unit>) -> Unit>()
+
+    init {
+        isSaveEnabled = false
+        isSaveFromParentEnabled = false
+        importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+        importantForContentCapture = IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
+        filterTouchesWhenObscured = true
+        isClickable = true
+        isFocusableInTouchMode = true
+        accessibilityPaneTitle = "Open a passphrase wallet"
+        setBackgroundColor(ground)
+        setOnApplyWindowInsetsListener { _, insets ->
+            val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars())
+            val ime = insets.getInsets(android.view.WindowInsets.Type.ime())
+            setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
+            insets
+        }
+        column.setPadding(dp(24), dp(16), dp(24), dp(32))
+        scroll.isSaveEnabled = false
+        scroll.isFillViewport = true
+        scroll.addView(column, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        column.addView(button("Cancel") { close() })
+        column.addView(label("Open a passphrase wallet", 28f, true))
+        column.addView(label("The passphrase stays in memory only and is cleared when this wallet closes.", 16f, false))
+        column.addView(first, rowParams(24))
+        column.addView(confirmation, rowParams(12))
+        column.addView(status, rowParams(12))
+        column.addView(submit, rowParams(20))
+    }
+
+    fun present(parent: ViewGroup) {
+        check(Looper.myLooper() == Looper.getMainLooper())
+        repeat(parent.childCount) { index ->
+            val child = parent.getChildAt(index)
+            hiddenSiblings.add(child to child.importantForAccessibility)
+            child.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        }
+        parent.addView(this, ViewGroup.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        requestApplyInsets()
+        requestFocus()
+        coordinator.beginPassphrase(id, deadline, ::authenticationRetry) { result ->
+            if (closing) return@beginPassphrase
+            if (result.isSuccess) finish(Result.success(Unit), opened = true)
+            else finish(Result.failure(result.exceptionOrNull() ?: VaultFailure(VaultFailureCode.NATIVE)))
+        }
+        first.requestFocus()
+    }
+
+    private fun submit() {
+        if (closing || accepted || !foreground() || SystemClock.elapsedRealtime() >= deadline) {
+            if (!closing) finish(Result.failure(VaultFailure(VaultFailureCode.EXPIRED)))
+            return
+        }
+        if (first.hasComposition() || confirmation.hasComposition()) {
+            status.text = "Finish typing before continuing."
+            return
+        }
+        var firstInput: DirectPassphraseInput? = null
+        var confirmationInput: DirectPassphraseInput? = null
+        try {
+            firstInput = DirectPassphraseInput.encode(first.editableText)
+            confirmationInput = DirectPassphraseInput.encode(confirmation.editableText)
+            coordinator.submitPassphrase(
+                id,
+                firstInput.buffer,
+                firstInput.length,
+                confirmationInput.buffer,
+                confirmationInput.length,
+            ) { result ->
+                when (result.getOrNull()) {
+                    AndroidPassphraseSubmitResult.ACCEPTED -> {
+                        accepted = true
+                        setFieldsVisible(false)
+                        status.text = "Unlock Vizor Vault to open this wallet."
+                    }
+                    AndroidPassphraseSubmitResult.MISMATCH ->
+                        status.text = "The passphrases do not match. Enter them again."
+                    AndroidPassphraseSubmitResult.RESOURCE_LIMIT ->
+                        status.text = "This passphrase is too long. Enter a shorter passphrase."
+                    AndroidPassphraseSubmitResult.INVALID_INPUT ->
+                        status.text = "This passphrase cannot be used. Enter it again."
+                    null -> if (result.isFailure && !closing) {
+                        finish(Result.failure(result.exceptionOrNull() ?: VaultFailure(VaultFailureCode.NATIVE)))
+                    }
+                }
+            }
+        } catch (failure: AndroidPassphraseInputException) {
+            status.text = when (failure.reason) {
+                AndroidPassphraseInputFailure.INVALID_INPUT -> "This passphrase cannot be used. Enter it again."
+                AndroidPassphraseInputFailure.RESOURCE_LIMIT -> "This passphrase is too long. Enter a shorter passphrase."
+            }
+        } finally {
+            firstInput?.close()
+            confirmationInput?.close()
+            first.editableText.clear()
+            confirmation.editableText.clear()
+        }
+    }
+
+    private fun authenticationRetry(code: VaultFailureCode) {
+        if (closing) return
+        accepted = true
+        setFieldsVisible(false)
+        status.text = if (code == VaultFailureCode.DENIED) {
+            "Unlock was not accepted. Try again to open this wallet."
+        } else {
+            "Unlock was cancelled. Try again to open this wallet."
+        }
+        submit.visibility = View.VISIBLE
+        submit.text = "Try unlocking again"
+        submit.setOnClickListener {
+            if (!closing && coordinator.retryPassphraseAuthentication(id)) {
+                submit.visibility = View.INVISIBLE
+                status.text = "Unlock Vizor Vault to open this wallet."
+            }
+        }
+    }
+
+    private fun setFieldsVisible(visible: Boolean) {
+        first.visibility = if (visible) View.VISIBLE else View.INVISIBLE
+        confirmation.visibility = if (visible) View.VISIBLE else View.INVISIBLE
+        submit.visibility = if (visible) View.VISIBLE else View.INVISIBLE
+    }
+
+    override fun close() = close(null)
+
+    fun close(afterCleanup: ((Result<Unit>) -> Unit)?) {
+        check(Looper.myLooper() == Looper.getMainLooper())
+        finished?.let { afterCleanup?.invoke(it); return }
+        afterCleanup?.let(closeWaiters::add)
+        finish(Result.failure(VaultFailure(VaultFailureCode.CANCELLED)))
+    }
+
+    override fun onDetachedFromWindow() {
+        if (!closing) close()
+        super.onDetachedFromWindow()
+    }
+
+    private fun finish(result: Result<Unit>, opened: Boolean = false) {
+        if (closing) return
+        closing = true
+        first.editableText.clear()
+        confirmation.editableText.clear()
+        column.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        column.removeAllViews()
+        fun delivered(cleanup: Result<Unit>) {
+            val outcome = if (cleanup.isFailure) Result.failure(VaultFailure(VaultFailureCode.STORAGE)) else result
+            finished = cleanup
+            (parent as? ViewGroup)?.removeView(this)
+            hiddenSiblings.forEach { (view, previous) -> view.importantForAccessibility = previous }
+            hiddenSiblings.clear()
+            val callback = completion
+            completion = null
+            val waiters = closeWaiters.toList()
+            closeWaiters.clear()
+            runCatching { callback?.invoke(outcome) }
+            waiters.forEach { waiter -> runCatching { waiter(cleanup) } }
+        }
+        if (opened) delivered(Result.success(Unit))
+        else coordinator.cancel { delivered(it) }
+    }
+
+    private inner class SecretEditText(private val purpose: String) : EditText(activity) {
+        init {
+            hint = purpose
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD or
+                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+            isSingleLine = true
+            isSaveEnabled = false
+            importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO
+            importantForContentCapture = IMPORTANT_FOR_CONTENT_CAPTURE_NO
+            setTextIsSelectable(false)
+            filterTouchesWhenObscured = true
+            contentDescription = purpose
+            textSize = 16f
+            typeface = regular
+            setTextColor(headingInk)
+            setHintTextColor(bodyInk)
+            backgroundTintList = null
+            background = inputSurface()
+            minHeight = dp(52)
+            minimumWidth = 0
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+        }
+
+        fun hasComposition(): Boolean = editableText.getSpans(
+            0,
+            editableText.length,
+            Any::class.java,
+        ).any { editableText.getSpanFlags(it) and android.text.Spanned.SPAN_COMPOSING != 0 }
+
+        override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+            super.onInitializeAccessibilityNodeInfo(info)
+            info.text = null
+            info.hintText = purpose
+            info.contentDescription = purpose
+            info.isPassword = true
+        }
+    }
+
+    private fun label(value: String, size: Float, heading: Boolean) = TextView(activity).apply {
+        text = value
+        textSize = size
+        typeface = if (heading) medium else regular
+        setTextColor(if (heading) headingInk else bodyInk)
+        isAccessibilityHeading = heading
+        isSaveEnabled = false
+    }
+
+    private fun button(label: String, action: () -> Unit) = Button(activity).apply {
+        text = label
+        textSize = 16f
+        typeface = medium
+        isAllCaps = false
+        setTextColor(buttonInk)
+        backgroundTintList = null
+        background = nativeRecoveryControl(
+            buttonFill,
+            buttonInk,
+            dp(14).toFloat(),
+            dp(2),
+        )
+        minHeight = dp(56)
+        minimumWidth = 0
+        gravity = Gravity.CENTER
+        setPadding(dp(12), dp(12), dp(12), dp(12))
+        isSaveEnabled = false
+        filterTouchesWhenObscured = true
+        setOnClickListener { if (!closing) action() }
+    }
+
+    private fun rowParams(top: Int) = LinearLayout.LayoutParams(
+        LayoutParams.MATCH_PARENT,
+        LayoutParams.WRAP_CONTENT,
+    ).apply { topMargin = dp(top) }
+
+    private fun inputSurface() = StateListDrawable().apply {
+        fun surface(stroke: Int, width: Int) = GradientDrawable().apply {
+            setColor(fieldFill)
+            cornerRadius = dp(14).toFloat()
+            setStroke(dp(width), stroke)
+        }
+        addState(intArrayOf(android.R.attr.state_enabled, android.R.attr.state_focused), surface(headingInk, 2))
+        addState(intArrayOf(), surface(bodyInk, 1))
+    }
+
+    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+}
