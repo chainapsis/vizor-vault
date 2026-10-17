@@ -13,7 +13,6 @@ import stat
 import subprocess
 import sys
 import tempfile
-import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = "com.chainapsis.seal.e2e"
@@ -106,6 +105,21 @@ def require_safe_root(root):
     if not stat.S_ISDIR(info.st_mode) or root.is_symlink():
         raise RuntimeError("Intake fixture root must be a real directory")
     return root
+
+
+def claim_output_directory(value):
+    artifacts = Path(os.path.abspath(ROOT / "artifacts"))
+    info = artifacts.lstat()
+    if not stat.S_ISDIR(info.st_mode) or artifacts.is_symlink():
+        raise RuntimeError("Artifact root must be a real directory")
+    requested = Path(value)
+    output = Path(os.path.abspath(requested if requested.is_absolute() else ROOT / requested))
+    if output.parent != artifacts or not output.name:
+        raise RuntimeError("Output must be a new direct child of ROOT/artifacts")
+    if output.exists() or output.is_symlink():
+        raise RuntimeError("Output directory must be fresh")
+    output.mkdir(mode=0o700)
+    return output
 
 
 def selected_source(root, relative):
@@ -462,6 +476,48 @@ def verify_case_evidence(evidence, case, expected_index):
         raise RuntimeError("Shared-spend event delta differs from recorded events")
 
 
+def preserve_case_failure(case_dir, case, simulator, expected_app, stage, exit_code, detail):
+    record = {
+        "schema": "seal.ios-intake-fault-failure.v1",
+        "case": case,
+        "stage": stage,
+        "exitCode": exit_code,
+        "detail": detail,
+        "simulator": simulator,
+        "testLog": str((case_dir / "test.log").relative_to(ROOT)),
+        "xcresult": str((case_dir / "result.xcresult").relative_to(ROOT)),
+        "installedAppHashes": None,
+        "installedAppMatchesBuild": False,
+        "nativeEvidence": None,
+        "nativeEvidenceSha256": None,
+        "captureErrors": [],
+    }
+    try:
+        installed = Path(run(["xcrun", "simctl", "get_app_container", simulator, PACKAGE, "app"]))
+        installed_hashes = app_identity(installed)
+        record["installedAppHashes"] = installed_hashes
+        record["installedAppMatchesBuild"] = installed_hashes == expected_app
+    except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        record["captureErrors"].append(f"installed-app: {type(error).__name__}: {error}")
+    try:
+        data = Path(run(["xcrun", "simctl", "get_app_container", simulator, PACKAGE, "data"]))
+        evidence_path = data / "Documents/seal-ios-intake-fault-evidence.json"
+        if evidence_path.exists() or evidence_path.is_symlink():
+            evidence_bytes = regular_bytes(evidence_path, 256 * 1024)
+            copied = case_dir / "native-evidence.failed.json"
+            with copied.open("xb") as destination:
+                destination.write(evidence_bytes)
+            record["nativeEvidence"] = str(copied.relative_to(ROOT))
+            record["nativeEvidenceSha256"] = sha256(evidence_bytes)
+    except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        record["captureErrors"].append(f"native-evidence: {type(error).__name__}: {error}")
+    failure = case_dir / "failure.json"
+    with failure.open("x") as destination:
+        json.dump(record, destination, indent=2, sort_keys=True)
+        destination.write("\n")
+    return failure
+
+
 def run(command, timeout=60, optional=False, env=None):
     result = subprocess.run([str(item) for item in command], cwd=ROOT, capture_output=True, text=True,
                             timeout=timeout, env=env)
@@ -474,9 +530,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--simulator", required=True)
     parser.add_argument("--fixture-root", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if args.simulator != OWNED_SIMULATOR:
         raise RuntimeError("This lane is restricted to its task-owned BASIC Simulator")
+    output = claim_output_directory(args.output)
     resources = json.loads(regular_bytes(ROOT / "artifacts/platform-test-resources.json", 64 * 1024))
     if resources.get("ios_basic_simulator", {}).get("id") != OWNED_SIMULATOR:
         raise RuntimeError("Task-owned Simulator registry changed")
@@ -500,15 +558,8 @@ def main():
         run(["xcrun", "simctl", "boot", OWNED_SIMULATOR])
     run(["xcrun", "simctl", "bootstatus", OWNED_SIMULATOR, "-b"], timeout=180)
 
-    output = ROOT / "artifacts/ios-intake-fault-e2e"
-    if output.is_symlink():
-        raise RuntimeError("Intake evidence root must not be a symlink")
-    output.mkdir(parents=True, exist_ok=True)
     report_path = output / "report.json"
-    if report_path.exists() or report_path.is_symlink():
-        raise RuntimeError("Refusing to overwrite existing intake-fault report")
-    current = output / f"run-{uuid.uuid4().hex}"
-    current.mkdir()
+    current = output
     build = current / "build"
     command = build_command(args.simulator, build, args.fixture_root)
     define_sha256 = verify_build_command(command)
@@ -540,25 +591,53 @@ def main():
         if app_identity(installed) != expected_app:
             raise RuntimeError(f"Installed app differs from the frozen build for {case}")
         result = case_dir / "result.xcresult"
-        with (case_dir / "test.log").open("x") as log:
-            subprocess.run([
-                "xcodebuild", "test-without-building", "-xctestrun", test_run,
-                "-destination", f"platform=iOS Simulator,id={args.simulator}",
-                "-parallel-testing-enabled", "NO", "-only-testing:" + SELECTORS[case],
-                "-collect-test-diagnostics", "never", "-resultBundlePath", result,
-            ], cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, check=True, timeout=900)
-        summary = json.loads(run(["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", result]))
-        tests = json.loads(run(["xcrun", "xcresulttool", "get", "test-results", "tests", "--path", result]))
-        verify_test_result(summary, tests, args.simulator, case)
-        installed_after = Path(run(["xcrun", "simctl", "get_app_container", args.simulator, PACKAGE, "app"]))
-        if app_identity(installed_after) != expected_app:
-            raise RuntimeError(f"Installed app changed during {case}")
-        data = Path(run(["xcrun", "simctl", "get_app_container", args.simulator, PACKAGE, "data"]))
-        evidence_path = data / "Documents/seal-ios-intake-fault-evidence.json"
-        evidence = json.loads(regular_bytes(evidence_path, 256 * 1024))
-        verify_case_evidence(evidence, case, expected_index)
-        copied = case_dir / "native-evidence.json"
-        shutil.copyfile(evidence_path, copied)
+        try:
+            with (case_dir / "test.log").open("x") as log:
+                test_process = subprocess.run([
+                    "xcodebuild", "test-without-building", "-xctestrun", test_run,
+                    "-destination", f"platform=iOS Simulator,id={args.simulator}",
+                    "-parallel-testing-enabled", "NO", "-only-testing:" + SELECTORS[case],
+                    "-collect-test-diagnostics", "never", "-resultBundlePath", result,
+                ], cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, timeout=900)
+        except (OSError, subprocess.SubprocessError) as error:
+            exit_code = getattr(error, "returncode", None)
+            failure = preserve_case_failure(
+                case_dir, case, args.simulator, expected_app, "test-without-building", exit_code,
+                f"{type(error).__name__}: {error}")
+            raise RuntimeError(
+                f"Focused UI test could not complete for {case}; failure evidence: {failure}") from error
+        if test_process.returncode:
+            failure = preserve_case_failure(
+                case_dir, case, args.simulator, expected_app, "test-without-building",
+                test_process.returncode,
+                f"xcodebuild exited with {test_process.returncode}")
+            raise RuntimeError(
+                f"Focused UI test failed for {case} with exit {test_process.returncode}; "
+                f"failure evidence: {failure}")
+        try:
+            summary = json.loads(run([
+                "xcrun", "xcresulttool", "get", "test-results", "summary", "--path", result]))
+            tests = json.loads(run([
+                "xcrun", "xcresulttool", "get", "test-results", "tests", "--path", result]))
+            verify_test_result(summary, tests, args.simulator, case)
+            installed_after = Path(run([
+                "xcrun", "simctl", "get_app_container", args.simulator, PACKAGE, "app"]))
+            if app_identity(installed_after) != expected_app:
+                raise RuntimeError(f"Installed app changed during {case}")
+            data = Path(run([
+                "xcrun", "simctl", "get_app_container", args.simulator, PACKAGE, "data"]))
+            evidence_path = data / "Documents/seal-ios-intake-fault-evidence.json"
+            evidence = json.loads(regular_bytes(evidence_path, 256 * 1024))
+            verify_case_evidence(evidence, case, expected_index)
+            copied = case_dir / "native-evidence.json"
+            shutil.copyfile(evidence_path, copied)
+        except (OSError, RuntimeError, ValueError, KeyError, json.JSONDecodeError,
+                subprocess.SubprocessError) as error:
+            failure = preserve_case_failure(
+                case_dir, case, args.simulator, expected_app, "post-test-verification", 0,
+                f"{type(error).__name__}: {error}")
+            raise RuntimeError(
+                f"Focused UI evidence verification failed for {case}; failure evidence: {failure}") from error
         case_reports.append({
             "case": case, "test": TESTS[case], "selector": SELECTORS[case],
             "xcresult": str(result.relative_to(ROOT)),
