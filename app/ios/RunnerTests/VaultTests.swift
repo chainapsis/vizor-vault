@@ -2314,7 +2314,9 @@ final class VaultTests: XCTestCase {
     withUnsafeMutableBytes(of: &token.bytes) { $0[0] = 0xa5 }
     let stateLock = NSLock()
     var calls = 0
+    let firstNativeEntered = DispatchSemaphore(value: 0)
     let secondEntered = DispatchSemaphore(value: 0)
+    let allowFirstTerminal = DispatchSemaphore(value: 0)
     let firstCompleted = DispatchSemaphore(value: 0)
     let owner = IOSPassphraseContextOwner(
       id: "concurrent-cancel", deadline: IOSMonotonicClock.now() + 120, token: &token
@@ -2324,11 +2326,12 @@ final class VaultTests: XCTestCase {
       let call = calls
       stateLock.unlock()
       if call == 1 {
-        _ = secondEntered.wait(timeout: .now() + 8)
+        firstNativeEntered.signal()
+        XCTAssertEqual(allowFirstTerminal.wait(timeout: .now() + 8), .success)
         return 0
       }
       secondEntered.signal()
-      _ = firstCompleted.wait(timeout: .now() + 8)
+      XCTAssertEqual(firstCompleted.wait(timeout: .now() + 8), .success)
       return 15
     }
 
@@ -2342,11 +2345,14 @@ final class VaultTests: XCTestCase {
       firstCompleted.signal()
       first.fulfill()
     }
+    XCTAssertEqual(firstNativeEntered.wait(timeout: .now() + 8), .success)
     DispatchQueue.global().async {
       let result = owner.cancel()
       resultsLock.lock(); results.append(result); resultsLock.unlock()
       second.fulfill()
     }
+    XCTAssertEqual(secondEntered.wait(timeout: .now() + 8), .success)
+    allowFirstTerminal.signal()
     wait(for: [first, second], timeout: 8)
     XCTAssertEqual(calls, 2)
     XCTAssertEqual(results, [true, true])
