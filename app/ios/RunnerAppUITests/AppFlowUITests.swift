@@ -614,7 +614,7 @@ final class AppFlowUITests: XCTestCase {
     allowCameraIfPrompted()
     if scenario == "review_auth_denied" {
       authenticate("Deny")
-      wait("Authentication was cancelled. Start a new scan when you are ready.")
+      wait("Request closed. Start a new scan when you are ready.")
       try proveSigningFaultReplacement()
       return
     }
@@ -631,7 +631,7 @@ final class AppFlowUITests: XCTestCase {
     slideToSign()
     if scenario == "sign_auth_denied" {
       authenticate("Deny")
-      wait("Signing stopped. Scan a new request when you are ready.")
+      wait("Request closed. Start a new scan when you are ready.")
       try proveSigningFaultReplacement()
       return
     }

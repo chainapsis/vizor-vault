@@ -61,8 +61,8 @@ TERMINALS = {
 }
 EXPECTED_UI = {
     "camera_permission_denied": ["Camera permission is required. Allow it in settings and retry."],
-    "review_auth_denied": ["Authentication was cancelled. Start a new scan when you are ready."],
-    "sign_auth_denied": ["Review send", "Signing stopped. Scan a new request when you are ready."],
+    "review_auth_denied": ["Request closed. Start a new scan when you are ready."],
+    "sign_auth_denied": ["Review send", "Request closed. Start a new scan when you are ready."],
     "background_held_sign_completion": ["Review send"],
     "expired_held_sign_completion": ["Review send", "Request expired. Scan it again to start a new review."],
     "custody_missing_at_sign": ["Review send", "Protected storage is missing"],
@@ -82,8 +82,8 @@ EXPECTED_AUTH_SOURCES = {
 }
 REQUIRED_EVENTS = {
     "camera_permission_denied": ["cameraPermissionDenied"],
-    "review_auth_denied": ["reviewStage", "reviewKeyLoadAttempt", "reviewAuthenticationDenied"],
-    "sign_auth_denied": ["reviewNativeSuccess", "signStage", "signKeyLoadAttempt", "signAuthenticationDenied"],
+    "review_auth_denied": ["reviewStage", "reviewKeyLoadAttempt", "reviewAuthenticationDenied", "reviewAuthenticationRevoked"],
+    "sign_auth_denied": ["reviewNativeSuccess", "signStage", "signKeyLoadAttempt", "signAuthenticationDenied", "signAuthenticationRevoked"],
     "background_held_sign_completion": ["signNativeSuccess", "finishResponseHeld", "backgroundRetirementObserved", "finishResponseReleased", "oldSigningCompletionDispatched", "finishResponseDiscardedLate", "oldCompletionIgnoredByReplacement"],
     "expired_held_sign_completion": ["signNativeSuccess", "finishResponseHeld", "finishResponseReleased", "finishResponseDeliveredAfterDeadline", "finishResponseRejectedExpiredPhase", "expiredResponseRejected"],
     "custody_missing_at_sign": ["reviewNativeSuccess", "custodyKeyMarkerDeleted", "missingCustodyRejected"],
@@ -406,6 +406,25 @@ def verify_producer_linkage(coordinator_source=None, adapter_source=None):
             < adapter.index(returned)) or not (
                 adapter.index(expired_error) < adapter.index(expired_receipt)):
         raise RuntimeError("Held-finish adapter does not preserve native, hold, release, and expiry order")
+    branch_markers = ('case "error":', 'case "revoked":', "default:")
+    if any(adapter.count(marker) != 1 for marker in branch_markers):
+        raise RuntimeError("Signing-fault adapter phase routing is absent or ambiguous")
+    error_start = adapter.index(branch_markers[0])
+    revoked_start = adapter.index(branch_markers[1], error_start)
+    revoked_end = adapter.index(branch_markers[2], revoked_start)
+    error_branch = adapter[error_start:revoked_start]
+    revoked_branch = adapter[revoked_start:revoked_end]
+    auth_routes = (
+        ('selected == "review_auth_denied" && id == primaryOwner',
+         'record("reviewAuthenticationRevoked")'),
+        ('selected == "sign_auth_denied" && id == primaryOwner',
+         'record("signAuthenticationRevoked")'),
+    )
+    if (any(route in error_branch or receipt in error_branch for route, receipt in auth_routes)
+            or any(revoked_branch.count(route) != 1 or revoked_branch.count(receipt) != 1
+                   or revoked_branch.index(route) > revoked_branch.index(receipt)
+                   for route, receipt in auth_routes)):
+        raise RuntimeError("Authentication denial is not linked to primary-owner revocation")
 
 
 def build_command(simulator, build, fixture_root):

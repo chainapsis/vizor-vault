@@ -212,6 +212,15 @@ class OutputBoundaryTests(unittest.TestCase):
         return result
         selected == "expired_held_sign_completion" && code == "expired"
         record("expiredResponseRejected")
+        case "error":
+          record("someOtherError")
+        case "revoked":
+          if selected == "review_auth_denied" && id == primaryOwner {
+            record("reviewAuthenticationRevoked")
+          } else if selected == "sign_auth_denied" && id == primaryOwner {
+            record("signAuthenticationRevoked")
+          }
+        default:
         """
         verifier.verify_producer_linkage(source, adapter)
         with self.assertRaises(RuntimeError):
@@ -223,6 +232,18 @@ class OutputBoundaryTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             verifier.verify_producer_linkage(source, adapter.replace(
                 "finishResponsesReleased += 1", "finishResponsesReleased -= 1"))
+        with self.assertRaises(RuntimeError):
+            verifier.verify_producer_linkage(source, adapter.replace(
+                'selected == "review_auth_denied" && id == primaryOwner',
+                'selected == "review_auth_denied"'))
+        with self.assertRaises(RuntimeError):
+            verifier.verify_producer_linkage(source, adapter.replace(
+                'case "error":\n          record("someOtherError")',
+                'case "error":\n          if selected == "review_auth_denied" && id == primaryOwner {\n'
+                '            record("reviewAuthenticationRevoked")\n          }').replace(
+                '          if selected == "review_auth_denied" && id == primaryOwner {\n'
+                '            record("reviewAuthenticationRevoked")\n          } else if',
+                '          if'))
 
     def test_main_rejects_resource_manifest_symlink_before_validation(self):
         original_argv = sys.argv

@@ -189,6 +189,21 @@ enum IOSSigningFaultE2E {
     writeEvidence()
   }
 
+  private static func hasAuthenticationTrace(_ sources: [String]) -> Bool {
+    guard authenticationEvents.count == sources.count * 2 else { return false }
+    for (offset, source) in sources.enumerated() {
+      let sequence = offset + 1
+      let presented = authenticationEvents[offset * 2]
+      let resolved = authenticationEvents[offset * 2 + 1]
+      guard presented["sequence"] as? Int == sequence,
+            presented["event"] as? String == "presented",
+            resolved["sequence"] as? Int == sequence,
+            resolved["event"] as? String == "resolved",
+            resolved["source"] as? String == source else { return false }
+    }
+    return true
+  }
+
   static func cameraOwnerBegan() -> Bool {
     guard isEnabled else { return false }
     cameraOwnerCount += 1
@@ -228,13 +243,7 @@ enum IOSSigningFaultE2E {
     case "error":
       captureRuntime("retiring")
       let code = result["code"] as? String
-      if selected == "review_auth_denied" {
-        terminal = "review_auth_denied"
-        exactUiStrings = ["Authentication was cancelled. Start a new scan when you are ready."]
-      } else if selected == "sign_auth_denied" {
-        terminal = "sign_auth_denied"
-        exactUiStrings = ["Review send", "Signing stopped. Scan a new request when you are ready."]
-      } else if selected == "custody_missing_at_sign" {
+      if selected == "custody_missing_at_sign" {
         terminal = "custody_missing"
         exactUiStrings = ["Review send", "Protected storage is missing"]
         record("missingCustodyRejected")
@@ -254,7 +263,27 @@ enum IOSSigningFaultE2E {
       activeOwners.remove(id)
     case "revoked":
       captureRuntime("retiring")
-      if selected == "background_held_sign_completion" {
+      if selected == "review_auth_denied" && id == primaryOwner {
+        precondition(hasAuthenticationTrace(["deny"])
+          && reviewKeyLoadAttempts == 1 && signKeyLoadAttempts == 0
+          && reviewSeedReadsSucceeded == 0 && signSeedReadsSucceeded == 0
+          && reviewNativeCalls == 0 && reviewNativeSuccesses == 0
+          && signNativeCalls == 0 && signNativeSuccesses == 0,
+          "Review authentication denial must revoke before protected or native work")
+        terminal = "review_auth_denied"
+        exactUiStrings = ["Request closed. Start a new scan when you are ready."]
+        record("reviewAuthenticationRevoked")
+      } else if selected == "sign_auth_denied" && id == primaryOwner {
+        precondition(hasAuthenticationTrace(["allow", "deny"])
+          && reviewKeyLoadAttempts == 1 && signKeyLoadAttempts == 1
+          && reviewSeedReadsSucceeded == 1 && signSeedReadsSucceeded == 0
+          && reviewNativeCalls == 1 && reviewNativeSuccesses == 1
+          && signNativeCalls == 0 && signNativeSuccesses == 0,
+          "Sign authentication denial must revoke after review but before signing")
+        terminal = "sign_auth_denied"
+        exactUiStrings = ["Review send", "Request closed. Start a new scan when you are ready."]
+        record("signAuthenticationRevoked")
+      } else if selected == "background_held_sign_completion" {
         terminal = "background_revoked"; exactUiStrings = ["Review send"]
       }
       activeOwners.remove(id)
