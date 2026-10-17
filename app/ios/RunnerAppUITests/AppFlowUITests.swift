@@ -396,6 +396,9 @@ final class AppFlowUITests: XCTestCase {
     if name.contains("testSharedSpendV2SigningFlow") {
       app.launchArguments += ["--seal-ordinary-viewing-e2e"]
     }
+    if name.contains("testPassphraseWalletNativeFlow") {
+      app.launchArguments += ["--seal-passphrase-e2e"]
+    }
     if name.contains("testSuccessfulCreationModeRestartAndRestore") {
       app.launchArguments += ["--seal-create-mode-e2e"]
       for key in ["SEAL_IOS_CREATION_RUN_ID", "SEAL_IOS_CREATION_NONCE"] {
@@ -2662,6 +2665,108 @@ final class AppFlowUITests: XCTestCase {
     try runNativeRecoveryAccountAddressPhraseAndRetirement(includeExpandedSigning: false)
   }
 
+  func testPassphraseWalletNativeFlow() throws {
+    XCTAssertNil(twoAppNamespace)
+    XCTAssertFalse(multipleRecipient || independentBatch)
+    restorePublicFixtureForPassphraseTest()
+    capturePassphraseEvidence("restored")
+
+    openSettings()
+    tap("Open a passphrase wallet")
+    wait("Open a passphrase wallet")
+    recordDesignScreen("passphrase-overlay-light.png")
+
+    let first = app.secureTextFields["Passphrase"]
+    let confirmation = app.secureTextFields["Confirm passphrase"]
+    XCTAssertTrue(first.waitForExistence(timeout: 10))
+    XCTAssertTrue(confirmation.exists)
+    first.tap(); first.typeText(" public café passphrase ")
+    confirmation.tap(); confirmation.typeText(" public cafe passphrase ")
+    tap("Open wallet")
+    wait("The passphrases do not match.")
+    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    capturePassphraseEvidence("mismatch")
+
+    XCTAssertTrue(first.waitForExistence(timeout: 10))
+    let fill = "com.chainapsis.seal.passphrase-e2e.fill-public-fixture"
+    let filled = DarwinSignal(test: self, name: fill + "-written")
+    DarwinSignal.post(fill)
+    wait(for: [filled.expectation], timeout: 10)
+    tap("Open wallet")
+    authenticate("Deny")
+    wait("Unlock was cancelled. Try again to open this wallet.")
+    wait("Try passcode again")
+    recordDesignScreen("passphrase-overlay-retry.png")
+    capturePassphraseEvidence("denied")
+
+    tap("Try passcode again")
+    authenticate("Allow")
+    wait("Passphrase wallet opened.")
+    wait("Close passphrase wallet")
+    capturePassphraseEvidence("opened")
+
+    tap("Back")
+    tap("Back")
+    wait("Passphrase wallet (Account\u{00A0}0)")
+    tap("Connect a wallet app")
+    tap(renderedConditionalLabel(
+      regular: "I understand this shares viewing access",
+      compact: "Share viewing access"
+    ))
+    tap("Show account QR")
+    authenticate("Allow")
+    wait("Scan with your wallet app")
+    XCTAssertEqual(captureAccountQrFrames(attachmentPrefix: "passphrase-account"), 3)
+    capturePassphraseEvidence("account")
+    tap("Hide account QR")
+    waitForPassphraseHome()
+
+    openSettings()
+    tap("Close passphrase wallet")
+    wait("Passphrase wallet closed.")
+    wait("Open a passphrase wallet")
+    capturePassphraseEvidence("closed")
+    tap("Back")
+    tap("Back")
+    waitForLockedHome()
+    XCTAssertFalse(element("Passphrase wallet (Account\u{00A0}0)").exists)
+    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+
+    try recordPublicDesignReceipt([
+      "schema": "seal.ios-passphrase-ui.v1",
+      "syntheticOnly": true,
+      "systemAuthenticationExercised": false,
+      "passphraseFixture": "public Unicode fixture with preserved surrounding spaces",
+      "passphraseInput": "injected into the actual native secure fields by the excluded E2E adapter",
+      "viewportPoints": ["width": Double(app.frame.width), "height": Double(app.frame.height)],
+      "cases": [
+        "mismatchBeforeAuthentication", "nativeFieldPublicFixtureInjection",
+        "credentialDenialAndRetry", "selectedAccountQr", "freshCorrelationClose",
+        "baseWarmReturn",
+      ],
+    ], name: "passphrase-ui.json")
+  }
+
+  func testPassphraseOverlayVisualOnly() {
+    restorePublicFixtureForPassphraseTest()
+    openSettings()
+    tap("Open a passphrase wallet")
+    wait("Open a passphrase wallet")
+    let first = app.secureTextFields["Passphrase"]
+    XCTAssertTrue(first.waitForExistence(timeout: 10))
+    first.tap()
+    let open = app.buttons["Open wallet"]
+    for _ in 0..<4 where !open.isHittable { app.swipeUp() }
+    XCTAssertTrue(open.isHittable)
+    XCTAssertTrue(app.buttons["Cancel"].exists)
+    recordDesignScreen("passphrase-overlay-visual.png")
+    if !app.buttons["Cancel"].isHittable { app.swipeUp() }
+    XCTAssertTrue(app.buttons["Cancel"].isHittable)
+    app.buttons["Cancel"].tap()
+    wait("Opening cancelled.")
+    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+  }
+
   func testNativeRecoveryAccountSigningAndReceiveAddressOwnership() throws {
     if let twoAppNamespace {
       try runTwoAppDynamicOrdinarySigningRoundTrip(namespace: twoAppNamespace)
@@ -3007,7 +3112,8 @@ final class AppFlowUITests: XCTestCase {
     tap("Hide account QR"); waitForLockedHome()
   }
 
-  private func captureAccountQrFrames(attachmentPrefix: String) {
+  @discardableResult
+  private func captureAccountQrFrames(attachmentPrefix: String) -> Int {
     let frame = app.images.matching(
       NSPredicate(format: "label BEGINSWITH %@", "Account QR frame ")
     ).firstMatch
@@ -3025,7 +3131,7 @@ final class AppFlowUITests: XCTestCase {
     }
     guard let initial = position(), (1...6).contains(initial.1) else {
       XCTFail("Missing bounded account QR frame position")
-      return
+      return 0
     }
     let count = initial.1
     if count > 1 {
@@ -3043,6 +3149,31 @@ final class AppFlowUITests: XCTestCase {
       add(capture)
       if index < count { tap("Next frame") }
     }
+    return count
+  }
+
+  private func capturePassphraseEvidence(_ phase: String) {
+    let prefix = "com.chainapsis.seal.passphrase-e2e.capture-\(phase)"
+    let written = DarwinSignal(test: self, name: prefix + "-written")
+    DarwinSignal.post(prefix)
+    wait(for: [written.expectation], timeout: 10)
+  }
+
+  private func restorePublicFixtureForPassphraseTest() {
+    wait("Your own path.")
+    tap("Create a wallet")
+    for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] {
+      tap(label)
+    }
+    tap("Check device protection")
+    tap("Inspect protection")
+    restoreFixture()
+  }
+
+  private func waitForPassphraseHome() {
+    wait("Scan request")
+    XCTAssertTrue(element("Passphrase wallet (Account\u{00A0}0)").exists)
+    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
   }
 
   private func restoreFixture(
@@ -3277,7 +3408,7 @@ final class AppFlowUITests: XCTestCase {
     XCTFail("Public UI field is not visible: \(label)")
   }
   private func waitForLockedHome() {
-    wait("Scan request")
+    reveal("Scan request")
     XCTAssertTrue(element("Account\u{00A0}0").exists)
     XCTAssertFalse(app.alerts["Synthetic key access"].exists)
   }

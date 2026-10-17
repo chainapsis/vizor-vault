@@ -16,6 +16,10 @@ private let iosPresentationE2ENotificationCallback: CFNotificationCallback = { _
   IOSAppE2E.handlePresentationNotification(name)
 }
 
+private let iosPassphraseE2ENotificationCallback: CFNotificationCallback = { _, _, name, _, _ in
+  IOSAppE2E.handlePassphraseNotification(name)
+}
+
 private var iosPresentationE2EEnabled: Bool {
   ProcessInfo.processInfo.arguments.contains("--seal-presentation-preferences-e2e")
 }
@@ -1493,6 +1497,8 @@ enum IOSAppE2E {
   private static var sharedSpendRenderEvents: [[String: Any]] = []
   private static var authenticationEvents: [[String: Any]] = []
   private static var authenticationSequence = 0
+  private static var passphraseEvidence: [[String: Any]] = []
+  private static var passphraseObserversInstalled = false
   private static var sharedRouteViewingStatus: UInt32?
   private static var sharedRouteBeforeSlide: [String: Any]?
   private static var sharedRouteAfterSign: [String: Any]?
@@ -1553,6 +1559,11 @@ enum IOSAppE2E {
     .appendingPathComponent("seal-ios-intake-budgets-evidence.json")
   private static let byteBoundaryEvidence = evidence.deletingLastPathComponent()
     .appendingPathComponent("seal-ios-byte-boundaries-evidence.json")
+  private static let passphraseEvidenceFile = evidence.deletingLastPathComponent()
+    .appendingPathComponent("seal-ios-passphrase-e2e.json")
+  private static var passphraseE2E: Bool {
+    ProcessInfo.processInfo.arguments.contains("--seal-passphrase-e2e")
+  }
 
   static func makeBridge() -> NativeBridge {
     precondition(Bundle.main.bundleIdentifier == "com.chainapsis.seal.e2e")
@@ -1574,6 +1585,7 @@ enum IOSAppE2E {
     ].filter { $0 }.count <= 1)
     try! FileManager.default.createDirectory(at: evidence.deletingLastPathComponent(), withIntermediateDirectories: true)
     var staleEvidence = [evidence, signedResponse]
+    if passphraseE2E { staleEvidence.append(passphraseEvidenceFile) }
     if intakeFault != nil { staleEvidence.append(intakeFaultEvidence) }
     if sourcePartBoundary != nil { staleEvidence.append(sourcePartBoundaryEvidence) }
     if intakeBudget != nil { staleEvidence.append(intakeBudgetEvidence) }
@@ -1607,6 +1619,7 @@ enum IOSAppE2E {
     sharedSpendRenderEvents = []
     authenticationEvents = []
     authenticationSequence = 0
+    passphraseEvidence = []
     sharedRouteViewingStatus = nil
     sharedRouteBeforeSlide = nil
     sharedRouteAfterSign = nil
@@ -1634,6 +1647,7 @@ enum IOSAppE2E {
       preparePresentationEvidence()
       installPresentationObservers()
     }
+    if passphraseE2E { installPassphraseObservers() }
     if let twoApp {
       precondition(!FileManager.default.fileExists(atPath: twoApp.directory.path))
       try! FileManager.default.createDirectory(at: twoApp.directory, withIntermediateDirectories: true)
@@ -2132,6 +2146,72 @@ enum IOSAppE2E {
     if IOSCurrentSharedPairingE2E.isEnabled { IOSCurrentSharedPairingE2E.flush() }
     else if IOSNativeProducerE2E.isEnabled { IOSNativeProducerE2E.flush() }
     else { writeEvidence() }
+  }
+
+  private static func installPassphraseObservers() {
+    guard !passphraseObserversInstalled else { return }
+    passphraseObserversInstalled = true
+    for phase in ["restored", "mismatch", "denied", "opened", "account", "closed"] {
+      CFNotificationCenterAddObserver(
+        CFNotificationCenterGetDarwinNotifyCenter(), nil,
+        iosPassphraseE2ENotificationCallback,
+        "com.chainapsis.seal.passphrase-e2e.capture-\(phase)" as CFString,
+        nil, .deliverImmediately)
+    }
+    CFNotificationCenterAddObserver(
+      CFNotificationCenterGetDarwinNotifyCenter(), nil,
+      iosPassphraseE2ENotificationCallback,
+      "com.chainapsis.seal.passphrase-e2e.fill-public-fixture" as CFString,
+      nil, .deliverImmediately)
+  }
+
+  fileprivate static func handlePassphraseNotification(_ name: CFNotificationName?) {
+    guard passphraseE2E, let raw = name?.rawValue as String? else { return }
+    let prefix = "com.chainapsis.seal.passphrase-e2e.capture-"
+    if raw == "com.chainapsis.seal.passphrase-e2e.fill-public-fixture" {
+      DispatchQueue.main.async {
+        precondition(NativeBridge.shared.appE2EFillPassphrasePublicFixture())
+        CFNotificationCenterPostNotification(
+          CFNotificationCenterGetDarwinNotifyCenter(),
+          CFNotificationName("\(raw)-written" as CFString), nil, nil, true)
+      }
+      return
+    }
+    guard raw.hasPrefix(prefix) else { return }
+    let phase = String(raw.dropFirst(prefix.count))
+    let allowed = ["restored", "mismatch", "denied", "opened", "account", "closed"]
+    guard allowed.contains(phase) else { preconditionFailure("Unexpected passphrase E2E phase") }
+    DispatchQueue.main.async {
+      guard passphraseEvidence.count < allowed.count,
+            !passphraseEvidence.contains(where: { $0["phase"] as? String == phase }) else {
+        preconditionFailure("Duplicate passphrase E2E phase")
+      }
+      var state = seal_passphrase_context_status()
+      passphraseEvidence.append([
+        "phase": phase,
+        "protectedReads": keychain.reads,
+        "authenticationPresented": authenticationEvents.filter {
+          $0["event"] as? String == "presented"
+        }.count,
+        "authenticationResolved": authenticationEvents.filter {
+          $0["event"] as? String == "resolved"
+        }.count,
+        "authenticationSources": authenticationEvents.compactMap {
+          $0["event"] as? String == "resolved" ? $0["source"] as? String : nil
+        },
+        "contextStatus": Int(state.status),
+        "contextKind": Int(state.kind),
+      ])
+      writeAtomicJSON([
+        "schema": "seal.ios-passphrase-app-e2e.v1",
+        "syntheticCustodyOnly": true,
+        "systemAuthenticationExercised": false,
+        "phases": passphraseEvidence,
+      ], to: passphraseEvidenceFile)
+      CFNotificationCenterPostNotification(
+        CFNotificationCenterGetDarwinNotifyCenter(),
+        CFNotificationName("\(raw)-written" as CFString), nil, nil, true)
+    }
   }
 
   /// Presents the existing public-fixture authentication stand-in for an
@@ -2758,7 +2838,8 @@ private final class IOSAppE2EAuthentication {
     DispatchQueue.main.async {
       let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         .first { $0.activationState == .foregroundActive }
-      guard var presenter = scene?.windows.first(where: { $0.isKeyWindow })?.rootViewController else {
+      guard var presenter = NativeBridge.shared.appE2EPassphrasePresentationSource()
+        ?? scene?.windows.first(where: { $0.isKeyWindow })?.rootViewController else {
         self.finish(errSecNotAvailable); return
       }
       if let phrase = presenter.presentedViewController as? IOSPhraseViewController { presenter = phrase }
