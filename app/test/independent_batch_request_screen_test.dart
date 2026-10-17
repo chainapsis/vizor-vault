@@ -73,11 +73,11 @@ void main() {
         expect(find.text('Total leaving Account\u00A00'), findsNWidgets(4));
         expect(find.text('Recipients receive'), findsOneWidget);
         expect(find.text('Recipient total'), findsNothing);
-        expect(find.text('0.0065 ZEC'), findsOneWidget);
+        expect(find.text('0.00650000 ZEC'), findsOneWidget);
         expect(find.text('3 independent transactions'), findsOneWidget);
         expect(find.text('Network fees'), findsOneWidget);
-        expect(find.text('0.0003 ZEC'), findsOneWidget);
-        expect(find.text('0.0068 ZEC'), findsOneWidget);
+        expect(find.text('0.00030000 ZEC'), findsOneWidget);
+        expect(find.text('0.00680000 ZEC'), findsOneWidget);
         expect(find.text('To recipient'), findsNWidgets(3));
         expect(find.text('Selected input'), findsNWidgets(3));
         expect(find.text('Input pool · Ironwood'), findsNWidgets(3));
@@ -118,7 +118,7 @@ void main() {
                 )
                 .textSpan!
                 .toPlainText(),
-            amount.replaceFirst(' ZEC', ''),
+            _displayZatNumber(item.recipientZat),
           );
           final address = _chunked(item.external['address'] as String);
           await _ensureVisible(tester, address);
@@ -162,7 +162,7 @@ void main() {
           expect(changeAddress, findsOneWidget);
         }
 
-        expect(find.text('0.01 ZEC', skipOffstage: false), findsWidgets);
+        expect(find.text('0.01000000 ZEC', skipOffstage: false), findsWidgets);
 
         final batchDetails = find.text('Batch details');
         await _ensureVisible(tester, batchDetails);
@@ -383,3 +383,8 @@ Future<void> _capture(
 Finder _chunked(String value) => find.byWidgetPredicate(
   (widget) => widget is HazeChunkedValue && widget.value == value,
 );
+
+String _displayZatNumber(int amountZat) {
+  final parts = splitZat(amountZat);
+  return '${parts.significant}${parts.trailing}';
+}

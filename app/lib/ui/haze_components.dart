@@ -416,14 +416,23 @@ class HazeStatusBlock extends StatelessWidget {
   }
 }
 
-/// Splits an exact amount while retaining the legacy two-part caller shape.
-/// Canonical amounts do not render fractional padding.
+/// Splits all eight fractional digits, retaining insignificant zeros in a
+/// secondary colour without rounding or changing the native amount.
 ({String significant, String trailing}) splitZat(int amount) {
-  final full = formatZat(amount).replaceFirst(' ZEC', '');
-  return (significant: full, trailing: '');
+  if (amount < 0) throw const FormatException('Negative amount');
+  final whole = amount ~/ 100000000;
+  final fraction = (amount % 100000000).toString().padLeft(8, '0');
+  final full = '$whole.$fraction';
+  var end = full.length;
+  final dot = full.indexOf('.');
+  while (end > dot + 1 && full[end - 1] == '0') {
+    end--;
+  }
+  if (end == dot + 1) end = dot;
+  return (significant: full.substring(0, end), trailing: full.substring(end));
 }
 
-/// Inline spans for a canonical exact amount and optional unit.
+/// Exact eight-digit amount spans with quieter trailing zeros and an optional unit.
 List<InlineSpan> hazeAmountSpans(
   BuildContext context,
   int amount, {
@@ -741,7 +750,7 @@ class HazeDirectionLabel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final incoming = direction == HazeDirection.fromWalletApp;
-    final text = incoming ? 'From Vizor' : 'To Vizor';
+    final text = incoming ? 'From your wallet app' : 'To your wallet app';
     final color = context.secondaryText;
     return Semantics(
       label: text,

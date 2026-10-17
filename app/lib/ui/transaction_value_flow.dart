@@ -415,7 +415,7 @@ class _RecipientAmountText extends StatelessWidget {
     );
     final currencyStyle = amountStyle.copyWith(fontSize: largeText ? 16 : 12);
     final trimmed = context.secondaryText;
-    // One exact number: digits Vizor shows inherit the amount colour; the
+    // One exact number: digits your wallet app shows inherit the amount colour; the
     // trailing zeros it trims stay visible in the secondary colour.
     TextSpan segment(int start, int end) {
       final cut = parts.significant.length.clamp(start, end);

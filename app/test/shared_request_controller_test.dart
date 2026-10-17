@@ -690,7 +690,7 @@ void main() {
       await approval;
       expect(
         value.controller.message,
-        contains('Check Vizor before signing again'),
+        contains('Check your wallet app before signing again'),
       );
       expect(
         value.controller.message,
@@ -1033,7 +1033,7 @@ void main() {
 
     expect(
       signingController.message,
-      'Signed response unavailable. Check Vizor before signing again.',
+      'Signed response unavailable. Check your wallet app before signing again.',
     );
   });
 

@@ -3,11 +3,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:seal/data/account_display_name.dart';
 import 'package:seal/data/linked_tex_review.dart';
 import 'package:seal/data/spend_review.dart';
+import 'package:seal/ui/app_theme.dart';
+import 'package:seal/ui/haze_components.dart';
 import 'package:seal/ui/linked_tex_review_body.dart';
 
+import 'support/design_capture.dart';
 import 'support/linked_tex_fixtures.dart';
 
 void main() {
+  setUpAll(loadCaptureFonts);
   test('freezes one balanced funding and payment review', () {
     final source = linkedTexReviewFields();
     final review = LinkedTexReview.fromNative(source);
@@ -118,22 +122,16 @@ void main() {
       find.text('Back to Main vault (Account 0) · verified by this phone'),
       findsOneWidget,
     );
-    expect(find.text('Total leaving Main vault (Account 0)'), findsOneWidget);
-    expect(find.text('Tx fee'), findsOneWidget);
+    expect(find.textContaining('Total leaving'), findsNothing);
+    expect(find.text('Network fee'), findsOneWidget);
     expect(find.text('Funding fee'), findsNothing);
     expect(find.text('Payment fee'), findsNothing);
     expect(find.text('Details for support'), findsOneWidget);
     final fullAddress = find.byWidgetPredicate(
       (widget) =>
-          widget is Semantics &&
-          widget.properties.label == review.recipientTexAddress,
+          widget is HazeChunkedValue &&
+          widget.value == review.recipientTexAddress,
     );
-    expect(fullAddress, findsOneWidget);
-    await tester.tap(find.text('Full address'));
-    await tester.pumpAndSettle();
-    expect(fullAddress, findsNothing);
-    await tester.tap(find.text('Full address'));
-    await tester.pumpAndSettle();
     expect(fullAddress, findsOneWidget);
     final fee = find.byWidgetPredicate(
       (widget) =>
@@ -150,7 +148,56 @@ void main() {
     expect(find.text('Selected Ironwood input'), findsOneWidget);
     expect(find.text('Temporary input'), findsOneWidget);
     expect(find.text('Temporary output'), findsOneWidget);
-    expect(find.text('Total leaving Main vault (Account 0)'), findsOneWidget);
+    expect(find.textContaining('Total leaving'), findsNothing);
     expect(fee, findsOneWidget);
   });
+
+  for (final viewport in captureViewports) {
+    testWidgets('captures linked TEX value flow at ${viewport.name}', (
+      tester,
+    ) async {
+      configureCaptureViewport(tester, viewport);
+      final boundary = GlobalKey();
+      final review = LinkedTexReview.fromNative(
+        linkedTexReviewFields()..addAll({
+          'funding_input_zat': 120000,
+          'shielded_change_zat': 10000,
+          'ephemeral_value_zat': 90000,
+          'funding_fee_zat': 20000,
+          'recipient_value_zat': 75000,
+          'payment_fee_zat': 15000,
+          'total_debit_zat': 110000,
+        }),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(viewport.brightness),
+          home: RepaintBoundary(
+            key: boundary,
+            child: Scaffold(
+              body: SingleChildScrollView(
+                padding: const EdgeInsets.all(24),
+                child: LinkedTexReviewBody(review: review),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.textContaining('Total leaving'), findsNothing);
+      await captureDesignSurface(
+        tester,
+        boundaryKey: boundary,
+        scenario: 'linked-tex-verified-flow',
+        viewport: viewport,
+        primaryControls: const [],
+        evidence: const {
+          'bodyOnly': true,
+          'mechanismCollapsed': true,
+          'bodyTotalDebit': false,
+        },
+      );
+    });
+  }
 }

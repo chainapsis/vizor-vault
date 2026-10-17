@@ -205,7 +205,7 @@ void main() {
                 )
                 .textSpan!
                 .toPlainText(),
-            amount.replaceFirst(' ZEC', ''),
+            _displayZatNumber(recipient['amount_zat'] as int),
           );
           if (index > 0) {
             final role = find.byKey(
@@ -315,15 +315,15 @@ void main() {
           findsOneWidget,
         );
         expect(
-          find.text(formatZat(25000), skipOffstage: false),
+          find.text(_displayZat(25000), skipOffstage: false),
           findsOneWidget,
         );
         expect(
-          find.text(formatZat(625000), skipOffstage: false),
+          find.text(_displayZat(625000), skipOffstage: false),
           findsOneWidget,
         );
         expect(
-          find.text(formatZat(500000), skipOffstage: false),
+          find.text(_displayZat(500000), skipOffstage: false),
           findsOneWidget,
         );
         expect(find.text('Hold to sign', skipOffstage: false), findsOneWidget);
@@ -359,3 +359,10 @@ Future<void> _capture(
 Finder _chunked(String value) => find.byWidgetPredicate(
   (widget) => widget is HazeChunkedValue && widget.value == value,
 );
+
+String _displayZatNumber(int amountZat) {
+  final parts = splitZat(amountZat);
+  return '${parts.significant}${parts.trailing}';
+}
+
+String _displayZat(int amountZat) => '${_displayZatNumber(amountZat)} ZEC';

@@ -562,6 +562,7 @@ void main() {
         (RecoveryMode.restore, RecoveryProfile.androidStrongBox),
       ]);
       expect(find.text('Connect your wallet app'), findsOneWidget);
+      expect(find.text('Scan request'), findsOneWidget);
       expect(find.text('Zcash\u00A0testnet'), findsOneWidget);
       expect(find.textContaining('Zcash testnet ·'), findsNothing);
       expect(find.text('Create a wallet'), findsNothing);
@@ -586,7 +587,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Sign a request'), findsOneWidget);
+    expect(find.text('Sign a payment'), findsOneWidget);
     expect(find.byType(HazeActionDock), findsNothing);
     expect(
       find.ancestor(
@@ -595,7 +596,10 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(find.text('Scan the QR on Vizor.'), findsOneWidget);
+    expect(
+      find.text('Scan a payment request from your wallet app.'),
+      findsOneWidget,
+    );
     expect(find.text('Scan request'), findsOneWidget);
     expect(find.text('Keys stay on this phone'), findsNothing);
     expect(
@@ -606,26 +610,17 @@ void main() {
     expect(find.text('Create wallet'), findsNothing);
     await tester.tap(find.byTooltip('Settings'));
     await tester.pumpAndSettle();
+    expect(find.text('Security'), findsOneWidget);
     expect(find.text('This wallet'), findsOneWidget);
-    expect(find.text('Protection'), findsOneWidget);
-    expect(find.text('Recovery backup'), findsOneWidget);
-    expect(find.text('Compare with your paper backup'), findsOneWidget);
-    expect(find.text('Vault access'), findsNothing);
+    expect(find.text('Account name'), findsOneWidget);
+    expect(find.text('Recovery backup'), findsNothing);
     expect(find.text('Vault status'), findsNothing);
-    expect(find.text('Device checklist'), findsNothing);
-    expect(find.text('Fresh device authentication'), findsNothing);
-    expect(find.text('QR only'), findsNothing);
-    await tester.scrollUntilVisible(find.text('About'), 120);
+    await tester.scrollUntilVisible(find.text('App information'), 120);
     await tester.scrollUntilVisible(find.text('Connection'), 120);
     expect(find.text('Connection'), findsOneWidget);
     expect(find.text('QR only'), findsOneWidget);
-    expect(find.text('Security'), findsNothing);
-    expect(find.text('Vault status'), findsNothing);
-    await tester.scrollUntilVisible(
-      find.text('Protection').hitTestable(),
-      -160,
-    );
-    await tester.tap(find.text('Protection').hitTestable());
+    await tester.scrollUntilVisible(find.text('Security').hitTestable(), -160);
+    await tester.tap(find.text('Security').hitTestable());
     await tester.pumpAndSettle();
     expect(find.byType(SecurityScreen), findsOneWidget);
     expect(find.text('Keep this phone offline'), findsOneWidget);
@@ -804,7 +799,7 @@ void main() {
       await tester.tap(find.text('Unlock vault'));
       await tester.pumpAndSettle();
       expect(vault.authenticatedInspections, 1);
-      expect(find.text('Sign a request'), findsOneWidget);
+      expect(find.text('Sign a payment'), findsOneWidget);
       expect(native.calls, isEmpty);
     },
   );
@@ -835,7 +830,7 @@ void main() {
       find.widgetWithIcon(FilledButton, Icons.qr_code_scanner),
       findsNothing,
     );
-    expect(find.text('Sign a request'), findsOneWidget);
+    expect(find.text('Sign a payment'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('Scan request').hitTestable(),
       160,
@@ -845,13 +840,17 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.tap(find.byTooltip('Settings'));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('Security'));
+    await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
       find.text('Compare with your paper backup'),
       180,
     );
     expect(find.text('Compare with your paper backup'), findsOneWidget);
-    await tester.scrollUntilVisible(find.text('About'), 180);
-    expect(find.text('About'), findsOneWidget);
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('App information'), 180);
+    expect(find.text('App information'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -878,13 +877,15 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Settings'));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('Security'));
+    await tester.pumpAndSettle();
     final title = find.text('View recovery words');
     await tester.scrollUntilVisible(title.hitTestable(), 160);
     await tester.pumpAndSettle();
     // Rows are built lazily; check the icons once both rows are laid out.
     await tester.ensureVisible(find.text('My recovery words may be exposed'));
     await tester.pumpAndSettle();
-    final settings = find.byType(SettingsScreen);
+    final settings = find.byType(SecurityScreen);
     for (final icon in [Icons.key_outlined, Icons.warning_amber_outlined]) {
       expect(
         find.descendant(of: settings, matching: find.byIcon(icon)),
@@ -1071,8 +1072,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Account'), findsOneWidget);
       expect(find.text('Network'), findsOneWidget);
-      expect(find.text('Protection'), findsOneWidget);
+      expect(find.text('Security'), findsOneWidget);
       expect(find.text('Zcash testnet'), findsOneWidget);
+      await tester.tap(find.text('Security'));
+      await tester.pumpAndSettle();
       final remove = find.text('Remove wallet from this phone');
       await tester.scrollUntilVisible(remove.hitTestable(), 160);
       await tester.pumpAndSettle();

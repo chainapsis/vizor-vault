@@ -73,6 +73,7 @@ Future<void> pumpProductFrames(WidgetTester tester) async {
 Future<void> openAccountNameEditor(WidgetTester tester) async {
   await tester.tap(find.byTooltip('Settings'));
   await pumpProductFrames(tester);
+  await tester.scrollUntilVisible(find.text('Account name'), 180);
   await tester.tap(find.text('Account name'));
   await pumpProductFrames(tester);
   expect(find.byType(AccountNameEditor), findsOneWidget);
@@ -146,6 +147,7 @@ void main() {
       expect(find.textContaining('Main'), findsNothing);
 
       names.failLoads = false;
+      await tester.scrollUntilVisible(find.text('Account name'), 180);
       await tester.tap(find.text('Account name'));
       await pumpProductFrames(tester);
 

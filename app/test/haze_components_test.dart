@@ -14,19 +14,22 @@ void main() {
     2100000000000000: '21000000',
   };
 
-  test('canonical amount formatting keeps exact significant digits only', () {
+  test('amount splitting keeps exact semantics and eight visual digits', () {
     for (final MapEntry(key: amount, value: expected) in vectors.entries) {
       expect(formatZat(amount), '$expected ZEC', reason: '$amount zat');
-      expect(splitZat(amount), (
-        significant: expected,
-        trailing: '',
-      ), reason: '$amount zat');
+      final split = splitZat(amount);
+      expect(split.significant, expected, reason: '$amount zat');
+      expect(
+        '${split.significant}${split.trailing}',
+        '${amount ~/ 100000000}.${(amount % 100000000).toString().padLeft(8, '0')}',
+        reason: '$amount zat',
+      );
     }
     expect(() => formatZat(-1), throwsFormatException);
     expect(() => splitZat(-1), throwsFormatException);
   });
 
-  testWidgets('amount spans do not reintroduce faint fractional padding', (
+  testWidgets('amount spans render insignificant digits in a quieter colour', (
     tester,
   ) async {
     late List<InlineSpan> spans;
@@ -41,8 +44,11 @@ void main() {
       ),
     );
 
-    expect(spans, hasLength(2));
-    expect(spans.map((span) => span.toPlainText()).join(), '1.2345 ZEC');
-    expect(find.text('1.2345 ZEC'), findsOneWidget);
+    expect(spans, hasLength(3));
+    expect(spans.map((span) => span.toPlainText()).join(), '1.23450000 ZEC');
+    expect(spans[0].toPlainText(), '1.2345');
+    expect(spans[1].toPlainText(), '0000');
+    expect((spans[1] as TextSpan).style?.color, isNotNull);
+    expect(find.text('1.23450000 ZEC'), findsOneWidget);
   });
 }

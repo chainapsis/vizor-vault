@@ -1,7 +1,5 @@
 import 'dart:async';
 
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 
 import '../data/capability.dart';
@@ -784,13 +782,13 @@ class HomeScreen extends StatelessWidget {
             _ActionRow(
               icon: controller.connectionIntroductionPending
                   ? Icons.qr_code_scanner
-                  : Icons.add_link,
+                  : Icons.qr_code_2,
               title: controller.connectionIntroductionPending
                   ? 'Scan request'
                   : 'Connect a wallet app',
               detail: controller.connectionIntroductionPending
-                  ? 'Sign a transaction from Vizor'
-                  : 'Show this account to Vizor',
+                  ? 'Sign a payment from your wallet app'
+                  : 'Your wallet app scans this account’s QR',
               onTap: controller.busy
                   ? null
                   : controller.connectionIntroductionPending
@@ -830,14 +828,18 @@ class _HomePrimaryTask extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final connecting = controller.connectionIntroductionPending;
+    final compact =
+        MediaQuery.sizeOf(context).height < 640 ||
+        MediaQuery.textScalerOf(context).scale(16) >= 21;
     return HazeSurface(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (!compact) ...[const _ScanAperture(), const SizedBox(height: 24)],
           Semantics(
             header: true,
             child: Text(
-              connecting ? 'Connect your wallet app' : 'Sign a request',
+              connecting ? 'Connect your wallet app' : 'Sign a payment',
               style: HazeType.task.copyWith(
                 color: Theme.of(context).colorScheme.onSurface,
               ),
@@ -847,9 +849,9 @@ class _HomePrimaryTask extends StatelessWidget {
           Text(
             connecting
                 ? controller.setupMetadata?.origin == VaultSetupOrigin.restored
-                      ? 'In Vizor, choose to connect Vizor Vault and scan this phone’s account QR. If Vizor already shows this account, scan a request right away.'
-                      : 'In Vizor, choose to connect Vizor Vault and scan this phone’s account QR.'
-                : 'Scan the QR on Vizor.',
+                      ? 'In your wallet app, choose to connect Vizor Vault and scan this phone’s account QR. If your wallet app already shows this account, scan a request right away.'
+                      : 'In your wallet app, choose to connect Vizor Vault and scan this phone’s account QR.'
+                : 'Scan a payment request from your wallet app.',
             style: Theme.of(context).textTheme.bodyLarge,
           ),
           const SizedBox(height: 24),
@@ -865,6 +867,80 @@ class _HomePrimaryTask extends StatelessWidget {
       ),
     );
   }
+}
+
+class _ScanAperture extends StatelessWidget {
+  const _ScanAperture();
+
+  @override
+  Widget build(BuildContext context) => ExcludeSemantics(
+    child: SizedBox.square(
+      dimension: 56,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          Positioned.fill(
+            child: CustomPaint(
+              painter: _ScanAperturePainter(
+                color: Theme.of(context).colorScheme.onSurface,
+              ),
+            ),
+          ),
+          Icon(Icons.qr_code_scanner, size: 22, color: context.secondaryText),
+        ],
+      ),
+    ),
+  );
+}
+
+class _ScanAperturePainter extends CustomPainter {
+  const _ScanAperturePainter({required this.color});
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2
+      ..strokeCap = StrokeCap.square;
+    final arm = size.width * .22;
+    final right = size.width;
+    final bottom = size.height;
+    canvas.drawPath(
+      Path()
+        ..moveTo(0, arm)
+        ..lineTo(0, 0)
+        ..lineTo(arm, 0),
+      paint,
+    );
+    canvas.drawPath(
+      Path()
+        ..moveTo(right - arm, 0)
+        ..lineTo(right, 0)
+        ..lineTo(right, arm),
+      paint,
+    );
+    canvas.drawPath(
+      Path()
+        ..moveTo(right, bottom - arm)
+        ..lineTo(right, bottom)
+        ..lineTo(right - arm, bottom),
+      paint,
+    );
+    canvas.drawPath(
+      Path()
+        ..moveTo(arm, bottom)
+        ..lineTo(0, bottom)
+        ..lineTo(0, bottom - arm),
+      paint,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_ScanAperturePainter oldDelegate) =>
+      oldDelegate.color != color;
 }
 
 /// Fills only the space Home's content leaves unused, so it never adds scroll
@@ -1010,6 +1086,50 @@ class SecurityScreen extends StatelessWidget {
                 ),
               ],
             ),
+            if (controller.hasLockedVault) ...[
+              const SizedBox(height: 28),
+              Text(
+                'Recovery backup',
+                style: Theme.of(context).textTheme.labelMedium,
+              ),
+              const SizedBox(height: 10),
+              HazeSurface(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Column(
+                  children: [
+                    _ActionRow(
+                      icon: Icons.key_outlined,
+                      title: 'View recovery words',
+                      detail: 'Compare with your paper backup',
+                      onTap: controller.canViewRecoveryWords
+                          ? controller.openPhraseView
+                          : null,
+                    ),
+                    const Divider(height: 1),
+                    _ActionRow(
+                      icon: Icons.warning_amber_outlined,
+                      title: 'My recovery words may be exposed',
+                      detail: 'Review the safe recovery path',
+                      onTap: controller.canOpenRecoveryGuide
+                          ? () => controller.openRecoveryGuide(
+                              topic: RecoveryTopic.phraseExposure,
+                            )
+                          : null,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+            if (controller.canOpenRetirement) ...[
+              const SizedBox(height: 32),
+              _ActionRow(
+                icon: Icons.delete_outline,
+                title: 'Remove wallet from this phone',
+                detail: 'Stops this phone from signing for Account 0',
+                destructive: true,
+                onTap: controller.openRetirement,
+              ),
+            ],
           ],
         ),
       ),
@@ -1114,6 +1234,18 @@ class SettingsScreen extends StatelessWidget {
         controller: scroll,
         children: [
           const SizedBox(height: 8),
+          HazeSurface(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: _ActionRow(
+              icon: Icons.shield_outlined,
+              title: 'Security',
+              detail: 'Vault protection and recovery',
+              onTap: controller.busy
+                  ? null
+                  : () => controller.selectSection(AppSection.security),
+            ),
+          ),
+          const SizedBox(height: 28),
           Text('This wallet', style: Theme.of(context).textTheme.labelMedium),
           const SizedBox(height: 10),
           HazeSurface(
@@ -1134,90 +1266,31 @@ class SettingsScreen extends StatelessWidget {
                   : () => _editAccountName(context),
             ),
           ),
-          const SizedBox(height: 16),
-          HazeSurface(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Column(
-              children: [
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 12),
-                  child: HazeFactRow(label: 'Account', value: 'Account 0'),
-                ),
-                const Divider(height: 1),
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 12),
-                  child: HazeFactRow(
-                    label: 'Network',
-                    value: kSignerNetworkLabel,
-                  ),
-                ),
-                const Divider(height: 1),
-                _ActionRow(
-                  icon: Icons.shield_outlined,
-                  title: 'Protection',
-                  detail: _profileLabel(controller.inventory?.profile),
-                  onTap: controller.busy
-                      ? null
-                      : () => controller.selectSection(AppSection.security),
-                ),
-              ],
-            ),
+          const SizedBox(height: 28),
+          Text(
+            'App information',
+            style: Theme.of(context).textTheme.labelMedium,
           ),
-          const SizedBox(height: 16),
-          HazeNotice(
-            tone: HazeNoticeTone.info,
-            title: 'Keep this phone offline',
-            body:
-                'Keep Wi-Fi, Bluetooth and mobile data off${Platform.isAndroid ? ', and NFC off' : ''} in system settings. This app can’t check them.',
-          ),
-          if (controller.hasLockedVault) ...[
-            const SizedBox(height: 28),
-            Text(
-              'Recovery backup',
-              style: Theme.of(context).textTheme.labelMedium,
-            ),
-            const SizedBox(height: 10),
-            HazeSurface(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Column(
-                children: [
-                  _ActionRow(
-                    icon: Icons.key_outlined,
-                    title: 'View recovery words',
-                    detail: 'Compare with your paper backup',
-                    onTap: controller.canViewRecoveryWords
-                        ? controller.openPhraseView
-                        : null,
-                  ),
-                  const Divider(height: 1),
-                  _ActionRow(
-                    icon: Icons.warning_amber_outlined,
-                    title: 'My recovery words may be exposed',
-                    detail: 'Review the safe recovery path',
-                    onTap: controller.canOpenRecoveryGuide
-                        ? () => controller.openRecoveryGuide(
-                            topic: RecoveryTopic.phraseExposure,
-                          )
-                        : null,
-                  ),
-                ],
-              ),
+          const SizedBox(height: 10),
+          for (final (index, (label, value)) in const [
+            ('Account', 'Account 0'),
+            ('Network', kSignerNetworkLabel),
+            ('Connection', 'QR only'),
+          ].indexed) ...[
+            if (index > 0) const Divider(height: 1),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 14),
+              child: HazeFactRow(label: label, value: value),
             ),
           ],
           const SizedBox(height: 28),
-          Text('About', style: Theme.of(context).textTheme.labelMedium),
+          Text('Privacy', style: Theme.of(context).textTheme.labelMedium),
           const SizedBox(height: 10),
-          const HazeFactRow(label: 'Connection', value: 'QR only'),
-          if (controller.canOpenRetirement) ...[
-            const SizedBox(height: 32),
-            _ActionRow(
-              icon: Icons.delete_outline,
-              title: 'Remove wallet from this phone',
-              detail: 'Stops this phone from signing for Account 0',
-              destructive: true,
-              onTap: controller.openRetirement,
-            ),
-          ],
+          Text(
+            'Use this phone’s screen lock to restrict access. Every protected operation requires device authentication, and leaving the app hides private screens.',
+            style: Theme.of(context).textTheme.bodyMedium
+                ?.copyWith(color: context.secondaryText),
+          ),
         ],
       ),
     ),

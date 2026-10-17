@@ -308,7 +308,10 @@ void main() {
           if (viewport.textScale == 2) await tester.ensureVisible(decision);
           await _renderStableFrame(tester);
           expect(find.text('Total leaving Account\u00A00'), findsOneWidget);
-          expect(find.text('Includes 0.0001 ZEC network fee'), findsOneWidget);
+          expect(
+            find.text('Includes 0.00010000 ZEC network fee'),
+            findsOneWidget,
+          );
           expect(find.text('More below'), findsNothing);
           expect(find.text('End of payment details'), findsNothing);
           expect(find.text('Discard request'), findsNothing);
@@ -357,7 +360,7 @@ void main() {
               );
               expect(find.text('Total leaving Account\u00A00'), findsOneWidget);
               expect(
-                find.text('Includes 0.0001 ZEC network fee'),
+                find.text('Includes 0.00010000 ZEC network fee'),
                 findsOneWidget,
               );
               focusEvidence = 'authorizing-approval-summary';
@@ -473,11 +476,11 @@ void main() {
     'create': ['Create wallet'],
     'restore': ['Use a recovery phrase instead'],
     'locked-home': ['Scan request'],
-    'account-consent': ['Reveal account QR'],
-    'account-reveal': ['Done'],
+    'account-consent': ['Show account QR'],
+    'account-reveal': ['Hide account QR'],
     'receive-verified': ['Hide and return home'],
     'security': ['Protection details'],
-    'settings': ['View recovery words'],
+    'settings': ['Security'],
     'storage-fault': ['Review recovery steps'],
     'removal': ['Keep wallet'],
   };

@@ -162,29 +162,38 @@ void main() {
 
         expect(service.starts, hasLength(1));
         final firstId = service.starts.single;
-        expect(find.text('Step 1 of 2'), findsOneWidget);
-        expect(find.byKey(const ValueKey('request-camera')), findsOneWidget);
+        expect(find.text('Step 1 of 2'), findsNothing);
+        expect(
+          find.byKey(const ValueKey('request-camera'), skipOffstage: false),
+          findsOneWidget,
+        );
         expect(find.text('Start scan'), findsNothing);
         expect(find.byTooltip('Close request').hitTestable(), findsOneWidget);
 
         cameraResult!({'ok': true, 'review': 'untrusted preview result'});
         await _pumpSharedRoute(tester);
-        expect(find.text('Step 1 of 2'), findsOneWidget);
+        expect(find.text('Step 1 of 2'), findsNothing);
         expect(service.approvals, isEmpty);
 
         service.emitProgress(firstId, uniqueFragments: 4, expectedFragments: 4);
         await _pumpSharedRoute(tester);
-        expect(find.text('Scanning… 99% estimated'), findsOneWidget);
+        expect(
+          find.text('Receiving request… 95% estimated', skipOffstage: false),
+          findsOneWidget,
+        );
         expect(find.text('Review send'), findsNothing);
 
         service.emitScanReady(firstId);
         await _pumpSharedRoute(tester);
-        expect(find.byKey(const ValueKey('request-camera')), findsNothing);
+        expect(
+          find.byKey(const ValueKey('request-camera'), skipOffstage: false),
+          findsNothing,
+        );
         expect(service.scanAcknowledgements, [firstId]);
         service.emitReview(firstId);
         await _pumpSharedRoute(tester);
 
-        expect(find.text('Review send'), findsOneWidget);
+        expect(find.text('Review payment'), findsOneWidget);
         expect(find.text('Slide to sign'), findsWidgets);
         final frozenBinding = service.approvalBindings.length;
         final semantics = tester.ensureSemantics();
@@ -194,17 +203,17 @@ void main() {
 
         expect(service.approvals, [firstId]);
         expect(service.approvalBindings, hasLength(frozenBinding + 1));
-        expect(find.text('Show to Vizor'), findsOneWidget);
-        expect(find.text('Done'), findsOneWidget);
+        expect(find.text('Show to your wallet app'), findsOneWidget);
+        expect(find.text('My wallet scanned it'), findsOneWidget);
         expect(find.byType(LazyQrFramePlayer), findsOneWidget);
         expect(
           channelCalls.where((call) => call.method == 'beginQrPresentation'),
           hasLength(1),
         );
 
-        await tester.tap(find.text('Done'));
+        await tester.tap(find.text('My wallet scanned it'));
         await _pumpSharedRoute(tester);
-        expect(find.text('Sign a request'), findsOneWidget);
+        expect(find.text('Sign a payment'), findsOneWidget);
         expect(
           find.text(SharedRequestController.unconfirmedResponseMessage),
           findsOneWidget,
@@ -223,7 +232,7 @@ void main() {
         await tester.tap(find.text('Scan request').hitTestable());
         await _pumpSharedRoute(tester);
         expect(service.starts, hasLength(2));
-        expect(find.text('Step 1 of 2'), findsOneWidget);
+        expect(find.text('Step 1 of 2'), findsNothing);
         expect(find.text('Start scan'), findsNothing);
         expect(
           find.text(SharedRequestController.unconfirmedResponseMessage),
@@ -231,7 +240,7 @@ void main() {
         );
         await tester.tap(find.byTooltip('Close request'));
         await _pumpSharedRoute(tester);
-        expect(find.text('Sign a request'), findsOneWidget);
+        expect(find.text('Sign a payment'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );
@@ -252,8 +261,8 @@ void main() {
         tester.widget<HazeDirectionLabel>(direction).direction,
         HazeDirection.fromWalletApp,
       );
-      expect(find.bySemanticsLabel('From Vizor'), findsOneWidget);
-      final heading = find.text('Scan the request shown in Vizor');
+      expect(find.bySemanticsLabel('From your wallet app'), findsOneWidget);
+      final heading = find.text('Scan the request shown in your wallet app');
       expect(
         tester.widget<Text>(heading).style,
         Theme.of(tester.element(heading)).textTheme.titleLarge,
@@ -377,7 +386,7 @@ void main() {
         tester.widget<HazeDirectionLabel>(direction).direction,
         HazeDirection.toWalletApp,
       );
-      expect(find.bySemanticsLabel('To Vizor'), findsOneWidget);
+      expect(find.bySemanticsLabel('To your wallet app'), findsOneWidget);
       final qrPlate = find.descendant(
         of: find.byType(QrFramePlayer),
         matching: find.byWidgetPredicate(
@@ -385,7 +394,10 @@ void main() {
               widget is CustomPaint && widget.painter is QrMatrixPainter,
         ),
       );
-      final heading = find.text('Return this to Vizor', skipOffstage: false);
+      final heading = find.text(
+        'Return this to your wallet app',
+        skipOffstage: false,
+      );
       final label = tester.getRect(direction);
       expect(label.top, greaterThanOrEqualTo(tester.getRect(qrPlate).bottom));
       expect(label.bottom, lessThanOrEqualTo(tester.getRect(heading).top));

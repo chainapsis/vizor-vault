@@ -36,8 +36,8 @@ void main() {
 
     expect(find.text('From Account\u00A00'), findsOneWidget);
     expect(find.text('Selected input'), findsOneWidget);
-    expect(find.text(formatZat(inputTotal)), findsOneWidget);
-    expect(find.text(_zatNumber(recipient)), findsOneWidget);
+    expect(find.text(_displayZat(inputTotal)), findsOneWidget);
+    expect(find.text(_displayZatNumber(recipient)), findsOneWidget);
     final recipientAmount = tester.widget<Text>(
       find.byKey(const ValueKey('value-flow-recipient-number-0')),
     );
@@ -47,8 +47,8 @@ void main() {
       recipientAmount.style?.fontFeatures,
       contains(const FontFeature.tabularFigures()),
     );
-    expect(find.text(formatZat(review.feeZat)), findsOneWidget);
-    expect(find.text(formatZat(change)), findsOneWidget);
+    expect(find.text(_displayZat(review.feeZat)), findsOneWidget);
+    expect(find.text(_displayZat(change)), findsOneWidget);
     expect(find.text('Input pool · Ironwood'), findsOneWidget);
     expect(find.text('Recipient output · Ironwood'), findsOneWidget);
     expect(find.text('Change output · Ironwood'), findsOneWidget);
@@ -80,7 +80,7 @@ void main() {
       );
       _expectSingleLineRole(tester, index);
       expect(
-        find.text(_zatNumber(recipient['amount_zat'] as int)),
+        find.text(_displayZatNumber(recipient['amount_zat'] as int)),
         findsOneWidget,
       );
       if (index > 0) {
@@ -136,8 +136,8 @@ void main() {
     await _pumpFlow(tester, TransactionValueFlow.batchItem(item: item));
 
     expect(_chunked(item.external['address'] as String), findsOneWidget);
-    expect(find.text(_zatNumber(item.recipientZat)), findsOneWidget);
-    expect(find.text(formatZat(item.feeZat)), findsOneWidget);
+    expect(find.text(_displayZatNumber(item.recipientZat)), findsOneWidget);
+    expect(find.text(_displayZat(item.feeZat)), findsOneWidget);
     for (final other in [batch.items.first, batch.items.last]) {
       expect(_chunked(other.external['address'] as String), findsNothing);
     }
@@ -192,7 +192,7 @@ void main() {
     }
   });
 
-  testWidgets('shows canonical amounts without faint fractional padding', (
+  testWidgets('shows eight digits while keeping exact trimmed semantics', (
     tester,
   ) async {
     final review = TransactionReview.fromNative(requestReviewFixture('c' * 64));
@@ -203,7 +203,11 @@ void main() {
     final number = tester.widget<Text>(finder);
     final inherited = number.style!.color;
     expect(inherited, Theme.of(context).colorScheme.onSurface);
-    expect(_colouredRuns(number.textSpan!, inherited), [('0.002', inherited)]);
+    final quiet = context.secondaryText;
+    expect(_colouredRuns(number.textSpan!, inherited), [
+      ('0.002', inherited),
+      ('00000', quiet),
+    ]);
     expect(
       _semanticsLabel(tester, const ValueKey('value-flow-recipient-summary-0')),
       'To recipient, 0.002 ZEC',
@@ -215,11 +219,12 @@ void main() {
     );
     final feeText = tester.widget<Text>(fee.at(fee.evaluate().length - 1));
     expect(feeText.semanticsLabel, '0.0001 ZEC');
-    expect(feeText.textSpan!.toPlainText(), '0.0001 ZEC');
+    expect(feeText.textSpan!.toPlainText(), '0.00010000 ZEC');
     final feeColour = feeText.textSpan!.style?.color;
     expect(feeColour, isNotNull);
     expect(_colouredRuns(feeText.textSpan!, null), [
       ('0.0001', feeColour),
+      ('0000', quiet),
       (' ZEC', feeColour),
     ]);
     expect(
@@ -326,7 +331,7 @@ void main() {
 
     await _pumpFlow(tester, TransactionValueFlow.transaction(review: review));
 
-    expect(find.text('0 ZEC'), findsOneWidget);
+    expect(find.text('0.00000000 ZEC'), findsOneWidget);
     expect(find.text('No value returned'), findsOneWidget);
     expect(_chunked(review.change['address'] as String), findsOneWidget);
     expect(
@@ -359,11 +364,19 @@ void main() {
     await _pumpFlow(tester, TransactionValueFlow.transaction(review: review));
 
     expect(tester.takeException(), isNull);
-    final number = find.byKey(const ValueKey('value-flow-recipient-number-0'));
-    expect(number, findsOneWidget);
-    expect(find.text('21000000'), findsOneWidget);
-    _expectSingleLineText(tester, number);
-    expect(tester.getRect(number).right, lessThanOrEqualTo(320));
+    final integer = find.byKey(
+      const ValueKey('value-flow-recipient-integer-0'),
+    );
+    final fraction = find.byKey(
+      const ValueKey('value-flow-recipient-fraction-0'),
+    );
+    expect(integer, findsOneWidget);
+    expect(fraction, findsOneWidget);
+    expect(tester.widget<Text>(integer).textSpan!.toPlainText(), '21000000.');
+    expect(tester.widget<Text>(fraction).textSpan!.toPlainText(), '00000000');
+    _expectSingleLineText(tester, integer);
+    _expectSingleLineText(tester, fraction);
+    expect(tester.getRect(fraction).right, lessThanOrEqualTo(320));
     expect(
       _semanticsLabel(tester, const ValueKey('value-flow-recipient-summary-0')),
       'To recipient, 21000000 ZEC',
@@ -524,7 +537,7 @@ void main() {
         _expectSingleLineRole(tester, index);
         _expectSingleLineRecipientNumber(tester, index);
         expect(
-          find.text(_zatNumber(recipient['amount_zat'] as int)),
+          find.text(_displayZatNumber(recipient['amount_zat'] as int)),
           findsOneWidget,
         );
         if (index > 0) {
@@ -568,8 +581,12 @@ Future<void> _pumpFlow(
 String _semanticsLabel(WidgetTester tester, ValueKey<String> key) =>
     tester.getSemantics(find.byKey(key)).label;
 
-String _zatNumber(int amountZat) =>
-    formatZat(amountZat).replaceFirst(' ZEC', '');
+String _displayZatNumber(int amountZat) {
+  final parts = splitZat(amountZat);
+  return '${parts.significant}${parts.trailing}';
+}
+
+String _displayZat(int amountZat) => '${_displayZatNumber(amountZat)} ZEC';
 
 void _expectSingleLineRole(WidgetTester tester, int index) {
   final finder = find.byKey(ValueKey('value-flow-recipient-role-$index'));

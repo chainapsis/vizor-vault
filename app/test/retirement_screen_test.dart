@@ -75,11 +75,13 @@ void main() {
               ),
             );
             await tester.pumpAndSettle();
+            await tester.tap(find.text('Security'));
+            await tester.pumpAndSettle();
             await tester.scrollUntilVisible(
               find.text('Remove wallet from this phone'),
               200,
               scrollable: find.descendant(
-                of: find.byType(SettingsScreen),
+                of: find.byType(SecurityScreen),
                 matching: find.byType(Scrollable),
               ),
             );
@@ -106,30 +108,29 @@ void main() {
               of: dock,
               matching: find.bySubtype<ButtonStyleButton>(),
             );
-            final keepWallet = find.widgetWithText(FilledButton, 'Keep wallet');
+            final primary = find.widgetWithText(
+              FilledButton,
+              'Review removal on this phone',
+            );
+            final keepWallet = find.widgetWithText(TextButton, 'Keep wallet');
+            expect(primary.hitTestable(), findsOneWidget);
+            expect(
+              tester.widget<FilledButton>(primary).onPressed,
+              app.launchRetirement,
+            );
             if (compact) {
-              // Large text: the dock holds only the primary.
               expect(dockButtons, findsOneWidget);
-              expect(
-                find.descendant(of: dock, matching: find.text('Keep wallet')),
-                findsOneWidget,
-              );
-              final removeWallet = find.widgetWithText(
-                OutlinedButton,
-                'Remove from this phone',
-              );
-              await tester.scrollUntilVisible(removeWallet, 200);
-              await tester.pumpAndSettle();
+              await tester.scrollUntilVisible(keepWallet, 200);
               expect(
                 find.ancestor(
-                  of: removeWallet,
+                  of: keepWallet,
                   matching: find.byType(Scrollable),
                 ),
                 findsOneWidget,
               );
               expect(
                 find.ancestor(
-                  of: removeWallet,
+                  of: keepWallet,
                   matching: find.byType(HazeActionDock),
                 ),
                 findsNothing,
@@ -143,29 +144,15 @@ void main() {
                 ),
                 findsOneWidget,
               );
-              expect(
-                find.ancestor(
-                  of: keepWallet,
-                  matching: find.byType(Scrollable),
-                ),
-                findsNothing,
-              );
-              final primaryRect = tester.getRect(
-                find.widgetWithText(OutlinedButton, 'Remove from this phone'),
-              );
+              final primaryRect = tester.getRect(primary);
               final keepRect = tester.getRect(keepWallet);
-              expect(primaryRect.top, greaterThanOrEqualTo(keepRect.bottom));
+              expect(keepRect.top, greaterThanOrEqualTo(primaryRect.bottom));
               expect(keepRect.width, closeTo(primaryRect.width, 0.5));
               expect(keepRect.height, greaterThanOrEqualTo(48));
-              expect(keepWallet.hitTestable(), findsOneWidget);
             }
             expect(
-              tester.widget<FilledButton>(keepWallet).onPressed,
+              tester.widget<TextButton>(keepWallet).onPressed,
               app.closeRetirement,
-            );
-            expect(
-              find.widgetWithText(FilledButton, 'Remove from this phone'),
-              findsNothing,
             );
             expect(tester.takeException(), isNull);
             final rendered =
@@ -185,20 +172,15 @@ void main() {
             });
             final receipt = Completer<RetirementStatus>();
             service.onLaunch = (_) => receipt.future;
-            await tester.scrollUntilVisible(
-              find.text('Remove from this phone'),
-              180,
-            );
-            await tester.ensureVisible(
-              find.widgetWithText(OutlinedButton, 'Remove from this phone'),
-            );
-            await tester.pumpAndSettle();
-            await tester.tap(find.text('Remove from this phone'));
+            await tester.tap(primary);
             await tester.pump();
             expect(service.launches, hasLength(1));
             expect(app.retirementBusy, isTrue);
             expect(find.byTooltip('Close'), findsOneWidget);
-            expect(find.widgetWithText(FilledButton, 'Close'), findsOneWidget);
+            expect(
+              find.widgetWithText(OutlinedButton, 'Close'),
+              findsOneWidget,
+            );
             receipt.complete(RetirementStatus.cancelled);
             await tester.pumpAndSettle();
             expect(app.custodyFault, isNull);

@@ -4,7 +4,10 @@ import 'package:seal/data/account_display_name.dart';
 import 'package:seal/data/spend_review.dart';
 import 'package:seal/data/transparent_operation_review.dart';
 import 'package:seal/ui/app_theme.dart';
+import 'package:seal/ui/haze_components.dart';
 import 'package:seal/ui/transparent_operation_review_body.dart';
+
+import 'support/design_capture.dart';
 
 const _transparentTestnet = 'tmHQF7bVtsvvFHtLjR2SWUAhKQTSbpNozsc';
 const _transparentMainnet = 't1dc8cc7ey5v4xfzemhv4tgg3yzj5s3ca4a';
@@ -111,20 +114,25 @@ Widget _frame(
   TransparentOperationReview review, {
   Brightness brightness = Brightness.light,
   AccountDisplayName accountName = AccountDisplayName.defaultAccount0,
+  GlobalKey? boundary,
 }) => MaterialApp(
   theme: buildAppTheme(brightness),
-  home: Scaffold(
-    body: SingleChildScrollView(
-      padding: const EdgeInsets.all(24),
-      child: TransparentOperationReviewBody(
-        review: review,
-        accountName: accountName,
+  home: RepaintBoundary(
+    key: boundary,
+    child: Scaffold(
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: TransparentOperationReviewBody(
+          review: review,
+          accountName: accountName,
+        ),
       ),
     ),
   ),
 );
 
 void main() {
+  setUpAll(loadCaptureFonts);
   group('TransparentOperationReview', () {
     test('accepts payment, linked payment and shielding projections', () {
       final payment = TransparentOperationReview.fromNative(_payment());
@@ -351,14 +359,14 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Amount'), findsOneWidget);
-    expect(find.text('Transparent address'), findsOneWidget);
+    expect(find.text('Validated value in'), findsOneWidget);
+    expect(find.text('To recipient'), findsOneWidget);
+    expect(find.text('Recipient output · Transparent'), findsOneWidget);
     expect(find.text('Full address'), findsOneWidget);
     expect(find.text('This recipient is public'), findsOneWidget);
-    expect(find.text('Tx fee'), findsOneWidget);
-    expect(find.text('Not shown on Vizor'), findsOneWidget);
-    expect(find.text('Change'), findsOneWidget);
-    expect(find.text('Total leaving Main vault (Account 0)'), findsOneWidget);
+    expect(find.text('Network fee'), findsOneWidget);
+    expect(find.text('Change retained'), findsOneWidget);
+    expect(find.textContaining('Total leaving'), findsNothing);
     expect(find.text('Payment transaction'), findsNothing);
 
     await tester.scrollUntilVisible(
@@ -380,8 +388,8 @@ void main() {
     await tester.pumpWidget(_frame(review));
     await tester.pumpAndSettle();
 
-    expect(find.text('TEX address'), findsOneWidget);
-    expect(find.text('Tx fee'), findsOneWidget);
+    expect(find.text('Recipient output · Transparent'), findsOneWidget);
+    expect(find.text('Network fee'), findsOneWidget);
     expect(find.text('Two linked transactions'), findsNothing);
     expect(find.text('Temporary output'), findsNothing);
     expect(find.text('Transaction fee'), findsNothing);
@@ -448,14 +456,18 @@ void main() {
     await tester.pumpWidget(_frame(review));
     await tester.pumpAndSettle();
 
-    expect(find.text('Amount to shield'), findsOneWidget);
-    expect(find.text('Account 0 · Shielded balance'), findsOneWidget);
-    expect(find.text('These funds stay with you.'), findsOneWidget);
+    expect(find.text('Validated value in'), findsOneWidget);
     expect(find.text('This recipient is public'), findsNothing);
     expect(find.text('Stays with you'), findsOneWidget);
-    expect(find.text('Only the Tx fee leaves this account.'), findsOneWidget);
-    expect(find.text('Change'), findsNothing);
-    expect(find.text('0.00001 ZEC'), findsWidgets);
+    expect(find.text('Network fee'), findsOneWidget);
+    expect(find.textContaining('Total leaving'), findsNothing);
+    expect(find.text('Change retained'), findsNothing);
+    expect(
+      find.byWidgetPredicate(
+        (widget) => widget is HazeAmountText && widget.amount == 1000,
+      ),
+      findsWidgets,
+    );
     expect(tester.takeException(), isNull);
   });
 
@@ -480,6 +492,37 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Details for support'), findsOneWidget);
       expect(tester.takeException(), isNull);
+    });
+  }
+
+  for (final viewport in captureViewports) {
+    testWidgets('captures transparent linked flow at ${viewport.name}', (
+      tester,
+    ) async {
+      configureCaptureViewport(tester, viewport);
+      final boundary = GlobalKey();
+      await tester.pumpWidget(
+        _frame(
+          TransparentOperationReview.fromNative(_linked()),
+          brightness: viewport.brightness,
+          boundary: boundary,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.textContaining('Total leaving'), findsNothing);
+      await captureDesignSurface(
+        tester,
+        boundaryKey: boundary,
+        scenario: 'transparent-linked-verified-flow',
+        viewport: viewport,
+        primaryControls: const [],
+        evidence: const {
+          'bodyOnly': true,
+          'mechanismCollapsed': true,
+          'bodyTotalDebit': false,
+        },
+      );
     });
   }
 }

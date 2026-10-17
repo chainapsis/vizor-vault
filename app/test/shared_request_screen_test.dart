@@ -82,7 +82,9 @@ Map<String, dynamic> _binding([Map<String, dynamic>? source]) {
   };
 }
 
-Map<String, dynamic> _nativeMigrationReview() {
+Map<String, dynamic> _nativeMigrationReview([
+  String scenario = 'migration-full-precision',
+]) {
   Object? nativeValue(Object? value) {
     if (value is List && value.every((byte) => byte is int)) {
       return value
@@ -107,7 +109,7 @@ Map<String, dynamic> _nativeMigrationReview() {
   }
 
   return {
-    for (final entry in spendReviewFields('migration-full-precision').entries)
+    for (final entry in spendReviewFields(scenario).entries)
       entry.key: nativeValue(entry.value),
     'scope': {'kind': 'single'},
     'review_hash': _review['review_hash'],
@@ -426,10 +428,18 @@ void main() {
     await _reachReview(tester, value);
     expect(value.controller.phase, RequestPhase.reviewing);
     expect(find.text('Review migration'), findsOneWidget);
-    expect(find.text('Review send'), findsNothing);
-    expect(find.bySemanticsLabel('142.22500001 ZEC'), findsOneWidget);
-    expect(find.text('Amount'), findsOneWidget);
-    expect(find.text('Fees'), findsOneWidget);
+    expect(find.text('Review payment'), findsNothing);
+    expect(
+      tester
+          .widget<Semantics>(
+            find.byKey(const ValueKey('verified-value-output-summary-0')),
+          )
+          .properties
+          .label,
+      'Migration output, 142.22500001 ZEC',
+    );
+    expect(find.text('Selected input'), findsOneWidget);
+    expect(find.text('Network fee'), findsOneWidget);
     expect(find.text('Migration complete in'), findsNothing);
     expect(find.textContaining('after broadcast'), findsNothing);
     final frozen = value.controller.review;
@@ -462,7 +472,7 @@ void main() {
     await _pumpFrames(tester, count: 6);
     expect(value.controller.phase, RequestPhase.responded);
     expect(value.controller.review, same(frozen));
-    expect(find.text('Show to Vizor'), findsOneWidget);
+    expect(find.text('Show to your wallet app'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('142.22500001 ZEC'),
       160,
@@ -478,6 +488,39 @@ void main() {
     await _closeController(tester, value.controller);
     semantics.dispose();
   });
+
+  testWidgets(
+    'response summarizes all retained outputs without a zero payment',
+    (tester) async {
+      final value = rig(
+        nativeReview: _nativeMigrationReview('migration-multiple-outputs'),
+      );
+      final semantics = tester.ensureSemantics();
+      await _reachReview(tester, value);
+      expect(find.text('Review payment'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('Total leaving Account 0'),
+        240,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('Total leaving Account 0'), findsOneWidget);
+      tester.semantics.tap(find.semantics.byLabel('Slide to sign'));
+      await value.flush();
+      await _pumpFrames(tester, count: 6);
+      expect(value.controller.phase, RequestPhase.responded);
+      await tester.scrollUntilVisible(
+        find.text('0.00990000 ZEC'),
+        160,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('0.00990000 ZEC'), findsOneWidget);
+      expect(find.text('This account'), findsOneWidget);
+      expect(find.bySemanticsLabel('0 ZEC'), findsNothing);
+      expect(tester.takeException(), isNull);
+      await _closeController(tester, value.controller);
+      semantics.dispose();
+    },
+  );
 
   for (final viewport in captureViewports) {
     for (final stage in ['review', 'response']) {
@@ -544,23 +587,41 @@ void main() {
     await _reachReview(tester, value);
 
     expect(value.controller.phase, RequestPhase.reviewing);
-    expect(find.text('Review send'), findsOneWidget);
-    expect(find.text('TEX address'), findsOneWidget);
+    expect(find.text('Review payment'), findsOneWidget);
+    expect(find.text('Recipient output · Transparent'), findsOneWidget);
     expect(find.text('Full address'), findsOneWidget);
-    expect(find.text('Tx fee'), findsOneWidget);
-    expect(find.text('Not shown on Vizor'), findsOneWidget);
+    expect(find.text('Network fee'), findsOneWidget);
+    expect(find.text('Not shown on your wallet app'), findsNothing);
     expect(find.text('Two linked transactions'), findsNothing);
     expect(find.text('1. Fund temporary address'), findsNothing);
     expect(find.text('2. Pay TEX recipient'), findsNothing);
     expect(find.text('Funding fee'), findsNothing);
     expect(find.text('Payment fee'), findsNothing);
     expect(find.text('Recipient receives'), findsNothing);
-    expect(find.bySemanticsLabel('Amount, 0.00075 ZEC'), findsOneWidget);
+    expect(
+      tester
+          .widget<Semantics>(
+            find.byKey(const ValueKey('verified-value-output-summary-0')),
+          )
+          .properties
+          .label,
+      'To recipient, 0.00075 ZEC',
+    );
+    await tester.scrollUntilVisible(
+      find.text('Total leaving Main vault (Account 0)'),
+      240,
+      scrollable: find.byType(Scrollable).first,
+    );
     expect(find.text('Total leaving Main vault (Account 0)'), findsOneWidget);
     expect(find.text('Main vault (Account 0) · Zcash testnet'), findsOneWidget);
     expect(
-      find.bySemanticsLabel('textest1qszqgpqyqszqgpqyqszqgpqyqszqgpqyeujf00'),
-      findsOneWidget,
+      tester
+          .widget<Semantics>(
+            find.byKey(const ValueKey('verified-value-output-address-0')),
+          )
+          .properties
+          .label,
+      'Full address, textest1qszqgpqyqszqgpqyqszqgpqyqszqgpqyeujf00',
     );
     expect(find.textContaining('linked digest'), findsNothing);
     expect(find.textContaining('review hash'), findsNothing);
@@ -572,9 +633,9 @@ void main() {
 
     expect(value.controller.phase, RequestPhase.responded);
     expect(value.controller.review, same(frozen));
-    expect(find.text('Show to Vizor'), findsOneWidget);
-    expect(find.text('0.00075 ZEC'), findsOneWidget);
-    expect(find.text('Done'), findsOneWidget);
+    expect(find.text('Show to your wallet app'), findsOneWidget);
+    expect(find.text('0.00075000 ZEC'), findsOneWidget);
+    expect(find.text('My wallet scanned it'), findsOneWidget);
     await tester.drag(find.byType(ListView), const Offset(0, -800));
     await _pumpFrames(tester);
     expect(find.text('Signed TEX payment details'), findsOneWidget);
@@ -584,9 +645,9 @@ void main() {
   });
 
   for (final (presentation, title, recipientLabel) in [
-    ('payment', 'Review send', 'Unified address'),
-    ('linked_payment', 'Review send', 'Sapling address'),
-    ('shielding', 'Review shielding', 'Account 0 · Shielded balance'),
+    ('payment', 'Review payment', 'Recipient output · Unified receiver'),
+    ('linked_payment', 'Review payment', 'Recipient output · Sapling'),
+    ('shielding', 'Review shielding', 'Stays with you'),
   ]) {
     testWidgets(
       'transparent operation $presentation stays bound through response',
@@ -602,17 +663,17 @@ void main() {
         );
         expect(find.text(title), findsOneWidget);
         expect(find.text(recipientLabel), findsOneWidget);
-        expect(find.text('Tx fee'), findsOneWidget);
-        expect(find.text('Not shown on Vizor'), findsOneWidget);
+        expect(find.text('Network fee'), findsOneWidget);
+        expect(find.text('Not shown on your wallet app'), findsNothing);
         expect(find.text('Details for support'), findsOneWidget);
         if (presentation == 'shielding') {
-          expect(find.text('Amount to shield'), findsOneWidget);
+          expect(find.text('Stays with you'), findsOneWidget);
           expect(find.text('This recipient is public'), findsNothing);
         } else if (presentation == 'linked_payment') {
           expect(find.text('Two linked transactions'), findsNothing);
           expect(find.text('This recipient is public'), findsNothing);
         } else {
-          expect(find.text('Amount'), findsOneWidget);
+          expect(find.text('Amount'), findsWidgets);
           expect(find.text('This recipient is public'), findsNothing);
         }
 
@@ -623,13 +684,13 @@ void main() {
         await _pumpFrames(tester, count: 6);
 
         expect(value.controller.phase, RequestPhase.responded);
-        expect(find.text('Show to Vizor'), findsOneWidget);
+        expect(find.text('Show to your wallet app'), findsOneWidget);
         expect(
-          find.text('0.00075 ZEC'),
+          find.text('0.00075000 ZEC'),
           presentation == 'shielding' ? findsNothing : findsOneWidget,
         );
         expect(
-          find.text('0.00099 ZEC'),
+          find.text('0.00099000 ZEC'),
           presentation == 'shielding' ? findsOneWidget : findsNothing,
         );
         expect(
@@ -713,7 +774,7 @@ void main() {
         Theme.of(tester.element(find.byType(SharedRequestScreen))).brightness,
         viewport.brightness,
       );
-      expect(find.text('Review send'), findsOneWidget);
+      expect(find.text('Review payment'), findsOneWidget);
       expect(tester.takeException(), isNull);
       await captureDesignSurface(
         tester,
@@ -789,17 +850,22 @@ void main() {
       await value.controller.start();
       await _mountScreen(tester, value);
 
-      expect(find.text('Step 1 of 2'), findsOneWidget);
+      expect(find.text('FROM YOUR WALLET APP'), findsOneWidget);
+      expect(
+        find.text('Scan the request shown in your wallet app'),
+        findsOneWidget,
+      );
+      expect(find.text('Cancel scan'), findsOneWidget);
       expect(
         find.byKey(const ValueKey('shared-camera-preview')),
         findsOneWidget,
       );
       expect(value.camera.handle, _handle);
-      expect(find.text('Scanning…'), findsOneWidget);
+      expect(find.text('Receiving request…'), findsOneWidget);
 
       await value.progress(unique: 3, expected: 2);
       await _pumpFrames(tester);
-      expect(find.text('Scanning… 99% estimated'), findsOneWidget);
+      expect(find.text('Receiving request… 95% estimated'), findsOneWidget);
       expect(value.controller.phase, RequestPhase.scanning);
       expect(find.byType(ReviewApprovalDock), findsNothing);
 
@@ -889,7 +955,7 @@ void main() {
       await value.flush();
       await _pumpFrames(tester);
 
-      expect(find.text('Review send'), findsOneWidget);
+      expect(find.text('Review payment'), findsOneWidget);
       expect(find.byKey(const ValueKey('shared-bound-review')), findsOneWidget);
       expect(find.byType(ReviewApprovalDock), findsOneWidget);
       expect(find.text('Slide to sign'), findsWidgets);
@@ -934,7 +1000,7 @@ void main() {
       expect(value.controller.phase, RequestPhase.authorizing);
       expect(value.controller.review, same(frozen));
       expect(find.byKey(const ValueKey('shared-bound-review')), findsOneWidget);
-      expect(find.text('Done'), findsNothing);
+      expect(find.text('My wallet scanned it'), findsNothing);
 
       finish.complete({
         'version': 1,
@@ -949,11 +1015,11 @@ void main() {
 
       expect(value.controller.phase, RequestPhase.responded);
       expect(value.controller.review, same(frozen));
-      expect(find.text('Show to Vizor'), findsOneWidget);
-      expect(find.text('Done'), findsOneWidget);
+      expect(find.text('Show to your wallet app'), findsOneWidget);
+      expect(find.text('My wallet scanned it'), findsOneWidget);
       expect(value.presentation.beginIds, [_display]);
 
-      await tester.tap(find.text('Done'));
+      await tester.tap(find.text('My wallet scanned it'));
       await value.flush();
       for (var frame = 0; frame < 20 && !value.exitCompleted; frame++) {
         await tester.pump(const Duration(milliseconds: 1));
@@ -977,7 +1043,7 @@ void main() {
         hasLength(1),
       );
       expect(value.presentation.endIds, [_display]);
-      expect(find.text('Done'), findsNothing);
+      expect(find.text('My wallet scanned it'), findsNothing);
       expect(tester.takeException(), isNull);
       semantics.dispose();
     },
@@ -1002,8 +1068,18 @@ void main() {
                     (output) => output['role'] == 'external_payment',
                   )['address']
               as String;
-      final fullAddress = find.bySemanticsLabel(recipient);
-      expect(fullAddress, findsOneWidget);
+      final fullAddress = find.byKey(
+        const ValueKey('verified-value-output-address-0'),
+      );
+      await tester.scrollUntilVisible(
+        fullAddress,
+        120,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(
+        tester.widget<Semantics>(fullAddress).properties.label,
+        'Full address, $recipient',
+      );
       expect(fullAddress.hitTestable(), findsOneWidget);
 
       final scroll = find.byKey(const ValueKey('shared-request-scroll'));
@@ -1012,14 +1088,12 @@ void main() {
       final slide = find.byKey(const ValueKey('slide-to-approve-control'));
       final cancelRect = tester.getRect(cancel);
       final slideRect = tester.getRect(slide);
-      final signerGroup = find.text('Only on Vizor Vault');
+      final signerGroup = find.text('Signing with');
       expect(signerGroup, findsOneWidget);
       expect(signerGroup.hitTestable(), findsNothing);
 
       for (final target in <(String, Finder)>[
-        ('Only on Vizor Vault', signerGroup),
-        ('Change', find.text('Change')),
-        ('Total leaving Account 0', find.text('Total leaving Account 0')),
+        ('Change retained', find.text('Change retained')),
         ('Signing with', find.text('Signing with')),
         ('Account 0 · Zcash testnet', find.text('Account 0 · Zcash testnet')),
       ]) {
@@ -1084,7 +1158,7 @@ void main() {
       expect(qrRect.width, closeTo(qrRect.height, 0.01));
       expect(qrRect.left, greaterThanOrEqualTo(0));
       expect(qrRect.right, lessThanOrEqualTo(320));
-      expect(find.text('Done').hitTestable(), findsOneWidget);
+      expect(find.text('My wallet scanned it').hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
 
       await tester.runAsync(() async {

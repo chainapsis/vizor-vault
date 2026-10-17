@@ -84,11 +84,11 @@ final class SharedRequestController extends ChangeNotifier {
   static const walletAccessMessage =
       'Could not open your wallet on this phone. Review recovery steps before trying again.';
   static const wrongNetworkMessage =
-      'This request uses a different network. Check the network in Vizor, then scan a matching request.';
+      'This request uses a different network. Check the network in your wallet app, then scan a matching request.';
   static const resourceLimitMessage =
-      'This request exceeds the supported limits. Return to Vizor to prepare a new request.';
+      'This request exceeds the supported limits. Return to your wallet app to prepare a new request.';
   static const unconfirmedResponseMessage =
-      'Check Vizor before signing this transaction again.';
+      'Check your wallet app before signing this transaction again.';
 
   final SharedSpendService _service;
   final CameraService _camera;
@@ -625,7 +625,7 @@ final class SharedRequestController extends ChangeNotifier {
         CustodyFault() => walletAccessMessage,
         _ =>
           signing
-              ? 'Signed response unavailable. Check Vizor before signing again.'
+              ? 'Signed response unavailable. Check your wallet app before signing again.'
               : 'The request could not be verified. Try scanning again.',
       };
 

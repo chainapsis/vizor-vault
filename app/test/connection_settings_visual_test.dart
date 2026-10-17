@@ -53,86 +53,160 @@ void main() {
     await Future.wait([geist.load(), newsreader.load(), icons.load()]);
   });
 
-  for (final variant
-      in <({String name, Size size, double scale, Brightness brightness})>[
+  const variants =
+      <({String name, Size size, double scale, Brightness brightness})>[
         (
           name: 'light',
-          size: const Size(390, 844),
+          size: Size(390, 844),
           scale: 1,
           brightness: Brightness.light,
         ),
         (
           name: 'dark',
-          size: const Size(390, 844),
+          size: Size(390, 844),
           scale: 1,
           brightness: Brightness.dark,
         ),
         (
           name: 'large-text',
-          size: const Size(320, 720),
+          size: Size(320, 720),
           scale: 2,
           brightness: Brightness.light,
         ),
-      ]) {
-    testWidgets('captures first connection Home and Settings ${variant.name}', (
-      tester,
-    ) async {
-      tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = variant.size;
-      tester.platformDispatcher.textScaleFactorTestValue = variant.scale;
-      addTearDown(tester.view.resetDevicePixelRatio);
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-
-      final signer = SealController(CustodyObservationNative());
-      final controller = AppController(
-        signer,
-        vaultService: MemoryVaultService(
-          state: VaultState.locked,
-          profile: RecoveryProfile.androidStrongBox.wireId,
+      ];
+  const homeStates =
+      <
+        ({
+          String name,
+          bool pending,
+          VaultSetupMetadata? metadata,
+          String heading,
+        })
+      >[
+        (
+          name: 'created',
+          pending: true,
+          metadata: VaultSetupMetadata(
+            origin: VaultSetupOrigin.created,
+            month: '2026-10',
+          ),
+          heading: 'Connect your wallet app',
         ),
-        accountDisplayNameStore: _DefaultAccountNameStore(),
-      );
-      addTearDown(() {
-        controller.dispose();
-        signer.dispose();
-      });
-      await controller.refreshInventory();
-      controller
-        ..connectionIntroductionPending = true
-        ..setupMetadata = const VaultSetupMetadata(
-          origin: VaultSetupOrigin.restored,
-          month: '2026-10',
+        (
+          name: 'restored',
+          pending: true,
+          metadata: VaultSetupMetadata(
+            origin: VaultSetupOrigin.restored,
+            month: '2026-10',
+          ),
+          heading: 'Connect your wallet app',
+        ),
+        (
+          name: 'established',
+          pending: false,
+          metadata: null,
+          heading: 'Sign a payment',
+        ),
+      ];
+
+  for (final variant in variants) {
+    for (final homeState in homeStates) {
+      testWidgets('captures ${homeState.name} Home ${variant.name}', (
+        tester,
+      ) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = variant.size;
+        tester.platformDispatcher.textScaleFactorTestValue = variant.scale;
+        addTearDown(tester.view.resetDevicePixelRatio);
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+        final signer = SealController(CustodyObservationNative());
+        final controller = AppController(
+          signer,
+          vaultService: MemoryVaultService(
+            state: VaultState.locked,
+            profile: RecoveryProfile.androidStrongBox.wireId,
+          ),
+          accountDisplayNameStore: _DefaultAccountNameStore(),
         );
-      final boundary = GlobalKey();
-      await tester.pumpWidget(
-        RepaintBoundary(
-          key: boundary,
-          child: MaterialApp(
-            debugShowCheckedModeBanner: false,
-            theme: buildAppTheme(variant.brightness),
-            home: ListenableBuilder(
-              listenable: controller,
-              builder: (_, _) => ProductShell(controller: controller),
+        addTearDown(() {
+          controller.dispose();
+          signer.dispose();
+        });
+        await controller.refreshInventory();
+        controller
+          ..connectionIntroductionPending = homeState.pending
+          ..setupMetadata = homeState.metadata;
+        final boundary = GlobalKey();
+        await tester.pumpWidget(
+          RepaintBoundary(
+            key: boundary,
+            child: MaterialApp(
+              debugShowCheckedModeBanner: false,
+              theme: buildAppTheme(variant.brightness),
+              home: ListenableBuilder(
+                listenable: controller,
+                builder: (_, _) => ProductShell(controller: controller),
+              ),
             ),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(find.text('Connect your wallet app'), findsOneWidget);
-      if (variant.scale == 1) {
-        expect(find.text('Scan request'), findsOneWidget);
-      }
-      expect(tester.takeException(), isNull);
-      await tester.runAsync(() => _capture(boundary, 'home-${variant.name}'));
+        );
+        await tester.pumpAndSettle();
+        expect(find.text(homeState.heading), findsOneWidget);
+        if (homeState.pending) {
+          expect(
+            find.widgetWithText(FilledButton, 'Connect a wallet app'),
+            findsOneWidget,
+          );
+          expect(find.text('Sign a payment'), findsNothing);
+          expect(
+            find.textContaining('scan this phone’s account QR'),
+            findsOneWidget,
+          );
+          expect(
+            find.textContaining('scan a request right away'),
+            homeState.name == 'restored' ? findsOneWidget : findsNothing,
+          );
+        } else {
+          expect(find.text('Scan request'), findsOneWidget);
+          expect(
+            find.widgetWithText(FilledButton, 'Scan request'),
+            findsOneWidget,
+          );
+          expect(find.text('Connect your wallet app'), findsNothing);
+        }
+        expect(tester.takeException(), isNull);
+        await tester.runAsync(
+          () => _capture(boundary, 'home-${homeState.name}-${variant.name}'),
+        );
 
-      controller.selectSection(AppSection.settings);
-      await tester.pumpAndSettle();
-      expect(find.text('This wallet'), findsOneWidget);
-      expect(tester.takeException(), isNull);
-      await tester.runAsync(
-        () => _capture(boundary, 'settings-${variant.name}'),
-      );
-    });
+        if (homeState.pending) {
+          if (find.text('Scan request').evaluate().isEmpty) {
+            final scroll = tester
+                .state<ScrollableState>(
+                  find.descendant(
+                    of: find.byType(HomeScreen),
+                    matching: find.byType(Scrollable),
+                  ),
+                )
+                .position;
+            scroll.jumpTo(scroll.maxScrollExtent);
+            await tester.pumpAndSettle();
+          }
+          expect(find.text('Scan request').hitTestable(), findsOneWidget);
+        }
+
+        if (homeState.name == 'established') {
+          controller.selectSection(AppSection.settings);
+          await tester.pumpAndSettle();
+          expect(find.text('This wallet'), findsOneWidget);
+          expect(tester.takeException(), isNull);
+          await tester.runAsync(
+            () => _capture(boundary, 'settings-${variant.name}'),
+          );
+        }
+      });
+    }
   }
 }

@@ -29,7 +29,7 @@ void main() {
   }
 
   group('formatReviewZecAmount', () {
-    test('matches Vizor exact min-zero formatting vectors', () {
+    test('matches your wallet app exact min-zero formatting vectors', () {
       const vectors = <int, String>{
         0: '0',
         1: '0.00000001',

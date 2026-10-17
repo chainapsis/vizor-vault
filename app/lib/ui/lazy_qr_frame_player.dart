@@ -377,7 +377,7 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
             Semantics(
               container: true,
               label:
-                  '${widget.label} frame ${_index + 1} of $_frameCount. Scan with Vizor.',
+                  '${widget.label} frame ${_index + 1} of $_frameCount. Scan with your wallet app.',
               image: true,
               child: ExcludeSemantics(
                 child: Center(

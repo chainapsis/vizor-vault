@@ -448,12 +448,14 @@ class ReviewApprovalDock extends StatelessWidget {
     required this.onCompleted,
     required this.onCancel,
     this.enabled = true,
+    this.summary,
   });
 
   final String binding;
   final VoidCallback onCompleted;
   final VoidCallback onCancel;
   final bool enabled;
+  final Widget? summary;
 
   @override
   Widget build(BuildContext context) {
@@ -462,35 +464,45 @@ class ReviewApprovalDock extends StatelessWidget {
         .clamp(HazeSizing.action, 80)
         .toDouble();
     return HazeActionDock(
-      child: Row(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Semantics(
-            button: true,
-            label: 'Cancel request',
-            onTap: onCancel,
-            child: ExcludeSemantics(
-              child: Material(
-                key: const ValueKey('review-cancel-request'),
-                color: context.raisedSurface,
-                borderRadius: BorderRadius.circular(HazeRadii.control),
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(HazeRadii.control),
-                  onTap: onCancel,
-                  child: SizedBox.square(
-                    dimension: height,
-                    child: const Icon(Icons.close_rounded),
+          if (summary case final summary?) ...[
+            summary,
+            const SizedBox(height: HazeSpacing.sm),
+          ],
+          Row(
+            children: [
+              Semantics(
+                button: true,
+                label: 'Cancel request',
+                onTap: onCancel,
+                child: ExcludeSemantics(
+                  child: Material(
+                    key: const ValueKey('review-cancel-request'),
+                    color: context.raisedSurface,
+                    borderRadius: BorderRadius.circular(HazeRadii.control),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(HazeRadii.control),
+                      onTap: onCancel,
+                      child: SizedBox.square(
+                        dimension: height,
+                        child: const Icon(Icons.close_rounded),
+                      ),
+                    ),
                   ),
                 ),
               ),
-            ),
-          ),
-          const SizedBox(width: HazeSpacing.sm),
-          Expanded(
-            child: SlideToApprove(
-              binding: binding,
-              onCompleted: onCompleted,
-              enabled: enabled,
-            ),
+              const SizedBox(width: HazeSpacing.sm),
+              Expanded(
+                child: SlideToApprove(
+                  binding: binding,
+                  onCompleted: onCompleted,
+                  enabled: enabled,
+                ),
+              ),
+            ],
           ),
         ],
       ),

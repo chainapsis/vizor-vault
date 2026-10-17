@@ -5,7 +5,7 @@ import '../data/linked_tex_review.dart';
 import '../data/spend_review.dart';
 import 'design_tokens.dart';
 import 'haze_components.dart';
-import 'review_presentation.dart';
+import 'verified_value_flow.dart';
 
 /// Read-only presentation of one native-validated linked TEX payment pair.
 class LinkedTexReviewBody extends StatelessWidget {
@@ -25,56 +25,40 @@ class LinkedTexReviewBody extends StatelessWidget {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _Amount(
-          key: const ValueKey('linked-tex-recipient-amount'),
-          label: 'Amount',
-          amount: review.recipientValueZat,
-          headline: true,
-        ),
-        const Padding(
-          padding: EdgeInsets.symmetric(vertical: HazeSpacing.md),
-          child: Center(child: Icon(Icons.arrow_downward_rounded)),
-        ),
-        const Text('To'),
-        Text('TEX address', style: Theme.of(context).textTheme.headlineSmall),
-        Text(compactReviewAddress(review.recipientTexAddress)),
-        const SizedBox(height: HazeSpacing.sm),
-        ExpansionTile(
-          key: const ValueKey('linked-tex-full-address'),
-          initiallyExpanded: true,
-          internalAddSemanticForOnTap: true,
-          tilePadding: EdgeInsets.zero,
-          title: const Text('Full address'),
-          children: [HazeChunkedValue(review.recipientTexAddress)],
-        ),
-        const Text('This recipient is public'),
-        const SizedBox(height: HazeSpacing.md),
-        _Amount(label: 'Tx fee', amount: review.totalFeeZat),
-        const SizedBox(height: HazeSpacing.xxl),
-        _Section(
-          title: 'Not shown on Vizor',
-          children: [
-            _Amount(label: 'Change', amount: review.shieldedChangeZat),
-            if (review.shieldedChangeZat == 0)
-              const Text('No change returned')
-            else
-              Text(
-                'Back to ${accountName.signingLabel} · verified by this phone',
+        VerifiedValueFlow(
+          facts: VerifiedValueFlowFacts(
+            source: VerifiedValueSource(
+              accountLabel: accountName.signingLabel,
+              selectedInputZat: review.fundingInputZat,
+              poolLabel: 'Ironwood',
+            ),
+            outputs: [
+              VerifiedValueOutput(
+                ownership: VerifiedOutputOwnership.recipient,
+                amountZat: review.recipientValueZat,
+                poolLabel: 'Transparent',
+                address: review.recipientTexAddress,
+                visibilityNote: 'This recipient is public',
               ),
-            const SizedBox(height: HazeSpacing.md),
-            _Amount(
-              key: const ValueKey('linked-tex-total-debit'),
-              label: 'Total leaving ${accountName.signingLabel}',
-              amount: review.totalDebitZat,
-            ),
-            const Text('Includes the Tx fee.'),
-            const SizedBox(height: HazeSpacing.md),
-            HazeFactRow(
-              label: 'Signing with',
-              value:
-                  '${accountName.signingLabel} · ${review.network == SpendNetwork.mainnet ? 'Zcash mainnet' : 'Zcash testnet'}',
-            ),
-          ],
+              if (review.shieldedChangeZat > 0)
+                VerifiedValueOutput(
+                  ownership: VerifiedOutputOwnership.retained,
+                  amountZat: review.shieldedChangeZat,
+                  poolLabel: 'Ironwood',
+                  ownershipNote:
+                      'Back to ${accountName.signingLabel} · verified by this phone',
+                ),
+            ],
+            networkFeeZat: review.totalFeeZat,
+          ),
+        ),
+        const SizedBox(height: HazeSpacing.lg),
+        HazeSurface(
+          child: HazeFactRow(
+            label: 'Signing with',
+            value:
+                '${accountName.signingLabel} · ${_networkLabel(review.network)}',
+          ),
         ),
         const SizedBox(height: HazeSpacing.lg),
         ExpansionTile(
@@ -123,15 +107,15 @@ class LinkedTexReviewBody extends StatelessWidget {
                     _Amount(label: 'Payment fee', amount: review.paymentFeeZat),
                   ],
                 ),
+                const SizedBox(height: HazeSpacing.md),
+                HazeFactRow(
+                  label: 'Expires at block',
+                  value: '${review.expiryHeight}',
+                ),
+                const Text(
+                  'This phone cannot check the current chain height or whether the funding input remains unspent.',
+                ),
               ],
-            ),
-            const SizedBox(height: HazeSpacing.md),
-            HazeFactRow(
-              label: 'Expires at block',
-              value: '${review.expiryHeight}',
-            ),
-            const Text(
-              'This phone cannot check the current chain height or whether the funding input remains unspent.',
             ),
           ],
         ),
@@ -142,7 +126,6 @@ class LinkedTexReviewBody extends StatelessWidget {
 
 class _Section extends StatelessWidget {
   const _Section({required this.title, required this.children});
-
   final String title;
   final List<Widget> children;
 
@@ -168,7 +151,6 @@ class _Step extends StatelessWidget {
     required this.title,
     required this.children,
   });
-
   final int number;
   final String title;
   final List<Widget> children;
@@ -198,59 +180,21 @@ class _Step extends StatelessWidget {
 }
 
 class _Amount extends StatelessWidget {
-  const _Amount({
-    super.key,
-    required this.label,
-    required this.amount,
-    this.headline = false,
-  });
-
+  const _Amount({required this.label, required this.amount});
   final String label;
   final int amount;
-  final bool headline;
 
   @override
-  Widget build(BuildContext context) {
-    if (headline) {
-      final text = formatReviewZecAmount(amount);
-      final parts = text.split('.');
-      final largeText = MediaQuery.textScalerOf(context).scale(16) >= 24;
-      final style = largeText
-          ? Theme.of(context).textTheme.headlineSmall
-          : HazeType.amount;
-      return Semantics(
-        label: '$label, $text ZEC',
-        excludeSemantics: true,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(label),
-            const SizedBox(height: HazeSpacing.xxs),
-            Wrap(
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Text(parts.first, style: style, softWrap: false),
-                if (parts.length == 2)
-                  Text('.${parts.last}', style: style, softWrap: false),
-                Padding(
-                  padding: const EdgeInsets.only(left: 6),
-                  child: Text(
-                    'ZEC',
-                    style: Theme.of(context).textTheme.bodyMedium,
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
-      );
-    }
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: HazeSpacing.xxs),
-      child: HazeFactRow(
-        label: label,
-        valueChild: HazeAmountText(amount, style: HazeType.value),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: HazeSpacing.xxs),
+    child: HazeFactRow(
+      label: label,
+      valueChild: HazeAmountText(amount, style: HazeType.value),
+    ),
+  );
 }
+
+String _networkLabel(SpendNetwork network) => switch (network) {
+  SpendNetwork.mainnet => 'Zcash mainnet',
+  SpendNetwork.testnet => 'Zcash testnet',
+};

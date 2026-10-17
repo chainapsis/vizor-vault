@@ -42,7 +42,7 @@ void main() {
       ('request', 'Close request'),
       ('preparation', 'Check device protection'),
       ('protection', 'Create wallet'),
-      ('removal', 'Keep wallet'),
+      ('removal', 'Review removal on this phone'),
       ('storage', 'Inspect storage again'),
     ]) {
       testWidgets('$scenario keeps its primary reachable at ${viewport.name}', (
@@ -132,7 +132,7 @@ void main() {
             viewport.textScale == 2) {
           final warning = find.textContaining(
             scenario == 'account'
-                ? 'Vizor gets viewing access'
+                ? 'Your wallet app gets viewing access'
                 : 'Your recovery words give full access',
           );
           expect(warning, findsOneWidget);
@@ -180,11 +180,10 @@ void main() {
         expect(before.height, greaterThanOrEqualTo(56));
         expect(before.center.dy, greaterThan(viewport.size.height * .75));
         expect(viewport.size.height - before.bottom, greaterThanOrEqualTo(24));
-        // Removal docks the destructive secondary under Keep wallet at
-        // ordinary text; the lowest docked control sits in the thumb zone.
+        // At ordinary text the secondary dismissal follows the primary.
         final removalInDock = find.descendant(
           of: find.byType(HazeActionDock),
-          matching: find.text('Remove from this phone'),
+          matching: find.text('Keep wallet'),
         );
         final lowest =
             scenario == 'removal' && removalInDock.evaluate().isNotEmpty

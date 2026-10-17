@@ -54,7 +54,7 @@ class AccountScreen extends StatelessWidget {
                   if (display == null) ...[
                     if (!compactConsent) ...[
                       Text(
-                        'Check what Vizor can see',
+                        'Check what your wallet app can see',
                         style: Theme.of(context).textTheme.headlineMedium,
                       ),
                       const SizedBox(height: 20),
@@ -62,7 +62,7 @@ class AccountScreen extends StatelessWidget {
                     HazeNotice(
                       tone: HazeNoticeTone.caution,
                       icon: Icons.visibility_outlined,
-                      title: 'Vizor gets viewing access to this account’s activity, amounts and memos. Signing keys stay on this phone. Anyone who copies this viewing key keeps the same access.',
+                      title: 'Your wallet app gets viewing access to this account’s activity, amounts and memos. Signing keys stay on this phone. Anyone who copies this viewing key keeps the same access.',
                       titleStyle: Theme.of(context).textTheme.bodyMedium,
                     ),
                     const SizedBox(height: 12),
@@ -80,12 +80,12 @@ class AccountScreen extends StatelessWidget {
                     SizedBox(height: compactConsent ? 16 : 28),
                     const _AccountAside(
                       icon: Icons.info_outline,
-                      text: 'In Vizor, choose to connect Vizor Vault, then scan this code.',
+                      text: 'In your wallet app, choose to connect Vizor Vault, then scan this code.',
                     ),
                     const SizedBox(height: 12),
                     const _AccountAside(
                       icon: Icons.visibility_outlined,
-                      text: 'Show the code only to Vizor, on a device where no one else can see or photograph it.',
+                      text: 'Show the code only to your wallet app, on a device where no one else can see or photograph it.',
                     ),
                     if (controller.accountMessage case final message?) ...[
                       const SizedBox(height: 16),
@@ -134,7 +134,7 @@ class AccountScreen extends StatelessWidget {
                     const HazeDirectionLabel(HazeDirection.toWalletApp),
                     const SizedBox(height: 8),
                     Text(
-                      'Scan with Vizor',
+                      'Scan with your wallet app',
                       style: Theme.of(context).textTheme.headlineMedium,
                     ),
                     const SizedBox(height: 8),
@@ -150,7 +150,7 @@ class AccountScreen extends StatelessWidget {
                     ),
                     const SizedBox(height: 24),
                     Text(
-                      'Vizor should show Account found · Account\u00A00 · $kSignerNetworkLabel. Hiding this QR clears this screen but cannot revoke a copied viewing key.',
+                      'Your wallet app should show Account found · Account\u00A00 · $kSignerNetworkLabel. Hiding this QR clears this screen but cannot revoke a copied viewing key.',
                       style: Theme.of(context).textTheme.bodySmall
                           ?.copyWith(color: context.secondaryText),
                     ),
@@ -166,7 +166,7 @@ class AccountScreen extends StatelessWidget {
         child: display != null
             ? FilledButton(
                 onPressed: controller.closeAccountReveal,
-                child: const Text('Done'),
+                child: const Text('Hide account QR'),
               )
             : Column(
                 mainAxisSize: MainAxisSize.min,
@@ -219,10 +219,10 @@ String _birthdayGuidance(
   VaultSetupMetadata? metadata,
 ) => switch (metadata?.origin) {
   VaultSetupOrigin.created =>
-    'This wallet was created on this phone in ${metadata!.month}. In Vizor, choose that month or an earlier one.',
+    'This wallet was created on this phone in ${metadata!.month}. In your wallet app, choose that month or an earlier one.',
   VaultSetupOrigin.restored =>
-    'These recovery words were restored on this phone in ${metadata!.month}. In Vizor, use the wallet’s original date if you know it; otherwise choose an earlier date, not the restore month.',
-  null => 'This phone does not know when this wallet was first created. In Vizor, choose an earlier date rather than a later one so history is not missed.',
+    'These recovery words were restored on this phone in ${metadata!.month}. In your wallet app, use the wallet’s original date if you know it; otherwise choose an earlier date, not the restore month.',
+  null => 'This phone does not know when this wallet was first created. In your wallet app, choose an earlier date rather than a later one so history is not missed.',
 };
 
 class _AccountAside extends StatelessWidget {

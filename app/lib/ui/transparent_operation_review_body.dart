@@ -3,11 +3,9 @@ import 'package:flutter/material.dart';
 import '../data/account_display_name.dart';
 import '../data/spend_review.dart';
 import '../data/transparent_operation_review.dart';
-import '../data/review_memo.dart';
 import 'design_tokens.dart';
 import 'haze_components.dart';
-import 'review_presentation.dart';
-import 'review_memo_component.dart';
+import 'verified_value_flow.dart';
 
 /// Read-only product presentation of a native-validated transparent operation.
 class TransparentOperationReviewBody extends StatelessWidget {
@@ -24,32 +22,72 @@ class TransparentOperationReviewBody extends StatelessWidget {
   Widget build(BuildContext context) {
     final shielding =
         review.presentationKind == TransparentOperationPresentation.shielding;
+    final retainedTotal = review.ownedInternalOutputs.fold<int>(
+      0,
+      (sum, output) => sum + output.amountZat,
+    );
+    final validatedValueIn =
+        review.amountZat + review.totalFeeZat + (shielding ? 0 : retainedTotal);
+    final recipient = review.recipient;
+
     return Semantics(
       container: true,
       explicitChildNodes: true,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _Amount(
-            label: shielding ? 'Amount to shield' : 'Amount',
-            amount: review.amountZat,
-            headline: true,
+          VerifiedValueFlow(
+            facts: VerifiedValueFlowFacts(
+              source: VerifiedValueSource(
+                accountLabel: accountName.signingLabel,
+                selectedInputZat: validatedValueIn,
+                amountLabel: 'Validated value in',
+              ),
+              outputs: [
+                if (recipient != null)
+                  VerifiedValueOutput(
+                    ownership: VerifiedOutputOwnership.recipient,
+                    amountZat: review.amountZat,
+                    poolLabel: _recipientPoolLabel(recipient.kind),
+                    address: recipient.address,
+                    memo: recipient.memo == null
+                        ? null
+                        : VerifiedMemoFacts(
+                            displayText: recipient.memo!.displayText,
+                            rawHex: recipient.memo!.hex,
+                          ),
+                    visibilityNote:
+                        recipient.kind == SpendAddressKind.transparent ||
+                            recipient.kind == SpendAddressKind.tex
+                        ? 'This recipient is public'
+                        : null,
+                  ),
+                for (final (index, output)
+                    in review.ownedInternalOutputs.indexed)
+                  VerifiedValueOutput(
+                    ownership: VerifiedOutputOwnership.retained,
+                    amountZat: output.amountZat,
+                    poolLabel: _poolLabel(output.pool),
+                    label: shielding
+                        ? review.ownedInternalOutputs.length == 1
+                              ? 'Stays with you'
+                              : 'Shielded output ${index + 1} of ${review.ownedInternalOutputs.length}'
+                        : null,
+                    ownershipNote: shielding
+                        ? 'In ${accountName.signingLabel} · verified by this phone'
+                        : 'Back to ${accountName.signingLabel} · verified by this phone',
+                  ),
+              ],
+              networkFeeZat: review.totalFeeZat,
+            ),
           ),
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: HazeSpacing.md),
-            child: Center(child: Icon(Icons.arrow_downward_rounded)),
-          ),
-          if (shielding)
-            _ShieldingDestination(accountName: accountName)
-          else
-            _Recipient(recipient: review.recipient!),
-          const SizedBox(height: HazeSpacing.md),
-          _Amount(label: 'Tx fee', amount: review.totalFeeZat),
-          const SizedBox(height: HazeSpacing.xxl),
-          _NotShownOnVizor(
-            review: review,
-            accountName: accountName,
-            shielding: shielding,
+          const SizedBox(height: HazeSpacing.lg),
+          HazeSurface(
+            child: HazeFactRow(
+              label: 'Signing with',
+              value:
+                  '${accountName.signingLabel} · ${_networkLabel(review.network)}',
+            ),
           ),
           const SizedBox(height: HazeSpacing.lg),
           ExpansionTile(
@@ -65,121 +103,8 @@ class TransparentOperationReviewBody extends StatelessWidget {
   }
 }
 
-class _Recipient extends StatelessWidget {
-  const _Recipient({required this.recipient});
-
-  final TransparentOperationRecipient recipient;
-
-  @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      const Text('To'),
-      Text(switch (recipient.kind) {
-        SpendAddressKind.unified => 'Unified address',
-        SpendAddressKind.sapling => 'Sapling address',
-        SpendAddressKind.transparent => 'Transparent address',
-        SpendAddressKind.tex => 'TEX address',
-      }, style: Theme.of(context).textTheme.headlineSmall),
-      Text(compactReviewAddress(recipient.address)),
-      const SizedBox(height: HazeSpacing.sm),
-      ExpansionTile(
-        key: const ValueKey('transparent-operation-full-address'),
-        initiallyExpanded: true,
-        internalAddSemanticForOnTap: true,
-        tilePadding: EdgeInsets.zero,
-        title: const Text('Full address'),
-        children: [HazeChunkedValue(recipient.address)],
-      ),
-      if (recipient.memo case final memo?
-          when memo.kind != ReviewMemoKind.empty) ...[
-        const SizedBox(height: HazeSpacing.sm),
-        ReviewMemoComponent(memo: memo),
-      ],
-      if (recipient.kind == SpendAddressKind.transparent ||
-          recipient.kind == SpendAddressKind.tex)
-        const Text('This recipient is public'),
-    ],
-  );
-}
-
-class _ShieldingDestination extends StatelessWidget {
-  const _ShieldingDestination({required this.accountName});
-
-  final AccountDisplayName accountName;
-
-  @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      const Text('To'),
-      Text(
-        '${accountName.signingLabel} · Shielded balance',
-        style: Theme.of(context).textTheme.headlineSmall,
-      ),
-      const Text('These funds stay with you.'),
-    ],
-  );
-}
-
-class _NotShownOnVizor extends StatelessWidget {
-  const _NotShownOnVizor({
-    required this.review,
-    required this.accountName,
-    required this.shielding,
-  });
-
-  final TransparentOperationReview review;
-  final AccountDisplayName accountName;
-  final bool shielding;
-
-  @override
-  Widget build(BuildContext context) => _Section(
-    title: 'Not shown on Vizor',
-    children: [
-      if (shielding) ...[
-        _Amount(label: 'Stays with you', amount: review.amountZat),
-        Text('In ${accountName.signingLabel} · verified by this phone'),
-        for (final output in review.ownedInternalOutputs)
-          Text('Destination pool · ${_poolLabel(output.pool)}'),
-      ] else if (review.ownedInternalOutputs.isEmpty)
-        const Text('No change returned')
-      else
-        for (final (index, output) in review.ownedInternalOutputs.indexed) ...[
-          _Amount(
-            label: review.ownedInternalOutputs.length == 1
-                ? 'Change'
-                : 'Change ${index + 1} of ${review.ownedInternalOutputs.length}',
-            amount: output.amountZat,
-          ),
-          Text('Back to ${accountName.signingLabel} · verified by this phone'),
-          Text('Output pool · ${_poolLabel(output.pool)}'),
-          if (index != review.ownedInternalOutputs.length - 1)
-            const SizedBox(height: HazeSpacing.sm),
-        ],
-      const SizedBox(height: HazeSpacing.md),
-      _Amount(
-        key: const ValueKey('transparent-operation-total-debit'),
-        label: 'Total leaving ${accountName.signingLabel}',
-        amount: review.totalDebitZat,
-      ),
-      Text(
-        shielding
-            ? 'Only the Tx fee leaves this account.'
-            : 'Includes the Tx fee.',
-      ),
-      const SizedBox(height: HazeSpacing.md),
-      HazeFactRow(
-        label: 'Signing with',
-        value: '${accountName.signingLabel} · ${_networkLabel(review.network)}',
-      ),
-    ],
-  );
-}
-
 class _SupportDetails extends StatelessWidget {
   const _SupportDetails({required this.review});
-
   final TransparentOperationReview review;
 
   @override
@@ -228,8 +153,10 @@ class _SupportDetails extends StatelessWidget {
           for (final output in review.ownedInternalOutputs)
             HazeFactRow(
               label: 'Shielded output',
-              value:
-                  '${formatReviewZecAmount(output.amountZat)} ZEC · ${_poolLabel(output.pool)}',
+              valueChild: HazeAmountText(
+                output.amountZat,
+                style: HazeType.value,
+              ),
             ),
         ],
       ],
@@ -243,7 +170,6 @@ class _TransactionDetails extends StatelessWidget {
     this.number,
     this.title,
   });
-
   final TransparentOperationTransaction transaction;
   final int? number;
   final String? title;
@@ -304,7 +230,6 @@ class _TransactionDetails extends StatelessWidget {
 
 class _Section extends StatelessWidget {
   const _Section({required this.title, required this.children});
-
   final String title;
   final List<Widget> children;
 
@@ -325,61 +250,18 @@ class _Section extends StatelessWidget {
 }
 
 class _Amount extends StatelessWidget {
-  const _Amount({
-    super.key,
-    required this.label,
-    required this.amount,
-    this.headline = false,
-  });
-
+  const _Amount({required this.label, required this.amount});
   final String label;
   final int amount;
-  final bool headline;
 
   @override
-  Widget build(BuildContext context) {
-    if (headline) {
-      final text = formatReviewZecAmount(amount);
-      final parts = text.split('.');
-      final largeText = MediaQuery.textScalerOf(context).scale(16) >= 24;
-      final style = largeText
-          ? Theme.of(context).textTheme.headlineSmall
-          : HazeType.amount;
-      return Semantics(
-        label: '$label, $text ZEC',
-        excludeSemantics: true,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(label),
-            const SizedBox(height: HazeSpacing.xxs),
-            Wrap(
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Text(parts.first, style: style, softWrap: false),
-                if (parts.length == 2)
-                  Text('.${parts.last}', style: style, softWrap: false),
-                Padding(
-                  padding: const EdgeInsets.only(left: 6),
-                  child: Text(
-                    'ZEC',
-                    style: Theme.of(context).textTheme.bodyMedium,
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
-      );
-    }
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: HazeSpacing.xxs),
-      child: HazeFactRow(
-        label: label,
-        valueChild: HazeAmountText(amount, style: HazeType.value),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: HazeSpacing.xxs),
+    child: HazeFactRow(
+      label: label,
+      valueChild: HazeAmountText(amount, style: HazeType.value),
+    ),
+  );
 }
 
 String _poolLabel(SpendPool pool) => switch (pool) {
@@ -387,6 +269,12 @@ String _poolLabel(SpendPool pool) => switch (pool) {
   SpendPool.sapling => 'Sapling',
   SpendPool.orchard => 'Orchard',
   SpendPool.ironwood => 'Ironwood',
+};
+
+String _recipientPoolLabel(SpendAddressKind kind) => switch (kind) {
+  SpendAddressKind.transparent || SpendAddressKind.tex => 'Transparent',
+  SpendAddressKind.sapling => 'Sapling',
+  SpendAddressKind.unified => 'Unified receiver',
 };
 
 String _networkLabel(SpendNetwork network) => switch (network) {

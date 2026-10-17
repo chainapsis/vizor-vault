@@ -2,7 +2,7 @@ import '../data/review.dart' show formatZat;
 
 /// Formats an unsigned review amount exactly, without a denomination.
 ///
-/// This mirrors Vizor's `formatZecAmount` presentation with zero minimum
+/// This mirrors your wallet app's `formatZecAmount` presentation with zero minimum
 /// fraction digits. It does not validate transaction policy or authorize use.
 String formatReviewZecAmount(int zatoshi) {
   if (zatoshi < 0) {

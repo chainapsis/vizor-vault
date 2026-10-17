@@ -66,9 +66,17 @@ class RetirementScreen extends StatelessWidget {
                     Semantics(liveRegion: true, child: Text(message)),
                   ],
 
-                  if (_largeText(context)) ...[
+                  if (controller.canCheckRetirement) ...[
                     const SizedBox(height: 16),
-                    _removeWallet(context),
+                    OutlinedButton(
+                      onPressed: controller.checkRetirementAgain,
+                      child: const Text('Check removal again'),
+                    ),
+                  ],
+                  if (_largeText(context) &&
+                      controller.canLaunchRetirement) ...[
+                    const SizedBox(height: 16),
+                    _keepWallet(),
                   ],
                 ],
               ),
@@ -79,47 +87,34 @@ class RetirementScreen extends StatelessWidget {
     ),
     bottomNavigationBar: HazeActionDock(
       key: const ValueKey('retirement-primary-action-dock'),
-      child: _largeText(context)
-          ? _closeAction()
+      child: _largeText(context) || !controller.canLaunchRetirement
+          ? _primary()
           : Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _closeAction(),
-                const SizedBox(height: 8),
-                _removeWallet(context),
-              ],
+              children: [_primary(), const SizedBox(height: 8), _keepWallet()],
             ),
     ),
   );
 
-  /// At large text only the primary stays in the dock; the removal action scrolls.
+  /// At large text only the primary stays docked; the neutral close action scrolls.
   static bool _largeText(BuildContext context) =>
       MediaQuery.textScalerOf(context).scale(14) >= 21;
 
-  Widget _removeWallet(BuildContext context) => OutlinedButton(
-    onPressed: controller.canCheckRetirement
-        ? controller.checkRetirementAgain
-        : controller.canLaunchRetirement
-        ? controller.launchRetirement
-        : null,
-    style: controller.canCheckRetirement
-        ? null
-        : OutlinedButton.styleFrom(
-            foregroundColor: Theme.of(context).colorScheme.error,
-            side: BorderSide(color: Theme.of(context).colorScheme.error),
-          ),
-    child: Text(
-      controller.canCheckRetirement
-          ? 'Check removal again'
-          : 'Remove from this phone',
-    ),
-  );
+  Widget _primary() => controller.canLaunchRetirement
+      ? FilledButton(
+          onPressed: controller.launchRetirement,
+          child: const Text('Review removal on this phone'),
+        )
+      : OutlinedButton(
+          onPressed: controller.closeRetirement,
+          child: const Text('Close'),
+        );
 
   String get _closeLabel =>
       controller.canLaunchRetirement ? 'Keep wallet' : 'Close';
 
-  Widget _closeAction() => FilledButton(
+  Widget _keepWallet() => TextButton(
     onPressed: controller.closeRetirement,
     child: Text(_closeLabel),
   );

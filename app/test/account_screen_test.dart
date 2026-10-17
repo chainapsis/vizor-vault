@@ -273,7 +273,7 @@ void main() {
         // Rendered order below the plate: control bar, direction label,
         // heading. Off-viewport list children keep valid layout rects.
         final direction = find.byType(HazeDirectionLabel, skipOffstage: false);
-        final heading = find.text('Scan with Vizor', skipOffstage: false);
+        final heading = find.text('Scan with your wallet app', skipOffstage: false);
         expect(direction, findsOneWidget);
         expect(
           tester.widget<HazeDirectionLabel>(direction).direction,
@@ -288,12 +288,12 @@ void main() {
         );
         await tester.ensureVisible(direction);
         await tester.pumpAndSettle();
-        expect(find.bySemanticsLabel('To Vizor'), findsOneWidget);
+        expect(find.bySemanticsLabel('To your wallet app'), findsOneWidget);
         await tester.drag(find.byType(ListView), const Offset(0, 1000));
         await tester.pumpAndSettle();
         await _captureScreen(tester, captureKey, 'account-display-$suffix');
-        await tester.scrollUntilVisible(find.text('Scan with Vizor'), 150);
-        expect(find.text('Scan with Vizor'), findsOneWidget);
+        await tester.scrollUntilVisible(find.text('Scan with your wallet app'), 150);
+        expect(find.text('Scan with your wallet app'), findsOneWidget);
         await tester.scrollUntilVisible(
           find.textContaining(
             'does not know when this wallet was first created',
@@ -321,12 +321,12 @@ void main() {
               .data,
           isNot(previousFrame),
         );
-        await tester.scrollUntilVisible(find.text('Done'), 200);
-        await tester.tap(find.text('Done'));
+        await tester.scrollUntilVisible(find.text('Hide account QR'), 200);
+        await tester.tap(find.text('Hide account QR'));
         await tester.pumpAndSettle();
         expect(display.isClosed, isTrue);
         expect(account.cancellations, account.reveals);
-        expect(find.text('Sign a request'), findsOneWidget);
+        expect(find.text('Sign a payment'), findsOneWidget);
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pump();
         await account.privacy.close();

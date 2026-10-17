@@ -22,6 +22,9 @@ const _sharedChannel = MethodChannel('com.chainapsis.seal/native');
 
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(
+    () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
+  );
   setUpAll(loadCaptureFonts);
   setUp(
     () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
@@ -143,7 +146,7 @@ void main() {
         await _pumpSharedRoute(tester);
         service.emitReview(firstId);
         await _pumpSharedRoute(tester);
-        expect(find.text('Review send'), findsOneWidget);
+        expect(find.text('Review payment'), findsOneWidget);
 
         final semantics = tester.ensureSemantics();
         tester.semantics.tap(find.semantics.byLabel('Slide to sign'));
@@ -158,11 +161,11 @@ void main() {
         );
         await _pumpSharedRoute(tester);
         expect(find.byType(LazyQrFramePlayer), findsOneWidget);
-        expect(find.text('Done').hitTestable(), findsOneWidget);
+        expect(find.text('My wallet scanned it').hitTestable(), findsOneWidget);
 
-        await tester.tap(find.text('Done'));
+        await tester.tap(find.text('My wallet scanned it'));
         await _pumpSharedRoute(tester);
-        expect(find.text('Sign a request'), findsOneWidget);
+        expect(find.text('Sign a payment'), findsOneWidget);
         expect(
           find.text(SharedRequestController.unconfirmedResponseMessage),
           findsOneWidget,
@@ -201,7 +204,7 @@ void main() {
         );
         await tester.tap(find.byTooltip('Close request'));
         await _pumpSharedRoute(tester);
-        expect(find.text('Sign a request'), findsOneWidget);
+        expect(find.text('Sign a payment'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );
@@ -255,6 +258,9 @@ void main() {
       expect(find.byKey(const ValueKey('request-camera')), findsOneWidget);
 
       binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      // Flutter suspends ordinary frames while paused. Force only the test
+      // frame to inspect the already-concealed controller state.
+      binding.scheduleForcedFrame();
       await tester.pump();
       expect(find.byKey(const ValueKey('request-camera')), findsNothing);
       expect(find.text('Request hidden'), findsOneWidget);
@@ -264,7 +270,7 @@ void main() {
       binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await _pumpUntilRequestRouteCloses(tester);
       expect(find.byType(SharedRequestScreen), findsNothing);
-      expect(find.text('Sign a request'), findsOneWidget);
+      expect(find.text('Sign a payment'), findsOneWidget);
       await tester.ensureVisible(find.text('Scan request'));
       await tester.tap(find.text('Scan request').hitTestable());
       await _pumpSharedRoute(tester);
@@ -275,7 +281,7 @@ void main() {
       await _pumpSharedRoute(tester);
       service.emitReview(responseId);
       await _pumpSharedRoute(tester);
-      expect(find.text('Review send'), findsOneWidget);
+      expect(find.text('Review payment'), findsOneWidget);
       final semantics = tester.ensureSemantics();
       tester.semantics.tap(find.semantics.byLabel('Slide to sign'));
       semantics.dispose();
@@ -295,7 +301,7 @@ void main() {
       await _pumpUntilRequestRouteCloses(tester);
       expect(find.byType(SharedRequestScreen), findsNothing);
       expect(visibleQr, findsNothing);
-      expect(find.text('Sign a request'), findsOneWidget);
+      expect(find.text('Sign a payment'), findsOneWidget);
       expect(service.acknowledgements, [
         (id: scanningId, displayId: null),
         (id: responseId, displayId: sharedSpendFixtureDisplayId),
@@ -312,7 +318,7 @@ void main() {
       expect(find.text('Start scan'), findsNothing);
       await tester.tap(find.byTooltip('Close request'));
       await _pumpSharedRoute(tester);
-      expect(find.text('Sign a request'), findsOneWidget);
+      expect(find.text('Sign a payment'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

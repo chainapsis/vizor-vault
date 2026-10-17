@@ -166,16 +166,16 @@ void main() {
         find.textContaining('created on this phone in 2026-10'),
         findsOneWidget,
       );
-      expect(find.text('Done'), findsOneWidget);
+      expect(find.text('Hide account QR'), findsOneWidget);
       final display = rig.app.accountDisplay!;
-      await tester.tap(find.text('Done'));
+      await tester.tap(find.text('Hide account QR'));
       expect(rig.app.accountDisplayId, isNull);
       expect(display.isClosed, isTrue);
       await _pump(tester);
       expect(rig.presentation.ends, [id]);
       expect(rig.account.cancellations, [id]);
       expect(find.byType(QrFramePlayer), findsNothing);
-      expect(find.text('Sign a request'), findsOneWidget);
+      expect(find.text('Sign a payment'), findsOneWidget);
     },
   );
 
@@ -289,7 +289,7 @@ void main() {
       expect(rig.presentation.ends, everyElement(id));
       expect(rig.account.cancellations, [id]);
       expect(find.byType(QrFramePlayer), findsNothing);
-      expect(find.text('Sign a request'), findsOneWidget);
+      expect(find.text('Sign a payment'), findsOneWidget);
     },
   );
 

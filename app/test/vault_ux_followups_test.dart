@@ -138,13 +138,17 @@ void main() {
       expect(app.requests.hasUnconfirmedResponse, isTrue);
       expect(
         SharedRequestController.unconfirmedResponseMessage,
-        'Check Vizor before signing this transaction again.',
+        'Check your wallet app before signing this transaction again.',
       );
       expect(
-        find.text('Check Vizor before signing this transaction again.'),
+        find.text(
+          'Check your wallet app before signing this transaction again.',
+        ),
         findsOneWidget,
       );
-      expect(find.text('Sign a request'), findsOneWidget);
+      expect(find.text('Sign a payment'), findsOneWidget);
+      await tester.ensureVisible(find.text('Scan request'));
+      await tester.pumpAndSettle();
       expect(find.text('Scan request').hitTestable(), findsOneWidget);
       expect(
         tester
@@ -157,29 +161,26 @@ void main() {
 
       app.selectSection(AppSection.settings);
       await tester.pumpAndSettle();
-      await capture('settings', ['Protection']);
-      await tester.scrollUntilVisible(find.text('Recovery backup'), 180);
-      expect(find.text('Recovery backup'), findsOneWidget);
-      await tester.scrollUntilVisible(find.text('About'), 180);
+      await capture('settings', ['Security']);
+      await tester.scrollUntilVisible(find.text('App information'), 180);
       expect(find.text('Version'), findsNothing);
       expect(find.text('0.1.0 (build 1)'), findsNothing);
+      await capture('settings-about', ['Connection']);
+      await tester.scrollUntilVisible(
+        find.text('Security').hitTestable(),
+        -180,
+      );
+      await tester.tap(find.text('Security').hitTestable());
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(find.text('Recovery backup'), 180);
+      expect(find.text('Recovery backup'), findsOneWidget);
+      expect(find.text('View recovery words'), findsOneWidget);
       await tester.scrollUntilVisible(
         find.text('Remove wallet from this phone'),
         180,
       );
-      await tester.ensureVisible(find.text('Remove wallet from this phone'));
-      await capture('settings-about', ['Remove wallet from this phone']);
-      await tester.scrollUntilVisible(
-        find.text('Protection').hitTestable(),
-        -180,
-      );
-      await tester.tap(find.text('Protection').hitTestable());
-      await tester.pumpAndSettle();
-      expect(find.text('Recovery backup'), findsNothing);
-      expect(find.text('View recovery words'), findsNothing);
-      expect(find.text('Remove wallet from this phone'), findsNothing);
-      await tester.scrollUntilVisible(find.text('Protection details'), 180);
-      expect(find.text('Protection details'), findsOneWidget);
+      expect(find.text('Remove wallet from this phone'), findsOneWidget);
+      await tester.scrollUntilVisible(find.text('Protection details'), -180);
       await tester.ensureVisible(find.text('Protection details'));
       await capture('protection', ['Protection details']);
       await tester.tap(find.byTooltip('Back'));
@@ -187,14 +188,17 @@ void main() {
       app.openRetirement();
       await tester.pumpAndSettle();
       expect(find.byTooltip('Keep wallet'), findsOneWidget);
-      await capture('removal-idle', ['Keep wallet', 'Remove from this phone']);
+      await capture('removal-idle', [
+        'Keep wallet',
+        'Review removal on this phone',
+      ]);
       final receipt = Completer<RetirementStatus>();
       retirement.onLaunch = (_) => receipt.future;
       final attempt = app.launchRetirement();
       await tester.pump();
       expect(app.retirementBusy, isTrue);
       expect(find.byTooltip('Close'), findsOneWidget);
-      expect(find.widgetWithText(FilledButton, 'Close'), findsOneWidget);
+      expect(find.widgetWithText(OutlinedButton, 'Close'), findsOneWidget);
       expect(find.text('Keep wallet'), findsNothing);
       await capture('removal-busy', ['Close']);
       // Native reports removal, but a fresh inventory still sees custody.
