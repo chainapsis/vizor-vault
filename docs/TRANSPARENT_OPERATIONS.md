@@ -24,8 +24,8 @@ policy.
 The account remains the default shielded account zero. A transparent input or an
 intermediate transparent output is a request shape on that account, not another
 account type. The existing kind-9 account pairing envelope is the only Connect
-QR. It contains the kind-9 base account export, its policy-enabled Sapling
-review context and the transparent P2PKH component in the base UFVK. There is
+QR. It contains the kind-9 base account export with its Orchard and transparent
+P2PKH components in one UFVK. There is
 no kind 14, second account QR, pool choice or format choice.
 
 The kind-9 base export contains the exact canonical ZIP-316 UFVK with one
@@ -38,14 +38,14 @@ Vault-selected public viewing information, not a host-supplied ownership
 assertion. Standalone kind-1 account export and the kind-6 linked-TEX extension
 keep their existing shapes and roles.
 
-The canonical kind-9 CBOR always has exactly four elements:
+The canonical kind-9 CBOR always has exactly three elements:
 
 ```text
-[version, 9, nested_kind_1_bytes, null | sapling_review_context]
+[version, 9, nested_kind_1_bytes]
 ```
 
-The earlier five-element draft with a separate transparent component is
-rejected. It has no compatibility decoder or migration path.
+The unshipped four-element Sapling-context and five-element transparent-context
+drafts are rejected. They have no compatibility decoder or migration path.
 
 The operation context commitment is SHA-256 over the ASCII domain
 `zcash-offline-signer/account-operation-context/v1`, a zero byte and the complete
@@ -59,7 +59,7 @@ addresses and follow their public-chain payments and refunds. It also lets Vizor
 link those public addresses to this shielded account. It reveals neither the
 recovery phrase nor spending keys and is not privacy-neutral.
 
-The companion accepts only the current four-element Connect payload. A stale
+The companion accepts only the current three-element Connect payload. A stale
 five-element draft is not upgraded in place; the user reconnects the account
 with the current QR. It must not create another account or send the user to a
 separate transparent pairing path. Keys and fingerprints remain off product

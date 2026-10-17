@@ -111,6 +111,9 @@ See [PRODUCT_ACCEPTANCE.md](PRODUCT_ACCEPTANCE.md) for exact scope and sources.
 
 ### Standalone Sapling source and app checkpoint — 2026-10-16 UTC
 
+This is historical evidence for a route that the current Vault contract has
+removed. Current builds reject every Sapling spend or output before review.
+
 Companion `87a73ead47a9f9cb7d6b251994eebf18e7ec9317` admits standalone
 Sapling addresses through normal Mainnet and Testnet ordinary address entry.
 The native owner still requires the correct paired capability, immutable account
@@ -245,14 +248,12 @@ Retries do not refresh either phase, and committed durable work does not expire
 with its former transient owner. App navigation/disposal must retain the accepted
 lifecycle lease through checkpoint, submission, result adoption and ACK.
 
-A paired view-context record alone grants no new route. The ordinary native
-owner admits context-bound Sapling outputs only with the required account
-capability, verified canonical public parameters and the matching immutable
-request/context. Normal Mainnet/Testnet address entry admits standalone Sapling
-recipients under those constraints. Sapling spends, owned-internal Sapling
-recipients through the public ordinary route and unsupported funding/transparent/
-TEX routes remain refused. Internal producer proof coverage does not establish
-another exposed user flow or physical acceptance.
+The paired account grants no Sapling route. The native owner rejects every
+Sapling spend or output, including zero-value and dummy outputs, before review.
+Historical standalone-Sapling checkpoints above retain only their recorded
+source revisions and do not describe the current product contract. Unsupported
+funding and operation routes remain refused. Internal producer proof coverage
+does not establish another exposed user flow or physical acceptance.
 
 ## Durable ordinary checkpoint
 
@@ -374,14 +375,18 @@ The frozen initial product slice is the ordinary Ironwood reference in [G1_REFER
 The decoder checks the exact canonical v1 account array, real network-specific UFVK decoding/re-encoding, known capabilities and independently recomputed commitment. Capability value 3 identifies the deployed legacy ordinary profile and must not reveal expanded menus. Capability value 7 additionally identifies the shared-spend-v2 single-transaction profile. Companion admission for cap 7 must use the shared validator, schema-2 review binding and exact pool/action signature set; it must not route through the historical one-input verifier. The fingerprint is untrusted derivation metadata outside the account commitment; neither the commitment nor QR framing authenticates a peer. No birthday is inferred.
 
 The current kind-9 Connect payload is exactly
-`[1, 9, nested_kind_1_bytes, review_context_or_null]`. Its nested account
-export carries the canonical Orchard-plus-P2PKH ZIP-316 UFVK and commitment;
-the Sapling DFVK remains the separate review context. Vizor derives and tracks
-public receiving, change and refund addresses from that UFVK on the same
-account row. It rejects the earlier five-element draft with a separate
-transparent component and provides no compatibility or in-place migration for
-it. Standalone kind-1 export and kind-6 linked-TEX extension wire shapes remain
-unchanged.
+`[1, 9, nested_kind_1_bytes]`. Its nested account export carries the canonical
+Orchard-plus-P2PKH ZIP-316 UFVK and commitment. Vizor derives and tracks public
+receiving, change and refund addresses from that UFVK on the same account row.
+It rejects the unshipped four-element Sapling-context and five-element
+transparent-context drafts and provides no compatibility or in-place migration
+for either. Standalone kind-1 export and kind-6 linked-TEX extension wire
+shapes remain unchanged.
+
+The Vault rejects every transaction containing a Sapling spend or output,
+including zero-value and dummy outputs, before review. Vizor must ask the
+recipient for a Unified Address or transparent address and must not construct
+an internal Sapling-change route.
 
 An owned scan is terminal after completion, error or cancellation. Its original 120-second monotonic lifetime includes the wait before the first frame. It validates the canonical `ur:bytes` wrapper and fountain metadata before fountain ingestion, rejects conflicting primary fragments and mixed sessions, and bounds account envelopes to 1,536 bytes, UFVKs to 1,024 bytes, frames to 4,096 bytes, source parts to 128, sequences to 1,024, unique fragments to 256, attempts to 512 and cumulative input to 512 KiB. Errors and diagnostics exclude the viewing key, fingerprint and account commitment. These software limits have no physical-camera measurement claim.
 

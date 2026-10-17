@@ -26,84 +26,35 @@ bits fail decoding. Current byte, allocation, and action bounds are compiled
 mechanical limits pending physical QR measurement; the bit makes no physical
 device maximum claim.
 
-## Paired Sapling review context (SDK contract)
+## Paired account export and supported request pools
 
-The SDK, authenticated native pairing export and atomic Companion import
-implement this context contract. Existing kind-1 cap-3 pairings never gain it
-automatically. Adding or replacing the context requires an explicit re-pair;
-the Companion stores the complete envelope with the same local account UUID
-in one transaction. Native and host fixture evidence is separate from current
-paired-platform acceptance. Standalone Sapling recipient admission has the
-paired software checkpoint recorded in [PRODUCT_ACCEPTANCE.md](PRODUCT_ACCEPTANCE.md).
-Preparation still requires the paired capability, matching stored context,
-verified canonical parameters and a supported transaction shape; the context
-alone grants no new route or physical acceptance.
+One account pairing QR uses protocol version 1, message kind 9, and the exact
+canonical CBOR array `[1, 9, base_account_v1_bytes]`. The nested account export
+is the canonical kind-1 shape carrying the account-zero ZIP-316 UFVK with
+Orchard and 65-byte P2PKH components and the commitment over that complete
+key. Standalone kind-1 exports remain Orchard-only, and kind 6 remains the
+separate TEX extension. The kind-9 envelope is bounded to 2,048 bytes and
+requires definite arrays, canonical CBOR, known capability bits, a valid nested
+export, and the expected paired-account commitment.
 
-One account pairing QR uses protocol version 1, message kind 9, and canonical
-CBOR array `[1, 9, base_account_v1_bytes, review_context_or_null]`.
-`base_account_v1_bytes` is the complete, unchanged canonical encoding of the
-kind-1 `AccountExport` shape. In kind 9, that export carries the exact
-account-zero ZIP-316 UFVK with Orchard and 65-byte P2PKH components, so it has
-its own full-UFVK account commitment. Standalone kind-1 exports remain the
-Orchard-only profile, and the kind-6 TEX extension remains a separate protocol
-message. A present review context is the fixed
-array `[base_account_commitment_32, canonical_sapling_dfvk_128,
-context_capabilities_u32, review_context_commitment_32]`. Context capability
-bit 0 means `VERIFY_SAPLING_OUTPUTS_V1`; it is the only accepted value. A
-present context also requires `SIGN_SHARED_SPEND_V2` in the embedded base
-export. The encoded kind-9 envelope is limited to 2,048 bytes. Definite arrays,
-fixed byte lengths, canonical CBOR, known bits, a valid nested kind-1 export,
-and exact commitment equality are mandatory.
+Kind 9 has exactly three elements. The unshipped four-element Sapling-context
+draft and five-element transparent-context draft are rejected with no
+compatibility decoder or migration path. Protocol kinds 10 and 11 and their
+context-specific request and response forms were never shipped and are
+removed. A paired account does not export a separate Sapling DFVK, review
+context, context commitment, or context-signing capability.
 
-Kind 9 has exactly four elements. The earlier five-element draft with a
-separate transparent component is rejected and has no compatibility or
-migration path. The Sapling DFVK remains separate from the base UFVK. Its
-schema and commitment formula are unchanged, while its base-account input and
-therefore its concrete commitment value change with the kind-9 UFVK.
+The Vault rejects any transaction containing a Sapling spend or Sapling output,
+including zero-value and dummy outputs, before review. This applies to every
+ordinary and advanced profile. The Companion must ask the recipient for a
+Unified Address or transparent address and must not construct an internal
+Sapling-change route. Orchard and transparent ownership, change, and signature
+rules continue to use their existing verified account context.
 
-The review-context commitment is
-`SHA-256("zcash-offline-signer/review-context/v1" || 0x00 || cbor)`, where
-`cbor` is `[1, base_account_commitment_32, canonical_sapling_dfvk_128,
-context_capabilities_u32]`. This commitment prevents stored-context
-substitution after pairing. It is not a public proof that independently
-supplied Orchard and Sapling keys share a seed. The Vault's private authenticated
-path must derive both from the protected seed, compare the Orchard account and
-the complete expected Sapling context, and zeroize the ephemeral seed. The host
-may only validate the canonical keys and commitments it paired.
-
-A transaction that needs this context uses kind 10:
-`[1, 10, request_id_32, network_u8, account_commitment_32,
-review_context_commitment_32, exact_pczt_bytes, request_digest_32]`. Its digest
-is `SHA-256("zcash-offline-signer/request-with-review-context/v1" || 0x00 ||
-cbor)`, where `cbor` is `[1, request_id_32, network_u8,
-account_commitment_32, review_context_commitment_32, exact_pczt_bytes]`. The
-schema-2 review includes that request digest, so its existing review hash and
-the seven-field native binding transitively bind the paired context without a
-new channel field. Once an account uses a paired context, a transaction with
-Sapling outputs cannot fall back to legacy kinds 2 and 3 while consuming that
-DFVK; it must use the context-bound request and response. Existing authenticated
-native review contexts that derive Sapling from the protected seed and have no
-paired public context retain their historical path.
-
-The matching kind-11 response is `[1, 11, request_id_32,
-account_commitment_32, review_context_commitment_32, request_digest_32,
-review_hash_32, signatures]`. Each signature is the existing canonical
-`[pool_u8, action_index_u32, signature_64]`; exact ordered pool and action
-locations remain mandatory. A response is accepted only against the original
-kind-10 request and its independently computed review hash.
-
-Kinds 9, 10, and 11 are reserved for this view-context contract. Dependent
-operation authority must use separately assigned kinds and remains production
-disabled. The existing provisional bounds still apply independently: signer
-PCZT at most 64 KiB, full signing envelope at most 70 KiB, schema-2 review CBOR
-at most 64 KiB, at most 128 review items, and at most 64 action signatures.
-These are parser and allocation bounds, not measured phone or QR performance.
-
-The paired Sapling DFVK enables independent Sapling output ownership review.
-It does not by itself make the Companion watch Sapling receivers. Until the
-Companion persists and scans this context, a producer must not advertise an
-internal Sapling change path as usable; the core validator is not weakened or
-silently narrowed to compensate for that product gap.
+The ordinary schema-2 bounds still apply independently: signer PCZT at most 64
+KiB, full signing envelope at most 70 KiB, schema-2 review CBOR at most 64 KiB,
+at most 128 review items, and at most 64 action signatures. These are parser
+and allocation bounds, not measured phone or QR performance.
 
 ## Product boundary
 
@@ -169,12 +120,12 @@ The target ordinary producer matrix includes V5 Orchard spending and V6
 Orchard/Ironwood spending, including both V6 bundles when selected by the
 producer. V5 must contain no Ironwood and requires its committed anchor;
 deferred-anchor authorization is V6-only. Validate each version's exact
-version-group and consensus-branch combination. Accept independently verified
-transparent, Sapling, Orchard and Ironwood outputs as produced by the existing
-hardware ordinary path. Transparent or Sapling spending and linked TEX are
-outside this contract. Each output type
-still requires independent commitment/address/value validation before it can
-be enabled; a permissive parser is insufficient.
+version-group and consensus-branch combination. The current Vault profile
+accepts independently verified transparent, Orchard and Ironwood outputs from
+the ordinary producer path. Any Sapling spend or output is rejected before
+review. Transparent spending and linked TEX remain separate explicit profiles.
+Each admitted output type still requires independent commitment/address/value
+validation; a permissive parser is insufficient.
 
 Review schema 2 has a separate canonical hash domain. It presents network,
 account, version/branch, expiry, required inputs and pool totals, every payment

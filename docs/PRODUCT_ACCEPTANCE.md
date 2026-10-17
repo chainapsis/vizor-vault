@@ -636,6 +636,11 @@ combinations, signed distribution, physical update/recovery or full MVP acceptan
 
 ### Complete native catalog checkpoint, 2026-10-16 UTC
 
+This checkpoint is historical evidence from before the current Vault contract
+removed Sapling spends and outputs. Its Sapling-positive catalog cases and
+parameter-file checks are not current product acceptance and are not claims
+about the present request surface.
+
 The complete strict native lane passes with verifier/pairing source
 `081b45063405ce744d8b4b305195b7d5aded5490`, PRIVATE Companion
 `31dbf2e2c1c76da6b0a57abc570ff129de8d9d17` / tree
@@ -664,6 +669,10 @@ The native pass does not close paired-platform, physical, signed-distribution
 or complete MVP acceptance.
 
 ### Standalone Sapling paired software checkpoint, 2026-10-16 UTC
+
+This section is historical evidence for a route removed from the current Vault
+contract. Current builds reject every Sapling spend or output before review;
+the kind-10 and kind-11 forms below are not current protocol surfaces.
 
 Ordinary standalone Sapling recipients are admitted through the normal Vizor
 Mainnet and Testnet address flow. Native preparation still requires the paired
