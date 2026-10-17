@@ -28,6 +28,8 @@ class RecoveryInstrumentation : Instrumentation() {
     private var cameraPath = false
     private var sharedSpendPath = false
     private var appFaultsPath = false
+    private var signingFaultPermissionPath = false
+    private var signingFaultsPath = false
     private var nativeProducerProfile: String? = null
     private var nativeCorpusCase: String? = null
     private var nativeImmediateCase: String? = null
@@ -44,6 +46,8 @@ class RecoveryInstrumentation : Instrumentation() {
         cameraPath = lane == "camera"
         sharedSpendPath = lane == "shared-spend"
         appFaultsPath = lane == "app-faults"
+        signingFaultPermissionPath = lane == "signing-fault-permission"
+        signingFaultsPath = lane == "signing-faults"
         nativeProducerProfile = arguments?.getString("nativeProducerProfile")
         nativeCorpusCase = arguments?.getString("nativeCorpusCase")
         nativeImmediateCase = arguments?.getString("nativeImmediateCase")
@@ -86,16 +90,16 @@ class RecoveryInstrumentation : Instrumentation() {
         check(listOf(nativeProducerProfile, nativeCorpusCase, nativeImmediateCase).count { it != null } <= 1) {
             "Select one native producer fixture family"
         }
-        check(!appFaultsPath || listOf(
+        check(!(appFaultsPath || signingFaultPermissionPath || signingFaultsPath) || listOf(
             nativeProducerProfile, nativeCorpusCase, nativeImmediateCase,
             creationFilesystemNonce,
-        ).all { it == null }) { "App-faults lane does not accept another fixture selector" }
+        ).all { it == null }) { "Fault lanes do not accept another fixture selector" }
         val requestedProfile = arguments?.getString("profile")
         val requestedImmediateNoteCount = arguments?.getString("immediateNoteCount")
-        check(!appFaultsPath || (
+        check(!(appFaultsPath || signingFaultPermissionPath || signingFaultsPath) || (
             requestedProfile == null && requestedImmediateNoteCount == null &&
                 arguments?.getString("namespace") == null
-        )) { "App-faults lane does not accept profile or namespace inputs" }
+        )) { "Fault lanes do not accept profile or namespace inputs" }
         check(creationFilesystemNonce == null || requestedProfile == null)
         check(
             requestedProfile == null || requestedProfile in setOf(
@@ -154,6 +158,14 @@ class RecoveryInstrumentation : Instrumentation() {
             }
             if (appFaultsPath) {
                 runAppFaults(report)
+                return
+            }
+            if (signingFaultPermissionPath) {
+                runSigningFaultPermission(report)
+                return
+            }
+            if (signingFaultsPath) {
+                runSigningFaults(report)
                 return
             }
             if (sharedSpendPath) {
@@ -384,7 +396,10 @@ class RecoveryInstrumentation : Instrumentation() {
         }
     }
 
-    private fun fixtureIntent(appFaultScenario: AppFaultScenario? = null) =
+    private fun fixtureIntent(
+        appFaultScenario: AppFaultScenario? = null,
+        signingFaultScenario: SigningFaultScenario? = null,
+    ) =
         Intent(targetContext, E2EMainActivity::class.java)
         .putExtra("sealMultipleRecipient", multipleRecipient)
         .putExtra("sealIndependentBatch", independentBatch)
@@ -392,6 +407,7 @@ class RecoveryInstrumentation : Instrumentation() {
         .putExtra("sealNativeCorpusCase", nativeCorpusCase)
         .putExtra("sealNativeImmediateCase", nativeImmediateCase)
         .putExtra("sealAppFaultScenario", appFaultScenario?.wireName)
+        .putExtra("sealSigningFaultScenario", signingFaultScenario?.wireName)
 
     private fun runAppFaults(report: Bundle) {
         check(targetContext.packageName == "com.chainapsis.seal.e2e")
@@ -557,6 +573,346 @@ class RecoveryInstrumentation : Instrumentation() {
             runtime.getInt("requestOwnersAfter") == 0 &&
                 runtime.getInt("cameraOwnersAfter") == 0
         }
+    }
+
+    private fun runSigningFaultPermission(report: Bundle) {
+        check(targetContext.packageName == "com.chainapsis.seal.e2e")
+        val scenario = SigningFaultScenario.CAMERA_PERMISSION_DENIED
+        val activity = restoreSigningFaultActivity(scenario, appFixture = false)
+        stage = "signing-fault ${scenario.wireName} real OS permission denial"
+        scrollFlutterToTop()
+        clickFlutter("Scan request")
+        val permission = denyRealCameraPermission()
+        val message = "Camera permission is required. Allow it in settings and retry."
+        awaitFlutter(message)
+        awaitSigningFaultRetired(activity)
+        activity.signingFaultControl.record("cameraPermissionDenied")
+        val case = signingFaultCase(
+            activity,
+            scenario,
+            terminal = "camera_permission_denied",
+            uiStrings = listOf(message),
+            permissionDialog = permission,
+        )
+        val evidence = JSONObject()
+            .put("schema", "seal.android-signing-fault-permission.v1")
+            .put("syntheticCustodyOnly", true)
+            .put("case", case)
+        mainNow { activity.finish() }
+        await { activity.isDestroyed }
+        report.putString("signingFaultPermissionEvidence", evidence.toString())
+        finish(Activity.RESULT_OK, report)
+    }
+
+    private fun runSigningFaults(report: Bundle) {
+        check(targetContext.packageName == "com.chainapsis.seal.e2e")
+        val cases = org.json.JSONArray()
+        val ordered = listOf(
+            SigningFaultScenario.REVIEW_AUTH_DENIED,
+            SigningFaultScenario.SIGN_AUTH_DENIED,
+            SigningFaultScenario.BACKGROUND_HELD_SIGN_COMPLETION,
+            SigningFaultScenario.EXPIRED_HELD_SIGN_COMPLETION,
+            SigningFaultScenario.CUSTODY_MISSING_AT_SIGN,
+            SigningFaultScenario.CUSTODY_CORRUPT_AT_SIGN,
+            SigningFaultScenario.RESPONSE_RENDER_REJECTED,
+            SigningFaultScenario.CONSUMED_LEASE_REPLAY,
+        )
+        ordered.forEach { scenario ->
+            var activity = restoreSigningFaultActivity(scenario, appFixture = true)
+            stage = "signing-fault ${scenario.wireName} review"
+            mainNow { activity.setSigningFaultStage(E2EProtectedStage.REVIEW) }
+            scrollFlutterToTop()
+            clickFlutter("Scan request")
+            await { activity.testAuth.dialog?.isShowing == true }
+
+            if (scenario == SigningFaultScenario.REVIEW_AUTH_DENIED) {
+                deny(activity)
+                val message = "Authentication was cancelled. Start a new scan when you are ready."
+                awaitFlutter(message)
+                awaitSigningFaultRetired(activity)
+                activity.signingFaultControl.record("reviewAuthenticationDenied")
+                cases.put(signingFaultCase(
+                    activity, scenario, "review_auth_denied", listOf(message),
+                ))
+                return@forEach
+            }
+
+            allow(activity)
+            awaitFlutter("Review send")
+            mainNow { activity.setSigningFaultStage(E2EProtectedStage.SIGN) }
+            if (scenario in setOf(
+                    SigningFaultScenario.CUSTODY_MISSING_AT_SIGN,
+                    SigningFaultScenario.CUSTODY_CORRUPT_AT_SIGN,
+                )) {
+                mainNow { activity.mutateSigningCustody(scenario) }
+            }
+            stage = "signing-fault ${scenario.wireName} approval"
+            activateFlutterAssistive("Slide to sign")
+
+            when (scenario) {
+                SigningFaultScenario.SIGN_AUTH_DENIED -> {
+                    await { activity.testAuth.dialog?.isShowing == true }
+                    deny(activity)
+                    val message = "Signing stopped. Scan a new request when you are ready."
+                    awaitFlutter(message)
+                    awaitSigningFaultRetired(activity)
+                    activity.signingFaultControl.record("signAuthenticationDenied")
+                    cases.put(signingFaultCase(
+                        activity, scenario, "sign_auth_denied", listOf("Review send", message),
+                    ))
+                }
+                SigningFaultScenario.CUSTODY_MISSING_AT_SIGN -> {
+                    val message = "Could not open your wallet on this phone. Review recovery steps before trying again."
+                    awaitFlutter(message)
+                    awaitSigningFaultRetired(activity)
+                    activity.signingFaultControl.record("missingCustodyRejected")
+                    cases.put(signingFaultCase(
+                        activity, scenario, "custody_missing", listOf("Review send", message),
+                    ))
+                }
+                SigningFaultScenario.CUSTODY_CORRUPT_AT_SIGN -> {
+                    await { activity.testAuth.dialog?.isShowing == true }
+                    allow(activity)
+                    val message = "Could not open your wallet on this phone. Review recovery steps before trying again."
+                    awaitFlutter(message)
+                    awaitSigningFaultRetired(activity)
+                    activity.signingFaultControl.record("corruptCustodyRejected")
+                    cases.put(signingFaultCase(
+                        activity, scenario, "custody_corrupt", listOf("Review send", message),
+                    ))
+                }
+                SigningFaultScenario.RESPONSE_RENDER_REJECTED -> {
+                    await { activity.testAuth.dialog?.isShowing == true }
+                    allow(activity)
+                    val message = "Signed response unavailable. Check Vizor before signing again."
+                    awaitFlutter(message)
+                    awaitSigningFaultRetired(activity)
+                    activity.signingFaultControl.record("responseConversionRejected")
+                    cases.put(signingFaultCase(
+                        activity, scenario, "response_render_rejected", listOf("Review send", message),
+                    ))
+                }
+                SigningFaultScenario.CONSUMED_LEASE_REPLAY -> {
+                    await { activity.testAuth.dialog?.isShowing == true }
+                    allow(activity)
+                    awaitFlutter("Show to Vizor")
+                    clickFlutter("Done")
+                    awaitSharedSpendHome()
+                    activity.signingFaultControl.record("firstResponseDisplayedAndClosed")
+                    cases.put(signingFaultCase(
+                        activity, scenario, "response_acknowledged", listOf("Review send", "Show to Vizor"),
+                    ))
+                }
+                SigningFaultScenario.BACKGROUND_HELD_SIGN_COMPLETION -> {
+                    await { activity.testAuth.dialog?.isShowing == true }
+                    allow(activity)
+                    await { activity.signingFaultControl.finishResponsesHeld.get() == 1 }
+                    mainNow { activity.moveTaskToBack(true) }
+                    await {
+                        val runtime = activity.signingFaultRuntimeDiagnostic()
+                        runtime.getString("ownerPhase") == "RETIRING" &&
+                            runtime.getBoolean("nativeVaultBusyAfter")
+                    }
+                    val heldRuntime = activity.signingFaultRuntimeDiagnostic()
+                    val ownerPhaseWhileHeld = heldRuntime.getString("ownerPhase")
+                    val replacementAvailableWhileHeld = flutterNode("Scan request", action = true) != null
+                    check(!replacementAvailableWhileHeld)
+                    activity.signingFaultControl.record("backgroundRetirementObserved")
+                    activity.signingFaultControl.releaseHeldFinish()
+                    targetContext.startActivity(fixtureIntent(
+                        AppFaultScenario.VALID_A_REVIEW_CANCEL,
+                        scenario,
+                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+                    await { activity.hasWindowFocus() }
+                    awaitSharedSpendHome()
+                    val original = activity
+                    mainNow { original.finish() }
+                    await { original.isDestroyed }
+                    activity = startActivitySync(fixtureIntent(
+                        AppFaultScenario.VALID_A_REVIEW_CANCEL,
+                        SigningFaultScenario.REVIEW_AUTH_DENIED,
+                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as E2EMainActivity
+                    currentActivity = activity
+                    waitForIdleSync()
+                    awaitSharedSpendHome()
+                    mainNow { activity.setSigningFaultStage(E2EProtectedStage.REVIEW) }
+                    scrollFlutterToTop()
+                    clickFlutter("Scan request")
+                    await { activity.testAuth.dialog?.isShowing == true }
+                    val replacementBefore = activity.signingFaultRuntimeDiagnostic()
+                    check(mainNowResult { original.testAuth.dispatchSavedSigningSuccess() })
+                    waitForIdleSync()
+                    val replacementAfter = activity.signingFaultRuntimeDiagnostic()
+                    val oldCompletionAffectedReplacement =
+                        activity.testAuth.dialog?.isShowing != true ||
+                            replacementAfter.getInt("requestOwnersAfter") != replacementBefore.getInt("requestOwnersAfter") ||
+                            replacementAfter.getString("ownerPhase") != replacementBefore.getString("ownerPhase")
+                    check(!oldCompletionAffectedReplacement)
+                    deny(activity)
+                    awaitFlutter("Authentication was cancelled. Start a new scan when you are ready.")
+                    awaitSigningFaultRetired(activity)
+                    original.signingFaultControl.record("oldCompletionIgnoredByReplacement")
+                    cases.put(signingFaultCase(
+                        original,
+                        scenario,
+                        "background_revoked",
+                        listOf("Review send"),
+                        ownerPhaseWhileHeld = ownerPhaseWhileHeld,
+                        replacementAvailableWhileHeld = replacementAvailableWhileHeld,
+                        oldCompletionAffectedReplacement = oldCompletionAffectedReplacement,
+                        finalActivity = activity,
+                    ))
+                }
+                SigningFaultScenario.EXPIRED_HELD_SIGN_COMPLETION -> {
+                    await { activity.testAuth.dialog?.isShowing == true }
+                    allow(activity)
+                    await { activity.signingFaultControl.finishResponsesHeld.get() == 1 }
+                    val heldAt = checkNotNull(activity.signingFaultControl.heldAtElapsedMs)
+                    val releaseAt = heldAt + 120_250L
+                    val waitMs = releaseAt - SystemClock.elapsedRealtime()
+                    if (waitMs > 0) Thread.sleep(waitMs)
+                    activity.signingFaultControl.releaseHeldFinish()
+                    val message = "Request expired. Scan it again to start a new review."
+                    awaitFlutter(message)
+                    awaitSigningFaultRetired(activity)
+                    activity.signingFaultControl.record("expiredResponseRejected")
+                    cases.put(signingFaultCase(
+                        activity,
+                        scenario,
+                        "expired",
+                        listOf("Review send", message),
+                        configuredDeadlineMs = 120_000,
+                        releasedAfterDeadline = checkNotNull(
+                            activity.signingFaultControl.releasedAtElapsedMs,
+                        ) - heldAt >= 120_000,
+                    ))
+                }
+                SigningFaultScenario.CAMERA_PERMISSION_DENIED,
+                SigningFaultScenario.REVIEW_AUTH_DENIED -> error("Scenario belongs to another branch")
+            }
+        }
+        val evidence = JSONObject()
+            .put("schema", "seal.android-signing-faults-batch.v1")
+            .put("syntheticCustodyOnly", true)
+            .put("fixtureSchema", "vizor.app-fault-fixtures.v2")
+            .put("cases", cases)
+        currentActivity?.let { activity ->
+            mainNow { activity.finish() }
+            await { activity.isDestroyed }
+        }
+        report.putString("signingFaultEvidence", evidence.toString())
+        finish(Activity.RESULT_OK, report)
+    }
+
+    private fun restoreSigningFaultActivity(
+        scenario: SigningFaultScenario,
+        appFixture: Boolean,
+    ): E2EMainActivity {
+        currentActivity?.let { old ->
+            mainNow { old.finish() }
+            await { old.isDestroyed }
+        }
+        val root = targetContext.noBackupFilesDir.toPath().resolve("e2e-recovery")
+        Files.deleteIfExists(root.resolve("vault/vault.bin"))
+        Files.deleteIfExists(root.resolve("vault/vault.expected"))
+        Files.deleteIfExists(root.resolve("key-marker"))
+        val activity = startActivitySync(fixtureIntent(
+            AppFaultScenario.VALID_A_REVIEW_CANCEL.takeIf { appFixture },
+            scenario,
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as E2EMainActivity
+        currentActivity = activity
+        waitForIdleSync()
+        stage = "signing-fault ${scenario.wireName} public fixture restoration"
+        verifyAppNavigation(activity)
+        enterAndConfirm(activity)
+        click(activity, "Protect vault")
+        allow(activity)
+        awaitSharedSpendHome(expectedHeading = "Connect your wallet app")
+        E2EVaultKeys.protectedReads.set(0)
+        mainNow { activity.testAuth.resetEvidence() }
+        return activity
+    }
+
+    private fun awaitSigningFaultRetired(activity: E2EMainActivity) {
+        await {
+            val runtime = activity.signingFaultRuntimeDiagnostic()
+            runtime.getInt("requestOwnersAfter") == 0 &&
+                runtime.getInt("cameraOwnersAfter") == 0 &&
+                !runtime.getBoolean("nativeVaultBusyAfter")
+        }
+    }
+
+    private fun signingFaultCase(
+        activity: E2EMainActivity,
+        scenario: SigningFaultScenario,
+        terminal: String,
+        uiStrings: List<String>,
+        permissionDialog: JSONObject? = null,
+        ownerPhaseWhileHeld: String? = null,
+        replacementAvailableWhileHeld: Boolean? = null,
+        oldCompletionAffectedReplacement: Boolean? = null,
+        configuredDeadlineMs: Int? = null,
+        releasedAfterDeadline: Boolean? = null,
+        finalActivity: E2EMainActivity = activity,
+    ): JSONObject {
+        val source = activity.signingFaultRuntimeDiagnostic()
+        val finalRuntime = finalActivity.signingFaultRuntimeDiagnostic()
+        val events = source.remove("events")
+        return source
+            .put("id", scenario.wireName)
+            .put("terminal", terminal)
+            .put("actualEventSequence", events)
+            .put("exactUiStrings", org.json.JSONArray(uiStrings))
+            .put("permissionDialog", permissionDialog ?: org.json.JSONObject.NULL)
+            .put("ownerPhaseWhileHeld", ownerPhaseWhileHeld ?: org.json.JSONObject.NULL)
+            .put("replacementAvailableWhileHeld", replacementAvailableWhileHeld ?: org.json.JSONObject.NULL)
+            .put("oldCompletionAffectedReplacement", oldCompletionAffectedReplacement ?: org.json.JSONObject.NULL)
+            .put("configuredDeadlineMs", configuredDeadlineMs ?: org.json.JSONObject.NULL)
+            .put("releasedAfterDeadline", releasedAfterDeadline ?: org.json.JSONObject.NULL)
+            .put("requestOwnersAfter", finalRuntime.getInt("requestOwnersAfter"))
+            .put("cameraOwnersAfter", finalRuntime.getInt("cameraOwnersAfter"))
+            .put("nativeVaultBusyAfter", finalRuntime.getBoolean("nativeVaultBusyAfter"))
+            .put("responseRetained", finalRuntime.getBoolean("responseRetained"))
+            .put("frameRetained", finalRuntime.getBoolean("frameRetained"))
+            .put("cleanupFault", finalRuntime.getBoolean("cleanupFault"))
+    }
+
+    private fun denyRealCameraPermission(): JSONObject {
+        val labels = setOf("Don’t allow", "Don't allow", "Deny")
+        repeat(200) {
+            val root = uiAutomation.rootInActiveWindow
+            val packageName = root?.packageName?.toString()
+            if (root != null && packageName?.contains("permissioncontroller") == true) {
+                fun find(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+                    if (node.text?.toString() in labels) return node
+                    repeat(node.childCount) { index ->
+                        node.getChild(index)?.let { child -> find(child)?.let { return it } }
+                    }
+                    return null
+                }
+                val node = find(root)
+                if (node != null) {
+                    var action: AccessibilityNodeInfo? = node
+                    while (action != null && !action.isClickable) action = action.parent
+                    val target = checkNotNull(action)
+                    val evidence = JSONObject()
+                        .put("package", packageName)
+                        .put("resource", node.viewIdResourceName ?: org.json.JSONObject.NULL)
+                        .put("text", node.text.toString())
+                    check(target.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+                    Thread.sleep(250)
+                    return evidence
+                }
+            }
+            Thread.sleep(50)
+        }
+        error("Real OS camera permission denial control unavailable")
+    }
+
+    private fun <T> mainNowResult(body: () -> T): T {
+        var value: Result<T>? = null
+        mainNow { value = runCatching(body) }
+        return checkNotNull(value).getOrThrow()
     }
 
     private fun runSharedSpendPath(report: Bundle) {
@@ -3377,6 +3733,16 @@ class RecoveryInstrumentation : Instrumentation() {
             throw VaultFailure(failure ?: VaultFailureCode.NATIVE)
         }
         mainNow { activity.testAuth.dialog!!.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick() }
+    }
+
+    private fun deny(activity: E2EMainActivity) {
+        await { activity.testAuth.dialog?.isShowing == true }
+        mainNow {
+            val button = checkNotNull(
+                activity.testAuth.dialog?.getButton(android.content.DialogInterface.BUTTON_NEGATIVE),
+            )
+            check(button.isEnabled && button.performClick())
+        }
     }
 
     private fun await(predicate: () -> Boolean) {

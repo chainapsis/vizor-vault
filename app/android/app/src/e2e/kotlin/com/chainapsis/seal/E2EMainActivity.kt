@@ -9,9 +9,15 @@ import androidx.camera.view.PreviewView
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
 import java.util.concurrent.Executors
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import javax.crypto.Cipher
 import javax.crypto.spec.SecretKeySpec
 
@@ -36,6 +42,143 @@ internal enum class AppFaultScenario(val wireName: String, val fixtureName: Stri
                 ?: error("Unsupported app-fault scenario")
         }
     }
+}
+
+internal enum class SigningFaultScenario(val wireName: String) {
+    CAMERA_PERMISSION_DENIED("camera_permission_denied"),
+    REVIEW_AUTH_DENIED("review_auth_denied"),
+    SIGN_AUTH_DENIED("sign_auth_denied"),
+    BACKGROUND_HELD_SIGN_COMPLETION("background_held_sign_completion"),
+    EXPIRED_HELD_SIGN_COMPLETION("expired_held_sign_completion"),
+    CUSTODY_MISSING_AT_SIGN("custody_missing_at_sign"),
+    CUSTODY_CORRUPT_AT_SIGN("custody_corrupt_at_sign"),
+    RESPONSE_RENDER_REJECTED("response_render_rejected"),
+    CONSUMED_LEASE_REPLAY("consumed_lease_replay");
+
+    companion object {
+        fun parse(value: String?): SigningFaultScenario? = value?.let { requested ->
+            entries.singleOrNull { it.wireName == requested }
+                ?: error("Unsupported signing-fault scenario")
+        }
+    }
+}
+
+internal enum class E2EProtectedStage { REVIEW, SIGN }
+
+internal class E2ESigningFaultControl {
+    val reviewKeyLoadAttempts = AtomicInteger()
+    val signKeyLoadAttempts = AtomicInteger()
+    val reviewSeedReadsSucceeded = AtomicInteger()
+    val signSeedReadsSucceeded = AtomicInteger()
+    val reviewNativeCalls = AtomicInteger()
+    val reviewNativeSuccesses = AtomicInteger()
+    val signNativeCalls = AtomicInteger()
+    val signNativeSuccesses = AtomicInteger()
+    val finishResponsesHeld = AtomicInteger()
+    val finishResponsesReleased = AtomicInteger()
+    val finishResponsesDiscardedLate = AtomicInteger()
+    val renderFaultsInjected = AtomicInteger()
+    val oldCompletionDispatched = AtomicInteger()
+    private val stage = AtomicReference<E2EProtectedStage?>()
+    private val finishReturned = CountDownLatch(1)
+    private val releaseFinish = CountDownLatch(1)
+    private val finishDeliveryPending = AtomicBoolean()
+    private val events = mutableListOf<String>()
+    @Volatile var replayStatus: Int? = null
+    @Volatile var replayResponseBytes: Int? = null
+    @Volatile var heldPhase: Int? = null
+    @Volatile var heldNativeRemainingMs: Int? = null
+    @Volatile var heldAtElapsedMs: Long? = null
+    @Volatile var releasedAtElapsedMs: Long? = null
+
+    @Synchronized fun record(event: String) { events.add(event) }
+    @Synchronized fun eventSnapshot(): org.json.JSONArray = org.json.JSONArray(events.toList())
+
+    fun setStage(value: E2EProtectedStage) {
+        stage.set(value)
+        record(if (value == E2EProtectedStage.REVIEW) "reviewStage" else "signStage")
+    }
+
+    fun keyLoadAttempt() {
+        when (checkNotNull(stage.get()) { "Protected stage was not selected" }) {
+            E2EProtectedStage.REVIEW -> reviewKeyLoadAttempts.incrementAndGet()
+            E2EProtectedStage.SIGN -> signKeyLoadAttempts.incrementAndGet()
+        }
+        record(if (stage.get() == E2EProtectedStage.REVIEW) "reviewKeyLoadAttempt" else "signKeyLoadAttempt")
+    }
+
+    fun reviewNative(packet: ByteArray) {
+        reviewSeedReadsSucceeded.incrementAndGet()
+        reviewNativeCalls.incrementAndGet()
+        val success = packet.size > 4 && ByteBuffer.wrap(packet).int == 0
+        if (success) reviewNativeSuccesses.incrementAndGet()
+        record(if (success) "reviewNativeSuccess" else "reviewNativeFailure")
+    }
+
+    fun signNative(packet: ByteArray) {
+        signNativeCalls.incrementAndGet()
+        val success = packet.size > 4 && ByteBuffer.wrap(packet).int == 0
+        if (success) signNativeSuccesses.incrementAndGet()
+        record(if (success) "signNativeSuccess" else "signNativeFailure")
+    }
+
+    fun firstSignSeedRead() {
+        check(signSeedReadsSucceeded.compareAndSet(0, 1))
+        record("signSeedReadSucceeded")
+    }
+
+    fun holdSuccessfulFinish(lease: ByteArray) {
+        val phasePacket = NativeBridge.spendPhase(lease)
+        try {
+            check(phasePacket.size == 12 && ByteBuffer.wrap(phasePacket).int == 0)
+            val source = ByteBuffer.wrap(phasePacket)
+            source.int
+            heldPhase = source.int
+            heldNativeRemainingMs = source.int
+            check(heldPhase == 8 && checkNotNull(heldNativeRemainingMs) > 0)
+        } finally { phasePacket.fill(0) }
+        heldAtElapsedMs = android.os.SystemClock.elapsedRealtime()
+        finishResponsesHeld.incrementAndGet()
+        record("finishResponseHeld")
+        finishReturned.countDown()
+        check(releaseFinish.await(170, TimeUnit.SECONDS)) { "Signing-fault hold release timed out" }
+        releasedAtElapsedMs = android.os.SystemClock.elapsedRealtime()
+        finishResponsesReleased.incrementAndGet()
+        record("finishResponseReleased")
+        check(finishDeliveryPending.compareAndSet(false, true))
+    }
+
+    fun awaitFinishHeld(timeoutMs: Long): Boolean = finishReturned.await(timeoutMs, TimeUnit.MILLISECONDS)
+    fun releaseHeldFinish() = releaseFinish.countDown()
+    fun markLateDiscardAtDelivery(): Boolean {
+        if (!finishDeliveryPending.compareAndSet(true, false)) return false
+        finishResponsesDiscardedLate.incrementAndGet()
+        record("finishResponseDiscardedLate")
+        return true
+    }
+
+    fun snapshot(): org.json.JSONObject = org.json.JSONObject()
+        .put("reviewKeyLoadAttempts", reviewKeyLoadAttempts.get())
+        .put("signKeyLoadAttempts", signKeyLoadAttempts.get())
+        .put("reviewSeedReadsSucceeded", reviewSeedReadsSucceeded.get())
+        .put("signSeedReadsSucceeded", signSeedReadsSucceeded.get())
+        .put("reviewNativeCalls", reviewNativeCalls.get())
+        .put("reviewNativeSuccesses", reviewNativeSuccesses.get())
+        .put("signNativeCalls", signNativeCalls.get())
+        .put("signNativeSuccesses", signNativeSuccesses.get())
+        .put("finishResponsesHeld", finishResponsesHeld.get())
+        .put("finishResponsesReleased", finishResponsesReleased.get())
+        .put("finishResponsesDiscardedLate", finishResponsesDiscardedLate.get())
+        .put("renderFaultsInjected", renderFaultsInjected.get())
+        .put("oldCompletionDispatched", oldCompletionDispatched.get())
+        .put("replayStatus", replayStatus ?: org.json.JSONObject.NULL)
+        .put("replayResponseBytes", replayResponseBytes ?: org.json.JSONObject.NULL)
+        .put("heldPhase", heldPhase ?: org.json.JSONObject.NULL)
+        .put("heldNativeRemainingMs", heldNativeRemainingMs ?: org.json.JSONObject.NULL)
+        .put("heldElapsedMs", heldAtElapsedMs?.let { start ->
+            (releasedAtElapsedMs ?: android.os.SystemClock.elapsedRealtime()) - start
+        } ?: org.json.JSONObject.NULL)
+        .put("events", eventSnapshot())
 }
 
 internal class E2EAppFaultCounters {
@@ -108,8 +251,9 @@ internal class E2EVaultAuthenticator(private val activity: E2EMainActivity) : Va
     var dialog: AlertDialog? = null
     private var sequence = 0
     private val events = mutableListOf<org.json.JSONObject>()
+    private var savedSigningSuccess: (() -> Unit)? = null
     @Synchronized fun snapshot() = org.json.JSONArray(events.map { org.json.JSONObject(it.toString()) })
-    @Synchronized fun resetEvidence() { sequence = 0; events.clear() }
+    @Synchronized fun resetEvidence() { sequence = 0; events.clear(); savedSigningSuccess = null }
     @Synchronized private fun record(sequence: Int, event: String, source: String? = null) {
         val value = org.json.JSONObject().put("sequence", sequence).put("event", event)
         if (source != null) value.put("source", source)
@@ -124,7 +268,16 @@ internal class E2EVaultAuthenticator(private val activity: E2EMainActivity) : Va
             if (completed) { record(current, "lateIgnored", source); return }
             completed = true
             record(current, "resolved", source)
-            if (allowed) success(cipher) else failure(VaultFailureCode.DENIED)
+            if (allowed) {
+                if (reason == "Sign the reviewed transaction." &&
+                    activity.signingFaultScenario == SigningFaultScenario.BACKGROUND_HELD_SIGN_COMPLETION) {
+                    synchronized(this@E2EVaultAuthenticator) {
+                        check(savedSigningSuccess == null)
+                        savedSigningSuccess = { success(cipher) }
+                    }
+                }
+                success(cipher)
+            } else failure(VaultFailureCode.DENIED)
         }
         val prompt = AlertDialog.Builder(activity)
             .setTitle("Synthetic key access")
@@ -145,15 +298,27 @@ internal class E2EVaultAuthenticator(private val activity: E2EMainActivity) : Va
             if (dialog === prompt) dialog = null
         }
     }
+
+    fun dispatchSavedSigningSuccess(): Boolean {
+        val callback = synchronized(this) { savedSigningSuccess.also { savedSigningSuccess = null } }
+            ?: return false
+        callback()
+        activity.signingFaultControl.oldCompletionDispatched.incrementAndGet()
+        activity.signingFaultControl.record("oldSigningCompletionDispatched")
+        return true
+    }
 }
 
-private class E2EVaultScheduler : VaultScheduler {
+private class E2EVaultScheduler(private val activity: E2EMainActivity) : VaultScheduler {
     private val handler = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
     override fun now() = android.os.SystemClock.elapsedRealtime()
     override fun requireMain() { check(Looper.myLooper() == Looper.getMainLooper()) }
     override fun worker(body: () -> Unit) { worker.execute(body) }
-    override fun main(body: () -> Unit) { handler.post(body) }
+    override fun main(body: () -> Unit) { handler.post {
+        body()
+        activity.signingFaultControl.markLateDiscardAtDelivery()
+    } }
     override fun timeout(milliseconds: Long, body: () -> Unit): AutoCloseable {
         val runnable = Runnable(body)
         handler.postDelayed(runnable, milliseconds)
@@ -263,6 +428,10 @@ internal class E2EPairingBoundaryDiagnostic {
 
 class E2EMainActivity : MainActivity() {
     internal val appFaultScenario by lazy { AppFaultScenario.parse(intent.getStringExtra("sealAppFaultScenario")) }
+    internal val signingFaultScenario by lazy {
+        SigningFaultScenario.parse(intent.getStringExtra("sealSigningFaultScenario"))
+    }
+    internal val signingFaultControl = E2ESigningFaultControl()
     internal val appFaultCounters = E2EAppFaultCounters()
     internal val requestCaptures = E2EReviewCaptures()
     internal val addressCaptures = E2EAddressCaptures()
@@ -279,6 +448,7 @@ class E2EMainActivity : MainActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         appFaultScenario
+        signingFaultScenario
         super.onCreate(savedInstanceState)
     }
     internal override fun createQrCameraViewFactory(
@@ -516,6 +686,22 @@ class E2EMainActivity : MainActivity() {
             .put("cleanupFault", shared.getBoolean("cleanupFault"))
     }
 
+    internal fun signingFaultRuntimeDiagnostic(): org.json.JSONObject {
+        val shared = sharedSpendRuntimeDiagnostic()
+        val cameraAdmissions = MainActivity::class.java.getDeclaredField("cameraAdmissions").apply {
+            isAccessible = true
+        }.get(this) as CameraAdmissionRegistry
+        return signingFaultControl.snapshot()
+            .put("requestOwnersAfter", shared.getInt("ownerCount"))
+            .put("cameraOwnersAfter", if (cameraAdmissions.hasOwner) 1 else 0)
+            .put("nativeVaultBusyAfter", nativeVault.isBusy)
+            .put("ownerPhase", shared.getString("ownerPhase"))
+            .put("responseRetained", sharedSpendResponse != null || signedFixtureResponse != null)
+            .put("frameRetained", shared.getInt("ownerCount") != 0)
+            .put("cleanupFault", shared.getBoolean("cleanupFault"))
+            .put("authenticationEvents", testAuth.snapshot())
+    }
+
     internal val testRoot by lazy { noBackupFilesDir.toPath().resolve("e2e-recovery").also {
         Files.createDirectories(it)
         syncVaultDirectory(noBackupFilesDir.toPath())
@@ -523,7 +709,8 @@ class E2EMainActivity : MainActivity() {
     internal val testAuth by lazy { E2EVaultAuthenticator(this) }
     internal val testKeys by lazy {
         E2EVaultKeys(testRoot.resolve("key-marker")) {
-            if (appFaultScenario != null) appFaultCounters.reviewProtectedReads.incrementAndGet()
+            if (signingFaultScenario != null) signingFaultControl.keyLoadAttempt()
+            else if (appFaultScenario != null) appFaultCounters.reviewProtectedReads.incrementAndGet()
         }
     }
     internal var recoveryResult: Result<Unit>? = null
@@ -588,6 +775,7 @@ class E2EMainActivity : MainActivity() {
             override fun spendReview(handle: ByteArray, payload: ByteBuffer): ByteArray {
                 if (appFaultScenario != null) appFaultCounters.reviewNativeCalls.incrementAndGet()
                 val packet = NativeBridge.vaultSpendReview(handle, payload)
+                if (signingFaultScenario != null) signingFaultControl.reviewNative(packet)
                 if (packet.size > 4 && ByteBuffer.wrap(packet).int == 0) {
                     sharedSpendReviewPacket?.fill(0)
                     sharedSpendReviewPacket = packet.copyOfRange(4, packet.size)
@@ -595,12 +783,37 @@ class E2EMainActivity : MainActivity() {
                 return packet
             }
             override fun spendFinish(lease: ByteArray, payload: ByteBuffer): ByteArray {
-                if (appFaultScenario != null) {
+                if (appFaultScenario != null && signingFaultScenario == null) {
                     appFaultCounters.signProtectedReads.incrementAndGet()
                     appFaultCounters.finishCalls.incrementAndGet()
                 }
+                if (signingFaultScenario != null) signingFaultControl.firstSignSeedRead()
                 val packet = NativeBridge.vaultSpendFinish(lease, payload)
-                if (packet.size > 4 && ByteBuffer.wrap(packet).int == 0) {
+                if (signingFaultScenario != null) signingFaultControl.signNative(packet)
+                if (signingFaultScenario == SigningFaultScenario.CONSUMED_LEASE_REPLAY) {
+                    val replay = NativeBridge.vaultSpendFinish(lease, payload)
+                    try {
+                        signingFaultControl.signNative(replay)
+                        signingFaultControl.replayStatus = replay.takeIf { it.size >= 4 }
+                            ?.let { ByteBuffer.wrap(it).int }
+                        signingFaultControl.replayResponseBytes = (replay.size - 4).coerceAtLeast(0)
+                        signingFaultControl.record("consumedLeaseReplayed")
+                    } finally { replay.fill(0) }
+                }
+                if (packet.size > 4 && ByteBuffer.wrap(packet).int == 0 &&
+                    signingFaultScenario in setOf(
+                        SigningFaultScenario.BACKGROUND_HELD_SIGN_COMPLETION,
+                        SigningFaultScenario.EXPIRED_HELD_SIGN_COMPLETION,
+                    )) {
+                    signingFaultControl.holdSuccessfulFinish(lease)
+                }
+                if (packet.size > 4 && ByteBuffer.wrap(packet).int == 0 &&
+                    signingFaultScenario == SigningFaultScenario.RESPONSE_RENDER_REJECTED) {
+                    packet[4] = (packet[4].toInt() xor 1).toByte()
+                    signingFaultControl.renderFaultsInjected.incrementAndGet()
+                    signingFaultControl.record("responseConversionFaultInjected")
+                }
+                if (packet.size > 4 && ByteBuffer.wrap(packet).int == 0 && signingFaultScenario == null) {
                     sharedSpendResponse?.fill(0)
                     sharedSpendResponse = packet.copyOfRange(4, packet.size)
                 }
@@ -628,8 +841,10 @@ class E2EMainActivity : MainActivity() {
             override fun status(lease: ByteArray) = NativeBridge.nativeOperationStatus(lease)
             override fun renderResponse(lease: ByteArray, response: ByteArray): ByteArray {
                 if (appFaultScenario != null) appFaultCounters.renderCalls.incrementAndGet()
-                signedFixtureResponse?.fill(0)
-                signedFixtureResponse = response.copyOf()
+                if (signingFaultScenario == null) {
+                    signedFixtureResponse?.fill(0)
+                    signedFixtureResponse = response.copyOf()
+                }
                 return NativeBridge.renderNativeResponse(lease, response)
             }
             override fun renderPairingContext(pairing: ByteArray): ByteArray = try {
@@ -658,7 +873,7 @@ class E2EMainActivity : MainActivity() {
                 }
             }
             AndroidVaultStore(testKeys, blobs, native, FileVaultExpectations(testRoot.resolve("vault"), VaultNetwork.selected()), storageOwner, VaultNetwork.selected())
-        }, admission, testAuth, E2EVaultScheduler(), sessions, exactOwner, onAdmission)
+        }, admission, testAuth, E2EVaultScheduler(this), sessions, exactOwner, onAdmission)
     }
 
     internal fun beginRestore() {
@@ -669,5 +884,51 @@ class E2EMainActivity : MainActivity() {
     internal fun beginCreate() {
         recoveryResult = null
         presentRecovery(AndroidRecoverySession.Mode.CREATE, AndroidVaultProfile.STRONGBOX) { recoveryResult = it }
+    }
+
+    internal fun setSigningFaultStage(stage: E2EProtectedStage) {
+        check(signingFaultScenario != null)
+        signingFaultControl.setStage(stage)
+    }
+
+    internal fun mutateSigningCustody(scenario: SigningFaultScenario) {
+        check(scenario == signingFaultScenario)
+        when (scenario) {
+            SigningFaultScenario.CUSTODY_MISSING_AT_SIGN -> {
+                Files.delete(testRoot.resolve("key-marker"))
+                syncVaultDirectory(testRoot)
+                signingFaultControl.record("custodyKeyMarkerDeleted")
+            }
+            SigningFaultScenario.CUSTODY_CORRUPT_AT_SIGN -> {
+                val directory = testRoot.resolve("vault")
+                val target = directory.resolve("vault.bin")
+                val bytes = Files.readAllBytes(target)
+                check(bytes.size > 64)
+                bytes[bytes.lastIndex] = (bytes.last().toInt() xor 1).toByte()
+                val temporary = directory.resolve("vault.bin.signing-fault-${android.os.Process.myPid()}")
+                try {
+                    Files.write(
+                        temporary,
+                        bytes,
+                        StandardOpenOption.CREATE_NEW,
+                        StandardOpenOption.WRITE,
+                    )
+                    android.system.Os.chmod(temporary.toString(), 0x180)
+                    FileChannel.open(temporary, StandardOpenOption.WRITE).use { it.force(true) }
+                    Files.move(
+                        temporary,
+                        target,
+                        StandardCopyOption.ATOMIC_MOVE,
+                        StandardCopyOption.REPLACE_EXISTING,
+                    )
+                    syncVaultDirectory(directory)
+                    signingFaultControl.record("custodyCiphertextCorrupted")
+                } finally {
+                    bytes.fill(0)
+                    Files.deleteIfExists(temporary)
+                }
+            }
+            else -> error("Scenario does not mutate custody")
+        }
     }
 }
