@@ -85,3 +85,38 @@ and absence of signer-side persistence in databases, files, protected stores,
 logs, backups and restoration state. Exercise deliberate pairing and original-PCZT
 verification for the derived account. Re-audit custody and complete a recovery
 drill on each supported platform before enabling this feature.
+
+## User-supplied physical dice entropy
+
+Status: authorized post-MVP work, recorded before implementation. This does not
+change the current native creation path or establish entropy quality on a device.
+
+Offer this from a secondary action on wallet creation. Keep the ordinary creation
+flow available. Accept physical six-sided dice rolls through native controls for
+digits 1 through 6, with a count and undo; do not use an IME or simulated dice.
+Require at least 50 rolls and warn about highly repetitive or uneven input. A
+distribution warning cannot certify randomness, and 50 rolls are not a claim of
+256 bits of independently supplied entropy.
+
+Mix the rolls with fresh OS CSPRNG entropy; never replace the OS source or relax
+the native RNG-backend guard. Show the pre-mixing base locally before the rolls
+are mixed, and provide an offline recomputation procedure. Check the current
+[Coldcard dice convention](https://github.com/Coldcard/firmware/blob/master/shared/seed.py)
+before fixing the exact input encoding, mixing order and disclosure format. The
+roll digit string must have one unambiguous SHA-256 convention with published
+synthetic test vectors; do not invent multiple selectable hash modes.
+
+The base and rolls together reveal the resulting wallet entropy. Keep them in
+the native secret boundary, without Dart serialization, clipboard, logs, files,
+analytics, restoration state or backups. Local disclosure is not permission to
+persist or share them. Cancel, real background entry, expiry and completed
+creation retire their owned buffers. Reuse the existing native backup
+confirmation and protected creation transaction; do not add an alternative
+persistence path or a reprotection/migration path for existing vaults.
+
+Acceptance requires independent hash/encoding vectors, exact offline
+recomputation, invalid/short input handling, undo and cancellation, native
+input/capture/accessibility review, and absence of additional persistent data.
+Exercise the complete creation and backup flow on both software platform lanes;
+physical entropy, OS protection and capture behavior retain separate device
+acceptance.
