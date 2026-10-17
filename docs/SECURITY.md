@@ -1,6 +1,6 @@
 # Offline Signer Security and Operations Baseline
 
-Naming: the user-facing product name is Vizor Vault and the internal codename is Haze. Seal was a tentative working title; existing `seal-*` values are historical technical identifiers. A display-label change does not change the Android application ID, iOS bundle identifier, custody identities or QR wire format. Namespace changes require their own build, linkage and application verification.
+Naming: the user-facing product name is Vizor Vault and the internal codename is Haze. Seal was a tentative working title; the current Dart package, native crates and symbols use the `seal` technical namespace; Haze-prefixed design components remain internal. A display-label change does not change the Android application ID, iOS bundle identifier, custody identities or QR wire format. Namespace changes require their own build, linkage and application verification.
 
 This document defines design and verification requirements alongside the Rust reference and [synthetic mobile prototype](G2_MOBILE.md). Native recovery, one-use signing and platform protected-store/coordinator components exist. Ordinary, multiple-recipient and independent-batch software lanes have synthetic-custody evidence at their recorded revisions; actual QR pixels and retained PCZT material are independently verified. The earlier bounded PoC source review and separate partial-range private-companion scan do not establish repository-wide audit closure. Runtime, final-artifact, release, distribution and physical acceptance remain outstanding.
 

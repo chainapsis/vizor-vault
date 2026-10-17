@@ -2,7 +2,7 @@
 
 Repository: [chainapsis/vizor-offline-wallet-poc](https://github.com/chainapsis/vizor-offline-wallet-poc) (private). Local workspace: `/Users/rowan/keplr-workspace/vizor-offline-wallet-poc`.
 
-This PoC explores a separate offline Zcash signing app that communicates with Vizor through QR codes. The current interface displays **Vizor Vault**; **Haze** is the internal codename and ronin-in-mist design direction. The final product name remains undecided. The earlier Seal and signet-ring studies are historical; repository, bundle and protocol identifiers remain technical PoC names. [DESIGN.md](DESIGN.md) defines the current visual system and preserved signing contracts.
+This PoC explores a separate offline Zcash signing app that communicates with Vizor through QR codes. The current interface displays **Vizor Vault**; **Haze** is the internal codename and ronin-in-mist design direction. The final product name remains undecided. The earlier Seal and signet-ring studies are historical; the Dart package, Rust crates and native symbols keep the current `seal` namespace. Bundle, custody, channel and protocol identities remain unchanged, as do Haze-prefixed design components and historical evidence strings. [DESIGN.md](DESIGN.md) defines the current visual system and preserved signing contracts.
 
 The ordinary private companion checkpoint adds direct account connection,
 sequential QR signing handoff and safe camera recovery while preserving the

@@ -67,7 +67,7 @@ The current Flutter presentation follows the Haze system in [DESIGN.md](../DESIG
 
 | ID | Purpose and content | Actions | Back / cancel | States |
 | --- | --- | --- | --- | --- |
-| ONB-01 | Haze mark, Your own path., ronin artwork; no subtitle | Create a wallet / Restore a wallet | None | Light, dark, large text, removal notice |
+| ONB-01 | Vizor Vault mark, Your own path., ronin artwork; no subtitle | Create a wallet / Restore a wallet | None | Light, dark, large text, removal notice |
 | ONB-02 | User checklist: OS updated, radios off, dedicated phone, private screen | Continue (validates) | ONB-01 | Error on submit |
 | ONB-03 | Measured key profile result | Continue / Open screen lock settings, Check again | ONB-02 | StrongBox, TEE, iOS Keychain, unsupported |
 | VLT-01 | Selected setup intent and exact observed protection profile | Create wallet or Restore wallet; deliberate alternate intent | ONB-03 | Available profile, native busy, cancelled, failed |

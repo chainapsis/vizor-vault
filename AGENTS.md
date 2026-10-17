@@ -2,7 +2,7 @@
 
 ## Project and scope
 
-- Haze is the current working name and ronin-in-mist design direction; the final product name is not confirmed. The prior Seal/signet-ring studies are historical. Follow the root DESIGN.md for presentation without inferring repository, bundle or protocol renaming. Existing `seal-*`, `seal_*`, package/bundle/channel identifiers and frozen fixture/schema strings remain technical PoC identifiers. A naming discussion or prose correction does not authorize changing those identifiers or G1 vectors.
+- Present the app as **Vizor Vault**. Haze remains the internal project codename and design-system prefix; technical packages, crates and symbols use the current `seal` namespace. The prior Seal/signet-ring product studies are historical. Follow the root DESIGN.md without changing repository, bundle, custody, channel, fixture or protocol identities. Keep existing Haze design components and frozen historical schema/evidence strings; neither a naming discussion nor a display-label correction authorizes a wire or custody identity change.
 
 - This project is a separate offline Zcash signer. Vizor is the online companion. Product communication uses QR only.
 - Ordinary single-transaction signing and basic creation/restoration, backup/phrase access, pairing, address verification, response and safe cancellation/recovery take priority. Expanded profiles have separate acceptance; linked TEX is lower priority and must not delay ordinary/basic delivery. Preserve its separate unfinished work without exposing it through design adoption.
