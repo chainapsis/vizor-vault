@@ -4,6 +4,33 @@ This specification defines observable acceptance requirements for the Android/iO
 
 ## Current capability and evidence
 
+### Android request-intake application checkpoint, 2026-10-17 UTC
+
+At Vault `50d68273ed923320604ca03f2ffc98121f3dfe66`, the excluded Testnet
+application lane passes four cases on a separate owned API-36 arm64 emulator:
+wrong-account request, wrong-network request, malformed input, and cancellation
+from the valid request's visible review. The wrong-account case requires one
+protected review read to check local ownership; wrong-network and malformed
+input require none. The valid review is derived after one protected review read.
+All four end with zero signing reads, finish calls, response rendering, retained
+response/frames or active request/camera owners.
+
+After every case, a fresh scan remains active while the retired scan's original
+native camera admission and frame are submitted again. The stale callback is
+rejected, the replacement owner is preserved, and cancelling that scan drains
+both owners. This observes native camera-frame isolation; it does not establish
+stale protected-read completion or consumed signing-lease replay. The packaged
+fixture manifest and all four carriers match fresh independent host generation.
+Source hashes and installed APK bytes are bound to this execution.
+
+The first attempt failed before the cases because the test expected the signing
+Home heading immediately after restoration instead of the connection introduction.
+That failed output is preserved; the correction changes only that test wait.
+Custody and key-access authentication are synthetic, decoded camera input is
+injected and permission is pre-granted. This checkpoint does not complete the
+full transaction-fault matrix or establish physical camera, hardware custody,
+OS authentication, air gap or distribution acceptance.
+
 ### iOS basic application checkpoint, 2026-10-17 UTC
 
 At Vault `08fbd7bf91bada6ad8a761a9ca3936c0bab452fd`, a fresh synthetic Testnet
