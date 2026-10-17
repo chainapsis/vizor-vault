@@ -38,6 +38,16 @@ fn main() -> ExitCode {
 fn run() -> Result<()> {
     let mut args = env::args().skip(1);
     match args.next().as_deref() {
+        Some("source-part-boundary-fixtures") => {
+            let destination = args
+                .next()
+                .map(PathBuf::from)
+                .context("usage: seal-test-host source-part-boundary-fixtures <destination>")?;
+            if args.next().is_some() {
+                bail!("usage: seal-test-host source-part-boundary-fixtures <destination>");
+            }
+            seal_test_host::transport_boundary_fixture::write_fixtures(&destination)
+        }
         Some("app-fault-fixtures") => {
             let destination = args
                 .next()
