@@ -14,6 +14,10 @@ private let iosSigningFaultReleaseCallback: CFNotificationCallback = { _, _, _, 
   IOSSigningFaultE2E.handleReleaseRequest()
 }
 
+private let iosSigningFaultResponseCallback: CFNotificationCallback = { _, _, name, _, _ in
+  IOSSigningFaultE2E.handleResponseObservation(name)
+}
+
 /// Excluded Simulator-only adapter for the signing fault lane. It exercises the
 /// production shared-spend coordinator and native ABI with public frozen input.
 /// Keychain invalidation remains unavailable because this adapter never claims
@@ -75,6 +79,8 @@ enum IOSSigningFaultE2E {
   private static var runtimeSnapshots: [[String: Any]] = []
   private static var finishDeliveryObservations: [[String: Any]] = []
   private static var primaryLateFinishDiscarded = false
+  private static var replayResponseVisible = false
+  private static var replayResponseClosed = false
   private static var runtimeSnapshot: (() -> IOSAppE2ERuntimeSnapshot)?
   private static var start = DispatchTime.now()
   private static var markerDelete: (() -> Bool)?
@@ -113,6 +119,7 @@ enum IOSSigningFaultE2E {
     cameraOwners = []; activeOwners = []; primaryOwner = nil; replacementOwner = nil
     runtimeSnapshots = []; finishDeliveryObservations = []
     primaryLateFinishDiscarded = false
+    replayResponseVisible = false; replayResponseClosed = false
     try? FileManager.default.removeItem(at: evidence)
     installReleaseObserver()
     if selected == "background_held_sign_completion" {
@@ -131,7 +138,15 @@ enum IOSSigningFaultE2E {
 
   private static func captureRuntime(_ witness: String) {
     precondition(Thread.isMainThread)
+    appendRuntime(currentRuntime(), witness: witness)
+  }
+
+  private static func currentRuntime() -> IOSAppE2ERuntimeSnapshot {
     guard let value = runtimeSnapshot?() else { preconditionFailure("Missing runtime snapshot") }
+    return value
+  }
+
+  private static func appendRuntime(_ value: IOSAppE2ERuntimeSnapshot, witness: String) {
     runtimeSnapshots.append([
       "witness": witness, "source": "NativeBridge.appE2ERuntimeSnapshot",
       "sharedOwner": value.sharedOwner, "sharedPhase": value.sharedPhase ?? NSNull(),
@@ -147,6 +162,11 @@ enum IOSSigningFaultE2E {
     let request = "com.chainapsis.seal.signing-fault.\(runId).\(nonce).snapshot" as CFString
     CFNotificationCenterAddObserver(
       center, nil, iosSigningFaultSnapshotCallback, request, nil, .deliverImmediately)
+    for action in ["response-visible", "response-closed"] {
+      let name = "com.chainapsis.seal.signing-fault.\(runId).\(nonce).\(action)" as CFString
+      CFNotificationCenterAddObserver(
+        center, nil, iosSigningFaultResponseCallback, name, nil, .deliverImmediately)
+    }
   }
 
   fileprivate static func handleSnapshotRequest() {
@@ -163,11 +183,50 @@ enum IOSSigningFaultE2E {
       } else {
         precondition(authorization == .authorized,
           "Injected-camera signing cases require actual authorized camera access")
+        if selected == "consumed_lease_replay" {
+          precondition(replayResponseVisible && replayResponseClosed,
+            "Replay drain requires visible and closed response observations")
+        }
       }
       captureRuntime("drained")
       CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
         CFNotificationName("com.chainapsis.seal.signing-fault.\(runId).\(nonce).snapshot-written" as CFString),
         nil, nil, true)
+    }
+  }
+
+  fileprivate static func handleResponseObservation(_ name: CFNotificationName?) {
+    guard let name else { return }
+    DispatchQueue.main.async {
+      precondition(selected == "consumed_lease_replay")
+      let prefix = "com.chainapsis.seal.signing-fault.\(runId).\(nonce)."
+      let raw = name.rawValue as String
+      precondition(raw.hasPrefix(prefix))
+      let action = String(raw.dropFirst(prefix.count))
+      let value = currentRuntime()
+      if action == "response-visible" {
+        precondition(!replayResponseVisible && !replayResponseClosed
+          && value.sharedOwner && value.sharedPhase == "responded"
+          && value.responseLeaseRetained && value.framesRetained
+          && !value.cleanupFault && !value.cameraOwner && !value.vaultBusy)
+        appendRuntime(value, witness: "responseVisible")
+        replayResponseVisible = true
+        record("firstResponseVisible")
+      } else if action == "response-closed" {
+        precondition(replayResponseVisible && !replayResponseClosed
+          && !value.sharedOwner && value.sharedPhase == nil
+          && !value.responseLeaseRetained && !value.framesRetained
+          && !value.cleanupFault && !value.cameraOwner && !value.vaultBusy)
+        appendRuntime(value, witness: "responseClosed")
+        replayResponseClosed = true
+        terminal = "response_acknowledged"
+        exactUiStrings = ["Review send", "Show to Vizor"]
+        record("firstResponseDisplayedAndClosed")
+      } else {
+        preconditionFailure("Unexpected replay response observation")
+      }
+      CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+        CFNotificationName("\(prefix)\(action)-written" as CFString), nil, nil, true)
     }
   }
 
@@ -264,12 +323,7 @@ enum IOSSigningFaultE2E {
         custodyMarkerDeleted = true
         record("custodyKeyMarkerDeleted")
       }
-    case "response":
-      if selected == "consumed_lease_replay" {
-        terminal = "response_acknowledged"
-        exactUiStrings = ["Review send", "Show to Vizor"]
-        record("firstResponseDisplayedAndClosed")
-      }
+    case "response": break
     case "error":
       captureRuntime("retiring")
       let code = result["code"] as? String
@@ -455,13 +509,6 @@ enum IOSSigningFaultE2E {
     guard selected == "response_render_rejected", let base = response.baseAddress, response.count > 0 else { return }
     UnsafeMutablePointer(mutating: base).pointee ^= 0xff
     renderFaultsInjected += 1; record("responseConversionFaultInjected")
-  }
-
-  static func responseVisible() {
-    guard selected == "consumed_lease_replay" else { return }
-    terminal = "response_acknowledged"
-    exactUiStrings = ["Review send", "Show to Vizor"]
-    record("firstResponseDisplayedAndClosed")
   }
 
   static func writeEvidence() {

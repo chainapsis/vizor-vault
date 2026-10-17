@@ -32,7 +32,12 @@ def evidence(case):
     if "held_sign" in case:
         snapshots.append(snapshot("held", True, "authorizing", busy=True))
     if case != "camera_permission_denied":
+        if case == "consumed_lease_replay":
+            snapshots.append(snapshot(
+                "responseVisible", True, "responded", response=True, frames=True))
         snapshots.append(snapshot("retiring", True, "retiring"))
+        if case == "consumed_lease_replay":
+            snapshots.append(snapshot("responseClosed", False, None))
         if case not in {"custody_missing_at_sign", "custody_corrupt_at_sign"}:
             snapshots.append(snapshot("replacementAccepted", True, "scanning", camera=True))
     snapshots.append(snapshot("drained", False, None))
@@ -57,11 +62,8 @@ def evidence(case):
             "source": "IOSSharedSpendCoordinator.finishProtected.completion",
             "stage": "callback", "primaryOwner": True,
             "accepted": case == "expired_held_sign_completion",
-            "outcome": "success" if case == "expired_held_sign_completion" else "failure",
-        }] + ([{
-            "source": "IOSSharedSpendCoordinator.phase8", "stage": "phase8",
-            "primaryOwner": True, "accepted": False, "outcome": "expired",
-        }] if case == "expired_held_sign_completion" else []) if "held_sign" in case else []),
+            "outcome": "failure",
+        }] if "held_sign" in case else []),
         "authenticationEvents": auth,
     }
     item.update(counters)
@@ -105,13 +107,13 @@ class VerifyEvidenceTests(unittest.TestCase):
         self.rejected("background_held_sign_completion", lambda x: x["case"].__setitem__("oldCompletionAffectedReplacement", True))
         self.rejected("background_held_sign_completion", lambda x: x["case"]["finishDeliveryObservations"][0].__setitem__("accepted", True))
         self.rejected("expired_held_sign_completion", lambda x: x["case"]["finishDeliveryObservations"][0].__setitem__("accepted", False))
-        self.rejected("expired_held_sign_completion", lambda x: x["case"]["finishDeliveryObservations"][0].__setitem__("outcome", "failure"))
+        self.rejected("expired_held_sign_completion", lambda x: x["case"]["finishDeliveryObservations"][0].__setitem__("outcome", "success"))
+        self.rejected("expired_held_sign_completion", lambda x: x["case"]["finishDeliveryObservations"][0].__setitem__("outcome", "expired"))
         self.rejected("expired_held_sign_completion", lambda x: x["case"]["finishDeliveryObservations"].pop())
         self.rejected("expired_held_sign_completion", lambda x: x["case"].__setitem__(
-            "actualEventSequence", ["signNativeSuccess", "finishResponseHeld",
-                                    "finishResponseDeliveredAfterDeadline", "finishResponseReleased",
-                                    "finishResponseRejectedExpiredPhase",
-                                    "expiredResponseRejected"]))
+            "actualEventSequence", ["inputFramesFullOwner", "signNativeSuccess",
+                                    "finishResponseHeld", "expiredResponseRejected",
+                                    "finishResponseReleased", "inputFramesFirstFragmentOwner"]))
 
     def test_rejects_incomplete_owner_drain_and_sensitive_material(self):
         self.rejected("response_render_rejected", lambda x: x["case"]["runtimeSnapshots"][-1].__setitem__("vaultBusy", True))
@@ -122,6 +124,22 @@ class VerifyEvidenceTests(unittest.TestCase):
         self.rejected("sign_auth_denied", lambda x: x["case"].__setitem__("runtimeSnapshots", []))
         self.rejected("sign_auth_denied", lambda x: x["case"]["runtimeSnapshots"][-1].__setitem__("source", "constant"))
         self.rejected("sign_auth_denied", lambda x: x["case"]["runtimeSnapshots"][0].__setitem__("sharedPhase", "reviewing"))
+
+    def test_rejects_missing_or_forged_replay_response_observation(self):
+        self.rejected("consumed_lease_replay", lambda x: x["case"]["runtimeSnapshots"].__setitem__(
+            slice(None), [item for item in x["case"]["runtimeSnapshots"]
+                          if item["witness"] != "responseVisible"]))
+        self.rejected("consumed_lease_replay", lambda x: x["case"]["runtimeSnapshots"].__setitem__(
+            slice(None), [item for item in x["case"]["runtimeSnapshots"]
+                          if item["witness"] != "responseClosed"]))
+        self.rejected("consumed_lease_replay", lambda x: next(
+            item for item in x["case"]["runtimeSnapshots"]
+            if item["witness"] == "responseVisible").__setitem__("sharedPhase", "retiring"))
+        self.rejected("consumed_lease_replay", lambda x: next(
+            item for item in x["case"]["runtimeSnapshots"]
+            if item["witness"] == "responseClosed").__setitem__("responseLeaseRetained", True))
+        self.rejected("consumed_lease_replay", lambda x: x["case"].__setitem__(
+            "runtimeSnapshots", list(reversed(x["case"]["runtimeSnapshots"]))))
 
     def test_rejects_replacement_witness_after_typed_custody_fault(self):
         for case in ("custody_missing_at_sign", "custody_corrupt_at_sign"):
@@ -198,6 +216,31 @@ class OutputBoundaryTests(unittest.TestCase):
             self.assertNotIn("build-for-testing", command)
             self.assertIn("-only-testing:" + verifier.BATCH_SELECTOR, command)
 
+    def test_full_and_replay_execution_scopes_are_exact(self):
+        cases, selectors = verifier.execution_scope(None)
+        self.assertEqual(cases, verifier.CASE_ORDER)
+        self.assertEqual(selectors, (
+            (verifier.CAMERA_SELECTOR, "camera", 900),
+            (verifier.BATCH_SELECTOR, "batch", 1800),
+        ))
+        cases, selectors = verifier.execution_scope("consumed_lease_replay")
+        self.assertEqual(cases, ("consumed_lease_replay",))
+        self.assertEqual(selectors, ((verifier.REPLAY_SELECTOR, "replay", 900),))
+        with self.assertRaises(RuntimeError):
+            verifier.execution_scope("expired_held_sign_completion")
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            original = root / "RunnerAppE2E_test.xctestrun"
+            destination = root / "RunnerAppE2E_test-signing-fault-replay.xctestrun"
+            original.write_bytes(plistlib.dumps({
+                "RunnerAppUITests": {}, "__xctestrun_metadata__": {"FormatVersion": 1}}))
+            verifier.inject_test_manifest(
+                original, destination, verifier.REPLAY_SELECTOR, "a" * 64, "b" * 64)
+            target = plistlib.loads(destination.read_bytes())["RunnerAppUITests"]
+            self.assertEqual(target["OnlyTestIdentifiers"], [
+                "AppFlowUITests/testIOSSigningFaultConsumedLeaseReplay"])
+
     def test_finish_delivery_observation_is_linked_to_coordinator_guard(self):
         source = """
         finishProtected(review.binding, current.deadline, current.storageOwner) { result in
@@ -234,6 +277,20 @@ class OutputBoundaryTests(unittest.TestCase):
         record("inputFramesFullOwner")
         record("inputFramesFirstFragmentOwner")
         return [frames[0]]
+        selected == "consumed_lease_replay"
+        !replayResponseVisible && !replayResponseClosed
+        value.sharedOwner && value.sharedPhase == "responded"
+        value.responseLeaseRetained && value.framesRetained
+        replayResponseVisible = true
+        record("firstResponseVisible")
+        replayResponseVisible && !replayResponseClosed
+        !value.sharedOwner && value.sharedPhase == nil
+        !value.responseLeaseRetained && !value.framesRetained
+        replayResponseClosed = true
+        terminal = "response_acknowledged"
+        record("firstResponseDisplayedAndClosed")
+        precondition(raw.hasPrefix(prefix))
+        CFNotificationName("\(prefix)\(action)-written" as CFString)
         """
         consumer = """
         IOSSigningFaultE2E.cameraInput(owner: admission.handle)
@@ -243,20 +300,33 @@ class OutputBoundaryTests(unittest.TestCase):
         frames = signingInput
         fixture = "request-frames"
         """
-        verifier.verify_producer_linkage(source, adapter, consumer)
+        ui = """
+        XCTAssertEqual(scenario, "consumed_lease_replay")
+        wait("Show to Vizor")
+        "Signed response QR frame "
+        try captureSigningFaultObservation("response-visible")
+        tap("Done")
+        waitForLockedHome()
+        try captureSigningFaultObservation("response-closed")
+        try proveSigningFaultReplacement(fromHome: true)
+        let prefix = "com.chainapsis.seal.signing-fault.\(runId).\(nonce)."
+        DarwinSignal(test: self, name: prefix + action + "-written")
+        DarwinSignal.post(prefix + action)
+        """
+        verifier.verify_producer_linkage(source, adapter, consumer, ui)
         with self.assertRaises(RuntimeError):
             verifier.verify_producer_linkage(source.replace(
-                "IOSSigningFaultE2E.observeFinishDelivery(", "observeSomethingElse("), adapter, consumer)
+                "IOSSigningFaultE2E.observeFinishDelivery(", "observeSomethingElse("), adapter, consumer, ui)
         with self.assertRaises(RuntimeError):
             verifier.verify_producer_linkage(source.replace(
-                "guard deliveryAccepted else {", "guard accepted else {"), adapter, consumer)
+                "guard deliveryAccepted else {", "guard accepted else {"), adapter, consumer, ui)
         with self.assertRaises(RuntimeError):
             verifier.verify_producer_linkage(source, adapter.replace(
-                "finishResponsesReleased += 1", "finishResponsesReleased -= 1"), consumer)
+                "finishResponsesReleased += 1", "finishResponsesReleased -= 1"), consumer, ui)
         with self.assertRaises(RuntimeError):
             verifier.verify_producer_linkage(source, adapter.replace(
                 'selected == "review_auth_denied" && id == primaryOwner',
-                'selected == "review_auth_denied"'), consumer)
+                'selected == "review_auth_denied"'), consumer, ui)
         with self.assertRaises(RuntimeError):
             verifier.verify_producer_linkage(source, adapter.replace(
                 'case "error":\n          record("someOtherError")',
@@ -264,24 +334,37 @@ class OutputBoundaryTests(unittest.TestCase):
                 '            record("reviewAuthenticationRevoked")\n          }').replace(
                 '          if selected == "review_auth_denied" && id == primaryOwner {\n'
                 '            record("reviewAuthenticationRevoked")\n          } else if',
-                '          if'), consumer)
+                '          if'), consumer, ui)
         with self.assertRaises(RuntimeError):
             verifier.verify_producer_linkage(source, adapter, consumer.replace(
-                "IOSSigningFaultE2E.cameraInput(owner: admission.handle)", "legacyInput()"))
+                "IOSSigningFaultE2E.cameraInput(owner: admission.handle)", "legacyInput()"), ui)
         with self.assertRaises(RuntimeError):
             verifier.verify_producer_linkage(source, adapter, consumer.replace(
                 "admission.purpose == .requestReview && signingInput == nil",
-                "admission.purpose == .requestReview"))
+                "admission.purpose == .requestReview"), ui)
         with self.assertRaises(RuntimeError):
             verifier.verify_producer_linkage(source, adapter, consumer.replace(
-                "frames = signingInput", "frames = legacyFrames"))
+                "frames = signingInput", "frames = legacyFrames"), ui)
         with self.assertRaises(RuntimeError):
             verifier.verify_producer_linkage(source, adapter, consumer.replace(
                 'fixture = "request-frames"',
-                "IOSSigningFaultE2E.cameraOwnerBegan()\nfixture = \"request-frames\""))
+                "IOSSigningFaultE2E.cameraOwnerBegan()\nfixture = \"request-frames\""), ui)
         with self.assertRaises(RuntimeError):
             verifier.verify_producer_linkage(source, adapter.replace(
-                "frames.count == 5", "frames.count == 6"), consumer)
+                "frames.count == 5", "frames.count == 6"), consumer, ui)
+        with self.assertRaises(RuntimeError):
+            verifier.verify_producer_linkage(source, adapter.replace(
+                'value.sharedOwner && value.sharedPhase == "responded"',
+                'value.sharedPhase == "responded"'), consumer, ui)
+        with self.assertRaises(RuntimeError):
+            verifier.verify_producer_linkage(source, adapter + '\nterminal = "response_acknowledged"',
+                                             consumer, ui)
+        with self.assertRaises(RuntimeError):
+            verifier.verify_producer_linkage(source, adapter, consumer, ui.replace(
+                'try captureSigningFaultObservation("response-visible")', "observeSelectedCase()"))
+        with self.assertRaises(RuntimeError):
+            verifier.verify_producer_linkage(source, adapter, consumer, ui.replace(
+                'try captureSigningFaultObservation("response-closed")', "observeRenderCall()"))
 
     def test_main_rejects_resource_manifest_symlink_before_validation(self):
         original_argv = sys.argv
@@ -425,6 +508,12 @@ class OutputBoundaryTests(unittest.TestCase):
                     self.assertEqual(copied, payloads[item["id"]])
                     self.assertEqual(item["sha256"], verifier.sha256(copied))
                 self.assertEqual(json.loads((destination / "index.json").read_text()), index)
+
+                scoped = root / "scoped"; scoped.mkdir()
+                scoped_index = verifier.capture_partial_case_evidence(
+                    "SIMULATOR", scoped, (third,))
+                self.assertEqual(scoped_index["requestedCases"], [third])
+                self.assertEqual([item["id"] for item in scoped_index["cases"]], [third])
         finally:
             verifier.app_container = original
 

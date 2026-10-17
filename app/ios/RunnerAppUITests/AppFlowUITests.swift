@@ -64,6 +64,9 @@ final class AppFlowUITests: XCTestCase {
     if name.contains("testIOSSigningFaultCameraPermissionDenied") {
       return "camera_permission_denied"
     }
+    if name.contains("testIOSSigningFaultConsumedLeaseReplay") {
+      return "consumed_lease_replay"
+    }
     return nil
   }
   private var isIOSSigningFaultBatch: Bool { name.contains("testIOSSigningFaultBatch") }
@@ -597,6 +600,11 @@ final class AppFlowUITests: XCTestCase {
     }
   }
 
+  func testIOSSigningFaultConsumedLeaseReplay() throws {
+    XCTAssertEqual(iosSigningFaultCase, "consumed_lease_replay")
+    try runIOSSigningFault("consumed_lease_replay")
+  }
+
   private func runIOSSigningFault(_ scenario: String) throws {
     let runId = try XCTUnwrap(ProcessInfo.processInfo.environment["SEAL_IOS_SIGNING_FAULT_RUN_ID"])
     let baseNonce = try XCTUnwrap(ProcessInfo.processInfo.environment["SEAL_IOS_SIGNING_FAULT_NONCE"])
@@ -673,8 +681,13 @@ final class AppFlowUITests: XCTestCase {
     }
     XCTAssertEqual(scenario, "consumed_lease_replay")
     wait("Show to Vizor")
+    let responseQr = app.images
+      .matching(NSPredicate(format: "label BEGINSWITH %@", "Signed response QR frame ")).firstMatch
+    XCTAssertTrue(responseQr.waitForExistence(timeout: 15))
+    try captureSigningFaultObservation("response-visible")
     tap("Done")
     waitForLockedHome()
+    try captureSigningFaultObservation("response-closed")
     try proveSigningFaultReplacement(fromHome: true)
   }
 
@@ -687,11 +700,15 @@ final class AppFlowUITests: XCTestCase {
   }
 
   private func captureSigningFaultDrain() throws {
+    try captureSigningFaultObservation("snapshot")
+  }
+
+  private func captureSigningFaultObservation(_ action: String) throws {
     let runId = try XCTUnwrap(app.launchEnvironment["SEAL_IOS_SIGNING_FAULT_RUN_ID"])
     let nonce = try XCTUnwrap(app.launchEnvironment["SEAL_IOS_SIGNING_FAULT_NONCE"])
     let prefix = "com.chainapsis.seal.signing-fault.\(runId).\(nonce)."
-    let written = DarwinSignal(test: self, name: prefix + "snapshot-written")
-    DarwinSignal.post(prefix + "snapshot")
+    let written = DarwinSignal(test: self, name: prefix + action + "-written")
+    DarwinSignal.post(prefix + action)
     wait(for: [written.expectation], timeout: 10)
   }
 

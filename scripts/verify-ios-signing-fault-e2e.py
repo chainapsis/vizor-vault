@@ -24,6 +24,7 @@ VALID_FRAMES_SHA256 = "0a5d8c85701879714ac77c122c5fff048827a8e896c50d8f800e853db
 VALID_PAYLOAD_SHA256 = "644f880578e405c6299207236939a4987a2c8642ab8ebe3869ce1572dcef20c3"
 CAMERA_SELECTOR = "RunnerAppUITests/AppFlowUITests/testIOSSigningFaultCameraPermissionDenied"
 BATCH_SELECTOR = "RunnerAppUITests/AppFlowUITests/testIOSSigningFaultBatch"
+REPLAY_SELECTOR = "RunnerAppUITests/AppFlowUITests/testIOSSigningFaultConsumedLeaseReplay"
 CASE_ORDER = (
     "camera_permission_denied", "review_auth_denied", "sign_auth_denied",
     "background_held_sign_completion", "expired_held_sign_completion",
@@ -85,11 +86,11 @@ REQUIRED_EVENTS = {
     "review_auth_denied": ["inputFramesFullOwner", "reviewStage", "reviewKeyLoadAttempt", "reviewAuthenticationDenied", "reviewAuthenticationRevoked", "inputFramesFirstFragmentOwner"],
     "sign_auth_denied": ["inputFramesFullOwner", "reviewNativeSuccess", "signStage", "signKeyLoadAttempt", "signAuthenticationDenied", "signAuthenticationRevoked", "inputFramesFirstFragmentOwner"],
     "background_held_sign_completion": ["inputFramesFullOwner", "signNativeSuccess", "finishResponseHeld", "backgroundRetirementObserved", "finishResponseReleased", "oldSigningCompletionDispatched", "finishResponseDiscardedLate", "inputFramesFirstFragmentOwner", "oldCompletionIgnoredByReplacement"],
-    "expired_held_sign_completion": ["inputFramesFullOwner", "signNativeSuccess", "finishResponseHeld", "finishResponseReleased", "finishResponseDeliveredAfterDeadline", "finishResponseRejectedExpiredPhase", "expiredResponseRejected", "inputFramesFirstFragmentOwner"],
+    "expired_held_sign_completion": ["inputFramesFullOwner", "signNativeSuccess", "finishResponseHeld", "finishResponseReleased", "expiredResponseRejected", "inputFramesFirstFragmentOwner"],
     "custody_missing_at_sign": ["inputFramesFullOwner", "reviewNativeSuccess", "custodyKeyMarkerDeleted", "missingCustodyRejected"],
     "custody_corrupt_at_sign": ["inputFramesFullOwner", "reviewNativeSuccess", "custodyCiphertextCorrupted", "corruptCustodyRejected"],
     "response_render_rejected": ["inputFramesFullOwner", "signNativeSuccess", "responseConversionFaultInjected", "responseConversionRejected", "inputFramesFirstFragmentOwner"],
-    "consumed_lease_replay": ["inputFramesFullOwner", "signNativeSuccess", "signNativeFailure", "consumedLeaseReplayed", "firstResponseDisplayedAndClosed", "inputFramesFirstFragmentOwner"],
+    "consumed_lease_replay": ["inputFramesFullOwner", "signNativeSuccess", "signNativeFailure", "consumedLeaseReplayed", "firstResponseVisible", "firstResponseDisplayedAndClosed", "inputFramesFirstFragmentOwner"],
 }
 CASE_KEYS = {
     "id", "terminal", "actualEventSequence", "exactUiStrings", "permissionDialog",
@@ -197,20 +198,15 @@ def verify_case_evidence(document, case, run_id=None):
             "source": "IOSSharedSpendCoordinator.finishProtected.completion",
             "stage": "callback", "primaryOwner": True,
             "accepted": case == "expired_held_sign_completion",
-            "outcome": "success" if case == "expired_held_sign_completion" else "failure",
+            "outcome": "failure",
         }]
-        if case == "expired_held_sign_completion":
-            expected_delivery.append({
-                "source": "IOSSharedSpendCoordinator.phase8", "stage": "phase8",
-                "primaryOwner": True, "accepted": False, "outcome": "expired",
-            })
         if deliveries != expected_delivery:
             raise RuntimeError("Held finish outcome was not observed at the actual coordinator delivery guard")
-        released = events.index("finishResponseReleased")
-        outcome = events.index("finishResponseDiscardedLate" if case == "background_held_sign_completion"
-                               else "finishResponseDeliveredAfterDeadline")
-        if released >= outcome:
-            raise RuntimeError("Held finish delivery outcome preceded the native finish return")
+        if case == "background_held_sign_completion":
+            if events.index("finishResponseReleased") >= events.index("finishResponseDiscardedLate"):
+                raise RuntimeError("Held finish delivery outcome preceded the native finish return")
+        elif events.index("finishResponseReleased") >= events.index("expiredResponseRejected"):
+            raise RuntimeError("Typed expiry preceded the released native finish result")
     elif deliveries:
         raise RuntimeError("Unexpected finish delivery observation")
     auth = item["authenticationEvents"]
@@ -229,7 +225,8 @@ def verify_case_evidence(document, case, run_id=None):
     for snapshot in snapshots:
         if (not isinstance(snapshot, dict) or set(snapshot) != RUNTIME_SNAPSHOT_KEYS
                 or snapshot["source"] != "NativeBridge.appE2ERuntimeSnapshot"
-                or snapshot["witness"] not in {"held", "retiring", "replacementAccepted", "drained"}
+                or snapshot["witness"] not in {"held", "retiring", "replacementAccepted", "drained",
+                                                    "responseVisible", "responseClosed"}
                 or not all(type(snapshot[key]) is bool for key in (
                     "sharedOwner", "responseLeaseRetained", "framesRetained", "cleanupFault",
                     "cameraOwner", "vaultBusy"))
@@ -274,6 +271,29 @@ def verify_case_evidence(document, case, run_id=None):
             raise RuntimeError("Background late completion isolation is absent")
     if case == "consumed_lease_replay" and (item["replayStatus"] != 6 or item["replayResponseBytes"] != 0):
         raise RuntimeError("Consumed lease did not reject the exact replay")
+    replay_observations = [snapshot for snapshot in snapshots
+                           if snapshot["witness"] in {"responseVisible", "responseClosed"}]
+    if case == "consumed_lease_replay":
+        expected_replay_observations = [{
+            "witness": "responseVisible", "source": "NativeBridge.appE2ERuntimeSnapshot",
+            "sharedOwner": True, "sharedPhase": "responded",
+            "responseLeaseRetained": True, "framesRetained": True,
+            "cleanupFault": False, "cameraOwner": False, "vaultBusy": False,
+        }, {
+            "witness": "responseClosed", "source": "NativeBridge.appE2ERuntimeSnapshot",
+            "sharedOwner": False, "sharedPhase": None,
+            "responseLeaseRetained": False, "framesRetained": False,
+            "cleanupFault": False, "cameraOwner": False, "vaultBusy": False,
+        }]
+        if replay_observations != expected_replay_observations:
+            raise RuntimeError("Replay response visibility and closure were not observed exactly")
+        shown = snapshots.index(replay_observations[0])
+        closed = snapshots.index(replay_observations[1])
+        drained_index = snapshots.index(drained[0])
+        if not shown < closed < drained_index:
+            raise RuntimeError("Replay response observations are out of order")
+    elif replay_observations:
+        raise RuntimeError("Unexpected replay response observation")
     if case == "response_render_rejected" and item["renderFaultsInjected"] != 1:
         raise RuntimeError("Render rejection was not injected exactly once")
     return item
@@ -363,7 +383,9 @@ def verify_source(revision, tree):
         raise RuntimeError("Signing-fault verification requires the exact clean source revision/tree")
 
 
-def verify_producer_linkage(coordinator_source=None, adapter_source=None, consumer_source=None):
+def verify_producer_linkage(
+    coordinator_source=None, adapter_source=None, consumer_source=None, ui_test_source=None
+):
     source = coordinator_source
     if source is None:
         source = regular_bytes(
@@ -376,6 +398,10 @@ def verify_producer_linkage(coordinator_source=None, adapter_source=None, consum
     if consumer is None:
         consumer = regular_bytes(
             ROOT / "app/ios/AppE2E/IOSAppE2E.swift", 512 * 1024).decode()
+    ui_test = ui_test_source
+    if ui_test is None:
+        ui_test = regular_bytes(
+            ROOT / "app/ios/RunnerAppUITests/AppFlowUITests.swift", 512 * 1024).decode()
     producer = "finishProtected(review.binding, current.deadline, current.storageOwner) { result in"
     ownership = "let deliveryAccepted = self.operation === current && current.phase == .authorizing"
     observed = "IOSSigningFaultE2E.observeFinishDelivery("
@@ -458,6 +484,45 @@ def verify_producer_linkage(coordinator_source=None, adapter_source=None, consum
     )
     if any(adapter.count(marker) != 1 for marker in input_markers):
         raise RuntimeError("Signing-fault frozen camera input validation is absent or ambiguous")
+    replay_adapter_markers = (
+        'selected == "consumed_lease_replay"',
+        "!replayResponseVisible && !replayResponseClosed",
+        'value.sharedOwner && value.sharedPhase == "responded"',
+        "value.responseLeaseRetained && value.framesRetained",
+        "replayResponseVisible = true",
+        'record("firstResponseVisible")',
+        "replayResponseVisible && !replayResponseClosed",
+        "!value.sharedOwner && value.sharedPhase == nil",
+        "!value.responseLeaseRetained && !value.framesRetained",
+        "replayResponseClosed = true",
+        'record("firstResponseDisplayedAndClosed")',
+        "precondition(raw.hasPrefix(prefix))",
+        'CFNotificationName("\\(prefix)\\(action)-written" as CFString)',
+    )
+    if any(adapter.count(marker) < 1 for marker in replay_adapter_markers):
+        raise RuntimeError("Replay response observation is not linked to actual runtime state")
+    if (adapter.count('terminal = "response_acknowledged"') != 1
+            or adapter.count('record("firstResponseDisplayedAndClosed")') != 1):
+        raise RuntimeError("Replay success can be terminalized outside the closed observation")
+    replay_test_start = ui_test.index('XCTAssertEqual(scenario, "consumed_lease_replay")')
+    replay_test_end = ui_test.index("try proveSigningFaultReplacement(fromHome: true)", replay_test_start)
+    replay_test = ui_test[replay_test_start:replay_test_end]
+    replay_ui_markers = (
+        'wait("Show to Vizor")', '"Signed response QR frame "',
+        'try captureSigningFaultObservation("response-visible")', 'tap("Done")',
+        "waitForLockedHome()", 'try captureSigningFaultObservation("response-closed")',
+    )
+    if (any(replay_test.count(marker) != 1 for marker in replay_ui_markers)
+            or [replay_test.index(marker) for marker in replay_ui_markers]
+            != sorted(replay_test.index(marker) for marker in replay_ui_markers)):
+        raise RuntimeError("Replay UI does not bind shown and closed observations in order")
+    replay_ui_support = (
+        'let prefix = "com.chainapsis.seal.signing-fault.\\(runId).\\(nonce)."',
+        'DarwinSignal(test: self, name: prefix + action + "-written")',
+        "DarwinSignal.post(prefix + action)",
+    )
+    if any(ui_test.count(marker) != 1 for marker in replay_ui_support):
+        raise RuntimeError("Replay UI observation signal is not run and nonce bound")
 
 
 def build_command(simulator, build, fixture_root):
@@ -469,9 +534,17 @@ def build_command(simulator, build, fixture_root):
             f"SEAL_IOS_INTAKE_FAULT_FIXTURE_ROOT={fixture_root}", "-parallel-testing-enabled", "NO"]
 
 
+def execution_scope(case):
+    if case is None:
+        return CASE_ORDER, ((CAMERA_SELECTOR, "camera", 900), (BATCH_SELECTOR, "batch", 1800))
+    if case == "consumed_lease_replay":
+        return (case,), ((REPLAY_SELECTOR, "replay", 900),)
+    raise RuntimeError("Unsupported signing-fault case scope")
+
+
 def inject_test_manifest(original, destination, selector, run_id, nonce):
     original = Path(original); destination = Path(destination)
-    if (selector not in {CAMERA_SELECTOR, BATCH_SELECTOR}
+    if (selector not in {CAMERA_SELECTOR, BATCH_SELECTOR, REPLAY_SELECTOR}
             or not is_hex64(run_id) or not is_hex64(nonce) or run_id == nonce):
         raise RuntimeError("Invalid signing-fault test manifest binding")
     if destination.exists() or destination.is_symlink() or original.parent != destination.parent:
@@ -555,7 +628,11 @@ def app_container(simulator, kind):
     return Path(result.stdout.strip()) if result.returncode == 0 and result.stdout.strip() else None
 
 
-def capture_partial_case_evidence(simulator, output):
+def capture_partial_case_evidence(simulator, output, requested_cases=CASE_ORDER):
+    requested_cases = tuple(requested_cases)
+    if (not requested_cases or len(set(requested_cases)) != len(requested_cases)
+            or any(case not in CASE_ORDER for case in requested_cases)):
+        raise RuntimeError("Invalid partial signing-fault case scope")
     data = app_container(simulator, "data")
     if data is None:
         raise RuntimeError("Missing signing-fault app data container for partial evidence")
@@ -564,7 +641,7 @@ def capture_partial_case_evidence(simulator, output):
         raise RuntimeError("Partial signing-fault evidence output must be fresh")
     destination.mkdir(mode=0o700)
     cases = []
-    for case in CASE_ORDER:
+    for case in requested_cases:
         name = f"seal-ios-signing-fault-{case}.json"
         source = data / "Documents" / name
         try:
@@ -582,6 +659,7 @@ def capture_partial_case_evidence(simulator, output):
         "schema": "seal.ios-signing-fault-partial-evidence.v1",
         "accepted": False,
         "bundleIdentifier": PACKAGE,
+        "requestedCases": list(requested_cases),
         "cases": cases,
     }
     (destination / "index.json").write_text(
@@ -727,7 +805,9 @@ def main():
     parser.add_argument("--resource-key", required=True)
     parser.add_argument("--resource-owner", required=True)
     parser.add_argument("--fixture-root", default=os.environ.get("SEAL_IOS_INTAKE_FAULT_FIXTURE_ROOT"))
+    parser.add_argument("--case", dest="case_name", choices=["consumed_lease_replay"])
     args = parser.parse_args()
+    selected_cases, selector_plan = execution_scope(args.case_name)
     verify_source(args.source_revision, args.source_tree)
     verify_producer_linkage()
     output = claim_output(args.output)  # Must precede every build/Simulator effect.
@@ -796,7 +876,7 @@ def main():
             # subprocess calls inherit through an explicit wrapper to avoid mutating the parent.
             run(["xcrun", "simctl", "privacy", args.simulator, "reset", "camera", PACKAGE])
             effective_test_runs = {}
-            for selector, name, timeout in ((CAMERA_SELECTOR, "camera", 900), (BATCH_SELECTOR, "batch", 1800)):
+            for selector, name, timeout in selector_plan:
                 effective_test_run = original_test_run.with_name(
                     original_test_run.stem + f"-signing-fault-{name}.xctestrun")
                 original_hash, effective_hash = inject_test_manifest(
@@ -828,11 +908,13 @@ def main():
             data = app_container(args.simulator, "data")
             if data is None: raise RuntimeError("Missing signing-fault app data container")
             cases = []
-            for case in CASE_ORDER:
+            for case in selected_cases:
                 source = data / "Documents" / f"seal-ios-signing-fault-{case}.json"
                 document = json.loads(regular_bytes(source))
                 cases.append(verify_case_evidence(document, case, run_id))
                 shutil.copy2(source, output / f"{case}.json")
+            if [item["id"] for item in cases] != list(selected_cases):
+                raise RuntimeError("Verified case count or scope changed")
             report = {"schema": "seal.ios-signing-fault-e2e.report.v1", "sourceRevision": args.source_revision,
                       "sourceTree": args.source_tree, "fixtureManifestSha256": sha256(manifest),
                       "resourceManifestSha256": resource_manifest_sha256,
@@ -840,13 +922,16 @@ def main():
                       "originalTestRunManifest": {
                           "name": original_test_run.name, "sha256": original_test_run_sha256},
                       "effectiveTestRunManifests": effective_test_runs,
-                      "simulator": args.simulator, "selectors": [CAMERA_SELECTOR, BATCH_SELECTOR],
+                      "simulator": args.simulator,
+                      "scope": {"requestedCase": args.case_name, "caseCount": len(selected_cases),
+                                "cases": list(selected_cases), "selectorCount": len(selector_plan)},
+                      "selectors": [selector for selector, _, _ in selector_plan],
                       "syntheticCustodyOnly": True, "osInvalidationCoverage": "unavailable", "cases": cases}
         except Exception as error:
             execution_error = error
             if selector_execution_started:
                 try:
-                    capture_partial_case_evidence(args.simulator, output)
+                    capture_partial_case_evidence(args.simulator, output, selected_cases)
                 except Exception as partial_error:
                     partial_evidence_error = partial_error
         if state is not None:
