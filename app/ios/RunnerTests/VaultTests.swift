@@ -606,7 +606,7 @@ final class VaultTests: XCTestCase {
       let title = descendants.compactMap { $0 as? UILabel }
         .first { $0.text == "Remove wallet from this phone" }
       let acknowledgment = descendants.compactMap { $0 as? UIButton }
-        .first { $0.currentTitle == "I have a recovery copy or have verified that my funds moved" }!
+        .first { $0.configuration?.title == "I have a recovery copy or have verified that my funds moved" }!
       let remove = descendants.compactMap { $0 as? UIButton }.first { $0.currentTitle == "Remove wallet" }!
       let keep = descendants.compactMap { $0 as? UIButton }.first { $0.currentTitle == "Keep wallet" }!
       XCTAssertTrue(title?.accessibilityTraits.contains(.header) == true)
@@ -622,19 +622,48 @@ final class VaultTests: XCTestCase {
       assertBorders(.light); assertBorders(.dark); assertBorders(.light)
       acknowledgment.sendActions(for: .touchUpInside)
       XCTAssertTrue(remove.isEnabled)
+      func assertAcknowledgmentRendering(enabled: Bool) {
+        controller.view.setNeedsLayout(); controller.view.layoutIfNeeded()
+        let ink = enabled ? IOSRecoveryStyle.heading : IOSRecoveryStyle.secondary
+        XCTAssertEqual(acknowledgment.titleLabel?.textColor.resolvedColor(with: controller.traitCollection),
+          ink.resolvedColor(with: controller.traitCollection))
+        XCTAssertLessThanOrEqual(acknowledgment.imageView?.bounds.width ?? .infinity, 32)
+        XCTAssertLessThanOrEqual(acknowledgment.imageView?.bounds.height ?? .infinity, 32)
+        XCTAssertEqual(acknowledgment.configuration?.background.backgroundColor?.cgColor.alpha, 0)
+        XCTAssertEqual(acknowledgment.titleLabel?.backgroundColor?.cgColor.alpha ?? 0, 0)
+      }
+      func capture(_ style: UIUserInterfaceStyle, _ name: String, enabled: Bool) {
+        controller.overrideUserInterfaceStyle = style
+        assertAcknowledgmentRendering(enabled: enabled)
+        let image = UIGraphicsImageRenderer(bounds: controller.view.bounds).image { _ in
+          controller.view.drawHierarchy(in: controller.view.bounds, afterScreenUpdates: true)
+        }
+        let attachment = XCTAttachment(image: image)
+        attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
+      }
+      capture(.light, "native-retirement-selected-idle-light.png", enabled: true)
+      capture(.dark, "native-retirement-selected-idle-dark.png", enabled: true)
+      controller.overrideUserInterfaceStyle = .light
       remove.sendActions(for: .touchUpInside)
       XCTAssertFalse(acknowledgment.isEnabled); XCTAssertFalse(remove.isEnabled); XCTAssertFalse(keep.isEnabled)
     }
     wait(for: [confirmed, focused], timeout: 8)
     onMain {
-      let status = NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? UILabel }
+      let descendants = NativeRecoveryTestUI.descendants(controller.view)
+      let status = descendants.compactMap { $0 as? UILabel }
         .first { $0.text == "Finishing on this phone…" }!
+      let acknowledgment = descendants.compactMap { $0 as? UIButton }
+        .first { $0.configuration?.title == "I have a recovery copy or have verified that my funds moved" }!
       XCTAssertEqual(focusCount, 1)
       XCTAssertTrue(status.isDescendant(of: controller.view))
       for (style, name) in [(UIUserInterfaceStyle.light, "native-retirement-busy-light.png"),
                             (.dark, "native-retirement-busy-dark.png")] {
         controller.overrideUserInterfaceStyle = style
         controller.view.setNeedsLayout(); controller.view.layoutIfNeeded()
+        XCTAssertEqual(acknowledgment.titleLabel?.textColor.resolvedColor(with: controller.traitCollection),
+          IOSRecoveryStyle.secondary.resolvedColor(with: controller.traitCollection))
+        XCTAssertLessThanOrEqual(acknowledgment.imageView?.bounds.width ?? .infinity, 32)
+        XCTAssertLessThanOrEqual(acknowledgment.imageView?.bounds.height ?? .infinity, 32)
         let image = UIGraphicsImageRenderer(bounds: controller.view.bounds).image { _ in
           controller.view.drawHierarchy(in: controller.view.bounds, afterScreenUpdates: true)
         }
@@ -648,6 +677,60 @@ final class VaultTests: XCTestCase {
     wait(for: [dismissed, duplicate], timeout: 0.4)
     onMain {
       XCTAssertEqual(focusCount, 1)
+      window.isHidden = true; window.rootViewController = nil; previous?.makeKey()
+    }
+  }
+
+  func testRetirementAcknowledgmentReflowsAtAccessibilityXXXLWithoutStretchingItsIcon() throws {
+    try IOSRecoveryStyle.registerFonts()
+    var window: UIWindow!, previous: UIWindow?, host: UIViewController!, controller: IOSRetirementViewController!
+    var largeFont: CGFloat = 0, largeHeight: CGFloat = 0
+    onMain {
+      let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        .first { $0.activationState == .foregroundActive }!
+      previous = scene.windows.first { $0.isKeyWindow }
+      window = UIWindow(windowScene: scene)
+      host = UIViewController(); window.rootViewController = host; window.makeKeyAndVisible()
+      controller = IOSRetirementViewController()
+      host.addChild(controller); host.view.addSubview(controller.view)
+      controller.view.frame = CGRect(x: 0, y: 0, width: 320, height: 1800)
+      controller.didMove(toParent: host)
+
+      func apply(_ category: UIContentSizeCategory) -> UIButton {
+        host.setOverrideTraitCollection(UITraitCollection(traitsFrom: [
+          UITraitCollection(preferredContentSizeCategory: category),
+          UITraitCollection(userInterfaceStyle: .light),
+        ]), forChild: controller)
+        controller.view.setNeedsLayout(); controller.view.layoutIfNeeded()
+        let button = NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? UIButton }
+          .first { $0.configuration?.title == "I have a recovery copy or have verified that my funds moved" }!
+        button.isSelected = true; button.updateConfiguration()
+        controller.view.setNeedsLayout(); controller.view.layoutIfNeeded()
+        return button
+      }
+
+      let large = apply(.large)
+      largeFont = large.titleLabel!.font.pointSize; largeHeight = large.bounds.height
+      let accessibility = apply(.accessibilityExtraExtraExtraLarge)
+      XCTAssertGreaterThan(accessibility.titleLabel!.font.pointSize, largeFont)
+      XCTAssertGreaterThan(accessibility.bounds.height, largeHeight)
+      XCTAssertGreaterThanOrEqual(accessibility.bounds.height, 56)
+      XCTAssertLessThanOrEqual(accessibility.imageView?.bounds.width ?? .infinity, 32)
+      XCTAssertLessThanOrEqual(accessibility.imageView?.bounds.height ?? .infinity, 32)
+      XCTAssertEqual(accessibility.titleLabel?.numberOfLines, 0)
+
+      let captureBounds = CGRect(x: 0, y: 0, width: 320, height: ceil(accessibility.bounds.height + 48))
+      let image = UIGraphicsImageRenderer(bounds: captureBounds).image { context in
+        IOSRecoveryStyle.ground.resolvedColor(with: controller.traitCollection).setFill()
+        context.fill(captureBounds)
+        accessibility.drawHierarchy(in: CGRect(x: 24, y: 24, width: 272,
+          height: accessibility.bounds.height), afterScreenUpdates: true)
+      }
+      let attachment = XCTAttachment(image: image)
+      attachment.name = "native-retirement-selected-accessibility-xxxl-320.png"
+      attachment.lifetime = .keepAlways; add(attachment)
+
+      controller.willMove(toParent: nil); controller.view.removeFromSuperview(); controller.removeFromParent()
       window.isHidden = true; window.rootViewController = nil; previous?.makeKey()
     }
   }

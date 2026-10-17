@@ -74,9 +74,7 @@ final class IOSRetirementViewController: UIViewController {
     addText("This phone will stop signing for this wallet. Keep a recovery copy, or verify that your funds have moved to another wallet, before continuing.")
     addText("If your recovery words may be exposed, move funds to fresh recovery words first. Removal does not make exposed words secret again.")
     addText("Only this phone’s copy is removed. Any other copies are unchanged.", size: 14)
-    configure(acknowledgment, title: "I have a recovery copy or have verified that my funds moved", filled: false)
-    acknowledgment.setImage(UIImage(systemName: "square"), for: .normal)
-    acknowledgment.setImage(UIImage(systemName: "checkmark.square.fill"), for: .selected)
+    configureAcknowledgment()
     acknowledgment.accessibilityValue = "Not checked"
     acknowledgment.addTarget(self, action: #selector(toggleAcknowledgment), for: .touchUpInside)
     configure(primary, title: "Remove wallet", filled: false)
@@ -120,8 +118,15 @@ final class IOSRetirementViewController: UIViewController {
   }
   override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
     super.traitCollectionDidChange(previousTraitCollection)
-    guard previousTraitCollection?.userInterfaceStyle != traitCollection.userInterfaceStyle else { return }
-    refreshBorderColors()
+    let appearanceChanged = previousTraitCollection?.userInterfaceStyle != traitCollection.userInterfaceStyle
+    let contentSizeChanged = previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory
+    if appearanceChanged {
+      refreshBorderColors()
+    }
+    if appearanceChanged || contentSizeChanged {
+      refreshAcknowledgmentConfiguration()
+      acknowledgment.invalidateIntrinsicContentSize()
+    }
   }
   override func viewWillDisappear(_ animated: Bool) {
     disappearanceStarted = true
@@ -148,6 +153,7 @@ final class IOSRetirementViewController: UIViewController {
     guard !disabled else { return }
     disabled = true
     acknowledgment.isEnabled = false; primary.isEnabled = false; primary.alpha = 0.5; keep.isEnabled = false
+    acknowledgment.updateConfiguration()
     confirm = nil; cancel = nil
     status.text = "Finishing on this phone…"
     postBusyFocus()
@@ -183,6 +189,7 @@ final class IOSRetirementViewController: UIViewController {
   @objc private func toggleAcknowledgment() {
     guard presentationIsCurrent else { cancel?(); return }
     acknowledgment.isSelected.toggle()
+    acknowledgment.updateConfiguration()
     acknowledgment.accessibilityValue = acknowledgment.isSelected ? "Checked" : "Not checked"
     primary.isEnabled = acknowledgment.isSelected
     primary.alpha = primary.isEnabled ? 1 : 0.5
@@ -203,6 +210,48 @@ final class IOSRetirementViewController: UIViewController {
     guard isViewLoaded else { return }
     acknowledgment.layer.borderColor = IOSRecoveryStyle.secondary.resolvedColor(with: traitCollection).cgColor
     primary.layer.borderColor = Self.destructiveBorder.resolvedColor(with: traitCollection).cgColor
+  }
+  private func configureAcknowledgment() {
+    var configuration = UIButton.Configuration.plain()
+    configuration.title = "I have a recovery copy or have verified that my funds moved"
+    configuration.imagePlacement = .leading
+    configuration.imagePadding = 12
+    configuration.background.cornerRadius = 14
+    configuration.background.backgroundColor = .clear
+    configuration.contentInsets = NSDirectionalEdgeInsets(top: 16, leading: 16, bottom: 16, trailing: 16)
+    acknowledgment.configuration = configuration
+    acknowledgment.configurationUpdateHandler = { [weak self] _ in self?.refreshAcknowledgmentConfiguration() }
+    acknowledgment.titleLabel?.adjustsFontForContentSizeCategory = true
+    acknowledgment.titleLabel?.numberOfLines = 0
+    acknowledgment.titleLabel?.textAlignment = .center
+    acknowledgment.layer.cornerRadius = 14
+    acknowledgment.layer.borderWidth = 1
+    acknowledgment.heightAnchor.constraint(greaterThanOrEqualToConstant: 56).isActive = true
+    column.addArrangedSubview(acknowledgment)
+    refreshAcknowledgmentConfiguration()
+  }
+  private func refreshAcknowledgmentConfiguration() {
+    guard var configuration = acknowledgment.configuration else { return }
+    let ink = acknowledgment.isEnabled ? IOSRecoveryStyle.heading : IOSRecoveryStyle.secondary
+    let symbol = acknowledgment.isSelected ? "checkmark.square.fill" : "square"
+    let environment = traitCollection
+    configuration.image = UIImage(systemName: symbol,
+      withConfiguration: UIImage.SymbolConfiguration(pointSize: 20, weight: .medium))
+    configuration.baseForegroundColor = ink
+    configuration.imageColorTransformer = UIConfigurationColorTransformer { _ in ink }
+    configuration.background.backgroundColor = .clear
+    configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+      var result = attributes
+      result.font = IOSRecoveryStyle.font(16, "Medium", compatibleWith: environment)
+      result.foregroundColor = ink
+      return result
+    }
+    acknowledgment.configuration = configuration
+    acknowledgment.backgroundColor = .clear
+    acknowledgment.titleLabel?.invalidateIntrinsicContentSize()
+    acknowledgment.invalidateIntrinsicContentSize()
+    acknowledgment.setNeedsLayout()
+    column.setNeedsLayout()
   }
   private func postBusyFocus() {
     guard !busyFocusScheduled else { return }
