@@ -616,7 +616,13 @@ def main():
         report = None
         try:
             state = snapshot_install(args.simulator, temp)
-            run([*base, "build-for-testing"])
+            build_command_line = [*base, "build-for-testing"]
+            build_result = run(build_command_line, check=False)
+            (output / "build.log").write_text(build_result.stdout + build_result.stderr)
+            if build_result.returncode:
+                raise RuntimeError(
+                    f"Command failed ({build_result.returncode}): "
+                    f"{Path(str(build_command_line[0])).name}\n{build_result.stderr[-2000:]}")
             environment = os.environ.copy()
             environment.update(SEAL_IOS_SIGNING_FAULT_RUN_ID=run_id,
                                SEAL_IOS_SIGNING_FAULT_NONCE=nonce)
