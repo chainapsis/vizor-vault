@@ -44,6 +44,19 @@ internal enum class AppFaultScenario(val wireName: String, val fixtureName: Stri
     }
 }
 
+internal enum class SourcePartBoundaryScenario(val wireName: String, val fixtureName: String) {
+    AT_SOURCE_LIMIT("at_source_limit", "at-source-limit"),
+    OVER_SOURCE_LIMIT("over_source_limit", "over-source-limit"),
+    RECOVERY_REQUEST("recovery_request", "recovery-request");
+
+    companion object {
+        fun parse(value: String?): SourcePartBoundaryScenario? = value?.let { requested ->
+            entries.singleOrNull { it.wireName == requested }
+                ?: error("Unsupported source-part boundary scenario")
+        }
+    }
+}
+
 internal enum class SigningFaultScenario(val wireName: String) {
     CAMERA_PERMISSION_DENIED("camera_permission_denied"),
     REVIEW_AUTH_DENIED("review_auth_denied"),
@@ -433,6 +446,9 @@ class E2EMainActivity : MainActivity() {
     internal val nativeProductionCreates = AtomicInteger()
     internal val creationModeStoreCommits = AtomicInteger()
     internal val appFaultScenario by lazy { AppFaultScenario.parse(intent.getStringExtra("sealAppFaultScenario")) }
+    internal val sourcePartBoundaryScenario by lazy {
+        SourcePartBoundaryScenario.parse(intent.getStringExtra("sealSourcePartBoundaryScenario"))
+    }
     internal val signingFaultScenario by lazy {
         SigningFaultScenario.parse(intent.getStringExtra("sealSigningFaultScenario"))
     }
@@ -453,6 +469,7 @@ class E2EMainActivity : MainActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         appFaultScenario
+        sourcePartBoundaryScenario
         signingFaultScenario
         if (creationMode) creationModeLaunches.incrementAndGet()
         super.onCreate(savedInstanceState)
@@ -732,7 +749,9 @@ class E2EMainActivity : MainActivity() {
     internal val testKeys by lazy {
         E2EVaultKeys(testRoot.resolve("key-marker")) {
             if (signingFaultScenario != null) signingFaultControl.keyLoadAttempt()
-            else if (appFaultScenario != null) appFaultCounters.reviewProtectedReads.incrementAndGet()
+            else if (appFaultScenario != null || sourcePartBoundaryScenario != null) {
+                appFaultCounters.reviewProtectedReads.incrementAndGet()
+            }
         }
     }
     internal var recoveryResult: Result<Unit>? = null
@@ -795,7 +814,9 @@ class E2EMainActivity : MainActivity() {
             override fun verifyAddress(handle: ByteArray, payload: ByteArray, address: ByteArray) = NativeBridge.verifyVaultAddress(handle, payload, address)
             override fun revealPhrase(handle: ByteArray, payload: ByteArray) = NativeBridge.revealVaultPhrase(handle, payload)
             override fun spendReview(handle: ByteArray, payload: ByteBuffer): ByteArray {
-                if (appFaultScenario != null) appFaultCounters.reviewNativeCalls.incrementAndGet()
+                if (appFaultScenario != null || sourcePartBoundaryScenario != null) {
+                    appFaultCounters.reviewNativeCalls.incrementAndGet()
+                }
                 val packet = NativeBridge.vaultSpendReview(handle, payload)
                 if (signingFaultScenario != null) signingFaultControl.reviewNative(packet)
                 if (packet.size > 4 && ByteBuffer.wrap(packet).int == 0) {
@@ -805,7 +826,8 @@ class E2EMainActivity : MainActivity() {
                 return packet
             }
             override fun spendFinish(lease: ByteArray, payload: ByteBuffer): ByteArray {
-                if (appFaultScenario != null && signingFaultScenario == null) {
+                if ((appFaultScenario != null || sourcePartBoundaryScenario != null) &&
+                    signingFaultScenario == null) {
                     appFaultCounters.signProtectedReads.incrementAndGet()
                     appFaultCounters.finishCalls.incrementAndGet()
                 }
@@ -862,7 +884,9 @@ class E2EMainActivity : MainActivity() {
             }
             override fun status(lease: ByteArray) = NativeBridge.nativeOperationStatus(lease)
             override fun renderResponse(lease: ByteArray, response: ByteArray): ByteArray {
-                if (appFaultScenario != null) appFaultCounters.renderCalls.incrementAndGet()
+                if (appFaultScenario != null || sourcePartBoundaryScenario != null) {
+                    appFaultCounters.renderCalls.incrementAndGet()
+                }
                 if (signingFaultScenario == null) {
                     signedFixtureResponse?.fill(0)
                     signedFixtureResponse = response.copyOf()

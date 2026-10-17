@@ -104,6 +104,8 @@ internal class E2EReviewQrView(
     private val frames: List<String> = if (addressInput != null) emptyList() else
         activity.twoAppRequestFrames?.toList() ?: activity.assets.open(
             when {
+                activity.sourcePartBoundaryScenario != null ->
+                    "source-part-boundary/${checkNotNull(activity.sourcePartBoundaryScenario).fixtureName}/frames.json"
                 activity.appFaultScenario != null ->
                     "app-faults/signer/${checkNotNull(activity.appFaultScenario).fixtureName}/frames.json"
                 activity.intent.getBooleanExtra("sealIndependentBatch", false) ->
@@ -149,7 +151,7 @@ internal class E2EReviewQrView(
             val bytes = it.readBytes()
             check(bytes.size in 1..96 * 1024)
             val array = JSONObject(bytes.toString(Charsets.UTF_8)).getJSONArray("frames")
-            check(array.length() in 1..128)
+            check(array.length() in 1..if (activity.sourcePartBoundaryScenario == null) 128 else 129)
             List(array.length()) { index -> array.getString(index).also { frame ->
                 check(frame.length in 1..2048 && CameraFramePolicy.fragmentError(frame) == null)
             } }
@@ -170,7 +172,7 @@ internal class E2EReviewQrView(
                     result.success(null)
                     if (!started && !closed) {
                         started = true
-                        if (activity.appFaultScenario != null) {
+                        if (activity.appFaultScenario != null || activity.sourcePartBoundaryScenario != null) {
                             activity.appFaultCounters.cameraStarts.incrementAndGet()
                         }
                         syntheticCameraRunning = true
@@ -212,11 +214,18 @@ internal class E2EReviewQrView(
             val payload = checkNotNull(
                 CameraFramePolicy.nativePayload(admission.purpose, admission.handle, frames[index]),
             )
-            if (activity.appFaultScenario != null) {
+            if (activity.appFaultScenario != null || activity.sourcePartBoundaryScenario != null) {
                 activity.appFaultCounters.deliveredFrames.incrementAndGet()
             }
             val response = try { activity.dispatchCameraFrame(admission, payload) }
                 finally { payload.fill(0) }
+            val boundaryErrorCaptured = response?.let { bytes ->
+                if (activity.sourcePartBoundaryScenario == null) false
+                else JSONObject(bytes.toString(Charsets.UTF_8)).let { parsed ->
+                    if (parsed.getBoolean("ok")) false
+                    else true.also { captures.response(capture, bytes, true) }
+                }
+            } ?: false
             main.post {
                 if (closed || response == null) {
                     response?.fill(0)
@@ -225,7 +234,7 @@ internal class E2EReviewQrView(
                 val parsed = JSONObject(response.toString(Charsets.UTF_8))
                 check(parsed.getString("handle") == admission.handle)
                 if (!parsed.getBoolean("ok")) {
-                    captures.response(capture, response, true)
+                    if (!boundaryErrorCaptured) captures.response(capture, response, true)
                     response.fill(0)
                     markStopped()
                     closed = true
@@ -313,7 +322,8 @@ internal class E2EReviewQrView(
     }
 
     private fun markStopped() {
-        if (started && stopCounted.compareAndSet(false, true) && activity.appFaultScenario != null) {
+        if (started && stopCounted.compareAndSet(false, true) &&
+            (activity.appFaultScenario != null || activity.sourcePartBoundaryScenario != null)) {
             activity.appFaultCounters.cameraStops.incrementAndGet()
         }
     }

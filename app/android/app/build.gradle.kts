@@ -10,10 +10,15 @@ plugins {
 }
 
 val nativeE2e = providers.gradleProperty("sealNativeE2e").map { it == "true" }.orElse(false)
+val sourcePartBoundaryE2e = providers.gradleProperty("sealSourcePartBoundaryE2e")
+    .map { it.toBooleanStrict() }.orElse(false)
 val creationModeE2e = providers.gradleProperty("sealCreationModeE2e")
     .map { it.toBooleanStrict() }.orElse(false)
 require(!creationModeE2e.get() || nativeE2e.get()) {
     "Creation-mode instrumentation requires the isolated native E2E source set."
+}
+require(!sourcePartBoundaryE2e.get() || nativeE2e.get()) {
+    "Source-part boundary instrumentation requires the isolated native E2E source set."
 }
 
 val releaseSigningPropertiesFile = rootProject.file("key.properties")
@@ -458,6 +463,45 @@ val prepareE2eFixtures by tasks.registering(GenerateE2eAssets::class) {
 }
 androidComponents.onVariants(androidComponents.selector().withBuildType("e2e")) { variant ->
     variant.sources.assets?.addGeneratedSourceDirectory(prepareE2eFixtures, GenerateE2eAssets::output)
+}
+
+abstract class GenerateSourcePartBoundaryAssets : DefaultTask() {
+    @get:OutputDirectory abstract val output: DirectoryProperty
+    @get:Inject abstract val exec: ExecOperations
+    @get:Inject abstract val files: FileSystemOperations
+
+    @TaskAction fun generate() {
+        val outputRoot = output.get().asFile
+        files.delete { delete(outputRoot) }
+        check(outputRoot.mkdirs())
+        val destination = outputRoot.resolve("source-part-boundary")
+        exec.exec {
+            workingDir = project.rootProject.file("../..")
+            commandLine(
+                "cargo", "run", "--locked", "-p", "seal-test-host", "--",
+                "source-part-boundary-fixtures", destination.absolutePath,
+            )
+        }
+    }
+}
+
+if (sourcePartBoundaryE2e.get()) {
+    val generateSourcePartBoundaryAssets by tasks.registering(GenerateSourcePartBoundaryAssets::class) {
+        inputs.files(
+            rootProject.file("../../crates/seal-test-host/src/transport_boundary_fixture.rs"),
+            rootProject.file("../../fixtures/native-immediate-producer/INDEX.json"),
+            rootProject.file("../../fixtures/native-immediate-producer/cases.json"),
+            rootProject.file("../../fixtures/native-immediate-producer/test-immediate-17/request.cbor"),
+        )
+        output.set(layout.buildDirectory.dir("generated/sourcePartBoundaryAssets"))
+        outputs.upToDateWhen { false }
+    }
+    androidComponents.onVariants(androidComponents.selector().withBuildType("e2e")) { variant ->
+        variant.sources.assets?.addGeneratedSourceDirectory(
+            generateSourcePartBoundaryAssets,
+            GenerateSourcePartBoundaryAssets::output,
+        )
+    }
 }
 
 val buildSealMobileNative by tasks.registering(Exec::class) {

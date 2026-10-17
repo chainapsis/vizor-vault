@@ -28,6 +28,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private var cameraPath = false
     private var sharedSpendPath = false
     private var appFaultsPath = false
+    private var sourcePartBoundaryPath = false
     private var signingFaultPermissionPath = false
     private var signingFaultsPath = false
     private val signingFaultStoppedActivity = java.util.concurrent.atomic.AtomicReference<Activity?>()
@@ -48,6 +49,7 @@ class RecoveryInstrumentation : Instrumentation() {
         cameraPath = lane == "camera"
         sharedSpendPath = lane == "shared-spend"
         appFaultsPath = lane == "app-faults"
+        sourcePartBoundaryPath = lane == "source-part-boundary"
         signingFaultPermissionPath = lane == "signing-fault-permission"
         signingFaultsPath = lane == "signing-faults"
         nativeProducerProfile = arguments?.getString("nativeProducerProfile")
@@ -92,13 +94,13 @@ class RecoveryInstrumentation : Instrumentation() {
         check(listOf(nativeProducerProfile, nativeCorpusCase, nativeImmediateCase).count { it != null } <= 1) {
             "Select one native producer fixture family"
         }
-        check(!(appFaultsPath || signingFaultPermissionPath || signingFaultsPath) || listOf(
+        check(!(appFaultsPath || sourcePartBoundaryPath || signingFaultPermissionPath || signingFaultsPath) || listOf(
             nativeProducerProfile, nativeCorpusCase, nativeImmediateCase,
             creationFilesystemNonce,
         ).all { it == null }) { "Fault lanes do not accept another fixture selector" }
         val requestedProfile = arguments?.getString("profile")
         val requestedImmediateNoteCount = arguments?.getString("immediateNoteCount")
-        check(!(appFaultsPath || signingFaultPermissionPath || signingFaultsPath) || (
+        check(!(appFaultsPath || sourcePartBoundaryPath || signingFaultPermissionPath || signingFaultsPath) || (
             requestedProfile == null && requestedImmediateNoteCount == null &&
                 arguments?.getString("namespace") == null
         )) { "Fault lanes do not accept profile or namespace inputs" }
@@ -160,6 +162,10 @@ class RecoveryInstrumentation : Instrumentation() {
             }
             if (appFaultsPath) {
                 runAppFaults(report)
+                return
+            }
+            if (sourcePartBoundaryPath) {
+                runSourcePartBoundary(report)
                 return
             }
             if (signingFaultPermissionPath) {
@@ -423,6 +429,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private fun fixtureIntent(
         appFaultScenario: AppFaultScenario? = null,
         signingFaultScenario: SigningFaultScenario? = null,
+        sourcePartBoundaryScenario: SourcePartBoundaryScenario? = null,
     ) =
         Intent(targetContext, E2EMainActivity::class.java)
         .putExtra("sealMultipleRecipient", multipleRecipient)
@@ -431,6 +438,7 @@ class RecoveryInstrumentation : Instrumentation() {
         .putExtra("sealNativeCorpusCase", nativeCorpusCase)
         .putExtra("sealNativeImmediateCase", nativeImmediateCase)
         .putExtra("sealAppFaultScenario", appFaultScenario?.wireName)
+        .putExtra("sealSourcePartBoundaryScenario", sourcePartBoundaryScenario?.wireName)
         .putExtra("sealSigningFaultScenario", signingFaultScenario?.wireName)
 
     private fun runAppFaults(report: Bundle) {
@@ -588,6 +596,209 @@ class RecoveryInstrumentation : Instrumentation() {
             .put("callbackKind", "native_camera_frame")
             .put("cases", cases)
         report.putString("appFaultEvidence", evidence.toString())
+        finish(Activity.RESULT_OK, report)
+    }
+
+    private fun runSourcePartBoundary(report: Bundle) {
+        check(targetContext.packageName == "com.chainapsis.seal.e2e")
+        val root = targetContext.noBackupFilesDir.toPath().resolve("e2e-recovery")
+        Files.deleteIfExists(root.resolve("vault/vault.bin"))
+        Files.deleteIfExists(root.resolve("vault/vault.expected"))
+        Files.deleteIfExists(root.resolve("key-marker"))
+
+        val manifestBytes = targetContext.assets.open("source-part-boundary/manifest.json").use {
+            it.readBytes()
+        }
+        val manifest = JSONObject(manifestBytes.toString(Charsets.UTF_8))
+        check(manifest.keys().asSequence().toSet() == setOf(
+            "schema", "syntheticOnly", "sourceCase", "sourceProducerCommit",
+            "sourceIndexSha256", "requestBytes", "requestSha256", "expectedReviewSha256",
+            "requiredSignatures", "sourcePartLimit", "sameCanonicalRequestForEveryCarrier",
+            "cases", "scope", "notEstablished",
+        ))
+        check(manifest.getString("schema") == "seal.source-part-boundary-fixtures.v1")
+        check(manifest.getBoolean("syntheticOnly"))
+        check(manifest.getString("sourceCase") == "test-immediate-17")
+        check(manifest.getInt("requiredSignatures") == 17)
+        check(manifest.getInt("sourcePartLimit") == 128)
+        check(manifest.getBoolean("sameCanonicalRequestForEveryCarrier"))
+        val fixtureCases = manifest.getJSONArray("cases")
+        check(fixtureCases.length() == 3)
+        val expectedParts = mapOf(
+            "at-source-limit" to 128,
+            "over-source-limit" to 129,
+            "recovery-request" to 104,
+        )
+        expectedParts.forEach { (name, count) ->
+            val item = (0 until fixtureCases.length()).map { fixtureCases.getJSONObject(it) }
+                .single { it.getString("case") == name }
+            check(item.getInt("primarySourceParts") == count)
+            check(item.getBoolean("firstFrameRejects") == (name == "over-source-limit"))
+        }
+        val expectedReview = targetContext.assets.open(
+            "source-part-boundary/expected-review.json",
+        ).use { it.readBytes() }
+        check(sha256(expectedReview) == manifest.getString("expectedReviewSha256"))
+        val request = targetContext.assets.open("source-part-boundary/request.cbor").use { it.readBytes() }
+        check(request.size == manifest.getInt("requestBytes"))
+        check(sha256(request) == manifest.getString("requestSha256"))
+        request.fill(0)
+
+        var activity = startActivitySync(
+            fixtureIntent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        ) as E2EMainActivity
+        currentActivity = activity
+        waitForIdleSync()
+        stage = "source-part boundary public fixture restoration"
+        verifyAppNavigation(activity)
+        enterAndConfirm(activity)
+        click(activity, "Protect vault")
+        allow(activity)
+        awaitSharedSpendHome(expectedHeading = "Connect your wallet app")
+
+        val cases = org.json.JSONArray()
+        val ordered = listOf(
+            SourcePartBoundaryScenario.AT_SOURCE_LIMIT,
+            SourcePartBoundaryScenario.OVER_SOURCE_LIMIT,
+            SourcePartBoundaryScenario.RECOVERY_REQUEST,
+        )
+        val ownerHandles = mutableSetOf<String>()
+        ordered.forEach { scenario ->
+            mainNow { activity.finish() }
+            await { activity.isDestroyed }
+            activity = startActivitySync(
+                fixtureIntent(sourcePartBoundaryScenario = scenario)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            ) as E2EMainActivity
+            currentActivity = activity
+            waitForIdleSync()
+            awaitSharedSpendHome()
+            E2EVaultKeys.protectedReads.set(0)
+            mainNow {
+                activity.testAuth.resetEvidence()
+                activity.appFaultCounters.reset()
+            }
+
+            stage = "source-part boundary ${scenario.wireName} scan"
+            scrollFlutterToTop()
+            clickFlutter("Scan request")
+            var reviewMatched = false
+            if (scenario == SourcePartBoundaryScenario.OVER_SOURCE_LIMIT) {
+                awaitFlutter("The request could not be verified. Try scanning again.")
+                awaitAppFaultRetired(activity)
+            } else {
+                await { activity.testAuth.dialog?.isShowing == true }
+                allow(activity)
+                awaitFlutter("Review migration")
+                val packet = checkNotNull(activity.sharedSpendReviewPacket) {
+                    "Missing native boundary review"
+                }
+                check(packet.size == SharedSpendBinding.BYTES + expectedReview.size)
+                reviewMatched = packet.copyOfRange(SharedSpendBinding.BYTES, packet.size)
+                    .contentEquals(expectedReview)
+                check(reviewMatched) { "Boundary review differs from the producer review" }
+                packet.fill(0)
+                activity.sharedSpendReviewPacket = null
+                check(uiAutomation.performGlobalAction(
+                    android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK,
+                ))
+                awaitSharedSpendHome()
+                awaitAppFaultRetired(activity)
+            }
+
+            val runtime = activity.appFaultRuntimeDiagnostic()
+            val accepted = scenario != SourcePartBoundaryScenario.OVER_SOURCE_LIMIT
+            val delivered = when (scenario) {
+                SourcePartBoundaryScenario.AT_SOURCE_LIMIT -> 128
+                SourcePartBoundaryScenario.OVER_SOURCE_LIMIT -> 1
+                SourcePartBoundaryScenario.RECOVERY_REQUEST -> 104
+            }
+            check(runtime.getInt("requestOwnersAfter") == 0)
+            check(runtime.getInt("cameraOwnersAfter") == 0)
+            check(runtime.getInt("cameraStarts") == 1)
+            check(runtime.getInt("cameraStops") == 1)
+            check(runtime.getInt("deliveredFrames") == delivered)
+            check(runtime.getInt("reviewProtectedReads") == if (accepted) 1 else 0)
+            check(runtime.getInt("reviewNativeCalls") == if (accepted) 1 else 0)
+            check(runtime.getInt("signProtectedReads") == 0)
+            check(runtime.getInt("finishCalls") == 0)
+            check(runtime.getInt("renderCalls") == 0)
+            check(!runtime.getBoolean("responseRetained"))
+            check(!runtime.getBoolean("frameRetained"))
+            check(!runtime.getBoolean("cleanupFault"))
+            check(activity.testAuth.snapshot().length() == if (accepted) 2 else 0)
+            check(flutterNode("Review migration") == null)
+            val captures = activity.requestCaptures.snapshot()
+            check(captures.length() == 1) {
+                "${scenario.wireName}: expected one request capture, got ${captures.length()}"
+            }
+            val capture = captures.getJSONObject(0)
+            val ownerHandle = capture.getString("handle")
+            check(ownerHandle.matches(Regex("^[0-9a-f]{64}$")))
+            check(ownerHandles.add(ownerHandle)) { "Boundary scan reused a retired request owner" }
+            val responses = capture.getJSONArray("responses")
+            check(responses.length() == delivered) {
+                "${scenario.wireName}: delivered=$delivered captured=${responses.length()}"
+            }
+            repeat(responses.length()) { index ->
+                val response = responses.getJSONObject(index)
+                check(response.getString("handle") == ownerHandle)
+                if (accepted) {
+                    check(response.getBoolean("ok"))
+                    if (index == responses.length() - 1) {
+                        check(response.getString("status") == "sharedSpendAccepted")
+                        check(response.getInt("uniqueFragments") == 0)
+                        check(response.getInt("expectedFragments") == 0)
+                    } else {
+                        check(response.getString("status") == "incomplete")
+                        check(response.getInt("uniqueFragments") == index + 1)
+                        check(response.getInt("expectedFragments") == expectedParts.getValue(scenario.fixtureName))
+                    }
+                } else {
+                    check(index == 0)
+                    check(!response.getBoolean("ok"))
+                    check(response.getString("error") == "native")
+                    check(capture.getJSONObject("final").getString("error") == "native")
+                }
+            }
+            cases.put(JSONObject()
+                .put("id", scenario.wireName)
+                .put("terminal", if (accepted) "review_cancelled" else "transport_limit_rejected")
+                .put("sourceParts", expectedParts.getValue(scenario.fixtureName))
+                .put("deliveredFrames", delivered)
+                .put("ownerHandle", ownerHandle)
+                .put("freshOwner", true)
+                .put("nativeResponsesValidated", true)
+                .put("uiObserved", true)
+                .put("genericProductError", !accepted)
+                .put("reviewMatchedExpected", reviewMatched)
+                .put("requestOwnersAfter", runtime.getInt("requestOwnersAfter"))
+                .put("cameraOwnersAfter", runtime.getInt("cameraOwnersAfter"))
+                .put("cameraStarts", runtime.getInt("cameraStarts"))
+                .put("cameraStops", runtime.getInt("cameraStops"))
+                .put("reviewProtectedReads", runtime.getInt("reviewProtectedReads"))
+                .put("reviewNativeCalls", runtime.getInt("reviewNativeCalls"))
+                .put("signProtectedReads", runtime.getInt("signProtectedReads"))
+                .put("finishCalls", runtime.getInt("finishCalls"))
+                .put("renderCalls", runtime.getInt("renderCalls"))
+                .put("responseRetained", runtime.getBoolean("responseRetained"))
+                .put("frameRetained", runtime.getBoolean("frameRetained"))
+                .put("cleanupFault", runtime.getBoolean("cleanupFault")))
+        }
+        check(ownerHandles.size == ordered.size)
+        expectedReview.fill(0)
+        val evidence = JSONObject()
+            .put("schema", "seal.android-source-part-boundary.v1")
+            .put("syntheticCustodyOnly", true)
+            .put("decodedFramesInjected", true)
+            .put("fixtureSchema", manifest.getString("schema"))
+            .put("sourceCase", manifest.getString("sourceCase"))
+            .put("requestSha256", manifest.getString("requestSha256"))
+            .put("expectedReviewSha256", manifest.getString("expectedReviewSha256"))
+            .put("sameCanonicalRequestForEveryCarrier", true)
+            .put("callbackKind", "native_camera_frame")
+            .put("cases", cases)
+        report.putString("sourcePartBoundaryEvidence", evidence.toString())
         finish(Activity.RESULT_OK, report)
     }
 
