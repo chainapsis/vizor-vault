@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 use minicbor::Encoder;
 #[cfg(feature = "native-vault")]
 use seal_protocol::{
-    ContextSigningResponse, PoolId, SigningResponse,
+    ContextSigningResponse, MAX_ACTION_SIGNATURES, MAX_ENVELOPE_BYTES, PoolId, SigningResponse,
     independent_spend_bundle::{
         IndependentSpendBundleResponse, IndependentSpendBundleResponseItem,
         IndependentSpendResponse,
@@ -26,7 +26,7 @@ use seal_protocol::{
 use sha2::{Digest as _, Sha256};
 use thiserror::Error;
 #[cfg(feature = "native-vault")]
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroize;
 
 #[cfg(feature = "native-vault")]
 use crate::spend_v2::{revalidate_bundle_member, sign_revalidated_bundle_member};
@@ -229,17 +229,7 @@ fn sign_independent_spend_bundle_with_observer(
             });
     }
 
-    let encoded: Zeroizing<Vec<u8>> = Zeroizing::new(
-        response
-            .get()
-            .encode()
-            .map_err(|error| IndependentSpendBundleError::Protocol(error.to_string()))?,
-    );
-    drop(encoded);
-    response
-        .get()
-        .verify_binding(&request)
-        .map_err(|error| IndependentSpendBundleError::Protocol(error.to_string()))?;
+    validate_response_for_publication(&request, response.get())?;
     for ((expected, signed), manifest) in review
         .items
         .iter()
@@ -262,6 +252,137 @@ fn sign_independent_spend_bundle_with_observer(
         }
     }
     Ok(response.into_inner())
+}
+
+#[cfg(feature = "native-vault")]
+fn validate_response_for_publication(
+    request: &IndependentSpendBundleRequest,
+    response: &IndependentSpendBundleResponse,
+) -> Result<(), IndependentSpendBundleError> {
+    response
+        .verify_binding(request)
+        .map_err(|error| IndependentSpendBundleError::Protocol(error.to_string()))?;
+    let encoded_len = canonical_response_len(response)?;
+    if encoded_len > MAX_ENVELOPE_BYTES {
+        return Err(IndependentSpendBundleError::Protocol(format!(
+            "response envelope too large: {encoded_len}"
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(feature = "native-vault")]
+fn canonical_response_len(
+    response: &IndependentSpendBundleResponse,
+) -> Result<usize, IndependentSpendBundleError> {
+    if !(MIN_INDEPENDENT_SPEND_BUNDLE_ITEMS..=MAX_INDEPENDENT_SPEND_BUNDLE_ITEMS)
+        .contains(&response.items.len())
+    {
+        return Err(IndependentSpendBundleError::Protocol(
+            "response item count".to_owned(),
+        ));
+    }
+    let bytes32 = cbor_bytes_len(32)?;
+    let bytes64 = cbor_bytes_len(64)?;
+    let mut signature_count = 0usize;
+    let mut len = cbor_array_len(7)
+        .checked_add(cbor_uint_len(seal_protocol::PROTOCOL_VERSION as u64))
+        .and_then(|value| {
+            value.checked_add(cbor_uint_len(
+                seal_protocol::independent_spend_bundle::INDEPENDENT_SPEND_BUNDLE_RESPONSE_KIND
+                    as u64,
+            ))
+        })
+        .and_then(|value| value.checked_add(bytes32))
+        .and_then(|value| value.checked_add(cbor_uint_len(response.network as u64)))
+        .and_then(|value| value.checked_add(bytes32))
+        .and_then(|value| value.checked_add(bytes32))
+        .and_then(|value| value.checked_add(cbor_array_len(response.items.len())))
+        .ok_or(IndependentSpendBundleError::Overflow)?;
+
+    for (expected_ordinal, item) in response.items.iter().enumerate() {
+        if item.ordinal != expected_ordinal as u32 {
+            return Err(IndependentSpendBundleError::Protocol(
+                "response item order".to_owned(),
+            ));
+        }
+        let (field_count, signatures) = match &item.response {
+            IndependentSpendResponse::Signing(value) => (7usize, value.signatures.as_slice()),
+            IndependentSpendResponse::Context(value) => (8usize, value.signatures.as_slice()),
+        };
+        if signatures.is_empty() || signatures.len() > MAX_ACTION_SIGNATURES {
+            return Err(IndependentSpendBundleError::Protocol(
+                "response signature count".to_owned(),
+            ));
+        }
+        signature_count = signature_count
+            .checked_add(signatures.len())
+            .ok_or(IndependentSpendBundleError::Overflow)?;
+        if signature_count > MAX_ACTION_SIGNATURES {
+            return Err(IndependentSpendBundleError::ResourceSignatures);
+        }
+        for pair in signatures.windows(2) {
+            if (pair[0].pool as u8, pair[0].action_index)
+                >= (pair[1].pool as u8, pair[1].action_index)
+            {
+                return Err(IndependentSpendBundleError::Protocol(
+                    "response signature order".to_owned(),
+                ));
+            }
+        }
+
+        let fixed_fields = if field_count == 7 { 4usize } else { 5usize };
+        let fixed_bytes = bytes32
+            .checked_mul(fixed_fields)
+            .ok_or(IndependentSpendBundleError::Overflow)?;
+        let mut child_len = cbor_array_len(field_count)
+            .checked_add(cbor_uint_len(seal_protocol::PROTOCOL_VERSION as u64))
+            .and_then(|value| {
+                let kind = if field_count == 7 { 3 } else { 11 };
+                value.checked_add(cbor_uint_len(kind))
+            })
+            .and_then(|value| value.checked_add(fixed_bytes))
+            .and_then(|value| value.checked_add(cbor_array_len(signatures.len())))
+            .ok_or(IndependentSpendBundleError::Overflow)?;
+        for signature in signatures {
+            child_len = child_len
+                .checked_add(cbor_array_len(3))
+                .and_then(|value| value.checked_add(cbor_uint_len(signature.pool as u64)))
+                .and_then(|value| value.checked_add(cbor_uint_len(signature.action_index as u64)))
+                .and_then(|value| value.checked_add(bytes64))
+                .ok_or(IndependentSpendBundleError::Overflow)?;
+        }
+        let encoded_child_len = cbor_bytes_len(child_len)?;
+        len = len
+            .checked_add(cbor_array_len(2))
+            .and_then(|value| value.checked_add(cbor_uint_len(item.ordinal as u64)))
+            .and_then(|value| value.checked_add(encoded_child_len))
+            .ok_or(IndependentSpendBundleError::Overflow)?;
+    }
+    Ok(len)
+}
+
+#[cfg(feature = "native-vault")]
+fn cbor_uint_len(value: u64) -> usize {
+    match value {
+        0..=23 => 1,
+        24..=0xff => 2,
+        0x100..=0xffff => 3,
+        0x1_0000..=0xffff_ffff => 5,
+        _ => 9,
+    }
+}
+
+#[cfg(feature = "native-vault")]
+fn cbor_array_len(count: usize) -> usize {
+    cbor_uint_len(count as u64)
+}
+
+#[cfg(feature = "native-vault")]
+fn cbor_bytes_len(count: usize) -> Result<usize, IndependentSpendBundleError> {
+    cbor_uint_len(count as u64)
+        .checked_add(count)
+        .ok_or(IndependentSpendBundleError::Overflow)
 }
 
 #[cfg(feature = "native-vault")]
@@ -703,6 +824,10 @@ mod tests {
         NetworkId, RequestId, ReviewContextCapabilities, SaplingReviewContextV1, SeedFingerprint,
         SigningRequest,
     };
+    #[cfg(feature = "native-vault")]
+    use seal_protocol::{
+        AccountCommitment, ActionSignature, RequestDigest, ReviewContextCommitment,
+    };
     use zcash_address::unified::{Encoding, Fvk, Ufvk};
     use zcash_keys::keys::UnifiedSpendingKey;
     use zcash_protocol::consensus::{Network, Parameters as _};
@@ -982,6 +1107,106 @@ mod tests {
             response.verify_binding(&request).unwrap();
             assert_eq!(response.items.len(), 2);
         }
+    }
+
+    #[cfg(feature = "native-vault")]
+    #[test]
+    fn maximum_signature_response_has_exact_bounded_canonical_length() {
+        fn replace_with_signing(response: &mut IndependentSpendResponse) {
+            let IndependentSpendResponse::Context(context) = response else {
+                unreachable!("the fixture starts with context responses")
+            };
+            *response = IndependentSpendResponse::Signing(SigningResponse {
+                request_id: context.request_id,
+                account_commitment: context.account_commitment,
+                request_digest: context.request_digest,
+                review_hash: context.review_hash,
+                signatures: context.signatures.clone(),
+            });
+        }
+
+        fn assert_codec_length(response: &IndependentSpendBundleResponse) -> usize {
+            let encoded = response.encode().unwrap();
+            assert_eq!(canonical_response_len(response).unwrap(), encoded.len());
+            assert_eq!(
+                &IndependentSpendBundleResponse::decode(&encoded).unwrap(),
+                response
+            );
+            encoded.len()
+        }
+
+        let account_commitment = AccountCommitment::new([0x21; 32]);
+        let items = (0..MAX_INDEPENDENT_SPEND_BUNDLE_ITEMS)
+            .map(|ordinal| {
+                let signatures = (48..64)
+                    .map(|action_index| ActionSignature {
+                        pool: PoolId::Ironwood,
+                        action_index,
+                        signature: [ordinal as u8 + 1; 64],
+                    })
+                    .collect();
+                IndependentSpendBundleResponseItem {
+                    ordinal: ordinal as u32,
+                    response: IndependentSpendResponse::Context(ContextSigningResponse {
+                        request_id: RequestId::new([ordinal as u8 + 1; 32]),
+                        account_commitment,
+                        review_context_commitment: ReviewContextCommitment::new(
+                            [ordinal as u8 + 5; 32],
+                        ),
+                        request_digest: RequestDigest::new([ordinal as u8 + 9; 32]),
+                        review_hash: ReviewHash::new([ordinal as u8 + 13; 32]),
+                        signatures,
+                    }),
+                }
+            })
+            .collect();
+        let response = IndependentSpendBundleResponse {
+            bundle_id: seal_protocol::independent_spend_bundle::IndependentSpendBundleId(
+                [0x31; 32],
+            ),
+            network: NetworkId::Mainnet,
+            account_commitment,
+            bundle_digest: seal_protocol::independent_spend_bundle::IndependentSpendBundleDigest(
+                [0x41; 32],
+            ),
+            items,
+        };
+
+        let all_context_len = assert_codec_length(&response);
+        assert_eq!(all_context_len, 5_303);
+        assert!(all_context_len < MAX_ENVELOPE_BYTES);
+
+        let mut all_signing = response.clone();
+        for item in &mut all_signing.items {
+            replace_with_signing(&mut item.response);
+        }
+        assert_eq!(assert_codec_length(&all_signing), 5_167);
+
+        let mut mixed = response.clone();
+        replace_with_signing(&mut mixed.items[0].response);
+        replace_with_signing(&mut mixed.items[2].response);
+        assert_eq!(assert_codec_length(&mixed), 5_235);
+
+        let mut at_23 = response.clone();
+        let IndependentSpendResponse::Context(first) = &mut at_23.items[0].response else {
+            unreachable!("the fixture contains only context responses")
+        };
+        first.signatures[0].action_index = 23;
+        let at_23_len = assert_codec_length(&at_23);
+        let mut at_24 = at_23;
+        let IndependentSpendResponse::Context(first) = &mut at_24.items[0].response else {
+            unreachable!("the fixture contains only context responses")
+        };
+        first.signatures[0].action_index = 24;
+        assert_eq!(assert_codec_length(&at_24), at_23_len + 1);
+
+        let mut too_few = response;
+        too_few.items.truncate(1);
+        assert!(matches!(
+            canonical_response_len(&too_few),
+            Err(IndependentSpendBundleError::Protocol(reason))
+                if reason == "response item count"
+        ));
     }
 
     #[cfg(feature = "native-vault")]
