@@ -449,6 +449,12 @@ class E2EMainActivity : MainActivity() {
     internal val sourcePartBoundaryScenario by lazy {
         SourcePartBoundaryScenario.parse(intent.getStringExtra("sealSourcePartBoundaryScenario"))
     }
+    internal val intakeBudgetInput by lazy {
+        intent.getStringExtra("sealIntakeBudgetScenario")?.let { E2EIntakeBudgetInput.parse(assets, it) }
+    }
+    internal val intakeBudgetCapture by lazy { intakeBudgetInput?.let(::E2EIntakeBudgetCapture) }
+    internal val hasBoundaryDiagnostics get() =
+        appFaultScenario != null || sourcePartBoundaryScenario != null || intakeBudgetInput != null
     internal val signingFaultScenario by lazy {
         SigningFaultScenario.parse(intent.getStringExtra("sealSigningFaultScenario"))
     }
@@ -470,6 +476,7 @@ class E2EMainActivity : MainActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         appFaultScenario
         sourcePartBoundaryScenario
+        intakeBudgetInput
         signingFaultScenario
         if (creationMode) creationModeLaunches.incrementAndGet()
         super.onCreate(savedInstanceState)
@@ -749,7 +756,7 @@ class E2EMainActivity : MainActivity() {
     internal val testKeys by lazy {
         E2EVaultKeys(testRoot.resolve("key-marker")) {
             if (signingFaultScenario != null) signingFaultControl.keyLoadAttempt()
-            else if (appFaultScenario != null || sourcePartBoundaryScenario != null) {
+            else if (hasBoundaryDiagnostics) {
                 appFaultCounters.reviewProtectedReads.incrementAndGet()
             }
         }
@@ -814,7 +821,7 @@ class E2EMainActivity : MainActivity() {
             override fun verifyAddress(handle: ByteArray, payload: ByteArray, address: ByteArray) = NativeBridge.verifyVaultAddress(handle, payload, address)
             override fun revealPhrase(handle: ByteArray, payload: ByteArray) = NativeBridge.revealVaultPhrase(handle, payload)
             override fun spendReview(handle: ByteArray, payload: ByteBuffer): ByteArray {
-                if (appFaultScenario != null || sourcePartBoundaryScenario != null) {
+                if (hasBoundaryDiagnostics) {
                     appFaultCounters.reviewNativeCalls.incrementAndGet()
                 }
                 val packet = NativeBridge.vaultSpendReview(handle, payload)
@@ -826,7 +833,7 @@ class E2EMainActivity : MainActivity() {
                 return packet
             }
             override fun spendFinish(lease: ByteArray, payload: ByteBuffer): ByteArray {
-                if ((appFaultScenario != null || sourcePartBoundaryScenario != null) &&
+                if ((hasBoundaryDiagnostics) &&
                     signingFaultScenario == null) {
                     appFaultCounters.signProtectedReads.incrementAndGet()
                     appFaultCounters.finishCalls.incrementAndGet()
@@ -884,7 +891,7 @@ class E2EMainActivity : MainActivity() {
             }
             override fun status(lease: ByteArray) = NativeBridge.nativeOperationStatus(lease)
             override fun renderResponse(lease: ByteArray, response: ByteArray): ByteArray {
-                if (appFaultScenario != null || sourcePartBoundaryScenario != null) {
+                if (hasBoundaryDiagnostics) {
                     appFaultCounters.renderCalls.incrementAndGet()
                 }
                 if (signingFaultScenario == null) {

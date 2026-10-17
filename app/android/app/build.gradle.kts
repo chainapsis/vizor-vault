@@ -12,6 +12,11 @@ plugins {
 val nativeE2e = providers.gradleProperty("sealNativeE2e").map { it == "true" }.orElse(false)
 val sourcePartBoundaryE2e = providers.gradleProperty("sealSourcePartBoundaryE2e")
     .map { it.toBooleanStrict() }.orElse(false)
+val intakeBudgetE2e = providers.gradleProperty("sealIntakeBudgetE2e")
+    .map { it.toBooleanStrict() }.orElse(false)
+require(!intakeBudgetE2e.get() || nativeE2e.get()) {
+    "Intake-budget instrumentation requires the isolated native E2E source set."
+}
 val creationModeE2e = providers.gradleProperty("sealCreationModeE2e")
     .map { it.toBooleanStrict() }.orElse(false)
 require(!creationModeE2e.get() || nativeE2e.get()) {
@@ -463,6 +468,32 @@ val prepareE2eFixtures by tasks.registering(GenerateE2eAssets::class) {
 }
 androidComponents.onVariants(androidComponents.selector().withBuildType("e2e")) { variant ->
     variant.sources.assets?.addGeneratedSourceDirectory(prepareE2eFixtures, GenerateE2eAssets::output)
+}
+
+abstract class GenerateIntakeBudgetAssets : DefaultTask() {
+    @get:OutputDirectory abstract val output: DirectoryProperty
+    @get:Inject abstract val exec: ExecOperations
+    @get:Inject abstract val files: FileSystemOperations
+    @TaskAction fun generate() {
+        val outputRoot = output.get().asFile
+        files.delete { delete(outputRoot) }
+        check(outputRoot.mkdirs())
+        exec.exec {
+            workingDir = project.rootProject.file("../..")
+            commandLine("cargo", "run", "--locked", "-p", "seal-test-host", "--",
+                "intake-budget-fixtures", outputRoot.resolve("intake-budgets").absolutePath)
+        }
+    }
+}
+if (intakeBudgetE2e.get()) {
+    val generateIntakeBudgetAssets by tasks.registering(GenerateIntakeBudgetAssets::class) {
+        inputs.files(rootProject.file("../../crates/seal-test-host/src/intake_budget_fixture.rs"))
+        output.set(layout.buildDirectory.dir("generated/intakeBudgetAssets"))
+        outputs.upToDateWhen { false }
+    }
+    androidComponents.onVariants(androidComponents.selector().withBuildType("e2e")) { variant ->
+        variant.sources.assets?.addGeneratedSourceDirectory(generateIntakeBudgetAssets, GenerateIntakeBudgetAssets::output)
+    }
 }
 
 abstract class GenerateSourcePartBoundaryAssets : DefaultTask() {

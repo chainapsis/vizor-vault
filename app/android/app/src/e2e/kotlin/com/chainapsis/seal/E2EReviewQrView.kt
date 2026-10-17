@@ -97,12 +97,13 @@ internal class E2EReviewQrView(
     private val channel = MethodChannel(messenger, "com.chainapsis.seal/qr-camera/$viewId")
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
-    private val capture = if (admission.purpose in setOf(CameraPurpose.REQUEST_REVIEW, CameraPurpose.SHARED_SPEND))
+    private val capture = if (activity.intakeBudgetInput == null && admission.purpose in setOf(CameraPurpose.REQUEST_REVIEW, CameraPurpose.SHARED_SPEND))
         captures.begin(admission.handle) else -1
     private val addressInput = if (admission.purpose == CameraPurpose.RECEIVE_ADDRESS)
         activity.addressCaptures.begin(activity, admission.handle) else null
     private val frames: List<String> = if (addressInput != null) emptyList() else
-        activity.twoAppRequestFrames?.toList() ?: activity.assets.open(
+        activity.intakeBudgetInput?.let { input -> List(input.attempts, input::frame) }
+            ?: activity.twoAppRequestFrames?.toList() ?: activity.assets.open(
             when {
                 activity.sourcePartBoundaryScenario != null ->
                     "source-part-boundary/${checkNotNull(activity.sourcePartBoundaryScenario).fixtureName}/frames.json"
@@ -162,6 +163,7 @@ internal class E2EReviewQrView(
     private val stopCounted = AtomicBoolean()
 
     init {
+        activity.intakeBudgetCapture?.begin(admission.handle)
         if (activity.appFaultScenario != null) {
             activity.registerAppFaultCamera(admission, frames.first())
         }
@@ -172,7 +174,7 @@ internal class E2EReviewQrView(
                     result.success(null)
                     if (!started && !closed) {
                         started = true
-                        if (activity.appFaultScenario != null || activity.sourcePartBoundaryScenario != null) {
+                        if (activity.hasBoundaryDiagnostics) {
                             activity.appFaultCounters.cameraStarts.incrementAndGet()
                         }
                         syntheticCameraRunning = true
@@ -211,19 +213,25 @@ internal class E2EReviewQrView(
         }
         worker.execute {
             if (closed || !activity.isCameraActive(admission)) return@execute
-            val payload = checkNotNull(
+            // This excluded length probe reaches the JNI bound directly. Normal
+            // camera input is rejected by CameraFramePolicy before native dispatch.
+            val payload = if (activity.intakeBudgetInput?.nativeLengthProbe == true) {
+                check(admission.purpose == CameraPurpose.SHARED_SPEND)
+                frames[index].encodeToByteArray()
+            } else checkNotNull(
                 CameraFramePolicy.nativePayload(admission.purpose, admission.handle, frames[index]),
             )
-            if (activity.appFaultScenario != null || activity.sourcePartBoundaryScenario != null) {
+            if (activity.hasBoundaryDiagnostics) {
                 activity.appFaultCounters.deliveredFrames.incrementAndGet()
             }
             val response = try { activity.dispatchCameraFrame(admission, payload) }
                 finally { payload.fill(0) }
+            activity.intakeBudgetCapture?.response(checkNotNull(response))
             val boundaryErrorCaptured = response?.let { bytes ->
                 if (activity.sourcePartBoundaryScenario == null) false
                 else JSONObject(bytes.toString(Charsets.UTF_8)).let { parsed ->
                     if (parsed.getBoolean("ok")) false
-                    else true.also { captures.response(capture, bytes, true) }
+                    else true.also { recordResponse(bytes, true) }
                 }
             } ?: false
             main.post {
@@ -234,7 +242,7 @@ internal class E2EReviewQrView(
                 val parsed = JSONObject(response.toString(Charsets.UTF_8))
                 check(parsed.getString("handle") == admission.handle)
                 if (!parsed.getBoolean("ok")) {
-                    if (!boundaryErrorCaptured) captures.response(capture, response, true)
+                    if (!boundaryErrorCaptured) recordResponse(response, true)
                     response.fill(0)
                     markStopped()
                     closed = true
@@ -280,7 +288,7 @@ internal class E2EReviewQrView(
                         val accepted = JSONObject(response.toString(Charsets.UTF_8))
                             .put("status", "sharedSpendAccepted").toString().encodeToByteArray()
                         response.fill(0)
-                        captures.response(capture, accepted, false)
+                        recordResponse(accepted, false)
                         channel.invokeMethod("result", accepted, object : MethodChannel.Result {
                             override fun success(result: Any?) { accepted.fill(0) }
                             override fun error(code: String, message: String?, details: Any?) { accepted.fill(0); stop() }
@@ -293,7 +301,7 @@ internal class E2EReviewQrView(
                     closed = true
                     worker.shutdown()
                 } else check(index < frames.lastIndex && parsed.getString("status") in setOf("incomplete", "duplicate"))
-                captures.response(capture, response, final)
+                recordResponse(response, final)
                 channel.invokeMethod("result", response, object : MethodChannel.Result {
                     override fun success(result: Any?) {
                         response.fill(0)
@@ -307,6 +315,10 @@ internal class E2EReviewQrView(
                 })
             }
         }
+    }
+
+    private fun recordResponse(bytes: ByteArray, final: Boolean) {
+        if (activity.intakeBudgetInput == null) captures.response(capture, bytes, final)
     }
 
     fun closeForLifecycle() {
@@ -323,7 +335,7 @@ internal class E2EReviewQrView(
 
     private fun markStopped() {
         if (started && stopCounted.compareAndSet(false, true) &&
-            (activity.appFaultScenario != null || activity.sourcePartBoundaryScenario != null)) {
+            (activity.hasBoundaryDiagnostics)) {
             activity.appFaultCounters.cameraStops.incrementAndGet()
         }
     }
