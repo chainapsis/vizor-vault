@@ -272,6 +272,10 @@ class E2EMainActivity : MainActivity() {
     internal val productionCameraViewCount = AtomicInteger()
     private val productionCameraHandles = mutableListOf<String>()
     private var productionCameraView: io.flutter.plugin.platform.PlatformView? = null
+    private val appFaultCameraLock = Any()
+    private var appFaultRetiredCamera: Pair<CameraAdmission, String>? = null
+    private var appFaultReplacementCamera: CameraAdmission? = null
+    private val appFaultPauseReplacementFrames = AtomicBoolean()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         appFaultScenario
@@ -309,6 +313,67 @@ class E2EMainActivity : MainActivity() {
 
     internal fun productionCameraHandle(): String = synchronized(productionCameraHandles) {
         productionCameraHandles.single()
+    }
+
+    internal fun registerAppFaultCamera(admission: CameraAdmission, fixtureFrame: String) {
+        check(appFaultScenario != null)
+        synchronized(appFaultCameraLock) {
+            val retired = appFaultRetiredCamera
+            if (retired == null) {
+                check(!appFaultPauseReplacementFrames.get())
+                appFaultRetiredCamera = admission to fixtureFrame
+            } else {
+                check(appFaultPauseReplacementFrames.get())
+                check(appFaultReplacementCamera == null)
+                check(admission.token != retired.first.token && admission.handle != retired.first.handle)
+                check(!isCameraActive(retired.first))
+                appFaultReplacementCamera = admission
+            }
+        }
+    }
+
+    internal fun pauseAppFaultReplacementFrames() {
+        check(appFaultScenario != null)
+        synchronized(appFaultCameraLock) {
+            check(appFaultRetiredCamera != null && appFaultReplacementCamera == null)
+            appFaultPauseReplacementFrames.set(true)
+        }
+    }
+
+    internal fun shouldPauseAppFaultFrames(): Boolean = appFaultPauseReplacementFrames.get()
+
+    internal fun hasActiveAppFaultReplacementCamera(): Boolean = synchronized(appFaultCameraLock) {
+        appFaultReplacementCamera?.let(::isCameraActive) == true
+    }
+
+    internal fun dispatchRetiredAppFaultCameraFrame(): org.json.JSONObject {
+        val (retired, fixtureFrame, replacement) = synchronized(appFaultCameraLock) {
+            val old = checkNotNull(appFaultRetiredCamera)
+            Triple(old.first, old.second, checkNotNull(appFaultReplacementCamera))
+        }
+        val before = appFaultRuntimeDiagnostic()
+        val replacementWasActive = isCameraActive(replacement) &&
+            replacement.handle != retired.handle &&
+            before.getInt("requestOwnersAfter") == 1 && before.getInt("cameraOwnersAfter") == 1
+        check(!isCameraActive(retired))
+        val payload = checkNotNull(
+            CameraFramePolicy.nativePayload(retired.purpose, retired.handle, fixtureFrame),
+        )
+        val response = try {
+            dispatchCameraFrame(retired, payload)
+        } finally {
+            payload.fill(0)
+        }
+        val staleCallbackAccepted = response != null
+        response?.fill(0)
+        val after = appFaultRuntimeDiagnostic()
+        val replacementOwnerPreserved = replacementWasActive &&
+            isCameraActive(replacement) &&
+            after.getInt("requestOwnersAfter") == 1 && after.getInt("cameraOwnersAfter") == 1
+        return org.json.JSONObject()
+            .put("callbackKind", "native_camera_frame")
+            .put("staleCallbackAccepted", staleCallbackAccepted)
+            .put("replacementOwnerPreserved", replacementOwnerPreserved)
     }
 
     // CameraX 1.6.2 PreviewView exposes a read-only bitmap snapshot. The

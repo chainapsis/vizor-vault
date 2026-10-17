@@ -94,11 +94,12 @@ def _reject_sensitive_fields(value):
 
 def verify_evidence(value):
     if not isinstance(value, dict) or set(value) != {
-        "schema", "syntheticCustodyOnly", "fixtureSchema", "cases",
+        "schema", "syntheticCustodyOnly", "fixtureSchema", "callbackKind", "cases",
     }:
         raise RuntimeError("Unexpected Android app-fault evidence shape")
-    if value["schema"] != "seal.android-app-faults.v2" or \
+    if value["schema"] != "seal.android-app-faults.v3" or \
             value["fixtureSchema"] != "vizor.app-fault-fixtures.v2" or \
+            value["callbackKind"] != "native_camera_frame" or \
             value["syntheticCustodyOnly"] is not True:
         raise RuntimeError("Android app-fault evidence has the wrong contract")
     cases = value["cases"]
@@ -217,9 +218,24 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--serial", required=True, help="task-owned emulator-NNNN serial")
     parser.add_argument("--avd", required=True, help="expected task-owned AVD name")
+    parser.add_argument(
+        "--output", required=True,
+        help="new run-specific directory directly below artifacts/",
+    )
     args = parser.parse_args()
     if re.fullmatch(r"emulator-[0-9]+", args.serial) is None:
         raise RuntimeError("This lane refuses physical devices")
+
+    artifacts = (ROOT / "artifacts").resolve()
+    output = Path(args.output)
+    if not output.is_absolute():
+        output = ROOT / output
+    if output.resolve(strict=False).parent != artifacts:
+        raise RuntimeError("Output must be a run-specific directory directly below artifacts")
+    try:
+        output.mkdir()
+    except FileExistsError as error:
+        raise RuntimeError("Output directory already exists; refusing to overwrite evidence") from error
 
     inspection = runpy.run_path(str(ROOT / "scripts/inspect-android-artifact.py"))
     sdk, _, aapt, _ = inspection["find_build_tools"]()
@@ -232,10 +248,6 @@ def main():
     if run(target + ["shell", "settings", "get", "global", "airplane_mode_on"]).strip() != "1":
         raise RuntimeError("Prepare this test emulator in airplane mode before running")
 
-    output = ROOT / "artifacts/android-app-faults"
-    output.mkdir(parents=True, exist_ok=True)
-    for name in ("report.json", "evidence.json", "instrumentation.txt", "installed-app.apk", "installed-test.apk"):
-        (output / name).unlink(missing_ok=True)
     source = source_identity()
     head = run(["git", "rev-parse", "HEAD"]).strip()
     with tempfile.TemporaryDirectory(prefix="seal-app-fault-reference-") as temporary:
@@ -322,6 +334,7 @@ def main():
         "notEstablished": [
             "physical secure hardware", "physical camera capture",
             "screen-to-camera exchange", "device air gap",
+            "protected-read stale callback isolation",
         ],
     }
     (output / "report.json").write_text(json.dumps(report, indent=2) + "\n")

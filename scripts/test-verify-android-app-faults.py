@@ -3,6 +3,7 @@
 import importlib.util
 import json
 from pathlib import Path
+from unittest import mock
 import tempfile
 import unittest
 import zipfile
@@ -37,9 +38,10 @@ def valid_case(case_id):
 
 def valid_evidence():
     return {
-        "schema": "seal.android-app-faults.v2",
+        "schema": "seal.android-app-faults.v3",
         "syntheticCustodyOnly": True,
         "fixtureSchema": "vizor.app-fault-fixtures.v2",
+        "callbackKind": "native_camera_frame",
         "cases": [valid_case(case_id) for case_id in MODULE.CASE_ORDER],
     }
 
@@ -124,6 +126,12 @@ class AndroidAppFaultVerifierTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             MODULE.verify_evidence(leaked)
 
+    def test_rejects_a_different_stale_callback_kind(self):
+        value = valid_evidence()
+        value["callbackKind"] = "protected_read"
+        with self.assertRaises(RuntimeError):
+            MODULE.verify_evidence(value)
+
     def test_rejects_missing_review_read_control(self):
         value = valid_evidence()
         value["cases"][-1]["reviewProtectedReads"] = 0
@@ -162,6 +170,22 @@ class AndroidAppFaultVerifierTest(unittest.TestCase):
             )
             with self.assertRaisesRegex(RuntimeError, "fresh host generation"):
                 MODULE.verify_apk_fixtures(apk, reference)
+
+    def test_existing_output_is_untouched_and_refused_before_effects(self):
+        with tempfile.TemporaryDirectory(dir=MODULE.ROOT / "artifacts") as temporary:
+            output = Path(temporary)
+            sentinel = output / "sentinel"
+            sentinel.write_bytes(b"preserve-existing-evidence")
+            argv = [
+                str(MODULE_PATH), "--serial", "emulator-5554",
+                "--avd", "owned-avd", "--output", str(output),
+            ]
+            with mock.patch("sys.argv", argv), \
+                    mock.patch.object(MODULE.runpy, "run_path") as inspect, \
+                    self.assertRaisesRegex(RuntimeError, "already exists"):
+                MODULE.main()
+            inspect.assert_not_called()
+            self.assertEqual(sentinel.read_bytes(), b"preserve-existing-evidence")
 
 
 if __name__ == "__main__":

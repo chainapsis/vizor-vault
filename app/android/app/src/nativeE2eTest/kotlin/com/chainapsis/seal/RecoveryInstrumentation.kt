@@ -485,6 +485,41 @@ class RecoveryInstrumentation : Instrumentation() {
             if (scenario != AppFaultScenario.VALID_A_REVIEW_CANCEL) {
                 check(flutterNode("Review send") == null)
             }
+
+            mainNow { activity.pauseAppFaultReplacementFrames() }
+            if (flutterNode("Close request", action = true) != null) {
+                clickFlutter("Close request")
+            }
+            awaitSharedSpendHome()
+            scrollFlutterToTop()
+            clickFlutter("Scan request")
+            await {
+                val control = activity.appFaultRuntimeDiagnostic()
+                activity.hasActiveAppFaultReplacementCamera() &&
+                    control.getInt("requestOwnersAfter") == 1 &&
+                    control.getInt("cameraOwnersAfter") == 1 &&
+                    control.getInt("cameraStarts") == 2
+            }
+            lateinit var staleCallback: org.json.JSONObject
+            mainNow { staleCallback = activity.dispatchRetiredAppFaultCameraFrame() }
+            check(staleCallback.getString("callbackKind") == "native_camera_frame")
+            check(!staleCallback.getBoolean("staleCallbackAccepted"))
+            check(staleCallback.getBoolean("replacementOwnerPreserved"))
+            check(uiAutomation.performGlobalAction(
+                android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK,
+            ))
+            awaitSharedSpendHome()
+            awaitAppFaultRetired(activity)
+            val finalRuntime = activity.appFaultRuntimeDiagnostic()
+            check(finalRuntime.getInt("requestOwnersAfter") == 0)
+            check(finalRuntime.getInt("cameraOwnersAfter") == 0)
+            check(finalRuntime.getInt("cameraStarts") == 2)
+            check(finalRuntime.getInt("cameraStops") == 2)
+            check(finalRuntime.getInt("reviewProtectedReads") == runtime.getInt("reviewProtectedReads"))
+            check(finalRuntime.getInt("reviewNativeCalls") == runtime.getInt("reviewNativeCalls"))
+            check(finalRuntime.getInt("signProtectedReads") == 0)
+            check(finalRuntime.getInt("finishCalls") == 0)
+            check(finalRuntime.getInt("renderCalls") == 0)
             cases.put(org.json.JSONObject()
                 .put("id", scenario.wireName)
                 .put("terminal", when (scenario) {
@@ -494,22 +529,23 @@ class RecoveryInstrumentation : Instrumentation() {
                     AppFaultScenario.VALID_A_REVIEW_CANCEL -> "review_cancelled"
                 })
                 .put("uiObserved", true)
-                .put("requestOwnersAfter", runtime.getInt("requestOwnersAfter"))
-                .put("cameraOwnersAfter", runtime.getInt("cameraOwnersAfter"))
-                .put("reviewProtectedReads", runtime.getInt("reviewProtectedReads"))
-                .put("signProtectedReads", runtime.getInt("signProtectedReads"))
-                .put("finishCalls", runtime.getInt("finishCalls"))
-                .put("renderCalls", runtime.getInt("renderCalls"))
-                .put("responseRetained", false)
-                .put("frameRetained", false)
-                .put("staleCallbackAccepted", false)
-                .put("replacementOwnerPreserved", true)
-                .put("cleanupFault", false))
+                .put("requestOwnersAfter", finalRuntime.getInt("requestOwnersAfter"))
+                .put("cameraOwnersAfter", finalRuntime.getInt("cameraOwnersAfter"))
+                .put("reviewProtectedReads", finalRuntime.getInt("reviewProtectedReads"))
+                .put("signProtectedReads", finalRuntime.getInt("signProtectedReads"))
+                .put("finishCalls", finalRuntime.getInt("finishCalls"))
+                .put("renderCalls", finalRuntime.getInt("renderCalls"))
+                .put("responseRetained", finalRuntime.getBoolean("responseRetained"))
+                .put("frameRetained", finalRuntime.getBoolean("frameRetained"))
+                .put("staleCallbackAccepted", staleCallback.getBoolean("staleCallbackAccepted"))
+                .put("replacementOwnerPreserved", staleCallback.getBoolean("replacementOwnerPreserved"))
+                .put("cleanupFault", finalRuntime.getBoolean("cleanupFault")))
         }
         val evidence = org.json.JSONObject()
-            .put("schema", "seal.android-app-faults.v2")
+            .put("schema", "seal.android-app-faults.v3")
             .put("syntheticCustodyOnly", true)
             .put("fixtureSchema", "vizor.app-fault-fixtures.v2")
+            .put("callbackKind", "native_camera_frame")
             .put("cases", cases)
         report.putString("appFaultEvidence", evidence.toString())
         finish(Activity.RESULT_OK, report)

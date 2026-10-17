@@ -160,6 +160,9 @@ internal class E2EReviewQrView(
     private val stopCounted = AtomicBoolean()
 
     init {
+        if (activity.appFaultScenario != null) {
+            activity.registerAppFaultCamera(admission, frames.first())
+        }
         channel.setMethodCallHandler { call, result ->
             check(call.arguments == null)
             when (call.method) {
@@ -171,7 +174,7 @@ internal class E2EReviewQrView(
                             activity.appFaultCounters.cameraStarts.incrementAndGet()
                         }
                         syntheticCameraRunning = true
-                        submit(0)
+                        if (!activity.shouldPauseAppFaultFrames()) submit(0)
                     }
                 }
                 "stop" -> { stop(); result.success(null) }
