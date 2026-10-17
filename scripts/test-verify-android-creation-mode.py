@@ -1,0 +1,205 @@
+#!/usr/bin/env python3
+"""Host tests for the Android creation-mode evidence verifier."""
+import base64
+import copy
+import io
+import json
+from pathlib import Path
+import runpy
+import tempfile
+import unittest
+import warnings
+import zipfile
+
+
+lane = runpy.run_path(str(Path(__file__).with_name("verify-android-creation-mode.py")))
+
+
+def phase_value(phase):
+    final, present, restores, commits, rotated = {
+        "create": ("locked", True, 1, 1, False),
+        "relaunch": ("empty", False, 0, 0, False),
+        "restore": ("locked", True, 0, 1, True),
+    }[phase]
+    return {
+        "schema": "seal.android-creation-mode.phase.v1",
+        "phase": phase,
+        "syntheticOnly": True,
+        "pid": 123,
+        "qrFrames": 2,
+        "finalInventory": final,
+        "filesPresent": present,
+        "creationModeLaunch": 1,
+        "nativePublicDraftRestore": restores,
+        "nativeProductionCreate": 0,
+        "storeCommit": commits,
+        "rotatedAddressOwnership": rotated,
+        "backupChallengePositions": [] if phase == "relaunch" else [2, 11, 24],
+    }
+
+
+def raw_phase(phase, value=None):
+    value = phase_value(phase) if value is None else value
+    return "INSTRUMENTATION_RESULT: creationModeEvidence=" + json.dumps(value, separators=(",", ":")) + "\nINSTRUMENTATION_CODE: -1\n"
+
+
+class PhaseEvidenceTests(unittest.TestCase):
+    def test_exact_phase_contracts_pass(self):
+        for phase in lane["PHASES"]:
+            with self.subTest(phase=phase):
+                self.assertEqual(lane["parse_phase"](raw_phase(phase), phase)["phase"], phase)
+
+    def test_changed_missing_extra_or_failed_evidence_is_rejected(self):
+        base = phase_value("create")
+        mutations = []
+        for key, replacement in (
+            ("phase", "restore"), ("syntheticOnly", False), ("pid", 0),
+            ("qrFrames", 1), ("nativeProductionCreate", 1),
+            ("nativePublicDraftRestore", 0), ("storeCommit", 0),
+            ("filesPresent", False), ("finalInventory", "empty"),
+            ("rotatedAddressOwnership", True),
+        ):
+            value = copy.deepcopy(base)
+            value[key] = replacement
+            mutations.append(raw_phase("create", value))
+        missing = copy.deepcopy(base)
+        missing.pop("storeCommit")
+        extra = {**base, "secret": "forbidden"}
+        mutations += [raw_phase("create", missing), raw_phase("create", extra), raw_phase("create").replace("-1", "0")]
+        for raw in mutations:
+            with self.subTest(raw=raw[-120:]), self.assertRaises((RuntimeError, ValueError)):
+                lane["parse_phase"](raw, "create")
+
+    def test_booleans_cannot_substitute_for_integer_counters(self):
+        for field in (
+            "pid", "qrFrames", "creationModeLaunch", "nativePublicDraftRestore",
+            "nativeProductionCreate", "storeCommit",
+        ):
+            value = phase_value("create")
+            value[field] = True
+            with self.subTest(field=field), self.assertRaises(RuntimeError):
+                lane["parse_phase"](raw_phase("create", value), "create")
+
+    def test_non_booleans_cannot_substitute_for_boolean_evidence(self):
+        for field in ("filesPresent", "rotatedAddressOwnership"):
+            value = phase_value("create")
+            value[field] = 1
+            with self.subTest(field=field), self.assertRaises(RuntimeError):
+                lane["parse_phase"](raw_phase("create", value), "create")
+
+    def test_backup_positions_are_exact_bounded_distinct_integers(self):
+        for positions in ([], [1, 2], [1, 2, 25], [1, 1, 2], [True, 2, 3], [1.0, 2, 3]):
+            value = phase_value("restore")
+            value["backupChallengePositions"] = positions
+            with self.subTest(positions=positions), self.assertRaises(RuntimeError):
+                lane["parse_phase"](raw_phase("restore", value), "restore")
+        relaunch = phase_value("relaunch")
+        relaunch["backupChallengePositions"] = [1, 2, 3]
+        with self.assertRaises(RuntimeError):
+            lane["parse_phase"](raw_phase("relaunch", relaunch), "relaunch")
+
+
+class CapturePacketTests(unittest.TestCase):
+    def packets(self, payload, phase="create", frame=1):
+        encoded = base64.b64encode(payload).decode()
+        parts = [encoded[index:index + 32768] for index in range(0, len(encoded), 32768)]
+        key = f"creation{phase.capitalize()}Qr{frame}Part"
+        return [f"INSTRUMENTATION_STATUS: {key}={index}/{len(parts)}:{part}" for index, part in enumerate(parts)]
+
+    def test_exact_bounded_png_is_reassembled(self):
+        png = b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 200
+        self.assertEqual(lane["decode_capture_packets"]("\n".join(self.packets(png)), "create", 1), png)
+
+    def test_missing_duplicate_reordered_wrong_or_non_png_packets_fail(self):
+        png = b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 200
+        packets = self.packets(png)
+        cases = [[], packets[:-1], list(reversed(packets)), packets + packets[:1],
+                 [line.replace("creationCreateQr1Part", "creationRestoreQr1Part") for line in packets],
+                 self.packets(b"not png")]
+        for changed in cases:
+            with self.subTest(parts=len(changed)), self.assertRaises((RuntimeError, ValueError)):
+                lane["decode_capture_packets"]("\n".join(changed), "create", 1)
+
+
+class ArtifactBoundaryTests(unittest.TestCase):
+    def test_expected_source_boundary_is_present(self):
+        lane["verify_source_boundary"]()
+
+    def test_test_symbols_are_confined_to_excluded_artifacts(self):
+        lane["verify_apk_bytes"](
+            b"sealCreationMode nativePublicDraftRestores",
+            b"CreationModeInstrumentation",
+            b"production shaped bytes",
+        )
+        for values in (
+            (b"sealCreationMode nativePublicDraftRestores", b"missing", b"production shaped bytes"),
+            (b"sealCreationMode nativePublicDraftRestores", b"CreationModeInstrumentation", b"sealCreationMode"),
+            (b"CreationModeInstrumentation sealCreationMode nativePublicDraftRestores", b"CreationModeInstrumentation", b"production"),
+        ):
+            with self.subTest(values=values), self.assertRaises(RuntimeError):
+                lane["verify_apk_bytes"](*values)
+
+    def test_manifest_selects_only_creation_mode_runner(self):
+        creation = '''
+    E: instrumentation (line=9)
+      A: android:name(0x01010003)="com.chainapsis.seal.CreationModeInstrumentation" (Raw: "com.chainapsis.seal.CreationModeInstrumentation")
+'''
+        lane["verify_creation_instrumentation_manifest"](creation)
+        for changed in (
+            creation.replace("CreationModeInstrumentation", "RecoveryInstrumentation"),
+            creation + creation,
+            "",
+        ):
+            with self.subTest(changed=changed), self.assertRaises(RuntimeError):
+                lane["verify_creation_instrumentation_manifest"](changed)
+
+    def test_compiled_account_asset_must_match_exactly_once(self):
+        expected = b"public compiled account"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            good = root / "good.apk"
+            with zipfile.ZipFile(good, "w") as archive:
+                archive.writestr("assets/native-vault/compiled-account-export.cbor", expected)
+            lane["verify_compiled_account"](good, expected)
+            for name, entries in (
+                ("missing", []), ("changed", [b"changed"]), ("duplicate", [expected, expected]),
+            ):
+                apk = root / f"{name}.apk"
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore", UserWarning)
+                    with zipfile.ZipFile(apk, "w") as archive:
+                        for entry in entries:
+                            archive.writestr("assets/native-vault/compiled-account-export.cbor", entry)
+                with self.subTest(name=name), self.assertRaises(RuntimeError):
+                    lane["verify_compiled_account"](apk, expected)
+
+    def test_receive_address_asset_must_match_public_vectors(self):
+        root = Path(__file__).resolve().parents[1]
+        source = json.loads((root / "fixtures/native-vault/receive-addresses.json").read_text())
+        expected = {
+            "schema": "seal.receive-qr-decoded.v1",
+            "syntheticOnly": True,
+            "decoder": "macOS Vision QR software raster",
+            "cases": source["cases"],
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            apk = Path(directory) / "fixture.apk"
+            with zipfile.ZipFile(apk, "w") as archive:
+                archive.writestr("assets/native-vault/receive-qr-decoded.json", json.dumps(expected))
+            self.assertTrue(lane["verify_receive_address_asset"](apk))
+            expected["cases"] = expected["cases"][1:]
+            with zipfile.ZipFile(apk, "w") as archive:
+                archive.writestr("assets/native-vault/receive-qr-decoded.json", json.dumps(expected))
+            with self.assertRaises(RuntimeError):
+                lane["verify_receive_address_asset"](apk)
+
+    def test_apk_entries_are_scanned_after_zip_decompression(self):
+        with tempfile.TemporaryDirectory() as directory:
+            apk = Path(directory) / "fixture.apk"
+            with zipfile.ZipFile(apk, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+                archive.writestr("classes.dex", b"prefix CreationModeInstrumentation suffix")
+            self.assertIn(b"CreationModeInstrumentation", lane["unpacked_apk_bytes"](apk))
+
+
+if __name__ == "__main__":
+    unittest.main()

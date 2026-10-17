@@ -427,6 +427,11 @@ internal class E2EPairingBoundaryDiagnostic {
 }
 
 class E2EMainActivity : MainActivity() {
+    internal val creationMode by lazy { intent.getBooleanExtra("sealCreationMode", false) }
+    internal val creationModeLaunches = AtomicInteger()
+    internal val nativePublicDraftRestores = AtomicInteger()
+    internal val nativeProductionCreates = AtomicInteger()
+    internal val creationModeStoreCommits = AtomicInteger()
     internal val appFaultScenario by lazy { AppFaultScenario.parse(intent.getStringExtra("sealAppFaultScenario")) }
     internal val signingFaultScenario by lazy {
         SigningFaultScenario.parse(intent.getStringExtra("sealSigningFaultScenario"))
@@ -449,7 +454,24 @@ class E2EMainActivity : MainActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         appFaultScenario
         signingFaultScenario
+        if (creationMode) creationModeLaunches.incrementAndGet()
         super.onCreate(savedInstanceState)
+    }
+
+    internal override fun createRecoveryNative(resetIfOwned: () -> Boolean): RecoveryNative {
+        val direct = DirectRecoveryNative(resetIfOwned)
+        if (!creationMode) return direct
+        return object : RecoveryNative by direct {
+            override fun create(): ByteArray {
+                nativePublicDraftRestores.incrementAndGet()
+                val publicMnemonicIndices = ByteArray(48).also { it[it.lastIndex] = 102 }
+                return try {
+                    direct.restore(publicMnemonicIndices)
+                } finally {
+                    publicMnemonicIndices.fill(0)
+                }
+            }
+        }
     }
     internal override fun createQrCameraViewFactory(
         messenger: io.flutter.plugin.common.BinaryMessenger,
@@ -864,7 +886,10 @@ class E2EMainActivity : MainActivity() {
                 override fun contains() = disk.contains()
                 override fun read() = disk.read()
                 override fun commitNew(record: ByteArray) {
-                    try { disk.commitNew(record) }
+                    try {
+                        disk.commitNew(record)
+                        if (creationMode) creationModeStoreCommits.incrementAndGet()
+                    }
                     catch (error: Exception) {
                         val frame = error.stackTrace.firstOrNull { it.className.startsWith("com.chainapsis.seal") }
                         fileFailure = "${error.javaClass.simpleName}/${frame?.methodName}:${frame?.lineNumber}"

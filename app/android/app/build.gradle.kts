@@ -10,6 +10,11 @@ plugins {
 }
 
 val nativeE2e = providers.gradleProperty("sealNativeE2e").map { it == "true" }.orElse(false)
+val creationModeE2e = providers.gradleProperty("sealCreationModeE2e")
+    .map { it.toBooleanStrict() }.orElse(false)
+require(!creationModeE2e.get() || nativeE2e.get()) {
+    "Creation-mode instrumentation requires the isolated native E2E source set."
+}
 
 val releaseSigningPropertiesFile = rootProject.file("key.properties")
 val releaseSigningProperties = Properties().apply {
@@ -47,7 +52,13 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
-        if (nativeE2e.get()) testInstrumentationRunner = "com.chainapsis.seal.RecoveryInstrumentation"
+        if (nativeE2e.get()) {
+            testInstrumentationRunner = if (creationModeE2e.get()) {
+                "com.chainapsis.seal.CreationModeInstrumentation"
+            } else {
+                "com.chainapsis.seal.RecoveryInstrumentation"
+            }
+        }
 
         ndk {
             abiFilters += "arm64-v8a"

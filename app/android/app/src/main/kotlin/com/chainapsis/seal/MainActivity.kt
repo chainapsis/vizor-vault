@@ -143,6 +143,9 @@ open class MainActivity : FlutterActivity() {
         onAdmission: () -> Unit,
     ): AndroidVaultCoordinator = AndroidVaultCoordinator.forActivity(this, admission, owner, onAdmission)
 
+    internal open fun createRecoveryNative(resetIfOwned: () -> Boolean): RecoveryNative =
+        DirectRecoveryNative(resetIfOwned)
+
     internal open fun inspectNativeInventory(): AndroidVaultInventory = AndroidVaultStore.inventoryForApp(this)
     internal open fun createRetirementRemoval(): AndroidVaultRemoval = AndroidVaultStore.removalForApp(applicationContext)
     internal open fun inspectCapabilities(): Map<String, Any> = CapabilityProbe(applicationContext).probe()
@@ -337,7 +340,7 @@ open class MainActivity : FlutterActivity() {
                 if (!NativeBridge.resetOwner()) throw VaultFailure(VaultFailureCode.STORAGE)
             }
             val ownerTicket = rustAdmission.ticket()
-            val recoveryNative = DirectRecoveryNative {
+            val recoveryNative = createRecoveryNative {
                 rustAdmission.dispatch(ownerTicket) { NativeBridge.resetOwner() } ?: false
             }
             session = AndroidRecoverySession(recoveryNative, android.os.SystemClock::elapsedRealtime, mode)
