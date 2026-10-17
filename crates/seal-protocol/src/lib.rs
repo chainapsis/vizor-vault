@@ -4,13 +4,18 @@
 //! live outside the UR type; the decoded CBOR message carries this protocol's
 //! version and semantics.
 
+use crc::{CRC_32_ISO_HDLC, Crc};
 use sha2::{Digest as _, Sha256};
 use std::collections::{HashMap, HashSet};
+use std::fmt::Write as _;
+use std::sync::LazyLock;
 use std::time::Duration;
+use zeroize::{Zeroize, Zeroizing};
 
 pub mod independent_spend_bundle;
 mod linked_tex;
 mod resource_policy;
+mod sensitive;
 pub mod transparent_operation;
 mod view_context;
 
@@ -529,34 +534,7 @@ impl Message {
                     .map_err(|_| Error::CborEncode)?;
             }
             Self::SigningResponse(value) => {
-                encoder
-                    .array(7)
-                    .map_err(|_| Error::CborEncode)?
-                    .u8(PROTOCOL_VERSION)
-                    .map_err(|_| Error::CborEncode)?
-                    .u8(3)
-                    .map_err(|_| Error::CborEncode)?
-                    .bytes(value.request_id.as_bytes())
-                    .map_err(|_| Error::CborEncode)?
-                    .bytes(value.account_commitment.as_bytes())
-                    .map_err(|_| Error::CborEncode)?
-                    .bytes(value.request_digest.as_bytes())
-                    .map_err(|_| Error::CborEncode)?
-                    .bytes(value.review_hash.as_bytes())
-                    .map_err(|_| Error::CborEncode)?
-                    .array(value.signatures.len() as u64)
-                    .map_err(|_| Error::CborEncode)?;
-                for signature in &value.signatures {
-                    encoder
-                        .array(3)
-                        .map_err(|_| Error::CborEncode)?
-                        .u8(signature.pool as u8)
-                        .map_err(|_| Error::CborEncode)?
-                        .u32(signature.action_index)
-                        .map_err(|_| Error::CborEncode)?
-                        .bytes(&signature.signature)
-                        .map_err(|_| Error::CborEncode)?;
-                }
+                encode_signing_response(&mut encoder, value)?;
             }
             Self::IndependentBatchRequest(value) => {
                 encoder
@@ -894,6 +872,41 @@ impl Message {
     }
 }
 
+pub(crate) fn encode_signing_response<W: minicbor::encode::Write>(
+    encoder: &mut minicbor::Encoder<W>,
+    value: &SigningResponse,
+) -> Result<(), Error> {
+    encoder
+        .array(7)
+        .map_err(|_| Error::CborEncode)?
+        .u8(PROTOCOL_VERSION)
+        .map_err(|_| Error::CborEncode)?
+        .u8(3)
+        .map_err(|_| Error::CborEncode)?
+        .bytes(value.request_id.as_bytes())
+        .map_err(|_| Error::CborEncode)?
+        .bytes(value.account_commitment.as_bytes())
+        .map_err(|_| Error::CborEncode)?
+        .bytes(value.request_digest.as_bytes())
+        .map_err(|_| Error::CborEncode)?
+        .bytes(value.review_hash.as_bytes())
+        .map_err(|_| Error::CborEncode)?
+        .array(value.signatures.len() as u64)
+        .map_err(|_| Error::CborEncode)?;
+    for signature in &value.signatures {
+        encoder
+            .array(3)
+            .map_err(|_| Error::CborEncode)?
+            .u8(signature.pool as u8)
+            .map_err(|_| Error::CborEncode)?
+            .u32(signature.action_index)
+            .map_err(|_| Error::CborEncode)?
+            .bytes(&signature.signature)
+            .map_err(|_| Error::CborEncode)?;
+    }
+    Ok(())
+}
+
 fn encode_batch_request_item(
     encoder: &mut minicbor::Encoder<Vec<u8>>,
     item: &IndependentBatchRequestItem,
@@ -1168,10 +1181,14 @@ fn compute_independent_batch_digest(
 }
 
 fn validate_signing_response(response: &SigningResponse) -> Result<(), Error> {
-    if response.signatures.is_empty() || response.signatures.len() > MAX_ACTION_SIGNATURES {
-        return Err(Error::ActionSignatureCount(response.signatures.len()));
+    validate_action_signatures(&response.signatures)
+}
+
+pub(crate) fn validate_action_signatures(signatures: &[ActionSignature]) -> Result<(), Error> {
+    if signatures.is_empty() || signatures.len() > MAX_ACTION_SIGNATURES {
+        return Err(Error::ActionSignatureCount(signatures.len()));
     }
-    for pair in response.signatures.windows(2) {
+    for pair in signatures.windows(2) {
         let left = (pair[0].pool as u8, pair[0].action_index);
         let right = (pair[1].pool as u8, pair[1].action_index);
         if left == right {
@@ -1295,6 +1312,7 @@ fn read_fixed<const N: usize>(decoder: &mut minicbor::Decoder<'_>) -> Result<[u8
 pub struct UrFragmentEncoder {
     inner: Option<ur::Encoder>,
     single: Option<String>,
+    sensitive_primary: Option<SensitivePrimaryEncoder>,
     fragment_count: usize,
     emitted: usize,
 }
@@ -1309,6 +1327,7 @@ impl UrFragmentEncoder {
             return Ok(Self {
                 inner: None,
                 single: Some(ur::encode(&bytes, UR_TYPE)),
+                sensitive_primary: None,
                 fragment_count: 1,
                 emitted: 0,
             });
@@ -1325,6 +1344,36 @@ impl UrFragmentEncoder {
         Ok(Self {
             inner: Some(inner),
             single: None,
+            sensitive_primary: None,
+            fragment_count,
+            emitted: 0,
+        })
+    }
+
+    /// Encodes one typed independent-spend-bundle response as its primary UR cycle.
+    ///
+    /// Unlike [`Self::new`], this path owns response-bearing payload and scratch
+    /// storage in zeroizing buffers instead of placing it in the opaque upstream
+    /// fountain encoder. It emits exactly `fragment_count()` frames and then
+    /// returns [`Error::EncoderExhausted`]; later fountain redundancy is
+    /// deliberately outside this response-only transport boundary.
+    ///
+    /// Zeroization bounds Rust-owned live buffers in this encoder. It cannot
+    /// guarantee erasure of allocator, operating-system, or camera/display
+    /// copies after a returned frame leaves this process boundary.
+    pub fn for_independent_spend_bundle_response(
+        response: &independent_spend_bundle::IndependentSpendBundleResponse,
+        fragment_data_bytes: usize,
+    ) -> Result<Self, Error> {
+        validate_fragment_data_bytes(fragment_data_bytes)?;
+        let envelope = independent_spend_bundle::encode_response_sensitive(response)?;
+        let payload = encode_ur_bytes_payload_sensitive(&envelope)?;
+        let sensitive_primary = SensitivePrimaryEncoder::new(payload, fragment_data_bytes)?;
+        let fragment_count = sensitive_primary.fragment_count;
+        Ok(Self {
+            inner: None,
+            single: None,
+            sensitive_primary: Some(sensitive_primary),
             fragment_count,
             emitted: 0,
         })
@@ -1337,6 +1386,11 @@ impl UrFragmentEncoder {
     pub fn next_fragment(&mut self) -> Result<String, Error> {
         if self.emitted >= MAX_SEQUENCE_NUMBER as usize {
             return Err(Error::EncoderExhausted);
+        }
+        if let Some(encoder) = &mut self.sensitive_primary {
+            let fragment = encoder.next_fragment()?;
+            self.emitted += 1;
+            return Ok(fragment);
         }
         if let Some(single) = self.single.take() {
             self.emitted += 1;
@@ -1355,6 +1409,223 @@ impl UrFragmentEncoder {
         Ok(fragment)
     }
 }
+
+fn validate_fragment_data_bytes(fragment_data_bytes: usize) -> Result<(), Error> {
+    if fragment_data_bytes == 0 || fragment_data_bytes > MAX_FRAGMENT_DATA_BYTES {
+        return Err(Error::FragmentDataLimit(fragment_data_bytes));
+    }
+    Ok(())
+}
+
+struct SensitivePrimaryEncoder {
+    payload: Zeroizing<Vec<u8>>,
+    fragment_count: usize,
+    fragment_length: usize,
+    message_length: u32,
+    checksum: u32,
+    emitted: usize,
+}
+
+impl SensitivePrimaryEncoder {
+    fn new(payload: Zeroizing<Vec<u8>>, fragment_data_bytes: usize) -> Result<Self, Error> {
+        if payload.is_empty() || payload.len() > MAX_UR_PAYLOAD_BYTES {
+            return Err(Error::EnvelopeTooLarge(payload.len()));
+        }
+        let fragment_count = payload.len().div_ceil(fragment_data_bytes);
+        if fragment_count > MAX_FRAGMENT_COUNT as usize {
+            return Err(Error::FragmentCountLimit(fragment_count as u32));
+        }
+        let fragment_length = payload.len().div_ceil(fragment_count);
+        let message_length = u32::try_from(payload.len()).map_err(|_| Error::UrEncode)?;
+        let checksum = Crc::<u32>::new(&CRC_32_ISO_HDLC).checksum(&payload);
+        Ok(Self {
+            payload,
+            fragment_count,
+            fragment_length,
+            message_length,
+            checksum,
+            emitted: 0,
+        })
+    }
+
+    fn next_fragment(&mut self) -> Result<String, Error> {
+        if self.emitted >= self.fragment_count {
+            return Err(Error::EncoderExhausted);
+        }
+        let sequence = self.emitted + 1;
+        let fragment = if self.fragment_count == 1 {
+            encode_single_primary_fragment(&self.payload)?
+        } else {
+            self.encode_multipart_primary_fragment(sequence)?
+        };
+        self.emitted += 1;
+        if self.emitted == self.fragment_count {
+            self.payload.zeroize();
+        }
+        Ok(fragment)
+    }
+
+    fn encode_multipart_primary_fragment(&self, sequence: usize) -> Result<String, Error> {
+        let start = (sequence - 1)
+            .checked_mul(self.fragment_length)
+            .ok_or(Error::UrEncode)?;
+        let end = start
+            .checked_add(self.fragment_length)
+            .map(|end| end.min(self.payload.len()))
+            .ok_or(Error::UrEncode)?;
+        let mut part = Zeroizing::new(vec![0; self.fragment_length]);
+        part[..end - start].copy_from_slice(&self.payload[start..end]);
+        let sequence = u32::try_from(sequence).map_err(|_| Error::UrEncode)?;
+        let sequence_count = u32::try_from(self.fragment_count).map_err(|_| Error::UrEncode)?;
+        let cbor = encode_fountain_part_sensitive(
+            sequence,
+            sequence_count,
+            self.message_length,
+            self.checksum,
+            &part,
+        )?;
+        let prefix_len =
+            "ur:bytes/".len() + decimal_len(sequence) + 1 + decimal_len(sequence_count) + 1;
+        let encoded_len = prefix_len
+            .checked_add(bytewords_minimal_len(cbor.len())?)
+            .ok_or(Error::UrEncode)?;
+        if encoded_len > MAX_UR_FRAGMENT_BYTES {
+            return Err(Error::UrFragmentTooLarge(encoded_len));
+        }
+        let mut result = sensitive::SensitiveString::with_capacity(encoded_len);
+        write!(&mut result, "ur:bytes/{sequence}-{sequence_count}/")
+            .map_err(|_| Error::UrEncode)?;
+        append_minimal_bytewords(&mut result, &cbor)?;
+        result.finish().map_err(|_| Error::UrEncode)
+    }
+}
+
+fn encode_single_primary_fragment(payload: &[u8]) -> Result<String, Error> {
+    let encoded_len = "ur:bytes/"
+        .len()
+        .checked_add(bytewords_minimal_len(payload.len())?)
+        .ok_or(Error::UrEncode)?;
+    if encoded_len > MAX_UR_FRAGMENT_BYTES {
+        return Err(Error::UrFragmentTooLarge(encoded_len));
+    }
+    let mut result = sensitive::SensitiveString::with_capacity(encoded_len);
+    result
+        .push_ascii(b"ur:bytes/")
+        .map_err(|_| Error::UrEncode)?;
+    append_minimal_bytewords(&mut result, payload)?;
+    result.finish().map_err(|_| Error::UrEncode)
+}
+
+fn encode_fountain_part_sensitive(
+    sequence: u32,
+    sequence_count: u32,
+    message_length: u32,
+    checksum: u32,
+    data: &[u8],
+) -> Result<Zeroizing<Vec<u8>>, Error> {
+    let mut counter = minicbor::Encoder::new(sensitive::CountingWriter::default());
+    encode_fountain_part_to(
+        &mut counter,
+        sequence,
+        sequence_count,
+        message_length,
+        checksum,
+        data,
+    )?;
+    let measured = counter.into_writer().len();
+    let mut encoder = minicbor::Encoder::new(sensitive::SensitiveWriter::with_capacity(measured));
+    encode_fountain_part_to(
+        &mut encoder,
+        sequence,
+        sequence_count,
+        message_length,
+        checksum,
+        data,
+    )?;
+    encoder
+        .into_writer()
+        .finish()
+        .map_err(|_| Error::CborEncode)
+}
+
+fn encode_fountain_part_to<W: minicbor::encode::Write>(
+    encoder: &mut minicbor::Encoder<W>,
+    sequence: u32,
+    sequence_count: u32,
+    message_length: u32,
+    checksum: u32,
+    data: &[u8],
+) -> Result<(), Error> {
+    encoder
+        .array(5)
+        .map_err(|_| Error::CborEncode)?
+        .u32(sequence)
+        .map_err(|_| Error::CborEncode)?
+        .u32(sequence_count)
+        .map_err(|_| Error::CborEncode)?
+        .u32(message_length)
+        .map_err(|_| Error::CborEncode)?
+        .u32(checksum)
+        .map_err(|_| Error::CborEncode)?
+        .bytes(data)
+        .map_err(|_| Error::CborEncode)?;
+    Ok(())
+}
+
+fn encode_ur_bytes_payload_sensitive(envelope: &[u8]) -> Result<Zeroizing<Vec<u8>>, Error> {
+    let mut counter = minicbor::Encoder::new(sensitive::CountingWriter::default());
+    counter.bytes(envelope).map_err(|_| Error::CborEncode)?;
+    let measured = counter.into_writer().len();
+    if measured > MAX_UR_PAYLOAD_BYTES {
+        return Err(Error::EnvelopeTooLarge(envelope.len()));
+    }
+    let mut encoder = minicbor::Encoder::new(sensitive::SensitiveWriter::with_capacity(measured));
+    encoder.bytes(envelope).map_err(|_| Error::CborEncode)?;
+    encoder
+        .into_writer()
+        .finish()
+        .map_err(|_| Error::CborEncode)
+}
+
+fn decimal_len(value: u32) -> usize {
+    value.checked_ilog10().map_or(1, |value| value as usize + 1)
+}
+
+fn bytewords_minimal_len(payload_len: usize) -> Result<usize, Error> {
+    payload_len
+        .checked_add(4)
+        .and_then(|length| length.checked_mul(2))
+        .ok_or(Error::UrEncode)
+}
+
+fn append_minimal_bytewords(
+    output: &mut sensitive::SensitiveString,
+    payload: &[u8],
+) -> Result<(), Error> {
+    for byte in payload.iter().copied().chain(
+        Crc::<u32>::new(&CRC_32_ISO_HDLC)
+            .checksum(payload)
+            .to_be_bytes(),
+    ) {
+        output
+            .push_ascii(&MINIMAL_BYTEWORDS[byte as usize])
+            .map_err(|_| Error::UrEncode)?;
+    }
+    Ok(())
+}
+
+// The pinned upstream crate owns the canonical word list. Deriving this public
+// lookup from one-byte public inputs avoids copying its table or licensing a
+// second protocol constant while keeping private bytes out of its allocating
+// `bytewords::encode` implementation.
+static MINIMAL_BYTEWORDS: LazyLock<[[u8; 2]; 256]> = LazyLock::new(|| {
+    let mut result = [[0; 2]; 256];
+    for (byte, word) in result.iter_mut().enumerate() {
+        let encoded = ur::bytewords::encode(&[byte as u8], ur::bytewords::Style::Minimal);
+        word.copy_from_slice(&encoded.as_bytes()[..2]);
+    }
+    result
+});
 
 pub fn encode_ur_fragments(message: &Message) -> Result<Vec<String>, Error> {
     let mut encoder = UrFragmentEncoder::new(message, DEFAULT_FRAGMENT_DATA_BYTES)?;

@@ -2003,11 +2003,13 @@ dependencies = [
 name = "seal-protocol"
 version = "0.1.0"
 dependencies = [
+ "crc",
  "keystone-ur",
  "minicbor",
  "sha2 0.10.9",
  "zakura-address",
  "zakura-protocol",
+ "zeroize",
 ]
 
 [[package]]

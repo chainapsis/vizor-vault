@@ -503,8 +503,8 @@ pub(crate) fn decode_request(decoder: &mut Decoder<'_>) -> Result<ContextSigning
     Ok(request)
 }
 
-pub(crate) fn encode_response(
-    encoder: &mut Encoder<Vec<u8>>,
+pub(crate) fn encode_response<W: minicbor::encode::Write>(
+    encoder: &mut Encoder<W>,
     response: &ContextSigningResponse,
 ) -> Result<(), Error> {
     encoder
