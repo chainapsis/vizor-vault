@@ -2432,7 +2432,7 @@ final class AppFlowUITests: XCTestCase {
     if captureDesign { recordDesignScreen("haze-persisted-home.png") }
   }
   private func openRemoval() {
-    tap("Remove wallet from this phone"); tap("Review removal on this phone")
+    tap("Remove wallet from this phone"); tap("Remove from this phone")
     wait("This phone will stop signing for this wallet. Keep a recovery copy, or verify that your funds have moved to another wallet, before continuing.")
   }
   private func removeFixture() {

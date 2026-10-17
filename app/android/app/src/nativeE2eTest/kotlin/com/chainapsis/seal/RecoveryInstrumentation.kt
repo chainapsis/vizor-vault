@@ -1818,7 +1818,7 @@ class RecoveryInstrumentation : Instrumentation() {
             clickFlutter("Remove wallet from this phone")
             awaitFlutter("Keep access before removal")
             mainNow { check(descendants(activity.window.decorView).none { it is AndroidRetirementOverlay }) }
-            clickFlutter("Review removal on this phone")
+            clickFlutter("Remove from this phone")
             await { descendants(activity.window.decorView).any { it is AndroidRetirementOverlay } }
         }
         fun remove() {
