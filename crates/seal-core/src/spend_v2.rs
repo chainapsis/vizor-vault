@@ -580,6 +580,12 @@ impl ValidatedSpendV2 {
     pub(crate) fn dependency_metadata(&self) -> &SpendDependencyMetadataV2 {
         &self.dependency_metadata
     }
+    #[cfg(test)]
+    pub(crate) fn invalidate_review_hash_for_test(&mut self) {
+        let mut bytes = *self.review_hash.as_bytes();
+        bytes[0] ^= 1;
+        self.review_hash = ReviewHash::new(bytes);
+    }
     #[allow(dead_code)] // Used by the platform adapter once Root wires the native operation.
     pub(crate) fn account_commitment(&self) -> seal_protocol::AccountCommitment {
         self.account_commitment
@@ -1117,19 +1123,44 @@ pub fn sign_context_spend_v2(
     Ok(response)
 }
 
-struct SignedSpendV2 {
-    request_id: RequestId,
-    account_commitment: seal_protocol::AccountCommitment,
-    request_digest: RequestDigest,
-    review_hash: ReviewHash,
-    required: Vec<SignatureLocationV2>,
-    signatures: Vec<ActionSignature>,
+pub(crate) struct SignedSpendV2 {
+    pub(crate) request_id: RequestId,
+    pub(crate) account_commitment: seal_protocol::AccountCommitment,
+    pub(crate) request_digest: RequestDigest,
+    pub(crate) review_hash: ReviewHash,
+    pub(crate) required: Vec<SignatureLocationV2>,
+    pub(crate) signatures: Vec<ActionSignature>,
+}
+
+/// A bundle member whose complete immutable binding and seed-derived account
+/// identity were revalidated. It is deliberately non-Clone and can only enter
+/// the signing phase through the crate-private bundle path.
+#[cfg(any(test, feature = "native-vault"))]
+pub(crate) struct RevalidatedBundleMember {
+    validated: ValidatedSpendV2,
 }
 
 fn sign_validated_spend_v2(
     validated: ValidatedSpendV2,
     seed: &[u8],
 ) -> Result<SignedSpendV2, SpendError> {
+    revalidate_validated_spend(&validated, seed)?;
+    sign_revalidated_spend(validated, seed)
+}
+
+#[cfg(any(test, feature = "native-vault"))]
+pub(crate) fn revalidate_bundle_member(
+    validated: ValidatedSpendV2,
+    seed: &[u8],
+) -> Result<RevalidatedBundleMember, SpendError> {
+    revalidate_validated_spend(&validated, seed)?;
+    // Establish the seed/account match for every member before the bundle
+    // signing phase can produce its first signature.
+    derive_matching_spending_key(&validated.account, seed).map_err(|_| SpendError::SeedMismatch)?;
+    Ok(RevalidatedBundleMember { validated })
+}
+
+fn revalidate_validated_spend(validated: &ValidatedSpendV2, seed: &[u8]) -> Result<(), SpendError> {
     if ReviewHash::new(hash_review(&validated.review)?) != validated.review_hash {
         return Err(SpendError::ReviewBinding);
     }
@@ -1137,7 +1168,7 @@ fn sign_validated_spend_v2(
         verify_matching_paired_review_context(&validated.account, seed, context)
             .map_err(|_| SpendError::SeedMismatch)?;
     }
-    let expected = BindingV2::from(&validated);
+    let expected = BindingV2::from(validated);
     let fresh = match validated.review_context_commitment {
         Some(context) => {
             let request = ContextSigningRequest::new(
@@ -1177,6 +1208,21 @@ fn sign_validated_spend_v2(
         return Err(SpendError::ReviewBinding);
     }
 
+    Ok(())
+}
+
+#[cfg(any(test, feature = "native-vault"))]
+pub(crate) fn sign_revalidated_bundle_member(
+    member: RevalidatedBundleMember,
+    seed: &[u8],
+) -> Result<SignedSpendV2, SpendError> {
+    sign_revalidated_spend(member.validated, seed)
+}
+
+fn sign_revalidated_spend(
+    validated: ValidatedSpendV2,
+    seed: &[u8],
+) -> Result<SignedSpendV2, SpendError> {
     let sk = derive_matching_spending_key(&validated.account, seed)
         .map_err(|_| SpendError::SeedMismatch)?;
     let ask = SpendAuthorizingKey::from(&sk);

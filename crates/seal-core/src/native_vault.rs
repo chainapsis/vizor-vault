@@ -8,7 +8,7 @@ use seal_protocol::{
     AccountCapabilities, AccountExport, AccountPairingEnvelopeV1, AccountTransparentContextV1,
     IndependentBatchResponse, LinkedTexResponse, ReviewContextCapabilities, SaplingReviewContextV1,
     SeedFingerprint, SigningResponse, TexAccountExtension, TexCapabilities,
-    TransparentOperationResponse,
+    TransparentOperationResponse, independent_spend_bundle::IndependentSpendBundleResponse,
 };
 use sha2::{Digest as _, Sha256};
 use zcash_address::unified::{Encoding, Fvk, Ufvk};
@@ -18,8 +18,9 @@ use zeroize::Zeroizing;
 use crate::{
     FullViewingKey, NetworkId,
     native_operation::{
-        NativeContextSpendOperation, NativeIndependentBatchOperation, NativeLinkedTexOperation,
-        NativeOperation, NativeSpendOperation, NativeTransparentOperation,
+        NativeContextSpendOperation, NativeIndependentBatchOperation,
+        NativeIndependentSpendBundleOperation, NativeLinkedTexOperation, NativeOperation,
+        NativeSpendOperation, NativeTransparentOperation,
     },
     transparent_operation::TransparentOperationContext,
 };
@@ -724,6 +725,27 @@ impl VaultMaterial {
             return Err(VaultError::SigningFailed);
         }
         let seed = self.seed()?;
+        operation
+            .finish(lease, seed.as_slice())
+            .map_err(|_| VaultError::SigningFailed)
+    }
+
+    /// Consumes one bounded independent schema-2 bundle after one protected
+    /// record read. One ephemeral seed revalidates every member before any
+    /// member signs, and no partial response can escape.
+    pub fn finish_independent_spend_bundle(
+        &self,
+        operation: NativeIndependentSpendBundleOperation,
+        lease: &[u8; 32],
+    ) -> Result<IndependentSpendBundleResponse, VaultError> {
+        let seed = self.seed()?;
+        if operation.account_commitment()
+            != self
+                .account_export_from_seed(seed.as_slice())?
+                .account_commitment
+        {
+            return Err(VaultError::SigningFailed);
+        }
         operation
             .finish(lease, seed.as_slice())
             .map_err(|_| VaultError::SigningFailed)

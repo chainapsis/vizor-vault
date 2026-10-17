@@ -14,6 +14,9 @@ use zeroize::Zeroize;
 use crate::independent_batch::{
     ValidatedIndependentBatchRequest, sign_independent_batch_authorized,
 };
+use crate::independent_spend_bundle::{
+    ValidatedIndependentSpendBundle, sign_independent_spend_bundle_authorized,
+};
 use crate::linked_tex::{ValidatedLinkedTexRequest, sign_linked_tex_authorized};
 use crate::multiple_recipient::{
     ValidatedMultipleRecipientRequest, sign_multiple_recipient_authorized,
@@ -155,6 +158,25 @@ pub struct NativeIndependentBatchOperation {
     lease: NativeLease,
 }
 
+/// A one-use authority for a finite kind-17 independent schema-2 bundle.
+/// It cannot expose or partially complete child signing operations. Dropping
+/// it is the core cancellation boundary and clears the random lease.
+///
+/// ```compile_fail
+/// fn cannot_reuse(
+///     vault: &seal_core::native_vault::VaultMaterial,
+///     operation: seal_core::native_operation::NativeIndependentSpendBundleOperation,
+///     lease: &[u8; 32],
+/// ) {
+///     let _first = vault.finish_independent_spend_bundle(operation, lease);
+///     let _second = vault.finish_independent_spend_bundle(operation, lease);
+/// }
+/// ```
+pub struct NativeIndependentSpendBundleOperation {
+    request: ValidatedIndependentSpendBundle,
+    lease: NativeLease,
+}
+
 /// A separate one-use owner for the complete linked TEX pair.
 pub struct NativeLinkedTexOperation {
     request: ValidatedLinkedTexRequest,
@@ -192,6 +214,41 @@ pub struct SpendReviewBinding {
     review_hash: [u8; 32],
     effect_hash: [u8; 32],
     shielded_sighash: [u8; 32],
+}
+
+#[derive(Clone, Copy)]
+pub struct IndependentSpendBundleReviewBinding {
+    bundle_id: [u8; 32],
+    network: seal_protocol::NetworkId,
+    account_commitment: [u8; 32],
+    bundle_digest: [u8; 32],
+    review_hash: [u8; 32],
+}
+
+impl IndependentSpendBundleReviewBinding {
+    pub const fn from_bytes(
+        bundle_id: [u8; 32],
+        network: seal_protocol::NetworkId,
+        account_commitment: [u8; 32],
+        bundle_digest: [u8; 32],
+        review_hash: [u8; 32],
+    ) -> Self {
+        Self {
+            bundle_id,
+            network,
+            account_commitment,
+            bundle_digest,
+            review_hash,
+        }
+    }
+
+    fn matches(&self, validated: &ValidatedIndependentSpendBundle) -> bool {
+        self.bundle_id == validated.request().bundle_id.0
+            && self.network == validated.request().network
+            && self.account_commitment == *validated.request().account_commitment.as_bytes()
+            && self.bundle_digest == validated.request().bundle_digest.0
+            && self.review_hash == *validated.review_hash().as_bytes()
+    }
 }
 
 impl SpendReviewBinding {
@@ -353,6 +410,57 @@ impl NativeIndependentBatchOperation {
             return Err(FinishError::LeaseMismatch);
         }
         sign_independent_batch_authorized(self.request.authorize_native(), authenticated_bytes)
+            .map_err(|_| FinishError::SigningFailed)
+    }
+}
+
+impl NativeIndependentSpendBundleOperation {
+    /// Consumes the complete validated bundle even when the observed binding
+    /// is stale or substituted.
+    pub fn begin(
+        validated: ValidatedIndependentSpendBundle,
+        observed: IndependentSpendBundleReviewBinding,
+    ) -> Result<Self, BeginError> {
+        if !observed.matches(&validated) {
+            return Err(BeginError::BindingMismatch);
+        }
+        let mut lease = NativeLease([0; 32]);
+        for _ in 0..3 {
+            getrandom::fill(&mut lease.0).map_err(|_| BeginError::EntropyUnavailable)?;
+            if lease.0 != [0; 32] {
+                return Ok(Self {
+                    request: validated,
+                    lease,
+                });
+            }
+        }
+        Err(BeginError::EntropyUnavailable)
+    }
+
+    pub fn lease_bytes(&self) -> &[u8; 32] {
+        &self.lease.0
+    }
+
+    pub fn matches_lease(&self, candidate: &[u8; 32]) -> bool {
+        self.lease.0 == *candidate
+    }
+
+    #[cfg(feature = "native-vault")]
+    pub(crate) fn account_commitment(&self) -> seal_protocol::AccountCommitment {
+        self.request.request().account_commitment
+    }
+
+    /// Consumes the entire operation on every terminal outcome.
+    pub(crate) fn finish(
+        self,
+        candidate: &[u8; 32],
+        authenticated_bytes: &[u8],
+    ) -> Result<seal_protocol::independent_spend_bundle::IndependentSpendBundleResponse, FinishError>
+    {
+        if !self.matches_lease(candidate) {
+            return Err(FinishError::LeaseMismatch);
+        }
+        sign_independent_spend_bundle_authorized(self.request, authenticated_bytes)
             .map_err(|_| FinishError::SigningFailed)
     }
 }

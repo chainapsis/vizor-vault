@@ -1,12 +1,21 @@
 //! Native validation for a bounded bundle of independent schema-2 spends.
 //!
-//! This module does not admit the wire kind, authorize signing, or advertise a
-//! capability. It only derives a complete review from already-decoded kind-17
-//! protocol values and rejects cross-member dependencies and spend conflicts.
+//! Derives a complete review from already-decoded kind-17 protocol values and
+//! rejects cross-member dependencies and spend conflicts. Native authorization
+//! revalidates every member before signing. Wire admission and capability
+//! advertisement remain outside this module.
 
 use std::collections::BTreeSet;
 
 use minicbor::Encoder;
+#[cfg(any(test, feature = "native-vault"))]
+use seal_protocol::{
+    ContextSigningResponse, PoolId, SigningResponse,
+    independent_spend_bundle::{
+        IndependentSpendBundleResponse, IndependentSpendBundleResponseItem,
+        IndependentSpendResponse,
+    },
+};
 use seal_protocol::{
     ReviewHash,
     independent_spend_bundle::{
@@ -16,7 +25,11 @@ use seal_protocol::{
 };
 use sha2::{Digest as _, Sha256};
 use thiserror::Error;
+#[cfg(any(test, feature = "native-vault"))]
+use zeroize::{Zeroize, Zeroizing};
 
+#[cfg(any(test, feature = "native-vault"))]
+use crate::spend_v2::{revalidate_bundle_member, sign_revalidated_bundle_member};
 use crate::{
     AccountContext, ReviewNetwork,
     spend_v2::{
@@ -110,6 +123,231 @@ pub enum IndependentSpendBundleError {
     Overflow,
     #[error("canonical bundle review could not be encoded")]
     ReviewEncoding,
+    #[error("bundle member {ordinal} failed terminal signing: {source}")]
+    Signing {
+        ordinal: u32,
+        #[source]
+        source: SpendError,
+    },
+}
+
+/// Revalidates every original child and its complete immutable binding before
+/// signing the first member. The returned kind-18 response is all-or-nothing.
+#[cfg(any(test, feature = "native-vault"))]
+pub(crate) fn sign_independent_spend_bundle_authorized(
+    validated: ValidatedIndependentSpendBundle,
+    seed: &[u8],
+) -> Result<IndependentSpendBundleResponse, IndependentSpendBundleError> {
+    sign_independent_spend_bundle_with_observer(validated, seed, |_| {})
+}
+
+#[cfg(any(test, feature = "native-vault"))]
+fn sign_independent_spend_bundle_with_observer(
+    validated: ValidatedIndependentSpendBundle,
+    seed: &[u8],
+    mut before_sign: impl FnMut(u32),
+) -> Result<IndependentSpendBundleResponse, IndependentSpendBundleError> {
+    let ValidatedIndependentSpendBundle {
+        request,
+        items,
+        review,
+        review_hash: _,
+    } = validated;
+
+    let mut revalidated = Vec::with_capacity(items.len());
+    for (manifest, item) in request.items.iter().zip(items) {
+        let member = revalidate_bundle_member(item, seed).map_err(|source| {
+            IndependentSpendBundleError::Signing {
+                ordinal: manifest.ordinal,
+                source,
+            }
+        })?;
+        revalidated.push((manifest.ordinal, member));
+    }
+
+    let mut response = ZeroizingBundleResponse::new(IndependentSpendBundleResponse {
+        bundle_id: request.bundle_id,
+        network: request.network,
+        account_commitment: request.account_commitment,
+        bundle_digest: request.bundle_digest,
+        items: Vec::with_capacity(revalidated.len()),
+    });
+    for ((manifest, expected_review), (ordinal, member)) in
+        request.items.iter().zip(&review.items).zip(revalidated)
+    {
+        debug_assert_eq!(manifest.ordinal, ordinal);
+        before_sign(ordinal);
+        let mut signed = sign_revalidated_bundle_member(member, seed)
+            .map_err(|source| IndependentSpendBundleError::Signing { ordinal, source })?;
+        if signed.review_hash != expected_review.review_hash {
+            zeroize_signatures(&mut signed.signatures);
+            return Err(IndependentSpendBundleError::Signing {
+                ordinal,
+                source: SpendError::ReviewBinding,
+            });
+        }
+        let expected_locations = match signature_locations(&signed.required) {
+            Ok(locations) => locations,
+            Err(source) => {
+                zeroize_signatures(&mut signed.signatures);
+                return Err(IndependentSpendBundleError::Signing { ordinal, source });
+            }
+        };
+        let mut signatures = signed.signatures;
+        signatures.sort_by_key(|signature| (signature.pool as u8, signature.action_index));
+        if let Err(source) = verify_locations(&signatures, &expected_locations) {
+            zeroize_signatures(&mut signatures);
+            return Err(IndependentSpendBundleError::Signing { ordinal, source });
+        }
+        let child_response = match &manifest.request {
+            IndependentSpendRequest::Signing(_) => {
+                IndependentSpendResponse::Signing(SigningResponse {
+                    request_id: signed.request_id,
+                    account_commitment: signed.account_commitment,
+                    request_digest: signed.request_digest,
+                    review_hash: signed.review_hash,
+                    signatures,
+                })
+            }
+            IndependentSpendRequest::Context(request) => {
+                IndependentSpendResponse::Context(ContextSigningResponse {
+                    request_id: signed.request_id,
+                    account_commitment: signed.account_commitment,
+                    review_context_commitment: request.review_context_commitment,
+                    request_digest: signed.request_digest,
+                    review_hash: signed.review_hash,
+                    signatures,
+                })
+            }
+        };
+        response
+            .get_mut()
+            .items
+            .push(IndependentSpendBundleResponseItem {
+                ordinal,
+                response: child_response,
+            });
+    }
+
+    let encoded: Zeroizing<Vec<u8>> = Zeroizing::new(
+        response
+            .get()
+            .encode()
+            .map_err(|error| IndependentSpendBundleError::Protocol(error.to_string()))?,
+    );
+    drop(encoded);
+    response
+        .get()
+        .verify_binding(&request)
+        .map_err(|error| IndependentSpendBundleError::Protocol(error.to_string()))?;
+    for ((expected, signed), manifest) in review
+        .items
+        .iter()
+        .zip(&response.get().items)
+        .zip(&request.items)
+    {
+        if expected.ordinal != signed.ordinal || expected.ordinal != manifest.ordinal {
+            return Err(IndependentSpendBundleError::Protocol(
+                "response ordinal binding".to_owned(),
+            ));
+        }
+        let actual_review_hash = match &signed.response {
+            IndependentSpendResponse::Signing(value) => value.review_hash,
+            IndependentSpendResponse::Context(value) => value.review_hash,
+        };
+        if actual_review_hash != expected.review_hash {
+            return Err(IndependentSpendBundleError::Protocol(
+                "response review binding".to_owned(),
+            ));
+        }
+    }
+    Ok(response.into_inner())
+}
+
+#[cfg(any(test, feature = "native-vault"))]
+fn signature_locations(required: &[SignatureLocationV2]) -> Result<Vec<(PoolId, u32)>, SpendError> {
+    required
+        .iter()
+        .map(|location| {
+            let pool = match location.pool {
+                ReviewPoolV2::Transparent => PoolId::Transparent,
+                ReviewPoolV2::Orchard => PoolId::Orchard,
+                ReviewPoolV2::Ironwood => PoolId::Ironwood,
+                ReviewPoolV2::Sapling => return Err(SpendError::UnsupportedInputPool),
+            };
+            Ok((pool, location.action_index))
+        })
+        .collect()
+}
+
+#[cfg(any(test, feature = "native-vault"))]
+fn verify_locations(
+    signatures: &[seal_protocol::ActionSignature],
+    expected: &[(PoolId, u32)],
+) -> Result<(), SpendError> {
+    if signatures.len() != expected.len()
+        || signatures
+            .iter()
+            .zip(expected)
+            .any(|(actual, expected)| (actual.pool, actual.action_index) != *expected)
+    {
+        return Err(SpendError::ReviewBinding);
+    }
+    Ok(())
+}
+
+#[cfg(any(test, feature = "native-vault"))]
+struct ZeroizingBundleResponse(Option<IndependentSpendBundleResponse>);
+
+#[cfg(any(test, feature = "native-vault"))]
+impl ZeroizingBundleResponse {
+    fn new(response: IndependentSpendBundleResponse) -> Self {
+        Self(Some(response))
+    }
+
+    fn get(&self) -> &IndependentSpendBundleResponse {
+        self.0.as_ref().expect("response owner is armed")
+    }
+
+    fn get_mut(&mut self) -> &mut IndependentSpendBundleResponse {
+        self.0.as_mut().expect("response owner is armed")
+    }
+
+    fn into_inner(mut self) -> IndependentSpendBundleResponse {
+        self.0.take().expect("response owner is armed")
+    }
+}
+
+#[cfg(any(test, feature = "native-vault"))]
+impl Drop for ZeroizingBundleResponse {
+    fn drop(&mut self) {
+        if let Some(response) = &mut self.0 {
+            zeroize_bundle_response(response);
+        }
+    }
+}
+
+#[cfg(any(test, feature = "native-vault"))]
+fn zeroize_bundle_response(response: &mut IndependentSpendBundleResponse) {
+    for item in &mut response.items {
+        zeroize_response(&mut item.response);
+    }
+}
+
+#[cfg(any(test, feature = "native-vault"))]
+fn zeroize_response(response: &mut IndependentSpendResponse) {
+    let signatures = match response {
+        IndependentSpendResponse::Signing(value) => &mut value.signatures,
+        IndependentSpendResponse::Context(value) => &mut value.signatures,
+    };
+    zeroize_signatures(signatures);
+}
+
+#[cfg(any(test, feature = "native-vault"))]
+fn zeroize_signatures(signatures: &mut [seal_protocol::ActionSignature]) {
+    for signature in signatures {
+        signature.signature.zeroize();
+    }
 }
 
 pub fn validate_independent_spend_bundle(
@@ -706,5 +944,165 @@ mod tests {
             "zero-value action outputs remain dependency candidates"
         );
         assert!(ordinary.review().outputs.len() < shielded_actions);
+    }
+
+    #[test]
+    fn signs_the_complete_mixed_bundle_in_exact_order() {
+        let (legacy, paired) = contexts();
+        let request = bundle(
+            &[
+                "ordinary-positive-change",
+                "scheduled-child-consolidation-0",
+            ],
+            Some(1),
+        );
+        let validated = validate_independent_spend_bundle(&request, &legacy, &paired).unwrap();
+        let response = sign_independent_spend_bundle_authorized(validated, &SEED).unwrap();
+        response.verify_binding(&request).unwrap();
+        assert_eq!(response.items.len(), 2);
+        assert_eq!(response.items[0].ordinal, 0);
+        assert!(matches!(
+            response.items[0].response,
+            IndependentSpendResponse::Signing(_)
+        ));
+        assert_eq!(response.items[1].ordinal, 1);
+        assert!(matches!(
+            response.items[1].response,
+            IndependentSpendResponse::Context(_)
+        ));
+
+        for names in [
+            ["ordinary-self-payment", "scheduled-child-consolidation-0"],
+            ["immediate-migration-1-inputs", "ordinary-self-payment"],
+        ] {
+            let request = bundle(&names, None);
+            let validated = validate_independent_spend_bundle(&request, &legacy, &paired).unwrap();
+            let response = sign_independent_spend_bundle_authorized(validated, &SEED).unwrap();
+            response.verify_binding(&request).unwrap();
+            assert_eq!(response.items.len(), 2);
+        }
+    }
+
+    #[test]
+    fn revalidates_every_member_before_the_first_signature() {
+        let (legacy, paired) = contexts();
+        let request = bundle(
+            &[
+                "ordinary-positive-change",
+                "scheduled-child-consolidation-0",
+            ],
+            Some(1),
+        );
+        let mut validated = validate_independent_spend_bundle(&request, &legacy, &paired).unwrap();
+        validated.items[1].invalidate_review_hash_for_test();
+        let mut signing_started = Vec::new();
+        assert!(matches!(
+            sign_independent_spend_bundle_with_observer(validated, &SEED, |ordinal| {
+                signing_started.push(ordinal)
+            }),
+            Err(IndependentSpendBundleError::Signing { ordinal: 1, .. })
+        ));
+        assert!(signing_started.is_empty());
+    }
+
+    #[test]
+    fn a_foreign_seed_returns_no_bundle_response() {
+        let (legacy, paired) = contexts();
+        let request = bundle(&["ordinary-positive-change", "ordinary-self-payment"], None);
+        let validated = validate_independent_spend_bundle(&request, &legacy, &paired).unwrap();
+        assert!(matches!(
+            sign_independent_spend_bundle_authorized(validated, &[7; 32]),
+            Err(IndependentSpendBundleError::Signing { ordinal: 0, .. })
+        ));
+    }
+
+    #[cfg(feature = "native-vault")]
+    fn native_binding(
+        validated: &ValidatedIndependentSpendBundle,
+    ) -> crate::native_operation::IndependentSpendBundleReviewBinding {
+        crate::native_operation::IndependentSpendBundleReviewBinding::from_bytes(
+            validated.request().bundle_id.0,
+            validated.request().network,
+            *validated.request().account_commitment.as_bytes(),
+            validated.request().bundle_digest.0,
+            *validated.review_hash().as_bytes(),
+        )
+    }
+
+    #[cfg(feature = "native-vault")]
+    #[test]
+    fn native_bundle_binding_lease_and_terminal_finish_are_one_use() {
+        use crate::native_operation::{
+            BeginError, FinishError, IndependentSpendBundleReviewBinding,
+            NativeIndependentSpendBundleOperation,
+        };
+
+        let (legacy, paired) = contexts();
+        let make_validated = || {
+            let request = bundle(
+                &[
+                    "ordinary-positive-change",
+                    "scheduled-child-consolidation-0",
+                ],
+                Some(1),
+            );
+            validate_independent_spend_bundle(&request, &legacy, &paired).unwrap()
+        };
+
+        let validated = make_validated();
+        let binding = native_binding(&validated);
+        let operation = NativeIndependentSpendBundleOperation::begin(validated, binding).unwrap();
+        let lease = *operation.lease_bytes();
+        assert_ne!(lease, [0; 32]);
+        let response = operation.finish(&lease, &SEED).unwrap();
+        assert_eq!(response.items.len(), 2);
+
+        let validated = make_validated();
+        let binding = native_binding(&validated);
+        let wrong_lease_operation =
+            NativeIndependentSpendBundleOperation::begin(validated, binding).unwrap();
+        let mut wrong_lease = *wrong_lease_operation.lease_bytes();
+        wrong_lease[0] ^= 1;
+        assert_eq!(
+            wrong_lease_operation.finish(&wrong_lease, &SEED),
+            Err(FinishError::LeaseMismatch)
+        );
+
+        let validated = make_validated();
+        let binding = native_binding(&validated);
+        let operation = NativeIndependentSpendBundleOperation::begin(validated, binding).unwrap();
+        let lease = *operation.lease_bytes();
+        assert_eq!(
+            operation.finish(&lease, &[7; 32]),
+            Err(FinishError::SigningFailed)
+        );
+
+        for field in 0..5 {
+            let validated = make_validated();
+            let mut bundle_id = validated.request().bundle_id.0;
+            let mut account = *validated.request().account_commitment.as_bytes();
+            let mut digest = validated.request().bundle_digest.0;
+            let mut review = *validated.review_hash().as_bytes();
+            let mut network = validated.request().network;
+            match field {
+                0 => bundle_id[0] ^= 1,
+                1 => {
+                    network = match network {
+                        NetworkId::Mainnet => NetworkId::Testnet,
+                        NetworkId::Testnet => NetworkId::Mainnet,
+                    }
+                }
+                2 => account[0] ^= 1,
+                3 => digest[0] ^= 1,
+                _ => review[0] ^= 1,
+            }
+            let wrong = IndependentSpendBundleReviewBinding::from_bytes(
+                bundle_id, network, account, digest, review,
+            );
+            assert!(matches!(
+                NativeIndependentSpendBundleOperation::begin(validated, wrong),
+                Err(BeginError::BindingMismatch)
+            ));
+        }
     }
 }
