@@ -29,6 +29,8 @@ class RecoveryInstrumentation : Instrumentation() {
     private var cameraPath = false
     private var sharedSpendPath = false
     private var coldEntryPath = false
+    private var passphrasePath = false
+    private var passphraseUiOnly = false
     private var nativeAccessibilityPath = false
     private var nativeAccessibilityTheme = "dark"
     private var appFaultsPath = false
@@ -59,6 +61,9 @@ class RecoveryInstrumentation : Instrumentation() {
         cameraPath = lane == "camera"
         sharedSpendPath = lane == "shared-spend"
         coldEntryPath = lane == "cold-entry"
+        passphrasePath = lane == "passphrase"
+        passphraseUiOnly = arguments?.getString("passphraseUiOnly") == "true"
+        check(!passphraseUiOnly || passphrasePath)
         nativeAccessibilityPath = lane == "native-accessibility"
         nativeAccessibilityTheme = arguments?.getString("nativeAccessibilityTheme") ?: "dark"
         check(nativeAccessibilityTheme in setOf("dark", "light"))
@@ -255,7 +260,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 )
                 return
             }
-            if (appFlow || nativeAccessibilityPath) {
+            if (appFlow || nativeAccessibilityPath || passphrasePath) {
                 check(targetContext.packageName == "com.chainapsis.seal.e2e")
                 val root = targetContext.noBackupFilesDir.toPath().resolve("e2e-recovery")
                 Files.deleteIfExists(root.resolve("vault/vault.bin"))
@@ -280,7 +285,7 @@ class RecoveryInstrumentation : Instrumentation() {
             verifyVaultRemovalFiles(activity, report)
             stage = "recovery draft ownership"
             verifyDraftOwnership()
-            if (appFlow) {
+            if (appFlow || passphrasePath) {
                 verifyAppNavigation(activity)
             } else mainNow {
                 activity.nativeVault.cancel()
@@ -318,10 +323,15 @@ class RecoveryInstrumentation : Instrumentation() {
             click(activity, "Protect vault")
             allow(activity)
             stage = "persist confirmed restoration"
-            if (appFlow) {
+            if (appFlow || passphrasePath) {
                 awaitLockedHome()
                 check(activity.inventoryReads.get() >= 5)
                 mainNow { check(!activity.nativeVault.isBusy && activity.recoveryResult == null) }
+                if (passphrasePath) {
+                    verifyPassphraseWallet(activity, report)
+                    finish(Activity.RESULT_OK, report)
+                    return
+                }
                 report.putBoolean("flutterRecoveryFlow", true)
                 if (!independentBatch && !multipleRecipient) {
                     E2EVaultKeys.protectedReads.set(0)
@@ -3785,6 +3795,240 @@ class RecoveryInstrumentation : Instrumentation() {
         await { descendants(activity.window.decorView).any { it is AndroidRecoveryOverlay } }
     }
 
+    private fun verifyPassphraseWallet(activity: E2EMainActivity, report: Bundle) {
+        val publicPassphrase = " public café passphrase "
+        val mismatch = "public cafe passphrase"
+        E2EVaultKeys.protectedReads.set(0)
+        mainNow { activity.testAuth.resetEvidence() }
+
+        stage = "Flutter passphrase wallet native entry"
+        openFlutterSettings()
+        clickFlutter("Security")
+        revealFlutter("Open a passphrase wallet")
+        clickFlutter("Open a passphrase wallet")
+        await { descendants(activity.window.decorView).any { it is AndroidPassphraseOverlay } }
+        capture(activity, report, "passphraseOverlayPng")
+        if (passphraseUiOnly) {
+            verifyPassphraseImeReachability(activity, report)
+            click(activity, "Cancel")
+            await { descendants(activity.window.decorView).none { it is AndroidPassphraseOverlay } }
+            report.putString(
+                "passphraseUiEvidence",
+                org.json.JSONObject()
+                    .put("schema", "seal.android-passphrase-native-ui.v1")
+                    .put("syntheticOnly", true)
+                    .put("keyboardReachability", true)
+                    .put("physicalKeyboardClaim", false)
+                    .toString(),
+            )
+            return
+        }
+        mainNow {
+            val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidPassphraseOverlay>().single()
+            val inputs = descendants(overlay).filterIsInstance<android.widget.EditText>().toList()
+            check(inputs.map { it.hint.toString() } == listOf("Passphrase", "Confirm passphrase"))
+            inputs[0].setText(publicPassphrase)
+            inputs[1].setText(mismatch)
+        }
+        check(flutterNode(publicPassphrase) == null && flutterNode(mismatch) == null)
+        click(activity, "Continue")
+        await { descendants(activity.window.decorView).filterIsInstance<TextView>().any {
+            it.text.toString() == "The passphrases do not match. Enter them again."
+        } }
+        check(E2EVaultKeys.protectedReads.get() == 0)
+        check(activity.testAuth.snapshot().length() == 0)
+
+        stage = "Flutter passphrase wallet one protected read and credential retry"
+        mainNow {
+            val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidPassphraseOverlay>().single()
+            val inputs = descendants(overlay).filterIsInstance<android.widget.EditText>()
+            inputs.forEach { it.setText(publicPassphrase) }
+        }
+        check(flutterNode(publicPassphrase) == null)
+        click(activity, "Continue")
+        await { activity.testAuth.dialog?.isShowing == true }
+        check(E2EVaultKeys.protectedReads.get() == 1)
+        deny(activity)
+        await { descendants(activity.window.decorView).filterIsInstance<Button>().any {
+            it.text.toString() == "Try unlocking again" && it.isShown
+        } }
+        check(E2EVaultKeys.protectedReads.get() == 1)
+        mainNow { check(activity.nativeVault.passphraseContextKind() == AndroidPassphraseContextKind.UNAVAILABLE) }
+        click(activity, "Try unlocking again")
+        await { activity.testAuth.dialog?.isShowing == true }
+        check(E2EVaultKeys.protectedReads.get() == 1)
+        allow(activity)
+        awaitFlutter("Passphrase wallet opened.")
+        mainNow {
+            check(descendants(activity.window.decorView).none { it is AndroidPassphraseOverlay })
+            check(activity.nativeVault.passphraseContextKind() == AndroidPassphraseContextKind.PASSPHRASE)
+        }
+        check(E2EVaultKeys.protectedReads.get() == 1)
+        val passphraseAuthentication = activity.testAuth.snapshot()
+        check(passphraseAuthentication.length() == 4)
+
+        stage = "Flutter selected passphrase account QR after consent"
+        clickFlutter("Back")
+        clickFlutter("Back")
+        awaitLockedHome()
+        clickFlutter("Connect a wallet app")
+        awaitFlutter("Connect a wallet app")
+        clickFlutter(listOf("Share viewing access", "I understand this shares viewing access"))
+        clickFlutter("Show account QR")
+        allow(activity)
+        awaitFlutter("Scan with your wallet app")
+        val pairing = checkNotNull(activity.pairingContextExport)
+        check(pairing.isNotEmpty())
+        check(!pairing.containsSubsequence(publicPassphrase.encodeToByteArray()))
+        mainNow { check(activity.nativeVault.passphraseContextKind() == AndroidPassphraseContextKind.PASSPHRASE) }
+        val accountQrEvidence = capturePassphraseAccountQrFrames(activity)
+        val pairingHash = sha256(pairing)
+        pairing.fill(0)
+        activity.pairingContextExport = null
+        clickFlutter("Hide account QR")
+        awaitLockedHome()
+        check(E2EVaultKeys.protectedReads.get() == 2)
+        val readsBeforeBackground = E2EVaultKeys.protectedReads.get()
+        val authenticationBeforeBackground = activity.testAuth.snapshot()
+
+        stage = "Flutter passphrase wallet closes on actual Home background"
+        check(uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME))
+        await {
+            !activity.hasWindowFocus() && !activity.nativeVault.isBusy &&
+                activity.nativeVault.passphraseContextKind() == AndroidPassphraseContextKind.BASE
+        }
+        targetContext.startActivity(fixtureIntent().addFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT,
+        ))
+        await { activity.hasWindowFocus() }
+        awaitLockedHome()
+        check(E2EVaultKeys.protectedReads.get() == readsBeforeBackground)
+        check(activity.testAuth.snapshot().toString() == authenticationBeforeBackground.toString())
+
+        report.putString("passphraseWalletEvidence", JSONObject()
+            .put("schema", "seal.android-passphrase-wallet.v1")
+            .put("syntheticOnly", true)
+            .put("publicPassphraseUtf8Hex", hex(publicPassphrase.encodeToByteArray()))
+            .put("publicPassphraseUtf8Length", publicPassphrase.encodeToByteArray().size)
+            .put("confirmationEquivalent", true)
+            .put("mismatchRejectedBeforeAuthentication", true)
+            .put("passphraseProtectedReads", 1)
+            .put("passphraseAuthenticationEvents", passphraseAuthentication)
+            .put("accountQrProtectedReads", 1)
+            .put("selectedPairingSha256", pairingHash)
+            .put("selectedPairingContainsPublicPassphrase", false)
+            .put("selectedAccountQr", accountQrEvidence)
+            .put("backgroundProtectedReads", E2EVaultKeys.protectedReads.get() - readsBeforeBackground)
+            .put("backgroundRestoredBase", true)
+            .put("physicalAuthenticationClaim", false)
+            .toString())
+    }
+
+    private fun capturePassphraseAccountQrFrames(activity: E2EMainActivity): JSONObject {
+        val labelPattern = Regex(
+            "Account QR frame ([1-6]) of ([1-6])\\. Scan with your wallet app\\.",
+        )
+        fun current(): Triple<Int, Int, AccessibilityNodeInfo>? {
+            val root = uiAutomation.rootInActiveWindow ?: return null
+            fun visit(node: AccessibilityNodeInfo): Triple<Int, Int, AccessibilityNodeInfo>? {
+                val values = listOfNotNull(node.text?.toString(), node.contentDescription?.toString())
+                for (value in values) {
+                    for (line in value.lineSequence()) {
+                        val match = labelPattern.matchEntire(line) ?: continue
+                        return Triple(match.groupValues[1].toInt(), match.groupValues[2].toInt(), node)
+                    }
+                }
+                repeat(node.childCount) {
+                    node.getChild(it)?.let { child -> visit(child)?.let { found -> return found } }
+                }
+                return null
+            }
+            return visit(root)
+        }
+
+        await { current() != null }
+        val total = current()?.second ?: error("Missing selected account QR frame count")
+        check(total in 1..6)
+        if (total > 1) {
+            clickFlutter("Pause QR")
+            repeat(total) {
+                if (current()?.first == 1) return@repeat
+                clickFlutter("Next frame")
+                Thread.sleep(100)
+            }
+            check(current()?.let { it.first to it.second } == (1 to total))
+        }
+
+        val frames = org.json.JSONArray()
+        mainNow { activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
+        try {
+            for (index in 1..total) {
+                await { current()?.let { it.first == index && it.second == total } == true }
+                val node = checkNotNull(current()).third
+                check(node.isVisibleToUser)
+                val bounds = android.graphics.Rect().also(node::getBoundsInScreen)
+                check(!bounds.isEmpty)
+                val screen = publicScreenshot(
+                    qrPrefix = "ur:bytes/$index-$total/",
+                    pureQrBounds = bounds,
+                )
+                try {
+                    val decoded = decodePureQrCropText(screen, bounds)
+                    check(decoded.startsWith("ur:bytes/$index-$total/"))
+                    val crop = Bitmap.createBitmap(
+                        screen,
+                        bounds.left,
+                        bounds.top,
+                        bounds.width(),
+                        bounds.height(),
+                    )
+                    try {
+                        val output = ByteArrayOutputStream()
+                        check(crop.compress(Bitmap.CompressFormat.PNG, 100, output))
+                        val bytes = output.toByteArray()
+                        check(bytes.size in 1..8 * 1024 * 1024)
+                        val file = activity.filesDir.resolve("passphrase-account-qr-$index-of-$total.png")
+                        file.writeBytes(bytes)
+                        val parts = Base64.encodeToString(bytes, Base64.NO_WRAP).chunked(32 * 1024)
+                        check(parts.size in 1..384)
+                        parts.forEachIndexed { part, value -> sendStatus(2, Bundle().apply {
+                            putString("passphraseAccountQr${index}Part", "$part/${parts.size}:$value")
+                        }) }
+                        frames.put(JSONObject()
+                            .put("ordinal", index)
+                            .put("total", total)
+                            .put("decoded", decoded)
+                            .put("pngSha256", sha256(bytes))
+                            .put("sandboxPath", file.absolutePath))
+                    } finally {
+                        if (crop !== screen) crop.recycle()
+                    }
+                } finally {
+                    screen.recycle()
+                }
+                if (index < total) {
+                    clickFlutter("Next frame")
+                    await { current()?.first == index + 1 }
+                }
+            }
+        } finally {
+            mainNow { activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
+        }
+        return JSONObject()
+            .put("frameCount", total)
+            .put("framePolicy", "1..6")
+            .put("pixelDecode", "ZXing PURE_BARCODE from screenshot crop")
+            .put("physicalCameraClaim", false)
+            .put("frames", frames)
+    }
+
+    private fun ByteArray.containsSubsequence(needle: ByteArray): Boolean {
+        if (needle.isEmpty()) return true
+        return indices.any { start ->
+            start + needle.size <= size && needle.indices.all { offset -> this[start + offset] == needle[offset] }
+        }
+    }
+
     private fun verifyAccountNavigation(activity: E2EMainActivity, report: Bundle) {
         stage = "Flutter viewing-key acknowledgement and denied authentication"
         clickFlutter("Connect a wallet app")
@@ -4458,6 +4702,8 @@ class RecoveryInstrumentation : Instrumentation() {
         check(diagnosticFrameOrdinal == null || qrPrefix != null)
         check(
             pureQrBounds == null ||
+                passphrasePath && diagnosticFrameOrdinal == null &&
+                    qrPrefix?.matches(Regex("^ur:bytes/[1-6]-[1-6]/$")) == true ||
                 appFlow && !multipleRecipient && !independentBatch &&
                 diagnosticFrameOrdinal in 1..2 &&
                 qrPrefix == "ur:bytes/$diagnosticFrameOrdinal-2/",
@@ -4584,6 +4830,43 @@ class RecoveryInstrumentation : Instrumentation() {
                     reader.reset()
                 }
             }.getOrDefault(false to false)
+        } finally {
+            pixels.fill(0)
+            if (crop !== image) crop.recycle()
+        }
+    }
+
+    private fun decodePureQrCropText(
+        image: Bitmap,
+        bounds: android.graphics.Rect,
+    ): String {
+        check(
+            !bounds.isEmpty && bounds.left >= 0 && bounds.top >= 0 &&
+                bounds.right <= image.width && bounds.bottom <= image.height &&
+                bounds.width() in 1..4096 && bounds.height() in 1..4096,
+        )
+        val crop = Bitmap.createBitmap(
+            image,
+            bounds.left,
+            bounds.top,
+            bounds.width(),
+            bounds.height(),
+        )
+        val pixels = IntArray(crop.width * crop.height)
+        return try {
+            crop.getPixels(pixels, 0, crop.width, 0, 0, crop.width, crop.height)
+            val source = com.google.zxing.RGBLuminanceSource(crop.width, crop.height, pixels)
+            val reader = com.google.zxing.qrcode.QRCodeReader()
+            try {
+                reader.decode(
+                    com.google.zxing.BinaryBitmap(
+                        com.google.zxing.common.HybridBinarizer(source),
+                    ),
+                    mapOf(com.google.zxing.DecodeHintType.PURE_BARCODE to true),
+                ).text
+            } finally {
+                reader.reset()
+            }
         } finally {
             pixels.fill(0)
             if (crop !== image) crop.recycle()
@@ -4757,15 +5040,118 @@ class RecoveryInstrumentation : Instrumentation() {
     }
 
     private fun awaitLockedHome() {
-        awaitFlutter("Scan request")
-        mainNow {
+        await {
             val activity = currentActivity ?: error("Missing owned app activity")
-            check(activity.lastInventoryState == VaultInventoryState.LOCKED)
-            check(!activity.nativeVault.isBusy)
+            activity.lastInventoryState == VaultInventoryState.LOCKED && !activity.nativeVault.isBusy
+        }
+        revealFlutter("Scan request")
+    }
+
+    private fun verifyPassphraseImeReachability(activity: E2EMainActivity, report: Bundle) {
+        stage = "Native passphrase keyboard reachability"
+        mainNow {
+            val overlay = descendants(activity.window.decorView)
+                .filterIsInstance<AndroidPassphraseOverlay>()
+                .single()
+            val first = descendants(overlay).filterIsInstance<android.widget.EditText>().first()
+            check(first.requestFocus())
+            val input = activity.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+            check(input.showSoftInput(first, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT))
+        }
+        await {
+            androidx.core.view.ViewCompat.getRootWindowInsets(activity.window.decorView)
+                ?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) == true
+        }
+
+        val configuration = activity.resources.configuration
+        val rootInsets = checkNotNull(
+            androidx.core.view.ViewCompat.getRootWindowInsets(activity.window.decorView),
+        )
+        val evidence = org.json.JSONObject()
+            .put("screenWidthDp", configuration.screenWidthDp)
+            .put("screenHeightDp", configuration.screenHeightDp)
+            .put("fontScale", configuration.fontScale.toDouble())
+            .put("imeVisible", rootInsets.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()))
+            .put("imeBottomPx", rootInsets.getInsets(androidx.core.view.WindowInsetsCompat.Type.ime()).bottom)
+            .put(
+                "defaultInputMethod",
+                android.provider.Settings.Secure.getString(
+                    activity.contentResolver,
+                    android.provider.Settings.Secure.DEFAULT_INPUT_METHOD,
+                ),
+            )
+            .put(
+                "nightMode",
+                configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK,
+            )
+        val labels = listOf("Cancel", "Passphrase", "Confirm passphrase", "Continue")
+        var allReachable = true
+        labels.forEach { label ->
+            val targetEvidence = mainNowResult {
+                val overlay = descendants(activity.window.decorView)
+                    .filterIsInstance<AndroidPassphraseOverlay>()
+                    .single()
+                val target = descendants(overlay).single {
+                    when (it) {
+                        is android.widget.EditText -> it.hint.toString() == label
+                        is android.widget.Button -> it.text.toString() == label
+                        else -> false
+                    }
+                }
+                if (target is android.widget.EditText) check(target.requestFocus())
+                target.requestRectangleOnScreen(android.graphics.Rect(0, 0, target.width, target.height), true)
+                activity.window.decorView.requestLayout()
+                target
+            }
+            waitForIdleSync()
+            Thread.sleep(150)
+            val item = mainNowResult {
+                val visibleFrame = android.graphics.Rect().also(activity.window.decorView::getWindowVisibleDisplayFrame)
+                val targetBounds = android.graphics.Rect()
+                val globallyVisible = targetEvidence.getGlobalVisibleRect(targetBounds)
+                val reachable = globallyVisible && targetEvidence.isShown && targetEvidence.isEnabled &&
+                    targetBounds.left >= visibleFrame.left && targetBounds.right <= visibleFrame.right &&
+                    targetBounds.top >= visibleFrame.top && targetBounds.bottom <= visibleFrame.bottom
+                org.json.JSONObject()
+                    .put("visibleFrame", "${visibleFrame.left},${visibleFrame.top},${visibleFrame.right},${visibleFrame.bottom}")
+                    .put("bounds", "${targetBounds.left},${targetBounds.top},${targetBounds.right},${targetBounds.bottom}")
+                    .put("shown", targetEvidence.isShown)
+                    .put("enabled", targetEvidence.isEnabled)
+                    .put("reachable", reachable)
+            }
+            evidence.put(label, item)
+            if (!item.getBoolean("reachable")) allReachable = false
+        }
+        report.putString("passphraseImeGeometry", evidence.toString())
+        sendStatus(2, Bundle().apply { putString("passphraseImeGeometry", evidence.toString()) })
+        captureNativeFile(activity, report, "passphraseImePng")
+        check(allReachable) { "Passphrase controls are not all reachable above the IME: $evidence" }
+        mainNow {
+            activity.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+                .hideSoftInputFromWindow(activity.window.decorView.windowToken, 0)
+            activity.window.decorView.clearFocus()
+        }
+    }
+
+    private fun captureNativeFile(activity: Activity, report: Bundle, key: String) {
+        mainNow {
+            val view = activity.window.decorView
+            val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+            try {
+                view.draw(android.graphics.Canvas(bitmap))
+                val file = java.io.File(activity.filesDir, "native-$key.png")
+                java.io.FileOutputStream(file).use { output ->
+                    check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output))
+                }
+                report.putString(key, file.absolutePath)
+            } finally {
+                bitmap.recycle()
+            }
         }
     }
 
     private fun openFlutterSettings() {
+        scrollFlutterToTop()
         clickFlutter("Settings")
     }
 
@@ -5184,7 +5570,9 @@ class RecoveryInstrumentation : Instrumentation() {
     private fun capture(activity: Activity, report: Bundle, key: String) {
         mainNow {
             val view = activity.window.decorView
-            descendants(view).filter { it is AndroidRecoveryOverlay || it is AndroidPhraseOverlay }.forEach { modal ->
+            descendants(view).filter {
+                it is AndroidRecoveryOverlay || it is AndroidPhraseOverlay || it is AndroidPassphraseOverlay
+            }.forEach { modal ->
                 val parent = modal.parent as ViewGroup
                 repeat(parent.childCount) { index ->
                     val sibling = parent.getChildAt(index)

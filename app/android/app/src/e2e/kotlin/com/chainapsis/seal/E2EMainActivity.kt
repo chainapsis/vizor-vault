@@ -925,6 +925,8 @@ class E2EMainActivity : MainActivity() {
             override fun viewingInstallCancel(token: ByteArray) = NativeBridge.viewingInstallCancel(token)
             override fun viewingInvalidate() = NativeBridge.viewingInvalidate()
             override fun viewingStatus() = NativeBridge.viewingStatus()
+            override fun passphrasePrepare(token: ByteArray, payload: ByteBuffer) =
+                NativeBridge.passphrasePrepare(token, payload)
             override fun cancelHandle(handle: ByteArray) = NativeBridge.cancelNativeHandle(handle)
             override fun finish(lease: ByteArray, payload: ByteArray) = NativeBridge.finishNativeOperation(lease, payload)
         }
@@ -964,6 +966,25 @@ class E2EMainActivity : MainActivity() {
             override fun beginAccountExport(kind: Int, intent: ByteArray) =
                 consumeNativeBeginPacket(NativeBridge.vaultExportBegin(kind, intent))
             override fun cancelAccountExport(token: ByteArray) = NativeBridge.vaultExportCancel(token)
+            override fun beginPassphrase() = consumeNativeBeginPacket(NativeBridge.passphraseBegin())
+            override fun submitPassphrase(
+                token: ByteArray,
+                first: ByteBuffer,
+                firstLength: Int,
+                confirmation: ByteBuffer,
+                confirmationLength: Int,
+            ) = NativeBridge.passphraseSubmit(
+                token,
+                first,
+                firstLength,
+                confirmation,
+                confirmationLength,
+            )
+            override fun commitPassphrase(token: ByteArray) = NativeBridge.passphraseCommit(token)
+            override fun cancelPassphrase(token: ByteArray) = NativeBridge.passphraseCancel(token)
+            override fun beginPassphraseClose() = NativeBridge.passphraseCloseBegin()
+            override fun commitPassphraseClose(token: ByteArray) = NativeBridge.passphraseCloseCommit(token)
+            override fun passphraseStatus() = NativeBridge.passphraseStatus()
             override fun abortSigning(lease: ByteArray, reason: Int) = NativeBridge.abortNativeOperation(lease, reason)
             override fun abortDraft(token: ByteArray) = NativeBridge.vaultAbort(token)
             override fun cancelHandle(handle: ByteArray) = NativeBridge.cancelNativeHandle(handle)
