@@ -13,7 +13,7 @@ use seal_core::{
 };
 use seal_protocol::{
     AccountCapabilities, LINKED_TEX_SIGHASH_ALL, Message, NetworkId, PROTOCOL_VERSION, PoolId,
-    ReviewContextCommitment, UrFragmentEncoder,
+    UrFragmentEncoder,
 };
 use serde::Serialize;
 use zeroize::{Zeroize, Zeroizing};
@@ -156,9 +156,7 @@ pub(super) fn pairing_account_display(bytes: &[u8]) -> Result<Vec<u8>, StableErr
     let Message::AccountPairingEnvelopeV1(envelope) = &message else {
         return Err(StableError::InvalidAccount);
     };
-    if envelope.review_context.is_none()
-        || envelope.base_account.capabilities.0 & AccountCapabilities::SIGN_SHARED_SPEND_V2 == 0
-    {
+    if envelope.base_account.capabilities.0 & AccountCapabilities::SIGN_SHARED_SPEND_V2 == 0 {
         return Err(StableError::InvalidAccount);
     }
     AccountContext::from_pairing_envelope(envelope).map_err(|_| StableError::InvalidAccount)?;
@@ -499,31 +497,16 @@ pub(super) fn spend_response_display(
     bytes: &[u8],
     binding: &crate::SealSpendBinding,
     required: &[SignatureLocationV2],
-    expected_review_context: Option<ReviewContextCommitment>,
 ) -> Result<Vec<u8>, StableError> {
     let message = Message::decode(bytes).map_err(|_| StableError::InvalidInput)?;
-    let (request_id, account_commitment, request_digest, review_hash, signatures) =
-        match (&message, expected_review_context) {
-            (Message::SigningResponse(response), None) => (
-                response.request_id.as_bytes(),
-                response.account_commitment.as_bytes(),
-                response.request_digest.as_bytes(),
-                response.review_hash.as_bytes(),
-                response.signatures.as_slice(),
-            ),
-            (Message::ContextSigningResponse(response), Some(expected))
-                if response.review_context_commitment == expected =>
-            {
-                (
-                    response.request_id.as_bytes(),
-                    response.account_commitment.as_bytes(),
-                    response.request_digest.as_bytes(),
-                    response.review_hash.as_bytes(),
-                    response.signatures.as_slice(),
-                )
-            }
-            _ => return Err(StableError::InvalidInput),
-        };
+    let Message::SigningResponse(response) = &message else {
+        return Err(StableError::InvalidInput);
+    };
+    let request_id = response.request_id.as_bytes();
+    let account_commitment = response.account_commitment.as_bytes();
+    let request_digest = response.request_digest.as_bytes();
+    let review_hash = response.review_hash.as_bytes();
+    let signatures = response.signatures.as_slice();
     let exact_signatures = signatures.len() == required.len()
         && signatures.iter().zip(required).all(|(actual, expected)| {
             let pool = match expected.pool {
@@ -823,20 +806,15 @@ mod tests {
 
     #[test]
     fn independent_bundle_response_budget_measures_complete_typed_shapes() {
-        use seal_protocol::{
-            ContextSigningResponse,
-            independent_spend_bundle::{
-                IndependentSpendBundleDigest, IndependentSpendBundleId,
-                IndependentSpendBundleResponse, IndependentSpendBundleResponseItem,
-                IndependentSpendResponse,
-            },
+        use seal_protocol::independent_spend_bundle::{
+            IndependentSpendBundleDigest, IndependentSpendBundleId, IndependentSpendBundleResponse,
+            IndependentSpendBundleResponseItem, IndependentSpendResponse,
         };
 
         // Public capacity fixtures with zero-filled signatures. They prove presentation
         // geometry only, not admission, transaction validity, or signing.
         fn response(
             members: usize,
-            context_mask: usize,
             signatures: usize,
             high_indices: bool,
         ) -> IndependentSpendBundleResponse {
@@ -857,30 +835,16 @@ mod tests {
                             signature: [0; 64],
                         })
                         .collect();
-                    let child = if context_mask & (1 << ordinal) == 0 {
-                        IndependentSpendResponse::Signing(
-                            SigningResponse::new(
-                                RequestId([marker; 32]),
-                                account,
-                                RequestDigest([marker + 10; 32]),
-                                ReviewHash([marker + 20; 32]),
-                                signatures,
-                            )
-                            .unwrap(),
+                    let child = IndependentSpendResponse::Signing(
+                        SigningResponse::new(
+                            RequestId([marker; 32]),
+                            account,
+                            RequestDigest([marker + 10; 32]),
+                            ReviewHash([marker + 20; 32]),
+                            signatures,
                         )
-                    } else {
-                        IndependentSpendResponse::Context(
-                            ContextSigningResponse::new(
-                                RequestId([marker; 32]),
-                                account,
-                                ReviewContextCommitment::new([marker + 30; 32]),
-                                RequestDigest([marker + 10; 32]),
-                                ReviewHash([marker + 20; 32]),
-                                signatures,
-                            )
-                            .unwrap(),
-                        )
-                    };
+                        .unwrap(),
+                    );
                     IndependentSpendBundleResponseItem {
                         ordinal: u32::try_from(ordinal).unwrap(),
                         response: child,
@@ -900,43 +864,39 @@ mod tests {
         let mut measurements = Vec::new();
         let mut width_boundary = None;
         for members in 2usize..=4 {
-            for context_mask in [0, 1, (1 << members) - 1] {
-                for high_indices in [false, true] {
-                    let mut last_fitting = None;
-                    for signatures in members..=seal_protocol::MAX_ACTION_SIGNATURES {
-                        let response = response(members, context_mask, signatures, high_indices);
-                        let encoder = UrFragmentEncoder::for_independent_spend_bundle_response(
-                            &response,
-                            SPEND_RESPONSE_FRAGMENT_BYTES,
-                        )
-                        .unwrap();
-                        if encoder.fragment_count() <= MAX_SPEND_RESPONSE_FRAMES {
-                            last_fitting = Some((signatures, response.encode().unwrap().len()));
-                        }
-                        if !high_indices {
-                            let high = response_for_high(&response);
-                            let high_encoder =
-                                UrFragmentEncoder::for_independent_spend_bundle_response(
-                                    &high,
-                                    SPEND_RESPONSE_FRAGMENT_BYTES,
-                                )
-                                .unwrap();
-                            if encoder.fragment_count() == 12 && high_encoder.fragment_count() == 13
-                            {
-                                width_boundary = Some((response, high));
-                            }
+            for high_indices in [false, true] {
+                let mut last_fitting = None;
+                for signatures in members..=seal_protocol::MAX_ACTION_SIGNATURES {
+                    let response = response(members, signatures, high_indices);
+                    let encoder = UrFragmentEncoder::for_independent_spend_bundle_response(
+                        &response,
+                        SPEND_RESPONSE_FRAGMENT_BYTES,
+                    )
+                    .unwrap();
+                    if encoder.fragment_count() <= MAX_SPEND_RESPONSE_FRAMES {
+                        last_fitting = Some((signatures, response.encode().unwrap().len()));
+                    }
+                    if !high_indices {
+                        let high = response_for_high(&response);
+                        let high_encoder =
+                            UrFragmentEncoder::for_independent_spend_bundle_response(
+                                &high,
+                                SPEND_RESPONSE_FRAGMENT_BYTES,
+                            )
+                            .unwrap();
+                        if encoder.fragment_count() == 12 && high_encoder.fragment_count() == 13 {
+                            width_boundary = Some((response, high));
                         }
                     }
-                    let (signatures, envelope_bytes) = last_fitting.unwrap();
-                    assert!(signatures < seal_protocol::MAX_ACTION_SIGNATURES);
-                    measurements.push(serde_json::json!({
-                        "members": members,
-                        "contextMask": context_mask,
-                        "highIndices": high_indices,
-                        "maxSignaturesWithin12Frames": signatures,
-                        "envelopeBytes": envelope_bytes,
-                    }));
                 }
+                let (signatures, envelope_bytes) = last_fitting.unwrap();
+                assert!(signatures < seal_protocol::MAX_ACTION_SIGNATURES);
+                measurements.push(serde_json::json!({
+                    "members": members,
+                    "highIndices": high_indices,
+                    "maxSignaturesWithin12Frames": signatures,
+                    "envelopeBytes": envelope_bytes,
+                }));
             }
         }
 
@@ -945,10 +905,8 @@ mod tests {
         ) -> IndependentSpendBundleResponse {
             let mut value = response.clone();
             for item in &mut value.items {
-                let signatures = match &mut item.response {
-                    IndependentSpendResponse::Signing(child) => &mut child.signatures,
-                    IndependentSpendResponse::Context(child) => &mut child.signatures,
-                };
+                let IndependentSpendResponse::Signing(child) = &mut item.response;
+                let signatures = &mut child.signatures;
                 for signature in signatures {
                     signature.action_index += 24;
                 }

@@ -305,6 +305,11 @@ internal class AndroidSharedSpendCoordinator(
             retire(current, VaultFailureCode.RESOURCE_LIMIT)
             return Result.failure(VaultFailure(VaultFailureCode.RESOURCE_LIMIT))
         }
+        if (isCanonicalUnsupportedAddressPacket(packet)) {
+            packet.fill(0)
+            retire(current, VaultFailureCode.UNSUPPORTED_ADDRESS)
+            return Result.failure(VaultFailure(VaultFailureCode.UNSUPPORTED_ADDRESS))
+        }
         val parsed = parseScanPacket(packet, current.handle)
         packet.fill(0)
         if (parsed == null) {
@@ -697,6 +702,15 @@ internal class AndroidSharedSpendCoordinator(
         if (packet.size != 44) return false
         val source = ByteBuffer.wrap(packet)
         if (source.int != 13) return false
+        if ((4 until 36).any { packet[it] != 0.toByte() }) return false
+        source.position(36)
+        return source.int == 0 && source.int == 0
+    }
+
+    private fun isCanonicalUnsupportedAddressPacket(packet: ByteArray): Boolean {
+        if (packet.size != 44) return false
+        val source = ByteBuffer.wrap(packet)
+        if (source.int != 19) return false
         if ((4 until 36).any { packet[it] != 0.toByte() }) return false
         source.position(36)
         return source.int == 0 && source.int == 0

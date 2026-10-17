@@ -771,7 +771,7 @@ pub(super) fn paired_account_envelope(
     material: &VaultMaterial,
 ) -> Result<AccountPairingEnvelopeV1, SealNativeStatus> {
     material
-        .account_pairing_envelope(compiled_paired_account_export(material)?, true)
+        .account_pairing_envelope(compiled_paired_account_export(material)?)
         .map_err(|_| SealNativeStatus::SigningFailed)
 }
 
@@ -782,7 +782,6 @@ pub(super) fn paired_account_envelope_with_passphrase(
     material
         .account_pairing_envelope_with_passphrase(
             compiled_paired_account_export_with_passphrase(material, passphrase)?,
-            true,
             passphrase,
         )
         .map_err(|_| SealNativeStatus::SigningFailed)
@@ -1155,7 +1154,7 @@ mod tests {
     }
 
     #[test]
-    fn selected_network_record_exports_and_opens_its_own_review_context() {
+    fn selected_network_record_exports_and_opens_its_own_review() {
         let _global = crate::global_c_abi_test_guard();
         let payload = network_payload(SIGNER_NETWORK);
         let stored = payload.to_vec();
@@ -1397,14 +1396,13 @@ mod tests {
         };
         assert_eq!(account.base_account.network, SIGNER_NETWORK);
         assert_eq!(account.base_account.account_index, 0);
-        assert!(account.review_context.is_some());
         assert_eq!(
             account.base_account.capabilities.0,
             AccountCapabilities::LEGACY_ORDINARY_MASK | AccountCapabilities::SIGN_SHARED_SPEND_V2
         );
         seal_core::transparent_operation::TransparentOperationContext::from_pairing(account)
             .unwrap();
-        assert_eq!(wire.first().copied(), Some(0x84));
+        assert_eq!(wire.first().copied(), Some(0x83));
         assert_eq!(message.encode().unwrap(), *wire);
         assert_eq!(*payload, original);
 
@@ -2057,6 +2055,7 @@ mod tests {
         assert_eq!(offset_of!(SealDiceMutationResult, reserved), 6);
         assert_eq!(SealNativeStatus::InsufficientDiceRolls as u32, 17);
         assert_eq!(SealNativeStatus::BiasedDiceRolls as u32, 18);
+        assert_eq!(SealNativeStatus::UnsupportedSapling as u32, 19);
 
         let begun = seal_vault_create_dice();
         assert_eq!(begun.status, SealNativeStatus::Ok);

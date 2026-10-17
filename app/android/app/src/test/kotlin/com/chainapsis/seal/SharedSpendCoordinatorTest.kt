@@ -319,6 +319,26 @@ class SharedSpendCoordinatorTest {
         assertTrue(f.coordinator.allowsCamera(f.handle))
     }
 
+    @Test fun unsupportedAddressRetiresBeforeReviewWithoutProtectedAccess() {
+        val f = Fixture()
+        f.native.framePacket = SharedSpendNativeFake.scanPacket(19, ByteArray(32), 0, 0)
+        f.coordinator.start(f.id).getOrThrow()
+        var outcome: Result<SharedSpendScanProgress>? = null
+
+        f.scheduler.workerCall {
+            outcome = f.coordinator.scanFrame(f.handle, "ur:bytes/test".encodeToByteArray())
+        }
+
+        assertEquals(
+            VaultFailureCode.UNSUPPORTED_ADDRESS,
+            (outcome!!.exceptionOrNull() as VaultFailure).code,
+        )
+        assertEquals(0, f.protected.reviews)
+        assertEquals(0, f.protected.finishes)
+        f.scheduler.drainMain()
+        assertEquals("unsupported_address", (f.events.single()["result"] as Map<*, *>)["code"])
+    }
+
     @Test fun cameraResourceLimitRetiresOnlyTheExactScanningOwnerBeforeCancellation() {
         val f = Fixture()
         f.coordinator.start(f.id).getOrThrow()

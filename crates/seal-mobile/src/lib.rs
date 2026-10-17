@@ -350,6 +350,7 @@ enum StableError {
     InvalidFragment,
     TransportLimit,
     WrongNetwork,
+    UnsupportedAddress,
     ValidationFailed,
     SessionPending,
     InvalidHandle,
@@ -370,12 +371,41 @@ impl StableError {
             Self::InvalidFragment => "invalid_fragment",
             Self::TransportLimit => "transport_limit",
             Self::WrongNetwork => "wrong_network",
+            Self::UnsupportedAddress => "unsupported_address",
             Self::ValidationFailed => "validation_failed",
             Self::SessionPending => "session_pending",
             Self::InvalidHandle => "invalid_handle",
             Self::SessionExpired => "session_expired",
             Self::InternalError => "internal_error",
         }
+    }
+}
+
+fn validation_failure(error: seal_core::Error) -> StableError {
+    match error {
+        seal_core::Error::UnsupportedSapling => StableError::UnsupportedAddress,
+        _ => StableError::ValidationFailed,
+    }
+}
+
+fn independent_batch_validation_failure(
+    error: seal_core::independent_batch::IndependentBatchError,
+) -> StableError {
+    match error {
+        seal_core::independent_batch::IndependentBatchError::Ordinary {
+            source: seal_core::Error::UnsupportedSapling,
+            ..
+        } => StableError::UnsupportedAddress,
+        _ => StableError::ValidationFailed,
+    }
+}
+
+fn linked_tex_validation_failure(error: seal_core::linked_tex::LinkedTexError) -> StableError {
+    match error {
+        seal_core::linked_tex::LinkedTexError::Pczt(seal_core::Error::UnsupportedSapling) => {
+            StableError::UnsupportedAddress
+        }
+        _ => StableError::ValidationFailed,
     }
 }
 
@@ -699,7 +729,7 @@ impl SessionOwner {
                             &signing_request,
                             scanning.authority.account(),
                         )
-                        .map_err(|_| StableError::ValidationFailed)?,
+                        .map_err(validation_failure)?,
                     ),
                     SigningProfile::MultipleRecipientV1 => PendingRequest::MultipleRecipient(
                         validate_multiple_recipient_signing_request(
@@ -707,7 +737,7 @@ impl SessionOwner {
                             &signing_request,
                             scanning.authority.account(),
                         )
-                        .map_err(|_| StableError::ValidationFailed)?,
+                        .map_err(validation_failure)?,
                     ),
                     SigningProfile::IndependentTransactionBatchV1
                     | SigningProfile::LinkedTexV1
@@ -735,7 +765,7 @@ impl SessionOwner {
                     scanning.authority.account(),
                 )
                 .map(PendingRequest::IndependentBatch)
-                .map_err(|_| StableError::ValidationFailed)?;
+                .map_err(independent_batch_validation_failure)?;
                 self.state = SessionState::Reviewing(PendingSession {
                     handle,
                     opened_at: scanning.opened_at,
@@ -762,7 +792,7 @@ impl SessionOwner {
                 )
                 .map(Box::new)
                 .map(PendingRequest::LinkedTex)
-                .map_err(|_| StableError::ValidationFailed)?;
+                .map_err(linked_tex_validation_failure)?;
                 self.state = SessionState::Reviewing(PendingSession {
                     handle,
                     opened_at: scanning.opened_at,
@@ -1504,6 +1534,29 @@ mod tests {
             ));
             assert!(matches!(owner.state, SessionState::Idle));
         }
+    }
+
+    #[test]
+    fn every_generic_scan_profile_preserves_the_unsupported_sapling_reason() {
+        assert!(matches!(
+            validation_failure(seal_core::Error::UnsupportedSapling),
+            StableError::UnsupportedAddress
+        ));
+        assert!(matches!(
+            independent_batch_validation_failure(
+                seal_core::independent_batch::IndependentBatchError::Ordinary {
+                    index: 1,
+                    source: seal_core::Error::UnsupportedSapling,
+                },
+            ),
+            StableError::UnsupportedAddress
+        ));
+        assert!(matches!(
+            linked_tex_validation_failure(seal_core::linked_tex::LinkedTexError::Pczt(
+                seal_core::Error::UnsupportedSapling,
+            )),
+            StableError::UnsupportedAddress
+        ));
     }
 
     #[test]

@@ -78,7 +78,7 @@ fn protected_review(handle: SealNativeToken) -> Result<Zeroizing<Vec<u8>>, SealN
     let validated = request
         .validate(snapshot.identity.transparent_operation())
         .map_err(|error| {
-            spend_api::transparent_operation_resource_failure(&error)
+            spend_api::transparent_operation_preflight_failure(&error)
                 .unwrap_or(SealNativeStatus::SigningFailed)
         });
     let validated = match validated {

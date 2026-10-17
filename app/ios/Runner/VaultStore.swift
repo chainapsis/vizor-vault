@@ -6,7 +6,7 @@ import Security
 enum IOSVaultFailure: Error, Equatable {
   case inactive, busy, cancelled, expired, denied, unavailable, authenticationRequired
   case alreadyExists, missing, corrupt, storage, native, invalidInput, passphraseMismatch
-  case resourceLimit
+  case resourceLimit, unsupportedAddress
   case custodyMissing, custodyCorrupt
   /// Valid custody for another network or an unbound form this build cannot use.
   case networkMismatch
@@ -25,6 +25,7 @@ enum IOSVaultFailure: Error, Equatable {
     case .custodyCorrupt: return "vault_custody_corrupt"
     case .alreadyExists: return "vault_already_exists"
     case .resourceLimit: return "vault_resource_limit"
+    case .unsupportedAddress: return "vault_unsupported_address"
     case .networkMismatch: return "vault_network_mismatch"
     case .adoptionRequired: return "vault_adoption_required"
     case .adoptionIncomplete: return "vault_adoption_incomplete"

@@ -208,6 +208,8 @@ pub enum SealNativeStatus {
     InsufficientDiceRolls = 17,
     /// A dice mix has a face whose checked share exceeds 30 percent.
     BiasedDiceRolls = 18,
+    /// A request contains a Sapling spend or output, which this signer rejects.
+    UnsupportedSapling = 19,
 }
 
 #[repr(C)]

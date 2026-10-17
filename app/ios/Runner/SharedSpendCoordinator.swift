@@ -928,6 +928,11 @@ final class IOSSharedSpendCoordinator {
       let canonical = zeroHandle && result.unique_fragments == 0 && result.expected_fragments == 0
       retire(current, canonical ? .resourceLimit : .native)
       return nil
+    case 19:
+      let zeroHandle = IOSSharedSpendBinding.hex(result.handle) == String(repeating: "0", count: 64)
+      let canonical = zeroHandle && result.unique_fragments == 0 && result.expected_fragments == 0
+      retire(current, canonical ? .unsupportedAddress : .native)
+      return nil
     case 4:
       guard IOSSharedSpendBinding.hex(result.handle) == handle else { retire(current, .native); return nil }
       let remainingMs: UInt32
@@ -1274,6 +1279,7 @@ final class IOSSharedSpendCoordinator {
     case .storage: return "storage"
     case .native, .invalidInput, .passphraseMismatch: return "native"
     case .resourceLimit: return "resource_limit"
+    case .unsupportedAddress: return "unsupported_address"
     case .custodyMissing: return "custody_missing"
     case .custodyCorrupt: return "custody_corrupt"
     case .networkMismatch: return "network_mismatch"

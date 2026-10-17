@@ -88,6 +88,8 @@ final class SharedRequestController extends ChangeNotifier {
       'This request uses a different network. Check the network in your wallet app, then scan a matching request.';
   static const resourceLimitMessage =
       'This request exceeds the supported limits. Return to your wallet app to prepare a new request.';
+  static const unsupportedAddressMessage =
+      'This address isn’t supported. Ask the recipient for a Unified Address or transparent address.';
   static const unconfirmedResponseMessage =
       'Check your wallet app before signing this transaction again.';
 
@@ -679,6 +681,8 @@ final class SharedRequestController extends ChangeNotifier {
         NativeFailure(code: 'network_mismatch') => wrongNetworkMessage,
         NativeFailure(code: 'resource_limit') when !signing =>
           resourceLimitMessage,
+        NativeFailure(code: 'unsupported_address') when !signing =>
+          unsupportedAddressMessage,
         CustodyFault() => walletAccessMessage,
         _ =>
           signing

@@ -63,7 +63,8 @@ typedef struct SealNativeTransparentOperationBinding {
  * 13 scan/preflight resource limit (the matched scan owner is discarded),
  * 14 process viewing identity unavailable, 15 stale viewing generation/install,
  * 16 passphrase entries differ after standard NFKD normalization,
- * 17 fewer than 50 physical dice rolls, 18 a dice face exceeds 30 percent.
+ * 17 fewer than 50 physical dice rolls, 18 a dice face exceeds 30 percent,
+ * 19 unsupported Sapling spend or output (the matched scan owner is discarded).
  * 11 and 12 describe a valid record and never mean corrupt custody.
  * Failure outputs are empty/zero. */
 typedef struct SealNativeLeaseResult {

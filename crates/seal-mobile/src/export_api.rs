@@ -200,9 +200,6 @@ impl Drop for ZeroizingExportMessage {
             }
             Message::AccountPairingEnvelopeV1(envelope) => {
                 envelope.base_account.canonical_ufvk.zeroize();
-                if let Some(review) = envelope.review_context.as_mut() {
-                    review.canonical_sapling_dfvk.zeroize();
-                }
             }
             _ => {}
         }
@@ -548,7 +545,6 @@ mod tests {
             base_pairing.base_account.account_commitment,
             base.account_commitment
         );
-        assert!(base_pairing.review_context.is_some());
         seal_core::transparent_operation::TransparentOperationContext::from_pairing(&base_pairing)
             .unwrap();
 

@@ -58,6 +58,7 @@ const _stableErrorCodes = {
   'camera_permission',
   'network_mismatch',
   'resource_limit',
+  'unsupported_address',
 };
 
 sealed class SharedRequestBinding {

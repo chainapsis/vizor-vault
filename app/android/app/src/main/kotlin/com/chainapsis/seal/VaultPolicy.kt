@@ -4,7 +4,7 @@ internal enum class VaultFailureCode {
     INACTIVE, BUSY, CANCELLED, EXPIRED, DENIED, UNAVAILABLE,
     AUTHENTICATION_REQUIRED,
     ALREADY_EXISTS, MISSING, CORRUPT, CUSTODY_MISSING, CUSTODY_CORRUPT, STORAGE, NATIVE,
-    RESOURCE_LIMIT,
+    RESOURCE_LIMIT, UNSUPPORTED_ADDRESS,
     // Valid custody that is unbound or bound to another network; never corrupt.
     NETWORK_MISMATCH,
 }

@@ -553,6 +553,11 @@ void main() {
     ) as SharedSpendError;
     expect(limited.failure.code, 'resource_limit');
 
+    final unsupported = SharedSpendEvent.fromNative(
+      _event('error', {'code': 'unsupported_address'}),
+    ) as SharedSpendError;
+    expect(unsupported.failure.code, 'unsupported_address');
+
     for (final invalid in <Object?>[
       null,
       {

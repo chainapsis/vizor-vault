@@ -3219,9 +3219,6 @@ final class VaultTests: XCTestCase {
     let pairing = try TestPairingEnvelope(pairingBytes)
     let base = try TestAccountExport(pairing.baseAccount)
     XCTAssertEqual(pairing.baseCommitment, base.accountCommitment)
-    XCTAssertEqual(pairing.contextBaseCommitment, base.accountCommitment)
-    XCTAssertFalse(pairing.saplingDfvk.isEmpty)
-    XCTAssertEqual(pairing.reviewContextCommitment.count, 32)
 
     let display = try XCTUnwrap(
       JSONSerialization.jsonObject(with: displayBytes) as? [String: Any]
@@ -4711,6 +4708,7 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(IOSVaultFailure.native.channelCode, "vault_native")
     XCTAssertEqual(IOSVaultFailure.alreadyExists.channelCode, "vault_already_exists")
     XCTAssertEqual(IOSVaultFailure.resourceLimit.channelCode, "vault_resource_limit")
+    XCTAssertEqual(IOSVaultFailure.unsupportedAddress.channelCode, "vault_unsupported_address")
   }
 
   func testPersistentRecordCorruptionInvalidatesProcessViewBeforeSigning() {
@@ -7455,25 +7453,14 @@ private struct TestAccountExport {
 private struct TestPairingEnvelope {
   let baseAccount: Data
   let baseCommitment: Data
-  let contextBaseCommitment: Data
-  let saplingDfvk: Data
-  let reviewContextCommitment: Data
 
   init(_ bytes: Data) throws {
     var reader = TestCborReader(bytes)
-    guard try reader.array() == 4, try reader.unsigned() == 1,
+    guard try reader.array() == 3, try reader.unsigned() == 1,
           try reader.unsigned() == 9 else { throw TestPairingDecodeError.invalid }
     baseAccount = try reader.data()
     baseCommitment = try TestAccountExport(baseAccount).accountCommitment
-    guard try reader.array() == 4 else { throw TestPairingDecodeError.invalid }
-    contextBaseCommitment = try reader.data()
-    saplingDfvk = try reader.data()
-    _ = try reader.unsigned()
-    reviewContextCommitment = try reader.data()
     try reader.finish()
-    guard contextBaseCommitment.count == 32, reviewContextCommitment.count == 32 else {
-      throw TestPairingDecodeError.invalid
-    }
   }
 }
 

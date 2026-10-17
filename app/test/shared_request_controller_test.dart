@@ -699,6 +699,24 @@ void main() {
     },
   );
 
+  test('unsupported address closes before review with actionable copy', () async {
+    final value = rig();
+    await value.controller.start();
+    await value.emit(
+      _event(value.id!, 'error', {'code': 'unsupported_address'}),
+    );
+    await value.waitForClosed();
+    expect(
+      value.controller.message,
+      SharedRequestController.unsupportedAddressMessage,
+    );
+    expect(value.controller.review, isNull);
+    expect(
+      value.calls.where((call) => call.method == 'finishSharedSpend'),
+      isEmpty,
+    );
+  });
+
   test(
     'close reclaims a finish reply that wins during the hidden frame',
     () async {

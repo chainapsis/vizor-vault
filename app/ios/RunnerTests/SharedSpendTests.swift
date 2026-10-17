@@ -230,6 +230,12 @@ final class SharedSpendTests: XCTestCase {
     return result
   }
 
+  private func unsupportedAddressScan() -> SealSpendScanResult {
+    var result = SealSpendScanResult()
+    result.status = 19
+    return result
+  }
+
   private func phase(_ value: UInt32, remainingMs: UInt32 = 42_000) -> SealSpendPhaseResult {
     SealSpendPhaseResult(status: 0, phase: value, remaining_ms: remainingMs)
   }
@@ -971,6 +977,33 @@ final class SharedSpendTests: XCTestCase {
       XCTAssertTrue(coordinator.cancel(id: secondId))
       XCTAssertTrue(coordinator.acknowledgeConcealed(id: secondId, displayId: nil) { _ = try? $0.get() })
       XCTAssertFalse(coordinator.hasOwner)
+    }
+  }
+
+  func testUnsupportedAddressRetiresBeforeReviewWithoutProtectedAccess() {
+    onMain {
+      let gate = IOSVaultStorageGate()
+      var events: [[String: Any]] = []
+      var reviewCalls = 0
+      let coordinator = IOSSharedSpendCoordinator(
+        inspectPhase: { _ in self.phase(1) }, foreground: { true },
+        review: { _, _, _, _ in reviewCalls += 1 },
+        finish: { _, _, _, _ in XCTFail("unsupported address must not sign") },
+        render: { _, _, _, _, _, _ in XCTFail("unsupported address must not render") },
+        abortHandle: { _ in 0 }, abortLease: { _ in 0 },
+        clearCamera: { _ in }, event: { events.append($0) }
+      )
+      let id = String(repeating: "c", count: 64)
+      let adopted = try! coordinator.adopt(
+        id: id, begin: scan(), storageOwner: try! gate.reserveOwner()
+      ).get()
+
+      XCTAssertNil(coordinator.acceptFrame(unsupportedAddressScan(), handle: adopted.handle))
+      XCTAssertEqual(reviewCalls, 0)
+      XCTAssertEqual(
+        (events.last?["result"] as? [String: Any])?["code"] as? String,
+        "unsupported_address"
+      )
     }
   }
 
