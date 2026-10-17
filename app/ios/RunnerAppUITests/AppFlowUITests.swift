@@ -60,6 +60,13 @@ final class AppFlowUITests: XCTestCase {
     if name.contains("testIOSIntakeFaultValidReviewCancel") { return "valid-review-cancel" }
     return nil
   }
+  private var iosSigningFaultCase: String? {
+    if name.contains("testIOSSigningFaultCameraPermissionDenied") {
+      return "camera_permission_denied"
+    }
+    return nil
+  }
+  private var isIOSSigningFaultBatch: Bool { name.contains("testIOSSigningFaultBatch") }
   private struct NativeCorpusOutput: Decodable {
     let address: String
     let amountZat: Int64
@@ -348,6 +355,24 @@ final class AppFlowUITests: XCTestCase {
     if let iosIntakeFaultCase {
       app.launchArguments += ["--seal-ios-intake-fault-e2e", iosIntakeFaultCase]
     }
+    if let iosSigningFaultCase {
+      let valid = [
+        "camera_permission_denied", "review_auth_denied", "sign_auth_denied",
+        "background_held_sign_completion", "expired_held_sign_completion",
+        "custody_missing_at_sign", "custody_corrupt_at_sign",
+        "response_render_rejected", "consumed_lease_replay",
+      ]
+      guard valid.contains(iosSigningFaultCase),
+            let runId = ProcessInfo.processInfo.environment["SEAL_IOS_SIGNING_FAULT_RUN_ID"],
+            let nonce = ProcessInfo.processInfo.environment["SEAL_IOS_SIGNING_FAULT_NONCE"],
+            runId.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil,
+            nonce.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil else {
+        throw NSError(domain: "IOSSigningFaultSelection", code: 1)
+      }
+      app.launchArguments += ["--seal-ios-signing-fault-e2e", iosSigningFaultCase]
+      app.launchEnvironment["SEAL_IOS_SIGNING_FAULT_RUN_ID"] = runId
+      app.launchEnvironment["SEAL_IOS_SIGNING_FAULT_NONCE"] = nonce
+    }
     if name.contains("testAccountNameAndQrPresentationLifetime") {
       app.launchArguments += ["--seal-presentation-preferences-e2e", "--seal-presentation-fresh"]
     }
@@ -402,6 +427,7 @@ final class AppFlowUITests: XCTestCase {
     } else if independentBatch {
       app.launchArguments += ["--seal-independent-batch-e2e"]
     }
+    if isIOSSigningFaultBatch { return }
     allowOwnedCameraPromptIfPresent()
     app.launch()
     if isCurrentSharedPairingTest {
@@ -549,6 +575,132 @@ final class AppFlowUITests: XCTestCase {
     add(screenshot)
     tap("Done")
     waitForLockedHome()
+  }
+
+  func testIOSSigningFaultCameraPermissionDenied() throws {
+    XCTAssertEqual(iosSigningFaultCase, "camera_permission_denied")
+    prepareSigningFaultWallet()
+    tap("Scan request")
+    denyOwnedCameraPrompt()
+    wait("Camera permission is required. Allow it in settings and retry.")
+  }
+
+  func testIOSSigningFaultBatch() throws {
+    for scenario in [
+      "review_auth_denied", "sign_auth_denied",
+      "background_held_sign_completion", "expired_held_sign_completion",
+      "custody_missing_at_sign", "custody_corrupt_at_sign",
+      "response_render_rejected", "consumed_lease_replay",
+    ] {
+      try runIOSSigningFault(scenario)
+    }
+  }
+
+  private func runIOSSigningFault(_ scenario: String) throws {
+    let runId = try XCTUnwrap(ProcessInfo.processInfo.environment["SEAL_IOS_SIGNING_FAULT_RUN_ID"])
+    let baseNonce = try XCTUnwrap(ProcessInfo.processInfo.environment["SEAL_IOS_SIGNING_FAULT_NONCE"])
+    guard runId.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil,
+          baseNonce.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil else {
+      throw NSError(domain: "IOSSigningFaultSelection", code: 2)
+    }
+    app.terminate()
+    app.launchArguments = ["--seal-app-e2e", "--seal-ios-signing-fault-e2e", scenario]
+    app.launchEnvironment["SEAL_IOS_SIGNING_FAULT_RUN_ID"] = runId
+    app.launchEnvironment["SEAL_IOS_SIGNING_FAULT_NONCE"] = signingFaultNonce(baseNonce, scenario)
+    app.launch()
+    prepareSigningFaultWallet()
+    tap("Scan request")
+    allowCameraIfPrompted()
+    if scenario == "review_auth_denied" {
+      authenticate("Deny")
+      wait("Authentication was cancelled. Start a new scan when you are ready.")
+      proveSigningFaultReplacement()
+      return
+    }
+    authenticate("Allow")
+    wait("Review send")
+    if scenario == "custody_missing_at_sign" {
+      slideToSign()
+      wait("Could not open your wallet on this phone. Review recovery steps before trying again.")
+      proveSigningFaultReplacement()
+      return
+    }
+    slideToSign()
+    if scenario == "sign_auth_denied" {
+      authenticate("Deny")
+      wait("Signing stopped. Scan a new request when you are ready.")
+      proveSigningFaultReplacement()
+      return
+    }
+    let nonce = app.launchEnvironment["SEAL_IOS_SIGNING_FAULT_NONCE"]!
+    let held = scenario.contains("held_sign_completion")
+      ? DarwinSignal(test: self, name: "com.chainapsis.seal.signing-fault.\(runId).\(nonce).held")
+      : nil
+    authenticate("Allow")
+    if let held { wait(for: [held.expectation], timeout: 15) }
+    let release = "com.chainapsis.seal.signing-fault.\(runId).\(nonce).release"
+    if scenario == "background_held_sign_completion" {
+      XCUIDevice.shared.press(.home)
+      Thread.sleep(forTimeInterval: 0.5)
+      DarwinSignal.post(release)
+      Thread.sleep(forTimeInterval: 0.5)
+      app.activate()
+      waitForLockedHome()
+      proveSigningFaultReplacement(fromHome: true)
+      return
+    }
+    if scenario == "expired_held_sign_completion" {
+      Thread.sleep(forTimeInterval: 120.25)
+      DarwinSignal.post(release)
+      wait("Request expired. Scan it again to start a new review.")
+      proveSigningFaultReplacement()
+      return
+    }
+    if scenario == "custody_corrupt_at_sign" {
+      wait("Could not open your wallet on this phone. Review recovery steps before trying again.")
+      proveSigningFaultReplacement()
+      return
+    }
+    if scenario == "response_render_rejected" {
+      wait("Signed response unavailable. Check Vizor before signing again.")
+      proveSigningFaultReplacement()
+      return
+    }
+    XCTAssertEqual(scenario, "consumed_lease_replay")
+    wait("Show to Vizor")
+    tap("Done")
+    waitForLockedHome()
+    proveSigningFaultReplacement(fromHome: true)
+  }
+
+  private func proveSigningFaultReplacement(fromHome: Bool = false) {
+    tap(fromHome ? "Scan request" : "Try again")
+    wait("Scanning… 20% estimated")
+    tap("Close request")
+    waitForLockedHome()
+  }
+
+  private func signingFaultNonce(_ base: String, _ scenario: String) -> String {
+    SHA256.hash(data: Data((base + ":" + scenario).utf8))
+      .map { String(format: "%02x", $0) }.joined()
+  }
+
+  private func prepareSigningFaultWallet() {
+    tap("Create a wallet")
+    for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] {
+      tap(label)
+    }
+    tap("Check device protection")
+    tap("Inspect protection")
+    restoreFixture()
+  }
+
+  private func slideToSign() {
+    let slide = element("Slide to sign")
+    XCTAssertTrue(slide.isEnabled && waitForStableAction("Slide to sign"))
+    slide.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5))
+      .press(forDuration: 0.15, thenDragTo:
+        slide.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)))
   }
 
   func testIOSIntakeFaultWrongAccount() throws {
@@ -2516,6 +2668,17 @@ final class AppFlowUITests: XCTestCase {
       if allowOwnedCameraPromptIfPresent() { return }
       RunLoop.current.run(until: Date().addingTimeInterval(0.1))
     }
+  }
+  private func denyOwnedCameraPrompt() {
+    let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    let alert = springboard.alerts.firstMatch
+    XCTAssertTrue(alert.waitForExistence(timeout: 10))
+    XCTAssertTrue(alert.label.contains("Vizor Vault"))
+    let deny = alert.buttons.matching(NSPredicate(
+      format: "label == %@ OR label == %@ OR label == %@ OR label == %@",
+      "Don't Allow", "Don’t Allow", "허용 안 함", "허용하지 않음")).firstMatch
+    XCTAssertTrue(deny.exists)
+    deny.tap()
   }
   @discardableResult
   private func allowOwnedCameraPromptIfPresent() -> Bool {

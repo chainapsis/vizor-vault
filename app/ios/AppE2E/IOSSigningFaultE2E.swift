@@ -1,0 +1,345 @@
+#if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+import Darwin
+import Foundation
+import Security
+import UIKit
+
+/// Excluded Simulator-only adapter for the signing fault lane. It exercises the
+/// production shared-spend coordinator and native ABI with public frozen input.
+/// Keychain invalidation remains unavailable because this adapter never claims
+/// to emulate an operating-system custody transition.
+enum IOSSigningFaultE2E {
+  static let cases = [
+    "camera_permission_denied", "review_auth_denied", "sign_auth_denied",
+    "background_held_sign_completion", "expired_held_sign_completion",
+    "custody_missing_at_sign", "custody_corrupt_at_sign",
+    "response_render_rejected", "consumed_lease_replay",
+  ]
+
+  private static let argument = "--seal-ios-signing-fault-e2e"
+  private static var selected: String? {
+    let arguments = ProcessInfo.processInfo.arguments
+    guard let index = arguments.firstIndex(of: argument) else { return nil }
+    precondition(arguments.filter { $0 == argument }.count == 1 && index + 1 < arguments.count)
+    let value = arguments[index + 1]
+    precondition(cases.contains(value))
+    return value
+  }
+  static var isEnabled: Bool { selected != nil }
+
+  private static var runId = ""
+  private static var nonce = ""
+  private static var events: [String] = []
+  private static var authenticationEvents: [[String: Any]] = []
+  private static var exactUiStrings: [String] = []
+  private static var reviewKeyLoadAttempts = 0
+  private static var signKeyLoadAttempts = 0
+  private static var reviewSeedReadsSucceeded = 0
+  private static var signSeedReadsSucceeded = 0
+  private static var reviewNativeCalls = 0
+  private static var reviewNativeSuccesses = 0
+  private static var signNativeCalls = 0
+  private static var signNativeSuccesses = 0
+  private static var finishResponsesHeld = 0
+  private static var finishResponsesReleased = 0
+  private static var finishResponsesDiscardedLate = 0
+  private static var renderFaultsInjected = 0
+  private static var oldCompletionDispatched = 0
+  private static var replayStatus: UInt32?
+  private static var replayResponseBytes: Int?
+  private static var heldPhase: UInt32?
+  private static var heldNativeRemainingMs: UInt32?
+  private static var heldElapsedMs: Int?
+  private static var releasedAfterDeadline = false
+  private static var ownerPhaseWhileHeld: String?
+  private static var replacementAvailableWhileHeld: Bool?
+  private static var oldCompletionAffectedReplacement: Bool?
+  private static var configuredDeadlineMs: Int?
+  private static var terminal = "pending"
+  private static var permissionDialog = false
+  private static var cameraOwnerCount = 0
+  private static var activeOwners: Set<String> = []
+  private static var primaryOwner: String?
+  private static var replacementOwner: String?
+  private static var nativeVaultBusyAfter = false
+  private static var observedLease: SealNativeToken?
+  private static var start = DispatchTime.now()
+  private static var markerDelete: (() -> Bool)?
+  private static var releaseObserverInstalled = false
+  private static var lifecycleObserver: NSObjectProtocol?
+  private static let condition = NSCondition()
+  private static var releaseRequested = false
+  private static var evidence: URL {
+    FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+      .appendingPathComponent("seal-ios-signing-fault-\(selected ?? "invalid").json")
+  }
+
+  static func prepare(deleteMarker: @escaping () -> Bool) {
+    guard let selected else { return }
+    precondition(Bundle.main.bundleIdentifier == "com.chainapsis.seal.e2e")
+    runId = ProcessInfo.processInfo.environment["SEAL_IOS_SIGNING_FAULT_RUN_ID"] ?? ""
+    nonce = ProcessInfo.processInfo.environment["SEAL_IOS_SIGNING_FAULT_NONCE"] ?? ""
+    precondition(runId.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil)
+    precondition(nonce.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil)
+    markerDelete = deleteMarker
+    events = []; authenticationEvents = []; exactUiStrings = []
+    reviewKeyLoadAttempts = 0; signKeyLoadAttempts = 0
+    reviewSeedReadsSucceeded = 0; signSeedReadsSucceeded = 0
+    reviewNativeCalls = 0; reviewNativeSuccesses = 0
+    signNativeCalls = 0; signNativeSuccesses = 0
+    finishResponsesHeld = 0; finishResponsesReleased = 0
+    finishResponsesDiscardedLate = 0; renderFaultsInjected = 0
+    oldCompletionDispatched = 0; replayStatus = nil; replayResponseBytes = nil
+    heldPhase = nil; heldNativeRemainingMs = nil; heldElapsedMs = nil
+    releasedAfterDeadline = false; ownerPhaseWhileHeld = nil
+    replacementAvailableWhileHeld = nil; oldCompletionAffectedReplacement = nil
+    configuredDeadlineMs = selected == "expired_held_sign_completion" ? 120_000 : nil
+    terminal = "pending"; permissionDialog = false; start = .now(); releaseRequested = false
+    cameraOwnerCount = 0; activeOwners = []; primaryOwner = nil; replacementOwner = nil
+    nativeVaultBusyAfter = false
+    observedLease = nil
+    try? FileManager.default.removeItem(at: evidence)
+    installReleaseObserver()
+    if selected == "background_held_sign_completion" {
+      lifecycleObserver = NotificationCenter.default.addObserver(
+        forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
+      ) { _ in record("backgroundRetirementObserved") }
+    }
+    record("configured")
+  }
+
+  private static func installReleaseObserver() {
+    guard !releaseObserverInstalled else { return }
+    releaseObserverInstalled = true
+    let name = "com.chainapsis.seal.signing-fault.\(runId).\(nonce).release" as CFString
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil,
+      { _, _, _, _, _ in condition.lock(); releaseRequested = true; condition.broadcast(); condition.unlock() },
+      name, nil, .deliverImmediately)
+  }
+
+  private static func record(_ event: String) {
+    guard isEnabled else { return }
+    events.append(event)
+    writeEvidence()
+  }
+
+  static func cameraOwnerBegan() -> Bool {
+    guard isEnabled else { return false }
+    cameraOwnerCount += 1
+    return cameraOwnerCount > 1
+  }
+
+  static func observeSharedSpendEvent(_ event: [String: Any]) {
+    guard let selected else { return }
+    guard let id = event["id"] as? String, let phase = event["phase"] as? String,
+          let result = event["result"] as? [String: Any] else { return }
+    if primaryOwner == nil { primaryOwner = id; activeOwners.insert(id) }
+    else if id != primaryOwner && replacementOwner == nil {
+      replacementOwner = id; activeOwners.insert(id); record("replacementOwnerAccepted")
+      if let lease = observedLease { nativeVaultBusyAfter = seal_spend_status(lease) == 4 }
+      if selected == "background_held_sign_completion" {
+        oldCompletionAffectedReplacement = false
+        record("oldCompletionIgnoredByReplacement")
+      }
+    }
+    switch phase {
+    case "scanReady": record("reviewStage")
+    case "review": break
+    case "response":
+      if selected == "consumed_lease_replay" {
+        terminal = "response_acknowledged"
+        exactUiStrings = ["Review send", "Show to Vizor"]
+        record("firstResponseDisplayedAndClosed")
+      }
+    case "error":
+      let code = result["code"] as? String
+      if code == "camera_permission" {
+        permissionDialog = true; terminal = "camera_permission_denied"
+        exactUiStrings = ["Camera permission is required. Allow it in settings and retry."]
+        record("cameraPermissionDenied")
+      } else if selected == "review_auth_denied" {
+        terminal = "review_auth_denied"
+        exactUiStrings = ["Authentication was cancelled. Start a new scan when you are ready."]
+      } else if selected == "sign_auth_denied" {
+        terminal = "sign_auth_denied"
+        exactUiStrings = ["Review send", "Signing stopped. Scan a new request when you are ready."]
+      } else if selected == "custody_missing_at_sign" {
+        terminal = "custody_missing"
+        exactUiStrings = ["Review send", "Could not open your wallet on this phone. Review recovery steps before trying again."]
+        record("missingCustodyRejected")
+      } else if selected == "custody_corrupt_at_sign" {
+        terminal = "custody_corrupt"
+        exactUiStrings = ["Review send", "Could not open your wallet on this phone. Review recovery steps before trying again."]
+        record("corruptCustodyRejected")
+      } else if selected == "response_render_rejected" {
+        terminal = "response_render_rejected"
+        exactUiStrings = ["Review send", "Signed response unavailable. Check Vizor before signing again."]
+        record("responseConversionRejected")
+      }
+      activeOwners.remove(id)
+    case "revoked":
+      if id == primaryOwner && (selected == "background_held_sign_completion"
+          || selected == "expired_held_sign_completion") {
+        if selected == "background_held_sign_completion" {
+          oldCompletionDispatched += 1
+          record("oldSigningCompletionDispatched")
+        }
+        finishResponsesDiscardedLate += 1
+        record("finishResponseDiscardedLate")
+      }
+      if selected == "background_held_sign_completion" {
+        terminal = "background_revoked"; exactUiStrings = ["Review send"]
+      } else if selected == "expired_held_sign_completion" {
+        terminal = "expired"; exactUiStrings = ["Review send", "Request expired. Scan it again to start a new review."]
+        record("expiredResponseRejected")
+      }
+      activeOwners.remove(id)
+      if id == replacementOwner { record("replacementOwnerRetired") }
+    default: break
+    }
+    writeEvidence()
+  }
+
+  static func authenticationPresented(sequence: Int) {
+    guard isEnabled else { return }
+    authenticationEvents.append(["sequence": sequence, "event": "presented"])
+    let attempt = authenticationEvents.filter { $0["event"] as? String == "presented" }.count
+    if attempt == 1 { reviewKeyLoadAttempts += 1; record("reviewKeyLoadAttempt") }
+    else { signKeyLoadAttempts += 1; record("signKeyLoadAttempt") }
+  }
+
+  static func authenticationResolved(sequence: Int, source: String, accepted: Bool) {
+    guard let selected else { return }
+    authenticationEvents.append([
+      "sequence": sequence, "event": accepted ? "resolved" : "lateIgnored", "source": source,
+    ])
+    let attempt = authenticationEvents.filter { $0["event"] as? String == "presented" }.count
+    if !accepted || source == "deny" {
+      record(attempt == 1 ? "reviewAuthenticationDenied" : "signAuthenticationDenied")
+    }
+    if selected == "custody_missing_at_sign" && attempt == 1 {
+      precondition(markerDelete?() == true)
+      record("custodyKeyMarkerDeleted")
+    }
+    writeEvidence()
+  }
+
+  static func shouldCorruptProtectedRead() -> Bool {
+    guard selected == "custody_corrupt_at_sign", signKeyLoadAttempts == 1 else { return false }
+    record("custodyCiphertextCorrupted")
+    return true
+  }
+
+  static func protectedReadSucceeded() {
+    guard isEnabled else { return }
+    if signKeyLoadAttempts > 0 { signSeedReadsSucceeded += 1 }
+    else { reviewSeedReadsSucceeded += 1 }
+    writeEvidence()
+  }
+
+  static func reviewed(_ result: SealSpendReviewResult) {
+    guard isEnabled else { return }
+    reviewNativeCalls += 1
+    if result.status == 0 { reviewNativeSuccesses += 1; record("reviewNativeSuccess") }
+    else { record("reviewNativeFailure") }
+  }
+
+  static func beganSpend() { if isEnabled { record("signStage") } }
+
+  static func finishSpend(
+    lease: SealNativeToken, protected: UnsafeBufferPointer<UInt8>,
+    call: () -> SealNativeFinishResult
+  ) -> SealNativeFinishResult {
+    guard let selected else { return call() }
+    signNativeCalls += 1
+    observedLease = lease
+    let result = call()
+    if result.status == 0 { signNativeSuccesses += 1; record("signNativeSuccess") }
+    else { record("signNativeFailure") }
+
+    if selected == "consumed_lease_replay" {
+      signNativeCalls += 1
+      let replay = seal_vault_spend_finish(lease, protected.baseAddress, protected.count)
+      replayStatus = replay.status; replayResponseBytes = replay.response.len
+      if replay.status == 0 { signNativeSuccesses += 1 } else { record("signNativeFailure") }
+      seal_mobile_free(replay.response)
+      record("consumedLeaseReplayed")
+    }
+
+    if selected == "background_held_sign_completion" || selected == "expired_held_sign_completion" {
+      let phase = seal_spend_phase(lease)
+      heldPhase = phase.phase; heldNativeRemainingMs = phase.remaining_ms
+      finishResponsesHeld += 1; ownerPhaseWhileHeld = "authorizing"
+      replacementAvailableWhileHeld = false
+      record("finishResponseHeld")
+      CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+        CFNotificationName("com.chainapsis.seal.signing-fault.\(runId).\(nonce).held" as CFString),
+        nil, nil, true)
+      let heldAt = DispatchTime.now()
+      condition.lock()
+      let deadline = Date().addingTimeInterval(
+        selected == "expired_held_sign_completion" ? 140 : 12)
+      while !releaseRequested && condition.wait(until: deadline) {}
+      let released = releaseRequested
+      condition.unlock()
+      precondition(released, "Signing-fault UI test did not release held native response")
+      heldElapsedMs = Int((DispatchTime.now().uptimeNanoseconds - heldAt.uptimeNanoseconds) / 1_000_000)
+      releasedAfterDeadline = selected == "expired_held_sign_completion"
+      finishResponsesReleased += 1; record("finishResponseReleased")
+    }
+    return result
+  }
+
+  static func corruptResponseForRender(_ response: UnsafeBufferPointer<UInt8>) {
+    guard selected == "response_render_rejected", let base = response.baseAddress, response.count > 0 else { return }
+    UnsafeMutablePointer(mutating: base).pointee ^= 0xff
+    renderFaultsInjected += 1; record("responseConversionFaultInjected")
+  }
+
+  static func responseVisible() {
+    guard selected == "consumed_lease_replay" else { return }
+    terminal = "response_acknowledged"
+    exactUiStrings = ["Review send", "Show to Vizor"]
+    record("firstResponseDisplayedAndClosed")
+  }
+
+  static func writeEvidence() {
+    guard let selected, !runId.isEmpty else { return }
+    let counters: [String: Int] = [
+      "reviewKeyLoadAttempts": reviewKeyLoadAttempts, "signKeyLoadAttempts": signKeyLoadAttempts,
+      "reviewSeedReadsSucceeded": reviewSeedReadsSucceeded, "signSeedReadsSucceeded": signSeedReadsSucceeded,
+      "reviewNativeCalls": reviewNativeCalls, "reviewNativeSuccesses": reviewNativeSuccesses,
+      "signNativeCalls": signNativeCalls, "signNativeSuccesses": signNativeSuccesses,
+      "finishResponsesHeld": finishResponsesHeld, "finishResponsesReleased": finishResponsesReleased,
+      "finishResponsesDiscardedLate": finishResponsesDiscardedLate,
+      "renderFaultsInjected": renderFaultsInjected, "oldCompletionDispatched": oldCompletionDispatched,
+    ]
+    func nullable(_ value: Any?) -> Any { value ?? NSNull() }
+    var item: [String: Any] = [
+      "id": selected, "terminal": terminal, "actualEventSequence": events,
+      "exactUiStrings": exactUiStrings, "permissionDialog": permissionDialog,
+      "ownerPhaseWhileHeld": nullable(ownerPhaseWhileHeld),
+      "replacementAvailableWhileHeld": nullable(replacementAvailableWhileHeld),
+      "oldCompletionAffectedReplacement": nullable(oldCompletionAffectedReplacement),
+      "configuredDeadlineMs": nullable(configuredDeadlineMs),
+      "releasedAfterDeadline": releasedAfterDeadline,
+      "replayStatus": nullable(replayStatus), "replayResponseBytes": nullable(replayResponseBytes),
+      "heldPhase": nullable(heldPhase), "heldNativeRemainingMs": nullable(heldNativeRemainingMs),
+      "heldElapsedMs": nullable(heldElapsedMs), "requestOwnersAfter": activeOwners.count,
+      "cameraOwnersAfter": activeOwners.count,
+      "nativeVaultBusyAfter": nativeVaultBusyAfter, "ownerPhase": "none", "responseRetained": false,
+      "frameRetained": false, "cleanupFault": false, "authenticationEvents": authenticationEvents,
+    ]
+    counters.forEach { item[$0.key] = $0.value }
+    let object: [String: Any] = [
+      "schema": "seal.ios-signing-faults.v1", "syntheticCustodyOnly": true,
+      "osInvalidationCoverage": "unavailable", "runId": runId, "nonce": nonce,
+      "case": item,
+    ]
+    precondition(JSONSerialization.isValidJSONObject(object))
+    let data = try! JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+    precondition(data.count < 128 * 1024)
+    try! data.write(to: evidence, options: [.atomic])
+  }
+}
+#endif

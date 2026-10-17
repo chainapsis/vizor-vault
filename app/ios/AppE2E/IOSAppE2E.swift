@@ -447,6 +447,12 @@ enum IOSAppE2E {
       : []
     let expectations = IOSFileVaultExpectations(testDirectory: directory,
       testProtection: IOSAppE2EFileProtection(existing: existingProtection))
+    IOSSigningFaultE2E.prepare {
+      let marker = directory.appendingPathComponent("vault.expected")
+      guard FileManager.default.fileExists(atPath: marker.path) else { return false }
+      do { try FileManager.default.removeItem(at: marker); return true }
+      catch { return false }
+    }
     captures = []
     addressCaptures = []
     sharedSpendEvents = []
@@ -748,6 +754,7 @@ enum IOSAppE2E {
     // review and binding for cross-layer verification, but never record the
     // protected phrase, canonical response CBOR, or signature bytes here.
     sharedSpendEvents.append(["id": id, "phase": phase, "result": result])
+    IOSSigningFaultE2E.observeSharedSpendEvent(event)
     writeEvidence()
   }
 
@@ -778,6 +785,7 @@ enum IOSAppE2E {
     authenticationSequence += 1
     let sequence = authenticationSequence
     authenticationEvents.append(["sequence": sequence, "event": "presented"])
+    IOSSigningFaultE2E.authenticationPresented(sequence: sequence)
     writeEvidence()
     return sequence
   }
@@ -797,6 +805,8 @@ enum IOSAppE2E {
         "sequence": sequence, "event": accepted ? "resolved" : "lateIgnored",
         "source": source,
       ])
+      IOSSigningFaultE2E.authenticationResolved(
+        sequence: sequence, source: source, accepted: accepted)
       writeEvidence()
     }
     if Thread.isMainThread { append() } else { DispatchQueue.main.async(execute: append) }
@@ -1068,6 +1078,7 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
   }
   func renderSpend(_ lease: SealNativeToken, _ response: UnsafeBufferPointer<UInt8>) -> SealNativeDisplayResult {
     let before = seal_spend_phase(lease)
+    IOSSigningFaultE2E.corruptResponseForRender(response)
     let result = seal_spend_render_response(lease, response.baseAddress, response.count)
     IOSAppE2E.recordSharedSpendRender(before: before, result: result, after: seal_spend_phase(lease))
     IOSAppE2E.recordSigningResponse(response)
@@ -1075,18 +1086,22 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
   }
   func reviewSpend(_ handle: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> SealSpendReviewResult {
     let result = seal_vault_spend_review(handle, protected.baseAddress, protected.count)
+    IOSSigningFaultE2E.reviewed(result)
     IOSCurrentSharedPairingE2E.recordSpendReview(result)
     IOSNativeProducerE2E.recordSpendReview(result)
     return result
   }
   func beginSpend(_ binding: SealSpendBinding) -> SealNativeLeaseResult {
+    IOSSigningFaultE2E.beganSpend()
     let result = seal_spend_begin(binding)
     IOSCurrentSharedPairingE2E.recordSpendBegin(result)
     IOSNativeProducerE2E.recordSpendBegin(result)
     return result
   }
   func finishSpend(_ lease: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> SealNativeFinishResult {
-    let result = seal_vault_spend_finish(lease, protected.baseAddress, protected.count)
+    let result = IOSSigningFaultE2E.finishSpend(lease: lease, protected: protected) {
+      seal_vault_spend_finish(lease, protected.baseAddress, protected.count)
+    }
     IOSCurrentSharedPairingE2E.recordSpendFinish(lease: lease, result: result)
     IOSNativeProducerE2E.recordSpendFinish(lease: lease, result: result)
     return result
@@ -1228,6 +1243,12 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
     DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
     precondition(!Thread.isMainThread && !context.interactionNotAllowed && context.touchIDAuthenticationAllowableReuseDuration == 0)
     let (status, corruptFixture) = IOSAppE2EAuthentication().authorize()
+    if status == errSecSuccess && IOSSigningFaultE2E.shouldCorruptProtectedRead() {
+      let invalid = Data(repeating: 255, count: 80)
+      lock.lock(); record = invalid; corruptReadCount += 1; lock.unlock()
+      DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
+      return (status, invalid as CFData)
+    }
     if status == errSecSuccess && corruptFixture {
       // Persistent semantic corruption of this excluded public fixture only.
       // Metadata remains valid so public inventory cannot validate the record.
@@ -1236,6 +1257,7 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
       DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
       return (status, invalid as CFData)
     }
+    if status == errSecSuccess { IOSSigningFaultE2E.protectedReadSucceeded() }
     return status == errSecSuccess ? (status, data as CFData) : (status, nil)
   }
 
@@ -1461,6 +1483,7 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
         precondition(data.count <= 96 * 1024)
         frames = (try! JSONSerialization.jsonObject(with: data) as! [String: Any])["frames"] as! [String]
         precondition((1...128).contains(frames.count) && frames.allSatisfy(IOSQrFrameValidator.isValidFragment))
+        if IOSSigningFaultE2E.cameraOwnerBegan() { frames = Array(frames.prefix(1)) }
       }
     }
     channel = FlutterMethodChannel(name: "com.chainapsis.seal/qr-camera/\(viewId)", binaryMessenger: messenger)
