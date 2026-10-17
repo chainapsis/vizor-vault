@@ -65,6 +65,7 @@ enum IOSSigningFaultE2E {
   private static var terminal = "pending"
   private static var permissionDialog = false
   private static var actualCameraAuthorizationStatus: Int?
+  private static var custodyMarkerDeleted = false
   private static var cameraOwnerCount = 0
   private static var activeOwners: Set<String> = []
   private static var primaryOwner: String?
@@ -104,6 +105,7 @@ enum IOSSigningFaultE2E {
     releasedAfterDeadline = false; oldCompletionAffectedReplacement = nil
     configuredDeadlineMs = nil
     terminal = "pending"; permissionDialog = false; actualCameraAuthorizationStatus = nil
+    custodyMarkerDeleted = false
     start = .now(); releaseRequested = false
     cameraOwnerCount = 0; activeOwners = []; primaryOwner = nil; replacementOwner = nil
     runtimeSnapshots = []; finishDeliveryObservations = []
@@ -208,7 +210,15 @@ enum IOSSigningFaultE2E {
     }
     switch phase {
     case "scanReady": record("reviewStage")
-    case "review": break
+    case "review":
+      if selected == "custody_missing_at_sign" && id == primaryOwner {
+        precondition(!custodyMarkerDeleted && reviewSeedReadsSucceeded == 1
+          && reviewNativeCalls == 1 && reviewNativeSuccesses == 1,
+          "Custody removal must follow exactly one successful protected review")
+        precondition(markerDelete?() == true)
+        custodyMarkerDeleted = true
+        record("custodyKeyMarkerDeleted")
+      }
     case "response":
       if selected == "consumed_lease_replay" {
         terminal = "response_acknowledged"
@@ -302,17 +312,13 @@ enum IOSSigningFaultE2E {
   }
 
   static func authenticationResolved(sequence: Int, source: String, accepted: Bool) {
-    guard let selected else { return }
+    guard isEnabled else { return }
     authenticationEvents.append([
       "sequence": sequence, "event": accepted ? "resolved" : "lateIgnored", "source": source,
     ])
     let attempt = authenticationEvents.filter { $0["event"] as? String == "presented" }.count
     if !accepted || source == "deny" {
       record(attempt == 1 ? "reviewAuthenticationDenied" : "signAuthenticationDenied")
-    }
-    if selected == "custody_missing_at_sign" && attempt == 1 {
-      precondition(markerDelete?() == true)
-      record("custodyKeyMarkerDeleted")
     }
     writeEvidence()
   }
