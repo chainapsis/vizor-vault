@@ -148,8 +148,8 @@ class CapabilityAssessment {
   };
 
   String get custodyMessage => primitivesObserved
-      ? 'Choose a protection method. This phone has not passed physical-device validation. Use test accounts only.'
-      : 'A protection profile could not be established. Vault creation and restore remain unavailable.';
+      ? 'Use your screen lock to open this wallet. Signing, account sharing and recovery words each ask for it again.'
+      : 'This phone could not confirm the protection needed to create or restore a wallet.';
 
   static CapabilityPlatform _platform(Object? value) => switch (value) {
     'android' => CapabilityPlatform.android,

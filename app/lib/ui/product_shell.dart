@@ -425,14 +425,14 @@ class ProtectionScreen extends StatelessWidget {
                   title:
                       capability?.observationTitle ??
                       'Check this phone before continuing',
-                  body: capability?.custodyMessage ?? 'The check uses a temporary key. It does not create a wallet or read recovery words.',
+                  body: capability?.custodyMessage ?? 'Check whether this phone can protect your wallet with its screen lock.',
                 ),
                 const SizedBox(height: 28),
                 if (capability case final result?) ...[
                   if (controller.recoveryProfiles.isEmpty)
                     const _UnavailableNotice(
                       title: 'Required protection unavailable',
-                      body: 'Vault setup needs an observed native protection profile on this phone.',
+                      body: 'Check protection again. If it stays unavailable, use another phone.',
                     )
                   else
                     _RecoveryControls(controller: controller),
