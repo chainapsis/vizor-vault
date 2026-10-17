@@ -2,9 +2,9 @@
 
 ## Ephemeral passphrase-derived wallet
 
-Status: important external feedback, retained as a high-priority post-MVP
-candidate. This feature is not implemented and does not expand current MVP
-acceptance. The product name remains undecided.
+Status: authorized post-MVP work on the isolated feature branch. The feature is
+not enabled and does not expand current MVP acceptance. Vizor Vault remains the
+temporary product name.
 
 ### Priority and entry conditions
 
@@ -15,7 +15,8 @@ acceptance. The product name remains undecided.
    this record neither waives those gates nor authorizes physical actions.
 2. Treat this as the first planned custody extension after that baseline. Shape
    its session/recovery contract before convenience features or additional custody
-   options; implementation requires a separately authorized scope and review.
+   options. Implementation is authorized; activation still requires independent
+   custody, privacy and application review.
 3. Capture the dependency now without speculative code, storage fields, hidden
    account registries or changes to existing protocol/fixtures. A device-gate
    delay alone does not authorize moving this implementation into the MVP.
@@ -25,8 +26,10 @@ acceptance. The product name remains undecided.
 - Open a derived wallet from the existing protected mnemonic by entering a
   separate passphrase. Reopening requires the passphrase again; it does not
   require retyping the mnemonic each time.
-- Keep the passphrase and derived spending material in memory only. Do not save
-  this wallet as another persistent signer account or overwrite the base vault.
+- Keep the session passphrase and coherent viewing identity in native memory
+  only. Derive spending material briefly for each authorized operation and erase
+  it immediately afterward. Do not save this wallet as another persistent signer
+  account or overwrite the base vault.
 - Locking, closing or backgrounding the app ends the hidden session and retires
   its secrets. Background retirement follows the existing native-memory security
   floor. Subsequent actions must not reuse the previous passphrase or derived keys.
@@ -74,17 +77,31 @@ normalization, input bounds and independent vectors before selecting the profile
   unlinkability or a guarantee against a compromised OS. Perfect memory erasure
   is not claimed.
 
-### Open authentication decision
+### Decided authentication boundary
 
-The current base-wallet contract permits credential prompts at cold launch,
-post-approval signing and post-consent account QR reveal, with phrase viewing
-remaining separate. Opening a new passphrase-derived viewing identity later in
-the process requires the protected mnemonic again; the base viewing key cannot
-derive it. The passphrase extension must reconcile that additional context-open
-intent with the agreed authentication points before activation. Do not retain
-base entropy or seed across review, reuse a signing authorization, silently add
-another prompt or substitute a different derivation to bypass this decision.
-This open extension decision does not block the base-wallet viewing boundary.
+The base wallet retains credential prompts at cold launch, post-approval signing
+and post-consent account QR reveal; recovery-word viewing remains separate.
+Deliberately opening a passphrase wallet adds one explicit OS device-credential
+authentication. That protected read retrieves the existing mnemonic material,
+applies standard BIP39 mnemonic/passphrase derivation, and installs only a
+coherent native viewing identity. Erase base and derived spending seeds before
+publishing review readiness. Do not transform an already-derived BIP39 seed as
+an alternative derivation.
+
+Review and address checking use that viewing identity without authentication or
+another protected read. Signing approval and account-QR consent each require a
+fresh protected read bound to the exact active context, account, network and
+request or export intent. One approved independent bundle has one such read,
+not one per child. A context-open credential result cannot authorize signing or
+account sharing.
+
+Actual background entry or locking ends the hidden session: revoke presentation,
+drain accepted work, erase the session passphrase and viewing identity, and reject
+late results. The temporary inactive transition caused by the operation's own
+OS credential sheet does not end the session. Reopening requires the passphrase
+and a new deliberate context-open authentication. No spending material is cached
+between these operations, and failed or mistyped openings never silently select
+the base wallet.
 
 ### Evidence required before implementation acceptance
 
@@ -107,17 +124,47 @@ change the current native creation path or establish entropy quality on a device
 Offer this from a secondary action on wallet creation. Keep the ordinary creation
 flow available. Accept physical six-sided dice rolls through native controls for
 digits 1 through 6, with a count and undo; do not use an IME or simulated dice.
-Require at least 50 rolls and warn about highly repetitive or uneven input. A
-distribution warning cannot certify randomness, and 50 rolls are not a claim of
-256 bits of independently supplied entropy.
+Require at least 50 rolls. Reject the sequence if any face occurs more than 30%
+of the time; exactly 30% is allowed. Compare integer counts as
+`face_count * 10 > roll_count * 3`, using checked arithmetic. This rejection
+cannot certify randomness, and 50 rolls are not a claim of 256 bits of
+independently supplied entropy.
 
 Mix the rolls with fresh OS CSPRNG entropy; never replace the OS source or relax
 the native RNG-backend guard. Show the pre-mixing base locally before the rolls
-are mixed, and provide an offline recomputation procedure. Check the current
-[Coldcard dice convention](https://github.com/Coldcard/firmware/blob/master/shared/seed.py)
-before fixing the exact input encoding, mixing order and disclosure format. The
-roll digit string must have one unambiguous SHA-256 convention with published
-synthetic test vectors; do not invent multiple selectable hash modes.
+are mixed, and provide offline recomputation. The decided 32-byte, 24-word
+master-wallet derivation follows Coldcard firmware commit
+`f28e1b267dd61bbe5f0844edcd6dbd7fc28ba5b3` exactly:
+
+```text
+user   = SHA256(b"CC\x01D" || ASCII(rolls))
+mix    = b"CC\x01SMD" || base_raw_32_bytes || user
+result = SHA256(SHA256(mix))
+```
+
+`base_raw_32_bytes` means fresh raw OS entropy, not Base32-encoded text. The
+domain uses master purpose `M` and dice method `D`; no space separates byte
+`0x01` from `S`. Encode the final 32 bytes as 24 English BIP39 words. There is no
+dice-only, temporary-purpose, 12-word or raw-roll-hash alternative mode.
+
+The pinned sources are
+[seed.py](https://github.com/Coldcard/firmware/blob/f28e1b267dd61bbe5f0844edcd6dbd7fc28ba5b3/shared/seed.py)
+and [verify_seed_mix.py](https://github.com/Coldcard/firmware/blob/f28e1b267dd61bbe5f0844edcd6dbd7fc28ba5b3/docs/verify_seed_mix.py).
+Their SHA-256 values are respectively
+`0fd3bd9b8211339de9ed674a186c19a2d7162248881e73001273fa5a70837395`
+and `53ea42d33954aa3a63143af74e3b9ebc29438b5aa7b6b4d0ad58d3e57347075e`.
+The standalone verifier checks roll length and characters; firmware supplies
+the additional distribution rejection. The Vault must enforce both.
+
+Public synthetic reference inputs and outputs are in
+[`fixtures/user-entropy/coldcard-vectors.json`](../fixtures/user-entropy/coldcard-vectors.json).
+For each vector, run the exact pinned verifier with `python3 verify_seed_mix.py`,
+enter `base_bip39_words`, select `d`, enter `rolls_ascii`, and select `24`.
+Use neither `--tmp` nor `--codex32`. Compare its printed hex with
+`result_entropy_hex` and its numbered words with `result_bip39_words`. These
+public test values must never fund a wallet. Real base values and rolls remain
+inside the offline native boundary; this public recomputation exercise does not
+authorize exporting them to a connected computer.
 
 The base and rolls together reveal the resulting wallet entropy. Keep them in
 the native secret boundary, without Dart serialization, clipboard, logs, files,

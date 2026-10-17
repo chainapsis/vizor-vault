@@ -1,0 +1,40 @@
+{
+  "purpose": "Public synthetic reference vectors only; never use these wallets for funds.",
+  "upstream_commit": "f28e1b267dd61bbe5f0844edcd6dbd7fc28ba5b3",
+  "official_verifier_sha256": "53ea42d33954aa3a63143af74e3b9ebc29438b5aa7b6b4d0ad58d3e57347075e",
+  "vectors": [
+    {
+      "id": "incrementing-base-50",
+      "synthetic": true,
+      "base_raw_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "base_bip39_words": "abandon amount liar amount expire adjust cage candy arch gather drum bullet absurd math era live bid rhythm alien crouch range attend journey unaware",
+      "rolls_ascii": "12345612345612345612345612345612345612345612345612",
+      "roll_count": 50,
+      "user_digest_hex": "3cc4998c6bf3fea888d272c440464ec257d4b14f7d319334c92801358ea974ac",
+      "result_entropy_hex": "bf47ec0299d672d3bba4827d33e2dc60fac7b5f28744a25777d68f68e1afb162",
+      "result_bip39_words": "satisfy disorder absent crisp grunt hawk update motion large pair require sea property sustain skate trigger pelican roof volcano burst mix style sheriff elegant"
+    },
+    {
+      "id": "zero-base-50",
+      "synthetic": true,
+      "base_raw_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "base_bip39_words": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art",
+      "rolls_ascii": "12345612345612345612345612345612345612345612345612",
+      "roll_count": 50,
+      "user_digest_hex": "3cc4998c6bf3fea888d272c440464ec257d4b14f7d319334c92801358ea974ac",
+      "result_entropy_hex": "67c8b6d836d47f88dfb88a1bb5a534cf28b437cd345e8c7fa59f1982f9248da5",
+      "result_bip39_words": "guitar east render horror elevator settle leave bacon brick pudding essay oxygen mercy brief crumble mesh midnight wood guitar credit convince myself custom prefer"
+    },
+    {
+      "id": "incrementing-base-60",
+      "synthetic": true,
+      "base_raw_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "base_bip39_words": "abandon amount liar amount expire adjust cage candy arch gather drum bullet absurd math era live bid rhythm alien crouch range attend journey unaware",
+      "rolls_ascii": "123456123456123456123456123456123456123456123456123456123456",
+      "roll_count": 60,
+      "user_digest_hex": "7e3fb6589c9a5df4c7d72a3f74216bfb43d68062968ea3fd28485e6d79a950c3",
+      "result_entropy_hex": "93643aa8925a4c54af240f00bd7c132ce84c936ca549f03185147c464b8b0c78",
+      "result_bip39_words": "nature canyon pretty caution pill clean route limit absent typical age flush luggage endless raw powder usual method eagle weasel gorilla sheriff cradle acquire"
+    }
+  ]
+}
