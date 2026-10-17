@@ -54,9 +54,14 @@ pub use vault_api::{
     seal_vault_validate, seal_vault_words,
 };
 pub use viewing_api::{
-    SealViewingInstallResult, seal_vault_viewing_install_prepare, seal_viewing_install_begin,
-    seal_viewing_install_cancel, seal_viewing_install_commit, seal_viewing_invalidate,
-    seal_viewing_status,
+    SealPassphraseContextBeginResult, SealPassphraseContextCloseResult,
+    SealPassphraseContextStateResult, SealViewingInstallResult, seal_passphrase_context_begin,
+    seal_passphrase_context_cancel, seal_passphrase_context_close_begin,
+    seal_passphrase_context_close_commit, seal_passphrase_context_commit,
+    seal_passphrase_context_status, seal_passphrase_context_submit,
+    seal_vault_passphrase_context_prepare, seal_vault_viewing_install_prepare,
+    seal_viewing_install_begin, seal_viewing_install_cancel, seal_viewing_install_commit,
+    seal_viewing_invalidate, seal_viewing_status,
 };
 
 use std::{

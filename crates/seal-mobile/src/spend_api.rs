@@ -1237,7 +1237,7 @@ fn finish_spend(
         return Err(SealNativeStatus::BindingMismatch);
     }
     let (handle, operation) =
-        viewing_api::with_publication_fence(generation, |owner, current| {
+        viewing_api::with_base_publication_fence(generation, |owner, current| {
             if !current {
                 let _ = abort_authorizing_lease(owner, lease);
                 return Err(SealNativeStatus::ViewingStale);
@@ -1296,7 +1296,7 @@ fn finish_spend(
             return Err(status);
         }
     };
-    viewing_api::with_publication_fence(generation, |owner, current| {
+    viewing_api::with_base_publication_fence(generation, |owner, current| {
         if !current {
             clear_exact_claim(owner, handle);
             return Err(SealNativeStatus::ViewingStale);
@@ -1590,6 +1590,77 @@ mod tests {
         reviewed
     }
 
+    fn open_empty_hidden_context(payload: &[u8]) -> SealNativeToken {
+        let begun = crate::seal_passphrase_context_begin();
+        assert_eq!(begun.status, SealNativeStatus::Ok);
+        assert_eq!(
+            unsafe {
+                crate::seal_passphrase_context_submit(
+                    begun.context,
+                    std::ptr::null(),
+                    0,
+                    std::ptr::null(),
+                    0,
+                )
+            },
+            SealNativeStatus::Ok
+        );
+        assert_eq!(
+            unsafe {
+                crate::seal_vault_passphrase_context_prepare(
+                    begun.context,
+                    payload.as_ptr(),
+                    payload.len(),
+                )
+            },
+            SealNativeStatus::Ok
+        );
+        assert_eq!(
+            crate::seal_passphrase_context_commit(begun.context),
+            SealNativeStatus::Ok
+        );
+        begun.context
+    }
+
+    #[test]
+    fn empty_hidden_context_cannot_use_base_spend_finish() {
+        let _process_owner = lock_process_owner_for_test();
+        let payload = vault_material().protected_payload().unwrap();
+        crate::install_viewing_for_test(payload.as_slice());
+        let hidden = open_empty_hidden_context(payload.as_slice());
+
+        let reviewed = scan_and_review_with_installed_viewing(payload.as_slice());
+        let approved = seal_spend_begin(reviewed.binding);
+        assert_eq!(approved.status, SealNativeStatus::Ok);
+        unsafe { seal_mobile_free(reviewed.review_json) };
+        let rejected =
+            unsafe { seal_vault_spend_finish(approved.lease, payload.as_ptr(), payload.len()) };
+        assert_eq!(rejected.status, SealNativeStatus::ViewingStale);
+        assert!(rejected.response.data.is_null());
+        assert_eq!(rejected.response.len, 0);
+        assert_eq!(
+            seal_spend_status(approved.lease),
+            SealNativeStatus::InvalidLease
+        );
+
+        let close = crate::seal_passphrase_context_close_begin();
+        assert_eq!(close.status, SealNativeStatus::Ok);
+        assert_eq!(close.close.bytes, hidden.bytes);
+        assert_eq!(
+            crate::seal_passphrase_context_close_commit(close.close),
+            SealNativeStatus::Ok
+        );
+
+        let reviewed = scan_and_review_with_installed_viewing(payload.as_slice());
+        let approved = seal_spend_begin(reviewed.binding);
+        assert_eq!(approved.status, SealNativeStatus::Ok);
+        unsafe { seal_mobile_free(reviewed.review_json) };
+        let finished =
+            unsafe { seal_vault_spend_finish(approved.lease, payload.as_ptr(), payload.len()) };
+        assert_eq!(finished.status, SealNativeStatus::Ok);
+        unsafe { seal_mobile_free(finished.response) };
+    }
+
     #[test]
     fn real_viewing_generation_is_required_at_approval_and_finish() {
         let _process_owner = lock_process_owner_for_test();
@@ -1599,7 +1670,7 @@ mod tests {
         assert_eq!(seal_viewing_invalidate(), SealNativeStatus::Ok);
         assert_eq!(
             seal_spend_begin(reviewed.binding).status,
-            SealNativeStatus::ViewingStale
+            SealNativeStatus::InvalidHandle
         );
         unsafe { seal_mobile_free(reviewed.review_json) };
 
@@ -1611,7 +1682,7 @@ mod tests {
         assert_eq!(seal_viewing_invalidate(), SealNativeStatus::Ok);
         let finished =
             unsafe { seal_vault_spend_finish(approved.lease, payload.as_ptr(), payload.len()) };
-        assert_eq!(finished.status, SealNativeStatus::ViewingStale);
+        assert_eq!(finished.status, SealNativeStatus::InvalidLease);
         assert_eq!(
             seal_spend_status(approved.lease),
             SealNativeStatus::InvalidLease
@@ -2072,6 +2143,7 @@ mod tests {
         let material = vault_material();
         let payload = material.protected_payload().unwrap();
         let historical = material.account_export().unwrap();
+        crate::install_viewing_for_test(payload.as_slice());
         let exported =
             unsafe { seal_vault_export_pairing_context(payload.as_ptr(), payload.len()) };
         assert_eq!(exported.status, SealNativeStatus::Ok);

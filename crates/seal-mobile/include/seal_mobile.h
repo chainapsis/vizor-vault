@@ -61,7 +61,8 @@ typedef struct SealNativeTransparentOperationBinding {
  * 9 internal, 10 response limit, 11 protected record for another network,
  * 12 network adoption required (valid testnet record, mainnet build),
  * 13 scan/preflight resource limit (the matched scan owner is discarded),
- * 14 process viewing identity unavailable, 15 stale viewing generation/install.
+ * 14 process viewing identity unavailable, 15 stale viewing generation/install,
+ * 16 passphrase entries differ after standard NFKD normalization.
  * 11 and 12 describe a valid record and never mean corrupt custody.
  * Failure outputs are empty/zero. */
 typedef struct SealNativeLeaseResult {
@@ -277,6 +278,34 @@ uint32_t seal_viewing_install_commit(SealNativeToken install);
 uint32_t seal_viewing_install_cancel(SealNativeToken install);
 uint32_t seal_viewing_invalidate(void);
 uint32_t seal_viewing_status(void);
+
+/* Native-only ephemeral BIP39 passphrase viewing context. The two UTF-8
+ * entries are NFKD-normalized and compared inside Rust. Prepare consumes the
+ * authenticated custody material before staging only viewing identity.
+ * Commit keeps the installed base identity for background restoration. */
+typedef struct SealPassphraseContextBeginResult {
+  uint32_t status;
+  SealNativeToken context;
+} SealPassphraseContextBeginResult;
+typedef struct SealPassphraseContextCloseResult {
+  uint32_t status;
+  SealNativeToken close;
+} SealPassphraseContextCloseResult;
+typedef struct SealPassphraseContextStateResult {
+  uint32_t status;
+  uint32_t kind; /* 0 unavailable, 1 base, 2 passphrase-derived */
+} SealPassphraseContextStateResult;
+SealPassphraseContextBeginResult seal_passphrase_context_begin(void);
+uint32_t seal_passphrase_context_submit(SealNativeToken context,
+    const uint8_t *first, size_t first_len,
+    const uint8_t *confirmation, size_t confirmation_len);
+uint32_t seal_vault_passphrase_context_prepare(SealNativeToken context,
+    const uint8_t *payload, size_t len);
+uint32_t seal_passphrase_context_commit(SealNativeToken context);
+uint32_t seal_passphrase_context_cancel(SealNativeToken context);
+SealPassphraseContextCloseResult seal_passphrase_context_close_begin(void);
+uint32_t seal_passphrase_context_close_commit(SealNativeToken close);
+SealPassphraseContextStateResult seal_passphrase_context_status(void);
 
 /* Viewing only: distinct from a draft token or signing authorization lease.
  * These calls use the installed process identity and perform no protected read. */

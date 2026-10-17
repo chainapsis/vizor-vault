@@ -285,7 +285,7 @@ mod tests {
         assert_eq!(seal_viewing_invalidate(), SealNativeStatus::Ok);
         assert_eq!(
             seal_vault_transparent_operation_review(failed_review).status,
-            SealNativeStatus::ViewingUnavailable
+            SealNativeStatus::InvalidHandle
         );
         assert_eq!(seal_request_profile(failed_review), 0);
         assert_eq!(

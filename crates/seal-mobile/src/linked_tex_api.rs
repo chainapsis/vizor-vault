@@ -346,7 +346,7 @@ mod tests {
         assert_eq!(seal_viewing_invalidate(), SealNativeStatus::Ok);
         assert_eq!(
             seal_vault_linked_tex_review(handle).status,
-            SealNativeStatus::ViewingUnavailable
+            SealNativeStatus::InvalidHandle
         );
         assert_eq!(seal_request_profile(handle), 0);
         let (current, status) = scan();

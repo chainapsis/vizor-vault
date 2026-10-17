@@ -202,6 +202,8 @@ pub enum SealNativeStatus {
     ViewingUnavailable = 14,
     /// The viewing generation or pending install has been retired.
     ViewingStale = 15,
+    /// The two native passphrase entries differ after standard NFKD.
+    PassphraseMismatch = 16,
 }
 
 #[repr(C)]
@@ -939,7 +941,7 @@ fn finish_authenticated(
         });
     }
     let operation =
-        viewing_api::with_publication_fence_for(owner, generation, |owner, current| {
+        viewing_api::with_base_publication_fence_for(owner, generation, |owner, current| {
             if !current {
                 let _ = owner.abort_native(lease, Instant::now());
                 return Err(SealNativeStatus::ViewingStale);
@@ -972,7 +974,7 @@ fn finish_authenticated(
             .map(Zeroizing::new)
             .map_err(|_| SealNativeStatus::ResponseLimit)
     });
-    viewing_api::with_publication_fence_for(owner, generation, |owner, current| {
+    viewing_api::with_base_publication_fence_for(owner, generation, |owner, current| {
         if !current {
             let _ = owner.abort_native(lease, Instant::now());
             return Err(SealNativeStatus::ViewingStale);
@@ -1178,6 +1180,39 @@ mod tests {
                 .unwrap()
                 .to_vec(),
         )
+    }
+
+    fn open_empty_hidden_context(payload: &[u8]) -> SealNativeToken {
+        crate::install_viewing_for_test(payload);
+        let begun = crate::seal_passphrase_context_begin();
+        assert_eq!(begun.status, SealNativeStatus::Ok);
+        assert_eq!(
+            unsafe {
+                crate::seal_passphrase_context_submit(
+                    begun.context,
+                    std::ptr::null(),
+                    0,
+                    std::ptr::null(),
+                    0,
+                )
+            },
+            SealNativeStatus::Ok
+        );
+        assert_eq!(
+            unsafe {
+                crate::seal_vault_passphrase_context_prepare(
+                    begun.context,
+                    payload.as_ptr(),
+                    payload.len(),
+                )
+            },
+            SealNativeStatus::Ok
+        );
+        assert_eq!(
+            crate::seal_passphrase_context_commit(begun.context),
+            SealNativeStatus::Ok
+        );
+        begun.context
     }
 
     /// The deployed legacy shape: the public vault as a testnet-encoded record.
@@ -1397,6 +1432,44 @@ mod tests {
         let owner = Arc::new(Mutex::new(owner));
         let response = finish_authenticated(&owner, lease, synthetic_payload(true)).unwrap();
         (owner, binding, lease, response)
+    }
+
+    #[test]
+    fn empty_hidden_context_cannot_use_generic_base_finish() {
+        let _guard = crate::global_c_abi_test_guard();
+        let payload = synthetic_payload(true);
+        let context = open_empty_hidden_context(payload.as_slice());
+        let hidden_generation = viewing_api::snapshot().unwrap().generation;
+
+        let mut current = SessionOwner::default();
+        let (_, lease) = begin_linked_tex(&mut current, Instant::now());
+        let SessionState::Authorizing(authorizing) = &mut current.state else {
+            panic!("authorizing linked operation")
+        };
+        authorizing.viewing_generation = hidden_generation;
+        let owner = Mutex::new(current);
+        assert!(matches!(
+            finish_authenticated(&owner, lease, payload.clone()),
+            Err(SealNativeStatus::ViewingStale)
+        ));
+        assert!(matches!(owner.lock().unwrap().state, SessionState::Idle));
+
+        let close = crate::seal_passphrase_context_close_begin();
+        assert_eq!(close.status, SealNativeStatus::Ok);
+        assert_eq!(close.close.bytes, context.bytes);
+        assert_eq!(
+            crate::seal_passphrase_context_close_commit(close.close),
+            SealNativeStatus::Ok
+        );
+        let base_generation = viewing_api::snapshot().unwrap().generation;
+
+        let mut current = SessionOwner::default();
+        let (_, lease) = begin_linked_tex(&mut current, Instant::now());
+        let SessionState::Authorizing(authorizing) = &mut current.state else {
+            panic!("authorizing linked operation")
+        };
+        authorizing.viewing_generation = base_generation;
+        assert!(finish_authenticated(&Mutex::new(current), lease, payload).is_ok());
     }
 
     #[test]
@@ -2053,6 +2126,7 @@ mod tests {
     #[cfg(feature = "mainnet")]
     #[test]
     fn mainnet_round_trip_requires_the_adopted_record_and_keeps_the_paired_account() {
+        let _guard = crate::global_c_abi_test_guard();
         // The deployed shape: a valid testnet-encoded version-1 record.
         let legacy = legacy_testnet_payload();
         let stored_legacy = legacy.to_vec();
@@ -2072,6 +2146,7 @@ mod tests {
         assert_eq!(&payload[8..10], &1u16.to_be_bytes());
         assert_eq!(payload[10], NetworkId::Mainnet as u8);
 
+        crate::install_viewing_for_test(payload.as_slice());
         let exported = unsafe { super::super::seal_vault_export(payload.as_ptr(), payload.len()) };
         assert_eq!(exported.status, SealNativeStatus::Ok);
         let account_wire = unsafe {
