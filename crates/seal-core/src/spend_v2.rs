@@ -580,7 +580,7 @@ impl ValidatedSpendV2 {
     pub(crate) fn dependency_metadata(&self) -> &SpendDependencyMetadataV2 {
         &self.dependency_metadata
     }
-    #[cfg(test)]
+    #[cfg(all(test, feature = "native-vault"))]
     pub(crate) fn invalidate_review_hash_for_test(&mut self) {
         let mut bytes = *self.review_hash.as_bytes();
         bytes[0] ^= 1;
@@ -1135,7 +1135,7 @@ pub(crate) struct SignedSpendV2 {
 /// A bundle member whose complete immutable binding and seed-derived account
 /// identity were revalidated. It is deliberately non-Clone and can only enter
 /// the signing phase through the crate-private bundle path.
-#[cfg(any(test, feature = "native-vault"))]
+#[cfg(feature = "native-vault")]
 pub(crate) struct RevalidatedBundleMember {
     validated: ValidatedSpendV2,
 }
@@ -1148,7 +1148,7 @@ fn sign_validated_spend_v2(
     sign_revalidated_spend(validated, seed)
 }
 
-#[cfg(any(test, feature = "native-vault"))]
+#[cfg(feature = "native-vault")]
 pub(crate) fn revalidate_bundle_member(
     validated: ValidatedSpendV2,
     seed: &[u8],
@@ -1211,7 +1211,7 @@ fn revalidate_validated_spend(validated: &ValidatedSpendV2, seed: &[u8]) -> Resu
     Ok(())
 }
 
-#[cfg(any(test, feature = "native-vault"))]
+#[cfg(feature = "native-vault")]
 pub(crate) fn sign_revalidated_bundle_member(
     member: RevalidatedBundleMember,
     seed: &[u8],

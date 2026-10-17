@@ -8,7 +8,7 @@
 use std::collections::BTreeSet;
 
 use minicbor::Encoder;
-#[cfg(any(test, feature = "native-vault"))]
+#[cfg(feature = "native-vault")]
 use seal_protocol::{
     ContextSigningResponse, PoolId, SigningResponse,
     independent_spend_bundle::{
@@ -25,10 +25,10 @@ use seal_protocol::{
 };
 use sha2::{Digest as _, Sha256};
 use thiserror::Error;
-#[cfg(any(test, feature = "native-vault"))]
+#[cfg(feature = "native-vault")]
 use zeroize::{Zeroize, Zeroizing};
 
-#[cfg(any(test, feature = "native-vault"))]
+#[cfg(feature = "native-vault")]
 use crate::spend_v2::{revalidate_bundle_member, sign_revalidated_bundle_member};
 use crate::{
     AccountContext, ReviewNetwork,
@@ -133,7 +133,7 @@ pub enum IndependentSpendBundleError {
 
 /// Revalidates every original child and its complete immutable binding before
 /// signing the first member. The returned kind-18 response is all-or-nothing.
-#[cfg(any(test, feature = "native-vault"))]
+#[cfg(feature = "native-vault")]
 pub(crate) fn sign_independent_spend_bundle_authorized(
     validated: ValidatedIndependentSpendBundle,
     seed: &[u8],
@@ -141,7 +141,7 @@ pub(crate) fn sign_independent_spend_bundle_authorized(
     sign_independent_spend_bundle_with_observer(validated, seed, |_| {})
 }
 
-#[cfg(any(test, feature = "native-vault"))]
+#[cfg(feature = "native-vault")]
 fn sign_independent_spend_bundle_with_observer(
     validated: ValidatedIndependentSpendBundle,
     seed: &[u8],
@@ -264,7 +264,7 @@ fn sign_independent_spend_bundle_with_observer(
     Ok(response.into_inner())
 }
 
-#[cfg(any(test, feature = "native-vault"))]
+#[cfg(feature = "native-vault")]
 fn signature_locations(required: &[SignatureLocationV2]) -> Result<Vec<(PoolId, u32)>, SpendError> {
     required
         .iter()
@@ -280,7 +280,7 @@ fn signature_locations(required: &[SignatureLocationV2]) -> Result<Vec<(PoolId, 
         .collect()
 }
 
-#[cfg(any(test, feature = "native-vault"))]
+#[cfg(feature = "native-vault")]
 fn verify_locations(
     signatures: &[seal_protocol::ActionSignature],
     expected: &[(PoolId, u32)],
@@ -296,10 +296,10 @@ fn verify_locations(
     Ok(())
 }
 
-#[cfg(any(test, feature = "native-vault"))]
+#[cfg(feature = "native-vault")]
 struct ZeroizingBundleResponse(Option<IndependentSpendBundleResponse>);
 
-#[cfg(any(test, feature = "native-vault"))]
+#[cfg(feature = "native-vault")]
 impl ZeroizingBundleResponse {
     fn new(response: IndependentSpendBundleResponse) -> Self {
         Self(Some(response))
@@ -318,7 +318,7 @@ impl ZeroizingBundleResponse {
     }
 }
 
-#[cfg(any(test, feature = "native-vault"))]
+#[cfg(feature = "native-vault")]
 impl Drop for ZeroizingBundleResponse {
     fn drop(&mut self) {
         if let Some(response) = &mut self.0 {
@@ -327,14 +327,14 @@ impl Drop for ZeroizingBundleResponse {
     }
 }
 
-#[cfg(any(test, feature = "native-vault"))]
+#[cfg(feature = "native-vault")]
 fn zeroize_bundle_response(response: &mut IndependentSpendBundleResponse) {
     for item in &mut response.items {
         zeroize_response(&mut item.response);
     }
 }
 
-#[cfg(any(test, feature = "native-vault"))]
+#[cfg(feature = "native-vault")]
 fn zeroize_response(response: &mut IndependentSpendResponse) {
     let signatures = match response {
         IndependentSpendResponse::Signing(value) => &mut value.signatures,
@@ -343,7 +343,7 @@ fn zeroize_response(response: &mut IndependentSpendResponse) {
     zeroize_signatures(signatures);
 }
 
-#[cfg(any(test, feature = "native-vault"))]
+#[cfg(feature = "native-vault")]
 fn zeroize_signatures(signatures: &mut [seal_protocol::ActionSignature]) {
     for signature in signatures {
         signature.signature.zeroize();
@@ -946,6 +946,7 @@ mod tests {
         assert!(ordinary.review().outputs.len() < shielded_actions);
     }
 
+    #[cfg(feature = "native-vault")]
     #[test]
     fn signs_the_complete_mixed_bundle_in_exact_order() {
         let (legacy, paired) = contexts();
@@ -983,6 +984,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "native-vault")]
     #[test]
     fn revalidates_every_member_before_the_first_signature() {
         let (legacy, paired) = contexts();
@@ -1005,6 +1007,7 @@ mod tests {
         assert!(signing_started.is_empty());
     }
 
+    #[cfg(feature = "native-vault")]
     #[test]
     fn a_foreign_seed_returns_no_bundle_response() {
         let (legacy, paired) = contexts();
