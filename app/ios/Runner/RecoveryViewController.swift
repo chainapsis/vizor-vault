@@ -54,6 +54,11 @@ final class IOSRecoveryViewController: UIViewController {
   private var selectedWords: UIStackView?
   private var primary: UIButton?
   private var closeControl: UIButton?
+  private var diceCountLabel: UILabel?
+  private var diceMessageLabel: UILabel?
+  private var diceFaceControls: [UIButton] = []
+  private var diceUndoControl: UIButton?
+  private var diceFinishControl: UIButton?
 
   #if DEBUG
   private var testCapture: (() -> CaptureState)?
@@ -214,6 +219,8 @@ final class IOSRecoveryViewController: UIViewController {
     addCloseControl()
     let focusTarget: UIView?
     switch session.phase {
+    case .diceBase: focusTarget = try renderDiceBase(session)
+    case .diceEntry: focusTarget = renderDiceEntry(session)
     case .revealing:
       focusTarget = addText("Write down your recovery words", size: 28, weight: "SemiBold")
       addText("Keep all 24 words in order on paper. Anyone with them can spend your funds.")
@@ -239,6 +246,104 @@ final class IOSRecoveryViewController: UIViewController {
     case .closed: focusTarget = nil
     }
     if postFocus, let focusTarget { postScreenFocus(focusTarget) }
+  }
+
+  private func renderDiceBase(_ session: IOSRecoverySession) throws -> UIView {
+    let heading = addText("Write down the recomputation base", size: 28, weight: "SemiBold")
+    addText("These 24 words are input for independently recomputing the dice mix. They are not your wallet backup.")
+    addText("Base words \(page * 6 + 1)–\(page * 6 + 6) of 24", size: 14)
+    let words = stack()
+    words.spacing = 0
+    words.backgroundColor = IOSRecoveryStyle.base
+    words.layer.cornerRadius = 12
+    for position in page * 6..<(page * 6 + 6) {
+      words.addArrangedSubview(IOSRecoveryWordView(session, position))
+    }
+    column.addArrangedSubview(words)
+    if page > 0 {
+      addButton("Previous base words", filled: false) {
+        self.mutate { self.page -= 1; try self.render(); self.scroll.setContentOffset(.zero, animated: false) }
+      }
+    }
+    addButton(page < 3 ? "Next base words" : "I've written all 24 base words", filled: true) {
+      self.mutate {
+        if self.page < 3 { self.page += 1 }
+        else { try session.finishDiceBasePreview() }
+        try self.render()
+        self.scroll.setContentOffset(.zero, animated: false)
+      }
+    }
+    addText("Keep the base and the ordered physical rolls on paper until you have independently checked the final wallet words.", size: 14)
+    return heading
+  }
+
+  private func renderDiceEntry(_ session: IOSRecoverySession) -> UIView {
+    let heading = addText("Enter physical dice rolls", size: 28, weight: "SemiBold")
+    addText("Roll a physical six-sided die and tap the matching face for every roll. Record the same ordered digits on paper for recomputation.")
+    diceCountLabel = addText("", size: 18, weight: "SemiBold")
+    diceCountLabel?.accessibilityTraits.insert(.updatesFrequently)
+    let message = addText("", size: 15, weight: "Medium")
+    message.isHidden = true
+    diceMessageLabel = message
+    for faces in [[1, 2, 3], [4, 5, 6]] {
+      let row = stack()
+      row.axis = .horizontal
+      row.distribution = .fillEqually
+      row.spacing = 8
+      for face in faces {
+        let control = button(String(face), filled: false) {
+          self.mutate {
+            self.diceMessageLabel?.text = nil
+            _ = try session.appendDice(UInt32(face))
+            self.updateDiceEntryState(session)
+          }
+        }
+        control.accessibilityLabel = "Dice face \(face)"
+        diceFaceControls.append(control)
+        row.addArrangedSubview(control)
+      }
+      column.addArrangedSubview(row)
+    }
+    diceUndoControl = addButton("Undo last roll", filled: false) {
+      self.mutate {
+        self.diceMessageLabel?.text = nil
+        _ = try session.undoDice()
+        self.updateDiceEntryState(session)
+      }
+    }
+    diceFinishControl = addButton("Mix and show wallet backup", filled: true) {
+      self.mutate {
+        switch try session.finishDice() {
+        case .ready:
+          self.page = 0
+          try self.render()
+          self.scroll.setContentOffset(.zero, animated: false)
+        case .tooFew:
+          self.diceMessageLabel?.text = "Enter at least \(IOSRecoverySession.minimumDiceRolls) physical rolls."
+          self.updateDiceEntryState(session)
+        case .biased:
+          self.diceMessageLabel?.text = session.diceRestartRequired
+            ? "The 256-roll sequence is still too uneven. Cancel and restart with new rolls."
+            : "One face appears too often. Add more physical rolls, then check again."
+          self.updateDiceEntryState(session)
+        }
+      }
+    }
+    addText("This check rejects only an obvious imbalance. It does not certify that the rolls are random.", size: 14)
+    updateDiceEntryState(session)
+    return heading
+  }
+
+  private func updateDiceEntryState(_ session: IOSRecoverySession) {
+    guard !closed, session.phase == .diceEntry else { return }
+    diceCountLabel?.text = "\(session.diceCount) of at least \(IOSRecoverySession.minimumDiceRolls) rolls"
+    diceMessageLabel?.isHidden = diceMessageLabel?.text?.isEmpty != false
+    let restart = session.diceRestartRequired
+    for control in diceFaceControls {
+      control.isEnabled = !restart && session.diceCount < IOSRecoverySession.maximumDiceRolls
+    }
+    diceUndoControl?.isEnabled = !restart && session.diceCount > 0
+    diceFinishControl?.isEnabled = !restart && session.diceCount >= IOSRecoverySession.minimumDiceRolls
   }
 
   private func renderInput(_ session: IOSRecoverySession) throws -> UIView {
@@ -469,6 +574,8 @@ final class IOSRecoveryViewController: UIViewController {
     closeControl?.removeFromSuperview(); closeControl = nil
     scroll.accessibilityElements = nil
     clear(column); inputTitle = nil; prefixView = nil; matches = nil; selectedWords = nil; primary = nil
+    diceCountLabel = nil; diceMessageLabel = nil; diceFaceControls.removeAll()
+    diceUndoControl = nil; diceFinishControl = nil
   }
   private func clear(_ stack: UIStackView?) { stack?.arrangedSubviews.forEach { stack?.removeArrangedSubview($0); $0.removeFromSuperview() } }
   private func stack() -> UIStackView { let stack = UIStackView(); stack.axis = .vertical; stack.spacing = 4; return stack }
@@ -649,7 +756,11 @@ private final class IOSRecoveryWordView: UIControl {
   init(_ session: IOSRecoverySession, _ position: Int, activation: (() -> Void)? = nil) {
     self.session = session; self.position = position; self.activation = activation
     super.init(frame: .zero)
-    backgroundColor = .clear; isAccessibilityElement = true; accessibilityLabel = "Recovery word \(position + 1)"
+    backgroundColor = .clear
+    isAccessibilityElement = true
+    accessibilityLabel = session.phase == .diceBase
+      ? "Recomputation base word \(position + 1)"
+      : "Recovery word \(position + 1)"
     if activation != nil {
       accessibilityTraits.insert(.button)
       accessibilityHint = "Replaces only word \(position + 1)."

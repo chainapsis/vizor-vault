@@ -1275,7 +1275,7 @@ final class NativeBridge {
           }
           self.presentRecovery(mode: launch.mode, from: presenter, storageOwner: root) { completion in
             if let value = IOSRecoveryLaunch.completed(completion) {
-              let origin: IOSVaultSetupOrigin = launch.mode == .create ? .created : .restored
+              let origin: IOSVaultSetupOrigin = launch.isCreation ? .created : .restored
               let setup = try? IOSVaultSetupMetadata(origin: origin, month: IOSVaultSetupMonth.local())
               self.presentationIdentity = try? self.presentationStore.bindFresh(network: .selected, setup: setup)
               result(value)

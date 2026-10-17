@@ -91,6 +91,13 @@ private final class RecoveryFaultNative: IOSRecoveryNative {
   var resets = 0
   func dictionary() -> SealNativeFinishResult { direct.dictionary() }
   func create() -> SealNativeLeaseResult { direct.create() }
+  func createDice() -> SealNativeLeaseResult { direct.createDice() }
+  func diceBaseWords(_ token: SealNativeToken) -> SealNativeFinishResult { direct.diceBaseWords(token) }
+  func diceAppend(_ token: SealNativeToken, face: UInt32) -> SealDiceMutationResult {
+    direct.diceAppend(token, face: face)
+  }
+  func diceUndo(_ token: SealNativeToken) -> SealDiceMutationResult { direct.diceUndo(token) }
+  func diceFinish(_ token: SealNativeToken) -> UInt32 { direct.diceFinish(token) }
   func restore(_ bytes: UnsafeRawBufferPointer) -> SealNativeLeaseResult {
     zeroRestoreToken ? SealNativeLeaseResult(status: 0, lease: SealNativeToken()) : direct.restore(bytes)
   }
@@ -205,10 +212,14 @@ final class RecoveryTests: XCTestCase {
     }
   }
 
-  func testRecoveryLaunchRejectsExpansionWrongPlatformAndNonintegerVersion() {
+  func testRecoveryLaunchRejectsExpansionWrongPlatformAndNonintegerVersion() throws {
     let request: [String: Any] = ["version": 1, "mode": "restore", "profile": "ios-keychain-device-passcode"]
-    XCTAssertEqual(IOSRecoveryLaunch.parse(request)?.mode, .restore)
-    XCTAssertEqual(IOSRecoveryLaunch.parse(request.merging(["mode": "create"]) { _, new in new })?.mode, .create)
+    let restore = try XCTUnwrap(IOSRecoveryLaunch.parse(request))
+    let create = try XCTUnwrap(IOSRecoveryLaunch.parse(request.merging(["mode": "create"]) { _, new in new }))
+    let dice = try XCTUnwrap(IOSRecoveryLaunch.parse(request.merging(["mode": "createDice"]) { _, new in new }))
+    XCTAssertEqual(restore.mode, .restore); XCTAssertFalse(restore.isCreation)
+    XCTAssertEqual(create.mode, .create); XCTAssertTrue(create.isCreation)
+    XCTAssertEqual(dice.mode, .createDice); XCTAssertTrue(dice.isCreation)
     let changes: [[String: Any]] = [
       ["version": true], ["version": 1.0], ["version": 2], ["mode": "reveal"],
       ["profile": "ios-keychain-user-presence"], ["profile": "android-strongbox"],
@@ -244,6 +255,164 @@ final class RecoveryTests: XCTestCase {
     XCTAssertEqual(native.aborts, 1)
     XCTAssertEqual(session.selectedCount, 0)
     XCTAssertThrowsError(try session.wordIndex(at: 0))
+  }
+
+  func testDiceDraftKeepsOneDeadlineAndTransitionsIntoOrdinaryBackup() throws {
+    var time: TimeInterval = 100
+    let session = try IOSRecoverySession(mode: .createDice, now: { time })
+    XCTAssertEqual(session.phase, .diceBase)
+    XCTAssertEqual(session.deadline, 400)
+    XCTAssertEqual(session.selectedCount, 24)
+    for position in 0..<24 {
+      XCTAssertTrue((0..<2048).contains(try XCTUnwrap(session.wordIndex(at: position))))
+    }
+
+    try session.finishDiceBasePreview()
+    XCTAssertEqual(session.phase, .diceEntry)
+    XCTAssertEqual(session.selectedCount, 0)
+    XCTAssertNil(try session.wordIndex(at: 0))
+    XCTAssertEqual(try session.finishDice(), .tooFew)
+    for index in 0..<50 { XCTAssertTrue(try session.appendDice(UInt32(index % 6 + 1))) }
+    XCTAssertEqual(session.diceCount, 50)
+    XCTAssertTrue(try session.undoDice())
+    XCTAssertEqual(session.diceCount, 49)
+    XCTAssertTrue(try session.appendDice(2))
+    time = 399
+    XCTAssertEqual(try session.finishDice(), .ready)
+    XCTAssertEqual(session.phase, .revealing)
+    XCTAssertEqual(session.deadline, 400)
+    XCTAssertEqual(session.diceCount, 0)
+    XCTAssertEqual(session.selectedCount, 24)
+    try session.beginConfirmation()
+    XCTAssertEqual(session.phase, .confirming)
+    XCTAssertNoThrow(try session.close().get())
+  }
+
+  func testDirectNativeDiceFlowReachesConfirmedOrdinaryDraftWithoutSecretArtifacts() throws {
+    let begun = seal_vault_create_dice()
+    guard begun.status == 0 else {
+      XCTFail("Dice draft creation failed")
+      return
+    }
+    var token = begun.lease
+    var ownsDraft = true
+    defer {
+      if ownsDraft {
+        XCTAssertEqual(seal_vault_abort(token), 0)
+      }
+      withUnsafeMutableBytes(of: &token) {
+        _ = memset_s($0.baseAddress, $0.count, 0, $0.count)
+      }
+    }
+
+    do {
+      let base = seal_vault_dice_base_words(token)
+      defer { seal_mobile_free(base.response) }
+      guard base.status == 0,
+            base.response.len == 48,
+            base.response.data != nil else {
+        XCTFail("Dice base packet was invalid")
+        return
+      }
+    }
+
+    for index in 0..<50 {
+      let mutation = seal_vault_dice_append(token, UInt32(index % 6 + 1))
+      guard mutation.status == 0,
+            mutation.count == UInt16(index + 1),
+            mutation.reserved == 0 else {
+        XCTFail("Dice append failed")
+        return
+      }
+    }
+    guard seal_vault_dice_finish(token) == 0 else {
+      XCTFail("Dice mixing failed")
+      return
+    }
+
+    let words = UnsafeMutablePointer<UInt8>.allocate(capacity: 48)
+    words.initialize(repeating: 0, count: 48)
+    defer { _ = memset_s(words, 48, 0, 48); words.deallocate() }
+    do {
+      let wordResult = seal_vault_words(token)
+      defer { seal_mobile_free(wordResult.response) }
+      guard wordResult.status == 0,
+            wordResult.response.len == 48,
+            let wordData = wordResult.response.data else {
+        XCTFail("Word packet was invalid")
+        return
+      }
+      words.update(from: wordData, count: 48)
+    }
+
+    let answers = UnsafeMutablePointer<UInt8>.allocate(capacity: 6)
+    answers.initialize(repeating: 0, count: 6)
+    defer { _ = memset_s(answers, 6, 0, 6); answers.deallocate() }
+    do {
+      let challenge = seal_vault_challenge(token)
+      defer { seal_mobile_free(challenge.response) }
+      guard challenge.status == 0,
+            challenge.response.len == 3,
+            let positions = challenge.response.data else {
+        XCTFail("Challenge packet was invalid")
+        return
+      }
+      for offset in 0..<3 {
+        let position = Int(positions[offset])
+        guard (0..<24).contains(position) else {
+          XCTFail("Challenge position was invalid")
+          return
+        }
+        answers[offset * 2] = words[position * 2]
+        answers[offset * 2 + 1] = words[position * 2 + 1]
+      }
+    }
+
+    do {
+      let confirmed = seal_vault_confirm(token, answers, 6)
+      defer { seal_mobile_free(confirmed.response) }
+      guard confirmed.status == 0,
+            confirmed.response.len == 80,
+            confirmed.response.data != nil else {
+        XCTFail("Confirmed payload was invalid")
+        return
+      }
+    }
+    ownsDraft = false
+    XCTAssertEqual(seal_vault_abort(token), 6)
+  }
+
+  func testBiasedMaximumDiceSequenceBecomesCancelOnlyAndClearsOnClose() throws {
+    let session = try IOSRecoverySession(mode: .createDice)
+    try session.finishDiceBasePreview()
+    for _ in 0..<IOSRecoverySession.maximumDiceRolls {
+      XCTAssertTrue(try session.appendDice(1))
+    }
+    XCTAssertEqual(session.diceCount, IOSRecoverySession.maximumDiceRolls)
+    XCTAssertFalse(try session.appendDice(2))
+    XCTAssertEqual(session.diceCount, IOSRecoverySession.maximumDiceRolls)
+    XCTAssertEqual(try session.finishDice(), .biased)
+    XCTAssertTrue(session.diceRestartRequired)
+    XCTAssertFalse(try session.appendDice(2))
+    XCTAssertFalse(try session.undoDice())
+    XCTAssertEqual(session.diceCount, IOSRecoverySession.maximumDiceRolls)
+    XCTAssertNoThrow(try session.close().get())
+    XCTAssertEqual(session.phase, .closed)
+    XCTAssertEqual(session.diceCount, 0)
+    XCTAssertFalse(session.diceRestartRequired)
+  }
+
+  func testDiceEntryExpiresFromOriginalCreationDeadline() throws {
+    var time: TimeInterval = 100
+    let native = RecoveryFaultNative()
+    let session = try IOSRecoverySession(mode: .createDice, native: native, now: { time })
+    try session.finishDiceBasePreview()
+    XCTAssertTrue(try session.appendDice(1))
+    time = 400
+    XCTAssertThrowsError(try session.appendDice(2)) { XCTAssertEqual($0 as? IOSVaultFailure, .expired) }
+    XCTAssertEqual(session.phase, .closed)
+    XCTAssertEqual(session.diceCount, 0)
+    XCTAssertEqual(native.aborts, 1)
   }
 
   func testRestoreConfirmsThreeDistinctPositionsAndRevisitingDoesNotRenewDeadline() throws {
@@ -627,6 +796,116 @@ final class RecoveryTests: XCTestCase {
     wait(for: [lateFocus], timeout: 0.2)
     wait(for: [done], timeout: 8)
     onMain { ui?.window.isHidden = true }
+  }
+
+  func testDiceCreateUsesFixedNativeControlsThenOrdinaryBackupPages() throws {
+    let shown = expectation(description: "native dice create shown")
+    let baseFocused = expectation(description: "recomputation base heading focused")
+    let entryFocused = expectation(description: "dice entry heading focused")
+    let backupFocused = expectation(description: "ordinary wallet backup heading focused")
+    let done = expectation(description: "native dice create cancelled")
+    var baseFocusSeen = false
+    var ui: NativeRecoveryTestUI?
+    try onMain {
+      let controller = IOSRecoveryViewController(testMode: .createDice,
+        committer: ManualRecoveryCommitter(), capture: { .safe }) { result in
+          self.assertFailure(result, .cancelled)
+          done.fulfill()
+        }
+      controller.testScreenFocus = { target in
+        let label = target as? UILabel
+        XCTAssertTrue(label?.accessibilityTraits.contains(.header) == true)
+        XCTAssertNil(target.accessibilityValue)
+        switch label?.text {
+        case "Write down the recomputation base" where !baseFocusSeen:
+          baseFocusSeen = true
+          baseFocused.fulfill()
+        case "Enter physical dice rolls": entryFocused.fulfill()
+        case "Write down your recovery words": backupFocused.fulfill()
+        default: break
+        }
+      }
+      ui = try NativeRecoveryTestUI(controller, shown: { shown.fulfill() })
+    }
+    defer { onMain { ui?.window.isHidden = true } }
+    wait(for: [shown, baseFocused], timeout: 8)
+    try onMain {
+      let descendants = NativeRecoveryTestUI.descendants(ui!.controller.view)
+      XCTAssertFalse(descendants.contains { $0 is UITextInput })
+      XCTAssertEqual(descendants.filter { $0.accessibilityLabel?.hasPrefix("Recomputation base word ") == true }.count, 6)
+      try ui!.click("Next base words")
+      try ui!.click("Next base words")
+      try ui!.click("Next base words")
+      try ui!.click("I've written all 24 base words")
+    }
+    wait(for: [entryFocused], timeout: 2)
+    try onMain {
+      let descendants = NativeRecoveryTestUI.descendants(ui!.controller.view)
+      XCTAssertFalse(descendants.contains { $0 is UITextInput })
+      XCTAssertEqual(descendants.filter { $0.accessibilityLabel?.hasPrefix("Dice face ") == true }.count, 6)
+      let undo = try XCTUnwrap(descendants.compactMap { $0 as? UIButton }
+        .first { $0.configuration?.title == "Undo last roll" })
+      let mix = try XCTUnwrap(descendants.compactMap { $0 as? UIButton }
+        .first { $0.configuration?.title == "Mix and show wallet backup" })
+      XCTAssertFalse(undo.isEnabled)
+      XCTAssertFalse(mix.isEnabled)
+      for index in 0..<50 { try ui!.click(String(index % 6 + 1)) }
+      XCTAssertTrue(undo.isEnabled)
+      XCTAssertTrue(mix.isEnabled)
+      XCTAssertTrue(descendants.compactMap { ($0 as? UILabel)?.text }.contains("50 of at least 50 rolls"))
+      try ui!.click("Mix and show wallet backup")
+    }
+    wait(for: [backupFocused], timeout: 2)
+    try onMain {
+      let texts = NativeRecoveryTestUI.descendants(ui!.controller.view).compactMap { ($0 as? UILabel)?.text }
+      XCTAssertTrue(texts.contains("Words 1–6 of 24"))
+      XCTAssertFalse(texts.contains { $0.contains("recomputation base") })
+      ui!.hide()
+    }
+    wait(for: [done], timeout: 8)
+  }
+
+  func testBiasedMaximumDiceUILeavesOnlyCancelEnabled() throws {
+    let shown = expectation(description: "native dice create shown")
+    let done = expectation(description: "native dice create cancelled")
+    var ui: NativeRecoveryTestUI?
+    try onMain {
+      let controller = IOSRecoveryViewController(testMode: .createDice,
+        committer: ManualRecoveryCommitter(), capture: { .safe }) { result in
+          self.assertFailure(result, .cancelled)
+          done.fulfill()
+        }
+      ui = try NativeRecoveryTestUI(controller, shown: { shown.fulfill() })
+    }
+    defer { onMain { ui?.window.isHidden = true } }
+    wait(for: [shown], timeout: 8)
+    try onMain {
+      try ui!.click("Next base words")
+      try ui!.click("Next base words")
+      try ui!.click("Next base words")
+      try ui!.click("I've written all 24 base words")
+      for _ in 0..<IOSRecoverySession.maximumDiceRolls { try ui!.click("1") }
+      try ui!.click("Mix and show wallet backup")
+      let descendants = NativeRecoveryTestUI.descendants(ui!.controller.view)
+      XCTAssertTrue(descendants.compactMap { ($0 as? UILabel)?.text }
+        .contains("The 256-roll sequence is still too uneven. Cancel and restart with new rolls."))
+      for face in 1...6 {
+        let control = try XCTUnwrap(descendants.compactMap { $0 as? UIButton }
+          .first { $0.accessibilityLabel == "Dice face \(face)" })
+        XCTAssertFalse(control.isEnabled)
+      }
+      let undo = try XCTUnwrap(descendants.compactMap { $0 as? UIButton }
+        .first { $0.configuration?.title == "Undo last roll" })
+      let mix = try XCTUnwrap(descendants.compactMap { $0 as? UIButton }
+        .first { $0.configuration?.title == "Mix and show wallet backup" })
+      let cancel = try XCTUnwrap(descendants.compactMap { $0 as? UIButton }
+        .first { $0.accessibilityLabel == "Cancel" })
+      XCTAssertFalse(undo.isEnabled)
+      XCTAssertFalse(mix.isEnabled)
+      XCTAssertTrue(cancel.isEnabled)
+      ui!.hide()
+    }
+    wait(for: [done], timeout: 8)
   }
 
   func testRestoreUIExposesAllNumberedWordsAndBoundedEditStateToAccessibility() throws {

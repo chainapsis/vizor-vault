@@ -409,6 +409,16 @@ final class AppFlowUITests: XCTestCase {
         app.launchEnvironment[key] = value
       }
     }
+    if name.contains("testSuccessfulDiceCreationWithPublicUIAdapter") {
+      app.launchArguments += ["--seal-dice-create-e2e"]
+      for key in ["SEAL_IOS_DICE_RUN_ID", "SEAL_IOS_DICE_NONCE"] {
+        let value = try XCTUnwrap(ProcessInfo.processInfo.environment[key])
+        guard value.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil else {
+          throw NSError(domain: "DiceCreationTestSelection", code: 1)
+        }
+        app.launchEnvironment[key] = value
+      }
+    }
     if let iosIntakeFaultCase {
       app.launchArguments += ["--seal-ios-intake-fault-e2e", iosIntakeFaultCase]
     }
@@ -2763,7 +2773,7 @@ final class AppFlowUITests: XCTestCase {
     if !app.buttons["Cancel"].isHittable { app.swipeUp() }
     XCTAssertTrue(app.buttons["Cancel"].isHittable)
     app.buttons["Cancel"].tap()
-    wait("Opening cancelled.")
+    reveal("Opening cancelled.")
     XCTAssertFalse(app.alerts["Synthetic key access"].exists)
   }
 
@@ -3099,6 +3109,110 @@ final class AppFlowUITests: XCTestCase {
     ], options: [.sortedKeys])
     let attachment = XCTAttachment(data: receipt, uniformTypeIdentifier: "public.json")
     attachment.name = "creation-mode-ui.json"; attachment.lifetime = .keepAlways; add(attachment)
+  }
+
+  /// The UI adapter uses a public final vector so screenshots and XCTest
+  /// diagnostics cannot retain a random wallet. Production dice mixing is
+  /// covered by the focused direct-C native test.
+  func testSuccessfulDiceCreationWithPublicUIAdapter() throws {
+    XCTAssertNil(twoAppNamespace)
+    XCTAssertFalse(multipleRecipient || independentBatch)
+    wait("Your own path.")
+    tap("Create a wallet")
+    for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] {
+      tap(label)
+    }
+    tap("Check device protection"); tap("Inspect protection")
+    reveal("Create with physical dice"); tap("Create with physical dice")
+
+    var basePages: [Int] = []
+    for page in 0..<4 {
+      wait("Write down the recomputation base")
+      reveal("Base words \(page * 6 + 1)–\(page * 6 + 6) of 24")
+      let words = app.descendants(matching: .any)
+        .matching(NSPredicate(format: "label MATCHES %@", "^Recomputation base word [0-9]+$"))
+      XCTAssertEqual(words.count, 6)
+      for position in page * 6..<(page * 6 + 6) {
+        let item = words.matching(
+          NSPredicate(format: "label == %@", "Recomputation base word \(position + 1)"))
+          .firstMatch
+        XCTAssertTrue(item.exists)
+        XCTAssertEqual(item.value as? String, position == 23 ? "art" : "abandon")
+      }
+      XCTAssertEqual(app.textFields.count, 0); XCTAssertEqual(app.textViews.count, 0)
+      basePages.append(words.count)
+      if page == 1 {
+        tap("Previous base words"); wait("Base words 1–6 of 24")
+        tap("Next base words"); wait("Base words 7–12 of 24")
+      }
+      tap(page < 3 ? "Next base words" : "I've written all 24 base words")
+    }
+
+    wait("Enter physical dice rolls")
+    for index in 0..<50 { tap("Dice face \(index % 6 + 1)") }
+    wait("50 of at least 50 rolls")
+    tap("Undo last roll"); wait("49 of at least 50 rolls")
+    tap("Dice face 6"); wait("50 of at least 50 rolls")
+    tap("Mix and show wallet backup")
+
+    var walletPages: [Int] = []
+    for page in 0..<4 {
+      wait("Write down your recovery words")
+      reveal("Words \(page * 6 + 1)–\(page * 6 + 6) of 24")
+      let words = app.descendants(matching: .any)
+        .matching(NSPredicate(format: "label MATCHES %@", "^Recovery word [0-9]+$"))
+      XCTAssertEqual(words.count, 6)
+      for position in page * 6..<(page * 6 + 6) {
+        let item = words.matching(NSPredicate(format: "label == %@", "Recovery word \(position + 1)"))
+          .firstMatch
+        XCTAssertTrue(item.exists)
+        XCTAssertEqual(item.value as? String, position == 23 ? "art" : "abandon")
+      }
+      walletPages.append(words.count)
+      tap(page < 3 ? "Next words" : "I've written all 24 words")
+    }
+    var challenges: [Int] = []
+    for _ in 0..<3 {
+      let challenge = app.staticTexts.matching(
+        NSPredicate(format: "label MATCHES %@", "^Enter word [0-9]+$"))
+        .firstMatch
+      XCTAssertTrue(challenge.waitForExistence(timeout: 10))
+      let position = try XCTUnwrap(Int(challenge.label.replacingOccurrences(of: "Enter word ", with: "")))
+      guard (1...24).contains(position) else {
+        XCTFail("Challenge position was invalid")
+        return
+      }
+      challenges.append(position)
+      word(position == 24)
+    }
+    XCTAssertEqual(Set(challenges).count, 3)
+    wait("Backup confirmed"); tap("Protect vault")
+    waitForLockedHome()
+
+    tap("Connect a wallet app")
+    let createdGuidance = app.staticTexts.matching(NSPredicate(
+      format: "label BEGINSWITH %@", "This wallet was created on this phone in ")).firstMatch
+    XCTAssertTrue(createdGuidance.waitForExistence(timeout: 10))
+    tap(renderedConditionalLabel(
+      regular: "I understand this shares viewing access",
+      compact: "Share viewing access"
+    ))
+    tap("Show account QR"); authenticate("Allow"); wait("Scan with your wallet app")
+    let frames = captureAccountQrFrames(attachmentPrefix: "dice-created-account")
+    tap("Hide account QR"); waitForLockedHome()
+
+    let receipt = try JSONSerialization.data(withJSONObject: [
+      "schema": "seal.ios-dice-create-ui.v1", "syntheticCustodyOnly": true,
+      "publicFinalVector": true, "productionDiceMixExercised": false,
+      "basePageCounts": basePages, "walletPageCounts": walletPages,
+      "diceRollsBeforeMix": 50, "challengePositions": challenges,
+      "accountQrFrames": frames, "setupOrigin": "created",
+      "cases": ["diceSelector", "basePreviousRoundTrip", "fixedDiceControls", "undo",
+        "publicWalletBackup", "backupConfirmation", "protectedCommit", "createdSetupMetadata",
+        "accountQr"],
+    ], options: [.sortedKeys])
+    let attachment = XCTAttachment(data: receipt, uniformTypeIdentifier: "public.json")
+    attachment.name = "dice-creation-ui.json"; attachment.lifetime = .keepAlways; add(attachment)
   }
 
   private func captureCreationModeAccount(_ stage: String) {

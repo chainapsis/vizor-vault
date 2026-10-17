@@ -3,6 +3,7 @@ import Foundation
 
 struct IOSRecoveryLaunch {
   let mode: IOSRecoverySession.Mode
+  var isCreation: Bool { mode != .restore }
 
   static func parse(_ arguments: Any?) -> Self? {
     guard let source = arguments as? [String: Any], Set(source.keys) == ["version", "mode", "profile"],
@@ -13,6 +14,7 @@ struct IOSRecoveryLaunch {
           source["profile"] as? String == "ios-keychain-device-passcode" else { return nil }
     switch source["mode"] as? String {
     case "create": return Self(mode: .create)
+    case "createDice": return Self(mode: .createDice)
     case "restore": return Self(mode: .restore)
     default: return nil
     }
@@ -30,6 +32,11 @@ struct IOSRecoveryLaunch {
 protocol IOSRecoveryNative {
   func dictionary() -> SealNativeFinishResult
   func create() -> SealNativeLeaseResult
+  func createDice() -> SealNativeLeaseResult
+  func diceBaseWords(_ token: SealNativeToken) -> SealNativeFinishResult
+  func diceAppend(_ token: SealNativeToken, face: UInt32) -> SealDiceMutationResult
+  func diceUndo(_ token: SealNativeToken) -> SealDiceMutationResult
+  func diceFinish(_ token: SealNativeToken) -> UInt32
   func restore(_ bytes: UnsafeRawBufferPointer) -> SealNativeLeaseResult
   func words(_ token: SealNativeToken) -> SealNativeFinishResult
   func challenge(_ token: SealNativeToken) -> SealNativeFinishResult
@@ -42,6 +49,17 @@ struct IOSDirectRecoveryNative: IOSRecoveryNative {
   init(resetIfOwned: @escaping () -> Bool = { false }) { self.resetIfOwned = resetIfOwned }
   func dictionary() -> SealNativeFinishResult { seal_vault_dictionary() }
   func create() -> SealNativeLeaseResult { seal_vault_create() }
+  func createDice() -> SealNativeLeaseResult { seal_vault_create_dice() }
+  func diceBaseWords(_ token: SealNativeToken) -> SealNativeFinishResult {
+    seal_vault_dice_base_words(token)
+  }
+  func diceAppend(_ token: SealNativeToken, face: UInt32) -> SealDiceMutationResult {
+    seal_vault_dice_append(token, face)
+  }
+  func diceUndo(_ token: SealNativeToken) -> SealDiceMutationResult {
+    seal_vault_dice_undo(token)
+  }
+  func diceFinish(_ token: SealNativeToken) -> UInt32 { seal_vault_dice_finish(token) }
   func restore(_ bytes: UnsafeRawBufferPointer) -> SealNativeLeaseResult {
     seal_vault_restore(bytes.baseAddress?.assumingMemoryBound(to: UInt8.self), bytes.count)
   }
@@ -80,8 +98,12 @@ private final class IOSRecoveryBytes {
 /// Owns native-only bounded secret indices and input. The painter resolves one
 /// public dictionary entry at a time; there is no complete-phrase getter.
 final class IOSRecoverySession {
-  enum Mode { case create, restore }
-  enum Phase { case entering, revealing, confirming, committing, closed }
+  enum Mode { case create, createDice, restore }
+  enum Phase { case diceBase, diceEntry, entering, revealing, confirming, committing, closed }
+  enum DiceFinish { case ready, tooFew, biased }
+
+  static let minimumDiceRolls = 50
+  static let maximumDiceRolls = 256
 
   let dictionary: [String]
   let deadline: TimeInterval
@@ -92,6 +114,8 @@ final class IOSRecoverySession {
   private(set) var editingPosition: Int?
   private(set) var lastEditedPosition: Int?
   private(set) var reviewingWords = false
+  private(set) var diceCount = 0
+  private(set) var diceRestartRequired = false
 
   private let native: IOSRecoveryNative
   private let now: () -> TimeInterval
@@ -111,7 +135,11 @@ final class IOSRecoverySession {
     self.now = now
     self.cleanupFailure = cleanupFailure
     deadline = now() + 300
-    phase = mode == .create ? .revealing : .entering
+    switch mode {
+    case .create: phase = .revealing
+    case .createDice: phase = .diceBase
+    case .restore: phase = .entering
+    }
     dictionary = try Self.withResult(native.dictionary(), maximum: 20 * 1024) { bytes in
       guard let text = String(bytes: bytes, encoding: .ascii), text.last == "\n" else { throw IOSVaultFailure.native }
       let words = text.dropLast().split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
@@ -120,8 +148,11 @@ final class IOSRecoverySession {
       else { throw IOSVaultFailure.native }
       return words
     }
-    if mode == .create {
-      do { try takeDraft(native.create()); try readWords() }
+    if mode == .create || mode == .createDice {
+      do {
+        try takeDraft(mode == .create ? native.create() : native.createDice())
+        if mode == .create { try readWords() } else { try readDiceBase() }
+      }
       catch { let cleanup = close(); throw cleanup.failure ?? error }
     }
   }
@@ -131,6 +162,58 @@ final class IOSRecoverySession {
   func requireLive() throws {
     guard phase != .closed else { throw IOSVaultFailure.cancelled }
     if now() >= deadline { throw close().failure ?? IOSVaultFailure.expired }
+  }
+
+  func finishDiceBasePreview() throws {
+    try requireLive()
+    guard phase == .diceBase, selectedCount == 24 else { throw IOSVaultFailure.cancelled }
+    indices.erase()
+    selectedCount = 0
+    phase = .diceEntry
+  }
+
+  @discardableResult
+  func appendDice(_ face: UInt32) throws -> Bool {
+    try requireDiceEntry()
+    guard !diceRestartRequired else { return false }
+    guard (1...6).contains(face), let token else { throw IOSVaultFailure.corrupt }
+    guard let updated = try diceMutation(native.diceAppend(token, face: face)) else { return false }
+    guard updated == diceCount + 1, (1...Self.maximumDiceRolls).contains(updated) else {
+      throw IOSVaultFailure.native
+    }
+    diceCount = updated
+    return true
+  }
+
+  @discardableResult
+  func undoDice() throws -> Bool {
+    try requireDiceEntry()
+    guard !diceRestartRequired else { return false }
+    guard let token, let updated = try diceMutation(native.diceUndo(token)),
+          updated == max(0, diceCount - 1) else { throw IOSVaultFailure.native }
+    diceCount = updated
+    return true
+  }
+
+  func finishDice() throws -> DiceFinish {
+    try requireDiceEntry()
+    guard let token else { throw IOSVaultFailure.native }
+    switch native.diceFinish(token) {
+    case 0:
+      try readWords()
+      diceCount = 0
+      phase = .revealing
+      return .ready
+    case 17: return .tooFew
+    case 18:
+      if diceCount == Self.maximumDiceRolls { diceRestartRequired = true }
+      return .biased
+    case 5:
+      _ = close()
+      throw IOSVaultFailure.expired
+    case 13: throw IOSVaultFailure.resourceLimit
+    default: throw IOSVaultFailure.native
+    }
   }
 
   func type(_ letter: UInt8) throws {
@@ -192,7 +275,8 @@ final class IOSRecoverySession {
 
   func wordIndex(at position: Int) throws -> Int? {
     try requireLive()
-    guard (phase == .entering || phase == .revealing), (0..<selectedCount).contains(position) else { return nil }
+    guard (phase == .diceBase || phase == .entering || phase == .revealing),
+          (0..<selectedCount).contains(position) else { return nil }
     return indices.index(at: position)
   }
 
@@ -309,6 +393,10 @@ final class IOSRecoverySession {
   private var canEnter: Bool {
     phase == .entering ? editingPosition != nil || (!reviewingWords && selectedCount < 24) : answerCount < 3
   }
+  private func requireDiceEntry() throws {
+    try requireLive()
+    guard phase == .diceEntry else { throw IOSVaultFailure.cancelled }
+  }
   private func requireInput() throws {
     try requireLive()
     guard phase == .entering || phase == .confirming else { throw IOSVaultFailure.cancelled }
@@ -317,6 +405,7 @@ final class IOSRecoverySession {
   private func eraseBuffers() {
     indices.erase(); answers.erase(); prefix.erase(); positions.erase()
     selectedCount = 0; answerCount = 0; prefixLength = 0
+    diceCount = 0; diceRestartRequired = false
     editingPosition = nil; lastEditedPosition = nil; reviewingWords = false
     hasChallenge = false
   }
@@ -358,6 +447,31 @@ final class IOSRecoverySession {
     }
     try requireLive()
     selectedCount = 24
+  }
+  private func readDiceBase() throws {
+    guard let token else { throw IOSVaultFailure.native }
+    try Self.withResult(native.diceBaseWords(token), exact: 48) { bytes in
+      guard (0..<24).allSatisfy({ Int(bytes[$0 * 2]) * 256 + Int(bytes[$0 * 2 + 1]) < 2048 })
+      else { throw IOSVaultFailure.native }
+      indices.pointer.update(from: bytes.baseAddress!, count: 48)
+    }
+    try requireLive()
+    selectedCount = 24
+  }
+  private func diceMutation(_ result: SealDiceMutationResult) throws -> Int? {
+    guard result.reserved == 0, result.status == 0 || result.count == 0 else {
+      throw IOSVaultFailure.native
+    }
+    switch result.status {
+    case 0: return Int(result.count)
+    case 5:
+      _ = close()
+      throw IOSVaultFailure.expired
+    case 13:
+      guard result.count == 0 else { throw IOSVaultFailure.native }
+      return nil
+    default: throw IOSVaultFailure.native
+    }
   }
   private static func withResult<T>(_ result: SealNativeFinishResult, exact: Int? = nil,
                                     maximum: Int = 48,

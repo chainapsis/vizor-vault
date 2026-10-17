@@ -77,6 +77,36 @@ private enum IOSCreationModeE2E {
   }
 }
 
+// This lane renders the real native dice workflow with a public final wallet
+// vector. Dice controls and all downstream native backup, challenge and store
+// work are real. The test adapter does not claim to exercise the production
+// entropy mix; that is covered separately by the direct C ABI test.
+private enum IOSDiceCreationE2E {
+  static var enabled: Bool { ProcessInfo.processInfo.arguments.contains("--seal-dice-create-e2e") }
+  static var createCalls = 0
+  static var diceCount = 0
+  static var finishCalls = 0
+  static var runId: String { requiredEnvironment("SEAL_IOS_DICE_RUN_ID") }
+  static var nonce: String { requiredEnvironment("SEAL_IOS_DICE_NONCE") }
+  static var directory: URL {
+    FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+  }
+  static var evidence: URL { directory.appendingPathComponent("seal-dice-create.json") }
+  static func validateLaunch() {
+    precondition(enabled && Bundle.main.bundleIdentifier == "com.chainapsis.seal.e2e")
+    precondition(!IOSCreationModeE2E.enabled && !iosPresentationE2EEnabled)
+    _ = runId; _ = nonce
+    if FileManager.default.fileExists(atPath: evidence.path) {
+      try! FileManager.default.removeItem(at: evidence)
+    }
+  }
+  private static func requiredEnvironment(_ name: String) -> String {
+    let value = ProcessInfo.processInfo.environment[name] ?? ""
+    precondition(value.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil)
+    return value
+  }
+}
+
 private struct IOSCreationModeRecoveryNative: IOSRecoveryNative {
   let direct: IOSDirectRecoveryNative
   func dictionary() -> SealNativeFinishResult { direct.dictionary() }
@@ -92,12 +122,65 @@ private struct IOSCreationModeRecoveryNative: IOSRecoveryNative {
     IOSAppE2E.flushEvidence()
     return result
   }
+  func createDice() -> SealNativeLeaseResult { direct.createDice() }
+  func diceBaseWords(_ token: SealNativeToken) -> SealNativeFinishResult { direct.diceBaseWords(token) }
+  func diceAppend(_ token: SealNativeToken, face: UInt32) -> SealDiceMutationResult {
+    direct.diceAppend(token, face: face)
+  }
+  func diceUndo(_ token: SealNativeToken) -> SealDiceMutationResult { direct.diceUndo(token) }
+  func diceFinish(_ token: SealNativeToken) -> UInt32 { direct.diceFinish(token) }
   func restore(_ bytes: UnsafeRawBufferPointer) -> SealNativeLeaseResult {
     precondition(Thread.isMainThread && IOSCreationModeE2E.enabled && IOSCreationModeE2E.resuming)
     IOSCreationModeE2E.restoreDraftCalls += 1
     let result = direct.restore(bytes)
     IOSAppE2E.flushEvidence()
     return result
+  }
+  func words(_ token: SealNativeToken) -> SealNativeFinishResult { direct.words(token) }
+  func challenge(_ token: SealNativeToken) -> SealNativeFinishResult { direct.challenge(token) }
+  func abort(_ token: SealNativeToken) -> UInt32 { direct.abort(token) }
+  func reset() -> Bool { direct.reset() }
+}
+
+private struct IOSDiceCreationRecoveryNative: IOSRecoveryNative {
+  let direct: IOSDirectRecoveryNative
+  func dictionary() -> SealNativeFinishResult { direct.dictionary() }
+  func create() -> SealNativeLeaseResult { preconditionFailure("Ordinary create is outside the dice lane") }
+  func createDice() -> SealNativeLeaseResult {
+    precondition(Thread.isMainThread && IOSDiceCreationE2E.enabled)
+    IOSDiceCreationE2E.createCalls += 1
+    IOSDiceCreationE2E.diceCount = 0
+    // BIP39's public all-zero 256-bit entropy vector: 23 abandon, then art.
+    // It supplies a deterministic final draft for screenshots and assertions;
+    // production dice derivation is exercised by the separate direct C test.
+    var indices = [UInt8](repeating: 0, count: 48)
+    defer { indices.withUnsafeMutableBytes { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
+    indices[47] = 102
+    let result = indices.withUnsafeBytes { direct.restore($0) }
+    IOSAppE2E.flushEvidence()
+    return result
+  }
+  func diceBaseWords(_ token: SealNativeToken) -> SealNativeFinishResult { direct.words(token) }
+  func diceAppend(_ token: SealNativeToken, face: UInt32) -> SealDiceMutationResult {
+    precondition((1...6).contains(face) && IOSDiceCreationE2E.diceCount < 256)
+    IOSDiceCreationE2E.diceCount += 1
+    IOSAppE2E.flushEvidence()
+    return SealDiceMutationResult(status: 0, count: UInt16(IOSDiceCreationE2E.diceCount), reserved: 0)
+  }
+  func diceUndo(_ token: SealNativeToken) -> SealDiceMutationResult {
+    precondition(IOSDiceCreationE2E.diceCount > 0)
+    IOSDiceCreationE2E.diceCount -= 1
+    IOSAppE2E.flushEvidence()
+    return SealDiceMutationResult(status: 0, count: UInt16(IOSDiceCreationE2E.diceCount), reserved: 0)
+  }
+  func diceFinish(_ token: SealNativeToken) -> UInt32 {
+    precondition(IOSDiceCreationE2E.diceCount >= IOSRecoverySession.minimumDiceRolls)
+    IOSDiceCreationE2E.finishCalls += 1
+    IOSAppE2E.flushEvidence()
+    return 0
+  }
+  func restore(_ bytes: UnsafeRawBufferPointer) -> SealNativeLeaseResult {
+    preconditionFailure("Restore is outside the dice lane")
   }
   func words(_ token: SealNativeToken) -> SealNativeFinishResult { direct.words(token) }
   func challenge(_ token: SealNativeToken) -> SealNativeFinishResult { direct.challenge(token) }
@@ -1569,6 +1652,7 @@ enum IOSAppE2E {
     precondition(Bundle.main.bundleIdentifier == "com.chainapsis.seal.e2e")
     precondition(ProcessInfo.processInfo.arguments.contains("--seal-app-e2e"))
     if IOSCreationModeE2E.enabled { IOSCreationModeE2E.validateLaunch() }
+    if IOSDiceCreationE2E.enabled { IOSDiceCreationE2E.validateLaunch() }
     if IOSCurrentSharedPairingE2E.isEnabled {
       IOSCurrentSharedPairingE2E.awaitRuntimeVerification(
         protectedReads: { keychain.reads }, nativeCreations: { keychain.creations })
@@ -1586,6 +1670,7 @@ enum IOSAppE2E {
     try! FileManager.default.createDirectory(at: evidence.deletingLastPathComponent(), withIntermediateDirectories: true)
     var staleEvidence = [evidence, signedResponse]
     if passphraseE2E { staleEvidence.append(passphraseEvidenceFile) }
+    if IOSDiceCreationE2E.enabled { staleEvidence.append(IOSDiceCreationE2E.evidence) }
     if intakeFault != nil { staleEvidence.append(intakeFaultEvidence) }
     if sourcePartBoundary != nil { staleEvidence.append(sourcePartBoundaryEvidence) }
     if intakeBudget != nil { staleEvidence.append(intakeBudgetEvidence) }
@@ -1697,6 +1782,7 @@ enum IOSAppE2E {
   }
 
   static func recoveryNative(_ direct: IOSDirectRecoveryNative) -> IOSRecoveryNative {
+    if IOSDiceCreationE2E.enabled { return IOSDiceCreationRecoveryNative(direct: direct) }
     if IOSCreationModeE2E.enabled { return IOSCreationModeRecoveryNative(direct: direct) }
     return direct
   }
@@ -2483,6 +2569,21 @@ enum IOSAppE2E {
       return
     }
     precondition(Thread.isMainThread)
+    if IOSDiceCreationE2E.enabled {
+      writeAtomicJSON([
+        "schema": "seal.ios-dice-create-app.v1", "syntheticCustodyOnly": true,
+        "runId": IOSDiceCreationE2E.runId, "nonce": IOSDiceCreationE2E.nonce,
+        "draftSource": "native restore of public BIP39 vector behind a dice UI adapter",
+        "productionDiceMixExercised": false, "systemKeychainExercised": false,
+        "createCalls": IOSDiceCreationE2E.createCalls,
+        "diceCount": IOSDiceCreationE2E.diceCount,
+        "finishCalls": IOSDiceCreationE2E.finishCalls,
+        "storeCommits": keychain.creations, "protectedReads": keychain.reads,
+        "removals": keychain.removals, "authenticationEvents": authenticationEvents,
+        "addressCaptures": addressCaptures,
+      ], to: IOSDiceCreationE2E.evidence)
+      return
+    }
     if IOSCreationModeE2E.enabled {
       writeAtomicJSON([
         "schema": "seal.ios-create-mode-app.v1", "syntheticCustodyOnly": true,
