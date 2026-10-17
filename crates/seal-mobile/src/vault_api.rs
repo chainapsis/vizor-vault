@@ -900,7 +900,14 @@ mod tests {
             panic!("expected account export")
         };
         assert_eq!(export.network, SIGNER_NETWORK);
-        assert_eq!(export.capabilities.0, AccountCapabilities::KNOWN_MASK);
+        assert_eq!(
+            export.capabilities.0,
+            AccountCapabilities::LEGACY_ORDINARY_MASK | AccountCapabilities::SIGN_SHARED_SPEND_V2
+        );
+        assert_eq!(
+            export.capabilities.0 & AccountCapabilities::SIGN_INDEPENDENT_SPEND_BUNDLE_V1,
+            0
+        );
         assert_eq!(export.account_commitment, historical.account_commitment);
         assert_eq!(payload.as_slice(), stored.as_slice());
         // SAFETY: Exact readable payload region.

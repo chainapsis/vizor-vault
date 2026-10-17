@@ -262,7 +262,10 @@ pub fn vault_pairing(
         base.account_index,
         base.seed_fingerprint,
         base.canonical_ufvk,
-        seal_protocol::AccountCapabilities::new(seal_protocol::AccountCapabilities::KNOWN_MASK)?,
+        seal_protocol::AccountCapabilities::new(
+            seal_protocol::AccountCapabilities::LEGACY_ORDINARY_MASK
+                | seal_protocol::AccountCapabilities::SIGN_SHARED_SPEND_V2,
+        )?,
     )?;
     vault
         .account_pairing_envelope(base, true)

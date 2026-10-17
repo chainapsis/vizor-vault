@@ -133,7 +133,7 @@ fn account_export_commitment_is_recomputed_on_decode() {
 }
 
 #[test]
-fn shared_spend_capability_round_trips_without_changing_account_identity() {
+fn shared_and_bundle_capabilities_round_trip_without_changing_account_identity() {
     let legacy = AccountExport::new(
         NetworkId::Testnet,
         0,
@@ -158,7 +158,7 @@ fn shared_spend_capability_round_trips_without_changing_account_identity() {
             "88010102005820",
             "0303030303030303030303030303030303030303030303030303030303030303",
             "737576696577746573743173796e746865746963",
-            "075820a62c001f2749a03ae6b707ded4b085f53990bccd187d37fead36abec547b90ab"
+            "0f5820a62c001f2749a03ae6b707ded4b085f53990bccd187d37fead36abec547b90ab"
         )
     );
     assert_eq!(
@@ -166,9 +166,13 @@ fn shared_spend_capability_round_trips_without_changing_account_identity() {
         Ok(Message::AccountExport(shared))
     );
     assert_eq!(
-        AccountCapabilities::new(AccountCapabilities::KNOWN_MASK | (1 << 3)),
+        AccountCapabilities::new(AccountCapabilities::KNOWN_MASK),
+        Ok(AccountCapabilities(AccountCapabilities::KNOWN_MASK))
+    );
+    assert_eq!(
+        AccountCapabilities::new(AccountCapabilities::KNOWN_MASK | (1 << 4)),
         Err(Error::UnsupportedCapabilities(
-            AccountCapabilities::KNOWN_MASK | (1 << 3)
+            AccountCapabilities::KNOWN_MASK | (1 << 4)
         ))
     );
 }

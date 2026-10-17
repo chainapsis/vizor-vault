@@ -11,6 +11,9 @@ use seal_protocol::{
 };
 use serde_json::json;
 
+const CURRENT_SINGLE_SPEND_CAPABILITIES: u32 =
+    AccountCapabilities::LEGACY_ORDINARY_MASK | AccountCapabilities::SIGN_SHARED_SPEND_V2;
+
 const REQUEST: &[u8] = include_bytes!("../../../fixtures/ordinary-send/request.cbor");
 const ACCOUNT: &[u8] = include_bytes!("../../../fixtures/native-vault/account-export.cbor");
 const VAULT_REQUEST: &[u8] = include_bytes!("../../../fixtures/native-vault/request.cbor");
@@ -274,7 +277,7 @@ pub fn verify_native_corpus_pairing_frames(
         "native corpus pairing network differs"
     );
     ensure!(
-        envelope.base_account.capabilities.0 == AccountCapabilities::KNOWN_MASK,
+        envelope.base_account.capabilities.0 == CURRENT_SINGLE_SPEND_CAPABILITIES,
         "native corpus pairing capabilities differ"
     );
     verify_pairing_frames(path, pairing)
@@ -434,7 +437,7 @@ pub fn verify_native_immediate_pairing_frames(
     };
     ensure!(
         envelope.base_account.network == case.network()
-            && envelope.base_account.capabilities.0 == AccountCapabilities::KNOWN_MASK,
+            && envelope.base_account.capabilities.0 == CURRENT_SINGLE_SPEND_CAPABILITIES,
         "native Immediate pairing identity differs"
     );
     verify_pairing_frames(path, &pairing)
@@ -613,7 +616,7 @@ fn ensure_same_account_identity(
     compiled: &AccountExport,
 ) -> Result<()> {
     ensure!(
-        compiled.capabilities.0 == AccountCapabilities::KNOWN_MASK
+        compiled.capabilities.0 == CURRENT_SINGLE_SPEND_CAPABILITIES
             && historical.network == compiled.network
             && historical.account_index == compiled.account_index
             && historical.seed_fingerprint == compiled.seed_fingerprint
@@ -1514,7 +1517,7 @@ mod tests {
             historical.capabilities.0,
             AccountCapabilities::LEGACY_ORDINARY_MASK
         );
-        assert_eq!(compiled.capabilities.0, AccountCapabilities::KNOWN_MASK);
+        assert_eq!(compiled.capabilities.0, CURRENT_SINGLE_SPEND_CAPABILITIES);
         ensure_same_account_identity(&historical, &compiled).unwrap();
         assert_ne!(bytes.as_slice(), ACCOUNT);
         assert_eq!(

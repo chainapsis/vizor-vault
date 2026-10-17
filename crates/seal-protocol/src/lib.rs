@@ -8,6 +8,7 @@ use sha2::{Digest as _, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
+pub mod independent_spend_bundle;
 mod linked_tex;
 mod resource_policy;
 pub mod transparent_operation;
@@ -123,8 +124,12 @@ impl AccountCapabilities {
     pub const SIGN_IRONWOOD: u32 = 1 << 1;
     /// Supports the versioned schema-2 single-transaction validator and signer.
     pub const SIGN_SHARED_SPEND_V2: u32 = 1 << 2;
+    /// Supports one approval over a bounded bundle of independent schema-2 spends.
+    pub const SIGN_INDEPENDENT_SPEND_BUNDLE_V1: u32 = 1 << 3;
     pub const LEGACY_ORDINARY_MASK: u32 = Self::VERIFY_ORCHARD_RECEIVE | Self::SIGN_IRONWOOD;
-    pub const KNOWN_MASK: u32 = Self::LEGACY_ORDINARY_MASK | Self::SIGN_SHARED_SPEND_V2;
+    pub const KNOWN_MASK: u32 = Self::LEGACY_ORDINARY_MASK
+        | Self::SIGN_SHARED_SPEND_V2
+        | Self::SIGN_INDEPENDENT_SPEND_BUNDLE_V1;
 
     pub fn new(bits: u32) -> Result<Self, Error> {
         if bits & !Self::KNOWN_MASK != 0 {
@@ -1667,6 +1672,7 @@ fn parse_canonical_u32(value: &str) -> Result<u32, Error> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
+    InvalidIndependentSpendBundle(&'static str),
     InvalidTransparentOperation(&'static str),
     UnsupportedVersion(u8),
     UnsupportedMessageKind(u8),

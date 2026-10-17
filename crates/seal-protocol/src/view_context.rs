@@ -597,7 +597,11 @@ mod tests {
                 NetworkId::Testnet => "uviewtest1test-canonical-placeholder",
             }
             .to_owned(),
-            AccountCapabilities::new(AccountCapabilities::KNOWN_MASK).unwrap(),
+            AccountCapabilities::new(
+                AccountCapabilities::LEGACY_ORDINARY_MASK
+                    | AccountCapabilities::SIGN_SHARED_SPEND_V2,
+            )
+            .unwrap(),
         )
         .unwrap()
     }
