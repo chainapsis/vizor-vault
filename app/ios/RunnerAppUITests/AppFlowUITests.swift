@@ -2691,30 +2691,26 @@ final class AppFlowUITests: XCTestCase {
     tap("Cancel")
     reveal("Vault setup cancelled.")
     recordDesignScreen("haze-create-cancelled.png")
-    restoreFixture(captureDesign: true)
+    restoreFixture(captureDesign: true, exerciseEditReturn: true)
     tap("Connect a wallet app")
-    tap("I understand this shares viewing access")
+    tap(renderedConditionalLabel(
+      regular: "I understand this shares viewing access",
+      compact: "Share viewing access"
+    ))
     tap("Show account QR")
     authenticate("Deny")
     wait("Authentication was cancelled. Reveal the account only when you are ready.")
-    tap("I understand this shares viewing access")
+    tap(renderedConditionalLabel(
+      regular: "I understand this shares viewing access",
+      compact: "Share viewing access"
+    ))
     tap("Show account QR")
     authenticate("Allow")
-    wait("Scan with Vizor")
+    wait("Scan with your wallet app")
     if !includeExpandedSigning {
-      tap("Pause QR")
-      wait("Play QR")
-      for index in 1...2 {
-        let label = "Account QR frame \(index) of 2. Scan with Vizor."
-        if !element(label).exists { tap("Next frame") }
-        wait(label)
-        let screenshot = XCTAttachment(screenshot: app.screenshot())
-        screenshot.name = "app-account-\(index).png"
-        screenshot.lifetime = .keepAlways
-        add(screenshot)
-      }
+      captureAccountQrFrames(attachmentPrefix: "app-account")
     }
-    tap("Done")
+    tap("Hide account QR")
     waitForLockedHome()
     if includeExpandedSigning {
       for _ in 0..<6 { app.swipeDown() }
@@ -2781,32 +2777,32 @@ final class AppFlowUITests: XCTestCase {
       wait("Check a receiving address")
       tap("Scan address")
       allowCameraIfPrompted()
-      if index == 0 {
-        authenticate("Deny")
-        wait("Authentication was cancelled. Start a new scan when you are ready.")
+      let title = name == "rotated_external" ? "This address belongs to Account\u{00A0}0" :
+        name == "internal_change" ? "This is a change address" : "Not from this wallet"
+      wait(title)
+      reveal(cases.first { $0["name"] == name }!["address"]!)
+      for fact in ["Wallet account", "Account\u{00A0}0", "Wallet network", "Zcash testnet", "Shielded pool", "Orchard"] { reveal(fact) }
+      if name != "rotated_external" {
         XCTAssertFalse(element("This address belongs to Account\u{00A0}0").exists)
-        tap("Close address check")
-      } else {
-        authenticate("Allow")
-        let title = name == "rotated_external" ? "This address belongs to Account\u{00A0}0" :
-          name == "internal_change" ? "This is a change address" : "Not from this wallet"
-        wait(title)
-        reveal(cases.first { $0["name"] == name }!["address"]!)
-        for fact in ["Wallet account", "Account\u{00A0}0", "Wallet network", "Zcash testnet", "Shielded pool", "Orchard"] { reveal(fact) }
-        if index != 1 { XCTAssertFalse(element("This address belongs to Account\u{00A0}0").exists) }
+      }
+      // The public adapter intentionally repeats the external case. Capture
+      // its second presentation so attachment names remain unique.
+      if index > 0 {
         let screenshot = XCTAttachment(screenshot: app.screenshot())
         screenshot.name = "app-address-\(name).png"
         screenshot.lifetime = .keepAlways
         add(screenshot)
-        tap("Hide and return home")
       }
+      tap("Hide and return home")
       waitForLockedHome()
       XCTAssertFalse(element("Checked address").exists)
     }
     openSettings()
     tap("View recovery words")
-    wait("View in private")
-    let consent = "I am in a private place and will keep these words secret"
+    let consent = renderedConditionalLabel(
+      regular: "I am in a private place and will keep these words secret",
+      compact: "Keep these words private"
+    )
     tap(consent); tap("Authenticate to view words"); authenticate("Deny")
     wait("Phrase viewing cancelled.")
     var pageCounts: [Int] = []
@@ -2827,6 +2823,12 @@ final class AppFlowUITests: XCTestCase {
         let screenshot = XCTAttachment(screenshot: app.screenshot())
         screenshot.name = "app-phrase-view.png"; screenshot.lifetime = .keepAlways; add(screenshot)
       }
+      if page == 1 {
+        tap("Previous words")
+        wait("Words 1–6 of 24")
+        tap("Next words")
+        wait("Words 7–12 of 24")
+      }
       tap(page < 3 ? "Next words" : "Done viewing")
     }
     wait("Recovery words hidden.")
@@ -2842,7 +2844,7 @@ final class AppFlowUITests: XCTestCase {
     wait("Phrase viewing cancelled.")
     XCTAssertFalse(element("Your recovery words").exists)
     let phraseCases = try JSONSerialization.data(withJSONObject: ["syntheticOnly": true,
-      "cases": ["denied", "fourPages", "hide", "background"], "wordCounts": pageCounts], options: [.sortedKeys])
+      "cases": ["denied", "fourPages", "previousRoundTrip", "hide", "background"], "wordCounts": pageCounts], options: [.sortedKeys])
     let record = XCTAttachment(data: phraseCases, uniformTypeIdentifier: "public.json")
     record.name = "app-phrase-cases.json"; record.lifetime = .keepAlways; add(record)
     tap("Close phrase viewing"); reveal("View recovery words")
@@ -2904,6 +2906,7 @@ final class AppFlowUITests: XCTestCase {
 
   private func openSettings() {
     tap("Settings")
+    tap("Security")
   }
 
   /// Only the create-mode draft source is deterministic. The native editor,
@@ -2932,6 +2935,12 @@ final class AppFlowUITests: XCTestCase {
       }
       XCTAssertEqual(app.textFields.count, 0); XCTAssertEqual(app.textViews.count, 0)
       pages.append(words.count)
+      if page == 1 {
+        tap("Previous words")
+        wait("Words 1–6 of 24")
+        tap("Next words")
+        wait("Words 7–12 of 24")
+      }
       tap(page < 3 ? "Next words" : "I've written all 24 words")
     }
     var challenges: [Int] = []
@@ -2952,6 +2961,7 @@ final class AppFlowUITests: XCTestCase {
     app.terminate()
     app.launchArguments = ["--seal-app-e2e", "--seal-create-mode-e2e", "--seal-create-mode-resume"]
     app.launch()
+    authenticate("Allow")
     waitForLockedHome()
     XCTAssertFalse(element("Your own path.").exists)
     captureCreationModeAccount("restarted")
@@ -2964,10 +2974,10 @@ final class AppFlowUITests: XCTestCase {
       tap(label)
     }
     tap("Check device protection"); tap("Inspect protection")
-    restoreFixture()
+    restoreFixture(exerciseEditReturn: true)
     captureCreationModeAccount("restored")
     tap("Check receive address"); tap("Scan address")
-    allowCameraIfPrompted(); authenticate("Allow")
+    allowCameraIfPrompted()
     wait("This address belongs to Account\u{00A0}0")
     let source = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "receive-addresses", withExtension: "json"))
     let fixture = try JSONSerialization.jsonObject(with: Data(contentsOf: source)) as! [String: Any]
@@ -2978,33 +2988,77 @@ final class AppFlowUITests: XCTestCase {
       "schema": "seal.ios-create-mode-ui.v1", "syntheticCustodyOnly": true,
       "productionCreateExercised": false, "wordCounts": pages,
       "challengePositions": challenges,
-      "cases": ["createModeReveal", "backupConfirmation", "protectedCommit", "accountQr",
+      "cases": ["createModeReveal", "recoveryPreviousRoundTrip", "backupConfirmation", "protectedCommit", "accountQr",
         "processRestart", "protectedAccountQrAfterRestart", "removePublicFixture",
-        "restoreSamePublicAccount", "rotatedAddressOwnership"],
+        "restoreEditReturn", "restoreSamePublicAccount", "rotatedAddressOwnership"],
     ], options: [.sortedKeys])
     let attachment = XCTAttachment(data: receipt, uniformTypeIdentifier: "public.json")
     attachment.name = "creation-mode-ui.json"; attachment.lifetime = .keepAlways; add(attachment)
   }
 
   private func captureCreationModeAccount(_ stage: String) {
-    tap("Connect a wallet app"); tap("I understand this shares viewing access")
-    tap("Show account QR"); authenticate("Allow"); wait("Scan with Vizor")
-    tap("Pause QR"); wait("Play QR")
-    for index in 1...2 {
-      let label = "Account QR frame \(index) of 2. Scan with Vizor."
-      if !element(label).exists { tap("Next frame") }
-      wait(label)
-      let capture = XCTAttachment(screenshot: app.screenshot())
-      capture.name = "creation-\(stage)-account-\(index).png"
-      capture.lifetime = .keepAlways; add(capture)
-    }
-    tap("Done"); waitForLockedHome()
+    tap("Connect a wallet app")
+    tap(renderedConditionalLabel(
+      regular: "I understand this shares viewing access",
+      compact: "Share viewing access"
+    ))
+    tap("Show account QR"); authenticate("Allow"); wait("Scan with your wallet app")
+    captureAccountQrFrames(attachmentPrefix: "creation-\(stage)-account")
+    tap("Hide account QR"); waitForLockedHome()
   }
 
-  private func restoreFixture(captureDesign: Bool = false) {
+  private func captureAccountQrFrames(attachmentPrefix: String) {
+    let frame = app.images.matching(
+      NSPredicate(format: "label BEGINSWITH %@", "Account QR frame ")
+    ).firstMatch
+    XCTAssertTrue(frame.waitForExistence(timeout: 15))
+    func position() -> (Int, Int)? {
+      let expression = try! NSRegularExpression(
+        pattern: #"^Account QR frame ([1-9][0-9]?) of ([1-9][0-9]?)\. Scan with your wallet app\.$"#
+      )
+      let label = frame.label
+      let range = NSRange(label.startIndex..<label.endIndex, in: label)
+      guard let match = expression.firstMatch(in: label, range: range),
+            let first = Range(match.range(at: 1), in: label),
+            let second = Range(match.range(at: 2), in: label) else { return nil }
+      return (Int(label[first])!, Int(label[second])!)
+    }
+    guard let initial = position(), (1...6).contains(initial.1) else {
+      XCTFail("Missing bounded account QR frame position")
+      return
+    }
+    let count = initial.1
+    if count > 1 {
+      tap("Pause QR")
+      wait("Play QR")
+      for _ in 0..<count where position()?.0 != 1 { tap("Next frame") }
+    }
+    for index in 1...count {
+      wait("Account QR frame \(index) of \(count). Scan with your wallet app.")
+      XCTAssertEqual(position()?.0, index)
+      XCTAssertEqual(position()?.1, count)
+      let capture = XCTAttachment(screenshot: app.screenshot())
+      capture.name = "\(attachmentPrefix)-\(index).png"
+      capture.lifetime = .keepAlways
+      add(capture)
+      if index < count { tap("Next frame") }
+    }
+  }
+
+  private func restoreFixture(
+    captureDesign: Bool = false,
+    exerciseEditReturn: Bool = false
+  ) {
     tap("Use a recovery phrase instead"); wait("Restore your vault")
     if captureDesign { recordDesignScreen("haze-native-restore.png") }
     for _ in 0..<23 { word(false) }; word(true)
+    if exerciseEditReturn {
+      wait("Review your recovery words")
+      tap("Recovery word 2")
+      tap("Keep current word")
+      wait("Word 2 kept")
+      wait("Review your recovery words")
+    }
     tap("Confirm recovery words")
     for _ in 0..<3 {
       let challenge = app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", "^Enter word [0-9]+$")).firstMatch
@@ -3018,7 +3072,7 @@ final class AppFlowUITests: XCTestCase {
     if captureDesign { recordDesignScreen("haze-persisted-home.png") }
   }
   private func openRemoval() {
-    tap("Remove wallet from this phone"); tap("Remove from this phone")
+    tap("Remove wallet from this phone"); tap("Review removal on this phone")
     wait("This phone will stop signing for this wallet. Keep a recovery copy, or verify that your funds have moved to another wallet, before continuing.")
   }
   private func removeFixture() {
@@ -3037,6 +3091,21 @@ final class AppFlowUITests: XCTestCase {
     let alert = app.alerts["Synthetic key access"]
     XCTAssertTrue(alert.waitForExistence(timeout: timeout))
     alert.buttons[action].tap()
+  }
+  private func renderedConditionalLabel(regular: String, compact: String) -> String {
+    let deadline = Date().addingTimeInterval(5)
+    var regularElement = element(regular), compactElement = element(compact)
+    while regularElement.exists == compactElement.exists && Date() < deadline {
+      RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+      regularElement = element(regular)
+      compactElement = element(compact)
+    }
+    XCTAssertNotEqual(
+      regularElement.exists,
+      compactElement.exists,
+      "Exactly one current responsive label must be rendered"
+    )
+    return compactElement.exists ? compact : regular
   }
   private func allowCameraIfPrompted() {
     for _ in 0..<50 {

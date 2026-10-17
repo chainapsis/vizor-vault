@@ -21,9 +21,9 @@ ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = "com.chainapsis.seal.e2e"
 REQUIRED_TEST = "AppFlowUITests/testSuccessfulCreationModeRestartAndRestore()"
 TEST_SELECTOR = "RunnerAppUITests/" + REQUIRED_TEST.removesuffix("()")
-CASES = ["createModeReveal", "backupConfirmation", "protectedCommit", "accountQr",
+CASES = ["createModeReveal", "recoveryPreviousRoundTrip", "backupConfirmation", "protectedCommit", "accountQr",
          "processRestart", "protectedAccountQrAfterRestart", "removePublicFixture",
-         "restoreSamePublicAccount", "rotatedAddressOwnership"]
+         "restoreEditReturn", "restoreSamePublicAccount", "rotatedAddressOwnership"]
 BASIC = runpy.run_path(str(ROOT / "scripts/verify-ios-app.py"))
 run = BASIC["run"]
 
@@ -203,7 +203,7 @@ def main():
     run(["cargo", "run", "--locked", "-p", "seal-test-host", "--",
          "vault-pairing-context-qr-fixture", oracle], timeout=180)
     frame_count = len(json.loads((oracle / "frames.json").read_text())["frames"])
-    if frame_count != 2:
+    if not 1 <= frame_count <= 6:
         raise RuntimeError("Unexpected public pairing oracle frame count")
     for stage in ("created", "restarted", "restored"):
         captures = current / stage

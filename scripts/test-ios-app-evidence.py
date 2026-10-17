@@ -46,7 +46,6 @@ class AppEvidenceTests(unittest.TestCase):
     def test_basic_authentication_ownership_is_exact(self):
         sources = [
             "deny", "allow",
-            "deny", "allow", "allow", "allow",
             "deny", "allow", "allow", "allow", "corruptFixture",
         ]
         events = []
@@ -141,11 +140,11 @@ class AppEvidenceTests(unittest.TestCase):
 
     def test_wrong_or_boolean_custody_counts_are_rejected_before_capture_verification(self):
         evidence = {"schema": "seal.ios-app-review.v1", "captures": [], "addressCaptures": [], "nativeCreations": True,
-                    "protectedReads": 11, "corruptFixtureReads": 1, "cameraAuthorization": 3,
+                    "protectedReads": 7, "corruptFixtureReads": 1, "cameraAuthorization": 3,
                     "retirementReceipts": [], "retirementEmptyObservations": [],
                     "postFaultCustody": {"inspections": 2, "inventory": "locked", "expectationPresent": True, "recordIsCorruptFixture": True}}
         for key, value in (("nativeCreations", True), ("nativeCreations", 0), ("nativeCreations", 1),
-                           ("protectedReads", True), ("protectedReads", 10), ("protectedReads", 12),
+                           ("protectedReads", True), ("protectedReads", 6), ("protectedReads", 8),
                            ("corruptFixtureReads", True), ("corruptFixtureReads", 0), ("corruptFixtureReads", 2),
                            ("cameraAuthorization", True), ("cameraAuthorization", 0)):
             invalid = {**evidence, "nativeCreations": 2, key: value}
@@ -155,7 +154,7 @@ class AppEvidenceTests(unittest.TestCase):
     def test_empty_non_list_evidence_is_rejected(self):
         evidence = {"schema": "seal.ios-app-review.v1", "captures": [], "addressCaptures": [],
                     "sharedSpendEvents": [], "sharedSpendCameraStops": [], "sharedSpendRenderEvents": [],
-                    "authenticationEvents": [], "nativeCreations": 2, "protectedReads": 11,
+                    "authenticationEvents": [], "nativeCreations": 2, "protectedReads": 7,
                     "corruptFixtureReads": 1, "cameraAuthorization": 3, "retirementReceipts": [],
                     "retirementEmptyObservations": [], "postFaultCustody": {}}
         for key in ("captures", "addressCaptures", "authenticationEvents", "retirementReceipts"):
@@ -164,15 +163,15 @@ class AppEvidenceTests(unittest.TestCase):
                 LANE["verify_native_evidence"](invalid)
 
     def test_ios_retirement_requires_unchanged_cancel_exact_removal_and_fresh_empty_receipts(self):
-        receipts = [{"status": "removed" if i >= 2 else "cancelled", "protectedReadsBefore": [10, 10, 11, 11][i],
-                     "protectedReadsAfter": [10, 10, 11, 11][i], "removalsBefore": [0, 0, 0, 1][i],
+        receipts = [{"status": "removed" if i >= 2 else "cancelled", "protectedReadsBefore": [6, 6, 7, 7][i],
+                     "protectedReadsAfter": [6, 6, 7, 7][i], "removalsBefore": [0, 0, 0, 1][i],
                      "removalsAfter": [0, 0, 1, 2][i], "creations": [1, 1, 1, 2][i],
                      "preconfirmBytesUnchanged": i < 2, "custodyAbsent": i >= 2, "expectationAbsent": i >= 2} for i in range(4)]
-        observations = [{"removals": i, "protectedReads": 11, "creations": i,
+        observations = [{"removals": i, "protectedReads": 7, "creations": i,
                          "expectationAbsent": True, "custodyAbsent": True} for i in range(1, 3)]
         LANE["verify_retirement_receipts"](receipts, observations)
         for index, key, value in ((0, "preconfirmBytesUnchanged", False), (0, "removalsAfter", 1),
-                                  (1, "protectedReadsAfter", 11), (2, "custodyAbsent", False),
+                                  (1, "protectedReadsAfter", 7), (2, "custodyAbsent", False),
                                   (2, "expectationAbsent", 1), (3, "creations", 1), (3, "removalsAfter", True),
                                   (0, "status", "absent"), (3, "extra", True)):
             changed = copy.deepcopy(receipts); changed[index][key] = value
@@ -238,7 +237,9 @@ class AppEvidenceTests(unittest.TestCase):
                 ADDRESS_LANE["verify_vault_removal_cases"](cases)
 
     def test_phrase_pages_cases_and_synthetic_marker_are_strict(self):
-        valid = {"syntheticOnly": True, "cases": ["denied", "fourPages", "hide", "background"], "wordCounts": [6, 6, 6, 6]}
+        valid = {"syntheticOnly": True,
+                 "cases": ["denied", "fourPages", "previousRoundTrip", "hide", "background"],
+                 "wordCounts": [6, 6, 6, 6]}
         LANE["verify_phrase_cases"](valid)
         for mutation in ("missing", "reorder", "bool_count", "short_page", "marker", "words"):
             cases = copy.deepcopy(valid)

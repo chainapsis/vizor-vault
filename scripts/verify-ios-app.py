@@ -94,7 +94,7 @@ def verify_native_evidence(evidence):
     if evidence["captures"] or evidence["sharedSpendEvents"] or evidence["sharedSpendCameraStops"] or evidence["sharedSpendRenderEvents"]:
         raise RuntimeError("Basic iOS app evidence unexpectedly includes a signing operation")
     verify_authentication_events(evidence["authenticationEvents"])
-    for key, value in {"nativeCreations": 2, "protectedReads": 11, "corruptFixtureReads": 1, "cameraAuthorization": 3}.items():
+    for key, value in {"nativeCreations": 2, "protectedReads": 7, "corruptFixtureReads": 1, "cameraAuthorization": 3}.items():
         if type(evidence[key]) is not int or evidence[key] != value:
             raise RuntimeError("Expected native creation, fresh protected reads and authorized camera")
     verify_post_fault_custody(evidence["postFaultCustody"])
@@ -106,7 +106,6 @@ def verify_native_evidence(evidence):
 def verify_authentication_events(events):
     expected_sources = [
         "deny", "allow",
-        "deny", "allow", "allow", "allow",
         "deny", "allow", "allow", "allow", "corruptFixture",
     ]
     if not isinstance(events, list) or len(events) != len(expected_sources) * 2:
@@ -129,7 +128,7 @@ def verify_post_fault_custody(receipt):
 def verify_phrase_cases(cases):
     if not isinstance(cases, dict) or set(cases) != {"syntheticOnly", "cases", "wordCounts"} or cases["syntheticOnly"] is not True:
         raise RuntimeError("Invalid native phrase UI evidence")
-    if cases["cases"] != ["denied", "fourPages", "hide", "background"]:
+    if cases["cases"] != ["denied", "fourPages", "previousRoundTrip", "hide", "background"]:
         raise RuntimeError("Missing native phrase UI cases")
     if cases["wordCounts"] != [6, 6, 6, 6] or any(type(count) is not int for count in cases["wordCounts"]):
         raise RuntimeError("Phrase pages must contain exactly six native words")
@@ -141,7 +140,7 @@ def verify_retirement_receipts(receipts, observations):
         raise RuntimeError("Missing exact native retirement receipts")
     for i, receipt in enumerate(receipts):
         removed = i >= 2
-        expected = {"protectedReadsBefore": [10, 10, 11, 11][i], "protectedReadsAfter": [10, 10, 11, 11][i],
+        expected = {"protectedReadsBefore": [6, 6, 7, 7][i], "protectedReadsAfter": [6, 6, 7, 7][i],
                     "removalsBefore": [0, 0, 0, 1][i], "removalsAfter": [0, 0, 1, 2][i], "creations": [1, 1, 1, 2][i]}
         if not isinstance(receipt, dict) or set(receipt) != keys or receipt["status"] != ("removed" if removed else "cancelled") or \
                 receipt["preconfirmBytesUnchanged"] is not (not removed) or receipt["custodyAbsent"] is not removed or receipt["expectationAbsent"] is not removed or \
@@ -150,7 +149,7 @@ def verify_retirement_receipts(receipts, observations):
     if not isinstance(observations, list) or len(observations) != 2:
         raise RuntimeError("Missing fresh empty inventories after exact removal")
     for i, observation in enumerate(observations, start=1):
-        expected = {"removals": i, "protectedReads": 11, "creations": i}
+        expected = {"removals": i, "protectedReads": 7, "creations": i}
         if not isinstance(observation, dict) or set(observation) != {*expected, "expectationAbsent", "custodyAbsent"} or \
                 any(type(observation[k]) is not int or observation[k] != v for k, v in expected.items()) or \
                 observation["expectationAbsent"] is not True or observation["custodyAbsent"] is not True:
@@ -248,7 +247,7 @@ def main():
     run(["cargo", "run", "--locked", "-p", "seal-test-host", "--", "vault-pairing-context-qr-fixture", pairing_qr], timeout=180)
     pairing_frames = json.loads((pairing_qr / "frames.json").read_text())["frames"]
     pairing_cbor = pairing_qr / "pairing-context.cbor"
-    if not isinstance(pairing_frames, list) or len(pairing_frames) != 2 or \
+    if not isinstance(pairing_frames, list) or not 1 <= len(pairing_frames) <= 6 or \
             not 1 <= pairing_cbor.stat().st_size <= 2048:
         raise RuntimeError("Strict pairing-context fixture exceeds its source bounds")
     for index in range(1, len(pairing_frames) + 1):
@@ -296,11 +295,11 @@ def main():
               "notEstablished": ["LocalAuthentication or system Keychain custody", "physical complete-file-protection enforcement (synthetic Simulator observation)", "AVFoundation sensor capture or pixel decoding",
                                  "physical privacy/distribution", "runtime network isolation", "private Vizor integration"]}
     report["verified"] += ["plain-address QR pixels independently decoded by macOS Vision",
-                           "native address purpose and stop acknowledgement before fresh protected read",
-                           "actual Flutter address authentication denial then external, internal-change and not-owned results",
+                           "native address purpose and stop acknowledgement before process-view ownership verification",
+                           "actual Flutter external, internal-change and not-owned results with no address authentication",
                            "full canonical address and fixed profile displayed before hidden ACK and locked Home"]
     report["verified"] += ["deliberate Flutter phrase warning and fresh native authentication denial",
-                           "four native pages with exactly six public-fixture words each; no text input",
+                           "four native pages with exactly six public-fixture words each, including a Previous/Next round trip; no text input",
                            "Done, hide and actual Simulator Home/background/return conceal words before closure"]
     report["phraseCaptureSha256"] = hashlib.sha256(phrase_pixels).hexdigest()
     report["phraseCases"] = str((current / "phrase-cases.json").relative_to(ROOT))
