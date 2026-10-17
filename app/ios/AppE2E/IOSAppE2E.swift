@@ -296,6 +296,7 @@ enum IOSAppE2E {
         && current.renderEvents >= baseline.renderEvents)
       return [
         "schema": "seal.ios-intake-fault.v1",
+        "captureBoundary": "native-camera-completion",
         "case": selectedCase,
         "fixture": fixtureIdentity,
         "baseline": [
@@ -532,6 +533,8 @@ enum IOSAppE2E {
   ) -> IntakeFaultViewInput? {
     intakeFault?.configure(admission: admission)
   }
+
+  fileprivate static var recordsIntakeFrameCompletions: Bool { intakeFault != nil }
 
   fileprivate static func recordIntakeFaultStale(
     _ data: Data, retired: IOSCameraAdmission, replacement: IOSCameraAdmission
@@ -1370,10 +1373,18 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
   private let cameraFixture = IOSAppE2ECameraFixture()
   private lazy var coordinator: IOSQrFrameCoordinator = IOSQrFrameCoordinator(submit: { [weak self] frame, completion in
     guard let self else { completion(IOSQrCameraResponse.error("camera_inactive")); return }
-    self.bridge.submitScanFrame(admission: self.admission, fragment: frame, completion: completion)
+    let capture = self.capture
+    self.bridge.submitScanFrame(admission: self.admission, fragment: frame) { response in
+      if IOSAppE2E.recordsIntakeFrameCompletions {
+        IOSAppE2E.record(response, index: capture)
+      }
+      completion(response)
+    }
   }, emit: { [weak self] response, delivered in
     guard let self else { delivered(); return }
-    if self.addressCapture == nil { IOSAppE2E.record(response, index: self.capture) }
+    if self.addressCapture == nil && !IOSAppE2E.recordsIntakeFrameCompletions {
+      IOSAppE2E.record(response, index: self.capture)
+    }
     self.channel.invokeMethod("result", arguments: FlutterStandardTypedData(bytes: response), result: { _ in delivered() })
   }, stop: { [weak self] in self?.closed = true }, stopAddress: { [weak self] completed in
     guard let self else { return }

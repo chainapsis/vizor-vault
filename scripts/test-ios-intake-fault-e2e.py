@@ -77,7 +77,8 @@ def evidence(case, index):
     ]
     replacement_response = progress(replacement_handle, 1)
     return {
-        "schema": "seal.ios-intake-fault.v1", "case": case, "fixture": index,
+        "schema": "seal.ios-intake-fault.v1", "captureBoundary": "native-camera-completion",
+        "case": case, "fixture": index,
         "baseline": baseline, "totals": totals, "deltas": deltas,
         "captures": [
             {"handle": primary_handle, "responses": primary_responses},

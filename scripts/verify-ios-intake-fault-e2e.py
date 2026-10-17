@@ -319,12 +319,14 @@ def _progress(value, unique):
 
 def verify_case_evidence(evidence, case, expected_index):
     required = {
-        "schema", "case", "fixture", "baseline", "totals", "deltas", "captures",
+        "schema", "captureBoundary", "case", "fixture", "baseline", "totals", "deltas", "captures",
         "sharedSpendEvents", "sharedSpendCameraStops", "sharedSpendRenderEvents", "authenticationEvents",
         "staleAdmission", "replacementProbe", "cameraAuthorization",
     }
     if not isinstance(evidence, dict) or set(evidence) != required or evidence["schema"] != "seal.ios-intake-fault.v1":
         raise RuntimeError("Invalid iOS intake-fault evidence schema")
+    if evidence["captureBoundary"] != "native-camera-completion":
+        raise RuntimeError("Intake captures must observe native camera completion")
     if evidence["case"] != case or evidence["fixture"] != expected_index:
         raise RuntimeError("Runtime fixture identity differs from packaged input")
     if type(evidence["cameraAuthorization"]) is not int or evidence["cameraAuthorization"] != 3:
