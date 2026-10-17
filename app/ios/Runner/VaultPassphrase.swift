@@ -133,6 +133,12 @@ final class IOSPassphraseContextOwner {
       switch status {
       case 0, 2, 15:
         lock.lock()
+        // Concurrent stale-delivery and retirement cleanup can both drain the
+        // same exact owner. Once either caller reaches a terminal native
+        // result, the other terminal result confirms the same owner is gone.
+        // Treat that already-closed state as idempotent success rather than
+        // latching a storage cleanup fault.
+        if phase == .closed { lock.unlock(); return true }
         guard phase == .closing else { lock.unlock(); return false }
         phase = .closed
         withUnsafeMutableBytes(of: &token) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }

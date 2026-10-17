@@ -2309,6 +2309,49 @@ final class VaultTests: XCTestCase {
     sessions.passphraseCancelOverride = nil
   }
 
+  func testPassphraseConcurrentTerminalCancelsAreIdempotentForTheExactOwner() {
+    var token = SealNativeToken()
+    withUnsafeMutableBytes(of: &token.bytes) { $0[0] = 0xa5 }
+    let stateLock = NSLock()
+    var calls = 0
+    let secondEntered = DispatchSemaphore(value: 0)
+    let firstCompleted = DispatchSemaphore(value: 0)
+    let owner = IOSPassphraseContextOwner(
+      id: "concurrent-cancel", deadline: IOSMonotonicClock.now() + 120, token: &token
+    ) { _ in
+      stateLock.lock()
+      calls += 1
+      let call = calls
+      stateLock.unlock()
+      if call == 1 {
+        _ = secondEntered.wait(timeout: .now() + 8)
+        return 0
+      }
+      secondEntered.signal()
+      _ = firstCompleted.wait(timeout: .now() + 8)
+      return 15
+    }
+
+    let first = expectation(description: "first terminal cancel closes owner")
+    let second = expectation(description: "stale terminal cancel observes closed owner")
+    var results = [Bool]()
+    let resultsLock = NSLock()
+    DispatchQueue.global().async {
+      let result = owner.cancel()
+      resultsLock.lock(); results.append(result); resultsLock.unlock()
+      firstCompleted.signal()
+      first.fulfill()
+    }
+    DispatchQueue.global().async {
+      let result = owner.cancel()
+      resultsLock.lock(); results.append(result); resultsLock.unlock()
+      second.fulfill()
+    }
+    wait(for: [first, second], timeout: 8)
+    XCTAssertEqual(calls, 2)
+    XCTAssertEqual(results, [true, true])
+  }
+
   func testPassphraseCancelPollingNeverBlocksMainRetirement() {
     let sessions = FaultVaultSessions()
     let coordinator = IOSVaultCoordinator(
