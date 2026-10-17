@@ -86,10 +86,11 @@ def is_hex64(value):
     return isinstance(value, str) and len(value) == 64 and all(c in "0123456789abcdef" for c in value)
 
 
-def regular_bytes(path, maximum):
+def regular_bytes(path, maximum, *, allow_empty=False):
     path = Path(path)
     before = path.lstat()
-    if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1 or not 1 <= before.st_size <= maximum:
+    minimum = 0 if allow_empty else 1
+    if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1 or not minimum <= before.st_size <= maximum:
         raise RuntimeError(f"Unsafe or invalid fixture file: {path}")
     data = path.read_bytes()
     after = path.lstat()
@@ -219,12 +220,12 @@ def package_intake_fault_fixtures(root, destination):
     return index, index_bytes
 
 
-def hashes(paths, relative_to):
+def hashes(paths, relative_to, *, allow_empty=False):
     result = {}
     for path in sorted(set(Path(item) for item in paths)):
         if path.is_dir():
             continue
-        data = regular_bytes(path, 64 * 1024 * 1024)
+        data = regular_bytes(path, 64 * 1024 * 1024, allow_empty=allow_empty)
         result[str(path.relative_to(relative_to))] = sha256(data)
     return result
 
@@ -259,7 +260,7 @@ def app_identity(bundle):
     ]
     if any(not (bundle / name).is_file() for name in required):
         raise RuntimeError("Built app is missing frozen intake fixtures")
-    return hashes(bundle.rglob("*"), bundle)
+    return hashes(bundle.rglob("*"), bundle, allow_empty=True)
 
 
 def build_command(simulator, build, fixture_root):

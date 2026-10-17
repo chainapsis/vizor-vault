@@ -266,6 +266,26 @@ class IntakeFaultVerifierTests(unittest.TestCase):
             self.assertEqual(copied.read_bytes(), evidence.read_bytes())
             self.assertEqual(receipt["nativeEvidenceSha256"], LANE["sha256"](evidence.read_bytes()))
 
+    def test_debug_bundle_identity_hashes_empty_runtime_files_but_fixtures_stay_nonempty(self):
+        with tempfile.TemporaryDirectory(prefix="intake-debug-bundle-") as temporary:
+            bundle = Path(temporary) / "Runner.app"
+            bundle.mkdir()
+            (bundle / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": LANE["PACKAGE"]}))
+            assets = bundle / "seal-app-e2e/intake-faults"
+            assets.mkdir(parents=True)
+            (assets / "index.json").write_bytes(b"{}")
+            for spec in LANE["CASE_SPECS"].values():
+                directory = assets / spec["directory"].removeprefix("signer/")
+                directory.mkdir(exist_ok=True)
+                (directory / "frames.json").write_bytes(b"[]")
+            empty = bundle / "Frameworks/App.framework/flutter_assets/vm_snapshot_data"
+            empty.parent.mkdir(parents=True)
+            empty.write_bytes(b"")
+            identity = LANE["app_identity"](bundle)
+            self.assertEqual(identity[str(empty.relative_to(bundle))], LANE["sha256"](b""))
+            with self.assertRaisesRegex(RuntimeError, "invalid fixture"):
+                LANE["regular_bytes"](empty, 1024)
+
 
 if __name__ == "__main__":
     unittest.main()
