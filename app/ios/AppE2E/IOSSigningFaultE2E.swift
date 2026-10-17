@@ -1,5 +1,6 @@
 #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
 import AVFoundation
+import CryptoKit
 import Darwin
 import Foundation
 import Security
@@ -65,8 +66,9 @@ enum IOSSigningFaultE2E {
   private static var terminal = "pending"
   private static var permissionDialog = false
   private static var actualCameraAuthorizationStatus: Int?
+  private static var inputFramesSha256: String?
   private static var custodyMarkerDeleted = false
-  private static var cameraOwnerCount = 0
+  private static var cameraOwners: [String] = []
   private static var activeOwners: Set<String> = []
   private static var primaryOwner: String?
   private static var replacementOwner: String?
@@ -105,9 +107,10 @@ enum IOSSigningFaultE2E {
     releasedAfterDeadline = false; oldCompletionAffectedReplacement = nil
     configuredDeadlineMs = nil
     terminal = "pending"; permissionDialog = false; actualCameraAuthorizationStatus = nil
+    inputFramesSha256 = nil
     custodyMarkerDeleted = false
     start = .now(); releaseRequested = false
-    cameraOwnerCount = 0; activeOwners = []; primaryOwner = nil; replacementOwner = nil
+    cameraOwners = []; activeOwners = []; primaryOwner = nil; replacementOwner = nil
     runtimeSnapshots = []; finishDeliveryObservations = []
     primaryLateFinishDiscarded = false
     try? FileManager.default.removeItem(at: evidence)
@@ -204,10 +207,37 @@ enum IOSSigningFaultE2E {
     return true
   }
 
-  static func cameraOwnerBegan() -> Bool {
-    guard isEnabled else { return false }
-    cameraOwnerCount += 1
-    return cameraOwnerCount > 1
+  static func cameraInput(owner: String) -> [String]? {
+    guard isEnabled else { return nil }
+    precondition(!owner.isEmpty && !cameraOwners.contains(owner) && cameraOwners.count < 2)
+    let url = Bundle.main.url(
+      forResource: "frames", withExtension: "json",
+      subdirectory: "seal-app-e2e/intake-faults/valid-current-request")!
+    var info = stat()
+    precondition(lstat(url.path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG
+      && info.st_nlink == 1 && info.st_size == 8265 && info.st_size <= 96 * 1024)
+    let data = try! Data(contentsOf: url, options: [.mappedIfSafe])
+    let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    precondition(data.count == Int(info.st_size)
+      && digest == "0a5d8c85701879714ac77c122c5fff048827a8e896c50d8f800e853dbf4f0be8")
+    let object = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
+    precondition(Set(object.keys) == ["frames", "maxFragmentDataBytes", "message", "synthetic"]
+      && object["maxFragmentDataBytes"] as? Int == 800
+      && object["message"] as? String == "ContextSigningRequest"
+      && object["synthetic"] as? Bool == true)
+    let frames = object["frames"] as! [String]
+    precondition(frames.count == 5 && frames.allSatisfy {
+      IOSQrFrameValidator.isValidFragment($0) && $0.canBeConverted(to: .ascii)
+    })
+    precondition(inputFramesSha256 == nil || inputFramesSha256 == digest)
+    inputFramesSha256 = digest
+    cameraOwners.append(owner)
+    if cameraOwners.count == 1 {
+      record("inputFramesFullOwner")
+      return frames
+    }
+    record("inputFramesFirstFragmentOwner")
+    return [frames[0]]
   }
 
   static func observeSharedSpendEvent(_ event: [String: Any]) {
@@ -450,6 +480,7 @@ enum IOSSigningFaultE2E {
       "id": selected, "terminal": terminal, "actualEventSequence": events,
       "exactUiStrings": exactUiStrings, "permissionDialog": permissionDialog,
       "actualCameraAuthorizationStatus": nullable(actualCameraAuthorizationStatus),
+      "inputFramesSha256": nullable(inputFramesSha256),
       "oldCompletionAffectedReplacement": nullable(oldCompletionAffectedReplacement),
       "configuredDeadlineMs": nullable(configuredDeadlineMs),
       "releasedAfterDeadline": releasedAfterDeadline,

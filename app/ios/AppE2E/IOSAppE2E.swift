@@ -1449,7 +1449,10 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
     let handle = values["handle"] as! String
     admission = bridge.reserveCamera(viewId: viewId, handle: handle)!
     self.bridge = bridge
-    let intakeInput = admission.purpose == .requestReview
+    let signingInput = admission.purpose == .requestReview
+      ? IOSSigningFaultE2E.cameraInput(owner: admission.handle)
+      : nil
+    let intakeInput = admission.purpose == .requestReview && signingInput == nil
       ? IOSAppE2E.configureIntakeFault(admission: admission)
       : nil
     retiredAdmission = intakeInput?.retiredAdmission
@@ -1462,7 +1465,9 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
     } else {
       addressCapture = nil
       capture = IOSAppE2E.begin(handle)
-      if let intakeInput {
+      if let signingInput {
+        frames = signingInput
+      } else if let intakeInput {
         frames = intakeInput.frames
       } else if !ProcessInfo.processInfo.arguments.contains("--seal-two-app-e2e")
           && !IOSCurrentSharedPairingE2E.isEnabled {
@@ -1485,7 +1490,6 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
         precondition(data.count <= 96 * 1024)
         frames = (try! JSONSerialization.jsonObject(with: data) as! [String: Any])["frames"] as! [String]
         precondition((1...128).contains(frames.count) && frames.allSatisfy(IOSQrFrameValidator.isValidFragment))
-        if IOSSigningFaultE2E.cameraOwnerBegan() { frames = Array(frames.prefix(1)) }
       }
     }
     channel = FlutterMethodChannel(name: "com.chainapsis.seal/qr-camera/\(viewId)", binaryMessenger: messenger)

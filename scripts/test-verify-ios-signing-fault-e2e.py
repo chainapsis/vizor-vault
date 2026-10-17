@@ -42,6 +42,8 @@ def evidence(case):
         "exactUiStrings": verifier.EXPECTED_UI[case],
         "permissionDialog": case == "camera_permission_denied",
         "actualCameraAuthorizationStatus": 2 if case == "camera_permission_denied" else 3,
+        "inputFramesSha256": (None if case == "camera_permission_denied"
+                              else verifier.VALID_FRAMES_SHA256),
         "oldCompletionAffectedReplacement": False if case == "background_held_sign_completion" else None,
         "configuredDeadlineMs": 120000 if case == "expired_held_sign_completion" else None,
         "releasedAfterDeadline": case == "expired_held_sign_completion",
@@ -93,6 +95,9 @@ class VerifyEvidenceTests(unittest.TestCase):
         self.rejected("camera_permission_denied", lambda x: x["case"].__setitem__("actualCameraAuthorizationStatus", 3))
         self.rejected("review_auth_denied", lambda x: x["case"].__setitem__("actualCameraAuthorizationStatus", 2))
         self.rejected("sign_auth_denied", lambda x: x["case"].__setitem__("actualCameraAuthorizationStatus", True))
+        self.rejected("sign_auth_denied", lambda x: x["case"].__setitem__("inputFramesSha256", "0" * 64))
+        self.rejected("camera_permission_denied", lambda x: x["case"].__setitem__(
+            "inputFramesSha256", verifier.VALID_FRAMES_SHA256))
 
     def test_rejects_forged_deadline_and_late_completion(self):
         self.rejected("expired_held_sign_completion", lambda x: x["case"].__setitem__("heldElapsedMs", 120249))
@@ -221,21 +226,37 @@ class OutputBoundaryTests(unittest.TestCase):
             record("signAuthenticationRevoked")
           }
         default:
+        subdirectory: "seal-app-e2e/intake-faults/valid-current-request"
+        info.st_size == 8265 && info.st_size <= 96 * 1024
+        digest == "0a5d8c85701879714ac77c122c5fff048827a8e896c50d8f800e853dbf4f0be8"
+        frames.count == 5 && frames.allSatisfy
+        inputFramesSha256 = digest
+        record("inputFramesFullOwner")
+        record("inputFramesFirstFragmentOwner")
+        return [frames[0]]
         """
-        verifier.verify_producer_linkage(source, adapter)
+        consumer = """
+        IOSSigningFaultE2E.cameraInput(owner: admission.handle)
+        admission.purpose == .requestReview && signingInput == nil
+        IOSAppE2E.configureIntakeFault(admission: admission)
+        if let signingInput {
+        frames = signingInput
+        fixture = "request-frames"
+        """
+        verifier.verify_producer_linkage(source, adapter, consumer)
         with self.assertRaises(RuntimeError):
             verifier.verify_producer_linkage(source.replace(
-                "IOSSigningFaultE2E.observeFinishDelivery(", "observeSomethingElse("), adapter)
+                "IOSSigningFaultE2E.observeFinishDelivery(", "observeSomethingElse("), adapter, consumer)
         with self.assertRaises(RuntimeError):
             verifier.verify_producer_linkage(source.replace(
-                "guard deliveryAccepted else {", "guard accepted else {"), adapter)
+                "guard deliveryAccepted else {", "guard accepted else {"), adapter, consumer)
         with self.assertRaises(RuntimeError):
             verifier.verify_producer_linkage(source, adapter.replace(
-                "finishResponsesReleased += 1", "finishResponsesReleased -= 1"))
+                "finishResponsesReleased += 1", "finishResponsesReleased -= 1"), consumer)
         with self.assertRaises(RuntimeError):
             verifier.verify_producer_linkage(source, adapter.replace(
                 'selected == "review_auth_denied" && id == primaryOwner',
-                'selected == "review_auth_denied"'))
+                'selected == "review_auth_denied"'), consumer)
         with self.assertRaises(RuntimeError):
             verifier.verify_producer_linkage(source, adapter.replace(
                 'case "error":\n          record("someOtherError")',
@@ -243,7 +264,24 @@ class OutputBoundaryTests(unittest.TestCase):
                 '            record("reviewAuthenticationRevoked")\n          }').replace(
                 '          if selected == "review_auth_denied" && id == primaryOwner {\n'
                 '            record("reviewAuthenticationRevoked")\n          } else if',
-                '          if'))
+                '          if'), consumer)
+        with self.assertRaises(RuntimeError):
+            verifier.verify_producer_linkage(source, adapter, consumer.replace(
+                "IOSSigningFaultE2E.cameraInput(owner: admission.handle)", "legacyInput()"))
+        with self.assertRaises(RuntimeError):
+            verifier.verify_producer_linkage(source, adapter, consumer.replace(
+                "admission.purpose == .requestReview && signingInput == nil",
+                "admission.purpose == .requestReview"))
+        with self.assertRaises(RuntimeError):
+            verifier.verify_producer_linkage(source, adapter, consumer.replace(
+                "frames = signingInput", "frames = legacyFrames"))
+        with self.assertRaises(RuntimeError):
+            verifier.verify_producer_linkage(source, adapter, consumer.replace(
+                'fixture = "request-frames"',
+                "IOSSigningFaultE2E.cameraOwnerBegan()\nfixture = \"request-frames\""))
+        with self.assertRaises(RuntimeError):
+            verifier.verify_producer_linkage(source, adapter.replace(
+                "frames.count == 5", "frames.count == 6"), consumer)
 
     def test_main_rejects_resource_manifest_symlink_before_validation(self):
         original_argv = sys.argv

@@ -82,18 +82,18 @@ EXPECTED_AUTH_SOURCES = {
 }
 REQUIRED_EVENTS = {
     "camera_permission_denied": ["cameraPermissionDenied"],
-    "review_auth_denied": ["reviewStage", "reviewKeyLoadAttempt", "reviewAuthenticationDenied", "reviewAuthenticationRevoked"],
-    "sign_auth_denied": ["reviewNativeSuccess", "signStage", "signKeyLoadAttempt", "signAuthenticationDenied", "signAuthenticationRevoked"],
-    "background_held_sign_completion": ["signNativeSuccess", "finishResponseHeld", "backgroundRetirementObserved", "finishResponseReleased", "oldSigningCompletionDispatched", "finishResponseDiscardedLate", "oldCompletionIgnoredByReplacement"],
-    "expired_held_sign_completion": ["signNativeSuccess", "finishResponseHeld", "finishResponseReleased", "finishResponseDeliveredAfterDeadline", "finishResponseRejectedExpiredPhase", "expiredResponseRejected"],
-    "custody_missing_at_sign": ["reviewNativeSuccess", "custodyKeyMarkerDeleted", "missingCustodyRejected"],
-    "custody_corrupt_at_sign": ["reviewNativeSuccess", "custodyCiphertextCorrupted", "corruptCustodyRejected"],
-    "response_render_rejected": ["signNativeSuccess", "responseConversionFaultInjected", "responseConversionRejected"],
-    "consumed_lease_replay": ["signNativeSuccess", "signNativeFailure", "consumedLeaseReplayed", "firstResponseDisplayedAndClosed"],
+    "review_auth_denied": ["inputFramesFullOwner", "reviewStage", "reviewKeyLoadAttempt", "reviewAuthenticationDenied", "reviewAuthenticationRevoked", "inputFramesFirstFragmentOwner"],
+    "sign_auth_denied": ["inputFramesFullOwner", "reviewNativeSuccess", "signStage", "signKeyLoadAttempt", "signAuthenticationDenied", "signAuthenticationRevoked", "inputFramesFirstFragmentOwner"],
+    "background_held_sign_completion": ["inputFramesFullOwner", "signNativeSuccess", "finishResponseHeld", "backgroundRetirementObserved", "finishResponseReleased", "oldSigningCompletionDispatched", "finishResponseDiscardedLate", "inputFramesFirstFragmentOwner", "oldCompletionIgnoredByReplacement"],
+    "expired_held_sign_completion": ["inputFramesFullOwner", "signNativeSuccess", "finishResponseHeld", "finishResponseReleased", "finishResponseDeliveredAfterDeadline", "finishResponseRejectedExpiredPhase", "expiredResponseRejected", "inputFramesFirstFragmentOwner"],
+    "custody_missing_at_sign": ["inputFramesFullOwner", "reviewNativeSuccess", "custodyKeyMarkerDeleted", "missingCustodyRejected"],
+    "custody_corrupt_at_sign": ["inputFramesFullOwner", "reviewNativeSuccess", "custodyCiphertextCorrupted", "corruptCustodyRejected"],
+    "response_render_rejected": ["inputFramesFullOwner", "signNativeSuccess", "responseConversionFaultInjected", "responseConversionRejected", "inputFramesFirstFragmentOwner"],
+    "consumed_lease_replay": ["inputFramesFullOwner", "signNativeSuccess", "signNativeFailure", "consumedLeaseReplayed", "firstResponseDisplayedAndClosed", "inputFramesFirstFragmentOwner"],
 }
 CASE_KEYS = {
     "id", "terminal", "actualEventSequence", "exactUiStrings", "permissionDialog",
-    "actualCameraAuthorizationStatus",
+    "actualCameraAuthorizationStatus", "inputFramesSha256",
     "oldCompletionAffectedReplacement", "configuredDeadlineMs", "releasedAfterDeadline",
     *COUNTERS, "replayStatus",
     "replayResponseBytes", "heldPhase", "heldNativeRemainingMs", "heldElapsedMs",
@@ -179,6 +179,9 @@ def verify_case_evidence(document, case, run_id=None):
     if (type(item["actualCameraAuthorizationStatus"]) is not int
             or item["actualCameraAuthorizationStatus"] != expected_camera_authorization):
         raise RuntimeError(f"Wrong actual camera authorization for {case}")
+    expected_input_frames = None if case == "camera_permission_denied" else VALID_FRAMES_SHA256
+    if item["inputFramesSha256"] != expected_input_frames:
+        raise RuntimeError(f"Wrong actual input frame bytes for {case}")
     for key, expected in zip(COUNTERS, EXPECTED_COUNTERS[case]):
         if type(item[key]) is not int or item[key] != expected:
             raise RuntimeError(f"Wrong {key} for {case}")
@@ -360,7 +363,7 @@ def verify_source(revision, tree):
         raise RuntimeError("Signing-fault verification requires the exact clean source revision/tree")
 
 
-def verify_producer_linkage(coordinator_source=None, adapter_source=None):
+def verify_producer_linkage(coordinator_source=None, adapter_source=None, consumer_source=None):
     source = coordinator_source
     if source is None:
         source = regular_bytes(
@@ -369,6 +372,10 @@ def verify_producer_linkage(coordinator_source=None, adapter_source=None):
     if adapter is None:
         adapter = regular_bytes(
             ROOT / "app/ios/AppE2E/IOSSigningFaultE2E.swift", 256 * 1024).decode()
+    consumer = consumer_source
+    if consumer is None:
+        consumer = regular_bytes(
+            ROOT / "app/ios/AppE2E/IOSAppE2E.swift", 512 * 1024).decode()
     producer = "finishProtected(review.binding, current.deadline, current.storageOwner) { result in"
     ownership = "let deliveryAccepted = self.operation === current && current.phase == .authorizing"
     observed = "IOSSigningFaultE2E.observeFinishDelivery("
@@ -425,6 +432,32 @@ def verify_producer_linkage(coordinator_source=None, adapter_source=None):
                    or revoked_branch.index(route) > revoked_branch.index(receipt)
                    for route, receipt in auth_routes)):
         raise RuntimeError("Authentication denial is not linked to primary-owner revocation")
+    signing_call = "IOSSigningFaultE2E.cameraInput(owner: admission.handle)"
+    intake_guard = "admission.purpose == .requestReview && signingInput == nil"
+    intake_call = "IOSAppE2E.configureIntakeFault(admission: admission)"
+    signing_branch = "if let signingInput {"
+    signing_assignment = "frames = signingInput"
+    legacy_fallback = 'fixture = "request-frames"'
+    if (consumer.count(signing_call) != 1 or consumer.count(intake_guard) != 1
+            or consumer.count(intake_call) != 1 or consumer.count(signing_branch) != 1
+            or consumer.count(signing_assignment) != 1 or consumer.count(legacy_fallback) != 1
+            or "IOSSigningFaultE2E.cameraOwnerBegan()" in consumer
+            or not (consumer.index(signing_call) < consumer.index(intake_guard)
+                    < consumer.index(intake_call) < consumer.index(signing_branch)
+                    < consumer.index(signing_assignment) < consumer.index(legacy_fallback))):
+        raise RuntimeError("Signing-fault camera input is not linked ahead of legacy fallback")
+    input_markers = (
+        'subdirectory: "seal-app-e2e/intake-faults/valid-current-request"',
+        "info.st_size == 8265 && info.st_size <= 96 * 1024",
+        f'digest == "{VALID_FRAMES_SHA256}"',
+        "frames.count == 5 && frames.allSatisfy",
+        "inputFramesSha256 = digest",
+        'record("inputFramesFullOwner")',
+        'record("inputFramesFirstFragmentOwner")',
+        "return [frames[0]]",
+    )
+    if any(adapter.count(marker) != 1 for marker in input_markers):
+        raise RuntimeError("Signing-fault frozen camera input validation is absent or ambiguous")
 
 
 def build_command(simulator, build, fixture_root):
