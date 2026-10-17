@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""Pure verifier mutation tests for the iOS signing-fault lane."""
+import copy
+import importlib.util
+from pathlib import Path
+import tempfile
+import unittest
+
+SCRIPT = Path(__file__).with_name("verify-ios-signing-fault-e2e.py")
+spec = importlib.util.spec_from_file_location("ios_signing_fault_verifier", SCRIPT)
+verifier = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(verifier)
+
+
+def evidence(case):
+    counters = dict(zip(verifier.COUNTERS, verifier.EXPECTED_COUNTERS[case]))
+    sources = verifier.EXPECTED_AUTH_SOURCES[case]
+    auth = []
+    for sequence, source in enumerate(sources, 1):
+        auth += [{"sequence": sequence, "event": "presented"},
+                 {"sequence": sequence, "event": "resolved", "source": source}]
+    item = {
+        "id": case, "terminal": verifier.TERMINALS[case],
+        "actualEventSequence": list(verifier.REQUIRED_EVENTS[case]),
+        "exactUiStrings": verifier.EXPECTED_UI[case],
+        "permissionDialog": case == "camera_permission_denied",
+        "ownerPhaseWhileHeld": "authorizing" if "held_sign" in case else None,
+        "replacementAvailableWhileHeld": False if "held_sign" in case else None,
+        "oldCompletionAffectedReplacement": False if case == "background_held_sign_completion" else None,
+        "configuredDeadlineMs": 120000 if case == "expired_held_sign_completion" else None,
+        "releasedAfterDeadline": case == "expired_held_sign_completion",
+        "replayStatus": 6 if case == "consumed_lease_replay" else None,
+        "replayResponseBytes": 0 if case == "consumed_lease_replay" else None,
+        "heldPhase": 8 if "held_sign" in case else None,
+        "heldNativeRemainingMs": 120000 if "held_sign" in case else None,
+        "heldElapsedMs": 120250 if case == "expired_held_sign_completion" else (500 if case == "background_held_sign_completion" else None),
+        "requestOwnersAfter": 0, "cameraOwnersAfter": 0, "nativeVaultBusyAfter": False,
+        "ownerPhase": "none", "responseRetained": False, "frameRetained": False,
+        "cleanupFault": False, "authenticationEvents": auth,
+    }
+    item.update(counters)
+    return {"schema": "seal.ios-signing-faults.v1", "syntheticCustodyOnly": True,
+            "osInvalidationCoverage": "unavailable", "runId": "a" * 64,
+            "nonce": "b" * 64, "case": item}
+
+
+class VerifyEvidenceTests(unittest.TestCase):
+    def test_accepts_all_exact_cases(self):
+        for case in verifier.CASE_ORDER:
+            with self.subTest(case=case): verifier.verify_case_evidence(evidence(case), case, "a" * 64)
+
+    def rejected(self, case, mutation):
+        value = evidence(case); mutation(value)
+        with self.assertRaises(RuntimeError): verifier.verify_case_evidence(value, case, "a" * 64)
+
+    def test_rejects_missing_extra_and_reordered_events(self):
+        case = "background_held_sign_completion"
+        self.rejected(case, lambda x: x["case"]["actualEventSequence"].pop())
+        self.rejected(case, lambda x: x["case"].__setitem__("extra", True))
+        self.rejected(case, lambda x: x["case"].__setitem__("actualEventSequence", list(reversed(x["case"]["actualEventSequence"]))))
+
+    def test_rejects_counter_status_and_auth_forgery(self):
+        self.rejected("sign_auth_denied", lambda x: x["case"].__setitem__("signNativeCalls", 1))
+        self.rejected("consumed_lease_replay", lambda x: x["case"].__setitem__("replayStatus", 0))
+        self.rejected("review_auth_denied", lambda x: x["case"]["authenticationEvents"][1].__setitem__("source", "allow"))
+
+    def test_rejects_forged_deadline_and_late_completion(self):
+        self.rejected("expired_held_sign_completion", lambda x: x["case"].__setitem__("heldElapsedMs", 120249))
+        self.rejected("expired_held_sign_completion", lambda x: x["case"].__setitem__("releasedAfterDeadline", False))
+        self.rejected("background_held_sign_completion", lambda x: x["case"].__setitem__("oldCompletionAffectedReplacement", True))
+
+    def test_rejects_incomplete_owner_drain_and_sensitive_material(self):
+        self.rejected("response_render_rejected", lambda x: x["case"].__setitem__("nativeVaultBusyAfter", True))
+        self.rejected("response_render_rejected", lambda x: x["case"].__setitem__("payload", "secret"))
+        self.rejected("consumed_lease_replay", lambda x: x["case"].__setitem__("responseRetained", True))
+
+    def test_rejects_boolean_as_integer(self):
+        self.rejected("review_auth_denied", lambda x: x["case"].__setitem__("reviewKeyLoadAttempts", True))
+
+
+class OutputBoundaryTests(unittest.TestCase):
+    def test_output_must_be_fresh_direct_artifact_child(self):
+        with tempfile.TemporaryDirectory(dir=verifier.ROOT / "artifacts") as existing:
+            with self.assertRaises(RuntimeError): verifier.claim_output(existing)
+        with self.assertRaises(RuntimeError): verifier.claim_output("outside-signing-fault-output")
+
+    def test_allowlist_is_exact(self):
+        self.assertEqual(verifier.ALLOWED_CHANGES, {
+            "app/ios/AppE2E/IOSSigningFaultE2E.swift", "app/ios/AppE2E/IOSAppE2E.swift",
+            "app/ios/RunnerAppUITests/AppFlowUITests.swift", "app/ios/Runner.xcodeproj/project.pbxproj",
+            "scripts/verify-ios-signing-fault-e2e.py", "scripts/test-verify-ios-signing-fault-e2e.py",
+        })
+
+
+if __name__ == "__main__":
+    unittest.main()
