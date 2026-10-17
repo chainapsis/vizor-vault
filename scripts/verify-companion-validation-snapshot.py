@@ -22,6 +22,9 @@ PREFIXES = (
     "fixtures/multiple-recipient",
     "fixtures/producer-contract",
     "fixtures/approved-schedule-producer",
+    "fixtures/native-vault",
+    "fixtures/user-entropy",
+    "crates/seal-mobile/test-fixtures/linked-tex-native-vault",
 )
 PACKAGE_FIELDS = {
     "version": "0.1.0", "edition": "2024", "rust-version": "1.95",
@@ -80,6 +83,12 @@ def expected_snapshot(poc: Path, revision: str) -> tuple[dict, dict[str, bytes]]
         ], cwd=poc, text=False).stdout
         if b"../../fixtures/approved-schedule-producer" in operation_source:
             required_fixtures.append("fixtures/approved-schedule-producer")
+    if "crates/seal-core/src/dice_entropy.rs" in paths:
+        required_fixtures.append("fixtures/user-entropy")
+    if "crates/seal-core/src/native_vault.rs" in paths:
+        required_fixtures.append("fixtures/native-vault")
+    if "crates/seal-core/src/transparent_operation.rs" in paths:
+        required_fixtures.append("crates/seal-mobile/test-fixtures/linked-tex-native-vault")
     if not paths or not all(prefix + "/Cargo.toml" in paths for prefix in PREFIXES[:2]) or not all(
         any(name.startswith(prefix + "/") for name in paths) for prefix in required_fixtures
     ):

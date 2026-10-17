@@ -145,6 +145,31 @@ class SnapshotTests(unittest.TestCase):
         with self.assertRaises(ERROR):
             self.verify()
 
+    def test_native_and_transparent_test_fixture_closure_is_required_and_pinned(self):
+        modules = {
+            "native_vault": "fixtures/native-vault/account-export.cbor",
+            "dice_entropy": "fixtures/user-entropy/coldcard-vectors.json",
+            "transparent_operation": "crates/seal-mobile/test-fixtures/linked-tex-native-vault/payment-signer.pczt",
+        }
+        for module, name in modules.items():
+            (self.poc / f"crates/seal-core/src/{module}.rs").write_text("// synthetic module\n")
+        GIT(["add", "."], cwd=self.poc)
+        GIT(["commit", "-qm", "test: add native modules without vectors"], cwd=self.poc)
+        revision = GIT(["rev-parse", "HEAD"], cwd=self.poc).stdout.strip()
+        with self.assertRaises(ERROR):
+            API["expected_snapshot"](self.poc, revision)
+        for name in modules.values():
+            path = self.poc / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"public native test vector")
+        GIT(["add", "."], cwd=self.poc)
+        GIT(["commit", "-qm", "test: include native fixture closure"], cwd=self.poc)
+        revision = GIT(["rev-parse", "HEAD"], cwd=self.poc).stdout.strip()
+        _, expected = API["expected_snapshot"](self.poc, revision)
+        for name in modules.values():
+            self.assertEqual(expected[name], b"public native test vector")
+        self.assertNotIn("crates/seal-mobile/Cargo.toml", expected)
+
     def test_modified_source_or_provenance_is_rejected(self):
         for name in [
             "crates/seal-core/src/lib.rs",
