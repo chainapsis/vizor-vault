@@ -10,6 +10,8 @@ import 'package:seal/data/recovery_service.dart';
 import 'package:seal/data/vault_service.dart';
 import 'package:seal/main.dart';
 import 'package:seal/ui/action_dock.dart';
+import 'package:seal/ui/app_controller.dart';
+import 'package:seal/ui/account_screen.dart';
 import 'package:seal/ui/haze_components.dart';
 import 'package:seal/ui/qr_frame_player.dart';
 import 'package:seal/ui/seal_controller.dart';
@@ -75,6 +77,41 @@ void main() {
       null,
     ),
   );
+  testWidgets('account reveal failure is exposed as a live status', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    final account = RecordingAccountService();
+    final signer = SealController(CustodyObservationNative());
+    final controller = AppController(
+      signer,
+      accountService: account,
+      initialStage: AppStage.accountReveal,
+    )..accountMessage = 'The account could not be revealed.';
+
+    await tester.pumpWidget(
+      MaterialApp(home: AccountScreen(controller: controller)),
+    );
+    await tester.scrollUntilVisible(
+      find.text('The account could not be revealed.'),
+      120,
+    );
+    await tester.pump();
+
+    expect(
+      tester.getSemantics(find.byKey(const ValueKey('account-reveal-status'))),
+      isSemantics(
+        label: 'The account could not be revealed.',
+        isLiveRegion: true,
+      ),
+    );
+
+    await tester.pumpWidget(const SizedBox());
+    controller.dispose();
+    signer.dispose();
+    await account.privacy.close();
+    semantics.dispose();
+  });
   for (final width in [308, 342, 272]) {
     testWidgets('actual Flutter QR raster is exported at $width logical pixels', (
       tester,

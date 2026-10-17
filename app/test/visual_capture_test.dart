@@ -476,7 +476,7 @@ void main() {
     'account-consent': ['Reveal account QR'],
     'account-reveal': ['Done'],
     'receive-verified': ['Hide and return home'],
-    'security': ['View latest device observation'],
+    'security': ['Protection details'],
     'settings': ['View recovery words'],
     'storage-fault': ['Review recovery steps'],
     'removal': ['Keep wallet'],

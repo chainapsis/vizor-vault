@@ -62,10 +62,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(SecurityScreen), findsOneWidget);
       await tester.scrollUntilVisible(
-        find.text('Physical validation pending'),
+        find.text('Keep this phone offline'),
         140,
       );
-      expect(find.text('Physical validation pending'), findsOneWidget);
+      expect(find.text('Keep this phone offline'), findsOneWidget);
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(find.byType(SettingsScreen), findsOneWidget);

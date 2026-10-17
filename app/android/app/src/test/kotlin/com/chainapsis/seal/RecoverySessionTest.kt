@@ -123,12 +123,87 @@ class RecoverySessionTest {
         assertEquals(23, f.session.wordIndex(23))
         assertFalse(f.native.owned)
         assertEquals(0, f.native.resets)
-        f.session.eraseLast()
+        f.session.beginEdit(3)
         f.choose(24)
+        assertEquals(0, f.session.wordIndex(0))
+        assertEquals(2, f.session.wordIndex(2))
+        assertEquals(24, f.session.wordIndex(3))
+        assertEquals(4, f.session.wordIndex(4))
+        assertEquals(23, f.session.wordIndex(23))
         f.native.restoreStatus = 0
         f.session.beginConfirmation()
         assertEquals(2, f.native.restores)
         f.session.close()
+    }
+
+    @Test fun editingOnePositionKeepsTheOtherTwentyThreeWordsAndCount() {
+        val f = Fixture(AndroidRecoverySession.Mode.RESTORE)
+        f.enterPhrase()
+        f.session.beginEdit(12)
+        assertEquals(12, f.session.editingPosition)
+        assertEquals(12, f.session.inputPosition())
+        assertCode(VaultFailureCode.CORRUPT) { f.session.beginConfirmation() }
+        assertEquals(AndroidRecoverySession.Phase.ENTERING, f.session.phase)
+        f.session.eraseLast()
+        assertEquals(24, f.session.selectedCount)
+        assertEquals(12, f.session.wordIndex(12))
+        f.choose(100)
+        assertNull(f.session.editingPosition)
+        assertEquals(24, f.session.selectedCount)
+        for (position in 0 until 24) {
+            assertEquals(if (position == 12) 100 else position, f.session.wordIndex(position))
+        }
+        f.session.beginEdit(12)
+        f.session.type('a')
+        f.session.cancelEdit()
+        assertEquals(100, f.session.wordIndex(12))
+        assertEquals(0, f.session.prefixLength)
+        f.session.close()
+    }
+
+    @Test fun editRejectsInvalidIndexIncompleteEntryAndPostConfirmationReuse() {
+        val f = Fixture(AndroidRecoverySession.Mode.RESTORE)
+        assertCode(VaultFailureCode.CORRUPT) { f.session.beginEdit(-1) }
+        assertCode(VaultFailureCode.CORRUPT) { f.session.beginEdit(24) }
+        assertCode(VaultFailureCode.CANCELLED) { f.session.beginEdit(0) }
+        f.enterPhrase()
+        f.session.beginConfirmation()
+        assertEquals(AndroidRecoverySession.Phase.CONFIRMING, f.session.phase)
+        assertCode(VaultFailureCode.CANCELLED) { f.session.beginEdit(0) }
+        assertNull(f.session.wordIndex(0))
+        f.session.close()
+    }
+
+    @Test fun cancellationWhileEditingClearsPhrasePrefixAndEditState() {
+        val f = Fixture(AndroidRecoverySession.Mode.RESTORE)
+        f.enterPhrase()
+        f.session.beginEdit(5)
+        f.session.type('a')
+        assertEquals(1, f.session.prefixLength)
+        f.session.close()
+        assertEquals(AndroidRecoverySession.Phase.CLOSED, f.session.phase)
+        assertEquals(0, f.session.selectedCount)
+        assertEquals(0, f.session.prefixLength)
+        assertNull(f.session.editingPosition)
+        assertEquals(0, f.native.restores)
+        assertCode(VaultFailureCode.CANCELLED) { f.session.wordIndex(5) }
+    }
+
+    @Test fun accessibilityFocusRequiresALiveVisibleForegroundRestoreSurface() {
+        fun allowed(closed: Boolean = false, phase: AndroidRecoverySession.Phase = AndroidRecoverySession.Phase.ENTERING,
+                    attached: Boolean = true, visible: Boolean = true, focused: Boolean = true,
+                    targetAttached: Boolean = true, targetShown: Boolean = true) =
+            NativeRecoveryAccessibility.canMoveFocus(closed, phase, attached, visible, focused,
+                targetAttached, targetShown)
+
+        assertTrue(allowed())
+        assertFalse(allowed(closed = true))
+        assertFalse(allowed(phase = AndroidRecoverySession.Phase.CONFIRMING))
+        assertFalse(allowed(attached = false))
+        assertFalse(allowed(visible = false))
+        assertFalse(allowed(focused = false))
+        assertFalse(allowed(targetAttached = false))
+        assertFalse(allowed(targetShown = false))
     }
 
     @Test fun inputIsBoundedAndCandidateSelectionIsRequired() {

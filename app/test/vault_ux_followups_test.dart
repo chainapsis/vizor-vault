@@ -178,13 +178,10 @@ void main() {
       expect(find.text('Recovery backup'), findsNothing);
       expect(find.text('View recovery words'), findsNothing);
       expect(find.text('Remove wallet from this phone'), findsNothing);
-      await tester.scrollUntilVisible(
-        find.text('View latest device observation'),
-        180,
-      );
-      expect(find.text('View latest device observation'), findsOneWidget);
-      await tester.ensureVisible(find.text('View latest device observation'));
-      await capture('protection', ['View latest device observation']);
+      await tester.scrollUntilVisible(find.text('Protection details'), 180);
+      expect(find.text('Protection details'), findsOneWidget);
+      await tester.ensureVisible(find.text('Protection details'));
+      await capture('protection', ['Protection details']);
       await tester.tap(find.byTooltip('Back'));
       await tester.pumpAndSettle();
       app.openRetirement();

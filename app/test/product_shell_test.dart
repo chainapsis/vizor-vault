@@ -628,16 +628,16 @@ void main() {
     await tester.tap(find.text('Protection').hitTestable());
     await tester.pumpAndSettle();
     expect(find.byType(SecurityScreen), findsOneWidget);
-    expect(find.text('Physical validation pending'), findsOneWidget);
-    expect(find.text('View latest device observation'), findsOneWidget);
-    await tester.tap(find.text('View latest device observation'));
+    expect(find.text('Keep this phone offline'), findsOneWidget);
+    expect(find.text('Protection details'), findsOneWidget);
+    await tester.tap(find.text('Protection details'));
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
-      find.text('Inspect again').hitTestable(),
+      find.text('Check device protection').hitTestable(),
       120,
     );
     final probesBeforeRetry = native.probeCalls;
-    await tester.tap(find.text('Inspect again').hitTestable());
+    await tester.tap(find.text('Check device protection').hitTestable());
     await tester.pumpAndSettle();
     expect(native.probeCalls, probesBeforeRetry + 1);
     await tester.tap(find.byTooltip('Back'));

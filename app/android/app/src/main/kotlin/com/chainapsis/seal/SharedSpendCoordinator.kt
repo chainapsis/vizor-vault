@@ -1086,8 +1086,10 @@ private fun parseLinkedTexDisplay(bytes: ByteArray, binding: LinkedTexBinding): 
     parseSigningFrames(root.optJSONArray("frames") ?: return null)
 } catch (_: Exception) { null }
 
-internal fun parseSigningFrames(values: JSONArray, maximumFrames: Int = 12): List<SharedSpendFrame>? {
-    if (values.length() !in 1..maximumFrames) return null
+internal fun sharedResponseFrameCountAllowed(count: Int): Boolean = count in 1..12
+
+private fun parseSigningFrames(values: JSONArray): List<SharedSpendFrame>? {
+    if (!sharedResponseFrameCountAllowed(values.length())) return null
     return List(values.length()) { index ->
         val frame = values.optJSONObject(index) ?: return null
         if (frame.keys().asSequence().toSet() != setOf("size", "modules")) return null

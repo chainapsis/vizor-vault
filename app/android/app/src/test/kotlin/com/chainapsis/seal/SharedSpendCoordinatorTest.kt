@@ -1,6 +1,5 @@
 package com.chainapsis.seal
 
-import org.json.JSONArray
 import org.junit.Assert.*
 import org.junit.Test
 import java.nio.ByteBuffer
@@ -676,12 +675,10 @@ class SharedSpendCoordinatorTest {
     }
 
     @Test fun transparentResponseFramesKeepTheExistingTwelveFrameLimit() {
-        fun frames(count: Int) = JSONArray(List(count) {
-            mapOf("size" to 21, "modules" to "0".repeat(441))
-        })
-
-        assertEquals(12, parseSigningFrames(frames(12))?.size)
-        assertNull(parseSigningFrames(frames(13)))
+        assertFalse(sharedResponseFrameCountAllowed(0))
+        assertTrue(sharedResponseFrameCountAllowed(1))
+        assertTrue(sharedResponseFrameCountAllowed(12))
+        assertFalse(sharedResponseFrameCountAllowed(13))
     }
 
     @Test fun linkedTexBackgroundDuringReviewAuthenticationDiscardsLateResult() {

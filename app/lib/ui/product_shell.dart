@@ -975,14 +975,14 @@ class SecurityScreen extends StatelessWidget {
             const SizedBox(height: 28),
             const HazeNotice(
               tone: HazeNoticeTone.info,
-              title: 'Physical validation pending',
-              body: 'This phone has not passed physical-device validation. Use test accounts only.',
+              title: 'Keep this phone offline',
+              body: 'Keep Wi-Fi, Bluetooth and mobile data off in system settings. This app cannot check their state.',
             ),
             const SizedBox(height: 28),
             ExpansionTile(
               tilePadding: EdgeInsets.zero,
               childrenPadding: const EdgeInsets.only(bottom: 12),
-              title: const Text('View latest device observation'),
+              title: const Text('Protection details'),
               children: [
                 const _DeviceChecklist(),
                 const SizedBox(height: 20),
@@ -992,7 +992,7 @@ class SecurityScreen extends StatelessWidget {
                   Align(
                     alignment: Alignment.centerLeft,
                     child: Text(
-                      'No device observation is available in this session.',
+                      'Run a check to see the storage methods this phone offers. Your wallet’s current protection is shown above.',
                       style: Theme.of(context).textTheme.bodyMedium
                           ?.copyWith(color: context.secondaryText),
                     ),
@@ -1005,7 +1005,7 @@ class SecurityScreen extends StatelessWidget {
                         ? null
                         : controller.runCapabilityProbe,
                     icon: const Icon(Icons.refresh),
-                    label: const Text('Inspect again'),
+                    label: const Text('Check device protection'),
                   ),
                 ),
               ],
