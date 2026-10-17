@@ -52,6 +52,7 @@ pub mod dynamic_independent_batch_response;
 pub mod finalization;
 pub mod fixture;
 pub mod independent_batch_fixture;
+pub mod intake_budget_fixture;
 pub mod linked_tex_fixture;
 pub mod multiple_recipient_fixture;
 pub mod native_immediate_corpus;
