@@ -2290,6 +2290,7 @@ final class AppFlowUITests: XCTestCase {
       tap("Check receive address")
       wait("Check a receiving address")
       tap("Scan address")
+      allowCameraIfPrompted()
       if index == 0 {
         authenticate("Deny")
         wait("Authentication was cancelled. Start a new scan when you are ready.")
