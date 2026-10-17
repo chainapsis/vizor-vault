@@ -4,6 +4,50 @@ This specification defines observable acceptance requirements for the Android/iO
 
 ## Current capability and evidence
 
+### Successful create-mode application composition, 2026-10-17 UTC
+
+Dedicated Android emulator and iOS Simulator cases now complete the create-mode
+recovery UI: four six-word native reveal pages, three native backup questions,
+confirmed native storage, locked Home, a real app-process restart, protected
+account export, removal of the isolated public fixture, restoration of the same
+account, and native ownership verification of a rotated receiving address.
+On both platforms, the account QR screenshots taken after creation, restart and
+restoration decode through macOS Vision and match an independently generated
+pairing-context CBOR oracle. Android also checks actual compositor QR pixels
+before capture, so a clipped or stale semantic frame cannot certify the account.
+
+The cases use a test-target-only adapter that replaces only the create-mode
+draft source with native restoration of the public 256-bit BIP39 vector. The
+native reveal, challenge, backup confirmation, committer and account derivation
+remain connected. This deterministic app case does **not** exercise production
+`seal_vault_create()` or its CSPRNG. It does not establish system Keychain,
+hardware-backed Android custody, OS authentication, physical file protection
+or camera acquisition. The iOS test Keychain persists only the public fixture
+across its process restart; it is not a production storage implementation.
+
+The successful executions used working source based at
+`692c323a54fe539f999ab3fd669472f5922de542`. All 298 Android and 276 versioned
+iOS input digests match the subsequently committed implementation at
+`0e0c4ebe8310cc113708d3df1e12192de397178b`. The iOS snapshot also records
+three unchanged, unversioned observations: the generated Flutter plugin
+registrant header/implementation and a Python bytecode cache. Their original
+bytes are retained separately; they are not committed source. This is source
+equality, not a claim that the later Git HEAD was used during execution. The dedicated
+host verifiers pass 13 Android and eight iOS tests. Android's build invocation
+uses the existing incremental Gradle caches; it is not a clean-build claim.
+The Android unsigned Inspection APK and a fresh unsigned Mainnet iPhoneOS
+Release/AOT bundle pass their artifact inspectors and exclude the new test
+adapters. No physical app was installed.
+
+Run the separate application cases with
+`scripts/verify-android-creation-mode.py` and
+`scripts/verify-ios-creation-mode.py` on their explicitly owned software
+resources. The earlier basic application cases retain their unchanged selectors
+and evidence schemas. This checkpoint supplements their creation-cancellation
+and restoration coverage; it does not replace the separate RNG, signing,
+private-companion, physical-device or final MVP gates. The release reproduction
+below retains its own exact source revision.
+
 ### Reproduced unsigned release outputs, 2026-10-17 UTC
 
 At Vault `86cf2ae6e1e6323e1e0b4b7bbd19247c296b4885`, two fresh standalone
