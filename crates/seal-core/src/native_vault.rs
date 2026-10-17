@@ -456,6 +456,17 @@ impl VaultMaterial {
         self.process_viewing_identity_from_seed(seed.as_slice())
     }
 
+    /// Consumes authenticated custody material before the derived viewing
+    /// identity can be staged or published by a process owner.
+    pub fn into_process_viewing_identity_with_passphrase(
+        self,
+        passphrase: &crate::passphrase::NativePassphrase,
+    ) -> Result<VaultProcessViewingIdentity, VaultError> {
+        let identity = self.process_viewing_identity_with_passphrase(passphrase);
+        drop(self);
+        identity
+    }
+
     fn process_viewing_identity_from_seed(
         &self,
         seed: &[u8],

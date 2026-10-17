@@ -38,6 +38,12 @@ impl NativePassphrase {
         Ok(Self { normalized })
     }
 
+    /// Compares two already-normalized native owners without exposing either
+    /// passphrase to the caller.
+    pub fn equivalent(&self, other: &Self) -> bool {
+        self.normalized == other.normalized
+    }
+
     pub(crate) fn normalized(&self) -> &str {
         self.normalized.as_str()
     }
@@ -83,12 +89,12 @@ mod tests {
     fn normalization_is_standard_nfkd_without_trim_or_case_fold() {
         let composed = NativePassphrase::from_utf8(owned("Café".as_bytes())).unwrap();
         let decomposed = NativePassphrase::from_utf8(owned("Cafe\u{301}".as_bytes())).unwrap();
-        assert_eq!(composed.normalized(), decomposed.normalized());
+        assert!(composed.equivalent(&decomposed));
 
         let spaced = NativePassphrase::from_utf8(owned(" Café ".as_bytes())).unwrap();
         let uppercase = NativePassphrase::from_utf8(owned("CAFÉ".as_bytes())).unwrap();
-        assert_ne!(spaced.normalized(), composed.normalized());
-        assert_ne!(uppercase.normalized(), composed.normalized());
+        assert!(!spaced.equivalent(&composed));
+        assert!(!uppercase.equivalent(&composed));
         assert_eq!(spaced.normalized(), " Cafe\u{301} ");
     }
 }
