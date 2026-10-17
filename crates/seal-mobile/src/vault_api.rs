@@ -282,7 +282,7 @@ impl DraftOwner {
         let PendingDraftState::Dice(dice) = pending.state else {
             return Err(SealNativeStatus::BindingMismatch);
         };
-        let draft = (*dice).finish().map_err(|error| match error {
+        let draft = dice.finish_boxed().map_err(|error| match error {
             VaultError::EntropyUnavailable => SealNativeStatus::Unavailable,
             _ => SealNativeStatus::Internal,
         })?;

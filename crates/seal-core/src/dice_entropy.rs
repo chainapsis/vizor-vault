@@ -134,6 +134,27 @@ impl DiceEntropyDraft {
         VaultDraft::from_entropy_for_network(entropy, self.network)
     }
 
+    /// Consumes a heap-owned draft without moving its secret fields out of the
+    /// allocation that held them while rolls were collected.
+    pub fn finish_boxed(self: Box<Self>) -> Result<VaultDraft, VaultError> {
+        self.finish_boxed_with(VaultDraft::from_entropy_for_network, |_| {})
+    }
+
+    fn finish_boxed_with(
+        mut self: Box<Self>,
+        build: impl FnOnce(Zeroizing<[u8; 32]>, NetworkId) -> Result<VaultDraft, VaultError>,
+        before_deallocate: impl FnOnce(&Self),
+    ) -> Result<VaultDraft, VaultError> {
+        self.validate()?;
+
+        let entropy = self.mixed_entropy();
+        let result = build(entropy, self.network);
+        self.clear_owned_inputs();
+        before_deallocate(&self);
+        drop(self);
+        result
+    }
+
     fn mixed_entropy(&self) -> Zeroizing<[u8; 32]> {
         let mut user = Sha256::new();
         user.update(COLDCARD_DICE_USER_DOMAIN);
@@ -342,6 +363,42 @@ mod tests {
                 created.account_export().unwrap(),
                 restored.account_export().unwrap()
             );
+        }
+    }
+
+    #[test]
+    fn boxed_finish_clears_the_original_allocation_before_success_or_failure_returns() {
+        for succeeds in [true, false] {
+            let mut dice = Box::new(draft([9; 32]));
+            append_ascii(
+                &mut dice,
+                "12345612345612345612345612345612345612345612345612",
+            );
+            let allocation = (&*dice) as *const DiceEntropyDraft;
+            let mut observed = false;
+            let result = dice.finish_boxed_with(
+                |entropy, network| {
+                    if succeeds {
+                        VaultDraft::from_entropy_for_network(entropy, network)
+                    } else {
+                        Err(VaultError::EntropyUnavailable)
+                    }
+                },
+                |cleared| {
+                    assert_eq!(cleared as *const DiceEntropyDraft, allocation);
+                    assert_eq!(*cleared.base, [0; 32]);
+                    assert_eq!(*cleared.rolls, [0; MAX_DICE_ROLLS]);
+                    assert_eq!(cleared.roll_count, 0);
+                    assert_eq!(*cleared.face_counts, [0; 6]);
+                    observed = true;
+                },
+            );
+            assert!(observed);
+            if succeeds {
+                assert!(result.is_ok());
+            } else {
+                assert_eq!(result.err(), Some(VaultError::EntropyUnavailable));
+            }
         }
     }
 }
