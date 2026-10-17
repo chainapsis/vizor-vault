@@ -1,6 +1,9 @@
 //! Deterministic public fixtures for app-level signer and Companion fault tests.
 //!
-//! The typed cases use the accepted native-producer context request profiles.
+//! The typed cases use current native-producer context request profiles. The
+//! external-Sapling profile is the app-positive input; the owned-internal-
+//! Sapling profile remains an SDK-valid mutation source whose request shape is
+//! refused by the public Companion as `unsupportedRecipient`.
 //! The two envelope-size cases intentionally bypass `Message`: they exercise
 //! the native UR decoder's public byte-envelope boundary, not transaction
 //! finalization or PCZT effect verification.
@@ -46,7 +49,7 @@ struct TransportArtifact {
     frame_count: usize,
     maximum_frame_bytes: usize,
     frames_json_bytes: usize,
-    app_qr_eligible: bool,
+    app_qr_transport_eligible: bool,
 }
 
 pub fn write_fixtures(destination: &Path) -> Result<()> {
@@ -82,6 +85,7 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
         Some(10),
         "ContextSigningRequest",
         "accepted",
+        "accepted-current-testnet-platform-e2e",
         false,
         json!({
             "profile": a.profile.label(),
@@ -117,6 +121,7 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
         Some(10),
         "ContextSigningRequest",
         "rejected",
+        "rejected",
         false,
         json!({
             "expectedStage": "seal_core context validation",
@@ -151,6 +156,7 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
         Some(10),
         "ContextSigningRequest",
         "rejected",
+        "rejected",
         false,
         json!({
             "expectedStage": "seal_core context preflight",
@@ -173,6 +179,7 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
         malformed_frames,
         None,
         "raw-envelope",
+        "rejected",
         "rejected",
         false,
         json!({
@@ -198,6 +205,7 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
         None,
         "raw-envelope",
         "rejected-after-complete-reassembly",
+        "not-admitted-through-static-app-fixture",
         true,
         json!({
             "expectedStage": "seal_protocol message decode",
@@ -223,6 +231,7 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
         None,
         "raw-envelope",
         "rejected-after-complete-reassembly",
+        "not-admitted-through-static-app-fixture",
         true,
         json!({
             "expectedStage": "seal_protocol UR bytes-envelope decode",
@@ -241,15 +250,20 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
         &a_response,
         a.profile,
         "accepted",
+        "accepted-current-testnet-platform-e2e",
         json!({"requestProfile": a.profile.label()}),
     )?);
     companion_cases.push(write_response_case(
         destination,
-        "valid-current-response-b",
+        "sdk-valid-mutation-source-response-b",
         &b_response,
         b.profile,
-        "accepted",
-        json!({"requestProfile": b.profile.label()}),
+        "sdk-valid-mutation-source",
+        "refused-unsupportedRecipient",
+        json!({
+            "requestProfile": b.profile.label(),
+            "productRefusal": "unsupportedRecipient",
+        }),
     )?);
 
     let wrong_request_error = verify_response(a.profile, &b_response)
@@ -262,6 +276,7 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
         frames_for_message(&Message::ContextSigningResponse(b.response.clone()))?,
         Some(11),
         "ContextSigningResponse",
+        "rejected",
         "rejected",
         false,
         json!({
@@ -289,6 +304,7 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
         Some(11),
         "ContextSigningResponse",
         "rejected",
+        "rejected",
         false,
         json!({
             "requestProfile": a.profile.label(),
@@ -310,6 +326,7 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
         frames_for_message(&Message::ContextSigningResponse(substituted_digest))?,
         Some(11),
         "ContextSigningResponse",
+        "rejected",
         "rejected",
         false,
         json!({
@@ -333,6 +350,7 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
         Some(11),
         "ContextSigningResponse",
         "rejected",
+        "rejected",
         false,
         json!({
             "requestProfile": a.profile.label(),
@@ -350,6 +368,7 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
         Some(11),
         "ContextSigningResponse",
         "first-callback-accepted-second-callback-rejected-by-app",
+        "accepted-first-callback-only",
         false,
         json!({
             "requestProfile": a.profile.label(),
@@ -375,7 +394,7 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
     )?;
 
     let manifest = json!({
-        "schema": "vizor.app-fault-fixtures.v1",
+        "schema": "vizor.app-fault-fixtures.v2",
         "synthetic": true,
         "publicTestMaterialOnly": true,
         "protocol": {
@@ -388,9 +407,25 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
             "maxFragmentCount": MAX_FRAGMENT_COUNT,
             "maxCumulativeUrBytes": MAX_CUMULATIVE_UR_BYTES,
         },
+        "fieldSemantics": {
+            "appQrTransportEligible": "the generated frames fit the static app fixture carrier; this does not claim product admission",
+            "productAdmission": "the expected public app decision for the named operation and profile",
+        },
         "source": {
             "producer": "seal-test-host native_producer_spend_fixture",
             "profiles": [a.profile.label(), b.profile.label()],
+            "profileRoles": [
+                {
+                    "profile": a.profile.label(),
+                    "role": "current-testnet-platform-e2e-positive",
+                    "productAdmission": "accepted",
+                },
+                {
+                    "profile": b.profile.label(),
+                    "role": "sdk-valid-mutation-source",
+                    "productAdmission": "refused-unsupportedRecipient",
+                },
+            ],
             "requestA": source_file("source/request-a.cbor", &a_request),
             "requestB": source_file("source/request-b.cbor", &b_request),
             "responseA": source_file("source/response-a.cbor", &a_response),
@@ -463,6 +498,7 @@ fn write_response_case(
     payload: &[u8],
     profile: NativeProducerProfile,
     expectation: &str,
+    product_admission: &str,
     details: Value,
 ) -> Result<Value> {
     verify_response(profile, payload)?;
@@ -479,6 +515,7 @@ fn write_response_case(
         Some(11),
         "ContextSigningResponse",
         expectation,
+        product_admission,
         false,
         details,
     )
@@ -494,6 +531,7 @@ fn write_case(
     message_kind: Option<u8>,
     wire_type: &str,
     expectation: &str,
+    product_admission: &str,
     direct_native_only: bool,
     details: Value,
 ) -> Result<Value> {
@@ -517,7 +555,7 @@ fn write_case(
         frame_count,
         maximum_frame_bytes,
         frames_json_bytes: frames_json.len(),
-        app_qr_eligible: !direct_native_only
+        app_qr_transport_eligible: !direct_native_only
             && frame_count <= MAX_FRAGMENT_COUNT as usize
             && maximum_frame_bytes <= APP_FRAME_BYTES
             && frames_json.len() <= APP_FRAMES_JSON_BYTES,
@@ -547,7 +585,8 @@ fn write_case(
         "wireType": wire_type,
         "expectation": expectation,
         "directNativeOnly": direct_native_only,
-        "appQrEligible": transport.app_qr_eligible,
+        "appQrTransportEligible": transport.app_qr_transport_eligible,
+        "productAdmission": product_admission,
         "payloadBytes": transport.payload_bytes,
         "payloadSha256": transport.payload_sha256,
         "frameCount": transport.frame_count,
@@ -658,7 +697,19 @@ mod tests {
 
         let manifest: Value =
             serde_json::from_slice(&fs::read(first.join("manifest.json")).unwrap()).unwrap();
-        assert_eq!(manifest["schema"], "vizor.app-fault-fixtures.v1");
+        assert_eq!(manifest["schema"], "vizor.app-fault-fixtures.v2");
+        assert_eq!(
+            manifest["source"]["profileRoles"][0]["role"],
+            "current-testnet-platform-e2e-positive"
+        );
+        assert_eq!(
+            manifest["source"]["profileRoles"][1]["role"],
+            "sdk-valid-mutation-source"
+        );
+        assert_eq!(
+            manifest["source"]["profileRoles"][1]["productAdmission"],
+            "refused-unsupportedRecipient"
+        );
         assert_eq!(
             manifest["coverage"]["finalEffectSubstitutionCovered"],
             false
@@ -681,6 +732,29 @@ mod tests {
                 .len(),
             7
         );
+        let signer = manifest["coverage"]["signerBoundary"].as_array().unwrap();
+        assert_eq!(
+            signer[0]["productAdmission"],
+            "accepted-current-testnet-platform-e2e"
+        );
+        let companion = manifest["coverage"]["companionBoundary"]
+            .as_array()
+            .unwrap();
+        assert_eq!(
+            companion[0]["productAdmission"],
+            "accepted-current-testnet-platform-e2e"
+        );
+        assert_eq!(companion[1]["name"], "sdk-valid-mutation-source-response-b");
+        assert_eq!(companion[1]["expectation"], "sdk-valid-mutation-source");
+        assert_eq!(
+            companion[1]["productAdmission"],
+            "refused-unsupportedRecipient"
+        );
+        for case in signer.iter().chain(companion) {
+            assert!(case.get("appQrTransportEligible").is_some());
+            assert!(case.get("appQrEligible").is_none());
+            assert!(case.get("productAdmission").is_some());
+        }
         assert!(write_fixtures(&first).is_err());
     }
 
