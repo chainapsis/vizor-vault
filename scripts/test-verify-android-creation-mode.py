@@ -26,7 +26,7 @@ def phase_value(phase):
         "phase": phase,
         "syntheticOnly": True,
         "pid": 123,
-        "qrFrames": 2,
+        "qrFrames": 3,
         "finalInventory": final,
         "filesPresent": present,
         "creationModeLaunch": 1,
@@ -54,7 +54,7 @@ class PhaseEvidenceTests(unittest.TestCase):
         mutations = []
         for key, replacement in (
             ("phase", "restore"), ("syntheticOnly", False), ("pid", 0),
-            ("qrFrames", 1), ("nativeProductionCreate", 1),
+            ("qrFrames", 0), ("qrFrames", 7), ("nativeProductionCreate", 1),
             ("nativePublicDraftRestore", 0), ("storeCommit", 0),
             ("filesPresent", False), ("finalInventory", "empty"),
             ("rotatedAddressOwnership", True),
@@ -109,6 +109,17 @@ class CapturePacketTests(unittest.TestCase):
     def test_exact_bounded_png_is_reassembled(self):
         png = b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 200
         self.assertEqual(lane["decode_capture_packets"]("\n".join(self.packets(png)), "create", 1), png)
+
+    def test_all_six_bounded_account_frames_are_accepted(self):
+        png = b"\x89PNG\r\n\x1a\nfixture"
+        for frame in range(1, 7):
+            with self.subTest(frame=frame):
+                self.assertEqual(
+                    lane["decode_capture_packets"]("\n".join(self.packets(png, frame=frame)), "create", frame),
+                    png,
+                )
+        with self.assertRaises(ValueError):
+            lane["decode_capture_packets"]("", "create", 7)
 
     def test_missing_duplicate_reordered_wrong_or_non_png_packets_fail(self):
         png = b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 200

@@ -140,7 +140,7 @@ def verify_receive_address_asset(apk: Path) -> bytes:
 
 
 def decode_capture_packets(raw: str, phase: str, frame: int) -> bytes:
-    if phase not in PHASES or frame not in (1, 2):
+    if phase not in PHASES or frame not in range(1, 7):
         raise ValueError("Invalid capture selector")
     key = f"creation{phase.capitalize()}Qr{frame}Part"
     matches = re.findall(rf"^INSTRUMENTATION_STATUS: {key}=([^\r\n]+)$", raw, re.MULTILINE)
@@ -189,7 +189,7 @@ def parse_phase(raw: str, phase: str) -> dict:
             value["phase"] != phase or value["syntheticOnly"] is not True or \
             any(type(value[field]) is not int for field in integer_fields) or \
             type(value["filesPresent"]) is not bool or type(value["rotatedAddressOwnership"]) is not bool or \
-            value["pid"] <= 0 or value["qrFrames"] != 2 or \
+            value["pid"] <= 0 or value["qrFrames"] not in range(1, 7) or \
             value["creationModeLaunch"] != 1 or value["nativeProductionCreate"] != 0:
         raise RuntimeError("Invalid creation-mode phase evidence")
     positions = value["backupChallengePositions"]
@@ -315,6 +315,10 @@ def main() -> None:
     pairing.mkdir(parents=True, exist_ok=True)
     run(["cargo", "run", "--locked", "-p", "seal-test-host", "--", "vault-pairing-context-qr-fixture", pairing])
     pairing_cbor = pairing / "pairing-context.cbor"
+    pairing_frames = json.loads((pairing / "frames.json").read_text())
+    expected_frame_count = len(pairing_frames.get("frames", []))
+    if expected_frame_count not in range(1, 7):
+        raise RuntimeError("Independent account pairing oracle has an invalid frame count")
 
     for package in (TEST_PACKAGE, PACKAGE):
         subprocess.run(target + ["uninstall", package], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -341,11 +345,13 @@ def main() -> None:
         )
         (output / f"{phase}-instrumentation.txt").write_text(raw)
         parsed = parse_phase(raw, phase)
+        if parsed["qrFrames"] != expected_frame_count:
+            raise RuntimeError("Displayed account QR frame count differs from the independent oracle")
         pids.append(parsed["pid"])
         qr = output / f"{phase}-account-qr"
         qr.mkdir(parents=True, exist_ok=True)
         (qr / "frames.json").write_bytes((pairing / "frames.json").read_bytes())
-        for frame in (1, 2):
+        for frame in range(1, expected_frame_count + 1):
             (qr / f"frame-{frame - 1:03}.png").write_bytes(decode_capture_packets(raw, phase, frame))
         run(["swift", ROOT / "scripts/decode-qr-raster.swift", qr])
         run([
@@ -387,7 +393,7 @@ def main() -> None:
             "fresh-process locked restart and exact isolated wallet removal",
             "actual Flutter restore and second native vault commit",
             "restored vault native verification of the rotated external receiving address",
-            "three two-frame account QR displays decoded by macOS Vision and matched to the independent host oracle",
+            "every account QR frame from all three displays decoded by macOS Vision and matched to the independent host oracle",
             "e2e adapter and instrumentation excluded from the production-shaped inspection APK",
         ],
         "notEstablished": [

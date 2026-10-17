@@ -29,6 +29,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private var cameraPath = false
     private var sharedSpendPath = false
     private var coldEntryPath = false
+    private var nativeAccessibilityPath = false
     private var appFaultsPath = false
     private var sourcePartBoundaryPath = false
     private var intakeBudgetPath = false
@@ -57,6 +58,7 @@ class RecoveryInstrumentation : Instrumentation() {
         cameraPath = lane == "camera"
         sharedSpendPath = lane == "shared-spend"
         coldEntryPath = lane == "cold-entry"
+        nativeAccessibilityPath = lane == "native-accessibility"
         appFaultsPath = lane == "app-faults"
         sourcePartBoundaryPath = lane == "source-part-boundary"
         intakeBudgetPath = lane == "intake-budgets"
@@ -249,7 +251,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 )
                 return
             }
-            if (appFlow) {
+            if (appFlow || nativeAccessibilityPath) {
                 check(targetContext.packageName == "com.chainapsis.seal.e2e")
                 val root = targetContext.noBackupFilesDir.toPath().resolve("e2e-recovery")
                 Files.deleteIfExists(root.resolve("vault/vault.bin"))
@@ -344,6 +346,16 @@ class RecoveryInstrumentation : Instrumentation() {
                     accessibilitySibling = null
                     report.putBoolean("nativeModalSemanticsRestoredAfterCleanup", true)
                 }
+            }
+
+            if (nativeAccessibilityPath) {
+                verifyNativeAccessibilitySurfaces(activity, report)
+                report.putString(
+                    "stream",
+                    "Native recovery, phrase and removal accessibility surfaces passed with public synthetic custody only.\n",
+                )
+                finish(Activity.RESULT_OK, report)
+                return
             }
 
             mainNow {
@@ -3549,6 +3561,11 @@ class RecoveryInstrumentation : Instrumentation() {
             mainNow { activity.presentRetirement(id) { completed = it } }
             await { overlay() != null || completed != null }
             check(completed == null)
+            mainNow {
+                check(descendants(checkNotNull(overlay())).filterIsInstance<TextView>().single {
+                    it.text.toString() == "Remove wallet from this phone"
+                }.isAccessibilityHeading)
+            }
         }
         fun consent() {
             mainNow {
@@ -3753,7 +3770,7 @@ class RecoveryInstrumentation : Instrumentation() {
         clickFlutter("Create wallet")
         await { descendants(activity.window.decorView).any { it is AndroidRecoveryOverlay } }
         click(activity, "Cancel")
-        awaitFlutter("Vault setup cancelled.")
+        revealFlutter("Vault setup cancelled.")
         stage = "Flutter restoration launch"
         clickFlutter("Use a recovery phrase instead")
         await { descendants(activity.window.decorView).any { it is AndroidRecoveryOverlay } }
@@ -4075,7 +4092,7 @@ class RecoveryInstrumentation : Instrumentation() {
         stage = "Flutter review field: $label"
         repeat(40) {
             if (flutterNode(label)?.isVisibleToUser == true) return
-            scrollFlutterForward()
+            if (!scrollFlutterForward()) swipeFlutter(forward = true)
             Thread.sleep(150)
         }
         error("Review field deadline exceeded: $label")
@@ -4157,6 +4174,100 @@ class RecoveryInstrumentation : Instrumentation() {
         report.putBoolean("flutterAddressFlow", true)
     }
 
+    private fun verifyNativeAccessibilitySurfaces(activity: E2EMainActivity, report: Bundle) {
+        val configuration = activity.resources.configuration
+        val dark = configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+        fun animationScale(name: String) = android.provider.Settings.Global.getFloat(
+            activity.contentResolver,
+            name,
+            -1f,
+        )
+        val windowScale = animationScale(android.provider.Settings.Global.WINDOW_ANIMATION_SCALE)
+        val transitionScale = animationScale(android.provider.Settings.Global.TRANSITION_ANIMATION_SCALE)
+        val animatorScale = animationScale(android.provider.Settings.Global.ANIMATOR_DURATION_SCALE)
+        check(configuration.fontScale >= 1.99f && dark)
+        check(windowScale == 0f && transitionScale == 0f && animatorScale == 0f)
+
+        stage = "native accessibility phrase page focus and backward navigation"
+        var phraseCompleted: Result<Unit>? = null
+        mainNow { activity.presentPhrase("98".repeat(32)) { phraseCompleted = it } }
+        allow(activity)
+        fun phraseOverlay() = descendants(activity.window.decorView).filterIsInstance<AndroidPhraseOverlay>().single()
+        fun phrasePage(page: Int) {
+            val range = "Words ${page * 6 + 1}–${page * 6 + 6} of 24"
+            await { descendants(phraseOverlay()).filterIsInstance<TextView>().any { it.text.toString() == range } }
+            mainNow {
+                val overlay = phraseOverlay()
+                val heading = descendants(overlay).filterIsInstance<TextView>().single {
+                    it.text.toString() == "Your recovery words"
+                }
+                val rangeView = descendants(overlay).filterIsInstance<TextView>().single {
+                    it.text.toString() == range
+                }
+                check(heading.isAccessibilityHeading && rangeView.isFocusable)
+                check(descendants(overlay).filterIsInstance<android.widget.ScrollView>().single().scrollY == 0)
+            }
+        }
+        phrasePage(0)
+        click(activity, "Next words")
+        phrasePage(1)
+        click(activity, "Next words")
+        phrasePage(2)
+        mainNow {
+            descendants(phraseOverlay()).filterIsInstance<android.widget.ScrollView>().single().scrollTo(0, 1_000)
+        }
+        click(activity, "Previous words")
+        phrasePage(1)
+        mainNow { activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
+        try {
+            capture(activity, report, "phraseAccessibilityPng")
+        } finally {
+            mainNow { activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
+        }
+        click(activity, "Next words")
+        phrasePage(2)
+        click(activity, "Next words")
+        phrasePage(3)
+        click(activity, "Done viewing")
+        await { phraseCompleted != null && descendants(activity.window.decorView).none { it is AndroidPhraseOverlay } }
+        phraseCompleted!!.getOrThrow()
+
+        stage = "native accessibility removal heading and cancellation"
+        var retirementCompleted: Result<VaultRetirementOutcome>? = null
+        mainNow { activity.presentRetirement("79".repeat(32)) { retirementCompleted = it } }
+        await { descendants(activity.window.decorView).any { it is AndroidRetirementOverlay } }
+        mainNow {
+            val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidRetirementOverlay>().single()
+            check(descendants(overlay).filterIsInstance<TextView>().single {
+                it.text.toString() == "Remove wallet from this phone"
+            }.isAccessibilityHeading)
+        }
+        capture(activity, report, "retirementAccessibilityPng")
+        click(activity, "Keep wallet")
+        await { retirementCompleted != null && descendants(activity.window.decorView).none { it is AndroidRetirementOverlay } }
+        check(retirementCompleted!!.getOrThrow() == VaultRetirementOutcome.CANCELLED)
+
+        report.putString(
+            "nativeAccessibilityEvidence",
+            JSONObject()
+                .put("schema", "seal.android-native-accessibility.v1")
+                .put("syntheticOnly", true)
+                .put("fontScale", configuration.fontScale.toDouble())
+                .put("dark", dark)
+                .put("windowAnimationScale", windowScale.toDouble())
+                .put("transitionAnimationScale", transitionScale.toDouble())
+                .put("animatorDurationScale", animatorScale.toDouble())
+                .put("recoveryModalIsolated", report.getBoolean("nativeModalSemanticsIsolated"))
+                .put("recoveryCleanupRestored", report.getBoolean("nativeModalSemanticsRestoredAfterCleanup"))
+                .put("phraseBackwardScrollReset", true)
+                .put("phraseHeadingAndRangeSemantics", true)
+                .put("retirementHeadingSemantics", true)
+                .put("retirementCancelled", true)
+                .toString(),
+        )
+    }
+
     private fun verifyPhraseNavigation(activity: E2EMainActivity, report: Bundle) {
         stage = "Flutter phrase warning and denied authentication"
         openFlutterSettings()
@@ -4184,6 +4295,9 @@ class RecoveryInstrumentation : Instrumentation() {
                 descendants(overlay).filterIsInstance<android.widget.TextView>().any { it.text.toString() == "Words ${page * 6 + 1}–${page * 6 + 6} of 24" }
             }
             mainNow {
+                check(descendants(currentOverlay()).filterIsInstance<TextView>().single {
+                    it.text.toString() == "Your recovery words"
+                }.isAccessibilityHeading)
                 val entries = descendants(currentOverlay()).map { it.createAccessibilityNodeInfo() }
                     .filter { it.contentDescription?.startsWith("Recovery word ") == true }.toList()
                 check(entries.size == 6)
@@ -4193,6 +4307,14 @@ class RecoveryInstrumentation : Instrumentation() {
                     check(info.text.toString() == if (position == 23) "art" else "abandon")
                 }
                 check(activity.window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE != 0)
+            }
+            mainNow {
+                val expected = if (page == 0) "Your recovery words" else "Words ${page * 6 + 1}–${page * 6 + 6} of 24"
+                val target = descendants(currentOverlay()).filterIsInstance<TextView>().single {
+                    it.text.toString() == expected
+                }
+                check(target.isShown && target.isImportantForAccessibility)
+                if (page > 0) check(target.isFocusable)
             }
         }
 
@@ -4218,6 +4340,12 @@ class RecoveryInstrumentation : Instrumentation() {
                         }) }
                     } finally { screen.recycle() }
                 } finally { mainNow { activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) } }
+            }
+            if (page == 2) {
+                click(activity, "Previous words")
+                assertPage(1)
+                click(activity, "Next words")
+                assertPage(2)
             }
             if (page < 3) click(activity, "Next words")
         }
@@ -4711,7 +4839,9 @@ class RecoveryInstrumentation : Instrumentation() {
                 repeat(node.childCount) { node.getChild(it)?.let { if (scroll(it)) return true } }
                 return false
             }
-            uiAutomation.rootInActiveWindow?.let { scroll(it) }
+            if (uiAutomation.rootInActiveWindow?.let { scroll(it) } != true) {
+                swipeFlutter(forward = true)
+            }
             Thread.sleep(200)
         }
         val found = labels.firstNotNullOfOrNull { flutterNode(it) }
@@ -4738,9 +4868,33 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         repeat(10) {
             val root = uiAutomation.rootInActiveWindow ?: return
-            if (!backward(root)) return
+            if (!backward(root)) swipeFlutter(forward = false)
             Thread.sleep(100)
         }
+    }
+
+    private fun swipeFlutter(forward: Boolean) {
+        val root = uiAutomation.rootInActiveWindow ?: return
+        val bounds = android.graphics.Rect().also(root::getBoundsInScreen)
+        if (bounds.isEmpty) return
+        val x = bounds.exactCenterX()
+        val upper = bounds.top + bounds.height() * 0.25f
+        val lower = bounds.top + bounds.height() * 0.75f
+        val startY = if (forward) lower else upper
+        val endY = if (forward) upper else lower
+        val downTime = SystemClock.uptimeMillis()
+        fun inject(action: Int, y: Float) {
+            val event = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action, x, y, 0)
+            event.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+            try { check(uiAutomation.injectInputEvent(event, true)) }
+            finally { event.recycle() }
+        }
+        inject(MotionEvent.ACTION_DOWN, startY)
+        repeat(5) { step ->
+            Thread.sleep(20)
+            inject(MotionEvent.ACTION_MOVE, startY + (endY - startY) * (step + 1) / 5f)
+        }
+        inject(MotionEvent.ACTION_UP, endY)
     }
 
     private fun mainNow(body: () -> Unit) {
@@ -5031,7 +5185,13 @@ class RecoveryInstrumentation : Instrumentation() {
             val output = ByteArrayOutputStream()
             bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)
             bitmap.recycle()
-            report.putString(key, Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP))
+            if (nativeAccessibilityPath) {
+                val file = java.io.File(activity.filesDir, "native-accessibility-$key.png")
+                file.writeBytes(output.toByteArray())
+                report.putString(key, file.absolutePath)
+            } else {
+                report.putString(key, Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP))
+            }
         }
     }
 

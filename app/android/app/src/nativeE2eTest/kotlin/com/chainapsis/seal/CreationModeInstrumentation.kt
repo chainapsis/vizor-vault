@@ -5,12 +5,16 @@ import android.app.Instrumentation
 import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.Base64
+import android.view.InputDevice
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button
 import android.widget.CheckBox
+import android.widget.ScrollView
 import android.widget.TextView
 import java.io.ByteArrayOutputStream
 import java.nio.file.Files
@@ -29,6 +33,7 @@ class CreationModeInstrumentation : Instrumentation() {
     private var stage = "startup"
     private var activity: E2EMainActivity? = null
     private var backupChallengePositions = emptyList<Int>()
+    private var accountQrFrameCount = 0
 
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
@@ -48,7 +53,10 @@ class CreationModeInstrumentation : Instrumentation() {
             ) as E2EMainActivity
             activity = owned
             waitForIdleSync()
-            await { owned.hasWindowFocus() }
+            await {
+                owned.hasWindowFocus() ||
+                    (phase == "relaunch" && owned.testAuth.dialog?.isShowing == true)
+            }
 
             when (phase) {
                 "create" -> runCreate(owned)
@@ -76,7 +84,7 @@ class CreationModeInstrumentation : Instrumentation() {
                     .put("phase", phase)
                     .put("syntheticOnly", true)
                     .put("pid", android.os.Process.myPid())
-                    .put("qrFrames", 2)
+                    .put("qrFrames", accountQrFrameCount)
                     .put("finalInventory", if (expectedPresent) "locked" else "empty")
                     .put("filesPresent", expectedPresent)
                     .put("creationModeLaunch", owned.creationModeLaunches.get())
@@ -100,7 +108,7 @@ class CreationModeInstrumentation : Instrumentation() {
 
     private fun runCreate(owned: E2EMainActivity) {
         stage = "create preparation"
-        awaitFlutter("Create a wallet")
+        revealFlutter("Create a wallet")
         clickFlutter("Create a wallet")
         completePreparation()
         clickFlutter(listOf("Inspect protection", "Check protection again"))
@@ -112,6 +120,7 @@ class CreationModeInstrumentation : Instrumentation() {
         repeat(4) { page ->
             val expectedTitle = "Words ${page * 6 + 1}–${page * 6 + 6} of 24"
             awaitNativeText(owned, expectedTitle)
+            assertNativeFocusTarget(owned, if (page == 0) "Write down your recovery words" else expectedTitle)
             val words = mainValue {
                 descendants(owned.window.decorView)
                     .mapNotNull { view ->
@@ -127,6 +136,23 @@ class CreationModeInstrumentation : Instrumentation() {
                 else words.dropLast(1).all { it == "abandon" } && words.last() == "art",
             )
             pageCounts.put(words.size)
+            mainNow {
+                check(descendants(owned.window.decorView).filterIsInstance<TextView>().single {
+                    it.text.toString() == "Write down your recovery words"
+                }.isAccessibilityHeading)
+            }
+            if (page == 1) {
+                click(owned, "Previous words")
+                awaitNativeText(owned, "Words 1–6 of 24")
+                assertNativeFocusTarget(owned, "Words 1–6 of 24")
+                mainNow {
+                    check(descendants(owned.window.decorView).filterIsInstance<AndroidRecoveryOverlay>()
+                        .single().let { overlay -> descendants(overlay).filterIsInstance<ScrollView>().single().scrollY == 0 })
+                }
+                click(owned, "Next words")
+                awaitNativeText(owned, expectedTitle)
+                assertNativeFocusTarget(owned, expectedTitle)
+            }
             click(owned, if (page < 3) "Next words" else "I've written all 24 words")
         }
         check(pageCounts.toString() == "[6,6,6,6]")
@@ -136,15 +162,31 @@ class CreationModeInstrumentation : Instrumentation() {
     }
 
     private fun runRelaunch(owned: E2EMainActivity) {
+        stage = "relaunch cold entry"
+        val protectedReadsBefore = E2EVaultKeys.protectedReads.get()
+        check(protectedReadsBefore == 1)
+        check(owned.testAuth.snapshot().let { events ->
+            events.length() == 1 && events.getJSONObject(0).getString("event") == "presented"
+        })
+        allow(owned)
         stage = "relaunch locked home"
-        awaitLockedHome(owned)
+        awaitLockedHome(owned, "Sign a payment")
+        check(E2EVaultKeys.protectedReads.get() == protectedReadsBefore)
+        check(owned.testAuth.snapshot().let { events ->
+            events.length() == 2 &&
+                events.getJSONObject(0).getString("event") == "presented" &&
+                events.getJSONObject(1).getString("event") == "resolved" &&
+                events.getJSONObject(1).getString("source") == "allow"
+        })
         captureAccountQr(owned)
 
         stage = "remove isolated e2e vault"
         clickFlutter("Settings")
+        clickFlutter("Security")
         clickFlutter("Remove wallet from this phone")
-        awaitFlutter("Keep access before removal")
-        clickFlutter("Remove from this phone")
+        awaitFlutter("Remove wallet")
+        revealFlutter("Keep access before removal")
+        clickFlutter("Review removal on this phone")
         await { descendants(owned.window.decorView).any { it is AndroidRetirementOverlay } }
         stage = "relaunch native removal acknowledgement"
         mainNow {
@@ -155,8 +197,8 @@ class CreationModeInstrumentation : Instrumentation() {
             check(checkBox.isChecked)
         }
         click(owned, "Remove wallet")
-        awaitFlutter("Wallet removed from this phone. Any other copies are unchanged.")
-        awaitFlutter("Create a wallet")
+        revealFlutter("Wallet removed from this phone. Any other copies are unchanged.")
+        revealFlutter("Create a wallet")
         mainNow {
             check(owned.lastInventoryState == VaultInventoryState.EMPTY)
             check(!owned.nativeVault.isBusy)
@@ -212,7 +254,7 @@ class CreationModeInstrumentation : Instrumentation() {
         stage = "$phase protect vault"
         click(owned, "Protect vault")
         allow(owned)
-        awaitLockedHome(owned)
+        awaitLockedHome(owned, "Connect your wallet app")
         mainNow {
             check(owned.lastInventoryState == VaultInventoryState.LOCKED)
             check(!owned.nativeVault.isBusy)
@@ -222,27 +264,34 @@ class CreationModeInstrumentation : Instrumentation() {
     private fun captureAccountQr(owned: E2EMainActivity) {
         stage = "$phase account QR"
         clickFlutter("Connect a wallet app")
-        awaitFlutter("Check what Vizor can see")
-        clickFlutter("I understand this shares viewing access")
+        awaitFlutterFromTop("Your wallet app gets viewing access to this account’s activity, amounts and memos. Signing keys stay on this phone. Anyone who copies this viewing key keeps the same access.")
+        awaitFlutter("Show account QR")
+        clickFlutter(if (compactConsentLayout(owned)) "Share viewing access" else "I understand this shares viewing access")
         clickFlutter("Show account QR")
         allow(owned)
-        awaitFlutter("Scan with Vizor")
+        accountQrFrameCount = awaitAccountQrFrameCount()
         clickFlutter("Pause QR")
         awaitFlutter("Play QR")
 
         mainNow { owned.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
         try {
-            repeat(2) { zeroBased ->
+            repeat(accountQrFrameCount) { zeroBased ->
                 val index = zeroBased + 1
-                val label = "Account QR frame $index of 2. Scan with Vizor."
-                if (flutterNode(label) == null) clickFlutter("Next frame")
+                val label = "Account QR frame $index of $accountQrFrameCount. Scan with your wallet app."
+                var advances = 0
+                while (flutterNode(label) == null && advances < accountQrFrameCount) {
+                    val before = currentAccountQrFrame()
+                    clickFlutter("Next frame")
+                    awaitAccountQrFrameChange(before)
+                    advances += 1
+                }
                 scrollFlutterToTop()
                 awaitFlutter(label)
                 val qrNode = checkNotNull(flutterNode(label))
                 check(qrNode.isVisibleToUser)
                 val bounds = android.graphics.Rect().also(qrNode::getBoundsInScreen)
                 check(!bounds.isEmpty && bounds.width() == bounds.height())
-                val screenshot = publicQrScreenshot(bounds, index)
+                val screenshot = publicQrScreenshot(bounds, index, accountQrFrameCount)
                 try {
                     check(screenshot.width in 1..4096 && screenshot.height in 1..4096)
                     val output = ByteArrayOutputStream()
@@ -263,17 +312,20 @@ class CreationModeInstrumentation : Instrumentation() {
         } finally {
             mainNow { owned.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
         }
-        clickFlutter("Done")
-        awaitLockedHome(owned)
+        clickFlutter("Hide account QR")
+        awaitLockedHome(owned, "Sign a payment")
     }
 
     private fun verifyRotatedAddressOwnership(owned: E2EMainActivity) {
         stage = "restore native rotated-address ownership"
         clickFlutter("Check receive address")
         awaitFlutter("Check a receiving address")
+        val authenticationBefore = owned.testAuth.snapshot().length()
+        val protectedReadsBefore = E2EVaultKeys.protectedReads.get()
         clickFlutter("Scan address")
-        allow(owned)
-        awaitFlutter("This address belongs to Account\u00a00")
+        awaitFlutterFromTop("This address belongs to Account\u00a00")
+        check(owned.testAuth.snapshot().length() == authenticationBefore)
+        check(E2EVaultKeys.protectedReads.get() == protectedReadsBefore)
         val fixture = JSONObject(
             targetContext.assets.open("native-vault/receive-qr-decoded.json").use {
                 it.readBytes().toString(Charsets.UTF_8)
@@ -281,12 +333,12 @@ class CreationModeInstrumentation : Instrumentation() {
         ).getJSONArray("cases")
         val rotated = (0 until fixture.length()).map { fixture.getJSONObject(it) }
             .single { it.getString("name") == "rotated_external" }
-        awaitFlutter(rotated.getString("address"))
+        revealFlutter(rotated.getString("address"))
         for (fact in listOf("Wallet account", "Account\u00a00", "Wallet network", "Zcash testnet", "Shielded pool", "Orchard")) {
-            awaitFlutter(fact)
+            revealFlutter(fact)
         }
         clickFlutter("Hide and return home")
-        awaitLockedHome(owned)
+        awaitLockedHome(owned, "Sign a payment")
         val captures = owned.addressCaptures.snapshot()
         check(captures.length() == 1)
         val capture = captures.getJSONObject(0)
@@ -300,8 +352,13 @@ class CreationModeInstrumentation : Instrumentation() {
     private fun awaitOverlay(owned: E2EMainActivity) =
         await { descendants(owned.window.decorView).any { it is AndroidRecoveryOverlay } }
 
-    private fun awaitLockedHome(owned: E2EMainActivity) {
-        awaitFlutter("Scan request")
+    private fun awaitLockedHome(owned: E2EMainActivity, heading: String) {
+        await {
+            descendants(owned.window.decorView).none { it is AndroidRecoveryOverlay } &&
+                !owned.nativeVault.isBusy
+        }
+        scrollFlutterToTop()
+        awaitFlutter(heading)
         mainNow { check(owned.lastInventoryState == VaultInventoryState.LOCKED && !owned.nativeVault.isBusy) }
     }
 
@@ -331,6 +388,16 @@ class CreationModeInstrumentation : Instrumentation() {
     private fun awaitNativeText(owned: E2EMainActivity, label: String) {
         await {
             descendants(owned.window.decorView).filterIsInstance<TextView>().any { it.text.toString() == label }
+        }
+    }
+
+    private fun assertNativeFocusTarget(owned: E2EMainActivity, label: String) {
+        mainNow {
+            val target = descendants(owned.window.decorView).filterIsInstance<TextView>().single {
+                it.text.toString() == label
+            }
+            check(target.isShown && target.isImportantForAccessibility)
+            if (label.startsWith("Words ")) check(target.isFocusable)
         }
     }
 
@@ -369,7 +436,7 @@ class CreationModeInstrumentation : Instrumentation() {
                 }
                 node = node.parent
             }
-            scrollForward()
+            if (!scrollForward()) swipeFlutter(forward = true)
             Thread.sleep(200)
         }
         error("Flutter action unavailable")
@@ -382,6 +449,73 @@ class CreationModeInstrumentation : Instrumentation() {
         }
         error("Flutter screen deadline exceeded: $label")
     }
+
+    private fun revealFlutter(label: String) {
+        stage = "$phase Flutter content: $label"
+        repeat(40) {
+            if (flutterNode(label)?.isVisibleToUser == true) return
+            if (!scrollForward()) swipeFlutter(forward = true)
+            Thread.sleep(150)
+        }
+        error("Flutter content deadline exceeded: $label")
+    }
+
+    private fun awaitFlutterFromTop(label: String) {
+        repeat(300) { attempt ->
+            if (flutterNode(label) != null) return
+            if (attempt % 20 == 19) scrollFlutterToTop()
+            Thread.sleep(50)
+        }
+        error("Flutter screen deadline exceeded after bounded top resets: $label")
+    }
+
+    private fun compactConsentLayout(owned: E2EMainActivity): Boolean {
+        val configuration = owned.resources.configuration
+        return configuration.screenHeightDp / configuration.fontScale < 380f
+    }
+
+    private fun awaitAccountQrFrameCount(): Int {
+        val pattern = Regex("^Account QR frame [1-6] of ([1-6])\\. Scan with your wallet app\\.$")
+        repeat(300) { attempt ->
+            fun inspect(node: AccessibilityNodeInfo): Int? {
+                sequenceOf(node.text, node.contentDescription).filterNotNull().forEach { value ->
+                    value.toString().lineSequence().forEach { line ->
+                        pattern.matchEntire(line)?.groupValues?.get(1)?.toInt()?.let { return it }
+                    }
+                }
+                repeat(node.childCount) { node.getChild(it)?.let { child -> inspect(child)?.let { return it } } }
+                return null
+            }
+            uiAutomation.rootInActiveWindow?.let(::inspect)?.let { return it }
+            if (attempt % 20 == 19) scrollFlutterToTop()
+            Thread.sleep(50)
+        }
+        error("Account QR frame count was not published within the bounded display window")
+    }
+
+    private fun currentAccountQrFrame(): Pair<Int, Int>? {
+        val pattern = Regex("^Account QR frame ([1-6]) of ([1-6])\\. Scan with your wallet app\\.$")
+        fun inspect(node: AccessibilityNodeInfo): Pair<Int, Int>? {
+            sequenceOf(node.text, node.contentDescription).filterNotNull().forEach { value ->
+                value.toString().lineSequence().forEach { line ->
+                    pattern.matchEntire(line)?.groupValues?.let { return it[1].toInt() to it[2].toInt() }
+                }
+            }
+            repeat(node.childCount) { node.getChild(it)?.let { child -> inspect(child)?.let { return it } } }
+            return null
+        }
+        return uiAutomation.rootInActiveWindow?.let(::inspect)
+    }
+
+    private fun awaitAccountQrFrameChange(before: Pair<Int, Int>?) {
+        repeat(100) {
+            val current = currentAccountQrFrame()
+            if (current != null && current != before) return
+            Thread.sleep(50)
+        }
+        error("Account QR frame did not advance after the bounded action")
+    }
+
 
     private fun scrollForward(): Boolean {
         fun scroll(node: AccessibilityNodeInfo): Boolean {
@@ -400,13 +534,38 @@ class CreationModeInstrumentation : Instrumentation() {
         }
         repeat(10) {
             val root = uiAutomation.rootInActiveWindow ?: return
-            if (!backward(root)) return
+            if (!backward(root)) swipeFlutter(forward = false)
             Thread.sleep(100)
         }
     }
 
-    private fun publicQrScreenshot(bounds: android.graphics.Rect, frame: Int): Bitmap {
-        check(frame in 1..2)
+    private fun swipeFlutter(forward: Boolean) {
+        val root = uiAutomation.rootInActiveWindow ?: return
+        val bounds = android.graphics.Rect().also(root::getBoundsInScreen)
+        if (bounds.isEmpty) return
+        val x = bounds.exactCenterX()
+        val upper = bounds.top + bounds.height() * 0.25f
+        val lower = bounds.top + bounds.height() * 0.75f
+        val startY = if (forward) lower else upper
+        val endY = if (forward) upper else lower
+        val downTime = SystemClock.uptimeMillis()
+        fun inject(action: Int, y: Float) {
+            val event = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action, x, y, 0)
+            event.source = InputDevice.SOURCE_TOUCHSCREEN
+            try { check(uiAutomation.injectInputEvent(event, true)) }
+            finally { event.recycle() }
+        }
+        inject(MotionEvent.ACTION_DOWN, startY)
+        repeat(5) { step ->
+            Thread.sleep(20)
+            inject(MotionEvent.ACTION_MOVE, startY + (endY - startY) * (step + 1) / 5f)
+        }
+        inject(MotionEvent.ACTION_UP, endY)
+    }
+
+    private fun publicQrScreenshot(bounds: android.graphics.Rect, frame: Int, total: Int): Bitmap {
+        check(total in 1..6 && frame in 1..total)
+        Thread.sleep(350)
         repeat(30) {
             val image = uiAutomation.takeScreenshot()
             if (image == null) {
@@ -414,44 +573,14 @@ class CreationModeInstrumentation : Instrumentation() {
                 return@repeat
             }
             check(image.width in 1..4096 && image.height in 1..4096)
-            if (decodePureQrCrop(image, bounds, "ur:bytes/$frame-2/")) return image
-            image.recycle()
-            Thread.sleep(100)
+            check(
+                !bounds.isEmpty && bounds.left >= 0 && bounds.top >= 0 &&
+                    bounds.right <= image.width && bounds.bottom <= image.height &&
+                    bounds.width() in 1..4096 && bounds.height() in 1..4096,
+            )
+            return image
         }
         error("Requested public account QR pixels did not reach the compositor")
-    }
-
-    private fun decodePureQrCrop(
-        image: Bitmap,
-        bounds: android.graphics.Rect,
-        expectedPrefix: String,
-    ): Boolean {
-        check(
-            !bounds.isEmpty && bounds.left >= 0 && bounds.top >= 0 &&
-                bounds.right <= image.width && bounds.bottom <= image.height &&
-                bounds.width() in 1..4096 && bounds.height() in 1..4096,
-        )
-        val crop = Bitmap.createBitmap(image, bounds.left, bounds.top, bounds.width(), bounds.height())
-        val pixels = IntArray(crop.width * crop.height)
-        return try {
-            crop.getPixels(pixels, 0, crop.width, 0, 0, crop.width, crop.height)
-            runCatching {
-                val source = com.google.zxing.RGBLuminanceSource(crop.width, crop.height, pixels)
-                val reader = com.google.zxing.qrcode.QRCodeReader()
-                try {
-                    val decoded = reader.decode(
-                        com.google.zxing.BinaryBitmap(com.google.zxing.common.HybridBinarizer(source)),
-                        mapOf(com.google.zxing.DecodeHintType.PURE_BARCODE to true),
-                    )
-                    decoded.text.length in 1..4096 && decoded.text.startsWith(expectedPrefix)
-                } finally {
-                    reader.reset()
-                }
-            }.getOrDefault(false)
-        } finally {
-            pixels.fill(0)
-            if (crop !== image) crop.recycle()
-        }
     }
 
     private fun await(predicate: () -> Boolean) {
