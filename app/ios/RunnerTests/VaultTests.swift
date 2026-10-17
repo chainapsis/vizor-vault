@@ -565,6 +565,132 @@ final class VaultTests: XCTestCase {
     onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
   }
 
+  func testRetirementAppearanceAndBusyAccessibilityFollowLiveTraitsExactlyOnce() throws {
+    var window: UIWindow!, previous: UIWindow?, presenter: UIViewController!, controller: IOSRetirementViewController!
+    var focusCount = 0
+    let presenterReady = expectation(description: "native retirement presenter attached")
+    let appeared = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      var current = false
+      self.onMain { current = controller?.presentationIsCurrent == true }
+      return current
+    }, object: nil)
+    let confirmed = expectation(description: "retirement confirmation disables controls")
+    let focused = expectation(description: "busy status focused once")
+    let duplicate = expectation(description: "busy status was not focused twice")
+    duplicate.isInverted = true
+    let dismissed = expectation(description: "retirement modal dismissed")
+    onMain {
+      let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        .first { $0.activationState == .foregroundActive }!
+      previous = scene.windows.first { $0.isKeyWindow }
+      let source = RetirementTestPresenter(); source.appeared = { presenterReady.fulfill() }; presenter = source
+      window = UIWindow(windowScene: scene); window.rootViewController = presenter; window.makeKeyAndVisible()
+    }
+    wait(for: [presenterReady], timeout: 8)
+    onMain {
+      controller = IOSRetirementViewController()
+      controller.testBusyFocus = { target in
+        focusCount += 1
+        XCTAssertEqual((target as? UILabel)?.text, "Finishing on this phone…")
+        if focusCount == 1 { focused.fulfill() } else { duplicate.fulfill() }
+      }
+      do {
+        try controller.present(from: presenter, confirm: {
+          controller.disable(); confirmed.fulfill()
+        }, cancel: { XCTFail("Current retirement presentation cannot cancel") })
+      } catch { XCTFail("Native presentation failed: \(error)") }
+    }
+    wait(for: [appeared], timeout: 8)
+    onMain {
+      let descendants = NativeRecoveryTestUI.descendants(controller.view)
+      let title = descendants.compactMap { $0 as? UILabel }
+        .first { $0.text == "Remove wallet from this phone" }
+      let acknowledgment = descendants.compactMap { $0 as? UIButton }
+        .first { $0.currentTitle == "I have a recovery copy or have verified that my funds moved" }!
+      let remove = descendants.compactMap { $0 as? UIButton }.first { $0.currentTitle == "Remove wallet" }!
+      let keep = descendants.compactMap { $0 as? UIButton }.first { $0.currentTitle == "Keep wallet" }!
+      XCTAssertTrue(title?.accessibilityTraits.contains(.header) == true)
+
+      func assertBorders(_ style: UIUserInterfaceStyle) {
+        controller.overrideUserInterfaceStyle = style
+        controller.view.setNeedsLayout(); controller.view.layoutIfNeeded()
+        XCTAssertEqual(acknowledgment.layer.borderColor,
+          IOSRecoveryStyle.secondary.resolvedColor(with: controller.traitCollection).cgColor)
+        XCTAssertEqual(remove.layer.borderColor,
+          IOSRecoveryStyle.role(0x963E49, 0xED9FA7).resolvedColor(with: controller.traitCollection).cgColor)
+      }
+      assertBorders(.light); assertBorders(.dark); assertBorders(.light)
+      acknowledgment.sendActions(for: .touchUpInside)
+      XCTAssertTrue(remove.isEnabled)
+      remove.sendActions(for: .touchUpInside)
+      XCTAssertFalse(acknowledgment.isEnabled); XCTAssertFalse(remove.isEnabled); XCTAssertFalse(keep.isEnabled)
+    }
+    wait(for: [confirmed, focused], timeout: 8)
+    onMain {
+      let status = NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? UILabel }
+        .first { $0.text == "Finishing on this phone…" }!
+      XCTAssertEqual(focusCount, 1)
+      XCTAssertTrue(status.isDescendant(of: controller.view))
+      for (style, name) in [(UIUserInterfaceStyle.light, "native-retirement-busy-light.png"),
+                            (.dark, "native-retirement-busy-dark.png")] {
+        controller.overrideUserInterfaceStyle = style
+        controller.view.setNeedsLayout(); controller.view.layoutIfNeeded()
+        let image = UIGraphicsImageRenderer(bounds: controller.view.bounds).image { _ in
+          controller.view.drawHierarchy(in: controller.view.bounds, afterScreenUpdates: true)
+        }
+        let attachment = XCTAttachment(image: image)
+        attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
+      }
+      controller.dismissVerified { result in
+        XCTAssertNil(result.failure); dismissed.fulfill()
+      }
+    }
+    wait(for: [dismissed, duplicate], timeout: 0.4)
+    onMain {
+      XCTAssertEqual(focusCount, 1)
+      window.isHidden = true; window.rootViewController = nil; previous?.makeKey()
+    }
+  }
+
+  func testRetirementDismissSuppressesPendingBusyAccessibilityPost() {
+    var window: UIWindow!, previous: UIWindow?, presenter: UIViewController!, controller: IOSRetirementViewController!
+    var focusCount = 0
+    let presenterReady = expectation(description: "native retirement presenter attached")
+    let appeared = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      var current = false
+      self.onMain { current = controller?.presentationIsCurrent == true }
+      return current
+    }, object: nil)
+    let lateFocus = expectation(description: "closed retirement did not post busy focus")
+    lateFocus.isInverted = true
+    let dismissed = expectation(description: "retirement modal dismissed before pending focus")
+    onMain {
+      let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        .first { $0.activationState == .foregroundActive }!
+      previous = scene.windows.first { $0.isKeyWindow }
+      let source = RetirementTestPresenter(); source.appeared = { presenterReady.fulfill() }; presenter = source
+      window = UIWindow(windowScene: scene); window.rootViewController = presenter; window.makeKeyAndVisible()
+    }
+    wait(for: [presenterReady], timeout: 8)
+    onMain {
+      controller = IOSRetirementViewController()
+      controller.testBusyFocus = { _ in focusCount += 1; lateFocus.fulfill() }
+      do {
+        try controller.present(from: presenter, confirm: {}, cancel: { XCTFail("Current retirement presentation cannot cancel") })
+      } catch { XCTFail("Native presentation failed: \(error)") }
+    }
+    wait(for: [appeared], timeout: 8)
+    onMain {
+      controller.disable()
+      controller.dismissVerified { result in XCTAssertNil(result.failure); dismissed.fulfill() }
+    }
+    wait(for: [dismissed, lateFocus], timeout: 0.4)
+    onMain {
+      XCTAssertEqual(focusCount, 0)
+      window.isHidden = true; window.rootViewController = nil; previous?.makeKey()
+    }
+  }
+
   func testRetirementChannelRejectsExpandedIntentAndReplaysExactTerminalAcrossBridges() {
     let registry = IOSVaultRetirementRegistry(), gate = IOSVaultStorageGate()
     let expected = SyntheticVaultExpectations(present: true), id = String(repeating: "a", count: 64)

@@ -2,6 +2,7 @@ import UIKit
 
 /// Public native final intent. No recovery words or protected read are needed.
 final class IOSRetirementViewController: UIViewController {
+  private static let destructiveBorder = IOSRecoveryStyle.role(0x963E49, 0xED9FA7)
   private let scroll = UIScrollView()
   private let column = UIStackView()
   private let acknowledgment = UIButton(type: .system)
@@ -18,7 +19,12 @@ final class IOSRetirementViewController: UIViewController {
   private var disappearanceStarted = false
   private var disappeared = false
   private var dismissalScheduled = false
+  private var busyFocusScheduled = false
   private var closeWaiters: [(Result<Void, IOSVaultFailure>) -> Void] = []
+
+  #if DEBUG
+  var testBusyFocus: ((UIView) -> Void)?
+  #endif
 
   init() {
     super.init(nibName: nil, bundle: nil)
@@ -75,7 +81,6 @@ final class IOSRetirementViewController: UIViewController {
     acknowledgment.addTarget(self, action: #selector(toggleAcknowledgment), for: .touchUpInside)
     configure(primary, title: "Remove wallet", filled: false)
     // Destructive meaning remains readable without color; Keep wallet is filled.
-    primary.layer.borderColor = IOSRecoveryStyle.role(0x963E49, 0xED9FA7).resolvedColor(with: traitCollection).cgColor
     primary.addTarget(self, action: #selector(confirmRemoval), for: .touchUpInside)
     primary.isEnabled = false; primary.alpha = 0.5
     configure(keep, title: "Keep wallet", filled: true)
@@ -83,6 +88,7 @@ final class IOSRetirementViewController: UIViewController {
     status.numberOfLines = 0; status.font = IOSRecoveryStyle.font(14, "Regular")
     status.adjustsFontForContentSizeCategory = true; status.textColor = IOSRecoveryStyle.body
     column.addArrangedSubview(status)
+    refreshBorderColors()
     for name in [UIApplication.willResignActiveNotification, UIApplication.didEnterBackgroundNotification,
                  UIApplication.userDidTakeScreenshotNotification] {
       observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
@@ -112,6 +118,11 @@ final class IOSRetirementViewController: UIViewController {
     if attachedWindow != nil, !finishing,
        attachedWindow !== view.window || attachedScene !== view.window?.windowScene { cancel?() }
   }
+  override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+    super.traitCollectionDidChange(previousTraitCollection)
+    guard previousTraitCollection?.userInterfaceStyle != traitCollection.userInterfaceStyle else { return }
+    refreshBorderColors()
+  }
   override func viewWillDisappear(_ animated: Bool) {
     disappearanceStarted = true
     if !finishing { cancel?() }
@@ -134,10 +145,12 @@ final class IOSRetirementViewController: UIViewController {
 
   func disable() {
     precondition(Thread.isMainThread)
+    guard !disabled else { return }
     disabled = true
     acknowledgment.isEnabled = false; primary.isEnabled = false; primary.alpha = 0.5; keep.isEnabled = false
     confirm = nil; cancel = nil
     status.text = "Finishing on this phone…"
+    postBusyFocus()
   }
   func dismissVerified(completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
     precondition(Thread.isMainThread)
@@ -183,7 +196,27 @@ final class IOSRetirementViewController: UIViewController {
     let label = UILabel(); label.text = text; label.numberOfLines = 0
     label.font = IOSRecoveryStyle.font(size, weight); label.adjustsFontForContentSizeCategory = true
     label.textColor = size == 28 ? IOSRecoveryStyle.heading : IOSRecoveryStyle.body
+    if size == 28 { label.accessibilityTraits.insert(.header) }
     column.addArrangedSubview(label)
+  }
+  private func refreshBorderColors() {
+    guard isViewLoaded else { return }
+    acknowledgment.layer.borderColor = IOSRecoveryStyle.secondary.resolvedColor(with: traitCollection).cgColor
+    primary.layer.borderColor = Self.destructiveBorder.resolvedColor(with: traitCollection).cgColor
+  }
+  private func postBusyFocus() {
+    guard !busyFocusScheduled else { return }
+    busyFocusScheduled = true
+    DispatchQueue.main.async { [weak self] in
+      guard let self, self.disabled, !self.finishing, !self.disappearanceStarted, !self.disappeared,
+            self.viewIfLoaded?.window != nil, self.status.isDescendant(of: self.view),
+            self.status.text == "Finishing on this phone…"
+      else { return }
+      #if DEBUG
+      if let testBusyFocus = self.testBusyFocus { testBusyFocus(self.status); return }
+      #endif
+      UIAccessibility.post(notification: .layoutChanged, argument: self.status)
+    }
   }
   private func configure(_ button: UIButton, title: String, filled: Bool) {
     button.setTitle(title, for: .normal)
