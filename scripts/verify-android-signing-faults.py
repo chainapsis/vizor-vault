@@ -24,6 +24,9 @@ OWNED_AVD = "vizor_offline_basic_01a12dcd_20261017"
 SIGNER_NETWORK = "testnet"
 CAMERA_PERMISSION = "android.permission.CAMERA"
 RESTORABLE_CAMERA_FLAGS = ("user-set", "user-fixed")
+SYSTEM_DERIVED_CAMERA_FLAGS = (
+    "user-sensitive-when-granted", "user-sensitive-when-denied",
+)
 CASE_ORDER = [
     "camera_permission_denied",
     "review_auth_denied",
@@ -474,37 +477,104 @@ def _manifest_sha256(manifest):
     ).encode()).hexdigest()
 
 
-def _parse_camera_flags(raw):
-    match = re.fullmatch(r"\s*Permission flags:\s*\[(.*?)\]\s*", raw, re.DOTALL)
+def _parse_camera_permission_state(raw):
+    lines = raw.splitlines()
+    package_headers = []
+    for index, line in enumerate(lines):
+        match = re.fullmatch(r"(\s*)Package \[([^]]+)] \([^)]+\):\s*", line)
+        if match is not None:
+            package_headers.append((index, len(match.group(1)), match.group(2)))
+    if len(package_headers) != 1 or package_headers[0][2] != PACKAGE:
+        raise RuntimeError("Could not identify exactly one E2E package block")
+
+    package_start, package_indent, _ = package_headers[0]
+    package_end = len(lines)
+    for index in range(package_start + 1, len(lines)):
+        line = lines[index]
+        if line.strip() and len(line) - len(line.lstrip()) <= package_indent:
+            package_end = index
+            break
+    package_lines = lines[package_start + 1:package_end]
+
+    user_headers = []
+    for index, line in enumerate(package_lines):
+        match = re.fullmatch(r"(\s*)User (\d+):(?:\s+.*)?", line)
+        if match is not None:
+            user_headers.append((index, len(match.group(1)), int(match.group(2))))
+    if len(user_headers) != 1 or user_headers[0][2] != 0:
+        raise RuntimeError("Could not identify exactly one User 0 package state")
+
+    user_start, user_indent, _ = user_headers[0]
+    user_end = len(package_lines)
+    for index in range(user_start + 1, len(package_lines)):
+        line = package_lines[index]
+        if line.strip() and len(line) - len(line.lstrip()) <= user_indent:
+            user_end = index
+            break
+    user_lines = package_lines[user_start + 1:user_end]
+
+    runtime_headers = [
+        (index, len(line) - len(line.lstrip()))
+        for index, line in enumerate(user_lines)
+        if re.fullmatch(r"\s*runtime permissions:\s*", line)
+    ]
+    if len(runtime_headers) != 1:
+        raise RuntimeError("Could not identify exactly one runtime permission block")
+    runtime_start, runtime_indent = runtime_headers[0]
+    runtime_end = len(user_lines)
+    for index in range(runtime_start + 1, len(user_lines)):
+        line = user_lines[index]
+        if line.strip() and len(line) - len(line.lstrip()) <= runtime_indent:
+            runtime_end = index
+            break
+
+    camera_lines = [
+        (index, line) for index, line in enumerate(user_lines)
+        if f"{CAMERA_PERMISSION}:" in line
+    ]
+    if len(camera_lines) != 1:
+        raise RuntimeError("Could not identify exactly one CAMERA permission row")
+    camera_index, camera_line = camera_lines[0]
+    if not runtime_start < camera_index < runtime_end:
+        raise RuntimeError("CAMERA permission row is outside runtime permissions")
+    match = re.fullmatch(
+        rf"\s*{re.escape(CAMERA_PERMISSION)}:\s*"
+        r"granted=(true|false),\s*flags=\[\s*(.*?)\s*]\s*",
+        camera_line,
+    )
     if match is None:
-        raise RuntimeError("Could not read pre-existing CAMERA permission flags")
-    body = match.group(1).strip()
-    tokens = set()
-    if body:
-        tokens = {
+        raise RuntimeError("Could not parse CAMERA permission row")
+
+    tokens = []
+    if match.group(2):
+        tokens = [
             item.strip().lower().replace("_", "-")
-            for item in body.split("|") if item.strip()
-        }
-    unsupported = tokens - set(RESTORABLE_CAMERA_FLAGS)
+            for item in match.group(2).split("|")
+        ]
+    if any(not token for token in tokens) or len(tokens) != len(set(tokens)):
+        raise RuntimeError("Pre-existing CAMERA permission has malformed flags")
+    known_flags = set(RESTORABLE_CAMERA_FLAGS + SYSTEM_DERIVED_CAMERA_FLAGS)
+    unsupported = set(tokens) - known_flags
     if unsupported:
         raise RuntimeError(
             f"Pre-existing CAMERA permission has unsupported flags: {sorted(unsupported)}"
         )
-    return {flag: flag in tokens for flag in RESTORABLE_CAMERA_FLAGS}
+    return {
+        "granted": match.group(1) == "true",
+        "restorableFlags": {
+            flag: flag in tokens for flag in RESTORABLE_CAMERA_FLAGS
+        },
+        "systemDerivedFlags": {
+            flag: flag in tokens for flag in SYSTEM_DERIVED_CAMERA_FLAGS
+        },
+    }
 
 
 def _camera_permission_state(target):
-    status = run_optional(target + [
-        "shell", "pm", "check-permission", CAMERA_PERMISSION, PACKAGE,
-    ]).stdout.strip().lower()
-    if status not in {"granted", "denied"}:
-        raise RuntimeError("Could not read pre-existing CAMERA permission grant")
-    flags = run_optional(target + [
-        "shell", "pm", "get-permission-flags", PACKAGE, CAMERA_PERMISSION,
-    ])
-    if flags.returncode:
-        raise RuntimeError("Could not read pre-existing CAMERA permission flags")
-    return {"granted": status == "granted", "flags": _parse_camera_flags(flags.stdout)}
+    result = run_optional(target + ["shell", "dumpsys", "package", PACKAGE])
+    if result.returncode:
+        raise RuntimeError("Could not read pre-existing CAMERA permission state")
+    return _parse_camera_permission_state(result.stdout)
 
 
 def preserve_existing(target, output):
@@ -573,7 +643,8 @@ def restore_existing(target, preserved):
             CAMERA_PERMISSION, *RESTORABLE_CAMERA_FLAGS,
         ])
         selected = [
-            flag for flag in RESTORABLE_CAMERA_FLAGS if permission["flags"][flag]
+            flag for flag in RESTORABLE_CAMERA_FLAGS
+            if permission["restorableFlags"][flag]
         ]
         if selected:
             run(target + [

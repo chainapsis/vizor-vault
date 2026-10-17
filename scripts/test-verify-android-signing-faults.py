@@ -336,13 +336,93 @@ class AndroidSigningFaultVerifierTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "unsupported entry"):
                 MODULE._archive_manifest(archive)
 
-    def test_camera_permission_snapshot_rejects_unrestorable_flags(self):
-        self.assertEqual(
-            MODULE._parse_camera_flags("Permission flags: [ USER_SET|USER_FIXED ]\n"),
-            {"user-set": True, "user-fixed": True},
-        )
-        with self.assertRaisesRegex(RuntimeError, "unsupported flags"):
-            MODULE._parse_camera_flags("Permission flags: [ USER_SET|ONE_TIME ]\n")
+    def test_camera_permission_snapshot_parses_api_36_dumpsys_state(self):
+        raw = """Packages:
+  Package [com.chainapsis.seal.e2e] (19f6fb4):
+    userId=10218
+    User 0: ceDataInode=17255 installed=true hidden=false suspended=false
+      gids=[3002, 3003]
+      runtime permissions:
+        android.permission.CAMERA: granted=true, flags=[ USER_SET|USER_SENSITIVE_WHEN_GRANTED|USER_SENSITIVE_WHEN_DENIED]
+Dexopt state:
+"""
+        self.assertEqual(MODULE._parse_camera_permission_state(raw), {
+            "granted": True,
+            "restorableFlags": {"user-set": True, "user-fixed": False},
+            "systemDerivedFlags": {
+                "user-sensitive-when-granted": True,
+                "user-sensitive-when-denied": True,
+            },
+        })
+
+    def test_camera_permission_snapshot_rejects_ambiguous_or_unknown_state(self):
+        raw = """Packages:
+  Package [com.chainapsis.seal.e2e] (19f6fb4):
+    User 0: installed=true
+      runtime permissions:
+        android.permission.CAMERA: granted=true, flags=[ USER_SENSITIVE_WHEN_GRANTED|USER_SENSITIVE_WHEN_DENIED]
+"""
+        mutations = {
+            "unsupported flags": raw.replace(
+                "USER_SENSITIVE_WHEN_DENIED", "USER_SENSITIVE_WHEN_DENIED|ONE_TIME",
+            ),
+            "exactly one CAMERA": raw.replace(
+                "        android.permission.CAMERA:",
+                "        android.permission.CAMERA: granted=false, flags=[ ]\n"
+                "        android.permission.CAMERA:",
+            ),
+            "exactly one User 0": raw + "    User 1: installed=true\n",
+            "exactly one E2E package": raw + (
+                "  Package [com.chainapsis.seal.e2e] (duplicate):\n"
+                "    User 0: installed=true\n"
+            ),
+        }
+        for error, value in mutations.items():
+            with self.subTest(error=error), self.assertRaisesRegex(RuntimeError, error):
+                MODULE._parse_camera_permission_state(value)
+
+    def test_camera_permission_snapshot_uses_one_dumpsys_query(self):
+        raw = """Packages:
+  Package [com.chainapsis.seal.e2e] (19f6fb4):
+    User 0: installed=true
+      runtime permissions:
+        android.permission.CAMERA: granted=false, flags=[ USER_FIXED]
+"""
+        result = mock.Mock(returncode=0, stdout=raw)
+        with mock.patch.object(MODULE, "run_optional", return_value=result) as run_optional:
+            state = MODULE._camera_permission_state(["adb", "-s", "serial"])
+        self.assertFalse(state["granted"])
+        run_optional.assert_called_once_with([
+            "adb", "-s", "serial", "shell", "dumpsys", "package", MODULE.PACKAGE,
+        ])
+
+    def test_restore_writes_only_restorable_permission_flags(self):
+        preserved = {
+            "packages": [{
+                "package": MODULE.PACKAGE,
+                "path": "scripts/test-verify-android-signing-faults.py",
+            }],
+            "appData": None,
+            "cameraPermission": {
+                "granted": True,
+                "restorableFlags": {"user-set": True, "user-fixed": False},
+                "systemDerivedFlags": {
+                    "user-sensitive-when-granted": True,
+                    "user-sensitive-when-denied": True,
+                },
+            },
+        }
+        with mock.patch.object(MODULE, "run") as run, \
+                mock.patch.object(MODULE, "run_optional"):
+            MODULE.restore_existing(["adb"], preserved)
+        commands = [call.args[0] for call in run.call_args_list]
+        self.assertIn([
+            "adb", "shell", "pm", "set-permission-flags", MODULE.PACKAGE,
+            MODULE.CAMERA_PERMISSION, "user-set",
+        ], commands)
+        flattened = [item for command in commands for item in command]
+        self.assertNotIn("user-sensitive-when-granted", flattened)
+        self.assertNotIn("user-sensitive-when-denied", flattened)
 
     def test_verify_restored_state_compares_apks_data_and_permission(self):
         original_manifest = {
@@ -372,7 +452,11 @@ class AndroidSigningFaultVerifierTest(unittest.TestCase):
                 },
                 "cameraPermission": {
                     "granted": False,
-                    "flags": {"user-set": True, "user-fixed": False},
+                    "restorableFlags": {"user-set": True, "user-fixed": False},
+                    "systemDerivedFlags": {
+                        "user-sensitive-when-granted": True,
+                        "user-sensitive-when-denied": True,
+                    },
                 },
             }
 
@@ -393,7 +477,11 @@ class AndroidSigningFaultVerifierTest(unittest.TestCase):
             changed = dict(preserved)
             changed["cameraPermission"] = {
                 "granted": True,
-                "flags": {"user-set": True, "user-fixed": False},
+                "restorableFlags": {"user-set": True, "user-fixed": False},
+                "systemDerivedFlags": {
+                    "user-sensitive-when-granted": True,
+                    "user-sensitive-when-denied": True,
+                },
             }
             with mock.patch.object(MODULE, "collect_package_state", return_value=[{
                     "package": MODULE.PACKAGE, "installed": True, "sha256": "a" * 64,
