@@ -4,6 +4,37 @@ This specification defines observable acceptance requirements for the Android/iO
 
 ## Current capability and evidence
 
+### Android signing-fault application checkpoint, 2026-10-17 UTC
+
+At Vault `6e35c453c703600a4938752c41d44d46377a806a`, the excluded Testnet
+application lane passes nine cases on an owned API-36 arm64 emulator: real
+system camera-permission denial, review and signing authentication denial,
+background retirement during held native signing completion, actual expiry,
+missing and corrupt synthetic custody at signing, response-render rejection,
+and reuse of the consumed native signing lease. Independent review matches
+both raw instrumentation results to every case, the exact source, fresh build,
+installed APK bytes and fixed public fixture package.
+
+The background case observes the actual Activity stop before returning. The
+held native worker keeps its owner retiring and custody busy until release;
+its late result is discarded. A saved retired authentication callback cannot
+change the replacement review. The expiry case retains the real 120-second
+budget and releases after 120,253 ms. Missing and corrupt protected data reach
+their typed storage-blocked screens. Native response conversion rejects the
+altered result; a second finish with the same consumed lease returns status 6
+and no response bytes while the first response can still display and close.
+Every case ends without request/camera owners, retained response or frames,
+busy custody or a cleanup fault.
+
+Earlier failed executions remain failed records: the final corrections observe
+a complete background transition and expect the actual typed storage screens.
+The run restores the prior APKs, complete app-data manifest and camera grant
+and permission flags; a separate Root comparison verifies that restoration.
+Key custody and key-access authentication are synthetic, and decoded QR input
+is injected. This does not establish real key invalidation, hardware custody,
+OS key-access enforcement, physical camera exchange or a complete paired-app
+fault matrix. Physical and distribution acceptance remain open.
+
 ### iOS request-intake application checkpoint, 2026-10-17 UTC
 
 At Vault `fd1df875203da7d1b59bd36cabca2b4de5079c00`, the excluded Testnet
