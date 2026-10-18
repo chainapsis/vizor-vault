@@ -622,14 +622,14 @@ fn validate_aggregate_resources(
 fn validate_independence(items: &[ValidatedSpendV2]) -> Result<(), IndependentSpendBundleError> {
     let mut spends = BTreeSet::new();
     for item in items {
-        for input in &item.dependency_metadata().required_inputs {
+        for input in item.dependency_metadata().required_inputs {
             if !spends.insert((pool_index(input.pool), input.nullifier)) {
                 return Err(IndependentSpendBundleError::ConflictingSpend);
             }
         }
     }
     for (input_member, item) in items.iter().enumerate() {
-        for input in &item.dependency_metadata().required_inputs {
+        for input in item.dependency_metadata().required_inputs {
             if items.iter().enumerate().any(|(output_member, candidate)| {
                 output_member != input_member
                     && candidate

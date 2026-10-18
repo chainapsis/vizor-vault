@@ -29,8 +29,12 @@ use zcash_protocol::{
 };
 
 use crate::transparent_inputs::{
-    ReviewedTransparentInput, TransparentAccountContext, TransparentOutputClassification,
-    classify_transparent_outputs, sign_transparent_inputs, validate_transparent_inputs,
+    ReviewedTransparentInput, ReviewedTransparentOutput, TransparentAccountContext,
+    TransparentOutputClassification, classify_transparent_outputs, sign_transparent_inputs,
+    validate_transparent_inputs,
+};
+use crate::verified_facts::{
+    VerifiedShieldedInputFactV2, VerifiedShieldedOutputFactV2, VerifiedSpendFactsV2,
 };
 use crate::{
     AccountContext, MemoKind, ReviewNetwork, bounded, classify_memo, coin_type, custom,
@@ -362,26 +366,14 @@ pub struct ValidatedSpendV2 {
     account: AccountContext,
     transparent_context: Option<TransparentAccountContext>,
     review: SpendReviewV2,
-    dependency_metadata: SpendDependencyMetadataV2,
+    verified_facts: VerifiedSpendFactsV2,
+    dependency_review_items: usize,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct RequiredInputDependencyV2 {
-    pub(crate) pool: ReviewPoolV2,
-    pub(crate) nullifier: [u8; 32],
-    pub(crate) note_commitment: [u8; 32],
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct VerifiedOutputDependencyV2 {
-    pub(crate) pool: ReviewPoolV2,
-    pub(crate) note_commitment: [u8; 32],
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct SpendDependencyMetadataV2 {
-    pub(crate) required_inputs: Vec<RequiredInputDependencyV2>,
-    pub(crate) verified_outputs: Vec<VerifiedOutputDependencyV2>,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SpendDependencyMetadataV2<'a> {
+    pub(crate) required_inputs: &'a [VerifiedShieldedInputFactV2],
+    pub(crate) verified_outputs: &'a [VerifiedShieldedOutputFactV2],
     pub(crate) review_items: usize,
 }
 
@@ -512,11 +504,18 @@ impl ValidatedSpendV2 {
     pub fn required_signatures(&self) -> &[SignatureLocationV2] {
         &self.review.required_signatures
     }
+    pub fn verified_facts(&self) -> &VerifiedSpendFactsV2 {
+        &self.verified_facts
+    }
     pub(crate) fn canonical_review_bytes(&self) -> Result<Vec<u8>, SpendError> {
         encode_review_cbor(&self.review)
     }
-    pub(crate) fn dependency_metadata(&self) -> &SpendDependencyMetadataV2 {
-        &self.dependency_metadata
+    pub(crate) fn dependency_metadata(&self) -> SpendDependencyMetadataV2<'_> {
+        SpendDependencyMetadataV2 {
+            required_inputs: self.verified_facts.shielded_inputs(),
+            verified_outputs: self.verified_facts.shielded_outputs(),
+            review_items: self.dependency_review_items,
+        }
     }
     #[cfg(all(test, feature = "native-vault"))]
     pub(crate) fn invalidate_review_hash_for_test(&mut self) {
@@ -575,8 +574,13 @@ struct PoolAnalysis {
     input_zat: u64,
     output_zat: u64,
     action_count: usize,
-    required_input_dependencies: Vec<RequiredInputDependencyV2>,
-    verified_output_dependencies: Vec<VerifiedOutputDependencyV2>,
+    required_input_dependencies: Vec<VerifiedShieldedInputFactV2>,
+    verified_output_dependencies: Vec<VerifiedShieldedOutputFactV2>,
+}
+
+struct TransparentOutputAnalysis {
+    review: Vec<SpendOutputV2>,
+    facts: Vec<ReviewedTransparentOutput>,
 }
 
 trait SpendRequestView {
@@ -723,7 +727,7 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
     )?;
     let pczt = ironwood.pczt;
 
-    let transparent_outputs =
+    let transparent_output_analysis =
         analyze_transparent_outputs(policy.network, &pczt, transparent_context)?;
     let transparent_actions = transparent_logical_actions(&pczt)?;
     let total_actions = orchard
@@ -761,7 +765,7 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
     }
     let mut outputs = orchard.outputs;
     outputs.extend(ironwood.outputs);
-    outputs.extend(transparent_outputs);
+    outputs.extend(transparent_output_analysis.review);
     let mut required = orchard.required;
     required.extend(ironwood.required);
     required.extend(transparent_inputs.iter().map(|input| SignatureLocationV2 {
@@ -890,6 +894,15 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
     stabilize_review_size(&mut review, policy.max_review_cbor_bytes)?;
     let review_hash = ReviewHash::new(hash_review(&review)?);
 
+    let verified_facts = VerifiedSpendFactsV2 {
+        effect_hash,
+        shielded_sighash: sighash,
+        shielded_inputs: dependency_inputs,
+        shielded_outputs: dependency_outputs,
+        transparent_inputs: review.transparent_inputs.clone(),
+        transparent_outputs: transparent_output_analysis.facts,
+    };
+
     Ok(ValidatedSpendV2 {
         exact_pczt: request.pczt().to_vec(),
         policy,
@@ -900,11 +913,8 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
         account: account.clone(),
         transparent_context: transparent_context.cloned(),
         review,
-        dependency_metadata: SpendDependencyMetadataV2 {
-            required_inputs: dependency_inputs,
-            verified_outputs: dependency_outputs,
-            review_items,
-        },
+        verified_facts,
+        dependency_review_items: review_items,
     })
 }
 
@@ -1341,10 +1351,7 @@ fn analyze_pool(
                     .output()
                     .verify_note_commitment(action.spend())
                     .map_err(pczt_verify("note commitment", index))?;
-                verified_output_dependencies.push(VerifiedOutputDependencyV2 {
-                    pool,
-                    note_commitment: action.output().cmx().to_bytes(),
-                });
+                let output_commitment = action.output().cmx().to_bytes();
                 let spend_value = action
                     .spend()
                     .value()
@@ -1419,8 +1426,11 @@ fn analyze_pool(
                     )
                     .into_option()
                     .ok_or_else(|| custom(format!("action {index}: invalid spend note")))?;
-                    required_input_dependencies.push(RequiredInputDependencyV2 {
+                    required_input_dependencies.push(VerifiedShieldedInputFactV2 {
                         pool,
+                        action_index: index as u32,
+                        value_zat: spend_value,
+                        recipient: recipient.to_raw_address_bytes(),
                         nullifier: action.spend().nullifier().to_bytes(),
                         note_commitment: ExtractedNoteCommitment::from(note.commitment())
                             .to_bytes(),
@@ -1438,6 +1448,14 @@ fn analyze_pool(
                 }
 
                 if output_value == 0 {
+                    verified_output_dependencies.push(VerifiedShieldedOutputFactV2 {
+                        pool,
+                        action_index: index as u32,
+                        value_zat: 0,
+                        receiver: None,
+                        role: None,
+                        note_commitment: output_commitment,
+                    });
                     continue;
                 }
                 let recipient = action
@@ -1475,6 +1493,15 @@ fn analyze_pool(
                     MemoKind::Text => SpendMemoKindV2::Text,
                     MemoKind::Arbitrary => SpendMemoKindV2::Arbitrary,
                 };
+                let receiver = recipient.to_raw_address_bytes();
+                verified_output_dependencies.push(VerifiedShieldedOutputFactV2 {
+                    pool,
+                    action_index: index as u32,
+                    value_zat: output_value,
+                    receiver: Some(receiver),
+                    role: Some(role),
+                    note_commitment: output_commitment,
+                });
                 outputs.push(SpendOutputV2 {
                     pool,
                     action_index: index as u32,
@@ -1485,7 +1512,7 @@ fn analyze_pool(
                     // action pool remains independently visible in `pool`.
                     receiver_kind: ReceiverKindV2::Orchard,
                     address,
-                    receiver: recipient.to_raw_address_bytes().to_vec(),
+                    receiver: receiver.to_vec(),
                     amount_zat: output_value,
                     memo: Some(memo.to_vec()),
                     memo_kind,
@@ -1532,8 +1559,9 @@ fn analyze_transparent_outputs(
     network: NetworkId,
     pczt: &Pczt,
     context: Option<&TransparentAccountContext>,
-) -> Result<Vec<SpendOutputV2>, SpendError> {
+) -> Result<TransparentOutputAnalysis, SpendError> {
     let mut result = Vec::new();
+    let mut facts = Vec::new();
     let classifications = context
         .map(|context| {
             classify_transparent_outputs(network, pczt, context, PROVISIONAL_MAX_REVIEW_ITEMS)
@@ -1619,6 +1647,23 @@ fn analyze_transparent_outputs(
                         "output {index}: address/script mismatch"
                     )));
                 }
+                let value_zat = u64::from(*output.value());
+                ensure_money(value_zat).map_err(|_| {
+                    pczt::roles::verifier::TransparentError::Custom(format!(
+                        "output {index}: value exceeds MAX_MONEY"
+                    ))
+                })?;
+                facts.push(
+                    classifications
+                        .as_ref()
+                        .map(|items| items[index].clone())
+                        .unwrap_or_else(|| ReviewedTransparentOutput {
+                            action_index: index as u32,
+                            value_zat,
+                            script_pubkey: output.script_pubkey().to_bytes(),
+                            classification: TransparentOutputClassification::External,
+                        }),
+                );
                 result.push(SpendOutputV2 {
                     pool: ReviewPoolV2::Transparent,
                     action_index: index as u32,
@@ -1627,15 +1672,7 @@ fn analyze_transparent_outputs(
                     receiver_kind: ReceiverKindV2::Transparent,
                     address: address.clone(),
                     receiver: output.script_pubkey().to_bytes(),
-                    amount_zat: {
-                        let value = u64::from(*output.value());
-                        ensure_money(value).map_err(|_| {
-                            pczt::roles::verifier::TransparentError::Custom(format!(
-                                "output {index}: value exceeds MAX_MONEY"
-                            ))
-                        })?;
-                        value
-                    },
+                    amount_zat: value_zat,
                     memo: None,
                     memo_kind: SpendMemoKindV2::None,
                 });
@@ -1643,7 +1680,10 @@ fn analyze_transparent_outputs(
             Ok(())
         })
         .map_err(|e| SpendError::InvalidAddress(format!("{e:?}")))?;
-    Ok(result)
+    Ok(TransparentOutputAnalysis {
+        review: result,
+        facts,
+    })
 }
 
 fn classify_address_kind(network: NetworkId, address: &str) -> Result<AddressKindV2, &'static str> {
@@ -2480,6 +2520,86 @@ mod tests {
         assert!(padded.review.inputs.iter().any(|input| {
             input.value_zat == 0 && input.authorization == InputAuthorizationV2::PreauthorizedDummy
         }));
+    }
+
+    #[test]
+    fn captures_verified_shielded_fact_associations_without_padding_edges() {
+        let ordinary = fixture("ordinary-positive-change");
+        let facts = ordinary.verified_facts();
+        assert_eq!(facts.effect_hash, *ordinary.effect_hash());
+        assert_eq!(facts.shielded_sighash, *ordinary.shielded_sighash());
+
+        for fact in &facts.shielded_inputs {
+            let reviewed = ordinary
+                .review()
+                .inputs
+                .iter()
+                .find(|input| {
+                    input.pool == fact.pool
+                        && input.action_index == fact.action_index
+                        && input.authorization == InputAuthorizationV2::Required
+                })
+                .expect("every input fact is tied to one required reviewed input");
+            assert_eq!(fact.value_zat, reviewed.value_zat);
+            assert_eq!(fact.nullifier, reviewed.nullifier);
+            assert_ne!(fact.recipient, [0; 43]);
+            assert_ne!(fact.note_commitment, [0; 32]);
+        }
+
+        for output in ordinary
+            .review()
+            .outputs
+            .iter()
+            .filter(|output| output.pool != ReviewPoolV2::Transparent)
+        {
+            let fact = facts
+                .shielded_outputs
+                .iter()
+                .find(|fact| fact.pool == output.pool && fact.action_index == output.action_index)
+                .expect("every positive reviewed output retains its verified commitment");
+            assert_eq!(fact.value_zat, output.amount_zat);
+            assert_eq!(fact.receiver.as_ref().unwrap().as_slice(), output.receiver);
+            assert_eq!(fact.role, Some(output.role));
+            assert_ne!(fact.note_commitment, [0; 32]);
+        }
+
+        let padded = fixture("v6-both-input-pools");
+        let padding_outputs = padded
+            .verified_facts()
+            .shielded_outputs
+            .iter()
+            .filter(|output| output.value_zat == 0)
+            .collect::<Vec<_>>();
+        assert!(!padding_outputs.is_empty());
+        assert!(
+            padding_outputs
+                .iter()
+                .all(|output| output.receiver.is_none() && output.role.is_none())
+        );
+        assert!(padded.review().inputs.iter().any(|input| {
+            input.authorization == InputAuthorizationV2::PreauthorizedDummy
+                && !padded
+                    .verified_facts()
+                    .shielded_inputs
+                    .iter()
+                    .any(|fact| fact.pool == input.pool && fact.action_index == input.action_index)
+        }));
+
+        let owned_zero = fixture("preparation-consolidation-0");
+        assert!(
+            owned_zero
+                .verified_facts()
+                .shielded_inputs
+                .iter()
+                .any(|fact| {
+                    fact.value_zat == 0
+                        && owned_zero.review().inputs.iter().any(|input| {
+                            input.pool == fact.pool
+                                && input.action_index == fact.action_index
+                                && input.authorization == InputAuthorizationV2::Required
+                        })
+                })
+        );
     }
 
     #[test]

@@ -12,6 +12,7 @@ pub mod multiple_recipient;
 pub mod spend_v2;
 pub mod transparent_inputs;
 pub mod transparent_operation;
+pub mod verified_facts;
 
 #[cfg(test)]
 mod operation_candidate;

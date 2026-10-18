@@ -563,6 +563,7 @@ pub enum OperationError {
 mod tests {
     use super::*;
     use crate::spend_v2::SpendError;
+    use crate::transparent_inputs::TransparentOutputClassification;
     use seal_protocol::{
         AccountCapabilities, AccountExport, AccountPairingEnvelopeV1, OperationEdge,
         OperationTransaction, RequestId,
@@ -668,6 +669,23 @@ mod tests {
         assert_eq!(validated.review.total_fee_zat, 10_000);
         assert_eq!(validated.review.total_debit_zat, 85_000);
         assert_eq!(validated.members[0].review().schema_version, 3);
+        let facts = validated.members[0].verified_facts();
+        assert_eq!(facts.effect_hash, *validated.members[0].effect_hash());
+        assert_eq!(facts.transparent_inputs.len(), 1);
+        assert_eq!(facts.transparent_outputs.len(), 1);
+        let input = &facts.transparent_inputs[0];
+        assert_eq!(input.action_index, 0);
+        assert_eq!(input.value_zat, 85_000);
+        assert_ne!(input.pubkey, [0; 33]);
+        assert_ne!(input.sighash, [0; 32]);
+        let output = &facts.transparent_outputs[0];
+        assert_eq!(output.action_index, 0);
+        assert_eq!(output.value_zat, 75_000);
+        assert!(!output.script_pubkey.is_empty());
+        assert_eq!(
+            output.classification,
+            TransparentOutputClassification::External
+        );
     }
 
     #[test]
@@ -708,12 +726,23 @@ mod tests {
     #[test]
     fn binds_actual_parent_child_effects_without_parent_ownership_metadata() {
         let (context, request) = fixture(true);
+        let parent_pczt = Pczt::parse(request.transactions[0].pczt()).unwrap();
+        let parent_effects = parent_pczt.into_effects().unwrap();
+        let parent_txid = to_txid(
+            parent_effects.version(),
+            parent_effects.consensus_branch_id(),
+            &parent_effects.digest(TxIdDigester),
+        );
         let validated = validate_transparent_operation(
             SpendPolicyV2::provisional(request.network),
             &request,
             &context,
         )
         .unwrap();
+        assert_eq!(
+            validated.members[0].verified_facts().effect_hash(),
+            parent_txid.as_ref()
+        );
         assert_eq!(
             validated.review.presentation_kind,
             PresentationKind::LinkedPayment
