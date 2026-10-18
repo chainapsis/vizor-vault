@@ -2220,10 +2220,17 @@ mod tests {
         nonfinal_first_round, retained_round_fixture,
     };
     use seal_protocol::{
-        RequestId, SigningRequest,
-        logical_manifest::{LogicalManifestRound, LogicalSigningManifest},
+        PoolId, RequestId, ReviewHash, SigningRequest,
+        logical_manifest::{
+            LogicalManifestChild, LogicalManifestEdge, LogicalManifestRound, LogicalOperationId,
+            LogicalSigningManifest,
+        },
         signing_round::SigningRoundRequestChild,
     };
+    use seal_test_host::linked_tex_fixture::{
+        OwnedLinkedFixtureBuild, build_owned_linked_fixture_for_seed_and_network,
+    };
+    use sha2::{Digest, Sha256};
 
     fn limits() -> NativeSigningRoundLimits {
         NativeSigningRoundLimits::new(64, 4096, 64, 8 * 1024 * 1024, 8 * 1024 * 1024, 64).unwrap()
@@ -2245,6 +2252,111 @@ mod tests {
         account: AccountCommitment,
         manifest_digest: LogicalManifestDigest,
         later: [SigningRequest; 2],
+    }
+
+    struct OwnedDependentRounds {
+        round_zero: SigningRoundRequest,
+        operation_id: LogicalOperationId,
+        network: NetworkId,
+        account: AccountCommitment,
+        manifest_digest: LogicalManifestDigest,
+        funding: SigningRequest,
+        child: SigningRequest,
+        fixture: OwnedLinkedFixtureBuild,
+    }
+
+    impl OwnedDependentRounds {
+        fn later(&self, prefix: AcceptedPrefixDigest) -> SigningRoundRequest {
+            self.later_with(prefix, self.child.clone())
+        }
+
+        fn later_with(
+            &self,
+            prefix: AcceptedPrefixDigest,
+            child: SigningRequest,
+        ) -> SigningRoundRequest {
+            SigningRoundRequest::later(
+                self.operation_id,
+                self.network,
+                self.account,
+                self.manifest_digest,
+                1,
+                prefix,
+                vec![SigningRoundRequestChild::new(1, child)],
+            )
+            .unwrap()
+        }
+    }
+
+    fn nfkd_seed() -> Vec<u8> {
+        hex::decode(concat!(
+            "2027607ffd9ff66d6d1eac724af639883bf55433dc21e063afa8678d970e8c8f1",
+            "a6bb0904839814b4ea9dabed4f88f532c92209c2dcde33ce7161d89b2095df1"
+        ))
+        .unwrap()
+    }
+
+    fn owned_dependent_rounds(
+        fixture: OwnedLinkedFixtureBuild,
+        account: AccountCommitment,
+        committed_child: &[u8],
+        operation_tag: u8,
+    ) -> OwnedDependentRounds {
+        let funding = SigningRequest::new(
+            RequestId::new([operation_tag; 32]),
+            crate::SIGNER_NETWORK,
+            account,
+            fixture.funding_pczt.clone(),
+        )
+        .unwrap();
+        let child = SigningRequest::new(
+            RequestId::new([operation_tag.wrapping_add(1); 32]),
+            crate::SIGNER_NETWORK,
+            account,
+            committed_child.to_vec(),
+        )
+        .unwrap();
+        let manifest = LogicalSigningManifest::new(
+            LogicalOperationId::new([operation_tag; 32]),
+            crate::SIGNER_NETWORK,
+            account,
+            vec![
+                LogicalManifestChild::new(0, funding.request_id, funding.request_digest),
+                LogicalManifestChild::new(1, child.request_id, child.request_digest),
+            ],
+            vec![
+                LogicalManifestRound::new(0, 0, 1),
+                LogicalManifestRound::new(1, 1, 2),
+            ],
+            vec![LogicalManifestEdge::new(
+                0,
+                PoolId::Transparent,
+                fixture.ephemeral_output_index,
+                1,
+                PoolId::Transparent,
+                fixture.payment_input_index,
+            )],
+        )
+        .unwrap();
+        let operation_id = manifest.operation_id();
+        let network = manifest.network();
+        let account = manifest.account_commitment();
+        let manifest_digest = manifest.digest();
+        let round_zero = SigningRoundRequest::round_zero(
+            manifest,
+            vec![SigningRoundRequestChild::new(0, funding.clone())],
+        )
+        .unwrap();
+        OwnedDependentRounds {
+            round_zero,
+            operation_id,
+            network,
+            account,
+            manifest_digest,
+            funding,
+            child,
+            fixture,
+        }
     }
 
     impl IndependentRoundSequence {
@@ -2455,11 +2567,7 @@ mod tests {
         selection: &fixture_tests::InstalledSelection,
     ) -> IndependentRoundPair {
         let first = nfkd_hidden_request(selection);
-        let seed = hex::decode(concat!(
-            "2027607ffd9ff66d6d1eac724af639883bf55433dc21e063afa8678d970e8c8f1",
-            "a6bb0904839814b4ea9dabed4f88f532c92209c2dcde33ce7161d89b2095df1"
-        ))
-        .unwrap();
+        let seed = nfkd_seed();
         let fixture = seal_test_host::fixture::build_independent_batch_item_for_seed_and_network(
             &seed,
             1,
@@ -2548,6 +2656,308 @@ mod tests {
             reached: false,
             released: false,
         };
+    }
+
+    fn protocol_signature_locations(
+        locations: &[seal_core::spend_v2::SignatureLocationV2],
+    ) -> Vec<(PoolId, u32)> {
+        locations
+            .iter()
+            .map(|location| {
+                let pool = match location.pool {
+                    seal_core::spend_v2::ReviewPoolV2::Transparent => PoolId::Transparent,
+                    seal_core::spend_v2::ReviewPoolV2::Sapling => PoolId::Sapling,
+                    seal_core::spend_v2::ReviewPoolV2::Orchard => PoolId::Orchard,
+                    seal_core::spend_v2::ReviewPoolV2::Ironwood => PoolId::Ironwood,
+                };
+                (pool, location.action_index)
+            })
+            .collect()
+    }
+
+    fn reviewed_child_hashes(payload: &[u8]) -> Vec<(u32, ReviewHash)> {
+        assert!(payload.starts_with(b"SRVW\x01"));
+        let count = u32::from_be_bytes(payload[5..9].try_into().unwrap()) as usize;
+        let mut cursor = 9usize;
+        let mut hashes = Vec::with_capacity(count);
+        for _ in 0..count {
+            let ordinal = u32::from_be_bytes(payload[cursor..cursor + 4].try_into().unwrap());
+            cursor += 4;
+            let length =
+                u32::from_be_bytes(payload[cursor..cursor + 4].try_into().unwrap()) as usize;
+            cursor += 4;
+            let end = cursor.checked_add(length).unwrap();
+            let review = &payload[cursor..end];
+            // Native round validation carries the selected transparent context,
+            // so these exact canonical member reviews are schema 3.
+            assert!(review.starts_with(&[0x97, 0x03]));
+            let mut hasher = Sha256::new();
+            hasher.update(b"zcash-offline-signer/spend-review/v3\0");
+            hasher.update(review);
+            hashes.push((ordinal, ReviewHash::new(hasher.finalize().into())));
+            cursor = end;
+        }
+        assert_eq!(cursor, payload.len());
+        hashes
+    }
+
+    fn reviewing_owner_binding(handle: RoundReviewHandle) -> RoundOwnerBinding {
+        let session = crate::OWNER.get().unwrap().lock().unwrap();
+        let SessionState::Round(round) = &session.state else {
+            panic!("round owner")
+        };
+        let RoundSession::Active(active) = round.as_ref() else {
+            panic!("active round")
+        };
+        let ActiveRoundPhase::Reviewing(reviewing) = &active.phase else {
+            panic!("reviewing phase")
+        };
+        assert_eq!(reviewing.handle, handle.0);
+        reviewing.binding
+    }
+
+    fn assert_response_locations(
+        round_request: &SigningRoundRequest,
+        approved: RoundOwnerBinding,
+        global_ordinal: u32,
+        child_request: &SigningRequest,
+        reviewed_child_hashes: &[(u32, ReviewHash)],
+        expected: &[seal_core::spend_v2::SignatureLocationV2],
+    ) {
+        let session = crate::OWNER.get().unwrap().lock().unwrap();
+        let SessionState::Round(round) = &session.state else {
+            panic!("round owner")
+        };
+        let RoundSession::Responded(responded) = round.as_ref() else {
+            panic!("responded phase")
+        };
+        let [child] = responded.value.response.response.response().children() else {
+            panic!("one response child")
+        };
+        assert_eq!(responded.value.binding, approved);
+        responded
+            .value
+            .response
+            .response
+            .response()
+            .verify_binding(
+                round_request,
+                ReviewHash::new(*approved.review.as_bytes()),
+                approved.prefix,
+                reviewed_child_hashes,
+            )
+            .unwrap();
+        assert_eq!(child.global_ordinal(), global_ordinal);
+        assert_eq!(child.response().request_id, child_request.request_id);
+        assert_eq!(
+            child.response().account_commitment,
+            child_request.account_commitment
+        );
+        assert_eq!(
+            child.response().request_digest,
+            child_request.request_digest
+        );
+        let actual = child
+            .response()
+            .signatures
+            .iter()
+            .map(|signature| (signature.pool, signature.action_index))
+            .collect::<Vec<_>>();
+        assert_eq!(actual, protocol_signature_locations(expected));
+        assert!(
+            child
+                .response()
+                .signatures
+                .iter()
+                .all(|signature| signature.signature != [0; 64])
+        );
+    }
+
+    struct EligiblePrior {
+        accepted: Arc<AcceptedLogicalPrefix>,
+        selected_identity: Arc<VaultProcessViewingIdentity>,
+        digest: AcceptedPrefixDigest,
+        generation: u64,
+        origin: viewing_api::SelectedOrigin,
+        terminal: [u8; HANDLE_BYTES],
+    }
+
+    fn eligible_prior() -> EligiblePrior {
+        let viewing = viewing_api::owner().lock().unwrap();
+        let accepted = viewing.accepted_round.as_ref().unwrap();
+        assert_eq!(accepted.delivery, RoundDeliveryState::ContinuationEligible);
+        assert!(viewing.closing_round.is_none());
+        EligiblePrior {
+            accepted: Arc::clone(&accepted.accepted),
+            selected_identity: Arc::clone(accepted.selected_identity.as_ref().unwrap()),
+            digest: AcceptedPrefixDigest::new(accepted.accepted.prefix.digest()),
+            generation: accepted.generation,
+            origin: accepted.origin,
+            terminal: accepted.terminal_cancel,
+        }
+    }
+
+    fn assert_eligible_prior_unchanged(expected: &EligiblePrior) {
+        let viewing = viewing_api::owner().lock().unwrap();
+        let accepted = viewing.accepted_round.as_ref().unwrap();
+        assert!(Arc::ptr_eq(&accepted.accepted, &expected.accepted));
+        assert!(Arc::ptr_eq(
+            accepted.selected_identity.as_ref().unwrap(),
+            &expected.selected_identity
+        ));
+        assert_eq!(
+            AcceptedPrefixDigest::new(accepted.accepted.prefix.digest()),
+            expected.digest
+        );
+        assert_eq!(accepted.generation, expected.generation);
+        assert_eq!(accepted.origin, expected.origin);
+        assert_eq!(accepted.delivery, RoundDeliveryState::ContinuationEligible);
+        assert_eq!(accepted.terminal_cancel, expected.terminal);
+        assert!(viewing.closing_round.is_none());
+    }
+
+    fn publish_owned_round_zero(
+        selection: &fixture_tests::InstalledSelection,
+        requests: &OwnedDependentRounds,
+    ) -> (RoundBegin, EligiblePrior) {
+        let request = requests.round_zero.clone();
+        let begun = prepare_round_zero(
+            request.clone(),
+            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            limits(),
+        )
+        .unwrap();
+        let snapshot = review(begun.review()).unwrap();
+        let binding = snapshot.review_binding();
+        let child_hashes = reviewed_child_hashes(snapshot.review_payload());
+        let approved = reviewing_owner_binding(begun.review());
+        drop(snapshot);
+        let response = finish(
+            approve(begun.review(), binding).unwrap(),
+            selection.payload.as_slice(),
+        )
+        .unwrap();
+        assert_response_locations(
+            &request,
+            approved,
+            0,
+            &requests.funding,
+            &child_hashes,
+            &requests.fixture.funding_signature_locations,
+        );
+        assert_eq!(
+            acknowledge(response).unwrap(),
+            RoundDeliveryState::ContinuationEligible
+        );
+        let prior = eligible_prior();
+        (begun, prior)
+    }
+
+    fn run_owned_dependent_positive(
+        selection: &fixture_tests::InstalledSelection,
+        seed: &[u8],
+        operation_tag: u8,
+    ) {
+        let generated =
+            build_owned_linked_fixture_for_seed_and_network(seed, crate::SIGNER_NETWORK).unwrap();
+        let committed_child = generated.payment_pczt.clone();
+        let requests = owned_dependent_rounds(
+            generated,
+            selection.account_commitment,
+            &committed_child,
+            operation_tag,
+        );
+        let first_request = requests.round_zero.clone();
+        let first = prepare_round_zero(
+            first_request.clone(),
+            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            limits(),
+        )
+        .unwrap();
+        let first_review = review(first.review()).unwrap();
+        assert!(first_review.verified_intermediates().is_empty());
+        let first_binding = first_review.review_binding();
+        let first_child_hashes = reviewed_child_hashes(first_review.review_payload());
+        let first_approved = reviewing_owner_binding(first.review());
+        drop(first_review);
+        let first_response = finish(
+            approve(first.review(), first_binding).unwrap(),
+            selection.payload.as_slice(),
+        )
+        .unwrap();
+        assert_response_locations(
+            &first_request,
+            first_approved,
+            0,
+            &requests.funding,
+            &first_child_hashes,
+            &requests.fixture.funding_signature_locations,
+        );
+        assert_eq!(
+            acknowledge(first_response).unwrap(),
+            RoundDeliveryState::ContinuationEligible
+        );
+        let prior = eligible_prior();
+        assert_eq!(prior.accepted.binding.request.round_index, 0);
+        assert_eq!(prior.generation, selection.generation);
+        let second_request = requests.later(prior.digest);
+        let second = prepare_continuation(
+            second_request.clone(),
+            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            limits(),
+        )
+        .unwrap();
+        assert_eq!(second.terminal_cancel().0, prior.terminal);
+        assert_eligible_prior_unchanged(&prior);
+        let second_review = review(second.review()).unwrap();
+        let [intermediate] = second_review.verified_intermediates() else {
+            panic!("one owned dependency")
+        };
+        assert_eq!(intermediate.parent_ordinal(), 0);
+        assert_eq!(intermediate.pool(), PoolId::Transparent);
+        assert_eq!(
+            intermediate.action_index(),
+            requests.fixture.ephemeral_output_index
+        );
+        assert_eq!(
+            intermediate.value_zat(),
+            requests.fixture.ephemeral_value_zat
+        );
+        let second_binding = second_review.review_binding();
+        let second_child_hashes = reviewed_child_hashes(second_review.review_payload());
+        let second_approved = reviewing_owner_binding(second.review());
+        drop(second_review);
+        let second_lease = approve(second.review(), second_binding).unwrap();
+        assert_eligible_prior_unchanged(&prior);
+        let second_response = finish(second_lease, selection.payload.as_slice()).unwrap();
+        assert_response_locations(
+            &second_request,
+            second_approved,
+            1,
+            &requests.child,
+            &second_child_hashes,
+            &requests.fixture.payment_signature_locations,
+        );
+        {
+            let viewing = viewing_api::owner().lock().unwrap();
+            let successor = viewing.accepted_round.as_ref().unwrap();
+            assert!(!Arc::ptr_eq(&successor.accepted, &prior.accepted));
+            assert!(Arc::ptr_eq(
+                successor.selected_identity.as_ref().unwrap(),
+                &prior.selected_identity
+            ));
+            assert_eq!(successor.accepted.binding.request.round_index, 1);
+            assert_eq!(successor.generation, prior.generation);
+            assert_eq!(successor.origin, prior.origin);
+            assert_eq!(successor.terminal_cancel, prior.terminal);
+        }
+        assert_eq!(
+            acknowledge(second_response).unwrap(),
+            RoundDeliveryState::Completed
+        );
+        let viewing = viewing_api::owner().lock().unwrap();
+        assert!(viewing.accepted_round.is_none());
+        assert!(viewing.closing_round.is_none());
     }
 
     fn wait_for_signing_pause() {
@@ -4074,6 +4484,198 @@ mod tests {
         assert!(viewing.accepted_round.is_none());
         assert!(viewing.closing_round.is_none());
         assert_eq!(viewing.round_worker_claims, 0);
+    }
+
+    #[test]
+    fn owned_transparent_dependency_completes_two_base_rounds() {
+        let _guard = crate::lock_process_owner_for_test();
+        let selection = install_base_selection();
+        run_owned_dependent_positive(
+            &selection,
+            &seal_test_host::fixture::SYNTHETIC_VAULT_SEED,
+            0x91,
+        );
+    }
+
+    #[test]
+    fn owned_transparent_dependency_completes_two_nfkd_hidden_rounds() {
+        let _guard = crate::lock_process_owner_for_test();
+        let selection = install_nfkd_hidden_selection();
+        run_owned_dependent_positive(&selection, &nfkd_seed(), 0x93);
+    }
+
+    #[test]
+    fn owned_dependency_rejects_foreign_selection_and_stripped_parent() {
+        let _guard = crate::lock_process_owner_for_test();
+        let selection = install_nfkd_hidden_selection();
+        let base_seed = seal_test_host::fixture::SYNTHETIC_VAULT_SEED;
+
+        let foreign_fixture =
+            build_owned_linked_fixture_for_seed_and_network(&base_seed, crate::SIGNER_NETWORK)
+                .unwrap();
+        let foreign_child = foreign_fixture.payment_pczt.clone();
+        let foreign = owned_dependent_rounds(
+            foreign_fixture,
+            selection.account_commitment,
+            &foreign_child,
+            0x95,
+        );
+        assert_eq!(
+            prepare_round_zero(
+                foreign.round_zero,
+                SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+                limits(),
+            )
+            .err(),
+            Some(SealNativeStatus::BindingMismatch)
+        );
+        {
+            let viewing = viewing_api::owner().lock().unwrap();
+            assert!(viewing.accepted_round.is_none());
+            assert!(viewing.closing_round.is_none());
+        }
+
+        let mut stripped_parent =
+            build_owned_linked_fixture_for_seed_and_network(&nfkd_seed(), crate::SIGNER_NETWORK)
+                .unwrap();
+        stripped_parent.funding_pczt = stripped_parent.stripped_parent_pczt.clone();
+        let child = stripped_parent.payment_pczt.clone();
+        let stripped =
+            owned_dependent_rounds(stripped_parent, selection.account_commitment, &child, 0x97);
+        assert_eq!(
+            prepare_round_zero(
+                stripped.round_zero,
+                SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+                limits(),
+            )
+            .err(),
+            Some(SealNativeStatus::BindingMismatch)
+        );
+        let viewing = viewing_api::owner().lock().unwrap();
+        assert!(viewing.accepted_round.is_none());
+        assert!(viewing.closing_round.is_none());
+    }
+
+    #[test]
+    fn committed_stripped_child_cannot_be_replaced_after_round_zero() {
+        let _guard = crate::lock_process_owner_for_test();
+        let selection = install_base_selection();
+        let fixture = build_owned_linked_fixture_for_seed_and_network(
+            &seal_test_host::fixture::SYNTHETIC_VAULT_SEED,
+            crate::SIGNER_NETWORK,
+        )
+        .unwrap();
+        let stripped_child = fixture.stripped_child_pczt.clone();
+        let correct_child = fixture.payment_pczt.clone();
+        let requests =
+            owned_dependent_rounds(fixture, selection.account_commitment, &stripped_child, 0x99);
+        let (first, prior) = publish_owned_round_zero(&selection, &requests);
+        assert_eq!(
+            prepare_continuation(
+                requests.later(prior.digest),
+                SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+                limits(),
+            )
+            .err(),
+            Some(SealNativeStatus::BindingMismatch)
+        );
+        assert_eligible_prior_unchanged(&prior);
+
+        let correct = SigningRequest::new(
+            requests.child.request_id,
+            crate::SIGNER_NETWORK,
+            selection.account_commitment,
+            correct_child,
+        )
+        .unwrap();
+        assert_eq!(
+            prepare_continuation(
+                requests.later_with(prior.digest, correct),
+                SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+                limits(),
+            )
+            .err(),
+            Some(SealNativeStatus::BindingMismatch)
+        );
+        assert_eligible_prior_unchanged(&prior);
+        terminal_cancel(first.terminal_cancel()).unwrap();
+        let viewing = viewing_api::owner().lock().unwrap();
+        assert!(viewing.accepted_round.is_none());
+        assert!(viewing.closing_round.is_none());
+    }
+
+    #[test]
+    fn committed_correct_child_survives_alternate_failure_and_retries() {
+        let _guard = crate::lock_process_owner_for_test();
+        let selection = install_base_selection();
+        let fixture = build_owned_linked_fixture_for_seed_and_network(
+            &seal_test_host::fixture::SYNTHETIC_VAULT_SEED,
+            crate::SIGNER_NETWORK,
+        )
+        .unwrap();
+        let correct_child = fixture.payment_pczt.clone();
+        let alternate_child = fixture.stripped_child_pczt.clone();
+        let requests =
+            owned_dependent_rounds(fixture, selection.account_commitment, &correct_child, 0x9b);
+        let (_first, prior) = publish_owned_round_zero(&selection, &requests);
+        let alternate = SigningRequest::new(
+            requests.child.request_id,
+            crate::SIGNER_NETWORK,
+            selection.account_commitment,
+            alternate_child,
+        )
+        .unwrap();
+        assert_eq!(
+            prepare_continuation(
+                requests.later_with(prior.digest, alternate),
+                SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+                limits(),
+            )
+            .err(),
+            Some(SealNativeStatus::BindingMismatch)
+        );
+        assert_eligible_prior_unchanged(&prior);
+
+        let second_request = requests.later(prior.digest);
+        let second = prepare_continuation(
+            second_request.clone(),
+            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            limits(),
+        )
+        .unwrap();
+        assert_eligible_prior_unchanged(&prior);
+        let snapshot = review(second.review()).unwrap();
+        let [intermediate] = snapshot.verified_intermediates() else {
+            panic!("one owned intermediate")
+        };
+        assert_eq!(intermediate.parent_ordinal(), 0);
+        assert_eq!(intermediate.pool(), PoolId::Transparent);
+        assert_eq!(
+            intermediate.value_zat(),
+            requests.fixture.ephemeral_value_zat
+        );
+        let binding = snapshot.review_binding();
+        let child_hashes = reviewed_child_hashes(snapshot.review_payload());
+        let approved = reviewing_owner_binding(second.review());
+        drop(snapshot);
+        let lease = approve(second.review(), binding).unwrap();
+        assert_eligible_prior_unchanged(&prior);
+        let response = finish(lease, selection.payload.as_slice()).unwrap();
+        assert_response_locations(
+            &second_request,
+            approved,
+            1,
+            &requests.child,
+            &child_hashes,
+            &requests.fixture.payment_signature_locations,
+        );
+        assert_eq!(
+            acknowledge(response).unwrap(),
+            RoundDeliveryState::Completed
+        );
+        let viewing = viewing_api::owner().lock().unwrap();
+        assert!(viewing.accepted_round.is_none());
+        assert!(viewing.closing_round.is_none());
     }
 
     #[test]

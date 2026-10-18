@@ -6,7 +6,9 @@ use anyhow::{Context, Result, ensure};
 use incrementalmerkletree::Retention;
 use nonempty::NonEmpty;
 use orchard::tree::MerkleHashOrchard;
-use pczt::roles::{creator::Creator, io_finalizer::IoFinalizer, updater::Updater};
+use pczt::roles::{
+    creator::Creator, io_finalizer::IoFinalizer, redactor::Redactor, updater::Updater,
+};
 use rand::{SeedableRng, rngs::StdRng};
 use secrecy::ExposeSecret;
 use serde::{Deserialize, Serialize};
@@ -56,10 +58,15 @@ use seal_core::{
     AccountContext,
     linked_tex::{LinkedTexReview, compute_linked_tex_review_hash},
     native_vault::{VaultDraft, WORD_COUNT},
+    spend_v2::{SignatureLocationV2, SpendPolicyV2, SpendScopeV2, validate_spend_v2},
+    transparent_inputs::{
+        TransparentAccountContext, TransparentOutputClassification, classify_transparent_outputs,
+        validate_transparent_inputs,
+    },
 };
 use seal_protocol::{
     EffectHash, LinkedTexFundingRequest, LinkedTexPaymentRequest, LinkedTexRequest, NetworkId,
-    RequestId, ReviewHash, TexAccountExtension, TexCapabilities,
+    RequestId, ReviewHash, SigningRequest, TexAccountExtension, TexCapabilities,
 };
 use transparent::keys::AccountPrivKey;
 
@@ -77,6 +84,56 @@ fn linked_tex_network() -> LocalNetwork {
         nu6_3: Some(activation),
         ..TestBuilder::<(), ()>::DEFAULT_NETWORK
     }
+}
+
+fn account_contexts_for_seed(
+    network: NetworkId,
+    seed: &[u8],
+) -> Result<(AccountContext, TransparentAccountContext)> {
+    let account = AccountContext::from_synthetic_seed(network, seed)
+        .map_err(|error| anyhow::anyhow!("derive owned ordinary account: {error}"))?;
+    let params = match network {
+        NetworkId::Mainnet => Network::MainNetwork,
+        NetworkId::Testnet => Network::TestNetwork,
+    };
+    let tpriv = AccountPrivKey::from_seed(&params, seed, zip32::AccountId::ZERO)
+        .map_err(|error| anyhow::anyhow!("derive owned transparent account: {error:?}"))?;
+    let fingerprint =
+        zip32::fingerprint::SeedFingerprint::from_seed(seed).context("owned seed fingerprint")?;
+    let transparent = TransparentAccountContext::new(
+        &account,
+        0,
+        fingerprint.to_bytes(),
+        tpriv
+            .to_account_pubkey()
+            .serialize()
+            .try_into()
+            .map_err(|_| anyhow::anyhow!("owned transparent public key length"))?,
+    )?;
+    Ok((account, transparent))
+}
+
+fn ensure_single_transparent_input_derivation_map_is_empty(pczt: &pczt::Pczt) -> Result<()> {
+    ensure!(
+        pczt.transparent().inputs().len() == 1,
+        "caller-seed producer payment must contain exactly one transparent input"
+    );
+    let original = pczt
+        .clone()
+        .serialize()
+        .map_err(|error| anyhow::anyhow!("serialize original caller-seed payment: {error:?}"))?;
+    let cleared = Redactor::new(pczt.clone())
+        .redact_transparent_with(|mut bundle| {
+            bundle.redact_input(0, |mut input| input.clear_bip32_derivation());
+        })
+        .finish()
+        .serialize()
+        .map_err(|error| anyhow::anyhow!("serialize redacted caller-seed payment: {error:?}"))?;
+    ensure!(
+        original == cleared,
+        "caller-seed producer payment derivation map must start empty"
+    );
+    Ok(())
 }
 
 #[derive(Deserialize, Serialize)]
@@ -101,6 +158,47 @@ pub struct LinkedTexFixtureBuild {
     pub ephemeral_index: u32,
     pub ephemeral_pubkey: [u8; 33],
     pub tex_address: String,
+}
+
+/// A real two-step fixture whose transparent dependency belongs to the exact
+/// caller-provided account-zero seed on the selected network.
+#[derive(Clone, Debug)]
+pub struct OwnedLinkedFixtureBuild {
+    pub seed: Vec<u8>,
+    pub funding_pczt: Vec<u8>,
+    pub payment_pczt: Vec<u8>,
+    pub stripped_parent_pczt: Vec<u8>,
+    pub stripped_child_pczt: Vec<u8>,
+    pub expiry_height: u32,
+    pub ephemeral_output_index: u32,
+    pub payment_input_index: u32,
+    pub ephemeral_value_zat: u64,
+    pub ephemeral_index: u32,
+    pub ephemeral_pubkey: [u8; 33],
+    pub funding_effect_hash: [u8; 32],
+    pub payment_effect_hash: [u8; 32],
+    pub funding_signature_locations: Vec<SignatureLocationV2>,
+    pub payment_signature_locations: Vec<SignatureLocationV2>,
+}
+
+#[derive(Clone, Copy)]
+enum FixtureAccount<'a> {
+    Historical,
+    CallerSeed(&'a [u8]),
+}
+
+struct LinkedFixtureParts {
+    profile_network: NetworkId,
+    seed: Vec<u8>,
+    funding: pczt::Pczt,
+    payment: pczt::Pczt,
+    original_funding_effect: [u8; 32],
+    original_payment_effect: [u8; 32],
+    expiry: BlockHeight,
+    output_index: usize,
+    ephemeral_index: u32,
+    ephemeral_pubkey: [u8; 33],
+    tex_address: String,
 }
 
 fn singleton_proposal<F, N>(source: &Proposal<F, N>, step: Step<N>) -> Result<Proposal<F, N>>
@@ -142,6 +240,13 @@ pub fn build_linked_tex_fixture() -> Result<LinkedTexFixtureBuild> {
 pub fn build_linked_tex_fixture_for_network(
     profile_network: NetworkId,
 ) -> Result<LinkedTexFixtureBuild> {
+    build_linked_tex_fixture_inner(profile_network, FixtureAccount::Historical)
+}
+
+fn build_linked_tex_fixture_inner(
+    profile_network: NetworkId,
+    account_source: FixtureAccount<'_>,
+) -> Result<LinkedTexFixtureBuild> {
     let mut state = TestDsl::from(
         TestBuilder::new()
             .with_network(linked_tex_network())
@@ -151,44 +256,51 @@ pub fn build_linked_tex_fixture_for_network(
     )
     .build::<OrchardPoolTester>();
 
-    let seed = if profile_network == NetworkId::Mainnet {
-        crate::fixture::SYNTHETIC_VAULT_SEED.to_vec()
-    } else {
-        state
+    let seed = match account_source {
+        FixtureAccount::CallerSeed(seed) => seed.to_vec(),
+        FixtureAccount::Historical if profile_network == NetworkId::Mainnet => {
+            crate::fixture::SYNTHETIC_VAULT_SEED.to_vec()
+        }
+        FixtureAccount::Historical => state
             .test_seed()
             .context("fixture seed")?
             .expose_secret()
-            .clone()
+            .clone(),
     };
-    let (account_id, account_ufvk) = match profile_network {
-        NetworkId::Testnet => {
-            let account = state.get_account();
-            (
-                account.id(),
-                account.ufvk().context("fixture account UFVK")?.clone(),
+    let use_initial_test_account = matches!(account_source, FixtureAccount::Historical)
+        && profile_network == NetworkId::Testnet;
+    let (account_id, account_ufvk) = if use_initial_test_account {
+        let account = state.get_account();
+        (
+            account.id(),
+            account.ufvk().context("fixture account UFVK")?.clone(),
+        )
+    } else {
+        let params = match profile_network {
+            NetworkId::Mainnet => Network::MainNetwork,
+            NetworkId::Testnet => Network::TestNetwork,
+        };
+        let usk = UnifiedSpendingKey::from_seed(&params, &seed, zip32::AccountId::ZERO)
+            .map_err(|error| anyhow::anyhow!("derive selected fixture account: {error:?}"))?;
+        let ufvk = usk.to_unified_full_viewing_key();
+        let birthday =
+            AccountBirthday::from_sapling_activation(state.network(), BlockHash([0; 32]));
+        let label = if matches!(account_source, FixtureAccount::Historical) {
+            "mainnet linked TEX fixture"
+        } else {
+            "selected linked TEX fixture"
+        };
+        let account = state
+            .wallet_mut()
+            .import_account_ufvk(
+                label,
+                &ufvk,
+                &birthday,
+                AccountPurpose::Spending { derivation: None },
+                None,
             )
-        }
-        NetworkId::Mainnet => {
-            let usk =
-                UnifiedSpendingKey::from_seed(&Network::MainNetwork, &seed, zip32::AccountId::ZERO)
-                    .map_err(|error| {
-                        anyhow::anyhow!("derive mainnet fixture account: {error:?}")
-                    })?;
-            let ufvk = usk.to_unified_full_viewing_key();
-            let birthday =
-                AccountBirthday::from_sapling_activation(state.network(), BlockHash([0; 32]));
-            let account = state
-                .wallet_mut()
-                .import_account_ufvk(
-                    "mainnet linked TEX fixture",
-                    &ufvk,
-                    &birthday,
-                    AccountPurpose::Spending { derivation: None },
-                    None,
-                )
-                .map_err(|error| anyhow::anyhow!("import mainnet fixture account: {error:?}"))?;
-            (account.id(), ufvk)
-        }
+            .map_err(|error| anyhow::anyhow!("import selected fixture account: {error:?}"))?;
+        (account.id(), ufvk)
     };
     let ironwood_fvk = IronwoodFvk(
         account_ufvk
@@ -291,7 +403,7 @@ pub fn build_linked_tex_fixture_for_network(
             matched = Some((index, output.clone(), address, metadata));
         }
     }
-    let (output_index, txout, _address, metadata) = matched.context("ephemeral output")?;
+    let (output_index, txout, address, metadata) = matched.context("ephemeral output")?;
     let ephemeral_index = metadata
         .source()
         .address_index()
@@ -353,7 +465,105 @@ pub fn build_linked_tex_fixture_for_network(
         })
         .map_err(|error| anyhow::anyhow!("set TEX metadata: {error:?}"))?
         .finish();
-    if profile_network == NetworkId::Mainnet {
+    let original_funding_effect = crate::fixture::effect_hash(
+        &first_pczt
+            .clone()
+            .serialize()
+            .map_err(|error| anyhow::anyhow!("serialize original funding: {error:?}"))?,
+    )?;
+    let original_payment_effect = crate::fixture::effect_hash(
+        &second_pczt
+            .clone()
+            .serialize()
+            .map_err(|error| anyhow::anyhow!("serialize original payment: {error:?}"))?,
+    )?;
+    if matches!(account_source, FixtureAccount::CallerSeed(_)) {
+        // Caller-seed accounts are imported without SDK account-derivation
+        // metadata. Assert the pinned producer's exact empty source maps before
+        // normalizing them to the one canonical ephemeral derivation. This
+        // fails closed if the SDK starts supplying a stale or foreign entry.
+        let (_, source_transparent) = account_contexts_for_seed(profile_network, &seed)?;
+        let source_outputs =
+            classify_transparent_outputs(profile_network, &first_pczt, &source_transparent, 64)?;
+        ensure!(
+            matches!(
+                source_outputs[output_index].classification,
+                TransparentOutputClassification::External
+            ),
+            "caller-seed producer funding derivation map must start empty"
+        );
+        ensure_single_transparent_input_derivation_map_is_empty(&second_pczt)?;
+        ensure!(
+            matches!(
+                validate_transparent_inputs(profile_network, &second_pczt, &source_transparent, 64,),
+                Err(seal_core::transparent_inputs::TransparentInputError::DerivationCount(0))
+            ),
+            "caller-seed producer payment input 0 must fail ownership validation before its canonical derivation is attached"
+        );
+        let seed_fingerprint = zip32::fingerprint::SeedFingerprint::from_seed(&seed)
+            .context("owned fixture seed fingerprint")?;
+        let coin_type = presentation_network.network_type().coin_type();
+        let derivation = || {
+            transparent::pczt::Bip32Derivation::parse(
+                seed_fingerprint.to_bytes(),
+                vec![
+                    44 | 1 << 31,
+                    coin_type | 1 << 31,
+                    1 << 31,
+                    2,
+                    ephemeral_index.index(),
+                ],
+            )
+            .map_err(|error| anyhow::anyhow!("owned ephemeral derivation: {error:?}"))
+        };
+        let funding_derivation = derivation()?;
+        let payment_derivation = derivation()?;
+        let ephemeral_address = Address::Transparent(address)
+            .to_zcash_address(&presentation_network)
+            .encode();
+        let first_pczt = Redactor::new(first_pczt)
+            .redact_transparent_with(|mut bundle| {
+                bundle.redact_output(output_index, |mut output| output.clear_bip32_derivation());
+            })
+            .finish();
+        let first_pczt = Updater::new(first_pczt)
+            .update_transparent_with(|mut bundle| {
+                bundle.update_output_with(output_index, |mut output| {
+                    output.set_bip32_derivation(ephemeral_pubkey, funding_derivation);
+                    output.set_user_address(ephemeral_address);
+                    Ok(())
+                })
+            })
+            .map_err(|error| anyhow::anyhow!("set funding derivation: {error:?}"))?
+            .finish();
+        second_pczt = Redactor::new(second_pczt)
+            .redact_transparent_with(|mut bundle| {
+                bundle.redact_input(0, |mut input| input.clear_bip32_derivation());
+            })
+            .finish();
+        second_pczt = Updater::new(second_pczt)
+            .update_transparent_with(|mut bundle| {
+                bundle.update_input_with(0, |mut input| {
+                    input.set_bip32_derivation(ephemeral_pubkey, payment_derivation);
+                    Ok(())
+                })
+            })
+            .map_err(|error| anyhow::anyhow!("set payment derivation: {error:?}"))?
+            .finish();
+        return finish_linked_fixture(LinkedFixtureParts {
+            profile_network,
+            seed,
+            funding: first_pczt,
+            payment: second_pczt,
+            original_funding_effect,
+            original_payment_effect,
+            expiry,
+            output_index,
+            ephemeral_index: ephemeral_index.index(),
+            ephemeral_pubkey,
+            tex_address,
+        });
+    } else if profile_network == NetworkId::Mainnet {
         let seed_fingerprint = zip32::fingerprint::SeedFingerprint::from_seed(&seed)
             .context("mainnet fixture seed fingerprint")?;
         let derivation = transparent::pczt::Bip32Derivation::parse(
@@ -387,14 +597,32 @@ pub fn build_linked_tex_fixture_for_network(
         *inputs[0].prevout_index() == u32::try_from(output_index)?,
         "payment prevout index"
     );
-    let funding_pczt = first_pczt
+    finish_linked_fixture(LinkedFixtureParts {
+        profile_network,
+        seed,
+        funding: first_pczt,
+        payment: second_pczt,
+        original_funding_effect,
+        original_payment_effect,
+        expiry,
+        output_index,
+        ephemeral_index: ephemeral_index.index(),
+        ephemeral_pubkey,
+        tex_address,
+    })
+}
+
+fn finish_linked_fixture(parts: LinkedFixtureParts) -> Result<LinkedTexFixtureBuild> {
+    let funding_pczt = parts
+        .funding
         .serialize()
         .map_err(|error| anyhow::anyhow!("serialize funding PCZT: {error:?}"))?;
-    let payment_pczt = second_pczt
+    let payment_pczt = parts
+        .payment
         .serialize()
         .map_err(|error| anyhow::anyhow!("serialize payment PCZT: {error:?}"))?;
-    let (funding_pczt, payment_pczt) = if profile_network == NetworkId::Mainnet {
-        let coin_type = presentation_network.network_type().coin_type();
+    let (funding_pczt, payment_pczt) = if parts.profile_network == NetworkId::Mainnet {
+        let coin_type = Network::MainNetwork.network_type().coin_type();
         (
             set_v2_pczt_coin_type(funding_pczt, coin_type)?,
             set_v2_pczt_coin_type(payment_pczt, coin_type)?,
@@ -402,16 +630,160 @@ pub fn build_linked_tex_fixture_for_network(
     } else {
         (funding_pczt, payment_pczt)
     };
+    ensure!(
+        crate::fixture::effect_hash(&funding_pczt)? == parts.original_funding_effect,
+        "final funding metadata changed effects"
+    );
+    ensure!(
+        crate::fixture::effect_hash(&payment_pczt)? == parts.original_payment_effect,
+        "final payment metadata changed effects"
+    );
 
     Ok(LinkedTexFixtureBuild {
-        seed,
+        seed: parts.seed,
         funding_pczt,
         payment_pczt,
-        expiry_height: u32::from(expiry),
-        ephemeral_output_index: u32::try_from(output_index)?,
-        ephemeral_index: ephemeral_index.index(),
-        ephemeral_pubkey,
-        tex_address,
+        expiry_height: u32::from(parts.expiry),
+        ephemeral_output_index: u32::try_from(parts.output_index)?,
+        ephemeral_index: parts.ephemeral_index,
+        ephemeral_pubkey: parts.ephemeral_pubkey,
+        tex_address: parts.tex_address,
+    })
+}
+
+/// Builds a genuine two-round dependency for the exact public synthetic seed.
+///
+/// The returned negative copies remove only the verified ownership derivation;
+/// no trusted classification or accepted prefix is manufactured here.
+pub fn build_owned_linked_fixture_for_seed_and_network(
+    seed: &[u8],
+    network: NetworkId,
+) -> Result<OwnedLinkedFixtureBuild> {
+    let fixture = build_linked_tex_fixture_inner(network, FixtureAccount::CallerSeed(seed))?;
+    let funding_effect_hash = crate::fixture::effect_hash(&fixture.funding_pczt)?;
+    let payment_effect_hash = crate::fixture::effect_hash(&fixture.payment_pczt)?;
+    ensure!(
+        funding_effect_hash != payment_effect_hash,
+        "linked effects must be distinct"
+    );
+
+    let funding = pczt::Pczt::parse(&fixture.funding_pczt)
+        .map_err(|error| anyhow::anyhow!("parse owned funding PCZT: {error:?}"))?;
+    let payment = pczt::Pczt::parse(&fixture.payment_pczt)
+        .map_err(|error| anyhow::anyhow!("parse owned payment PCZT: {error:?}"))?;
+    let output_index = usize::try_from(fixture.ephemeral_output_index)?;
+    ensure!(
+        funding.transparent().outputs().get(output_index).is_some(),
+        "owned funding output index"
+    );
+    ensure!(
+        payment.transparent().inputs().len() == 1,
+        "owned payment input count"
+    );
+    ensure!(
+        payment.transparent().inputs()[0].prevout_txid() == &funding_effect_hash,
+        "owned payment prevout hash"
+    );
+    ensure!(
+        *payment.transparent().inputs()[0].prevout_index() == fixture.ephemeral_output_index,
+        "owned payment prevout index"
+    );
+    let ephemeral_value_zat = *funding.transparent().outputs()[output_index].value();
+    ensure!(ephemeral_value_zat > 0, "owned ephemeral value");
+    ensure!(
+        *payment.transparent().inputs()[0].value() == ephemeral_value_zat,
+        "owned payment prevout value"
+    );
+    ensure!(
+        payment.transparent().inputs()[0].script_pubkey()
+            == funding.transparent().outputs()[output_index].script_pubkey(),
+        "owned payment prevout script"
+    );
+
+    let stripped_parent = Redactor::new(funding.clone())
+        .redact_transparent_with(|mut bundle| {
+            bundle.redact_output(output_index, |mut output| output.clear_bip32_derivation());
+        })
+        .finish();
+    let stripped_child = Redactor::new(payment.clone())
+        .redact_transparent_with(|mut bundle| {
+            bundle.redact_input(0, |mut input| input.clear_bip32_derivation());
+        })
+        .finish();
+    let stripped_parent_pczt = stripped_parent
+        .serialize()
+        .map_err(|error| anyhow::anyhow!("serialize stripped funding: {error:?}"))?;
+    let stripped_child_pczt = stripped_child
+        .serialize()
+        .map_err(|error| anyhow::anyhow!("serialize stripped payment: {error:?}"))?;
+    ensure!(
+        crate::fixture::effect_hash(&stripped_parent_pczt)? == funding_effect_hash,
+        "funding ownership annotation changed effects"
+    );
+    ensure!(
+        crate::fixture::effect_hash(&stripped_child_pczt)? == payment_effect_hash,
+        "payment ownership annotation changed effects"
+    );
+
+    let (account, transparent) = account_contexts_for_seed(network, seed)?;
+    let outputs = classify_transparent_outputs(network, &funding, &transparent, 64)?;
+    ensure!(
+        matches!(
+            outputs[output_index].classification,
+            TransparentOutputClassification::VerifiedChange {
+                scope: seal_core::transparent_inputs::TransparentInputScope::Ephemeral,
+                child_index,
+                ..
+            } if child_index == fixture.ephemeral_index
+        ),
+        "owned funding output classification"
+    );
+    let payment_inputs = validate_transparent_inputs(network, &payment, &transparent, 64)?;
+    ensure!(payment_inputs.len() == 1, "owned payment validation count");
+
+    let funding_request = SigningRequest::new(
+        RequestId::new([0x71; 32]),
+        network,
+        account.account_commitment(),
+        fixture.funding_pczt.clone(),
+    )?;
+    let funding_validated = validate_spend_v2(
+        SpendPolicyV2::provisional(network),
+        &funding_request,
+        &account,
+        SpendScopeV2::Single,
+    )?;
+    let funding_signature_locations = funding_validated.required_signatures().to_vec();
+    let payment_signature_locations = payment_inputs
+        .iter()
+        .map(|input| SignatureLocationV2 {
+            pool: seal_core::spend_v2::ReviewPoolV2::Transparent,
+            action_index: input.action_index,
+        })
+        .collect::<Vec<_>>();
+    ensure!(
+        payment_signature_locations
+            .iter()
+            .all(|location| location.pool == seal_core::spend_v2::ReviewPoolV2::Transparent),
+        "owned payment signature pool"
+    );
+
+    Ok(OwnedLinkedFixtureBuild {
+        seed: fixture.seed,
+        funding_pczt: fixture.funding_pczt,
+        payment_pczt: fixture.payment_pczt,
+        stripped_parent_pczt,
+        stripped_child_pczt,
+        expiry_height: fixture.expiry_height,
+        ephemeral_output_index: fixture.ephemeral_output_index,
+        payment_input_index: 0,
+        ephemeral_value_zat,
+        ephemeral_index: fixture.ephemeral_index,
+        ephemeral_pubkey: fixture.ephemeral_pubkey,
+        funding_effect_hash,
+        payment_effect_hash,
+        funding_signature_locations,
+        payment_signature_locations,
     })
 }
 
@@ -814,5 +1186,141 @@ mod tests {
         assert_eq!(funding.ironwood().actions().len(), 2);
         assert_eq!(payment.transparent().inputs().len(), 1);
         assert_eq!(payment.transparent().outputs().len(), 1);
+    }
+
+    fn public_contexts(
+        network: NetworkId,
+        seed: &[u8],
+    ) -> (AccountContext, TransparentAccountContext) {
+        account_contexts_for_seed(network, seed).unwrap()
+    }
+
+    #[test]
+    fn caller_seed_owned_dependency_validates_on_both_networks() {
+        for network in [NetworkId::Testnet, NetworkId::Mainnet] {
+            let seed = crate::fixture::SYNTHETIC_VAULT_SEED;
+            let fixture = build_owned_linked_fixture_for_seed_and_network(&seed, network).unwrap();
+            assert_eq!(fixture.seed, seed);
+            assert!(fixture.ephemeral_value_zat > 0);
+            assert_eq!(fixture.payment_input_index, 0);
+            assert!(!fixture.funding_signature_locations.is_empty());
+            assert_eq!(fixture.payment_signature_locations.len(), 1);
+
+            let (_, transparent) = public_contexts(network, &seed);
+            let funding = Pczt::parse(&fixture.funding_pczt).unwrap();
+            let payment = Pczt::parse(&fixture.payment_pczt).unwrap();
+            let output_index = usize::try_from(fixture.ephemeral_output_index).unwrap();
+            let outputs =
+                classify_transparent_outputs(network, &funding, &transparent, 64).unwrap();
+            assert!(matches!(
+                outputs[output_index].classification,
+                TransparentOutputClassification::VerifiedChange {
+                    scope: seal_core::transparent_inputs::TransparentInputScope::Ephemeral,
+                    child_index,
+                    ..
+                } if child_index == fixture.ephemeral_index
+            ));
+            assert_eq!(outputs[output_index].value_zat, fixture.ephemeral_value_zat);
+            let inputs = validate_transparent_inputs(network, &payment, &transparent, 64).unwrap();
+            assert_eq!(inputs.len(), 1);
+            assert_eq!(inputs[0].prevout_txid, fixture.funding_effect_hash);
+            assert_eq!(inputs[0].prevout_index, fixture.ephemeral_output_index);
+            assert_eq!(inputs[0].value_zat, fixture.ephemeral_value_zat);
+            assert_eq!(inputs[0].pubkey, fixture.ephemeral_pubkey);
+
+            let stripped_parent = Pczt::parse(&fixture.stripped_parent_pczt).unwrap();
+            let stripped_outputs =
+                classify_transparent_outputs(network, &stripped_parent, &transparent, 64).unwrap();
+            assert_eq!(
+                stripped_outputs[output_index].classification,
+                TransparentOutputClassification::External
+            );
+            let stripped_child = Pczt::parse(&fixture.stripped_child_pczt).unwrap();
+            assert!(matches!(
+                validate_transparent_inputs(network, &stripped_child, &transparent, 64),
+                Err(seal_core::transparent_inputs::TransparentInputError::DerivationCount(0))
+            ));
+
+            let mut foreign_seed = seed;
+            foreign_seed[0] ^= 0x5a;
+            let (_, foreign) = public_contexts(network, &foreign_seed);
+            assert!(classify_transparent_outputs(network, &funding, &foreign, 64).is_err());
+            assert!(validate_transparent_inputs(network, &payment, &foreign, 64).is_err());
+        }
+    }
+
+    #[test]
+    fn caller_seed_preclear_guard_distinguishes_zero_one_and_multiple_derivations() {
+        for network in [NetworkId::Testnet, NetworkId::Mainnet] {
+            let seed = crate::fixture::SYNTHETIC_VAULT_SEED;
+            let fixture = build_owned_linked_fixture_for_seed_and_network(&seed, network).unwrap();
+            let (_, transparent) = public_contexts(network, &seed);
+
+            let empty = Pczt::parse(&fixture.stripped_child_pczt).unwrap();
+            ensure_single_transparent_input_derivation_map_is_empty(&empty).unwrap();
+            assert!(matches!(
+                validate_transparent_inputs(network, &empty, &transparent, 64),
+                Err(seal_core::transparent_inputs::TransparentInputError::DerivationCount(0))
+            ));
+
+            let one = Pczt::parse(&fixture.payment_pczt).unwrap();
+            assert!(ensure_single_transparent_input_derivation_map_is_empty(&one).is_err());
+            assert!(validate_transparent_inputs(network, &one, &transparent, 64).is_ok());
+
+            let params = match network {
+                NetworkId::Mainnet => Network::MainNetwork,
+                NetworkId::Testnet => Network::TestNetwork,
+            };
+            let fingerprint = zip32::fingerprint::SeedFingerprint::from_seed(&seed).unwrap();
+            let extra_derivation = transparent::pczt::Bip32Derivation::parse(
+                fingerprint.to_bytes(),
+                vec![
+                    44 | 1 << 31,
+                    params.network_type().coin_type() | 1 << 31,
+                    1 << 31,
+                    2,
+                    fixture.ephemeral_index + 1,
+                ],
+            )
+            .unwrap();
+            let mut extra_pubkey = fixture.ephemeral_pubkey;
+            extra_pubkey[32] ^= 1;
+            let multiple = Updater::new(one)
+                .update_transparent_with(|mut bundle| {
+                    bundle.update_input_with(0, |mut input| {
+                        input.set_bip32_derivation(extra_pubkey, extra_derivation);
+                        Ok(())
+                    })
+                })
+                .unwrap()
+                .finish();
+            assert!(ensure_single_transparent_input_derivation_map_is_empty(&multiple).is_err());
+            assert!(matches!(
+                validate_transparent_inputs(network, &multiple, &transparent, 64),
+                Err(seal_core::transparent_inputs::TransparentInputError::DerivationCount(0))
+            ));
+        }
+    }
+
+    #[test]
+    fn historical_builders_keep_their_seed_and_annotation_contracts() {
+        for network in [NetworkId::Testnet, NetworkId::Mainnet] {
+            let fixture = build_linked_tex_fixture_for_network(network).unwrap();
+            if network == NetworkId::Mainnet {
+                assert_eq!(fixture.seed, crate::fixture::SYNTHETIC_VAULT_SEED);
+            } else {
+                assert_ne!(fixture.seed, crate::fixture::SYNTHETIC_VAULT_SEED);
+            }
+            let (_, transparent) = public_contexts(network, &fixture.seed);
+            let funding = Pczt::parse(&fixture.funding_pczt).unwrap();
+            let outputs =
+                classify_transparent_outputs(network, &funding, &transparent, 64).unwrap();
+            assert_eq!(
+                outputs[usize::try_from(fixture.ephemeral_output_index).unwrap()].classification,
+                TransparentOutputClassification::External
+            );
+            let payment = Pczt::parse(&fixture.payment_pczt).unwrap();
+            assert!(validate_transparent_inputs(network, &payment, &transparent, 64).is_ok());
+        }
     }
 }
