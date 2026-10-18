@@ -212,6 +212,103 @@ impl SigningRequest {
     }
 }
 
+fn validate_signing_request(value: &SigningRequest) -> Result<(), Error> {
+    validate_pczt(&value.pczt)?;
+    if compute_request_digest(
+        value.request_id,
+        value.network,
+        value.account_commitment,
+        &value.pczt,
+    )? != value.request_digest
+    {
+        return Err(Error::RequestDigestMismatch);
+    }
+    Ok(())
+}
+
+fn encode_signing_request_body(
+    encoder: &mut minicbor::Encoder<Vec<u8>>,
+    value: &SigningRequest,
+) -> Result<(), Error> {
+    encoder
+        .array(7)
+        .map_err(|_| Error::CborEncode)?
+        .u8(PROTOCOL_VERSION)
+        .map_err(|_| Error::CborEncode)?
+        .u8(2)
+        .map_err(|_| Error::CborEncode)?
+        .bytes(value.request_id.as_bytes())
+        .map_err(|_| Error::CborEncode)?
+        .u8(value.network as u8)
+        .map_err(|_| Error::CborEncode)?
+        .bytes(value.account_commitment.as_bytes())
+        .map_err(|_| Error::CborEncode)?
+        .bytes(&value.pczt)
+        .map_err(|_| Error::CborEncode)?
+        .bytes(value.request_digest.as_bytes())
+        .map_err(|_| Error::CborEncode)?;
+    Ok(())
+}
+
+fn decode_signing_request_body(
+    decoder: &mut minicbor::Decoder<'_>,
+) -> Result<SigningRequest, Error> {
+    let request_id = RequestId(read_fixed::<32>(decoder)?);
+    let network = NetworkId::try_from(decoder.u8().map_err(|_| Error::CborDecode)?)?;
+    let account = AccountCommitment(read_fixed::<32>(decoder)?);
+    let pczt = decoder.bytes().map_err(|_| Error::CborDecode)?;
+    validate_pczt(pczt)?;
+    let pczt = pczt.to_vec();
+    let claimed = RequestDigest(read_fixed::<32>(decoder)?);
+    let request = SigningRequest::new(request_id, network, account, pczt)?;
+    if request.request_digest != claimed {
+        return Err(Error::RequestDigestMismatch);
+    }
+    Ok(request)
+}
+
+/// Encodes the current seven-field signing request as a typed internal child.
+///
+/// This helper is crate-private so a future top-level kind-2 envelope can
+/// change shape without recursively routing its children through `Message`.
+pub(crate) fn encode_internal_signing_request(value: &SigningRequest) -> Result<Vec<u8>, Error> {
+    validate_signing_request(value)?;
+    let mut encoder = minicbor::Encoder::new(Vec::new());
+    encode_signing_request_body(&mut encoder, value)?;
+    let bytes = encoder.into_writer();
+    if bytes.len() > MAX_ENVELOPE_BYTES {
+        return Err(Error::EnvelopeTooLarge(bytes.len()));
+    }
+    Ok(bytes)
+}
+
+/// Decodes only the canonical seven-field internal signing request.
+pub(crate) fn decode_internal_signing_request(bytes: &[u8]) -> Result<SigningRequest, Error> {
+    if bytes.len() > MAX_ENVELOPE_BYTES {
+        return Err(Error::EnvelopeTooLarge(bytes.len()));
+    }
+    let mut decoder = minicbor::Decoder::new(bytes);
+    if decoder.array().map_err(|_| Error::CborDecode)? != Some(7) {
+        return Err(Error::CborShape);
+    }
+    let version = decoder.u8().map_err(|_| Error::CborDecode)?;
+    if version != PROTOCOL_VERSION {
+        return Err(Error::UnsupportedVersion(version));
+    }
+    let kind = decoder.u8().map_err(|_| Error::CborDecode)?;
+    if kind != 2 {
+        return Err(Error::UnsupportedMessageKind(kind));
+    }
+    let request = decode_signing_request_body(&mut decoder)?;
+    if decoder.position() != bytes.len() {
+        return Err(Error::TrailingCbor);
+    }
+    if encode_internal_signing_request(&request)?.as_slice() != bytes {
+        return Err(Error::NonCanonicalCbor);
+    }
+    Ok(request)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum PoolId {
@@ -511,23 +608,7 @@ impl Message {
                     .map_err(|_| Error::CborEncode)?;
             }
             Self::SigningRequest(value) => {
-                encoder
-                    .array(7)
-                    .map_err(|_| Error::CborEncode)?
-                    .u8(PROTOCOL_VERSION)
-                    .map_err(|_| Error::CborEncode)?
-                    .u8(2)
-                    .map_err(|_| Error::CborEncode)?
-                    .bytes(value.request_id.as_bytes())
-                    .map_err(|_| Error::CborEncode)?
-                    .u8(value.network as u8)
-                    .map_err(|_| Error::CborEncode)?
-                    .bytes(value.account_commitment.as_bytes())
-                    .map_err(|_| Error::CborEncode)?
-                    .bytes(&value.pczt)
-                    .map_err(|_| Error::CborEncode)?
-                    .bytes(value.request_digest.as_bytes())
-                    .map_err(|_| Error::CborEncode)?;
+                encode_signing_request_body(&mut encoder, value)?;
             }
             Self::SigningResponse(value) => {
                 encode_signing_response(&mut encoder, value)?;
@@ -645,20 +726,7 @@ impl Message {
                 }
                 Self::AccountExport(account)
             }
-            2 if length == 7 => {
-                let request_id = RequestId(read_fixed::<32>(&mut decoder)?);
-                let network = NetworkId::try_from(decoder.u8().map_err(|_| Error::CborDecode)?)?;
-                let account = AccountCommitment(read_fixed::<32>(&mut decoder)?);
-                let pczt = decoder.bytes().map_err(|_| Error::CborDecode)?;
-                validate_pczt(pczt)?;
-                let pczt = pczt.to_vec();
-                let claimed = RequestDigest(read_fixed::<32>(&mut decoder)?);
-                let request = SigningRequest::new(request_id, network, account, pczt)?;
-                if request.request_digest != claimed {
-                    return Err(Error::RequestDigestMismatch);
-                }
-                Self::SigningRequest(request)
-            }
+            2 if length == 7 => Self::SigningRequest(decode_signing_request_body(&mut decoder)?),
             3 if length == 7 => {
                 let request_id = RequestId(read_fixed::<32>(&mut decoder)?);
                 let account_commitment = AccountCommitment(read_fixed::<32>(&mut decoder)?);
@@ -792,16 +860,7 @@ impl Message {
                 }
             }
             Self::SigningRequest(value) => {
-                validate_pczt(&value.pczt)?;
-                if compute_request_digest(
-                    value.request_id,
-                    value.network,
-                    value.account_commitment,
-                    &value.pczt,
-                )? != value.request_digest
-                {
-                    return Err(Error::RequestDigestMismatch);
-                }
+                validate_signing_request(value)?;
             }
             Self::SigningResponse(value) => {
                 if value.signatures.is_empty() || value.signatures.len() > MAX_ACTION_SIGNATURES {

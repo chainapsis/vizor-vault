@@ -17,8 +17,9 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
     AccountCommitment, ActionSignature, Error, MAX_ACTION_SIGNATURES, MAX_ENVELOPE_BYTES,
-    MAX_PCZT_BYTES, Message, NetworkId, PROTOCOL_VERSION, PoolId, RequestDigest, RequestId,
-    ReviewHash, SigningRequest, SigningResponse, encode_signing_response,
+    MAX_PCZT_BYTES, NetworkId, PROTOCOL_VERSION, PoolId, RequestDigest, RequestId, ReviewHash,
+    SigningRequest, SigningResponse, decode_internal_signing_request,
+    encode_internal_signing_request, encode_signing_response,
     logical_manifest::{LogicalManifestDigest, LogicalOperationId, LogicalSigningManifest},
     read_fixed,
     sensitive::{CountingWriter, SensitiveWriter},
@@ -221,10 +222,7 @@ impl SigningRoundRequest {
             if child_bytes.len() > MAX_ENVELOPE_BYTES {
                 return Err(Error::EnvelopeTooLarge(child_bytes.len()));
             }
-            let request = match Message::decode(child_bytes)? {
-                Message::SigningRequest(value) => value,
-                _ => return Err(invalid("child request kind")),
-            };
+            let request = decode_internal_signing_request(child_bytes)?;
             children.push(SigningRoundRequestChild::new(global_ordinal, request));
         }
         let claimed_digest = SigningRoundDigest(read_fixed::<32>(&mut decoder)?);
@@ -655,7 +653,7 @@ fn validate_request_shape(
         {
             return Err(invalid("child request binding"));
         }
-        let encoded = Message::SigningRequest(child.request.clone()).encode()?;
+        let encoded = encode_internal_signing_request(&child.request)?;
         if encoded.len() > MAX_ENVELOPE_BYTES {
             return Err(Error::EnvelopeTooLarge(encoded.len()));
         }
@@ -778,7 +776,7 @@ fn encode_request_children(
         .array(children.len() as u64)
         .map_err(|_| Error::CborEncode)?;
     for child in children {
-        let encoded = Message::SigningRequest(child.request.clone()).encode()?;
+        let encoded = encode_internal_signing_request(&child.request)?;
         encoder
             .array(2)
             .and_then(|e| e.u32(child.global_ordinal))
@@ -1055,8 +1053,9 @@ std::thread_local! {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::logical_manifest::{
-        LogicalManifestChild, LogicalManifestEdge, LogicalManifestRound,
+    use crate::{
+        Message,
+        logical_manifest::{LogicalManifestChild, LogicalManifestEdge, LogicalManifestRound},
     };
 
     fn request(index: u8, pczt_len: usize) -> SigningRequest {
@@ -1147,6 +1146,70 @@ mod tests {
             children(requests, rounds[0].0 as usize, rounds[0].1 as usize),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn internal_child_codec_round_trips_and_matches_current_global_message() {
+        let request = request(7, 12);
+        let internal = encode_internal_signing_request(&request).unwrap();
+        assert_eq!(decode_internal_signing_request(&internal).unwrap(), request);
+        assert_eq!(
+            Message::SigningRequest(request.clone()).encode().unwrap(),
+            internal
+        );
+        assert_eq!(
+            Message::decode(&internal).unwrap(),
+            Message::SigningRequest(request)
+        );
+    }
+
+    #[test]
+    fn internal_child_codec_rejects_tamper_and_noncanonical_shapes() {
+        let request = request(8, 12);
+        let bytes = encode_internal_signing_request(&request).unwrap();
+
+        let mut digest_tamper = bytes.clone();
+        *digest_tamper.last_mut().unwrap() ^= 1;
+        assert_eq!(
+            decode_internal_signing_request(&digest_tamper),
+            Err(Error::RequestDigestMismatch)
+        );
+
+        let mut trailing = bytes.clone();
+        trailing.push(0);
+        assert_eq!(
+            decode_internal_signing_request(&trailing),
+            Err(Error::TrailingCbor)
+        );
+
+        let mut indefinite = bytes.clone();
+        indefinite[0] = 0x9f;
+        assert_eq!(
+            decode_internal_signing_request(&indefinite),
+            Err(Error::CborShape)
+        );
+
+        let mut nonminimal_array = Vec::with_capacity(bytes.len() + 1);
+        nonminimal_array.extend_from_slice(&[0x98, 0x07]);
+        nonminimal_array.extend_from_slice(&bytes[1..]);
+        assert_eq!(
+            decode_internal_signing_request(&nonminimal_array),
+            Err(Error::NonCanonicalCbor)
+        );
+
+        let mut wrong_kind = bytes;
+        wrong_kind[2] = 3;
+        assert_eq!(
+            decode_internal_signing_request(&wrong_kind),
+            Err(Error::UnsupportedMessageKind(3))
+        );
+
+        let outer = round_zero(&[request], &[(0, 1)]).encode().unwrap();
+        assert_eq!(
+            decode_internal_signing_request(&outer),
+            Err(Error::CborShape)
+        );
+        assert_eq!(Message::decode(&outer), Err(Error::CborShape));
     }
 
     #[test]
