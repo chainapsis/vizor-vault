@@ -845,7 +845,7 @@ def main():
     run(["swift", response_decoder, response_qr], timeout=180)
     response_decoded = response_qr / "decoded-frames.json"
     response_decoded_hash = sha256(response_decoded)
-    run([host, "verify-response-frames", response_decoded, signed_response], timeout=180)
+    run([host, "verify-response-transport", response_decoded, signed_response], timeout=180)
     for name in ("passphrase-overlay-light", "passphrase-overlay-retry"):
         pixels = attachment(result, REQUIRED_TEST, f"*{name}*", 16 * 1024 * 1024)
         if not pixels.startswith(b"\x89PNG\r\n\x1a\n"):
