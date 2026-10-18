@@ -79,6 +79,34 @@ impl TransparentAccountContext {
             .try_into()
             .expect("transparent account public keys have a fixed encoding")
     }
+
+    /// Verifies that this retained public context belongs to the freshly
+    /// selected O+T account before any member in a group is signed.
+    pub(crate) fn verify_selected_seed(
+        &self,
+        ordinary: &AccountContext,
+        seed: &[u8],
+    ) -> Result<(), TransparentInputError> {
+        if ordinary.network() != self.network
+            || ordinary.account_commitment() != self.account_commitment
+        {
+            return Err(TransparentInputError::AccountMismatch);
+        }
+        derive_matching_spending_key(ordinary, seed)
+            .map_err(|_| TransparentInputError::SeedMismatch)?;
+        let fingerprint = zip32::fingerprint::SeedFingerprint::from_seed(seed)
+            .ok_or(TransparentInputError::SeedMismatch)?;
+        if fingerprint != self.seed_fingerprint {
+            return Err(TransparentInputError::SeedMismatch);
+        }
+        let account_privkey =
+            AccountPrivKey::from_seed(&network_params(self.network), seed, zip32::AccountId::ZERO)
+                .map_err(|_| TransparentInputError::SeedMismatch)?;
+        if account_privkey.to_account_pubkey() != self.account_pubkey {
+            return Err(TransparentInputError::SeedMismatch);
+        }
+        Ok(())
+    }
 }
 
 /// Supported BIP-44 transparent address scopes.
@@ -420,22 +448,13 @@ pub fn sign_transparent_inputs(
     if fresh != reviewed {
         return Err(TransparentInputError::ReviewBinding);
     }
+    context.verify_selected_seed(ordinary, seed)?;
     if reviewed.is_empty() {
         return Ok(Vec::new());
-    }
-    derive_matching_spending_key(ordinary, seed)
-        .map_err(|_| TransparentInputError::SeedMismatch)?;
-    let fingerprint = zip32::fingerprint::SeedFingerprint::from_seed(seed)
-        .ok_or(TransparentInputError::SeedMismatch)?;
-    if fingerprint != context.seed_fingerprint {
-        return Err(TransparentInputError::SeedMismatch);
     }
     let account_privkey =
         AccountPrivKey::from_seed(&network_params(network), seed, zip32::AccountId::ZERO)
             .map_err(|_| TransparentInputError::SeedMismatch)?;
-    if account_privkey.to_account_pubkey() != context.account_pubkey {
-        return Err(TransparentInputError::SeedMismatch);
-    }
 
     let mut resolved = pczt.clone();
     resolved
@@ -784,6 +803,75 @@ mod tests {
         assert_eq!(scope, TransparentInputScope::Ephemeral);
         assert_eq!(derived_index, child_index);
         assert_eq!(derived_pubkey, pubkey);
+    }
+
+    #[cfg(feature = "native-vault")]
+    #[test]
+    fn selected_seed_verification_covers_both_networks_and_rejects_a_foreign_t_context() {
+        use crate::native_vault::VaultDraft;
+        use seal_protocol::AccountPairingEnvelopeV1;
+        use zeroize::Zeroizing;
+
+        let seed = bip39::Mnemonic::from_entropy(&[0u8; 32])
+            .unwrap()
+            .to_seed_normalized("");
+        let foreign_seed = bip39::Mnemonic::from_entropy(&[1u8; 32])
+            .unwrap()
+            .to_seed_normalized("");
+        for network in [NetworkId::Mainnet, NetworkId::Testnet] {
+            let vault =
+                VaultDraft::from_entropy_for_network(Zeroizing::new([0u8; 32]), network).unwrap();
+            let words = vault.word_indices().unwrap();
+            let answers = Zeroizing::new(
+                vault
+                    .confirmation_positions()
+                    .map(|position| words[position as usize]),
+            );
+            let vault = vault.confirm(answers.as_slice()).unwrap();
+            let account = vault.paired_account_export().unwrap();
+            let pairing = AccountPairingEnvelopeV1::new(account.clone()).unwrap();
+            let ordinary = AccountContext::from_pairing_envelope(&pairing).unwrap();
+            let context = TransparentAccountContext::new(
+                &ordinary,
+                account.account_index,
+                *account.seed_fingerprint.as_bytes(),
+                ordinary.transparent_account_pubkey().unwrap(),
+            )
+            .unwrap();
+            context.verify_selected_seed(&ordinary, &seed).unwrap();
+
+            let foreign_vault =
+                VaultDraft::from_entropy_for_network(Zeroizing::new([1u8; 32]), network).unwrap();
+            let foreign_words = foreign_vault.word_indices().unwrap();
+            let foreign_answers = Zeroizing::new(
+                foreign_vault
+                    .confirmation_positions()
+                    .map(|position| foreign_words[position as usize]),
+            );
+            let foreign_vault = foreign_vault.confirm(foreign_answers.as_slice()).unwrap();
+            let foreign_account = foreign_vault.paired_account_export().unwrap();
+            let foreign_pairing = AccountPairingEnvelopeV1::new(foreign_account.clone()).unwrap();
+            let foreign_ordinary = AccountContext::from_pairing_envelope(&foreign_pairing).unwrap();
+            let substituted = TransparentAccountContext::new(
+                &ordinary,
+                account.account_index,
+                *foreign_account.seed_fingerprint.as_bytes(),
+                foreign_ordinary.transparent_account_pubkey().unwrap(),
+            )
+            .unwrap();
+            assert_eq!(
+                substituted.account_commitment(),
+                ordinary.account_commitment()
+            );
+            assert_eq!(
+                substituted.verify_selected_seed(&ordinary, &seed),
+                Err(TransparentInputError::SeedMismatch)
+            );
+            assert_eq!(
+                context.verify_selected_seed(&ordinary, &foreign_seed),
+                Err(TransparentInputError::SeedMismatch)
+            );
+        }
     }
 
     #[cfg(feature = "native-vault")]

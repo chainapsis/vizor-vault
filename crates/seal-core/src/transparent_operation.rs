@@ -18,8 +18,9 @@ use zcash_primitives::transaction::txid::{TxIdDigester, to_txid};
 use zcash_script::script::Evaluable;
 
 use crate::spend_v2::{
-    AddressKindV2, OutputRoleV2, ReviewPoolV2, SpendPolicyV2, ValidatedSpendV2,
-    preflight_transparent_spend_bytes, sign_operation_member, validate_transparent_spend,
+    AddressKindV2, OutputRoleV2, ReviewPoolV2, SpendError, SpendPolicyV2, SpendScopeV2,
+    ValidatedSpendV2, preflight_transparent_spend_bytes, sign_operation_member,
+    validate_spend_with_transparent_context,
 };
 use crate::transparent_inputs::TransparentAccountContext;
 use crate::{AccountContext, ReviewNetwork, network_params};
@@ -60,6 +61,24 @@ impl TransparentOperationContext {
 
     pub fn paired_account(&self) -> &AccountPairingEnvelopeV1 {
         &self.paired
+    }
+
+    /// Validates one internal signing primitive against this authenticated
+    /// O+T pairing. A native owner using this seam must source `self` from its
+    /// selected process identity and apply its generation fence separately.
+    pub(crate) fn validate_member(
+        &self,
+        policy: SpendPolicyV2,
+        request: &SigningRequest,
+        scope: SpendScopeV2,
+    ) -> Result<ValidatedSpendV2, SpendError> {
+        validate_spend_with_transparent_context(
+            policy,
+            request,
+            &self.account,
+            &self.transparent,
+            scope,
+        )
     }
 }
 
@@ -215,7 +234,8 @@ pub fn validate_transparent_operation(
                 item.pczt().to_vec(),
             )
             .map_err(|error| OperationError::Protocol(error.to_string()))?;
-            validate_transparent_spend(policy, &single, &context.account, &context.transparent)
+            context
+                .validate_member(policy, &single, SpendScopeV2::Single)
                 .map_err(OperationError::Validation)
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -816,6 +836,115 @@ mod tests {
             Err(OperationError::Validation(
                 crate::spend_v2::SpendError::ResourceReviewItems
             ))
+        ));
+    }
+
+    #[cfg(feature = "native-vault")]
+    #[test]
+    fn complete_member_seam_revalidates_the_actual_transparent_fixture_without_fallback() {
+        let (context, request) = fixture(false);
+        let item = &request.transactions[0];
+        let single = SigningRequest::new(
+            item.request_id,
+            request.network,
+            request.account_commitment,
+            item.pczt().to_vec(),
+        )
+        .unwrap();
+        let member = context
+            .validate_member(
+                SpendPolicyV2::provisional(request.network),
+                &single,
+                SpendScopeV2::Single,
+            )
+            .unwrap();
+        let seed = bip39::Mnemonic::from_entropy(&[0u8; 32])
+            .unwrap()
+            .to_seed_normalized("");
+        crate::spend_v2::revalidate_bundle_member(member, &seed).unwrap();
+
+        let member = context
+            .validate_member(
+                SpendPolicyV2::provisional(request.network),
+                &single,
+                SpendScopeV2::Single,
+            )
+            .unwrap();
+        let foreign_seed = bip39::Mnemonic::from_entropy(&[1u8; 32])
+            .unwrap()
+            .to_seed_normalized("");
+        assert!(matches!(
+            crate::spend_v2::revalidate_bundle_member(member, &foreign_seed),
+            Err(SpendError::SeedMismatch | SpendError::TransparentInput(_))
+        ));
+    }
+
+    #[cfg(feature = "native-vault")]
+    #[test]
+    fn complete_member_revalidation_rejects_same_orchard_with_a_foreign_t_context() {
+        use crate::native_vault::VaultDraft;
+        use zeroize::Zeroizing;
+
+        let (context, request) = fixture(true);
+        let foreign_draft =
+            VaultDraft::from_entropy_for_network(Zeroizing::new([1u8; 32]), request.network)
+                .unwrap();
+        let foreign_words = foreign_draft.word_indices().unwrap();
+        let foreign_answers = Zeroizing::new(
+            foreign_draft
+                .confirmation_positions()
+                .map(|position| foreign_words[position as usize]),
+        );
+        let foreign = foreign_draft.confirm(foreign_answers.as_slice()).unwrap();
+        let foreign_account = foreign.paired_account_export().unwrap();
+        let foreign_pairing = AccountPairingEnvelopeV1::new(foreign_account).unwrap();
+        let foreign_account_context =
+            AccountContext::from_pairing_envelope(&foreign_pairing).unwrap();
+        let foreign_transparent = TransparentAccountContext::new(
+            &context.account,
+            context.paired.base_account.account_index,
+            *foreign_pairing.base_account.seed_fingerprint.as_bytes(),
+            foreign_account_context
+                .transparent_account_pubkey()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            foreign_transparent.account_commitment(),
+            context.account.account_commitment()
+        );
+        let substituted = TransparentOperationContext {
+            paired: context.paired.clone(),
+            account: context.account.clone(),
+            transparent: foreign_transparent,
+        };
+
+        // The funding member has no transparent input, so the foreign public
+        // context cannot be rejected merely by an input derivation check. Its
+        // retained T-output ownership context must still match the fresh seed
+        // before this member becomes signable.
+        let item = &request.transactions[0];
+        let single = SigningRequest::new(
+            item.request_id,
+            request.network,
+            request.account_commitment,
+            item.pczt().to_vec(),
+        )
+        .unwrap();
+        let member = substituted
+            .validate_member(
+                SpendPolicyV2::provisional(request.network),
+                &single,
+                SpendScopeV2::Single,
+            )
+            .unwrap();
+        assert!(member.review().transparent_inputs.is_empty());
+        let selected_seed = bip39::Mnemonic::from_entropy(&[0u8; 32])
+            .unwrap()
+            .to_seed_normalized("");
+        assert!(matches!(
+            crate::spend_v2::revalidate_bundle_member(member, &selected_seed),
+            Err(SpendError::TransparentInput(_))
         ));
     }
 

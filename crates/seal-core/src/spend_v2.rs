@@ -642,20 +642,17 @@ fn validate_spend_request<R: SpendRequestView>(
 }
 
 /// The operation owner supplies the paired transparent context explicitly.
-/// Ordinary kind-2/kind-10 callers cannot activate this authority.
-pub(crate) fn validate_transparent_spend(
+/// Ordinary callers cannot activate this authority. A unified native owner
+/// must source both contexts from its selected process viewing identity and
+/// apply its generation fence separately.
+pub(crate) fn validate_spend_with_transparent_context(
     policy: SpendPolicyV2,
     request: &SigningRequest,
     account: &AccountContext,
     transparent: &TransparentAccountContext,
+    scope: SpendScopeV2,
 ) -> Result<ValidatedSpendV2, SpendError> {
-    validate_spend_request_with_transparent(
-        policy,
-        request,
-        account,
-        SpendScopeV2::Single,
-        Some(transparent),
-    )
+    validate_spend_request_with_transparent(policy, request, account, scope, Some(transparent))
 }
 
 fn validate_spend_request_with_transparent<R: SpendRequestView>(
@@ -972,9 +969,16 @@ pub(crate) fn revalidate_bundle_member(
     seed: &[u8],
 ) -> Result<RevalidatedBundleMember, SpendError> {
     revalidate_validated_spend(&validated, seed)?;
-    // Establish the seed/account match for every member before the bundle
-    // signing phase can produce its first signature.
+    // Establish the complete selected O+T identity for every member before the
+    // bundle signing phase can produce its first signature. This check is also
+    // required for transparent-output-only members, whose ownership was
+    // classified from the retained transparent context during review.
     derive_matching_spending_key(&validated.account, seed).map_err(|_| SpendError::SeedMismatch)?;
+    if let Some(context) = &validated.transparent_context {
+        context
+            .verify_selected_seed(&validated.account, seed)
+            .map_err(|error| SpendError::TransparentInput(error.to_string()))?;
+    }
     Ok(RevalidatedBundleMember { validated })
 }
 
