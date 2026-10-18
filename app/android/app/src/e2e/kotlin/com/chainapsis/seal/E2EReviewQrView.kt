@@ -137,13 +137,11 @@ internal class E2EReviewQrView(
                     val case = checkNotNull(activity.intent.getStringExtra("sealNativeCorpusCase"))
                     check(case in setOf(
                         "testnet-maximum-no-change",
-                        "testnet-external-sapling",
-                        "testnet-internal-sapling-self",
+                        "testnet-ordinary",
+                        "testnet-self-payment",
                         "mainnet-maximum-no-change",
                         "mainnet-ordinary",
                         "mainnet-self-payment",
-                        "mainnet-external-sapling",
-                        "mainnet-internal-sapling-self",
                     ))
                     "native-producer-roundtrip/$case/request-frames.json"
                 }
@@ -151,8 +149,8 @@ internal class E2EReviewQrView(
                     val profile = checkNotNull(activity.intent.getStringExtra("sealNativeProducerProfile"))
                     check(profile in setOf(
                         "maximum-no-change",
-                        "v5-external-sapling",
-                        "v5-owned-internal-sapling",
+                        "ordinary",
+                        "self-payment",
                     ))
                     "native-vault-producer/$profile/request-frames.json"
                 }

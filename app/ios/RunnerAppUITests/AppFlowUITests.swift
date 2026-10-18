@@ -237,10 +237,9 @@ final class AppFlowUITests: XCTestCase {
     let cases: [String]
     switch (descriptor.schema, descriptor.network) {
     case ("seal.ios-native-corpus-ui.v1", "mainnet"):
-      cases = ["mainnet-maximum-no-change", "mainnet-ordinary", "mainnet-self-payment",
-               "mainnet-external-sapling", "mainnet-internal-sapling-self"]
+      cases = ["mainnet-ordinary", "mainnet-self-payment", "mainnet-maximum-no-change"]
     case ("seal.ios-native-corpus-ui.v1", "testnet"):
-      cases = ["testnet-maximum-no-change", "testnet-external-sapling", "testnet-internal-sapling-self"]
+      cases = ["testnet-ordinary", "testnet-self-payment", "testnet-maximum-no-change"]
     case ("seal.ios-native-immediate-ui.v1", "mainnet"):
       cases = ["main-immediate-3", "main-immediate-17"]
     case ("seal.ios-native-immediate-ui.v1", "testnet"):
@@ -248,8 +247,8 @@ final class AppFlowUITests: XCTestCase {
     default: preconditionFailure("Invalid native corpus family or network")
     }
     let index = descriptor.schema == "seal.ios-native-immediate-ui.v1"
-      ? "d1d19a8d8aa2ee65547bf369c5b3225fa15187ae9a03e5acadae8ea7dbaed3e3"
-      : "ee49d62bea190d15bbb15210236738b61c6124daa697d896edd9a98819aad9ac"
+      ? "4138c8c78fcf503587eb33f86f3a621c71c5451b6f202d4338543cd675a48dd3"
+      : "0436541e25f564876d69d10e9cd358101f277d2fa15f00270cabc13b88032b40"
     precondition(descriptor.indexSha256 == index
       && descriptor.cases.map(\.profile) == cases)
     for item in descriptor.cases {
@@ -258,14 +257,16 @@ final class AppFlowUITests: XCTestCase {
         && item.review.schemaVersion == 2 && (1...2).contains(item.review.outputs.count)
         && item.review.outputs.allSatisfy {
           ["external_payment", "owned_external_payment", "owned_internal"].contains($0.role)
-            && ["orchard", "ironwood", "sapling"].contains($0.pool) && $0.amountZat > 0 && $0.memoKind == "empty"
+            && ["orchard", "ironwood"].contains($0.pool) && $0.amountZat > 0 && $0.memoKind == "empty"
         })
     }
     return descriptor
   }()
   private static var nativeProducerProfiles: [String] {
-    nativeCorpusDescriptor?.cases.map(\.profile)
-      ?? ["maximum-no-change", "v5-external-sapling", "v5-owned-internal-sapling"]
+    guard let nativeCorpusDescriptor else {
+      preconditionFailure("Native-producer UI descriptor is required")
+    }
+    return nativeCorpusDescriptor.cases.map(\.profile)
   }
   private var twoAppNamespace: String? {
     guard let value = ProcessInfo.processInfo.environment["SEAL_TWO_APP_NAMESPACE"] else { return nil }
@@ -854,7 +855,7 @@ final class AppFlowUITests: XCTestCase {
     waitForLockedHome()
 
     tap("Scan request")
-    wait("This request exceeds the supported limits. Return to Vizor to prepare a new request.")
+    wait("This request exceeds the supported limits. Return to your wallet app to prepare a new request.")
     tap("Try again")
     authenticate("Allow", timeout: 30)
     wait("Review migration")
@@ -875,7 +876,7 @@ final class AppFlowUITests: XCTestCase {
     for index in 0..<4 {
       tap("Scan request")
       if index == 0 { allowCameraIfPrompted() }
-      wait("This request exceeds the supported limits. Return to Vizor to prepare a new request.")
+      wait("This request exceeds the supported limits. Return to your wallet app to prepare a new request.")
       tap("Try again")
       authenticate("Allow", timeout: 30)
       wait("Review migration")
@@ -902,9 +903,9 @@ final class AppFlowUITests: XCTestCase {
     waitForLockedHome()
 
     let failureMessages = [
-      "This request exceeds the supported limits. Return to Vizor to prepare a new request.",
+      "This request exceeds the supported limits. Return to your wallet app to prepare a new request.",
       "The request could not be verified. Try scanning again.",
-      "This request exceeds the supported limits. Return to Vizor to prepare a new request.",
+      "This request exceeds the supported limits. Return to your wallet app to prepare a new request.",
     ]
     for message in failureMessages {
       tap("Scan request")
@@ -1176,9 +1177,7 @@ final class AppFlowUITests: XCTestCase {
           decoded.caseName == marker["profile"] as? String,
           decoded.network == handoff["network"] as? String, decoded.display.accountIndex == 0,
           decoded.display.accountName == "Account 0",
-          decoded.caseName != "ordinary-four-change" || isExactCurrentSharedFourChange(decoded),
-          decoded.caseName != "ordinary-public-sapling" ||
-            isExactCurrentSharedPublicSapling(decoded)
+          decoded.caseName != "ordinary-four-change" || isExactCurrentSharedFourChange(decoded)
     else { throw NSError(domain: "CurrentSharedPairingUIReview", code: 1) }
     return CurrentSharedUIOracle(expected: decoded,
       requestSha256: handoff["requestSha256"] as! String,
@@ -1220,7 +1219,7 @@ final class AppFlowUITests: XCTestCase {
     guard name.contains("testCurrentCorePairingSigningFlow"), let value else {
       throw NSError(domain: "CurrentSharedPairingProfile", code: 1)
     }
-    guard ["ordinary", "ordinary-four-change", "ordinary-public-sapling",
+    guard ["ordinary", "ordinary-four-change",
            "self", "maximum", "immediate"].contains(value) else {
       throw NSError(domain: "CurrentSharedPairingProfile", code: 1)
     }
@@ -1282,8 +1281,6 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertEqual(display.accountName, "Account 0")
     if expected.caseName == "ordinary-four-change" {
       XCTAssertTrue(isExactCurrentSharedFourChange(expected))
-    } else if expected.caseName == "ordinary-public-sapling" {
-      XCTAssertTrue(isExactCurrentSharedPublicSapling(expected))
     }
     if expected.caseName == "immediate" {
       XCTAssertEqual(display.intent, "immediate_migration")
@@ -1387,69 +1384,6 @@ final class AppFlowUITests: XCTestCase {
         $0.amountZat == 24_991_250 && $0.pool == "ironwood" && $0.memoKind == "empty"
       } && review.outputs.reduce(Int64(0), { $0 + $1.amountZat }) == 99_975_000 &&
       expected.display.payments.count == 1 && expected.display.ownedOutputs.count == 4
-  }
-
-  private func isExactCurrentSharedPublicSapling(
-    _ expected: CurrentSharedExpectedReview
-  ) -> Bool {
-    let review = expected.review
-    guard review.transactionVersion.map({ $0 > 0 }) == true,
-          review.feeZat >= 0, review.externalPaymentZat >= 0,
-          review.externalDebitZat >= 0, expected.display.intent == "payment",
-          let inputs = review.inputs, let signatures = review.requiredSignatures,
-          !inputs.isEmpty,
-          inputs.allSatisfy({
-            !$0.pool.isEmpty && $0.actionIndex >= 0 && $0.valueZat >= 0 &&
-              ["required", "preauthorized_dummy"].contains($0.authorization)
-          }),
-          signatures.allSatisfy({ !$0.pool.isEmpty && $0.actionIndex >= 0 })
-    else { return false }
-    let requiredLocations = inputs.filter { $0.authorization == "required" }
-      .map { "\($0.pool):\($0.actionIndex)" }
-    let signatureLocations = signatures.map { "\($0.pool):\($0.actionIndex)" }
-    guard !requiredLocations.isEmpty,
-          Set(requiredLocations).count == requiredLocations.count,
-          Set(signatureLocations).count == signatureLocations.count,
-          requiredLocations.sorted() == signatureLocations.sorted() else { return false }
-
-    let indexedOutputs = Array(review.outputs.enumerated())
-    let payments = indexedOutputs.filter { $0.element.role == "external_payment" }
-    let changes = indexedOutputs.filter { $0.element.role == "owned_internal" }
-    guard indexedOutputs.count == 2, payments.count == 1, changes.count == 1,
-          indexedOutputs.allSatisfy({
-            ["external_payment", "owned_internal"].contains($0.element.role)
-          }),
-          let payment = payments.first, let change = changes.first,
-          payment.element.pool == "sapling",
-          payment.element.addressKind == "sapling",
-          payment.element.receiverKind == "sapling",
-          payment.element.amountZat > 0,
-          change.element.pool == "ironwood", change.element.amountZat > 0,
-          let paymentAddress = payment.element.address,
-          let changeAddress = change.element.address,
-          expected.display.payments.count == 1,
-          expected.display.ownedOutputs.count == 1 else { return false }
-    let displayedPayment = expected.display.payments[0]
-    let displayedChange = expected.display.ownedOutputs[0]
-    let (expectedDebit, debitOverflow) = payment.element.amountZat
-      .addingReportingOverflow(review.feeZat)
-    guard !debitOverflow else { return false }
-    return displayedPayment.outputIndex == payment.offset &&
-      displayedPayment.role == payment.element.role &&
-      displayedPayment.amountZat == payment.element.amountZat &&
-      displayedPayment.address == paymentAddress &&
-      displayedPayment.pool == payment.element.pool &&
-      displayedChange.outputIndex == change.offset &&
-      displayedChange.role == change.element.role &&
-      displayedChange.amountZat == change.element.amountZat &&
-      displayedChange.address == changeAddress &&
-      displayedChange.pool == change.element.pool &&
-      expected.display.amountZat == payment.element.amountZat &&
-      expected.display.externalPaymentZat == payment.element.amountZat &&
-      expected.display.feeZat == review.feeZat &&
-      expected.display.externalDebitZat == expectedDebit &&
-      review.externalPaymentZat == expected.display.externalPaymentZat &&
-      review.externalDebitZat == expected.display.externalDebitZat
   }
 
   private func verifyCurrentSharedExactAddress(_ address: String, kind: String) {
@@ -1743,12 +1677,10 @@ final class AppFlowUITests: XCTestCase {
       tap("Scan request")
       observed("request-scanned")
       allowCameraIfPrompted()
-      authenticate("Allow")
-      observed("review-authenticated")
       wait(Self.nativeCorpusDescriptor?.schema == "seal.ios-native-immediate-ui.v1"
         ? "Review migration" : "Review payment")
       verifyNativeProducerReview(profile)
-      observed("review-visible")
+      observed("review-visible-without-key-access")
       captureNativeProducer(profile, "review")
       reveal("Slide to sign")
       let slide = element("Slide to sign")
@@ -1865,45 +1797,28 @@ final class AppFlowUITests: XCTestCase {
   }
 
   private func verifyNativeProducerReview(_ profile: String) {
-    if let expected = Self.nativeCorpusDescriptor?.cases.first(where: { $0.profile == profile }) {
-      verifyNativeCorpusReview(expected)
+    guard let expected = Self.nativeCorpusDescriptor?.cases.first(where: { $0.profile == profile }) else {
+      XCTFail("Missing native-producer review descriptor for \(profile)")
       return
     }
-    if profile == "v5-owned-internal-sapling" {
-      reveal("Within this account")
-      reveal("No payment leaves this account.")
-      reveal("Tx fee")
-      reveal("0.0002 ZEC")
-      verifyNativeProducerInternalOutput(
-        heading: "Change 1 of 2", pool: "Orchard", amount: "0.0007 ZEC",
-        address: "utest1eq8sz267aze5y3jwmxf5w8zxksl6av4klymh0wvkhm0ey9vzqk53z78wp5g6mypq20y5w0dy2ranmdzasatld7urjhkxyezqhglmnp7f",
-        hasPayments: false)
-      verifyNativeProducerInternalOutput(
-        heading: "Change 2 of 2", pool: "Sapling", amount: "0.0001 ZEC",
-        address: "ztestsapling1pyvu0z4ekjxuas5r3l63cxqhfadesfpff63yau8xe5cwl3e5dmcpjuklpql506yezn0qkdrrm0a",
-        hasPayments: false)
-    } else {
-      reveal(profile == "maximum-no-change" ? "0.00105 ZEC" : "0.0001 ZEC")
-      reveal(profile == "maximum-no-change"
-        ? "utest193cp07fx3zftz4vaq6aks7c7n96e70fqmmtwwa2vzjq0xhk5pjx64ezxf29erqq29ayjatenuwdvc6l8a364p8dxprvhkh7vputva6ry"
-        : "ztestsapling15u6f5k0637kx0n8q5lcauxadjl0ey99d35c9c76jf8v8knvyk3h83qx8g7yferxk58emq8fh94t")
-      reveal(profile == "maximum-no-change" ? "Output pool · Ironwood" : "Output pool · Sapling")
-      reveal("Tx fee")
-      reveal(profile == "maximum-no-change" ? "0.00015 ZEC" : "0.0002 ZEC")
-      reveal(profile == "maximum-no-change" ? "No change returned" : "Change")
-      if profile != "maximum-no-change" {
-        verifyNativeProducerInternalOutput(
-          heading: "Change", pool: "Orchard", amount: "0.0007 ZEC",
-          address: "utest1eq8sz267aze5y3jwmxf5w8zxksl6av4klymh0wvkhm0ey9vzqk53z78wp5g6mypq20y5w0dy2ranmdzasatld7urjhkxyezqhglmnp7f",
-          hasPayments: true)
-      }
-    }
-    reveal("Total leaving Account 0")
-    reveal(profile == "maximum-no-change" ? "0.0012 ZEC"
-      : profile == "v5-external-sapling" ? "0.0003 ZEC" : "0.0002 ZEC")
-    reveal("Signing with")
-    reveal("Account 0 · Zcash testnet")
-    recordDesignScreen("native-producer-\(profile)-review.png")
+    verifyNativeCorpusReview(expected)
+  }
+
+  private func verifyPassphraseHiddenReview() {
+    let url = Bundle.main.url(
+      forResource: "native-review", withExtension: "json",
+      subdirectory: "seal-app-e2e/passphrase-hidden"
+    )!
+    let data = try! Data(contentsOf: url)
+    precondition((1...64 * 1024).contains(data.count))
+    let review = try! JSONDecoder().decode(NativeCorpusReview.self, from: data)
+    XCTAssertEqual(review.network, "testnet")
+    XCTAssertEqual(review.schemaVersion, 2)
+    verifyNativeCorpusReview(NativeCorpusCase(
+      profile: "passphrase-hidden", network: "testnet",
+      manifestSha256: "a552a9bd476f36081ca6ac2a5ad3cbc0e0760e246df48865492d8669994d0d26",
+      review: review
+    ))
   }
 
   private func corpusZec(_ zats: Int64) -> String {
@@ -2732,6 +2647,31 @@ final class AppFlowUITests: XCTestCase {
     tap("Hide account QR")
     waitForPassphraseHome()
 
+    tap("Scan request")
+    allowCameraIfPrompted()
+    wait("Review payment")
+    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    verifyPassphraseHiddenReview()
+    capturePassphraseEvidence("firstReview")
+    slideToSign()
+    authenticate("Deny")
+    wait("Signing stopped. Scan a new request when you are ready.")
+    XCTAssertFalse(element("Show to your wallet app").exists)
+    capturePassphraseEvidence("signingDenied")
+
+    tap("Try again")
+    wait("Review payment")
+    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    verifyPassphraseHiddenReview()
+    capturePassphraseEvidence("secondReview")
+    slideToSign()
+    authenticate("Allow")
+    wait("Show to your wallet app")
+    capturePassphraseEvidence("signed")
+    let responseQrFrames = captureExpandedResponse(profile: "passphrase-hidden")
+    tap("My wallet scanned it")
+    waitForPassphraseHome()
+
     openSettings()
     tap("Close passphrase wallet")
     wait("Passphrase wallet closed.")
@@ -2753,9 +2693,12 @@ final class AppFlowUITests: XCTestCase {
       "viewportPoints": ["width": Double(app.frame.width), "height": Double(app.frame.height)],
       "cases": [
         "mismatchBeforeAuthentication", "nativeFieldPublicFixtureInjection",
-        "credentialDenialAndRetry", "selectedAccountQr", "freshCorrelationClose",
+        "credentialDenialAndRetry", "selectedAccountQr", "firstReviewWithoutKeyAccess",
+        "deniedSigningWithoutResponse", "secondReviewWithoutKeyAccess",
+        "freshProtectedSigningRead", "signedResponseQr", "freshCorrelationClose",
         "baseWarmReturn",
       ],
+      "responseQrFrames": responseQrFrames,
     ], name: "passphrase-ui.json")
   }
 
@@ -3411,7 +3354,8 @@ final class AppFlowUITests: XCTestCase {
       return
     }
   }
-  private func captureExpandedResponse(profile: String) {
+  @discardableResult
+  private func captureExpandedResponse(profile: String) -> Int {
     let prefix = "Signed response QR frame "
     let frame = app.images
       .matching(NSPredicate(format: "label BEGINSWITH %@", prefix)).firstMatch
@@ -3432,7 +3376,7 @@ final class AppFlowUITests: XCTestCase {
       observation.lifetime = .keepAlways
       add(observation)
       XCTFail("Invalid expanded response frame position: \(String(frame.label.prefix(1024)))")
-      return
+      return 0
     }
     let count = initial.1
     if count > 1 {
@@ -3449,6 +3393,7 @@ final class AppFlowUITests: XCTestCase {
       add(screenshot)
       if index < count { tap("Next frame") }
     }
+    return count
   }
   @discardableResult
   private func revealHeadingForCapture(_ label: String) -> XCUIElement {

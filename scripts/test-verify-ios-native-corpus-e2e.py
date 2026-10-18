@@ -19,14 +19,14 @@ ROOT = Path(__file__).resolve().parents[1]
 LANE = runpy.run_path(str(ROOT / "scripts/verify-ios-native-corpus-e2e.py"))
 BASE = LANE["base"]
 SHAPES = runpy.run_path(str(ROOT / "scripts/test-ios-native-corpus.py"))
-LEGACY = runpy.run_path(str(ROOT / "scripts/test-verify-ios-native-producer-e2e.py"))
+SUPPORT = runpy.run_path(str(ROOT / "scripts/test-verify-ios-native-producer-e2e.py"))
 NETWORK = runpy.run_path(str(ROOT / "scripts/read-signer-network.py"))["signer_network"]
 
 
 def prepare_shape_app(root, network):
     """Run the real packaging script with bounded, non-cryptographic CLI fakes."""
     defines = next(value.split("=", 1)[1] for value in BASE.build_command(
-        root / "build", "generic/platform=iOS Simulator", network=network, native_corpus=True)
+        root / "build", "generic/platform=iOS Simulator", network=network)
         if isinstance(value, str) and value.startswith("DART_DEFINES="))
     environment = {"TARGET_BUILD_DIR": str(root), "UNLOCALIZED_RESOURCES_FOLDER_PATH": "Runner.app",
                    "DERIVED_FILE_DIR": str(root / "generated"), "SEAL_APP_TEST_CONDITIONS": "SEAL_APP_E2E",
@@ -64,7 +64,7 @@ def prepare_shape_app(root, network):
 
 
 def native_shape(case):
-    evidence, packaged, canonical = LEGACY["native_case"]()
+    evidence, packaged, canonical = SUPPORT["native_case"](case.identifier)
     expected = SHAPES["shape_review"](case)
     packaged.update({"manifestSha256": case.manifest_sha256,
                      "accountPairingBytes": case.file_record("account")["bytes"],
@@ -91,23 +91,21 @@ def native_shape(case):
 
 
 class NativeCorpusAppLaneTests(unittest.TestCase):
-    def test_pairing_verification_selects_case_bound_commands_and_preserves_legacy(self):
+    def test_pairing_verification_requires_case_bound_commands(self):
         decoded = Path("actual-decoded-account-frames.json")
-        with patch.object(BASE, "command") as command:
-            BASE.verify_pairing_transport(BASE.PROFILES[0], decoded)
-            command.assert_called_once_with(
-                ["cargo", "run", "--locked", "-p", "seal-test-host", "--", "verify-pairing-context-frames",
-                 decoded, BASE.FIXTURE_ROOT / BASE.PROFILES[0] / "account-pairing.cbor"], timeout=180)
         for case in corpus.load_corpus()[0]:
             with self.subTest(case=case.identifier), patch.object(BASE, "command") as command:
                 BASE.verify_pairing_transport(case.identifier, decoded, corpus_case=case)
                 command.assert_called_once_with(
                     ["cargo", "run", "--locked", "-p", "seal-test-host", "--", "verify-native-corpus-pairing-frames",
                      case.identifier, decoded], timeout=180)
-        for case in (None, corpus.select_cases("mainnet")[0]):
-            with self.subTest(case=case), patch.object(BASE, "command", side_effect=RuntimeError("pairing rejected")):
-                with self.assertRaisesRegex(RuntimeError, "pairing rejected"):
-                    BASE.verify_pairing_transport(case.identifier if case else BASE.PROFILES[0], decoded, corpus_case=case)
+        with self.subTest(case=None), self.assertRaisesRegex(RuntimeError, "exact canonical case"):
+            BASE.verify_pairing_transport("missing", decoded, corpus_case=None)
+        case = corpus.select_cases("mainnet")[0]
+        with self.subTest(case=case), patch.object(
+                BASE, "command", side_effect=RuntimeError("pairing rejected")):
+            with self.assertRaisesRegex(RuntimeError, "pairing rejected"):
+                BASE.verify_pairing_transport(case.identifier, decoded, corpus_case=case)
 
     def test_attachment_export_and_manifest_use_the_same_selected_test(self):
         for selected in (None, BASE.CORPUS_TEST_ID):
@@ -139,43 +137,42 @@ class NativeCorpusAppLaneTests(unittest.TestCase):
                             self.assertEqual(rows, [{"exportedFileName": "public-fixture.json"}])
                     self.assertEqual(len(calls), 1)
 
-    def test_corpus_and_legacy_xctest_results_cannot_substitute_for_each_other(self):
+    def test_corpus_xctest_result_cannot_be_substituted(self):
         counts = {"failedTests": 0, "passedTests": 1, "skippedTests": 0, "expectedFailures": 0}
         device = {"deviceId": "owned", "platform": "iOS Simulator"}
         summary = {"result": "Passed", "totalTestCount": 1, **counts,
                    "devicesAndConfigurations": [{**counts, "device": device}]}
-        for selected in (BASE.TEST_ID, BASE.CORPUS_TEST_ID):
-            tests = {"devices": [device], "testNodes": [{"nodeType": "Test Case", "nodeIdentifier": selected,
-                      "result": "Passed", "nodeIdentifierURL": "test://com.apple.xcode/shape-only"}]}
-            BASE.verify_test_result(summary, tests, "owned", test_id=selected)
-            with self.assertRaisesRegex(RuntimeError, "sole passing test"):
-                BASE.verify_test_result(summary, tests, "owned",
-                                        test_id=BASE.CORPUS_TEST_ID if selected == BASE.TEST_ID else BASE.TEST_ID)
+        tests = {"devices": [device], "testNodes": [{"nodeType": "Test Case", "nodeIdentifier": BASE.CORPUS_TEST_ID,
+                  "result": "Passed", "nodeIdentifierURL": "test://com.apple.xcode/shape-only"}]}
+        BASE.verify_test_result(summary, tests, "owned", test_id=BASE.CORPUS_TEST_ID)
+        tests["testNodes"][0]["nodeIdentifier"] = BASE.TEST_ID
+        with self.assertRaisesRegex(RuntimeError, "sole passing test"):
+            BASE.verify_test_result(summary, tests, "owned", test_id=BASE.CORPUS_TEST_ID)
 
-    def test_build_inputs_select_real_native_network_and_keep_legacy_independent(self):
+    def test_build_inputs_select_real_native_network_and_canonical_corpus(self):
         for network in ("mainnet", "testnet"):
-            for selected in (False, True):
-                with self.subTest(network=network, corpus=selected):
-                    command = BASE.build_command(Path("build"), "destination", network=network, native_corpus=selected)
-                    defines = next(item.split("=", 1)[1] for item in command
-                                   if isinstance(item, str) and item.startswith("DART_DEFINES="))
-                    self.assertEqual(NETWORK(defines, require_explicit=True), network)
-                    self.assertIn("SEAL_NATIVE_PRODUCER_CORPUS=" + ("native-roundtrip" if selected else "legacy"), command)
-        self.assertIn("DART_DEFINES=" + BASE.TESTNET_DEFINE, BASE.build_command(Path("build"), "destination"))
-        self.assertIn("SEAL_NATIVE_PRODUCER_CORPUS=legacy", BASE.build_command(Path("build"), "destination"))
+            command = BASE.build_command(Path("build"), "destination", network=network)
+            defines = next(item.split("=", 1)[1] for item in command
+                           if isinstance(item, str) and item.startswith("DART_DEFINES="))
+            self.assertEqual(NETWORK(defines, require_explicit=True), network)
+            self.assertIn("SEAL_NATIVE_PRODUCER_CORPUS=native-roundtrip", command)
+        default = BASE.build_command(Path("build"), "destination")
+        default_define = next(item.split("=", 1)[1] for item in default
+                              if isinstance(item, str) and item.startswith("DART_DEFINES="))
+        self.assertEqual(NETWORK(default_define, require_explicit=True), "testnet")
         with self.assertRaises(RuntimeError):
             BASE.build_command(Path("build"), "destination", network="regtest")
 
     def test_descriptor_is_runner_only_and_preserves_explicit_deployment_contract(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            manifest = LEGACY["test_manifest"]()
+            manifest = SUPPORT["test_manifest"]()
             for key in ("EnvironmentVariables", "TestingEnvironmentVariables", "UITargetAppEnvironmentVariables"):
                 manifest["RunnerAppUITests"][key] = {"SEAL_NATIVE_CORPUS_UI_DESCRIPTOR": "stale"}
             source = root / "base.xctestrun"
             source.write_bytes(plistlib.dumps(manifest))
             for value in (None, "public descriptor"):
-                destination = root / ("legacy.xctestrun" if value is None else "corpus.xctestrun")
+                destination = root / ("without-descriptor.xctestrun" if value is None else "corpus.xctestrun")
                 target = BASE.inject_test_manifest(source, destination, corpus_descriptor=value)
                 self.assertNotIn("SEAL_NATIVE_CORPUS_UI_DESCRIPTOR", target["UITargetAppEnvironmentVariables"])
                 for key in ("EnvironmentVariables", "TestingEnvironmentVariables"):
@@ -190,8 +187,8 @@ class NativeCorpusAppLaneTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "Unbounded"):
                     BASE.inject_test_manifest(source, root / "invalid.xctestrun", corpus_descriptor=value)
 
-    def test_real_packaging_script_selects_all_eight_cases_and_validates_complete_reviews(self):
-        for network, count in (("mainnet", 5), ("testnet", 3)):
+    def test_real_packaging_script_selects_all_six_cases_and_validates_complete_reviews(self):
+        for network, count in (("mainnet", 3), ("testnet", 3)):
             with self.subTest(network=network), tempfile.TemporaryDirectory() as temporary:
                 app = prepare_shape_app(Path(temporary), network)
                 packaged, reviews, descriptor = LANE["collect_packaged"](app, network)
@@ -217,7 +214,7 @@ class NativeCorpusAppLaneTests(unittest.TestCase):
                 lambda app: (app / case_path / "fixture-manifest.json").write_bytes(b"{}"),
                 lambda app: (app / case_path / "request-frames.json").write_bytes(b"{}"),
                 lambda app: (app / "seal-app-e2e/native-producer-cases.json").write_bytes(b"{}"),
-                lambda app: (app / "seal-app-e2e/native-producer/testnet-external-sapling").mkdir(),
+                lambda app: (app / "seal-app-e2e/native-producer/unexpected-case").mkdir(),
             ]
             for index, mutate in enumerate(mutations):
                 app = root / f"mutation-{index}"
@@ -226,7 +223,7 @@ class NativeCorpusAppLaneTests(unittest.TestCase):
                 with self.subTest(mutation=index), self.assertRaises(RuntimeError):
                     LANE["collect_packaged"](app, "mainnet")
 
-    def test_complete_evidence_accepts_correct_network_for_all_eight_shapes(self):
+    def test_complete_evidence_accepts_correct_network_for_all_six_shapes(self):
         for case in corpus.load_corpus()[0]:
             evidence, packaged, matrices, expected = native_shape(case)
             with self.subTest(case=case.identifier):
@@ -248,7 +245,7 @@ class NativeCorpusAppLaneTests(unittest.TestCase):
             lambda x: x["review"]["binding"].__setitem__("handle", "ab" * 32),
             lambda x: x["response"]["cleanup"].__setitem__("phaseAfter", 8),
             lambda x: x["snapshots"][-1].__setitem__("protectedReads", 4),
-            lambda x: x["authentication"].__setitem__("presented", 2),
+            lambda x: x["authentication"].__setitem__("presented", 3),
             lambda x: next(event for event in x["events"] if event["kind"] == "camera").__setitem__("confirmed", False),
         ]
         for index, mutate in enumerate(mutations):
@@ -277,7 +274,7 @@ class NativeCorpusAppLaneTests(unittest.TestCase):
                     Path(str(native) + "-response.cbor").write_bytes(response_bytes)
                     identity = BASE.container_identity(root / "data")
                     return {"app": identity, "runner": identity}
-                ui = LEGACY["ui_receipt"](case.identifier)
+                ui = SUPPORT["ui_receipt"](case.identifier)
                 ui["responseQrFrames"] = 1
                 calls = []
                 def fake_command(arguments, **_):

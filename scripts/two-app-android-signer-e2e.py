@@ -1184,7 +1184,7 @@ class SharedSpendRun:
         return SharedSpendRun.hex_bytes(evidence["responseHex"], "response", 1536), matrices
 
     @staticmethod
-    def verify_native_producer_evidence(evidence, profile):
+    def verify_native_producer_evidence(evidence, profile, expected_review):
         required = {
             "schema", "profile", "syntheticOnly", "captures", "cameraStops",
             "authenticationEvents", "protectedReads", "reviewPacketHex",
@@ -1201,7 +1201,7 @@ class SharedSpendRun:
                 evidence["assistiveApproval"] is not True or
                 evidence["responseHiddenOwnerCount"] != 0 or
                 evidence["proofAndFinalTransaction"] !=
-                "pending-proven-pczt-and-sapling-verification-keys"):
+                "pending-proven-pczt-and-final-transaction"):
             raise RuntimeError("Protected review, finish, or response retirement evidence is missing")
         captures = evidence["captures"]
         if not isinstance(captures, list) or len(captures) != 1:
@@ -1223,7 +1223,7 @@ class SharedSpendRun:
             {"sequence": 2, "event": "presented"},
             {"sequence": 2, "event": "resolved", "source": "allow"},
         ]:
-            raise RuntimeError("Native producer review and finish were not freshly authenticated")
+            raise RuntimeError("Native producer account export and finish were not freshly authenticated")
         packet = SharedSpendRun.hex_bytes(
             evidence["reviewPacketHex"], "native producer review packet", 132 * 1024,
         )
@@ -1237,18 +1237,8 @@ class SharedSpendRun:
         )]
         if binding != expected_binding:
             raise RuntimeError("Native producer review identities are not self-consistent")
-        expected = {
-            "maximum-no-change": (6, 105000, 15000, 120000, 3),
-            "v5-external-sapling": (5, 10000, 20000, 30000, 2),
-            "v5-owned-internal-sapling": (5, 0, 20000, 20000, 2),
-        }[profile]
-        observed = (
-            review["transaction_version"], review["external_payment_zat"],
-            review["fee_zat"], review["external_debit_zat"],
-            len(review["required_signatures"]),
-        )
-        if observed != expected:
-            raise RuntimeError("Native producer review differs from captured producer facts")
+        if review != expected_review:
+            raise RuntimeError("Native producer review differs from the generated descriptor")
         matrices = evidence["responseMatrices"]
         if (not isinstance(matrices, dict) or set(matrices) != {"version", "frames"} or
                 matrices["version"] != 1 or not 1 <= len(matrices["frames"]) <= 12):
@@ -1259,7 +1249,7 @@ class SharedSpendRun:
 
     def execute_native_producer_profiles(self):
         profiles = (
-            "maximum-no-change", "v5-external-sapling", "v5-owned-internal-sapling",
+            "ordinary", "self-payment", "maximum-no-change",
         )
         results = []
         raster = runpy.run_path(str(ROOT / "scripts/verify-response-qr.py"))["raster"]
@@ -1286,7 +1276,14 @@ class SharedSpendRun:
                     r"^INSTRUMENTATION_CODE: -1\s*$", instrument, re.MULTILINE) is None:
                 raise RuntimeError(f"{profile} instrumentation did not return passing evidence")
             evidence = json.loads(matches[0])
-            response, matrices = self.verify_native_producer_evidence(evidence, profile)
+            descriptor = (ROOT / "app/build/app/generated/e2eNativeProducerQr" / profile /
+                          "review.json")
+            if not descriptor.is_file():
+                raise RuntimeError(f"{profile} generated review descriptor is missing")
+            expected_review = json.loads(descriptor.read_text())
+            response, matrices = self.verify_native_producer_evidence(
+                evidence, profile, expected_review,
+            )
             evidence_path = profile_output / "native-evidence.json"
             evidence_path.write_text(json.dumps(evidence, indent=2) + "\n")
             response_path = profile_output / "response.cbor"
@@ -1323,7 +1320,7 @@ class SharedSpendRun:
                 "evidenceSha256": digest(evidence_path),
                 "responseSha256": digest(response_path),
                 "decodedFramesSha256": digest(decoded),
-                "proofAndFinalTransaction": "pending-proven-pczt-and-sapling-verification-keys",
+                "proofAndFinalTransaction": "pending-proven-pczt-and-final-transaction",
             })
         return results
 
@@ -1397,11 +1394,11 @@ class SharedSpendRun:
                     "authenticated BIP39-zero Vault pairing equals every captured kind-9 envelope",
                     "decoded request frames stop capture before fresh protected review",
                     "slide approval performs a second fresh protected read",
-                    "kind-3 and kind-11 signatures apply to retained original PCZTs with unchanged effects",
+                    "kind-3 signatures apply to retained original PCZTs with unchanged effects",
                     "native response matrices decode and reassemble to each exact response",
                     "response-hidden acknowledgement releases the exact native owner",
                 ],
-                proofAndFinalTransaction="pending-proven-pczt-and-sapling-verification-keys",
+                proofAndFinalTransaction="pending-proven-pczt-and-final-transaction",
             )
             self.save()
             return

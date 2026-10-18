@@ -37,9 +37,7 @@ def source_identity() -> dict[str, str]:
 
 def fixture_identity() -> dict[str, str]:
     _, current = corpus.load_corpus()
-    legacy = base.verify_fixture_contract()
-    return {**{f"native-producer-roundtrip/{name}": digest for name, digest in current.items()},
-            **{f"native-vault-producer/{name}": digest for name, digest in legacy.items()}}
+    return {f"native-producer-roundtrip/{name}": digest for name, digest in current.items()}
 
 
 def require_unchanged(head, sources, fixtures, phase):
@@ -87,7 +85,7 @@ def build_lane(build: Path, current: Path, destination: str, network: str) -> tu
             old.unlink()
     log_path = current / "build.log"
     with log_path.open("w") as log:
-        subprocess.run([str(item) for item in base.build_command(build, destination, network=network, native_corpus=True)],
+        subprocess.run([str(item) for item in base.build_command(build, destination, network=network)],
                        cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, check=True, timeout=900)
     marker = f"Built {network} native session library for aarch64-apple-ios-sim."
     if marker not in log_path.read_text(errors="replace"):
@@ -146,7 +144,7 @@ def verify(args: argparse.Namespace) -> Path:
         "sourceHashes": sources, "fixtureHashes": fixtures, "derivedData": base.artifact_path(build), "artifact": artifact,
         "verified": (["one isolated app/UI runner was built with the explicit Dart and native network selection",
                       "all packaged cases, full reviews and descriptor match the immutable network corpus"] if args.build_only else [
-            "every selected network case completed in a fresh app process with three protected synthetic reads",
+            "every selected network case completed in a fresh app process with two protected synthetic reads: account export and post-approval signing; review stayed keyless",
             "actual account and response pixels decode to exact native transports",
             "each current response authorizes the retained original PCZT with its exact required signature set",
             "exact owner, stopped capture, bound review, slide, response and cleanup gates passed",

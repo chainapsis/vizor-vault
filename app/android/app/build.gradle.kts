@@ -176,6 +176,8 @@ abstract class GenerateE2eAssets : DefaultTask() {
     @get:Inject abstract val files: FileSystemOperations
 
     @TaskAction fun generate() {
+        val outputRoot = output.get().asFile
+        files.delete { delete(outputRoot) }
         files.sync {
             from(source) { include("account-export.cbor", "request.cbor", "review.json", "receive-addresses.json") }
             from(compiledAccountSource) { include("compiled-account-export.cbor") }
@@ -214,13 +216,13 @@ abstract class GenerateE2eAssets : DefaultTask() {
                 into(output.dir("transparent-operations/$case"))
             }
         }
-        listOf("maximum-no-change", "v5-external-sapling", "v5-owned-internal-sapling").forEach { profile ->
+        listOf("maximum-no-change", "ordinary", "self-payment").forEach { profile ->
             files.sync {
-                from(nativeProducerSource.dir(profile)) {
+                from(nativeProducerSource.dir("testnet-$profile")) {
                     include("account-pairing.cbor", "manifest.json", "request.cbor")
                 }
                 from(nativeProducerQrSource.dir(profile)) {
-                    include("frames.json")
+                    include("frames.json", "review.json")
                     rename("frames.json", "request-frames.json")
                 }
                 into(output.dir("native-vault-producer/$profile"))
@@ -228,13 +230,11 @@ abstract class GenerateE2eAssets : DefaultTask() {
         }
         listOf(
             "testnet-maximum-no-change",
-            "testnet-external-sapling",
-            "testnet-internal-sapling-self",
+            "testnet-ordinary",
+            "testnet-self-payment",
             "mainnet-maximum-no-change",
             "mainnet-ordinary",
             "mainnet-self-payment",
-            "mainnet-external-sapling",
-            "mainnet-internal-sapling-self",
         ).forEach { case ->
             files.sync {
                 from(nativeCorpusSource.dir(case)) {
@@ -295,9 +295,9 @@ abstract class GenerateE2eAssets : DefaultTask() {
         @Suppress("UNCHECKED_CAST")
         val cases = coverage["signerBoundary"] as List<Map<String, Any?>>
         val selected = linkedMapOf(
-            "valid-current-request" to 10,
-            "wrong-account-request" to 10,
-            "wrong-network-request" to 10,
+            "valid-current-request" to 2,
+            "wrong-account-request" to 2,
+            "wrong-network-request" to 2,
             "malformed-envelope" to null,
         )
         check(cases.map { it["name"] }.toSet().containsAll(selected.keys))
@@ -344,8 +344,8 @@ val e2eNativeImmediateQr = layout.buildDirectory.dir("generated/e2eNativeImmedia
 val e2eAppFaults = layout.buildDirectory.dir("generated/e2eAppFaults")
 val nativeProducerProfiles = listOf(
     "maximum-no-change",
-    "v5-external-sapling",
-    "v5-owned-internal-sapling",
+    "ordinary",
+    "self-payment",
 )
 val generateE2eNativeProducerQr = nativeProducerProfiles.map { profile ->
     tasks.register<Exec>("generateE2eNativeProducerQr" + profile.split('-').joinToString("") { part ->
@@ -357,20 +357,22 @@ val generateE2eNativeProducerQr = nativeProducerProfiles.map { profile ->
             "native-producer-request-qr-fixture", profile,
             e2eNativeProducerQr.get().dir(profile).asFile.absolutePath,
         )
-        inputs.file(rootProject.file("../../fixtures/native-vault-producer/$profile/request.cbor"))
+        inputs.files(
+            rootProject.file("../../fixtures/native-producer-roundtrip/testnet-$profile/account-pairing.cbor"),
+            rootProject.file("../../fixtures/native-producer-roundtrip/testnet-$profile/manifest.json"),
+            rootProject.file("../../fixtures/native-producer-roundtrip/testnet-$profile/request.cbor"),
+        )
         outputs.dir(e2eNativeProducerQr.map { it.dir(profile) })
         outputs.upToDateWhen { false }
     }
 }
 val nativeCorpusCases = listOf(
     "testnet-maximum-no-change",
-    "testnet-external-sapling",
-    "testnet-internal-sapling-self",
+    "testnet-ordinary",
+    "testnet-self-payment",
     "mainnet-maximum-no-change",
     "mainnet-ordinary",
     "mainnet-self-payment",
-    "mainnet-external-sapling",
-    "mainnet-internal-sapling-self",
 )
 val generateE2eNativeCorpusQr = nativeCorpusCases.map { case ->
     tasks.register<Exec>("generateE2eNativeCorpusQr" + case.split('-').joinToString("") { part ->
@@ -443,10 +445,10 @@ val generateE2eAppFaults by tasks.registering(Exec::class) {
     )
     inputs.files(
         rootProject.file("../../crates/seal-test-host/src/app_fault_fixture.rs"),
-        rootProject.file("../../fixtures/native-vault-producer/v5-external-sapling/request.cbor"),
-        rootProject.file("../../fixtures/native-vault-producer/v5-owned-internal-sapling/request.cbor"),
-        rootProject.file("../../fixtures/native-vault-producer-proofs/v5-external-sapling/response.cbor"),
-        rootProject.file("../../fixtures/native-vault-producer-proofs/v5-owned-internal-sapling/response.cbor"),
+        rootProject.file("../../fixtures/native-producer-roundtrip/testnet-ordinary/request.cbor"),
+        rootProject.file("../../fixtures/native-producer-roundtrip/testnet-self-payment/request.cbor"),
+        rootProject.file("../../fixtures/native-producer-roundtrip/testnet-ordinary/response.cbor"),
+        rootProject.file("../../fixtures/native-producer-roundtrip/testnet-self-payment/response.cbor"),
     )
     outputs.dir(e2eAppFaults)
     outputs.upToDateWhen { false }
@@ -485,7 +487,7 @@ val prepareE2eFixtures by tasks.registering(GenerateE2eAssets::class) {
     independentBatchSource.set(rootProject.file("../../crates/seal-mobile/test-fixtures/independent-batch-native-vault"))
     linkedTexSource.set(rootProject.file("../../crates/seal-mobile/test-fixtures/linked-tex-native-vault"))
     transparentOperationSource.set(rootProject.file("../../fixtures/transparent-operations"))
-    nativeProducerSource.set(rootProject.file("../../fixtures/native-vault-producer"))
+    nativeProducerSource.set(rootProject.file("../../fixtures/native-producer-roundtrip"))
     nativeProducerQrSource.set(e2eNativeProducerQr)
     nativeCorpusSource.set(rootProject.file("../../fixtures/native-producer-roundtrip"))
     nativeCorpusQrSource.set(e2eNativeCorpusQr)

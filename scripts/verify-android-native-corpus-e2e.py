@@ -20,13 +20,11 @@ ROOT = Path(__file__).resolve().parents[1]
 CORPUS = ROOT / "fixtures/native-producer-roundtrip"
 CASES = {
     "testnet-maximum-no-change": "testnet",
-    "testnet-external-sapling": "testnet",
-    "testnet-internal-sapling-self": "testnet",
+    "testnet-ordinary": "testnet",
+    "testnet-self-payment": "testnet",
     "mainnet-maximum-no-change": "mainnet",
     "mainnet-ordinary": "mainnet",
     "mainnet-self-payment": "mainnet",
-    "mainnet-external-sapling": "mainnet",
-    "mainnet-internal-sapling-self": "mainnet",
 }
 REVIEW_KEYS = {
     "account_commitment", "action_counts", "consensus_branch_id",

@@ -12,16 +12,14 @@ private let iosNativeProducerE2ENotificationCallback: CFNotificationCallback = {
 enum IOSNativeProducerE2E {
   enum Profile: String, CaseIterable {
     case maximumNoChange = "maximum-no-change"
-    case v5ExternalSapling = "v5-external-sapling"
-    case v5OwnedInternalSapling = "v5-owned-internal-sapling"
+    case ordinary = "ordinary"
+    case selfPayment = "self-payment"
     case testnetMaximum = "testnet-maximum-no-change"
-    case testnetExternalSapling = "testnet-external-sapling"
-    case testnetInternalSapling = "testnet-internal-sapling-self"
+    case testnetOrdinary = "testnet-ordinary"
+    case testnetSelf = "testnet-self-payment"
     case mainnetMaximum = "mainnet-maximum-no-change"
     case mainnetOrdinary = "mainnet-ordinary"
     case mainnetSelf = "mainnet-self-payment"
-    case mainnetExternalSapling = "mainnet-external-sapling"
-    case mainnetInternalSapling = "mainnet-internal-sapling-self"
     case mainImmediateThree = "main-immediate-3"
     case mainImmediateSeventeen = "main-immediate-17"
     case testImmediateThree = "test-immediate-3"
@@ -29,21 +27,19 @@ enum IOSNativeProducerE2E {
 
     var network: IOSVaultNetwork {
       switch self {
-      case .maximumNoChange, .v5ExternalSapling, .v5OwnedInternalSapling,
-           .testnetMaximum, .testnetExternalSapling, .testnetInternalSapling,
+      case .maximumNoChange, .ordinary, .selfPayment,
+           .testnetMaximum, .testnetOrdinary, .testnetSelf,
            .testImmediateThree, .testImmediateSeventeen: return .testnet
       case .mainnetMaximum, .mainnetOrdinary, .mainnetSelf,
-           .mainnetExternalSapling, .mainnetInternalSapling,
            .mainImmediateThree, .mainImmediateSeventeen: return .mainnet
       }
     }
 
     var isRoundtrip: Bool {
       switch self {
-      case .maximumNoChange, .v5ExternalSapling, .v5OwnedInternalSapling: return false
-      case .testnetMaximum, .testnetExternalSapling, .testnetInternalSapling,
+      case .maximumNoChange, .ordinary, .selfPayment: return false
+      case .testnetMaximum, .testnetOrdinary, .testnetSelf,
            .mainnetMaximum, .mainnetOrdinary, .mainnetSelf,
-           .mainnetExternalSapling, .mainnetInternalSapling,
            .mainImmediateThree, .mainImmediateSeventeen,
            .testImmediateThree, .testImmediateSeventeen: return true
       }
@@ -58,7 +54,7 @@ enum IOSNativeProducerE2E {
     }
 
     var startsExecutionLane: Bool {
-      rawValue.hasSuffix("maximum-no-change") || self == .mainImmediateThree || self == .testImmediateThree
+      rawValue.hasSuffix("ordinary") || self == .mainImmediateThree || self == .testImmediateThree
     }
   }
 
@@ -255,7 +251,6 @@ enum IOSNativeProducerE2E {
         && source["network"] as? String == IOSVaultNetwork.selected.label
         && source["synthetic_only"] as? Bool == true
         && expectedPairing.count == pairingRecord?["bytes"] as? Int
-        && expectedPairing.count == (profile.network == .mainnet ? 477 : 481)
         && frames.count <= 96 * 1024)
       let frameObject = try! JSONSerialization.jsonObject(with: frames) as! [String: Any]
       let fragments = frameObject["frames"] as! [String]

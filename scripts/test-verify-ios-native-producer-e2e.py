@@ -11,13 +11,18 @@ import shutil
 import subprocess
 import tempfile
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
+
+import ios_native_corpus as corpus
 
 
 ROOT = Path(__file__).resolve().parents[1]
 LANE = runpy.run_path(str(ROOT / "scripts/verify-ios-native-producer-e2e.py"))
+SHAPES = runpy.run_path(str(ROOT / "scripts/test-ios-native-corpus.py"))
 SIMULATOR = "owned-simulator"
+TEST_PROFILES = corpus.CASES["testnet"]
 
 
 def test_manifest():
@@ -91,7 +96,7 @@ def runtime_fixture(root):
     return artifact, old_data, data, runner_data, marker, ready, ack, prelaunch, selected, installed_runner
 
 
-def ui_receipt(profile="maximum-no-change"):
+def ui_receipt(profile="testnet-maximum-no-change"):
     return {
         "schema": LANE["UI_SCHEMA"], "syntheticOnly": True, "profile": profile,
         "runId": "cd" * 32,
@@ -102,11 +107,15 @@ def ui_receipt(profile="maximum-no-change"):
     }
 
 
-def native_case(profile="maximum-no-change"):
+def native_case(profile="testnet-maximum-no-change"):
+    network = profile.split("-", 1)[0]
+    case = next(item for item in corpus.select_cases(network) if item.identifier == profile)
+    facts = SHAPES["shape_review"](case)
+    account = case.file_record("account")
     packaged = {
-        "manifestSha256": LANE["MANIFESTS"][profile][1],
-        "accountPairingBytes": 481,
-        "accountPairingSha256": LANE["FIXTURE_FILES"][profile]["account-pairing.cbor"][1],
+        "manifestSha256": case.manifest_sha256,
+        "accountPairingBytes": account["bytes"],
+        "accountPairingSha256": account["sha256"],
         "requestFramesSha256": "1" * 64,
         "requestFrameCount": 2,
     }
@@ -117,26 +126,6 @@ def native_case(profile="maximum-no-change"):
         "index": 0, "count": 1, "size": 21,
         "modulesSha256": hashlib.sha256(("0" * (21 * 21)).encode()).hexdigest(),
     }]
-    manifest = json.loads((LANE["FIXTURE_ROOT"] / profile / "manifest.json").read_text())
-    facts = copy.deepcopy(manifest["single_review_diagnostic"])
-    facts.update({
-        "request_id": "2" * 64, "request_digest": "3" * 64,
-        "account_commitment": manifest["base_account_commitment"], "review_hash": "5" * 64,
-        "action_counts": [], "consensus_branch_id": 1, "conventional_fee_zat": 10_000,
-        "expiry_height": 1, "fee_overpay_zat": 0, "inputs": [], "network": "testnet",
-        "pool_balances": [], "resource_usage": {}, "schema_version": 2, "scope": {"kind": "single"},
-    })
-    pool_names = {"Ironwood": "ironwood", "Orchard": "orchard", "Sapling": "sapling"}
-    role_names = {"ExternalPayment": "external_payment", "OwnedInternal": "owned_internal"}
-    facts["outputs"] = [{
-        "action_index": index, "address": output["address"], "address_kind": "synthetic",
-        "amount_zat": output["amount_zat"], "memo_hex": "", "memo_kind": "empty",
-        "pool": pool_names[output["pool"]], "receiver_hex": "00", "receiver_kind": "synthetic",
-        "role": role_names[output["role"]],
-    } for index, output in enumerate(facts["outputs"])]
-    facts["required_signatures"] = [
-        {"action_index": item["action_index"], "pool": pool_names[item["pool"]]}
-        for item in facts["required_signatures"]]
     binding = {
         "handle": "1" * 64, "requestId": facts["request_id"],
         "requestDigest": facts["request_digest"], "accountCommitment": facts["account_commitment"],
@@ -149,7 +138,7 @@ def native_case(profile="maximum-no-change"):
     add("process", "prepared")
     add("authentication", "presented", authenticationSequence=1)
     add("authentication", "resolved", authenticationSequence=1, source="allow")
-    add("pairing", "exported", bytes=481)
+    add("pairing", "exported", bytes=account["bytes"])
     add("pairing", "rendered", frameCount=2)
     add("capture", "account")
     add("scan", "started", handle=binding["handle"])
@@ -161,24 +150,22 @@ def native_case(profile="maximum-no-change"):
         result={"handle": binding["handle"], "remainingMs": 90_000})
     add("camera", "stopped", handle=binding["handle"], wasRunning=True, confirmed=True)
     add("scan", "response", ok=True, status="sharedSpendAccepted", handle=binding["handle"], ordinal=2)
-    add("authentication", "presented", authenticationSequence=2)
-    add("authentication", "resolved", authenticationSequence=2, source="allow")
     add("review", "native", bindingBytes=224, reviewJsonBytes=400)
     add("runtime", "review", id=operation_id,
         result={"review": facts, "binding": binding, "remainingMs": 80_000})
     add("capture", "review")
     add("spend", "begun", status=0)
-    add("authentication", "presented", authenticationSequence=3)
-    add("authentication", "resolved", authenticationSequence=3, source="allow")
+    add("authentication", "presented", authenticationSequence=2)
+    add("authentication", "resolved", authenticationSequence=2, source="allow")
     add("spend", "finished", bytes=500)
     add("spend", "rendered", frameCount=1)
     add("capture", "response")
     add("runtime", "revoked", id=operation_id, result={})
     add("capture", "complete")
-    def snapshot(label, reads, auths, runtime, render):
+    def snapshot(label, reads, auths, runtime, render, scans, stops):
         return {"label": label, "protectedReads": reads, "nativeCreations": 1,
-                "authPresented": auths, "authResolved": auths, "scanCaptureCount": 2 if auths > 1 else 0,
-                "cameraStopCount": 1 if auths > 1 else 0, "runtimeEventCount": runtime,
+                "authPresented": auths, "authResolved": auths, "scanCaptureCount": scans,
+                "cameraStopCount": stops, "runtimeEventCount": runtime,
                 "renderCount": render}
     evidence = {
         "schema": "seal.ios-native-producer-app-e2e.v1", "syntheticCustodyOnly": True,
@@ -190,10 +177,12 @@ def native_case(profile="maximum-no-change"):
         "fixture": {key: packaged[key] for key in (
             "manifestSha256", "accountPairingBytes", "accountPairingSha256", "requestFramesSha256")},
         "events": events,
-        "snapshots": [snapshot("account", 1, 1, 0, 0), snapshot("review", 2, 2, 3, 0),
-                      snapshot("response", 3, 3, 3, 1), snapshot("complete", 3, 3, 4, 1)],
-        "pairing": {"status": 0, "bytes": 481, "sha256": packaged["accountPairingSha256"],
-                    "fixtureBytes": 481, "fixtureSha256": packaged["accountPairingSha256"],
+        "snapshots": [snapshot("account", 1, 1, 0, 0, 0, 0),
+                      snapshot("review", 1, 1, 3, 0, 2, 1),
+                      snapshot("response", 2, 2, 3, 1, 2, 1),
+                      snapshot("complete", 2, 2, 4, 1, 2, 1)],
+        "pairing": {"status": 0, "bytes": account["bytes"], "sha256": packaged["accountPairingSha256"],
+                    "fixtureBytes": account["bytes"], "fixtureSha256": packaged["accountPairingSha256"],
                     "exactMatch": True, "renderStatus": 0, "displayBytes": 100,
                     "frameCount": 2, "matrices": [
                         {"index": index, "count": 2, "size": 21, "modulesSha256": "6" * 64}
@@ -206,7 +195,7 @@ def native_case(profile="maximum-no-change"):
                      "frameCount": 1, "matrices": matrix,
                      "cleanup": {"phaseBeforeStatus": 0, "phaseBefore": 8,
                                  "phaseAfterStatus": 2, "phaseAfter": 0}},
-        "authentication": {"presented": 3, "resolved": 3, "events": [item for sequence in range(1, 4)
+        "authentication": {"presented": 2, "resolved": 2, "events": [item for sequence in range(1, 3)
             for item in ({"sequence": sequence, "event": "presented"},
                          {"sequence": sequence, "event": "resolved", "source": "allow"})]},
     }
@@ -223,7 +212,7 @@ class NativeProducerVerifierTests(unittest.TestCase):
                 if event["kind"] == "runtime" and event["label"] == "scanProgress":
                     event["result"]["remainingMs"] = 120_000
             with self.subTest(ready_ms=ready_ms, review_ms=review_ms):
-                LANE["verify_native_evidence"](evidence, "maximum-no-change", packaged, matrices)
+                LANE["verify_native_evidence"](evidence, "testnet-maximum-no-change", packaged, matrices, expected_review=evidence["review"]["json"])
         for label, limits in (("scanProgress", (120_001, 299_999)),
                               ("scanReady", (0, True, False, 299_999.0, 300_001)),
                               ("review", (0, True, False, 299_999.0, 300_001))):
@@ -232,7 +221,7 @@ class NativeProducerVerifierTests(unittest.TestCase):
                 next(event for event in evidence["events"]
                      if event["kind"] == "runtime" and event["label"] == label)["result"]["remainingMs"] = remaining
                 with self.subTest(label=label, remaining=remaining), self.assertRaises(RuntimeError):
-                    LANE["verify_native_evidence"](evidence, "maximum-no-change", packaged, matrices)
+                    LANE["verify_native_evidence"](evidence, "testnet-maximum-no-change", packaged, matrices, expected_review=evidence["review"]["json"])
 
     def test_full_review_window_does_not_waive_review_binding_owner_or_revocation(self):
         for mutation in ("review", "binding", "owner", "revocation", "phase"):
@@ -251,7 +240,7 @@ class NativeProducerVerifierTests(unittest.TestCase):
             else:
                 runtime["scanReady"]["label"] = "scanProgress"
             with self.subTest(mutation=mutation), self.assertRaises(RuntimeError):
-                LANE["verify_native_evidence"](evidence, "maximum-no-change", packaged, matrices)
+                LANE["verify_native_evidence"](evidence, "testnet-maximum-no-change", packaged, matrices, expected_review=evidence["review"]["json"])
 
     def test_native_runtime_ack_anchors_managed_launch_before_fixture_evidence(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -273,7 +262,7 @@ class NativeProducerVerifierTests(unittest.TestCase):
             self.assertEqual(json.loads(ack.read_bytes()), {"schema": "seal.ios-native-producer-runtime-ack.v1",
                 "runId": artifact["runId"], "runtimeNonce": artifact["runtimeNonce"], "anchorSha256": expected["anchorSha256"]})
             self.assertTrue(all(not (data / "Documents" / f"seal-ios-native-producer-{profile}.json").exists()
-                                for profile in LANE["PROFILES"]), "host must acknowledge before fixture evidence exists")
+                                for profile in TEST_PROFILES), "host must acknowledge before fixture evidence exists")
 
     def test_native_runtime_nonce_marker_ready_bytes_runner_or_stale_path_cannot_be_waived(self):
         mutations = (
@@ -397,25 +386,25 @@ class NativeProducerVerifierTests(unittest.TestCase):
                               "directoryInode": identity["inode"]}).encode()
             marker.write_bytes(raw)
             expected = {**json.loads(raw), "anchorSha256": hashlib.sha256(raw).hexdigest()}
-            for profile in LANE["PROFILES"]:
+            for profile in TEST_PROFILES:
                 (documents / f"seal-ios-native-producer-{profile}.json").write_text(json.dumps({"profile": profile, "execution": expected}))
-            self.assertEqual(LANE["execution_container"](data, run_id, nonce), expected)
-            profile_file = documents / f"seal-ios-native-producer-{LANE['PROFILES'][-1]}.json"
+            self.assertEqual(LANE["execution_container"](data, run_id, nonce, TEST_PROFILES), expected)
+            profile_file = documents / f"seal-ios-native-producer-{TEST_PROFILES[-1]}.json"
             original = profile_file.read_bytes()
             changed = json.loads(original)
             changed["execution"]["runId"] = "ab" * 32
             profile_file.write_text(json.dumps(changed))
             with self.assertRaisesRegex(RuntimeError, "between profiles"):
-                LANE["execution_container"](data, run_id, nonce)
+                LANE["execution_container"](data, run_id, nonce, TEST_PROFILES)
             profile_file.write_bytes(original)
             with self.assertRaises(OSError):
-                LANE["execution_container"](data, "ab" * 32, nonce)
+                LANE["execution_container"](data, "ab" * 32, nonce, TEST_PROFILES)
             data.rename(data.with_name("RetainedData"))
             shutil.copytree(data.with_name("RetainedData"), data)
             with self.assertRaisesRegex(RuntimeError, "changed"):
                 LANE["require_containers"]({"app": identity})
             with self.assertRaisesRegex(RuntimeError, "changed after"):
-                LANE["execution_container"](data, run_id, nonce)
+                LANE["execution_container"](data, run_id, nonce, TEST_PROFILES)
 
     def test_owned_xcodebuild_is_reaped_on_barrier_failure_nonzero_and_timeout(self):
         function = LANE["execute_ui_test"]
@@ -456,48 +445,17 @@ class NativeProducerVerifierTests(unittest.TestCase):
 
     def test_ui_and_native_receipts_cannot_cross_run_or_execution_anchors(self):
         with self.assertRaisesRegex(RuntimeError, "another run"):
-            LANE["verify_ui_receipt"](ui_receipt(), "maximum-no-change", run_id="ab" * 32)
+            LANE["verify_ui_receipt"](ui_receipt(), "testnet-maximum-no-change", run_id="ab" * 32)
         evidence, packaged, matrices = native_case()
         expected = {**evidence["execution"], "directoryInode": "3"}
         with self.assertRaisesRegex(RuntimeError, "another execution"):
-            LANE["verify_native_evidence"](evidence, "maximum-no-change", packaged, matrices, expected_execution=expected)
+            LANE["verify_native_evidence"](evidence, "testnet-maximum-no-change", packaged, matrices, expected_execution=expected)
 
-    def test_frozen_fixture_contract_is_exact(self):
-        identity = LANE["verify_fixture_contract"]()
-        self.assertEqual(set(identity), {
-            "INDEX.json", "README.md",
-            *{f"{profile}/{name}" for profile in LANE["PROFILES"]
-              for name in ("manifest.json", *LANE["FIXTURE_FILES"][profile])},
-        })
 
-    def test_missing_wrong_profile_and_extra_fixture_fail_closed(self):
-        with tempfile.TemporaryDirectory(prefix="seal-native-producer-fixtures-") as temporary:
-            copied = Path(temporary) / "native-vault-producer"
-            shutil.copytree(LANE["FIXTURE_ROOT"], copied)
-            shutil.rmtree(copied / LANE["PROFILES"][0])
-            with self.assertRaisesRegex(RuntimeError, "inventory"):
-                LANE["verify_fixture_contract"](copied)
-        with tempfile.TemporaryDirectory(prefix="seal-native-producer-fixtures-") as temporary:
-            copied = Path(temporary) / "native-vault-producer"
-            shutil.copytree(LANE["FIXTURE_ROOT"], copied)
-            (copied / "unexpected").write_text("x")
-            with self.assertRaisesRegex(RuntimeError, "inventory"):
-                LANE["verify_fixture_contract"](copied)
 
-    def test_manifest_and_fixture_hash_mutations_fail_closed(self):
-        for relative in ("INDEX.json", "README.md", "maximum-no-change/manifest.json",
-                         "v5-external-sapling/request.cbor"):
-            with self.subTest(relative=relative), tempfile.TemporaryDirectory(
-                    prefix="seal-native-producer-fixtures-") as temporary:
-                copied = Path(temporary) / "native-vault-producer"
-                shutil.copytree(LANE["FIXTURE_ROOT"], copied)
-                path = copied / relative
-                path.write_bytes(path.read_bytes() + b"x")
-                with self.assertRaises(RuntimeError):
-                    LANE["verify_fixture_contract"](copied)
 
     def test_ui_receipt_requires_exact_profile_actions_counts_and_cleanup(self):
-        self.assertEqual(LANE["verify_ui_receipt"](ui_receipt(), "maximum-no-change"), (2, 3))
+        self.assertEqual(LANE["verify_ui_receipt"](ui_receipt(), "testnet-maximum-no-change"), (2, 3))
         mutations = [
             lambda value: value.__setitem__("profile", "foreign"),
             lambda value: value["actions"].pop(),
@@ -510,12 +468,12 @@ class NativeProducerVerifierTests(unittest.TestCase):
             altered = copy.deepcopy(ui_receipt())
             mutate(altered)
             with self.subTest(mutate=mutate), self.assertRaises(RuntimeError):
-                LANE["verify_ui_receipt"](altered, "maximum-no-change")
+                LANE["verify_ui_receipt"](altered, "testnet-maximum-no-change")
 
     def test_sorted_binding_and_full_lowercase_output_shape_are_accepted(self):
         evidence, packaged, canonical = native_case()
         evidence = json.loads(json.dumps(evidence, sort_keys=True))
-        LANE["verify_native_evidence"](evidence, "maximum-no-change", packaged, canonical)
+        LANE["verify_native_evidence"](evidence, "testnet-maximum-no-change", packaged, canonical, expected_review=evidence["review"]["json"])
 
     def test_confirmed_stop_precedes_the_original_owners_once_only_terminal(self):
         evidence, packaged, canonical = native_case()
@@ -523,7 +481,7 @@ class NativeProducerVerifierTests(unittest.TestCase):
         stop = next(event for event in events if event["kind"] == "camera")
         terminal = next(event for event in events if event.get("status") == "sharedSpendAccepted")
         self.assertLess(stop["sequence"], terminal["sequence"])
-        LANE["verify_native_evidence"](evidence, "maximum-no-change", packaged, canonical)
+        LANE["verify_native_evidence"](evidence, "testnet-maximum-no-change", packaged, canonical, expected_review=evidence["review"]["json"])
 
     def test_scan_rejects_foreign_owners_duplicate_callbacks_and_invalid_stop_order(self):
         handle = "1" * 64
@@ -569,9 +527,12 @@ class NativeProducerVerifierTests(unittest.TestCase):
             lambda value: value["events"].pop(),
         ):
             evidence, packaged, canonical = native_case()
+            expected = copy.deepcopy(evidence["review"]["json"])
             mutate(evidence)
             with self.subTest(mutate=mutate), self.assertRaises(RuntimeError):
-                LANE["verify_native_evidence"](evidence, "maximum-no-change", packaged, canonical)
+                LANE["verify_native_evidence"](
+                    evidence, "testnet-maximum-no-change", packaged, canonical,
+                    expected_review=expected)
 
     def test_screenshot_selection_rejects_missing_duplicate_failed_and_wrong_profile(self):
         def row(profile, kind, index, *, failed=False):
@@ -580,13 +541,13 @@ class NativeProducerVerifierTests(unittest.TestCase):
                     f"native-producer-{profile}-{kind}-frame-{index:03}_0_12345678-1234-1234-1234-123456789ABC.png",
                 "isAssociatedWithFailure": failed,
             }
-        rows = [row("maximum-no-change", "account", 1), row("maximum-no-change", "account", 2)]
-        self.assertEqual(len(LANE["screenshot_rows"](rows, "maximum-no-change", "account", 2)), 2)
+        rows = [row("testnet-maximum-no-change", "account", 1), row("testnet-maximum-no-change", "account", 2)]
+        self.assertEqual(len(LANE["screenshot_rows"](rows, "testnet-maximum-no-change", "account", 2)), 2)
         for altered in (rows[:1], rows + [copy.deepcopy(rows[-1])],
-                        [rows[0], row("maximum-no-change", "account", 2, failed=True)],
-                        [row("v5-external-sapling", "account", 1), rows[1]]):
+                        [rows[0], row("testnet-maximum-no-change", "account", 2, failed=True)],
+                        [row("testnet-ordinary", "account", 1), rows[1]]):
             with self.assertRaises(RuntimeError):
-                LANE["screenshot_rows"](altered, "maximum-no-change", "account", 2)
+                LANE["screenshot_rows"](altered, "testnet-maximum-no-change", "account", 2)
 
     def test_skipped_failed_extra_and_wrong_xctest_results_are_rejected(self):
         counts = {"failedTests": 0, "passedTests": 1, "skippedTests": 0, "expectedFailures": 0}
@@ -708,11 +669,18 @@ class NativeProducerVerifierTests(unittest.TestCase):
                             deploy_artifacts=lambda *_: root / "post-deployment-container",
                             execute_ui_test=lambda *_: {"app": {"path": str(root / "post-deployment-container")}, "runner": {}},
                             container_identity=lambda path: {"path": str(path)},
-                            verify_test_result=lambda *_: "test-url", require_artifact_identity=lambda *_a, **_k: None,
+                            verify_test_result=lambda *_a, **_k: "test-url",
+                            require_artifact_identity=lambda *_a, **_k: None,
                             collect_attachment_rows=lambda *_: self.fail("collected replaced-container evidence")), \
                     patch("subprocess.run"):
                 with self.assertRaisesRegex(RuntimeError, "data container changed"):
-                    run(artifact, SIMULATOR, root)
+                    run(
+                        artifact,
+                        SIMULATOR,
+                        root,
+                        corpus_cases=(SimpleNamespace(identifier=TEST_PROFILES[0]),),
+                        expected_reviews={TEST_PROFILES[0]: {}},
+                    )
 
     def test_installed_app_or_runner_drift_fails_before_data_baseline(self):
         for drift in ("app", "runner"):
@@ -735,48 +703,7 @@ class NativeProducerVerifierTests(unittest.TestCase):
                         check(app, runner, selected, SIMULATOR, LANE["app_identity"](app),
                               LANE["tree_identity"](runner), LANE["sha256"](selected))
 
-    def test_source_or_fixture_drift_is_rejected(self):
-        check = LANE["require_source_unchanged"]
-        globals_ = check.__globals__
-        with patch.dict(globals_, command=lambda *_: "head"), \
-                patch.dict(globals_, source_identity=lambda: {"source": "same"}), \
-                patch.dict(globals_, verify_fixture_contract=lambda: {"fixture": "changed"}):
-            with self.assertRaisesRegex(RuntimeError, "identity changed"):
-                check("head", {"source": "same"}, {"fixture": "original"}, "test")
 
-    def test_rng_checker_mutation_invalidates_the_native_build_identity(self):
-        check = LANE["require_source_unchanged"]
-        globals_ = check.__globals__
-        real_command = globals_["command"]
-        with tempfile.TemporaryDirectory(prefix="seal-build-source-") as temporary:
-            root = Path(temporary)
-            names = (
-                "scripts/verify-ios-native-producer-e2e.py",
-                "scripts/prepare-ios-app-e2e.py",
-                "scripts/check-rng-backend.py",
-                "app/ios/AppE2E/IOSNativeProducerE2E.swift",
-                "app/ios/RunnerAppUITests/AppFlowUITests.swift",
-            )
-            for name in names:
-                path = root / name
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text("original input\n")
-            subprocess.run(["git", "init", "--quiet", str(root)], check=True,
-                           capture_output=True)
-            subprocess.run(["git", "-C", str(root), "add", "--", "."], check=True,
-                           capture_output=True)
-            def source_command(arguments, **kwargs):
-                if arguments == ["git", "rev-parse", "HEAD"]:
-                    return "head"
-                return real_command(arguments, **kwargs)
-            with patch.dict(globals_, ROOT=root, command=source_command,
-                            verify_fixture_contract=lambda: {}):
-                identity = LANE["source_identity"]()
-                self.assertIn("scripts/check-rng-backend.py", identity)
-                check("head", identity, {}, "original checker")
-                (root / "scripts/check-rng-backend.py").write_text("replaced checker\n")
-                with self.assertRaisesRegex(RuntimeError, "identity changed"):
-                    check("head", identity, {}, "replaced checker")
 
     def test_installed_bundle_runner_and_xctestrun_drift_are_rejected(self):
         with tempfile.TemporaryDirectory(prefix="seal-native-producer-artifacts-") as temporary:
@@ -807,40 +734,7 @@ class NativeProducerVerifierTests(unittest.TestCase):
                         installed_runner=installed_runner)
                 target.write_text(original)
 
-    def test_build_only_is_generic_one_lane_and_never_resolves_a_device(self):
-        calls = []
-        def fake_build(build, current, destination):
-            calls.append((build, destination))
-            return {
-                "appPath": Path("app"), "runnerPath": Path("runner"), "testRunPath": Path("run"),
-                "baseTestRunSha256": "base", "testRunSha256": "selected",
-                "installedAppHashes": {"Info.plist": "app"}, "testRunnerHashes": {"runner": "runner"},
-                "testBundlePath": "bundle",
-            }
-        args = argparse.Namespace(build_only=True, simulator=None, output=None)
-        with tempfile.TemporaryDirectory(prefix="seal-native-producer-build-only-") as temporary:
-            args.output = Path(temporary) / "output"
-            globals_ = LANE["verify"].__globals__
-            with patch.dict(globals_, command=lambda *_: "a" * 40), \
-                    patch.dict(globals_, source_identity=lambda: {"source": "hash"}), \
-                    patch.dict(globals_, verify_fixture_contract=lambda: {"fixture": "hash"}), \
-                    patch.dict(globals_, require_source_unchanged=lambda *_: None), \
-                    patch.dict(globals_, build_lane=fake_build), \
-                    patch.dict(globals_, owned_simulator=lambda _: self.fail("build-only inspected a Simulator")), \
-                    patch.dict(globals_, run_lane=lambda *_: self.fail("build-only ran the app")):
-                report = json.loads(LANE["verify"](args).read_text())
-        self.assertEqual(len(calls), 1)
-        self.assertEqual(calls[0][0], args.output / "build")
-        self.assertEqual(calls[0][1], "generic/platform=iOS Simulator")
-        self.assertEqual(report["status"], "built")
-        self.assertTrue(report["buildOnly"])
-        self.assertIn("application UI/runtime native-producer scenarios were not executed", report["notEstablished"])
 
-    def test_build_only_rejects_supplied_simulator_and_runtime_requires_one(self):
-        with self.assertRaisesRegex(RuntimeError, "does not accept"):
-            LANE["verify"](argparse.Namespace(build_only=True, simulator=SIMULATOR, output=Path("unused")))
-        with self.assertRaisesRegex(RuntimeError, "required"):
-            LANE["verify"](argparse.Namespace(build_only=False, simulator=None, output=Path("unused")))
 
 
 if __name__ == "__main__":

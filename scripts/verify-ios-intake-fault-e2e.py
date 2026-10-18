@@ -38,31 +38,31 @@ CASE_SPECS = {
     "valid-review-cancel": {
         "directory": "signer/valid-current-request", "expectation": "accepted", "frameCount": 5,
         "frames": "frames.json", "framesJsonBytes": 8265, "lane": "signer", "maximumFrameBytes": 1623,
-        "messageKind": 10, "name": "valid-current-request", "payload": "payload.cbor", "payloadBytes": 3930,
+        "messageKind": 2, "name": "valid-current-request", "payload": "payload.cbor", "payloadBytes": 3930,
         "payloadSha256": "644f880578e405c6299207236939a4987a2c8642ab8ebe3869ce1572dcef20c3",
-        "productAdmission": "accepted-current-testnet-platform-e2e", "wireType": "ContextSigningRequest",
+        "productAdmission": "accepted-current-testnet-platform-e2e", "wireType": "SigningRequest",
         "appQrTransportEligible": True, "directNativeOnly": False,
-        "details": {"profile": "v5-external-sapling", "validation": "seal_core::preflight_context_spend_v2(...).validate(account)"},
+        "details": {"profile": "ordinary", "validation": "seal_core::preflight_spend_v2(...).validate(account)"},
         "framesSha256": "0a5d8c85701879714ac77c122c5fff048827a8e896c50d8f800e853dbf4f0be8",
     },
     "wrong-account": {
         "directory": "signer/wrong-account-request", "expectation": "rejected", "frameCount": 5,
         "frames": "frames.json", "framesJsonBytes": 8265, "lane": "signer", "maximumFrameBytes": 1623,
-        "messageKind": 10, "name": "wrong-account-request", "payload": "payload.cbor", "payloadBytes": 3930,
+        "messageKind": 2, "name": "wrong-account-request", "payload": "payload.cbor", "payloadBytes": 3930,
         "payloadSha256": "e272cb6812a403da09215e297df74aae49007597fbd400a9b8f3f5d801eb4eb8",
-        "productAdmission": "rejected", "wireType": "ContextSigningRequest",
+        "productAdmission": "rejected", "wireType": "SigningRequest",
         "appQrTransportEligible": True, "directNativeOnly": False,
-        "details": {"expectedStage": "seal_core context validation", "observedError": "account mismatch"},
+        "details": {"expectedStage": "seal_core spend validation", "observedError": "account mismatch"},
         "framesSha256": "44f0b39387b46a9fc12428d408105c2d872d51430915458786c78c2bc57a1fb0",
     },
     "wrong-network": {
         "directory": "signer/wrong-network-request", "expectation": "rejected", "frameCount": 5,
         "frames": "frames.json", "framesJsonBytes": 8265, "lane": "signer", "maximumFrameBytes": 1623,
-        "messageKind": 10, "name": "wrong-network-request", "payload": "payload.cbor", "payloadBytes": 3930,
+        "messageKind": 2, "name": "wrong-network-request", "payload": "payload.cbor", "payloadBytes": 3930,
         "payloadSha256": "5c82e6d1c862f14e93e51b44ce052cb7e420012f9cf506aef5bd7712521e97db",
-        "productAdmission": "rejected", "wireType": "ContextSigningRequest",
+        "productAdmission": "rejected", "wireType": "SigningRequest",
         "appQrTransportEligible": True, "directNativeOnly": False,
-        "details": {"expectedStage": "seal_core context preflight", "observedError": "network mismatch"},
+        "details": {"expectedStage": "seal_core spend preflight", "observedError": "network mismatch"},
         "framesSha256": "3debc0380e9781c31f0af275fd5efb2ae66597dddfac2c605fdb20a93d962a3c",
     },
     "malformed": {
@@ -162,7 +162,7 @@ def validate_fixture_root(root):
                 or len(payload_data) != spec["payloadBytes"] or sha256(payload_data) != spec["payloadSha256"]):
             raise RuntimeError(f"Frozen fixture bytes changed for {case}")
         frames_object = json.loads(frame_data)
-        expected_message = "raw-envelope" if spec["wireType"] == "raw-envelope" else "ContextSigningRequest"
+        expected_message = "raw-envelope" if spec["wireType"] == "raw-envelope" else "SigningRequest"
         if (not isinstance(frames_object, dict)
                 or set(frames_object) != {"frames", "maxFragmentDataBytes", "message", "synthetic"}
                 or frames_object["maxFragmentDataBytes"] != 800 or frames_object["message"] != expected_message

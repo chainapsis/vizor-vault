@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import base64
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -29,40 +30,10 @@ IMMEDIATE_TEST_ID = "AppFlowUITests/testNativeImmediateSigningProfiles()"
 TEST_SELECTOR = "RunnerAppUITests/" + TEST_ID.removesuffix("()")
 REPORT_SCHEMA = "seal.ios-native-producer-e2e.report.v1"
 UI_SCHEMA = "seal.ios-native-producer-ui.v1"
-PROFILES = ("maximum-no-change", "v5-external-sapling", "v5-owned-internal-sapling")
-TESTNET_DEFINE = "U0VBTF9TSUdORVJfTkVUV09SSz10ZXN0bmV0"
-FIXTURE_ROOT = ROOT / "fixtures/native-vault-producer"
-FIXTURE_INDEX_SHA256 = "8909e290ceb07ab239a9e262505445c7c5f1fc5a2a7e77445aa43dba75554fa6"
-FIXTURE_README_SHA256 = "b48e0ed382a1d1eec1a09c3a4cc889ae366cd52ca74787fca4f440cc10bc97f7"
-MANIFESTS = {
-    "maximum-no-change": (3997, "387a958c201579b1d3bcca4fc0df863642fece2b46e6dea58ffbe5e4ca7ac2eb"),
-    "v5-external-sapling": (4162, "78164aee103f30ca54b00e8ab6aec2fbf9eea0e5d4557c7a05dc03edfa845d5d"),
-    "v5-owned-internal-sapling": (4209, "d8f240ba927e82147518e6ece5b23f6aca864447188ab9f4871cc05b26931435"),
-}
-FIXTURE_FILES = {
-    "maximum-no-change": {
-        "account-pairing.cbor": (481, "bcb41bea0f45c2f0f00caf0940472f54d588fed566dd00e1bcce56d3cb83766a"),
-        "compact.pczt": (2001, "a858ebca132d85b7035ae33498a080b59f1b6b16a5fb7e1580ec3be16c74641e"),
-        "original.pczt": (7202, "d5fa64e3079debc76d147f2f9466335ea03709a874d3504afc9af8592309bcc9"),
-        "request.cbor": (2052, "7bc7eeb0cc85b8aff8d9e9ee54159a4b5612318bd656ece865cbeebf41a89d89"),
-    },
-    "v5-external-sapling": {
-        "account-pairing.cbor": (481, "bcb41bea0f45c2f0f00caf0940472f54d588fed566dd00e1bcce56d3cb83766a"),
-        "compact.pczt": (3787, "9995e04e9c1fd48a570d940a950f26006e47d9c7bd9697ffefac8606e54e25c0"),
-        "original.pczt": (6740, "ec605de390e159af5821f0823ce876bec6b173caf4c9d5bb4d31e87435d8d81f"),
-        "request.cbor": (3930, "644f880578e405c6299207236939a4987a2c8642ab8ebe3869ce1572dcef20c3"),
-    },
-    "v5-owned-internal-sapling": {
-        "account-pairing.cbor": (481, "bcb41bea0f45c2f0f00caf0940472f54d588fed566dd00e1bcce56d3cb83766a"),
-        "compact.pczt": (3787, "69b2ad598aa744af095dcc3384a338d490528e0c9bb2c4421f2422d18d7ba6c4"),
-        "original.pczt": (6740, "3ba7b541f3655758f61ea5982474c06452edf14fa5c1a46302f31c878a4eea11"),
-        "request.cbor": (3930, "3e88e47d45542129c760b048dfab65a9fd644a4c4a194440ca3866ffc7495644"),
-    },
-}
 EXPECTED_ACTIONS = [
     "restored-public-vault", "account-consent", "account-authenticated",
     "account-qr-visible", "account-hidden-home", "request-scanned",
-    "review-authenticated", "review-visible", "slide-approved",
+    "review-visible-without-key-access", "slide-approved",
     "finish-authenticated", "response-visible", "response-hidden-home",
     "native-cleanup-captured",
 ]
@@ -75,7 +46,7 @@ REVIEW_KEYS = {
 }
 SOURCE_PATHS = (
     "app/ios/Runner", "app/ios/AppE2E", "app/ios/RunnerAppUITests", "app/lib",
-    "crates", "fixtures/native-vault-producer", "Cargo.toml", "Cargo.lock",
+    "crates", "Cargo.toml", "Cargo.lock",
     "rust-toolchain.toml", "app/pubspec.yaml", "app/pubspec.lock",
     "app/ios/Runner.xcodeproj/project.pbxproj",
     "app/ios/Runner.xcodeproj/xcshareddata/xcschemes/RunnerAppE2E.xcscheme",
@@ -151,51 +122,6 @@ def app_identity(bundle: Path) -> dict[str, str]:
     return tree_identity(bundle)
 
 
-def verify_fixture_contract(root: Path = FIXTURE_ROOT) -> dict[str, str]:
-    if root.is_symlink() or not root.is_dir():
-        raise RuntimeError("Native-producer fixture root is missing or unsafe")
-    expected_names = {"INDEX.json", "README.md", *PROFILES}
-    if {path.name for path in root.iterdir()} != expected_names:
-        raise RuntimeError("Native-producer fixture root inventory changed")
-    if sha256(root / "INDEX.json") != FIXTURE_INDEX_SHA256 or \
-            sha256(root / "README.md") != FIXTURE_README_SHA256:
-        raise RuntimeError("Native-producer INDEX or README digest changed")
-    index = strict_json(root / "INDEX.json", 16 * 1024)
-    if set(index) != {"fixtures", "schema", "source"} or \
-            index["schema"] != "vizor.native-vault-matching-producer.index.v1" or \
-            [item.get("fixture") for item in index["fixtures"]] != list(PROFILES):
-        raise RuntimeError("Native-producer INDEX contract changed")
-    indexed = {item["fixture"]: item.get("manifest") for item in index["fixtures"]}
-    result = {"INDEX.json": FIXTURE_INDEX_SHA256, "README.md": FIXTURE_README_SHA256}
-    for profile in PROFILES:
-        directory = root / profile
-        expected = {"manifest.json", *FIXTURE_FILES[profile]}
-        if directory.is_symlink() or not directory.is_dir() or \
-                {path.name for path in directory.iterdir()} != expected:
-            raise RuntimeError(f"{profile} fixture inventory changed")
-        manifest_size, manifest_hash = MANIFESTS[profile]
-        if indexed[profile] != {"bytes": manifest_size, "path": "manifest.json", "sha256": manifest_hash}:
-            raise RuntimeError(f"{profile} INDEX manifest binding changed")
-        manifest_path = directory / "manifest.json"
-        if manifest_path.stat().st_size != manifest_size or sha256(manifest_path) != manifest_hash:
-            raise RuntimeError(f"{profile} manifest digest changed")
-        manifest = strict_json(manifest_path, 16 * 1024)
-        if manifest.get("fixture") != profile or manifest.get("network") != "testnet" or \
-                manifest.get("synthetic_only") is not True or manifest.get("source") != index["source"]:
-            raise RuntimeError(f"{profile} manifest binding changed")
-        result[f"{profile}/manifest.json"] = manifest_hash
-        for name, (size, digest) in FIXTURE_FILES[profile].items():
-            path = directory / name
-            if path.is_symlink() or path.stat().st_size != size or sha256(path) != digest:
-                raise RuntimeError(f"{profile}/{name} digest changed")
-            field = {"account-pairing.cbor": "account_pairing", "compact.pczt": "compact",
-                     "original.pczt": "original", "request.cbor": "request"}[name]
-            if manifest.get(field) != {"bytes": size, "path": name, "sha256": digest}:
-                raise RuntimeError(f"{profile}/{name} manifest binding changed")
-            result[f"{profile}/{name}"] = digest
-    return result
-
-
 def source_identity() -> dict[str, str]:
     names = command(["git", "ls-files", "-z", "-c", "-o", "--exclude-standard", "--", *SOURCE_PATHS]).split("\0")
     result = {}
@@ -212,12 +138,6 @@ def source_identity() -> dict[str, str]:
     if not required.issubset(result):
         raise RuntimeError("Native-producer source identity is incomplete")
     return result
-
-
-def require_source_unchanged(head: str, identity: dict[str, str], fixtures: dict[str, str], phase: str) -> None:
-    if command(["git", "rev-parse", "HEAD"]) != head or source_identity() != identity or \
-            verify_fixture_contract() != fixtures:
-        raise RuntimeError(f"Source or fixture identity changed during {phase}")
 
 
 def inject_test_manifest(base: Path, destination: Path, *, corpus_descriptor: str | None = None) -> dict:
@@ -261,13 +181,11 @@ def inject_test_manifest(base: Path, destination: Path, *, corpus_descriptor: st
 
 
 def build_command(build: Path, destination: str, *, network: str = "testnet",
-                  native_corpus: bool = False, native_immediate: bool = False) -> list[str | Path]:
+                  native_immediate: bool = False) -> list[str | Path]:
     if network not in {"mainnet", "testnet"}:
         raise RuntimeError("Invalid compiled signer network")
-    if native_corpus and native_immediate:
-        raise RuntimeError("Only one native-producer corpus may be selected")
     define = base64.b64encode(f"SEAL_SIGNER_NETWORK={network}".encode()).decode("ascii")
-    corpus_mode = "native-immediate" if native_immediate else "native-roundtrip" if native_corpus else "legacy"
+    corpus_mode = "native-immediate" if native_immediate else "native-roundtrip"
     return [
         "xcodebuild", "-workspace", "app/ios/Runner.xcworkspace", "-scheme", "RunnerAppE2E",
         "-configuration", "Debug", "-sdk", "iphonesimulator", "-destination", destination,
@@ -276,56 +194,6 @@ def build_command(build: Path, destination: str, *, network: str = "testnet",
         f"DART_DEFINES={define}", f"SEAL_NATIVE_PRODUCER_CORPUS={corpus_mode}",
         "-parallel-testing-enabled", "NO", "build-for-testing",
     ]
-
-
-def build_lane(build: Path, current: Path, destination: str) -> dict:
-    products = build / "Build/Products"
-    if products.exists():
-        for old in products.glob("RunnerAppE2E_*.xctestrun"):
-            old.unlink()
-    log_path = current / "build.log"
-    with log_path.open("w") as log:
-        subprocess.run([str(item) for item in build_command(build, destination)], cwd=ROOT,
-                       stdout=log, stderr=subprocess.STDOUT, check=True, timeout=900)
-    if "Built testnet native session library for aarch64-apple-ios-sim." not in log_path.read_text(errors="replace"):
-        raise RuntimeError("Build log does not prove Testnet native feature selection")
-    manifests = list(products.glob("RunnerAppE2E_*.xctestrun"))
-    if len(manifests) != 1:
-        raise RuntimeError("Expected one exact app test-run manifest")
-    selected = current / "NativeProducer.xctestrun"
-    target = inject_test_manifest(manifests[0], selected)
-    app = products / "Debug-iphonesimulator/Runner.app"
-    runner = products / "Debug-iphonesimulator/RunnerAppUITests-Runner.app"
-    packaged = {}
-    for profile in PROFILES:
-        directory = app / "seal-app-e2e/native-producer" / profile
-        names = {path.name for path in directory.iterdir()} if directory.is_dir() else set()
-        if names != {"manifest.json", "account-pairing.cbor", "request-frames.json"}:
-            raise RuntimeError(f"{profile} packaged fixture inventory changed")
-        if sha256(directory / "manifest.json") != MANIFESTS[profile][1] or \
-                sha256(directory / "account-pairing.cbor") != FIXTURE_FILES[profile]["account-pairing.cbor"][1]:
-            raise RuntimeError(f"{profile} packaged fixture differs from the frozen source")
-        frame_document = strict_json(directory / "request-frames.json", 96 * 1024)
-        frames = frame_document.get("frames") if isinstance(frame_document, dict) else None
-        if not isinstance(frames, list) or not 1 <= len(frames) <= 128 or \
-                any(not isinstance(frame, str) or not frame.startswith("ur:") for frame in frames):
-            raise RuntimeError(f"{profile} packaged request frames are invalid")
-        packaged[profile] = {
-            "manifestSha256": MANIFESTS[profile][1],
-            "accountPairingBytes": FIXTURE_FILES[profile]["account-pairing.cbor"][0],
-            "accountPairingSha256": FIXTURE_FILES[profile]["account-pairing.cbor"][1],
-            "requestFramesSha256": sha256(directory / "request-frames.json"),
-            "requestFrameCount": len(frames),
-        }
-    return {
-        "appPath": app, "runnerPath": runner, "testRunPath": selected,
-        "baseTestRunSha256": sha256(manifests[0]), "testRunSha256": sha256(selected),
-        "installedAppHashes": app_identity(app), "testRunnerHashes": tree_identity(runner),
-        "testBundlePath": target["TestBundlePath"],
-        "runId": target["EnvironmentVariables"]["SEAL_NATIVE_PRODUCER_RUN_ID"],
-        "runtimeNonce": target["EnvironmentVariables"]["SEAL_NATIVE_PRODUCER_RUNTIME_NONCE"],
-        "packagedFixtures": packaged,
-    }
 
 
 def verify_test_result(summary: dict, tests: dict, simulator: str, *, test_id: str = TEST_ID) -> str:
@@ -437,41 +305,6 @@ def verify_scan_owner_order(events: list[dict], handle: str, frame_count: int) -
             raise RuntimeError("Native-producer terminal response must follow confirmed camera stop")
 
 
-def verify_legacy_review(facts: dict, profile: str) -> None:
-    manifest = strict_json(FIXTURE_ROOT / profile / "manifest.json", 16 * 1024)
-    diagnostic = manifest["single_review_diagnostic"]
-    if facts.get("account_commitment") != manifest["base_account_commitment"]:
-        raise RuntimeError("Native-producer review uses another account commitment")
-    for key in ("transaction_version", "external_payment_zat", "fee_zat", "external_debit_zat",
-                "shielded_sighash", "effect_hash"):
-        if facts.get(key) != diagnostic[key]:
-            raise RuntimeError("Native-producer review differs from the frozen producer facts")
-    pools = {"Ironwood": "ironwood", "Orchard": "orchard", "Sapling": "sapling"}
-    roles = {"ExternalPayment": "external_payment", "OwnedInternal": "owned_internal"}
-    actual_outputs = facts.get("outputs")
-    output_keys = {"action_index", "address", "address_kind", "amount_zat", "memo_hex", "memo_kind",
-                   "pool", "receiver_hex", "receiver_kind", "role"}
-    if not isinstance(actual_outputs, list) or any(
-            not isinstance(output, dict) or set(output) != output_keys for output in actual_outputs):
-        raise RuntimeError("Native-producer review output schema changed")
-    projected_outputs = [{key: output[key] for key in ("address", "amount_zat", "pool", "role")}
-                         for output in actual_outputs]
-    expected_outputs = [{
-        "address": output["address"], "amount_zat": output["amount_zat"],
-        "pool": pools[output["pool"]], "role": roles[output["role"]],
-    } for output in diagnostic["outputs"]]
-    if projected_outputs != expected_outputs:
-        raise RuntimeError("Native-producer review outputs differ from the frozen producer facts")
-    required = facts.get("required_signatures")
-    expected_required = [{"action_index": item["action_index"], "pool": pools[item["pool"]]}
-                         for item in diagnostic["required_signatures"]]
-    if not isinstance(required, list) or any(
-            not isinstance(item, dict) or set(item) != {"action_index", "pool"} for item in required) or \
-            required != expected_required:
-        raise RuntimeError("Native-producer required signatures differ from the frozen producer facts")
-
-
-
 def verify_native_evidence(value: object, profile: str, packaged: dict,
                            canonical_matrices: dict, *, expected_network: str = "testnet",
                            expected_review: dict | None = None, expected_execution: dict | None = None) -> None:
@@ -542,12 +375,9 @@ def verify_native_evidence(value: object, profile: str, packaged: dict,
                "effectHash": "effect_hash", "shieldedSighash": "shielded_sighash"}
     if any(binding[key] != facts.get(source) for key, source in mapping.items()):
         raise RuntimeError("Native-producer binding is not self-consistent")
-    if expected_review is None:
-        verify_legacy_review(facts, profile)
-    else:
-        if not isinstance(expected_review, dict) or set(expected_review) != REVIEW_KEYS or \
-                not _same_json(facts, expected_review):
-            raise RuntimeError("Native corpus review differs from the complete expected review")
+    if not isinstance(expected_review, dict) or set(expected_review) != REVIEW_KEYS or \
+            not _same_json(facts, expected_review):
+        raise RuntimeError("Native corpus review differs from the complete expected review")
 
     response = _exact(evidence["response"], {
         "bytes", "sha256", "render", "frameCount", "matrices", "cleanup",
@@ -571,10 +401,10 @@ def verify_native_evidence(value: object, profile: str, packaged: dict,
 
     authentication = _exact(evidence["authentication"], {"presented", "resolved", "events"}, "authentication")
     expected_auth = []
-    for sequence in range(1, 4):
+    for sequence in range(1, 3):
         expected_auth += [{"sequence": sequence, "event": "presented"},
                           {"sequence": sequence, "event": "resolved", "source": "allow"}]
-    if authentication != {"presented": 3, "resolved": 3, "events": expected_auth}:
+    if authentication != {"presented": 2, "resolved": 2, "events": expected_auth}:
         raise RuntimeError("Native-producer authentication count or ordering changed")
 
     snapshots = evidence["snapshots"]
@@ -584,9 +414,9 @@ def verify_native_evidence(value: object, profile: str, packaged: dict,
     snapshot_keys = {"label", "protectedReads", "nativeCreations", "authPresented", "authResolved",
                      "scanCaptureCount", "cameraStopCount", "runtimeEventCount", "renderCount"}
     request_count = packaged["requestFrameCount"]
-    expected_fixed = [(1, 1, 0, 0, 0, 0), (2, 2, request_count, 1, request_count + 1, 0),
-                      (3, 3, request_count, 1, request_count + 1, 1),
-                      (3, 3, request_count, 1, request_count + 2, 1)]
+    expected_fixed = [(1, 1, 0, 0, 0, 0), (1, 1, request_count, 1, request_count + 1, 0),
+                      (2, 2, request_count, 1, request_count + 1, 1),
+                      (2, 2, request_count, 1, request_count + 2, 1)]
     for snapshot, (reads, auths, scans, stops, runtime_count, renders) in zip(snapshots, expected_fixed):
         _exact(snapshot, snapshot_keys, "snapshot")
         observed = (snapshot["protectedReads"], snapshot["authPresented"], snapshot["scanCaptureCount"],
@@ -791,7 +621,7 @@ def deploy_artifacts(app: Path, runner: Path, test_run: Path, simulator: str,
     return Path(command(["xcrun", "simctl", "get_app_container", simulator, PACKAGE, "data"]))
 
 
-def execution_container(data: Path, run_id: str, runtime_nonce: str, profiles=PROFILES) -> dict:
+def execution_container(data: Path, run_id: str, runtime_nonce: str, profiles) -> dict:
     if not _hex64(run_id) or not _hex64(runtime_nonce) or not data.is_dir() or data.is_symlink():
         raise RuntimeError("Invalid native-producer execution container")
     attributes = data.stat()
@@ -964,62 +794,27 @@ def execute_ui_test(arguments: list, artifact: dict, simulator: str, current: Pa
 
 
 def verify(args: argparse.Namespace) -> Path:
-    if args.build_only and args.simulator is not None:
-        raise RuntimeError("--build-only does not accept or inspect a Simulator")
-    if not args.build_only and not args.simulator:
-        raise RuntimeError("A task-owned --simulator is required for runtime verification")
-    output = (args.output or ROOT / "artifacts/ios-native-producer-e2e").absolute()
-    output.mkdir(parents=True, exist_ok=True)
-    for stale in (output / "report.json", output / "report.json.pending"):
-        stale.unlink(missing_ok=True)
-    current = Path(tempfile.mkdtemp(prefix="run-", dir=output))
-    build = output / "build"
-    head = command(["git", "rev-parse", "HEAD"])
-    sources = source_identity()
-    fixtures = verify_fixture_contract()
-    if not args.build_only:
-        owned_simulator(args.simulator)
-    destination = "generic/platform=iOS Simulator" if args.build_only else f"platform=iOS Simulator,id={args.simulator}"
-    artifact = build_lane(build, current, destination)
-    require_source_unchanged(head, sources, fixtures, "the Testnet build")
-    if args.build_only:
-        artifact = {key: value for key, value in artifact.items() if not key.endswith("Path")}
-    else:
-        artifact = run_lane(artifact, args.simulator, current)
-        require_source_unchanged(head, sources, fixtures, "the Testnet app run")
-    report = {
-        "schema": REPORT_SCHEMA, "status": "built" if args.build_only else "pass",
-        "buildOnly": args.build_only, "head": head, "sourceHashes": sources,
-        "fixtureHashes": fixtures, "derivedData": artifact_path(build), "artifact": artifact,
-        "verified": ([
-            "one isolated Testnet RunnerAppE2E build produced exact app, UI runner, and xctestrun identities",
-            "all three native-producer fixtures match the frozen INDEX, manifest, inventory, and byte hashes",
-        ] if args.build_only else [
-            "one focused UI test ran all three native-producer profiles in fresh app processes",
-            "actual account and signed-response screenshots decoded to their exact canonical transports",
-            "native responses preserve the original PCZT signature and effects with proof still pending",
-            "each response was hidden and every native owner was cleaned before returning home",
-        ]),
-        "notEstablished": (["application UI/runtime native-producer scenarios were not executed"] if args.build_only else []) + [
-            "proof completion, final transaction extraction, or chain acceptance",
-            "real OS authentication or Keychain protection", "physical camera or device custody", "Mainnet behavior",
-        ],
-    }
-    report_path = current / "report.json"
-    report_path.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
-    pending = output / "report.json.pending"
-    pending.write_bytes(report_path.read_bytes())
-    pending.replace(output / "report.json")
-    return output / "report.json"
+    spec = importlib.util.spec_from_file_location(
+        "seal_ios_native_corpus_default",
+        ROOT / "scripts/verify-ios-native-corpus-e2e.py",
+    )
+    if spec is None or spec.loader is None:
+        raise RuntimeError("Canonical native-corpus verifier is unavailable")
+    lane = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lane)
+    return lane.verify(argparse.Namespace(
+        network="testnet",
+        build_only=args.build_only,
+        simulator=args.simulator,
+        output=args.output or ROOT / "artifacts/ios-native-producer-e2e",
+    ))
 
 
-def verify_pairing_transport(profile: str, decoded: Path, *, corpus_case=None) -> None:
-    arguments = ["cargo", "run", "--locked", "-p", "seal-test-host", "--"]
-    if corpus_case is None:
-        arguments += ["verify-pairing-context-frames", decoded, FIXTURE_ROOT / profile / "account-pairing.cbor"]
-    else:
-        arguments += ["verify-native-corpus-pairing-frames", corpus_case.identifier, decoded]
-    command(arguments, timeout=180)
+def verify_pairing_transport(profile: str, decoded: Path, *, corpus_case) -> None:
+    if corpus_case is None or corpus_case.identifier != profile:
+        raise RuntimeError("Native corpus pairing requires an exact canonical case")
+    command(["cargo", "run", "--locked", "-p", "seal-test-host", "--",
+             "verify-native-corpus-pairing-frames", profile, decoded], timeout=180)
 
 
 def run_lane(artifact: dict, simulator: str, current: Path, *, corpus_cases=(), expected_reviews=None,
@@ -1028,8 +823,10 @@ def run_lane(artifact: dict, simulator: str, current: Path, *, corpus_cases=(), 
         raise RuntimeError("Use one explicit corpus provider")
     by_case = (corpus_provider.by_case if corpus_provider is not None
                else {case.identifier: case for case in corpus_cases})
-    profiles_to_run = tuple(by_case) if by_case else PROFILES
-    test_id = corpus_provider.test_id if corpus_provider is not None else CORPUS_TEST_ID if corpus_cases else TEST_ID
+    if not by_case:
+        raise RuntimeError("Native producer execution requires the canonical corpus")
+    profiles_to_run = tuple(by_case)
+    test_id = corpus_provider.test_id if corpus_provider is not None else CORPUS_TEST_ID
     test_selector = "RunnerAppUITests/" + test_id.removesuffix("()")
     app = artifact["appPath"]
     runner = artifact["runnerPath"]
@@ -1054,8 +851,7 @@ def run_lane(artifact: dict, simulator: str, current: Path, *, corpus_cases=(), 
     ], artifact, simulator, current)
     summary = json.loads(command(["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", result]))
     tests = json.loads(command(["xcrun", "xcresulttool", "get", "test-results", "tests", "--path", result]))
-    identifier_url = (verify_test_result(summary, tests, simulator, test_id=test_id) if by_case
-                      else verify_test_result(summary, tests, simulator))
+    identifier_url = verify_test_result(summary, tests, simulator, test_id=test_id)
     installed_after = Path(command(["xcrun", "simctl", "get_app_container", simulator, PACKAGE, "app"]))
     installed_runner_after = Path(command([
         "xcrun", "simctl", "get_app_container", simulator, RUNNER_PACKAGE, "app"]))
@@ -1092,14 +888,7 @@ def run_lane(artifact: dict, simulator: str, current: Path, *, corpus_cases=(), 
         response = profile_output / "response.cbor"
         response.write_bytes(regular_file_bytes(response_source, 192 * 1024))
         qr = profile_output / "canonical-response-qr"
-        if case is None:
-            command(["cargo", "run", "--locked", "-p", "seal-test-host", "--bin",
-                     "verify_native_producer_spend_response", "--", profile, response], timeout=180)
-            command(["cargo", "run", "--locked", "-p", "seal-test-host", "--",
-                     "native-producer-response-qr-fixture", profile, response, qr], timeout=180)
-            matrix_root = qr
-            verify_frames_command = "verify-native-producer-response-frames"
-        elif corpus_provider is None:
+        if corpus_provider is None:
             from ios_native_corpus import (decode_frames, commitment, same_json, INDEX_SHA256, PRODUCER_COMMIT)
             command(["cargo", "run", "--locked", "-p", "seal-test-host", "--",
                      "native-corpus-response-qr-fixture", profile, response, qr], timeout=180)
@@ -1137,13 +926,9 @@ def run_lane(artifact: dict, simulator: str, current: Path, *, corpus_cases=(), 
         evidence_bytes = regular_file_bytes(evidence_source, 512 * 1024)
         evidence_path.write_bytes(evidence_bytes)
         evidence = json.loads(evidence_bytes)
-        if case is None:
-            verify_native_evidence(evidence, profile, artifact["packagedFixtures"][profile], canonical_matrices,
-                                   expected_execution=execution)
-        else:
-            verify_native_evidence(evidence, profile, artifact["packagedFixtures"][profile], canonical_matrices,
-                                  expected_network=case.network, expected_review=expected_reviews[profile],
-                                  expected_execution=execution)
+        verify_native_evidence(evidence, profile, artifact["packagedFixtures"][profile], canonical_matrices,
+                               expected_network=case.network, expected_review=expected_reviews[profile],
+                               expected_execution=execution)
         if evidence["response"]["bytes"] != response.stat().st_size or \
                 evidence["response"]["sha256"] != sha256(response) or \
                 evidence["pairing"]["frameCount"] != account_count:

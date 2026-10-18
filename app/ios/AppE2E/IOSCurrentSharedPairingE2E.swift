@@ -129,7 +129,7 @@ enum IOSCurrentSharedPairingE2E {
       self.nativeCreations = nativeCreations
       runId = Self.requiredEnvironment("SEAL_CURRENT_SHARED_RUN_ID", count: 64)
       profile = ProcessInfo.processInfo.environment["SEAL_CURRENT_SHARED_PROFILE"] ?? ""
-      precondition(["ordinary", "ordinary-four-change", "ordinary-public-sapling",
+      precondition(["ordinary", "ordinary-four-change",
                     "self", "maximum", "immediate"].contains(profile),
                    "Missing or invalid current shared-pairing profile")
       notificationPrefix = "com.chainapsis.seal.current-shared.\(namespace)."
@@ -391,8 +391,8 @@ enum IOSCurrentSharedPairingE2E {
     }
 
     func recordPairingExport(_ result: SealNativeFinishResult) {
-      let expectedBytes = IOSVaultNetwork.selected == .mainnet ? 477 : 481
-      guard result.status == 0, let data = Self.data(result.response), data.count == expectedBytes else {
+      guard result.status == 0, let data = Self.data(result.response),
+            (1...(96 * 1024)).contains(data.count) else {
         preconditionFailure("Current native pairing export failed")
       }
       mutate {

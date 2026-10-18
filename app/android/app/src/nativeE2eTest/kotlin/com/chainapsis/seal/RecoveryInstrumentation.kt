@@ -93,21 +93,19 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         check(nativeProducerProfile == null || nativeProducerProfile in setOf(
             "maximum-no-change",
-            "v5-external-sapling",
-            "v5-owned-internal-sapling",
+            "ordinary",
+            "self-payment",
         )) { "Unsupported native producer profile" }
         check(nativeProducerProfile == null || sharedSpendPath) {
             "Native producer profiles are limited to the excluded shared-spend lane"
         }
         check(nativeCorpusCase == null || nativeCorpusCase in setOf(
             "testnet-maximum-no-change",
-            "testnet-external-sapling",
-            "testnet-internal-sapling-self",
+            "testnet-ordinary",
+            "testnet-self-payment",
             "mainnet-maximum-no-change",
             "mainnet-ordinary",
             "mainnet-self-payment",
-            "mainnet-external-sapling",
-            "mainnet-internal-sapling-self",
         )) { "Unsupported native corpus case" }
         check(nativeCorpusCase == null || sharedSpendPath) {
             "Native corpus cases are limited to the excluded shared-spend lane"
@@ -2566,7 +2564,7 @@ class RecoveryInstrumentation : Instrumentation() {
             evidence
                 .put("profile", nativeProducerProfile)
                 .put("responseHiddenOwnerCount", closedRuntime.getInt("ownerCount"))
-                .put("proofAndFinalTransaction", "pending-proven-pczt-and-sapling-verification-keys")
+                .put("proofAndFinalTransaction", "pending-proven-pczt-and-final-transaction")
         }
         if (nativeCorpusCase != null) {
             evidence

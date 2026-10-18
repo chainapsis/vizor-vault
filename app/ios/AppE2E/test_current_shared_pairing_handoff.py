@@ -52,16 +52,6 @@ class CurrentSharedPairingHandoffTests(unittest.TestCase):
                  "address": "u-change-d", "pool": "ironwood",
                  "receiver_kind": "orchard", "memo_kind": "empty"},
             ],
-            "ordinary-public-sapling": [
-                {"role": "external_payment", "amount_zat": 150_000,
-                 "address": "zs1wk4kmarkpajswsk8yklxm6urqxaq5yf47rt32j49ae5em27tezykde4ra88vl8vmdzhuzckpsdc",
-                 "pool": "sapling", "address_kind": "sapling",
-                 "receiver_kind": "sapling", "memo_kind": "empty"},
-                {"role": "owned_internal", "amount_zat": 837_655,
-                 "address": "u-public-sapling-change", "pool": "ironwood",
-                 "address_kind": "unified", "receiver_kind": "orchard",
-                 "memo_kind": "empty"},
-            ],
             "self": [
                 {"role": "owned_external_payment", "amount_zat": 100_000,
                  "address": "u-self", "pool": "ironwood"},
@@ -77,8 +67,7 @@ class CurrentSharedPairingHandoffTests(unittest.TestCase):
                  "address": "u-migration", "pool": "ironwood"},
             ],
         }[profile]
-        fee = 25_000 if profile == "ordinary-four-change" else (
-            12_345 if profile == "ordinary-public-sapling" else 10_000)
+        fee = 25_000 if profile == "ordinary-four-change" else 10_000
         external_payment = 0 if profile == "immediate" else sum(
             item["amount_zat"] for item in outputs if item["role"] != "owned_internal")
         external_debit = fee if profile in {"self", "immediate"} else external_payment + fee
@@ -101,22 +90,6 @@ class CurrentSharedPairingHandoffTests(unittest.TestCase):
                      "action_index": 7, "value_zat": 0},
                     {"authorization": "required", "pool": "ironwood",
                      "action_index": 2, "value_zat": 100_000_000},
-                    {"authorization": "required", "pool": "ironwood",
-                     "action_index": 11, "value_zat": 0},
-                ],
-                "required_signatures": [
-                    {"pool": "ironwood", "action_index": 11},
-                    {"pool": "ironwood", "action_index": 2},
-                ],
-            })
-        elif profile == "ordinary-public-sapling":
-            review.update({
-                "transaction_version": 6,
-                "inputs": [
-                    {"authorization": "preauthorized_dummy", "pool": "ironwood",
-                     "action_index": 7, "value_zat": 0},
-                    {"authorization": "required", "pool": "ironwood",
-                     "action_index": 2, "value_zat": 1_000_000},
                     {"authorization": "required", "pool": "ironwood",
                      "action_index": 11, "value_zat": 0},
                 ],
@@ -304,7 +277,7 @@ class CurrentSharedPairingHandoffTests(unittest.TestCase):
             )
 
     def test_expected_review_accepts_all_core_profiles_and_rejects_cross_case_data(self) -> None:
-        for profile in ("ordinary", "ordinary-four-change", "ordinary-public-sapling",
+        for profile in ("ordinary", "ordinary-four-change",
                         "self", "maximum", "immediate"):
             with self.subTest(profile=profile):
                 handoff._validate_expected_review(
@@ -385,63 +358,14 @@ class CurrentSharedPairingHandoffTests(unittest.TestCase):
             handoff._validate_expected_review(
                 promoted_dummy, "mainnet", "ordinary-four-change")
 
-    def test_ordinary_public_sapling_binds_projection_types_and_full_required_set(self) -> None:
-        original = self.expected_review("ordinary-public-sapling")
-        handoff._validate_expected_review(
-            original, "mainnet", "ordinary-public-sapling")
-
-        mutations = {
-            "host-only-display-address": lambda value: value["display"]["payments"][0]
-                .__setitem__("address", "zs1hostsummarymustnotreplaceoracleprojection"),
-            "owned-external-payment": lambda value: (
-                value["review"]["outputs"][0].__setitem__(
-                    "role", "owned_external_payment"),
-                value["display"]["payments"][0].__setitem__(
-                    "role", "owned_external_payment"),
-            ),
-            "payment-pool": lambda value: (
-                value["review"]["outputs"][0].__setitem__("pool", "ironwood"),
-                value["display"]["payments"][0].__setitem__("pool", "ironwood"),
-            ),
-            "payment-address-kind": lambda value: value["review"]["outputs"][0]
-                .__setitem__("address_kind", "unified"),
-            "payment-receiver-kind": lambda value: value["review"]["outputs"][0]
-                .__setitem__("receiver_kind", "orchard"),
-            "internal-sapling-change": lambda value: (
-                value["review"]["outputs"][1].__setitem__("pool", "sapling"),
-                value["display"]["ownedOutputs"][0].__setitem__("pool", "sapling"),
-            ),
-            "zero-valued-change": lambda value: (
-                value["review"]["outputs"][1].__setitem__("amount_zat", 0),
-                value["display"]["ownedOutputs"][0].__setitem__("amountZat", 0),
-            ),
-            "boolean-fee": lambda value: (
-                value["review"].__setitem__("fee_zat", True),
-                value["display"].__setitem__("feeZat", True),
-            ),
-            "boolean-version": lambda value: value["review"].__setitem__(
-                "transaction_version", True),
-            "missing-zero-required-signature": lambda value: value["review"]
-                ["required_signatures"].pop(0),
-            "seventh-binding-field": lambda value: value["binding"].__setitem__(
-                "contextHash", "7" * 64),
-        }
-        for label, mutate in mutations.items():
-            with self.subTest(label=label):
-                changed = copy.deepcopy(original)
-                mutate(changed)
-                with self.assertRaises(ValueError):
-                    handoff._validate_expected_review(
-                        changed, "mainnet", "ordinary-public-sapling")
-
     def test_each_core_profile_is_bound_from_launch_through_request_handoff(self) -> None:
         repository = Path(__file__).resolve().parents[3]
         request = (repository / "fixtures/native-vault/request.cbor").read_bytes()
         frames = json.loads(
             (repository / "fixtures/native-vault/request-frames.json").read_bytes())["frames"]
         for index, profile in enumerate((
-                "ordinary", "ordinary-four-change", "ordinary-public-sapling",
-                "self", "maximum", "immediate")):
+                "ordinary", "ordinary-four-change", "self", "maximum",
+                "immediate")):
             with self.subTest(profile=profile):
                 root = Path(self.temporary.name) / f"profile-{profile}"
                 namespace = f"{index + 7:x}" * 32

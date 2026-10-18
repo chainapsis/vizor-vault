@@ -282,7 +282,7 @@ enum IOSSigningFaultE2E {
     let object = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
     precondition(Set(object.keys) == ["frames", "maxFragmentDataBytes", "message", "synthetic"]
       && object["maxFragmentDataBytes"] as? Int == 800
-      && object["message"] as? String == "ContextSigningRequest"
+      && object["message"] as? String == "SigningRequest"
       && object["synthetic"] as? Bool == true)
     let frames = object["frames"] as! [String]
     precondition(frames.count == 5 && frames.allSatisfy {

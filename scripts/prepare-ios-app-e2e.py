@@ -20,8 +20,8 @@ if output.is_symlink():
 if output.exists():
     shutil.rmtree(output)
 if enabled:
-    corpus_mode = os.environ.get("SEAL_NATIVE_PRODUCER_CORPUS", "legacy")
-    if corpus_mode not in {"legacy", "native-roundtrip", "native-immediate", "shared-routes"}:
+    corpus_mode = os.environ.get("SEAL_NATIVE_PRODUCER_CORPUS", "native-roundtrip")
+    if corpus_mode not in {"native-roundtrip", "native-immediate", "shared-routes"}:
         raise RuntimeError("Unknown native-producer fixture corpus")
     generated = Path(os.environ["DERIVED_FILE_DIR"]) / "seal-app-e2e-qr"
     subprocess.run(["cargo", "run", "--locked", "-p", "seal-test-host", "--",
@@ -53,6 +53,16 @@ if enabled:
             shutil.copyfile(fixture / name, output / f"{profile}-{name}")
     for name in ("review.json", "manifest.json"):
         shutil.copyfile(ROOT / "fixtures/native-vault" / name, output / name)
+    hidden_source = ROOT / "artifacts/standard-ufvk-20261018/final2-hidden-producer"
+    hidden_target = output / "passphrase-hidden"
+    hidden_target.mkdir()
+    for source, destination in (
+        (hidden_source / "manifest.json", "manifest.json"),
+        (hidden_source / "request-frames.json", "request-frames.json"),
+        (ROOT / "artifacts/standard-ufvk-20261018/final2-hidden-native-roundtrip/native-review.json",
+         "native-review.json"),
+    ):
+        shutil.copyfile(source, hidden_target / destination)
     shutil.copyfile(
         ROOT / "crates/seal-mobile/test-fixtures/spend-v2-review.json",
         output / "shared-spend-v2-review.json",
@@ -69,23 +79,6 @@ if enabled:
             target.mkdir(parents=True)
             for name in ("manifest.json", "review.json", "request-frames.json"):
                 shutil.copyfile(source / name, target / name)
-    profiles = ("maximum-no-change", "v5-external-sapling", "v5-owned-internal-sapling") if corpus_mode == "legacy" else ()
-    for profile in profiles:
-        generated_profile = generated / "native-producer" / profile
-        subprocess.run(
-            [
-                "cargo", "run", "--locked", "-p", "seal-test-host", "--",
-                "native-producer-request-qr-fixture", profile, str(generated_profile),
-            ],
-            cwd=ROOT,
-            check=True,
-        )
-        source_profile = ROOT / "fixtures/native-vault-producer" / profile
-        output_profile = output / "native-producer" / profile
-        output_profile.mkdir(parents=True)
-        shutil.copyfile(generated_profile / "frames.json", output_profile / "request-frames.json")
-        shutil.copyfile(source_profile / "account-pairing.cbor", output_profile / "account-pairing.cbor")
-        shutil.copyfile(source_profile / "manifest.json", output_profile / "manifest.json")
     if corpus_mode == "native-roundtrip":
         from ios_native_corpus import lane_descriptor, select_cases, verify_generated_request
 
