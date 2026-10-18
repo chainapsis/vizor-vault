@@ -625,7 +625,10 @@ final class SharedRequestController extends ChangeNotifier {
   Future<void> close({String? message, bool terminal = false}) {
     _clearCredentialHandoff();
     final current = _operation;
-    if (current?.cleanup case final pending?) return pending;
+    if (current?.cleanup case final pending?) {
+      if (terminal) current!.terminalCleanup = true;
+      return pending;
+    }
     if (phase == RequestPhase.responded ||
         _response != null ||
         current?.finishResult != null) {
@@ -669,10 +672,14 @@ final class SharedRequestController extends ChangeNotifier {
   ) async {
     var failed = false;
     var retainOwner = false;
+    var terminalAttempted = false;
     try {
       final session = current.session;
       final roundBinding = current.roundBinding;
-      if (session != null) {
+      if (current.canonicalRound && current.terminalCleanup) {
+        terminalAttempted = true;
+        await _service.terminate(current.id);
+      } else if (session != null) {
         await _service.cancel(current.id, handle: session.handle);
         retainOwner = current.canonicalRound && current.retainedOwner;
       } else if (current.canonicalRound &&
@@ -707,6 +714,21 @@ final class SharedRequestController extends ChangeNotifier {
         );
       } catch (_) {
         failed = true;
+      }
+    }
+
+    // A terminal close can arrive while a nonterminal stage or review
+    // cancellation is awaiting native cleanup. Retire the exact logical owner
+    // before publishing any retained-owner state.
+    if (current.canonicalRound && current.terminalCleanup) {
+      retainOwner = false;
+      if (!terminalAttempted) {
+        terminalAttempted = true;
+        try {
+          await _service.terminate(current.id);
+        } catch (_) {
+          failed = true;
+        }
       }
     }
     if (failed) _cleanupFault = true;

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:seal/data/account_display_name.dart';
@@ -155,6 +157,66 @@ void main() {
     },
   );
 
+  test(
+    'terminal close retires a retained owner before cancelling its stage',
+    () async {
+      final service = RecordingSharedSpendService(canonicalRound: true)
+        ..installChannel();
+      final controller = SharedRequestController(
+        service,
+        waitForHiddenFrame: () async {},
+        camera: _AllowedCamera(),
+      );
+      addTearDown(() async {
+        if (controller.hasOwner) await controller.close(terminal: true);
+        controller.dispose();
+        await service.dispose();
+      });
+
+      await _startRetainedSuccessor(controller, service);
+      final id = controller.operationId!;
+      await controller.close(terminal: true);
+
+      expect(service.cancellations, isEmpty);
+      expect(service.terminated, [id]);
+      expect(controller.hasOwner, isFalse);
+    },
+  );
+
+  test('terminal close upgrades an in-flight successor cancellation', () async {
+    final service = RecordingSharedSpendService(canonicalRound: true)
+      ..installChannel();
+    final controller = SharedRequestController(
+      service,
+      waitForHiddenFrame: () async {},
+      camera: _AllowedCamera(),
+    );
+    addTearDown(() async {
+      if (controller.hasOwner) await controller.close(terminal: true);
+      controller.dispose();
+      await service.dispose();
+    });
+
+    await _startRetainedSuccessor(controller, service);
+    final id = controller.operationId!;
+    final cancelStarted = Completer<void>();
+    final releaseCancel = Completer<void>();
+    service.onCancel = (_) async {
+      cancelStarted.complete();
+      await releaseCancel.future;
+    };
+
+    final cancelling = controller.close();
+    await cancelStarted.future;
+    final terminal = controller.close(terminal: true);
+    releaseCancel.complete();
+    await Future.wait([cancelling, terminal]);
+
+    expect(service.cancellations, [id]);
+    expect(service.terminated, [id]);
+    expect(controller.hasOwner, isFalse);
+  });
+
   test('closing a round review cancels that exact review', () async {
     final service = RecordingSharedSpendService(canonicalRound: true)
       ..installChannel();
@@ -216,6 +278,21 @@ void main() {
 Future<void> _flush() async {
   await Future<void>.delayed(Duration.zero);
   await Future<void>.delayed(Duration.zero);
+}
+
+Future<void> _startRetainedSuccessor(
+  SharedRequestController controller,
+  RecordingSharedSpendService service,
+) async {
+  await controller.start();
+  final id = controller.operationId!;
+  service.emitScanReady(id);
+  await _flush();
+  await controller.approve();
+  await controller.hideResponse();
+  await controller.start();
+  expect(controller.operationId, id);
+  expect(controller.phase, RequestPhase.scanning);
 }
 
 Future<void> _reachRoundReviewWidget(
