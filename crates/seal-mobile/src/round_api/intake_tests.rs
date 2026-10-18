@@ -45,6 +45,18 @@ pub(crate) fn abi_begin_and_fragments() -> (RoundScanBegin, Vec<String>) {
     (begun, fragments(&request))
 }
 
+pub(crate) fn abi_begin_fragments_and_record() -> (RoundScanBegin, Vec<String>, Vec<u8>) {
+    let (selection, request, begun) = begin_base();
+    (begun, fragments(&request), selection.payload.to_vec())
+}
+
+pub(crate) fn abi_begin_nonfinal_fragments_and_record() -> (RoundScanBegin, Vec<String>, Vec<u8>) {
+    let selection = install_base_selection();
+    let request = independent_rounds().first;
+    let begun = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    (begun, fragments(&request), selection.payload.to_vec())
+}
+
 pub(crate) fn abi_expire_collecting(scan: RoundScanHandle) {
     let mut owner = OWNER.get().unwrap().lock().unwrap();
     let SessionState::Round(round) = &mut owner.state else {
@@ -82,6 +94,29 @@ pub(crate) fn abi_wait_prepare_pause() {
 
 pub(crate) fn abi_release_prepare_pause() {
     release_pause(&PREPARE_FINAL_FENCE_PAUSE);
+}
+
+pub(crate) fn abi_arm_redisplay_pause() {
+    arm_pause(&REDISPLAY_PAUSE);
+}
+
+pub(crate) fn abi_wait_redisplay_pause() {
+    wait_for_pause(&REDISPLAY_PAUSE);
+}
+
+pub(crate) fn abi_release_redisplay_pause() {
+    release_pause(&REDISPLAY_PAUSE);
+}
+
+pub(crate) fn abi_expire_responded() {
+    let mut session = OWNER.get().unwrap().lock().unwrap();
+    let SessionState::Round(round) = &mut session.state else {
+        panic!("round owner must be live")
+    };
+    let RoundSession::Responded(responded) = round.as_mut() else {
+        panic!("round owner must be responded")
+    };
+    responded.value.deadline = Instant::now();
 }
 
 fn independent_rounds() -> IndependentRounds {

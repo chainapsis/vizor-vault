@@ -42,10 +42,13 @@ pub use native_api::{
 };
 pub use phrase_api::{SealPhraseBeginResult, seal_phrase_reveal_begin, seal_vault_reveal_phrase};
 pub use round_abi::{
-    SealRoundBeginResult, SealRoundHiddenResult, SealRoundReviewResult, SealRoundScanResult,
-    SealRoundScanStatusResult, seal_round_acknowledge_hidden, seal_round_camera_stopped,
-    seal_round_cancel_intake, seal_round_conceal_request, seal_round_scan_frame,
-    seal_round_scan_status, seal_round_terminal_cancel, seal_vault_round_review,
+    SealRoundBeginResult, SealRoundDeliveryResult, SealRoundDisplayResult, SealRoundHiddenResult,
+    SealRoundLeaseResult, SealRoundResponseHandle, SealRoundResponseResult, SealRoundReviewResult,
+    SealRoundScanResult, SealRoundScanStatusResult, seal_round_acknowledge_delivered,
+    seal_round_acknowledge_hidden, seal_round_approve, seal_round_camera_stopped,
+    seal_round_cancel_intake, seal_round_conceal_request, seal_round_mark_delivery_lost,
+    seal_round_redisplay, seal_round_scan_frame, seal_round_scan_status,
+    seal_round_terminal_cancel, seal_vault_round_finish, seal_vault_round_review,
 };
 pub use spend_api::{
     SealSpendBinding, SealSpendPhaseResult, SealSpendReviewResult, SealSpendScanResult,
@@ -2489,6 +2492,11 @@ mod tests {
             "seal_round_acknowledge_hidden(",
             "seal_round_cancel_intake(",
             "seal_vault_round_review(",
+            "seal_round_approve(",
+            "seal_vault_round_finish(",
+            "seal_round_redisplay(",
+            "seal_round_acknowledge_delivered(",
+            "seal_round_mark_delivery_lost(",
             "seal_round_conceal_request(",
             "seal_round_terminal_cancel(",
         ] {
@@ -2516,7 +2524,6 @@ mod tests {
             concat!("seal_vault_export_transparent_", "operation_account"),
             concat!("seal_vault_render_transparent_", "operation_account"),
             "seal_round_scan_begin(",
-            "seal_round_approve(",
             "seal_round_finish(",
         ] {
             assert!(!header.to_ascii_lowercase().contains(forbidden));

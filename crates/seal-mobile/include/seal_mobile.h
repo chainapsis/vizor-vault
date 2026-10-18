@@ -156,6 +156,31 @@ typedef struct SealRoundReviewResult {
   uint32_t remaining_ms;
 } SealRoundReviewResult;
 
+typedef struct SealRoundLeaseResult {
+  uint32_t status;
+  SealNativeToken lease;
+} SealRoundLeaseResult;
+
+typedef struct SealRoundResponseHandle {
+  SealNativeToken display;
+  SealNativeToken acknowledgement;
+} SealRoundResponseHandle;
+
+typedef struct SealRoundResponseResult {
+  uint32_t status;
+  SealRoundResponseHandle response;
+} SealRoundResponseResult;
+
+typedef struct SealRoundDisplayResult {
+  uint32_t status;
+  SealMobileBuffer response_json;
+} SealRoundDisplayResult;
+
+typedef struct SealRoundDeliveryResult {
+  uint32_t status;
+  uint32_t delivery_state; /* 2 continuation, 3 complete, 4 lost */
+} SealRoundDeliveryResult;
+
 SealRoundScanResult seal_round_scan_frame(SealNativeToken scan,
     const uint8_t *fragment, size_t len);
 SealRoundScanStatusResult seal_round_scan_status(SealNativeToken scan);
@@ -163,6 +188,15 @@ SealRoundHiddenResult seal_round_camera_stopped(SealNativeToken scan);
 SealRoundBeginResult seal_round_acknowledge_hidden(SealNativeToken hidden);
 uint32_t seal_round_cancel_intake(SealNativeToken scan);
 SealRoundReviewResult seal_vault_round_review(SealNativeToken review);
+SealRoundLeaseResult seal_round_approve(SealNativeToken review,
+                                        const uint8_t *observed_binding,
+                                        size_t observed_len);
+SealRoundResponseResult seal_vault_round_finish(SealNativeToken lease,
+                                                const uint8_t *protected_record,
+                                                size_t len);
+SealRoundDisplayResult seal_round_redisplay(SealRoundResponseHandle response);
+SealRoundDeliveryResult seal_round_acknowledge_delivered(SealRoundResponseHandle response);
+SealRoundDeliveryResult seal_round_mark_delivery_lost(SealRoundResponseHandle response);
 uint32_t seal_round_conceal_request(SealNativeToken request_retire);
 uint32_t seal_round_terminal_cancel(SealNativeToken terminal_cancel);
 

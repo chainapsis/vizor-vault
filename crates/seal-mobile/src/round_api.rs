@@ -326,8 +326,28 @@ impl_round_token!(RoundScanHandle);
 impl_round_token!(RoundHiddenHandle);
 
 impl RoundLease {
+    pub(crate) fn from_bytes(bytes: [u8; HANDLE_BYTES]) -> Self {
+        Self(Zeroizing::new(bytes))
+    }
+
     pub fn as_bytes(&self) -> &[u8; HANDLE_BYTES] {
         &self.0
+    }
+}
+
+impl RoundResponseHandle {
+    pub(crate) const fn from_parts(
+        handle: [u8; HANDLE_BYTES],
+        acknowledgement: [u8; HANDLE_BYTES],
+    ) -> Self {
+        Self {
+            handle,
+            acknowledgement,
+        }
+    }
+
+    pub(crate) const fn parts(self) -> ([u8; HANDLE_BYTES], [u8; HANDLE_BYTES]) {
+        (self.handle, self.acknowledgement)
     }
 }
 
@@ -2274,6 +2294,19 @@ pub fn approve(
     let claim = phase_guard.disarm();
     drop(claim);
     Ok(RoundLease(Zeroizing::new(lease)))
+}
+
+pub(crate) fn approve_observed(
+    handle: RoundReviewHandle,
+    observed: &[u8; 32],
+) -> Result<RoundLease, SealNativeStatus> {
+    let snapshot = review(handle)?;
+    let binding = snapshot.review_binding();
+    if binding.as_bytes() != observed {
+        return Err(SealNativeStatus::BindingMismatch);
+    }
+    drop(snapshot);
+    approve(handle, binding)
 }
 
 pub fn finish(
