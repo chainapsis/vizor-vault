@@ -2534,6 +2534,41 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(keychain.readPolicies.count, 1)
   }
 
+  func testPassphraseSelectionSurvivesInactivityAndStillClosesOnBackground() {
+    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
+    onMain { coordinator.didBecomeActive() }; create(coordinator)
+    let opened = expectation(description: "selected context opens")
+    beginPassphrase(coordinator) { result in XCTAssertNil(result.failure); opened.fulfill() }
+    submitPassphrase(coordinator, first: "same", confirmation: "same") { _ in }
+    wait(for: [opened], timeout: 8)
+    onMain { XCTAssertFalse(coordinator.willResignActive(allowIdleReset: false)) }
+    awaitCleanup(coordinator)
+    onMain {
+      XCTAssertEqual(coordinator.passphraseContextKind(), .passphrase)
+      XCTAssertEqual(sessions.passphraseCloseBegins, 0)
+      XCTAssertEqual(sessions.passphraseCloseCommits, 0)
+    }
+    let closed = expectation(description: "actual background closes the selected context")
+    onMain {
+      coordinator.didEnterBackground(allowIdleReset: false)
+      coordinator.didEnterBackground(allowIdleReset: false)
+      func observe() {
+        if !coordinator.isBusy && coordinator.passphraseContextKind() == .base {
+          closed.fulfill(); return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.01, execute: observe)
+      }
+      observe()
+    }
+    wait(for: [closed], timeout: 8)
+    XCTAssertEqual(sessions.passphraseCloseBegins, 1)
+    XCTAssertEqual(sessions.passphraseCloseCommits, 1)
+    XCTAssertEqual(keychain.readPolicies.count, 1)
+    XCTAssertFalse(coordinator.hasCleanupFault)
+  }
+
   func testPassphraseBackgroundCloseUsesNativeOwnerWhenPublicStatusIsUnavailable() {
     let sessions = FaultVaultSessions()
     let coordinator = IOSVaultCoordinator(

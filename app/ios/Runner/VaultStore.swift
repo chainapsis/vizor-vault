@@ -2344,6 +2344,7 @@ final class IOSVaultCoordinator {
   private var operation: Operation?
   private var cleanupWaiters: [(Result<Void, IOSVaultFailure>) -> Void] = []
   private var inactiveResetAttempted = false
+  private var backgroundCloseAttempted = false
   private var retiringPhraseId: String?
   private var retiringPassphraseId: String?
   private var creationReconciled = false
@@ -2475,6 +2476,7 @@ final class IOSVaultCoordinator {
   func didBecomeActive() {
     precondition(Thread.isMainThread)
     inactiveResetAttempted = false
+    backgroundCloseAttempted = false
     lifetime.didBecomeActive()
     if let operation, let result = operation.ready { deliver(operation, result) }
   }
@@ -2483,23 +2485,34 @@ final class IOSVaultCoordinator {
   func willResignActive(allowIdleReset: Bool = true) -> Bool {
     precondition(Thread.isMainThread)
     let handoff = lifetime.willResignActive()
-    if !handoff { cancelAndResetOwner(allowIdleReset: allowIdleReset) }
+    if !handoff {
+      cancelAndResetOwner(allowIdleReset: allowIdleReset, closeSelectedContext: false)
+    }
     return handoff
   }
 
   func didEnterBackground(allowIdleReset: Bool = true) {
     precondition(Thread.isMainThread)
     lifetime.didEnterBackground()
-    cancelAndResetOwner(allowIdleReset: allowIdleReset)
+    cancelAndResetOwner(allowIdleReset: allowIdleReset, closeSelectedContext: true)
   }
 
-  private func cancelAndResetOwner(allowIdleReset: Bool) {
-    guard !inactiveResetAttempted else { return }
+  private func cancelAndResetOwner(allowIdleReset: Bool, closeSelectedContext: Bool) {
+    let resetOwner = !inactiveResetAttempted
+    let closeContext = closeSelectedContext && !backgroundCloseAttempted
+    guard resetOwner || closeContext else { return }
     inactiveResetAttempted = true
-    let closeThenResetIfAbsent = { [weak self] in
+    if closeContext { backgroundCloseAttempted = true }
+    let finishInterruption = { [weak self] in
       guard let self else { return }
+      // A permission prompt can make the scene inactive without backgrounding
+      // it. Retire the request, but keep the selected viewing-only identity.
+      guard closeContext else {
+        if resetOwner, allowIdleReset, !self.isBusy { _ = self.resetNativeOwner() }
+        return
+      }
       self.closePassphraseContext { result in
-        if case .success(false) = result, allowIdleReset, !self.isBusy {
+        if case .success(false) = result, resetOwner, allowIdleReset, !self.isBusy {
           _ = self.resetNativeOwner()
         }
       }
@@ -2507,10 +2520,10 @@ final class IOSVaultCoordinator {
     if let operation {
       // A public status read is informational and may itself be unavailable.
       // The native close-begin result is the authority for hidden ownership.
-      cleanupWaiters.append { _ in closeThenResetIfAbsent() }
+      cleanupWaiters.append { _ in finishInterruption() }
       retire(operation, failure: .cancelled)
     }
-    else { closeThenResetIfAbsent() }
+    else { finishInterruption() }
   }
 
   func cancel(completion: ((Result<Void, IOSVaultFailure>) -> Void)? = nil) {
