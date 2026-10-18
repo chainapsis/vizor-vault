@@ -12,6 +12,7 @@ mod export_api;
 mod linked_tex_api;
 mod native_api;
 mod phrase_api;
+pub mod round_api;
 mod spend_api;
 mod transparent_operation_api;
 #[cfg(target_os = "android")]
@@ -331,6 +332,7 @@ enum SessionState {
     SpendResponded(spend_api::SpendRespondedSession),
     ExportAuthorizing(export_api::ExportAuthorizingSession),
     Exporting(export_api::ExportingSession),
+    Round(Box<round_api::RoundSession>),
 }
 
 #[derive(Default)]
@@ -512,6 +514,9 @@ impl SessionOwner {
             Command::Review { handle } => self.review(handle, now),
             Command::Cancel { handle } => self.cancel(handle, now),
             Command::Reset {} => {
+                if matches!(self.state, SessionState::Round(_)) {
+                    return Err(StableError::SessionPending);
+                }
                 self.state = SessionState::Idle;
                 vault_api::reset_draft();
                 serialize_json(&OkResponse { ok: true })
@@ -927,6 +932,7 @@ impl SessionOwner {
             }
             state if spend_api::is_spend_state(state) => spend_api::is_expired(state, now),
             state if export_api::is_export_state(state) => export_api::is_expired(state, now),
+            SessionState::Round(_) => false,
             _ => false,
         }
     }
@@ -948,6 +954,7 @@ impl SessionOwner {
             SessionState::Authorizing(pending) => Some(pending.handle),
             SessionState::Signing(pending) => Some(pending.handle),
             SessionState::Responded(pending) => Some(pending.handle),
+            SessionState::Round(_) => None,
             state if spend_api::is_spend_state(state) => spend_api::active_handle(state),
             state if export_api::is_export_state(state) => export_api::active_handle(state),
             _ => None,

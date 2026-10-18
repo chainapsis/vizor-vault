@@ -126,14 +126,18 @@ enum ClosingKind {
 }
 
 #[derive(Default)]
-struct ViewingOwner {
-    generation: u64,
+pub(super) struct ViewingOwner {
+    pub(super) generation: u64,
     pending: Option<PendingInstall>,
     base_ready: Option<Arc<VaultProcessViewingIdentity>>,
     pending_hidden: Option<PendingHiddenContext>,
     active_hidden: Option<ActiveHiddenContext>,
     closing_hidden: Option<ClosingHiddenContext>,
     export_worker_claims: usize,
+    pub(super) accepted_round: Option<round_api::AcceptedPrefixOwner>,
+    pub(super) closing_round: Option<round_api::ClosingRoundMarker>,
+    pub(super) round_worker_claims: usize,
+    pub(super) round_worker_fault: bool,
 }
 
 #[derive(Clone)]
@@ -220,7 +224,15 @@ impl SelectedAuthorizationClaim {
         }
     }
 
-    fn is_current(&self, owner: &ViewingOwner) -> bool {
+    pub(super) fn identity_arc(&self) -> Arc<VaultProcessViewingIdentity> {
+        match self {
+            Self::Base { identity, .. } | Self::Passphrase { identity, .. } => Arc::clone(identity),
+            #[cfg(test)]
+            Self::LegacyTest => panic!("legacy test authorization has no selected identity"),
+        }
+    }
+
+    pub(super) fn is_current(&self, owner: &ViewingOwner) -> bool {
         match self {
             Self::Base {
                 generation,
@@ -257,7 +269,7 @@ impl SelectedAuthorizationClaim {
     }
 }
 
-fn owner() -> &'static Mutex<ViewingOwner> {
+pub(super) fn owner() -> &'static Mutex<ViewingOwner> {
     VIEWING.get_or_init(|| Mutex::new(ViewingOwner::default()))
 }
 
@@ -299,12 +311,16 @@ fn expire_hidden(owner: &mut ViewingOwner, now: Instant) -> bool {
     }
 }
 
-fn selected_identity(owner: &ViewingOwner) -> Option<Arc<VaultProcessViewingIdentity>> {
+pub(super) fn selected_identity(owner: &ViewingOwner) -> Option<Arc<VaultProcessViewingIdentity>> {
     owner
         .active_hidden
         .as_ref()
         .map(|value| Arc::clone(&value.identity))
         .or_else(|| owner.base_ready.as_ref().map(Arc::clone))
+}
+
+pub(super) fn selection_mutation_pending(owner: &ViewingOwner) -> bool {
+    owner.pending.is_some() || owner.pending_hidden.is_some() || owner.closing_hidden.is_some()
 }
 
 pub(super) fn snapshot() -> Result<ViewingSnapshot, SealNativeStatus> {
@@ -315,7 +331,7 @@ pub(super) fn snapshot() -> Result<ViewingSnapshot, SealNativeStatus> {
     })
 }
 
-fn selected_authorization_claim(
+pub(super) fn selected_authorization_claim(
     owner: &ViewingOwner,
     generation: u64,
 ) -> Result<SelectedAuthorizationClaim, SealNativeStatus> {
@@ -411,9 +427,29 @@ pub(super) fn with_publication_fence_for<T>(
     f: impl FnOnce(&mut SessionOwner, bool) -> T,
 ) -> Result<T, SealNativeStatus> {
     let viewing = owner().lock().map_err(|_| SealNativeStatus::Internal)?;
-    let current = (selected_identity(&viewing).is_some() && viewing.generation == generation)
+    let current = (selected_identity(&viewing).is_some()
+        && viewing.generation == generation
+        && viewing.accepted_round.is_none()
+        && viewing.closing_round.is_none())
         || cfg!(test) && generation == 0;
     let mut session = session.lock().map_err(|_| SealNativeStatus::Internal)?;
+    Ok(f(&mut session, current))
+}
+
+/// Address verification is read-only and carries no signing authority. It
+/// retains the selected-generation fence without inheriting the active
+/// logical signing owner's admission exclusion.
+pub(super) fn with_address_publication_fence<T>(
+    generation: u64,
+    f: impl FnOnce(&mut SessionOwner, bool) -> T,
+) -> Result<T, SealNativeStatus> {
+    let viewing = owner().lock().map_err(|_| SealNativeStatus::Internal)?;
+    let current = (selected_identity(&viewing).is_some() && viewing.generation == generation)
+        || cfg!(test) && generation == 0;
+    let mut session = OWNER
+        .get_or_init(|| Mutex::new(SessionOwner::default()))
+        .lock()
+        .map_err(|_| SealNativeStatus::Internal)?;
     Ok(f(&mut session, current))
 }
 
@@ -435,6 +471,9 @@ pub(super) fn take_selected_authorization_for<T>(
     take: impl FnOnce(&mut SessionOwner) -> T,
 ) -> Result<(SelectedAuthorizationClaim, T), SealNativeStatus> {
     let viewing = owner().lock().map_err(|_| SealNativeStatus::Internal)?;
+    if viewing.accepted_round.is_some() || viewing.closing_round.is_some() {
+        return Err(SealNativeStatus::Pending);
+    }
     let claim = selected_authorization_claim(&viewing, generation)?;
     let mut session = session.lock().map_err(|_| SealNativeStatus::Internal)?;
     let value = take(&mut session);
@@ -581,6 +620,7 @@ pub unsafe extern "C" fn seal_vault_viewing_install_prepare(
 pub extern "C" fn seal_viewing_install_commit(install: SealNativeToken) -> SealNativeStatus {
     catch_unwind(|| {
         let now = Instant::now();
+        let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
         let mut owner = owner().lock().map_err(|_| SealNativeStatus::Internal)?;
         if expire_base(&mut owner, now) {
             return Err(SealNativeStatus::Expired);
@@ -596,6 +636,13 @@ pub extern "C" fn seal_viewing_install_commit(install: SealNativeToken) -> SealN
             return Err(SealNativeStatus::ViewingStale);
         }
         if pending.staged.is_none() {
+            return Err(SealNativeStatus::Pending);
+        }
+        let session = session.lock().map_err(|_| SealNativeStatus::Internal)?;
+        if matches!(session.state, SessionState::Round(_))
+            || owner.accepted_round.is_some()
+            || owner.closing_round.is_some()
+        {
             return Err(SealNativeStatus::Pending);
         }
         let pending = owner.pending.take().ok_or(SealNativeStatus::ViewingStale)?;
@@ -647,7 +694,10 @@ pub extern "C" fn seal_passphrase_context_begin() -> SealPassphraseContextBeginR
             return Err(SealNativeStatus::Pending);
         }
         let session = session.lock().map_err(|_| SealNativeStatus::Internal)?;
-        if !matches!(session.state, SessionState::Idle) {
+        if !matches!(session.state, SessionState::Idle)
+            || owner.accepted_round.is_some()
+            || owner.closing_round.is_some()
+        {
             return Err(SealNativeStatus::Pending);
         }
         let target_generation = owner.generation.wrapping_add(1);
@@ -908,7 +958,10 @@ pub extern "C" fn seal_passphrase_context_commit(context: SealNativeToken) -> Se
             return Err(SealNativeStatus::ViewingUnavailable);
         }
         let session = session.lock().map_err(|_| SealNativeStatus::Internal)?;
-        if !matches!(session.state, SessionState::Idle) {
+        if !matches!(session.state, SessionState::Idle)
+            || owner.accepted_round.is_some()
+            || owner.closing_round.is_some()
+        {
             return Err(SealNativeStatus::Pending);
         }
         let pending = owner
@@ -989,7 +1042,13 @@ pub extern "C" fn seal_passphrase_context_close_begin() -> SealPassphraseContext
             let token = *closing.token;
             closing.kind = ClosingKind::ContextClose;
             let mut session = session.lock().map_err(|_| SealNativeStatus::Internal)?;
-            session.state = SessionState::Idle;
+            let retirement = round_api::retire_for_lifecycle(&mut owner, &mut session);
+            if retirement.is_none() {
+                session.state = SessionState::Idle;
+            }
+            drop(session);
+            drop(owner);
+            drop(retirement);
             return Ok(SealNativeToken { bytes: token });
         }
         let (token, authorization, identity, selected_changed) =
@@ -1009,20 +1068,27 @@ pub extern "C" fn seal_passphrase_context_close_begin() -> SealPassphraseContext
             owner.generation = owner.generation.wrapping_add(1);
         }
         let mut session = session.lock().map_err(|_| SealNativeStatus::Internal)?;
-        session.state = SessionState::Idle;
+        let retirement = round_api::retire_for_lifecycle(&mut owner, &mut session);
+        if retirement.is_none() {
+            session.state = SessionState::Idle;
+        }
         owner.closing_hidden = Some(ClosingHiddenContext {
             token,
             authorization,
             identity,
             kind: ClosingKind::ContextClose,
         });
-        Ok(SealNativeToken {
+        let result = SealNativeToken {
             bytes: *owner
                 .closing_hidden
                 .as_ref()
                 .expect("installed above")
                 .token,
-        })
+        };
+        drop(session);
+        drop(owner);
+        drop(retirement);
+        Ok(result)
     })
     .unwrap_or(Err(SealNativeStatus::Internal));
     match result {
@@ -1047,7 +1113,10 @@ pub extern "C" fn seal_passphrase_context_close_commit(close: SealNativeToken) -
         if closing.kind != ClosingKind::ContextClose {
             return Err(SealNativeStatus::ViewingStale);
         }
-        if closing.has_claims() {
+        if closing.has_claims()
+            || owner.round_worker_claims != 0
+            || !round_api::finish_lifecycle_retirement(&mut owner)
+        {
             return Err(SealNativeStatus::Pending);
         }
         owner.closing_hidden = None;
@@ -1097,8 +1166,20 @@ pub extern "C" fn seal_viewing_invalidate() -> SealNativeStatus {
             owner.generation = owner.generation.wrapping_add(1);
         }
         let mut session = session.lock().map_err(|_| SealNativeStatus::Internal)?;
-        session.state = SessionState::Idle;
-        if owner.export_worker_claims != 0 {
+        let retirement = round_api::retire_for_lifecycle(&mut owner, &mut session);
+        if retirement.is_none() {
+            session.state = SessionState::Idle;
+        }
+        let pending = owner.export_worker_claims != 0
+            || owner.round_worker_claims != 0
+            || !round_api::finish_lifecycle_retirement(&mut owner);
+        drop(session);
+        drop(owner);
+        drop(retirement);
+        let mut owner = self::owner()
+            .lock()
+            .map_err(|_| SealNativeStatus::Internal)?;
+        if pending {
             return Ok(SealNativeStatus::Pending);
         }
         if owner

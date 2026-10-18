@@ -20,7 +20,8 @@ use crate::{
         CompletedSigningRound, NativeIndependentBatchOperation,
         NativeIndependentSpendBundleOperation, NativeLinkedTexOperation, NativeOperation,
         NativeSigningRoundLimits, NativeSigningRoundOperation, NativeSpendOperation,
-        NativeTransparentOperation, PreparedSigningRound, SigningRoundPrepareError,
+        NativeTransparentOperation, PreparedSigningRound, SigningRoundFinishError,
+        SigningRoundPrepareError,
     },
     transparent_operation::TransparentOperationContext,
 };
@@ -58,6 +59,12 @@ pub enum VaultAddressError {
     UnsupportedReceiverSet,
     NotOwned,
     DerivationFailed,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum VaultSigningRoundFinishError {
+    Material(VaultError),
+    Round(SigningRoundFinishError),
 }
 
 /// Owns a phrase only while a native backup-confirmation screen is active.
@@ -782,8 +789,10 @@ impl VaultMaterial {
         &self,
         operation: NativeSigningRoundOperation,
         lease: &[u8; 32],
-    ) -> Result<CompletedSigningRound, VaultError> {
-        let seed = self.seed()?;
+    ) -> Result<CompletedSigningRound, VaultSigningRoundFinishError> {
+        let seed = self
+            .seed()
+            .map_err(VaultSigningRoundFinishError::Material)?;
         self.finish_signing_round_from_seed(operation, lease, seed.as_slice())
     }
 
@@ -792,8 +801,10 @@ impl VaultMaterial {
         operation: NativeSigningRoundOperation,
         lease: &[u8; 32],
         passphrase: &crate::passphrase::NativePassphrase,
-    ) -> Result<CompletedSigningRound, VaultError> {
-        let seed = self.seed_with_passphrase(passphrase)?;
+    ) -> Result<CompletedSigningRound, VaultSigningRoundFinishError> {
+        let seed = self
+            .seed_with_passphrase(passphrase)
+            .map_err(VaultSigningRoundFinishError::Material)?;
         self.finish_signing_round_from_seed(operation, lease, seed.as_slice())
     }
 
@@ -802,11 +813,13 @@ impl VaultMaterial {
         operation: NativeSigningRoundOperation,
         lease: &[u8; 32],
         seed: &[u8],
-    ) -> Result<CompletedSigningRound, VaultError> {
-        let identity = self.process_viewing_identity_from_seed(seed)?;
+    ) -> Result<CompletedSigningRound, VaultSigningRoundFinishError> {
+        let identity = self
+            .process_viewing_identity_from_seed(seed)
+            .map_err(VaultSigningRoundFinishError::Material)?;
         operation
             .finish(lease, &identity, seed)
-            .map_err(|_| VaultError::SigningFailed)
+            .map_err(VaultSigningRoundFinishError::Round)
     }
 
     /// Consumes one complete independent batch after one protected retrieval.

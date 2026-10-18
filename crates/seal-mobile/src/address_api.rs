@@ -247,7 +247,7 @@ pub unsafe extern "C" fn seal_vault_verify_address(
         admitted = true;
         let viewing = viewing_api::snapshot()?;
         let result = compute(viewing.identity.legacy_account(), address);
-        viewing_api::with_publication_fence(viewing.generation, |owner, current| {
+        viewing_api::with_address_publication_fence(viewing.generation, |owner, current| {
             if !current {
                 let _ = owner.cancel_handle(handle.bytes, Instant::now());
                 return Err(SealNativeStatus::ViewingStale);

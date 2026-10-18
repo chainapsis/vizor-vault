@@ -5,15 +5,15 @@
 //! obtain the borrowed bytes through the approved protected key-access operation.
 //! Neither this surface nor its lease is exposed through the Dart JSON bridge.
 
-use seal_protocol::{
-    LinkedTexResponse, OperationDigest, ReviewHash, SigningResponse, TransparentOperationResponse,
-};
 #[cfg(feature = "native-vault")]
 use seal_protocol::{
-    MAX_ACTION_SIGNATURES, PoolId,
+    ActionSignature, MAX_ACTION_SIGNATURES, PoolId, UrFragmentEncoder,
     signing_round::{
         AcceptedPrefixDigest, SigningRoundRequest, SigningRoundResponse, SigningRoundResponseItem,
     },
+};
+use seal_protocol::{
+    LinkedTexResponse, OperationDigest, ReviewHash, SigningResponse, TransparentOperationResponse,
 };
 use zeroize::Zeroize;
 #[cfg(feature = "native-vault")]
@@ -36,12 +36,12 @@ use crate::{AuthorizedRequest, ValidatedRequest, sign_authorized};
 use crate::{
     native_vault::{VaultProcessViewingIdentity, VaultViewingIdentityBinding},
     spend_v2::{
-        OutputRoleV2, SpendPolicyV2, SpendScopeV2, revalidate_bundle_member,
+        OutputRoleV2, SpendError, SpendPolicyV2, SpendScopeV2, revalidate_bundle_member,
         sign_revalidated_bundle_member,
     },
     transparent_inputs::TransparentOutputClassification,
     verified_graph::prefix::{ComputedNativePrefix, PrefixError, compute_prefix_round},
-    verified_graph::{OrderedValidatedMember, RetainedGraphFacts},
+    verified_graph::{GraphCheckError, OrderedValidatedMember, RetainedGraphFacts},
 };
 
 #[derive(Clone, Copy)]
@@ -770,6 +770,13 @@ impl SigningRoundReview {
 }
 
 #[cfg(feature = "native-vault")]
+impl SigningRoundReviewBinding {
+    pub const fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+}
+
+#[cfg(feature = "native-vault")]
 #[derive(Debug, PartialEq, Eq)]
 pub enum SigningRoundPrepareError {
     NotRoundZero,
@@ -787,6 +794,30 @@ pub enum SigningRoundPrepareError {
 pub enum SigningRoundApprovalError {
     BindingMismatch,
     EntropyUnavailable,
+}
+
+#[cfg(feature = "native-vault")]
+#[derive(Debug, PartialEq, Eq)]
+pub enum SigningRoundProjectionError {
+    ResourceLimit,
+    Protocol,
+}
+
+#[cfg(feature = "native-vault")]
+pub struct SigningRoundResponseProjection {
+    canonical_bytes: usize,
+    fragment_count: usize,
+}
+
+#[cfg(feature = "native-vault")]
+impl SigningRoundResponseProjection {
+    pub const fn canonical_bytes(&self) -> usize {
+        self.canonical_bytes
+    }
+
+    pub const fn fragment_count(&self) -> usize {
+        self.fragment_count
+    }
 }
 
 #[cfg(feature = "native-vault")]
@@ -829,6 +860,10 @@ impl PreparedSigningRound {
         &self.review
     }
 
+    pub fn projected_prefix_digest(&self) -> [u8; 32] {
+        self.candidate.digest()
+    }
+
     /// Returns exact validator-produced current-member reviews in signing
     /// order. Raw PCZT and viewing context remain inaccessible.
     pub fn member_reviews(
@@ -838,6 +873,108 @@ impl PreparedSigningRound {
             .iter()
             .zip(self.request.children())
             .map(|(member, child)| (child.global_ordinal(), member.review()))
+    }
+
+    /// Projects the exact typed response shape without exposing the private
+    /// requests or creating signing authority. Dummy signature bytes are owned
+    /// by response items and wiped when this call returns.
+    pub fn response_projection(
+        &self,
+        fragment_data_bytes: usize,
+    ) -> Result<SigningRoundResponseProjection, SigningRoundProjectionError> {
+        let mut items = Vec::new();
+        items
+            .try_reserve_exact(self.members.len())
+            .map_err(|_| SigningRoundProjectionError::ResourceLimit)?;
+        for (member, child) in self.members.iter().zip(self.request.children()) {
+            let mut signatures = Vec::new();
+            signatures
+                .try_reserve_exact(member.required_signatures().len())
+                .map_err(|_| SigningRoundProjectionError::ResourceLimit)?;
+            for location in member.required_signatures() {
+                signatures.push(ActionSignature {
+                    pool: pool_from_review(location.pool)
+                        .map_err(|_| SigningRoundProjectionError::Protocol)?,
+                    action_index: location.action_index,
+                    signature: [0; 64],
+                });
+            }
+            let request = child.request();
+            items.push(SigningRoundResponseItem::new(
+                child.global_ordinal(),
+                SigningResponse {
+                    request_id: request.request_id,
+                    account_commitment: request.account_commitment,
+                    request_digest: request.request_digest,
+                    review_hash: *member.review_hash(),
+                    signatures,
+                },
+            ));
+        }
+        let response = SigningRoundResponse::new(
+            &self.request,
+            ReviewHash::new(*self.review.binding.as_bytes()),
+            AcceptedPrefixDigest::new(self.candidate.digest()),
+            items,
+        )
+        .map_err(|_| SigningRoundProjectionError::Protocol)?;
+        let canonical_bytes = response
+            .encode_sensitive()
+            .map_err(|_| SigningRoundProjectionError::Protocol)?
+            .len();
+        let encoder = UrFragmentEncoder::for_signing_round_response(&response, fragment_data_bytes)
+            .map_err(|_| SigningRoundProjectionError::Protocol)?;
+        Ok(SigningRoundResponseProjection {
+            canonical_bytes,
+            fragment_count: encoder.fragment_count(),
+        })
+    }
+
+    /// Encodes the exact validator-produced member reviews for the native
+    /// review owner. This is an internal Rust payload, not a protocol message.
+    pub fn encode_member_review_payload(
+        &self,
+    ) -> Result<Zeroizing<Vec<u8>>, SigningRoundProjectionError> {
+        let mut encoded = Zeroizing::new(Vec::new());
+        encoded
+            .try_reserve_exact(9)
+            .map_err(|_| SigningRoundProjectionError::ResourceLimit)?;
+        encoded.extend_from_slice(b"SRVW\x01");
+        encoded.extend_from_slice(
+            &u32::try_from(self.members.len())
+                .map_err(|_| SigningRoundProjectionError::ResourceLimit)?
+                .to_be_bytes(),
+        );
+        for (member, child) in self.members.iter().zip(self.request.children()) {
+            let review = Zeroizing::new(
+                member
+                    .canonical_review_bytes()
+                    .map_err(|_| SigningRoundProjectionError::Protocol)?,
+            );
+            let next = encoded
+                .len()
+                .checked_add(8)
+                .and_then(|value| value.checked_add(review.len()))
+                .ok_or(SigningRoundProjectionError::ResourceLimit)?;
+            if next > self.limits.max_review_bytes {
+                return Err(SigningRoundProjectionError::ResourceLimit);
+            }
+            encoded
+                .try_reserve_exact(
+                    8usize
+                        .checked_add(review.len())
+                        .ok_or(SigningRoundProjectionError::ResourceLimit)?,
+                )
+                .map_err(|_| SigningRoundProjectionError::ResourceLimit)?;
+            encoded.extend_from_slice(&child.global_ordinal().to_be_bytes());
+            encoded.extend_from_slice(
+                &u32::try_from(review.len())
+                    .map_err(|_| SigningRoundProjectionError::ResourceLimit)?
+                    .to_be_bytes(),
+            );
+            encoded.extend_from_slice(&review);
+        }
+        Ok(encoded)
     }
 
     pub fn approve(
@@ -905,10 +1042,13 @@ impl NativeSigningRoundOperation {
             .try_reserve_exact(self.prepared.members.len())
             .map_err(|_| SigningRoundFinishError::ResourceLimit)?;
         for member in self.prepared.members {
-            fresh.push(
-                revalidate_bundle_member(member, seed)
-                    .map_err(|_| SigningRoundFinishError::Revalidation)?,
-            );
+            fresh.push(revalidate_bundle_member(member, seed).map_err(|error| {
+                map_spend_finish_error(error, SigningRoundFinishError::Revalidation)
+            })?);
+        }
+        #[cfg(test)]
+        if SIGNING_ROUND_FINISH_RESOURCE_FAULT.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            return Err(SigningRoundFinishError::ResourceLimit);
         }
         let mut refs = Vec::new();
         refs.try_reserve_exact(fresh.len())
@@ -936,14 +1076,14 @@ impl NativeSigningRoundOperation {
             &refs,
             self.prepared.limits.max_prefix_bytes,
         )
-        .map_err(|_| SigningRoundFinishError::BindingMismatch)?;
+        .map_err(map_prefix_finish_error)?;
         let review = aggregate_review(
             &self.prepared.request,
             &candidate,
             &refs,
             &self.prepared.limits,
         )
-        .map_err(|_| SigningRoundFinishError::BindingMismatch)?;
+        .map_err(map_aggregate_finish_error)?;
         if candidate.canonical_cbor() != self.prepared.candidate.inner.canonical_cbor()
             || review.binding != self.prepared.review.binding
         {
@@ -975,7 +1115,7 @@ impl NativeSigningRoundOperation {
             .map_err(|_| SigningRoundFinishError::ResourceLimit)?;
         for ((ordinal, expected), member) in expected.into_iter().zip(fresh) {
             let signed = sign_revalidated_bundle_member(member, seed)
-                .map_err(|_| SigningRoundFinishError::Signing)?;
+                .map_err(|error| map_spend_finish_error(error, SigningRoundFinishError::Signing))?;
             items.push(SigningRoundResponseItem::new(
                 ordinal,
                 SigningResponse {
@@ -1018,6 +1158,15 @@ impl NativeSigningRoundOperation {
     }
 }
 
+#[cfg(all(test, feature = "native-vault"))]
+static SIGNING_ROUND_FINISH_RESOURCE_FAULT: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(all(test, feature = "native-vault"))]
+fn fail_next_signing_round_finish_with_resource_limit() {
+    SIGNING_ROUND_FINISH_RESOURCE_FAULT.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
 #[cfg(feature = "native-vault")]
 /// A completed response and an unaccepted computed prefix candidate. This type
 /// exposes no continuation or publication authority.
@@ -1036,6 +1185,23 @@ pub struct CompletedSigningRound {
 }
 
 #[cfg(feature = "native-vault")]
+pub struct CompletedSigningRoundResponse {
+    typed_response: SigningRoundResponse,
+    canonical_response: Zeroizing<Vec<u8>>,
+}
+
+#[cfg(feature = "native-vault")]
+impl CompletedSigningRoundResponse {
+    pub fn response(&self) -> &SigningRoundResponse {
+        &self.typed_response
+    }
+
+    pub fn canonical_response(&self) -> &[u8] {
+        &self.canonical_response
+    }
+}
+
+#[cfg(feature = "native-vault")]
 impl CompletedSigningRound {
     pub fn response(&self) -> &SigningRoundResponse {
         &self.typed_response
@@ -1045,6 +1211,18 @@ impl CompletedSigningRound {
     }
     pub fn candidate(&self) -> &ComputedSigningPrefix {
         &self.candidate
+    }
+
+    /// Splits a completed result into response ownership and an unaccepted
+    /// prefix candidate. Neither part grants continuation authority.
+    pub fn into_publication_parts(self) -> (CompletedSigningRoundResponse, ComputedSigningPrefix) {
+        (
+            CompletedSigningRoundResponse {
+                typed_response: self.typed_response,
+                canonical_response: self.canonical_response,
+            },
+            self.candidate,
+        )
     }
 }
 
@@ -1088,7 +1266,7 @@ pub(crate) fn prepare_signing_round_zero(
             identity
                 .transparent_operation()
                 .validate_member(policy, child.request(), SpendScopeV2::Single)
-                .map_err(|_| SigningRoundPrepareError::Validation)?,
+                .map_err(map_spend_prepare_error)?,
         );
     }
     let fact_count = members
@@ -1166,10 +1344,69 @@ fn member_resource_bytes(members: &[ValidatedSpendV2]) -> Result<usize, SigningR
 #[cfg(feature = "native-vault")]
 fn map_prefix_prepare_error(error: PrefixError) -> SigningRoundPrepareError {
     match error {
-        PrefixError::EncodingBound | PrefixError::GrowthOverflow => {
+        PrefixError::EncodingBound
+        | PrefixError::GrowthOverflow
+        | PrefixError::Graph(GraphCheckError::GrowthOverflow) => {
             SigningRoundPrepareError::ResourceLimit
         }
         _ => SigningRoundPrepareError::Graph,
+    }
+}
+
+#[cfg(feature = "native-vault")]
+fn spend_error_is_resource(error: &SpendError) -> bool {
+    matches!(
+        error,
+        SpendError::ResourceBytes(_)
+            | SpendError::ResourceCollections
+            | SpendError::OnlineProvenResourceBytes
+            | SpendError::ResourceActions
+            | SpendError::ResourceSignatures
+            | SpendError::ResourceReviewItems
+            | SpendError::ResourceReviewBytes
+    )
+}
+
+#[cfg(feature = "native-vault")]
+fn map_spend_prepare_error(error: SpendError) -> SigningRoundPrepareError {
+    if spend_error_is_resource(&error) {
+        SigningRoundPrepareError::ResourceLimit
+    } else {
+        SigningRoundPrepareError::Validation
+    }
+}
+
+#[cfg(feature = "native-vault")]
+fn map_spend_finish_error(
+    error: SpendError,
+    fallback: SigningRoundFinishError,
+) -> SigningRoundFinishError {
+    if spend_error_is_resource(&error) {
+        SigningRoundFinishError::ResourceLimit
+    } else {
+        fallback
+    }
+}
+
+#[cfg(feature = "native-vault")]
+fn map_prefix_finish_error(error: PrefixError) -> SigningRoundFinishError {
+    match error {
+        PrefixError::EncodingBound
+        | PrefixError::GrowthOverflow
+        | PrefixError::Graph(GraphCheckError::GrowthOverflow) => {
+            SigningRoundFinishError::ResourceLimit
+        }
+        _ => SigningRoundFinishError::BindingMismatch,
+    }
+}
+
+#[cfg(feature = "native-vault")]
+fn map_aggregate_finish_error(error: SigningRoundPrepareError) -> SigningRoundFinishError {
+    match error {
+        SigningRoundPrepareError::ResourceLimit | SigningRoundPrepareError::Arithmetic => {
+            SigningRoundFinishError::ResourceLimit
+        }
+        _ => SigningRoundFinishError::BindingMismatch,
     }
 }
 
@@ -1843,6 +2080,76 @@ mod tests {
                 .as_bytes()
                 .to_owned()
         );
+    }
+
+    #[test]
+    fn signing_round_preserves_resource_classification_through_prepare_and_finish() {
+        let resource_errors = [
+            SpendError::ResourceBytes("bounded test".to_owned()),
+            SpendError::ResourceCollections,
+            SpendError::OnlineProvenResourceBytes,
+            SpendError::ResourceActions,
+            SpendError::ResourceSignatures,
+            SpendError::ResourceReviewItems,
+            SpendError::ResourceReviewBytes,
+        ];
+        for error in resource_errors {
+            assert_eq!(
+                map_spend_prepare_error(error),
+                SigningRoundPrepareError::ResourceLimit
+            );
+        }
+        assert_eq!(
+            map_spend_finish_error(
+                SpendError::ResourceReviewBytes,
+                SigningRoundFinishError::Revalidation,
+            ),
+            SigningRoundFinishError::ResourceLimit
+        );
+        assert_eq!(
+            map_prefix_finish_error(PrefixError::EncodingBound),
+            SigningRoundFinishError::ResourceLimit
+        );
+        assert_eq!(
+            map_prefix_prepare_error(PrefixError::Graph(GraphCheckError::GrowthOverflow)),
+            SigningRoundPrepareError::ResourceLimit
+        );
+        assert_eq!(
+            map_prefix_finish_error(PrefixError::Graph(GraphCheckError::GrowthOverflow)),
+            SigningRoundFinishError::ResourceLimit
+        );
+        assert_eq!(
+            map_aggregate_finish_error(SigningRoundPrepareError::Arithmetic),
+            SigningRoundFinishError::ResourceLimit
+        );
+        assert_eq!(
+            map_spend_finish_error(
+                SpendError::SeedMismatch,
+                SigningRoundFinishError::Revalidation,
+            ),
+            SigningRoundFinishError::Revalidation
+        );
+
+        let (_fixture, request) = fixture_round("direct-canonical", 1, 0);
+        let identity =
+            process_viewing_identity_from_raw_seed_for_test(NetworkId::Testnet, &[0; 32]).unwrap();
+        let prepared = identity
+            .prepare_signing_round_zero(
+                SpendPolicyV2::provisional(NetworkId::Testnet),
+                request,
+                round_limits(),
+            )
+            .unwrap();
+        let observed = prepared.review().binding();
+        let operation = prepared.approve(observed).unwrap();
+        let lease = *operation.lease_bytes();
+        reset_bundle_sign_observer();
+        fail_next_signing_round_finish_with_resource_limit();
+        assert!(matches!(
+            operation.finish(&lease, &identity, &[0; 32]),
+            Err(SigningRoundFinishError::ResourceLimit)
+        ));
+        assert_eq!(bundle_sign_observer(), 0);
     }
 
     #[test]

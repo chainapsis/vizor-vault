@@ -13,7 +13,7 @@ use seal_core::{
 };
 use seal_protocol::{
     AccountCapabilities, LINKED_TEX_SIGHASH_ALL, Message, NetworkId, PROTOCOL_VERSION, PoolId,
-    UrFragmentEncoder,
+    UrFragmentEncoder, signing_round::SigningRoundResponse,
 };
 use serde::Serialize;
 use zeroize::{Zeroize, Zeroizing};
@@ -119,6 +119,29 @@ struct TransparentOperationResponseDisplay {
 struct QrFrame {
     size: usize,
     modules: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SigningRoundResponseGeometry {
+    pub(crate) canonical_bytes: usize,
+    pub(crate) fragment_count: usize,
+    pub(crate) max_side: usize,
+    pub(crate) qr_payload_bytes: usize,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SigningRoundResponseDisplay {
+    ok: bool,
+    kind: &'static str,
+    protocol_version: u8,
+    operation_id: String,
+    round_index: u32,
+    round_digest: String,
+    aggregate_review_hash: String,
+    accepted_prefix_digest: String,
+    item_count: usize,
+    frames: Vec<QrFrame>,
 }
 
 impl Drop for QrFrame {
@@ -237,6 +260,58 @@ fn spend_response_qr_frames(message: &Message) -> Result<Vec<QrFrame>, StableErr
     )
 }
 
+fn signing_round_qr_frames(response: &SigningRoundResponse) -> Result<Vec<QrFrame>, StableError> {
+    let encoder =
+        UrFragmentEncoder::for_signing_round_response(response, SPEND_RESPONSE_FRAGMENT_BYTES)
+            .map_err(|_| StableError::TransportLimit)?;
+    qr_frames_from_encoder(encoder, MAX_SPEND_RESPONSE_FRAMES)
+}
+
+pub(crate) fn signing_round_response_geometry(
+    response: &SigningRoundResponse,
+) -> Result<SigningRoundResponseGeometry, StableError> {
+    let canonical_bytes = response
+        .encode_sensitive()
+        .map_err(|_| StableError::TransportLimit)?
+        .len();
+    let frames = signing_round_qr_frames(response)?;
+    let fragment_count = frames.len();
+    let max_side = frames.iter().map(|frame| frame.size).max().unwrap_or(0);
+    let qr_payload_bytes = frames.iter().try_fold(0usize, |sum, frame| {
+        sum.checked_add(frame.modules.len())
+            .and_then(|value| value.checked_add(std::mem::size_of::<QrFrame>()))
+            .ok_or(StableError::TransportLimit)
+    })?;
+    if qr_payload_bytes > MAX_SPEND_DISPLAY_BYTES {
+        return Err(StableError::TransportLimit);
+    }
+    Ok(SigningRoundResponseGeometry {
+        canonical_bytes,
+        fragment_count,
+        max_side,
+        qr_payload_bytes,
+    })
+}
+
+pub(crate) fn signing_round_response_display(
+    response: &SigningRoundResponse,
+) -> Result<Zeroizing<Vec<u8>>, StableError> {
+    let display = SigningRoundResponseDisplay {
+        ok: true,
+        kind: "signingRoundResponse",
+        protocol_version: PROTOCOL_VERSION,
+        operation_id: hex::encode(response.operation_id().as_bytes()),
+        round_index: response.round_index(),
+        round_digest: hex::encode(response.round_digest().as_bytes()),
+        aggregate_review_hash: hex::encode(response.aggregate_review_hash().as_bytes()),
+        accepted_prefix_digest: hex::encode(response.accepted_prefix_digest().as_bytes()),
+        item_count: response.children().len(),
+        frames: signing_round_qr_frames(response)?,
+    };
+    let bytes = bounded_output_with_limit(&display, MAX_SPEND_DISPLAY_BYTES)?;
+    Ok(Zeroizing::new(bytes))
+}
+
 pub(super) fn transparent_operation_response_shape_fits(
     signature_locations: &[&[SignatureLocationV2]],
 ) -> Result<bool, StableError> {
@@ -318,8 +393,15 @@ fn qr_frames_with(
     fragment_bytes: usize,
     max_frames: usize,
 ) -> Result<Vec<QrFrame>, StableError> {
-    let mut encoder =
+    let encoder =
         UrFragmentEncoder::new(message, fragment_bytes).map_err(|_| StableError::TransportLimit)?;
+    qr_frames_from_encoder(encoder, max_frames)
+}
+
+fn qr_frames_from_encoder(
+    mut encoder: UrFragmentEncoder,
+    max_frames: usize,
+) -> Result<Vec<QrFrame>, StableError> {
     if encoder.fragment_count() > max_frames {
         return Err(StableError::TransportLimit);
     }
