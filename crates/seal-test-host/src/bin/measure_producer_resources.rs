@@ -10,7 +10,26 @@ use std::{
 
 use anyhow::{Context, Result, ensure};
 use pczt::Pczt;
-use seal_protocol::{DEFAULT_FRAGMENT_DATA_BYTES, Message, UrFragmentEncoder};
+use qrcode::{EcLevel, QrCode};
+use seal_core::{
+    AccountContext,
+    spend_v2::{
+        OutputRoleV2, ReviewPoolV2, SpendPolicyV2, SpendScopeV2, ValidatedSpendV2,
+        validate_spend_v2,
+    },
+};
+use seal_protocol::{
+    ActionSignature, DEFAULT_FRAGMENT_DATA_BYTES, MAX_ENVELOPE_BYTES, MAX_PCZT_BYTES, Message,
+    PoolId, ReviewHash, SigningResponse, UrFragmentEncoder,
+    logical_manifest::{
+        LogicalManifestChild, LogicalManifestEdge, LogicalManifestRound, LogicalOperationId,
+        LogicalSigningManifest,
+    },
+    signing_round::{
+        AcceptedPrefixDigest, SigningRoundRequest, SigningRoundRequestChild, SigningRoundResponse,
+        SigningRoundResponseItem,
+    },
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -21,6 +40,11 @@ const MAX_MANIFEST_BYTES: usize = 256 * 1024;
 const MAX_INPUT_BYTES: usize = 128 * 1024;
 const COMPANION_FRAGMENT_DATA_BYTES: usize = 200;
 const COMPANION_FRAME_INTERVAL_MS: usize = 200;
+const VAULT_RESPONSE_FRAGMENT_DATA_BYTES: usize = 400;
+const MAX_COMPANION_REQUEST_FRAMES: usize = 128;
+const MAX_VAULT_RESPONSE_FRAMES: usize = 12;
+const MAX_VAULT_QR_MODULES: usize = 117;
+const NATIVE_RESPONSE_CARRIER_BYTES: usize = 192 * 1024;
 const EXPECTED_FIXTURES: [(&str, usize); 4] = [
     ("direct-canonical", 1),
     ("consolidation", 3),
@@ -56,6 +80,7 @@ struct Manifest {
     schema: String,
     fixture: String,
     source: Value,
+    account_pairing: FileDescriptor,
     node_count: usize,
     nodes: Vec<Node>,
 }
@@ -92,8 +117,10 @@ struct Counts {
     ironwood_actions: usize,
 }
 
+#[derive(Debug)]
 enum InputMode {
     FixtureRoot(PathBuf),
+    UnifiedRounds(PathBuf),
     Request(PathBuf),
 }
 
@@ -101,6 +128,7 @@ fn main() -> Result<()> {
     let (input, output) = parse_args()?;
     let report = match input {
         InputMode::FixtureRoot(fixture_root) => inspect_root(&fixture_root)?,
+        InputMode::UnifiedRounds(fixture_root) => inspect_unified_rounds(&fixture_root)?,
         InputMode::Request(request) => inspect_request_file(&request)?,
     };
     let bytes = serde_json::to_vec_pretty(&report)?;
@@ -120,10 +148,15 @@ fn main() -> Result<()> {
 }
 
 fn parse_args() -> Result<(InputMode, Option<PathBuf>)> {
+    parse_args_from(env::args().skip(1))
+}
+
+fn parse_args_from(args: impl IntoIterator<Item = String>) -> Result<(InputMode, Option<PathBuf>)> {
     let mut fixture_root = None;
     let mut request = None;
+    let mut unified_rounds = false;
     let mut output = None;
-    let mut args = env::args().skip(1);
+    let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--fixture-root" => {
@@ -144,6 +177,10 @@ fn parse_args() -> Result<(InputMode, Option<PathBuf>)> {
                     args.next().context("--request requires a path")?,
                 ));
             }
+            "--unified-rounds" => {
+                ensure!(!unified_rounds, "duplicate --unified-rounds");
+                unified_rounds = true;
+            }
             _ => anyhow::bail!("unknown argument {arg:?}"),
         }
     }
@@ -151,10 +188,15 @@ fn parse_args() -> Result<(InputMode, Option<PathBuf>)> {
         fixture_root.is_none() || request.is_none(),
         "--fixture-root and --request are mutually exclusive"
     );
+    ensure!(
+        !unified_rounds || request.is_none(),
+        "--unified-rounds and --request are mutually exclusive"
+    );
     let default_root =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/approved-schedule-producer");
     let input = match request {
         Some(request) => InputMode::Request(request),
+        None if unified_rounds => InputMode::UnifiedRounds(fixture_root.unwrap_or(default_root)),
         None => InputMode::FixtureRoot(fixture_root.unwrap_or(default_root)),
     };
     Ok((input, output))
@@ -208,6 +250,707 @@ fn request_kind(message: &Message) -> Option<&'static str> {
         | Message::LinkedTexResponse(_)
         | Message::AccountPairingEnvelopeV1(_)
         | Message::TransparentOperationResponse(_) => None,
+    }
+}
+
+struct UnifiedNode {
+    request: seal_protocol::SigningRequest,
+    validated: ValidatedSpendV2,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct MeasuredEdge {
+    parent_ordinal: u32,
+    pool: PoolId,
+    parent_output_index: u32,
+    child_ordinal: u32,
+    child_input_index: u32,
+}
+
+struct RoundGeometry {
+    request_bytes: usize,
+    request_sha256: String,
+    request_frames: usize,
+    request_max_modules: usize,
+    response_bytes: usize,
+    response_sha256: String,
+    response_frames: usize,
+    response_max_modules: usize,
+    pczt_bytes: usize,
+    total_actions: usize,
+    required_signatures: usize,
+    sum_of_member_review_cbor_bytes: usize,
+    fit: bool,
+    failures: Vec<&'static str>,
+}
+
+fn inspect_unified_rounds(root: &Path) -> Result<Value> {
+    let root = root
+        .canonicalize()
+        .with_context(|| format!("canonicalize fixture root {}", root.display()))?;
+    ensure!(root.is_dir(), "fixture root is not a directory");
+    let index_path = root.join("INDEX.json");
+    let index_bytes = read_bounded_regular(&index_path, MAX_INDEX_BYTES, "INDEX")?;
+    let index: Index = serde_json::from_slice(&index_bytes).context("parse INDEX")?;
+    ensure!(index.schema == INDEX_SCHEMA, "unexpected INDEX schema");
+    ensure!(
+        index.fixtures.len() == EXPECTED_FIXTURES.len(),
+        "unexpected fixture count"
+    );
+    let actual_names = index
+        .fixtures
+        .iter()
+        .map(|fixture| fixture.fixture.as_str())
+        .collect::<BTreeSet<_>>();
+    let expected_names = EXPECTED_FIXTURES
+        .iter()
+        .map(|(name, _)| *name)
+        .collect::<BTreeSet<_>>();
+    ensure!(
+        actual_names.len() == index.fixtures.len() && actual_names == expected_names,
+        "unexpected or duplicate fixture set"
+    );
+
+    let expected_counts = EXPECTED_FIXTURES.into_iter().collect::<BTreeMap<_, _>>();
+    let mut fixture_reports = Vec::with_capacity(index.fixtures.len());
+    for fixture in &index.fixtures {
+        let fixture_root = checked_join(&root, Path::new(&fixture.fixture))?;
+        let manifest_path = checked_join(&fixture_root, Path::new(&fixture.manifest.path))?;
+        let manifest_bytes = verify_descriptor(
+            &manifest_path,
+            &fixture.manifest,
+            MAX_MANIFEST_BYTES,
+            "manifest",
+        )?;
+        let manifest: Manifest = serde_json::from_slice(&manifest_bytes)
+            .with_context(|| format!("parse {} manifest", fixture.fixture))?;
+        ensure!(
+            manifest.fixture == fixture.fixture,
+            "manifest fixture mismatch"
+        );
+        ensure!(manifest.source == index.source, "manifest source mismatch");
+        ensure!(
+            manifest.node_count == expected_counts[fixture.fixture.as_str()]
+                && manifest.nodes.len() == manifest.node_count,
+            "manifest node count mismatch"
+        );
+        ensure!(
+            manifest
+                .nodes
+                .iter()
+                .enumerate()
+                .all(|(index, node)| node.local_pczt_index == index),
+            "node indices are not ordered and contiguous"
+        );
+        fixture_reports.push(inspect_unified_fixture(
+            &fixture_root,
+            &manifest,
+            &fixture.manifest,
+        )?);
+    }
+
+    Ok(json!({
+        "schema": "seal.d10-unified-round-geometry-measurement.v1",
+        "scope": "test-only shielded-only structural measurement of hash-bound account pairing, compact PCZTs and canonical single requests; original and resolved PCZTs are outside this mode",
+        "source": index.source,
+        "index": {
+            "path": "INDEX.json",
+            "bytes": index_bytes.len(),
+            "sha256": sha256_hex(&index_bytes),
+        },
+        "candidatePartition": {
+            "authority": false,
+            "algorithm": "start with singleton rounds; greedily merge adjacent rounds only when every resulting real codec request and structural placeholder response remains within the measured limits",
+            "neverSplitsTransaction": true,
+            "shippingPartitionPlanner": false,
+        },
+        "limitsObserved": {
+            "perRoundPcztBytes": MAX_PCZT_BYTES,
+            "perRoundEnvelopeBytes": MAX_ENVELOPE_BYTES,
+            "requestFragmentDataBytes": COMPANION_FRAGMENT_DATA_BYTES,
+            "requestMaxPrimaryFrames": MAX_COMPANION_REQUEST_FRAMES,
+            "responseFragmentDataBytes": VAULT_RESPONSE_FRAGMENT_DATA_BYTES,
+            "responseMaxPrimaryFrames": MAX_VAULT_RESPONSE_FRAMES,
+            "responseMaxQrModules": MAX_VAULT_QR_MODULES,
+            "nativeResponseCarrierBytes": NATIVE_RESPONSE_CARRIER_BYTES,
+        },
+        "responseEvidence": {
+            "cryptographicallyValid": false,
+            "signatureBytes": "fixed 64-byte non-valid placeholders at exact native-validated locations",
+            "aggregateReviewHash": "structural placeholder",
+            "acceptedPrefixDigest": "structural placeholder",
+            "mobileRenderAcceptance": "not_implemented",
+            "companionReceiverAcceptance": "not_implemented",
+            "nativePrefixLayoutAndCapacity": "not_implemented",
+            "nativeAggregateApproval": "not_implemented",
+            "nativeCarrierAcceptance": "not_implemented; 192 KiB describes the rendered matrix carrier, not a CBOR admission bound",
+            "aggregateReviewBytes": "not_implemented; reported member review bytes are not an aggregate review encoding",
+            "cameraOrOpticalClaim": false,
+        },
+        "fixtures": fixture_reports,
+    }))
+}
+
+fn inspect_unified_fixture(
+    root: &Path,
+    manifest: &Manifest,
+    manifest_descriptor: &FileDescriptor,
+) -> Result<Value> {
+    let pairing_bytes = verify_relative(root, &manifest.account_pairing, "account pairing")?;
+    let pairing_message = Message::decode(&pairing_bytes).context("decode account pairing")?;
+    ensure!(
+        pairing_message.encode()? == pairing_bytes,
+        "non-canonical account pairing"
+    );
+    let Message::AccountPairingEnvelopeV1(pairing) = pairing_message else {
+        anyhow::bail!("account pairing has the wrong message kind")
+    };
+    let account = AccountContext::from_pairing_envelope(&pairing)
+        .context("derive account context from retained pairing")?;
+
+    let mut nodes = Vec::with_capacity(manifest.nodes.len());
+    for node in &manifest.nodes {
+        let request_bytes = verify_relative(root, &node.single_request, "single request")?;
+        let message = Message::decode(&request_bytes).context("decode retained single request")?;
+        ensure!(
+            message.encode()? == request_bytes,
+            "non-canonical single request"
+        );
+        let Message::SigningRequest(request) = message else {
+            anyhow::bail!("retained single request has the wrong message kind")
+        };
+        let compact = verify_relative(root, &node.compact, "compact PCZT")?;
+        ensure!(
+            request.pczt() == compact,
+            "request PCZT differs from compact descriptor"
+        );
+        let validated = validate_spend_v2(
+            SpendPolicyV2::provisional(request.network),
+            &request,
+            &account,
+            SpendScopeV2::Single,
+        )
+        .with_context(|| format!("validate retained node {}", node.local_pczt_index))?;
+        ensure!(
+            validated.verified_facts().transparent_inputs().is_empty()
+                && validated.verified_facts().transparent_outputs().is_empty(),
+            "transparent graph relations are not measured by this shielded-only fixture mode"
+        );
+        let expected =
+            unique_signature_locations(&node.single_review_diagnostic.required_signatures)?;
+        let actual = validated
+            .required_signatures()
+            .iter()
+            .map(|location| SignatureLocation {
+                pool: review_pool_name(location.pool).to_owned(),
+                action_index: location.action_index as usize,
+            })
+            .collect::<BTreeSet<_>>();
+        ensure!(
+            actual == expected,
+            "native signature coordinates differ from manifest"
+        );
+        nodes.push(UnifiedNode { request, validated });
+    }
+    let first = nodes.first().context("empty fixture")?;
+    ensure!(
+        nodes.iter().all(|node| {
+            node.request.network == first.request.network
+                && node.request.account_commitment == first.request.account_commitment
+        }),
+        "fixture requests do not share account and network"
+    );
+
+    let edges = derive_edges(&nodes)?;
+    let expected_edges = manifest.node_count.saturating_sub(1);
+    ensure!(
+        edges.len() == expected_edges,
+        "unexpected verified edge count: expected {expected_edges}, got {}",
+        edges.len()
+    );
+
+    let operation_id = measurement_operation_id(manifest_descriptor, &manifest.fixture);
+    let mut partitions = (0..nodes.len())
+        .map(|index| (index, index + 1))
+        .collect::<Vec<_>>();
+    let singleton = build_candidate(operation_id, &nodes, &edges, &partitions)?;
+    ensure!(
+        singleton.iter().all(|geometry| geometry.fit),
+        "an indivisible retained child exceeds the measured round limits"
+    );
+    let mut rejected_merges = Vec::new();
+    let mut cursor = 0;
+    while cursor + 1 < partitions.len() {
+        let mut candidate = partitions.clone();
+        candidate[cursor].1 = candidate[cursor + 1].1;
+        candidate.remove(cursor + 1);
+        match build_candidate(operation_id, &nodes, &edges, &candidate) {
+            Ok(geometry) if geometry.iter().all(|round| round.fit) => partitions = candidate,
+            Ok(geometry) => {
+                let reasons = geometry
+                    .iter()
+                    .flat_map(|round| round.failures.iter().copied())
+                    .collect::<BTreeSet<_>>();
+                rejected_merges.push(json!({
+                    "startOrdinal": partitions[cursor].0,
+                    "endOrdinalExclusive": partitions[cursor + 1].1,
+                    "reasons": reasons,
+                }));
+                cursor += 1;
+            }
+            Err(error) => {
+                rejected_merges.push(json!({
+                    "startOrdinal": partitions[cursor].0,
+                    "endOrdinalExclusive": partitions[cursor + 1].1,
+                    "reasons": [classify_candidate_error(&error)],
+                }));
+                cursor += 1;
+            }
+        }
+    }
+    let geometry = build_candidate(operation_id, &nodes, &edges, &partitions)?;
+    ensure!(
+        geometry.iter().all(|round| round.fit),
+        "final candidate does not fit"
+    );
+    let manifest_wire = build_logical_manifest(operation_id, &nodes, &edges, &partitions)?;
+    let manifest_bytes = manifest_wire.encode()?;
+    let round_reports = partitions
+        .iter()
+        .zip(&geometry)
+        .enumerate()
+        .map(|(round_index, ((start, end), measured))| {
+            json!({
+                "roundIndex": round_index,
+                "startOrdinal": start,
+                "endOrdinalExclusive": end,
+                "childCount": end - start,
+                "pcztBytes": measured.pczt_bytes,
+                "totalActions": measured.total_actions,
+                "requiredSignatures": measured.required_signatures,
+                "sumOfMemberReviewCborBytes": measured.sum_of_member_review_cbor_bytes,
+                "aggregateReviewBytes": "not_implemented",
+                "request": {
+                    "canonicalBytes": measured.request_bytes,
+                    "canonicalSha256": measured.request_sha256,
+                    "primaryFrames200Bytes": measured.request_frames,
+                    "primaryCycleDurationMsAt200ms": measured.request_frames * COMPANION_FRAME_INTERVAL_MS,
+                    "maximumQrModules": measured.request_max_modules,
+                },
+                "placeholderResponse": {
+                    "cryptographicallyValid": false,
+                    "canonicalBytes": measured.response_bytes,
+                    "canonicalSha256": measured.response_sha256,
+                    "primaryFrames400Bytes": measured.response_frames,
+                    "maximumQrModules": measured.response_max_modules,
+                },
+                "fit": measured.fit,
+                "failures": measured.failures,
+            })
+        })
+        .collect::<Vec<_>>();
+
+    Ok(json!({
+        "fixture": manifest.fixture,
+        "producerManifest": descriptor_report(manifest_descriptor),
+        "accountPairing": descriptor_report(&manifest.account_pairing),
+        "nodeCount": nodes.len(),
+        "verifiedForwardEdgeCount": edges.len(),
+        "expectedForwardEdgeCount": expected_edges,
+        "logicalManifest": {
+            "canonicalBytes": manifest_bytes.len(),
+            "canonicalSha256": sha256_hex(&manifest_bytes),
+            "digest": hex::encode(manifest_wire.digest().as_bytes()),
+            "roundCount": partitions.len(),
+        },
+        "rejectedAdjacentMergeCount": rejected_merges.len(),
+        "rejectedAdjacentMerges": rejected_merges,
+        "rounds": round_reports,
+        "allCandidateRoundsFitMeasuredStructuralLimits": true,
+        "cryptographicResponseValidity": false,
+    }))
+}
+
+fn derive_edges(nodes: &[UnifiedNode]) -> Result<Vec<MeasuredEdge>> {
+    let mut outputs = BTreeMap::new();
+    for (ordinal, node) in nodes.iter().enumerate() {
+        for output in node.validated.verified_facts().shielded_outputs() {
+            let Some(receiver) = output.receiver() else {
+                continue;
+            };
+            let Some(role) = output.role() else {
+                continue;
+            };
+            if role == OutputRoleV2::ExternalPayment {
+                continue;
+            }
+            let pool = review_pool_id(output.pool())?;
+            let key = (pool as u8, *output.note_commitment());
+            ensure!(
+                outputs
+                    .insert(
+                        key,
+                        (
+                            ordinal as u32,
+                            output.action_index(),
+                            output.value_zat(),
+                            *receiver,
+                        ),
+                    )
+                    .is_none(),
+                "duplicate verified output commitment"
+            );
+        }
+    }
+
+    let mut consumed = BTreeSet::new();
+    let mut edges = Vec::new();
+    for (child_ordinal, node) in nodes.iter().enumerate() {
+        for input in node.validated.verified_facts().shielded_inputs() {
+            let pool = review_pool_id(input.pool())?;
+            let key = (pool as u8, *input.note_commitment());
+            let Some((parent_ordinal, parent_index, value_zat, receiver)) = outputs.get(&key)
+            else {
+                continue;
+            };
+            ensure!(
+                *parent_ordinal < child_ordinal as u32,
+                "dependency output is not from an earlier child"
+            );
+            ensure!(
+                *value_zat == input.value_zat() && receiver == input.recipient(),
+                "dependency value or receiver mismatch"
+            );
+            ensure!(
+                consumed.insert(key),
+                "dependency output is spent more than once"
+            );
+            edges.push(MeasuredEdge {
+                parent_ordinal: *parent_ordinal,
+                pool,
+                parent_output_index: *parent_index,
+                child_ordinal: child_ordinal as u32,
+                child_input_index: input.action_index(),
+            });
+        }
+    }
+    edges.sort_by_key(|edge| {
+        (
+            edge.parent_ordinal,
+            edge.pool as u8,
+            edge.parent_output_index,
+            edge.child_ordinal,
+            edge.child_input_index,
+        )
+    });
+    Ok(edges)
+}
+
+fn build_candidate(
+    operation_id: LogicalOperationId,
+    nodes: &[UnifiedNode],
+    edges: &[MeasuredEdge],
+    partitions: &[(usize, usize)],
+) -> Result<Vec<RoundGeometry>> {
+    let manifest = build_logical_manifest(operation_id, nodes, edges, partitions)?;
+    partitions
+        .iter()
+        .enumerate()
+        .map(|(round_index, (start, end))| {
+            measure_round(&manifest, nodes, round_index, *start, *end)
+        })
+        .collect()
+}
+
+fn build_logical_manifest(
+    operation_id: LogicalOperationId,
+    nodes: &[UnifiedNode],
+    edges: &[MeasuredEdge],
+    partitions: &[(usize, usize)],
+) -> Result<LogicalSigningManifest> {
+    let first = nodes.first().context("empty logical operation")?;
+    let children = nodes
+        .iter()
+        .enumerate()
+        .map(|(ordinal, node)| {
+            LogicalManifestChild::new(
+                ordinal as u32,
+                node.request.request_id,
+                node.request.request_digest,
+            )
+        })
+        .collect();
+    let rounds = partitions
+        .iter()
+        .enumerate()
+        .map(|(index, (start, end))| {
+            LogicalManifestRound::new(index as u32, *start as u32, *end as u32)
+        })
+        .collect();
+    let edges = edges
+        .iter()
+        .map(|edge| {
+            LogicalManifestEdge::new(
+                edge.parent_ordinal,
+                edge.pool,
+                edge.parent_output_index,
+                edge.child_ordinal,
+                edge.pool,
+                edge.child_input_index,
+            )
+        })
+        .collect();
+    LogicalSigningManifest::new(
+        operation_id,
+        first.request.network,
+        first.request.account_commitment,
+        children,
+        rounds,
+        edges,
+    )
+    .context("construct logical manifest")
+}
+
+fn measure_round(
+    manifest: &LogicalSigningManifest,
+    nodes: &[UnifiedNode],
+    round_index: usize,
+    start: usize,
+    end: usize,
+) -> Result<RoundGeometry> {
+    let children = nodes[start..end]
+        .iter()
+        .enumerate()
+        .map(|(offset, node)| {
+            SigningRoundRequestChild::new((start + offset) as u32, node.request.clone())
+        })
+        .collect();
+    let prefix = placeholder_prefix_digest(manifest, round_index);
+    let request = if round_index == 0 {
+        SigningRoundRequest::round_zero(manifest.clone(), children)
+    } else {
+        SigningRoundRequest::later(
+            manifest.operation_id(),
+            manifest.network(),
+            manifest.account_commitment(),
+            manifest.digest(),
+            round_index as u32,
+            prefix,
+            children,
+        )
+    }
+    .context("construct signing round request")?;
+    request
+        .validate_against_manifest(manifest)
+        .context("validate round against manifest")?;
+    let request_bytes = request.encode()?;
+    let request_transport = round_request_transport(&request)?;
+
+    let mut response_items = Vec::with_capacity(end - start);
+    for (offset, node) in nodes[start..end].iter().enumerate() {
+        let signatures = node
+            .validated
+            .required_signatures()
+            .iter()
+            .map(|location| {
+                Ok(ActionSignature {
+                    pool: review_pool_id(location.pool)?,
+                    action_index: location.action_index,
+                    signature: [0xA5; 64],
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let response = SigningResponse::new(
+            node.request.request_id,
+            node.request.account_commitment,
+            node.request.request_digest,
+            *node.validated.review_hash(),
+            signatures,
+        )?;
+        response_items.push(SigningRoundResponseItem::new(
+            (start + offset) as u32,
+            response,
+        ));
+    }
+    let response = SigningRoundResponse::new(
+        &request,
+        placeholder_review_hash(manifest, round_index),
+        prefix,
+        response_items,
+    )?;
+    let response_bytes = response.encode()?;
+    let response_transport = round_response_transport(&response)?;
+
+    let policy = SpendPolicyV2::provisional(manifest.network());
+    let pczt_bytes = nodes[start..end]
+        .iter()
+        .map(|node| node.request.pczt().len())
+        .sum::<usize>();
+    let total_actions = nodes[start..end]
+        .iter()
+        .map(|node| node.validated.review().resource_usage.total_actions as usize)
+        .sum::<usize>();
+    let required_signatures = nodes[start..end]
+        .iter()
+        .map(|node| node.validated.required_signatures().len())
+        .sum::<usize>();
+    let mut per_pool_actions = BTreeMap::<u8, usize>::new();
+    for node in &nodes[start..end] {
+        for count in &node.validated.review().action_counts {
+            *per_pool_actions.entry(count.pool as u8).or_default() += count.actions as usize;
+        }
+    }
+    let sum_of_member_review_cbor_bytes = nodes[start..end]
+        .iter()
+        .map(|node| node.validated.review().resource_usage.review_cbor_bytes as usize)
+        .sum::<usize>();
+    let mut failures = Vec::new();
+    if pczt_bytes > MAX_PCZT_BYTES {
+        failures.push("pczt-bytes");
+    }
+    if total_actions > policy.max_total_actions {
+        failures.push("total-actions");
+    }
+    if per_pool_actions
+        .values()
+        .any(|actions| *actions > policy.max_actions_per_pool)
+    {
+        failures.push("actions-per-pool");
+    }
+    if required_signatures > policy.max_required_signatures {
+        failures.push("required-signatures");
+    }
+    if request_bytes.len() > MAX_ENVELOPE_BYTES {
+        failures.push("request-envelope-bytes");
+    }
+    if request_transport.0 > MAX_COMPANION_REQUEST_FRAMES {
+        failures.push("request-primary-frames");
+    }
+    if response_bytes.len() > MAX_ENVELOPE_BYTES {
+        failures.push("response-envelope-bytes");
+    }
+    if response_transport.0 > MAX_VAULT_RESPONSE_FRAMES {
+        failures.push("response-primary-frames");
+    }
+    if response_transport.1 > MAX_VAULT_QR_MODULES {
+        failures.push("response-qr-modules");
+    }
+
+    Ok(RoundGeometry {
+        request_bytes: request_bytes.len(),
+        request_sha256: sha256_hex(&request_bytes),
+        request_frames: request_transport.0,
+        request_max_modules: request_transport.1,
+        response_bytes: response_bytes.len(),
+        response_sha256: sha256_hex(&response_bytes),
+        response_frames: response_transport.0,
+        response_max_modules: response_transport.1,
+        pczt_bytes,
+        total_actions,
+        required_signatures,
+        sum_of_member_review_cbor_bytes,
+        fit: failures.is_empty(),
+        failures,
+    })
+}
+
+fn classify_candidate_error(error: &anyhow::Error) -> &'static str {
+    let message = format!("{error:#}");
+    if message.contains("PCZT bytes") || message.contains("PcztTooLarge") {
+        "pczt-bytes"
+    } else if message.contains("signature") || message.contains("ActionSignatureCount") {
+        "required-signatures"
+    } else if message.contains("Fragment") || message.contains("UR") {
+        "ur-transport-bound"
+    } else if message.contains("Envelope") || message.contains("envelope") {
+        "envelope-bytes"
+    } else if message.contains("manifest") {
+        "manifest-binding-or-size"
+    } else {
+        "typed-codec-bound"
+    }
+}
+
+fn round_request_transport(request: &SigningRoundRequest) -> Result<(usize, usize)> {
+    let encoder =
+        UrFragmentEncoder::for_signing_round_request(request, COMPANION_FRAGMENT_DATA_BYTES)?;
+    measure_typed_encoder(encoder)
+}
+
+fn round_response_transport(response: &SigningRoundResponse) -> Result<(usize, usize)> {
+    let encoder = UrFragmentEncoder::for_signing_round_response(
+        response,
+        VAULT_RESPONSE_FRAGMENT_DATA_BYTES,
+    )?;
+    measure_typed_encoder(encoder)
+}
+
+fn measure_typed_encoder(mut encoder: UrFragmentEncoder) -> Result<(usize, usize)> {
+    let count = encoder.fragment_count();
+    let mut maximum_modules = 0;
+    for _ in 0..count {
+        let frame = encoder.next_fragment()?;
+        let qr = QrCode::with_error_correction_level(frame.as_bytes(), EcLevel::M)
+            .context("encode QR geometry")?;
+        maximum_modules = maximum_modules.max(qr.width());
+    }
+    Ok((count, maximum_modules))
+}
+
+fn placeholder_prefix_digest(
+    manifest: &LogicalSigningManifest,
+    round_index: usize,
+) -> AcceptedPrefixDigest {
+    AcceptedPrefixDigest::new(tagged_placeholder(
+        b"measurement-only-prefix-placeholder-v1\0",
+        manifest,
+        round_index,
+    ))
+}
+
+fn placeholder_review_hash(manifest: &LogicalSigningManifest, round_index: usize) -> ReviewHash {
+    ReviewHash::new(tagged_placeholder(
+        b"measurement-only-review-placeholder-v1\0",
+        manifest,
+        round_index,
+    ))
+}
+
+fn tagged_placeholder(
+    domain: &[u8],
+    manifest: &LogicalSigningManifest,
+    round_index: usize,
+) -> [u8; 32] {
+    let mut hash = Sha256::new();
+    hash.update(domain);
+    hash.update(manifest.digest().as_bytes());
+    hash.update((round_index as u64).to_be_bytes());
+    hash.finalize().into()
+}
+
+fn measurement_operation_id(manifest: &FileDescriptor, fixture: &str) -> LogicalOperationId {
+    let mut hash = Sha256::new();
+    hash.update(b"seal-test-host/d10-measurement-operation/v1\0");
+    hash.update(manifest.sha256.as_bytes());
+    hash.update(fixture.as_bytes());
+    LogicalOperationId::new(hash.finalize().into())
+}
+
+fn review_pool_id(pool: ReviewPoolV2) -> Result<PoolId> {
+    match pool {
+        ReviewPoolV2::Transparent => Ok(PoolId::Transparent),
+        ReviewPoolV2::Orchard => Ok(PoolId::Orchard),
+        ReviewPoolV2::Ironwood => Ok(PoolId::Ironwood),
+        ReviewPoolV2::Sapling => anyhow::bail!("Sapling is unsupported"),
+    }
+}
+
+fn review_pool_name(pool: ReviewPoolV2) -> &'static str {
+    match pool {
+        ReviewPoolV2::Transparent => "Transparent",
+        ReviewPoolV2::Sapling => "Sapling",
+        ReviewPoolV2::Orchard => "Orchard",
+        ReviewPoolV2::Ironwood => "Ironwood",
     }
 }
 
@@ -668,5 +1411,87 @@ mod tests {
                 .to_string()
                 .contains("duplicates")
         );
+    }
+
+    #[test]
+    fn unified_rounds_flag_is_explicit_and_exclusive() {
+        let (mode, output) = parse_args_from(["--unified-rounds".to_owned()]).unwrap();
+        assert!(matches!(mode, InputMode::UnifiedRounds(_)));
+        assert!(output.is_none());
+
+        let error = parse_args_from([
+            "--unified-rounds".to_owned(),
+            "--request".to_owned(),
+            "request.cbor".to_owned(),
+        ])
+        .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("--unified-rounds and --request are mutually exclusive")
+        );
+
+        let (mode, _) = parse_args_from(Vec::<String>::new()).unwrap();
+        assert!(matches!(mode, InputMode::FixtureRoot(_)));
+    }
+
+    #[test]
+    fn actual_producer_graphs_bind_round_codecs_and_placeholder_geometry() {
+        let root =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/approved-schedule-producer");
+        let report = inspect_unified_rounds(&root).unwrap();
+        assert_eq!(
+            report["schema"],
+            "seal.d10-unified-round-geometry-measurement.v1"
+        );
+        assert_eq!(report["responseEvidence"]["cryptographicallyValid"], false);
+        assert_eq!(
+            report["responseEvidence"]["mobileRenderAcceptance"],
+            "not_implemented"
+        );
+        let fixtures = report["fixtures"].as_array().unwrap();
+        assert_eq!(fixtures.len(), 4);
+        for fixture in fixtures {
+            let nodes = fixture["nodeCount"].as_u64().unwrap();
+            assert_eq!(
+                fixture["verifiedForwardEdgeCount"].as_u64().unwrap(),
+                nodes - 1
+            );
+            assert_eq!(fixture["cryptographicResponseValidity"], false);
+            for round in fixture["rounds"].as_array().unwrap() {
+                assert_eq!(round["fit"], true);
+                assert_eq!(
+                    round["placeholderResponse"]["cryptographicallyValid"],
+                    false
+                );
+                assert!(
+                    round["request"]["primaryFrames200Bytes"].as_u64().unwrap()
+                        <= MAX_COMPANION_REQUEST_FRAMES as u64
+                );
+                assert!(
+                    round["placeholderResponse"]["primaryFrames400Bytes"]
+                        .as_u64()
+                        .unwrap()
+                        <= MAX_VAULT_RESPONSE_FRAMES as u64
+                );
+                assert!(
+                    round["placeholderResponse"]["maximumQrModules"]
+                        .as_u64()
+                        .unwrap()
+                        <= MAX_VAULT_QR_MODULES as u64
+                );
+            }
+        }
+        let multi_stage = fixtures
+            .iter()
+            .find(|fixture| fixture["fixture"] == "multi-stage")
+            .unwrap();
+        assert!(
+            multi_stage["logicalManifest"]["roundCount"]
+                .as_u64()
+                .unwrap()
+                > 1
+        );
+        assert!(multi_stage["rejectedAdjacentMergeCount"].as_u64().unwrap() > 0);
     }
 }
