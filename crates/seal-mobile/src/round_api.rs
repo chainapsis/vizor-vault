@@ -16,7 +16,10 @@ use seal_core::{
 use seal_protocol::{
     AccountCommitment, NetworkId,
     logical_manifest::{LogicalManifestDigest, LogicalOperationId},
-    signing_round::{AcceptedPrefixDigest, SigningRoundDigest, SigningRoundRequest},
+    signing_round::{
+        AcceptedPrefixDigest, SigningRoundDigest, SigningRoundRequest,
+        SigningRoundRequestReassembler, SigningRoundRequestReceiveStatus,
+    },
 };
 use std::sync::Arc;
 use zeroize::Zeroizing;
@@ -67,11 +70,19 @@ static PREPARE_FINAL_FENCE_PAUSE: OnceLock<(Mutex<SigningPauseState>, std::sync:
     OnceLock::new();
 
 #[cfg(test)]
+static PREPARE_REPLY_PAUSE: OnceLock<(Mutex<SigningPauseState>, std::sync::Condvar)> =
+    OnceLock::new();
+
+#[cfg(test)]
 static APPROVE_FINAL_FENCE_PAUSE: OnceLock<(Mutex<SigningPauseState>, std::sync::Condvar)> =
     OnceLock::new();
 
 #[cfg(test)]
 static LIFECYCLE_RETIREMENT_DROP_PAUSE: OnceLock<(Mutex<SigningPauseState>, std::sync::Condvar)> =
+    OnceLock::new();
+
+#[cfg(test)]
+static INTAKE_RECEIVE_PAUSE: OnceLock<(Mutex<SigningPauseState>, std::sync::Condvar)> =
     OnceLock::new();
 
 #[cfg(test)]
@@ -212,6 +223,49 @@ pub struct RoundBegin {
     review: RoundReviewHandle,
     request_retire: RoundRequestRetireToken,
     terminal_cancel: RoundTerminalCancelToken,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RoundScanHandle([u8; HANDLE_BYTES]);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RoundHiddenHandle([u8; HANDLE_BYTES]);
+
+pub struct RoundScanBegin {
+    pub scan: RoundScanHandle,
+    pub remaining_ms: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RoundScanFrameStatus {
+    Incomplete {
+        unique_fragments: usize,
+        expected_fragments: u32,
+    },
+    Duplicate {
+        unique_fragments: usize,
+        expected_fragments: u32,
+    },
+    RequestReady,
+}
+
+pub struct RoundScanFrameResult {
+    pub status: RoundScanFrameStatus,
+    pub remaining_ms: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RoundScanPhase {
+    Collecting,
+    Receiving,
+    AwaitingCameraStop,
+    AwaitingHiddenAcknowledgement,
+    Preparing,
+}
+
+pub struct RoundScanStatus {
+    pub phase: RoundScanPhase,
+    pub remaining_ms: u32,
 }
 
 impl RoundBegin {
@@ -382,8 +436,66 @@ struct RoundOwnerBinding {
 }
 
 pub(super) enum RoundSession {
+    Intake(Box<RoundIntakeSession>),
     Active(ActiveRoundSession),
     Responded(RoundRespondedSession),
+}
+
+pub(super) struct RoundIntakeSession {
+    phase: RoundIntakePhase,
+}
+
+enum RoundIntakePhase {
+    Collecting(RoundIntakeCollecting),
+    Receiving(RoundIntakeReceiving),
+    AwaitingCameraStop(RoundIntakeDecoded),
+    AwaitingHiddenAcknowledgement(RoundIntakeDecoded),
+}
+
+impl RoundIntakePhase {
+    fn retained_context(&self) -> Option<&RoundIntakeContext> {
+        match self {
+            Self::Collecting(value) => Some(&value.context),
+            Self::Receiving(_) => None,
+            Self::AwaitingCameraStop(value) | Self::AwaitingHiddenAcknowledgement(value) => {
+                Some(&value.context)
+            }
+        }
+    }
+}
+
+struct RoundIntakeContext {
+    scan: [u8; HANDLE_BYTES],
+    request_retire: [u8; HANDLE_BYTES],
+    terminal_cancel: [u8; HANDLE_BYTES],
+    opened_at: Instant,
+    deadline: Instant,
+    generation: u64,
+    origin: viewing_api::SelectedOrigin,
+    identity: Arc<VaultProcessViewingIdentity>,
+    lineage: ActiveLineage,
+    policy: SpendPolicyV2,
+    limits: NativeSigningRoundLimits,
+}
+
+struct RoundIntakeCollecting {
+    context: RoundIntakeContext,
+    reassembler: SigningRoundRequestReassembler,
+}
+
+struct RoundIntakeReceiving {
+    scan: [u8; HANDLE_BYTES],
+    request_retire: [u8; HANDLE_BYTES],
+    terminal_cancel: [u8; HANDLE_BYTES],
+    deadline: Instant,
+    generation: u64,
+    preserves_eligible_prior: bool,
+}
+
+struct RoundIntakeDecoded {
+    context: RoundIntakeContext,
+    request: SigningRoundRequest,
+    request_identity: RoundRequestIdentity,
 }
 
 pub(super) struct ActiveRoundSession {
@@ -391,11 +503,13 @@ pub(super) struct ActiveRoundSession {
     phase: ActiveRoundPhase,
 }
 
+#[derive(Clone)]
 enum ActiveLineage {
     RoundZero,
     Continuation(ContinuationAnchor),
 }
 
+#[derive(Clone)]
 struct ContinuationAnchor {
     accepted: Arc<AcceptedLogicalPrefix>,
     selected_identity: Arc<VaultProcessViewingIdentity>,
@@ -425,6 +539,7 @@ struct RoundPreparing {
     opened_at: Instant,
     deadline: Instant,
     generation: u64,
+    intake_scan: Option<[u8; HANDLE_BYTES]>,
 }
 
 struct RoundReviewing {
@@ -522,7 +637,7 @@ pub(super) struct ClosingRoundMarker {
     request_retire: [u8; HANDLE_BYTES],
     terminal_cancel: [u8; HANDLE_BYTES],
     generation: u64,
-    operation_id: LogicalOperationId,
+    owner: ClosingRoundOwner,
     intent: ClosingIntent,
 }
 
@@ -537,8 +652,14 @@ pub(super) struct ClosingRoundIdentity {
     request_retire: [u8; HANDLE_BYTES],
     terminal_cancel: [u8; HANDLE_BYTES],
     generation: u64,
-    operation_id: LogicalOperationId,
+    owner: ClosingRoundOwner,
     intent: ClosingIntent,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ClosingRoundOwner {
+    Intake([u8; HANDLE_BYTES]),
+    Operation(LogicalOperationId),
 }
 
 impl From<&ClosingRoundMarker> for ClosingRoundIdentity {
@@ -547,7 +668,7 @@ impl From<&ClosingRoundMarker> for ClosingRoundIdentity {
             request_retire: value.request_retire,
             terminal_cancel: value.terminal_cancel,
             generation: value.generation,
-            operation_id: value.operation_id,
+            owner: value.owner,
             intent: value.intent,
         }
     }
@@ -669,7 +790,7 @@ fn not_expired(value: Instant) -> Result<(), SealNativeStatus> {
 }
 
 fn expire_round_if_needed() -> Result<bool, SealNativeStatus> {
-    let retirement = {
+    let (retirement, expected) = {
         let mut viewing = viewing_api::owner()
             .lock()
             .map_err(|_| SealNativeStatus::Internal)?;
@@ -684,9 +805,24 @@ fn expire_round_if_needed() -> Result<bool, SealNativeStatus> {
         if !expired {
             return Ok(false);
         }
-        retire_for_request_loss(&mut viewing, &mut session)?
+        let retirement = retire_for_request_loss(&mut viewing, &mut session)?;
+        let expected = viewing
+            .closing_round
+            .as_ref()
+            .map(ClosingRoundIdentity::from);
+        (retirement, expected)
     };
     drop(retirement);
+    if let Some(expected) = expected
+        && matches!(expected.owner, ClosingRoundOwner::Intake(_))
+    {
+        let mut viewing = viewing_api::owner()
+            .lock()
+            .map_err(|_| SealNativeStatus::Internal)?;
+        if viewing.round_worker_claims == 0 && !viewing.round_worker_fault {
+            let _ = finish_exact_retirement(&mut viewing, expected)?;
+        }
+    }
     Ok(true)
 }
 
@@ -848,6 +984,684 @@ impl ActiveLineage {
     }
 }
 
+impl RoundIntakeContext {
+    fn is_current(&self, viewing: &viewing_api::ViewingOwner) -> bool {
+        self.generation == viewing.generation
+            && viewing_api::selected_origin(viewing) == Some(self.origin)
+            && viewing_api::selected_identity(viewing)
+                .is_some_and(|current| Arc::ptr_eq(&current, &self.identity))
+            && self.lineage.is_current(viewing)
+    }
+
+    fn validate_request(&self, request: RoundRequestIdentity) -> Result<(), SealNativeStatus> {
+        match &self.lineage {
+            ActiveLineage::RoundZero => {
+                if request.round_index != 0 || request.expected_prefix.is_some() {
+                    return Err(SealNativeStatus::BindingMismatch);
+                }
+            }
+            ActiveLineage::Continuation(anchor) => {
+                let prior = &anchor.accepted.binding.request;
+                if request.operation_id != prior.operation_id
+                    || request.network != prior.network
+                    || request.account_commitment != prior.account_commitment
+                    || request.manifest_digest != prior.manifest_digest
+                    || request.expected_prefix
+                        != Some(AcceptedPrefixDigest::new(anchor.accepted.prefix.digest()))
+                    || request.round_index
+                        != prior
+                            .round_index
+                            .checked_add(1)
+                            .ok_or(SealNativeStatus::ResourceLimit)?
+                    || request.first_ordinal != prior.end_ordinal
+                {
+                    return Err(SealNativeStatus::BindingMismatch);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn prior(&self) -> Option<Arc<ComputedSigningPrefix>> {
+        match &self.lineage {
+            ActiveLineage::RoundZero => None,
+            ActiveLineage::Continuation(anchor) => Some(Arc::clone(&anchor.accepted.prefix)),
+        }
+    }
+}
+
+fn remaining_ms(deadline: Instant) -> u32 {
+    u32::try_from(
+        deadline
+            .saturating_duration_since(Instant::now())
+            .as_millis()
+            .min(u128::from(u32::MAX)),
+    )
+    .unwrap_or(u32::MAX)
+}
+
+fn map_intake_transport(error: seal_protocol::Error) -> SealNativeStatus {
+    use seal_protocol::Error;
+    match error {
+        Error::SessionTimedOut => SealNativeStatus::Expired,
+        Error::PcztTooLarge(_)
+        | Error::EnvelopeTooLarge(_)
+        | Error::UrFragmentTooLarge(_)
+        | Error::FragmentDataLimit(_)
+        | Error::FragmentCountLimit(_)
+        | Error::SequenceNumberLimit(_)
+        | Error::ClaimedMessageLength(_)
+        | Error::UniqueFragmentLimit
+        | Error::IngestAttemptLimit
+        | Error::CumulativeByteLimit => SealNativeStatus::ResourceLimit,
+        _ => SealNativeStatus::BindingMismatch,
+    }
+}
+
+struct IntakeReceiveWorker {
+    scan: [u8; HANDLE_BYTES],
+    context: Option<RoundIntakeContext>,
+    reassembler: Option<SigningRoundRequestReassembler>,
+    probe: Option<WorkerPayloadProbe>,
+    claim: Option<RoundWorkerClaim>,
+    armed: bool,
+}
+
+impl IntakeReceiveWorker {
+    fn new(
+        context: RoundIntakeContext,
+        reassembler: SigningRoundRequestReassembler,
+        claim: RoundWorkerClaim,
+    ) -> Self {
+        let scan = context.scan;
+        Self {
+            scan,
+            context: Some(context),
+            reassembler: Some(reassembler),
+            probe: Some(WorkerPayloadProbe::new()),
+            claim: Some(claim),
+            armed: true,
+        }
+    }
+
+    fn context(&self) -> &RoundIntakeContext {
+        self.context
+            .as_ref()
+            .expect("intake worker retains context")
+    }
+
+    fn receive(
+        &mut self,
+        fragment: &str,
+    ) -> Result<SigningRoundRequestReceiveStatus, SealNativeStatus> {
+        let now = Instant::now().saturating_duration_since(self.context().opened_at);
+        self.reassembler
+            .as_mut()
+            .expect("intake worker retains reassembler")
+            .receive(fragment, now)
+            .map_err(map_intake_transport)
+    }
+
+    fn take_payload(&mut self) -> (RoundIntakeContext, SigningRoundRequestReassembler) {
+        (
+            self.context.take().expect("intake worker retains context"),
+            self.reassembler
+                .take()
+                .expect("intake worker retains reassembler"),
+        )
+    }
+
+    fn finish(mut self) {
+        self.armed = false;
+        drop(self.context.take());
+        drop(self.reassembler.take());
+        drop(self.probe.take());
+        drop(self.claim.take());
+    }
+}
+
+impl Drop for IntakeReceiveWorker {
+    fn drop(&mut self) {
+        let retirement = if self.armed {
+            (|| {
+                let mut viewing = viewing_api::owner().lock().ok()?;
+                let mut session = OWNER
+                    .get_or_init(|| Mutex::new(SessionOwner::default()))
+                    .lock()
+                    .ok()?;
+                let SessionState::Round(round) = &session.state else {
+                    return None;
+                };
+                let RoundSession::Intake(intake) = round.as_ref() else {
+                    return None;
+                };
+                let RoundIntakePhase::Receiving(receiving) = &intake.phase else {
+                    return None;
+                };
+                if receiving.scan != self.scan {
+                    return None;
+                }
+                retire_for_request_loss(&mut viewing, &mut session)
+                    .ok()
+                    .flatten()
+            })()
+        } else {
+            None
+        };
+        drop(self.context.take());
+        drop(self.reassembler.take());
+        drop(self.probe.take());
+        drop(self.claim.take());
+        drop(retirement);
+    }
+}
+
+/// Reserves the single native round owner for closed-codec camera intake.
+pub fn scan_begin(
+    policy: SpendPolicyV2,
+    limits: NativeSigningRoundLimits,
+) -> Result<RoundScanBegin, SealNativeStatus> {
+    let scan = random_handle().map_err(|_| SealNativeStatus::Unavailable)?;
+    let request_retire = random_handle().map_err(|_| SealNativeStatus::Unavailable)?;
+    let fresh_terminal = random_handle().map_err(|_| SealNativeStatus::Unavailable)?;
+    let opened_at = Instant::now();
+    let expires_at = deadline(opened_at)?;
+    let viewing = viewing_api::owner()
+        .lock()
+        .map_err(|_| SealNativeStatus::Internal)?;
+    if viewing.closing_round.is_some() || viewing_api::selection_mutation_pending(&viewing) {
+        return Err(SealNativeStatus::Pending);
+    }
+    let identity =
+        viewing_api::selected_identity(&viewing).ok_or(SealNativeStatus::ViewingUnavailable)?;
+    let origin = viewing_api::selected_origin(&viewing).ok_or(SealNativeStatus::ViewingStale)?;
+    let generation = viewing.generation;
+    let mut session = OWNER
+        .get_or_init(|| Mutex::new(SessionOwner::default()))
+        .lock()
+        .map_err(|_| SealNativeStatus::Internal)?;
+    if !matches!(session.state, SessionState::Idle) {
+        return Err(SealNativeStatus::Pending);
+    }
+    let lineage = match viewing.accepted_round.as_ref() {
+        None => ActiveLineage::RoundZero,
+        Some(accepted) => {
+            let selected = accepted
+                .selected_identity
+                .as_ref()
+                .ok_or(SealNativeStatus::ViewingStale)?;
+            if accepted.delivery != RoundDeliveryState::ContinuationEligible
+                || accepted.generation != generation
+                || accepted.origin != origin
+                || !Arc::ptr_eq(selected, &identity)
+            {
+                return Err(SealNativeStatus::ViewingStale);
+            }
+            ActiveLineage::Continuation(ContinuationAnchor {
+                accepted: Arc::clone(&accepted.accepted),
+                selected_identity: Arc::clone(selected),
+                generation,
+                origin,
+                terminal_cancel: accepted.terminal_cancel,
+            })
+        }
+    };
+    let terminal_cancel = lineage.terminal_cancel(fresh_terminal);
+    session.state = SessionState::Round(Box::new(RoundSession::Intake(Box::new(
+        RoundIntakeSession {
+            phase: RoundIntakePhase::Collecting(RoundIntakeCollecting {
+                context: RoundIntakeContext {
+                    scan,
+                    request_retire,
+                    terminal_cancel,
+                    opened_at,
+                    deadline: expires_at,
+                    generation,
+                    origin,
+                    identity,
+                    lineage,
+                    policy,
+                    limits,
+                },
+                reassembler: SigningRoundRequestReassembler::new(),
+            }),
+        },
+    ))));
+    Ok(RoundScanBegin {
+        scan: RoundScanHandle(scan),
+        remaining_ms: remaining_ms(expires_at),
+    })
+}
+
+pub fn scan_frame(
+    scan: RoundScanHandle,
+    fragment: &str,
+) -> Result<RoundScanFrameResult, SealNativeStatus> {
+    let (context, reassembler, claim) = {
+        let mut viewing = viewing_api::owner()
+            .lock()
+            .map_err(|_| SealNativeStatus::Internal)?;
+        let identity =
+            viewing_api::selected_identity(&viewing).ok_or(SealNativeStatus::ViewingUnavailable)?;
+        let mut session = OWNER
+            .get_or_init(|| Mutex::new(SessionOwner::default()))
+            .lock()
+            .map_err(|_| SealNativeStatus::Internal)?;
+        let SessionState::Round(round) = &session.state else {
+            return Err(SealNativeStatus::InvalidHandle);
+        };
+        let RoundSession::Intake(intake) = round.as_ref() else {
+            return Err(SealNativeStatus::InvalidHandle);
+        };
+        let RoundIntakePhase::Collecting(collecting) = &intake.phase else {
+            return Err(SealNativeStatus::Pending);
+        };
+        if collecting.context.scan != scan.0 {
+            return Err(SealNativeStatus::InvalidHandle);
+        }
+        if not_expired(collecting.context.deadline).is_err() {
+            let retirement = retire_for_request_loss(&mut viewing, &mut session)?;
+            let expected = viewing
+                .closing_round
+                .as_ref()
+                .map(ClosingRoundIdentity::from)
+                .ok_or(SealNativeStatus::Internal)?;
+            drop(session);
+            drop(viewing);
+            drop(retirement);
+            let mut viewing = viewing_api::owner()
+                .lock()
+                .map_err(|_| SealNativeStatus::Internal)?;
+            let _ = finish_exact_retirement(&mut viewing, expected)?;
+            return Err(SealNativeStatus::Expired);
+        }
+        if !collecting.context.is_current(&viewing) {
+            return Err(SealNativeStatus::ViewingStale);
+        }
+        let claim = arm_worker(&mut viewing, identity, None)?;
+        let state = std::mem::replace(&mut session.state, SessionState::Idle);
+        let SessionState::Round(round) = state else {
+            unreachable!("validated round intake")
+        };
+        let RoundSession::Intake(intake) = *round else {
+            unreachable!("validated round intake")
+        };
+        let RoundIntakeSession { phase } = *intake;
+        let RoundIntakePhase::Collecting(collecting) = phase else {
+            unreachable!("validated collecting intake")
+        };
+        let receiving = RoundIntakeReceiving {
+            scan: collecting.context.scan,
+            request_retire: collecting.context.request_retire,
+            terminal_cancel: collecting.context.terminal_cancel,
+            deadline: collecting.context.deadline,
+            generation: collecting.context.generation,
+            preserves_eligible_prior: matches!(
+                &collecting.context.lineage,
+                ActiveLineage::Continuation(_)
+            ),
+        };
+        session.state = SessionState::Round(Box::new(RoundSession::Intake(Box::new(
+            RoundIntakeSession {
+                phase: RoundIntakePhase::Receiving(receiving),
+            },
+        ))));
+        (collecting.context, collecting.reassembler, claim)
+    };
+    let mut worker = IntakeReceiveWorker::new(context, reassembler, claim);
+    let received = worker.receive(fragment)?;
+    #[cfg(test)]
+    pause_cleanup_once_for_test(&INTAKE_RECEIVE_PAUSE);
+    let (context, reassembler) = worker.take_payload();
+    let deadline = context.deadline;
+    let (status, next_phase) = match received {
+        SigningRoundRequestReceiveStatus::Pending {
+            unique_fragments,
+            expected_fragments,
+        } => (
+            RoundScanFrameStatus::Incomplete {
+                unique_fragments,
+                expected_fragments,
+            },
+            RoundIntakePhase::Collecting(RoundIntakeCollecting {
+                context,
+                reassembler,
+            }),
+        ),
+        SigningRoundRequestReceiveStatus::Duplicate {
+            unique_fragments,
+            expected_fragments,
+        } => (
+            RoundScanFrameStatus::Duplicate {
+                unique_fragments,
+                expected_fragments,
+            },
+            RoundIntakePhase::Collecting(RoundIntakeCollecting {
+                context,
+                reassembler,
+            }),
+        ),
+        SigningRoundRequestReceiveStatus::Complete(request) => {
+            let request_identity = RoundRequestIdentity::from_request(&request)?;
+            context.validate_request(request_identity)?;
+            (
+                RoundScanFrameStatus::RequestReady,
+                RoundIntakePhase::AwaitingCameraStop(RoundIntakeDecoded {
+                    context,
+                    request: *request,
+                    request_identity,
+                }),
+            )
+        }
+    };
+    {
+        let viewing = viewing_api::owner()
+            .lock()
+            .map_err(|_| SealNativeStatus::Internal)?;
+        not_expired(deadline)?;
+        let mut session = OWNER
+            .get_or_init(|| Mutex::new(SessionOwner::default()))
+            .lock()
+            .map_err(|_| SealNativeStatus::Internal)?;
+        let SessionState::Round(round) = &session.state else {
+            return Err(SealNativeStatus::ViewingStale);
+        };
+        let RoundSession::Intake(intake) = round.as_ref() else {
+            return Err(SealNativeStatus::ViewingStale);
+        };
+        let RoundIntakePhase::Receiving(receiving) = &intake.phase else {
+            return Err(SealNativeStatus::ViewingStale);
+        };
+        if receiving.scan != scan.0
+            || receiving.deadline != deadline
+            || receiving.generation != viewing.generation
+            || !next_phase
+                .retained_context()
+                .is_some_and(|context| context.is_current(&viewing))
+        {
+            return Err(SealNativeStatus::ViewingStale);
+        }
+        session.state = SessionState::Round(Box::new(RoundSession::Intake(Box::new(
+            RoundIntakeSession { phase: next_phase },
+        ))));
+    }
+    worker.finish();
+    Ok(RoundScanFrameResult {
+        status,
+        remaining_ms: remaining_ms(deadline),
+    })
+}
+
+pub fn scan_status(scan: RoundScanHandle) -> Result<RoundScanStatus, SealNativeStatus> {
+    if expire_round_if_needed()? {
+        return Err(SealNativeStatus::Expired);
+    }
+    let session = OWNER
+        .get_or_init(|| Mutex::new(SessionOwner::default()))
+        .lock()
+        .map_err(|_| SealNativeStatus::Internal)?;
+    let SessionState::Round(round) = &session.state else {
+        return Err(SealNativeStatus::InvalidHandle);
+    };
+    let (phase, deadline) = match round.as_ref() {
+        RoundSession::Intake(intake) => match &intake.phase {
+            RoundIntakePhase::Collecting(value) if value.context.scan == scan.0 => {
+                (RoundScanPhase::Collecting, value.context.deadline)
+            }
+            RoundIntakePhase::Receiving(value) if value.scan == scan.0 => {
+                (RoundScanPhase::Receiving, value.deadline)
+            }
+            RoundIntakePhase::AwaitingCameraStop(value) if value.context.scan == scan.0 => {
+                (RoundScanPhase::AwaitingCameraStop, value.context.deadline)
+            }
+            RoundIntakePhase::AwaitingHiddenAcknowledgement(value)
+                if value.context.scan == scan.0 =>
+            {
+                (
+                    RoundScanPhase::AwaitingHiddenAcknowledgement,
+                    value.context.deadline,
+                )
+            }
+            _ => return Err(SealNativeStatus::InvalidHandle),
+        },
+        RoundSession::Active(active) => match &active.phase {
+            ActiveRoundPhase::Preparing(value) if value.intake_scan == Some(scan.0) => {
+                (RoundScanPhase::Preparing, value.deadline)
+            }
+            _ => return Err(SealNativeStatus::InvalidHandle),
+        },
+        RoundSession::Responded(_) => return Err(SealNativeStatus::InvalidHandle),
+    };
+    Ok(RoundScanStatus {
+        phase,
+        remaining_ms: remaining_ms(deadline),
+    })
+}
+
+pub fn camera_stopped(scan: RoundScanHandle) -> Result<RoundHiddenHandle, SealNativeStatus> {
+    if expire_round_if_needed()? {
+        return Err(SealNativeStatus::Expired);
+    }
+    let viewing = viewing_api::owner()
+        .lock()
+        .map_err(|_| SealNativeStatus::Internal)?;
+    let mut session = OWNER
+        .get_or_init(|| Mutex::new(SessionOwner::default()))
+        .lock()
+        .map_err(|_| SealNativeStatus::Internal)?;
+    let SessionState::Round(round) = &session.state else {
+        return Err(SealNativeStatus::InvalidHandle);
+    };
+    let RoundSession::Intake(intake) = round.as_ref() else {
+        return Err(SealNativeStatus::InvalidHandle);
+    };
+    let RoundIntakePhase::AwaitingCameraStop(decoded) = &intake.phase else {
+        return Err(SealNativeStatus::Pending);
+    };
+    if decoded.context.scan != scan.0 {
+        return Err(SealNativeStatus::InvalidHandle);
+    }
+    not_expired(decoded.context.deadline)?;
+    if !decoded.context.is_current(&viewing) {
+        return Err(SealNativeStatus::ViewingStale);
+    }
+    let state = std::mem::replace(&mut session.state, SessionState::Idle);
+    let SessionState::Round(round) = state else {
+        unreachable!("validated round intake")
+    };
+    let RoundSession::Intake(intake) = *round else {
+        unreachable!("validated round intake")
+    };
+    let RoundIntakeSession { phase } = *intake;
+    let RoundIntakePhase::AwaitingCameraStop(decoded) = phase else {
+        unreachable!("validated decoded intake")
+    };
+    session.state = SessionState::Round(Box::new(RoundSession::Intake(Box::new(
+        RoundIntakeSession {
+            phase: RoundIntakePhase::AwaitingHiddenAcknowledgement(decoded),
+        },
+    ))));
+    Ok(RoundHiddenHandle(scan.0))
+}
+
+pub fn acknowledge_hidden(hidden: RoundHiddenHandle) -> Result<RoundBegin, SealNativeStatus> {
+    if expire_round_if_needed()? {
+        return Err(SealNativeStatus::Expired);
+    }
+    let handle = random_handle().map_err(|_| SealNativeStatus::Unavailable)?;
+    let (decoded, claim, prior) = {
+        let mut viewing = viewing_api::owner()
+            .lock()
+            .map_err(|_| SealNativeStatus::Internal)?;
+        let identity =
+            viewing_api::selected_identity(&viewing).ok_or(SealNativeStatus::ViewingUnavailable)?;
+        let mut session = OWNER
+            .get_or_init(|| Mutex::new(SessionOwner::default()))
+            .lock()
+            .map_err(|_| SealNativeStatus::Internal)?;
+        let SessionState::Round(round) = &session.state else {
+            return Err(SealNativeStatus::InvalidHandle);
+        };
+        let RoundSession::Intake(intake) = round.as_ref() else {
+            return Err(SealNativeStatus::InvalidHandle);
+        };
+        let RoundIntakePhase::AwaitingHiddenAcknowledgement(decoded) = &intake.phase else {
+            return Err(SealNativeStatus::Pending);
+        };
+        if decoded.context.scan != hidden.0 {
+            return Err(SealNativeStatus::InvalidHandle);
+        }
+        not_expired(decoded.context.deadline)?;
+        if !decoded.context.is_current(&viewing) {
+            return Err(SealNativeStatus::ViewingStale);
+        }
+        let claim = arm_worker(&mut viewing, identity, None)?;
+        let state = std::mem::replace(&mut session.state, SessionState::Idle);
+        let SessionState::Round(round) = state else {
+            unreachable!("validated round intake")
+        };
+        let RoundSession::Intake(intake) = *round else {
+            unreachable!("validated round intake")
+        };
+        let RoundIntakeSession { phase } = *intake;
+        let RoundIntakePhase::AwaitingHiddenAcknowledgement(decoded) = phase else {
+            unreachable!("validated hidden acknowledgement")
+        };
+        let prior = decoded.context.prior();
+        session.state = SessionState::Round(Box::new(RoundSession::Active(ActiveRoundSession {
+            lineage: decoded.context.lineage.clone(),
+            phase: ActiveRoundPhase::Preparing(RoundPreparing {
+                handle,
+                request_retire: decoded.context.request_retire,
+                terminal_cancel: decoded.context.terminal_cancel,
+                request: decoded.request_identity,
+                opened_at: decoded.context.opened_at,
+                deadline: decoded.context.deadline,
+                generation: decoded.context.generation,
+                intake_scan: Some(hidden.0),
+            }),
+        })));
+        (decoded, claim, prior)
+    };
+    let RoundIntakeDecoded {
+        context,
+        request,
+        request_identity,
+    } = decoded;
+    let RoundIntakeContext {
+        scan: _,
+        request_retire,
+        terminal_cancel,
+        opened_at,
+        deadline,
+        generation,
+        origin: _,
+        identity,
+        lineage,
+        policy,
+        limits,
+    } = context;
+    drop(identity);
+    drop(lineage);
+    complete_preparation(
+        PreparationWork {
+            request,
+            policy,
+            limits,
+            request_identity,
+            handle,
+            request_retire,
+            terminal_cancel,
+            opened_at,
+            expires_at: deadline,
+            generation,
+            prior,
+            intake_scan: Some(hidden.0),
+        },
+        claim,
+    )
+}
+
+pub fn cancel_intake(scan: RoundScanHandle) -> Result<(), SealNativeStatus> {
+    let (retirement, fault, expected) = {
+        let mut viewing = viewing_api::owner()
+            .lock()
+            .map_err(|_| SealNativeStatus::Internal)?;
+        let mut session = OWNER
+            .get_or_init(|| Mutex::new(SessionOwner::default()))
+            .lock()
+            .map_err(|_| SealNativeStatus::Internal)?;
+        let request_retire = match &session.state {
+            SessionState::Round(round) => match round.as_ref() {
+                RoundSession::Intake(intake) => match &intake.phase {
+                    RoundIntakePhase::Collecting(value) if value.context.scan == scan.0 => {
+                        value.context.request_retire
+                    }
+                    RoundIntakePhase::Receiving(value) if value.scan == scan.0 => {
+                        value.request_retire
+                    }
+                    RoundIntakePhase::AwaitingCameraStop(value)
+                    | RoundIntakePhase::AwaitingHiddenAcknowledgement(value)
+                        if value.context.scan == scan.0 =>
+                    {
+                        value.context.request_retire
+                    }
+                    _ => return Err(SealNativeStatus::InvalidHandle),
+                },
+                RoundSession::Active(active) => match &active.phase {
+                    ActiveRoundPhase::Preparing(value) if value.intake_scan == Some(scan.0) => {
+                        value.request_retire
+                    }
+                    _ => return Err(SealNativeStatus::InvalidHandle),
+                },
+                RoundSession::Responded(_) => return Err(SealNativeStatus::InvalidHandle),
+            },
+            SessionState::Idle => {
+                let closing = viewing
+                    .closing_round
+                    .as_ref()
+                    .ok_or(SealNativeStatus::InvalidHandle)?;
+                if closing.owner != ClosingRoundOwner::Intake(scan.0)
+                    || closing.intent != ClosingIntent::RequestLoss
+                {
+                    return Err(SealNativeStatus::InvalidHandle);
+                }
+                closing.request_retire
+            }
+            _ => return Err(SealNativeStatus::InvalidHandle),
+        };
+        let retirement = match viewing.closing_round.as_ref() {
+            Some(closing)
+                if closing.owner == ClosingRoundOwner::Intake(scan.0)
+                    && closing.request_retire == request_retire
+                    && closing.intent == ClosingIntent::RequestLoss =>
+            {
+                None
+            }
+            Some(_) => return Err(SealNativeStatus::InvalidHandle),
+            None => retire_for_request_loss(&mut viewing, &mut session)?,
+        };
+        let expected = viewing
+            .closing_round
+            .as_ref()
+            .map(ClosingRoundIdentity::from)
+            .ok_or(SealNativeStatus::Internal)?;
+        (retirement, viewing.round_worker_fault, expected)
+    };
+    drop(retirement);
+    if fault {
+        return Err(SealNativeStatus::Internal);
+    }
+    let mut viewing = viewing_api::owner()
+        .lock()
+        .map_err(|_| SealNativeStatus::Internal)?;
+    if finish_exact_retirement(&mut viewing, expected)? {
+        Ok(())
+    } else {
+        Err(SealNativeStatus::Pending)
+    }
+}
+
 impl ActiveRoundSession {
     fn is_current(&self, viewing: &viewing_api::ViewingOwner) -> bool {
         self.lineage.is_current(viewing)
@@ -976,12 +1790,65 @@ fn prepare_round(
                 opened_at,
                 deadline: expires_at,
                 generation,
+                intake_scan: None,
             }),
         })));
         (generation, terminal_cancel, claim, prior)
     };
-    let mut phase_guard = ExactPhaseGuard::new(GuardedPhase::Preparing(handle), claim);
+    complete_preparation(
+        PreparationWork {
+            request,
+            policy,
+            limits,
+            request_identity,
+            handle,
+            request_retire,
+            terminal_cancel,
+            opened_at,
+            expires_at,
+            generation,
+            prior,
+            intake_scan: None,
+        },
+        claim,
+    )
+}
+
+struct PreparationWork {
+    request: SigningRoundRequest,
+    policy: SpendPolicyV2,
+    limits: NativeSigningRoundLimits,
+    request_identity: RoundRequestIdentity,
+    handle: [u8; HANDLE_BYTES],
+    request_retire: [u8; HANDLE_BYTES],
+    terminal_cancel: [u8; HANDLE_BYTES],
+    opened_at: Instant,
+    expires_at: Instant,
+    generation: u64,
+    prior: Option<Arc<ComputedSigningPrefix>>,
+    intake_scan: Option<[u8; HANDLE_BYTES]>,
+}
+
+fn complete_preparation(
+    work: PreparationWork,
+    claim: RoundWorkerClaim,
+) -> Result<RoundBegin, SealNativeStatus> {
+    let mut phase_guard = ExactPhaseGuard::new(GuardedPhase::Preparing(work.handle), claim);
     let payload_probe = WorkerPayloadProbe::new();
+    let PreparationWork {
+        request,
+        policy,
+        limits,
+        request_identity,
+        handle,
+        request_retire,
+        terminal_cancel,
+        opened_at,
+        expires_at,
+        generation,
+        prior,
+        intake_scan,
+    } = work;
     let identity = phase_guard.claim().identity();
 
     let prepared = match prior {
@@ -1053,6 +1920,7 @@ fn prepare_round(
             || current.generation != generation
             || current.opened_at != opened_at
             || current.deadline != expires_at
+            || current.intake_scan != intake_scan
         {
             return Err(SealNativeStatus::ViewingStale);
         }
@@ -1068,6 +1936,8 @@ fn prepare_round(
             review,
         }));
     }
+    #[cfg(test)]
+    pause_cleanup_once_for_test(&PREPARE_REPLY_PAUSE);
     drop(payload_probe);
     let claim = phase_guard.disarm();
     drop(claim);
@@ -1853,9 +2723,7 @@ pub fn terminal_cancel(token: RoundTerminalCancelToken) -> Result<(), SealNative
                 .as_ref()
                 .ok_or(SealNativeStatus::Internal)?;
             if let Some(accepted) = viewing.accepted_round.as_ref()
-                && (accepted.terminal_cancel != token.0
-                    || marker.generation != accepted.generation
-                    || marker.operation_id != accepted.accepted.binding.request.operation_id)
+                && (accepted.terminal_cancel != token.0 || marker.generation != accepted.generation)
             {
                 return Err(SealNativeStatus::InvalidHandle);
             }
@@ -1908,6 +2776,14 @@ pub fn terminal_cancel(token: RoundTerminalCancelToken) -> Result<(), SealNative
 impl RoundSession {
     fn request_retire(&self) -> [u8; HANDLE_BYTES] {
         match self {
+            Self::Intake(intake) => match &intake.phase {
+                RoundIntakePhase::Collecting(value) => value.context.request_retire,
+                RoundIntakePhase::Receiving(value) => value.request_retire,
+                RoundIntakePhase::AwaitingCameraStop(value)
+                | RoundIntakePhase::AwaitingHiddenAcknowledgement(value) => {
+                    value.context.request_retire
+                }
+            },
             Self::Active(active) => match &active.phase {
                 ActiveRoundPhase::Preparing(value) => value.request_retire,
                 ActiveRoundPhase::Reviewing(value) => value.request_retire,
@@ -1921,6 +2797,14 @@ impl RoundSession {
 
     fn terminal_cancel(&self) -> Option<[u8; HANDLE_BYTES]> {
         Some(match self {
+            Self::Intake(intake) => match &intake.phase {
+                RoundIntakePhase::Collecting(value) => value.context.terminal_cancel,
+                RoundIntakePhase::Receiving(value) => value.terminal_cancel,
+                RoundIntakePhase::AwaitingCameraStop(value)
+                | RoundIntakePhase::AwaitingHiddenAcknowledgement(value) => {
+                    value.context.terminal_cancel
+                }
+            },
             Self::Active(active) => match &active.phase {
                 ActiveRoundPhase::Preparing(value) => value.terminal_cancel,
                 ActiveRoundPhase::Reviewing(value) => value.terminal_cancel,
@@ -1932,21 +2816,80 @@ impl RoundSession {
         })
     }
 
-    fn operation_id(&self) -> LogicalOperationId {
+    fn owner_key(&self) -> ClosingRoundOwner {
         match self {
+            Self::Intake(intake) => ClosingRoundOwner::Intake(match &intake.phase {
+                RoundIntakePhase::Collecting(value) => value.context.scan,
+                RoundIntakePhase::Receiving(value) => value.scan,
+                RoundIntakePhase::AwaitingCameraStop(value)
+                | RoundIntakePhase::AwaitingHiddenAcknowledgement(value) => value.context.scan,
+            }),
             Self::Active(active) => match &active.phase {
-                ActiveRoundPhase::Preparing(value) => value.request.operation_id,
-                ActiveRoundPhase::Reviewing(value) => value.binding.request.operation_id,
-                ActiveRoundPhase::Approving(value) => value.binding.request.operation_id,
-                ActiveRoundPhase::Authorizing(value) => value.binding.request.operation_id,
-                ActiveRoundPhase::Signing(value) => value.binding.request.operation_id,
+                ActiveRoundPhase::Preparing(value) => value.intake_scan.map_or_else(
+                    || ClosingRoundOwner::Operation(value.request.operation_id),
+                    ClosingRoundOwner::Intake,
+                ),
+                ActiveRoundPhase::Reviewing(value) => {
+                    ClosingRoundOwner::Operation(value.binding.request.operation_id)
+                }
+                ActiveRoundPhase::Approving(value) => {
+                    ClosingRoundOwner::Operation(value.binding.request.operation_id)
+                }
+                ActiveRoundPhase::Authorizing(value) => {
+                    ClosingRoundOwner::Operation(value.binding.request.operation_id)
+                }
+                ActiveRoundPhase::Signing(value) => {
+                    ClosingRoundOwner::Operation(value.binding.request.operation_id)
+                }
             },
-            Self::Responded(value) => value.value.binding.request.operation_id,
+            Self::Responded(value) => {
+                ClosingRoundOwner::Operation(value.value.binding.request.operation_id)
+            }
+        }
+    }
+
+    fn preserves_eligible_prior(&self) -> bool {
+        match self {
+            Self::Intake(intake) => matches!(
+                &intake.phase,
+                RoundIntakePhase::Collecting(RoundIntakeCollecting {
+                    context: RoundIntakeContext {
+                        lineage: ActiveLineage::Continuation(_),
+                        ..
+                    },
+                    ..
+                }) | RoundIntakePhase::AwaitingCameraStop(RoundIntakeDecoded {
+                    context: RoundIntakeContext {
+                        lineage: ActiveLineage::Continuation(_),
+                        ..
+                    },
+                    ..
+                }) | RoundIntakePhase::AwaitingHiddenAcknowledgement(RoundIntakeDecoded {
+                    context: RoundIntakeContext {
+                        lineage: ActiveLineage::Continuation(_),
+                        ..
+                    },
+                    ..
+                }) | RoundIntakePhase::Receiving(RoundIntakeReceiving {
+                    preserves_eligible_prior: true,
+                    ..
+                })
+            ),
+            Self::Active(active) => {
+                matches!(active.lineage, ActiveLineage::Continuation(_))
+            }
+            Self::Responded(_) => false,
         }
     }
 
     fn deadline(&self) -> Instant {
         match self {
+            Self::Intake(intake) => match &intake.phase {
+                RoundIntakePhase::Collecting(value) => value.context.deadline,
+                RoundIntakePhase::Receiving(value) => value.deadline,
+                RoundIntakePhase::AwaitingCameraStop(value)
+                | RoundIntakePhase::AwaitingHiddenAcknowledgement(value) => value.context.deadline,
+            },
             Self::Active(active) => match &active.phase {
                 ActiveRoundPhase::Preparing(value) => value.deadline,
                 ActiveRoundPhase::Reviewing(value) => value.deadline,
@@ -2076,11 +3019,7 @@ fn retire_for_request_loss(
 ) -> Result<Option<RoundRetirement>, SealNativeStatus> {
     let preserve_eligible_prior = matches!(
         &session.state,
-        SessionState::Round(round)
-            if matches!(round.as_ref(), RoundSession::Active(ActiveRoundSession {
-                lineage: ActiveLineage::Continuation(_),
-                ..
-            }))
+        SessionState::Round(round) if round.preserves_eligible_prior()
     );
     retire_round(
         viewing,
@@ -2106,27 +3045,23 @@ fn retire_round(
         return Ok(None);
     }
     RoundRetirement::preflight(viewing)?;
-    let (request_retire, terminal_cancel, operation_id) = match &session.state {
+    let (request_retire, terminal_cancel, owner) = match &session.state {
         SessionState::Round(round) => (
             round.request_retire(),
-            round.terminal_cancel().unwrap_or([0; HANDLE_BYTES]),
-            round.operation_id(),
+            round.terminal_cancel().ok_or(SealNativeStatus::Internal)?,
+            round.owner_key(),
         ),
-        _ => viewing
-            .accepted_round
-            .as_ref()
-            .map(|owner| {
-                (
-                    owner.request_retire,
-                    owner.terminal_cancel,
-                    owner.accepted.binding.request.operation_id,
-                )
-            })
-            .unwrap_or((
-                [0; HANDLE_BYTES],
-                [0; HANDLE_BYTES],
-                LogicalOperationId::new([0; 32]),
-            )),
+        _ => {
+            let accepted = viewing
+                .accepted_round
+                .as_ref()
+                .ok_or(SealNativeStatus::Internal)?;
+            (
+                accepted.request_retire,
+                accepted.terminal_cancel,
+                ClosingRoundOwner::Operation(accepted.accepted.binding.request.operation_id),
+            )
+        }
     };
     let retired_session = matches!(session.state, SessionState::Round(_))
         .then(|| std::mem::replace(&mut session.state, SessionState::Idle));
@@ -2145,7 +3080,7 @@ fn retire_round(
         request_retire,
         terminal_cancel,
         generation: viewing.generation,
-        operation_id,
+        owner,
         intent,
     });
     Ok(Some(RoundRetirement::new_preflighted(
@@ -2192,7 +3127,7 @@ fn finish_exact_retirement(
     if actual.request_retire != expected.request_retire
         || actual.terminal_cancel != expected.terminal_cancel
         || actual.generation != expected.generation
-        || actual.operation_id != expected.operation_id
+        || actual.owner != expected.owner
     {
         return Err(SealNativeStatus::InvalidHandle);
     }
@@ -2210,6 +3145,9 @@ fn finish_exact_retirement(
 
 #[cfg(test)]
 mod fixture_tests;
+
+#[cfg(test)]
+mod intake_tests;
 
 #[cfg(test)]
 mod tests {
@@ -4440,7 +5378,9 @@ mod tests {
             request_retire: [0x31; HANDLE_BYTES],
             terminal_cancel: [0x32; HANDLE_BYTES],
             generation: viewing_api::owner().lock().unwrap().generation,
-            operation_id: seal_protocol::logical_manifest::LogicalOperationId::new([0x33; 32]),
+            owner: ClosingRoundOwner::Operation(
+                seal_protocol::logical_manifest::LogicalOperationId::new([0x33; 32]),
+            ),
             intent: ClosingIntent::Terminal,
         };
         {
@@ -4449,7 +5389,7 @@ mod tests {
                 request_retire: replacement.request_retire,
                 terminal_cancel: replacement.terminal_cancel,
                 generation: replacement.generation,
-                operation_id: replacement.operation_id,
+                owner: replacement.owner,
                 intent: replacement.intent,
             });
         }
