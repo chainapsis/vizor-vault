@@ -82,11 +82,10 @@ internal class CurrentPairedSigningContract private constructor(
     )
 
     companion object {
-        const val PROFILE = "ordinary-public-sapling"
+        const val PROFILE = "ordinary"
         internal val PROFILES = setOf(
             "ordinary",
             "ordinary-four-change",
-            PROFILE,
             "self",
             "maximum",
             "immediate",
@@ -291,7 +290,8 @@ internal class CurrentPairedSigningContract private constructor(
             val required = mutableSetOf<Pair<String, Int>>()
             val inputLocations = mutableSetOf<Pair<String, Int>>()
             review.inputs.forEach { input ->
-                require(input.pool.isNotEmpty() && input.actionIndex >= 0 && input.valueZat >= 0) {
+                require(input.pool in setOf("transparent", "orchard", "ironwood") &&
+                    input.actionIndex >= 0 && input.valueZat >= 0) {
                     "invalid_input_value"
                 }
                 val location = input.pool to input.actionIndex
@@ -310,7 +310,12 @@ internal class CurrentPairedSigningContract private constructor(
             }
             require(review.requiredSignatures.toSet() == required) { "incomplete_required_signatures" }
             require(review.requiredSignatureCount == required.size) { "invalid_required_resource_count" }
-            require(review.outputs.all { it.amountZat > 0 && it.memoKind == "empty" }) { "invalid_output" }
+            require(review.outputs.all {
+                it.pool in setOf("transparent", "orchard", "ironwood") &&
+                    it.addressKind in setOf("unified", "transparent", "tex") &&
+                    it.receiverKind in setOf("transparent", "orchard") &&
+                    it.amountZat > 0 && it.memoKind == "empty"
+            }) { "invalid_output" }
             require(review.outputs.all {
                 it.role in setOf("external_payment", "owned_external_payment", "owned_internal")
             }) {
@@ -329,10 +334,9 @@ internal class CurrentPairedSigningContract private constructor(
             val externalTotal = external.sumOf { it.amountZat }
 
             when (profile) {
-                PROFILE -> validatePublicSaplingShape(review, external, ownedExternal, internal)
                 "ordinary-four-change" ->
                     validateFourChangeShape(review, external, ownedExternal, internal)
-                "ordinary" -> validateOrdinaryShape(review, external, ownedExternal, internal)
+                PROFILE -> validateOrdinaryShape(review, external, ownedExternal, internal)
                 "self" -> require(
                     external.isEmpty() && ownedExternal.isNotEmpty() && paymentTotal > 0 &&
                         review.externalPaymentZat == paymentTotal &&
@@ -353,35 +357,6 @@ internal class CurrentPairedSigningContract private constructor(
                     ) { "invalid_immediate_review" }
                 }
             }
-        }
-
-        private fun validatePublicSaplingShape(
-            review: CurrentPairedReviewShape,
-            external: List<CurrentPairedReviewOutput>,
-            ownedExternal: List<CurrentPairedReviewOutput>,
-            internal: List<CurrentPairedReviewOutput>,
-        ) {
-            val positiveRequired = review.inputs.filter {
-                it.authorization == "required" && it.valueZat > 0
-            }.map { it.pool to it.valueZat }.sortedWith(
-                compareBy<Pair<String, Long>> { it.first }.thenBy { it.second },
-            )
-            require(positiveRequired == listOf("ironwood" to 100_000L, "ironwood" to 100_000L)) {
-                "invalid_positive_funding"
-            }
-            require(review.outputs.size == 2 && external.size == 1 &&
-                ownedExternal.isEmpty() && internal.size == 1) { "invalid_output_count" }
-            val payment = external.single()
-            require(payment.pool == "sapling" && payment.addressKind == "sapling" &&
-                payment.receiverKind == "sapling" && payment.amountZat == 150_000L) {
-                "invalid_public_sapling_payment"
-            }
-            val change = internal.single()
-            require(change.pool == "ironwood" && change.amountZat == 50_000L - review.feeZat) {
-                "invalid_ironwood_change"
-            }
-            require(review.externalPaymentZat == 150_000L &&
-                review.externalDebitZat == 150_000L + review.feeZat) { "invalid_fee_or_debit" }
         }
 
         private fun validateOrdinaryShape(

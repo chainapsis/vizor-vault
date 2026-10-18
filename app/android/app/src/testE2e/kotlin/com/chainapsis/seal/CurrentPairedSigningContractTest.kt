@@ -18,13 +18,13 @@ class CurrentPairedSigningContractTest {
         role: String,
         pool: String,
         amount: Long,
-        addressKind: String = if (pool == "sapling") "sapling" else "unified",
+        addressKind: String = "unified",
         memoKind: String = "empty",
     ) = CurrentPairedReviewOutput(
         pool = pool,
         role = role,
         addressKind = addressKind,
-        receiverKind = if (pool == "sapling") "sapling" else "orchard",
+        receiverKind = "orchard",
         amountZat = amount,
         memoKind = memoKind,
     )
@@ -56,7 +56,7 @@ class CurrentPairedSigningContractTest {
         externalDebitZat = externalDebit,
     )
 
-    private fun publicSaplingReview() = shape(
+    private fun dynamicOrdinaryReview() = shape(
         inputs = listOf(
             input(7, 100_000),
             input(3, 0),
@@ -65,7 +65,7 @@ class CurrentPairedSigningContractTest {
         ),
         outputs = listOf(
             output("owned_internal", "ironwood", 40_000),
-            output("external_payment", "sapling", 150_000),
+            output("external_payment", "ironwood", 150_000),
         ),
         requiredSignatures = listOf(
             "ironwood" to 12,
@@ -143,13 +143,13 @@ class CurrentPairedSigningContractTest {
     )
 
     @Test
-    fun publicSaplingRetainsEveryDynamicRequiredLocation() {
-        CurrentPairedSigningContract.validateReviewShape(publicSaplingReview())
+    fun ordinaryRetainsEveryDynamicRequiredLocation() {
+        CurrentPairedSigningContract.validateReviewShape(dynamicOrdinaryReview())
     }
 
     @Test
-    fun publicSaplingRejectsOmittedExtraAndDuplicateRequiredLocations() {
-        val base = publicSaplingReview()
+    fun ordinaryRejectsOmittedExtraAndDuplicateRequiredLocations() {
+        val base = dynamicOrdinaryReview()
         val values = listOf(
             base.copy(requiredSignatures = base.requiredSignatures.drop(1)),
             base.copy(
@@ -169,8 +169,8 @@ class CurrentPairedSigningContractTest {
     }
 
     @Test
-    fun publicSaplingRejectsOutputFundingAndFeeDrift() {
-        val base = publicSaplingReview()
+    fun ordinaryRejectsOutputFundingMemoAndFeeDrift() {
+        val base = dynamicOrdinaryReview()
         val values = listOf(
             base.copy(transactionVersion = 5),
             base.copy(outputs = base.outputs.drop(1)),
@@ -185,10 +185,10 @@ class CurrentPairedSigningContractTest {
                 if (index == 0) value.copy(pool = "transparent") else value
             }),
             base.copy(outputs = base.outputs.mapIndexed { index, value ->
-                if (index == 1) value.copy(addressKind = "unified") else value
+                if (index == 1) value.copy(addressKind = "transparent") else value
             }),
             base.copy(outputs = base.outputs.mapIndexed { index, value ->
-                if (index == 1) value.copy(pool = "ironwood") else value
+                if (index == 1) value.copy(receiverKind = "transparent") else value
             }),
             base.copy(outputs = base.outputs.mapIndexed { index, value ->
                 if (index == 1) value.copy(role = "owned_internal") else value
@@ -202,6 +202,30 @@ class CurrentPairedSigningContractTest {
             base.copy(externalDebitZat = 159_999),
             base.copy(conventionalFeeZat = 9_999),
             base.copy(feeOverpayZat = 1),
+        )
+        values.forEach { value ->
+            assertThrows(IllegalArgumentException::class.java) {
+                CurrentPairedSigningContract.validateReviewShape(value)
+            }
+        }
+    }
+
+    @Test
+    fun saplingInputsAndOutputsAreRejectedBeforeAnyClosedProfile() {
+        val base = dynamicOrdinaryReview()
+        val values = listOf(
+            base.copy(inputs = base.inputs.mapIndexed { index, value ->
+                if (index == 0) value.copy(pool = "sapling") else value
+            }),
+            base.copy(outputs = base.outputs.mapIndexed { index, value ->
+                if (index == 1) value.copy(pool = "sapling") else value
+            }),
+            base.copy(outputs = base.outputs.mapIndexed { index, value ->
+                if (index == 1) value.copy(addressKind = "sapling") else value
+            }),
+            base.copy(outputs = base.outputs.mapIndexed { index, value ->
+                if (index == 1) value.copy(receiverKind = "sapling") else value
+            }),
         )
         values.forEach { value ->
             assertThrows(IllegalArgumentException::class.java) {
@@ -241,7 +265,7 @@ class CurrentPairedSigningContractTest {
             ordinaryReview() to "self",
             maximumReview() to "ordinary",
             fourChangeReview() to "ordinary",
-            publicSaplingReview() to "ordinary",
+            immediateReview(3) to "ordinary",
         )
         values.forEach { (review, profile) ->
             assertThrows(IllegalArgumentException::class.java) {
