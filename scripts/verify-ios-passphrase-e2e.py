@@ -87,6 +87,28 @@ def build_command(simulator, build):
     ]
 
 
+def prepare_hidden_test_run(source, destination):
+    review = HIDDEN_ROUNDTRIP / "native-review.json"
+    verify_file_hashes({review: HIDDEN_INPUTS[review]})
+    manifest = plistlib.loads(source.read_bytes())
+    if set(manifest) - {"__xctestrun_metadata__"} != {"RunnerAppUITests"}:
+        raise RuntimeError("Unexpected passphrase UI test target")
+
+    def resolve(value):
+        if isinstance(value, dict):
+            return {key: resolve(item) for key, item in value.items()}
+        if isinstance(value, list):
+            return [resolve(item) for item in value]
+        if isinstance(value, str):
+            return value.replace("__TESTROOT__", str(source.parent.resolve()))
+        return value
+
+    manifest = resolve(manifest)
+    target = manifest["RunnerAppUITests"]
+    target.setdefault("EnvironmentVariables", {})["SEAL_PASSPHRASE_REVIEW_JSON"] = review.read_text()
+    destination.write_bytes(plistlib.dumps(manifest))
+
+
 def source_paths():
     files = []
     for directory in (
@@ -686,7 +708,8 @@ def main():
     test_runs = list((build / "Build/Products").glob("RunnerAppE2E_*.xctestrun"))
     if len(test_runs) != 1:
         raise RuntimeError("Expected one test-run manifest")
-    test_run = test_runs[0]
+    test_run = current / "PassphraseFlow.xctestrun"
+    prepare_hidden_test_run(test_runs[0], test_run)
     bundle = build / "Build/Products/Debug-iphonesimulator/Runner.app"
     app_hashes = bundle_identity(bundle)
     packaged_hidden_fixture = verify_packaged_hidden_fixture(bundle)

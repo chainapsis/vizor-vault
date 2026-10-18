@@ -1826,14 +1826,14 @@ final class AppFlowUITests: XCTestCase {
     verifyNativeCorpusReview(expected)
   }
 
-  private func verifyPassphraseHiddenReview() {
-    let url = Bundle.main.url(
-      forResource: "native-review", withExtension: "json",
-      subdirectory: "seal-app-e2e/passphrase-hidden"
-    )!
-    let data = try! Data(contentsOf: url)
-    precondition((1...64 * 1024).contains(data.count))
-    let review = try! JSONDecoder().decode(NativeCorpusReview.self, from: data)
+  private func verifyPassphraseHiddenReview() throws {
+    let text = try XCTUnwrap(ProcessInfo.processInfo.environment["SEAL_PASSPHRASE_REVIEW_JSON"])
+    let data = Data(text.utf8)
+    XCTAssertTrue((1...64 * 1024).contains(data.count))
+    XCTAssertEqual(
+      SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined(),
+      "f59085e4c8455e90001b9cc938e5cd7dc7eda139f831adc096865729030b07cd")
+    let review = try JSONDecoder().decode(NativeCorpusReview.self, from: data)
     XCTAssertEqual(review.network, "testnet")
     XCTAssertEqual(review.schemaVersion, 2)
     verifyNativeCorpusReview(NativeCorpusCase(
@@ -1876,7 +1876,7 @@ final class AppFlowUITests: XCTestCase {
         poolLabel: "Recipient output, \(payment.pool.capitalized)",
         address: payment.address,
         ownershipNote: payment.role == "owned_external_payment"
-          ? "This address belongs to Account 0" : nil,
+          ? "This address belongs to \(nativeCorpusAccountLabel)" : nil,
         output: payment)
     }
     verifyNativeCorpusGlobalFact("Network fee, \(corpusZec(review.feeZat))")
@@ -1889,11 +1889,11 @@ final class AppFlowUITests: XCTestCase {
         summary: "\(heading), \(corpusZec(output.amountZat))",
         poolLabel: "Change output, \(output.pool.capitalized)",
         address: output.address,
-        ownershipNote: "Back to Account 0 · verified by this phone",
+        ownershipNote: "Back to \(nativeCorpusAccountLabel) · verified by this phone",
         output: output)
     }
-    verifyNativeCorpusGlobalFact("Total leaving Account 0\n\(corpusZec(review.externalDebitZat))")
-    verifyNativeCorpusGlobalFact("Signing with\nAccount 0 · Zcash \(expected.network)")
+    verifyNativeCorpusGlobalFact("Total leaving \(nativeCorpusAccountLabel)\n\(corpusZec(review.externalDebitZat))")
+    verifyNativeCorpusGlobalFact("Signing with\n\(nativeCorpusAccountLabel) · Zcash \(expected.network)")
     inspectNativeCorpusExpiry(review.expiryHeight)
     _ = revealNativeProducerOutputForCapture(nativeCorpusSourceLabel(review))
     recordDesignScreen("native-producer-\(expected.profile)-review.png")
@@ -1922,6 +1922,10 @@ final class AppFlowUITests: XCTestCase {
     recordDesignScreen("native-producer-\(expected.profile)-review.png")
   }
 
+  private var nativeCorpusAccountLabel: String {
+    name.contains("testPassphraseWalletNativeFlow") ? "Passphrase wallet (Account 0)" : "Account 0"
+  }
+
   private func nativeCorpusSourceLabel(_ review: NativeCorpusReview) -> String {
     let selectedInput = review.inputs
       .filter { $0.authorization == "required" }
@@ -1931,7 +1935,7 @@ final class AppFlowUITests: XCTestCase {
       .map { $0.pool.capitalized }
       .joined(separator: ", ")
     XCTAssertFalse(pools.isEmpty)
-    return "From Account 0, selected input \(corpusZec(selectedInput)), input pool \(pools)"
+    return "From \(nativeCorpusAccountLabel), selected input \(corpusZec(selectedInput)), input pool \(pools)"
   }
 
   private func verifyNativeCorpusSource(_ review: NativeCorpusReview) {
@@ -2821,7 +2825,7 @@ final class AppFlowUITests: XCTestCase {
     allowCameraIfPrompted()
     wait("Review payment")
     XCTAssertFalse(app.alerts["Synthetic key access"].exists)
-    verifyPassphraseHiddenReview()
+    try verifyPassphraseHiddenReview()
     capturePassphraseEvidence("firstReview")
     slideToSign()
     authenticate("Deny")
@@ -2832,7 +2836,7 @@ final class AppFlowUITests: XCTestCase {
     tap("Try again")
     wait("Review payment")
     XCTAssertFalse(app.alerts["Synthetic key access"].exists)
-    verifyPassphraseHiddenReview()
+    try verifyPassphraseHiddenReview()
     capturePassphraseEvidence("secondReview")
     slideToSign()
     authenticate("Allow")

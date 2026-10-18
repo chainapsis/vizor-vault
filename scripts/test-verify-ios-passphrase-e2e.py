@@ -3,6 +3,7 @@
 
 import base64
 import json
+import plistlib
 from pathlib import Path
 import runpy
 import tempfile
@@ -14,6 +15,41 @@ MODULE = runpy.run_path(str(ROOT / "scripts/verify-ios-passphrase-e2e.py"))
 
 
 class IOSPassphraseVerifierTests(unittest.TestCase):
+    def test_hidden_test_run_supplies_the_exact_review_to_the_test_runner(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "Products" / "RunnerAppE2E.xctestrun"
+            source.parent.mkdir()
+            original = {
+                "__xctestrun_metadata__": {"FormatVersion": 1},
+                "RunnerAppUITests": {
+                    "TestHostPath": "__TESTROOT__/RunnerAppUITests-Runner.app",
+                    "UITargetAppPath": "__TESTROOT__/Runner.app",
+                    "EnvironmentVariables": {"KEEP_EXISTING": "value"},
+                },
+            }
+            source.write_bytes(plistlib.dumps(original))
+            destination = root / "Selected.xctestrun"
+            MODULE["prepare_hidden_test_run"](source, destination)
+            value = plistlib.loads(destination.read_bytes())["RunnerAppUITests"]
+            self.assertEqual(value["TestHostPath"], str(source.parent.resolve() / "RunnerAppUITests-Runner.app"))
+            self.assertEqual(value["UITargetAppPath"], str(source.parent.resolve() / "Runner.app"))
+            self.assertEqual(value["EnvironmentVariables"]["KEEP_EXISTING"], "value")
+            self.assertEqual(
+                value["EnvironmentVariables"]["SEAL_PASSPHRASE_REVIEW_JSON"],
+                (MODULE["HIDDEN_ROUNDTRIP"] / "native-review.json").read_text())
+            self.assertEqual(plistlib.loads(source.read_bytes()), original)
+
+    def test_hidden_test_run_rejects_an_unexpected_test_target(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "Other.xctestrun"
+            source.write_bytes(plistlib.dumps({"OtherTests": {}}))
+            destination = root / "Selected.xctestrun"
+            with self.assertRaisesRegex(RuntimeError, "Unexpected passphrase UI test target"):
+                MODULE["prepare_hidden_test_run"](source, destination)
+            self.assertFalse(destination.exists())
+
     def companion_fixture_pins(self, revision="1" * 40):
         return {
             "producerRevision": revision,
