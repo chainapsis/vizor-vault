@@ -708,7 +708,7 @@ void main() {
     await value.waitForClosed();
     expect(
       value.controller.message,
-      SharedRequestController.unsupportedAddressMessage,
+      'This transaction uses Sapling, which Vizor Vault can’t sign. Use other funds, or ask the recipient for a Unified Address or transparent address.',
     );
     expect(value.controller.review, isNull);
     expect(

@@ -1265,4 +1265,53 @@ void main() {
       await _closeController(tester, value.controller);
     });
   }
+
+  for (final viewport in captureViewports.where(
+    (value) => const {
+      '390-light',
+      '390-dark',
+      '320-200-light',
+    }.contains(value.name),
+  )) {
+    testWidgets('capture unsupported address at ${viewport.name}', (
+      tester,
+    ) async {
+      configureCaptureViewport(tester, viewport);
+      final value = rig();
+      await value.controller.start();
+      await _mountScreen(tester, value);
+      await value.emit(
+        _event(value.id!, 'error', {'code': 'unsupported_address'}),
+      );
+      await value.flush();
+      await _pumpFrames(tester, count: 6);
+
+      expect(
+        find.text(SharedRequestController.unsupportedAddressMessage),
+        findsOneWidget,
+      );
+      expect(find.textContaining('unsupported_address'), findsNothing);
+      expect(find.byTooltip('Close request').hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await captureDesignSurface(
+        tester,
+        boundaryKey: value.boundaryKey,
+        scenario: 'unsupported-address',
+        viewport: viewport,
+        primaryControls: const ['Close request'],
+        evidence: {
+          'renderPath':
+              'SharedRequestScreen with real SharedRequestController and PlatformSharedSpendService',
+          'nativeAuthenticationExecuted': false,
+          'physicalDeviceTested': false,
+          'failureCode': 'unsupported_address',
+          'failureCodeVisible': false,
+          'nextAction':
+              SharedRequestController.unsupportedAddressMessage,
+        },
+      );
+      await _closeController(tester, value.controller);
+    });
+  }
 }
