@@ -88,7 +88,6 @@ fn package(root: &Path, output: &Path, expected: &BTreeMap<String, String>) -> R
     let mut descriptors = Vec::new();
     for (case, round_count) in CASES {
         let relative = format!("testnet/{case}");
-        let source = root.join(&relative);
         let target = output.join(case);
         fs::create_dir(&target)?;
         for name in ["account-pairing.cbor", "case.json", "manifest.cbor"] {
@@ -124,7 +123,7 @@ fn package(root: &Path, output: &Path, expected: &BTreeMap<String, String>) -> R
                     &mut descriptors,
                 )?;
             }
-            let request_bytes = fs::read(source.join(format!("{prefix}-request.cbor")))?;
+            let request_bytes = fs::read(rounds.join(format!("{round:03}-request.cbor")))?;
             let request = SigningRoundRequest::decode(&request_bytes)
                 .context("decode accepted signing-round request")?;
             let mut encoder =

@@ -271,6 +271,16 @@ struct ResponseExpectations<'a> {
     prefix: [u8; 32],
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CapturedSigningRoundVerification {
+    pub case: String,
+    pub round_index: u32,
+    pub response_sha256: String,
+    pub child_count: usize,
+    pub signature_count: usize,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct FileDescriptor {
@@ -1196,6 +1206,163 @@ fn verify_response(
     Ok(())
 }
 
+/// Verifies an application-captured response against the accepted Testnet
+/// fixture's original PCZT, exact Compact request, live review, and projected
+/// prefix. A stored or captured response never supplies continuation authority.
+pub fn verify_captured_signing_round_response(
+    case_name: &str,
+    round_index: u32,
+    response_bytes: &[u8],
+) -> Result<CapturedSigningRoundVerification> {
+    let root = workspace_root().join(FIXTURE_RELATIVE_DESTINATION);
+    verify_generated_tree_integrity(&root)?;
+    let case = CASES
+        .iter()
+        .copied()
+        .find(|case| case.network == NetworkId::Testnet && case.directory == case_name)
+        .context("unsupported captured signing-round case")?;
+    ensure!(
+        case_name == "base-ordinary-ironwood" || case_name == "base-owned-transparent-two-round",
+        "case is not approved for application E2E"
+    );
+    let count = if case.shape == CaseShape::Ordinary {
+        1
+    } else {
+        2
+    };
+    let target = usize::try_from(round_index)?;
+    ensure!(
+        target < count,
+        "captured response round is outside the case"
+    );
+    let base = root.join("testnet").join(case.directory);
+    let manifest = LogicalSigningManifest::decode(&fs::read(base.join("manifest.cbor"))?)?;
+    let pairing_bytes = fs::read(base.join("account-pairing.cbor"))?;
+    let Message::AccountPairingEnvelopeV1(pairing) = Message::decode(&pairing_bytes)? else {
+        bail!("fixture pairing kind");
+    };
+    ensure!(
+        Message::AccountPairingEnvelopeV1(pairing.clone()).encode()? == pairing_bytes,
+        "pairing canonical replay"
+    );
+    let material = public_material(case.network)?;
+    let (identity, expected_pairing, _) = selected_identity(&material, None)?;
+    ensure!(*pairing == expected_pairing, "selected pairing replay");
+    ensure!(
+        manifest.network() == case.network
+            && manifest.account_commitment() == pairing.base_account.account_commitment
+            && manifest.rounds().len() == count,
+        "fixture manifest identity"
+    );
+    let mut members = Vec::with_capacity(count);
+    for index in 0..count {
+        let original = fs::read(base.join(format!("members/{index:03}-original.pczt")))?;
+        let signer = fs::read(base.join(format!("members/{index:03}-signer.pczt")))?;
+        ensure!(
+            signer_view_bytes(&original)? == signer,
+            "original Compact continuity"
+        );
+        let request = SigningRoundRequest::decode(&fs::read(
+            base.join(format!("rounds/{index:03}-request.cbor")),
+        )?)?;
+        let child = request
+            .children()
+            .first()
+            .context("fixture request child")?;
+        ensure!(
+            child.global_ordinal() == index as u32 && child.request().pczt() == signer,
+            "fixture child binding"
+        );
+        members.push(MemberCapture {
+            original,
+            signer,
+            request: child.request().clone(),
+        });
+    }
+    let protected = material.protected_payload().map_err(debug_error)?;
+    let mut prior: Option<Arc<ComputedSigningPrefix>> = None;
+    let mut verified = None;
+    for index in 0..=target {
+        let request = SigningRoundRequest::decode(&fs::read(
+            base.join(format!("rounds/{index:03}-request.cbor")),
+        )?)?;
+        ensure!(request.round_index() == index as u32, "fixture round index");
+        if index == 0 {
+            ensure!(
+                request.manifest() == Some(&manifest),
+                "fixture embedded manifest"
+            );
+        }
+        let prepared = if index == 0 {
+            identity
+                .prepare_signing_round_zero(
+                    SpendPolicyV2::provisional(case.network),
+                    request.clone(),
+                    limits(),
+                )
+                .map_err(debug_error)?
+        } else {
+            identity
+                .prepare_signing_round_continuation(
+                    SpendPolicyV2::provisional(case.network),
+                    request.clone(),
+                    Arc::clone(prior.as_ref().context("captured response prior prefix")?),
+                    limits(),
+                )
+                .map_err(debug_error)?
+        };
+        let review_payload = prepared
+            .encode_member_review_payload()
+            .map_err(debug_error)?;
+        let review_hashes = parse_member_review_hashes(&review_payload, &prepared)?;
+        let member_reviews = prepared
+            .member_reviews()
+            .map(|(ordinal, review)| (ordinal, review.clone()))
+            .collect::<Vec<_>>();
+        let expectations = ResponseExpectations {
+            review_hashes: &review_hashes,
+            member_reviews: &member_reviews,
+            pairing: &pairing,
+            aggregate: ReviewHash::new(*prepared.review().binding().as_bytes()),
+            prefix: prepared.projected_prefix_digest(),
+        };
+        if index == target {
+            let response = SigningRoundResponse::decode(response_bytes)?;
+            verify_response(&members[index..=index], &request, &response, &expectations)?;
+            verified = Some(CapturedSigningRoundVerification {
+                case: case_name.to_owned(),
+                round_index,
+                response_sha256: sha256_hex(response_bytes),
+                child_count: response.children().len(),
+                signature_count: response
+                    .children()
+                    .iter()
+                    .map(|child| child.response().signatures.len())
+                    .sum(),
+            });
+            break;
+        }
+
+        // Only a fresh protected completion creates the opaque continuation
+        // prefix used to prepare a later captured round.
+        let observed = prepared.review().binding();
+        let operation = prepared.approve(observed).map_err(debug_error)?;
+        let lease = *operation.lease_bytes();
+        let fresh = VaultMaterial::from_protected_payload_for_network(&protected[..], case.network)
+            .map_err(debug_error)?;
+        let completed = fresh
+            .finish_signing_round(operation, &lease)
+            .map_err(debug_error)?;
+        ensure!(
+            completed.candidate().digest() == expectations.prefix,
+            "captured response continuation projection"
+        );
+        let (_, candidate) = completed.into_publication_parts();
+        prior = Some(Arc::new(candidate));
+    }
+    verified.context("captured response verification did not run")
+}
+
 fn verify_transparent_signatures(
     member: &MemberCapture,
     request: &SigningRoundRequest,
@@ -1901,5 +2068,63 @@ mod tests {
         for path in paths {
             comparison_class_for_path(&path).unwrap();
         }
+    }
+
+    #[test]
+    fn captured_app_response_uses_original_bound_crypto_verification() {
+        let root = workspace_root().join(FIXTURE_RELATIVE_DESTINATION);
+        let ordinary =
+            fs::read(root.join("testnet/base-ordinary-ironwood/rounds/000-response.cbor")).unwrap();
+        let receipt =
+            verify_captured_signing_round_response("base-ordinary-ironwood", 0, &ordinary).unwrap();
+        assert_eq!(receipt.child_count, 1);
+        assert_eq!(receipt.signature_count, 1);
+
+        let mut wrong_signature = ordinary.clone();
+        let signature = wrong_signature.len() - 64..;
+        wrong_signature[signature].fill(0);
+        assert!(
+            verify_captured_signing_round_response("base-ordinary-ironwood", 0, &wrong_signature,)
+                .is_err()
+        );
+
+        let mut bit_flipped_signature = ordinary.clone();
+        let last = bit_flipped_signature.len() - 1;
+        bit_flipped_signature[last] ^= 1;
+        assert!(
+            verify_captured_signing_round_response(
+                "base-ordinary-ironwood",
+                0,
+                &bit_flipped_signature,
+            )
+            .is_err()
+        );
+
+        let linked_round_zero = fs::read(
+            root.join("testnet/base-owned-transparent-two-round/rounds/000-response.cbor"),
+        )
+        .unwrap();
+        assert!(
+            verify_captured_signing_round_response(
+                "base-ordinary-ironwood",
+                0,
+                &linked_round_zero,
+            )
+            .is_err()
+        );
+        assert!(
+            verify_captured_signing_round_response(
+                "base-owned-transparent-two-round",
+                1,
+                &linked_round_zero,
+            )
+            .is_err()
+        );
+        let request =
+            fs::read(root.join("testnet/base-ordinary-ironwood/rounds/000-request.cbor")).unwrap();
+        assert!(
+            verify_captured_signing_round_response("base-ordinary-ironwood", 0, &request).is_err()
+        );
+        assert!(verify_captured_signing_round_response("unknown", 0, &ordinary).is_err());
     }
 }
