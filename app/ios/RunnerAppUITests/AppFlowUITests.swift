@@ -1943,16 +1943,43 @@ final class AppFlowUITests: XCTestCase {
     let rows = app.descendants(matching: .any)
       .matching(NSPredicate(format: "label == %@", expiry))
     XCTAssertEqual(rows.count, 0, "Support details must start collapsed")
-    guard let open = revealNativeProducerOutputForCapture("Details for support") else { return }
+    guard let open = nativeCorpusSupportControl() else { return }
     open.tap()
     verifyNativeCorpusGlobalFact(expiry)
-    guard let close = revealNativeProducerOutputForCapture("Details for support") else { return }
+    guard let close = nativeCorpusSupportControl() else { return }
     close.tap()
     let deadline = Date().addingTimeInterval(3)
     while rows.count != 0 && Date() < deadline {
       RunLoop.current.run(until: Date().addingTimeInterval(0.1))
     }
     XCTAssertEqual(rows.count, 0, "Support details did not finish collapsing")
+  }
+
+  private func nativeCorpusSupportControl() -> XCUIElement? {
+    let label = "Details for support"
+    reveal(label)
+    let query = app.buttons.matching(NSPredicate(format: "label == %@", label))
+    XCTAssertEqual(query.count, 1, "Expected one exact support disclosure")
+    let control = query.firstMatch
+    let scroll = app.scrollViews.firstMatch
+    XCTAssertTrue(scroll.exists)
+    // The collapsed disclosure ends the scroll content and cannot be moved
+    // into the upper capture band. Require a stable usable target in view.
+    for _ in 0..<8 {
+      let viewport = scroll.frame
+      let frame = control.frame
+      if control.isHittable && frame.height >= 44 && viewport.contains(frame) {
+        guard waitForStableAction(label) else {
+          XCTFail("Support disclosure did not settle before the tap")
+          return nil
+        }
+        return control
+      }
+      if frame.midY < viewport.midY { app.swipeDown(velocity: .slow) }
+      else { app.swipeUp(velocity: .slow) }
+    }
+    XCTFail("Support disclosure did not become a complete usable tap target")
+    return nil
   }
 
   @discardableResult
