@@ -1967,12 +1967,20 @@ final class AppFlowUITests: XCTestCase {
   private func nativeCorpusCard(summary: String) -> XCUIElement? {
     guard revealNativeProducerOutputForCapture(summary) != nil else { return nil }
     let summaryPredicate = NSPredicate(format: "label == %@", summary)
-    let cards = app.otherElements.containing(summaryPredicate).allElementsBoundByIndex
+    let outputSummary = NSPredicate(format: "label MATCHES %@",
+      #"^(To recipient|Recipient \d+ of \d+|Change retained(?: \d+ of \d+)?|Migration output), .+ ZEC$"#)
+    let outputPool = NSPredicate(format: "label MATCHES %@", #"^(Recipient output|Change output), .+$"#)
+    // Flutter exports the card's semantic parent with viewport-sized bounds;
+    // its smaller visual-bounds node is a sibling of the actual facts.
+    // Choose ancestry by structure and retain accessibility identity on scroll.
+    let cards = app.otherElements.containing(summaryPredicate).allElementsBoundByAccessibilityElement
       .filter {
-        let frame = $0.frame
-        return !frame.isEmpty && !frame.isNull && !frame.isInfinite && app.frame.intersects(frame)
+        let descendants = $0.descendants(matching: .any)
+        let summaries = descendants.matching(outputSummary)
+        return summaries.count == 1 && summaries.firstMatch.label == summary &&
+          descendants.matching(outputPool).count == 1
       }
-      .sorted { ($0.frame.width * $0.frame.height) < ($1.frame.width * $1.frame.height) }
+      .sorted { $0.descendants(matching: .any).count < $1.descendants(matching: .any).count }
     guard let card = cards.first else {
       XCTFail("Missing output card containing exact summary: \(summary)")
       return nil
