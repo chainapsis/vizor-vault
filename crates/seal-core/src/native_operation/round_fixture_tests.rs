@@ -14,7 +14,7 @@ use sha2::{Digest as _, Sha256};
 
 use crate::{
     native_vault::{VaultDraft, VaultMaterial},
-    spend_v2::{ReviewPoolV2, SpendPolicyV2},
+    spend_v2::{ReviewPoolV2, SpendPolicyV2, bundle_sign_observer, reset_bundle_sign_observer},
 };
 
 #[derive(Clone, Copy)]
@@ -456,4 +456,136 @@ fn public_bip39_vault_cancels_the_verified_linked_tex_intermediate() {
     assert_eq!(intermediate.value_zat(), 110_000);
     let completed = assert_complete_response(&material, prepared);
     assert_eq!(completed.response().children().len(), 2);
+}
+
+#[test]
+fn linked_external_transparent_parents_cannot_move_to_a_future_round() {
+    for fixture in [
+        "linked-ordinary-shielded-parent-testnet",
+        "linked-ordinary-transparent-parent-testnet",
+    ] {
+        let root = fixture_root()
+            .join("transparent-tex-operations")
+            .join(fixture);
+        let descriptor: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(root.join("manifest.json")).unwrap()).unwrap();
+        let Message::TransparentOperationRequest(linked) =
+            Message::decode(&read_bound(&root, &descriptor, "request.cbor")).unwrap()
+        else {
+            panic!("{fixture} request shape")
+        };
+        let requests = linked
+            .transactions
+            .iter()
+            .map(|transaction| {
+                SigningRequest::new(
+                    transaction.request_id,
+                    linked.network,
+                    linked.account_commitment,
+                    transaction.pczt().to_vec(),
+                )
+                .unwrap()
+            })
+            .collect::<Vec<_>>();
+        let edge = linked.edge.unwrap();
+        let manifest = LogicalSigningManifest::new(
+            LogicalOperationId::new(*linked.operation_id.as_bytes()),
+            linked.network,
+            linked.account_commitment,
+            requests
+                .iter()
+                .enumerate()
+                .map(|(ordinal, request)| {
+                    LogicalManifestChild::new(
+                        ordinal as u32,
+                        request.request_id,
+                        request.request_digest,
+                    )
+                })
+                .collect(),
+            vec![
+                LogicalManifestRound::new(0, 0, 1),
+                LogicalManifestRound::new(1, 1, 2),
+            ],
+            vec![LogicalManifestEdge::new(
+                0,
+                PoolId::Transparent,
+                edge.parent_output_index,
+                1,
+                PoolId::Transparent,
+                edge.child_input_index,
+            )],
+        )
+        .unwrap();
+        let round_zero = SigningRoundRequest::round_zero(
+            manifest,
+            vec![SigningRoundRequestChild::new(0, requests[0].clone())],
+        )
+        .unwrap();
+        let material = public_vault(linked.network);
+        let identity = material.process_viewing_identity().unwrap();
+        let result = identity.prepare_signing_round_zero(
+            SpendPolicyV2::provisional(linked.network),
+            round_zero,
+            limits(),
+        );
+        assert!(matches!(
+            result,
+            Err(SigningRoundPrepareError::FutureTransparentDependencyUnproven)
+        ));
+        if fixture == "linked-ordinary-shielded-parent-testnet" {
+            let round_zero = SigningRoundRequest::round_zero(
+                LogicalSigningManifest::new(
+                    LogicalOperationId::new(*linked.operation_id.as_bytes()),
+                    linked.network,
+                    linked.account_commitment,
+                    requests
+                        .iter()
+                        .enumerate()
+                        .map(|(ordinal, request)| {
+                            LogicalManifestChild::new(
+                                ordinal as u32,
+                                request.request_id,
+                                request.request_digest,
+                            )
+                        })
+                        .collect(),
+                    vec![
+                        LogicalManifestRound::new(0, 0, 1),
+                        LogicalManifestRound::new(1, 1, 2),
+                    ],
+                    vec![LogicalManifestEdge::new(
+                        0,
+                        PoolId::Transparent,
+                        edge.parent_output_index,
+                        1,
+                        PoolId::Transparent,
+                        edge.child_input_index,
+                    )],
+                )
+                .unwrap(),
+                vec![SigningRoundRequestChild::new(0, requests[0].clone())],
+            )
+            .unwrap();
+            skip_next_prepare_future_parent_guard_for_test();
+            let prepared = identity
+                .prepare_signing_round_zero(
+                    SpendPolicyV2::provisional(linked.network),
+                    round_zero,
+                    limits(),
+                )
+                .unwrap();
+            let binding = prepared.review().binding();
+            let operation = prepared.approve(binding).unwrap();
+            let lease = *operation.lease_bytes();
+            reset_bundle_sign_observer();
+            assert!(matches!(
+                material.finish_signing_round(operation, &lease),
+                Err(crate::native_vault::VaultSigningRoundFinishError::Round(
+                    SigningRoundFinishError::BindingMismatch
+                ))
+            ));
+            assert_eq!(bundle_sign_observer(), 0);
+        }
+    }
 }

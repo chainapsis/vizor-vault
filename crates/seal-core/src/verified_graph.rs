@@ -7,6 +7,13 @@
 #[cfg(test)]
 use std::collections::BTreeSet;
 
+#[cfg(test)]
+thread_local! {
+    static FAIL_NEXT_PRIOR_TRANSPARENT_SCRIPT_COPY: std::cell::Cell<bool> = const {
+        std::cell::Cell::new(false)
+    };
+}
+
 use seal_protocol::{
     AccountCommitment, NetworkId, PoolId,
     logical_manifest::{
@@ -119,6 +126,134 @@ struct EdgeCoordinate {
     child_input_index: u32,
 }
 
+#[derive(Clone, Copy)]
+struct GraphGrowth {
+    shielded_inputs: usize,
+    shielded_outputs: usize,
+    transparent_inputs: usize,
+    transparent_outputs: usize,
+    consumed_outputs: usize,
+}
+
+fn current_fact_count(
+    members: &[OrderedValidatedMember<'_>],
+    count: impl Fn(&ValidatedSpendV2) -> usize,
+) -> Result<usize, GraphCheckError> {
+    members
+        .iter()
+        .map(|member| count(member.validated))
+        .try_fold(0usize, usize::checked_add)
+        .ok_or(GraphCheckError::GrowthOverflow)
+}
+
+fn reserve_total<T>(items: &mut Vec<T>, total: usize) -> Result<(), GraphCheckError> {
+    items
+        .try_reserve_exact(total)
+        .map_err(|_| GraphCheckError::GrowthOverflow)
+}
+
+fn empty_graph(
+    manifest: &LogicalSigningManifest,
+    growth: GraphGrowth,
+) -> Result<RetainedGraphFacts, GraphCheckError> {
+    let mut value = RetainedGraphFacts {
+        operation_id: manifest.operation_id(),
+        manifest_digest: manifest.digest(),
+        network: manifest.network(),
+        account_commitment: manifest.account_commitment(),
+        next_ordinal: 0,
+        shielded_inputs: Vec::new(),
+        shielded_outputs: Vec::new(),
+        transparent_inputs: Vec::new(),
+        transparent_outputs: Vec::new(),
+        consumed_outputs: Vec::new(),
+    };
+    reserve_total(&mut value.shielded_inputs, growth.shielded_inputs)?;
+    reserve_total(&mut value.shielded_outputs, growth.shielded_outputs)?;
+    reserve_total(&mut value.transparent_inputs, growth.transparent_inputs)?;
+    reserve_total(&mut value.transparent_outputs, growth.transparent_outputs)?;
+    reserve_total(&mut value.consumed_outputs, growth.consumed_outputs)?;
+    Ok(value)
+}
+
+fn copy_prior_graph(
+    prior: &RetainedGraphFacts,
+    growth: GraphGrowth,
+) -> Result<RetainedGraphFacts, GraphCheckError> {
+    fn total(current: usize, additional: usize) -> Result<usize, GraphCheckError> {
+        current
+            .checked_add(additional)
+            .ok_or(GraphCheckError::GrowthOverflow)
+    }
+    let mut next = RetainedGraphFacts {
+        operation_id: prior.operation_id,
+        manifest_digest: prior.manifest_digest,
+        network: prior.network,
+        account_commitment: prior.account_commitment,
+        next_ordinal: prior.next_ordinal,
+        shielded_inputs: Vec::new(),
+        shielded_outputs: Vec::new(),
+        transparent_inputs: Vec::new(),
+        transparent_outputs: Vec::new(),
+        consumed_outputs: Vec::new(),
+    };
+    reserve_total(
+        &mut next.shielded_inputs,
+        total(prior.shielded_inputs.len(), growth.shielded_inputs)?,
+    )?;
+    reserve_total(
+        &mut next.shielded_outputs,
+        total(prior.shielded_outputs.len(), growth.shielded_outputs)?,
+    )?;
+    reserve_total(
+        &mut next.transparent_inputs,
+        total(prior.transparent_inputs.len(), growth.transparent_inputs)?,
+    )?;
+    reserve_total(
+        &mut next.transparent_outputs,
+        total(prior.transparent_outputs.len(), growth.transparent_outputs)?,
+    )?;
+    reserve_total(
+        &mut next.consumed_outputs,
+        total(prior.consumed_outputs.len(), growth.consumed_outputs)?,
+    )?;
+    next.shielded_inputs
+        .extend(prior.shielded_inputs.iter().cloned());
+    next.shielded_outputs
+        .extend(prior.shielded_outputs.iter().cloned());
+    next.transparent_inputs
+        .extend(prior.transparent_inputs.iter().cloned());
+    for output in &prior.transparent_outputs {
+        #[cfg(test)]
+        if FAIL_NEXT_PRIOR_TRANSPARENT_SCRIPT_COPY.with(|fault| fault.replace(false)) {
+            return Err(GraphCheckError::GrowthOverflow);
+        }
+        let mut script_pubkey = Vec::new();
+        script_pubkey
+            .try_reserve_exact(output.fact.script_pubkey.len())
+            .map_err(|_| GraphCheckError::GrowthOverflow)?;
+        script_pubkey.extend_from_slice(&output.fact.script_pubkey);
+        next.transparent_outputs.push(RetainedTransparentOutput {
+            ordinal: output.ordinal,
+            parent_effect_hash: output.parent_effect_hash,
+            fact: ReviewedTransparentOutput {
+                action_index: output.fact.action_index,
+                value_zat: output.fact.value_zat,
+                script_pubkey,
+                classification: output.fact.classification.clone(),
+            },
+        });
+    }
+    next.consumed_outputs
+        .extend_from_slice(&prior.consumed_outputs);
+    Ok(next)
+}
+
+#[cfg(test)]
+pub(crate) fn fail_next_prior_transparent_script_copy_for_test() {
+    FAIL_NEXT_PRIOR_TRANSPARENT_SCRIPT_COPY.with(|fault| fault.set(true));
+}
+
 pub(crate) fn check_verified_round(
     manifest: &LogicalSigningManifest,
     round: &LogicalManifestRound,
@@ -141,6 +276,28 @@ pub(crate) fn check_verified_round(
         return Err(GraphCheckError::MemberCount);
     }
 
+    let growth = GraphGrowth {
+        shielded_inputs: current_fact_count(members, |member| {
+            member.verified_facts().shielded_inputs().len()
+        })?,
+        shielded_outputs: current_fact_count(members, |member| {
+            member.verified_facts().shielded_outputs().len()
+        })?,
+        transparent_inputs: current_fact_count(members, |member| {
+            member.verified_facts().transparent_inputs().len()
+        })?,
+        transparent_outputs: current_fact_count(members, |member| {
+            member.verified_facts().transparent_outputs().len()
+        })?,
+        consumed_outputs: manifest
+            .edges()
+            .iter()
+            .filter(|edge| {
+                edge.child_ordinal() >= round.start_ordinal()
+                    && edge.child_ordinal() < round.end_ordinal_exclusive()
+            })
+            .count(),
+    };
     let mut next = match prior {
         Some(prefix)
             if prefix.operation_id == manifest.operation_id()
@@ -149,62 +306,12 @@ pub(crate) fn check_verified_round(
                 && prefix.account_commitment == manifest.account_commitment()
                 && prefix.next_ordinal == round.start_ordinal() =>
         {
-            prefix.clone()
+            copy_prior_graph(prefix, growth)?
         }
         Some(_) => return Err(GraphCheckError::PrefixIdentity),
-        None if round.start_ordinal() == 0 => RetainedGraphFacts {
-            operation_id: manifest.operation_id(),
-            manifest_digest: manifest.digest(),
-            network: manifest.network(),
-            account_commitment: manifest.account_commitment(),
-            next_ordinal: 0,
-            shielded_inputs: Vec::new(),
-            shielded_outputs: Vec::new(),
-            transparent_inputs: Vec::new(),
-            transparent_outputs: Vec::new(),
-            consumed_outputs: Vec::new(),
-        },
+        None if round.start_ordinal() == 0 => empty_graph(manifest, growth)?,
         None => return Err(GraphCheckError::PrefixIdentity),
     };
-
-    reserve_growth(
-        &mut next.shielded_inputs,
-        members
-            .iter()
-            .map(|member| member.validated.verified_facts().shielded_inputs().len())
-            .try_fold(0usize, usize::checked_add)
-            .ok_or(GraphCheckError::GrowthOverflow)?,
-    )?;
-    reserve_growth(
-        &mut next.shielded_outputs,
-        members
-            .iter()
-            .map(|member| member.validated.verified_facts().shielded_outputs().len())
-            .try_fold(0usize, usize::checked_add)
-            .ok_or(GraphCheckError::GrowthOverflow)?,
-    )?;
-    reserve_growth(
-        &mut next.transparent_inputs,
-        members
-            .iter()
-            .map(|member| member.validated.verified_facts().transparent_inputs().len())
-            .try_fold(0usize, usize::checked_add)
-            .ok_or(GraphCheckError::GrowthOverflow)?,
-    )?;
-    reserve_growth(
-        &mut next.transparent_outputs,
-        members
-            .iter()
-            .map(|member| {
-                member
-                    .validated
-                    .verified_facts()
-                    .transparent_outputs()
-                    .len()
-            })
-            .try_fold(0usize, usize::checked_add)
-            .ok_or(GraphCheckError::GrowthOverflow)?,
-    )?;
 
     for (offset, member) in members.iter().enumerate() {
         let ordinal = round
@@ -273,9 +380,6 @@ pub(crate) fn check_verified_round(
         }
         return Err(GraphCheckError::ExtraDeclaredEdge);
     }
-    next.consumed_outputs
-        .try_reserve_exact(actual.len())
-        .map_err(|_| GraphCheckError::GrowthOverflow)?;
     for edge in actual {
         let coordinate = OutputCoordinate {
             ordinal: edge.parent_ordinal,
@@ -289,16 +393,6 @@ pub(crate) fn check_verified_round(
     }
     next.next_ordinal = round.end_ordinal_exclusive();
     Ok(next)
-}
-
-fn reserve_growth<T>(items: &mut Vec<T>, additional: usize) -> Result<(), GraphCheckError> {
-    items
-        .len()
-        .checked_add(additional)
-        .ok_or(GraphCheckError::GrowthOverflow)?;
-    items
-        .try_reserve_exact(additional)
-        .map_err(|_| GraphCheckError::GrowthOverflow)
 }
 
 fn review_network(network: ReviewNetwork) -> Option<NetworkId> {
@@ -1330,6 +1424,58 @@ pub(crate) mod tests {
             ),
             Err(GraphCheckError::MissingDeclaredEdge)
         );
+    }
+
+    #[test]
+    fn prior_transparent_scripts_are_copied_into_distinct_fallible_storage() {
+        let mut prior = empty_prefix();
+        prior.transparent_outputs.push(RetainedTransparentOutput {
+            ordinal: 0,
+            parent_effect_hash: [7; 32],
+            fact: ReviewedTransparentOutput {
+                action_index: 2,
+                value_zat: 50,
+                script_pubkey: vec![0x51, 0x21, 0x02],
+                classification: TransparentOutputClassification::VerifiedChange {
+                    pubkey: [3; 33],
+                    scope: crate::transparent_inputs::TransparentInputScope::Internal,
+                    child_index: 4,
+                },
+            },
+        });
+        let copied = copy_prior_graph(
+            &prior,
+            GraphGrowth {
+                shielded_inputs: 0,
+                shielded_outputs: 0,
+                transparent_inputs: 0,
+                transparent_outputs: 0,
+                consumed_outputs: 0,
+            },
+        )
+        .unwrap();
+        assert_eq!(copied.transparent_outputs, prior.transparent_outputs);
+        assert_ne!(
+            copied.transparent_outputs[0].fact.script_pubkey.as_ptr(),
+            prior.transparent_outputs[0].fact.script_pubkey.as_ptr()
+        );
+
+        let unchanged = prior.clone();
+        fail_next_prior_transparent_script_copy_for_test();
+        assert_eq!(
+            copy_prior_graph(
+                &prior,
+                GraphGrowth {
+                    shielded_inputs: 0,
+                    shielded_outputs: 0,
+                    transparent_inputs: 0,
+                    transparent_outputs: 0,
+                    consumed_outputs: 0,
+                },
+            ),
+            Err(GraphCheckError::GrowthOverflow)
+        );
+        assert_eq!(prior, unchanged);
     }
 
     #[test]

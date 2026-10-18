@@ -33,6 +33,13 @@ const PREFIX_DOMAIN: &[u8] = b"zcash-offline-signer/unified-spend-prefix/v1\0";
 #[cfg(test)]
 const MEASUREMENT_ENCODING_BOUND: usize = 8 * 1024 * 1024;
 
+#[cfg(test)]
+thread_local! {
+    static FAIL_NEXT_PRIOR_SIGNATURE_LOCATION_COPY: std::cell::Cell<bool> = const {
+        std::cell::Cell::new(false)
+    };
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct RetainedSignatureLocation {
     pool: PoolId,
@@ -130,13 +137,7 @@ pub(crate) fn compute_prefix_round(
     }
     let graph = check_verified_round(manifest, round, prior.map(|prefix| &prefix.graph), members)?;
 
-    let mut retained_members = match prior {
-        Some(prefix) => prefix.members.clone(),
-        None => Vec::new(),
-    };
-    retained_members
-        .try_reserve_exact(members.len())
-        .map_err(|_| PrefixError::GrowthOverflow)?;
+    let mut retained_members = copy_prior_members(prior, members.len())?;
     for member in members {
         retained_members.push(retain_member(member)?);
     }
@@ -163,6 +164,53 @@ pub(crate) fn compute_prefix_round(
     Ok(prefix)
 }
 
+fn copy_prior_members(
+    prior: Option<&ComputedNativePrefix>,
+    additional: usize,
+) -> Result<Vec<RetainedMemberBinding>, PrefixError> {
+    let prior_len = prior.map_or(0, |prefix| prefix.members.len());
+    let total = prior_len
+        .checked_add(additional)
+        .ok_or(PrefixError::GrowthOverflow)?;
+    let mut members = Vec::new();
+    members
+        .try_reserve_exact(total)
+        .map_err(|_| PrefixError::GrowthOverflow)?;
+    if let Some(prefix) = prior {
+        for member in &prefix.members {
+            #[cfg(test)]
+            if FAIL_NEXT_PRIOR_SIGNATURE_LOCATION_COPY.with(|fault| fault.replace(false)) {
+                return Err(PrefixError::GrowthOverflow);
+            }
+            let mut signature_locations = Vec::new();
+            signature_locations
+                .try_reserve_exact(member.signature_locations.len())
+                .map_err(|_| PrefixError::GrowthOverflow)?;
+            for location in &member.signature_locations {
+                signature_locations.push(RetainedSignatureLocation {
+                    pool: location.pool,
+                    action_index: location.action_index,
+                });
+            }
+            members.push(RetainedMemberBinding {
+                ordinal: member.ordinal,
+                request_id: member.request_id,
+                request_digest: member.request_digest,
+                review_hash: member.review_hash,
+                effect_hash: member.effect_hash,
+                shielded_sighash: member.shielded_sighash,
+                signature_locations,
+            });
+        }
+    }
+    Ok(members)
+}
+
+#[cfg(test)]
+pub(crate) fn fail_next_prior_signature_location_copy_for_test() {
+    FAIL_NEXT_PRIOR_SIGNATURE_LOCATION_COPY.with(|fault| fault.set(true));
+}
+
 #[cfg(feature = "native-vault")]
 impl ComputedNativePrefix {
     pub(crate) fn digest(&self) -> [u8; 32] {
@@ -175,6 +223,14 @@ impl ComputedNativePrefix {
 
     pub(crate) fn graph(&self) -> &RetainedGraphFacts {
         &self.graph
+    }
+
+    pub(crate) const fn accepted_round_index(&self) -> u32 {
+        self.accepted_round_index
+    }
+
+    pub(crate) const fn next_ordinal(&self) -> u32 {
+        self.graph.next_ordinal
     }
 }
 
@@ -979,6 +1035,57 @@ mod tests {
             );
         }
         prefix.unwrap()
+    }
+
+    #[test]
+    fn prior_signature_locations_are_copied_into_distinct_fallible_storage() {
+        let fixture = load_fixture("consolidation", 3, 2);
+        let manifest = c2_manifest(&fixture, &C2_SHAPES[1]);
+        let first = [OrderedValidatedMember {
+            global_ordinal: 0,
+            validated: &fixture.validated[0],
+        }];
+        let prefix = compute_prefix_round(
+            &manifest,
+            &manifest.rounds()[0],
+            None,
+            &first,
+            MEASUREMENT_ENCODING_BOUND,
+        )
+        .unwrap();
+        let copied = copy_prior_members(Some(&prefix), 0).unwrap();
+        assert_eq!(copied, prefix.members);
+        for (copied, prior) in copied.iter().zip(&prefix.members) {
+            if !prior.signature_locations.is_empty() {
+                assert_ne!(
+                    copied.signature_locations.as_ptr(),
+                    prior.signature_locations.as_ptr()
+                );
+            }
+        }
+
+        let prior_digest = prefix.digest;
+        let prior_canonical = prefix.canonical_cbor.clone();
+        let prior_locations = prefix
+            .members
+            .iter()
+            .map(|member| member.signature_locations.clone())
+            .collect::<Vec<_>>();
+        fail_next_prior_signature_location_copy_for_test();
+        assert_eq!(
+            copy_prior_members(Some(&prefix), 0),
+            Err(PrefixError::GrowthOverflow)
+        );
+        assert_eq!(prefix.digest, prior_digest);
+        assert_eq!(prefix.canonical_cbor, prior_canonical);
+        assert_eq!(
+            prefix
+                .members
+                .iter()
+                .map(|member| member.signature_locations.clone())
+                .collect::<Vec<_>>(),
+            prior_locations
+        );
     }
 
     #[test]

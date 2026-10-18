@@ -365,6 +365,20 @@ impl SigningRoundRequest {
     pub const fn round_digest(&self) -> SigningRoundDigest {
         self.round_digest
     }
+
+    /// Consumes a canonical round-zero request and returns its exact typed
+    /// manifest allocation.
+    ///
+    /// The manifest remains data supplied by the request. Moving it does not
+    /// grant prefix acceptance, publication, or continuation authority.
+    pub fn into_round_zero_manifest(mut self) -> Result<LogicalSigningManifest, Error> {
+        if self.round_index != 0 || self.expected_prefix_digest.is_some() {
+            return Err(invalid("round zero manifest"));
+        }
+        self.validate_against_embedded_manifest()?;
+        self.encode()?;
+        self.manifest.take().ok_or(invalid("round zero manifest"))
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -1152,6 +1166,30 @@ mod tests {
             children(requests, rounds[0].0 as usize, rounds[0].1 as usize),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn round_zero_manifest_moves_exactly_and_later_round_cannot_extract_one() {
+        let requests = vec![request(1, 3), request(2, 4)];
+        let expected = manifest(&requests, &[(0, 1), (1, 2)]);
+        let round_zero =
+            SigningRoundRequest::round_zero(expected.clone(), children(&requests, 0, 1)).unwrap();
+        assert_eq!(round_zero.into_round_zero_manifest().unwrap(), expected);
+
+        let later = SigningRoundRequest::later(
+            expected.operation_id(),
+            expected.network(),
+            expected.account_commitment(),
+            expected.digest(),
+            1,
+            AcceptedPrefixDigest::new([9; 32]),
+            children(&requests, 1, 2),
+        )
+        .unwrap();
+        assert_eq!(
+            later.into_round_zero_manifest(),
+            Err(Error::InvalidSigningRound("round zero manifest"))
+        );
     }
 
     #[test]

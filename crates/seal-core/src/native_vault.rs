@@ -17,7 +17,7 @@ use zeroize::Zeroizing;
 use crate::{
     FullViewingKey, NetworkId,
     native_operation::{
-        CompletedSigningRound, NativeIndependentBatchOperation,
+        CompletedSigningRound, ComputedSigningPrefix, NativeIndependentBatchOperation,
         NativeIndependentSpendBundleOperation, NativeLinkedTexOperation, NativeOperation,
         NativeSigningRoundLimits, NativeSigningRoundOperation, NativeSpendOperation,
         NativeTransparentOperation, PreparedSigningRound, SigningRoundFinishError,
@@ -138,6 +138,23 @@ impl VaultProcessViewingIdentity {
         limits: NativeSigningRoundLimits,
     ) -> Result<PreparedSigningRound, SigningRoundPrepareError> {
         crate::native_operation::prepare_signing_round_zero(self, policy, request, limits)
+    }
+
+    /// Prepares the exact next round from a native-owned computed candidate.
+    /// The caller's separate lifecycle owner is responsible for proving that
+    /// this exact candidate was accepted and retained. The digest carried by
+    /// the request is only compared with the opaque candidate and cannot
+    /// recreate or import continuation authority.
+    pub fn prepare_signing_round_continuation(
+        &self,
+        policy: crate::spend_v2::SpendPolicyV2,
+        request: seal_protocol::signing_round::SigningRoundRequest,
+        prior: std::sync::Arc<ComputedSigningPrefix>,
+        limits: NativeSigningRoundLimits,
+    ) -> Result<PreparedSigningRound, SigningRoundPrepareError> {
+        crate::native_operation::prepare_signing_round_continuation(
+            self, policy, request, prior, limits,
+        )
     }
 }
 
