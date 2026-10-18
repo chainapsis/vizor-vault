@@ -2139,7 +2139,9 @@ enum IOSAppE2E {
       writeEvidence()
       return
     }
-    precondition(Thread.isMainThread && sharedSpendEvents.count < 32)
+    // Four bounded captures can each emit 128 frame updates plus lifecycle
+    // events. Retain every update across a denied-signing retry as well.
+    precondition(Thread.isMainThread && sharedSpendEvents.count < 4 * (128 + 8))
     guard event["kind"] as? String == "sharedSpend",
           let id = event["id"] as? String,
           let phase = event["phase"] as? String,
