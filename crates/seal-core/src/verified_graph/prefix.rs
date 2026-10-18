@@ -321,7 +321,8 @@ fn encode_members<W: Write>(
         .try_reserve_exact(members.len())
         .map_err(|_| PrefixError::GrowthOverflow)?;
     ordered.extend(members);
-    ordered.sort_by_key(|member| member.ordinal);
+    // The complete graph validator binds one member to each unique ordinal.
+    ordered.sort_unstable_by_key(|member| member.ordinal);
     encoder
         .array(u64::try_from(ordered.len()).map_err(|_| PrefixError::GrowthOverflow)?)
         .map_err(|_| PrefixError::Encoding)?;
@@ -368,7 +369,9 @@ fn encode_shielded_inputs<W: Write>(
         .try_reserve_exact(inputs.len())
         .map_err(|_| PrefixError::GrowthOverflow)?;
     ordered.extend(inputs);
-    ordered.sort_by_key(|input| (input.ordinal, input.pool as u8, input.action_index));
+    // A validated member enumerates each pool action once; the member ordinal
+    // makes the coordinate unique across the complete graph.
+    ordered.sort_unstable_by_key(|input| (input.ordinal, input.pool as u8, input.action_index));
     encoder
         .array(u64::try_from(ordered.len()).map_err(|_| PrefixError::GrowthOverflow)?)
         .map_err(|_| PrefixError::Encoding)?;
@@ -403,7 +406,8 @@ fn encode_transparent_inputs<W: Write>(
         .try_reserve_exact(inputs.len())
         .map_err(|_| PrefixError::GrowthOverflow)?;
     ordered.extend(inputs);
-    ordered.sort_by_key(|input| (input.ordinal, input.fact.action_index));
+    // Transparent action indexes are unique within each validated member.
+    ordered.sort_unstable_by_key(|input| (input.ordinal, input.fact.action_index));
     encoder
         .array(u64::try_from(ordered.len()).map_err(|_| PrefixError::GrowthOverflow)?)
         .map_err(|_| PrefixError::Encoding)?;
@@ -444,7 +448,9 @@ fn encode_shielded_outputs<W: Write>(
         .try_reserve_exact(outputs.len())
         .map_err(|_| PrefixError::GrowthOverflow)?;
     ordered.extend(outputs);
-    ordered.sort_by_key(|output| (output.ordinal, output.pool as u8, output.action_index));
+    // A validated member enumerates each pool action once; the member ordinal
+    // makes the coordinate unique across the complete graph.
+    ordered.sort_unstable_by_key(|output| (output.ordinal, output.pool as u8, output.action_index));
     encoder
         .array(u64::try_from(ordered.len()).map_err(|_| PrefixError::GrowthOverflow)?)
         .map_err(|_| PrefixError::Encoding)?;
@@ -488,7 +494,8 @@ fn encode_transparent_outputs<W: Write>(
         .try_reserve_exact(outputs.len())
         .map_err(|_| PrefixError::GrowthOverflow)?;
     ordered.extend(outputs);
-    ordered.sort_by_key(|output| (output.ordinal, output.fact.action_index));
+    // Transparent action indexes are unique within each validated member.
+    ordered.sort_unstable_by_key(|output| (output.ordinal, output.fact.action_index));
     encoder
         .array(u64::try_from(ordered.len()).map_err(|_| PrefixError::GrowthOverflow)?)
         .map_err(|_| PrefixError::Encoding)?;
@@ -975,11 +982,35 @@ mod tests {
     }
 
     #[test]
+    fn allocation_free_member_order_is_canonical_above_the_stable_sort_stack_cutoff() {
+        // Serializer-only regression. Graph validation supplies contiguous,
+        // unique member ordinals; this does not claim a 513-member request is
+        // admitted or construct a PCZT with that shape.
+        let mut members = (0..513u32)
+            .map(|ordinal| RetainedMemberBinding {
+                ordinal,
+                request_id: [ordinal as u8; 32],
+                request_digest: [0; 32],
+                review_hash: [0; 32],
+                effect_hash: [0; 32],
+                shielded_sighash: [0; 32],
+                signature_locations: Vec::new(),
+            })
+            .collect::<Vec<_>>();
+        let mut ascending = Vec::new();
+        encode_members(&mut Encoder::new(&mut ascending), &members).unwrap();
+        members.reverse();
+        let mut descending = Vec::new();
+        encode_members(&mut Encoder::new(&mut descending), &members).unwrap();
+        assert_eq!(descending, ascending);
+    }
+
+    #[test]
     fn canonical_prefix_binds_complete_manifest_members_and_facts() {
         let fixture = load_fixture("consolidation", 3, 2);
         let manifest = c2_manifest(&fixture, &C2_SHAPES[1]);
         let refs = fixture.validated.iter().collect::<Vec<_>>();
-        let prefix = compute_all(&manifest, &refs);
+        let mut prefix = compute_all(&manifest, &refs);
         let mut decoder = Decoder::new(&prefix.canonical_cbor);
         assert_eq!(decoder.array().unwrap(), Some(13));
         assert_eq!(decoder.u8().unwrap(), PREFIX_VERSION);
@@ -989,8 +1020,18 @@ mod tests {
         assert_eq!(prefix.graph.consumed_outputs.len(), 2);
         assert_eq!(prefix.graph.next_ordinal, 3);
         assert_eq!(prefix.digest, digest(&prefix.canonical_cbor));
-
         let original = prefix.digest;
+        assert_eq!(
+            hex(&original),
+            "40c1e203238b2e929d74d8f7493f70722ead7475a1ac2bb41f01c31f5c32e810",
+            "allocation-free ordering must preserve the stable-sort canonical bytes"
+        );
+        prefix.members.reverse();
+        prefix.graph.shielded_inputs.reverse();
+        prefix.graph.transparent_inputs.reverse();
+        prefix.graph.shielded_outputs.reverse();
+        prefix.graph.transparent_outputs.reverse();
+        assert_eq!(reencode_digest(&prefix), original, "canonical ordering");
         let mut candidate = prefix;
         candidate.manifest_canonical[0] ^= 1;
         assert_ne!(reencode_digest(&candidate), original, "manifest bytes");
@@ -1282,6 +1323,17 @@ mod tests {
         assert!(usage.transparent_script_capacity_bytes > 0);
         assert_eq!(prefix.digest, digest(&prefix.canonical_cbor));
         let original = prefix.digest;
+        assert_eq!(
+            hex(&original),
+            "9ed744bd206599927dc05e44d83e8b5ff45ef706097208560ead940f80dffcf0",
+            "allocation-free ordering must preserve transparent canonical bytes"
+        );
+        prefix.members.reverse();
+        prefix.graph.shielded_inputs.reverse();
+        prefix.graph.transparent_inputs.reverse();
+        prefix.graph.shielded_outputs.reverse();
+        prefix.graph.transparent_outputs.reverse();
+        assert_eq!(reencode_digest(&prefix), original, "canonical ordering");
         prefix.graph.transparent_inputs[0].fact.prevout_txid[0] ^= 1;
         assert_ne!(reencode_digest(&prefix), original);
         prefix.graph.transparent_inputs[0].fact.prevout_txid[0] ^= 1;
