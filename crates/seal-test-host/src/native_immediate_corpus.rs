@@ -663,7 +663,7 @@ fn prove_and_extract_case(case: NativeImmediateCase) -> Result<[u8; 32]> {
     verify_and_finalize_case_response(case, case.response_bytes())
 }
 
-fn post_nu6_3_proving_key() -> &'static orchard::circuit::ProvingKey {
+pub(crate) fn post_nu6_3_proving_key() -> &'static orchard::circuit::ProvingKey {
     static KEY: OnceLock<orchard::circuit::ProvingKey> = OnceLock::new();
     KEY.get_or_init(|| {
         orchard::circuit::ProvingKey::build(orchard::circuit::OrchardCircuitVersion::PostNu6_3)
