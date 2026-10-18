@@ -7,10 +7,6 @@
     },
     {
       "actions": 0,
-      "pool": "sapling"
-    },
-    {
-      "actions": 0,
       "pool": "orchard"
     },
     {
@@ -89,12 +85,6 @@
       "net_zat": 0,
       "output_zat": 0,
       "pool": "transparent"
-    },
-    {
-      "input_zat": 0,
-      "net_zat": 0,
-      "output_zat": 0,
-      "pool": "sapling"
     }
   ],
   "request_digest": "27d126596f56969271be0ac200d82fa5b8910f3b89f2c7109bccfef39e240ef7",
@@ -107,11 +97,11 @@
   ],
   "resource_usage": {
     "required_signatures": 1,
-    "review_cbor_bytes": 1780,
+    "review_cbor_bytes": 1772,
     "signer_pczt_bytes": 1346,
     "total_actions": 2
   },
-  "review_hash": "ccf5764685f6e747b9095243d41226f0a3e152773809363421e06c697fc4e38a",
+  "review_hash": "549d245dac3370bd90406d2ee5f1af5003953371dddc8911f90035a5348e5519",
   "schema_version": 2,
   "scope": {
     "kind": "single"
