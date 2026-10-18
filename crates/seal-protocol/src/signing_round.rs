@@ -107,6 +107,88 @@ impl SigningRoundRequestReassembler {
     }
 }
 
+/// Bounded transport progress for one closed-codec signing-round response.
+#[derive(Debug, PartialEq, Eq)]
+pub enum SigningRoundResponseReceiveStatus {
+    Pending {
+        unique_fragments: usize,
+        expected_fragments: u32,
+    },
+    Duplicate {
+        unique_fragments: usize,
+        expected_fragments: u32,
+    },
+    Complete(Box<SigningRoundResponse>),
+}
+
+/// Reassembles only closed-codec [`SigningRoundResponse`] values.
+///
+/// This shares the global transport's byte, fragment, attempt, duplicate and
+/// timeout limits without admitting the eleven-field envelope to
+/// [`crate::Message`]. Any error clears the pending session. Callers must pass
+/// nondecreasing elapsed time measured from one monotonic epoch for the
+/// lifetime of a pending session. The inherited guard rejects time before the
+/// first receive; it does not compare every callback with the prior callback.
+///
+/// Completion proves only canonical structural decoding. It does not verify
+/// signatures, PCZT facts, request or prefix bindings, or checkpoints. It also
+/// does not prove erasure of the inherited receive decoder, allocator, camera,
+/// or operating-system copies.
+pub struct SigningRoundResponseReassembler {
+    inner: BoundedUrReassembler,
+}
+
+impl Default for SigningRoundResponseReassembler {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SigningRoundResponseReassembler {
+    pub fn new() -> Self {
+        Self {
+            inner: BoundedUrReassembler::new(),
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.inner.reset();
+    }
+
+    /// Cancels the pending session and discards all accumulated state.
+    pub fn cancel(&mut self) {
+        self.reset();
+    }
+
+    pub fn receive(
+        &mut self,
+        fragment: &str,
+        now: Duration,
+    ) -> Result<SigningRoundResponseReceiveStatus, Error> {
+        self.inner
+            .receive(fragment, now, SigningRoundResponse::decode)
+            .map(|status| match status {
+                BoundedReceiveStatus::Incomplete {
+                    unique_fragments,
+                    expected_fragments,
+                } => SigningRoundResponseReceiveStatus::Pending {
+                    unique_fragments,
+                    expected_fragments,
+                },
+                BoundedReceiveStatus::Duplicate {
+                    unique_fragments,
+                    expected_fragments,
+                } => SigningRoundResponseReceiveStatus::Duplicate {
+                    unique_fragments,
+                    expected_fragments,
+                },
+                BoundedReceiveStatus::Complete(response) => {
+                    SigningRoundResponseReceiveStatus::Complete(Box::new(response))
+                }
+            })
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SigningRoundDigest([u8; 32]);
 
