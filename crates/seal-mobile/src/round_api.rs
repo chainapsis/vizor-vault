@@ -21,7 +21,7 @@ use seal_protocol::{
         SigningRoundRequestReassembler, SigningRoundRequestReceiveStatus,
     },
 };
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use zeroize::Zeroizing;
 
 #[cfg(test)]
@@ -36,9 +36,6 @@ struct SigningPauseState {
 static SIGNING_PAUSE: OnceLock<(Mutex<SigningPauseState>, std::sync::Condvar)> = OnceLock::new();
 
 #[cfg(test)]
-static ACK_PAUSE: OnceLock<(Mutex<SigningPauseState>, std::sync::Condvar)> = OnceLock::new();
-
-#[cfg(test)]
 static REDISPLAY_PAUSE: OnceLock<(Mutex<SigningPauseState>, std::sync::Condvar)> = OnceLock::new();
 
 #[cfg(test)]
@@ -50,8 +47,10 @@ static RETIREMENT_FINAL_FENCE_PAUSE: OnceLock<(Mutex<SigningPauseState>, std::sy
     OnceLock::new();
 
 #[cfg(test)]
-static ACK_RETIREMENT_DROP_PAUSE: OnceLock<(Mutex<SigningPauseState>, std::sync::Condvar)> =
-    OnceLock::new();
+static DELIVERY_LOSS_RETIREMENT_DROP_PAUSE: OnceLock<(
+    Mutex<SigningPauseState>,
+    std::sync::Condvar,
+)> = OnceLock::new();
 
 #[cfg(test)]
 static PUBLICATION_RETIREMENT_DROP_PAUSE: OnceLock<(Mutex<SigningPauseState>, std::sync::Condvar)> =
@@ -87,6 +86,30 @@ static LIFECYCLE_RETIREMENT_DROP_PAUSE: OnceLock<(Mutex<SigningPauseState>, std:
 
 #[cfg(test)]
 static INTAKE_RECEIVE_PAUSE: OnceLock<(Mutex<SigningPauseState>, std::sync::Condvar)> =
+    OnceLock::new();
+
+#[cfg(test)]
+static INTAKE_FRAME_REPLY_PAUSE: OnceLock<(Mutex<SigningPauseState>, std::sync::Condvar)> =
+    OnceLock::new();
+
+#[cfg(test)]
+static INTAKE_FRAME_FINAL_FENCE_PAUSE: OnceLock<(Mutex<SigningPauseState>, std::sync::Condvar)> =
+    OnceLock::new();
+
+#[cfg(test)]
+static STAGE_ROLLBACK_DRAIN_PAUSE: OnceLock<(Mutex<SigningPauseState>, std::sync::Condvar)> =
+    OnceLock::new();
+
+#[cfg(test)]
+static STAGE_DETACHED_PAYLOAD_DROP_PAUSE: OnceLock<(Mutex<SigningPauseState>, std::sync::Condvar)> =
+    OnceLock::new();
+
+#[cfg(test)]
+static REPLAY_FINAL_FENCE_PAUSE: OnceLock<(Mutex<SigningPauseState>, std::sync::Condvar)> =
+    OnceLock::new();
+
+#[cfg(test)]
+static REPLAY_BUDGET_FENCE_PAUSE: OnceLock<(Mutex<SigningPauseState>, std::sync::Condvar)> =
     OnceLock::new();
 
 #[cfg(test)]
@@ -132,22 +155,6 @@ impl Drop for WorkerPayloadProbe {
 fn pause_before_publication_for_test() {
     let (state, wake) = SIGNING_PAUSE
         .get_or_init(|| (Mutex::new(SigningPauseState::default()), Default::default()));
-    let mut state = state.lock().unwrap();
-    if !state.armed {
-        return;
-    }
-    state.reached = true;
-    wake.notify_all();
-    while !state.released {
-        state = wake.wait(state).unwrap();
-    }
-    *state = SigningPauseState::default();
-}
-
-#[cfg(test)]
-fn pause_before_acknowledgement_fence_for_test() {
-    let (state, wake) =
-        ACK_PAUSE.get_or_init(|| (Mutex::new(SigningPauseState::default()), Default::default()));
     let mut state = state.lock().unwrap();
     if !state.armed {
         return;
@@ -296,6 +303,16 @@ pub struct RoundScanStatus {
 pub struct RoundHiddenResult {
     pub hidden: RoundHiddenHandle,
     pub remaining_ms: u32,
+}
+
+pub struct RoundReplayResult {
+    pub response: RoundResponseHandle,
+    pub remaining_ms: u32,
+}
+
+pub enum RoundHiddenOutcome {
+    Reviewed(RoundBegin),
+    Replay(RoundReplayResult),
 }
 
 impl RoundBegin {
@@ -528,8 +545,32 @@ struct RoundOwnerBinding {
 
 pub(super) enum RoundSession {
     Intake(Box<RoundIntakeSession>),
+    Staging(Box<RoundStagingSession>),
     Active(ActiveRoundSession),
     Responded(RoundRespondedSession),
+}
+
+pub(super) struct RoundStagingSession {
+    predecessor: RoundRespondedSession,
+    phase: RoundStagePhase,
+}
+
+enum RoundStagePhase {
+    Intake(Box<RoundIntakePhase>),
+    Preparing(RoundPreparing),
+    Closing(RoundStageClosing),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct RoundStageClosing {
+    scan: [u8; HANDLE_BYTES],
+    request_retire: [u8; HANDLE_BYTES],
+    generation: u64,
+    predecessor_handle: [u8; HANDLE_BYTES],
+    predecessor_acknowledgement: [u8; HANDLE_BYTES],
+    predecessor_request_retire: [u8; HANDLE_BYTES],
+    predecessor_terminal_cancel: [u8; HANDLE_BYTES],
+    predecessor_deadline: Instant,
 }
 
 pub(super) struct RoundIntakeSession {
@@ -555,6 +596,47 @@ impl RoundIntakePhase {
     }
 }
 
+fn stage_phase_scan(phase: &RoundStagePhase) -> Option<[u8; HANDLE_BYTES]> {
+    match phase {
+        RoundStagePhase::Intake(phase) => Some(match phase.as_ref() {
+            RoundIntakePhase::Collecting(value) => value.context.scan,
+            RoundIntakePhase::Receiving(value) => value.scan,
+            RoundIntakePhase::AwaitingCameraStop(value)
+            | RoundIntakePhase::AwaitingHiddenAcknowledgement(value) => value.context.scan,
+        }),
+        RoundStagePhase::Preparing(value) => value.intake_scan,
+        RoundStagePhase::Closing(value) => Some(value.scan),
+    }
+}
+
+fn stage_phase_request_retire(phase: &RoundStagePhase) -> [u8; HANDLE_BYTES] {
+    match phase {
+        RoundStagePhase::Intake(phase) => match phase.as_ref() {
+            RoundIntakePhase::Collecting(value) => value.context.request_retire,
+            RoundIntakePhase::Receiving(value) => value.request_retire,
+            RoundIntakePhase::AwaitingCameraStop(value)
+            | RoundIntakePhase::AwaitingHiddenAcknowledgement(value) => {
+                value.context.request_retire
+            }
+        },
+        RoundStagePhase::Preparing(value) => value.request_retire,
+        RoundStagePhase::Closing(value) => value.request_retire,
+    }
+}
+
+fn stage_phase_deadline(phase: &RoundStagePhase) -> Instant {
+    match phase {
+        RoundStagePhase::Intake(phase) => match phase.as_ref() {
+            RoundIntakePhase::Collecting(value) => value.context.deadline,
+            RoundIntakePhase::Receiving(value) => value.deadline,
+            RoundIntakePhase::AwaitingCameraStop(value)
+            | RoundIntakePhase::AwaitingHiddenAcknowledgement(value) => value.context.deadline,
+        },
+        RoundStagePhase::Preparing(value) => value.deadline,
+        RoundStagePhase::Closing(value) => value.predecessor_deadline,
+    }
+}
+
 struct RoundIntakeContext {
     scan: [u8; HANDLE_BYTES],
     request_retire: [u8; HANDLE_BYTES],
@@ -568,6 +650,113 @@ struct RoundIntakeContext {
     policy: SpendPolicyV2,
     limits: NativeSigningRoundLimits,
     progress: RoundScanProgress,
+}
+
+struct RoundFramePredecessorAnchor {
+    published: Weak<AcceptedLogicalPrefix>,
+    response: Weak<RoundResponsePayload>,
+    handle: [u8; HANDLE_BYTES],
+    request_retire: [u8; HANDLE_BYTES],
+    terminal_cancel: [u8; HANDLE_BYTES],
+    acknowledgement: [u8; HANDLE_BYTES],
+    deadline: Instant,
+    generation: u64,
+    binding: RoundOwnerBinding,
+}
+
+impl RoundFramePredecessorAnchor {
+    fn new(predecessor: &RoundRespondedSession) -> Self {
+        Self {
+            published: Arc::downgrade(&predecessor.published),
+            response: Arc::downgrade(&predecessor.value.response),
+            handle: predecessor.value.handle,
+            request_retire: predecessor.value.request_retire,
+            terminal_cancel: predecessor.value.terminal_cancel,
+            acknowledgement: predecessor.value.acknowledgement,
+            deadline: predecessor.value.deadline,
+            generation: predecessor.value.generation,
+            binding: predecessor.value.binding,
+        }
+    }
+
+    fn matches(&self, predecessor: &RoundRespondedSession) -> bool {
+        self.published
+            .ptr_eq(&Arc::downgrade(&predecessor.published))
+            && self
+                .response
+                .ptr_eq(&Arc::downgrade(&predecessor.value.response))
+            && self.handle == predecessor.value.handle
+            && self.request_retire == predecessor.value.request_retire
+            && self.terminal_cancel == predecessor.value.terminal_cancel
+            && self.acknowledgement == predecessor.value.acknowledgement
+            && self.deadline == predecessor.value.deadline
+            && self.generation == predecessor.value.generation
+            && self.binding == predecessor.value.binding
+    }
+}
+
+struct RoundFramePublicationAnchor {
+    scan: [u8; HANDLE_BYTES],
+    request_retire: [u8; HANDLE_BYTES],
+    terminal_cancel: [u8; HANDLE_BYTES],
+    deadline: Instant,
+    generation: u64,
+    origin: viewing_api::SelectedOrigin,
+    identity: Weak<VaultProcessViewingIdentity>,
+    predecessor: Option<RoundFramePredecessorAnchor>,
+}
+
+impl RoundFramePublicationAnchor {
+    fn new(context: &RoundIntakeContext, predecessor: Option<&RoundRespondedSession>) -> Self {
+        Self {
+            scan: context.scan,
+            request_retire: context.request_retire,
+            terminal_cancel: context.terminal_cancel,
+            deadline: context.deadline,
+            generation: context.generation,
+            origin: context.origin,
+            identity: Arc::downgrade(&context.identity),
+            predecessor: predecessor.map(RoundFramePredecessorAnchor::new),
+        }
+    }
+
+    fn matches_context(
+        &self,
+        viewing: &viewing_api::ViewingOwner,
+        context: &RoundIntakeContext,
+    ) -> bool {
+        self.scan == context.scan
+            && self.request_retire == context.request_retire
+            && self.terminal_cancel == context.terminal_cancel
+            && self.deadline == context.deadline
+            && self.generation == context.generation
+            && self.origin == context.origin
+            && self.identity.ptr_eq(&Arc::downgrade(&context.identity))
+            && context.is_current(viewing)
+    }
+
+    fn matches_session(&self, viewing: &viewing_api::ViewingOwner, session: &SessionOwner) -> bool {
+        let SessionState::Round(round) = &session.state else {
+            return false;
+        };
+        let (phase, predecessor) = match round.as_ref() {
+            RoundSession::Intake(intake) => (&intake.phase, None),
+            RoundSession::Staging(staging) => match &staging.phase {
+                RoundStagePhase::Intake(phase) => (phase.as_ref(), Some(&staging.predecessor)),
+                RoundStagePhase::Preparing(_) | RoundStagePhase::Closing(_) => return false,
+            },
+            _ => return false,
+        };
+        let Some(context) = phase.retained_context() else {
+            return false;
+        };
+        self.matches_context(viewing, context)
+            && match (&self.predecessor, predecessor) {
+                (None, None) => true,
+                (Some(expected), Some(current)) => expected.matches(current),
+                _ => false,
+            }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -612,6 +801,15 @@ struct RoundIntakeDecoded {
     context: RoundIntakeContext,
     request: SigningRoundRequest,
     request_identity: RoundRequestIdentity,
+    classification: RoundRequestClassification,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RoundRequestClassification {
+    Ordinary,
+    Replay,
+    Successor,
+    Replacement,
 }
 
 pub(super) struct ActiveRoundSession {
@@ -907,6 +1105,57 @@ fn not_expired(value: Instant) -> Result<(), SealNativeStatus> {
 }
 
 fn expire_round_if_needed() -> Result<bool, SealNativeStatus> {
+    let staged_expiry = {
+        let mut viewing = viewing_api::owner()
+            .lock()
+            .map_err(|_| SealNativeStatus::Internal)?;
+        let mut session = OWNER
+            .get_or_init(|| Mutex::new(SessionOwner::default()))
+            .lock()
+            .map_err(|_| SealNativeStatus::Internal)?;
+        let stage_action = match &session.state {
+            SessionState::Round(round) => match round.as_ref() {
+                RoundSession::Staging(staging) => {
+                    let replacement =
+                        accepted_owner_replaced(&viewing, &staging.predecessor.published);
+                    let now = Instant::now();
+                    let predecessor_expired = staging.predecessor.value.deadline <= now;
+                    match &staging.phase {
+                        RoundStagePhase::Closing(expected)
+                            if replacement && predecessor_expired =>
+                        {
+                            Some((None, Some(*expected)))
+                        }
+                        phase
+                            if (replacement
+                                && (predecessor_expired || stage_phase_deadline(phase) <= now))
+                                || (!replacement
+                                    && !predecessor_expired
+                                    && stage_phase_deadline(phase) <= now) =>
+                        {
+                            stage_phase_scan(phase).map(|scan| (Some(scan), None))
+                        }
+                        _ => None,
+                    }
+                }
+                _ => None,
+            },
+            _ => None,
+        };
+        match stage_action {
+            Some((Some(scan), None)) => Some(begin_stage_rollback_locked(
+                &mut viewing,
+                &mut session,
+                scan,
+            )?),
+            Some((None, Some(expected))) => Some(StageRollbackCleanup::Finalizer { expected }),
+            _ => None,
+        }
+    };
+    if let Some(cleanup) = staged_expiry {
+        finish_stage_cleanup(cleanup);
+        return Ok(true);
+    }
     let (retirement, expected) = {
         let mut viewing = viewing_api::owner()
             .lock()
@@ -1059,6 +1308,552 @@ impl Drop for ExactPhaseGuard {
     }
 }
 
+enum StageRollbackCleanup {
+    Stage {
+        payload: Box<CountedStageRollbackPayload>,
+        expected: RoundStageClosing,
+    },
+    Finalizer {
+        expected: RoundStageClosing,
+    },
+    DetachedReplacement(CountedDetachedStaging),
+    Retirement {
+        retirement: Box<RoundRetirement>,
+        expected: ClosingRoundIdentity,
+    },
+}
+
+struct CountedStageRollbackPayload {
+    detached: Option<RoundStagePhase>,
+    probe: Option<WorkerPayloadProbe>,
+    claim: Option<RoundWorkerClaim>,
+}
+
+impl CountedStageRollbackPayload {
+    fn new(detached: RoundStagePhase, claim: RoundWorkerClaim) -> Self {
+        Self {
+            detached: Some(detached),
+            probe: Some(WorkerPayloadProbe::new()),
+            claim: Some(claim),
+        }
+    }
+}
+
+impl Drop for CountedStageRollbackPayload {
+    fn drop(&mut self) {
+        drop(self.detached.take());
+        drop(self.probe.take());
+        drop(self.claim.take());
+    }
+}
+
+fn begin_stage_rollback_locked(
+    viewing: &mut viewing_api::ViewingOwner,
+    session: &mut SessionOwner,
+    expected_scan: [u8; HANDLE_BYTES],
+) -> Result<StageRollbackCleanup, SealNativeStatus> {
+    let SessionState::Round(round) = &session.state else {
+        return Err(SealNativeStatus::InvalidHandle);
+    };
+    let RoundSession::Staging(staging) = round.as_ref() else {
+        return Err(SealNativeStatus::InvalidHandle);
+    };
+    if stage_phase_scan(&staging.phase) != Some(expected_scan) {
+        return Err(SealNativeStatus::InvalidHandle);
+    }
+    if matches!(staging.phase, RoundStagePhase::Closing(_)) {
+        return Err(SealNativeStatus::Pending);
+    }
+    if viewing.round_worker_fault {
+        return Err(SealNativeStatus::Internal);
+    }
+    let accepted_current = viewing.accepted_round.as_ref().is_some_and(|accepted| {
+        accepted.is_current(viewing)
+            && accepted.request_retire == staging.predecessor.value.request_retire
+            && accepted.terminal_cancel == staging.predecessor.value.terminal_cancel
+            && Arc::ptr_eq(&accepted.accepted, &staging.predecessor.published)
+    });
+    if accepted_owner_replaced(viewing, &staging.predecessor.published) {
+        let cleanup_identity =
+            viewing_api::selected_identity(viewing).ok_or(SealNativeStatus::ViewingUnavailable)?;
+        let cleanup_claim = arm_worker(viewing, cleanup_identity, None)?;
+        let staging = detach_exact_staging_session(session);
+        return Ok(StageRollbackCleanup::DetachedReplacement(
+            CountedDetachedStaging::new(staging, cleanup_claim),
+        ));
+    }
+    if !accepted_current || staging.predecessor.value.deadline <= Instant::now() {
+        let retirement =
+            retire_for_lifecycle(viewing, session)?.ok_or(SealNativeStatus::Internal)?;
+        let expected = viewing
+            .closing_round
+            .as_ref()
+            .map(ClosingRoundIdentity::from)
+            .ok_or(SealNativeStatus::Internal)?;
+        return Ok(StageRollbackCleanup::Retirement {
+            retirement: Box::new(retirement),
+            expected,
+        });
+    }
+    let cleanup_identity =
+        viewing_api::selected_identity(viewing).ok_or(SealNativeStatus::ViewingUnavailable)?;
+    let cleanup_claim = arm_worker(viewing, cleanup_identity, None)?;
+    let state = std::mem::replace(&mut session.state, SessionState::Idle);
+    let SessionState::Round(round) = state else {
+        unreachable!("validated staged round")
+    };
+    let RoundSession::Staging(staging) = *round else {
+        unreachable!("validated staged round")
+    };
+    let RoundStagingSession { predecessor, phase } = *staging;
+    let expected = RoundStageClosing {
+        scan: expected_scan,
+        request_retire: stage_phase_request_retire(&phase),
+        generation: predecessor.value.generation,
+        predecessor_handle: predecessor.value.handle,
+        predecessor_acknowledgement: predecessor.value.acknowledgement,
+        predecessor_request_retire: predecessor.value.request_retire,
+        predecessor_terminal_cancel: predecessor.value.terminal_cancel,
+        predecessor_deadline: predecessor.value.deadline,
+    };
+    session.state = SessionState::Round(Box::new(RoundSession::Staging(Box::new(
+        RoundStagingSession {
+            predecessor,
+            phase: RoundStagePhase::Closing(expected),
+        },
+    ))));
+    Ok(StageRollbackCleanup::Stage {
+        payload: Box::new(CountedStageRollbackPayload::new(phase, cleanup_claim)),
+        expected,
+    })
+}
+
+struct CountedDetachedStaging {
+    staging: Option<Box<RoundStagingSession>>,
+    probe: Option<WorkerPayloadProbe>,
+    claim: Option<RoundWorkerClaim>,
+}
+
+impl CountedDetachedStaging {
+    fn new(staging: Box<RoundStagingSession>, claim: RoundWorkerClaim) -> Self {
+        Self {
+            staging: Some(staging),
+            probe: Some(WorkerPayloadProbe::new()),
+            claim: Some(claim),
+        }
+    }
+}
+
+impl Drop for CountedDetachedStaging {
+    fn drop(&mut self) {
+        drop(self.staging.take());
+        drop(self.probe.take());
+        drop(self.claim.take());
+    }
+}
+
+enum StageRollbackFinish {
+    Restored,
+    Pending,
+    DetachedReplacement(CountedDetachedStaging),
+}
+
+fn accepted_owner_replaced(
+    viewing: &viewing_api::ViewingOwner,
+    published: &Arc<AcceptedLogicalPrefix>,
+) -> bool {
+    viewing.closing_round.is_none()
+        && viewing
+            .accepted_round
+            .as_ref()
+            .is_some_and(|accepted| !Arc::ptr_eq(&accepted.accepted, published))
+}
+
+fn finish_stage_rollback(
+    expected: RoundStageClosing,
+) -> Result<StageRollbackFinish, SealNativeStatus> {
+    let mut viewing = viewing_api::owner()
+        .lock()
+        .map_err(|_| SealNativeStatus::Internal)?;
+    if viewing.round_worker_fault {
+        return Err(SealNativeStatus::Internal);
+    }
+    if viewing.round_worker_claims != 0 {
+        return Ok(StageRollbackFinish::Pending);
+    }
+    let mut session = OWNER
+        .get_or_init(|| Mutex::new(SessionOwner::default()))
+        .lock()
+        .map_err(|_| SealNativeStatus::Internal)?;
+    let SessionState::Round(round) = &session.state else {
+        return Ok(StageRollbackFinish::Pending);
+    };
+    let RoundSession::Staging(staging) = round.as_ref() else {
+        return Ok(StageRollbackFinish::Pending);
+    };
+    if !matches!(&staging.phase, RoundStagePhase::Closing(current) if *current == expected)
+        || staging.predecessor.value.handle != expected.predecessor_handle
+        || staging.predecessor.value.acknowledgement != expected.predecessor_acknowledgement
+        || staging.predecessor.value.request_retire != expected.predecessor_request_retire
+        || staging.predecessor.value.terminal_cancel != expected.predecessor_terminal_cancel
+        || staging.predecessor.value.deadline != expected.predecessor_deadline
+        || staging.predecessor.value.generation != expected.generation
+    {
+        return Ok(StageRollbackFinish::Pending);
+    }
+    if accepted_owner_replaced(&viewing, &staging.predecessor.published) {
+        let cleanup_identity =
+            viewing_api::selected_identity(&viewing).ok_or(SealNativeStatus::ViewingUnavailable)?;
+        let cleanup_claim = arm_worker(&mut viewing, cleanup_identity, None)?;
+        let staging = detach_exact_staging_session(&mut session);
+        return Ok(StageRollbackFinish::DetachedReplacement(
+            CountedDetachedStaging::new(staging, cleanup_claim),
+        ));
+    }
+    let current = viewing.accepted_round.as_ref().is_some_and(|accepted| {
+        accepted.is_current(&viewing)
+            && accepted.request_retire == staging.predecessor.value.request_retire
+            && accepted.terminal_cancel == staging.predecessor.value.terminal_cancel
+            && Arc::ptr_eq(&accepted.accepted, &staging.predecessor.published)
+    });
+    if !current || staging.predecessor.value.deadline <= Instant::now() {
+        let retirement = retire_for_lifecycle(&mut viewing, &mut session)?;
+        let marker = viewing
+            .closing_round
+            .as_ref()
+            .map(ClosingRoundIdentity::from)
+            .ok_or(SealNativeStatus::Internal)?;
+        drop(session);
+        drop(viewing);
+        drop(retirement);
+        let mut viewing = viewing_api::owner()
+            .lock()
+            .map_err(|_| SealNativeStatus::Internal)?;
+        let _ = finish_exact_retirement(&mut viewing, marker)?;
+        return Ok(StageRollbackFinish::Pending);
+    }
+    let state = std::mem::replace(&mut session.state, SessionState::Idle);
+    let SessionState::Round(round) = state else {
+        unreachable!()
+    };
+    let RoundSession::Staging(staging) = *round else {
+        unreachable!()
+    };
+    session.state = SessionState::Round(Box::new(RoundSession::Responded(staging.predecessor)));
+    Ok(StageRollbackFinish::Restored)
+}
+
+fn finish_stage_escalation(expected: RoundStageClosing) -> Result<bool, SealNativeStatus> {
+    let mut viewing = viewing_api::owner()
+        .lock()
+        .map_err(|_| SealNativeStatus::Internal)?;
+    let Some(current) = viewing.closing_round.as_ref() else {
+        return Ok(false);
+    };
+    if current.generation != expected.generation
+        || current.request_retire != expected.request_retire
+        || current.terminal_cancel != expected.predecessor_terminal_cancel
+    {
+        return Ok(false);
+    }
+    let exact = ClosingRoundIdentity::from(current);
+    finish_exact_retirement(&mut viewing, exact)
+}
+
+fn finalize_stage_cleanup(expected: RoundStageClosing) -> Result<bool, SealNativeStatus> {
+    match finish_stage_rollback(expected)? {
+        StageRollbackFinish::Restored => Ok(true),
+        StageRollbackFinish::DetachedReplacement(detached) => {
+            drop(detached);
+            Ok(false)
+        }
+        StageRollbackFinish::Pending => {
+            let _ = finish_stage_escalation(expected)?;
+            Ok(false)
+        }
+    }
+}
+
+fn finish_stage_cleanup(cleanup: StageRollbackCleanup) {
+    match cleanup {
+        StageRollbackCleanup::Stage { payload, expected } => {
+            drop(payload);
+            let _ = finalize_stage_cleanup(expected);
+        }
+        StageRollbackCleanup::Finalizer { expected } => {
+            let _ = finalize_stage_cleanup(expected);
+        }
+        StageRollbackCleanup::DetachedReplacement(staging) => drop(staging),
+        StageRollbackCleanup::Retirement {
+            retirement,
+            expected,
+        } => {
+            drop(retirement);
+            if let Ok(mut viewing) = viewing_api::owner().lock() {
+                let _ = finish_exact_retirement(&mut viewing, expected);
+            }
+        }
+    }
+}
+
+struct ExactStageGuard {
+    scan: [u8; HANDLE_BYTES],
+    handle: [u8; HANDLE_BYTES],
+    request: RoundRequestIdentity,
+    request_retire: [u8; HANDLE_BYTES],
+    terminal_cancel: [u8; HANDLE_BYTES],
+    opened_at: Instant,
+    deadline: Instant,
+    generation: u64,
+    predecessor_handle: [u8; HANDLE_BYTES],
+    predecessor_acknowledgement: [u8; HANDLE_BYTES],
+    predecessor_request_retire: [u8; HANDLE_BYTES],
+    predecessor_terminal_cancel: [u8; HANDLE_BYTES],
+    predecessor_deadline: Instant,
+    predecessor_generation: u64,
+    predecessor_published: Option<Arc<AcceptedLogicalPrefix>>,
+    predecessor_response: Option<Arc<RoundResponsePayload>>,
+    selected_identity: Option<Arc<VaultProcessViewingIdentity>>,
+    origin: viewing_api::SelectedOrigin,
+    claim: Option<RoundWorkerClaim>,
+    armed: bool,
+}
+
+enum ExactStageGuardCleanup {
+    Shared(Box<StageRollbackCleanup>),
+    DetachedStaleStage(Box<RoundStagingSession>),
+}
+
+fn detach_exact_staging_session(session: &mut SessionOwner) -> Box<RoundStagingSession> {
+    let state = std::mem::replace(&mut session.state, SessionState::Idle);
+    let SessionState::Round(round) = state else {
+        unreachable!("validated staged round")
+    };
+    let RoundSession::Staging(staging) = *round else {
+        unreachable!("validated staged round")
+    };
+    staging
+}
+
+impl ExactStageGuard {
+    fn new(
+        scan: [u8; HANDLE_BYTES],
+        handle: [u8; HANDLE_BYTES],
+        claim: RoundWorkerClaim,
+    ) -> Result<Self, SealNativeStatus> {
+        let viewing = viewing_api::owner()
+            .lock()
+            .map_err(|_| SealNativeStatus::Internal)?;
+        let session = OWNER
+            .get_or_init(|| Mutex::new(SessionOwner::default()))
+            .lock()
+            .map_err(|_| SealNativeStatus::Internal)?;
+        let SessionState::Round(round) = &session.state else {
+            return Err(SealNativeStatus::ViewingStale);
+        };
+        let RoundSession::Staging(staging) = round.as_ref() else {
+            return Err(SealNativeStatus::ViewingStale);
+        };
+        let RoundStagePhase::Preparing(preparing) = &staging.phase else {
+            return Err(SealNativeStatus::ViewingStale);
+        };
+        if preparing.handle != handle || preparing.intake_scan != Some(scan) {
+            return Err(SealNativeStatus::ViewingStale);
+        }
+        let accepted = viewing
+            .accepted_round
+            .as_ref()
+            .ok_or(SealNativeStatus::ViewingStale)?;
+        let selected_identity = accepted
+            .selected_identity
+            .as_ref()
+            .ok_or(SealNativeStatus::ViewingStale)?;
+        Ok(Self {
+            scan,
+            handle,
+            request: preparing.request,
+            request_retire: preparing.request_retire,
+            terminal_cancel: preparing.terminal_cancel,
+            opened_at: preparing.opened_at,
+            deadline: preparing.deadline,
+            generation: preparing.generation,
+            predecessor_handle: staging.predecessor.value.handle,
+            predecessor_acknowledgement: staging.predecessor.value.acknowledgement,
+            predecessor_request_retire: staging.predecessor.value.request_retire,
+            predecessor_terminal_cancel: staging.predecessor.value.terminal_cancel,
+            predecessor_deadline: staging.predecessor.value.deadline,
+            predecessor_generation: staging.predecessor.value.generation,
+            predecessor_published: Some(Arc::clone(&staging.predecessor.published)),
+            predecessor_response: Some(Arc::clone(&staging.predecessor.value.response)),
+            selected_identity: Some(Arc::clone(selected_identity)),
+            origin: accepted.origin,
+            claim: Some(claim),
+            armed: true,
+        })
+    }
+
+    fn claim(&self) -> &RoundWorkerClaim {
+        self.claim.as_ref().expect("stage guard retains claim")
+    }
+
+    fn disarm(mut self) -> RoundWorkerClaim {
+        self.armed = false;
+        drop(self.predecessor_published.take());
+        drop(self.predecessor_response.take());
+        drop(self.selected_identity.take());
+        self.claim.take().expect("stage guard retains claim")
+    }
+}
+
+impl Drop for ExactStageGuard {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        let cleanup = (|| {
+            let mut viewing = viewing_api::owner().lock().ok()?;
+            let mut session = OWNER
+                .get_or_init(|| Mutex::new(SessionOwner::default()))
+                .lock()
+                .ok()?;
+            let SessionState::Round(round) = &session.state else {
+                return None;
+            };
+            let RoundSession::Staging(staging) = round.as_ref() else {
+                return None;
+            };
+            let exact_preparing = matches!(&staging.phase, RoundStagePhase::Preparing(preparing)
+                if preparing.handle == self.handle
+                    && preparing.intake_scan == Some(self.scan)
+                    && preparing.request == self.request
+                    && preparing.request_retire == self.request_retire
+                    && preparing.terminal_cancel == self.terminal_cancel
+                    && preparing.opened_at == self.opened_at
+                    && preparing.deadline == self.deadline
+                    && preparing.generation == self.generation);
+            let exact_closing = matches!(&staging.phase, RoundStagePhase::Closing(closing)
+                if closing.scan == self.scan
+                    && closing.request_retire == self.request_retire
+                    && closing.predecessor_handle == self.predecessor_handle
+                    && closing.predecessor_acknowledgement == self.predecessor_acknowledgement);
+            if (!exact_preparing && !exact_closing)
+                || staging.predecessor.value.handle != self.predecessor_handle
+                || staging.predecessor.value.acknowledgement != self.predecessor_acknowledgement
+                || staging.predecessor.value.request_retire != self.predecessor_request_retire
+                || staging.predecessor.value.terminal_cancel != self.predecessor_terminal_cancel
+                || staging.predecessor.value.deadline != self.predecessor_deadline
+                || staging.predecessor.value.generation != self.predecessor_generation
+                || !self
+                    .predecessor_published
+                    .as_ref()
+                    .is_some_and(|published| Arc::ptr_eq(&staging.predecessor.published, published))
+                || !Arc::ptr_eq(
+                    &staging.predecessor.value.response,
+                    self.predecessor_response.as_ref()?,
+                )
+            {
+                return None;
+            }
+            let selected = viewing_api::selected_identity(&viewing);
+            let origin = viewing_api::selected_origin(&viewing);
+            let accepted_owner_replaced = self
+                .predecessor_published
+                .as_ref()
+                .is_some_and(|published| accepted_owner_replaced(&viewing, published));
+            if accepted_owner_replaced {
+                return Some(ExactStageGuardCleanup::DetachedStaleStage(
+                    detach_exact_staging_session(&mut session),
+                ));
+            }
+            let current = viewing.closing_round.is_none()
+                && self.generation == viewing.generation
+                && staging.predecessor.value.generation == viewing.generation
+                && viewing.accepted_round.as_ref().is_some_and(|accepted| {
+                    accepted.generation == viewing.generation
+                        && accepted.origin == self.origin
+                        && Some(accepted.origin) == origin
+                        && accepted.request_retire == staging.predecessor.value.request_retire
+                        && accepted.terminal_cancel == staging.predecessor.value.terminal_cancel
+                        && Arc::ptr_eq(&accepted.accepted, &staging.predecessor.published)
+                        && accepted.selected_identity.as_ref().is_some_and(|identity| {
+                            self.selected_identity
+                                .as_ref()
+                                .is_some_and(|expected| Arc::ptr_eq(identity, expected))
+                                && selected
+                                    .as_ref()
+                                    .is_some_and(|selected| Arc::ptr_eq(selected, identity))
+                        })
+                });
+            if !current || staging.predecessor.value.deadline <= Instant::now() {
+                let retirement = retire_for_lifecycle(&mut viewing, &mut session)
+                    .ok()
+                    .flatten()?;
+                let expected = viewing
+                    .closing_round
+                    .as_ref()
+                    .map(ClosingRoundIdentity::from)?;
+                return Some(ExactStageGuardCleanup::Shared(Box::new(
+                    StageRollbackCleanup::Retirement {
+                        retirement: Box::new(retirement),
+                        expected,
+                    },
+                )));
+            }
+            if exact_closing {
+                let RoundStagePhase::Closing(expected) = staging.phase else {
+                    unreachable!()
+                };
+                return Some(ExactStageGuardCleanup::Shared(Box::new(
+                    StageRollbackCleanup::Finalizer { expected },
+                )));
+            }
+            begin_stage_rollback_locked(&mut viewing, &mut session, self.scan)
+                .ok()
+                .map(Box::new)
+                .map(ExactStageGuardCleanup::Shared)
+        })();
+        let (stage_expected, retirement_expected) = match cleanup {
+            Some(ExactStageGuardCleanup::Shared(cleanup)) => match *cleanup {
+                StageRollbackCleanup::Stage { payload, expected } => {
+                    drop(payload);
+                    (Some(expected), None)
+                }
+                StageRollbackCleanup::Finalizer { expected } => (Some(expected), None),
+                StageRollbackCleanup::DetachedReplacement(staging) => {
+                    drop(staging);
+                    (None, None)
+                }
+                StageRollbackCleanup::Retirement {
+                    retirement,
+                    expected,
+                } => {
+                    drop(retirement);
+                    (None, Some(expected))
+                }
+            },
+            Some(ExactStageGuardCleanup::DetachedStaleStage(staging)) => {
+                drop(staging);
+                (None, None)
+            }
+            None => (None, None),
+        };
+        drop(self.predecessor_published.take());
+        drop(self.predecessor_response.take());
+        drop(self.selected_identity.take());
+        #[cfg(test)]
+        pause_cleanup_once_for_test(&STAGE_ROLLBACK_DRAIN_PAUSE);
+        drop(self.claim.take());
+        if let Some(expected) = stage_expected {
+            let _ = finalize_stage_cleanup(expected);
+        }
+        if let Some(expected) = retirement_expected
+            && let Ok(mut viewing) = viewing_api::owner().lock()
+        {
+            let _ = finish_exact_retirement(&mut viewing, expected);
+        }
+    }
+}
+
 enum PrepareMode {
     RoundZero,
     Continuation,
@@ -1075,7 +1870,11 @@ impl ActiveLineage {
     fn is_current(&self, viewing: &viewing_api::ViewingOwner) -> bool {
         match self {
             Self::RoundZero => {
-                viewing.accepted_round.is_none()
+                (viewing.accepted_round.is_none()
+                    || viewing.accepted_round.as_ref().is_some_and(|accepted| {
+                        accepted.delivery == RoundDeliveryState::AwaitingExplicitAcknowledgement
+                            && accepted.is_current(viewing)
+                    }))
                     && viewing.closing_round.is_none()
                     && !viewing_api::selection_mutation_pending(viewing)
             }
@@ -1089,7 +1888,11 @@ impl ActiveLineage {
                     && viewing.accepted_round.as_ref().is_some_and(|current| {
                         current.generation == anchor.generation
                             && current.origin == anchor.origin
-                            && current.delivery == RoundDeliveryState::ContinuationEligible
+                            && matches!(
+                                current.delivery,
+                                RoundDeliveryState::ContinuationEligible
+                                    | RoundDeliveryState::AwaitingExplicitAcknowledgement
+                            )
                             && current.terminal_cancel == anchor.terminal_cancel
                             && Arc::ptr_eq(&current.accepted, &anchor.accepted)
                             && current.selected_identity.as_ref().is_some_and(|identity| {
@@ -1147,6 +1950,46 @@ impl RoundIntakeContext {
     }
 }
 
+fn classify_staged_request(
+    predecessor: &RoundRespondedSession,
+    request: RoundRequestIdentity,
+) -> Result<RoundRequestClassification, SealNativeStatus> {
+    let prior = predecessor.value.binding.request;
+    if request == prior {
+        return Ok(RoundRequestClassification::Replay);
+    }
+    if predecessor.value.binding.final_round {
+        if request.operation_id == prior.operation_id
+            || request.network != prior.network
+            || request.account_commitment != prior.account_commitment
+            || request.round_index != 0
+            || request.expected_prefix.is_some()
+            || request.first_ordinal != 0
+        {
+            return Err(SealNativeStatus::BindingMismatch);
+        }
+        return Ok(RoundRequestClassification::Replacement);
+    }
+    if request.operation_id != prior.operation_id
+        || request.network != prior.network
+        || request.account_commitment != prior.account_commitment
+        || request.manifest_digest != prior.manifest_digest
+        || request.expected_prefix
+            != Some(AcceptedPrefixDigest::new(
+                predecessor.published.prefix.digest(),
+            ))
+        || request.round_index
+            != prior
+                .round_index
+                .checked_add(1)
+                .ok_or(SealNativeStatus::ResourceLimit)?
+        || request.first_ordinal != prior.end_ordinal
+    {
+        return Err(SealNativeStatus::BindingMismatch);
+    }
+    Ok(RoundRequestClassification::Successor)
+}
+
 fn remaining_ms(deadline: Instant) -> u32 {
     u32::try_from(
         deadline
@@ -1186,6 +2029,13 @@ fn map_intake_transport(error: seal_protocol::Error) -> SealNativeStatus {
 
 struct IntakeReceiveWorker {
     scan: [u8; HANDLE_BYTES],
+    request_retire: [u8; HANDLE_BYTES],
+    terminal_cancel: [u8; HANDLE_BYTES],
+    deadline: Instant,
+    generation: u64,
+    origin: viewing_api::SelectedOrigin,
+    preserves_eligible_prior: bool,
+    progress: RoundScanProgress,
     context: Option<RoundIntakeContext>,
     reassembler: Option<SigningRoundRequestReassembler>,
     probe: Option<WorkerPayloadProbe>,
@@ -1202,6 +2052,13 @@ impl IntakeReceiveWorker {
         let scan = context.scan;
         Self {
             scan,
+            request_retire: context.request_retire,
+            terminal_cancel: context.terminal_cancel,
+            deadline: context.deadline,
+            generation: context.generation,
+            origin: context.origin,
+            preserves_eligible_prior: matches!(&context.lineage, ActiveLineage::Continuation(_)),
+            progress: context.progress,
             context: Some(context),
             reassembler: Some(reassembler),
             probe: Some(WorkerPayloadProbe::new()),
@@ -1239,16 +2096,70 @@ impl IntakeReceiveWorker {
 
     fn finish(mut self) {
         self.armed = false;
+        let closing = self.exact_closing();
         drop(self.context.take());
         drop(self.reassembler.take());
         drop(self.probe.take());
         drop(self.claim.take());
+        if let Some(expected) = closing {
+            let _ = finalize_stage_cleanup(expected);
+        }
+    }
+
+    fn matches_receiving(&self, receiving: &RoundIntakeReceiving) -> bool {
+        self.scan == receiving.scan
+            && self.request_retire == receiving.request_retire
+            && self.terminal_cancel == receiving.terminal_cancel
+            && self.deadline == receiving.deadline
+            && self.generation == receiving.generation
+            && self.preserves_eligible_prior == receiving.preserves_eligible_prior
+            && self.progress == receiving.progress
+    }
+
+    fn matches_staged_predecessor(
+        &self,
+        predecessor: &RoundRespondedSession,
+        viewing: &viewing_api::ViewingOwner,
+    ) -> bool {
+        self.generation == predecessor.value.generation
+            && viewing.generation == self.generation
+            && viewing_api::selected_origin(viewing) == Some(self.origin)
+            && self.claim.as_ref().is_some_and(|claim| {
+                viewing_api::selected_identity(viewing)
+                    .is_some_and(|current| Arc::ptr_eq(&current, claim.identity()))
+            })
+            && if self.preserves_eligible_prior {
+                !predecessor.value.binding.final_round
+                    && self.terminal_cancel == predecessor.value.terminal_cancel
+            } else {
+                predecessor.value.binding.final_round
+            }
+    }
+
+    fn exact_closing(&self) -> Option<RoundStageClosing> {
+        let session = OWNER
+            .get_or_init(|| Mutex::new(SessionOwner::default()))
+            .lock()
+            .ok()?;
+        let SessionState::Round(round) = &session.state else {
+            return None;
+        };
+        let RoundSession::Staging(staging) = round.as_ref() else {
+            return None;
+        };
+        let RoundStagePhase::Closing(expected) = &staging.phase else {
+            return None;
+        };
+        (expected.scan == self.scan
+            && expected.request_retire == self.request_retire
+            && expected.generation == self.generation)
+            .then_some(*expected)
     }
 }
 
 impl Drop for IntakeReceiveWorker {
     fn drop(&mut self) {
-        let retirement = if self.armed {
+        let cleanup = if self.armed {
             (|| {
                 let mut viewing = viewing_api::owner().lock().ok()?;
                 let mut session = OWNER
@@ -1258,18 +2169,64 @@ impl Drop for IntakeReceiveWorker {
                 let SessionState::Round(round) = &session.state else {
                     return None;
                 };
-                let RoundSession::Intake(intake) = round.as_ref() else {
-                    return None;
-                };
-                let RoundIntakePhase::Receiving(receiving) = &intake.phase else {
-                    return None;
-                };
-                if receiving.scan != self.scan {
-                    return None;
+                match round.as_ref() {
+                    RoundSession::Staging(staging) => {
+                        if stage_phase_scan(&staging.phase) != Some(self.scan)
+                            || !self.matches_staged_predecessor(&staging.predecessor, &viewing)
+                        {
+                            return None;
+                        }
+                        match &staging.phase {
+                            RoundStagePhase::Closing(expected) => {
+                                if expected.scan != self.scan
+                                    || expected.request_retire != self.request_retire
+                                    || expected.generation != self.generation
+                                {
+                                    return None;
+                                }
+                                Some(StageRollbackCleanup::Finalizer {
+                                    expected: *expected,
+                                })
+                            }
+                            RoundStagePhase::Intake(phase) => match phase.as_ref() {
+                                RoundIntakePhase::Receiving(receiving)
+                                    if self.matches_receiving(receiving) =>
+                                {
+                                    begin_stage_rollback_locked(
+                                        &mut viewing,
+                                        &mut session,
+                                        self.scan,
+                                    )
+                                    .ok()
+                                }
+                                _ => None,
+                            },
+                            _ => None,
+                        }
+                    }
+                    RoundSession::Intake(intake) => {
+                        let RoundIntakePhase::Receiving(receiving) = &intake.phase else {
+                            return None;
+                        };
+                        if receiving.scan != self.scan || !self.matches_receiving(receiving) {
+                            return None;
+                        }
+                        retire_for_request_loss(&mut viewing, &mut session)
+                            .ok()
+                            .flatten()
+                            .and_then(|retirement| {
+                                let expected = viewing
+                                    .closing_round
+                                    .as_ref()
+                                    .map(ClosingRoundIdentity::from)?;
+                                Some(StageRollbackCleanup::Retirement {
+                                    retirement: Box::new(retirement),
+                                    expected,
+                                })
+                            })
+                    }
+                    _ => None,
                 }
-                retire_for_request_loss(&mut viewing, &mut session)
-                    .ok()
-                    .flatten()
             })()
         } else {
             None
@@ -1277,8 +2234,36 @@ impl Drop for IntakeReceiveWorker {
         drop(self.context.take());
         drop(self.reassembler.take());
         drop(self.probe.take());
+        let (stage_expected, retirement_expected) = match cleanup {
+            Some(StageRollbackCleanup::Stage { payload, expected }) => {
+                drop(payload);
+                (Some(expected), None)
+            }
+            Some(StageRollbackCleanup::Finalizer { expected }) => (Some(expected), None),
+            Some(StageRollbackCleanup::DetachedReplacement(staging)) => {
+                drop(staging);
+                (None, None)
+            }
+            Some(StageRollbackCleanup::Retirement {
+                retirement,
+                expected,
+            }) => {
+                drop(retirement);
+                (None, Some(expected))
+            }
+            None => (None, None),
+        };
+        #[cfg(test)]
+        pause_cleanup_once_for_test(&STAGE_ROLLBACK_DRAIN_PAUSE);
         drop(self.claim.take());
-        drop(retirement);
+        if let Some(expected) = stage_expected {
+            let _ = finalize_stage_cleanup(expected);
+        }
+        if let Some(expected) = retirement_expected
+            && let Ok(mut viewing) = viewing_api::owner().lock()
+        {
+            let _ = finish_exact_retirement(&mut viewing, expected);
+        }
     }
 }
 
@@ -1287,12 +2272,15 @@ pub fn scan_begin(
     policy: SpendPolicyV2,
     limits: NativeSigningRoundLimits,
 ) -> Result<RoundScanBegin, SealNativeStatus> {
+    if expire_round_if_needed()? {
+        return Err(SealNativeStatus::Expired);
+    }
     let scan = random_handle().map_err(|_| SealNativeStatus::Unavailable)?;
     let request_retire = random_handle().map_err(|_| SealNativeStatus::Unavailable)?;
     let fresh_terminal = random_handle().map_err(|_| SealNativeStatus::Unavailable)?;
     let opened_at = Instant::now();
     let expires_at = deadline(opened_at)?;
-    let viewing = viewing_api::owner()
+    let mut viewing = viewing_api::owner()
         .lock()
         .map_err(|_| SealNativeStatus::Internal)?;
     if viewing.closing_round.is_some() || viewing_api::selection_mutation_pending(&viewing) {
@@ -1306,57 +2294,130 @@ pub fn scan_begin(
         .get_or_init(|| Mutex::new(SessionOwner::default()))
         .lock()
         .map_err(|_| SealNativeStatus::Internal)?;
-    if !matches!(session.state, SessionState::Idle) {
-        return Err(SealNativeStatus::Pending);
+    if matches!(&session.state, SessionState::Round(round)
+        if matches!(round.as_ref(), RoundSession::Responded(predecessor)
+            if predecessor.value.deadline <= Instant::now()))
+    {
+        let retirement = retire_for_lifecycle(&mut viewing, &mut session)?;
+        let expected = viewing
+            .closing_round
+            .as_ref()
+            .map(ClosingRoundIdentity::from)
+            .ok_or(SealNativeStatus::Internal)?;
+        drop(session);
+        drop(viewing);
+        drop(retirement);
+        let mut viewing = viewing_api::owner()
+            .lock()
+            .map_err(|_| SealNativeStatus::Internal)?;
+        let _ = finish_exact_retirement(&mut viewing, expected)?;
+        return Err(SealNativeStatus::Expired);
     }
-    let lineage = match viewing.accepted_round.as_ref() {
-        None => ActiveLineage::RoundZero,
-        Some(accepted) => {
+    let (lineage, predecessor_deadline) = match &session.state {
+        SessionState::Idle => match viewing.accepted_round.as_ref() {
+            None => (ActiveLineage::RoundZero, None),
+            Some(accepted) => {
+                let selected = accepted
+                    .selected_identity
+                    .as_ref()
+                    .ok_or(SealNativeStatus::ViewingStale)?;
+                if accepted.delivery != RoundDeliveryState::ContinuationEligible
+                    || accepted.generation != generation
+                    || accepted.origin != origin
+                    || !Arc::ptr_eq(selected, &identity)
+                {
+                    return Err(SealNativeStatus::ViewingStale);
+                }
+                (
+                    ActiveLineage::Continuation(ContinuationAnchor {
+                        accepted: Arc::clone(&accepted.accepted),
+                        selected_identity: Arc::clone(selected),
+                        generation,
+                        origin,
+                        terminal_cancel: accepted.terminal_cancel,
+                    }),
+                    None,
+                )
+            }
+        },
+        SessionState::Round(round) => {
+            let RoundSession::Responded(predecessor) = round.as_ref() else {
+                return Err(SealNativeStatus::Pending);
+            };
+            let accepted = viewing
+                .accepted_round
+                .as_ref()
+                .ok_or(SealNativeStatus::ViewingStale)?;
             let selected = accepted
                 .selected_identity
                 .as_ref()
                 .ok_or(SealNativeStatus::ViewingStale)?;
-            if accepted.delivery != RoundDeliveryState::ContinuationEligible
+            if accepted.delivery != RoundDeliveryState::AwaitingExplicitAcknowledgement
                 || accepted.generation != generation
                 || accepted.origin != origin
                 || !Arc::ptr_eq(selected, &identity)
+                || !Arc::ptr_eq(&accepted.accepted, &predecessor.published)
+                || predecessor.value.generation != generation
             {
                 return Err(SealNativeStatus::ViewingStale);
             }
-            ActiveLineage::Continuation(ContinuationAnchor {
-                accepted: Arc::clone(&accepted.accepted),
-                selected_identity: Arc::clone(selected),
-                generation,
-                origin,
-                terminal_cancel: accepted.terminal_cancel,
-            })
-        }
-    };
-    let terminal_cancel = lineage.terminal_cancel(fresh_terminal);
-    session.state = SessionState::Round(Box::new(RoundSession::Intake(Box::new(
-        RoundIntakeSession {
-            phase: RoundIntakePhase::Collecting(RoundIntakeCollecting {
-                context: RoundIntakeContext {
-                    scan,
-                    request_retire,
-                    terminal_cancel,
-                    opened_at,
-                    deadline: expires_at,
+            not_expired(predecessor.value.deadline)?;
+            let lineage = if predecessor.value.binding.final_round {
+                ActiveLineage::RoundZero
+            } else {
+                ActiveLineage::Continuation(ContinuationAnchor {
+                    accepted: Arc::clone(&accepted.accepted),
+                    selected_identity: Arc::clone(selected),
                     generation,
                     origin,
-                    identity,
-                    lineage,
-                    policy,
-                    limits,
-                    progress: RoundScanProgress::default(),
-                },
-                reassembler: SigningRoundRequestReassembler::new(),
-            }),
+                    terminal_cancel: accepted.terminal_cancel,
+                })
+            };
+            (lineage, Some(predecessor.value.deadline))
+        }
+        _ => return Err(SealNativeStatus::Pending),
+    };
+    let terminal_cancel = lineage.terminal_cancel(fresh_terminal);
+    let collecting = RoundIntakePhase::Collecting(RoundIntakeCollecting {
+        context: RoundIntakeContext {
+            scan,
+            request_retire,
+            terminal_cancel,
+            opened_at,
+            deadline: expires_at,
+            generation,
+            origin,
+            identity,
+            lineage,
+            policy,
+            limits,
+            progress: RoundScanProgress::default(),
         },
-    ))));
+        reassembler: SigningRoundRequestReassembler::new(),
+    });
+    if predecessor_deadline.is_some() {
+        let state = std::mem::replace(&mut session.state, SessionState::Idle);
+        let SessionState::Round(round) = state else {
+            unreachable!("validated responded predecessor")
+        };
+        let RoundSession::Responded(predecessor) = *round else {
+            unreachable!("validated responded predecessor")
+        };
+        session.state = SessionState::Round(Box::new(RoundSession::Staging(Box::new(
+            RoundStagingSession {
+                predecessor,
+                phase: RoundStagePhase::Intake(Box::new(collecting)),
+            },
+        ))));
+    } else {
+        session.state = SessionState::Round(Box::new(RoundSession::Intake(Box::new(
+            RoundIntakeSession { phase: collecting },
+        ))));
+    }
+    let effective_deadline = predecessor_deadline.map_or(expires_at, |value| value.min(expires_at));
     Ok(RoundScanBegin {
         scan: RoundScanHandle(scan),
-        remaining_ms: remaining_ms(expires_at),
+        remaining_ms: remaining_ms(effective_deadline),
     })
 }
 
@@ -1364,6 +2425,9 @@ pub fn scan_frame(
     scan: RoundScanHandle,
     fragment: &str,
 ) -> Result<RoundScanFrameResult, SealNativeStatus> {
+    if expire_round_if_needed()? {
+        return Err(SealNativeStatus::Expired);
+    }
     let (context, reassembler, claim) = {
         let mut viewing = viewing_api::owner()
             .lock()
@@ -1377,16 +2441,48 @@ pub fn scan_frame(
         let SessionState::Round(round) = &session.state else {
             return Err(SealNativeStatus::InvalidHandle);
         };
-        let RoundSession::Intake(intake) = round.as_ref() else {
-            return Err(SealNativeStatus::InvalidHandle);
+        if matches!(round.as_ref(), RoundSession::Staging(staging)
+            if staging.predecessor.value.deadline <= Instant::now())
+        {
+            let retirement = retire_for_lifecycle(&mut viewing, &mut session)?;
+            let expected = viewing
+                .closing_round
+                .as_ref()
+                .map(ClosingRoundIdentity::from)
+                .ok_or(SealNativeStatus::Internal)?;
+            drop(session);
+            drop(viewing);
+            drop(retirement);
+            let mut viewing = viewing_api::owner()
+                .lock()
+                .map_err(|_| SealNativeStatus::Internal)?;
+            let _ = finish_exact_retirement(&mut viewing, expected)?;
+            return Err(SealNativeStatus::Expired);
+        }
+        let (phase, staged) = match round.as_ref() {
+            RoundSession::Intake(intake) => (&intake.phase, false),
+            RoundSession::Staging(staging) => match &staging.phase {
+                RoundStagePhase::Intake(phase) => (phase.as_ref(), true),
+                RoundStagePhase::Preparing(_) | RoundStagePhase::Closing(_) => {
+                    return Err(SealNativeStatus::Pending);
+                }
+            },
+            _ => return Err(SealNativeStatus::InvalidHandle),
         };
-        let RoundIntakePhase::Collecting(collecting) = &intake.phase else {
+        let RoundIntakePhase::Collecting(collecting) = phase else {
             return Err(SealNativeStatus::Pending);
         };
         if collecting.context.scan != scan.0 {
             return Err(SealNativeStatus::InvalidHandle);
         }
         if not_expired(collecting.context.deadline).is_err() {
+            if staged {
+                let cleanup = begin_stage_rollback_locked(&mut viewing, &mut session, scan.0)?;
+                drop(session);
+                drop(viewing);
+                finish_stage_cleanup(cleanup);
+                return Err(SealNativeStatus::Expired);
+            }
             let retirement = retire_for_request_loss(&mut viewing, &mut session)?;
             let expected = viewing
                 .closing_round
@@ -1410,10 +2506,20 @@ pub fn scan_frame(
         let SessionState::Round(round) = state else {
             unreachable!("validated round intake")
         };
-        let RoundSession::Intake(intake) = *round else {
-            unreachable!("validated round intake")
+        let (phase, predecessor) = match *round {
+            RoundSession::Intake(intake) => {
+                let RoundIntakeSession { phase } = *intake;
+                (phase, None)
+            }
+            RoundSession::Staging(staging) => {
+                let RoundStagingSession { predecessor, phase } = *staging;
+                let RoundStagePhase::Intake(phase) = phase else {
+                    unreachable!("validated staged collecting intake")
+                };
+                (*phase, Some(predecessor))
+            }
+            _ => unreachable!("validated round intake"),
         };
-        let RoundIntakeSession { phase } = *intake;
         let RoundIntakePhase::Collecting(collecting) = phase else {
             unreachable!("validated collecting intake")
         };
@@ -1429,11 +2535,15 @@ pub fn scan_frame(
             ),
             progress: collecting.context.progress,
         };
-        session.state = SessionState::Round(Box::new(RoundSession::Intake(Box::new(
-            RoundIntakeSession {
-                phase: RoundIntakePhase::Receiving(receiving),
-            },
-        ))));
+        let phase = RoundIntakePhase::Receiving(receiving);
+        session.state = SessionState::Round(Box::new(match predecessor {
+            Some(predecessor) => RoundSession::Staging(Box::new(RoundStagingSession {
+                predecessor,
+                phase: RoundStagePhase::Intake(Box::new(phase)),
+            })),
+            None => RoundSession::Intake(Box::new(RoundIntakeSession { phase })),
+        }));
+        let _ = staged;
         (collecting.context, collecting.reassembler, claim)
     };
     let mut worker = IntakeReceiveWorker::new(context, reassembler, claim);
@@ -1488,7 +2598,6 @@ pub fn scan_frame(
         SigningRoundRequestReceiveStatus::Complete(request) => {
             context.progress = completed_progress(context.progress)?;
             let request_identity = RoundRequestIdentity::from_request(&request)?;
-            context.validate_request(request_identity)?;
             (
                 RoundScanFrameStatus::RequestReady {
                     unique_fragments: context.progress.unique,
@@ -1498,15 +2607,15 @@ pub fn scan_frame(
                     context,
                     request: *request,
                     request_identity,
+                    classification: RoundRequestClassification::Ordinary,
                 }),
             )
         }
     };
-    {
+    let publication = {
         let viewing = viewing_api::owner()
             .lock()
             .map_err(|_| SealNativeStatus::Internal)?;
-        not_expired(deadline)?;
         let mut session = OWNER
             .get_or_init(|| Mutex::new(SessionOwner::default()))
             .lock()
@@ -1514,10 +2623,21 @@ pub fn scan_frame(
         let SessionState::Round(round) = &session.state else {
             return Err(SealNativeStatus::ViewingStale);
         };
-        let RoundSession::Intake(intake) = round.as_ref() else {
-            return Err(SealNativeStatus::ViewingStale);
+        let (phase, predecessor) = match round.as_ref() {
+            RoundSession::Intake(intake) => (&intake.phase, None),
+            RoundSession::Staging(staging) => match &staging.phase {
+                RoundStagePhase::Intake(phase) => (phase.as_ref(), Some(&staging.predecessor)),
+                RoundStagePhase::Preparing(_) | RoundStagePhase::Closing(_) => {
+                    return Err(SealNativeStatus::ViewingStale);
+                }
+            },
+            _ => return Err(SealNativeStatus::ViewingStale),
         };
-        let RoundIntakePhase::Receiving(receiving) = &intake.phase else {
+        if let Some(predecessor) = predecessor.as_ref() {
+            not_expired(predecessor.value.deadline)?;
+        }
+        not_expired(deadline)?;
+        let RoundIntakePhase::Receiving(receiving) = phase else {
             return Err(SealNativeStatus::ViewingStale);
         };
         if receiving.scan != scan.0
@@ -1529,14 +2649,116 @@ pub fn scan_frame(
         {
             return Err(SealNativeStatus::ViewingStale);
         }
-        session.state = SessionState::Round(Box::new(RoundSession::Intake(Box::new(
-            RoundIntakeSession { phase: next_phase },
-        ))));
-    }
+        let mut next_phase = next_phase;
+        if let (Some(predecessor), RoundIntakePhase::AwaitingCameraStop(decoded)) =
+            (predecessor, &mut next_phase)
+        {
+            decoded.classification =
+                classify_staged_request(predecessor, decoded.request_identity)?;
+        } else if let RoundIntakePhase::AwaitingCameraStop(decoded) = &next_phase {
+            decoded.context.validate_request(decoded.request_identity)?;
+        }
+        let publication = RoundFramePublicationAnchor::new(
+            next_phase
+                .retained_context()
+                .ok_or(SealNativeStatus::Internal)?,
+            predecessor,
+        );
+        let state = std::mem::replace(&mut session.state, SessionState::Idle);
+        let SessionState::Round(round) = state else {
+            unreachable!()
+        };
+        session.state = SessionState::Round(Box::new(match *round {
+            RoundSession::Intake(_) => {
+                RoundSession::Intake(Box::new(RoundIntakeSession { phase: next_phase }))
+            }
+            RoundSession::Staging(staging) => {
+                RoundSession::Staging(Box::new(RoundStagingSession {
+                    predecessor: staging.predecessor,
+                    phase: RoundStagePhase::Intake(Box::new(next_phase)),
+                }))
+            }
+            _ => unreachable!(),
+        }));
+        publication
+    };
+    #[cfg(test)]
+    pause_cleanup_once_for_test(&INTAKE_FRAME_REPLY_PAUSE);
     worker.finish();
+    #[cfg(test)]
+    pause_cleanup_once_for_test(&INTAKE_FRAME_FINAL_FENCE_PAUSE);
+    enum FrameReplyFence {
+        Ready(u32),
+        Cleanup(StageRollbackCleanup),
+        Retirement(Box<RoundRetirement>, ClosingRoundIdentity),
+    }
+    let fence = {
+        let mut viewing = viewing_api::owner()
+            .lock()
+            .map_err(|_| SealNativeStatus::Internal)?;
+        let mut session = OWNER
+            .get_or_init(|| Mutex::new(SessionOwner::default()))
+            .lock()
+            .map_err(|_| SealNativeStatus::Internal)?;
+        if !publication.matches_session(&viewing, &session) {
+            return Err(SealNativeStatus::ViewingStale);
+        }
+        let predecessor_remaining = publication
+            .predecessor
+            .as_ref()
+            .map(|predecessor| remaining_ms(predecessor.deadline));
+        let stage_remaining = remaining_ms(publication.deadline);
+        if predecessor_remaining == Some(0) {
+            let retirement = retire_for_lifecycle(&mut viewing, &mut session)?
+                .ok_or(SealNativeStatus::Internal)?;
+            let expected = viewing
+                .closing_round
+                .as_ref()
+                .map(ClosingRoundIdentity::from)
+                .ok_or(SealNativeStatus::Internal)?;
+            FrameReplyFence::Retirement(Box::new(retirement), expected)
+        } else if stage_remaining == 0 {
+            if publication.predecessor.is_some() {
+                FrameReplyFence::Cleanup(begin_stage_rollback_locked(
+                    &mut viewing,
+                    &mut session,
+                    publication.scan,
+                )?)
+            } else {
+                let retirement = retire_for_request_loss(&mut viewing, &mut session)?
+                    .ok_or(SealNativeStatus::Internal)?;
+                let expected = viewing
+                    .closing_round
+                    .as_ref()
+                    .map(ClosingRoundIdentity::from)
+                    .ok_or(SealNativeStatus::Internal)?;
+                FrameReplyFence::Retirement(Box::new(retirement), expected)
+            }
+        } else {
+            FrameReplyFence::Ready(
+                predecessor_remaining
+                    .map_or(stage_remaining, |remaining| remaining.min(stage_remaining)),
+            )
+        }
+    };
+    let remaining_ms = match fence {
+        FrameReplyFence::Ready(remaining) => remaining,
+        FrameReplyFence::Cleanup(cleanup) => {
+            finish_stage_cleanup(cleanup);
+            return Err(SealNativeStatus::Expired);
+        }
+        FrameReplyFence::Retirement(retirement, expected) => {
+            drop(retirement);
+            let mut viewing = viewing_api::owner()
+                .lock()
+                .map_err(|_| SealNativeStatus::Internal)?;
+            let _ = finish_exact_retirement(&mut viewing, expected)?;
+            return Err(SealNativeStatus::Expired);
+        }
+    };
     Ok(RoundScanFrameResult {
         status,
-        remaining_ms: remaining_ms(deadline),
+        remaining_ms,
     })
 }
 
@@ -1577,6 +2799,50 @@ pub fn scan_status(scan: RoundScanHandle) -> Result<RoundScanStatus, SealNativeS
             }
             _ => return Err(SealNativeStatus::InvalidHandle),
         },
+        RoundSession::Staging(staging) => match &staging.phase {
+            RoundStagePhase::Intake(phase) => match phase.as_ref() {
+                RoundIntakePhase::Collecting(value) if value.context.scan == scan.0 => (
+                    RoundScanPhase::Collecting,
+                    value
+                        .context
+                        .deadline
+                        .min(staging.predecessor.value.deadline),
+                    value.context.progress,
+                ),
+                RoundIntakePhase::Receiving(value) if value.scan == scan.0 => (
+                    RoundScanPhase::Receiving,
+                    value.deadline.min(staging.predecessor.value.deadline),
+                    value.progress,
+                ),
+                RoundIntakePhase::AwaitingCameraStop(value) if value.context.scan == scan.0 => (
+                    RoundScanPhase::AwaitingCameraStop,
+                    value
+                        .context
+                        .deadline
+                        .min(staging.predecessor.value.deadline),
+                    value.context.progress,
+                ),
+                RoundIntakePhase::AwaitingHiddenAcknowledgement(value)
+                    if value.context.scan == scan.0 =>
+                {
+                    (
+                        RoundScanPhase::AwaitingHiddenAcknowledgement,
+                        value
+                            .context
+                            .deadline
+                            .min(staging.predecessor.value.deadline),
+                        value.context.progress,
+                    )
+                }
+                _ => return Err(SealNativeStatus::InvalidHandle),
+            },
+            RoundStagePhase::Preparing(value) if value.intake_scan == Some(scan.0) => (
+                RoundScanPhase::Preparing,
+                value.deadline.min(staging.predecessor.value.deadline),
+                value.intake_progress,
+            ),
+            _ => return Err(SealNativeStatus::InvalidHandle),
+        },
         RoundSession::Active(active) => match &active.phase {
             ActiveRoundPhase::Preparing(value) if value.intake_scan == Some(scan.0) => (
                 RoundScanPhase::Preparing,
@@ -1587,6 +2853,11 @@ pub fn scan_status(scan: RoundScanHandle) -> Result<RoundScanStatus, SealNativeS
         },
         RoundSession::Responded(_) => return Err(SealNativeStatus::InvalidHandle),
     };
+    if deadline <= Instant::now() {
+        drop(session);
+        let _ = expire_round_if_needed()?;
+        return Err(SealNativeStatus::Expired);
+    }
     Ok(RoundScanStatus {
         phase,
         unique_fragments: progress.unique,
@@ -1599,7 +2870,7 @@ pub fn camera_stopped(scan: RoundScanHandle) -> Result<RoundHiddenResult, SealNa
     if expire_round_if_needed()? {
         return Err(SealNativeStatus::Expired);
     }
-    let viewing = viewing_api::owner()
+    let mut viewing = viewing_api::owner()
         .lock()
         .map_err(|_| SealNativeStatus::Internal)?;
     let mut session = OWNER
@@ -1609,16 +2880,57 @@ pub fn camera_stopped(scan: RoundScanHandle) -> Result<RoundHiddenResult, SealNa
     let SessionState::Round(round) = &session.state else {
         return Err(SealNativeStatus::InvalidHandle);
     };
-    let RoundSession::Intake(intake) = round.as_ref() else {
-        return Err(SealNativeStatus::InvalidHandle);
+    let predecessor_deadline = match round.as_ref() {
+        RoundSession::Staging(staging) => Some(staging.predecessor.value.deadline),
+        _ => None,
     };
-    let RoundIntakePhase::AwaitingCameraStop(decoded) = &intake.phase else {
+    let phase = match round.as_ref() {
+        RoundSession::Intake(intake) => &intake.phase,
+        RoundSession::Staging(staging) => match &staging.phase {
+            RoundStagePhase::Intake(phase) => phase.as_ref(),
+            RoundStagePhase::Preparing(_) | RoundStagePhase::Closing(_) => {
+                return Err(SealNativeStatus::Pending);
+            }
+        },
+        _ => return Err(SealNativeStatus::InvalidHandle),
+    };
+    let RoundIntakePhase::AwaitingCameraStop(decoded) = phase else {
         return Err(SealNativeStatus::Pending);
     };
     if decoded.context.scan != scan.0 {
         return Err(SealNativeStatus::InvalidHandle);
     }
-    not_expired(decoded.context.deadline)?;
+    if predecessor_deadline.is_some_and(|deadline| deadline <= Instant::now()) {
+        let retirement = retire_for_lifecycle(&mut viewing, &mut session)?;
+        let expected = viewing
+            .closing_round
+            .as_ref()
+            .map(ClosingRoundIdentity::from)
+            .ok_or(SealNativeStatus::Internal)?;
+        drop(session);
+        drop(viewing);
+        drop(retirement);
+        let mut viewing = viewing_api::owner()
+            .lock()
+            .map_err(|_| SealNativeStatus::Internal)?;
+        let _ = finish_exact_retirement(&mut viewing, expected)?;
+        return Err(SealNativeStatus::Expired);
+    }
+    if decoded.context.deadline <= Instant::now() {
+        let scan = decoded.context.scan;
+        let staged = predecessor_deadline.is_some();
+        if staged {
+            let cleanup = begin_stage_rollback_locked(&mut viewing, &mut session, scan)?;
+            drop(session);
+            drop(viewing);
+            finish_stage_cleanup(cleanup);
+        } else {
+            drop(session);
+            drop(viewing);
+            let _ = expire_round_if_needed()?;
+        }
+        return Err(SealNativeStatus::Expired);
+    }
     if !decoded.context.is_current(&viewing) {
         return Err(SealNativeStatus::ViewingStale);
     }
@@ -1626,31 +2938,54 @@ pub fn camera_stopped(scan: RoundScanHandle) -> Result<RoundHiddenResult, SealNa
     let SessionState::Round(round) = state else {
         unreachable!("validated round intake")
     };
-    let RoundSession::Intake(intake) = *round else {
-        unreachable!("validated round intake")
+    let (phase, predecessor) = match *round {
+        RoundSession::Intake(intake) => (intake.phase, None),
+        RoundSession::Staging(staging) => {
+            let RoundStagePhase::Intake(phase) = staging.phase else {
+                unreachable!()
+            };
+            (*phase, Some(staging.predecessor))
+        }
+        _ => unreachable!("validated round intake"),
     };
-    let RoundIntakeSession { phase } = *intake;
     let RoundIntakePhase::AwaitingCameraStop(decoded) = phase else {
         unreachable!("validated decoded intake")
     };
-    let deadline = decoded.context.deadline;
-    session.state = SessionState::Round(Box::new(RoundSession::Intake(Box::new(
-        RoundIntakeSession {
-            phase: RoundIntakePhase::AwaitingHiddenAcknowledgement(decoded),
-        },
-    ))));
+    let deadline = predecessor_deadline.map_or(decoded.context.deadline, |value| {
+        value.min(decoded.context.deadline)
+    });
+    let phase = RoundIntakePhase::AwaitingHiddenAcknowledgement(decoded);
+    session.state = SessionState::Round(Box::new(match predecessor {
+        Some(predecessor) => RoundSession::Staging(Box::new(RoundStagingSession {
+            predecessor,
+            phase: RoundStagePhase::Intake(Box::new(phase)),
+        })),
+        None => RoundSession::Intake(Box::new(RoundIntakeSession { phase })),
+    }));
     Ok(RoundHiddenResult {
         hidden: RoundHiddenHandle(scan.0),
         remaining_ms: remaining_ms(deadline),
     })
 }
 
-pub fn acknowledge_hidden(hidden: RoundHiddenHandle) -> Result<RoundBegin, SealNativeStatus> {
+pub fn acknowledge_hidden(
+    hidden: RoundHiddenHandle,
+) -> Result<RoundHiddenOutcome, SealNativeStatus> {
     if expire_round_if_needed()? {
         return Err(SealNativeStatus::Expired);
     }
+    #[cfg(test)]
+    pause_cleanup_once_for_test(&REPLAY_FINAL_FENCE_PAUSE);
     let handle = random_handle().map_err(|_| SealNativeStatus::Unavailable)?;
-    let (decoded, claim, prior) = {
+    enum HiddenWork {
+        Ordinary(
+            RoundIntakeDecoded,
+            RoundWorkerClaim,
+            Option<Arc<ComputedSigningPrefix>>,
+        ),
+        Staged(RoundIntakeDecoded, RoundWorkerClaim),
+    }
+    let work = {
         let mut viewing = viewing_api::owner()
             .lock()
             .map_err(|_| SealNativeStatus::Internal)?;
@@ -1663,52 +2998,172 @@ pub fn acknowledge_hidden(hidden: RoundHiddenHandle) -> Result<RoundBegin, SealN
         let SessionState::Round(round) = &session.state else {
             return Err(SealNativeStatus::InvalidHandle);
         };
-        let RoundSession::Intake(intake) = round.as_ref() else {
-            return Err(SealNativeStatus::InvalidHandle);
+        let phase = match round.as_ref() {
+            RoundSession::Intake(intake) => &intake.phase,
+            RoundSession::Staging(staging) => match &staging.phase {
+                RoundStagePhase::Intake(phase) => phase.as_ref(),
+                RoundStagePhase::Preparing(_) | RoundStagePhase::Closing(_) => {
+                    return Err(SealNativeStatus::Pending);
+                }
+            },
+            _ => return Err(SealNativeStatus::InvalidHandle),
         };
-        let RoundIntakePhase::AwaitingHiddenAcknowledgement(decoded) = &intake.phase else {
+        let RoundIntakePhase::AwaitingHiddenAcknowledgement(decoded) = phase else {
             return Err(SealNativeStatus::Pending);
         };
         if decoded.context.scan != hidden.0 {
             return Err(SealNativeStatus::InvalidHandle);
         }
-        not_expired(decoded.context.deadline)?;
+        let predecessor_deadline = match round.as_ref() {
+            RoundSession::Staging(staging) => Some(staging.predecessor.value.deadline),
+            _ => None,
+        };
+        if predecessor_deadline.is_some_and(|deadline| deadline <= Instant::now()) {
+            let retirement = retire_for_lifecycle(&mut viewing, &mut session)?;
+            let expected = viewing
+                .closing_round
+                .as_ref()
+                .map(ClosingRoundIdentity::from)
+                .ok_or(SealNativeStatus::Internal)?;
+            drop(session);
+            drop(viewing);
+            drop(retirement);
+            let mut viewing = viewing_api::owner()
+                .lock()
+                .map_err(|_| SealNativeStatus::Internal)?;
+            let _ = finish_exact_retirement(&mut viewing, expected)?;
+            return Err(SealNativeStatus::Expired);
+        }
+        if decoded.context.deadline <= Instant::now() {
+            let scan = decoded.context.scan;
+            let staged = predecessor_deadline.is_some();
+            if staged {
+                let cleanup = begin_stage_rollback_locked(&mut viewing, &mut session, scan)?;
+                drop(session);
+                drop(viewing);
+                finish_stage_cleanup(cleanup);
+            } else {
+                drop(session);
+                drop(viewing);
+                let _ = expire_round_if_needed()?;
+            }
+            return Err(SealNativeStatus::Expired);
+        }
         if !decoded.context.is_current(&viewing) {
             return Err(SealNativeStatus::ViewingStale);
         }
-        let claim = arm_worker(&mut viewing, identity, None)?;
+        let replay = decoded.classification == RoundRequestClassification::Replay;
+        let replay_scan = decoded.context.scan;
+        let stage_deadline = decoded.context.deadline;
+        let replay_remaining = if replay {
+            #[cfg(test)]
+            pause_cleanup_once_for_test(&REPLAY_BUDGET_FENCE_PAUSE);
+            let predecessor_deadline = predecessor_deadline.ok_or(SealNativeStatus::Internal)?;
+            let predecessor_remaining = remaining_ms(predecessor_deadline);
+            let stage_remaining = remaining_ms(stage_deadline);
+            if predecessor_remaining == 0 {
+                let retirement = retire_for_lifecycle(&mut viewing, &mut session)?;
+                let expected = viewing
+                    .closing_round
+                    .as_ref()
+                    .map(ClosingRoundIdentity::from)
+                    .ok_or(SealNativeStatus::Internal)?;
+                drop(session);
+                drop(viewing);
+                drop(retirement);
+                let mut viewing = viewing_api::owner()
+                    .lock()
+                    .map_err(|_| SealNativeStatus::Internal)?;
+                let _ = finish_exact_retirement(&mut viewing, expected)?;
+                return Err(SealNativeStatus::Expired);
+            }
+            if stage_remaining == 0 {
+                let cleanup = begin_stage_rollback_locked(&mut viewing, &mut session, replay_scan)?;
+                drop(session);
+                drop(viewing);
+                finish_stage_cleanup(cleanup);
+                return Err(SealNativeStatus::Expired);
+            }
+            Some(predecessor_remaining)
+        } else {
+            None
+        };
+        let claim = (!replay)
+            .then(|| arm_worker(&mut viewing, identity, None))
+            .transpose()?;
         let state = std::mem::replace(&mut session.state, SessionState::Idle);
         let SessionState::Round(round) = state else {
             unreachable!("validated round intake")
         };
-        let RoundSession::Intake(intake) = *round else {
-            unreachable!("validated round intake")
+        let (phase, predecessor) = match *round {
+            RoundSession::Intake(intake) => (intake.phase, None),
+            RoundSession::Staging(staging) => {
+                let RoundStagePhase::Intake(phase) = staging.phase else {
+                    unreachable!()
+                };
+                (*phase, Some(staging.predecessor))
+            }
+            _ => unreachable!("validated round intake"),
         };
-        let RoundIntakeSession { phase } = *intake;
         let RoundIntakePhase::AwaitingHiddenAcknowledgement(decoded) = phase else {
             unreachable!("validated hidden acknowledgement")
         };
-        let prior = decoded.context.prior();
-        session.state = SessionState::Round(Box::new(RoundSession::Active(ActiveRoundSession {
-            lineage: decoded.context.lineage.clone(),
-            phase: ActiveRoundPhase::Preparing(RoundPreparing {
-                handle,
-                request_retire: decoded.context.request_retire,
-                terminal_cancel: decoded.context.terminal_cancel,
-                request: decoded.request_identity,
-                opened_at: decoded.context.opened_at,
-                deadline: decoded.context.deadline,
-                generation: decoded.context.generation,
-                intake_scan: Some(hidden.0),
-                intake_progress: decoded.context.progress,
-            }),
-        })));
-        (decoded, claim, prior)
+        if decoded.classification == RoundRequestClassification::Replay {
+            let predecessor = predecessor.ok_or(SealNativeStatus::Internal)?;
+            let response = RoundResponseHandle {
+                handle: predecessor.value.handle,
+                acknowledgement: predecessor.value.acknowledgement,
+            };
+            session.state = SessionState::Round(Box::new(RoundSession::Responded(predecessor)));
+            return Ok(RoundHiddenOutcome::Replay(RoundReplayResult {
+                response,
+                remaining_ms: replay_remaining.expect("replay budget captured before detach"),
+            }));
+        }
+        let preparing = RoundPreparing {
+            handle,
+            request_retire: decoded.context.request_retire,
+            terminal_cancel: decoded.context.terminal_cancel,
+            request: decoded.request_identity,
+            opened_at: decoded.context.opened_at,
+            deadline: decoded.context.deadline,
+            generation: decoded.context.generation,
+            intake_scan: Some(hidden.0),
+            intake_progress: decoded.context.progress,
+        };
+        match predecessor {
+            Some(predecessor) => {
+                session.state = SessionState::Round(Box::new(RoundSession::Staging(Box::new(
+                    RoundStagingSession {
+                        predecessor,
+                        phase: RoundStagePhase::Preparing(preparing),
+                    },
+                ))));
+                HiddenWork::Staged(decoded, claim.expect("non-replay worker"))
+            }
+            None => {
+                let prior = decoded.context.prior();
+                session.state =
+                    SessionState::Round(Box::new(RoundSession::Active(ActiveRoundSession {
+                        lineage: decoded.context.lineage.clone(),
+                        phase: ActiveRoundPhase::Preparing(preparing),
+                    })));
+                HiddenWork::Ordinary(decoded, claim.expect("ordinary worker"), prior)
+            }
+        }
+    };
+    let (decoded, claim, prior, staged) = match work {
+        HiddenWork::Ordinary(decoded, claim, prior) => (decoded, claim, prior, false),
+        HiddenWork::Staged(decoded, claim) => {
+            let prior = decoded.context.prior();
+            (decoded, claim, prior, true)
+        }
     };
     let RoundIntakeDecoded {
         context,
         request,
         request_identity,
+        classification,
     } = decoded;
     let RoundIntakeContext {
         scan: _,
@@ -1726,26 +3181,109 @@ pub fn acknowledge_hidden(hidden: RoundHiddenHandle) -> Result<RoundBegin, SealN
     } = context;
     drop(identity);
     drop(lineage);
-    complete_preparation(
-        PreparationWork {
-            request,
-            policy,
-            limits,
-            request_identity,
-            handle,
-            request_retire,
-            terminal_cancel,
-            opened_at,
-            expires_at: deadline,
-            generation,
-            prior,
-            intake_scan: Some(hidden.0),
-        },
-        claim,
-    )
+    let preparation = PreparationWork {
+        request,
+        policy,
+        limits,
+        request_identity,
+        handle,
+        request_retire,
+        terminal_cancel,
+        opened_at,
+        expires_at: deadline,
+        generation,
+        prior,
+        intake_scan: Some(hidden.0),
+    };
+    let begin = if staged {
+        complete_staged_preparation(preparation, classification, claim)?
+    } else {
+        complete_preparation(preparation, claim)?
+    };
+    Ok(RoundHiddenOutcome::Reviewed(begin))
 }
 
 pub fn cancel_intake(scan: RoundScanHandle) -> Result<(), SealNativeStatus> {
+    let staged_cleanup = {
+        let mut viewing = viewing_api::owner()
+            .lock()
+            .map_err(|_| SealNativeStatus::Internal)?;
+        let mut session = OWNER
+            .get_or_init(|| Mutex::new(SessionOwner::default()))
+            .lock()
+            .map_err(|_| SealNativeStatus::Internal)?;
+        let is_exact_stage = matches!(
+            &session.state,
+            SessionState::Round(round) if matches!(round.as_ref(), RoundSession::Staging(staging) if match &staging.phase {
+                RoundStagePhase::Intake(phase) => match phase.as_ref() {
+                    RoundIntakePhase::Collecting(value) => value.context.scan == scan.0,
+                    RoundIntakePhase::Receiving(value) => value.scan == scan.0,
+                    RoundIntakePhase::AwaitingCameraStop(value) | RoundIntakePhase::AwaitingHiddenAcknowledgement(value) => value.context.scan == scan.0,
+                },
+                RoundStagePhase::Preparing(value) => value.intake_scan == Some(scan.0),
+                RoundStagePhase::Closing(value) => value.scan == scan.0,
+            })
+        );
+        if is_exact_stage {
+            let workers_pending = viewing.round_worker_claims != 0;
+            Some((
+                begin_stage_rollback_locked(&mut viewing, &mut session, scan.0)?,
+                workers_pending,
+            ))
+        } else {
+            None
+        }
+    };
+    if let Some((cleanup, workers_pending)) = staged_cleanup {
+        match cleanup {
+            StageRollbackCleanup::Stage { payload, expected } => {
+                #[cfg(test)]
+                pause_cleanup_once_for_test(&STAGE_DETACHED_PAYLOAD_DROP_PAUSE);
+                drop(payload);
+                if workers_pending {
+                    return Err(SealNativeStatus::Pending);
+                }
+                #[cfg(test)]
+                pause_cleanup_once_for_test(&STAGE_ROLLBACK_DRAIN_PAUSE);
+                return if finalize_stage_cleanup(expected)? {
+                    Ok(())
+                } else {
+                    Err(SealNativeStatus::Pending)
+                };
+            }
+            StageRollbackCleanup::Finalizer { expected } => {
+                return if !workers_pending && finalize_stage_cleanup(expected)? {
+                    Ok(())
+                } else {
+                    Err(SealNativeStatus::Pending)
+                };
+            }
+            StageRollbackCleanup::DetachedReplacement(staging) => {
+                #[cfg(test)]
+                pause_cleanup_once_for_test(&STAGE_DETACHED_PAYLOAD_DROP_PAUSE);
+                drop(staging);
+                return if workers_pending {
+                    Err(SealNativeStatus::Pending)
+                } else {
+                    Ok(())
+                };
+            }
+            StageRollbackCleanup::Retirement {
+                retirement,
+                expected,
+            } => {
+                drop(retirement);
+                let mut viewing = viewing_api::owner()
+                    .lock()
+                    .map_err(|_| SealNativeStatus::Internal)?;
+                return if finish_exact_retirement(&mut viewing, expected)? {
+                    Ok(())
+                } else {
+                    Err(SealNativeStatus::Pending)
+                };
+            }
+        }
+    }
     let (retirement, fault, expected) = {
         let mut viewing = viewing_api::owner()
             .lock()
@@ -1777,6 +3315,7 @@ pub fn cancel_intake(scan: RoundScanHandle) -> Result<(), SealNativeStatus> {
                     }
                     _ => return Err(SealNativeStatus::InvalidHandle),
                 },
+                RoundSession::Staging(_) => return Err(SealNativeStatus::InvalidHandle),
                 RoundSession::Responded(_) => return Err(SealNativeStatus::InvalidHandle),
             },
             SessionState::Idle => {
@@ -2139,6 +3678,241 @@ fn complete_preparation(
         request_retire: RoundRequestRetireToken(request_retire),
         terminal_cancel: RoundTerminalCancelToken(terminal_cancel),
         remaining_ms: begin_remaining_ms,
+    })
+}
+
+fn complete_staged_preparation(
+    work: PreparationWork,
+    classification: RoundRequestClassification,
+    claim: RoundWorkerClaim,
+) -> Result<RoundBegin, SealNativeStatus> {
+    let scan = work.intake_scan.ok_or(SealNativeStatus::Internal)?;
+    let stage_guard = ExactStageGuard::new(scan, work.handle, claim)?;
+    let payload_probe = WorkerPayloadProbe::new();
+    let PreparationWork {
+        request,
+        policy,
+        limits,
+        request_identity,
+        handle,
+        request_retire,
+        terminal_cancel,
+        opened_at,
+        expires_at,
+        generation,
+        prior,
+        intake_scan,
+    } = work;
+    if !matches!(
+        classification,
+        RoundRequestClassification::Successor | RoundRequestClassification::Replacement
+    ) {
+        return Err(SealNativeStatus::BindingMismatch);
+    }
+    let identity = stage_guard.claim().identity();
+    let prepared = match classification {
+        RoundRequestClassification::Successor => identity.prepare_signing_round_continuation(
+            policy,
+            request,
+            prior.ok_or(SealNativeStatus::BindingMismatch)?,
+            limits,
+        ),
+        RoundRequestClassification::Replacement => {
+            identity.prepare_signing_round_zero(policy, request, limits)
+        }
+        _ => unreachable!(),
+    }
+    .map_err(map_prepare)?;
+    let projection = prepared.response_projection(400).map_err(map_projection)?;
+    let geometry = RoundResponseGeometry {
+        canonical_bytes: projection.canonical_bytes(),
+        fragment_count: projection.fragment_count(),
+        max_qr_side: None,
+        qr_payload_bytes: None,
+    };
+    let payload = prepared
+        .encode_member_review_payload()
+        .map_err(map_projection)?;
+    let projected_prefix_digest = prepared.projected_prefix_digest();
+    let aggregate_review_hash = *prepared.review().binding().as_bytes();
+    #[cfg(test)]
+    pause_before_round_projection_for_test();
+    let review_json = spend_api::encode_round_review_json(
+        spend_api::RoundReviewProjectionFacts {
+            operation_id: request_identity.operation_id.as_bytes(),
+            manifest_digest: request_identity.manifest_digest.as_bytes(),
+            round_index: request_identity.round_index,
+            first_ordinal: request_identity.first_ordinal,
+            end_ordinal: request_identity.end_ordinal,
+            expected_prefix_digest: request_identity
+                .expected_prefix
+                .as_ref()
+                .map(AcceptedPrefixDigest::as_bytes),
+            projected_prefix_digest: &projected_prefix_digest,
+            final_round: prepared.final_round(),
+            review_binding: &aggregate_review_hash,
+            fee_zat: prepared.review().fee_zat(),
+            total_leaving_zat: prepared.review().total_leaving_zat(),
+            projected_response_canonical_bytes: projection.canonical_bytes(),
+            projected_response_fragment_count: projection.fragment_count(),
+            pools: prepared.review().pools(),
+            verified_intermediates: prepared.review().verified_intermediates(),
+        },
+        prepared.member_reviews_with_hashes(),
+    )?;
+    let mut pools = Vec::new();
+    pools
+        .try_reserve_exact(prepared.review().pools().len())
+        .map_err(|_| SealNativeStatus::ResourceLimit)?;
+    pools.extend_from_slice(prepared.review().pools());
+    let mut verified_intermediates = Vec::new();
+    verified_intermediates
+        .try_reserve_exact(prepared.review().verified_intermediates().len())
+        .map_err(|_| SealNativeStatus::ResourceLimit)?;
+    verified_intermediates.extend_from_slice(prepared.review().verified_intermediates());
+    let review = Arc::new(RoundReviewData {
+        payload,
+        review_json,
+        binding: prepared.review().binding(),
+        fee_zat: prepared.review().fee_zat(),
+        total_leaving_zat: prepared.review().total_leaving_zat(),
+        pools,
+        verified_intermediates,
+        geometry,
+    });
+    let binding = RoundOwnerBinding {
+        request: request_identity,
+        review: review.binding,
+        prefix: AcceptedPrefixDigest::new(prepared.projected_prefix_digest()),
+        final_round: prepared.final_round(),
+    };
+    #[cfg(test)]
+    pause_cleanup_once_for_test(&PREPARE_FINAL_FENCE_PAUSE);
+    let (remaining, predecessor, retired_accepted) = {
+        let mut viewing = viewing_api::owner()
+            .lock()
+            .map_err(|_| SealNativeStatus::Internal)?;
+        let selected =
+            viewing_api::selected_identity(&viewing).ok_or(SealNativeStatus::ViewingUnavailable)?;
+        if viewing.generation != generation
+            || !Arc::ptr_eq(&selected, stage_guard.claim().identity())
+        {
+            return Err(SealNativeStatus::ViewingStale);
+        }
+        let mut session = OWNER
+            .get_or_init(|| Mutex::new(SessionOwner::default()))
+            .lock()
+            .map_err(|_| SealNativeStatus::Internal)?;
+        let SessionState::Round(round) = &session.state else {
+            return Err(SealNativeStatus::ViewingStale);
+        };
+        let RoundSession::Staging(staging) = round.as_ref() else {
+            return Err(SealNativeStatus::ViewingStale);
+        };
+        let RoundStagePhase::Preparing(current) = &staging.phase else {
+            return Err(SealNativeStatus::ViewingStale);
+        };
+        if current.handle != handle
+            || current.request != request_identity
+            || current.generation != generation
+            || current.opened_at != opened_at
+            || current.deadline != expires_at
+            || current.intake_scan != intake_scan
+        {
+            return Err(SealNativeStatus::ViewingStale);
+        }
+        let accepted = viewing
+            .accepted_round
+            .as_ref()
+            .ok_or(SealNativeStatus::ViewingStale)?;
+        if accepted.delivery != RoundDeliveryState::AwaitingExplicitAcknowledgement
+            || !accepted.is_current(&viewing)
+            || !Arc::ptr_eq(&accepted.accepted, &staging.predecessor.published)
+            || accepted.request_retire != staging.predecessor.value.request_retire
+            || accepted.terminal_cancel != staging.predecessor.value.terminal_cancel
+        {
+            return Err(SealNativeStatus::ViewingStale);
+        }
+        not_expired(staging.predecessor.value.deadline)?;
+        not_expired(expires_at)?;
+        let remaining = positive_remaining_ms(expires_at)?;
+        let origin =
+            viewing_api::selected_origin(&viewing).ok_or(SealNativeStatus::ViewingStale)?;
+        if classification == RoundRequestClassification::Successor {
+            if staging.predecessor.value.binding.final_round
+                || terminal_cancel != staging.predecessor.value.terminal_cancel
+            {
+                return Err(SealNativeStatus::BindingMismatch);
+            }
+        } else if !staging.predecessor.value.binding.final_round
+            || request_identity.operation_id
+                == staging.predecessor.value.binding.request.operation_id
+        {
+            return Err(SealNativeStatus::BindingMismatch);
+        }
+        let state = std::mem::replace(&mut session.state, SessionState::Idle);
+        let SessionState::Round(round) = state else {
+            unreachable!()
+        };
+        let RoundSession::Staging(staging) = *round else {
+            unreachable!()
+        };
+        let predecessor = staging.predecessor;
+        let retired_accepted = if classification == RoundRequestClassification::Replacement {
+            viewing.accepted_round.take()
+        } else {
+            viewing
+                .accepted_round
+                .as_mut()
+                .expect("validated accepted predecessor")
+                .delivery = RoundDeliveryState::ContinuationEligible;
+            None
+        };
+        let lineage = if classification == RoundRequestClassification::Successor {
+            ActiveLineage::Continuation(ContinuationAnchor {
+                accepted: Arc::clone(
+                    &viewing
+                        .accepted_round
+                        .as_ref()
+                        .expect("retained predecessor")
+                        .accepted,
+                ),
+                selected_identity: Arc::clone(&selected),
+                generation,
+                origin,
+                terminal_cancel,
+            })
+        } else {
+            ActiveLineage::RoundZero
+        };
+        session.state = SessionState::Round(Box::new(RoundSession::Active(ActiveRoundSession {
+            lineage,
+            phase: ActiveRoundPhase::Reviewing(Box::new(RoundReviewing {
+                handle,
+                request_retire,
+                terminal_cancel,
+                opened_at,
+                deadline: expires_at,
+                generation,
+                binding,
+                prepared,
+                review,
+            })),
+        })));
+        (remaining, predecessor, retired_accepted)
+    };
+    #[cfg(test)]
+    pause_cleanup_once_for_test(&PUBLICATION_RETIREMENT_DROP_PAUSE);
+    drop(predecessor);
+    drop(retired_accepted);
+    drop(payload_probe);
+    let claim = stage_guard.disarm();
+    drop(claim);
+    Ok(RoundBegin {
+        review: RoundReviewHandle(handle),
+        request_retire: RoundRequestRetireToken(request_retire),
+        terminal_cancel: RoundTerminalCancelToken(terminal_cancel),
+        remaining_ms: remaining,
     })
 }
 
@@ -2584,8 +4358,10 @@ pub fn redisplay(handle: RoundResponseHandle) -> Result<RoundResponseSnapshot, S
         let SessionState::Round(round) = &session.state else {
             return Err(SealNativeStatus::InvalidHandle);
         };
-        let RoundSession::Responded(responded) = round.as_ref() else {
-            return Err(SealNativeStatus::Pending);
+        let responded = match round.as_ref() {
+            RoundSession::Responded(responded) => responded,
+            RoundSession::Staging(staging) => &staging.predecessor,
+            _ => return Err(SealNativeStatus::InvalidHandle),
         };
         if !Arc::ptr_eq(&responded.published, &accepted.accepted) {
             return Err(SealNativeStatus::ViewingStale);
@@ -2634,8 +4410,10 @@ pub fn redisplay(handle: RoundResponseHandle) -> Result<RoundResponseSnapshot, S
         let SessionState::Round(round) = &session.state else {
             return Err(SealNativeStatus::ViewingStale);
         };
-        let RoundSession::Responded(responded) = round.as_ref() else {
-            return Err(SealNativeStatus::ViewingStale);
+        let responded = match round.as_ref() {
+            RoundSession::Responded(responded) => responded,
+            RoundSession::Staging(staging) => &staging.predecessor,
+            _ => return Err(SealNativeStatus::ViewingStale),
         };
         if !Arc::ptr_eq(&responded.published, &accepted.accepted) {
             return Err(SealNativeStatus::ViewingStale);
@@ -2655,111 +4433,6 @@ pub fn redisplay(handle: RoundResponseHandle) -> Result<RoundResponseSnapshot, S
         claim: Some(claim),
         remaining_ms,
     })
-}
-
-pub fn acknowledge(handle: RoundResponseHandle) -> Result<RoundDeliveryState, SealNativeStatus> {
-    if expire_round_if_needed()? {
-        return Err(SealNativeStatus::Expired);
-    }
-    #[cfg(test)]
-    pause_before_acknowledgement_fence_for_test();
-    enum Outcome {
-        Expired,
-        Nonfinal,
-        Final,
-    }
-    let (retirement, outcome) = {
-        let mut viewing = viewing_api::owner()
-            .lock()
-            .map_err(|_| SealNativeStatus::Internal)?;
-        if viewing.round_worker_claims != 0 {
-            return Err(SealNativeStatus::Pending);
-        }
-        let generation = viewing.generation;
-        let accepted = viewing
-            .accepted_round
-            .as_ref()
-            .ok_or(SealNativeStatus::ViewingStale)?;
-        if accepted.delivery != RoundDeliveryState::AwaitingExplicitAcknowledgement {
-            return Err(SealNativeStatus::ViewingStale);
-        }
-        if !accepted.is_current(&viewing) {
-            return Err(SealNativeStatus::ViewingStale);
-        }
-        let mut session = OWNER
-            .get_or_init(|| Mutex::new(SessionOwner::default()))
-            .lock()
-            .map_err(|_| SealNativeStatus::Internal)?;
-        let SessionState::Round(round) = &session.state else {
-            return Err(SealNativeStatus::InvalidHandle);
-        };
-        let RoundSession::Responded(responded) = round.as_ref() else {
-            return Err(SealNativeStatus::Pending);
-        };
-        if !Arc::ptr_eq(&responded.published, &accepted.accepted) {
-            return Err(SealNativeStatus::ViewingStale);
-        }
-        let value = &responded.value;
-        if value.handle != handle.handle || value.acknowledgement != handle.acknowledgement {
-            return Err(SealNativeStatus::InvalidHandle);
-        }
-        if value.generation != generation
-            || accepted.generation != generation
-            || accepted.accepted.prefix.digest() != *value.binding.prefix.as_bytes()
-        {
-            return Err(SealNativeStatus::ViewingStale);
-        }
-        RoundRetirement::preflight(&viewing)?;
-        if not_expired(value.deadline).is_err() {
-            let retired_session = std::mem::replace(&mut session.state, SessionState::Idle);
-            let accepted = viewing
-                .accepted_round
-                .as_mut()
-                .expect("validated accepted round");
-            accepted.delivery = RoundDeliveryState::DeliveryLost;
-            let retired_identity = accepted.selected_identity.take();
-            let retirement = RoundRetirement::new_preflighted(
-                &mut viewing,
-                Some(retired_session),
-                None,
-                retired_identity,
-            );
-            (retirement, Outcome::Expired)
-        } else {
-            let final_round = value.binding.final_round;
-            if !final_round {
-                viewing
-                    .accepted_round
-                    .as_mut()
-                    .expect("validated accepted round")
-                    .delivery = RoundDeliveryState::ContinuationEligible;
-            }
-            let retired_session = std::mem::replace(&mut session.state, SessionState::Idle);
-            let retired_prefix = final_round.then(|| viewing.accepted_round.take()).flatten();
-            let retirement = RoundRetirement::new_preflighted(
-                &mut viewing,
-                Some(retired_session),
-                retired_prefix,
-                None,
-            );
-            (
-                retirement,
-                if final_round {
-                    Outcome::Final
-                } else {
-                    Outcome::Nonfinal
-                },
-            )
-        }
-    };
-    #[cfg(test)]
-    pause_cleanup_once_for_test(&ACK_RETIREMENT_DROP_PAUSE);
-    drop(retirement);
-    match outcome {
-        Outcome::Expired => Err(SealNativeStatus::Expired),
-        Outcome::Nonfinal => Ok(RoundDeliveryState::ContinuationEligible),
-        Outcome::Final => Ok(RoundDeliveryState::Completed),
-    }
 }
 
 pub fn mark_delivery_lost(
@@ -2782,8 +4455,17 @@ pub fn mark_delivery_lost(
         let SessionState::Round(round) = &session.state else {
             return Err(SealNativeStatus::InvalidHandle);
         };
-        let RoundSession::Responded(responded) = round.as_ref() else {
-            return Err(SealNativeStatus::Pending);
+        let responded = match round.as_ref() {
+            RoundSession::Responded(responded) => responded,
+            RoundSession::Staging(staging) => {
+                let value = &staging.predecessor.value;
+                if value.handle != handle.handle || value.acknowledgement != handle.acknowledgement
+                {
+                    return Err(SealNativeStatus::InvalidHandle);
+                }
+                return Err(SealNativeStatus::Pending);
+            }
+            _ => return Err(SealNativeStatus::InvalidHandle),
         };
         if !Arc::ptr_eq(&responded.published, &accepted.accepted) {
             return Err(SealNativeStatus::ViewingStale);
@@ -2838,7 +4520,7 @@ pub fn mark_delivery_lost(
         return Err(SealNativeStatus::Pending);
     }
     #[cfg(test)]
-    pause_cleanup_once_for_test(&ACK_RETIREMENT_DROP_PAUSE);
+    pause_cleanup_once_for_test(&DELIVERY_LOSS_RETIREMENT_DROP_PAUSE);
     drop(retirement);
     Ok(RoundDeliveryState::DeliveryLost)
 }
@@ -2848,6 +4530,95 @@ pub fn mark_delivery_lost(
 /// retires the request; after publication it retains the prefix as
 /// `DeliveryLost` until an explicit terminal logical-operation cancel.
 pub fn conceal_request(token: RoundRequestRetireToken) -> Result<(), SealNativeStatus> {
+    let staged_cleanup = {
+        let mut viewing = viewing_api::owner()
+            .lock()
+            .map_err(|_| SealNativeStatus::Internal)?;
+        let mut session = OWNER
+            .get_or_init(|| Mutex::new(SessionOwner::default()))
+            .lock()
+            .map_err(|_| SealNativeStatus::Internal)?;
+        let exact = matches!(
+            &session.state,
+            SessionState::Round(round) if matches!(round.as_ref(), RoundSession::Staging(staging) if match &staging.phase {
+                RoundStagePhase::Intake(phase) => match phase.as_ref() {
+                    RoundIntakePhase::Collecting(value) => value.context.request_retire == token.0,
+                    RoundIntakePhase::Receiving(value) => value.request_retire == token.0,
+                    RoundIntakePhase::AwaitingCameraStop(value) | RoundIntakePhase::AwaitingHiddenAcknowledgement(value) => value.context.request_retire == token.0,
+                },
+                RoundStagePhase::Preparing(value) => value.request_retire == token.0,
+                RoundStagePhase::Closing(value) => value.request_retire == token.0,
+            })
+        );
+        if exact {
+            let scan = match &session.state {
+                SessionState::Round(round) => match round.as_ref() {
+                    RoundSession::Staging(staging) => {
+                        stage_phase_scan(&staging.phase).ok_or(SealNativeStatus::InvalidHandle)?
+                    }
+                    _ => unreachable!(),
+                },
+                _ => unreachable!(),
+            };
+            let workers_pending = viewing.round_worker_claims != 0;
+            Some((
+                begin_stage_rollback_locked(&mut viewing, &mut session, scan)?,
+                workers_pending,
+            ))
+        } else {
+            None
+        }
+    };
+    if let Some((cleanup, workers_pending)) = staged_cleanup {
+        match cleanup {
+            StageRollbackCleanup::Stage { payload, expected } => {
+                #[cfg(test)]
+                pause_cleanup_once_for_test(&STAGE_DETACHED_PAYLOAD_DROP_PAUSE);
+                drop(payload);
+                if workers_pending {
+                    return Err(SealNativeStatus::Pending);
+                }
+                #[cfg(test)]
+                pause_cleanup_once_for_test(&STAGE_ROLLBACK_DRAIN_PAUSE);
+                return if finalize_stage_cleanup(expected)? {
+                    Ok(())
+                } else {
+                    Err(SealNativeStatus::Pending)
+                };
+            }
+            StageRollbackCleanup::Finalizer { expected } => {
+                return if !workers_pending && finalize_stage_cleanup(expected)? {
+                    Ok(())
+                } else {
+                    Err(SealNativeStatus::Pending)
+                };
+            }
+            StageRollbackCleanup::DetachedReplacement(staging) => {
+                #[cfg(test)]
+                pause_cleanup_once_for_test(&STAGE_DETACHED_PAYLOAD_DROP_PAUSE);
+                drop(staging);
+                return if workers_pending {
+                    Err(SealNativeStatus::Pending)
+                } else {
+                    Ok(())
+                };
+            }
+            StageRollbackCleanup::Retirement {
+                retirement,
+                expected,
+            } => {
+                drop(retirement);
+                let mut viewing = viewing_api::owner()
+                    .lock()
+                    .map_err(|_| SealNativeStatus::Internal)?;
+                return if finish_exact_retirement(&mut viewing, expected)? {
+                    Ok(())
+                } else {
+                    Err(SealNativeStatus::Pending)
+                };
+            }
+        }
+    }
     let (retirement, fault, expected) = {
         let mut viewing = viewing_api::owner()
             .lock()
@@ -3005,6 +4776,18 @@ impl RoundSession {
                     value.context.request_retire
                 }
             },
+            Self::Staging(staging) => match &staging.phase {
+                RoundStagePhase::Intake(phase) => match phase.as_ref() {
+                    RoundIntakePhase::Collecting(value) => value.context.request_retire,
+                    RoundIntakePhase::Receiving(value) => value.request_retire,
+                    RoundIntakePhase::AwaitingCameraStop(value)
+                    | RoundIntakePhase::AwaitingHiddenAcknowledgement(value) => {
+                        value.context.request_retire
+                    }
+                },
+                RoundStagePhase::Preparing(value) => value.request_retire,
+                RoundStagePhase::Closing(value) => value.request_retire,
+            },
             Self::Active(active) => match &active.phase {
                 ActiveRoundPhase::Preparing(value) => value.request_retire,
                 ActiveRoundPhase::Reviewing(value) => value.request_retire,
@@ -3026,6 +4809,7 @@ impl RoundSession {
                     value.context.terminal_cancel
                 }
             },
+            Self::Staging(staging) => staging.predecessor.value.terminal_cancel,
             Self::Active(active) => match &active.phase {
                 ActiveRoundPhase::Preparing(value) => value.terminal_cancel,
                 ActiveRoundPhase::Reviewing(value) => value.terminal_cancel,
@@ -3045,6 +4829,9 @@ impl RoundSession {
                 RoundIntakePhase::AwaitingCameraStop(value)
                 | RoundIntakePhase::AwaitingHiddenAcknowledgement(value) => value.context.scan,
             }),
+            Self::Staging(staging) => {
+                ClosingRoundOwner::Operation(staging.predecessor.value.binding.request.operation_id)
+            }
             Self::Active(active) => match &active.phase {
                 ActiveRoundPhase::Preparing(value) => value.intake_scan.map_or_else(
                     || ClosingRoundOwner::Operation(value.request.operation_id),
@@ -3099,6 +4886,7 @@ impl RoundSession {
             Self::Active(active) => {
                 matches!(active.lineage, ActiveLineage::Continuation(_))
             }
+            Self::Staging(_) => false,
             Self::Responded(_) => false,
         }
     }
@@ -3111,6 +4899,21 @@ impl RoundSession {
                 RoundIntakePhase::AwaitingCameraStop(value)
                 | RoundIntakePhase::AwaitingHiddenAcknowledgement(value) => value.context.deadline,
             },
+            Self::Staging(staging) => {
+                let stage = match &staging.phase {
+                    RoundStagePhase::Intake(phase) => match phase.as_ref() {
+                        RoundIntakePhase::Collecting(value) => value.context.deadline,
+                        RoundIntakePhase::Receiving(value) => value.deadline,
+                        RoundIntakePhase::AwaitingCameraStop(value)
+                        | RoundIntakePhase::AwaitingHiddenAcknowledgement(value) => {
+                            value.context.deadline
+                        }
+                    },
+                    RoundStagePhase::Preparing(value) => value.deadline,
+                    RoundStagePhase::Closing(value) => value.predecessor_deadline,
+                };
+                stage.min(staging.predecessor.value.deadline)
+            }
             Self::Active(active) => match &active.phase {
                 ActiveRoundPhase::Preparing(value) => value.deadline,
                 ActiveRoundPhase::Reviewing(value) => value.deadline,
@@ -3379,7 +5182,7 @@ mod tests {
         nonfinal_first_round, retained_round_fixture,
     };
     use seal_protocol::{
-        PoolId, RequestId, ReviewHash, SigningRequest,
+        PoolId, RequestId, ReviewHash, SigningRequest, UrFragmentEncoder,
         logical_manifest::{
             LogicalManifestChild, LogicalManifestEdge, LogicalManifestRound, LogicalOperationId,
             LogicalSigningManifest,
@@ -3558,23 +5361,6 @@ mod tests {
             )
             .unwrap()
         }
-
-        fn later_with_request(
-            &self,
-            expected_prefix: AcceptedPrefixDigest,
-            request: SigningRequest,
-        ) -> SigningRoundRequest {
-            SigningRoundRequest::later(
-                self.operation_id,
-                self.network,
-                self.account,
-                self.manifest_digest,
-                1,
-                expected_prefix,
-                vec![SigningRoundRequestChild::new(1, request)],
-            )
-            .unwrap()
-        }
     }
 
     fn independent_two_round_requests() -> IndependentRoundPair {
@@ -3744,44 +5530,6 @@ mod tests {
         independent_round_pair(first, second)
     }
 
-    fn publish_eligible_prior(
-        selection: &fixture_tests::InstalledSelection,
-        requests: &IndependentRoundPair,
-    ) -> (
-        RoundBegin,
-        AcceptedPrefixDigest,
-        std::sync::Weak<AcceptedLogicalPrefix>,
-        std::sync::Weak<VaultProcessViewingIdentity>,
-    ) {
-        let begun = prepare_round_zero(
-            requests.round_zero.clone(),
-            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
-            limits(),
-        )
-        .unwrap();
-        let snapshot = review(begun.review()).unwrap();
-        let binding = snapshot.review_binding();
-        drop(snapshot);
-        let response = finish(
-            approve(begun.review(), binding).unwrap().lease,
-            selection.payload.as_slice(),
-        )
-        .unwrap()
-        .response;
-        assert_eq!(
-            acknowledge(response).unwrap(),
-            RoundDeliveryState::ContinuationEligible
-        );
-        let viewing = viewing_api::owner().lock().unwrap();
-        let accepted = viewing.accepted_round.as_ref().unwrap();
-        (
-            begun,
-            AcceptedPrefixDigest::new(accepted.accepted.prefix.digest()),
-            Arc::downgrade(&accepted.accepted),
-            Arc::downgrade(accepted.selected_identity.as_ref().unwrap()),
-        )
-    }
-
     fn linked_transparent_parent_split() -> SigningRoundRequest {
         let fixture = retained_round_fixture(RetainedRoundCase::LinkedTransparentParent);
         let original = fixture.request;
@@ -3933,87 +5681,6 @@ mod tests {
         );
     }
 
-    struct EligiblePrior {
-        accepted: Arc<AcceptedLogicalPrefix>,
-        selected_identity: Arc<VaultProcessViewingIdentity>,
-        digest: AcceptedPrefixDigest,
-        generation: u64,
-        origin: viewing_api::SelectedOrigin,
-        terminal: [u8; HANDLE_BYTES],
-    }
-
-    fn eligible_prior() -> EligiblePrior {
-        let viewing = viewing_api::owner().lock().unwrap();
-        let accepted = viewing.accepted_round.as_ref().unwrap();
-        assert_eq!(accepted.delivery, RoundDeliveryState::ContinuationEligible);
-        assert!(viewing.closing_round.is_none());
-        EligiblePrior {
-            accepted: Arc::clone(&accepted.accepted),
-            selected_identity: Arc::clone(accepted.selected_identity.as_ref().unwrap()),
-            digest: AcceptedPrefixDigest::new(accepted.accepted.prefix.digest()),
-            generation: accepted.generation,
-            origin: accepted.origin,
-            terminal: accepted.terminal_cancel,
-        }
-    }
-
-    fn assert_eligible_prior_unchanged(expected: &EligiblePrior) {
-        let viewing = viewing_api::owner().lock().unwrap();
-        let accepted = viewing.accepted_round.as_ref().unwrap();
-        assert!(Arc::ptr_eq(&accepted.accepted, &expected.accepted));
-        assert!(Arc::ptr_eq(
-            accepted.selected_identity.as_ref().unwrap(),
-            &expected.selected_identity
-        ));
-        assert_eq!(
-            AcceptedPrefixDigest::new(accepted.accepted.prefix.digest()),
-            expected.digest
-        );
-        assert_eq!(accepted.generation, expected.generation);
-        assert_eq!(accepted.origin, expected.origin);
-        assert_eq!(accepted.delivery, RoundDeliveryState::ContinuationEligible);
-        assert_eq!(accepted.terminal_cancel, expected.terminal);
-        assert!(viewing.closing_round.is_none());
-    }
-
-    fn publish_owned_round_zero(
-        selection: &fixture_tests::InstalledSelection,
-        requests: &OwnedDependentRounds,
-    ) -> (RoundBegin, EligiblePrior) {
-        let request = requests.round_zero.clone();
-        let begun = prepare_round_zero(
-            request.clone(),
-            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
-            limits(),
-        )
-        .unwrap();
-        let snapshot = review(begun.review()).unwrap();
-        let binding = snapshot.review_binding();
-        let child_hashes = reviewed_child_hashes(snapshot.review_payload());
-        let approved = reviewing_owner_binding(begun.review());
-        drop(snapshot);
-        let response = finish(
-            approve(begun.review(), binding).unwrap().lease,
-            selection.payload.as_slice(),
-        )
-        .unwrap()
-        .response;
-        assert_response_locations(
-            &request,
-            approved,
-            0,
-            &requests.funding,
-            &child_hashes,
-            &requests.fixture.funding_signature_locations,
-        );
-        assert_eq!(
-            acknowledge(response).unwrap(),
-            RoundDeliveryState::ContinuationEligible
-        );
-        let prior = eligible_prior();
-        (begun, prior)
-    }
-
     fn run_owned_dependent_positive(
         selection: &fixture_tests::InstalledSelection,
         seed: &[u8],
@@ -4055,22 +5722,22 @@ mod tests {
             &first_child_hashes,
             &requests.fixture.funding_signature_locations,
         );
-        assert_eq!(
-            acknowledge(first_response).unwrap(),
-            RoundDeliveryState::ContinuationEligible
-        );
-        let prior = eligible_prior();
-        assert_eq!(prior.accepted.binding.request.round_index, 0);
-        assert_eq!(prior.generation, selection.generation);
-        let second_request = requests.later(prior.digest);
-        let second = prepare_continuation(
-            second_request.clone(),
-            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
-            limits(),
-        )
-        .unwrap();
-        assert_eq!(second.terminal_cancel().0, prior.terminal);
-        assert_eligible_prior_unchanged(&prior);
+        let expected_prefix = {
+            let viewing = viewing_api::owner().lock().unwrap();
+            AcceptedPrefixDigest::new(
+                viewing
+                    .accepted_round
+                    .as_ref()
+                    .unwrap()
+                    .accepted
+                    .prefix
+                    .digest(),
+            )
+        };
+        let second_request = requests.later(expected_prefix);
+        let second = prepare_next_request_through_intake(&second_request);
+        assert_eq!(second.terminal_cancel(), first.terminal_cancel());
+        assert!(redisplay(first_response).is_err());
         let second_review = review(second.review()).unwrap();
         let [intermediate] = second_review.verified_intermediates() else {
             panic!("one owned dependency")
@@ -4090,7 +5757,6 @@ mod tests {
         let second_approved = reviewing_owner_binding(second.review());
         drop(second_review);
         let second_lease = approve(second.review(), second_binding).unwrap().lease;
-        assert_eligible_prior_unchanged(&prior);
         let second_response = finish(second_lease, selection.payload.as_slice())
             .unwrap()
             .response;
@@ -4105,20 +5771,12 @@ mod tests {
         {
             let viewing = viewing_api::owner().lock().unwrap();
             let successor = viewing.accepted_round.as_ref().unwrap();
-            assert!(!Arc::ptr_eq(&successor.accepted, &prior.accepted));
-            assert!(Arc::ptr_eq(
-                successor.selected_identity.as_ref().unwrap(),
-                &prior.selected_identity
-            ));
             assert_eq!(successor.accepted.binding.request.round_index, 1);
-            assert_eq!(successor.generation, prior.generation);
-            assert_eq!(successor.origin, prior.origin);
-            assert_eq!(successor.terminal_cancel, prior.terminal);
+            assert_eq!(successor.generation, selection.generation);
+            assert_eq!(successor.terminal_cancel, first.terminal_cancel().0);
         }
-        assert_eq!(
-            acknowledge(second_response).unwrap(),
-            RoundDeliveryState::Completed
-        );
+        assert!(redisplay(second_response).is_ok());
+        terminal_cancel(second.terminal_cancel()).unwrap();
         let viewing = viewing_api::owner().lock().unwrap();
         assert!(viewing.accepted_round.is_none());
         assert!(viewing.closing_round.is_none());
@@ -4138,28 +5796,118 @@ mod tests {
         wake.notify_all();
     }
 
-    fn arm_ack_pause() {
-        let (state, _) = ACK_PAUSE
-            .get_or_init(|| (Mutex::new(SigningPauseState::default()), Default::default()));
-        *state.lock().unwrap() = SigningPauseState {
-            armed: true,
-            reached: false,
-            released: false,
-        };
+    fn prepare_next_request_through_intake(request: &SigningRoundRequest) -> RoundBegin {
+        let scan = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+        intake_tests::complete_intake(scan.scan, request)
     }
 
-    fn wait_for_ack_pause() {
-        let (state, wake) = ACK_PAUSE.get().unwrap();
-        let mut state = state.lock().unwrap();
-        while !state.reached {
-            state = wake.wait(state).unwrap();
+    struct ExactPredecessorSnapshot {
+        accepted: Arc<AcceptedLogicalPrefix>,
+        response: Arc<RoundResponsePayload>,
+        selected_identity: Arc<VaultProcessViewingIdentity>,
+        request_retire: [u8; HANDLE_BYTES],
+        terminal_cancel: [u8; HANDLE_BYTES],
+        acknowledgement: [u8; HANDLE_BYTES],
+        deadline: Instant,
+        generation: u64,
+        origin: viewing_api::SelectedOrigin,
+        delivery: RoundDeliveryState,
+        binding: RoundOwnerBinding,
+    }
+
+    fn exact_predecessor_snapshot() -> ExactPredecessorSnapshot {
+        let viewing = viewing_api::owner().lock().unwrap();
+        let accepted = viewing.accepted_round.as_ref().unwrap();
+        let selected_identity = accepted.selected_identity.as_ref().unwrap();
+        let session = crate::OWNER.get().unwrap().lock().unwrap();
+        let SessionState::Round(round) = &session.state else {
+            panic!("round predecessor")
+        };
+        let RoundSession::Responded(responded) = round.as_ref() else {
+            panic!("responded predecessor")
+        };
+        assert!(Arc::ptr_eq(&accepted.accepted, &responded.published));
+        ExactPredecessorSnapshot {
+            accepted: Arc::clone(&accepted.accepted),
+            response: Arc::clone(&responded.value.response),
+            selected_identity: Arc::clone(selected_identity),
+            request_retire: responded.value.request_retire,
+            terminal_cancel: responded.value.terminal_cancel,
+            acknowledgement: responded.value.acknowledgement,
+            deadline: responded.value.deadline,
+            generation: accepted.generation,
+            origin: accepted.origin,
+            delivery: accepted.delivery,
+            binding: responded.value.binding,
         }
     }
 
-    fn release_ack_pause() {
-        let (state, wake) = ACK_PAUSE.get().unwrap();
-        state.lock().unwrap().released = true;
-        wake.notify_all();
+    fn assert_exact_accepted_owner(snapshot: &ExactPredecessorSnapshot) {
+        let viewing = viewing_api::owner().lock().unwrap();
+        let accepted = viewing.accepted_round.as_ref().unwrap();
+        assert!(Arc::ptr_eq(&accepted.accepted, &snapshot.accepted));
+        assert!(
+            accepted
+                .selected_identity
+                .as_ref()
+                .is_some_and(|identity| Arc::ptr_eq(identity, &snapshot.selected_identity))
+        );
+        assert_eq!(accepted.request_retire, snapshot.request_retire);
+        assert_eq!(accepted.terminal_cancel, snapshot.terminal_cancel);
+        assert_eq!(accepted.generation, snapshot.generation);
+        assert_eq!(accepted.origin, snapshot.origin);
+        assert_eq!(accepted.delivery, snapshot.delivery);
+        assert!(viewing.closing_round.is_none());
+    }
+
+    fn assert_exact_predecessor(snapshot: &ExactPredecessorSnapshot) {
+        assert_exact_accepted_owner(snapshot);
+        let session = crate::OWNER.get().unwrap().lock().unwrap();
+        let SessionState::Round(round) = &session.state else {
+            panic!("round predecessor")
+        };
+        let RoundSession::Responded(responded) = round.as_ref() else {
+            panic!("responded predecessor")
+        };
+        assert!(Arc::ptr_eq(&responded.published, &snapshot.accepted));
+        assert!(Arc::ptr_eq(&responded.value.response, &snapshot.response));
+        assert_eq!(responded.value.request_retire, snapshot.request_retire);
+        assert_eq!(responded.value.terminal_cancel, snapshot.terminal_cancel);
+        assert_eq!(responded.value.acknowledgement, snapshot.acknowledgement);
+        assert_eq!(responded.value.deadline, snapshot.deadline);
+        assert_eq!(responded.value.generation, snapshot.generation);
+        assert_eq!(responded.value.binding, snapshot.binding);
+    }
+
+    fn try_next_request_through_intake(
+        request: &SigningRoundRequest,
+    ) -> Result<RoundHiddenOutcome, SealNativeStatus> {
+        let scan = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+        intake_tests::feed(scan.scan, request);
+        let hidden = camera_stopped(scan.scan).unwrap().hidden;
+        acknowledge_hidden(hidden)
+    }
+
+    fn publish_round_zero_predecessor(
+        selection: &fixture_tests::InstalledSelection,
+        request: SigningRoundRequest,
+    ) -> (RoundBegin, RoundResponseHandle) {
+        let begun = prepare_round_zero(
+            request,
+            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            limits(),
+        )
+        .unwrap();
+        let snapshot = review(begun.review()).unwrap();
+        let binding = snapshot.review_binding();
+        drop(snapshot);
+        let response = finish(
+            approve(begun.review(), binding).unwrap().lease,
+            selection.payload.as_slice(),
+        )
+        .unwrap()
+        .response;
+        (begun, response)
     }
 
     fn arm_redisplay_pause() {
@@ -4275,7 +6023,7 @@ mod tests {
     }
 
     #[test]
-    fn final_round_publishes_typed_response_and_drains_on_acknowledgement() {
+    fn next_request_final_response_is_retained_until_terminal_cancel() {
         let _guard = crate::lock_process_owner_for_test();
         let selection = install_base_selection();
         let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
@@ -4294,10 +6042,7 @@ mod tests {
         let lease = approve(begun.review(), binding).unwrap().lease;
         let response = finish(lease, &selection.payload).unwrap().response;
         assert!(!redisplay(response).unwrap().display().is_empty());
-        assert_eq!(
-            acknowledge(response).unwrap(),
-            RoundDeliveryState::Completed
-        );
+        assert_eq!(terminal_cancel(begun.terminal_cancel()), Ok(()));
         let viewing = viewing_api::owner().lock().unwrap();
         assert!(viewing.accepted_round.is_none());
         drop(viewing);
@@ -4308,39 +6053,18 @@ mod tests {
     }
 
     #[test]
-    fn nonfinal_ack_counts_detached_response_until_public_terminal_retry() {
-        let _guard = crate::lock_process_owner_for_test();
-        let (begun, response, weak) = publish_base_response(false);
-        arm_cleanup_pause(&ACK_RETIREMENT_DROP_PAUSE);
-        let ack = std::thread::spawn(move || acknowledge(response));
-        wait_for_cleanup_pause(&ACK_RETIREMENT_DROP_PAUSE);
-        assert!(weak.upgrade().is_some());
-        assert_eq!(
-            terminal_cancel(begun.terminal_cancel()),
-            Err(SealNativeStatus::Pending)
-        );
-        release_cleanup_pause(&ACK_RETIREMENT_DROP_PAUSE);
-        assert_eq!(
-            ack.join().unwrap().unwrap(),
-            RoundDeliveryState::ContinuationEligible
-        );
-        assert!(weak.upgrade().is_none());
-        terminal_cancel(begun.terminal_cancel()).unwrap();
-    }
-
-    #[test]
     fn delivery_loss_counts_detached_response_until_public_terminal_retry() {
         let _guard = crate::lock_process_owner_for_test();
         let (begun, response, weak) = publish_base_response(false);
-        arm_cleanup_pause(&ACK_RETIREMENT_DROP_PAUSE);
+        arm_cleanup_pause(&DELIVERY_LOSS_RETIREMENT_DROP_PAUSE);
         let lost = std::thread::spawn(move || mark_delivery_lost(response));
-        wait_for_cleanup_pause(&ACK_RETIREMENT_DROP_PAUSE);
+        wait_for_cleanup_pause(&DELIVERY_LOSS_RETIREMENT_DROP_PAUSE);
         assert!(weak.upgrade().is_some());
         assert_eq!(
             terminal_cancel(begun.terminal_cancel()),
             Err(SealNativeStatus::Pending)
         );
-        release_cleanup_pause(&ACK_RETIREMENT_DROP_PAUSE);
+        release_cleanup_pause(&DELIVERY_LOSS_RETIREMENT_DROP_PAUSE);
         assert_eq!(
             lost.join().unwrap().unwrap(),
             RoundDeliveryState::DeliveryLost
@@ -4401,163 +6125,6 @@ mod tests {
     }
 
     #[test]
-    fn final_ack_counts_session_and_prefix_until_public_invalidation_retry() {
-        let _guard = crate::lock_process_owner_for_test();
-        let (begun, response, weak) = publish_base_response(true);
-        arm_cleanup_pause(&ACK_RETIREMENT_DROP_PAUSE);
-        let ack = std::thread::spawn(move || acknowledge(response));
-        wait_for_cleanup_pause(&ACK_RETIREMENT_DROP_PAUSE);
-        assert!(weak.upgrade().is_some());
-        assert_eq!(crate::seal_viewing_invalidate(), SealNativeStatus::Pending);
-        release_cleanup_pause(&ACK_RETIREMENT_DROP_PAUSE);
-        assert_eq!(ack.join().unwrap().unwrap(), RoundDeliveryState::Completed);
-        assert!(weak.upgrade().is_none());
-        assert_eq!(crate::seal_viewing_invalidate(), SealNativeStatus::Ok);
-        assert_eq!(
-            terminal_cancel(begun.terminal_cancel()),
-            Err(SealNativeStatus::InvalidHandle)
-        );
-    }
-
-    #[test]
-    fn acknowledgement_fault_and_wrong_capability_do_not_mutate_the_owner() {
-        let _guard = crate::lock_process_owner_for_test();
-        let (_begun, response, weak) = publish_base_response(true);
-        {
-            let mut viewing = viewing_api::owner().lock().unwrap();
-            viewing.round_worker_fault = true;
-        }
-        assert_eq!(acknowledge(response), Err(SealNativeStatus::Internal));
-        assert!(weak.upgrade().is_some());
-        assert!(matches!(
-            crate::OWNER.get().unwrap().lock().unwrap().state,
-            SessionState::Round(_)
-        ));
-        {
-            let mut viewing = viewing_api::owner().lock().unwrap();
-            assert_eq!(
-                viewing.accepted_round.as_ref().unwrap().delivery,
-                RoundDeliveryState::AwaitingExplicitAcknowledgement
-            );
-            viewing.round_worker_fault = false;
-        }
-        let mut wrong = response;
-        wrong.acknowledgement[0] ^= 1;
-        assert_eq!(acknowledge(wrong), Err(SealNativeStatus::InvalidHandle));
-        assert!(weak.upgrade().is_some());
-        assert_eq!(
-            acknowledge(response).unwrap(),
-            RoundDeliveryState::Completed
-        );
-        assert!(weak.upgrade().is_none());
-    }
-
-    #[test]
-    fn nonfinal_ack_retains_prefix_and_blocks_legacy_signing_until_terminal_cancel() {
-        let _guard = crate::lock_process_owner_for_test();
-        let selection = install_base_selection();
-        let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
-        let first = fixture.request.children()[0].request().clone();
-        let future = SigningRequest::new(
-            RequestId::new([0xc9; 32]),
-            first.network,
-            first.account_commitment,
-            first.pczt().to_vec(),
-        )
-        .unwrap();
-        let request = nonfinal_first_round(first, &future);
-        let begun = prepare_round_zero(
-            request,
-            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
-            limits(),
-        )
-        .unwrap();
-        let snapshot = review(begun.review()).unwrap();
-        let binding = snapshot.review_binding();
-        drop(snapshot);
-        let lease = approve(begun.review(), binding).unwrap().lease;
-        let response = finish(lease, &selection.payload).unwrap().response;
-        acknowledge(response).unwrap();
-        assert_eq!(
-            conceal_request(begun.request_retire()),
-            Err(SealNativeStatus::InvalidHandle)
-        );
-        assert_eq!(
-            viewing_api::owner()
-                .lock()
-                .unwrap()
-                .accepted_round
-                .as_ref()
-                .unwrap()
-                .delivery,
-            RoundDeliveryState::ContinuationEligible
-        );
-        assert!(
-            !viewing_api::with_publication_fence(selection.generation, |_, current| current)
-                .unwrap()
-        );
-        assert_eq!(
-            crate::seal_vault_begin_review_scan().status,
-            SealNativeStatus::ViewingStale
-        );
-        let address_owner = crate::seal_address_scan_begin();
-        assert_eq!(address_owner.status, SealNativeStatus::Ok);
-        let address =
-            seal_core::derive_orchard_only_address(crate::SIGNER_NETWORK, &[1; 64], [0; 11])
-                .unwrap();
-        let verified = unsafe {
-            crate::seal_vault_verify_address(address_owner.handle, address.as_ptr(), address.len())
-        };
-        assert_eq!(verified.status, SealNativeStatus::Ok);
-        assert_eq!(
-            crate::seal_native_cancel_handle(address_owner.handle),
-            SealNativeStatus::Ok
-        );
-        let replacement = crate::seal_viewing_install_begin();
-        assert_eq!(replacement.status, SealNativeStatus::Ok);
-        assert_eq!(
-            unsafe {
-                crate::seal_vault_viewing_install_prepare(
-                    replacement.install,
-                    selection.payload.as_ptr(),
-                    selection.payload.len(),
-                )
-            },
-            SealNativeStatus::Ok
-        );
-        assert_eq!(
-            crate::seal_viewing_install_commit(replacement.install),
-            SealNativeStatus::Pending
-        );
-        assert_eq!(
-            crate::seal_viewing_install_cancel(replacement.install),
-            SealNativeStatus::Ok
-        );
-        assert!(matches!(
-            viewing_api::take_selected_authorization(selection.generation, |_| ()),
-            Err(SealNativeStatus::Pending)
-        ));
-        let address_owner = crate::seal_address_scan_begin();
-        assert_eq!(address_owner.status, SealNativeStatus::Ok);
-        let mut wrong_terminal = begun.terminal_cancel();
-        wrong_terminal.0[0] ^= 1;
-        assert_eq!(
-            terminal_cancel(wrong_terminal),
-            Err(SealNativeStatus::InvalidHandle)
-        );
-        terminal_cancel(begun.terminal_cancel()).unwrap();
-        assert!(matches!(
-            crate::OWNER.get().unwrap().lock().unwrap().state,
-            SessionState::Address(_)
-        ));
-        assert_eq!(
-            crate::seal_native_cancel_handle(address_owner.handle),
-            SealNativeStatus::Ok
-        );
-        assert!(viewing_api::take_selected_authorization(selection.generation, |_| ()).is_ok());
-    }
-
-    #[test]
     fn delivery_loss_is_not_repairable_by_late_acknowledgement() {
         let _guard = crate::lock_process_owner_for_test();
         let selection = install_base_selection();
@@ -4589,7 +6156,7 @@ mod tests {
             mark_delivery_lost(response).unwrap(),
             RoundDeliveryState::DeliveryLost
         );
-        assert_eq!(acknowledge(response), Err(SealNativeStatus::ViewingStale));
+        assert!(redisplay(response).is_err());
         terminal_cancel(begun.terminal_cancel()).unwrap();
     }
 
@@ -4741,41 +6308,6 @@ mod tests {
         )
         .unwrap();
         terminal_cancel(retry.terminal_cancel()).unwrap();
-    }
-
-    #[test]
-    fn acknowledgement_rechecks_deadline_inside_the_exact_owner_fence() {
-        let _guard = crate::lock_process_owner_for_test();
-        let (begun, response, weak) = publish_base_response(true);
-        arm_ack_pause();
-        let waiter = std::thread::spawn(move || acknowledge(response));
-        wait_for_ack_pause();
-        {
-            let mut session = crate::OWNER.get().unwrap().lock().unwrap();
-            let SessionState::Round(round) = &mut session.state else {
-                panic!("round owner")
-            };
-            let RoundSession::Responded(value) = round.as_mut() else {
-                panic!("responded phase")
-            };
-            value.value.deadline = Instant::now();
-        }
-        arm_cleanup_pause(&ACK_RETIREMENT_DROP_PAUSE);
-        release_ack_pause();
-        wait_for_cleanup_pause(&ACK_RETIREMENT_DROP_PAUSE);
-        assert!(weak.upgrade().is_some());
-        assert_eq!(
-            terminal_cancel(begun.terminal_cancel()),
-            Err(SealNativeStatus::Pending)
-        );
-        release_cleanup_pause(&ACK_RETIREMENT_DROP_PAUSE);
-        assert_eq!(waiter.join().unwrap(), Err(SealNativeStatus::Expired));
-        assert!(weak.upgrade().is_none());
-        assert!(matches!(
-            crate::OWNER.get().unwrap().lock().unwrap().state,
-            SessionState::Idle
-        ));
-        terminal_cancel(begun.terminal_cancel()).unwrap();
     }
 
     #[test]
@@ -4983,7 +6515,7 @@ mod tests {
             .unwrap()
             .response;
             assert!(!redisplay(response).unwrap().display().is_empty());
-            acknowledge(response).unwrap();
+            terminal_cancel(begun.terminal_cancel()).unwrap();
         }
     }
 
@@ -5013,7 +6545,8 @@ mod tests {
             )
             .unwrap()
             .response;
-            acknowledge(response).unwrap();
+            assert!(redisplay(response).is_ok());
+            terminal_cancel(begun.terminal_cancel()).unwrap();
         }
         {
             let _guard = crate::lock_process_owner_for_test();
@@ -5035,7 +6568,8 @@ mod tests {
             )
             .unwrap()
             .response;
-            acknowledge(response).unwrap();
+            assert!(redisplay(response).is_ok());
+            terminal_cancel(begun.terminal_cancel()).unwrap();
         }
     }
 
@@ -5368,7 +6902,7 @@ mod tests {
     }
 
     #[test]
-    fn hidden_close_after_ack_drains_the_whole_logical_prefix() {
+    fn next_request_hidden_close_drains_the_retained_response_and_prefix() {
         let _guard = crate::lock_process_owner_for_test();
         let selection = install_empty_hidden_selection();
         let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
@@ -5395,10 +6929,7 @@ mod tests {
         )
         .unwrap()
         .response;
-        assert_eq!(
-            acknowledge(response).unwrap(),
-            RoundDeliveryState::ContinuationEligible
-        );
+        assert!(redisplay(response).is_ok());
         let (prefix, identity) = {
             let viewing = viewing_api::owner().lock().unwrap();
             let accepted = viewing.accepted_round.as_ref().unwrap();
@@ -5438,7 +6969,7 @@ mod tests {
     }
 
     #[test]
-    fn hidden_close_retires_an_active_continuation_and_all_native_anchors() {
+    fn next_request_hidden_close_retires_promoted_continuation_and_anchors() {
         let _guard = crate::lock_process_owner_for_test();
         let selection = install_empty_hidden_selection();
         let requests = independent_two_round_requests();
@@ -5457,10 +6988,6 @@ mod tests {
         )
         .unwrap()
         .response;
-        assert_eq!(
-            acknowledge(response).unwrap(),
-            RoundDeliveryState::ContinuationEligible
-        );
         let (expected_prefix, prefix, identity) = {
             let viewing = viewing_api::owner().lock().unwrap();
             let accepted = viewing.accepted_round.as_ref().unwrap();
@@ -5470,12 +6997,9 @@ mod tests {
                 Arc::downgrade(accepted.selected_identity.as_ref().unwrap()),
             )
         };
-        let _active = prepare_continuation(
-            requests.later(expected_prefix),
-            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
-            limits(),
-        )
-        .unwrap();
+        let next = requests.later(expected_prefix);
+        let _active = prepare_next_request_through_intake(&next);
+        assert!(redisplay(response).is_err());
         let context = selection.hidden_context.unwrap();
         arm_cleanup_pause(&LIFECYCLE_RETIREMENT_DROP_PAUSE);
         let close_worker = std::thread::spawn(|| crate::seal_passphrase_context_close_begin());
@@ -5500,7 +7024,7 @@ mod tests {
     }
 
     #[test]
-    fn full_invalidation_after_ack_drains_the_whole_logical_prefix() {
+    fn next_request_full_invalidation_drains_retained_response_and_prefix() {
         let _guard = crate::lock_process_owner_for_test();
         let selection = install_empty_hidden_selection();
         let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
@@ -5527,10 +7051,7 @@ mod tests {
         )
         .unwrap()
         .response;
-        assert_eq!(
-            acknowledge(response).unwrap(),
-            RoundDeliveryState::ContinuationEligible
-        );
+        assert!(redisplay(response).is_ok());
         let (prefix, identity) = {
             let viewing = viewing_api::owner().lock().unwrap();
             let accepted = viewing.accepted_round.as_ref().unwrap();
@@ -5738,131 +7259,754 @@ mod tests {
     }
 
     #[test]
-    fn committed_stripped_child_cannot_be_replaced_after_round_zero() {
-        let _guard = crate::lock_process_owner_for_test();
-        let selection = install_base_selection();
-        let fixture = build_owned_linked_fixture_for_seed_and_network(
-            &seal_test_host::fixture::SYNTHETIC_VAULT_SEED,
-            crate::SIGNER_NETWORK,
-        )
-        .unwrap();
-        let stripped_child = fixture.stripped_child_pczt.clone();
-        let correct_child = fixture.payment_pczt.clone();
-        let requests =
-            owned_dependent_rounds(fixture, selection.account_commitment, &stripped_child, 0x99);
-        let (first, prior) = publish_owned_round_zero(&selection, &requests);
-        assert_eq!(
-            prepare_continuation(
-                requests.later(prior.digest),
-                SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
-                limits(),
+    fn next_request_committed_dependent_child_substitution_preserves_predecessor() {
+        {
+            let _guard = crate::lock_process_owner_for_test();
+            let selection = install_base_selection();
+            let fixture = build_owned_linked_fixture_for_seed_and_network(
+                &seal_test_host::fixture::SYNTHETIC_VAULT_SEED,
+                crate::SIGNER_NETWORK,
             )
-            .err(),
-            Some(SealNativeStatus::BindingMismatch)
-        );
-        assert_eligible_prior_unchanged(&prior);
+            .unwrap();
+            let stripped_child = fixture.stripped_child_pczt.clone();
+            let correct_child = fixture.payment_pczt.clone();
+            let requests = owned_dependent_rounds(
+                fixture,
+                selection.account_commitment,
+                &stripped_child,
+                0x99,
+            );
+            let (first, _response) =
+                publish_round_zero_predecessor(&selection, requests.round_zero.clone());
+            let prior = exact_predecessor_snapshot();
+            let digest = AcceptedPrefixDigest::new(prior.accepted.prefix.digest());
 
-        let correct = SigningRequest::new(
-            requests.child.request_id,
-            crate::SIGNER_NETWORK,
-            selection.account_commitment,
-            correct_child,
-        )
-        .unwrap();
-        assert_eq!(
-            prepare_continuation(
-                requests.later_with(prior.digest, correct),
-                SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
-                limits(),
+            assert_eq!(
+                try_next_request_through_intake(&requests.later(digest)).err(),
+                Some(SealNativeStatus::BindingMismatch)
+            );
+            assert_exact_predecessor(&prior);
+
+            let substituted = SigningRequest::new(
+                requests.child.request_id,
+                crate::SIGNER_NETWORK,
+                selection.account_commitment,
+                correct_child,
             )
-            .err(),
-            Some(SealNativeStatus::BindingMismatch)
-        );
-        assert_eligible_prior_unchanged(&prior);
-        terminal_cancel(first.terminal_cancel()).unwrap();
-        let viewing = viewing_api::owner().lock().unwrap();
-        assert!(viewing.accepted_round.is_none());
-        assert!(viewing.closing_round.is_none());
-    }
+            .unwrap();
+            assert_eq!(
+                try_next_request_through_intake(&requests.later_with(digest, substituted)).err(),
+                Some(SealNativeStatus::BindingMismatch)
+            );
+            assert_exact_predecessor(&prior);
 
-    #[test]
-    fn committed_correct_child_survives_alternate_failure_and_retries() {
-        let _guard = crate::lock_process_owner_for_test();
-        let selection = install_base_selection();
-        let fixture = build_owned_linked_fixture_for_seed_and_network(
-            &seal_test_host::fixture::SYNTHETIC_VAULT_SEED,
-            crate::SIGNER_NETWORK,
-        )
-        .unwrap();
-        let correct_child = fixture.payment_pczt.clone();
-        let alternate_child = fixture.stripped_child_pczt.clone();
-        let requests =
-            owned_dependent_rounds(fixture, selection.account_commitment, &correct_child, 0x9b);
-        let (_first, prior) = publish_owned_round_zero(&selection, &requests);
-        let alternate = SigningRequest::new(
-            requests.child.request_id,
-            crate::SIGNER_NETWORK,
-            selection.account_commitment,
-            alternate_child,
-        )
-        .unwrap();
-        assert_eq!(
-            prepare_continuation(
-                requests.later_with(prior.digest, alternate),
-                SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
-                limits(),
+            let accepted = Arc::downgrade(&prior.accepted);
+            let response = Arc::downgrade(&prior.response);
+            terminal_cancel(first.terminal_cancel()).unwrap();
+            drop(prior);
+            assert!(accepted.upgrade().is_none());
+            assert!(response.upgrade().is_none());
+        }
+
+        {
+            let _guard = crate::lock_process_owner_for_test();
+            let selection = install_base_selection();
+            let fixture = build_owned_linked_fixture_for_seed_and_network(
+                &seal_test_host::fixture::SYNTHETIC_VAULT_SEED,
+                crate::SIGNER_NETWORK,
             )
-            .err(),
-            Some(SealNativeStatus::BindingMismatch)
-        );
-        assert_eligible_prior_unchanged(&prior);
+            .unwrap();
+            let correct_child = fixture.payment_pczt.clone();
+            let alternate_child = fixture.stripped_child_pczt.clone();
+            let requests =
+                owned_dependent_rounds(fixture, selection.account_commitment, &correct_child, 0x9b);
+            let (first, _response) =
+                publish_round_zero_predecessor(&selection, requests.round_zero.clone());
+            let prior = exact_predecessor_snapshot();
+            let digest = AcceptedPrefixDigest::new(prior.accepted.prefix.digest());
+            let alternate = SigningRequest::new(
+                requests.child.request_id,
+                crate::SIGNER_NETWORK,
+                selection.account_commitment,
+                alternate_child,
+            )
+            .unwrap();
+            assert_eq!(
+                try_next_request_through_intake(&requests.later_with(digest, alternate)).err(),
+                Some(SealNativeStatus::BindingMismatch)
+            );
+            assert_exact_predecessor(&prior);
 
-        let second_request = requests.later(prior.digest);
-        let second = prepare_continuation(
-            second_request.clone(),
-            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
-            limits(),
-        )
-        .unwrap();
-        assert_eligible_prior_unchanged(&prior);
-        let snapshot = review(second.review()).unwrap();
-        let [intermediate] = snapshot.verified_intermediates() else {
-            panic!("one owned intermediate")
-        };
-        assert_eq!(intermediate.parent_ordinal(), 0);
-        assert_eq!(intermediate.pool(), PoolId::Transparent);
-        assert_eq!(
-            intermediate.value_zat(),
-            requests.fixture.ephemeral_value_zat
-        );
-        let binding = snapshot.review_binding();
-        let child_hashes = reviewed_child_hashes(snapshot.review_payload());
-        let approved = reviewing_owner_binding(second.review());
-        drop(snapshot);
-        let lease = approve(second.review(), binding).unwrap().lease;
-        assert_eligible_prior_unchanged(&prior);
-        let response = finish(lease, selection.payload.as_slice())
+            let second_request = requests.later(digest);
+            let RoundHiddenOutcome::Reviewed(second) =
+                try_next_request_through_intake(&second_request).unwrap()
+            else {
+                panic!("committed child must prepare a successor")
+            };
+            let snapshot = review(second.review()).unwrap();
+            let [intermediate] = snapshot.verified_intermediates() else {
+                panic!("one owned transparent parent")
+            };
+            assert_eq!(intermediate.parent_ordinal(), 0);
+            assert_eq!(intermediate.pool(), PoolId::Transparent);
+            assert_eq!(
+                intermediate.action_index(),
+                requests.fixture.ephemeral_output_index
+            );
+            assert_eq!(
+                intermediate.value_zat(),
+                requests.fixture.ephemeral_value_zat
+            );
+            let binding = snapshot.review_binding();
+            let child_hashes = reviewed_child_hashes(snapshot.review_payload());
+            let approved = reviewing_owner_binding(second.review());
+            drop(snapshot);
+            let response = finish(
+                approve(second.review(), binding).unwrap().lease,
+                selection.payload.as_slice(),
+            )
             .unwrap()
             .response;
-        assert_response_locations(
-            &second_request,
-            approved,
-            1,
-            &requests.child,
-            &child_hashes,
-            &requests.fixture.payment_signature_locations,
-        );
-        assert_eq!(
-            acknowledge(response).unwrap(),
-            RoundDeliveryState::Completed
-        );
-        let viewing = viewing_api::owner().lock().unwrap();
-        assert!(viewing.accepted_round.is_none());
-        assert!(viewing.closing_round.is_none());
+            assert_response_locations(
+                &second_request,
+                approved,
+                1,
+                &requests.child,
+                &child_hashes,
+                &requests.fixture.payment_signature_locations,
+            );
+            assert!(redisplay(response).is_ok());
+            drop(prior);
+            terminal_cancel(first.terminal_cancel()).unwrap();
+        }
     }
 
     #[test]
-    fn independent_requests_complete_as_two_native_rounds() {
+    fn next_request_promoted_continuation_phase_fences_reject_stale_authority() {
+        for action in 0..4 {
+            let _guard = crate::lock_process_owner_for_test();
+            let selection = install_base_selection();
+            let requests = independent_two_round_requests();
+            let (first, _response) =
+                publish_round_zero_predecessor(&selection, requests.round_zero.clone());
+            let (old_wrapper, old_response) = {
+                let viewing = viewing_api::owner().lock().unwrap();
+                let accepted = viewing.accepted_round.as_ref().unwrap();
+                let session = crate::OWNER.get().unwrap().lock().unwrap();
+                let SessionState::Round(round) = &session.state else {
+                    panic!("round predecessor")
+                };
+                let RoundSession::Responded(responded) = round.as_ref() else {
+                    panic!("responded predecessor")
+                };
+                (
+                    Arc::downgrade(&accepted.accepted),
+                    Arc::downgrade(&responded.value.response),
+                )
+            };
+            let scan =
+                scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+            let (request_retire, replacement, identity, generation, origin, terminal, delivery) = {
+                let mut viewing = viewing_api::owner().lock().unwrap();
+                let session = crate::OWNER.get().unwrap().lock().unwrap();
+                let SessionState::Round(round) = &session.state else {
+                    panic!("staged predecessor")
+                };
+                let RoundSession::Staging(staging) = round.as_ref() else {
+                    panic!("staged predecessor")
+                };
+                let request_retire = stage_phase_request_retire(&staging.phase);
+                let accepted = viewing.accepted_round.as_mut().unwrap();
+                let replacement = Arc::new(AcceptedLogicalPrefix {
+                    prefix: Arc::clone(&accepted.accepted.prefix),
+                    binding: accepted.accepted.binding,
+                });
+                accepted.accepted = Arc::clone(&replacement);
+                (
+                    RoundRequestRetireToken(request_retire),
+                    replacement,
+                    Arc::clone(accepted.selected_identity.as_ref().unwrap()),
+                    accepted.generation,
+                    accepted.origin,
+                    accepted.terminal_cancel,
+                    accepted.delivery,
+                )
+            };
+            match action {
+                0 => {
+                    arm_cleanup_pause(&STAGE_DETACHED_PAYLOAD_DROP_PAUSE);
+                    let worker = std::thread::spawn(move || cancel_intake(scan.scan));
+                    wait_for_cleanup_pause(&STAGE_DETACHED_PAYLOAD_DROP_PAUSE);
+                    assert!(old_wrapper.upgrade().is_some());
+                    assert!(old_response.upgrade().is_some());
+                    assert!(viewing_api::owner().lock().unwrap().round_worker_claims > 0);
+                    assert_eq!(
+                        scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits(),)
+                            .err(),
+                        Some(SealNativeStatus::ViewingStale)
+                    );
+                    release_cleanup_pause(&STAGE_DETACHED_PAYLOAD_DROP_PAUSE);
+                    worker.join().unwrap().unwrap();
+                }
+                1 => conceal_request(request_retire).unwrap(),
+                2 | 3 => {
+                    assert_eq!(
+                        scan_status(scan.scan).unwrap().phase,
+                        RoundScanPhase::Collecting
+                    );
+                    assert!(old_wrapper.upgrade().is_some());
+                    assert!(old_response.upgrade().is_some());
+                    {
+                        let viewing = viewing_api::owner().lock().unwrap();
+                        let accepted = viewing.accepted_round.as_ref().unwrap();
+                        assert!(Arc::ptr_eq(&accepted.accepted, &replacement));
+                        assert!(
+                            accepted
+                                .selected_identity
+                                .as_ref()
+                                .is_some_and(|selected| Arc::ptr_eq(selected, &identity))
+                        );
+                        assert_eq!(accepted.generation, generation);
+                        assert_eq!(accepted.origin, origin);
+                        assert_eq!(accepted.request_retire, first.request_retire().0);
+                        assert_eq!(accepted.terminal_cancel, terminal);
+                        assert_eq!(accepted.delivery, delivery);
+                        assert!(viewing.closing_round.is_none());
+                    }
+                    {
+                        let mut session = crate::OWNER.get().unwrap().lock().unwrap();
+                        let SessionState::Round(round) = &mut session.state else {
+                            panic!("staged predecessor")
+                        };
+                        let RoundSession::Staging(staging) = round.as_mut() else {
+                            panic!("staged predecessor")
+                        };
+                        if action == 2 {
+                            let RoundStagePhase::Intake(phase) = &mut staging.phase else {
+                                panic!("collecting stage")
+                            };
+                            let RoundIntakePhase::Collecting(collecting) = phase.as_mut() else {
+                                panic!("collecting stage")
+                            };
+                            collecting.context.deadline = Instant::now();
+                        } else {
+                            staging.predecessor.value.deadline = Instant::now();
+                        }
+                    }
+                    assert_eq!(
+                        scan_status(scan.scan).err(),
+                        Some(SealNativeStatus::Expired)
+                    );
+                }
+                _ => unreachable!(),
+            }
+            assert!(old_wrapper.upgrade().is_none());
+            assert!(old_response.upgrade().is_none());
+            {
+                let viewing = viewing_api::owner().lock().unwrap();
+                let accepted = viewing.accepted_round.as_ref().unwrap();
+                assert!(Arc::ptr_eq(&accepted.accepted, &replacement));
+                assert!(
+                    accepted
+                        .selected_identity
+                        .as_ref()
+                        .is_some_and(|selected| Arc::ptr_eq(selected, &identity))
+                );
+                assert_eq!(accepted.generation, generation);
+                assert_eq!(accepted.origin, origin);
+                assert_eq!(accepted.request_retire, first.request_retire().0);
+                assert_eq!(accepted.terminal_cancel, terminal);
+                assert_eq!(accepted.delivery, delivery);
+                assert!(viewing.closing_round.is_none());
+                assert_eq!(viewing.round_worker_claims, 0);
+            }
+            assert!(matches!(
+                crate::OWNER.get().unwrap().lock().unwrap().state,
+                SessionState::Idle
+            ));
+            terminal_cancel(first.terminal_cancel()).unwrap();
+            drop(replacement);
+            drop(identity);
+        }
+
+        for preparing in [false, true] {
+            let _guard = crate::lock_process_owner_for_test();
+            let selection = install_base_selection();
+            let requests = independent_two_round_requests();
+            let (first, _response) =
+                publish_round_zero_predecessor(&selection, requests.round_zero.clone());
+            let (old_wrapper, old_response) = {
+                let viewing = viewing_api::owner().lock().unwrap();
+                let accepted = viewing.accepted_round.as_ref().unwrap();
+                let session = crate::OWNER.get().unwrap().lock().unwrap();
+                let SessionState::Round(round) = &session.state else {
+                    panic!("round predecessor")
+                };
+                let RoundSession::Responded(responded) = round.as_ref() else {
+                    panic!("responded predecessor")
+                };
+                (
+                    Arc::downgrade(&accepted.accepted),
+                    Arc::downgrade(&responded.value.response),
+                )
+            };
+            let request = requests.later(AcceptedPrefixDigest::new(
+                old_wrapper.upgrade().unwrap().prefix.digest(),
+            ));
+            let scan =
+                scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+            let (worker, pause, request_retire) = if preparing {
+                intake_tests::feed(scan.scan, &request);
+                let hidden = camera_stopped(scan.scan).unwrap().hidden;
+                arm_cleanup_pause(&PREPARE_FINAL_FENCE_PAUSE);
+                let worker = std::thread::spawn(move || acknowledge_hidden(hidden).map(|_| ()));
+                wait_for_cleanup_pause(&PREPARE_FINAL_FENCE_PAUSE);
+                let request_retire = {
+                    let session = crate::OWNER.get().unwrap().lock().unwrap();
+                    let SessionState::Round(round) = &session.state else {
+                        panic!("preparing successor")
+                    };
+                    let RoundSession::Staging(staging) = round.as_ref() else {
+                        panic!("preparing successor")
+                    };
+                    RoundRequestRetireToken(stage_phase_request_retire(&staging.phase))
+                };
+                (worker, &PREPARE_FINAL_FENCE_PAUSE, request_retire)
+            } else {
+                let mut encoder =
+                    UrFragmentEncoder::for_signing_round_request(&request, 80).unwrap();
+                let fragment = encoder.next_fragment().unwrap();
+                arm_cleanup_pause(&INTAKE_RECEIVE_PAUSE);
+                let scan_handle = scan.scan;
+                let worker =
+                    std::thread::spawn(move || scan_frame(scan_handle, &fragment).map(|_| ()));
+                wait_for_cleanup_pause(&INTAKE_RECEIVE_PAUSE);
+                let request_retire = {
+                    let session = crate::OWNER.get().unwrap().lock().unwrap();
+                    let SessionState::Round(round) = &session.state else {
+                        panic!("receiving successor")
+                    };
+                    let RoundSession::Staging(staging) = round.as_ref() else {
+                        panic!("receiving successor")
+                    };
+                    RoundRequestRetireToken(stage_phase_request_retire(&staging.phase))
+                };
+                (worker, &INTAKE_RECEIVE_PAUSE, request_retire)
+            };
+            let (replacement, identity, generation, origin, terminal, delivery) = {
+                let mut viewing = viewing_api::owner().lock().unwrap();
+                let accepted = viewing.accepted_round.as_mut().unwrap();
+                let replacement = Arc::new(AcceptedLogicalPrefix {
+                    prefix: Arc::clone(&accepted.accepted.prefix),
+                    binding: accepted.accepted.binding,
+                });
+                accepted.accepted = Arc::clone(&replacement);
+                (
+                    replacement,
+                    Arc::clone(accepted.selected_identity.as_ref().unwrap()),
+                    accepted.generation,
+                    accepted.origin,
+                    accepted.terminal_cancel,
+                    accepted.delivery,
+                )
+            };
+            assert!(viewing_api::owner().lock().unwrap().round_worker_claims > 0);
+            assert_eq!(
+                if preparing {
+                    conceal_request(request_retire)
+                } else {
+                    cancel_intake(scan.scan)
+                },
+                Err(SealNativeStatus::Pending)
+            );
+            assert!(old_wrapper.upgrade().is_some());
+            if preparing {
+                assert!(old_response.upgrade().is_some());
+            } else {
+                assert!(old_response.upgrade().is_none());
+            }
+            assert!(viewing_api::owner().lock().unwrap().round_worker_claims > 0);
+            release_cleanup_pause(pause);
+            assert_eq!(worker.join().unwrap(), Err(SealNativeStatus::ViewingStale));
+            assert!(old_wrapper.upgrade().is_none());
+            assert!(old_response.upgrade().is_none());
+            {
+                let viewing = viewing_api::owner().lock().unwrap();
+                let accepted = viewing.accepted_round.as_ref().unwrap();
+                assert!(Arc::ptr_eq(&accepted.accepted, &replacement));
+                assert!(
+                    accepted
+                        .selected_identity
+                        .as_ref()
+                        .is_some_and(|selected| Arc::ptr_eq(selected, &identity))
+                );
+                assert_eq!(accepted.generation, generation);
+                assert_eq!(accepted.origin, origin);
+                assert_eq!(accepted.request_retire, first.request_retire().0);
+                assert_eq!(accepted.terminal_cancel, terminal);
+                assert_eq!(accepted.delivery, delivery);
+                assert!(viewing.closing_round.is_none());
+                assert_eq!(viewing.round_worker_claims, 0);
+            }
+            assert!(matches!(
+                crate::OWNER.get().unwrap().lock().unwrap().state,
+                SessionState::Idle
+            ));
+            terminal_cancel(first.terminal_cancel()).unwrap();
+        }
+
+        {
+            let _guard = crate::lock_process_owner_for_test();
+            let selection = install_base_selection();
+            let requests = independent_two_round_requests();
+            let (first, _response) =
+                publish_round_zero_predecessor(&selection, requests.round_zero.clone());
+            let (digest, old_wrapper, old_response, delivery) = {
+                let viewing = viewing_api::owner().lock().unwrap();
+                let accepted = viewing.accepted_round.as_ref().unwrap();
+                let session = crate::OWNER.get().unwrap().lock().unwrap();
+                let SessionState::Round(round) = &session.state else {
+                    panic!("round predecessor")
+                };
+                let RoundSession::Responded(responded) = round.as_ref() else {
+                    panic!("responded predecessor")
+                };
+                (
+                    AcceptedPrefixDigest::new(accepted.accepted.prefix.digest()),
+                    Arc::downgrade(&accepted.accepted),
+                    Arc::downgrade(&responded.value.response),
+                    accepted.delivery,
+                )
+            };
+            let request = requests.later(digest);
+            let scan =
+                scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+            intake_tests::feed(scan.scan, &request);
+            let hidden = camera_stopped(scan.scan).unwrap().hidden;
+            arm_cleanup_pause(&PREPARE_FINAL_FENCE_PAUSE);
+            let worker = std::thread::spawn(move || acknowledge_hidden(hidden));
+            wait_for_cleanup_pause(&PREPARE_FINAL_FENCE_PAUSE);
+            let replacement = {
+                let mut viewing = viewing_api::owner().lock().unwrap();
+                let accepted = viewing.accepted_round.as_mut().unwrap();
+                let replacement = Arc::new(AcceptedLogicalPrefix {
+                    prefix: Arc::clone(&accepted.accepted.prefix),
+                    binding: accepted.accepted.binding,
+                });
+                assert_eq!(
+                    replacement.prefix.digest(),
+                    accepted.accepted.prefix.digest()
+                );
+                assert_eq!(replacement.binding, accepted.accepted.binding);
+                accepted.accepted = Arc::clone(&replacement);
+                replacement
+            };
+            let replacement_weak = Arc::downgrade(&replacement);
+            drop(replacement);
+            release_cleanup_pause(&PREPARE_FINAL_FENCE_PAUSE);
+            assert_eq!(
+                worker.join().unwrap().err(),
+                Some(SealNativeStatus::ViewingStale)
+            );
+            assert!(old_wrapper.upgrade().is_none());
+            assert!(old_response.upgrade().is_none());
+            {
+                let viewing = viewing_api::owner().lock().unwrap();
+                let accepted = viewing.accepted_round.as_ref().unwrap();
+                assert!(Arc::ptr_eq(
+                    &accepted.accepted,
+                    &replacement_weak.upgrade().unwrap()
+                ));
+                assert_eq!(accepted.delivery, delivery);
+                assert!(viewing.closing_round.is_none());
+            }
+            terminal_cancel(first.terminal_cancel()).unwrap();
+            assert!(replacement_weak.upgrade().is_none());
+        }
+
+        {
+            let _guard = crate::lock_process_owner_for_test();
+            let selection = install_base_selection();
+            let fixture = build_owned_linked_fixture_for_seed_and_network(
+                &seal_test_host::fixture::SYNTHETIC_VAULT_SEED,
+                crate::SIGNER_NETWORK,
+            )
+            .unwrap();
+            let stripped_child = fixture.stripped_child_pczt.clone();
+            let requests = owned_dependent_rounds(
+                fixture,
+                selection.account_commitment,
+                &stripped_child,
+                0x9d,
+            );
+            let (first, _response) =
+                publish_round_zero_predecessor(&selection, requests.round_zero.clone());
+            let (digest, old_wrapper, old_response) = {
+                let viewing = viewing_api::owner().lock().unwrap();
+                let accepted = viewing.accepted_round.as_ref().unwrap();
+                let session = crate::OWNER.get().unwrap().lock().unwrap();
+                let SessionState::Round(round) = &session.state else {
+                    panic!("round predecessor")
+                };
+                let RoundSession::Responded(responded) = round.as_ref() else {
+                    panic!("responded predecessor")
+                };
+                (
+                    AcceptedPrefixDigest::new(accepted.accepted.prefix.digest()),
+                    Arc::downgrade(&accepted.accepted),
+                    Arc::downgrade(&responded.value.response),
+                )
+            };
+            let request = requests.later(digest);
+            let scan =
+                scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+            intake_tests::feed(scan.scan, &request);
+            let hidden = camera_stopped(scan.scan).unwrap().hidden;
+            arm_cleanup_pause(&STAGE_ROLLBACK_DRAIN_PAUSE);
+            let worker = std::thread::spawn(move || acknowledge_hidden(hidden));
+            wait_for_cleanup_pause(&STAGE_ROLLBACK_DRAIN_PAUSE);
+            assert!(matches!(
+                crate::OWNER.get().unwrap().lock().unwrap().state,
+                SessionState::Round(ref round)
+                    if matches!(round.as_ref(), RoundSession::Staging(staging)
+                        if matches!(staging.phase, RoundStagePhase::Closing(_)))
+            ));
+            let (
+                replacement,
+                replacement_identity,
+                replacement_generation,
+                replacement_origin,
+                replacement_request_retire,
+                replacement_terminal_cancel,
+                replacement_delivery,
+            ) = {
+                let mut viewing = viewing_api::owner().lock().unwrap();
+                let accepted = viewing.accepted_round.as_mut().unwrap();
+                let replacement = Arc::new(AcceptedLogicalPrefix {
+                    prefix: Arc::clone(&accepted.accepted.prefix),
+                    binding: accepted.accepted.binding,
+                });
+                accepted.accepted = Arc::clone(&replacement);
+                (
+                    replacement,
+                    Arc::clone(accepted.selected_identity.as_ref().unwrap()),
+                    accepted.generation,
+                    accepted.origin,
+                    accepted.request_retire,
+                    accepted.terminal_cancel,
+                    accepted.delivery,
+                )
+            };
+            release_cleanup_pause(&STAGE_ROLLBACK_DRAIN_PAUSE);
+            assert_eq!(
+                worker.join().unwrap().err(),
+                Some(SealNativeStatus::BindingMismatch)
+            );
+            assert!(old_wrapper.upgrade().is_none());
+            assert!(old_response.upgrade().is_none());
+            {
+                let viewing = viewing_api::owner().lock().unwrap();
+                let accepted = viewing.accepted_round.as_ref().unwrap();
+                assert!(Arc::ptr_eq(&accepted.accepted, &replacement));
+                assert!(
+                    accepted
+                        .selected_identity
+                        .as_ref()
+                        .is_some_and(|identity| { Arc::ptr_eq(identity, &replacement_identity) })
+                );
+                assert_eq!(accepted.generation, replacement_generation);
+                assert_eq!(accepted.origin, replacement_origin);
+                assert_eq!(accepted.request_retire, replacement_request_retire);
+                assert_eq!(accepted.terminal_cancel, replacement_terminal_cancel);
+                assert_eq!(accepted.delivery, replacement_delivery);
+                assert!(viewing.closing_round.is_none());
+                assert_eq!(viewing.round_worker_claims, 0);
+            }
+            assert!(matches!(
+                crate::OWNER.get().unwrap().lock().unwrap().state,
+                SessionState::Idle
+            ));
+            terminal_cancel(first.terminal_cancel()).unwrap();
+            drop(replacement);
+            drop(replacement_identity);
+        }
+
+        {
+            let _guard = crate::lock_process_owner_for_test();
+            let selection = install_base_selection();
+            let requests = independent_two_round_requests();
+            let (first, _response) =
+                publish_round_zero_predecessor(&selection, requests.round_zero.clone());
+            let mut prior = exact_predecessor_snapshot();
+            let request = requests.later(AcceptedPrefixDigest::new(prior.accepted.prefix.digest()));
+            let second = prepare_next_request_through_intake(&request);
+            assert_eq!(
+                viewing_api::owner()
+                    .lock()
+                    .unwrap()
+                    .accepted_round
+                    .as_ref()
+                    .unwrap()
+                    .delivery,
+                RoundDeliveryState::ContinuationEligible
+            );
+            prior.delivery = RoundDeliveryState::ContinuationEligible;
+            let snapshot = review(second.review()).unwrap();
+            let binding = snapshot.review_binding();
+            drop(snapshot);
+            let review_handle = second.review();
+            let request_retire = second.request_retire();
+            arm_cleanup_pause(&APPROVE_FINAL_FENCE_PAUSE);
+            let worker = std::thread::spawn(move || approve(review_handle, binding));
+            wait_for_cleanup_pause(&APPROVE_FINAL_FENCE_PAUSE);
+            {
+                let mut viewing = viewing_api::owner().lock().unwrap();
+                viewing.accepted_round.as_mut().unwrap().origin =
+                    viewing_api::SelectedOrigin::Passphrase;
+            }
+            release_cleanup_pause(&APPROVE_FINAL_FENCE_PAUSE);
+            assert_eq!(
+                worker.join().unwrap().err(),
+                Some(SealNativeStatus::ViewingStale)
+            );
+            viewing_api::owner()
+                .lock()
+                .unwrap()
+                .accepted_round
+                .as_mut()
+                .unwrap()
+                .origin = prior.origin;
+            assert_exact_accepted_owner(&prior);
+            assert!(matches!(
+                crate::OWNER.get().unwrap().lock().unwrap().state,
+                SessionState::Idle
+            ));
+            assert_eq!(
+                conceal_request(request_retire),
+                Err(SealNativeStatus::InvalidHandle)
+            );
+            terminal_cancel(first.terminal_cancel()).unwrap();
+            drop(prior);
+        }
+
+        {
+            let _guard = crate::lock_process_owner_for_test();
+            let selection = install_base_selection();
+            let requests = independent_two_round_requests();
+            let (first, _response) =
+                publish_round_zero_predecessor(&selection, requests.round_zero.clone());
+            let mut prior = exact_predecessor_snapshot();
+            let request = requests.later(AcceptedPrefixDigest::new(prior.accepted.prefix.digest()));
+            let second = prepare_next_request_through_intake(&request);
+            assert_eq!(
+                viewing_api::owner()
+                    .lock()
+                    .unwrap()
+                    .accepted_round
+                    .as_ref()
+                    .unwrap()
+                    .delivery,
+                RoundDeliveryState::ContinuationEligible
+            );
+            prior.delivery = RoundDeliveryState::ContinuationEligible;
+            let selected = viewing_api::owner()
+                .lock()
+                .unwrap()
+                .accepted_round
+                .as_mut()
+                .unwrap()
+                .selected_identity
+                .take();
+            assert_eq!(
+                review(second.review()).err(),
+                Some(SealNativeStatus::ViewingStale)
+            );
+            viewing_api::owner()
+                .lock()
+                .unwrap()
+                .accepted_round
+                .as_mut()
+                .unwrap()
+                .selected_identity = selected;
+            assert_exact_accepted_owner(&prior);
+            assert!(matches!(
+                crate::OWNER.get().unwrap().lock().unwrap().state,
+                SessionState::Round(ref round)
+                    if matches!(round.as_ref(), RoundSession::Active(ActiveRoundSession {
+                        phase: ActiveRoundPhase::Reviewing(_),
+                        ..
+                    }))
+            ));
+            conceal_request(second.request_retire()).unwrap();
+            assert_exact_accepted_owner(&prior);
+            assert!(matches!(
+                crate::OWNER.get().unwrap().lock().unwrap().state,
+                SessionState::Idle
+            ));
+            assert_eq!(
+                conceal_request(second.request_retire()),
+                Err(SealNativeStatus::InvalidHandle)
+            );
+            terminal_cancel(first.terminal_cancel()).unwrap();
+            drop(prior);
+        }
+
+        {
+            let _guard = crate::lock_process_owner_for_test();
+            let selection = install_base_selection();
+            let requests = independent_two_round_requests();
+            let (first, _response) =
+                publish_round_zero_predecessor(&selection, requests.round_zero.clone());
+            let mut prior = exact_predecessor_snapshot();
+            let request = requests.later(AcceptedPrefixDigest::new(prior.accepted.prefix.digest()));
+            let second = prepare_next_request_through_intake(&request);
+            assert_eq!(
+                viewing_api::owner()
+                    .lock()
+                    .unwrap()
+                    .accepted_round
+                    .as_ref()
+                    .unwrap()
+                    .delivery,
+                RoundDeliveryState::ContinuationEligible
+            );
+            prior.delivery = RoundDeliveryState::ContinuationEligible;
+            let snapshot = review(second.review()).unwrap();
+            let binding = snapshot.review_binding();
+            drop(snapshot);
+            let approved = approve(second.review(), binding).unwrap();
+            arm_signing_pause();
+            let payload = selection.payload.to_vec();
+            let worker = std::thread::spawn(move || finish(approved.lease, &payload));
+            wait_for_signing_pause();
+            let generation = {
+                let mut viewing = viewing_api::owner().lock().unwrap();
+                let generation = viewing.generation;
+                viewing.generation = generation.wrapping_add(1);
+                generation
+            };
+            release_signing_pause();
+            assert_eq!(
+                worker.join().unwrap().err(),
+                Some(SealNativeStatus::ViewingStale)
+            );
+            viewing_api::owner().lock().unwrap().generation = generation;
+            assert_exact_accepted_owner(&prior);
+            assert!(matches!(
+                crate::OWNER.get().unwrap().lock().unwrap().state,
+                SessionState::Idle
+            ));
+            assert_eq!(
+                conceal_request(second.request_retire()),
+                Err(SealNativeStatus::InvalidHandle)
+            );
+            terminal_cancel(first.terminal_cancel()).unwrap();
+            drop(prior);
+        }
+    }
+
+    #[test]
+    fn next_request_independent_requests_complete_as_two_native_rounds() {
         let _guard = crate::lock_process_owner_for_test();
         let selection = install_base_selection();
         let requests = independent_two_round_requests();
@@ -5881,22 +8025,15 @@ mod tests {
         )
         .unwrap()
         .response;
-        assert_eq!(
-            acknowledge(first_response).unwrap(),
-            RoundDeliveryState::ContinuationEligible
-        );
         let expected_prefix = {
             let viewing = viewing_api::owner().lock().unwrap();
             let accepted = viewing.accepted_round.as_ref().unwrap();
             assert_eq!(accepted.accepted.binding.request.round_index, 0);
             AcceptedPrefixDigest::new(accepted.accepted.prefix.digest())
         };
-        let second = prepare_continuation(
-            requests.later(expected_prefix),
-            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
-            limits(),
-        )
-        .unwrap();
+        let second_request = requests.later(expected_prefix);
+        let second = prepare_next_request_through_intake(&second_request);
+        assert!(redisplay(first_response).is_err());
         assert_eq!(second.terminal_cancel(), first.terminal_cancel());
         assert_ne!(second.review(), first.review());
         assert_ne!(second.request_retire(), first.request_retire());
@@ -5923,10 +8060,8 @@ mod tests {
             };
             assert_eq!(child.global_ordinal(), 1);
         }
-        assert_eq!(
-            acknowledge(second_response).unwrap(),
-            RoundDeliveryState::Completed
-        );
+        assert!(redisplay(second_response).is_ok());
+        terminal_cancel(second.terminal_cancel()).unwrap();
         assert!(
             viewing_api::owner()
                 .lock()
@@ -5937,7 +8072,7 @@ mod tests {
     }
 
     #[test]
-    fn three_distinct_independent_requests_advance_through_two_continuations() {
+    fn next_request_three_distinct_requests_advance_through_two_continuations() {
         let _guard = crate::lock_process_owner_for_test();
         let selection = install_base_selection();
         let requests = independent_three_round_requests();
@@ -5946,16 +8081,12 @@ mod tests {
             let request = next.take().expect("each round installs its successor");
             let begun = if round_index == 0 {
                 prepare_round_zero(
-                    request,
+                    request.clone(),
                     SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
                     limits(),
                 )
             } else {
-                prepare_continuation(
-                    request,
-                    SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
-                    limits(),
-                )
+                Ok(prepare_next_request_through_intake(&request))
             }
             .unwrap();
             let snapshot = review(begun.review()).unwrap();
@@ -5967,9 +8098,8 @@ mod tests {
             )
             .unwrap()
             .response;
-            let delivery = acknowledge(response).unwrap();
             if round_index == 2 {
-                assert_eq!(delivery, RoundDeliveryState::Completed);
+                terminal_cancel(begun.terminal_cancel()).unwrap();
                 assert!(
                     viewing_api::owner()
                         .lock()
@@ -5978,7 +8108,6 @@ mod tests {
                         .is_none()
                 );
             } else {
-                assert_eq!(delivery, RoundDeliveryState::ContinuationEligible);
                 let prefix = {
                     let viewing = viewing_api::owner().lock().unwrap();
                     let accepted = viewing.accepted_round.as_ref().unwrap();
@@ -5986,12 +8115,13 @@ mod tests {
                     AcceptedPrefixDigest::new(accepted.accepted.prefix.digest())
                 };
                 next = Some(requests.later(round_index + 1, prefix));
+                assert!(redisplay(response).is_ok());
             }
         }
     }
 
     #[test]
-    fn nfkd_hidden_selection_completes_distinct_independent_rounds() {
+    fn next_request_nfkd_hidden_selection_completes_distinct_rounds() {
         let _guard = crate::lock_process_owner_for_test();
         let selection = install_nfkd_hidden_selection();
         let requests = nfkd_hidden_two_round_requests(&selection);
@@ -6010,10 +8140,6 @@ mod tests {
         )
         .unwrap()
         .response;
-        assert_eq!(
-            acknowledge(first_response).unwrap(),
-            RoundDeliveryState::ContinuationEligible
-        );
         let expected_prefix = {
             let viewing = viewing_api::owner().lock().unwrap();
             let accepted = viewing.accepted_round.as_ref().unwrap();
@@ -6021,12 +8147,9 @@ mod tests {
             assert_eq!(accepted.generation, selection.generation);
             AcceptedPrefixDigest::new(accepted.accepted.prefix.digest())
         };
-        let second = prepare_continuation(
-            requests.later(expected_prefix),
-            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
-            limits(),
-        )
-        .unwrap();
+        let second_request = requests.later(expected_prefix);
+        let second = prepare_next_request_through_intake(&second_request);
+        assert!(redisplay(first_response).is_err());
         assert_eq!(second.terminal_cancel(), first.terminal_cancel());
         let second_review = review(second.review()).unwrap();
         let second_binding = second_review.review_binding();
@@ -6037,132 +8160,8 @@ mod tests {
         )
         .unwrap()
         .response;
-        assert_eq!(
-            acknowledge(second_response).unwrap(),
-            RoundDeliveryState::Completed
-        );
-        assert!(
-            viewing_api::owner()
-                .lock()
-                .unwrap()
-                .accepted_round
-                .is_none()
-        );
-    }
-
-    #[test]
-    fn continuation_request_loss_preserves_the_exact_eligible_prefix() {
-        let _guard = crate::lock_process_owner_for_test();
-        let selection = install_base_selection();
-        let requests = independent_two_round_requests();
-        let first = prepare_round_zero(
-            requests.round_zero.clone(),
-            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
-            limits(),
-        )
-        .unwrap();
-        let first_review = review(first.review()).unwrap();
-        let first_binding = first_review.review_binding();
-        drop(first_review);
-        let first_response = finish(
-            approve(first.review(), first_binding).unwrap().lease,
-            selection.payload.as_slice(),
-        )
-        .unwrap()
-        .response;
-        assert_eq!(
-            acknowledge(first_response).unwrap(),
-            RoundDeliveryState::ContinuationEligible
-        );
-        let (expected_prefix, accepted_weak, identity_weak) = {
-            let viewing = viewing_api::owner().lock().unwrap();
-            let accepted = viewing.accepted_round.as_ref().unwrap();
-            (
-                AcceptedPrefixDigest::new(accepted.accepted.prefix.digest()),
-                Arc::downgrade(&accepted.accepted),
-                Arc::downgrade(accepted.selected_identity.as_ref().unwrap()),
-            )
-        };
-        let wrong_prefix = AcceptedPrefixDigest::new([0xa5; 32]);
-        assert_eq!(
-            prepare_continuation(
-                requests.later(wrong_prefix),
-                SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
-                limits(),
-            )
-            .err(),
-            Some(SealNativeStatus::BindingMismatch)
-        );
-        assert_eq!(
-            prepare_continuation(
-                requests.later_at(2, expected_prefix),
-                SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
-                limits(),
-            )
-            .err(),
-            Some(SealNativeStatus::BindingMismatch)
-        );
-        let mut altered_pczt = requests.second.pczt().to_vec();
-        *altered_pczt.last_mut().unwrap() ^= 1;
-        let altered = SigningRequest::new(
-            requests.second.request_id,
-            requests.second.network,
-            requests.second.account_commitment,
-            altered_pczt,
-        )
-        .unwrap();
-        assert_eq!(
-            prepare_continuation(
-                requests.later_with_request(expected_prefix, altered),
-                SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
-                limits(),
-            )
-            .err(),
-            Some(SealNativeStatus::BindingMismatch)
-        );
-        {
-            let viewing = viewing_api::owner().lock().unwrap();
-            let accepted = viewing.accepted_round.as_ref().unwrap();
-            assert_eq!(accepted.delivery, RoundDeliveryState::ContinuationEligible);
-            assert!(Arc::ptr_eq(
-                &accepted.accepted,
-                &accepted_weak.upgrade().unwrap()
-            ));
-            assert!(Arc::ptr_eq(
-                accepted.selected_identity.as_ref().unwrap(),
-                &identity_weak.upgrade().unwrap()
-            ));
-            assert!(viewing.closing_round.is_none());
-        }
-        let second_request = requests.later(expected_prefix);
-        let second = prepare_continuation(
-            second_request.clone(),
-            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
-            limits(),
-        )
-        .unwrap();
-        assert_eq!(conceal_request(second.request_retire()), Ok(()));
-        {
-            let viewing = viewing_api::owner().lock().unwrap();
-            let accepted = viewing.accepted_round.as_ref().unwrap();
-            assert_eq!(accepted.delivery, RoundDeliveryState::ContinuationEligible);
-            assert!(Arc::ptr_eq(
-                &accepted.accepted,
-                &accepted_weak.upgrade().unwrap()
-            ));
-            assert!(Arc::ptr_eq(
-                accepted.selected_identity.as_ref().unwrap(),
-                &identity_weak.upgrade().unwrap()
-            ));
-            assert!(viewing.closing_round.is_none());
-        }
-        let retry = prepare_continuation(
-            second_request,
-            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
-            limits(),
-        )
-        .unwrap();
-        assert_eq!(terminal_cancel(retry.terminal_cancel()), Ok(()));
+        assert!(redisplay(second_response).is_ok());
+        terminal_cancel(second.terminal_cancel()).unwrap();
         assert!(
             viewing_api::owner()
                 .lock()
@@ -6208,7 +8207,7 @@ mod tests {
     }
 
     #[test]
-    fn successor_swap_counts_the_real_old_anchor_until_off_lock_drop() {
+    fn next_request_successor_swap_counts_old_anchor_until_off_lock_drop() {
         let _guard = crate::lock_process_owner_for_test();
         let selection = install_base_selection();
         let requests = independent_two_round_requests();
@@ -6227,10 +8226,6 @@ mod tests {
         )
         .unwrap()
         .response;
-        assert_eq!(
-            acknowledge(first_response).unwrap(),
-            RoundDeliveryState::ContinuationEligible
-        );
         let (expected_prefix, old_prefix, selected_identity) = {
             let viewing = viewing_api::owner().lock().unwrap();
             let accepted = viewing.accepted_round.as_ref().unwrap();
@@ -6240,12 +8235,9 @@ mod tests {
                 Arc::downgrade(accepted.selected_identity.as_ref().unwrap()),
             )
         };
-        let second = prepare_continuation(
-            requests.later(expected_prefix),
-            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
-            limits(),
-        )
-        .unwrap();
+        let next = requests.later(expected_prefix);
+        let second = prepare_next_request_through_intake(&next);
+        assert!(redisplay(first_response).is_err());
         let review_snapshot = review(second.review()).unwrap();
         let binding = review_snapshot.review_binding();
         drop(review_snapshot);
@@ -6310,7 +8302,7 @@ mod tests {
     }
 
     #[test]
-    fn failed_continuation_guard_preserves_prior_and_cannot_clear_escalation() {
+    fn next_request_failed_successor_guard_preserves_prior_and_escalation() {
         let _guard = crate::lock_process_owner_for_test();
         let selection = install_base_selection();
         let requests = independent_two_round_requests();
@@ -6329,10 +8321,6 @@ mod tests {
         )
         .unwrap()
         .response;
-        assert_eq!(
-            acknowledge(response).unwrap(),
-            RoundDeliveryState::ContinuationEligible
-        );
         let (expected_prefix, prior, identity) = {
             let viewing = viewing_api::owner().lock().unwrap();
             let accepted = viewing.accepted_round.as_ref().unwrap();
@@ -6342,12 +8330,9 @@ mod tests {
                 Arc::downgrade(accepted.selected_identity.as_ref().unwrap()),
             )
         };
-        let second = prepare_continuation(
-            requests.later(expected_prefix),
-            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
-            limits(),
-        )
-        .unwrap();
+        let next = requests.later(expected_prefix);
+        let second = prepare_next_request_through_intake(&next);
+        assert!(redisplay(response).is_err());
         let snapshot = review(second.review()).unwrap();
         let binding = snapshot.review_binding();
         drop(snapshot);
@@ -6473,102 +8458,6 @@ mod tests {
     }
 
     #[test]
-    fn continuation_escalation_and_lifecycle_preflights_preserve_real_prior() {
-        for lifecycle in [false, true] {
-            let _guard = crate::lock_process_owner_for_test();
-            let selection = install_base_selection();
-            let requests = independent_two_round_requests();
-            let (first, prefix, prior, identity) = publish_eligible_prior(&selection, &requests);
-            let second = prepare_continuation(
-                requests.later(prefix),
-                SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
-                limits(),
-            )
-            .unwrap();
-            if lifecycle {
-                for capacity in [false, true] {
-                    {
-                        let mut viewing = viewing_api::owner().lock().unwrap();
-                        if capacity {
-                            viewing.round_worker_claims = usize::MAX;
-                        } else {
-                            viewing.round_worker_fault = true;
-                        }
-                    }
-                    assert_eq!(
-                        crate::seal_viewing_invalidate(),
-                        if capacity {
-                            SealNativeStatus::ResourceLimit
-                        } else {
-                            SealNativeStatus::Internal
-                        }
-                    );
-                    {
-                        let mut viewing = viewing_api::owner().lock().unwrap();
-                        let accepted = viewing.accepted_round.as_ref().unwrap();
-                        assert!(Arc::ptr_eq(&accepted.accepted, &prior.upgrade().unwrap()));
-                        assert!(Arc::ptr_eq(
-                            accepted.selected_identity.as_ref().unwrap(),
-                            &identity.upgrade().unwrap()
-                        ));
-                        assert!(viewing.closing_round.is_none());
-                        assert!(matches!(
-                            OWNER.get().unwrap().lock().unwrap().state,
-                            SessionState::Round(_)
-                        ));
-                        viewing.round_worker_fault = false;
-                        viewing.round_worker_claims = 0;
-                    }
-                }
-                terminal_cancel(second.terminal_cancel()).unwrap();
-                continue;
-            }
-
-            let retirement = {
-                let mut viewing = viewing_api::owner().lock().unwrap();
-                let mut session = OWNER.get().unwrap().lock().unwrap();
-                retire_for_request_loss(&mut viewing, &mut session)
-                    .unwrap()
-                    .unwrap()
-            };
-            drop(retirement);
-            let expected = closing_identity(&viewing_api::owner().lock().unwrap()).unwrap();
-            assert_eq!(expected.intent, ClosingIntent::RequestLoss);
-            for capacity in [false, true] {
-                {
-                    let mut viewing = viewing_api::owner().lock().unwrap();
-                    if capacity {
-                        viewing.round_worker_claims = usize::MAX;
-                    } else {
-                        viewing.round_worker_fault = true;
-                    }
-                }
-                assert_eq!(
-                    terminal_cancel(first.terminal_cancel()),
-                    Err(if capacity {
-                        SealNativeStatus::ResourceLimit
-                    } else {
-                        SealNativeStatus::Internal
-                    })
-                );
-                {
-                    let mut viewing = viewing_api::owner().lock().unwrap();
-                    let accepted = viewing.accepted_round.as_ref().unwrap();
-                    assert!(Arc::ptr_eq(&accepted.accepted, &prior.upgrade().unwrap()));
-                    assert!(Arc::ptr_eq(
-                        accepted.selected_identity.as_ref().unwrap(),
-                        &identity.upgrade().unwrap()
-                    ));
-                    assert_eq!(closing_identity(&viewing).unwrap(), expected);
-                    viewing.round_worker_fault = false;
-                    viewing.round_worker_claims = 0;
-                }
-            }
-            terminal_cancel(first.terminal_cancel()).unwrap();
-        }
-    }
-
-    #[test]
     fn publication_preflight_faults_leave_the_signing_owner_unpublished() {
         for fault in [true, false] {
             let _guard = crate::lock_process_owner_for_test();
@@ -6621,169 +8510,6 @@ mod tests {
                 viewing.round_worker_claims = 0;
             }
             conceal_request(begun.request_retire()).unwrap();
-        }
-    }
-
-    #[test]
-    fn continuation_phase_fences_reject_stale_native_authority() {
-        {
-            let _guard = crate::lock_process_owner_for_test();
-            let selection = install_base_selection();
-            let requests = independent_two_round_requests();
-            let (first, prefix, prior, identity) = publish_eligible_prior(&selection, &requests);
-            arm_cleanup_pause(&PREPARE_FINAL_FENCE_PAUSE);
-            let request = requests.later(prefix);
-            let worker = std::thread::spawn(move || {
-                prepare_continuation(
-                    request,
-                    SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
-                    limits(),
-                )
-            });
-            wait_for_cleanup_pause(&PREPARE_FINAL_FENCE_PAUSE);
-            let (original_wrapper, replacement_wrapper) = {
-                let mut viewing = viewing_api::owner().lock().unwrap();
-                let accepted = viewing.accepted_round.as_mut().unwrap();
-                let original = Arc::downgrade(&accepted.accepted);
-                let replacement = Arc::new(AcceptedLogicalPrefix {
-                    prefix: Arc::clone(&accepted.accepted.prefix),
-                    binding: accepted.accepted.binding,
-                });
-                assert_eq!(
-                    replacement.prefix.digest(),
-                    accepted.accepted.prefix.digest()
-                );
-                let replacement_weak = Arc::downgrade(&replacement);
-                accepted.accepted = replacement;
-                (original, replacement_weak)
-            };
-            release_cleanup_pause(&PREPARE_FINAL_FENCE_PAUSE);
-            assert_eq!(
-                worker.join().unwrap().err(),
-                Some(SealNativeStatus::ViewingStale)
-            );
-            assert!(original_wrapper.upgrade().is_none());
-            assert!(replacement_wrapper.upgrade().is_some());
-            let viewing = viewing_api::owner().lock().unwrap();
-            let accepted = viewing.accepted_round.as_ref().unwrap();
-            assert_eq!(accepted.delivery, RoundDeliveryState::ContinuationEligible);
-            assert!(Arc::ptr_eq(
-                &accepted.accepted,
-                &replacement_wrapper.upgrade().unwrap()
-            ));
-            drop(viewing);
-            assert!(prior.upgrade().is_none());
-            assert!(identity.upgrade().is_some());
-            terminal_cancel(first.terminal_cancel()).unwrap();
-            assert!(replacement_wrapper.upgrade().is_none());
-        }
-        {
-            let _guard = crate::lock_process_owner_for_test();
-            let selection = install_base_selection();
-            let requests = independent_two_round_requests();
-            let (first, prefix, prior, identity) = publish_eligible_prior(&selection, &requests);
-            let second = prepare_continuation(
-                requests.later(prefix),
-                SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
-                limits(),
-            )
-            .unwrap();
-            let snapshot = review(second.review()).unwrap();
-            let binding = snapshot.review_binding();
-            drop(snapshot);
-            arm_cleanup_pause(&APPROVE_FINAL_FENCE_PAUSE);
-            let worker = std::thread::spawn(move || approve(second.review(), binding));
-            wait_for_cleanup_pause(&APPROVE_FINAL_FENCE_PAUSE);
-            {
-                let mut viewing = viewing_api::owner().lock().unwrap();
-                viewing.accepted_round.as_mut().unwrap().origin =
-                    viewing_api::SelectedOrigin::Passphrase;
-            }
-            release_cleanup_pause(&APPROVE_FINAL_FENCE_PAUSE);
-            assert_eq!(
-                worker.join().unwrap().err(),
-                Some(SealNativeStatus::ViewingStale)
-            );
-            viewing_api::owner()
-                .lock()
-                .unwrap()
-                .accepted_round
-                .as_mut()
-                .unwrap()
-                .origin = viewing_api::SelectedOrigin::Base;
-            assert!(prior.upgrade().is_some());
-            assert!(identity.upgrade().is_some());
-            terminal_cancel(first.terminal_cancel()).unwrap();
-        }
-        {
-            let _guard = crate::lock_process_owner_for_test();
-            let selection = install_base_selection();
-            let requests = independent_two_round_requests();
-            let (first, prefix, prior, identity) = publish_eligible_prior(&selection, &requests);
-            let second = prepare_continuation(
-                requests.later(prefix),
-                SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
-                limits(),
-            )
-            .unwrap();
-            let selected = {
-                let mut viewing = viewing_api::owner().lock().unwrap();
-                viewing
-                    .accepted_round
-                    .as_mut()
-                    .unwrap()
-                    .selected_identity
-                    .take()
-            };
-            assert_eq!(
-                review(second.review()).err(),
-                Some(SealNativeStatus::ViewingStale)
-            );
-            viewing_api::owner()
-                .lock()
-                .unwrap()
-                .accepted_round
-                .as_mut()
-                .unwrap()
-                .selected_identity = selected;
-            assert!(prior.upgrade().is_some());
-            assert!(identity.upgrade().is_some());
-            terminal_cancel(first.terminal_cancel()).unwrap();
-        }
-        {
-            let _guard = crate::lock_process_owner_for_test();
-            let selection = install_base_selection();
-            let requests = independent_two_round_requests();
-            let (first, prefix, prior, identity) = publish_eligible_prior(&selection, &requests);
-            let second = prepare_continuation(
-                requests.later(prefix),
-                SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
-                limits(),
-            )
-            .unwrap();
-            let snapshot = review(second.review()).unwrap();
-            let binding = snapshot.review_binding();
-            drop(snapshot);
-            let lease = approve(second.review(), binding).unwrap().lease;
-            let payload = selection.payload.to_vec();
-            arm_signing_pause();
-            let worker = std::thread::spawn(move || finish(lease, &payload));
-            wait_for_signing_pause();
-            let generation = {
-                let mut viewing = viewing_api::owner().lock().unwrap();
-                let generation = viewing.generation;
-                viewing.generation = generation.wrapping_add(1);
-                generation
-            };
-            release_signing_pause();
-            assert_eq!(
-                worker.join().unwrap().err(),
-                Some(SealNativeStatus::ViewingStale)
-            );
-            viewing_api::owner().lock().unwrap().generation = generation;
-            assert!(prior.upgrade().is_some());
-            assert!(identity.upgrade().is_some());
-            terminal_cancel(first.terminal_cancel()).unwrap();
         }
     }
 
@@ -6893,10 +8619,7 @@ mod tests {
             Err(SealNativeStatus::Expired)
         );
         drop(display);
-        assert_eq!(
-            acknowledge(finished.response).unwrap(),
-            RoundDeliveryState::Completed
-        );
+        assert_eq!(terminal_cancel(begun.terminal_cancel()), Ok(()));
     }
 
     #[test]

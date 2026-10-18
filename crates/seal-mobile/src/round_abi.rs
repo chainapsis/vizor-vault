@@ -11,9 +11,9 @@ use crate::{
     MAX_OUTPUT_BYTES, SealMobileBuffer,
     native_api::{SealNativeStatus, SealNativeToken},
     round_api::{
-        self, RoundDeliveryState, RoundHiddenHandle, RoundLease, RoundRequestRetireToken,
-        RoundResponseHandle, RoundReviewHandle, RoundScanFrameStatus, RoundScanHandle,
-        RoundScanPhase, RoundTerminalCancelToken,
+        self, RoundDeliveryState, RoundHiddenHandle, RoundHiddenOutcome, RoundLease,
+        RoundRequestRetireToken, RoundResponseHandle, RoundReviewHandle, RoundScanFrameStatus,
+        RoundScanHandle, RoundScanPhase, RoundTerminalCancelToken,
     },
 };
 
@@ -54,11 +54,13 @@ pub struct SealRoundHiddenResult {
 }
 
 #[repr(C)]
-pub struct SealRoundBeginResult {
+pub struct SealRoundHiddenAcknowledgeResult {
     pub status: SealNativeStatus,
+    pub outcome: u32,
     pub review: SealNativeToken,
     pub request_retire: SealNativeToken,
     pub terminal_cancel: SealNativeToken,
+    pub response: SealRoundResponseHandle,
     pub remaining_ms: u32,
 }
 
@@ -144,13 +146,15 @@ impl SealRoundHiddenResult {
         }
     }
 }
-impl SealRoundBeginResult {
+impl SealRoundHiddenAcknowledgeResult {
     fn error(status: SealNativeStatus) -> Self {
         Self {
             status,
+            outcome: 0,
             review: empty_token(),
             request_retire: empty_token(),
             terminal_cancel: empty_token(),
+            response: SealRoundResponseHandle::empty(),
             remaining_ms: 0,
         }
     }
@@ -329,19 +333,38 @@ pub extern "C" fn seal_round_camera_stopped(scan: SealNativeToken) -> SealRoundH
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn seal_round_acknowledge_hidden(hidden: SealNativeToken) -> SealRoundBeginResult {
+pub extern "C" fn seal_round_acknowledge_hidden(
+    hidden: SealNativeToken,
+) -> SealRoundHiddenAcknowledgeResult {
     catch_result(
         || match round_api::acknowledge_hidden(RoundHiddenHandle::from_bytes(hidden.bytes)) {
-            Ok(value) => SealRoundBeginResult {
+            Ok(RoundHiddenOutcome::Reviewed(value)) => SealRoundHiddenAcknowledgeResult {
                 status: SealNativeStatus::Ok,
+                outcome: 1,
                 review: token(value.review().bytes()),
                 request_retire: token(value.request_retire().bytes()),
                 terminal_cancel: token(value.terminal_cancel().bytes()),
+                response: SealRoundResponseHandle::empty(),
                 remaining_ms: value.remaining_ms(),
             },
-            Err(status) => SealRoundBeginResult::error(status),
+            Ok(RoundHiddenOutcome::Replay(value)) => {
+                let (display, acknowledgement) = value.response.parts();
+                SealRoundHiddenAcknowledgeResult {
+                    status: SealNativeStatus::Ok,
+                    outcome: 2,
+                    review: empty_token(),
+                    request_retire: empty_token(),
+                    terminal_cancel: empty_token(),
+                    response: SealRoundResponseHandle {
+                        display: token(display),
+                        acknowledgement: token(acknowledgement),
+                    },
+                    remaining_ms: value.remaining_ms,
+                }
+            }
+            Err(status) => SealRoundHiddenAcknowledgeResult::error(status),
         },
-        || SealRoundBeginResult::error(SealNativeStatus::Internal),
+        || SealRoundHiddenAcknowledgeResult::error(SealNativeStatus::Internal),
     )
 }
 
@@ -525,22 +548,6 @@ fn delivery_state(value: RoundDeliveryState) -> u32 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn seal_round_acknowledge_delivered(
-    response: SealRoundResponseHandle,
-) -> SealRoundDeliveryResult {
-    catch_result(
-        || match round_api::acknowledge(response.into_typed()) {
-            Ok(value) => SealRoundDeliveryResult {
-                status: SealNativeStatus::Ok,
-                delivery_state: delivery_state(value),
-            },
-            Err(status) => SealRoundDeliveryResult::error(status),
-        },
-        || SealRoundDeliveryResult::error(SealNativeStatus::Internal),
-    )
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn seal_round_mark_delivery_lost(
     response: SealRoundResponseHandle,
 ) -> SealRoundDeliveryResult {
@@ -589,13 +596,27 @@ mod tests {
         assert_eq!(offset_of!(SealRoundHiddenResult, remaining_ms), 36);
         assert_eq!(size_of::<SealRoundHiddenResult>(), 40);
 
-        assert_eq!(align_of::<SealRoundBeginResult>(), align_of::<u32>());
-        assert_eq!(offset_of!(SealRoundBeginResult, status), 0);
-        assert_eq!(offset_of!(SealRoundBeginResult, review), 4);
-        assert_eq!(offset_of!(SealRoundBeginResult, request_retire), 36);
-        assert_eq!(offset_of!(SealRoundBeginResult, terminal_cancel), 68);
-        assert_eq!(offset_of!(SealRoundBeginResult, remaining_ms), 100);
-        assert_eq!(size_of::<SealRoundBeginResult>(), 104);
+        assert_eq!(
+            align_of::<SealRoundHiddenAcknowledgeResult>(),
+            align_of::<u32>()
+        );
+        assert_eq!(offset_of!(SealRoundHiddenAcknowledgeResult, status), 0);
+        assert_eq!(offset_of!(SealRoundHiddenAcknowledgeResult, outcome), 4);
+        assert_eq!(offset_of!(SealRoundHiddenAcknowledgeResult, review), 8);
+        assert_eq!(
+            offset_of!(SealRoundHiddenAcknowledgeResult, request_retire),
+            40
+        );
+        assert_eq!(
+            offset_of!(SealRoundHiddenAcknowledgeResult, terminal_cancel),
+            72
+        );
+        assert_eq!(offset_of!(SealRoundHiddenAcknowledgeResult, response), 104);
+        assert_eq!(
+            offset_of!(SealRoundHiddenAcknowledgeResult, remaining_ms),
+            168
+        );
+        assert_eq!(size_of::<SealRoundHiddenAcknowledgeResult>(), 172);
 
         assert_eq!(align_of::<SealRoundReviewResult>(), align_of::<usize>());
         assert_eq!(offset_of!(SealRoundReviewResult, status), 0);
@@ -643,10 +664,13 @@ mod tests {
         let hidden = SealRoundHiddenResult::error(SealNativeStatus::InvalidHandle);
         assert_eq!(hidden.hidden.bytes, [0; 32]);
         assert_eq!(hidden.remaining_ms, 0);
-        let begin = SealRoundBeginResult::error(SealNativeStatus::InvalidHandle);
+        let begin = SealRoundHiddenAcknowledgeResult::error(SealNativeStatus::InvalidHandle);
+        assert_eq!(begin.outcome, 0);
         assert_eq!(begin.review.bytes, [0; 32]);
         assert_eq!(begin.request_retire.bytes, [0; 32]);
         assert_eq!(begin.terminal_cancel.bytes, [0; 32]);
+        assert_eq!(begin.response.display.bytes, [0; 32]);
+        assert_eq!(begin.response.acknowledgement.bytes, [0; 32]);
         assert_eq!(begin.remaining_ms, 0);
         let review = SealRoundReviewResult::error(SealNativeStatus::InvalidHandle);
         assert_eq!(review.review.bytes, [0; 32]);
@@ -679,23 +703,22 @@ mod tests {
             "typedef struct SealRoundScanResult { uint32_t status; SealNativeToken scan; uint32_t unique_fragments; uint32_t expected_fragments; uint32_t remaining_ms; uint32_t frame_state; /* 1 incomplete, 2 duplicate, 3 request ready */ } SealRoundScanResult;",
             "typedef struct SealRoundScanStatusResult { uint32_t status; uint32_t phase; /* 1 collecting, 2 receiving, 3 camera stop, 4 hidden ack, 5 preparing */ uint32_t unique_fragments; uint32_t expected_fragments; uint32_t remaining_ms; } SealRoundScanStatusResult;",
             "typedef struct SealRoundHiddenResult { uint32_t status; SealNativeToken hidden; uint32_t remaining_ms; } SealRoundHiddenResult;",
-            "typedef struct SealRoundBeginResult { uint32_t status; SealNativeToken review; SealNativeToken request_retire; SealNativeToken terminal_cancel; uint32_t remaining_ms; } SealRoundBeginResult;",
+            "typedef struct SealRoundHiddenAcknowledgeResult { uint32_t status; uint32_t outcome; /* 1 reviewed, 2 replay */ SealNativeToken review; SealNativeToken request_retire; SealNativeToken terminal_cancel; SealRoundResponseHandle response; uint32_t remaining_ms; } SealRoundHiddenAcknowledgeResult;",
             "typedef struct SealRoundReviewResult { uint32_t status; SealNativeToken review; uint8_t review_binding[32]; SealMobileBuffer review_json; uint32_t remaining_ms; } SealRoundReviewResult;",
             "typedef struct SealRoundLeaseResult { uint32_t status; SealNativeToken lease; uint32_t remaining_ms; } SealRoundLeaseResult;",
             "typedef struct SealRoundResponseHandle { SealNativeToken display; SealNativeToken acknowledgement; } SealRoundResponseHandle;",
             "typedef struct SealRoundResponseResult { uint32_t status; SealRoundResponseHandle response; uint32_t remaining_ms; } SealRoundResponseResult;",
             "typedef struct SealRoundDisplayResult { uint32_t status; SealMobileBuffer response_json; uint32_t remaining_ms; } SealRoundDisplayResult;",
-            "typedef struct SealRoundDeliveryResult { uint32_t status; uint32_t delivery_state; /* 2 continuation, 3 complete, 4 lost */ } SealRoundDeliveryResult;",
+            "typedef struct SealRoundDeliveryResult { uint32_t status; uint32_t delivery_state; /* 4 lost */ } SealRoundDeliveryResult;",
             "SealRoundScanResult seal_round_scan_frame(SealNativeToken scan, const uint8_t *fragment, size_t len);",
             "SealRoundScanStatusResult seal_round_scan_status(SealNativeToken scan);",
             "SealRoundHiddenResult seal_round_camera_stopped(SealNativeToken scan);",
-            "SealRoundBeginResult seal_round_acknowledge_hidden(SealNativeToken hidden);",
+            "SealRoundHiddenAcknowledgeResult seal_round_acknowledge_hidden(SealNativeToken hidden);",
             "uint32_t seal_round_cancel_intake(SealNativeToken scan);",
             "SealRoundReviewResult seal_vault_round_review(SealNativeToken review);",
             "SealRoundLeaseResult seal_round_approve(SealNativeToken review, const uint8_t *observed_binding, size_t observed_len);",
             "SealRoundResponseResult seal_vault_round_finish(SealNativeToken lease, const uint8_t *protected_record, size_t len);",
             "SealRoundDisplayResult seal_round_redisplay(SealRoundResponseHandle response);",
-            "SealRoundDeliveryResult seal_round_acknowledge_delivered(SealRoundResponseHandle response);",
             "SealRoundDeliveryResult seal_round_mark_delivery_lost(SealRoundResponseHandle response);",
             "uint32_t seal_round_conceal_request(SealNativeToken request_retire);",
             "uint32_t seal_round_terminal_cancel(SealNativeToken terminal_cancel);",
@@ -711,7 +734,7 @@ mod tests {
         token(scan.bytes())
     }
 
-    fn c_begin_to_review(nonfinal: bool) -> (SealRoundBeginResult, Vec<u8>) {
+    fn c_begin_to_review(nonfinal: bool) -> (SealRoundHiddenAcknowledgeResult, Vec<u8>) {
         let (begun, fragments, record) = if nonfinal {
             round_api::intake_tests::abi_begin_nonfinal_fragments_and_record()
         } else {
@@ -726,6 +749,7 @@ mod tests {
         assert_eq!(hidden.status, SealNativeStatus::Ok);
         let begun = seal_round_acknowledge_hidden(hidden.hidden);
         assert_eq!(begun.status, SealNativeStatus::Ok);
+        assert_eq!(begun.outcome, 1);
         (begun, record)
     }
 
@@ -1039,18 +1063,9 @@ mod tests {
         assert!(swapped_display.response_json.data.is_null());
         assert_eq!(swapped_display.response_json.len, 0);
         assert_eq!(swapped_display.remaining_ms, 0);
-        let swapped_ack = seal_round_acknowledge_delivered(swapped);
-        assert_eq!(swapped_ack.status, SealNativeStatus::InvalidHandle);
-        assert_eq!(swapped_ack.delivery_state, 0);
         let swapped_lost = seal_round_mark_delivery_lost(swapped);
         assert_eq!(swapped_lost.status, SealNativeStatus::InvalidHandle);
         assert_eq!(swapped_lost.delivery_state, 0);
-
-        let mut mixed = finished.response;
-        mixed.acknowledgement.bytes[0] ^= 1;
-        let rejected = seal_round_acknowledge_delivered(mixed);
-        assert_eq!(rejected.status, SealNativeStatus::InvalidHandle);
-        assert_eq!(rejected.delivery_state, 0);
 
         FAIL_RESPONSE_COPY.with(|fault| fault.set(true));
         let failed_copy = seal_round_redisplay(finished.response);
@@ -1065,52 +1080,6 @@ mod tests {
         assert!(displayed.remaining_ms <= finished.remaining_ms);
         // SAFETY: ownership of this exact Rust allocation is released once.
         unsafe { crate::seal_mobile_free(displayed.response_json) };
-
-        let delivered = seal_round_acknowledge_delivered(finished.response);
-        assert_eq!(delivered.status, SealNativeStatus::Ok);
-        assert_eq!(delivered.delivery_state, 3);
-        let stale = seal_round_acknowledge_delivered(finished.response);
-        assert_ne!(stale.status, SealNativeStatus::Ok);
-        assert_eq!(stale.delivery_state, 0);
-    }
-
-    #[test]
-    fn c_round_nonfinal_ack_and_delivery_loss_keep_exact_terminal_authority() {
-        let _guard = crate::global_c_abi_test_guard();
-        let (begun, record) = c_begin_to_review(true);
-        let reviewed = seal_vault_round_review(begun.review);
-        assert_eq!(reviewed.status, SealNativeStatus::Ok);
-        unsafe { crate::seal_mobile_free(reviewed.review_json) };
-        let approved =
-            unsafe { seal_round_approve(begun.review, reviewed.review_binding.as_ptr(), 32) };
-        assert!(approved.remaining_ms > 0);
-        let finished =
-            unsafe { seal_vault_round_finish(approved.lease, record.as_ptr(), record.len()) };
-        assert_eq!(finished.status, SealNativeStatus::Ok);
-        assert!(finished.remaining_ms > 0);
-        assert!(finished.remaining_ms <= approved.remaining_ms);
-        let delivered = seal_round_acknowledge_delivered(finished.response);
-        assert_eq!(delivered.status, SealNativeStatus::Ok);
-        assert_eq!(delivered.delivery_state, 2);
-        assert_eq!(
-            seal_round_terminal_cancel(begun.terminal_cancel),
-            SealNativeStatus::Ok
-        );
-
-        let (begun, record) = c_begin_to_review(false);
-        let reviewed = seal_vault_round_review(begun.review);
-        unsafe { crate::seal_mobile_free(reviewed.review_json) };
-        let approved =
-            unsafe { seal_round_approve(begun.review, reviewed.review_binding.as_ptr(), 32) };
-        let finished =
-            unsafe { seal_vault_round_finish(approved.lease, record.as_ptr(), record.len()) };
-        let lost = seal_round_mark_delivery_lost(finished.response);
-        assert_eq!(lost.status, SealNativeStatus::Ok);
-        assert_eq!(lost.delivery_state, 4);
-        assert_eq!(
-            seal_round_terminal_cancel(begun.terminal_cancel),
-            SealNativeStatus::Ok
-        );
     }
 
     #[test]
@@ -1155,27 +1124,102 @@ mod tests {
             SealNativeStatus::Ok
         );
     }
+    fn feed_next_request(scan: SealNativeToken, fragments: &[String]) {
+        for fragment in fragments {
+            // SAFETY: each owned string is readable for this call.
+            let result = unsafe { seal_round_scan_frame(scan, fragment.as_ptr(), fragment.len()) };
+            assert!(matches!(
+                result.status,
+                SealNativeStatus::Ok | SealNativeStatus::Pending
+            ));
+        }
+    }
 
     #[test]
-    fn c_round_expired_ack_is_zero_payload_and_only_exact_terminal_can_cleanup() {
+    fn next_request_c_hidden_result_discriminates_replay_and_promotion() {
         let _guard = crate::global_c_abi_test_guard();
-        let (begun, record) = c_begin_to_review(false);
-        let reviewed = seal_vault_round_review(begun.review);
-        unsafe { crate::seal_mobile_free(reviewed.review_json) };
-        let approved =
-            unsafe { seal_round_approve(begun.review, reviewed.review_binding.as_ptr(), 32) };
-        let finished =
-            unsafe { seal_vault_round_finish(approved.lease, record.as_ptr(), record.len()) };
-        round_api::intake_tests::abi_expire_responded();
-        let expired = seal_round_acknowledge_delivered(finished.response);
-        assert_eq!(expired.status, SealNativeStatus::Expired);
-        assert_eq!(expired.delivery_state, 0);
-        assert_eq!(
-            seal_round_terminal_cancel(begun.terminal_cancel),
+        let (staged, fragments, old_response, old_terminal) =
+            round_api::intake_tests::abi_next_request_successor();
+        let scan = token_from_scan(staged.scan);
+        feed_next_request(scan, &fragments);
+        let hidden = seal_round_camera_stopped(scan);
+        let promoted = seal_round_acknowledge_hidden(hidden.hidden);
+        assert_eq!(promoted.status, SealNativeStatus::Ok);
+        assert_eq!(promoted.outcome, 1);
+        assert_ne!(promoted.review.bytes, [0; 32]);
+        assert_ne!(promoted.request_retire.bytes, [0; 32]);
+        assert_ne!(promoted.terminal_cancel.bytes, [0; 32]);
+        assert_eq!(promoted.terminal_cancel.bytes, old_terminal.bytes());
+        assert_eq!(promoted.response.display.bytes, [0; 32]);
+        assert_eq!(promoted.response.acknowledgement.bytes, [0; 32]);
+        assert!(promoted.remaining_ms > 0);
+        assert_ne!(
+            seal_round_redisplay(SealRoundResponseHandle {
+                display: token(old_response.parts().0),
+                acknowledgement: token(old_response.parts().1),
+            })
+            .status,
             SealNativeStatus::Ok
         );
-        let stale = seal_round_acknowledge_delivered(finished.response);
-        assert_ne!(stale.status, SealNativeStatus::Ok);
-        assert_eq!(stale.delivery_state, 0);
+        assert_eq!(
+            seal_round_terminal_cancel(promoted.terminal_cancel),
+            SealNativeStatus::Ok
+        );
+
+        let (staged, fragments, old_response, old_terminal) =
+            round_api::intake_tests::abi_next_request_replacement();
+        let scan = token_from_scan(staged.scan);
+        feed_next_request(scan, &fragments);
+        let hidden = seal_round_camera_stopped(scan);
+        let replacement = seal_round_acknowledge_hidden(hidden.hidden);
+        assert_eq!(replacement.status, SealNativeStatus::Ok);
+        assert_eq!(replacement.outcome, 1);
+        assert_ne!(replacement.terminal_cancel.bytes, old_terminal.bytes());
+        assert_ne!(
+            seal_round_redisplay(SealRoundResponseHandle {
+                display: token(old_response.parts().0),
+                acknowledgement: token(old_response.parts().1),
+            })
+            .status,
+            SealNativeStatus::Ok
+        );
+        assert_eq!(
+            seal_round_terminal_cancel(replacement.terminal_cancel),
+            SealNativeStatus::Ok
+        );
+
+        let (staged, fragments, response, terminal) =
+            round_api::intake_tests::abi_next_request_replay();
+        let scan = token_from_scan(staged.scan);
+        feed_next_request(scan, &fragments);
+        let hidden = seal_round_camera_stopped(scan);
+        let replayed = seal_round_acknowledge_hidden(hidden.hidden);
+        assert_eq!(replayed.status, SealNativeStatus::Ok);
+        assert_eq!(replayed.outcome, 2);
+        assert_eq!(replayed.review.bytes, [0; 32]);
+        assert_eq!(replayed.request_retire.bytes, [0; 32]);
+        assert_eq!(replayed.terminal_cancel.bytes, [0; 32]);
+        let (display, acknowledgement) = response.parts();
+        assert_eq!(replayed.response.display.bytes, display);
+        assert_eq!(replayed.response.acknowledgement.bytes, acknowledgement);
+        assert!(replayed.remaining_ms > 0);
+        assert_eq!(
+            seal_round_terminal_cancel(token(terminal.bytes())),
+            SealNativeStatus::Ok
+        );
+    }
+
+    #[test]
+    fn next_request_c_errors_zero_replay_and_review_payloads() {
+        let _guard = crate::global_c_abi_test_guard();
+        let result = seal_round_acknowledge_hidden(empty_token());
+        assert_ne!(result.status, SealNativeStatus::Ok);
+        assert_eq!(result.outcome, 0);
+        assert_eq!(result.review.bytes, [0; 32]);
+        assert_eq!(result.request_retire.bytes, [0; 32]);
+        assert_eq!(result.terminal_cancel.bytes, [0; 32]);
+        assert_eq!(result.response.display.bytes, [0; 32]);
+        assert_eq!(result.response.acknowledgement.bytes, [0; 32]);
+        assert_eq!(result.remaining_ms, 0);
     }
 }

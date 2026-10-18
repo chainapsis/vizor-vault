@@ -140,13 +140,20 @@ typedef struct SealRoundHiddenResult {
   uint32_t remaining_ms;
 } SealRoundHiddenResult;
 
-typedef struct SealRoundBeginResult {
+typedef struct SealRoundResponseHandle {
+  SealNativeToken display;
+  SealNativeToken acknowledgement;
+} SealRoundResponseHandle;
+
+typedef struct SealRoundHiddenAcknowledgeResult {
   uint32_t status;
+  uint32_t outcome; /* 1 reviewed, 2 replay */
   SealNativeToken review;
   SealNativeToken request_retire;
   SealNativeToken terminal_cancel;
+  SealRoundResponseHandle response;
   uint32_t remaining_ms;
-} SealRoundBeginResult;
+} SealRoundHiddenAcknowledgeResult;
 
 typedef struct SealRoundReviewResult {
   uint32_t status;
@@ -162,11 +169,6 @@ typedef struct SealRoundLeaseResult {
   uint32_t remaining_ms;
 } SealRoundLeaseResult;
 
-typedef struct SealRoundResponseHandle {
-  SealNativeToken display;
-  SealNativeToken acknowledgement;
-} SealRoundResponseHandle;
-
 typedef struct SealRoundResponseResult {
   uint32_t status;
   SealRoundResponseHandle response;
@@ -181,14 +183,14 @@ typedef struct SealRoundDisplayResult {
 
 typedef struct SealRoundDeliveryResult {
   uint32_t status;
-  uint32_t delivery_state; /* 2 continuation, 3 complete, 4 lost */
+  uint32_t delivery_state; /* 4 lost */
 } SealRoundDeliveryResult;
 
 SealRoundScanResult seal_round_scan_frame(SealNativeToken scan,
     const uint8_t *fragment, size_t len);
 SealRoundScanStatusResult seal_round_scan_status(SealNativeToken scan);
 SealRoundHiddenResult seal_round_camera_stopped(SealNativeToken scan);
-SealRoundBeginResult seal_round_acknowledge_hidden(SealNativeToken hidden);
+SealRoundHiddenAcknowledgeResult seal_round_acknowledge_hidden(SealNativeToken hidden);
 uint32_t seal_round_cancel_intake(SealNativeToken scan);
 SealRoundReviewResult seal_vault_round_review(SealNativeToken review);
 SealRoundLeaseResult seal_round_approve(SealNativeToken review,
@@ -198,7 +200,6 @@ SealRoundResponseResult seal_vault_round_finish(SealNativeToken lease,
                                                 const uint8_t *protected_record,
                                                 size_t len);
 SealRoundDisplayResult seal_round_redisplay(SealRoundResponseHandle response);
-SealRoundDeliveryResult seal_round_acknowledge_delivered(SealRoundResponseHandle response);
 SealRoundDeliveryResult seal_round_mark_delivery_lost(SealRoundResponseHandle response);
 uint32_t seal_round_conceal_request(SealNativeToken request_retire);
 uint32_t seal_round_terminal_cancel(SealNativeToken terminal_cancel);

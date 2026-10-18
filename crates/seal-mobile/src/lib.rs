@@ -42,9 +42,9 @@ pub use native_api::{
 };
 pub use phrase_api::{SealPhraseBeginResult, seal_phrase_reveal_begin, seal_vault_reveal_phrase};
 pub use round_abi::{
-    SealRoundBeginResult, SealRoundDeliveryResult, SealRoundDisplayResult, SealRoundHiddenResult,
-    SealRoundLeaseResult, SealRoundResponseHandle, SealRoundResponseResult, SealRoundReviewResult,
-    SealRoundScanResult, SealRoundScanStatusResult, seal_round_acknowledge_delivered,
+    SealRoundDeliveryResult, SealRoundDisplayResult, SealRoundHiddenAcknowledgeResult,
+    SealRoundHiddenResult, SealRoundLeaseResult, SealRoundResponseHandle, SealRoundResponseResult,
+    SealRoundReviewResult, SealRoundScanResult, SealRoundScanStatusResult,
     seal_round_acknowledge_hidden, seal_round_approve, seal_round_camera_stopped,
     seal_round_cancel_intake, seal_round_conceal_request, seal_round_mark_delivery_lost,
     seal_round_redisplay, seal_round_scan_frame, seal_round_scan_status,
@@ -2495,13 +2495,13 @@ mod tests {
             "seal_round_approve(",
             "seal_vault_round_finish(",
             "seal_round_redisplay(",
-            "seal_round_acknowledge_delivered(",
             "seal_round_mark_delivery_lost(",
             "seal_round_conceal_request(",
             "seal_round_terminal_cancel(",
         ] {
             assert!(header.contains(symbol));
         }
+        assert!(!header.contains("seal_round_acknowledge_delivered("));
         let compact = header.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(compact.contains("seal_vault_spend_review(SealNativeToken handle);"));
         assert!(compact.contains("seal_vault_linked_tex_review(SealNativeToken handle);"));
