@@ -18,8 +18,6 @@ const _saplingTestnet =
     'ztestsapling15u6f5k0637kx0n8q5lcauxadjl0ey99d35c9c76jf8v8knvyk3h83qx8g7yferxk58emq8fh94';
 const _unifiedMainnet =
     'u1essp5mc0hj69x0pwy3akdhxs78vusd79upcx0xslwnqyrzl3n092y85scml6wr5u3mkg63k6yhttjxqmgl6t34xspv3n59kenq4d4ghk';
-const _saplingMainnet =
-    'zs1wk4kmarkpajswsk8yklxm6urqxaq5yf47rt32j49ae5em27tezykde4ra88vl8vmdzhuzckpsdc';
 const _texMainnet = 'tex1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq';
 
 List<int> _emptyMemo() => [0xf6, ...List<int>.filled(511, 0)];
@@ -32,8 +30,8 @@ List<int> _textMemo(String value) {
 Map<String, Object?> _recipient(String kind, String address) => {
   'kind': kind,
   'address': address,
-  'memo_kind': kind == 'unified' || kind == 'sapling' ? 'empty' : 'none',
-  'memo': kind == 'unified' || kind == 'sapling' ? _emptyMemo() : null,
+  'memo_kind': kind == 'unified' ? 'empty' : 'none',
+  'memo': kind == 'unified' ? _emptyMemo() : null,
 };
 
 Map<String, dynamic> _transaction({
@@ -178,16 +176,11 @@ void main() {
       );
     });
 
-    test('accepts network-matched unified and Sapling recipients', () {
-      for (final (kind, address) in [
-        ('unified', _unifiedTestnet),
-        ('sapling', _saplingTestnet),
-      ]) {
-        final operation = _payment();
-        operation['recipient'] = _recipient(kind, address);
-        final review = TransparentOperationReview.fromNative(operation);
-        expect(review.recipient?.kind.name, kind);
-      }
+    test('accepts a network-matched unified recipient', () {
+      final operation = _payment();
+      operation['recipient'] = _recipient('unified', _unifiedTestnet);
+      final review = TransparentOperationReview.fromNative(operation);
+      expect(review.recipient?.kind, SpendAddressKind.unified);
     });
 
     test('accepts every mainnet recipient family at its wire length', () {
@@ -195,7 +188,6 @@ void main() {
         ('transparent', _transparentMainnet),
         ('tex', _texMainnet),
         ('unified', _unifiedMainnet),
-        ('sapling', _saplingMainnet),
       ]) {
         final operation = _payment(
           network: 'mainnet',
@@ -213,7 +205,6 @@ void main() {
       for (final (kind, address) in [
         ('transparent', '${_transparentTestnet}q'),
         ('tex', _texTestnet.substring(0, _texTestnet.length - 1)),
-        ('sapling', '${_saplingTestnet}q'),
         ('unified', _unifiedTestnet.substring(0, 109)),
       ]) {
         final operation = _payment();
@@ -223,6 +214,20 @@ void main() {
           throwsFormatException,
         );
       }
+    });
+
+    test('rejects Sapling recipients before presentation', () {
+      final operation = _payment();
+      operation['recipient'] = {
+        'kind': 'sapling',
+        'address': _saplingTestnet,
+        'memo_kind': 'empty',
+        'memo': _emptyMemo(),
+      };
+      expect(
+        () => TransparentOperationReview.fromNative(operation),
+        throwsFormatException,
+      );
     });
 
     test('requires a canonical memo contract for every recipient family', () {
@@ -434,7 +439,7 @@ void main() {
   ) async {
     final operation = _payment();
     operation['recipient'] = {
-      ..._recipient('sapling', _saplingTestnet),
+      ..._recipient('unified', _unifiedTestnet),
       'memo_kind': 'arbitrary',
       'memo': List<int>.filled(512, 0xff),
     };

@@ -9,8 +9,7 @@ const transparentOperationFixtureReviewHash =
 
 const _unifiedTestnet =
     'utest193cp07fx3zftz4vaq6aks7c7n96e70fqmmtwwa2vzjq0xhk5pjx64ezxf29erqq29ayjatenuwdvc6l8a364p8dxprvhkh7vputva6ry';
-const _saplingTestnet =
-    'ztestsapling15u6f5k0637kx0n8q5lcauxadjl0ey99d35c9c76jf8v8knvyk3h83qx8g7yferxk58emq8fh94';
+const _texTestnet = 'textest1qszqgpqyqszqgpqyqszqgpqyqszqgpqyeujf00';
 
 Map<String, dynamic> _transaction({
   int fee = 1000,
@@ -58,10 +57,10 @@ Map<String, dynamic> transparentOperationReviewFields(String presentation) =>
         'total_fee_zat': 2000,
         'total_debit_zat': 77000,
         'recipient': {
-          'kind': 'sapling',
-          'address': _saplingTestnet,
-          'memo_kind': 'empty',
-          'memo': [0xf6, ...List<int>.filled(511, 0)],
+          'kind': 'tex',
+          'address': _texTestnet,
+          'memo_kind': 'none',
+          'memo': null,
         },
         'owned_internal_outputs': [
           {'pool': 'ironwood', 'amount_zat': 23000},

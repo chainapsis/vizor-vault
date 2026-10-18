@@ -212,7 +212,6 @@ TransparentOperationRecipient? _recipient(Object? value, SpendNetwork network) {
   });
   final kind = switch (source['kind']) {
     'unified' => SpendAddressKind.unified,
-    'sapling' => SpendAddressKind.sapling,
     'transparent' => SpendAddressKind.transparent,
     'tex' => SpendAddressKind.tex,
     _ => throw const FormatException(),
@@ -274,12 +273,7 @@ bool _addressMatches(
     (SpendAddressKind.tex, SpendNetwork.testnet) => RegExp(
       '^textest1$bech32{38}\$',
     ).hasMatch(address),
-    (SpendAddressKind.sapling, SpendNetwork.mainnet) => RegExp(
-      '^zs1$bech32{75}\$',
-    ).hasMatch(address),
-    (SpendAddressKind.sapling, SpendNetwork.testnet) => RegExp(
-      '^ztestsapling1$bech32{74}\$',
-    ).hasMatch(address),
+    (SpendAddressKind.sapling, _) => false,
     (SpendAddressKind.unified, SpendNetwork.mainnet) =>
       address.length >= 106 &&
           address.length <= 512 &&

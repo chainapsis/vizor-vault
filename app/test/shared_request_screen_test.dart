@@ -646,7 +646,7 @@ void main() {
 
   for (final (presentation, title, recipientLabel) in [
     ('payment', 'Review payment', 'Recipient output · Unified receiver'),
-    ('linked_payment', 'Review payment', 'Recipient output · Sapling'),
+    ('linked_payment', 'Review payment', 'Recipient output · Transparent'),
     ('shielding', 'Review shielding', 'Stays with you'),
   ]) {
     testWidgets(
@@ -671,7 +671,7 @@ void main() {
           expect(find.text('This recipient is public'), findsNothing);
         } else if (presentation == 'linked_payment') {
           expect(find.text('Two linked transactions'), findsNothing);
-          expect(find.text('This recipient is public'), findsNothing);
+          expect(find.text('This recipient is public'), findsOneWidget);
         } else {
           expect(find.text('Amount'), findsWidgets);
           expect(find.text('This recipient is public'), findsNothing);
