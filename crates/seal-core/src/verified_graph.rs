@@ -503,6 +503,9 @@ fn transparent_script_matches(
 }
 
 #[cfg(test)]
+mod prefix;
+
+#[cfg(test)]
 mod tests {
     use std::{
         fs,
@@ -527,11 +530,13 @@ mod tests {
 
     use super::*;
 
-    struct LoadedFixture {
-        name: String,
-        validated: Vec<ValidatedSpendV2>,
-        manifest: LogicalSigningManifest,
-        expected_edges: usize,
+    pub(super) struct LoadedFixture {
+        pub(super) name: String,
+        pub(super) validated: Vec<ValidatedSpendV2>,
+        pub(super) manifest: LogicalSigningManifest,
+        pub(super) expected_edges: usize,
+        pub(super) account: AccountContext,
+        pub(super) requests: Vec<seal_protocol::SigningRequest>,
     }
 
     fn fixture_root() -> PathBuf {
@@ -557,7 +562,7 @@ mod tests {
         pool as u8
     }
 
-    fn derive_edges(validated: &[&ValidatedSpendV2]) -> Vec<LogicalManifestEdge> {
+    pub(super) fn derive_edges(validated: &[&ValidatedSpendV2]) -> Vec<LogicalManifestEdge> {
         let mut edges = Vec::new();
         for (child_ordinal, child) in validated.iter().enumerate() {
             for input in child.verified_facts().shielded_inputs() {
@@ -611,7 +616,11 @@ mod tests {
         edges
     }
 
-    fn load_fixture(name: &str, expected_nodes: usize, expected_edges: usize) -> LoadedFixture {
+    pub(super) fn load_fixture(
+        name: &str,
+        expected_nodes: usize,
+        expected_edges: usize,
+    ) -> LoadedFixture {
         let approved_root = fixture_root();
         let index_bytes = fs::read(approved_root.join("INDEX.json")).unwrap();
         assert_eq!(
@@ -655,6 +664,7 @@ mod tests {
         let nodes = fixture["nodes"].as_array().unwrap();
         assert_eq!(nodes.len(), expected_nodes);
         let mut validated = Vec::with_capacity(nodes.len());
+        let mut requests = Vec::with_capacity(nodes.len());
         for (index, node) in nodes.iter().enumerate() {
             assert_eq!(node["local_pczt_index"].as_u64(), Some(index as u64));
             let request_bytes = read_verified(&root, &node["single_request"]);
@@ -674,6 +684,7 @@ mod tests {
                 )
                 .unwrap(),
             );
+            requests.push(request);
         }
 
         let children = validated
@@ -708,6 +719,8 @@ mod tests {
             validated,
             manifest,
             expected_edges,
+            account,
+            requests,
         }
     }
 
@@ -1031,7 +1044,7 @@ mod tests {
         .unwrap()
     }
 
-    fn load_transparent_operation(name: &str) -> ValidatedTransparentOperation {
+    pub(super) fn load_transparent_operation(name: &str) -> ValidatedTransparentOperation {
         let root = fixture_root()
             .parent()
             .unwrap()
