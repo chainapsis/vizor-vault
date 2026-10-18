@@ -25,9 +25,9 @@ class ImmediateLaneTests(unittest.TestCase):
                                           network="mainnet", native_immediate=True)
         self.assertIn("SEAL_NATIVE_PRODUCER_CORPUS=native-immediate", command)
         self.assertNotIn("SEAL_NATIVE_PRODUCER_CORPUS=native-roundtrip", command)
-        with self.assertRaises(RuntimeError):
-            lane.base.build_command(Path("build"), "destination", native_corpus=True,
-                                    native_immediate=True)
+        ordinary = lane.base.build_command(Path("build"), "destination", network="testnet")
+        self.assertIn("SEAL_NATIVE_PRODUCER_CORPUS=native-roundtrip", ordinary)
+        self.assertNotIn("SEAL_NATIVE_PRODUCER_CORPUS=native-immediate", ordinary)
 
     def test_parse_args_keeps_finalization_explicit(self):
         value = lane.parse_args(["--network", "testnet", "--simulator", "owned",

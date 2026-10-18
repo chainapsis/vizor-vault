@@ -26,7 +26,7 @@ internal class E2EByteBoundaryInput private constructor(
             val manifest = JSONObject(read(assets, "manifest.json", 16 * 1024).toString(Charsets.UTF_8))
             check(manifest.getString("schema") == "seal.byte-boundary-fixtures.v1" && manifest.getBoolean("syntheticOnly"))
             check(manifest.getString("sourceCase") == "test-immediate-17")
-            check(manifest.getString("sourceRequestSha256") == "45f38013f2890ce00cf606a26bfaf2501fffa1d176dc4e4b198d31c2c143e9a9")
+            check(manifest.getString("sourceRequestSha256") == "56f1db9a11d326c9322209b42bb0ead937a5383ee29841571fabc1710b22fd3f")
             val cases = manifest.getJSONArray("cases")
             check((0 until cases.length()).map { cases.getJSONObject(it).getString("id") } == caseIds)
             val recovery = id.endsWith("-recovery")

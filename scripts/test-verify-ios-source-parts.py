@@ -133,7 +133,7 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
             LANE["verify_evidence"](value, self.manifest, self.review)
 
     def test_ui_and_controller_share_frozen_resource_limit_copy(self):
-        message = "This request exceeds the supported limits. Return to Vizor to prepare a new request."
+        message = "This request exceeds the supported limits. Return to your wallet app to prepare a new request."
         self.assertIn(message, (ROOT / "app/lib/ui/shared_request_controller.dart").read_text())
         self.assertIn(message, (ROOT / "app/ios/RunnerAppUITests/AppFlowUITests.swift").read_text())
 

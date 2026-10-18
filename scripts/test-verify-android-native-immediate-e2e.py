@@ -149,7 +149,7 @@ class AndroidNativeImmediateEvidenceTests(unittest.TestCase):
             camera.index('getStringExtra("sealNativeCorpusCase")'),
         )
         self.assertIn(
-            "if (nativeProducerProfile == null && nativeCorpusCase == null)",
+            "if (nativeProducerProfile == null && nativeCorpusCase == null &&",
             instrumentation,
         )
         self.assertIn("nativeImmediateCase == null", instrumentation)
@@ -157,10 +157,8 @@ class AndroidNativeImmediateEvidenceTests(unittest.TestCase):
         self.assertIn('"seal.android-native-immediate-spend-e2e.v1"', instrumentation)
         self.assertIn('put("allNoteSelectionAuthenticated", false)', instrumentation)
         self.assertIn('"camera permission pre-grant"', instrumentation)
-        self.assertIn(
-            'if (nativeImmediateCase == null) "Review send" else "Review migration"',
-            instrumentation,
-        )
+        self.assertIn('nativeImmediateCase != null -> "Review migration"', instrumentation)
+        self.assertIn('else -> "Review payment"', instrumentation)
         for label in (
             'revealFlutter("Amount")',
             'revealFlutter("Fees")',

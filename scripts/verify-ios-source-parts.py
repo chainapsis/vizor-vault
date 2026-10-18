@@ -20,15 +20,15 @@ OWNED_SIMULATOR = "53B16394-4442-496F-9589-E6FF31BACCA8"
 TEST = "AppFlowUITests/testIOSSourcePartBoundaryRecovery()"
 SELECTOR = "RunnerAppUITests/AppFlowUITests/testIOSSourcePartBoundaryRecovery"
 TESTNET_DEFINE = base64.b64encode(b"SEAL_SIGNER_NETWORK=testnet").decode("ascii")
-MANIFEST_SHA256 = "6a1008b6a0d7455a129b55c421a0e2536f956aeddec59d6fc7058978149748d9"
-EXPECTED_REVIEW_SHA256 = "7541fd182fc8984899b268a3c72813b90cc3b2066745544dade1e89821dcb971"
+MANIFEST_SHA256 = "c8ce39881b40c5c313bd3c794af2a2a0eba0939d39eb4c0fad8cdaa1943be919"
+EXPECTED_REVIEW_SHA256 = "b98d08ce8b22623cd9ad618b80af28541699fd1f59c19e886773232e121cd773"
 CASES = (
     ("at-source-limit", 128, 163, 49_783,
-     "a6073f67c1643e52a7fa7d6f540242dfe45367bf77886b2fe44877210f5d7416", "review", False),
+     "86e1c5129e033750739dc3e151e5afa69a63f75ba070a2a1c1e72cebee9c2dc7", "review", False),
     ("over-source-limit", 129, 162, 49_914,
-     "bf8a5a434aad9ca2d8fa00d9419a6b13c7a82ecc082e9faf9ecb90131734d42e", "transport_limit", True),
+     "6ed1f94b9d2b99427cdff540e93673695d5b01adc48ab2b6135cbf80bdfd830e", "transport_limit", True),
     ("recovery-request", 104, 200, 48_143,
-     "4792c2b4c78e04310200b2bdfbe6b9bff96a78317804949c4f0ef04ac60978d5", "review", False),
+     "fa25fb21044b0f7ca65dcfea9e3fb4d55b74decdec61cd9f889e8bf651334673", "review", False),
 )
 BINDING_FIELDS = {
     "handle", "requestId", "requestDigest", "accountCommitment",
@@ -88,12 +88,12 @@ def validate_fixture_root(root):
             or manifest.get("schema") != "seal.source-part-boundary-fixtures.v1"
             or manifest.get("syntheticOnly") is not True or manifest.get("sourcePartLimit") != 128
             or manifest.get("requestBytes") != 20_783
-            or manifest.get("requestSha256") != "45f38013f2890ce00cf606a26bfaf2501fffa1d176dc4e4b198d31c2c143e9a9"
+            or manifest.get("requestSha256") != "56f1db9a11d326c9322209b42bb0ead937a5383ee29841571fabc1710b22fd3f"
             or manifest.get("requiredSignatures") != 17
             or manifest.get("sameCanonicalRequestForEveryCarrier") is not True
             or manifest.get("sourceCase") != "test-immediate-17"
-            or manifest.get("sourceIndexSha256") != "d1d19a8d8aa2ee65547bf369c5b3225fa15187ae9a03e5acadae8ea7dbaed3e3"
-            or manifest.get("sourceProducerCommit") != "553d0ca83db427fc1612ae3ed02d67581d89934c"
+            or manifest.get("sourceIndexSha256") != "4138c8c78fcf503587eb33f86f3a621c71c5451b6f202d4338543cd675a48dd3"
+            or manifest.get("sourceProducerCommit") != "cee14604d3e6ef7855f44a277ce63f9303a1183e"
             or manifest.get("expectedReviewSha256") != EXPECTED_REVIEW_SHA256):
         raise RuntimeError("Invalid source-part manifest")
     records = manifest.get("cases")
@@ -126,12 +126,12 @@ def validate_fixture_root(root):
     if len(request) != manifest["requestBytes"] or sha256(request) != manifest["requestSha256"]:
         raise RuntimeError("Generated request identity changed")
     review_data = regular_bytes(root / "expected-review.json", 16 * 1024)
-    if len(review_data) != 7_821 or sha256(review_data) != EXPECTED_REVIEW_SHA256:
+    if len(review_data) != 7_730 or sha256(review_data) != EXPECTED_REVIEW_SHA256:
         raise RuntimeError("Expected review identity changed")
     review = json.loads(review_data)
     if (not isinstance(review, dict) or review.get("network") != "testnet"
             or review.get("schema_version") != 2 or review.get("review_hash") !=
-            "a3177bb47cc1f723488f5ed30ae35610065e630ed768dcf11d644405c3165926"
+            "9719642f1baf8e6ee6f713ec582925066a380ea26d87893241d2fe3a61787b83"
             or not isinstance(review.get("required_signatures"), list)
             or len(review["required_signatures"]) != 17):
         raise RuntimeError("Invalid expected source-part review")

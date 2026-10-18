@@ -130,7 +130,7 @@ class AndroidNativeCorpusEvidenceTest(unittest.TestCase):
             MODULE.ROOT
             / "app/android/app/src/e2e/kotlin/com/chainapsis/seal/E2EReviewQrView.kt"
         ).read_text()
-        self.assertEqual(len(MODULE.CASES), 8)
+        self.assertEqual(len(MODULE.CASES), 6)
         for case in MODULE.CASES:
             with self.subTest(case=case):
                 self.assertIn(f'"{case}"', gradle)
@@ -141,9 +141,10 @@ class AndroidNativeCorpusEvidenceTest(unittest.TestCase):
             camera.index('getStringExtra("sealNativeProducerProfile")'),
         )
         self.assertIn(
-            "if (nativeProducerProfile == null && nativeCorpusCase == null)",
+            "if (nativeProducerProfile == null && nativeCorpusCase == null &&",
             instrumentation,
         )
+        self.assertIn("nativeImmediateCase == null", instrumentation)
         self.assertIn(
             "project.delete(e2eNativeCorpusQr.get().dir(case))",
             gradle,

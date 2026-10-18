@@ -20,7 +20,7 @@ digest = BASE["digest"]
 read_regular = BASE["read_regular"]
 REQUEST_SHA256 = BASE["REQUEST_SHA256"]
 REVIEW_SHA256 = BASE["REVIEW_SHA256"]
-MANIFEST_SHA256 = "69d614ec5f63d29096d74b2a8a26606f5e316412b535cd590a2826d52fe89e21"
+MANIFEST_SHA256 = "1f924b28cc172a0b7b85a27585f06f71a9e90c732dcae0284cfba331baeef48c"
 FAILURES = ["ingest-attempt-limit", "cumulative-byte-limit", "unique-fragment-limit", "decoded-ascii-limit"]
 FIXTURE_MANIFEST = None
 

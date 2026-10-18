@@ -14,7 +14,7 @@ MANIFEST = {'failureCases': [
     for name, delivered, accepted, size, unique in [
         ('ingest-attempt-limit',513,512,230912,2),
         ('cumulative-byte-limit',259,258,523740,2),
-        ('unique-fragment-limit',257,256,116396,256),
+        ('unique-fragment-limit',257,256,116386,256),
         ('decoded-ascii-limit',1,0,0,0),
     ]
 ]}

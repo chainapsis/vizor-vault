@@ -20,7 +20,7 @@ digest = BASE["digest"]
 read_regular = BASE["read_regular"]
 REQUEST_SHA256 = BASE["REQUEST_SHA256"]
 REVIEW_SHA256 = BASE["REVIEW_SHA256"]
-MANIFEST_SHA256 = "68b9de3cd7e3c64486f30a48d5b7b4558214d7dd5e814d6c3b483d38ce0d2801"
+MANIFEST_SHA256 = "76d071f47d043ac4149e1ef090f4463ce817bd1d7f9d724d71424ccee130cd78"
 CASE_IDS = ["pczt-at-limit", "pczt-over-limit", "envelope-at-limit", "envelope-over-limit"]
 SEQUENCE = ["pczt-at-limit", "pczt-over-limit", "pczt-over-limit-recovery", "envelope-at-limit",
     "envelope-at-limit-recovery", "envelope-over-limit", "envelope-over-limit-recovery"]
