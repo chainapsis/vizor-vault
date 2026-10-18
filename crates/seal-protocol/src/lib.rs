@@ -14,6 +14,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 pub mod independent_spend_bundle;
 mod linked_tex;
+pub mod logical_manifest;
 mod resource_policy;
 mod sensitive;
 pub mod transparent_operation;
@@ -1922,6 +1923,7 @@ fn parse_canonical_u32(value: &str) -> Result<u32, Error> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
     InvalidIndependentSpendBundle(&'static str),
+    InvalidLogicalManifest(&'static str),
     InvalidTransparentOperation(&'static str),
     UnsupportedVersion(u8),
     UnsupportedMessageKind(u8),
