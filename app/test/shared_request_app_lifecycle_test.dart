@@ -29,7 +29,8 @@ Future<void> _settleUntil(bool Function() condition) async {
 }
 
 final class _LifecycleRig {
-  _LifecycleRig() {
+  _LifecycleRig({bool canonicalRound = false})
+    : request = RecordingSharedSpendService(canonicalRound: canonicalRound) {
     request.installChannel();
     app = AppController(
       signer,
@@ -52,7 +53,7 @@ final class _LifecycleRig {
   final account = RecordingAccountService();
   final phrase = RecordingPhraseService();
   final address = RecordingAddressService();
-  final request = RecordingSharedSpendService();
+  final RecordingSharedSpendService request;
   late final AppController app;
 
   Future<void> openAt(RequestPhase phase) async {
@@ -235,5 +236,26 @@ void main() {
     expect(rig.app.requests.operationId, id);
     expect(rig.request.starts, [id]);
     expect(rig.request.cancellations, isEmpty);
+  });
+
+  test('another custody route terminally retires a concealed round', () async {
+    await rig.dispose();
+    rig = _LifecycleRig(canonicalRound: true);
+    await rig.app.refreshInventory();
+
+    await rig.app.openRequestReview();
+    final id = rig.app.requests.operationId!;
+    rig.request.emitScanReady(id);
+    await _settleUntil(() => rig.app.requests.phase == RequestPhase.reviewing);
+    await rig.app.requests.approve();
+    await rig.app.hideRequestResponse();
+
+    expect(rig.app.stage, AppStage.shell);
+    expect(rig.app.requests.hasOwner, isTrue);
+    rig.app.openAccountReveal();
+    await _settleUntil(() => rig.app.stage == AppStage.accountReveal);
+
+    expect(rig.request.terminated, [id]);
+    expect(rig.app.requests.hasOwner, isFalse);
   });
 }

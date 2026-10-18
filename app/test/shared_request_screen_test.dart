@@ -179,11 +179,8 @@ final class _ScreenRig {
         'phase': 'scanning',
         'remainingMs': 300000,
       },
-      'acknowledgeSigningScanHidden' => {
-        'version': 1,
-        'id': operationId,
-        'phase': 'reviewing',
-      },
+      'acknowledgeSigningScanHidden' =>
+        Completer<Map<String, dynamic>>().future,
       'finishSharedSpend' =>
         finishReply?.future ??
             {
@@ -1267,11 +1264,8 @@ void main() {
   }
 
   for (final viewport in captureViewports.where(
-    (value) => const {
-      '390-light',
-      '390-dark',
-      '320-200-light',
-    }.contains(value.name),
+    (value) =>
+        const {'390-light', '390-dark', '320-200-light'}.contains(value.name),
   )) {
     testWidgets('capture unsupported address at ${viewport.name}', (
       tester,
@@ -1301,14 +1295,12 @@ void main() {
         viewport: viewport,
         primaryControls: const ['Close request'],
         evidence: {
-          'renderPath':
-              'SharedRequestScreen with real SharedRequestController and PlatformSharedSpendService',
+          'renderPath': 'SharedRequestScreen with real SharedRequestController and PlatformSharedSpendService',
           'nativeAuthenticationExecuted': false,
           'physicalDeviceTested': false,
           'failureCode': 'unsupported_address',
           'failureCodeVisible': false,
-          'nextAction':
-              SharedRequestController.unsupportedAddressMessage,
+          'nextAction': SharedRequestController.unsupportedAddressMessage,
         },
       );
       await _closeController(tester, value.controller);

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../data/account_display_name.dart';
 import '../data/presentation_preferences_service.dart';
 import '../data/shared_spend_service.dart';
+import '../data/spend_review.dart';
 import '../data/transparent_operation_review.dart';
 import 'action_dock.dart';
 import 'design_tokens.dart';
@@ -27,6 +28,7 @@ class SharedRequestScreen extends StatefulWidget {
     super.key,
     required this.controller,
     required this.onExit,
+    this.onResponseDone,
     this.accountName = AccountDisplayName.defaultAccount0,
     this.cameraBuilder,
     this.presentationService,
@@ -34,6 +36,7 @@ class SharedRequestScreen extends StatefulWidget {
 
   final SharedRequestController controller;
   final Future<void> Function() onExit;
+  final Future<void> Function()? onResponseDone;
   final AccountDisplayName accountName;
   final CameraBuilder? cameraBuilder;
   final QrPresentationService? presentationService;
@@ -122,9 +125,14 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
       }
       final frozen = controller.review;
       final ordinaryReady = frozen is SharedSpendReviewReady ? frozen : null;
+      final roundReady = frozen is SharedRoundReviewReady ? frozen : null;
       final linkedReady = frozen is SharedLinkedTexReviewReady ? frozen : null;
       final operationReady = frozen is SharedTransparentOperationReviewReady
           ? frozen
+          : null;
+      final roundReview = roundReady?.review;
+      final singleRoundReview = roundReview?.members.length == 1
+          ? roundReview!.members.single.review.review
           : null;
       final review = ordinaryReady?.review.review;
       final linkedReview = linkedReady?.review;
@@ -136,20 +144,35 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
       final showingResponse =
           frozen != null && response != null && source != null;
       final showingReview = frozen != null && response == null;
-      final migrationOutput = review?.orchardToIronwoodOutput;
+      final presentationReview = singleRoundReview ?? review;
+      final migrationOutput = presentationReview?.orchardToIronwoodOutput;
+      final roundShielding =
+          singleRoundReview != null &&
+          singleRoundReview.transparentInputs.isNotEmpty &&
+          singleRoundReview.payments.isEmpty &&
+          singleRoundReview.internalOutputs.any(
+            (output) =>
+                output.pool == SpendPool.orchard ||
+                output.pool == SpendPool.ironwood,
+          );
       final shielding =
           operationReview?.presentationKind ==
-          TransparentOperationPresentation.shielding;
+              TransparentOperationPresentation.shielding ||
+          roundShielding;
+      final batchRound = roundReview != null && roundReview.members.length > 1;
       final authorizing = controller.phase == RequestPhase.authorizing;
       final totalDebit =
+          roundReview?.totalLeavingZat ??
           operationReview?.totalDebitZat ??
           linkedReview?.totalDebitZat ??
           review?.externalDebitZat;
       final totalFee =
+          roundReview?.feeZat ??
           operationReview?.totalFeeZat ??
           linkedReview?.totalFeeZat ??
           review?.feeZat;
       final responseAmount =
+          roundReview?.externalOutgoingZat ??
           operationReview?.amountZat ??
           linkedReview?.recipientValueZat ??
           (review == null
@@ -182,6 +205,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                 : showingReview
                 ? shielding
                       ? 'Review shielding'
+                      : batchRound
+                      ? 'Review transactions'
                       : (migrationOutput == null
                             ? 'Review payment'
                             : 'Review migration')
@@ -285,13 +310,21 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                         ? compactReviewAddress(
                                             linkedReview.recipientTexAddress,
                                           )
-                                        : review!.payments.length == 1
+                                        : batchRound
+                                        ? '${roundReview.members.length} transactions'
+                                        : presentationReview!.payments.length ==
+                                              1
                                         ? compactReviewAddress(
-                                            review.payments.single.address,
+                                            presentationReview
+                                                .payments
+                                                .single
+                                                .address,
                                           )
-                                        : review.payments.isEmpty
-                                        ? 'This account'
-                                        : '${review.payments.length} recipients',
+                                        : presentationReview.payments.isEmpty
+                                        ? shielding
+                                              ? '${widget.accountName.signingLabel} · Shielded balance'
+                                              : 'This account'
+                                        : '${presentationReview.payments.length} recipients',
                                   ),
                                 ],
                               ),
@@ -314,7 +347,12 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                     : 'Signed migration details',
                               ),
                               children: [
-                                if (linkedReview != null)
+                                if (roundReview != null)
+                                  SigningRoundReviewBody(
+                                    review: roundReview,
+                                    accountName: widget.accountName,
+                                  )
+                                else if (linkedReview != null)
                                   LinkedTexReviewBody(
                                     review: linkedReview,
                                     accountName: widget.accountName,
@@ -344,7 +382,13 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                             ],
                             KeyedSubtree(
                               key: const ValueKey('shared-bound-review'),
-                              child: linkedReview != null
+                              child: roundReview != null
+                                  ? SigningRoundReviewBody(
+                                      review: roundReview,
+                                      accountName: widget.accountName,
+                                      showAggregate: false,
+                                    )
+                                  : linkedReview != null
                                   ? LinkedTexReviewBody(
                                       review: linkedReview,
                                       accountName: widget.accountName,
@@ -367,6 +411,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                 debit: totalDebit,
                                 fee: totalFee,
                                 account: widget.accountName.signingLabel,
+                                externalOutgoing:
+                                    roundReview?.externalOutgoingZat,
                               ),
                             ],
                             if (authorizing) ...[
@@ -461,7 +507,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
         bottomNavigationBar: showingResponse
             ? HazeActionDock(
                 child: FilledButton(
-                  onPressed: widget.onExit,
+                  onPressed: widget.onResponseDone ?? widget.onExit,
                   child: const Text('My wallet scanned it'),
                 ),
               )
@@ -476,6 +522,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                         debit: totalDebit,
                         fee: totalFee,
                         account: widget.accountName.signingLabel,
+                        externalOutgoing: roundReview?.externalOutgoingZat,
                       )
                     : null,
                 onCompleted: () => _approve(id, frozen),
@@ -543,10 +590,12 @@ class _DecisionTotals extends StatelessWidget {
     required this.debit,
     required this.fee,
     required this.account,
+    this.externalOutgoing,
   });
   final int debit;
   final int fee;
   final String account;
+  final int? externalOutgoing;
 
   @override
   Widget build(BuildContext context) => Column(
@@ -556,6 +605,13 @@ class _DecisionTotals extends StatelessWidget {
         label: 'Total leaving $account',
         valueChild: HazeAmountText(debit, style: HazeType.value),
       ),
+      if (externalOutgoing case final outgoing?) ...[
+        const SizedBox(height: 4),
+        HazeFactRow(
+          label: 'External outgoing',
+          valueChild: HazeAmountText(outgoing, style: HazeType.value),
+        ),
+      ],
       const SizedBox(height: 4),
       Text.rich(
         TextSpan(

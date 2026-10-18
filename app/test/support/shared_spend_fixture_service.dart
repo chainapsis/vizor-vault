@@ -18,28 +18,40 @@ const sharedSpendFixtureDisplayId =
 /// platform decoder. Hooks can replace individual calls with pending or typed
 /// failures without adding test constructors to the production model types.
 final class RecordingSharedSpendService implements SharedSpendService {
-  RecordingSharedSpendService({Map<String, dynamic>? review})
-    : _platform = PlatformSharedSpendService(),
-      _review =
-          review ??
-          jsonDecode(
-            File('test/fixtures/spend_v2_review.json').readAsStringSync(),
-          ) as Map<String, dynamic>;
+  RecordingSharedSpendService({
+    Map<String, dynamic>? review,
+    this.canonicalRound = false,
+    this.roundOwnerId,
+    this.roundReviewBuilder,
+  }) : _platform = PlatformSharedSpendService(),
+       _review =
+           review ??
+           jsonDecode(
+             File('test/fixtures/spend_v2_review.json').readAsStringSync(),
+           ) as Map<String, dynamic>;
 
   static const _channel = MethodChannel('com.chainapsis.seal/native');
   final _messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   final PlatformSharedSpendService _platform;
   final Map<String, dynamic> _review;
+  final bool canonicalRound;
+  final String? roundOwnerId;
+  final Map<String, dynamic> Function(String id)? roundReviewBuilder;
   final _events = StreamController<SharedSpendEvent>.broadcast(sync: true);
 
   final starts = <String>[];
   final scanAcknowledgements = <String>[];
+  final roundScanAcknowledgements = <String>[];
   final approvals = <String>[];
   final approvalBindings = <SharedRequestBinding>[];
   final frameRequests = <({String id, String displayId, int index})>[];
   final cancellations = <String>[];
   final acknowledgements = <({String id, String? displayId})>[];
+  final concealedResponses = <({String id, String displayId})>[];
+  final cancelledReviews = <({String id, SharedRoundBinding binding})>[];
+  final redisplays = <String>[];
+  final terminated = <String>[];
   final channelCalls = <MethodCall>[];
 
   Future<SharedSpendScanSession> Function(String id)? onStart;
@@ -74,13 +86,18 @@ final class RecordingSharedSpendService implements SharedSpendService {
   }
 
   @override
-  Future<void> acknowledgeScanHidden(String id) async {
-    scanAcknowledgements.add(id);
+  Future<SharedRoundScanOutcome?> acknowledgeRoundScanHidden(
+    String id,
+    String handle,
+  ) async {
+    roundScanAcknowledgements.add(id);
+    if (canonicalRound) {
+      return _platform.acknowledgeRoundScanHidden(id, handle);
+    }
     if (onScanAcknowledge != null) {
       await onScanAcknowledge!(id);
-    } else {
-      await _platform.acknowledgeScanHidden(id);
     }
+    return null;
   }
 
   @override
@@ -108,12 +125,12 @@ final class RecordingSharedSpendService implements SharedSpendService {
   }
 
   @override
-  Future<void> cancel(String id) async {
+  Future<void> cancel(String id, {String? handle}) async {
     cancellations.add(id);
     if (onCancel != null) {
       await onCancel!(id);
     } else {
-      await _platform.cancel(id);
+      await _platform.cancel(id, handle: handle);
     }
   }
 
@@ -127,6 +144,30 @@ final class RecordingSharedSpendService implements SharedSpendService {
     }
   }
 
+  @override
+  Future<void> concealResponse(String id, String displayId) async {
+    concealedResponses.add((id: id, displayId: displayId));
+    await _platform.concealResponse(id, displayId);
+  }
+
+  @override
+  Future<SharedSpendResponse> redisplayResponse(String id) async {
+    redisplays.add(id);
+    return _platform.redisplayResponse(id);
+  }
+
+  @override
+  Future<bool> cancelReview(String id, SharedRoundBinding binding) async {
+    cancelledReviews.add((id: id, binding: binding));
+    return _platform.cancelReview(id, binding);
+  }
+
+  @override
+  Future<void> terminate(String id) async {
+    terminated.add(id);
+    await _platform.terminate(id);
+  }
+
   /// Decodes a successful fixture without recording a controller call. This is
   /// useful for completing a hook-controlled Future with an opaque model.
   Future<SharedSpendScanSession> session(String id) => _platform.start(id);
@@ -136,6 +177,10 @@ final class RecordingSharedSpendService implements SharedSpendService {
     String id,
     SharedRequestBinding binding,
   ) => _platform.finish(id, binding);
+
+  Map<String, dynamic> roundReview(String id) => _roundReview(id);
+
+  Map<String, dynamic> defaultRoundReview(String id) => _defaultRoundReview(id);
 
   void emitProgress(
     String id, {
@@ -154,11 +199,20 @@ final class RecordingSharedSpendService implements SharedSpendService {
     {'handle': sharedSpendFixtureHandle, 'remainingMs': remainingMs},
   );
 
-  void emitReview(String id, {int remainingMs = 1500}) => _emit(id, 'review', {
-    'binding': _binding(),
-    'review': _review,
-    'remainingMs': remainingMs,
-  });
+  void emitReview(String id, {int remainingMs = 1500}) {
+    final ready = SharedSpendEvent.fromNative({
+      'version': 1,
+      'kind': 'sharedSpend',
+      'id': id,
+      'phase': 'review',
+      'result': {
+        'binding': _binding(),
+        'review': _review,
+        'remainingMs': remainingMs,
+      },
+    }) as SharedReviewReady;
+    _events.add(ready);
+  }
 
   void emitLinkedTexReview(String id, {int remainingMs = 120000}) =>
       _emit(id, 'review', linkedTexReviewResult(remainingMs: remainingMs));
@@ -218,8 +272,14 @@ final class RecordingSharedSpendService implements SharedSpendService {
       },
       'acknowledgeSigningScanHidden' => {
         'version': 1,
+        'outcome': 'reviewed',
         'id': id,
         'phase': 'reviewing',
+        'ownerId': roundOwnerId ?? id,
+        'reviewId': sharedSpendFixtureHandle,
+        'binding': sharedSpendFixtureHandle,
+        'review': _roundReview(id),
+        'remainingMs': 120000,
       },
       'finishSharedSpend' => {
         'version': 1,
@@ -244,7 +304,88 @@ final class RecordingSharedSpendService implements SharedSpendService {
         'id': id,
         'status': 'closed',
       },
+      'concealSharedSpendResponse' => {
+        'version': 1,
+        'id': id,
+        'status': 'hidden',
+      },
+      'redisplaySharedSpendResponse' => {
+        'version': 1,
+        'id': id,
+        'phase': 'response',
+        'displayId': sharedSpendFixtureDisplayId,
+        'frameCount': 2,
+        'remainingMs': 120000,
+      },
+      'cancelSharedSpendReview' => {
+        'version': 1,
+        'id': id,
+        'status': 'cancelled',
+        'retained': false,
+      },
+      'terminateSigningOperation' => {
+        'version': 1,
+        'id': id,
+        'status': 'closed',
+      },
       _ => throw StateError('Unexpected shared spend method ${call.method}'),
+    };
+  }
+
+  Map<String, dynamic> _roundReview(String id) =>
+      roundReviewBuilder?.call(id) ?? _defaultRoundReview(id);
+
+  Map<String, dynamic> _defaultRoundReview(String id) {
+    final member = Map<String, dynamic>.from(_review)
+      ..['schema_version'] = 3
+      ..['transparent_inputs'] = <Object>[];
+    final pools = <Map<String, dynamic>>[];
+    for (final value in _review['pool_balances'] as List) {
+      final balance = Map<String, dynamic>.from(value as Map);
+      final pool = balance['pool'] as String;
+      final external = (_review['outputs'] as List)
+          .map((value) => Map<String, dynamic>.from(value as Map))
+          .where(
+            (output) =>
+                output['pool'] == pool && output['role'] == 'external_payment',
+          )
+          .fold<int>(0, (sum, output) => sum + output['amount_zat'] as int);
+      pools.add({
+        'pool': pool,
+        'input_zat': balance['input_zat'],
+        'owned_output_zat': (balance['output_zat'] as int) - external,
+        'external_output_zat': external,
+        'net_zat':
+            ((balance['input_zat'] as int) -
+                    ((balance['output_zat'] as int) - external))
+                .toString(),
+      });
+    }
+    return {
+      'schema_version': 1,
+      'profile': 'signing_round_v1',
+      'operation_id': id,
+      'manifest_digest': '34' * 32,
+      'round_index': 0,
+      'first_ordinal': 0,
+      'end_ordinal': 1,
+      'expected_prefix_digest': null,
+      'projected_prefix_digest': '56' * 32,
+      'final_round': true,
+      'review_binding': sharedSpendFixtureHandle,
+      'fee_zat': _review['fee_zat'],
+      'total_leaving_zat': _review['external_debit_zat'],
+      'projected_response_geometry': {
+        'canonical_bytes': 512,
+        'fragment_count': 2,
+        'max_qr_side': null,
+        'qr_payload_bytes': null,
+      },
+      'pools': pools,
+      'verified_intermediates': <Object>[],
+      'members': [
+        {'global_ordinal': 0, 'review': member},
+      ],
     };
   }
 }

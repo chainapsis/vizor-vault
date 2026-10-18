@@ -20,7 +20,7 @@ Duration Function() _sharedRequestClock() {
 final class _SharedRequestOperation {
   _SharedRequestOperation(this.id);
 
-  final String id;
+  String id;
   final cleanupStarted = Completer<void>();
   SharedSpendScanSession? session;
   bool scanHiddenAcknowledgementStarted = false;
@@ -32,6 +32,10 @@ final class _SharedRequestOperation {
   bool awaitingNativeFailure = false;
   bool revokedWhileSigning = false;
   CustodyFault? terminalFault;
+  bool canonicalRound = false;
+  bool terminalCleanup = false;
+  SharedRoundBinding? roundBinding;
+  bool retainedOwner = false;
 }
 
 sealed class _FinishOutcome {
@@ -146,7 +150,11 @@ final class SharedRequestController extends ChangeNotifier {
       !_cleanupFault &&
       _custodyFault == null &&
       phase == RequestPhase.idle &&
-      !hasOwner;
+      (_operation == null ||
+          (_operation!.cleanup == null &&
+              _operation!.session == null &&
+              _review == null &&
+              _response == null));
   bool get canApprove =>
       !_disposed &&
       _active &&
@@ -273,7 +281,8 @@ final class SharedRequestController extends ChangeNotifier {
       return;
     }
 
-    final current = _SharedRequestOperation(newPrivateOperationId());
+    final current =
+        _operation ?? _SharedRequestOperation(newPrivateOperationId());
     _operation = current;
     phase = RequestPhase.authenticating;
     _notify();
@@ -419,7 +428,28 @@ final class SharedRequestController extends ChangeNotifier {
       // Both platform implementations may emit the review synchronously from
       // inside this method before its Future reply reaches Dart.
       current.scanHiddenAcknowledgementStarted = true;
-      await _service.acknowledgeScanHidden(current.id);
+      final outcome = await _service.acknowledgeRoundScanHidden(
+        current.id,
+        event.handle,
+      );
+      if (_disposed ||
+          !identical(_operation, current) ||
+          current.cleanup != null ||
+          !_active ||
+          phase != RequestPhase.verifying) {
+        return;
+      }
+      if (outcome == null) return;
+      switch (outcome) {
+        case SharedRoundReviewed(:final ready):
+          current.canonicalRound = true;
+          current.id = ready.id;
+          _acceptReview(current, ready);
+        case SharedRoundReplay(:final response):
+          current.canonicalRound = true;
+          current.id = response.id;
+          _publishResponse(current, response);
+      }
     } catch (failure) {
       if (current.cleanup == null && identical(_operation, current)) {
         _recordFailure(failure);
@@ -431,7 +461,8 @@ final class SharedRequestController extends ChangeNotifier {
   void _acceptReview(_SharedRequestOperation current, SharedReviewReady event) {
     if (phase != RequestPhase.verifying ||
         !current.scanHiddenAcknowledgementStarted ||
-        current.session?.handle != event.binding.handle ||
+        (event is! SharedRoundReviewReady &&
+            current.session?.handle != event.binding.handle) ||
         event.network != _expectedNetwork) {
       unawaited(
         close(
@@ -443,6 +474,10 @@ final class SharedRequestController extends ChangeNotifier {
       return;
     }
     _review = event;
+    if (event is SharedRoundReviewReady) {
+      current.roundBinding = event.binding;
+    }
+    current.session = null;
     phase = RequestPhase.reviewing;
     _setPhaseBudget(event.remainingMs, visibleCountdown: true);
     _notify();
@@ -450,6 +485,27 @@ final class SharedRequestController extends ChangeNotifier {
 
   Future<void> _rejectCurrentEvent() =>
       close(message: 'The request could not be verified. Scan it again.');
+
+  void _publishResponse(
+    _SharedRequestOperation current,
+    SharedSpendResponse pending,
+  ) {
+    current.finishResult = pending;
+    current.displayId = pending.displayId;
+    current.roundBinding = null;
+    current.retainedOwner = true;
+    current.session = null;
+    _response = pending;
+    _clearCredentialHandoff();
+    _responseSource?.close();
+    _responseSource = SharedResponseFrameSource(
+      service: _service,
+      response: pending,
+    );
+    phase = RequestPhase.responded;
+    _setPhaseBudget(pending.remainingMs, visibleCountdown: true);
+    _notify();
+  }
 
   Future<void> approve() async {
     final current = _operation;
@@ -521,15 +577,7 @@ final class SharedRequestController extends ChangeNotifier {
       if (!identical(_review, frozen) || pending.id != current.id) {
         throw const NativeFailure('invalid_shared_spend_response');
       }
-      _response = pending;
-      _clearCredentialHandoff();
-      _responseSource = SharedResponseFrameSource(
-        service: _service,
-        response: pending,
-      );
-      phase = RequestPhase.responded;
-      _setPhaseBudget(pending.remainingMs, visibleCountdown: true);
-      _notify();
+      _publishResponse(current, pending);
     } catch (failure) {
       if (current.cleanup != null) {
         await _lateFailure(current, failure);
@@ -542,7 +590,39 @@ final class SharedRequestController extends ChangeNotifier {
     }
   }
 
-  Future<void> close({String? message}) {
+  /// Hides the presented response without retiring the native logical owner.
+  /// A later scan on this same controller may advance the next round or replay
+  /// the retained response without another signing authorization.
+  Future<void> hideResponse() async {
+    final current = _operation;
+    final shown = _response;
+    if (_disposed ||
+        current == null ||
+        current.cleanup != null ||
+        phase != RequestPhase.responded ||
+        shown == null) {
+      return;
+    }
+    _clearBudget();
+    _response = null;
+    _review = null;
+    _responseSource?.close();
+    _responseSource = null;
+    current.session = null;
+    current.finishRpc = null;
+    current.finishResult = null;
+    current.displayId = null;
+    phase = RequestPhase.idle;
+    _notify();
+    try {
+      await _service.concealResponse(current.id, shown.displayId);
+    } catch (failure) {
+      _recordFailure(failure);
+      await close(message: _failureMessage(failure));
+    }
+  }
+
+  Future<void> close({String? message, bool terminal = false}) {
     _clearCredentialHandoff();
     final current = _operation;
     if (current?.cleanup case final pending?) return pending;
@@ -573,6 +653,7 @@ final class SharedRequestController extends ChangeNotifier {
     }
 
     final done = Completer<void>();
+    current.terminalCleanup = terminal;
     current.cleanup = done.future;
     current.cleanupGeneration = _generation;
     current.cleanupStarted.complete();
@@ -587,8 +668,22 @@ final class SharedRequestController extends ChangeNotifier {
     Completer<void> done,
   ) async {
     var failed = false;
+    var retainOwner = false;
     try {
-      await _service.cancel(current.id);
+      final session = current.session;
+      final roundBinding = current.roundBinding;
+      if (session != null) {
+        await _service.cancel(current.id, handle: session.handle);
+        retainOwner = current.canonicalRound && current.retainedOwner;
+      } else if (current.canonicalRound &&
+          !current.terminalCleanup &&
+          roundBinding != null) {
+        retainOwner = await _service.cancelReview(current.id, roundBinding);
+      } else if (current.canonicalRound) {
+        await _service.terminate(current.id);
+      } else {
+        await _service.cancel(current.id);
+      }
     } catch (_) {
       failed = true;
     }
@@ -604,16 +699,24 @@ final class SharedRequestController extends ChangeNotifier {
     if (current.finishRpc != null) await Future<void>.delayed(Duration.zero);
     if (current.finishResult != null) _hasUnconfirmedResponse = true;
 
-    try {
-      await _service.acknowledgeHidden(
-        current.id,
-        displayId: current.displayId,
-      );
-    } catch (_) {
-      failed = true;
+    if (!current.canonicalRound) {
+      try {
+        await _service.acknowledgeHidden(
+          current.id,
+          displayId: current.displayId,
+        );
+      } catch (_) {
+        failed = true;
+      }
     }
     if (failed) _cleanupFault = true;
-    if (identical(_operation, current)) _operation = null;
+    if (identical(_operation, current)) {
+      _operation = !failed && retainOwner
+          ? (_SharedRequestOperation(current.id)
+              ..canonicalRound = true
+              ..retainedOwner = true)
+          : null;
+    }
     _custodyFault ??= current.terminalFault;
     phase = _cleanupFault || _custodyFault != null
         ? RequestPhase.blocked
@@ -797,7 +900,7 @@ final class SharedRequestController extends ChangeNotifier {
       // its framework Activity transition. The content remains covered.
       _notify();
     } else {
-      unawaited(close());
+      unawaited(close(terminal: true));
     }
   }
 
@@ -806,7 +909,7 @@ final class SharedRequestController extends ChangeNotifier {
     _disposed = true;
     _clearBudget();
     unawaited(_events.cancel());
-    unawaited(close());
+    unawaited(close(terminal: true));
     super.dispose();
   }
 }

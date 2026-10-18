@@ -1,0 +1,328 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:seal/data/account_display_name.dart';
+import 'package:seal/data/camera_service.dart';
+import 'package:seal/data/shared_spend_service.dart';
+import 'package:seal/ui/request_controller.dart';
+import 'package:seal/ui/shared_request_controller.dart';
+import 'package:seal/ui/shared_request_screen.dart';
+
+import 'support/shared_spend_fixture_service.dart';
+
+final class _AllowedCamera implements CameraService {
+  @override
+  Future<bool> requestPermission() async => true;
+}
+
+const _replacementOwnerId =
+    'cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('canonical round review approves with app identifiers only', () async {
+    final service = RecordingSharedSpendService(canonicalRound: true)
+      ..installChannel();
+    final controller = SharedRequestController(
+      service,
+      waitForHiddenFrame: () async {},
+      camera: _AllowedCamera(),
+    );
+    addTearDown(() async {
+      if (controller.hasOwner) await controller.close();
+      controller.dispose();
+      await service.dispose();
+    });
+
+    await controller.start();
+    final id = controller.operationId!;
+    service.emitScanReady(id);
+    await _flush();
+
+    expect(controller.phase, RequestPhase.reviewing);
+    expect(controller.review, isA<SharedRoundReviewReady>());
+    await controller.approve();
+    expect(controller.phase, RequestPhase.responded);
+    final finish = service.channelCalls.lastWhere(
+      (call) => call.method == 'finishSharedSpend',
+    );
+    expect(finish.arguments, {
+      'version': 1,
+      'id': id,
+      'reviewId': sharedSpendFixtureHandle,
+      'binding': sharedSpendFixtureHandle,
+    });
+  });
+
+  testWidgets('canonical single round keeps the ordinary payment title', (
+    tester,
+  ) async {
+    final service = RecordingSharedSpendService(canonicalRound: true)
+      ..installChannel();
+    final controller = SharedRequestController(
+      service,
+      waitForHiddenFrame: () async {},
+      camera: _AllowedCamera(),
+    );
+    addTearDown(() async {
+      if (controller.hasOwner) await controller.close();
+      controller.dispose();
+      await service.dispose();
+    });
+
+    await _reachRoundReviewWidget(tester, controller, service);
+    await tester.pumpWidget(_screen(controller));
+    await tester.pump();
+
+    expect(find.text('Review payment'), findsOneWidget);
+    expect(find.text('Review transactions'), findsNothing);
+    expect(find.text('Review shielding'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await controller.close();
+  });
+
+  testWidgets('canonical transparent-funded round keeps the shielding title', (
+    tester,
+  ) async {
+    late final RecordingSharedSpendService service;
+    service = RecordingSharedSpendService(
+      canonicalRound: true,
+      roundReviewBuilder: (id) =>
+          _shieldingRound(service.defaultRoundReview(id)),
+    )..installChannel();
+    final controller = SharedRequestController(
+      service,
+      waitForHiddenFrame: () async {},
+      camera: _AllowedCamera(),
+    );
+    addTearDown(() async {
+      if (controller.hasOwner) await controller.close();
+      controller.dispose();
+      await service.dispose();
+    });
+
+    await _reachRoundReviewWidget(tester, controller, service);
+    await tester.pumpWidget(_screen(controller));
+    await tester.pump();
+
+    expect(find.text('Review shielding'), findsOneWidget);
+    expect(find.text('Review payment'), findsNothing);
+    expect(find.text('Review transactions'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await controller.close();
+  });
+
+  test(
+    'Done hides presentation and retains the logical id for next scan',
+    () async {
+      final service = RecordingSharedSpendService(canonicalRound: true)
+        ..installChannel();
+      final controller = SharedRequestController(
+        service,
+        waitForHiddenFrame: () async {},
+        camera: _AllowedCamera(),
+      );
+      addTearDown(() async {
+        if (controller.hasOwner) await controller.close();
+        controller.dispose();
+        await service.dispose();
+      });
+
+      await controller.start();
+      final id = controller.operationId!;
+      service.emitScanReady(id);
+      await _flush();
+      await controller.approve();
+      await controller.hideResponse();
+
+      expect(controller.phase, RequestPhase.idle);
+      expect(controller.hasOwner, isTrue);
+      expect(controller.canStart, isTrue);
+      await controller.start();
+      expect(controller.operationId, id);
+      expect(service.starts, [id, id]);
+      expect(
+        service.concealedResponses.single.displayId,
+        sharedSpendFixtureDisplayId,
+      );
+
+      await controller.close();
+      expect(controller.hasOwner, isTrue);
+      expect(service.terminated, isEmpty);
+      await controller.close(terminal: true);
+      expect(controller.hasOwner, isFalse);
+      expect(service.terminated, [id]);
+    },
+  );
+
+  test('closing a round review cancels that exact review', () async {
+    final service = RecordingSharedSpendService(canonicalRound: true)
+      ..installChannel();
+    final controller = SharedRequestController(
+      service,
+      waitForHiddenFrame: () async {},
+      camera: _AllowedCamera(),
+    );
+    addTearDown(() async {
+      controller.dispose();
+      await service.dispose();
+    });
+
+    await controller.start();
+    final id = controller.operationId!;
+    service.emitScanReady(id);
+    await _flush();
+    await controller.close();
+
+    expect(service.cancelledReviews, hasLength(1));
+    expect(service.cancelledReviews.single.id, id);
+    expect(
+      service.cancelledReviews.single.binding.reviewId,
+      sharedSpendFixtureHandle,
+    );
+    expect(service.terminated, isEmpty);
+  });
+
+  test('adopts a verified replacement owner before approval', () async {
+    final service = RecordingSharedSpendService(
+      canonicalRound: true,
+      roundOwnerId: _replacementOwnerId,
+    )..installChannel();
+    final controller = SharedRequestController(
+      service,
+      waitForHiddenFrame: () async {},
+      camera: _AllowedCamera(),
+    );
+    addTearDown(() async {
+      if (controller.hasOwner) await controller.close(terminal: true);
+      controller.dispose();
+      await service.dispose();
+    });
+
+    await controller.start();
+    final previousId = controller.operationId!;
+    service.emitScanReady(previousId);
+    await _flush();
+
+    expect(controller.operationId, _replacementOwnerId);
+    await controller.approve();
+    final finish = service.channelCalls.lastWhere(
+      (call) => call.method == 'finishSharedSpend',
+    );
+    expect((finish.arguments as Map)['id'], _replacementOwnerId);
+  });
+}
+
+Future<void> _flush() async {
+  await Future<void>.delayed(Duration.zero);
+  await Future<void>.delayed(Duration.zero);
+}
+
+Future<void> _reachRoundReviewWidget(
+  WidgetTester tester,
+  SharedRequestController controller,
+  RecordingSharedSpendService service,
+) async {
+  await controller.start();
+  service.emitScanReady(controller.operationId!);
+  await tester.pump();
+  await tester.pump();
+  expect(controller.phase, RequestPhase.reviewing);
+}
+
+Widget _screen(SharedRequestController controller) => MaterialApp(
+  home: SharedRequestScreen(
+    controller: controller,
+    accountName: AccountDisplayName.defaultAccount0,
+    onExit: () async {},
+  ),
+);
+
+Map<String, dynamic> _shieldingRound(Map<String, dynamic> source) {
+  final member = Map<String, dynamic>.from(
+    (source['members'] as List).single as Map,
+  );
+  final review = Map<String, dynamic>.from(member['review'] as Map);
+  final inputs = (review['inputs'] as List)
+      .map((value) => Map<String, dynamic>.from(value as Map))
+      .toList();
+  inputs.first['value_zat'] = 900000;
+  review
+    ..['inputs'] = inputs
+    ..['transparent_inputs'] = [
+      {
+        'action_index': 0,
+        'prevout_txid': '01' * 32,
+        'prevout_index': 0,
+        'value_zat': 100000,
+        'pubkey': '02' * 33,
+        'scope': 'external',
+        'child_index': 0,
+        'sighash_type': 1,
+        'sighash': '03' * 32,
+      },
+    ]
+    ..['outputs'] = [
+      Map<String, dynamic>.from((review['outputs'] as List).last as Map)
+        ..['amount_zat'] = 990000,
+    ]
+    ..['external_payment_zat'] = 0
+    ..['external_debit_zat'] = 10000
+    ..['pool_balances'] = [
+      for (final value in review['pool_balances'] as List)
+        () {
+          final balance = Map<String, dynamic>.from(value as Map);
+          if (balance['pool'] == 'transparent') {
+            balance
+              ..['input_zat'] = 100000
+              ..['net_zat'] = 100000;
+          } else if (balance['pool'] == 'ironwood') {
+            balance
+              ..['input_zat'] = 900000
+              ..['output_zat'] = 990000
+              ..['net_zat'] = -90000;
+          }
+          return balance;
+        }(),
+    ]
+    ..['required_signatures'] = [
+      ...(review['required_signatures'] as List),
+      {'pool': 'transparent', 'action_index': 0},
+    ]
+    ..['action_counts'] = [
+      for (final value in review['action_counts'] as List)
+        () {
+          final count = Map<String, dynamic>.from(value as Map);
+          if (count['pool'] == 'transparent') count['actions'] = 1;
+          return count;
+        }(),
+    ];
+  final resources = Map<String, dynamic>.from(review['resource_usage'] as Map)
+    ..['total_actions'] = 3
+    ..['required_signatures'] = 2;
+  review['resource_usage'] = resources;
+  member['review'] = review;
+  source
+    ..['fee_zat'] = 10000
+    ..['total_leaving_zat'] = 10000
+    ..['members'] = [member]
+    ..['pools'] = [
+      for (final value in source['pools'] as List)
+        () {
+          final pool = Map<String, dynamic>.from(value as Map);
+          if (pool['pool'] == 'transparent') {
+            pool
+              ..['input_zat'] = 100000
+              ..['net_zat'] = '100000';
+          } else if (pool['pool'] == 'ironwood') {
+            pool
+              ..['input_zat'] = 900000
+              ..['owned_output_zat'] = 990000
+              ..['external_output_zat'] = 0
+              ..['net_zat'] = '-90000';
+          }
+          return pool;
+        }(),
+    ];
+  return source;
+}

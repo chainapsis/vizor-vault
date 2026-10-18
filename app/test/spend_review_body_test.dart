@@ -53,11 +53,17 @@ void main() {
     tester,
   ) async {
     final review = spendReviewFixture('ordinary');
-    final selectedInput = review.inputs
-        .where(
-          (input) => input.authorization == SpendInputAuthorization.required,
-        )
-        .fold<int>(0, (sum, input) => sum + input.valueZat);
+    final selectedInput =
+        review.inputs
+            .where(
+              (input) =>
+                  input.authorization == SpendInputAuthorization.required,
+            )
+            .fold<int>(0, (sum, input) => sum + input.valueZat) +
+        review.transparentInputs.fold<int>(
+          0,
+          (sum, input) => sum + input.valueZat,
+        );
     await tester.pumpWidget(frame(review));
 
     expect(find.byType(VerifiedValueFlow), findsOneWidget);

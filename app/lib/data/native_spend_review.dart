@@ -59,6 +59,25 @@ final class NativeSpendReview {
   factory NativeSpendReview.decodeJson(
     String source, {
     required NativeSpendReviewIdentity identity,
+  }) => NativeSpendReview._decode(
+    source,
+    identity: identity,
+    expectedSchemaVersion: 2,
+  );
+
+  factory NativeSpendReview.decodeRoundMemberJson(
+    String source, {
+    required NativeSpendReviewIdentity identity,
+  }) => NativeSpendReview._decode(
+    source,
+    identity: identity,
+    expectedSchemaVersion: 3,
+  );
+
+  factory NativeSpendReview._decode(
+    String source, {
+    required NativeSpendReviewIdentity identity,
+    required int expectedSchemaVersion,
   }) {
     try {
       if (source.isEmpty || source.codeUnits.length > _maximumReviewJsonBytes) {
@@ -69,7 +88,13 @@ final class NativeSpendReview {
         throw const FormatException();
       }
       final native = _object(jsonDecode(source));
-      _requireKeys(native, _topLevelKeys);
+      _requireKeys(
+        native,
+        expectedSchemaVersion == 3 ? _roundMemberTopLevelKeys : _topLevelKeys,
+      );
+      if (native['schema_version'] != expectedSchemaVersion) {
+        throw const FormatException();
+      }
 
       final requestId = _hexBytes(native['request_id'], exactBytes: 32);
       final requestDigest = _hexBytes(native['request_digest'], exactBytes: 32);
@@ -101,6 +126,10 @@ final class NativeSpendReview {
         'effect_hash': effectHash,
         'shielded_sighash': shieldedSighash,
         'inputs': _list(native['inputs']).map(_input).toList(growable: false),
+        if (expectedSchemaVersion == 3)
+          'transparent_inputs': _list(native['transparent_inputs'])
+              .map(_transparentInput)
+              .toList(growable: false),
         'outputs': _list(native['outputs'])
             .map(_output)
             .toList(growable: false),
@@ -187,6 +216,10 @@ final class NativeSpendReview {
     'action_counts',
     'resource_usage',
   };
+  static const _roundMemberTopLevelKeys = {
+    ..._topLevelKeys,
+    'transparent_inputs',
+  };
 }
 
 Map<String, dynamic> _input(Object? value) {
@@ -206,6 +239,32 @@ Map<String, dynamic> _input(Object? value) {
     'nullifier': _hexBytes(map['nullifier'], exactBytes: 32),
     'randomized_key': _hexBytes(map['randomized_key'], exactBytes: 32),
     'authorization': map['authorization'],
+  };
+}
+
+Map<String, dynamic> _transparentInput(Object? value) {
+  final map = _object(value);
+  _requireKeys(map, const {
+    'action_index',
+    'prevout_txid',
+    'prevout_index',
+    'value_zat',
+    'pubkey',
+    'scope',
+    'child_index',
+    'sighash_type',
+    'sighash',
+  });
+  return {
+    'action_index': map['action_index'],
+    'prevout_txid': _hexBytes(map['prevout_txid'], exactBytes: 32),
+    'prevout_index': map['prevout_index'],
+    'value_zat': map['value_zat'],
+    'pubkey': _hexBytes(map['pubkey'], exactBytes: 33),
+    'scope': map['scope'],
+    'child_index': map['child_index'],
+    'sighash_type': map['sighash_type'],
+    'sighash': _hexBytes(map['sighash'], exactBytes: 32),
   };
 }
 

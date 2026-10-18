@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'custody_fault.dart';
 import 'linked_tex_review.dart';
 import 'native_service.dart';
+import 'native_signing_round_review.dart';
 import 'native_spend_review.dart';
 import 'privacy_events.dart';
 import 'qr_frame.dart';
@@ -136,6 +137,28 @@ final class SharedSpendBinding extends SharedRequestBinding {
   };
 }
 
+final class SharedRoundBinding extends SharedRequestBinding {
+  const SharedRoundBinding._({
+    required this.reviewId,
+    required this.reviewBinding,
+  });
+
+  final String reviewId;
+  final String reviewBinding;
+
+  @override
+  String get handle => reviewId;
+
+  @override
+  String get reviewHash => reviewBinding;
+
+  @override
+  Map<String, String> toChannelValue() => {
+    'reviewId': reviewId,
+    'binding': reviewBinding,
+  };
+}
+
 final class SharedLinkedTexBinding extends SharedRequestBinding {
   factory SharedLinkedTexBinding.fromNative(Object? value) {
     try {
@@ -253,6 +276,20 @@ final class SharedSpendResponseFrame {
   void close() => frame.close();
 }
 
+sealed class SharedRoundScanOutcome {
+  const SharedRoundScanOutcome();
+}
+
+final class SharedRoundReviewed extends SharedRoundScanOutcome {
+  const SharedRoundReviewed(this.ready);
+  final SharedRoundReviewReady ready;
+}
+
+final class SharedRoundReplay extends SharedRoundScanOutcome {
+  const SharedRoundReplay(this.response);
+  final SharedSpendResponse response;
+}
+
 sealed class SharedSpendEvent {
   const SharedSpendEvent(this.id);
   final String id;
@@ -342,6 +379,27 @@ final class SharedSpendReviewReady extends SharedReviewReady {
   String get accountCommitmentHex => binding.accountCommitment;
 }
 
+final class SharedRoundReviewReady extends SharedReviewReady {
+  const SharedRoundReviewReady._(
+    super.id, {
+    required this.binding,
+    required this.review,
+    required this.remainingMs,
+  });
+
+  @override
+  final SharedRoundBinding binding;
+  final NativeSigningRoundReview review;
+  @override
+  final int remainingMs;
+
+  @override
+  SpendNetwork get network => review.network;
+
+  @override
+  String get accountCommitmentHex => review.accountCommitmentHex;
+}
+
 final class SharedLinkedTexReviewReady extends SharedReviewReady {
   const SharedLinkedTexReviewReady._(
     super.id, {
@@ -397,15 +455,22 @@ final class SharedSpendError extends SharedSpendEvent {
 abstract interface class SharedSpendService {
   Stream<SharedSpendEvent> get events;
   Future<SharedSpendScanSession> start(String id);
-  Future<void> acknowledgeScanHidden(String id);
+  Future<SharedRoundScanOutcome?> acknowledgeRoundScanHidden(
+    String id,
+    String handle,
+  );
   Future<SharedSpendResponse> finish(String id, SharedRequestBinding binding);
   Future<SharedSpendResponseFrame> responseFrame(
     String id,
     SharedSpendResponse response,
     int index,
   );
-  Future<void> cancel(String id);
+  Future<void> cancel(String id, {String? handle});
   Future<void> acknowledgeHidden(String id, {String? displayId});
+  Future<void> concealResponse(String id, String displayId);
+  Future<SharedSpendResponse> redisplayResponse(String id);
+  Future<bool> cancelReview(String id, SharedRoundBinding binding);
+  Future<void> terminate(String id);
 }
 
 final class PlatformSharedSpendService implements SharedSpendService {
@@ -449,23 +514,74 @@ final class PlatformSharedSpendService implements SharedSpendService {
   }
 
   @override
-  Future<void> acknowledgeScanHidden(String id) async {
+  Future<SharedRoundScanOutcome> acknowledgeRoundScanHidden(
+    String id,
+    String handle,
+  ) async {
     _requireId(id, 'shared_spend_cleanup');
+    _requireId(handle, 'shared_spend_cleanup');
     final value = await _invoke('acknowledgeSigningScanHidden', {
       'version': 1,
       'id': id,
+      'handle': handle,
     });
     _throwMethodError(value, id);
-    final reply = _reply(value, const {
-      'version',
-      'id',
-      'phase',
-    }, 'shared_spend_cleanup');
-    if (reply['version'] is! int ||
-        reply['version'] != 1 ||
-        reply['id'] != id ||
-        reply['phase'] != 'reviewing') {
+    if (value is! Map || value['version'] != 1 || value['id'] != id) {
       throw const NativeFailure('shared_spend_cleanup');
+    }
+    switch (value['outcome']) {
+      case 'reviewed':
+        final fields = _reply(value, const {
+          'version',
+          'id',
+          'outcome',
+          'phase',
+          'ownerId',
+          'reviewId',
+          'binding',
+          'review',
+          'remainingMs',
+        }, 'shared_spend_cleanup');
+        if (fields['phase'] != 'reviewing') {
+          throw const NativeFailure('shared_spend_cleanup');
+        }
+        final binding = SharedRoundBinding._(
+          reviewId: _hex64(fields['reviewId']),
+          reviewBinding: _hex64(fields['binding']),
+        );
+        return SharedRoundReviewed(
+          SharedRoundReviewReady._(
+            _hex64(fields['ownerId']),
+            binding: binding,
+            review: NativeSigningRoundReview.fromNative(
+              fields['review'],
+              expectedBinding: binding.reviewBinding,
+            ),
+            remainingMs: _remaining(fields['remainingMs']),
+          ),
+        );
+      case 'replay':
+        final fields = _reply(value, const {
+          'version',
+          'id',
+          'outcome',
+          'phase',
+          'ownerId',
+          'displayId',
+          'frameCount',
+          'remainingMs',
+        }, 'shared_spend_cleanup');
+        if (fields['phase'] != 'response') {
+          throw const NativeFailure('shared_spend_cleanup');
+        }
+        final ownerId = _hex64(fields['ownerId']);
+        final response = Map<String, dynamic>.of(fields)
+          ..remove('outcome')
+          ..remove('ownerId')
+          ..['id'] = ownerId;
+        return SharedRoundReplay(_response(ownerId, response));
+      default:
+        throw const NativeFailure('shared_spend_cleanup');
     }
   }
 
@@ -478,7 +594,10 @@ final class PlatformSharedSpendService implements SharedSpendService {
     final value = await _invoke('finishSharedSpend', {
       'version': 1,
       'id': id,
-      'binding': binding.toChannelValue(),
+      if (binding is SharedRoundBinding)
+        ...binding.toChannelValue()
+      else
+        'binding': binding.toChannelValue(),
     });
     _throwMethodError(value, id);
     final reply = _reply(value, const {
@@ -567,13 +686,26 @@ final class PlatformSharedSpendService implements SharedSpendService {
   }
 
   @override
-  Future<void> cancel(String id) => _close(
-    'cancelSigningScan',
-    id,
-    displayId: null,
-    statuses: const {'revoked', 'absent'},
-    includeDisplay: false,
-  );
+  Future<void> cancel(String id, {String? handle}) async {
+    _requireId(id, 'shared_spend_cleanup');
+    if (handle != null && !isPrivateOperationId(handle)) {
+      throw const NativeFailure('shared_spend_cleanup');
+    }
+    final arguments = <String, dynamic>{'version': 1, 'id': id};
+    if (handle != null) arguments['handle'] = handle;
+    final value = await _invoke('cancelSigningScan', arguments);
+    _throwMethodError(value, id);
+    final reply = _reply(value, const {
+      'version',
+      'id',
+      'status',
+    }, 'shared_spend_cleanup');
+    if (reply['version'] != 1 ||
+        reply['id'] != id ||
+        !const {'revoked', 'absent'}.contains(reply['status'])) {
+      throw const NativeFailure('shared_spend_cleanup');
+    }
+  }
 
   @override
   Future<void> acknowledgeHidden(String id, {String? displayId}) async {
@@ -588,6 +720,59 @@ final class PlatformSharedSpendService implements SharedSpendService {
       includeDisplay: true,
     );
   }
+
+  @override
+  Future<void> concealResponse(String id, String displayId) => _close(
+    'concealSharedSpendResponse',
+    id,
+    displayId: displayId,
+    statuses: const {'hidden', 'absent'},
+    includeDisplay: true,
+  );
+
+  @override
+  Future<SharedSpendResponse> redisplayResponse(String id) async {
+    _requireId(id, 'invalid_shared_spend_response');
+    final value = await _invoke('redisplaySharedSpendResponse', {
+      'version': 1,
+      'id': id,
+    });
+    _throwMethodError(value, id);
+    return _response(id, value);
+  }
+
+  @override
+  Future<bool> cancelReview(String id, SharedRoundBinding binding) async {
+    _requireId(id, 'shared_spend_cleanup');
+    final value = await _invoke('cancelSharedSpendReview', {
+      'version': 1,
+      'id': id,
+      'reviewId': binding.reviewId,
+    });
+    _throwMethodError(value, id);
+    final reply = _reply(value, const {
+      'version',
+      'id',
+      'status',
+      'retained',
+    }, 'shared_spend_cleanup');
+    if (reply['version'] != 1 ||
+        reply['id'] != id ||
+        !const {'cancelled', 'absent'}.contains(reply['status']) ||
+        reply['retained'] is! bool) {
+      throw const NativeFailure('shared_spend_cleanup');
+    }
+    return reply['retained'] as bool;
+  }
+
+  @override
+  Future<void> terminate(String id) => _close(
+    'terminateSigningOperation',
+    id,
+    displayId: null,
+    statuses: const {'closed', 'absent'},
+    includeDisplay: false,
+  );
 
   Future<void> _close(
     String method,
@@ -727,6 +912,32 @@ SharedSpendError _error(String id, Object? value) {
 SharedSpendRevoked _revoked(String id, Object? value) {
   _exactMap(value, const <String>{});
   return SharedSpendRevoked._(id);
+}
+
+SharedSpendResponse _response(String id, Object? value) {
+  final reply = _exactMap(value, const {
+    'version',
+    'id',
+    'phase',
+    'displayId',
+    'frameCount',
+    'remainingMs',
+  });
+  final frameCount = reply['frameCount'];
+  if (reply['version'] != 1 ||
+      reply['id'] != id ||
+      reply['phase'] != 'response' ||
+      frameCount is! int ||
+      frameCount < 1 ||
+      frameCount > 12) {
+    throw const FormatException();
+  }
+  return SharedSpendResponse._(
+    id: id,
+    displayId: _hex64(reply['displayId']),
+    frameCount: frameCount,
+    remainingMs: _remaining(reply['remainingMs']),
+  );
 }
 
 void _throwMethodError(Object? value, String id) {

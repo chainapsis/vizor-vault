@@ -1,0 +1,191 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:seal/data/native_signing_round_review.dart';
+import 'package:seal/ui/haze_components.dart';
+import 'package:seal/ui/spend_review_body.dart';
+import 'package:seal/ui/verified_value_flow.dart';
+
+import 'support/shared_spend_fixture_service.dart';
+
+const _id = 'abababababababababababababababababababababababababababababababab';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets('single-member round mirrors the ordinary payment review', (
+    tester,
+  ) async {
+    final service = RecordingSharedSpendService(canonicalRound: true);
+    final review = NativeSigningRoundReview.fromNative(
+      _withTransparentFunding(service.roundReview(_id)),
+      expectedBinding: sharedSpendFixtureHandle,
+    );
+    final member = review.members.single.review.review;
+
+    await tester.pumpWidget(_frame(review));
+
+    expect(find.byType(VerifiedValueFlow), findsOneWidget);
+    expect(find.text('Total leaving Account 0'), findsNothing);
+    expect(find.text('External outgoing'), findsNothing);
+    expect(find.text('Network fees'), findsNothing);
+    expect(find.textContaining('Transaction 1'), findsNothing);
+    expect(find.text('To recipient'), findsOneWidget);
+    expect(find.text('Network fee'), findsOneWidget);
+    expect(_chunkedValue(member.payments.single.address), findsOneWidget);
+    expect(
+      tester
+          .getSemantics(find.byKey(const ValueKey('verified-value-source')))
+          .label,
+      contains('selected input 0.01 ZEC'),
+    );
+    expect(find.text('Details for support'), findsOneWidget);
+  });
+
+  testWidgets('batch keeps aggregate facts once and recipient intent visible', (
+    tester,
+  ) async {
+    final service = RecordingSharedSpendService(canonicalRound: true);
+    final source = service.roundReview(_id);
+    final originalMember = Map<String, dynamic>.from(
+      (source['members'] as List).single as Map,
+    );
+    final memberReview = Map<String, dynamic>.from(
+      originalMember['review'] as Map,
+    );
+    final recipientAddress =
+        (memberReview['outputs'] as List)
+                .map((value) => Map<String, dynamic>.from(value as Map))
+                .firstWhere(
+                  (output) => output['role'] == 'external_payment',
+                )['address']
+            as String;
+    source['end_ordinal'] = 2;
+    source['members'] = [
+      {...originalMember, 'global_ordinal': 0},
+      {...originalMember, 'global_ordinal': 1},
+    ];
+    source['fee_zat'] = (source['fee_zat'] as int) * 2;
+    source['total_leaving_zat'] = (source['total_leaving_zat'] as int) * 2;
+    source['pools'] = [
+      for (final value in source['pools'] as List)
+        () {
+          final pool = Map<String, dynamic>.from(value as Map);
+          pool['input_zat'] = (pool['input_zat'] as int) * 2;
+          pool['owned_output_zat'] = (pool['owned_output_zat'] as int) * 2;
+          pool['external_output_zat'] =
+              (pool['external_output_zat'] as int) * 2;
+          pool['net_zat'] = (int.parse(pool['net_zat'] as String) * 2)
+              .toString();
+          return pool;
+        }(),
+    ];
+    final review = NativeSigningRoundReview.fromNative(
+      source,
+      expectedBinding: sharedSpendFixtureHandle,
+    );
+
+    await tester.pumpWidget(_frame(review));
+
+    expect(find.text('Total leaving Account 0'), findsOneWidget);
+    expect(find.text('External outgoing'), findsOneWidget);
+    expect(find.text('Network fees'), findsOneWidget);
+    expect(find.text('Transaction 1'), findsOneWidget);
+    expect(find.text('Transaction 2'), findsOneWidget);
+    expect(_chunkedValue(recipientAddress), findsNWidgets(2));
+    expect(find.text('Network fee'), findsNothing);
+    expect(find.text('Request digest'), findsNothing);
+
+    final details = find.text('Transaction 1 details');
+    await tester.ensureVisible(details);
+    await tester.tap(details);
+    await tester.pumpAndSettle();
+    expect(find.text('Details for support'), findsOneWidget);
+    await tester.tap(find.text('Details for support'));
+    await tester.pumpAndSettle();
+    expect(find.text('Request digest'), findsOneWidget);
+    expect(_chunkedValue(recipientAddress), findsNWidgets(2));
+  });
+}
+
+Widget _frame(NativeSigningRoundReview review) => MaterialApp(
+  home: Scaffold(
+    body: SingleChildScrollView(child: SigningRoundReviewBody(review: review)),
+  ),
+);
+
+Finder _chunkedValue(String value) => find.byWidgetPredicate(
+  (widget) => widget is HazeChunkedValue && widget.value == value,
+);
+
+Map<String, dynamic> _withTransparentFunding(Map<String, dynamic> source) {
+  final member = Map<String, dynamic>.from(
+    (source['members'] as List).single as Map,
+  );
+  final review = Map<String, dynamic>.from(member['review'] as Map);
+  final inputs = (review['inputs'] as List)
+      .map((value) => Map<String, dynamic>.from(value as Map))
+      .toList();
+  inputs.first['value_zat'] = 900000;
+  review['inputs'] = inputs;
+  review['transparent_inputs'] = [
+    {
+      'action_index': 0,
+      'prevout_txid': '01' * 32,
+      'prevout_index': 0,
+      'value_zat': 100000,
+      'pubkey': '02' * 33,
+      'scope': 'external',
+      'child_index': 0,
+      'sighash_type': 1,
+      'sighash': '03' * 32,
+    },
+  ];
+  review['pool_balances'] = [
+    for (final value in review['pool_balances'] as List)
+      () {
+        final balance = Map<String, dynamic>.from(value as Map);
+        if (balance['pool'] == 'transparent') {
+          balance['input_zat'] = 100000;
+          balance['net_zat'] = 100000;
+        } else if (balance['pool'] == 'ironwood') {
+          balance['input_zat'] = 900000;
+          balance['net_zat'] = -90000;
+        }
+        return balance;
+      }(),
+  ];
+  review['required_signatures'] = [
+    ...(review['required_signatures'] as List),
+    {'pool': 'transparent', 'action_index': 0},
+  ];
+  review['action_counts'] = [
+    for (final value in review['action_counts'] as List)
+      () {
+        final count = Map<String, dynamic>.from(value as Map);
+        if (count['pool'] == 'transparent') count['actions'] = 1;
+        return count;
+      }(),
+  ];
+  final resources = Map<String, dynamic>.from(review['resource_usage'] as Map);
+  resources['total_actions'] = (resources['total_actions'] as int) + 1;
+  resources['required_signatures'] =
+      (resources['required_signatures'] as int) + 1;
+  review['resource_usage'] = resources;
+  member['review'] = review;
+  source['members'] = [member];
+  source['pools'] = [
+    for (final value in source['pools'] as List)
+      () {
+        final pool = Map<String, dynamic>.from(value as Map);
+        if (pool['pool'] == 'transparent') {
+          pool['input_zat'] = 100000;
+          pool['net_zat'] = '100000';
+        } else if (pool['pool'] == 'ironwood') {
+          pool['input_zat'] = 900000;
+          pool['net_zat'] = '110000';
+        }
+        return pool;
+      }(),
+  ];
+  return source;
+}

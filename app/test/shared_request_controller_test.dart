@@ -153,7 +153,10 @@ final class _Rig {
         }),
       );
     }
-    return {'version': 1, 'id': operationId, 'phase': 'reviewing'};
+    // Preserved schema-2 event-path regressions deliberately keep this old
+    // platform RPC pending. The canonical product path returns the typed
+    // Reviewed/Replay union and is covered separately.
+    return Completer<Map<String, dynamic>>().future;
   }
 
   Future<void> emit(Map<String, dynamic> event) =>
@@ -699,23 +702,26 @@ void main() {
     },
   );
 
-  test('unsupported address closes before review with actionable copy', () async {
-    final value = rig();
-    await value.controller.start();
-    await value.emit(
-      _event(value.id!, 'error', {'code': 'unsupported_address'}),
-    );
-    await value.waitForClosed();
-    expect(
-      value.controller.message,
-      'This transaction uses Sapling, which Vizor Vault can’t sign. Use other funds, or ask the recipient for a Unified Address or transparent address.',
-    );
-    expect(value.controller.review, isNull);
-    expect(
-      value.calls.where((call) => call.method == 'finishSharedSpend'),
-      isEmpty,
-    );
-  });
+  test(
+    'unsupported address closes before review with actionable copy',
+    () async {
+      final value = rig();
+      await value.controller.start();
+      await value.emit(
+        _event(value.id!, 'error', {'code': 'unsupported_address'}),
+      );
+      await value.waitForClosed();
+      expect(
+        value.controller.message,
+        'This transaction uses Sapling, which Vizor Vault can’t sign. Use other funds, or ask the recipient for a Unified Address or transparent address.',
+      );
+      expect(value.controller.review, isNull);
+      expect(
+        value.calls.where((call) => call.method == 'finishSharedSpend'),
+        isEmpty,
+      );
+    },
+  );
 
   test(
     'close reclaims a finish reply that wins during the hidden frame',

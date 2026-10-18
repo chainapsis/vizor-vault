@@ -1,10 +1,154 @@
 import 'package:flutter/material.dart';
 
 import '../data/account_display_name.dart';
+import '../data/native_signing_round_review.dart';
 import '../data/spend_review.dart';
 import 'design_tokens.dart';
 import 'haze_components.dart';
 import 'verified_value_flow.dart';
+
+class SigningRoundReviewBody extends StatelessWidget {
+  const SigningRoundReviewBody({
+    super.key,
+    required this.review,
+    this.accountName = AccountDisplayName.defaultAccount0,
+    this.showAggregate = true,
+  });
+
+  final NativeSigningRoundReview review;
+  final AccountDisplayName accountName;
+  final bool showAggregate;
+
+  @override
+  Widget build(BuildContext context) {
+    if (review.members.length == 1) {
+      return SpendReviewBody(
+        review: review.members.single.review.review,
+        accountName: accountName,
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (showAggregate) ...[
+          HazeSurface(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                HazeFactRow(
+                  label: 'Total leaving ${accountName.signingLabel}',
+                  valueChild: HazeAmountText(review.totalLeavingZat),
+                ),
+                HazeFactRow(
+                  label: 'External outgoing',
+                  valueChild: HazeAmountText(review.externalOutgoingZat),
+                ),
+                HazeFactRow(
+                  label: 'Network fees',
+                  valueChild: HazeAmountText(review.feeZat),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: HazeSpacing.lg),
+        ],
+        for (final member in review.members) ...[
+          _SigningRoundMemberIntent(
+            ordinal: member.globalOrdinal,
+            review: member.review.review,
+            accountName: accountName,
+          ),
+          ExpansionTile(
+            key: ValueKey('signing-round-member-${member.globalOrdinal}'),
+            tilePadding: EdgeInsets.zero,
+            title: Text('Transaction ${member.globalOrdinal + 1} details'),
+            children: [
+              SpendReviewBody(
+                review: member.review.review,
+                accountName: accountName,
+                showValueFlow: false,
+              ),
+            ],
+          ),
+          const SizedBox(height: HazeSpacing.md),
+        ],
+      ],
+    );
+  }
+}
+
+class _SigningRoundMemberIntent extends StatelessWidget {
+  const _SigningRoundMemberIntent({
+    required this.ordinal,
+    required this.review,
+    required this.accountName,
+  });
+
+  final int ordinal;
+  final SpendReview review;
+  final AccountDisplayName accountName;
+
+  @override
+  Widget build(BuildContext context) => HazeSurface(
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Semantics(
+          header: true,
+          child: Text(
+            'Transaction ${ordinal + 1}',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+        ),
+        const SizedBox(height: HazeSpacing.md),
+        for (final (index, payment) in review.payments.indexed) ...[
+          HazeFactRow(
+            label: review.payments.length == 1
+                ? 'To recipient'
+                : 'Recipient ${index + 1} of ${review.payments.length}',
+            valueChild: HazeAmountText(payment.amountZat),
+          ),
+          HazeFactRow(
+            label: 'Recipient output',
+            value: _poolLabel(payment.pool),
+          ),
+          if (payment.role == SpendOutputRole.ownedExternalPayment)
+            Text('This address belongs to ${accountName.signingLabel}'),
+          const SizedBox(height: HazeSpacing.sm),
+          Text('Full address', style: Theme.of(context).textTheme.labelMedium),
+          const SizedBox(height: HazeSpacing.xxs),
+          HazeChunkedValue(
+            payment.address,
+            semanticsLabel: 'Full address, ${payment.address}',
+          ),
+          if (payment.memo case final memo?) ...[
+            const SizedBox(height: HazeSpacing.sm),
+            Text('Message', style: Theme.of(context).textTheme.labelMedium),
+            const SizedBox(height: HazeSpacing.xxs),
+            Text(memo.displayText, textDirection: TextDirection.ltr),
+            ExpansionTile(
+              key: ValueKey('signing-round-member-$ordinal-memo-bytes-$index'),
+              tilePadding: EdgeInsets.zero,
+              title: const Text('Inspect memo bytes'),
+              children: [
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: HazeChunkedValue(
+                    memo.hex,
+                    style: HazeType.value,
+                    semanticsLabel: 'Raw memo bytes, ${memo.hex}',
+                  ),
+                ),
+              ],
+            ),
+          ],
+          if (index != review.payments.length - 1)
+            const SizedBox(height: HazeSpacing.lg),
+        ],
+      ],
+    ),
+  );
+}
 
 /// Read-only presentation of normalized review facts, without signing authority.
 class SpendReviewBody extends StatelessWidget {
@@ -12,10 +156,12 @@ class SpendReviewBody extends StatelessWidget {
     super.key,
     required this.review,
     this.accountName = AccountDisplayName.defaultAccount0,
+    this.showValueFlow = true,
   });
 
   final SpendReview review;
   final AccountDisplayName accountName;
+  final bool showValueFlow;
 
   @override
   Widget build(BuildContext context) {
@@ -26,11 +172,17 @@ class SpendReviewBody extends StatelessWidget {
         .where((balance) => balance.inputZat != 0)
         .map((balance) => _poolLabel(balance.pool))
         .join(', ');
-    final selectedInputZat = review.inputs
-        .where(
-          (input) => input.authorization == SpendInputAuthorization.required,
-        )
-        .fold<int>(0, (sum, input) => sum + input.valueZat);
+    final selectedInputZat =
+        review.inputs
+            .where(
+              (input) =>
+                  input.authorization == SpendInputAuthorization.required,
+            )
+            .fold<int>(0, (sum, input) => sum + input.valueZat) +
+        review.transparentInputs.fold<int>(
+          0,
+          (sum, input) => sum + input.valueZat,
+        );
     final migrationOutput = review.orchardToIronwoodOutput;
     final showsCrossPoolAmounts =
         activePoolBalances.where((balance) => balance.netZat != 0).length > 1;
@@ -55,58 +207,60 @@ class SpendReviewBody extends StatelessWidget {
             ),
             const SizedBox(height: HazeSpacing.lg),
           ],
-          VerifiedValueFlow(
-            facts: VerifiedValueFlowFacts(
-              source: VerifiedValueSource(
-                accountLabel: accountName.signingLabel,
-                selectedInputZat: selectedInputZat,
-                poolLabel: sourcePools.isEmpty ? null : sourcePools,
+          if (showValueFlow) ...[
+            VerifiedValueFlow(
+              facts: VerifiedValueFlowFacts(
+                source: VerifiedValueSource(
+                  accountLabel: accountName.signingLabel,
+                  selectedInputZat: selectedInputZat,
+                  poolLabel: sourcePools.isEmpty ? null : sourcePools,
+                ),
+                outputs: [
+                  for (final payment in review.payments)
+                    VerifiedValueOutput(
+                      ownership: VerifiedOutputOwnership.recipient,
+                      amountZat: payment.amountZat,
+                      poolLabel: _poolLabel(payment.pool),
+                      address: payment.address,
+                      memo: payment.memo == null
+                          ? null
+                          : VerifiedMemoFacts(
+                              displayText: payment.memo!.displayText,
+                              rawHex: payment.memo!.hex,
+                            ),
+                      ownershipNote:
+                          payment.role == SpendOutputRole.ownedExternalPayment
+                          ? 'This address belongs to ${accountName.signingLabel}'
+                          : null,
+                      visibilityNote: payment.pool == SpendPool.transparent
+                          ? 'This output is public on the blockchain.'
+                          : null,
+                    ),
+                  for (final output in review.internalOutputs)
+                    VerifiedValueOutput(
+                      ownership: VerifiedOutputOwnership.retained,
+                      amountZat: output.amountZat,
+                      poolLabel: _poolLabel(output.pool),
+                      address: output.address,
+                      memo: output.memo == null
+                          ? null
+                          : VerifiedMemoFacts(
+                              displayText: output.memo!.displayText,
+                              rawHex: output.memo!.hex,
+                            ),
+                      label: migrationOutput == output
+                          ? 'Migration output'
+                          : null,
+                      ownershipNote: migrationOutput == output
+                          ? 'Stays in ${accountName.signingLabel} · verified by this phone'
+                          : 'Back to ${accountName.signingLabel} · verified by this phone',
+                    ),
+                ],
+                networkFeeZat: review.feeZat,
               ),
-              outputs: [
-                for (final payment in review.payments)
-                  VerifiedValueOutput(
-                    ownership: VerifiedOutputOwnership.recipient,
-                    amountZat: payment.amountZat,
-                    poolLabel: _poolLabel(payment.pool),
-                    address: payment.address,
-                    memo: payment.memo == null
-                        ? null
-                        : VerifiedMemoFacts(
-                            displayText: payment.memo!.displayText,
-                            rawHex: payment.memo!.hex,
-                          ),
-                    ownershipNote:
-                        payment.role == SpendOutputRole.ownedExternalPayment
-                        ? 'This address belongs to ${accountName.signingLabel}'
-                        : null,
-                    visibilityNote: payment.pool == SpendPool.transparent
-                        ? 'This output is public on the blockchain.'
-                        : null,
-                  ),
-                for (final output in review.internalOutputs)
-                  VerifiedValueOutput(
-                    ownership: VerifiedOutputOwnership.retained,
-                    amountZat: output.amountZat,
-                    poolLabel: _poolLabel(output.pool),
-                    address: output.address,
-                    memo: output.memo == null
-                        ? null
-                        : VerifiedMemoFacts(
-                            displayText: output.memo!.displayText,
-                            rawHex: output.memo!.hex,
-                          ),
-                    label: migrationOutput == output
-                        ? 'Migration output'
-                        : null,
-                    ownershipNote: migrationOutput == output
-                        ? 'Stays in ${accountName.signingLabel} · verified by this phone'
-                        : 'Back to ${accountName.signingLabel} · verified by this phone',
-                  ),
-              ],
-              networkFeeZat: review.feeZat,
             ),
-          ),
-          const SizedBox(height: HazeSpacing.lg),
+            const SizedBox(height: HazeSpacing.lg),
+          ],
           HazeSurface(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,

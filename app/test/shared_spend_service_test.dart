@@ -114,7 +114,6 @@ void main() {
       expect(session.id, _id);
       expect(session.handle, _handle);
       expect(session.remainingMs, 119999);
-      await service.acknowledgeScanHidden(_id);
       final response = await service.finish(_id, binding);
       expect(response.displayId, _display);
       expect(response.frameCount, 2);
@@ -130,7 +129,6 @@ void main() {
 
       expect(calls.map((call) => call.method), [
         'startSigningScan',
-        'acknowledgeSigningScanHidden',
         'finishSharedSpend',
         'sharedSpendResponseFrame',
         'cancelSigningScan',
@@ -138,19 +136,19 @@ void main() {
         'acknowledgeSharedSpendHidden',
       ]);
       expect(calls[0].arguments, {'version': 1, 'id': _id});
-      expect(calls[2].arguments, {
+      expect(calls[1].arguments, {
         'version': 1,
         'id': _id,
         'binding': _binding(),
       });
-      expect(calls[3].arguments, {
+      expect(calls[2].arguments, {
         'version': 1,
         'id': _id,
         'displayId': _display,
         'index': 1,
       });
-      expect(calls[5].arguments, {'version': 1, 'id': _id, 'displayId': null});
-      expect(calls[6].arguments, {
+      expect(calls[4].arguments, {'version': 1, 'id': _id, 'displayId': null});
+      expect(calls[5].arguments, {
         'version': 1,
         'id': _id,
         'displayId': _display,

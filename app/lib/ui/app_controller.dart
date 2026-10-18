@@ -384,7 +384,6 @@ class AppController extends ChangeNotifier {
       !busy &&
       hasLockedVault &&
       stage == AppStage.shell &&
-      !requests.hasOwner &&
       !addresses.hasOwner &&
       _walletContext != WalletContextKind.unavailable;
   bool get accountNameAvailable =>
@@ -412,7 +411,7 @@ class AppController extends ChangeNotifier {
       _accountId != null ||
       _accountClosing ||
       _phraseClosing ||
-      requests.hasOwner ||
+      (requests.hasOwner && !requests.canStart) ||
       addresses.hasOwner ||
       signer.busy;
   bool get canOpenRecoveryGuide =>
@@ -554,7 +553,6 @@ class AppController extends ChangeNotifier {
       custodyFault == null &&
       inventory?.recoveryEligible == true &&
       _retirementAttempt == null &&
-      !requests.hasOwner &&
       !requests.hasCleanupFault &&
       !addresses.hasOwner &&
       !addresses.hasCleanupFault &&
@@ -890,6 +888,10 @@ class AppController extends ChangeNotifier {
 
   Future<void> _changePassphraseWallet({required bool close}) async {
     if (!canManagePassphraseWallet || close != hasPassphraseWallet) return;
+    if (requests.hasOwner) {
+      await requests.close(terminal: true);
+      if (!canManagePassphraseWallet || close != hasPassphraseWallet) return;
+    }
     final epoch = ++_passphraseEpoch;
     ++_walletContextEpoch;
     final id = newPrivateOperationId();
@@ -1052,6 +1054,10 @@ class AppController extends ChangeNotifier {
 
   void openPhraseView() {
     if (!canViewRecoveryWords || stage == AppStage.phraseView) return;
+    if (requests.hasOwner) {
+      unawaited(_retireSigningOwnerThen(openPhraseView));
+      return;
+    }
     _phraseOrigin = stage;
     _newPrivateRoute();
     phraseAcknowledged = false;
@@ -1252,6 +1258,10 @@ class AppController extends ChangeNotifier {
         _setupCleanupFault) {
       return;
     }
+    if (requests.hasOwner) {
+      unawaited(_retireSigningOwnerThen(openAccountReveal));
+      return;
+    }
     _newPrivateRoute();
     accountAcknowledged = false;
     accountMessage = null;
@@ -1301,7 +1311,7 @@ class AppController extends ChangeNotifier {
         !hasViewingContext ||
         stage != AppStage.shell ||
         _setupCleanupFault ||
-        requests.hasOwner) {
+        !requests.canStart) {
       return;
     }
     _newPrivateRoute();
@@ -1310,14 +1320,25 @@ class AppController extends ChangeNotifier {
     await requests.start();
   }
 
+  Future<void> hideRequestResponse() async {
+    if (_disposed || stage != AppStage.requestReview) return;
+    await requests.hideResponse();
+    if (_disposed || requests.hasCleanupFault) return;
+    stage = AppStage.shell;
+    notifyListeners();
+  }
+
   void openAddressCheck() {
     if (busy ||
         !hasLockedVault ||
         !hasViewingContext ||
         stage != AppStage.shell ||
         _setupCleanupFault ||
-        addresses.hasOwner ||
-        requests.hasOwner) {
+        addresses.hasOwner) {
+      return;
+    }
+    if (requests.hasOwner) {
+      unawaited(_retireSigningOwnerThen(openAddressCheck));
       return;
     }
     _newPrivateRoute();
@@ -1349,6 +1370,11 @@ class AppController extends ChangeNotifier {
       _setupCleanupFault = true;
       recoveryMessage = SharedRequestController.cleanupMessage;
       stage = AppStage.storageBlocked;
+      notifyListeners();
+      return;
+    }
+    if (requests.hasOwner) {
+      stage = AppStage.shell;
       notifyListeners();
       return;
     }
@@ -1570,6 +1596,10 @@ class AppController extends ChangeNotifier {
 
   void openRetirement() {
     if (!canOpenRetirement) return;
+    if (requests.hasOwner) {
+      unawaited(_retireSigningOwnerThen(openRetirement));
+      return;
+    }
     _retirementOrigin = stage;
     ++_navigationEpoch;
     ++_inventoryEpoch;
@@ -1781,6 +1811,10 @@ class AppController extends ChangeNotifier {
             storageProblem.kind != VaultProblemKind.authenticationRequired)) {
       return;
     }
+    if (requests.hasOwner) {
+      unawaited(_retireSigningOwnerThen(() => openRecoveryGuide(topic: topic)));
+      return;
+    }
     if (stage != AppStage.recoveryGuide) {
       _guideOrigin = stage;
       guideProblem = stage == AppStage.storageBlocked ? storageProblem : null;
@@ -1791,6 +1825,12 @@ class AppController extends ChangeNotifier {
     recoveryTopic = topic;
     stage = AppStage.recoveryGuide;
     notifyListeners();
+  }
+
+  Future<void> _retireSigningOwnerThen(VoidCallback continuation) async {
+    await requests.close(terminal: true);
+    if (_disposed || requests.hasOwner || requests.hasCleanupFault) return;
+    continuation();
   }
 
   Future<void> unlockFromHelp() async {

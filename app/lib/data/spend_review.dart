@@ -1,6 +1,7 @@
 import 'review_memo.dart';
 
 const int _schemaVersion = 2;
+const int _roundMemberSchemaVersion = 3;
 const int _maximumMoney = 2100000000000000;
 const int _maximumUint32 = 0xffffffff;
 const int _maximumSignerPcztBytes = 64 * 1024;
@@ -111,6 +112,36 @@ final class SpendInput {
   final SpendInputAuthorization authorization;
 }
 
+enum SpendTransparentInputScope { external, internal, ephemeral }
+
+/// Public, validator-produced transparent input facts for presentation/support.
+///
+/// These facts do not carry signing authority. In particular, the public key
+/// and signature hash must not be promoted to primary product copy.
+final class SpendTransparentInput {
+  const SpendTransparentInput._({
+    required this.actionIndex,
+    required this.prevoutTxid,
+    required this.prevoutIndex,
+    required this.valueZat,
+    required this.publicKey,
+    required this.scope,
+    required this.childIndex,
+    required this.sighashType,
+    required this.sighash,
+  });
+
+  final int actionIndex;
+  final List<int> prevoutTxid;
+  final int prevoutIndex;
+  final int valueZat;
+  final List<int> publicKey;
+  final SpendTransparentInputScope scope;
+  final int childIndex;
+  final int sighashType;
+  final List<int> sighash;
+}
+
 final class SpendOutput {
   const SpendOutput._({
     required this.pool,
@@ -190,10 +221,20 @@ final class SpendResourceUsage {
 final class SpendReview {
   factory SpendReview.fromVerifiedFacts(Map<String, dynamic> value) {
     try {
-      _requireKeys(value, _topLevelKeys);
-      if (_uint(value['schema_version'], _schemaVersion) != _schemaVersion) {
+      final schemaVersion = _uint(
+        value['schema_version'],
+        _roundMemberSchemaVersion,
+      );
+      if (schemaVersion != _schemaVersion &&
+          schemaVersion != _roundMemberSchemaVersion) {
         throw const FormatException();
       }
+      _requireKeys(
+        value,
+        schemaVersion == _roundMemberSchemaVersion
+            ? _roundMemberTopLevelKeys
+            : _topLevelKeys,
+      );
 
       final requestId = _bytes(value['request_id'], 32);
       final requestDigest = _bytes(value['request_digest'], 32);
@@ -218,6 +259,12 @@ final class SpendReview {
         value['inputs'],
         _maximumTotalActions,
       ).map(_input).toList(growable: false);
+      final transparentInputs = schemaVersion == _roundMemberSchemaVersion
+          ? _boundedList(
+              value['transparent_inputs'],
+              _maximumTotalActions,
+            ).map(_transparentInput).toList(growable: false)
+          : const <SpendTransparentInput>[];
       final outputs = _boundedList(
         value['outputs'],
         _maximumTotalActions,
@@ -260,6 +307,7 @@ final class SpendReview {
 
       _validateTopology(
         inputs: inputs,
+        transparentInputs: transparentInputs,
         outputs: outputs,
         poolBalances: poolBalances,
         requiredSignatures: requiredSignatures,
@@ -274,7 +322,7 @@ final class SpendReview {
 
       final frozenOutputs = List<SpendOutput>.unmodifiable(outputs);
       return SpendReview._(
-        schemaVersion: _schemaVersion,
+        schemaVersion: schemaVersion,
         requestId: requestId,
         requestDigest: requestDigest,
         network: network,
@@ -286,6 +334,9 @@ final class SpendReview {
         effectHash: effectHash,
         shieldedSighash: shieldedSighash,
         inputs: List<SpendInput>.unmodifiable(inputs),
+        transparentInputs: List<SpendTransparentInput>.unmodifiable(
+          transparentInputs,
+        ),
         outputs: frozenOutputs,
         poolBalances: List<SpendPoolBalance>.unmodifiable(poolBalances),
         feeZat: feeZat,
@@ -329,6 +380,7 @@ final class SpendReview {
     required this.effectHash,
     required this.shieldedSighash,
     required this.inputs,
+    required this.transparentInputs,
     required this.outputs,
     required this.poolBalances,
     required this.feeZat,
@@ -367,6 +419,10 @@ final class SpendReview {
     'action_counts',
     'resource_usage',
   };
+  static const _roundMemberTopLevelKeys = {
+    ..._topLevelKeys,
+    'transparent_inputs',
+  };
 
   final int schemaVersion;
   final List<int> requestId;
@@ -380,6 +436,7 @@ final class SpendReview {
   final List<int> effectHash;
   final List<int> shieldedSighash;
   final List<SpendInput> inputs;
+  final List<SpendTransparentInput> transparentInputs;
   final List<SpendOutput> outputs;
   final List<SpendPoolBalance> poolBalances;
   final int feeZat;
@@ -463,6 +520,38 @@ SpendInput _input(Object? value) {
     nullifier: _bytes(map['nullifier'], 32),
     randomizedKey: _bytes(map['randomized_key'], 32),
     authorization: authorization,
+  );
+}
+
+SpendTransparentInput _transparentInput(Object? value) {
+  final map = _object(value);
+  _requireKeys(map, const {
+    'action_index',
+    'prevout_txid',
+    'prevout_index',
+    'value_zat',
+    'pubkey',
+    'scope',
+    'child_index',
+    'sighash_type',
+    'sighash',
+  });
+  final scope = switch (map['scope']) {
+    'external' => SpendTransparentInputScope.external,
+    'internal' => SpendTransparentInputScope.internal,
+    'ephemeral' => SpendTransparentInputScope.ephemeral,
+    _ => throw const FormatException(),
+  };
+  return SpendTransparentInput._(
+    actionIndex: _uint(map['action_index'], _maximumUint32),
+    prevoutTxid: _bytes(map['prevout_txid'], 32),
+    prevoutIndex: _uint(map['prevout_index'], _maximumUint32),
+    valueZat: _uint(map['value_zat'], _maximumMoney),
+    publicKey: _bytes(map['pubkey'], 33),
+    scope: scope,
+    childIndex: _uint(map['child_index'], _maximumUint32),
+    sighashType: _uint(map['sighash_type'], 0xff),
+    sighash: _bytes(map['sighash'], 32),
   );
 }
 
@@ -578,7 +667,9 @@ SpendSignatureLocation _signatureLocation(Object? value) {
   final map = _object(value);
   _requireKeys(map, const {'pool', 'action_index'});
   final pool = _pool(map['pool']);
-  if (pool != SpendPool.orchard && pool != SpendPool.ironwood) {
+  if (pool != SpendPool.transparent &&
+      pool != SpendPool.orchard &&
+      pool != SpendPool.ironwood) {
     throw const FormatException();
   }
   return SpendSignatureLocation._(
@@ -699,6 +790,7 @@ DeferredAnchorUpdate _anchorUpdate(Object? value) {
 
 void _validateTopology({
   required List<SpendInput> inputs,
+  required List<SpendTransparentInput> transparentInputs,
   required List<SpendOutput> outputs,
   required List<SpendPoolBalance> poolBalances,
   required List<SpendSignatureLocation> requiredSignatures,
@@ -726,6 +818,7 @@ void _validateTopology({
       countByPool[SpendPool.orchard]! + countByPool[SpendPool.ironwood]!;
   if (totalActions > _maximumTotalActions ||
       inputs.length != shieldedActions ||
+      transparentInputs.length > countByPool[SpendPool.transparent]! ||
       resourceUsage.totalActions != totalActions) {
     throw const FormatException();
   }
@@ -760,6 +853,24 @@ void _validateTopology({
         _anchorIdentity(input.pool, input.actionIndex, input.nullifier),
       );
     }
+  }
+  for (final input in transparentInputs) {
+    final count = countByPool[SpendPool.transparent]!;
+    final identity = _locationIdentity(
+      SpendPool.transparent,
+      input.actionIndex,
+    );
+    if (input.actionIndex >= count ||
+        !inputIdentities.add(identity) ||
+        input.valueZat == 0) {
+      throw const FormatException();
+    }
+    inputTotals[SpendPool.transparent] =
+        inputTotals[SpendPool.transparent]! + input.valueZat;
+    if (inputTotals[SpendPool.transparent]! > _maximumMoney) {
+      throw const FormatException();
+    }
+    requiredInputIdentities.add(identity);
   }
 
   final signatureIdentities = <String>{};
