@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 
+import ios_native_corpus as current_corpus
 import ios_native_immediate_corpus as corpus
 
 
@@ -38,11 +39,14 @@ def source_identity() -> dict[str, str]:
     return result
 
 
-def fixture_identity() -> dict[str, str]:
-    _, current = corpus.load_corpus()
-    legacy = base.verify_fixture_contract()
-    return {**{f"native-immediate-producer/{name}": digest for name, digest in current.items()},
-            **{f"native-vault-producer/{name}": digest for name, digest in legacy.items()}}
+def fixture_identity(immediate_root: Path = corpus.CORPUS_ROOT,
+                     current_root: Path = current_corpus.CORPUS_ROOT) -> dict[str, str]:
+    _, immediate = corpus.load_corpus(immediate_root)
+    _, current = current_corpus.load_corpus(current_root)
+    return {
+        **{f"native-immediate-producer/{name}": digest for name, digest in immediate.items()},
+        **{f"native-producer-roundtrip/{name}": digest for name, digest in current.items()},
+    }
 
 
 def require_unchanged(head, sources, fixtures, phase):

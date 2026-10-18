@@ -555,7 +555,7 @@ final class AppFlowUITests: XCTestCase {
     holdApproval()
     authenticate("Allow")
     wait("Signed response")
-    let qr = "Signed response QR frame 1 of 1. Scan with Vizor."
+    let qr = "Signed response QR frame 1 of 1. Scan with your wallet app."
     reveal(qr)
     let screenshot = XCTAttachment(screenshot: app.screenshot())
     screenshot.name = "two-app-signed-response.png"
@@ -761,7 +761,7 @@ final class AppFlowUITests: XCTestCase {
       return
     }
     if scenario == "response_render_rejected" {
-      wait("Signed response unavailable. Check Vizor before signing again.")
+      wait("Signed response unavailable. Check your wallet app before signing again.")
       try proveSigningFaultReplacement()
       return
     }
@@ -1043,7 +1043,7 @@ final class AppFlowUITests: XCTestCase {
     tap("I understand this shares viewing access")
     tap("Show account QR")
     authenticate("Allow")
-    wait("Scan with Vizor")
+    wait("Scan with your wallet app")
     let pairingFrames = captureCurrentSharedQr(
       namespace: namespace, label: "Account QR", suffix: "pairing")
     captureCurrentShared(prefix: prefix, label: "pairing")
@@ -1554,7 +1554,7 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertTrue(frame.waitForExistence(timeout: 15))
     func position() -> (Int, Int)? {
       let pattern = "^" + NSRegularExpression.escapedPattern(for: label)
-        + #" frame ([1-9][0-9]?) of ([1-9][0-9]?)\. Scan with Vizor\.$"#
+        + #" frame ([1-9][0-9]?) of ([1-9][0-9]?)\. Scan with your wallet app\.$"#
       let expression = try! NSRegularExpression(pattern: pattern)
       let text = frame.label
       guard let match = expression.firstMatch(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text)),
@@ -1575,7 +1575,7 @@ final class AppFlowUITests: XCTestCase {
     }
     var captured: [[String: Any]] = []
     for index in 1...count {
-      wait("\(label) frame \(index) of \(count). Scan with Vizor.")
+      wait("\(label) frame \(index) of \(count). Scan with your wallet app.")
       XCTAssertEqual(position()?.0, index)
       let screenshot = app.screenshot()
       let file = String(format: "frame-%03d.png", index)
@@ -1666,7 +1666,7 @@ final class AppFlowUITests: XCTestCase {
       tap("Show account QR")
       authenticate("Allow")
       observed("account-authenticated")
-      wait("Scan with Vizor")
+      wait("Scan with your wallet app")
       let accountFrames = captureNativeProducerQr(profile: profile, label: "Account QR", suffix: "account")
       observed("account-qr-visible")
       captureNativeProducer(profile, "account")
@@ -1768,7 +1768,7 @@ final class AppFlowUITests: XCTestCase {
     func position() -> (Int, Int)? {
       let expression = try! NSRegularExpression(pattern:
         "^" + NSRegularExpression.escapedPattern(for: label) +
-        #" frame ([1-9][0-9]?) of ([1-9][0-9]?)\. Scan with Vizor\.$"#)
+        #" frame ([1-9][0-9]?) of ([1-9][0-9]?)\. Scan with your wallet app\.$"#)
       let text = frame.label
       guard let match = expression.firstMatch(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text)),
             let first = Range(match.range(at: 1), in: text),
@@ -1787,7 +1787,7 @@ final class AppFlowUITests: XCTestCase {
       for _ in 0..<count where position()?.0 != 1 { tap("Next frame") }
     }
     for index in 1...count {
-      wait("\(label) frame \(index) of \(count). Scan with Vizor.")
+      wait("\(label) frame \(index) of \(count). Scan with your wallet app.")
       XCTAssertEqual(position()?.0, index)
       XCTAssertEqual(position()?.1, count)
       recordDesignScreen(String(format: "native-producer-%@-%@-frame-%03d.png", profile, suffix, index))
@@ -2237,7 +2237,7 @@ final class AppFlowUITests: XCTestCase {
                   app.state == .runningBackgroundSuspended)
     app.activate()
     waitForNamedHome()
-    XCTAssertFalse(element("Scan with Vizor").exists)
+    XCTAssertFalse(element("Scan with your wallet app").exists)
   }
 
   func testColdLaunchViewingLifetime() throws {
@@ -2437,7 +2437,7 @@ final class AppFlowUITests: XCTestCase {
     tap("I understand this shares viewing access")
     tap("Show account QR")
     authenticate("Allow")
-    wait("Scan with Vizor")
+    wait("Scan with your wallet app")
   }
 
   private func restorePublicFixtureForDesign() throws -> String {
@@ -3362,7 +3362,7 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertTrue(frame.waitForExistence(timeout: 15), "Missing expanded response QR")
     func position() -> (Int, Int)? {
       let expression = try! NSRegularExpression(
-        pattern: #"^Signed response QR frame ([1-9][0-9]?) of ([1-9][0-9]?)\. Scan with Vizor\.$"#)
+        pattern: #"^Signed response QR frame ([1-9][0-9]?) of ([1-9][0-9]?)\. Scan with your wallet app\.$"#)
       let label = frame.label
       let range = NSRange(label.startIndex..<label.endIndex, in: label)
       guard let match = expression.firstMatch(in: label, range: range), match.numberOfRanges == 3,
@@ -3385,7 +3385,7 @@ final class AppFlowUITests: XCTestCase {
       XCTAssertEqual(position()?.0, 1)
     }
     for index in 1...count {
-      wait("Signed response QR frame \(index) of \(count). Scan with Vizor.")
+      wait("Signed response QR frame \(index) of \(count). Scan with your wallet app.")
       Thread.sleep(forTimeInterval: 0.1)
       let screenshot = XCTAttachment(screenshot: app.screenshot())
       screenshot.name = String(format: "%@-signed-response-frame-%03d.png", profile, index)

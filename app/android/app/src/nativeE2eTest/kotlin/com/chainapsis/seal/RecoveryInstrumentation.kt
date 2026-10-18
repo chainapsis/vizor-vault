@@ -1188,7 +1188,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 SigningFaultScenario.RESPONSE_RENDER_REJECTED -> {
                     await { activity.testAuth.dialog?.isShowing == true }
                     allow(activity)
-                    val message = "Signed response unavailable. Check Vizor before signing again."
+                    val message = "Signed response unavailable. Check your wallet app before signing again."
                     awaitFlutter(message)
                     awaitSigningFaultRetired(activity)
                     activity.signingFaultControl.record("responseConversionRejected")
@@ -2747,7 +2747,7 @@ class RecoveryInstrumentation : Instrumentation() {
         clickFlutter("I understand this shares viewing access")
         clickFlutter("Show account QR")
         allow(activity)
-        awaitFlutter("Scan with Vizor")
+        awaitFlutter("Scan with your wallet app")
         val pairing = activity.pairingContextExport?.copyOf()
             ?: error("Missing current paired account context")
         val pairingSha256 = CurrentPairedSigningContract.sha256(pairing)
@@ -3134,7 +3134,7 @@ class RecoveryInstrumentation : Instrumentation() {
         clickFlutter("I understand this shares viewing access")
         clickFlutter("Show account QR")
         allow(activity)
-        awaitFlutter("Scan with Vizor")
+        awaitFlutter("Scan with your wallet app")
         val expected = targetContext.assets.open(
             "native-vault-producer/$profile/account-pairing.cbor",
         ).use { it.readBytes() }
@@ -3156,7 +3156,7 @@ class RecoveryInstrumentation : Instrumentation() {
         clickFlutter("I understand this shares viewing access")
         clickFlutter("Show account QR")
         allow(activity)
-        awaitFlutter("Scan with Vizor")
+        awaitFlutter("Scan with your wallet app")
         val expected = targetContext.assets.open(
             "native-producer-roundtrip/$case/account-pairing.cbor",
         ).use { it.readBytes() }
@@ -3199,7 +3199,7 @@ class RecoveryInstrumentation : Instrumentation() {
         clickFlutter("I understand this shares viewing access")
         clickFlutter("Show account QR")
         allow(activity)
-        awaitFlutter("Scan with Vizor")
+        awaitFlutter("Scan with your wallet app")
         val root = "native-immediate-producer/$case"
         val expected = targetContext.assets.open("$root/account-pairing.cbor").use { it.readBytes() }
         val request = targetContext.assets.open("$root/request.cbor").use { it.readBytes() }
@@ -3792,7 +3792,7 @@ class RecoveryInstrumentation : Instrumentation() {
         awaitFlutter("Signed response")
         scrollFlutterToTop()
         val responseFrameCount = if (profile == TwoAppSigningProfile.INDEPENDENT_BATCH) 3 else 1
-        awaitFlutter("Signed response QR frame 1 of $responseFrameCount. Scan with Vizor.")
+        awaitFlutter("Signed response QR frame 1 of $responseFrameCount. Scan with your wallet app.")
         check(E2EVaultKeys.protectedReads.get() == 2)
         val nativeResponse = activity.signedFixtureResponse?.copyOf()
             ?: error("No fresh two-app native response")
@@ -3831,7 +3831,7 @@ class RecoveryInstrumentation : Instrumentation() {
         publish("handoff_accepted", responseBytes = responseSize, responseSha256 = responseSha256)
         clickFlutter("My wallet scanned it")
         awaitFlutter("Signed locally")
-        check(flutterNode("Signed response QR frame 1 of $responseFrameCount. Scan with Vizor.") == null)
+        check(flutterNode("Signed response QR frame 1 of $responseFrameCount. Scan with your wallet app.") == null)
         clickFlutter("Back to home")
         awaitLockedHome()
         publish("complete", responseBytes = responseSize, responseSha256 = responseSha256)
@@ -3851,7 +3851,7 @@ class RecoveryInstrumentation : Instrumentation() {
         clickFlutter("Pause QR")
         val hashes = mutableListOf<String>()
         for (index in 1..3) {
-            awaitFlutter("Signed response QR frame $index of 3. Scan with Vizor.")
+            awaitFlutter("Signed response QR frame $index of 3. Scan with your wallet app.")
             Thread.sleep(100)
             val screen = publicScreenshot(
                 qrTextPredicate = { frame ->
@@ -4425,12 +4425,12 @@ class RecoveryInstrumentation : Instrumentation() {
         await { activity.testAuth.dialog?.isShowing == true }
         mainNow { activity.testAuth.dialog!!.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).performClick() }
         awaitFlutter("Authentication was cancelled. Reveal the account only when you are ready.")
-        check(flutterNode("Scan with Vizor") == null)
+        check(flutterNode("Scan with your wallet app") == null)
         stage = "Flutter protected account QR display"
         clickFlutter("I understand this shares viewing access")
         clickFlutter("Show account QR")
         allow(activity)
-        awaitFlutter("Scan with Vizor")
+        awaitFlutter("Scan with your wallet app")
         clickFlutter("Pause QR")
         awaitFlutter("Play QR")
         // Only this excluded test target, after restoring the fixed public
@@ -4438,7 +4438,7 @@ class RecoveryInstrumentation : Instrumentation() {
         mainNow { activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
         try {
             for (index in 1..2) {
-                val label = "Account QR frame $index of 2. Scan with Vizor."
+                val label = "Account QR frame $index of 2. Scan with your wallet app."
                 if (flutterNode(label) == null) clickFlutter("Next frame")
                 scrollFlutterToTop()
                 awaitFlutter(label)
@@ -4480,7 +4480,7 @@ class RecoveryInstrumentation : Instrumentation() {
         clickFlutter("I understand this shares viewing access")
         clickFlutter("Show account QR")
         allow(activity)
-        awaitFlutter("Scan with Vizor")
+        awaitFlutter("Scan with your wallet app")
         clickFlutter("Done")
         awaitLockedHome()
         report.putBoolean("flutterAccountFlow", true)
@@ -4654,7 +4654,7 @@ class RecoveryInstrumentation : Instrumentation() {
 
     private fun captureExpandedResponseQr(activity: E2EMainActivity, report: Bundle, profile: String) {
         scrollFlutterToTop()
-        val labelPattern = Regex("Signed response QR frame ([1-9][0-9]?) of ([1-9][0-9]?)\\. Scan with Vizor\\.")
+        val labelPattern = Regex("Signed response QR frame ([1-9][0-9]?) of ([1-9][0-9]?)\\. Scan with your wallet app\\.")
         fun current(): Pair<Int, Int>? {
             val root = uiAutomation.rootInActiveWindow ?: return null
             fun visit(node: AccessibilityNodeInfo): Pair<Int, Int>? {
@@ -4690,7 +4690,7 @@ class RecoveryInstrumentation : Instrumentation() {
         try {
             recordResponseStatusBarAppearance(activity, report, profile, "DuringCapture")
             for (index in 1..total) {
-                awaitFlutter("Signed response QR frame $index of $total. Scan with Vizor.")
+                awaitFlutter("Signed response QR frame $index of $total. Scan with your wallet app.")
                 Thread.sleep(100)
                 val screen = publicScreenshot(qrPrefix = "ur:bytes/", checkStatusContrast = true)
                 try {
@@ -5304,7 +5304,7 @@ class RecoveryInstrumentation : Instrumentation() {
             Thread.sleep(50)
         }
         // Only known public UI labels and structural test state enter diagnostics.
-        val visible = listOf("Vault locked", "Vault storage needs attention", "Device protection", "Check what Vizor can see", "Scan with Vizor", "Create wallet", "Use a recovery phrase instead",
+        val visible = listOf("Vault locked", "Vault storage needs attention", "Device protection", "Check what Vizor can see", "Scan with your wallet app", "Create wallet", "Use a recovery phrase instead",
             "View in private", "View recovery words", "Recovery words hidden.", "Phrase viewing cancelled.",
             "Phrase viewing did not complete. Try again while this app is active.",
             "The account could not be revealed. Keep your recovery backup and inspect this device before retrying.",

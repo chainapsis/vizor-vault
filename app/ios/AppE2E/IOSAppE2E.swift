@@ -2267,10 +2267,15 @@ enum IOSAppE2E {
     else { writeEvidence() }
   }
 
+  private static let passphraseCapturePhases = [
+    "restored", "mismatch", "denied", "opened", "account", "firstReview",
+    "signingDenied", "secondReview", "signed", "closed",
+  ]
+
   private static func installPassphraseObservers() {
     guard !passphraseObserversInstalled else { return }
     passphraseObserversInstalled = true
-    for phase in ["restored", "mismatch", "denied", "opened", "account", "closed"] {
+    for phase in passphraseCapturePhases {
       CFNotificationCenterAddObserver(
         CFNotificationCenterGetDarwinNotifyCenter(), nil,
         iosPassphraseE2ENotificationCallback,
@@ -2298,10 +2303,7 @@ enum IOSAppE2E {
     }
     guard raw.hasPrefix(prefix) else { return }
     let phase = String(raw.dropFirst(prefix.count))
-    let allowed = [
-      "restored", "mismatch", "denied", "opened", "account", "firstReview",
-      "signingDenied", "secondReview", "signed", "closed",
-    ]
+    let allowed = passphraseCapturePhases
     guard allowed.contains(phase) else { preconditionFailure("Unexpected passphrase E2E phase") }
     DispatchQueue.main.async {
       guard passphraseEvidence.count < allowed.count,

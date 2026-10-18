@@ -128,12 +128,19 @@ pub fn write_native_producer_request_fixture(
     destination: &Path,
     profile: crate::native_producer_spend_fixture::NativeProducerProfile,
 ) -> Result<()> {
+    let fixture = crate::native_producer_spend_fixture::validate_fixture(profile)?;
+    let review = crate::schema2_review::encode(
+        fixture.validated.review(),
+        fixture.validated.review_hash().as_bytes(),
+    )?;
     write_message(
         destination,
         profile.request_bytes(),
         MAX_FRAGMENT_DATA_BYTES,
         "NativeProducerSigningRequest",
-    )
+    )?;
+    fs::write(destination.join("review.json"), review)?;
+    Ok(())
 }
 
 pub fn write_native_producer_response_fixture(
@@ -891,6 +898,39 @@ mod tests {
                 }
                 assert_eq!(recovered.as_deref(), Some(original));
             }
+        }
+    }
+
+    #[test]
+    fn native_producer_profiles_include_the_review_bound_to_the_exact_request() {
+        use crate::native_producer_spend_fixture::{NativeProducerProfile, validate_fixture};
+
+        for profile in NativeProducerProfile::ALL {
+            let directory = tempfile::tempdir().unwrap();
+            write_native_producer_request_fixture(directory.path(), profile).unwrap();
+            let review: serde_json::Value =
+                serde_json::from_slice(&fs::read(directory.path().join("review.json")).unwrap())
+                    .unwrap();
+            let fixture = validate_fixture(profile).unwrap();
+            assert_eq!(review["schema_version"], 2);
+            assert_eq!(
+                review["request_digest"],
+                hex::encode(fixture.validated.request_digest().as_bytes())
+            );
+            assert_eq!(
+                review["review_hash"],
+                hex::encode(fixture.validated.review_hash().as_bytes())
+            );
+            assert_eq!(
+                review["required_signatures"].as_array().unwrap().len(),
+                fixture.validated.required_signatures().len()
+            );
+            verify_frames(
+                &directory.path().join("frames.json"),
+                profile.request_bytes(),
+                128,
+            )
+            .unwrap();
         }
     }
 

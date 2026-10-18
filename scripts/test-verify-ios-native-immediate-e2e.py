@@ -3,11 +3,13 @@
 import importlib.util
 import json
 from pathlib import Path
+import shutil
 import sys
 import tempfile
 import unittest
 from unittest import mock
 
+import ios_native_corpus as current_corpus
 import ios_native_immediate_corpus as corpus
 
 
@@ -20,6 +22,33 @@ SPEC.loader.exec_module(lane)
 
 
 class ImmediateLaneTests(unittest.TestCase):
+    def test_fixture_identity_uses_both_current_corpora_and_detects_mutation(self):
+        actual = lane.fixture_identity()
+        _, immediate = corpus.load_corpus()
+        _, current = current_corpus.load_corpus()
+        expected = {
+            **{f"native-immediate-producer/{name}": digest
+               for name, digest in immediate.items()},
+            **{f"native-producer-roundtrip/{name}": digest
+               for name, digest in current.items()},
+        }
+        self.assertEqual(actual, expected)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            immediate_root = root / "native-immediate-producer"
+            current_root = root / "native-producer-roundtrip"
+            shutil.copytree(corpus.CORPUS_ROOT, immediate_root)
+            shutil.copytree(current_corpus.CORPUS_ROOT, current_root)
+            self.assertEqual(
+                lane.fixture_identity(immediate_root, current_root),
+                actual,
+            )
+            index = current_root / "INDEX.json"
+            index.write_bytes(index.read_bytes() + b"\n")
+            with self.assertRaises(RuntimeError):
+                lane.fixture_identity(immediate_root, current_root)
+
     def test_build_command_selects_only_immediate_corpus_and_network(self):
         command = lane.base.build_command(Path("build"), "generic/platform=iOS Simulator",
                                           network="mainnet", native_immediate=True)
