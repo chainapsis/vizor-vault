@@ -4,7 +4,7 @@ use seal_test_host::native_producer_corpus::{
     NativeCorpusCase, NativeCorpusRequest, validate_case, verify_case_response,
 };
 use seal_test_host::native_producer_spend_fixture::{
-    NativeProducerProfile, public_vault_material, verify_response,
+    NativeProducerProfile, public_vault_material, validate_fixture, verify_response,
 };
 
 struct CompletedFlow {
@@ -23,7 +23,7 @@ fn assert_pairing_matches_current_schema(exported: &[u8], expected: &[u8]) {
         panic!("kind-9 pairing envelope")
     };
     seal_core::transparent_operation::TransparentOperationContext::from_pairing(&envelope).unwrap();
-    assert_eq!(exported.first().copied(), Some(0x84));
+    assert_eq!(exported.first().copied(), Some(0x83));
     assert_eq!(exported, expected);
 }
 
@@ -71,16 +71,25 @@ fn run_flow(profile: NativeProducerProfile) -> CompletedFlow {
     let reviewed = scan_to_review(profile, payload.as_slice());
     let review_bytes = copied_buffer(reviewed.review_json);
     let review = strict_review_json(&review_bytes).unwrap();
-    let expected = match profile {
-        NativeProducerProfile::MaximumNoChange => (6, 105_000, 15_000, 120_000, 3),
-        NativeProducerProfile::V5ExternalSapling => (5, 10_000, 20_000, 30_000, 2),
-        NativeProducerProfile::V5OwnedInternalSapling => (5, 0, 20_000, 20_000, 2),
-    };
-    assert_eq!(review.transaction_version, expected.0);
-    assert_eq!(review.external_payment_zat, expected.1);
-    assert_eq!(review.fee_zat, expected.2);
-    assert_eq!(review.external_debit_zat, expected.3);
-    assert_eq!(review.resource_usage.required_signatures, expected.4);
+    let expected = validate_fixture(profile).unwrap();
+    let expected_review = expected.validated.review();
+    assert_eq!(
+        review.transaction_version,
+        expected_review.transaction_version
+    );
+    assert_eq!(
+        review.external_payment_zat,
+        expected_review.external_payment_zat
+    );
+    assert_eq!(review.fee_zat, expected_review.fee_zat);
+    assert_eq!(
+        review.external_debit_zat,
+        expected_review.external_debit_zat
+    );
+    assert_eq!(
+        review.resource_usage.required_signatures,
+        u32::try_from(expected.validated.required_signatures().len()).unwrap()
+    );
 
     let approved = seal_spend_begin(reviewed.binding);
     assert_eq!(approved.status, SealNativeStatus::Ok);
@@ -89,19 +98,14 @@ fn run_flow(profile: NativeProducerProfile) -> CompletedFlow {
         unsafe { seal_vault_spend_finish(approved.lease, payload.as_ptr(), payload.len()) };
     assert_eq!(finished.status, SealNativeStatus::Ok);
     let response = copied_buffer(finished.response);
-    match (profile, Message::decode(&response).unwrap()) {
-        (NativeProducerProfile::MaximumNoChange, Message::SigningResponse(_)) => {}
-        (
-            NativeProducerProfile::V5ExternalSapling
-            | NativeProducerProfile::V5OwnedInternalSapling,
-            Message::ContextSigningResponse(_),
-        ) => {}
-        _ => panic!("native response kind differs from request profile"),
-    }
+    assert!(matches!(
+        Message::decode(&response).unwrap(),
+        Message::SigningResponse(_)
+    ));
     let verified = verify_response(profile, &response).unwrap();
     assert_eq!(
         verified.signature_count,
-        usize::try_from(expected.4).unwrap()
+        expected.validated.required_signatures().len()
     );
     assert!(verified.proof_and_final_transaction_pending);
     CompletedFlow {
@@ -197,9 +201,9 @@ fn actual_native_flow_rejects_binding_payload_and_response_substitution() {
         SealNativeStatus::InvalidLease
     );
 
-    let completed = run_flow(NativeProducerProfile::V5ExternalSapling);
+    let completed = run_flow(NativeProducerProfile::Ordinary);
     assert_eq!(seal_spend_abort(completed.lease), SealNativeStatus::Ok);
-    let other = run_flow(NativeProducerProfile::V5OwnedInternalSapling);
+    let other = run_flow(NativeProducerProfile::SelfPayment);
     let wrong = unsafe {
         seal_spend_render_response(
             other.lease,
@@ -368,12 +372,6 @@ fn run_corpus_flow(case: NativeCorpusCase) {
                 .unwrap();
             response.signatures
         }
-        (NativeCorpusRequest::Context(request), Message::ContextSigningResponse(response)) => {
-            response
-                .verify_binding(request, *expected.validated.review_hash())
-                .unwrap();
-            response.signatures
-        }
         _ => panic!("{} response kind differs", case.label()),
     };
     assert_eq!(
@@ -415,14 +413,7 @@ fn run_corpus_flow(case: NativeCorpusCase) {
 fn immutable_native_corpus_completes_the_mobile_one_use_signing_boundary() {
     let _process_owner = lock_process_owner_for_test();
     let cases = current_corpus_cases().collect::<Vec<_>>();
-    assert_eq!(
-        cases.len(),
-        if SIGNER_NETWORK == NetworkId::Mainnet {
-            5
-        } else {
-            3
-        }
-    );
+    assert_eq!(cases.len(), 3);
     for case in cases {
         run_corpus_flow(case);
     }

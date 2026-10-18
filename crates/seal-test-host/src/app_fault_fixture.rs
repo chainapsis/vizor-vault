@@ -1,9 +1,7 @@
 //! Deterministic public fixtures for app-level signer and Companion fault tests.
 //!
-//! The typed cases use current native-producer context request profiles. The
-//! external-Sapling profile is the app-positive input; the owned-internal-
-//! Sapling profile remains an SDK-valid mutation source whose request shape is
-//! refused by the public Companion as `unsupportedRecipient`.
+//! The typed cases use the current ordinary and self-payment producer
+//! profiles. Both contain only supported pools and retain independent PCZTs.
 //! The two envelope-size cases intentionally bypass `Message`: they exercise
 //! the native UR decoder's public byte-envelope boundary, not transaction
 //! finalization or PCZT effect verification.
@@ -25,13 +23,12 @@ use pczt::{
 };
 use seal_core::{
     AccountContext,
-    spend_v2::{ReviewPoolV2, SpendPolicyV2, ValidatedSpendV2, preflight_context_spend_v2},
+    spend_v2::{ReviewPoolV2, SpendPolicyV2, ValidatedSpendV2, preflight_spend_v2},
 };
 use seal_protocol::{
-    AccountCommitment, ActionSignature, ContextSigningRequest, ContextSigningResponse,
-    Error as ProtocolError, MAX_CUMULATIVE_UR_BYTES, MAX_ENVELOPE_BYTES, MAX_FRAGMENT_COUNT,
-    MAX_FRAGMENT_DATA_BYTES, MAX_UR_FRAGMENT_BYTES, Message, NetworkId, PoolId, ReceiveStatus,
-    UrReassembler,
+    AccountCommitment, ActionSignature, Error as ProtocolError, MAX_CUMULATIVE_UR_BYTES,
+    MAX_ENVELOPE_BYTES, MAX_FRAGMENT_COUNT, MAX_FRAGMENT_DATA_BYTES, MAX_UR_FRAGMENT_BYTES,
+    Message, NetworkId, PoolId, ReceiveStatus, SigningRequest, SigningResponse, UrReassembler,
 };
 use seal_test_host::{
     fixture::sha256,
@@ -48,8 +45,8 @@ const APP_FRAMES_JSON_BYTES: usize = 96 * 1_024;
 
 struct CurrentFixture {
     profile: NativeProducerProfile,
-    request: ContextSigningRequest,
-    response: ContextSigningResponse,
+    request: SigningRequest,
+    response: SigningResponse,
     account: AccountContext,
 }
 
@@ -96,8 +93,8 @@ pub fn write_fixtures(destination: &Path) -> Result<()> {
 }
 
 fn write_fixtures_inner(destination: &Path) -> Result<()> {
-    let a = current_fixture(NativeProducerProfile::V5ExternalSapling)?;
-    let b = current_fixture(NativeProducerProfile::V5OwnedInternalSapling)?;
+    let a = current_fixture(NativeProducerProfile::Ordinary)?;
+    let b = current_fixture(NativeProducerProfile::SelfPayment)?;
 
     verify_response(a.profile, &encode_response(&a.response)?)?;
     verify_response(b.profile, &encode_response(&b.response)?)?;
@@ -109,26 +106,25 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
         "signer",
         "valid-current-request",
         &a_request,
-        frames_for_message(&Message::ContextSigningRequest(a.request.clone()))?,
-        Some(10),
-        "ContextSigningRequest",
+        frames_for_message(&Message::SigningRequest(a.request.clone()))?,
+        Some(2),
+        "SigningRequest",
         "accepted",
         "accepted-current-testnet-platform-e2e",
         false,
         json!({
             "profile": a.profile.label(),
-            "validation": "seal_core::preflight_context_spend_v2(...).validate(account)",
+            "validation": "seal_core::preflight_spend_v2(...).validate(account)",
         }),
     )?);
 
-    let wrong_account = ContextSigningRequest::new(
+    let wrong_account = SigningRequest::new(
         a.request.request_id,
         a.request.network,
         AccountCommitment::new([0xa5; 32]),
-        a.request.review_context_commitment,
         a.request.pczt().to_vec(),
     )?;
-    let wrong_account_error = preflight_context_spend_v2(
+    let wrong_account_error = preflight_spend_v2(
         SpendPolicyV2::provisional(NetworkId::Testnet),
         wrong_account.clone(),
     )?
@@ -145,9 +141,9 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
         "signer",
         "wrong-account-request",
         &wrong_account_bytes,
-        frames_for_message(&Message::ContextSigningRequest(wrong_account))?,
-        Some(10),
-        "ContextSigningRequest",
+        frames_for_message(&Message::SigningRequest(wrong_account))?,
+        Some(2),
+        "SigningRequest",
         "rejected",
         "rejected",
         false,
@@ -157,14 +153,13 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
         }),
     )?);
 
-    let wrong_network = ContextSigningRequest::new(
+    let wrong_network = SigningRequest::new(
         a.request.request_id,
         NetworkId::Mainnet,
         a.request.account_commitment,
-        a.request.review_context_commitment,
         a.request.pczt().to_vec(),
     )?;
-    let wrong_network_error = preflight_context_spend_v2(
+    let wrong_network_error = preflight_spend_v2(
         SpendPolicyV2::provisional(NetworkId::Testnet),
         wrong_network.clone(),
     )
@@ -180,9 +175,9 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
         "signer",
         "wrong-network-request",
         &wrong_network_bytes,
-        frames_for_message(&Message::ContextSigningRequest(wrong_network))?,
-        Some(10),
-        "ContextSigningRequest",
+        frames_for_message(&Message::SigningRequest(wrong_network))?,
+        Some(2),
+        "SigningRequest",
         "rejected",
         "rejected",
         false,
@@ -283,14 +278,14 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
     )?);
     companion_cases.push(write_response_case(
         destination,
-        "sdk-valid-mutation-source-response-b",
+        "valid-self-payment-response-b",
         &b_response,
         b.profile,
-        "sdk-valid-mutation-source",
-        "refused-unsupportedRecipient",
+        "accepted-self-payment-mutation-source",
+        "accepted",
         json!({
             "requestProfile": b.profile.label(),
-            "productRefusal": "unsupportedRecipient",
+            "purpose": "a valid response for a different supported request",
         }),
     )?);
 
@@ -301,9 +296,9 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
         "companion",
         "wrong-request-response",
         &b_response,
-        frames_for_message(&Message::ContextSigningResponse(b.response.clone()))?,
-        Some(11),
-        "ContextSigningResponse",
+        frames_for_message(&Message::SigningResponse(b.response.clone()))?,
+        Some(3),
+        "SigningResponse",
         "rejected",
         "rejected",
         false,
@@ -328,9 +323,9 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
         "companion",
         "foreign-signature-response",
         &foreign_signature_bytes,
-        frames_for_message(&Message::ContextSigningResponse(foreign_signature))?,
-        Some(11),
-        "ContextSigningResponse",
+        frames_for_message(&Message::SigningResponse(foreign_signature))?,
+        Some(3),
+        "SigningResponse",
         "rejected",
         "rejected",
         false,
@@ -351,9 +346,9 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
         "companion",
         "request-digest-substitution",
         &substituted_digest_bytes,
-        frames_for_message(&Message::ContextSigningResponse(substituted_digest))?,
-        Some(11),
-        "ContextSigningResponse",
+        frames_for_message(&Message::SigningResponse(substituted_digest))?,
+        Some(3),
+        "SigningResponse",
         "rejected",
         "rejected",
         false,
@@ -374,9 +369,9 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
         "companion",
         "review-hash-substitution",
         &substituted_review_bytes,
-        frames_for_message(&Message::ContextSigningResponse(substituted_review))?,
-        Some(11),
-        "ContextSigningResponse",
+        frames_for_message(&Message::SigningResponse(substituted_review))?,
+        Some(3),
+        "SigningResponse",
         "rejected",
         "rejected",
         false,
@@ -392,9 +387,9 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
         "companion",
         "duplicate-callback-response",
         &a_response,
-        frames_for_message(&Message::ContextSigningResponse(a.response.clone()))?,
-        Some(11),
-        "ContextSigningResponse",
+        frames_for_message(&Message::SigningResponse(a.response.clone()))?,
+        Some(3),
+        "SigningResponse",
         "first-callback-accepted-second-callback-rejected-by-app",
         "accepted-first-callback-only",
         false,
@@ -426,8 +421,8 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
         "synthetic": true,
         "publicTestMaterialOnly": true,
         "protocol": {
-            "contextSigningRequestKind": 10,
-            "contextSigningResponseKind": 11,
+            "signingRequestKind": 2,
+            "signingResponseKind": 3,
             "maxEnvelopeBytes": MAX_ENVELOPE_BYTES,
             "fragmentDataBytes": FRAGMENT_DATA_BYTES,
             "maxFragmentDataBytes": MAX_FRAGMENT_DATA_BYTES,
@@ -450,8 +445,8 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
                 },
                 {
                     "profile": b.profile.label(),
-                    "role": "sdk-valid-mutation-source",
-                    "productAdmission": "refused-unsupportedRecipient",
+                    "role": "accepted-self-payment-mutation-source",
+                    "productAdmission": "accepted",
                 },
             ],
             "requestA": source_file("source/request-a.cbor", &a_request),
@@ -472,7 +467,7 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
             "companionBoundary": companion_cases,
             "duplicateSemantics": "same one-use operation handle callback; identical bytes for a fresh operation remain valid",
             "finalEffectSubstitutionCovered": false,
-            "finalEffectSubstitutionReason": "ContextSigningResponse has no final PCZT or effect field; a native finalizer seam is required",
+            "finalEffectSubstitutionReason": "SigningResponse has no final PCZT or effect field; a native finalizer seam is required",
             "nativeOriginalPcztMutationCovered": false,
         },
     });
@@ -516,12 +511,12 @@ pub fn write_companion_return_faults(
         bail!("pairing input is not current kind 9")
     };
     let request_message = decode_canonical(&request_input.bytes, "request")?;
-    let Message::ContextSigningRequest(request) = request_message else {
-        bail!("request input is not current kind 10")
+    let Message::SigningRequest(request) = request_message else {
+        bail!("request input is not current kind 2")
     };
     let response_message = decode_canonical(&response_input.bytes, "response")?;
-    let Message::ContextSigningResponse(response) = response_message else {
-        bail!("response input is not current kind 11")
+    let Message::SigningResponse(response) = response_message else {
+        bail!("response input is not current kind 3")
     };
 
     let account = AccountContext::from_pairing_envelope(&pairing)?;
@@ -530,12 +525,12 @@ pub fn write_companion_return_faults(
         "pairing and request networks differ"
     );
     let validated =
-        preflight_context_spend_v2(SpendPolicyV2::provisional(request.network), request.clone())?
+        preflight_spend_v2(SpendPolicyV2::provisional(request.network), request.clone())?
             .validate(&account)?;
     verify_compact_response(&request, &response, &validated)
         .context("baseline A compact response validation")?;
 
-    let donor = current_fixture(NativeProducerProfile::V5OwnedInternalSapling)?;
+    let donor = current_fixture(NativeProducerProfile::SelfPayment)?;
     let donor_bytes = encode_response(&donor.response)?;
     verify_response(donor.profile, &donor_bytes)?;
 
@@ -628,13 +623,13 @@ fn write_companion_return_faults_inner(
     pairing_input: &InputBytes,
     request_input: &InputBytes,
     response_input: &InputBytes,
-    request: &ContextSigningRequest,
-    response: &ContextSigningResponse,
+    request: &SigningRequest,
+    response: &SigningResponse,
     validated: &ValidatedSpendV2,
-    wrong_request: &ContextSigningResponse,
-    foreign_signature: &ContextSigningResponse,
-    request_digest: &ContextSigningResponse,
-    review_hash: &ContextSigningResponse,
+    wrong_request: &SigningResponse,
+    foreign_signature: &SigningResponse,
+    request_digest: &SigningResponse,
+    review_hash: &SigningResponse,
     replaced_index: usize,
     donor_bytes: &[u8],
 ) -> Result<()> {
@@ -691,8 +686,8 @@ fn write_companion_return_faults_inner(
         "network": network_label(request.network),
         "inputs": {
             "pairing": input_receipt(pairing_input, 9),
-            "request": input_receipt(request_input, 10),
-            "response": input_receipt(response_input, 11),
+            "request": input_receipt(request_input, 2),
+            "response": input_receipt(response_input, 3),
         },
         "generator": generator,
         "baseline": baseline,
@@ -711,9 +706,9 @@ fn write_companion_return_faults_inner(
             "finalEffectSubstitutionCovered": false,
         },
         "donor": {
-            "profile": NativeProducerProfile::V5OwnedInternalSapling.label(),
+            "profile": NativeProducerProfile::SelfPayment.label(),
             "sdkValidated": true,
-            "productAdmission": "refused-unsupportedRecipient",
+            "productAdmission": "accepted",
             "responseBytes": donor_bytes.len(),
             "responseSha256": hex::encode(sha256(donor_bytes)),
             "sameAEffectTest": false,
@@ -806,8 +801,8 @@ fn decode_canonical(bytes: &[u8], name: &str) -> Result<Message> {
 }
 
 fn verify_compact_response(
-    request: &ContextSigningRequest,
-    response: &ContextSigningResponse,
+    request: &SigningRequest,
+    response: &SigningResponse,
     validated: &ValidatedSpendV2,
 ) -> Result<()> {
     verify_bindings_and_locations(request, response, validated)?;
@@ -815,8 +810,8 @@ fn verify_compact_response(
 }
 
 fn verify_bindings_and_locations(
-    request: &ContextSigningRequest,
-    response: &ContextSigningResponse,
+    request: &SigningRequest,
+    response: &SigningResponse,
     validated: &ValidatedSpendV2,
 ) -> Result<()> {
     response.verify_binding(request, *validated.review_hash())?;
@@ -836,13 +831,24 @@ fn verify_bindings_and_locations(
             ))
         })
         .collect::<Result<Vec<_>>>()?;
-    response.verify_signature_locations(&expected)?;
+    let mut expected = expected
+        .into_iter()
+        .map(|(pool, index)| (pool as u8, index))
+        .collect::<Vec<_>>();
+    let mut actual = response
+        .signatures
+        .iter()
+        .map(|signature| (signature.pool as u8, signature.action_index))
+        .collect::<Vec<_>>();
+    expected.sort_unstable();
+    actual.sort_unstable();
+    ensure!(actual == expected, "response signature locations differ");
     Ok(())
 }
 
 fn apply_compact_signatures(
-    request: &ContextSigningRequest,
-    response: &ContextSigningResponse,
+    request: &SigningRequest,
+    response: &SigningResponse,
     validated: &ValidatedSpendV2,
 ) -> Result<()> {
     let mut pczt = Pczt::parse(request.pczt())
@@ -865,7 +871,7 @@ fn apply_compact_signatures(
 }
 
 fn ensure_compact_signature_rejected(
-    request: &ContextSigningRequest,
+    request: &SigningRequest,
     signature: &ActionSignature,
     validated: &ValidatedSpendV2,
 ) -> Result<()> {
@@ -918,8 +924,8 @@ fn ensure_protocol_error<T>(
 }
 
 fn response_changed_fields(
-    baseline: &ContextSigningResponse,
-    mutant: &ContextSigningResponse,
+    baseline: &SigningResponse,
+    mutant: &SigningResponse,
 ) -> Vec<&'static str> {
     let mut changed = Vec::new();
     if baseline.request_id != mutant.request_id {
@@ -927,9 +933,6 @@ fn response_changed_fields(
     }
     if baseline.account_commitment != mutant.account_commitment {
         changed.push("accountCommitment");
-    }
-    if baseline.review_context_commitment != mutant.review_context_commitment {
-        changed.push("reviewContextCommitment");
     }
     if baseline.request_digest != mutant.request_digest {
         changed.push("requestDigest");
@@ -944,8 +947,8 @@ fn response_changed_fields(
 }
 
 fn ensure_only_changed(
-    baseline: &ContextSigningResponse,
-    mutant: &ContextSigningResponse,
+    baseline: &SigningResponse,
+    mutant: &SigningResponse,
     expected: &[&str],
 ) -> Result<()> {
     ensure!(
@@ -956,8 +959,8 @@ fn ensure_only_changed(
 }
 
 fn ensure_signature_only_changed(
-    baseline: &ContextSigningResponse,
-    mutant: &ContextSigningResponse,
+    baseline: &SigningResponse,
+    mutant: &SigningResponse,
     changed_index: usize,
 ) -> Result<()> {
     ensure_only_changed(baseline, mutant, &["signatures"])?;
@@ -991,12 +994,12 @@ fn ensure_signature_only_changed(
 fn write_return_artifact(
     destination: &Path,
     name: &str,
-    response: &ContextSigningResponse,
+    response: &SigningResponse,
     mutation: &str,
     expected_failure: &str,
     changed_fields: &[&str],
 ) -> Result<Value> {
-    let message = Message::ContextSigningResponse(response.clone());
+    let message = Message::SigningResponse(response.clone());
     let payload = message.encode()?;
     ensure!(
         decode_canonical(&payload, name)? == message,
@@ -1009,7 +1012,7 @@ fn write_return_artifact(
     fs::write(directory.join("response.cbor"), &payload)?;
     let frames_json = serde_json::to_vec_pretty(&json!({
         "synthetic": true,
-        "messageKind": 11,
+        "messageKind": 3,
         "frames": frames,
     }))?;
     fs::write(directory.join("frames.json"), &frames_json)?;
@@ -1033,7 +1036,7 @@ fn write_return_artifact(
         "directory": name,
         "response": "response.cbor",
         "frames": "frames.json",
-        "messageKind": 11,
+        "messageKind": 3,
         "mutation": mutation,
         "changedFields": changed_fields,
         "nonTargetFieldsUnchanged": true,
@@ -1126,8 +1129,7 @@ fn pool_label(pool: PoolId) -> &'static str {
 }
 
 fn donor_response_signature(bytes: &[u8], index: usize) -> Result<ActionSignature> {
-    let Message::ContextSigningResponse(response) = decode_canonical(bytes, "donor response")?
-    else {
+    let Message::SigningResponse(response) = decode_canonical(bytes, "donor response")? else {
         bail!("donor response has the wrong kind")
     };
     response
@@ -1139,12 +1141,11 @@ fn donor_response_signature(bytes: &[u8], index: usize) -> Result<ActionSignatur
 
 fn current_fixture(profile: NativeProducerProfile) -> Result<CurrentFixture> {
     let fixture = validate_fixture(profile)?;
-    let NativeProducerRequest::Context(request) = fixture.request else {
-        bail!("{} is not a current context request", profile.label());
-    };
+    let NativeProducerRequest::Legacy(request) = fixture.request;
+
     let response_bytes = frozen_response(profile)?;
     verify_response(profile, response_bytes)?;
-    let Message::ContextSigningResponse(response) = Message::decode(response_bytes)? else {
+    let Message::SigningResponse(response) = Message::decode(response_bytes)? else {
         bail!("{} frozen response has the wrong kind", profile.label());
     };
     let pairing = match Message::decode(profile.pairing_bytes())? {
@@ -1161,17 +1162,7 @@ fn current_fixture(profile: NativeProducerProfile) -> Result<CurrentFixture> {
 }
 
 fn frozen_response(profile: NativeProducerProfile) -> Result<&'static [u8]> {
-    match profile {
-        NativeProducerProfile::V5ExternalSapling => Ok(include_bytes!(
-            "../../../fixtures/native-vault-producer-proofs/v5-external-sapling/response.cbor"
-        )),
-        NativeProducerProfile::V5OwnedInternalSapling => Ok(include_bytes!(
-            "../../../fixtures/native-vault-producer-proofs/v5-owned-internal-sapling/response.cbor"
-        )),
-        NativeProducerProfile::MaximumNoChange => {
-            bail!("legacy maximum profile is outside the current context fixture")
-        }
-    }
+    Ok(profile.response_bytes())
 }
 
 fn write_response_case(
@@ -1185,17 +1176,17 @@ fn write_response_case(
 ) -> Result<Value> {
     verify_response(profile, payload)?;
     let message = Message::decode(payload)?;
-    let Message::ContextSigningResponse(response) = message else {
-        bail!("{name} is not a context response");
+    let Message::SigningResponse(response) = message else {
+        bail!("{name} is not an ordinary response");
     };
     write_case(
         destination,
         "companion",
         name,
         payload,
-        frames_for_message(&Message::ContextSigningResponse(response))?,
-        Some(11),
-        "ContextSigningResponse",
+        frames_for_message(&Message::SigningResponse(response))?,
+        Some(3),
+        "SigningResponse",
         expectation,
         product_admission,
         false,
@@ -1278,12 +1269,12 @@ fn write_case(
     }))
 }
 
-fn encode_request(request: &ContextSigningRequest) -> Result<Vec<u8>> {
-    Ok(Message::ContextSigningRequest(request.clone()).encode()?)
+fn encode_request(request: &SigningRequest) -> Result<Vec<u8>> {
+    Ok(Message::SigningRequest(request.clone()).encode()?)
 }
 
-fn encode_response(response: &ContextSigningResponse) -> Result<Vec<u8>> {
-    Ok(Message::ContextSigningResponse(response.clone()).encode()?)
+fn encode_response(response: &SigningResponse) -> Result<Vec<u8>> {
+    Ok(Message::SigningResponse(response.clone()).encode()?)
 }
 
 fn frames_for_message(message: &Message) -> Result<Vec<String>> {
@@ -1378,7 +1369,7 @@ mod tests {
         }
         assert_eq!(
             snapshot_digest(&first_snapshot),
-            "3289993ac50c29467f6a2471607ea7c62f6195001a606b8260f2a0e74560a2c0",
+            "964c7730e6863b786c89210b36d2b8e43ba213e4ff07dbea38890607c4ef5620",
             "frozen app-fault-fixtures v2 output changed"
         );
 
@@ -1391,11 +1382,11 @@ mod tests {
         );
         assert_eq!(
             manifest["source"]["profileRoles"][1]["role"],
-            "sdk-valid-mutation-source"
+            "accepted-self-payment-mutation-source"
         );
         assert_eq!(
             manifest["source"]["profileRoles"][1]["productAdmission"],
-            "refused-unsupportedRecipient"
+            "accepted"
         );
         assert_eq!(
             manifest["coverage"]["finalEffectSubstitutionCovered"],
@@ -1431,12 +1422,12 @@ mod tests {
             companion[0]["productAdmission"],
             "accepted-current-testnet-platform-e2e"
         );
-        assert_eq!(companion[1]["name"], "sdk-valid-mutation-source-response-b");
-        assert_eq!(companion[1]["expectation"], "sdk-valid-mutation-source");
+        assert_eq!(companion[1]["name"], "valid-self-payment-response-b");
         assert_eq!(
-            companion[1]["productAdmission"],
-            "refused-unsupportedRecipient"
+            companion[1]["expectation"],
+            "accepted-self-payment-mutation-source"
         );
+        assert_eq!(companion[1]["productAdmission"], "accepted");
         for case in signer.iter().chain(companion) {
             assert!(case.get("appQrTransportEligible").is_some());
             assert!(case.get("appQrEligible").is_none());
@@ -1471,10 +1462,7 @@ mod tests {
             manifest["compactValidation"]["finalEffectSubstitutionCovered"],
             false
         );
-        assert_eq!(
-            manifest["donor"]["productAdmission"],
-            "refused-unsupportedRecipient"
-        );
+        assert_eq!(manifest["donor"]["productAdmission"], "accepted");
         assert_eq!(manifest["applicationOutcomeEstablished"], false);
         let cases = manifest["cases"].as_array().unwrap();
         assert_eq!(
@@ -1521,7 +1509,7 @@ mod tests {
 
         let mut wrong_pairing = frozen_a_file_inputs();
         wrong_pairing.pairing = digested_input(repo_path(
-            "fixtures/native-vault-producer/v5-external-sapling/request.cbor",
+            "fixtures/native-producer-roundtrip/testnet-ordinary/request.cbor",
         ));
         let pairing_output = root.path().join("pairing-output");
         assert!(write_companion_return_faults(&wrong_pairing, &pairing_output).is_err());
@@ -1529,22 +1517,20 @@ mod tests {
 
         let mut wrong_account = frozen_a_file_inputs();
         let request_bytes = fs::read(&wrong_account.request.path).unwrap();
-        let Message::ContextSigningRequest(request) = Message::decode(&request_bytes).unwrap()
-        else {
+        let Message::SigningRequest(request) = Message::decode(&request_bytes).unwrap() else {
             panic!("frozen A request has the wrong kind")
         };
-        let request = ContextSigningRequest::new(
+        let request = SigningRequest::new(
             request.request_id,
             request.network,
             AccountCommitment::new([0xa5; 32]),
-            request.review_context_commitment,
             request.pczt().to_vec(),
         )
         .unwrap();
         let wrong_account_path = root.path().join("wrong-account-request.cbor");
         fs::write(
             &wrong_account_path,
-            Message::ContextSigningRequest(request).encode().unwrap(),
+            Message::SigningRequest(request).encode().unwrap(),
         )
         .unwrap();
         wrong_account.request = digested_input(wrong_account_path);
@@ -1633,13 +1619,13 @@ mod tests {
     fn frozen_a_file_inputs() -> CompanionReturnFaultInputs {
         CompanionReturnFaultInputs {
             pairing: digested_input(repo_path(
-                "fixtures/native-vault-producer/v5-external-sapling/account-pairing.cbor",
+                "fixtures/native-producer-roundtrip/testnet-ordinary/account-pairing.cbor",
             )),
             request: digested_input(repo_path(
-                "fixtures/native-vault-producer/v5-external-sapling/request.cbor",
+                "fixtures/native-producer-roundtrip/testnet-ordinary/request.cbor",
             )),
             response: digested_input(repo_path(
-                "fixtures/native-vault-producer-proofs/v5-external-sapling/response.cbor",
+                "fixtures/native-producer-roundtrip/testnet-ordinary/response.cbor",
             )),
         }
     }
@@ -1657,15 +1643,13 @@ mod tests {
             .join(relative)
     }
 
-    fn decode_response_file(path: &Path) -> ContextSigningResponse {
+    fn decode_response_file(path: &Path) -> SigningResponse {
         let bytes = fs::read(path).unwrap();
-        let Message::ContextSigningResponse(response) = Message::decode(&bytes).unwrap() else {
+        let Message::SigningResponse(response) = Message::decode(&bytes).unwrap() else {
             panic!("generated response has the wrong kind")
         };
         assert_eq!(
-            Message::ContextSigningResponse(response.clone())
-                .encode()
-                .unwrap(),
+            Message::SigningResponse(response.clone()).encode().unwrap(),
             bytes
         );
         response

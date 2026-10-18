@@ -5,10 +5,7 @@ use std::{fs, path::Path};
 use anyhow::{Context, Result, ensure};
 use qrcode::{Color, EcLevel, QrCode, render::svg};
 use seal_core::native_vault::{VaultDraft, VaultMaterial};
-use seal_protocol::{
-    AccountCapabilities, AccountExport, Message, NetworkId, UrFragmentEncoder,
-    compute_review_context_commitment,
-};
+use seal_protocol::{AccountCapabilities, AccountExport, Message, NetworkId, UrFragmentEncoder};
 use serde_json::json;
 
 const CURRENT_SINGLE_SPEND_CAPABILITIES: u32 =
@@ -24,8 +21,8 @@ const DEFAULT_FRAME_INTERVAL_MS: usize = 250;
 const SCALE: usize = 4;
 const QUIET: usize = 4;
 const NATIVE_CORPUS_INDEX_SHA256: &str =
-    "ee49d62bea190d15bbb15210236738b61c6124daa697d896edd9a98819aad9ac";
-const NATIVE_CORPUS_PRODUCER_COMMIT: &str = "23e97e5702a9c94ee0228c20264e1ce0c0ead503";
+    "0436541e25f564876d69d10e9cd358101f277d2fa15f00270cabc13b88032b40";
+const NATIVE_CORPUS_PRODUCER_COMMIT: &str = "cee14604d3e6ef7855f44a277ce63f9303a1183e";
 
 pub fn write_fixture(destination: &Path) -> Result<()> {
     write_message(
@@ -190,14 +187,8 @@ pub fn write_native_corpus_request_fixture(
         MAX_FRAGMENT_DATA_BYTES,
         "NativeCorpusSigningRequest",
     )?;
-    let request_kind = match fixture.request {
-        crate::native_producer_corpus::NativeCorpusRequest::Legacy(_) => "signing_request",
-        crate::native_producer_corpus::NativeCorpusRequest::Context(_) => "context_signing_request",
-    };
-    let response_kind = match request_kind {
-        "signing_request" => "signing_response",
-        _ => "context_signing_response",
-    };
+    let request_kind = "signing_request";
+    let response_kind = "signing_response";
     fs::write(
         destination.join("manifest.json"),
         serde_json::to_vec_pretty(&json!({
@@ -509,31 +500,17 @@ pub fn verify_pairing_frames(path: &Path, original: &[u8]) -> Result<()> {
     let Message::AccountPairingEnvelopeV1(envelope) = &message else {
         anyhow::bail!("expected kind-9 pairing envelope");
     };
+    seal_core::AccountContext::from_pairing_envelope(envelope)
+        .context("validate paired viewing components")?;
     let base = Message::AccountExport(envelope.base_account.clone());
     let base_bytes = base.encode().context("encode canonical base account")?;
     ensure!(
         matches!(Message::decode(&base_bytes)?, Message::AccountExport(_)),
         "pairing base account is not canonical"
     );
-    let context = envelope
-        .review_context
-        .as_ref()
-        .context("pairing envelope lacks review context")?;
-    ensure!(
-        context.base_account_commitment == envelope.base_account.account_commitment,
-        "review context is bound to a different base account"
-    );
-    ensure!(
-        compute_review_context_commitment(
-            context.base_account_commitment,
-            &context.canonical_sapling_dfvk,
-            context.capabilities,
-        )? == context.review_context_commitment,
-        "review context commitment differs"
-    );
     verify_frames(path, original, 6)?;
     println!(
-        "Verified every native pairing QR frame, exact canonical kind-9 CBOR, base identity and review-context commitment (synthetic host only)."
+        "Verified every native pairing QR frame, exact canonical kind-9 CBOR, complete account identity (synthetic host only)."
     );
     Ok(())
 }
@@ -551,9 +528,12 @@ pub fn verify_vault_pairing_context_frames(path: &Path, expected: &[u8]) -> Resu
 }
 
 fn synthetic_vault_pairing_context() -> Result<Vec<u8>> {
-    let (material, compiled_account, _) = synthetic_vault_compiled_account()?;
+    let material = synthetic_vault_material()?;
+    let paired_account = material
+        .paired_account_export()
+        .map_err(|_| anyhow::anyhow!("derive public paired account"))?;
     let envelope = material
-        .account_pairing_envelope(compiled_account, true)
+        .account_pairing_envelope(paired_account)
         .map_err(|_| anyhow::anyhow!("derive public protected-vault pairing context"))?;
     Ok(Message::AccountPairingEnvelopeV1(Box::new(envelope)).encode()?)
 }
@@ -827,10 +807,7 @@ fn raster(code: &QrCode) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use seal_protocol::{
-        AccountPairingEnvelopeV1, ReceiveStatus, ReviewContextCapabilities, SaplingReviewContextV1,
-        UrReassembler,
-    };
+    use seal_protocol::{AccountPairingEnvelopeV1, ReceiveStatus, UrReassembler};
     use std::time::Duration;
 
     const REVIEW_KEYS: [&str; 23] = [
@@ -1088,7 +1065,7 @@ mod tests {
             &wrong_message,
             mainnet.request_bytes(),
             250,
-            "ContextSigningRequest",
+            "SigningRequest",
         )
         .unwrap();
         assert!(
@@ -1413,24 +1390,7 @@ mod tests {
 
     #[test]
     fn pairing_frames_require_exact_kind_nine_context_and_complete_transport() {
-        let Message::AccountExport(mut base) = Message::decode(ACCOUNT).unwrap() else {
-            panic!("account fixture")
-        };
-        base.capabilities = AccountCapabilities::new(
-            base.capabilities.0 | AccountCapabilities::SIGN_SHARED_SPEND_V2,
-        )
-        .unwrap();
-        let context = SaplingReviewContextV1::new(
-            base.account_commitment,
-            [0x42; seal_protocol::SAPLING_DFVK_BYTES],
-            ReviewContextCapabilities::new(ReviewContextCapabilities::VERIFY_SAPLING_OUTPUTS_V1)
-                .unwrap(),
-        )
-        .unwrap();
-        let message = Message::AccountPairingEnvelopeV1(Box::new(
-            AccountPairingEnvelopeV1::new(base, Some(context)).unwrap(),
-        ));
-        let original = message.encode().unwrap();
+        let original = synthetic_vault_pairing_context().unwrap();
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("frames.json");
         write_message(directory.path(), &original, 256, "AccountPairingEnvelopeV1").unwrap();
@@ -1444,13 +1404,10 @@ mod tests {
         assert!(verify_pairing_frames(&path, &original).is_err());
 
         let base_only = Message::AccountPairingEnvelopeV1(Box::new(
-            AccountPairingEnvelopeV1::new(
-                match Message::decode(ACCOUNT).unwrap() {
-                    Message::AccountExport(account) => account,
-                    _ => unreachable!(),
-                },
-                None,
-            )
+            AccountPairingEnvelopeV1::new(match Message::decode(ACCOUNT).unwrap() {
+                Message::AccountExport(account) => account,
+                _ => unreachable!(),
+            })
             .unwrap(),
         ))
         .encode()
@@ -1470,7 +1427,7 @@ mod tests {
         else {
             panic!("kind-9 fixture")
         };
-        assert_eq!(
+        assert_ne!(
             Message::AccountExport(envelope.base_account.clone())
                 .encode()
                 .unwrap(),
@@ -1486,13 +1443,7 @@ mod tests {
         assert!(verify_vault_pairing_context_frames(&path, ACCOUNT).is_err());
 
         let mut foreign = envelope.as_ref().clone();
-        let context = foreign.review_context.as_mut().unwrap();
-        *context = SaplingReviewContextV1::new(
-            context.base_account_commitment,
-            [0x17; seal_protocol::SAPLING_DFVK_BYTES],
-            context.capabilities,
-        )
-        .unwrap();
+        foreign.base_account.seed_fingerprint = seal_protocol::SeedFingerprint::new([0x17; 32]);
         let foreign = Message::AccountPairingEnvelopeV1(Box::new(foreign))
             .encode()
             .unwrap();
@@ -1508,7 +1459,7 @@ mod tests {
     }
 
     #[test]
-    fn compiled_vault_account_is_canonical_kind_one_with_only_capability_seven_changed() {
+    fn legacy_compiled_kind_one_stays_stable_while_pairing_uses_orchard_and_transparent() {
         let (_, compiled, bytes) = synthetic_vault_compiled_account().unwrap();
         let Message::AccountExport(historical) = Message::decode(ACCOUNT).unwrap() else {
             panic!("historical kind-1 account")
@@ -1529,15 +1480,24 @@ mod tests {
         else {
             panic!("kind-9 pairing context")
         };
-        assert_eq!(pairing.base_account, compiled);
+        assert_ne!(pairing.base_account.canonical_ufvk, compiled.canonical_ufvk);
+        assert_ne!(
+            pairing.base_account.account_commitment,
+            compiled.account_commitment
+        );
+        assert_eq!(pairing.base_account.network, compiled.network);
+        assert_eq!(pairing.base_account.account_index, compiled.account_index);
+        assert_eq!(
+            pairing.base_account.seed_fingerprint,
+            compiled.seed_fingerprint
+        );
+        seal_core::AccountContext::from_pairing_envelope(&pairing).unwrap();
 
         let directory = tempfile::tempdir().unwrap();
         write_vault_compiled_account_fixture(directory.path()).unwrap();
         assert_eq!(
             fs::read(directory.path().join("compiled-account-export.cbor")).unwrap(),
-            Message::AccountExport(pairing.base_account)
-                .encode()
-                .unwrap()
+            Message::AccountExport(compiled).encode().unwrap()
         );
     }
 }

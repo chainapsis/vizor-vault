@@ -1,34 +1,26 @@
-# Native producer network and proof capture
+# Native Vault producer round trips
 
-This immutable public synthetic corpus was exported from PRIVATE Companion
-commit `23e97e5702a9c94ee0228c20264e1ce0c0ead503`. `INDEX.json` and its 82
-referenced files are preserved byte-for-byte. This README is outside that index.
-INDEX SHA256: `ee49d62bea190d15bbb15210236738b61c6124daa697d896edd9a98819aad9ac`.
+These public synthetic captures were generated from committed PRIVATE Companion
+`cee14604d3e6ef7855f44a277ce63f9303a1183e`. `INDEX.json` binds the exact clean
+source and every case manifest; each manifest binds its original, compact
+request, current three-item O+T pairing, signatures, proof-only enrichment and
+final transaction diagnostic. The six cases are ordinary, self payment and
+ZIP-317 maximum without change on each of Testnet and Mainnet. Every positive
+case uses kind 2 and has no Sapling inputs or outputs.
 
-All eight cases use public zero256 BIP39 entropy, an empty passphrase, the
-64-byte BIP39 seed and Account 0. Mainnet and Testnet use their actual native
-network parameters and independently derived account keys. SDK synthetic
-compact blocks provide funding; these are not transactions with real funds.
+Both signature verification against retained originals and real Orchard/Ironwood
+proof creation/final extraction ran in the producer. The independent test host
+revalidates account, review, exact signature set, original continuity, proof-only
+enrichment, proofs and effects. Final transaction binding signatures are
+randomized, so a fresh valid extraction must match txid and shape rather than
+reproduce the diagnostic transaction bytes.
 
-The cases are Testnet Max/external Sapling/internal Sapling and Mainnet
-Max/ordinary/self payment/external Sapling/internal Sapling. Manifest facts
-record the actual selected inputs, positive change notes, reviewed output roles,
-ZIP-317 fees and account debit. Owned external self payments retain their
-recipient display amount while only the fee leaves the account. This corpus
-does not establish denomination splits, multiple change, or a complete migration.
+No Sapling proving or verification-key files are needed for this current
+positive corpus. Previous Sapling-positive captures remain in their immutable
+historical Git revisions; they are not current acceptance. Sapling output
+rejection inputs are retained under `fixtures/producer-contract` and genuine
+Sapling-spend rejection generation uses the test-host public-SDK helper.
 
-Use `files.proven_original` for proof-only enrichment of the retained original,
-before new response signatures. `signed-proven.pczt` is a separate diagnostic.
-`final.tx` comes from that proven original plus the exact verified signatures.
-Original/compact/request/response, owner and baseline signatures remain distinct
-authorization inputs; filenames or manifests alone do not authorize a spend.
-
-The two public VK files are canonical ceremony-prefix diagnostics. Verification
-requires both fully verified Sapling parameter files and real proof extraction;
-the VK prefix files are not replacement authority. Full parameters are not
-included. Root checked the 13 source Git blobs, indexed sizes/hashes, canonical
-parameter hashes and exact VK prefixes before import. Independent host
-authorization/finalization and mobile app acceptance remain separate gates.
-
-No physical custody, OS authentication, camera exchange, chain acceptance or
-supported-device claim follows from these synthetic producer captures.
+The entropy is the public zero-entropy BIP39 vector, account zero. These fixtures
+control no real funds. Software proof and QR tests do not establish physical
+custody, OS authentication, optical timing, network validity or release acceptance.

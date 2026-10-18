@@ -28,7 +28,7 @@ fn validated_request() -> Result<(SigningRequest, ValidatedSpendV2)> {
         .collect();
     let account = draft
         .confirm(&answers)
-        .and_then(|material| material.into_private_review_context())
+        .and_then(|material| material.into_review_context())
         .map_err(|_| anyhow::anyhow!("derive public fixture account failed"))?;
     let Message::SigningRequest(request) = Message::decode(REQUEST)? else {
         anyhow::bail!("invalid frozen vault request");

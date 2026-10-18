@@ -20,19 +20,18 @@ use seal_core::{
     native_vault::{VaultDraft, VaultMaterial},
     spend_v2::{
         OutputRoleV2, ReviewPoolV2, SpendPolicyV2, SpendReviewV2, ValidatedSpendV2,
-        preflight_context_spend_v2, preflight_spend_v2,
+        preflight_spend_v2,
     },
 };
 use seal_protocol::{
-    AccountCapabilities, ActionSignature, ContextSigningRequest, Message, NetworkId, PoolId,
-    SigningRequest,
+    AccountCapabilities, ActionSignature, Message, NetworkId, PoolId, SigningRequest,
 };
 
 use crate::{
     fixture::txid_from_io_finalized_pczt,
     native_producer_finalization::{
-        FinalizedProvenTransaction, VerifiedSaplingParameters,
-        verify_and_finalize_bound_proven_original, verify_bound_signed_proven,
+        FinalizedProvenTransaction, verify_and_finalize_bound_proven_original,
+        verify_bound_signed_proven,
     },
 };
 
@@ -43,13 +42,11 @@ type SignatureMap = BTreeMap<SignatureLocation, [u8; 64]>;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeCorpusCase {
     TestnetMaximumNoChange,
-    TestnetExternalSapling,
-    TestnetInternalSaplingSelf,
+    TestnetOrdinary,
+    TestnetSelfPayment,
     MainnetMaximumNoChange,
     MainnetOrdinary,
     MainnetSelfPayment,
-    MainnetExternalSapling,
-    MainnetInternalSaplingSelf,
 }
 
 #[derive(Clone, Copy)]
@@ -124,27 +121,23 @@ macro_rules! corpus {
 }
 
 impl NativeCorpusCase {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 6] = [
         Self::TestnetMaximumNoChange,
-        Self::TestnetExternalSapling,
-        Self::TestnetInternalSaplingSelf,
+        Self::TestnetOrdinary,
+        Self::TestnetSelfPayment,
         Self::MainnetMaximumNoChange,
         Self::MainnetOrdinary,
         Self::MainnetSelfPayment,
-        Self::MainnetExternalSapling,
-        Self::MainnetInternalSaplingSelf,
     ];
 
     pub const fn label(self) -> &'static str {
         match self {
             Self::TestnetMaximumNoChange => "testnet-maximum-no-change",
-            Self::TestnetExternalSapling => "testnet-external-sapling",
-            Self::TestnetInternalSaplingSelf => "testnet-internal-sapling-self",
+            Self::TestnetOrdinary => "testnet-ordinary",
+            Self::TestnetSelfPayment => "testnet-self-payment",
             Self::MainnetMaximumNoChange => "mainnet-maximum-no-change",
             Self::MainnetOrdinary => "mainnet-ordinary",
             Self::MainnetSelfPayment => "mainnet-self-payment",
-            Self::MainnetExternalSapling => "mainnet-external-sapling",
-            Self::MainnetInternalSaplingSelf => "mainnet-internal-sapling-self",
         }
     }
 
@@ -157,9 +150,9 @@ impl NativeCorpusCase {
 
     pub const fn network(self) -> NetworkId {
         match self {
-            Self::TestnetMaximumNoChange
-            | Self::TestnetExternalSapling
-            | Self::TestnetInternalSaplingSelf => NetworkId::Testnet,
+            Self::TestnetMaximumNoChange | Self::TestnetOrdinary | Self::TestnetSelfPayment => {
+                NetworkId::Testnet
+            }
             _ => NetworkId::Mainnet,
         }
     }
@@ -167,13 +160,11 @@ impl NativeCorpusCase {
     fn bytes(self) -> CorpusBytes {
         match self {
             Self::TestnetMaximumNoChange => corpus!("testnet-maximum-no-change"),
-            Self::TestnetExternalSapling => corpus!("testnet-external-sapling"),
-            Self::TestnetInternalSaplingSelf => corpus!("testnet-internal-sapling-self"),
+            Self::TestnetOrdinary => corpus!("testnet-ordinary"),
+            Self::TestnetSelfPayment => corpus!("testnet-self-payment"),
             Self::MainnetMaximumNoChange => corpus!("mainnet-maximum-no-change"),
             Self::MainnetOrdinary => corpus!("mainnet-ordinary"),
             Self::MainnetSelfPayment => corpus!("mainnet-self-payment"),
-            Self::MainnetExternalSapling => corpus!("mainnet-external-sapling"),
-            Self::MainnetInternalSaplingSelf => corpus!("mainnet-internal-sapling-self"),
         }
     }
 
@@ -211,7 +202,6 @@ impl NativeCorpusCase {
 
 pub enum NativeCorpusRequest {
     Legacy(SigningRequest),
-    Context(ContextSigningRequest),
 }
 
 pub struct ValidatedNativeCorpusCase {
@@ -247,10 +237,6 @@ fn verify_response_signatures(
             response.verify_binding(request, *fixture.validated.review_hash())?;
             response.signatures
         }
-        (NativeCorpusRequest::Context(request), Message::ContextSigningResponse(response)) => {
-            response.verify_binding(request, *fixture.validated.review_hash())?;
-            response.signatures
-        }
         _ => anyhow::bail!("{} response has the wrong message kind", case.label()),
     };
     verify_original_authorization(case, &fixture.validated, &signatures, None)?;
@@ -263,18 +249,15 @@ fn validate_case_with_policy(
 ) -> Result<ValidatedNativeCorpusCase> {
     let material = public_vault_material(case.network())?;
     let mut account = material
-        .account_export()
+        .paired_account_export()
         .map_err(|_| anyhow::anyhow!("derive public native account failed"))?;
     account.capabilities = AccountCapabilities::new(
         account.capabilities.0 | AccountCapabilities::SIGN_SHARED_SPEND_V2,
     )?;
     let expected_pairing = material
-        .account_pairing_envelope(account, true)
+        .account_pairing_envelope(account)
         .map_err(|_| anyhow::anyhow!("derive authenticated public pairing failed"))?;
-    // The captured schema-2 pairing stays frozen. Its base and Sapling
-    // components must still exactly match the extended single Connect QR.
     seal_core::transparent_operation::TransparentOperationContext::from_pairing(&expected_pairing)?;
-    let expected_pairing = expected_pairing.with_transparent_context(None)?;
     let expected_pairing_bytes =
         Message::AccountPairingEnvelopeV1(Box::new(expected_pairing.clone())).encode()?;
     ensure!(
@@ -309,14 +292,6 @@ fn validate_case_with_policy(
                     .validate(&context)?;
             (NativeCorpusRequest::Legacy(request), validated)
         }
-        Message::ContextSigningRequest(request) => {
-            let validated = preflight_context_spend_v2(
-                SpendPolicyV2::provisional(policy_network),
-                request.clone(),
-            )?
-            .validate(&context)?;
-            (NativeCorpusRequest::Context(request), validated)
-        }
         _ => anyhow::bail!("{} request has the wrong message kind", case.label()),
     };
     validate_expected_review(case, validated.review())?;
@@ -327,10 +302,6 @@ fn validate_case_with_policy(
     );
     let signatures = match (&request, response) {
         (NativeCorpusRequest::Legacy(request), Message::SigningResponse(response)) => {
-            response.verify_binding(request, *validated.review_hash())?;
-            response.signatures
-        }
-        (NativeCorpusRequest::Context(request), Message::ContextSigningResponse(response)) => {
             response.verify_binding(request, *validated.review_hash())?;
             response.signatures
         }
@@ -345,17 +316,13 @@ fn validate_case_with_policy(
     })
 }
 
-pub fn verify_and_finalize_case(
-    case: NativeCorpusCase,
-    parameters: &VerifiedSaplingParameters,
-) -> Result<FinalizedProvenTransaction> {
+pub fn verify_and_finalize_case(case: NativeCorpusCase) -> Result<FinalizedProvenTransaction> {
     let fixture = validate_case(case)?;
-    let finalized = finalize_case_response(case, &fixture, &fixture.signatures, parameters)?;
+    let finalized = finalize_case_response(case, &fixture, &fixture.signatures)?;
     let captured_proven = verify_bound_signed_proven(
         case.signed_pczt(),
         case.signed_proven_pczt(),
         *fixture.validated.effect_hash(),
-        parameters,
     )?;
     ensure!(
         captured_proven.txid == finalized.txid,
@@ -367,29 +334,26 @@ pub fn verify_and_finalize_case(
 
 /// Verifies a newly captured native response against the immutable corpus
 /// request and retained original, then combines it with the corpus's exact
-/// proven-original PCZT using independently verified public parameters.
+/// proven-original PCZT using the pinned proof verifier.
 pub fn verify_and_finalize_case_response(
     case: NativeCorpusCase,
     captured_response: &[u8],
-    parameters: &VerifiedSaplingParameters,
 ) -> Result<FinalizedProvenTransaction> {
     let fixture = validate_case(case)?;
     let signatures = verify_response_signatures(case, &fixture, captured_response)?;
-    finalize_case_response(case, &fixture, &signatures, parameters)
+    finalize_case_response(case, &fixture, &signatures)
 }
 
 fn finalize_case_response(
     case: NativeCorpusCase,
     fixture: &ValidatedNativeCorpusCase,
     signatures: &[ActionSignature],
-    parameters: &VerifiedSaplingParameters,
 ) -> Result<FinalizedProvenTransaction> {
     let finalized = verify_and_finalize_bound_proven_original(
         case.original_pczt(),
         case.proven_original_pczt(),
         signatures,
         *fixture.validated.effect_hash(),
-        parameters,
     )?;
     ensure!(
         finalized.txid == *fixture.validated.effect_hash(),
@@ -479,7 +443,6 @@ fn ensure_compact_continuity(case: NativeCorpusCase) -> Result<()> {
 fn request_pczt(case: NativeCorpusCase) -> Result<Vec<u8>> {
     match Message::decode(case.request_bytes())? {
         Message::SigningRequest(request) => Ok(request.into_pczt()),
-        Message::ContextSigningRequest(request) => Ok(request.into_pczt()),
         _ => anyhow::bail!("wrong request kind"),
     }
 }
@@ -643,7 +606,7 @@ fn validate_expected_review(case: NativeCorpusCase, review: &SpendReviewV2) -> R
             )],
             3,
         ),
-        NativeCorpusCase::MainnetOrdinary => (
+        NativeCorpusCase::TestnetOrdinary | NativeCorpusCase::MainnetOrdinary => (
             6,
             10_000,
             20_000,
@@ -658,7 +621,7 @@ fn validate_expected_review(case: NativeCorpusCase, review: &SpendReviewV2) -> R
             ],
             2,
         ),
-        NativeCorpusCase::MainnetSelfPayment => (
+        NativeCorpusCase::TestnetSelfPayment | NativeCorpusCase::MainnetSelfPayment => (
             6,
             10_000,
             20_000,
@@ -670,29 +633,6 @@ fn validate_expected_review(case: NativeCorpusCase, review: &SpendReviewV2) -> R
                     OutputRoleV2::OwnedExternalPayment,
                     10_000,
                 ),
-            ],
-            2,
-        ),
-        NativeCorpusCase::TestnetExternalSapling | NativeCorpusCase::MainnetExternalSapling => (
-            5,
-            10_000,
-            20_000,
-            30_000,
-            vec![
-                (ReviewPoolV2::Orchard, OutputRoleV2::OwnedInternal, 70_000),
-                (ReviewPoolV2::Sapling, OutputRoleV2::ExternalPayment, 10_000),
-            ],
-            2,
-        ),
-        NativeCorpusCase::TestnetInternalSaplingSelf
-        | NativeCorpusCase::MainnetInternalSaplingSelf => (
-            5,
-            0,
-            20_000,
-            20_000,
-            vec![
-                (ReviewPoolV2::Orchard, OutputRoleV2::OwnedInternal, 70_000),
-                (ReviewPoolV2::Sapling, OutputRoleV2::OwnedInternal, 10_000),
             ],
             2,
         ),
@@ -721,13 +661,11 @@ fn validate_expected_review(case: NativeCorpusCase, review: &SpendReviewV2) -> R
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
 
     use super::*;
-    use crate::native_producer_finalization::load_verified_sapling_parameters;
 
     #[test]
-    fn all_eight_native_corpus_cases_bind_pairing_review_response_and_signed_pczt() {
+    fn all_current_native_corpus_cases_bind_pairing_review_response_and_signed_pczt() {
         for case in NativeCorpusCase::ALL {
             validate_case(case).unwrap_or_else(|error| panic!("{}: {error:#}", case.label()));
         }
@@ -794,16 +732,13 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires canonical public Sapling parameters via SEAL_SAPLING_PARAMS_DIR"]
     fn proven_originals_cannot_be_substituted_between_cases() {
         let left = validate_case(NativeCorpusCase::MainnetOrdinary).unwrap();
-        let parameters = parameters();
         let error = verify_and_finalize_bound_proven_original(
             NativeCorpusCase::MainnetOrdinary.original_pczt(),
             NativeCorpusCase::MainnetSelfPayment.proven_original_pczt(),
             &left.signatures,
             *left.validated.effect_hash(),
-            &parameters,
         )
         .unwrap_err();
         assert!(
@@ -812,11 +747,9 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires canonical public Sapling parameters via SEAL_SAPLING_PARAMS_DIR"]
     fn signed_proven_rejects_nonproof_and_invalid_proof_mutations() {
         let case = NativeCorpusCase::TestnetMaximumNoChange;
         let fixture = validate_case(case).unwrap();
-        let parameters = parameters();
 
         let captured = Pczt::parse(case.signed_proven_pczt()).unwrap();
         let changed_metadata = pczt::roles::updater::Updater::new(captured.clone())
@@ -830,7 +763,6 @@ mod tests {
             case.signed_pczt(),
             &changed_metadata,
             *fixture.validated.effect_hash(),
-            &parameters,
         )
         .unwrap_err();
         assert!(error.to_string().contains("outside proofs"));
@@ -849,7 +781,6 @@ mod tests {
             case.signed_pczt(),
             &changed_proof,
             *fixture.validated.effect_hash(),
-            &parameters,
         )
         .unwrap_err();
         assert!(
@@ -860,43 +791,25 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires canonical public Sapling parameters via SEAL_SAPLING_PARAMS_DIR"]
-    fn finalizes_all_eight_with_canonical_public_parameters() {
-        let parameters = parameters();
+    fn finalizes_all_current_cases_without_sapling_parameters() {
         for case in NativeCorpusCase::ALL {
-            verify_and_finalize_case(case, &parameters)
+            verify_and_finalize_case(case)
                 .unwrap_or_else(|error| panic!("{}: {error:#}", case.label()));
         }
     }
 
     #[test]
-    #[ignore = "requires canonical public Sapling parameters via SEAL_SAPLING_PARAMS_DIR"]
     fn finalizes_each_current_response_against_the_immutable_case() {
-        let parameters = parameters();
         for case in NativeCorpusCase::ALL {
-            verify_and_finalize_case_response(case, case.response_bytes(), &parameters)
+            verify_and_finalize_case_response(case, case.response_bytes())
                 .unwrap_or_else(|error| panic!("{}: {error:#}", case.label()));
         }
         assert!(
             verify_and_finalize_case_response(
                 NativeCorpusCase::MainnetOrdinary,
                 NativeCorpusCase::MainnetSelfPayment.response_bytes(),
-                &parameters,
             )
             .is_err()
         );
-    }
-
-    fn parameters() -> VerifiedSaplingParameters {
-        let root = std::env::var_os("SEAL_SAPLING_PARAMS_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| {
-                PathBuf::from(std::env::var_os("HOME").unwrap()).join(".zcash-params")
-            });
-        load_verified_sapling_parameters(
-            &root.join("sapling-spend.params"),
-            &root.join("sapling-output.params"),
-        )
-        .unwrap()
     }
 }

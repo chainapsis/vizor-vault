@@ -16,14 +16,12 @@ import stat
 
 ROOT = Path(__file__).resolve().parents[1]
 CORPUS_ROOT = ROOT / "fixtures/native-producer-roundtrip"
-INDEX_SHA256 = "ee49d62bea190d15bbb15210236738b61c6124daa697d896edd9a98819aad9ac"
-README_SHA256 = "4d77157367d97a61af949ee38a75bb7dd27a5b69acf3adf780216bb20d4c77a9"
-PRODUCER_COMMIT = "23e97e5702a9c94ee0228c20264e1ce0c0ead503"
+INDEX_SHA256 = "0436541e25f564876d69d10e9cd358101f277d2fa15f00270cabc13b88032b40"
+README_SHA256 = "ed0c80df62369d7e39af83f842b213a381eef468290f750c80a8bb4f0f2b1a3f"
+PRODUCER_COMMIT = "cee14604d3e6ef7855f44a277ce63f9303a1183e"
 CASES = {
-    "testnet": ("testnet-maximum-no-change", "testnet-external-sapling",
-                "testnet-internal-sapling-self"),
-    "mainnet": ("mainnet-maximum-no-change", "mainnet-ordinary", "mainnet-self-payment",
-                "mainnet-external-sapling", "mainnet-internal-sapling-self"),
+    "testnet": ("testnet-ordinary", "testnet-self-payment", "testnet-maximum-no-change"),
+    "mainnet": ("mainnet-ordinary", "mainnet-self-payment", "mainnet-maximum-no-change"),
 }
 CASE_IDS = (*CASES["testnet"], *CASES["mainnet"])
 FILES = {
@@ -161,7 +159,7 @@ class CorpusCase:
 
 def load_corpus(root: Path = CORPUS_ROOT) -> tuple[tuple[CorpusCase, ...], dict[str, str]]:
     if root.is_symlink() or not root.is_dir() or {p.name for p in root.iterdir()} != \
-            {"INDEX.json", "README.md", "sapling-spend.vk", "sapling-output.vk", *CASE_IDS}:
+            {"INDEX.json", "README.md", *CASE_IDS}:
         raise RuntimeError("Native corpus root inventory changed")
     index_bytes = read_file(root / "INDEX.json", 32 * 1024)
     readme_bytes = read_file(root / "README.md", 16 * 1024)
@@ -192,7 +190,7 @@ def load_corpus(root: Path = CORPUS_ROOT) -> tuple[tuple[CorpusCase, ...], dict[
                 manifest["native_network"] != {"mainnet": "Main", "testnet": "Test"}[network] or \
                 manifest["synthetic_only"] is not True or type(manifest["account_index"]) is not int or \
                 manifest["account_index"] != 0 or manifest["source"] != index["source"] or \
-                manifest["public_entropy_hex"] != "00" * 32 or manifest["request_kind"] not in (2, 10) or \
+                manifest["public_entropy_hex"] != "00" * 32 or manifest["request_kind"] != 2 or \
                 set(manifest["files"]) != set(FILES):
             raise RuntimeError("Native corpus case identity changed")
         hashes[f"{identifier}/manifest.json"] = digest(data)
@@ -202,15 +200,6 @@ def load_corpus(root: Path = CORPUS_ROOT) -> tuple[tuple[CorpusCase, ...], dict[
                 raise RuntimeError(f"Native corpus artifact commitment changed: {identifier}/{name}")
             hashes[f"{identifier}/{name}"] = digest(artifact)
         cases.append(CorpusCase(identifier, network, directory, data))
-    for record in index["parameter_provenance"]["parameters"]:
-        key = record["verifying_key"]
-        name = key["path"]
-        if name not in {"sapling-spend.vk", "sapling-output.vk"}:
-            raise RuntimeError("Native corpus verification-key name changed")
-        data = read_file(root / name, 4096)
-        if key != {"path": name, **commitment(data)}:
-            raise RuntimeError("Native corpus verification-key commitment changed")
-        hashes[name] = digest(data)
     return tuple(cases), hashes
 
 
@@ -245,7 +234,7 @@ def verify_generated_request(case: CorpusCase, directory: Path) -> dict:
 
 
 def verify_request_metadata(case: CorpusCase, metadata: object, review_bytes: bytes) -> None:
-    kind = "signing_request" if case.manifest["request_kind"] == 2 else "context_signing_request"
+    kind = "signing_request"
     expected = {
         "schema": "vizor.native-corpus-ui-fixture.v1", "case": case.identifier, "network": case.network,
         "source": {"producer_commit": PRODUCER_COMMIT, "corpus_index_sha256": INDEX_SHA256},
@@ -253,7 +242,7 @@ def verify_request_metadata(case: CorpusCase, metadata: object, review_bytes: by
         "request": {key: case.file_record("request")[key] for key in ("bytes", "sha256")},
         "expected_review": commitment(review_bytes), "source_manifest": commitment(case.manifest_bytes),
         "request_message_kind": kind,
-        "expected_response_message_kind": "signing_response" if kind == "signing_request" else "context_signing_response",
+        "expected_response_message_kind": "signing_response",
         "proof_or_finalization_verified": False,
     }
     if not same_json(metadata, expected):

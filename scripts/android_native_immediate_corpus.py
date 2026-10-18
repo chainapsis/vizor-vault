@@ -10,8 +10,8 @@ import stat
 
 ROOT = Path(__file__).resolve().parents[1]
 CORPUS = ROOT / "fixtures/native-immediate-producer"
-INDEX_SHA256 = "d1d19a8d8aa2ee65547bf369c5b3225fa15187ae9a03e5acadae8ea7dbaed3e3"
-PRODUCER_COMMIT = "553d0ca83db427fc1612ae3ed02d67581d89934c"
+INDEX_SHA256 = "4138c8c78fcf503587eb33f86f3a621c71c5451b6f202d4338543cd675a48dd3"
+PRODUCER_COMMIT = "cee14604d3e6ef7855f44a277ce63f9303a1183e"
 CASES = {
     "test-immediate-3": {
         "network": "testnet", "inputs": 3, "target_zat": 280_000,

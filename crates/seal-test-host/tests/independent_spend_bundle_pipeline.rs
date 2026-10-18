@@ -1,8 +1,6 @@
 //! New bundle signatures checked against immutable production-producer PCZTs.
 //! These public captures are retained evidence, not a new producer invocation.
 
-use std::path::PathBuf;
-
 use seal_core::{
     independent_spend_bundle::validate_independent_spend_bundle,
     native_operation::{
@@ -17,12 +15,9 @@ use seal_protocol::{
         IndependentSpendBundleResponse, IndependentSpendRequest, IndependentSpendResponse,
     },
 };
-use seal_test_host::{
-    native_producer_corpus::{
-        NativeCorpusCase, NativeCorpusRequest, validate_case, verify_and_finalize_case_response,
-        verify_case_response,
-    },
-    native_producer_finalization::load_verified_sapling_parameters,
+use seal_test_host::native_producer_corpus::{
+    NativeCorpusCase, NativeCorpusRequest, validate_case, verify_and_finalize_case_response,
+    verify_case_response,
 };
 
 const CASES: [NativeCorpusCase; 2] = [
@@ -57,14 +52,13 @@ fn signed_bundle() -> (
             ordinal: ordinal as u32,
             request: match validate_case(*case).unwrap().request {
                 NativeCorpusRequest::Legacy(request) => IndependentSpendRequest::Signing(request),
-                NativeCorpusRequest::Context(request) => IndependentSpendRequest::Context(request),
             },
         })
         .collect();
     let request = IndependentSpendBundleRequest::new(
         IndependentSpendBundleId([0x72; 32]),
         NetworkId::Mainnet,
-        material.account_export().unwrap().account_commitment,
+        material.paired_account_export().unwrap().account_commitment,
         items,
     )
     .unwrap();
@@ -109,10 +103,6 @@ fn verified_children(
             IndependentSpendResponse::Signing(value) => {
                 (value.review_hash, Message::SigningResponse(value.clone()))
             }
-            IndependentSpendResponse::Context(value) => (
-                value.review_hash,
-                Message::ContextSigningResponse(value.clone()),
-            ),
         };
         anyhow::ensure!(hash == *expected_hash, "child review binding");
         let encoded = message.encode()?;
@@ -145,9 +135,7 @@ fn independent_spend_bundle_rejects_a_later_child_without_a_partial_result() {
         match change {
             0 => child.ordinal = 0,
             _ => {
-                let IndependentSpendResponse::Signing(value) = &mut child.response else {
-                    panic!("the retained ordinary corpus request is kind 2");
-                };
+                let IndependentSpendResponse::Signing(value) = &mut child.response;
                 match change {
                     1 => value.review_hash = ReviewHash::new([0x91; 32]),
                     2 => value.signatures[0].action_index = u32::MAX,
@@ -160,22 +148,13 @@ fn independent_spend_bundle_rejects_a_later_child_without_a_partial_result() {
 }
 
 #[test]
-#[ignore = "requires canonical public Sapling parameters via SEAL_SAPLING_PARAMS_DIR"]
 fn independent_spend_bundle_finalizes_every_freshly_signed_original() {
-    let directory = std::env::var_os("SEAL_SAPLING_PARAMS_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap()).join(".zcash-params"));
-    let parameters = load_verified_sapling_parameters(
-        &directory.join("sapling-spend.params"),
-        &directory.join("sapling-output.params"),
-    )
-    .unwrap();
     let (request, response, hashes) = signed_bundle();
     let children = verified_children(&request, &response, &hashes).unwrap();
     let finalized = CASES
         .iter()
         .zip(children)
-        .map(|(case, bytes)| verify_and_finalize_case_response(*case, &bytes, &parameters))
+        .map(|(case, bytes)| verify_and_finalize_case_response(*case, &bytes))
         .collect::<anyhow::Result<Vec<_>>>()
         .unwrap();
     assert_eq!(finalized.len(), 2);

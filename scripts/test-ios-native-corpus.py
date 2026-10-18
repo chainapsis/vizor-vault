@@ -63,14 +63,14 @@ def generated_shape(case, directory):
     (directory / "request.cbor").write_bytes(request)
     write_json(directory / "expected-review.json", shape_review(case))
     review = (directory / "expected-review.json").read_bytes()
-    kind = "signing_request" if case.manifest["request_kind"] == 2 else "context_signing_request"
+    kind = "signing_request"
     write_json(directory / "manifest.json", {
         "schema": "vizor.native-corpus-ui-fixture.v1", "case": case.identifier, "network": case.network,
         "source": {"producer_commit": corpus.PRODUCER_COMMIT, "corpus_index_sha256": corpus.INDEX_SHA256},
         "pairing": corpus.commitment(pairing), "request": corpus.commitment(request),
         "expected_review": corpus.commitment(review), "source_manifest": corpus.commitment(source),
         "request_message_kind": kind,
-        "expected_response_message_kind": "signing_response" if kind == "signing_request" else "context_signing_response",
+        "expected_response_message_kind": "signing_response",
         "proof_or_finalization_verified": False,
     })
     qr_shape(directory / "pairing-qr", "AccountPairingEnvelopeV1", 256)
@@ -83,9 +83,9 @@ class NativeCorpusDescriptorTests(unittest.TestCase):
         cls.cases, cls.hashes = corpus.load_corpus()
 
     def test_exact_pinned_inventory_and_separate_native_network_cases(self):
-        self.assertEqual(len(self.hashes), 84)
+        self.assertEqual(len(self.hashes), 62)
         self.assertEqual(tuple(case.identifier for case in self.cases), corpus.CASE_IDS)
-        for network, count, pairing_bytes in (("mainnet", 5, 477), ("testnet", 3, 481)):
+        for network, count, pairing_bytes in (("mainnet", 3, 385), ("testnet", 3, 389)):
             cases = corpus.select_cases(network)
             self.assertEqual(len(cases), count)
             self.assertTrue(all(case.network == network and case.file_record("account")["bytes"] == pairing_bytes
@@ -161,7 +161,7 @@ class NativeCorpusDescriptorTests(unittest.TestCase):
             lambda root: (root / "unexpected").write_text("extra"),
             lambda root: (root / "mainnet-ordinary/request.cbor").unlink(),
             lambda root: (root / "mainnet-ordinary/request.cbor").write_bytes(
-                (root / "testnet-external-sapling/request.cbor").read_bytes()),
+                (root / "testnet-ordinary/request.cbor").read_bytes()),
             lambda root: (root / "mainnet-ordinary/manifest.json").write_text(
                 (root / "mainnet-ordinary/manifest.json").read_text().replace('"mainnet"', '"testnet"')),
             lambda root: (root / "sapling-spend.vk").write_bytes(b"wrong"),

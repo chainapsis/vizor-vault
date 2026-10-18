@@ -1,5 +1,5 @@
 {
-  "effect_hash": "9ca1e74d2b0c658fffc8ce9ea347ba1156fe26a2304218150057ffd35963c186",
+  "effect_hash": "0e8233feba263c3a731cb7c5e0c30b12e56c65f98c18da642215568232aa67a3",
   "external_debit_zat": 20000,
   "external_payment_zat": 0,
   "fee_zat": 20000,
@@ -25,6 +25,6 @@
       "pool": "Orchard"
     }
   ],
-  "shielded_sighash": "9ca1e74d2b0c658fffc8ce9ea347ba1156fe26a2304218150057ffd35963c186",
+  "shielded_sighash": "0e8233feba263c3a731cb7c5e0c30b12e56c65f98c18da642215568232aa67a3",
   "transaction_version": 6
 }

@@ -1,53 +1,53 @@
 {
   "account_index": 0,
-  "admission": "public producer/response/optional proof evidence only; app Sapling parameter ownership, durable funding/RPC, paired-device and named-chain gates remain separate",
-  "base_account_commitment": "275e8f875703f3e575376f44233cff14d7feb0e4f9ec18838b0587a2c4129d44",
+  "admission": "public O/T producer/response/optional proof evidence only; durable funding/RPC, paired-device and named-chain gates remain separate",
+  "base_account_commitment": "cb511050305b1cb9ba3d007b9d93ef67e248f086aa476412a4d8fcf3a4dace80",
   "compact_source": "exact native signing request payload, with private owner marker absent; wallet-held original owner retained",
   "files": {
     "account": {
-      "bytes": 481,
+      "bytes": 389,
       "path": "account-pairing.cbor",
-      "sha256": "bcb41bea0f45c2f0f00caf0940472f54d588fed566dd00e1bcce56d3cb83766a"
+      "sha256": "982c68febb5d84b3adc7dbb7dec768584c74b3102db76b00bebdcf254232ed9a"
     },
     "compact": {
       "bytes": 1943,
       "path": "compact.pczt",
-      "sha256": "3ff61bd28d3fb71783a17378e7165c80ad9c43d1b801d4e5a0e15c6a8a3f4347"
+      "sha256": "c258f9ed2b93137a3a829a1f86cd2ebf56e4ef32b3dc3dd0a6c4774f3df61b30"
     },
     "original": {
       "bytes": 7202,
       "path": "original.pczt",
-      "sha256": "1fb700a8475d6fa5cc0906388d3833ea9ebad2f9387d76f36bfcdb23989e8bb6"
+      "sha256": "defc957d70599a12f51e7dea3ba90b9f0c0a0d86f3cb3f3f530b2e743f495cab"
     },
     "proven": {
       "bytes": 16932,
       "path": "signed-proven.pczt",
-      "sha256": "6a287ab3f0b373f1376f6599c66b625b8e79760eabc4375a0223cd76bfbed8c5"
+      "sha256": "fd5a2eec55e1b6e7b4171e1ac12e7582e5400b7178240d305ba9d10bd137adb7"
     },
     "proven_original": {
       "bytes": 16740,
       "path": "proven-original.pczt",
-      "sha256": "01a465352894dc8efc9781d8f7c0d390813eac3af76a865484c1d89ba1cd02a8"
+      "sha256": "3248ca7bab19ef39e56ecc02bd6d5ba51af0756ab0fe431753ae8d8f9bcd9b22"
     },
     "request": {
       "bytes": 2052,
       "path": "request.cbor",
-      "sha256": "43bad264995eb762c6183fd52991dab0aa474688c9ebb75fbcf8d14e3c355cd3"
+      "sha256": "8b5be9e9f02df594053f20ab872beb4153a2fa6cb1641a931e1bd7a39ae560d2"
     },
     "response": {
       "bytes": 347,
       "path": "response.cbor",
-      "sha256": "84a85db6b6710bd9f4a5819b1752b57d1cb27e4816a4d56a609964ff3c7e7acf"
+      "sha256": "e810dce9add1e41829c35293d5da1e6e30ec7513c157a4c12871181673791b47"
     },
     "signed": {
       "bytes": 7394,
       "path": "signed.pczt",
-      "sha256": "54f1cd033c750ab6fe5e05e3f677ae126a67a1d7a7f9ebfe7949b5bcc396ac44"
+      "sha256": "99d9538a5cf570a2804d3afa98de7acfa7245256093b234e01dd3f25ffad0376"
     },
     "transaction": {
       "bytes": 12322,
       "path": "final.tx",
-      "sha256": "fbc3e3a9350c48c45b02fbe2a2378e318ffae2b2d4349c92d6842511bebd28b2"
+      "sha256": "df70b60ed3047a4e8dd24dc7f9f3e77eccd5a7924810a6d5d12f10b5aabde8ad"
     }
   },
   "fixture": "testnet-maximum-no-change",
@@ -85,7 +85,7 @@
     "target_height": 4134013
   },
   "proof": {
-    "effect_hash": "b6656d410a92b62ed583ee6a6a7342d408a9f556d089ccf741e9195d86648051",
+    "effect_hash": "af61c9c2f30de43cc52b46196a1ae0b12430379e3f9c0a1a11ec112398d11350",
     "final_transaction_source": "proven-original plus exact verified signatures; signed-proven is a separate native diagnostic",
     "metadata_without_proofs_rejected": true,
     "missing_sapling_keys_rejected": false,
@@ -104,10 +104,6 @@
       },
       {
         "logical_actions": 0,
-        "pool": "Sapling"
-      },
-      {
-        "logical_actions": 0,
         "pool": "Orchard"
       },
       {
@@ -117,7 +113,7 @@
     ],
     "consensus_branch_id": 933566043,
     "conventional_fee_zat": 15000,
-    "effect_hash": "b6656d410a92b62ed583ee6a6a7342d408a9f556d089ccf741e9195d86648051",
+    "effect_hash": "af61c9c2f30de43cc52b46196a1ae0b12430379e3f9c0a1a11ec112398d11350",
     "expiry_height": 4134053,
     "external_debit_zat": 120000,
     "external_payment_zat": 105000,
@@ -127,26 +123,26 @@
       {
         "action_index": 0,
         "authorization": "Required",
-        "nullifier": "4f93f961be88c380bbf83ede36f08a6946c6f4992add15f2f385f2355e2eb623",
+        "nullifier": "c2c119a0b138ad0048616b0fd07f7fec91db85edda37e9a892651176409bcc09",
         "pool": "Ironwood",
-        "randomized_key": "db125edb0de46e6818afee6f96b6afe8c4ecb0549c2bf5605d4b4c46a6f27438",
-        "value_zat": 30000
+        "randomized_key": "75042d6ce697defb922187d76008d2b814726241d745dc5921fd3833bc0ec386",
+        "value_zat": 50000
       },
       {
         "action_index": 1,
         "authorization": "Required",
-        "nullifier": "96039544cd185bc801ce3e93ca302d112287723e6c9c74a26383d1468de63424",
+        "nullifier": "4f93f961be88c380bbf83ede36f08a6946c6f4992add15f2f385f2355e2eb623",
         "pool": "Ironwood",
-        "randomized_key": "ed142dfbf10b117e0c2cc97fe00c6870bb77ae63c5be7c044cb8807b040b9104",
-        "value_zat": 40000
+        "randomized_key": "6de2f780daff623c59691f1d77e8b91a9b3341cdc8eecd0fe8204adb1a7ded1b",
+        "value_zat": 30000
       },
       {
         "action_index": 2,
         "authorization": "Required",
-        "nullifier": "c2c119a0b138ad0048616b0fd07f7fec91db85edda37e9a892651176409bcc09",
+        "nullifier": "96039544cd185bc801ce3e93ca302d112287723e6c9c74a26383d1468de63424",
         "pool": "Ironwood",
-        "randomized_key": "c51674f686fae64a0403d569593b1311137cd8feb088576b8b95661b02158ab1",
-        "value_zat": 50000
+        "randomized_key": "79764ce3f6956680d0f9bb4d5118d809a5333a8c8fa70079ae574d63381ad8a2",
+        "value_zat": 40000
       }
     ],
     "outputs": [
@@ -175,12 +171,6 @@
         "net_zat": 0,
         "output_zat": 0,
         "pool": "Transparent"
-      },
-      {
-        "input_zat": 0,
-        "net_zat": 0,
-        "output_zat": 0,
-        "pool": "Sapling"
       }
     ],
     "required_signatures": [
@@ -197,13 +187,13 @@
         "pool": "Ironwood"
       }
     ],
-    "review_hash": "6656177d81c4fe3122d81151f065c7a039c9166fb55574981b92d90fb33c56a3",
-    "shielded_sighash": "b6656d410a92b62ed583ee6a6a7342d408a9f556d089ccf741e9195d86648051",
+    "review_hash": "38c6150cfde5c4f35c4d95814fd8f9144440cd1aca1ee80821bcf6b6754e5d92",
+    "shielded_sighash": "af61c9c2f30de43cc52b46196a1ae0b12430379e3f9c0a1a11ec112398d11350",
     "transaction_version": 6
   },
   "schema": "vizor.native-vault-roundtrip.fixture.v1",
   "source": {
-    "commit": "23e97e5702a9c94ee0228c20264e1ce0c0ead503",
+    "commit": "cee14604d3e6ef7855f44a277ce63f9303a1183e",
     "files": [
       {
         "bytes": 12077,
@@ -211,14 +201,14 @@
         "sha256": "275bb6a29d8151c60303145d1be48b7e494265e9f416976f118adb6a480dbfdf"
       },
       {
-        "bytes": 227681,
+        "bytes": 227780,
         "path": "rust/Cargo.lock",
-        "sha256": "320497f3aa0cdc7ef21257ca18b0260fe7ae4eeef4824a852c8a6dbaf469d0d5"
+        "sha256": "1cb4f9569d0bd366a34caa1e5eeafb734932cf164f60f0093fc5c5d27432ccc9"
       },
       {
-        "bytes": 309940,
+        "bytes": 321809,
         "path": "rust/vendor/seal/PROVENANCE.json",
-        "sha256": "9ba26b73dd21244cba36ce2b16f1e137bdaf1c89866985f47c06d6065510e878"
+        "sha256": "25429d24d3848580a0f7185fe71cecb750d7835239919a831011f35724be606c"
       },
       {
         "bytes": 145500,
@@ -226,49 +216,39 @@
         "sha256": "d2126ba40510338d712b70a1f62a6fdf41d739510fd71b876d586b451f513f24"
       },
       {
-        "bytes": 289607,
+        "bytes": 299184,
         "path": "rust/src/wallet/sync/send.rs",
-        "sha256": "076bbce6afd7d64a6711b5a462808087b364de0316bc5de886df9fb4ceac324d"
+        "sha256": "d81aa24dbd5a5cab2eae9783021f2c870cb082e15ea73d68d21e694b56a23497"
       },
       {
-        "bytes": 21365,
+        "bytes": 21676,
         "path": "rust/src/wallet/sync/offline_app_fixture.rs",
-        "sha256": "ed8a344022774a649e59faf32bc25b45f5822c9324b999bc0f16f23718860359"
+        "sha256": "0f9958a02f104b4d92a2ada6ae6ab707ed4a7c00bb0de8d538e720f0eae4e101"
       },
       {
-        "bytes": 25261,
+        "bytes": 18154,
         "path": "rust/src/wallet/sync/send/producer_vectors/paired_vault.rs",
-        "sha256": "eaaa6c20af77f7aba509076284b724eb0e34dc6adf83c4cd08a2977906b816e1"
+        "sha256": "0ffe656fd9f399c8a52b3885aa8f6d6d173277aee6119212fcbd994e352ff1dc"
       },
       {
-        "bytes": 21183,
+        "bytes": 33351,
         "path": "rust/src/wallet/sync/send/producer_vectors/native_roundtrip.rs",
-        "sha256": "0b7d4bfd002c615caff67b9459e5622334bcc428d9dce173c2a8d096177a92ea"
+        "sha256": "c684ba9d047daee3f7abd18a21d152d34947b99730b9deffcb31f83272d9b9fb"
       },
       {
-        "bytes": 9316,
-        "path": "rust/src/wallet/sync/send/producer_vectors/native_roundtrip/frozen.rs",
-        "sha256": "e9c363512520eb525685275852120b2804d86b35007c0f4af6b93fe88caf1ccd"
-      },
-      {
-        "bytes": 34527,
+        "bytes": 34524,
         "path": "rust/src/wallet/offline/signing.rs",
-        "sha256": "b2a8048c3a37039f75c1df659898a41e930c51afa68be0defe0ac28403d56aa4"
+        "sha256": "3812e5954de902a7bd1ed0c8ae0f9a147e1317b4add5eb6b7d685cd5ee5f7c28"
       },
       {
-        "bytes": 3733,
-        "path": "rust/src/wallet/offline/signing/sapling_parameters.rs",
-        "sha256": "83148ece3a8857a955bf2d43ec37058ae86b1ba3bd509eeca4e1ba85687b1cd1"
-      },
-      {
-        "bytes": 9889,
+        "bytes": 10752,
         "path": "rust/src/wallet/offline/signing/shared_spend.rs",
-        "sha256": "065eaaa1dce88a62e4ea5d3d903a8f4f48d2d780c2d28789afed09cf8553fefc"
+        "sha256": "f639e1f97db452e4d1cd40825bc1499681586c8dd16d09706d7f57d357f4a091"
       },
       {
-        "bytes": 5428,
+        "bytes": 2604,
         "path": "rust/src/wallet/offline/signing/shared_spend/request.rs",
-        "sha256": "a985de78cc79343eac255530827ec541e200c9776a5b6bda2417b38e54921421"
+        "sha256": "603983d9445552d00c25e3f8cea2e84a2267cb89b7a99f3bec9d30302d54bfc2"
       }
     ],
     "repository": "chainapsis/vizor-wallet-offline-companion",

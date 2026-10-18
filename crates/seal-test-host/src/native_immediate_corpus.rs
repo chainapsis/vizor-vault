@@ -53,8 +53,8 @@ struct CorpusBytes {
 }
 
 pub(crate) const INDEX_SHA256: &str =
-    "d1d19a8d8aa2ee65547bf369c5b3225fa15187ae9a03e5acadae8ea7dbaed3e3";
-pub(crate) const PRODUCER_COMMIT: &str = "553d0ca83db427fc1612ae3ed02d67581d89934c";
+    "4138c8c78fcf503587eb33f86f3a621c71c5451b6f202d4338543cd675a48dd3";
+pub(crate) const PRODUCER_COMMIT: &str = "cee14604d3e6ef7855f44a277ce63f9303a1183e";
 pub(crate) const INDEX_BYTES: &[u8] =
     include_bytes!("../../../fixtures/native-immediate-producer/INDEX.json");
 pub(crate) const CASES_BYTES: &[u8] =
@@ -166,13 +166,13 @@ impl NativeImmediateCase {
     pub fn pairing_bytes(self) -> Result<Vec<u8>> {
         let material = public_vault(self.network())?;
         let mut account = material
-            .account_export()
+            .paired_account_export()
             .map_err(|_| anyhow::anyhow!("derive public native account"))?;
         account.capabilities = AccountCapabilities::new(
             account.capabilities.0 | AccountCapabilities::SIGN_SHARED_SPEND_V2,
         )?;
         let envelope = material
-            .account_pairing_envelope(account, true)
+            .account_pairing_envelope(account)
             .map_err(|_| anyhow::anyhow!("derive public native pairing context"))?;
         Ok(Message::AccountPairingEnvelopeV1(Box::new(envelope)).encode()?)
     }
@@ -300,7 +300,7 @@ fn validate_case_bytes(
 ) -> Result<ValidatedNativeImmediateCase> {
     let material = public_vault(case.network())?;
     let account = material
-        .into_review_context()
+        .into_process_viewing_identity()
         .map_err(|_| anyhow::anyhow!("derive public native review context"))?;
     let message = Message::decode(request_bytes)?;
     ensure!(message.encode()? == request_bytes, "non-canonical request");
@@ -309,7 +309,7 @@ fn validate_case_bytes(
     };
     let validated =
         preflight_spend_v2(SpendPolicyV2::provisional(policy_network), request.clone())?
-            .validate(&account)?;
+            .validate(account.paired_account())?;
 
     ensure_original_continuity(original_bytes, request.pczt())?;
 
@@ -453,16 +453,14 @@ fn ensure_immediate_shape(
         .find(|balance| balance.pool == ReviewPoolV2::Ironwood)
         .context("Immediate Ironwood balance is missing")?;
     let zero_balances = review.pool_balances.iter().filter(|balance| {
-        matches!(
-            balance.pool,
-            ReviewPoolV2::Transparent | ReviewPoolV2::Sapling
-        ) && balance.input_zat == 0
+        balance.pool == ReviewPoolV2::Transparent
+            && balance.input_zat == 0
             && balance.output_zat == 0
             && balance.net_zat == 0
     });
     ensure!(
-        review.pool_balances.len() == 4
-            && zero_balances.count() == 2
+        review.pool_balances.len() == 3
+            && zero_balances.count() == 1
             && orchard_balance.input_zat == case.input_count() as u64 * 100_000
             && orchard_balance.output_zat == 0
             && orchard_balance.net_zat == case.input_count() as i128 * 100_000
@@ -612,9 +610,10 @@ pub fn verify_and_finalize_case_response(
             validated.request.clone(),
         )?
         .validate(
-            &public_vault(case.network())?
-                .into_review_context()
-                .map_err(|_| anyhow::anyhow!("derive fresh public native review context"))?,
+            public_vault(case.network())?
+                .into_process_viewing_identity()
+                .map_err(|_| anyhow::anyhow!("derive fresh public native review context"))?
+                .paired_account(),
         )?,
     )?;
     let key = post_nu6_3_proving_key();
@@ -679,17 +678,17 @@ mod tests {
     fn producer_index_binds_every_imported_data_file() {
         assert_eq!(
             hex::encode(Sha256::digest(INDEX_BYTES)),
-            "d1d19a8d8aa2ee65547bf369c5b3225fa15187ae9a03e5acadae8ea7dbaed3e3"
+            "4138c8c78fcf503587eb33f86f3a621c71c5451b6f202d4338543cd675a48dd3"
         );
         let index: ProducerIndex = serde_json::from_slice(INDEX_BYTES).unwrap();
         assert_eq!(
             index.source_commit,
-            "553d0ca83db427fc1612ae3ed02d67581d89934c"
+            "cee14604d3e6ef7855f44a277ce63f9303a1183e"
         );
         assert!(index.working_tree_clean);
         assert_eq!(
             index.sdk_provenance_sha256,
-            "9ba26b73dd21244cba36ce2b16f1e137bdaf1c89866985f47c06d6065510e878"
+            "25429d24d3848580a0f7185fe71cecb750d7835239919a831011f35724be606c"
         );
 
         let mut embedded = vec![("cases.json", CASES_BYTES)];

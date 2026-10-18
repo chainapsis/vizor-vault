@@ -16,9 +16,9 @@ import stat
 
 ROOT = Path(__file__).resolve().parents[1]
 CORPUS_ROOT = ROOT / "fixtures/native-immediate-producer"
-INDEX_SHA256 = "d1d19a8d8aa2ee65547bf369c5b3225fa15187ae9a03e5acadae8ea7dbaed3e3"
-CASES_SHA256 = "e3819405c108fe2ecf069e89b01e0edf172ac1cdadeb3b0dadf2c79e1e6ac9f6"
-PRODUCER_COMMIT = "553d0ca83db427fc1612ae3ed02d67581d89934c"
+INDEX_SHA256 = "4138c8c78fcf503587eb33f86f3a621c71c5451b6f202d4338543cd675a48dd3"
+CASES_SHA256 = "8ce963b474e6f9bc6b73c15b2b2055780a5c8f36c7b33e7411eb76d4d975c7f3"
+PRODUCER_COMMIT = "cee14604d3e6ef7855f44a277ce63f9303a1183e"
 CASES = {
     "mainnet": ("main-immediate-3", "main-immediate-17"),
     "testnet": ("test-immediate-3", "test-immediate-17"),
