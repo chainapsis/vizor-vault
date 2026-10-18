@@ -1894,15 +1894,7 @@ final class AppFlowUITests: XCTestCase {
     }
     verifyNativeCorpusGlobalFact("Total leaving Account 0\n\(corpusZec(review.externalDebitZat))")
     verifyNativeCorpusGlobalFact("Signing with\nAccount 0 · Zcash \(expected.network)")
-    let expiry = "Expires at block\n\(review.expiryHeight)"
-    let expiryRows = app.descendants(matching: .any)
-      .matching(NSPredicate(format: "label == %@", expiry))
-    XCTAssertFalse(expiryRows.firstMatch.isHittable)
-    reveal("Details for support")
-    tap("Details for support")
-    verifyNativeCorpusGlobalFact(expiry)
-    tap("Details for support")
-    XCTAssertFalse(expiryRows.firstMatch.isHittable)
+    inspectNativeCorpusExpiry(review.expiryHeight)
     _ = revealNativeProducerOutputForCapture(nativeCorpusSourceLabel(review))
     recordDesignScreen("native-producer-\(expected.profile)-review.png")
   }
@@ -1925,15 +1917,7 @@ final class AppFlowUITests: XCTestCase {
     verifyNativeCorpusGlobalFact("Network fee, \(corpusZec(review.feeZat))")
     verifyNativeCorpusGlobalFact("Total leaving Account 0\n\(corpusZec(review.externalDebitZat))")
     verifyNativeCorpusGlobalFact("Signing with\nAccount 0 · Zcash \(expected.network)")
-    let expiry = "Expires at block\n\(review.expiryHeight)"
-    let expiryRows = app.descendants(matching: .any)
-      .matching(NSPredicate(format: "label == %@", expiry))
-    XCTAssertFalse(expiryRows.firstMatch.isHittable)
-    reveal("Details for support")
-    tap("Details for support")
-    verifyNativeCorpusGlobalFact(expiry)
-    tap("Details for support")
-    XCTAssertFalse(expiryRows.firstMatch.isHittable)
+    inspectNativeCorpusExpiry(review.expiryHeight)
     _ = revealNativeProducerOutputForCapture(nativeCorpusSourceLabel(review))
     recordDesignScreen("native-producer-\(expected.profile)-review.png")
   }
@@ -1952,6 +1936,23 @@ final class AppFlowUITests: XCTestCase {
 
   private func verifyNativeCorpusSource(_ review: NativeCorpusReview) {
     verifyNativeCorpusGlobalFact(nativeCorpusSourceLabel(review))
+  }
+
+  private func inspectNativeCorpusExpiry(_ height: Int) {
+    let expiry = "Expires at block\n\(height)"
+    let rows = app.descendants(matching: .any)
+      .matching(NSPredicate(format: "label == %@", expiry))
+    XCTAssertEqual(rows.count, 0, "Support details must start collapsed")
+    guard let open = revealNativeProducerOutputForCapture("Details for support") else { return }
+    open.tap()
+    verifyNativeCorpusGlobalFact(expiry)
+    guard let close = revealNativeProducerOutputForCapture("Details for support") else { return }
+    close.tap()
+    let deadline = Date().addingTimeInterval(3)
+    while rows.count != 0 && Date() < deadline {
+      RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+    }
+    XCTAssertEqual(rows.count, 0, "Support details did not finish collapsing")
   }
 
   @discardableResult
