@@ -67,6 +67,7 @@ pub mod native_vault_multiple_recipient_fixture;
 pub mod sapling_rejection_fixture;
 pub mod shared_spend_fixture;
 pub mod signed_fixture;
+pub mod signing_round_verification_fixture;
 pub mod transport_boundary_fixture;
 
 pub mod qr_fixture;

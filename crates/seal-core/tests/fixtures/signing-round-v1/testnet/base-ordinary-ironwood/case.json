@@ -1,0 +1,47 @@
+{
+  "accountCommitment": "cb511050305b1cb9ba3d007b9d93ef67e248f086aa476412a4d8fcf3a4dace80",
+  "case": "base-ordinary-ironwood",
+  "edges": [],
+  "identityProfile": "base",
+  "limits": {
+    "facts": 4096,
+    "members": 64,
+    "prefixBytes": 8388608,
+    "responseItems": 64,
+    "reviewBytes": 8388608,
+    "signatures": 64
+  },
+  "manifestDigest": "203afd7ed0fbfb9ccd9066b50ff93d6f64d3cba0cd75abb05bb67495ad539fde",
+  "memberCount": 1,
+  "members": [
+    {
+      "effectHash": "eb60c9e68bb0a0cb6fa8c09ef548598c34e6f85f5ce6a243abf30830db5bf3c2",
+      "ordinal": 0,
+      "originalBytes": 4759,
+      "originalSha256": "6ef5a5a822cba1791fa047909b6fe20ded4208806b1ac50694d7037aebaf27da",
+      "requiredSignatures": [
+        {
+          "actionIndex": 0,
+          "pool": "ironwood"
+        }
+      ],
+      "shieldedSighash": "eb60c9e68bb0a0cb6fa8c09ef548598c34e6f85f5ce6a243abf30830db5bf3c2",
+      "signerBytes": 1336,
+      "signerSha256": "8a43223478ff776c7c27db73e9313a691ad713168965e5c040d6d1c1313c8491"
+    }
+  ],
+  "network": "testnet",
+  "operationId": "c47d7d5e2c8f86b28fc7e02ea14f715730d2c66a5d6b11adbfcdf2a8baf5a604",
+  "originalAndSignerLabelsPreserved": true,
+  "producer": "build_independent_batch_item_for_seed_and_network",
+  "roundCount": 1,
+  "rounds": [
+    {
+      "prefixDigest": "672ddefc001f5aeb6e7dd7e5f04d0cb8f9fa2f43dac267dac44bd7c0f2952fd7",
+      "requestDigest": "2b316ebcb42a88c5f6bf1b6af90ea673226931f7002feaefa82ec8332cc35866",
+      "roundIndex": 0
+    }
+  ],
+  "schema": "vizor-signing-round-verification-case-v1",
+  "typedTransparentApplication": "not_applicable"
+}

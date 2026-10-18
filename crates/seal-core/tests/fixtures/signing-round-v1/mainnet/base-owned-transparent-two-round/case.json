@@ -1,0 +1,76 @@
+{
+  "accountCommitment": "2d76d597363efbeff47247e7d3f408fc0036147f031e65cc01f151270b1d4297",
+  "case": "base-owned-transparent-two-round",
+  "edges": [
+    {
+      "childInputIndex": 0,
+      "childOrdinal": 1,
+      "childPool": "transparent",
+      "parentOrdinal": 0,
+      "parentOutputIndex": 0,
+      "parentPool": "transparent"
+    }
+  ],
+  "identityProfile": "base",
+  "limits": {
+    "facts": 4096,
+    "members": 64,
+    "prefixBytes": 8388608,
+    "responseItems": 64,
+    "reviewBytes": 8388608,
+    "signatures": 64
+  },
+  "manifestDigest": "6c443aa61f5973d4ced20d2e36fb01746b7a2f2939077850debdddd436f974cc",
+  "memberCount": 2,
+  "members": [
+    {
+      "effectHash": "da7005050083e67bac8a7bbeb5478790b3527fc90848a2857b8cc734e08c6006",
+      "ordinal": 0,
+      "originalBytes": 4905,
+      "originalSha256": "7c5372d4933ac667e88546c52ae9a55da68c656fd60bd10eb635ef1d5bc917f5",
+      "requiredSignatures": [
+        {
+          "actionIndex": 1,
+          "pool": "ironwood"
+        }
+      ],
+      "shieldedSighash": "da7005050083e67bac8a7bbeb5478790b3527fc90848a2857b8cc734e08c6006",
+      "signerBytes": 1354,
+      "signerSha256": "0abc9e5ed06ffb78c84e7b15b8b6a636bf536feb112cd0e3cf1bd1cc860286bd"
+    },
+    {
+      "effectHash": "c9ead45834af9a7eac433bf21677fe97373d27314f790bce36bf303841cf55ec",
+      "ordinal": 1,
+      "originalBytes": 395,
+      "originalSha256": "2ef5903a70bc4600d16b6144de11d35be7abdb891fe91631dbf614169de1fd45",
+      "requiredSignatures": [
+        {
+          "actionIndex": 0,
+          "pool": "transparent"
+        }
+      ],
+      "shieldedSighash": "5edb81d9055908429bba8c9f6dec3a3c6831d5f42c04bf1772fc7de19dbaac6d",
+      "signerBytes": 268,
+      "signerSha256": "5adb8ea5483070f851fc2aa37e4a603d37ca340f208c4a8ea0142a1aea4c380f"
+    }
+  ],
+  "network": "mainnet",
+  "operationId": "8e00ff1b8a90d7e30591267efa9071d9abace2dca8e92c20a9d0bc68518de4a5",
+  "originalAndSignerLabelsPreserved": true,
+  "producer": "build_owned_linked_fixture_for_seed_and_network",
+  "roundCount": 2,
+  "rounds": [
+    {
+      "prefixDigest": "eace5eae6a5080c188d5d19596740ae7927da8339e231d731149c2b8ebd415b2",
+      "requestDigest": "2745190c8d9ddaf400870e66c838d275f2647398ccc3e0cf98c0675c2a6ddc6a",
+      "roundIndex": 0
+    },
+    {
+      "prefixDigest": "c9ccee0d7fe2c95963442476634846e26b8db395154e77ac24c20fa43f5e1bb7",
+      "requestDigest": "6075fd4516b5bae746c40a175966c4545c24e942a21944411aa2ac4076ca33e3",
+      "roundIndex": 1
+    }
+  ],
+  "schema": "vizor-signing-round-verification-case-v1",
+  "typedTransparentApplication": "open_missing_preimage"
+}

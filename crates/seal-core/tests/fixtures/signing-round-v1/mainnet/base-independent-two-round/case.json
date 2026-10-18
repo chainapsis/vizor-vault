@@ -1,0 +1,67 @@
+{
+  "accountCommitment": "2d76d597363efbeff47247e7d3f408fc0036147f031e65cc01f151270b1d4297",
+  "case": "base-independent-two-round",
+  "edges": [],
+  "identityProfile": "base",
+  "limits": {
+    "facts": 4096,
+    "members": 64,
+    "prefixBytes": 8388608,
+    "responseItems": 64,
+    "reviewBytes": 8388608,
+    "signatures": 64
+  },
+  "manifestDigest": "11296f6d1f1bfc2600fd938ca311e6c7cf9479ea6e058285714c12b508dfbd0e",
+  "memberCount": 2,
+  "members": [
+    {
+      "effectHash": "48300336c77357857216e627da0d69437d8751877d9df7f697eec30866d42e82",
+      "ordinal": 0,
+      "originalBytes": 4756,
+      "originalSha256": "b043a214dcc31d6a632c46acc9d8e6018c0c01c7f6aec9270bbb263db0160782",
+      "requiredSignatures": [
+        {
+          "actionIndex": 0,
+          "pool": "ironwood"
+        }
+      ],
+      "shieldedSighash": "48300336c77357857216e627da0d69437d8751877d9df7f697eec30866d42e82",
+      "signerBytes": 1333,
+      "signerSha256": "d6ddd75af4cdca3198d93403284a4d53e7413902761d41a2c48c131d67c0044e"
+    },
+    {
+      "effectHash": "c183fa0464f2b4668177679a1bd7ac2a52fd4c8a22b8334149aff31dd062df6e",
+      "ordinal": 1,
+      "originalBytes": 4756,
+      "originalSha256": "18cff316c13f21036cf88a0b74fd343acb24c3b87aabcc0f41cab0c0cea8815b",
+      "requiredSignatures": [
+        {
+          "actionIndex": 0,
+          "pool": "ironwood"
+        }
+      ],
+      "shieldedSighash": "c183fa0464f2b4668177679a1bd7ac2a52fd4c8a22b8334149aff31dd062df6e",
+      "signerBytes": 1333,
+      "signerSha256": "ec8d7747e1d6e7d21df8a333e683a89e6de3ad9710b3cf961efac9ab9661ce54"
+    }
+  ],
+  "network": "mainnet",
+  "operationId": "cb62d803d465b23046ca01ac1a2482422f471e8300da7f2d9fd57b194beeee26",
+  "originalAndSignerLabelsPreserved": true,
+  "producer": "build_independent_batch_item_for_seed_and_network",
+  "roundCount": 2,
+  "rounds": [
+    {
+      "prefixDigest": "cdc673ab4e78a60180754ea9bfa7a757f8d93463aef38d1924c309a9646b0761",
+      "requestDigest": "b8d0886fa0990bf730e23687e1f1c8e5514087a353fe9db15c91c721c56f3ad7",
+      "roundIndex": 0
+    },
+    {
+      "prefixDigest": "f3fe63da24f1bf0778d604b255f9614dc2b2f1e14049ec785596d467c1894c38",
+      "requestDigest": "046b0b053995aaff03de8d6f5b3c9770ad9961b5935c0c719fa315ddbb13bd45",
+      "roundIndex": 1
+    }
+  ],
+  "schema": "vizor-signing-round-verification-case-v1",
+  "typedTransparentApplication": "not_applicable"
+}
