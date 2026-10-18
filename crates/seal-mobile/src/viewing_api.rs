@@ -104,6 +104,7 @@ struct ClosingHiddenContext {
     authorization: Option<Arc<HiddenAuthorization>>,
     identity: Option<Arc<VaultProcessViewingIdentity>>,
     kind: ClosingKind,
+    round_closing: Option<round_api::ClosingRoundIdentity>,
 }
 
 impl ClosingHiddenContext {
@@ -161,6 +162,14 @@ pub(super) enum SelectedAuthorizationClaim {
     LegacyTest,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SelectedOrigin {
+    Base,
+    Passphrase,
+    #[cfg(test)]
+    LegacyTest,
+}
+
 pub(super) struct SelectedExportClaim {
     authorization: Option<SelectedAuthorizationClaim>,
 }
@@ -183,6 +192,15 @@ impl SelectedExportClaim {
 }
 
 impl SelectedAuthorizationClaim {
+    pub(super) const fn origin(&self) -> SelectedOrigin {
+        match self {
+            Self::Base { .. } => SelectedOrigin::Base,
+            Self::Passphrase { .. } => SelectedOrigin::Passphrase,
+            #[cfg(test)]
+            Self::LegacyTest => SelectedOrigin::LegacyTest,
+        }
+    }
+
     pub(super) fn passphrase(&self) -> Option<&NativePassphrase> {
         match self {
             Self::Base { .. } => None,
@@ -269,6 +287,16 @@ impl SelectedAuthorizationClaim {
     }
 }
 
+pub(super) fn selected_origin(owner: &ViewingOwner) -> Option<SelectedOrigin> {
+    if owner.active_hidden.is_some() {
+        Some(SelectedOrigin::Passphrase)
+    } else if owner.base_ready.is_some() {
+        Some(SelectedOrigin::Base)
+    } else {
+        None
+    }
+}
+
 pub(super) fn owner() -> &'static Mutex<ViewingOwner> {
     VIEWING.get_or_init(|| Mutex::new(ViewingOwner::default()))
 }
@@ -303,6 +331,7 @@ fn expire_hidden(owner: &mut ViewingOwner, now: Instant) -> bool {
                 authorization: pending.authorization,
                 identity: pending.staged,
                 kind: ClosingKind::ContextCancel,
+                round_closing: None,
             });
         }
         true
@@ -1014,6 +1043,7 @@ pub extern "C" fn seal_passphrase_context_cancel(context: SealNativeToken) -> Se
                         authorization: pending.authorization,
                         identity: pending.staged,
                         kind: ClosingKind::ContextCancel,
+                        round_closing: None,
                     });
                     Err(SealNativeStatus::Pending)
                 } else {
@@ -1034,20 +1064,28 @@ pub extern "C" fn seal_passphrase_context_close_begin() -> SealPassphraseContext
         let now = Instant::now();
         let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
         let mut owner = owner().lock().map_err(|_| SealNativeStatus::Internal)?;
+        let mut session = session.lock().map_err(|_| SealNativeStatus::Internal)?;
+        round_api::preflight_lifecycle_retirement(&owner, &session)?;
         expire_hidden(&mut owner, now);
-        if let Some(closing) = owner.closing_hidden.as_mut() {
+        if owner.closing_hidden.is_some() {
+            let closing = owner.closing_hidden.as_mut().expect("checked above");
             if closing.kind != ClosingKind::ContextCancel {
                 return Err(SealNativeStatus::Pending);
             }
             let token = *closing.token;
             closing.kind = ClosingKind::ContextClose;
-            let mut session = session.lock().map_err(|_| SealNativeStatus::Internal)?;
-            let retirement = round_api::retire_for_lifecycle(&mut owner, &mut session);
+            let retirement = round_api::retire_for_lifecycle(&mut owner, &mut session)?;
+            let expected = round_api::closing_identity(&owner);
+            if let Some(closing) = owner.closing_hidden.as_mut() {
+                closing.round_closing = expected;
+            }
             if retirement.is_none() {
                 session.state = SessionState::Idle;
             }
             drop(session);
             drop(owner);
+            #[cfg(test)]
+            round_api::pause_before_lifecycle_retirement_drop_for_test();
             drop(retirement);
             return Ok(SealNativeToken { bytes: token });
         }
@@ -1067,8 +1105,7 @@ pub extern "C" fn seal_passphrase_context_close_begin() -> SealPassphraseContext
         if selected_changed {
             owner.generation = owner.generation.wrapping_add(1);
         }
-        let mut session = session.lock().map_err(|_| SealNativeStatus::Internal)?;
-        let retirement = round_api::retire_for_lifecycle(&mut owner, &mut session);
+        let retirement = round_api::retire_for_lifecycle(&mut owner, &mut session)?;
         if retirement.is_none() {
             session.state = SessionState::Idle;
         }
@@ -1077,6 +1114,7 @@ pub extern "C" fn seal_passphrase_context_close_begin() -> SealPassphraseContext
             authorization,
             identity,
             kind: ClosingKind::ContextClose,
+            round_closing: round_api::closing_identity(&owner),
         });
         let result = SealNativeToken {
             bytes: *owner
@@ -1087,6 +1125,8 @@ pub extern "C" fn seal_passphrase_context_close_begin() -> SealPassphraseContext
         };
         drop(session);
         drop(owner);
+        #[cfg(test)]
+        round_api::pause_before_lifecycle_retirement_drop_for_test();
         drop(retirement);
         Ok(result)
     })
@@ -1113,9 +1153,10 @@ pub extern "C" fn seal_passphrase_context_close_commit(close: SealNativeToken) -
         if closing.kind != ClosingKind::ContextClose {
             return Err(SealNativeStatus::ViewingStale);
         }
+        let expected = closing.round_closing;
         if closing.has_claims()
             || owner.round_worker_claims != 0
-            || !round_api::finish_lifecycle_retirement(&mut owner)
+            || !round_api::finish_lifecycle_retirement(&mut owner, expected)
         {
             return Err(SealNativeStatus::Pending);
         }
@@ -1131,6 +1172,8 @@ pub extern "C" fn seal_viewing_invalidate() -> SealNativeStatus {
     catch_unwind(|| {
         let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
         let mut owner = owner().lock().map_err(|_| SealNativeStatus::Internal)?;
+        let mut session = session.lock().map_err(|_| SealNativeStatus::Internal)?;
+        round_api::preflight_lifecycle_retirement(&owner, &session)?;
         let changed = owner.pending.is_some()
             || owner.base_ready.is_some()
             || owner.pending_hidden.is_some()
@@ -1148,6 +1191,7 @@ pub extern "C" fn seal_viewing_invalidate() -> SealNativeStatus {
                 authorization: pending.authorization,
                 identity: pending.staged,
                 kind: ClosingKind::FullInvalidation,
+                round_closing: None,
             });
         }
         if let Some(active) = owner.active_hidden.take() {
@@ -1156,6 +1200,7 @@ pub extern "C" fn seal_viewing_invalidate() -> SealNativeStatus {
                 authorization: Some(active.authorization),
                 identity: Some(active.identity),
                 kind: ClosingKind::FullInvalidation,
+                round_closing: None,
             });
         }
         if let Some(closing) = owner.closing_hidden.as_mut() {
@@ -1165,20 +1210,29 @@ pub extern "C" fn seal_viewing_invalidate() -> SealNativeStatus {
         if changed {
             owner.generation = owner.generation.wrapping_add(1);
         }
-        let mut session = session.lock().map_err(|_| SealNativeStatus::Internal)?;
-        let retirement = round_api::retire_for_lifecycle(&mut owner, &mut session);
+        let retirement = round_api::retire_for_lifecycle(&mut owner, &mut session)?;
+        let expected = round_api::closing_identity(&owner);
+        if let Some(closing) = owner.closing_hidden.as_mut() {
+            closing.round_closing = expected;
+        }
         if retirement.is_none() {
             session.state = SessionState::Idle;
         }
-        let pending = owner.export_worker_claims != 0
-            || owner.round_worker_claims != 0
-            || !round_api::finish_lifecycle_retirement(&mut owner);
+        let detached_round_payload = retirement.is_some();
         drop(session);
         drop(owner);
+        #[cfg(test)]
+        round_api::pause_before_lifecycle_retirement_drop_for_test();
         drop(retirement);
+        #[cfg(test)]
+        round_api::pause_before_lifecycle_final_fence_for_test();
         let mut owner = self::owner()
             .lock()
             .map_err(|_| SealNativeStatus::Internal)?;
+        let pending = detached_round_payload
+            || owner.export_worker_claims != 0
+            || owner.round_worker_claims != 0
+            || !round_api::finish_lifecycle_retirement(&mut owner, expected);
         if pending {
             return Ok(SealNativeStatus::Pending);
         }

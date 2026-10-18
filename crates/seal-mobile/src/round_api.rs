@@ -1,7 +1,7 @@
-//! Rust-only owner for one complete round-zero signing unit.
+//! Rust-only owner for one native signing operation across ordered rounds.
 //!
 //! This module deliberately has no C ABI or global-message admission. Platform
-//! activation and accepted-prefix continuation are separate later work.
+//! activation remains separate later work.
 
 use super::*;
 use seal_core::{
@@ -48,6 +48,30 @@ static RETIREMENT_FINAL_FENCE_PAUSE: OnceLock<(Mutex<SigningPauseState>, std::sy
 
 #[cfg(test)]
 static ACK_RETIREMENT_DROP_PAUSE: OnceLock<(Mutex<SigningPauseState>, std::sync::Condvar)> =
+    OnceLock::new();
+
+#[cfg(test)]
+static PUBLICATION_RETIREMENT_DROP_PAUSE: OnceLock<(Mutex<SigningPauseState>, std::sync::Condvar)> =
+    OnceLock::new();
+
+#[cfg(test)]
+static FINISH_PUBLICATION_PAUSE: OnceLock<(Mutex<SigningPauseState>, std::sync::Condvar)> =
+    OnceLock::new();
+
+#[cfg(test)]
+static EXACT_GUARD_FINAL_FENCE_PAUSE: OnceLock<(Mutex<SigningPauseState>, std::sync::Condvar)> =
+    OnceLock::new();
+
+#[cfg(test)]
+static PREPARE_FINAL_FENCE_PAUSE: OnceLock<(Mutex<SigningPauseState>, std::sync::Condvar)> =
+    OnceLock::new();
+
+#[cfg(test)]
+static APPROVE_FINAL_FENCE_PAUSE: OnceLock<(Mutex<SigningPauseState>, std::sync::Condvar)> =
+    OnceLock::new();
+
+#[cfg(test)]
+static LIFECYCLE_RETIREMENT_DROP_PAUSE: OnceLock<(Mutex<SigningPauseState>, std::sync::Condvar)> =
     OnceLock::new();
 
 #[cfg(test)]
@@ -154,6 +178,16 @@ fn pause_cleanup_once_for_test(
         state = wake.wait(state).unwrap();
     }
     *state = SigningPauseState::default();
+}
+
+#[cfg(test)]
+pub(super) fn pause_before_lifecycle_final_fence_for_test() {
+    pause_cleanup_once_for_test(&RETIREMENT_FINAL_FENCE_PAUSE);
+}
+
+#[cfg(test)]
+pub(super) fn pause_before_lifecycle_retirement_drop_for_test() {
+    pause_cleanup_once_for_test(&LIFECYCLE_RETIREMENT_DROP_PAUSE);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -305,23 +339,37 @@ struct RoundRequestIdentity {
     account_commitment: AccountCommitment,
     manifest_digest: LogicalManifestDigest,
     round_index: u32,
+    expected_prefix: Option<AcceptedPrefixDigest>,
     round_digest: SigningRoundDigest,
-    final_round: bool,
+    first_ordinal: u32,
+    end_ordinal: u32,
 }
 
 impl RoundRequestIdentity {
-    fn from_request(request: &SigningRoundRequest) -> Self {
-        Self {
+    fn from_request(request: &SigningRoundRequest) -> Result<Self, SealNativeStatus> {
+        let first_ordinal = request
+            .children()
+            .first()
+            .ok_or(SealNativeStatus::BindingMismatch)?
+            .global_ordinal();
+        let end_ordinal = request
+            .children()
+            .last()
+            .ok_or(SealNativeStatus::BindingMismatch)?
+            .global_ordinal()
+            .checked_add(1)
+            .ok_or(SealNativeStatus::ResourceLimit)?;
+        Ok(Self {
             operation_id: request.operation_id(),
             network: request.network(),
             account_commitment: request.account_commitment(),
             manifest_digest: request.manifest_digest(),
             round_index: request.round_index(),
+            expected_prefix: request.expected_prefix_digest(),
             round_digest: request.round_digest(),
-            final_round: request
-                .manifest()
-                .is_some_and(|manifest| manifest.rounds().len() == 1),
-        }
+            first_ordinal,
+            end_ordinal,
+        })
     }
 }
 
@@ -333,17 +381,40 @@ struct RoundOwnerBinding {
     final_round: bool,
 }
 
-pub(super) struct RoundSession {
-    phase: RoundPhase,
+pub(super) enum RoundSession {
+    Active(ActiveRoundSession),
+    Responded(RoundRespondedSession),
 }
 
-enum RoundPhase {
+pub(super) struct ActiveRoundSession {
+    lineage: ActiveLineage,
+    phase: ActiveRoundPhase,
+}
+
+enum ActiveLineage {
+    RoundZero,
+    Continuation(ContinuationAnchor),
+}
+
+struct ContinuationAnchor {
+    accepted: Arc<AcceptedLogicalPrefix>,
+    selected_identity: Arc<VaultProcessViewingIdentity>,
+    generation: u64,
+    origin: viewing_api::SelectedOrigin,
+    terminal_cancel: [u8; HANDLE_BYTES],
+}
+
+enum ActiveRoundPhase {
     Preparing(RoundPreparing),
     Reviewing(Box<RoundReviewing>),
     Approving(RoundApproving),
     Authorizing(Box<RoundAuthorizing>),
     Signing(RoundSigning),
-    Responded(RoundResponded),
+}
+
+pub(super) struct RoundRespondedSession {
+    published: Arc<AcceptedLogicalPrefix>,
+    value: RoundResponded,
 }
 
 struct RoundPreparing {
@@ -422,17 +493,29 @@ struct RoundResponsePayload {
 }
 
 pub(super) struct AcceptedLogicalPrefix {
-    prefix: ComputedSigningPrefix,
+    prefix: Arc<ComputedSigningPrefix>,
     binding: RoundOwnerBinding,
 }
 
 pub(super) struct AcceptedPrefixOwner {
     accepted: Arc<AcceptedLogicalPrefix>,
     generation: u64,
+    origin: viewing_api::SelectedOrigin,
     selected_identity: Option<Arc<VaultProcessViewingIdentity>>,
     request_retire: [u8; HANDLE_BYTES],
     terminal_cancel: [u8; HANDLE_BYTES],
     delivery: RoundDeliveryState,
+}
+
+impl AcceptedPrefixOwner {
+    fn is_current(&self, viewing: &viewing_api::ViewingOwner) -> bool {
+        self.generation == viewing.generation
+            && viewing_api::selected_origin(viewing) == Some(self.origin)
+            && self.selected_identity.as_ref().is_some_and(|expected| {
+                viewing_api::selected_identity(viewing)
+                    .is_some_and(|current| Arc::ptr_eq(&current, expected))
+            })
+    }
 }
 
 pub(super) struct ClosingRoundMarker {
@@ -440,14 +523,22 @@ pub(super) struct ClosingRoundMarker {
     terminal_cancel: [u8; HANDLE_BYTES],
     generation: u64,
     operation_id: LogicalOperationId,
+    intent: ClosingIntent,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct ClosingRoundIdentity {
+pub(super) enum ClosingIntent {
+    RequestLoss,
+    Terminal,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ClosingRoundIdentity {
     request_retire: [u8; HANDLE_BYTES],
     terminal_cancel: [u8; HANDLE_BYTES],
     generation: u64,
     operation_id: LogicalOperationId,
+    intent: ClosingIntent,
 }
 
 impl From<&ClosingRoundMarker> for ClosingRoundIdentity {
@@ -457,6 +548,7 @@ impl From<&ClosingRoundMarker> for ClosingRoundIdentity {
             terminal_cancel: value.terminal_cancel,
             generation: value.generation,
             operation_id: value.operation_id,
+            intent: value.intent,
         }
     }
 }
@@ -592,7 +684,7 @@ fn expire_round_if_needed() -> Result<bool, SealNativeStatus> {
         if !expired {
             return Ok(false);
         }
-        retire_for_request_loss(&mut viewing, &mut session)
+        retire_for_request_loss(&mut viewing, &mut session)?
     };
     drop(retirement);
     Ok(true)
@@ -678,14 +770,17 @@ impl Drop for ExactPhaseGuard {
             let SessionState::Round(round) = &session.state else {
                 return None;
             };
-            let exact = match (&round.phase, self.phase) {
-                (RoundPhase::Preparing(value), GuardedPhase::Preparing(handle)) => {
+            let RoundSession::Active(active) = round.as_ref() else {
+                return None;
+            };
+            let exact = match (&active.phase, self.phase) {
+                (ActiveRoundPhase::Preparing(value), GuardedPhase::Preparing(handle)) => {
                     value.handle == handle
                 }
-                (RoundPhase::Approving(value), GuardedPhase::Approving(reservation)) => {
+                (ActiveRoundPhase::Approving(value), GuardedPhase::Approving(reservation)) => {
                     value.reservation == reservation
                 }
-                (RoundPhase::Signing(value), GuardedPhase::Signing(handle)) => {
+                (ActiveRoundPhase::Signing(value), GuardedPhase::Signing(handle)) => {
                     value.handle == handle
                 }
                 _ => false,
@@ -693,36 +788,69 @@ impl Drop for ExactPhaseGuard {
             if !exact {
                 return None;
             }
-            let retirement = retire_for_lifecycle(&mut viewing, &mut session)?;
-            let marker = viewing.closing_round.as_ref()?;
-            Some((
-                retirement,
-                (
-                    marker.request_retire,
-                    marker.terminal_cancel,
-                    marker.generation,
-                    marker.operation_id,
-                ),
-            ))
+            let retirement = retire_for_request_loss(&mut viewing, &mut session)
+                .ok()
+                .flatten()?;
+            let marker = ClosingRoundIdentity::from(viewing.closing_round.as_ref()?);
+            Some((retirement, marker))
         })();
         let marker = retirement.as_ref().map(|(_, marker)| *marker);
         drop(retirement);
         drop(self.claim.take());
+        #[cfg(test)]
+        pause_cleanup_once_for_test(&EXACT_GUARD_FINAL_FENCE_PAUSE);
         if let Some(marker) = marker
             && let Ok(mut viewing) = viewing_api::owner().lock()
-            && viewing.round_worker_claims == 0
-            && !viewing.round_worker_fault
-            && viewing.closing_round.as_ref().is_some_and(|current| {
-                current.request_retire == marker.0
-                    && current.terminal_cancel == marker.1
-                    && current.generation == marker.2
-                    && current.operation_id == marker.3
-            })
-            && let Some(mut current) = viewing.closing_round.take()
-        {
-            current.request_retire.zeroize();
-            current.terminal_cancel.zeroize();
+            && finish_exact_retirement(&mut viewing, marker).unwrap_or(false)
+        {}
+    }
+}
+
+enum PrepareMode {
+    RoundZero,
+    Continuation,
+}
+
+impl ActiveLineage {
+    fn terminal_cancel(&self, fresh: [u8; HANDLE_BYTES]) -> [u8; HANDLE_BYTES] {
+        match self {
+            Self::RoundZero => fresh,
+            Self::Continuation(anchor) => anchor.terminal_cancel,
         }
+    }
+
+    fn is_current(&self, viewing: &viewing_api::ViewingOwner) -> bool {
+        match self {
+            Self::RoundZero => {
+                viewing.accepted_round.is_none()
+                    && viewing.closing_round.is_none()
+                    && !viewing_api::selection_mutation_pending(viewing)
+            }
+            Self::Continuation(anchor) => {
+                viewing.generation == anchor.generation
+                    && viewing.closing_round.is_none()
+                    && !viewing_api::selection_mutation_pending(viewing)
+                    && viewing_api::selected_origin(viewing) == Some(anchor.origin)
+                    && viewing_api::selected_identity(viewing)
+                        .is_some_and(|current| Arc::ptr_eq(&current, &anchor.selected_identity))
+                    && viewing.accepted_round.as_ref().is_some_and(|current| {
+                        current.generation == anchor.generation
+                            && current.origin == anchor.origin
+                            && current.delivery == RoundDeliveryState::ContinuationEligible
+                            && current.terminal_cancel == anchor.terminal_cancel
+                            && Arc::ptr_eq(&current.accepted, &anchor.accepted)
+                            && current.selected_identity.as_ref().is_some_and(|identity| {
+                                Arc::ptr_eq(identity, &anchor.selected_identity)
+                            })
+                    })
+            }
+        }
+    }
+}
+
+impl ActiveRoundSession {
+    fn is_current(&self, viewing: &viewing_api::ViewingOwner) -> bool {
+        self.lineage.is_current(viewing)
     }
 }
 
@@ -733,17 +861,36 @@ pub fn prepare_round_zero(
     policy: SpendPolicyV2,
     limits: NativeSigningRoundLimits,
 ) -> Result<RoundBegin, SealNativeStatus> {
+    prepare_round(request, policy, limits, PrepareMode::RoundZero)
+}
+
+/// Reserves and prepares the exact next round from the native-owned accepted
+/// prefix. The caller cannot supply or import continuation authority.
+pub fn prepare_continuation(
+    request: SigningRoundRequest,
+    policy: SpendPolicyV2,
+    limits: NativeSigningRoundLimits,
+) -> Result<RoundBegin, SealNativeStatus> {
+    prepare_round(request, policy, limits, PrepareMode::Continuation)
+}
+
+fn prepare_round(
+    request: SigningRoundRequest,
+    policy: SpendPolicyV2,
+    limits: NativeSigningRoundLimits,
+    mode: PrepareMode,
+) -> Result<RoundBegin, SealNativeStatus> {
     let handle = random_handle().map_err(|_| SealNativeStatus::Unavailable)?;
     let request_retire = random_handle().map_err(|_| SealNativeStatus::Unavailable)?;
-    let terminal_cancel = random_handle().map_err(|_| SealNativeStatus::Unavailable)?;
-    let request_identity = RoundRequestIdentity::from_request(&request);
+    let fresh_terminal = random_handle().map_err(|_| SealNativeStatus::Unavailable)?;
+    let request_identity = RoundRequestIdentity::from_request(&request)?;
     let opened_at = Instant::now();
     let expires_at = deadline(opened_at)?;
-    let (generation, claim) = {
+    let (generation, terminal_cancel, claim, prior) = {
         let mut viewing = viewing_api::owner()
             .lock()
             .map_err(|_| SealNativeStatus::Internal)?;
-        if viewing.accepted_round.is_some() || viewing.closing_round.is_some() {
+        if viewing.closing_round.is_some() {
             return Err(SealNativeStatus::Pending);
         }
         if viewing_api::selection_mutation_pending(&viewing) {
@@ -759,9 +906,69 @@ pub fn prepare_round_zero(
         if !matches!(session.state, SessionState::Idle) {
             return Err(SealNativeStatus::Pending);
         }
+        let (lineage, prior) = match mode {
+            PrepareMode::RoundZero => {
+                if viewing.accepted_round.is_some() {
+                    return Err(SealNativeStatus::Pending);
+                }
+                if request_identity.round_index != 0 || request_identity.expected_prefix.is_some() {
+                    return Err(SealNativeStatus::BindingMismatch);
+                }
+                (ActiveLineage::RoundZero, None)
+            }
+            PrepareMode::Continuation => {
+                let accepted = viewing
+                    .accepted_round
+                    .as_ref()
+                    .ok_or(SealNativeStatus::ViewingStale)?;
+                let selected = accepted
+                    .selected_identity
+                    .as_ref()
+                    .ok_or(SealNativeStatus::ViewingStale)?;
+                if accepted.delivery != RoundDeliveryState::ContinuationEligible
+                    || accepted.generation != generation
+                    || Some(accepted.origin) != viewing_api::selected_origin(&viewing)
+                    || !Arc::ptr_eq(selected, &identity)
+                    || request_identity.operation_id
+                        != accepted.accepted.binding.request.operation_id
+                    || request_identity.network != accepted.accepted.binding.request.network
+                    || request_identity.account_commitment
+                        != accepted.accepted.binding.request.account_commitment
+                    || request_identity.manifest_digest
+                        != accepted.accepted.binding.request.manifest_digest
+                    || request_identity.expected_prefix
+                        != Some(AcceptedPrefixDigest::new(accepted.accepted.prefix.digest()))
+                    || request_identity.round_index
+                        != accepted
+                            .accepted
+                            .binding
+                            .request
+                            .round_index
+                            .checked_add(1)
+                            .ok_or(SealNativeStatus::ResourceLimit)?
+                    || request_identity.first_ordinal
+                        != accepted.accepted.binding.request.end_ordinal
+                {
+                    return Err(SealNativeStatus::BindingMismatch);
+                }
+                let anchor = ContinuationAnchor {
+                    accepted: Arc::clone(&accepted.accepted),
+                    selected_identity: Arc::clone(selected),
+                    generation,
+                    origin: accepted.origin,
+                    terminal_cancel: accepted.terminal_cancel,
+                };
+                (
+                    ActiveLineage::Continuation(anchor),
+                    Some(Arc::clone(&accepted.accepted.prefix)),
+                )
+            }
+        };
+        let terminal_cancel = lineage.terminal_cancel(fresh_terminal);
         let claim = arm_worker(&mut viewing, Arc::clone(&identity), None)?;
-        session.state = SessionState::Round(Box::new(RoundSession {
-            phase: RoundPhase::Preparing(RoundPreparing {
+        session.state = SessionState::Round(Box::new(RoundSession::Active(ActiveRoundSession {
+            lineage,
+            phase: ActiveRoundPhase::Preparing(RoundPreparing {
                 handle,
                 request_retire,
                 terminal_cancel,
@@ -770,16 +977,18 @@ pub fn prepare_round_zero(
                 deadline: expires_at,
                 generation,
             }),
-        }));
-        (generation, claim)
+        })));
+        (generation, terminal_cancel, claim, prior)
     };
     let mut phase_guard = ExactPhaseGuard::new(GuardedPhase::Preparing(handle), claim);
     let payload_probe = WorkerPayloadProbe::new();
     let identity = phase_guard.claim().identity();
 
-    let prepared = identity
-        .prepare_signing_round_zero(policy, request, limits)
-        .map_err(map_prepare);
+    let prepared = match prior {
+        Some(prior) => identity.prepare_signing_round_continuation(policy, request, prior, limits),
+        None => identity.prepare_signing_round_zero(policy, request, limits),
+    }
+    .map_err(map_prepare);
     let prepared = prepared?;
     let projection = prepared.response_projection(400).map_err(map_projection)?;
     let geometry = RoundResponseGeometry {
@@ -814,21 +1023,14 @@ pub fn prepare_round_zero(
         request: request_identity,
         review: review.binding,
         prefix: AcceptedPrefixDigest::new(prepared.projected_prefix_digest()),
-        final_round: request_identity.final_round,
+        final_round: prepared.final_round(),
     };
+    #[cfg(test)]
+    pause_cleanup_once_for_test(&PREPARE_FINAL_FENCE_PAUSE);
     {
         let viewing = viewing_api::owner()
             .lock()
             .map_err(|_| SealNativeStatus::Internal)?;
-        if viewing.generation != generation
-            || viewing.accepted_round.is_some()
-            || viewing.closing_round.is_some()
-            || !viewing_api::selected_identity(&viewing)
-                .is_some_and(|current| Arc::ptr_eq(&current, identity))
-        {
-            drop(viewing);
-            return Err(SealNativeStatus::ViewingStale);
-        }
         not_expired(expires_at)?;
         let mut session = OWNER
             .get_or_init(|| Mutex::new(SessionOwner::default()))
@@ -837,7 +1039,13 @@ pub fn prepare_round_zero(
         let SessionState::Round(round) = &mut session.state else {
             return Err(SealNativeStatus::ViewingStale);
         };
-        let RoundPhase::Preparing(current) = &round.phase else {
+        let RoundSession::Active(round) = round.as_mut() else {
+            return Err(SealNativeStatus::ViewingStale);
+        };
+        if !round.is_current(&viewing) {
+            return Err(SealNativeStatus::ViewingStale);
+        }
+        let ActiveRoundPhase::Preparing(current) = &round.phase else {
             return Err(SealNativeStatus::ViewingStale);
         };
         if current.handle != handle
@@ -848,7 +1056,7 @@ pub fn prepare_round_zero(
         {
             return Err(SealNativeStatus::ViewingStale);
         }
-        round.phase = RoundPhase::Reviewing(Box::new(RoundReviewing {
+        round.phase = ActiveRoundPhase::Reviewing(Box::new(RoundReviewing {
             handle,
             request_retire,
             terminal_cancel,
@@ -886,7 +1094,13 @@ pub fn review(handle: RoundReviewHandle) -> Result<RoundReviewSnapshot, SealNati
     let SessionState::Round(round) = &mut session.state else {
         return Err(SealNativeStatus::InvalidHandle);
     };
-    let RoundPhase::Reviewing(value) = &round.phase else {
+    let RoundSession::Active(round) = round.as_mut() else {
+        return Err(SealNativeStatus::Pending);
+    };
+    if !round.is_current(&viewing) {
+        return Err(SealNativeStatus::ViewingStale);
+    }
+    let ActiveRoundPhase::Reviewing(value) = &round.phase else {
         return Err(SealNativeStatus::Pending);
     };
     if value.handle != handle.0 {
@@ -916,9 +1130,6 @@ pub fn approve(
         let mut viewing = viewing_api::owner()
             .lock()
             .map_err(|_| SealNativeStatus::Internal)?;
-        if viewing.accepted_round.is_some() || viewing.closing_round.is_some() {
-            return Err(SealNativeStatus::Pending);
-        }
         let identity =
             viewing_api::selected_identity(&viewing).ok_or(SealNativeStatus::ViewingUnavailable)?;
         let mut session = OWNER
@@ -928,7 +1139,13 @@ pub fn approve(
         let SessionState::Round(round) = &mut session.state else {
             return Err(SealNativeStatus::InvalidHandle);
         };
-        let RoundPhase::Reviewing(value) = &round.phase else {
+        let RoundSession::Active(round) = round.as_mut() else {
+            return Err(SealNativeStatus::Pending);
+        };
+        if !round.is_current(&viewing) {
+            return Err(SealNativeStatus::ViewingStale);
+        }
+        let ActiveRoundPhase::Reviewing(value) = &round.phase else {
             return Err(SealNativeStatus::Pending);
         };
         if value.handle != handle.0 {
@@ -952,8 +1169,8 @@ pub fn approve(
             generation: value.generation,
             binding: value.binding,
         };
-        let RoundPhase::Reviewing(value) =
-            std::mem::replace(&mut round.phase, RoundPhase::Approving(replacement))
+        let ActiveRoundPhase::Reviewing(value) =
+            std::mem::replace(&mut round.phase, ActiveRoundPhase::Approving(replacement))
         else {
             unreachable!()
         };
@@ -984,14 +1201,13 @@ pub fn approve(
     });
     let operation = operation?;
     let lease = *operation.lease_bytes();
+    #[cfg(test)]
+    pause_cleanup_once_for_test(&APPROVE_FINAL_FENCE_PAUSE);
     {
         let viewing = viewing_api::owner()
             .lock()
             .map_err(|_| SealNativeStatus::Internal)?;
-        if viewing.generation != marker.5
-            || viewing.accepted_round.is_some()
-            || viewing.closing_round.is_some()
-        {
+        if viewing.generation != marker.5 {
             return Err(SealNativeStatus::ViewingStale);
         }
         not_expired(marker.4)?;
@@ -1002,7 +1218,13 @@ pub fn approve(
         let SessionState::Round(round) = &mut session.state else {
             return Err(SealNativeStatus::ViewingStale);
         };
-        let RoundPhase::Approving(current) = &round.phase else {
+        let RoundSession::Active(round) = round.as_mut() else {
+            return Err(SealNativeStatus::ViewingStale);
+        };
+        if !round.is_current(&viewing) {
+            return Err(SealNativeStatus::ViewingStale);
+        }
+        let ActiveRoundPhase::Approving(current) = &round.phase else {
             return Err(SealNativeStatus::ViewingStale);
         };
         if current.reservation != reservation
@@ -1014,7 +1236,7 @@ pub fn approve(
         {
             return Err(SealNativeStatus::ViewingStale);
         }
-        round.phase = RoundPhase::Authorizing(Box::new(RoundAuthorizing {
+        round.phase = ActiveRoundPhase::Authorizing(Box::new(RoundAuthorizing {
             handle: marker.0,
             request_retire: marker.1,
             terminal_cancel: marker.2,
@@ -1044,9 +1266,6 @@ pub fn finish(
         let mut viewing = viewing_api::owner()
             .lock()
             .map_err(|_| SealNativeStatus::Internal)?;
-        if viewing.accepted_round.is_some() || viewing.closing_round.is_some() {
-            return Err(SealNativeStatus::Pending);
-        }
         let authorization =
             viewing_api::selected_authorization_claim(&viewing, viewing.generation)?;
         let identity = authorization.identity_arc();
@@ -1057,7 +1276,13 @@ pub fn finish(
         let SessionState::Round(round) = &mut session.state else {
             return Err(SealNativeStatus::InvalidLease);
         };
-        let RoundPhase::Authorizing(value) = &round.phase else {
+        let RoundSession::Active(round) = round.as_mut() else {
+            return Err(SealNativeStatus::InvalidLease);
+        };
+        if !round.is_current(&viewing) {
+            return Err(SealNativeStatus::ViewingStale);
+        }
+        let ActiveRoundPhase::Authorizing(value) = &round.phase else {
             return Err(SealNativeStatus::InvalidLease);
         };
         if *value.lease != *lease.0 {
@@ -1079,8 +1304,8 @@ pub fn finish(
             lease: Zeroizing::new(*value.lease),
             expected_geometry: value.expected_geometry,
         };
-        let RoundPhase::Authorizing(value) =
-            std::mem::replace(&mut round.phase, RoundPhase::Signing(replacement))
+        let ActiveRoundPhase::Authorizing(value) =
+            std::mem::replace(&mut round.phase, ActiveRoundPhase::Signing(replacement))
         else {
             unreachable!()
         };
@@ -1147,7 +1372,7 @@ pub fn finish(
         geometry,
     });
     let accepted = Arc::new(AcceptedLogicalPrefix {
-        prefix,
+        prefix: Arc::new(prefix),
         binding: marker.5,
     });
     #[cfg(test)]
@@ -1156,11 +1381,7 @@ pub fn finish(
         let mut viewing = viewing_api::owner()
             .lock()
             .map_err(|_| SealNativeStatus::Internal)?;
-        if !authorization.is_current(&viewing)
-            || viewing.generation != marker.4
-            || viewing.accepted_round.is_some()
-            || viewing.closing_round.is_some()
-        {
+        if !authorization.is_current(&viewing) || viewing.generation != marker.4 {
             return Err(SealNativeStatus::ViewingStale);
         }
         not_expired(marker.3)?;
@@ -1172,7 +1393,13 @@ pub fn finish(
         let SessionState::Round(round) = &mut session.state else {
             return Err(SealNativeStatus::ViewingStale);
         };
-        let RoundPhase::Signing(current) = &round.phase else {
+        let RoundSession::Active(round) = round.as_mut() else {
+            return Err(SealNativeStatus::ViewingStale);
+        };
+        if !round.is_current(&viewing) {
+            return Err(SealNativeStatus::ViewingStale);
+        }
+        let ActiveRoundPhase::Signing(current) = &round.phase else {
             return Err(SealNativeStatus::ViewingStale);
         };
         if current.handle != marker.0
@@ -1185,25 +1412,47 @@ pub fn finish(
         {
             return Err(SealNativeStatus::ViewingStale);
         }
-        viewing.accepted_round = Some(AcceptedPrefixOwner {
+        RoundRetirement::preflight(&viewing)?;
+        let origin = authorization.origin();
+        let responded = RoundSession::Responded(RoundRespondedSession {
+            published: Arc::clone(&accepted),
+            value: RoundResponded {
+                handle: marker.0,
+                request_retire: marker.1,
+                terminal_cancel: marker.2,
+                acknowledgement,
+                deadline: marker.3,
+                generation: marker.4,
+                binding: marker.5,
+                response,
+            },
+        });
+        let accepted_owner = AcceptedPrefixOwner {
             accepted,
             generation: marker.4,
+            origin,
             selected_identity: Some(selected_identity),
             request_retire: marker.1,
             terminal_cancel: marker.2,
             delivery: RoundDeliveryState::AwaitingExplicitAcknowledgement,
-        });
-        round.phase = RoundPhase::Responded(RoundResponded {
-            handle: marker.0,
-            request_retire: marker.1,
-            terminal_cancel: marker.2,
-            acknowledgement,
-            deadline: marker.3,
-            generation: marker.4,
-            binding: marker.5,
-            response,
-        });
+        };
+        let retired_session =
+            std::mem::replace(&mut session.state, SessionState::Round(Box::new(responded)));
+        let retired_accepted = viewing.accepted_round.replace(accepted_owner);
+        let retirement = RoundRetirement::new_preflighted(
+            &mut viewing,
+            Some(retired_session),
+            retired_accepted,
+            None,
+        );
+        drop(session);
+        drop(viewing);
+        #[cfg(test)]
+        pause_cleanup_once_for_test(&PUBLICATION_RETIREMENT_DROP_PAUSE);
+        drop(retirement);
     }
+    #[cfg(test)]
+    pause_cleanup_once_for_test(&FINISH_PUBLICATION_PAUSE);
     drop(fresh_identity);
     drop(lease);
     drop(payload_probe);
@@ -1230,6 +1479,9 @@ pub fn redisplay(handle: RoundResponseHandle) -> Result<RoundResponseSnapshot, S
         if accepted.delivery != RoundDeliveryState::AwaitingExplicitAcknowledgement {
             return Err(SealNativeStatus::ViewingStale);
         }
+        if !accepted.is_current(&viewing) {
+            return Err(SealNativeStatus::ViewingStale);
+        }
         let identity = Arc::clone(
             accepted
                 .selected_identity
@@ -1243,9 +1495,13 @@ pub fn redisplay(handle: RoundResponseHandle) -> Result<RoundResponseSnapshot, S
         let SessionState::Round(round) = &session.state else {
             return Err(SealNativeStatus::InvalidHandle);
         };
-        let RoundPhase::Responded(value) = &round.phase else {
+        let RoundSession::Responded(responded) = round.as_ref() else {
             return Err(SealNativeStatus::Pending);
         };
+        if !Arc::ptr_eq(&responded.published, &accepted.accepted) {
+            return Err(SealNativeStatus::ViewingStale);
+        }
+        let value = &responded.value;
         if value.handle != handle.handle || value.acknowledgement != handle.acknowledgement {
             return Err(SealNativeStatus::InvalidHandle);
         }
@@ -1279,6 +1535,9 @@ pub fn redisplay(handle: RoundResponseHandle) -> Result<RoundResponseSnapshot, S
         if accepted.delivery != RoundDeliveryState::AwaitingExplicitAcknowledgement {
             return Err(SealNativeStatus::ViewingStale);
         }
+        if !accepted.is_current(&viewing) {
+            return Err(SealNativeStatus::ViewingStale);
+        }
         let session = OWNER
             .get_or_init(|| Mutex::new(SessionOwner::default()))
             .lock()
@@ -1286,9 +1545,13 @@ pub fn redisplay(handle: RoundResponseHandle) -> Result<RoundResponseSnapshot, S
         let SessionState::Round(round) = &session.state else {
             return Err(SealNativeStatus::ViewingStale);
         };
-        let RoundPhase::Responded(current) = &round.phase else {
+        let RoundSession::Responded(responded) = round.as_ref() else {
             return Err(SealNativeStatus::ViewingStale);
         };
+        if !Arc::ptr_eq(&responded.published, &accepted.accepted) {
+            return Err(SealNativeStatus::ViewingStale);
+        }
+        let current = &responded.value;
         if current.handle != handle.handle
             || current.acknowledgement != handle.acknowledgement
             || !Arc::ptr_eq(&current.response, worker.response())
@@ -1329,6 +1592,9 @@ pub fn acknowledge(handle: RoundResponseHandle) -> Result<RoundDeliveryState, Se
         if accepted.delivery != RoundDeliveryState::AwaitingExplicitAcknowledgement {
             return Err(SealNativeStatus::ViewingStale);
         }
+        if !accepted.is_current(&viewing) {
+            return Err(SealNativeStatus::ViewingStale);
+        }
         let mut session = OWNER
             .get_or_init(|| Mutex::new(SessionOwner::default()))
             .lock()
@@ -1336,9 +1602,13 @@ pub fn acknowledge(handle: RoundResponseHandle) -> Result<RoundDeliveryState, Se
         let SessionState::Round(round) = &session.state else {
             return Err(SealNativeStatus::InvalidHandle);
         };
-        let RoundPhase::Responded(value) = &round.phase else {
+        let RoundSession::Responded(responded) = round.as_ref() else {
             return Err(SealNativeStatus::Pending);
         };
+        if !Arc::ptr_eq(&responded.published, &accepted.accepted) {
+            return Err(SealNativeStatus::ViewingStale);
+        }
+        let value = &responded.value;
         if value.handle != handle.handle || value.acknowledgement != handle.acknowledgement {
             return Err(SealNativeStatus::InvalidHandle);
         }
@@ -1412,7 +1682,7 @@ pub fn mark_delivery_lost(
         let worker_pending = viewing.round_worker_claims != 0;
         let accepted = viewing
             .accepted_round
-            .as_mut()
+            .as_ref()
             .ok_or(SealNativeStatus::ViewingStale)?;
         let mut session = OWNER
             .get_or_init(|| Mutex::new(SessionOwner::default()))
@@ -1421,9 +1691,13 @@ pub fn mark_delivery_lost(
         let SessionState::Round(round) = &session.state else {
             return Err(SealNativeStatus::InvalidHandle);
         };
-        let RoundPhase::Responded(value) = &round.phase else {
+        let RoundSession::Responded(responded) = round.as_ref() else {
             return Err(SealNativeStatus::Pending);
         };
+        if !Arc::ptr_eq(&responded.published, &accepted.accepted) {
+            return Err(SealNativeStatus::ViewingStale);
+        }
+        let value = &responded.value;
         if value.handle != handle.handle || value.acknowledgement != handle.acknowledgement {
             return Err(SealNativeStatus::InvalidHandle);
         }
@@ -1434,6 +1708,9 @@ pub fn mark_delivery_lost(
             accepted.delivery,
             RoundDeliveryState::AwaitingExplicitAcknowledgement | RoundDeliveryState::DeliveryLost
         ) {
+            return Err(SealNativeStatus::ViewingStale);
+        }
+        if !accepted.is_current(&viewing) {
             return Err(SealNativeStatus::ViewingStale);
         }
         if viewing.round_worker_fault {
@@ -1499,14 +1776,18 @@ pub fn conceal_request(token: RoundRequestRetireToken) -> Result<(), SealNativeS
         if live_token != Some(token.0) {
             return Err(SealNativeStatus::InvalidHandle);
         }
-        let already_closing = viewing
-            .closing_round
-            .as_ref()
-            .is_some_and(|closing| closing.request_retire == token.0);
-        let retirement = if already_closing {
-            None
-        } else {
-            retire_for_request_loss(&mut viewing, &mut session)
+        let retirement = match viewing.closing_round.as_ref() {
+            Some(closing)
+                if closing.request_retire == token.0
+                    && closing.intent == ClosingIntent::RequestLoss =>
+            {
+                None
+            }
+            Some(closing) if closing.request_retire == token.0 => {
+                return Err(SealNativeStatus::Pending);
+            }
+            Some(_) => return Err(SealNativeStatus::InvalidHandle),
+            None => retire_for_request_loss(&mut viewing, &mut session)?,
         };
         let expected = viewing
             .closing_round
@@ -1542,14 +1823,12 @@ pub fn terminal_cancel(token: RoundTerminalCancelToken) -> Result<(), SealNative
             .get_or_init(|| Mutex::new(SessionOwner::default()))
             .lock()
             .map_err(|_| SealNativeStatus::Internal)?;
-        let already_closing = viewing
-            .closing_round
-            .as_ref()
-            .is_some_and(|closing| closing.terminal_cancel == token.0);
-        if viewing.closing_round.is_some() && !already_closing {
-            return Err(SealNativeStatus::InvalidHandle);
-        }
-        if !already_closing {
+        let already_closing = if let Some(closing) = viewing.closing_round.as_ref() {
+            if closing.terminal_cancel != token.0 {
+                return Err(SealNativeStatus::InvalidHandle);
+            }
+            true
+        } else {
             let live_token = viewing
                 .accepted_round
                 .as_ref()
@@ -1561,40 +1840,46 @@ pub fn terminal_cancel(token: RoundTerminalCancelToken) -> Result<(), SealNative
             if live_token != Some(token.0) {
                 return Err(SealNativeStatus::InvalidHandle);
             }
-        }
+            false
+        };
         let mut retirement = if already_closing {
             None
         } else {
-            retire_for_lifecycle(&mut viewing, &mut session)
+            retire_for_lifecycle(&mut viewing, &mut session)?
         };
-        if let Some(accepted) = viewing.accepted_round.as_ref() {
-            let marker_matches = viewing.closing_round.as_ref().is_none_or(|closing| {
-                closing.generation == accepted.generation
-                    && closing.operation_id == accepted.accepted.binding.request.operation_id
-            });
-            if accepted.terminal_cancel != token.0 || !marker_matches {
+        if already_closing {
+            let marker = viewing
+                .closing_round
+                .as_ref()
+                .ok_or(SealNativeStatus::Internal)?;
+            if let Some(accepted) = viewing.accepted_round.as_ref()
+                && (accepted.terminal_cancel != token.0
+                    || marker.generation != accepted.generation
+                    || marker.operation_id != accepted.accepted.binding.request.operation_id)
+            {
                 return Err(SealNativeStatus::InvalidHandle);
             }
-        }
-        if let Some(accepted) = viewing.accepted_round.take() {
-            let operation_id = accepted.accepted.binding.request.operation_id;
-            let request_retire = accepted.request_retire;
-            if let Some(retirement) = retirement.as_mut() {
-                retirement.accepted = Some(accepted);
-            } else {
-                retirement = Some(RoundRetirement::new(
+            if viewing.round_worker_fault {
+                return Err(SealNativeStatus::Internal);
+            }
+            if marker.intent == ClosingIntent::RequestLoss && viewing.accepted_round.is_some() {
+                RoundRetirement::preflight(&viewing)?;
+                let accepted = viewing
+                    .accepted_round
+                    .take()
+                    .ok_or(SealNativeStatus::Internal)?;
+                retirement = Some(RoundRetirement::new_preflighted(
                     &mut viewing,
                     None,
                     Some(accepted),
                     None,
                 ));
             }
-            viewing.closing_round = Some(ClosingRoundMarker {
-                request_retire,
-                terminal_cancel: token.0,
-                generation: viewing.generation,
-                operation_id,
-            });
+            viewing
+                .closing_round
+                .as_mut()
+                .expect("validated closing marker")
+                .intent = ClosingIntent::Terminal;
         }
         let expected = viewing
             .closing_round
@@ -1622,46 +1907,54 @@ pub fn terminal_cancel(token: RoundTerminalCancelToken) -> Result<(), SealNative
 
 impl RoundSession {
     fn request_retire(&self) -> [u8; HANDLE_BYTES] {
-        match &self.phase {
-            RoundPhase::Preparing(value) => value.request_retire,
-            RoundPhase::Reviewing(value) => value.request_retire,
-            RoundPhase::Approving(value) => value.request_retire,
-            RoundPhase::Authorizing(value) => value.request_retire,
-            RoundPhase::Signing(value) => value.request_retire,
-            RoundPhase::Responded(value) => value.request_retire,
+        match self {
+            Self::Active(active) => match &active.phase {
+                ActiveRoundPhase::Preparing(value) => value.request_retire,
+                ActiveRoundPhase::Reviewing(value) => value.request_retire,
+                ActiveRoundPhase::Approving(value) => value.request_retire,
+                ActiveRoundPhase::Authorizing(value) => value.request_retire,
+                ActiveRoundPhase::Signing(value) => value.request_retire,
+            },
+            Self::Responded(value) => value.value.request_retire,
         }
     }
 
     fn terminal_cancel(&self) -> Option<[u8; HANDLE_BYTES]> {
-        Some(match &self.phase {
-            RoundPhase::Preparing(value) => value.terminal_cancel,
-            RoundPhase::Reviewing(value) => value.terminal_cancel,
-            RoundPhase::Approving(value) => value.terminal_cancel,
-            RoundPhase::Authorizing(value) => value.terminal_cancel,
-            RoundPhase::Signing(value) => value.terminal_cancel,
-            RoundPhase::Responded(value) => value.terminal_cancel,
+        Some(match self {
+            Self::Active(active) => match &active.phase {
+                ActiveRoundPhase::Preparing(value) => value.terminal_cancel,
+                ActiveRoundPhase::Reviewing(value) => value.terminal_cancel,
+                ActiveRoundPhase::Approving(value) => value.terminal_cancel,
+                ActiveRoundPhase::Authorizing(value) => value.terminal_cancel,
+                ActiveRoundPhase::Signing(value) => value.terminal_cancel,
+            },
+            Self::Responded(value) => value.value.terminal_cancel,
         })
     }
 
     fn operation_id(&self) -> LogicalOperationId {
-        match &self.phase {
-            RoundPhase::Preparing(value) => value.request.operation_id,
-            RoundPhase::Reviewing(value) => value.binding.request.operation_id,
-            RoundPhase::Approving(value) => value.binding.request.operation_id,
-            RoundPhase::Authorizing(value) => value.binding.request.operation_id,
-            RoundPhase::Signing(value) => value.binding.request.operation_id,
-            RoundPhase::Responded(value) => value.binding.request.operation_id,
+        match self {
+            Self::Active(active) => match &active.phase {
+                ActiveRoundPhase::Preparing(value) => value.request.operation_id,
+                ActiveRoundPhase::Reviewing(value) => value.binding.request.operation_id,
+                ActiveRoundPhase::Approving(value) => value.binding.request.operation_id,
+                ActiveRoundPhase::Authorizing(value) => value.binding.request.operation_id,
+                ActiveRoundPhase::Signing(value) => value.binding.request.operation_id,
+            },
+            Self::Responded(value) => value.value.binding.request.operation_id,
         }
     }
 
     fn deadline(&self) -> Instant {
-        match &self.phase {
-            RoundPhase::Preparing(value) => value.deadline,
-            RoundPhase::Reviewing(value) => value.deadline,
-            RoundPhase::Approving(value) => value.deadline,
-            RoundPhase::Authorizing(value) => value.deadline,
-            RoundPhase::Signing(value) => value.deadline,
-            RoundPhase::Responded(value) => value.deadline,
+        match self {
+            Self::Active(active) => match &active.phase {
+                ActiveRoundPhase::Preparing(value) => value.deadline,
+                ActiveRoundPhase::Reviewing(value) => value.deadline,
+                ActiveRoundPhase::Approving(value) => value.deadline,
+                ActiveRoundPhase::Authorizing(value) => value.deadline,
+                ActiveRoundPhase::Signing(value) => value.deadline,
+            },
+            Self::Responded(value) => value.value.deadline,
         }
     }
 }
@@ -1704,31 +1997,6 @@ impl RoundRetirement {
             counted: true,
         }
     }
-
-    fn new(
-        viewing: &mut viewing_api::ViewingOwner,
-        session: Option<SessionState>,
-        accepted: Option<AcceptedPrefixOwner>,
-        selected_identity: Option<Arc<VaultProcessViewingIdentity>>,
-    ) -> Self {
-        let counted = match viewing.round_worker_claims.checked_add(1) {
-            Some(value) => {
-                viewing.round_worker_claims = value;
-                true
-            }
-            None => {
-                viewing.round_worker_fault = true;
-                false
-            }
-        };
-        Self {
-            session,
-            accepted,
-            selected_identity,
-            payload_probe: Some(WorkerPayloadProbe::new()),
-            counted,
-        }
-    }
 }
 
 impl Drop for RoundRetirement {
@@ -1751,27 +2019,93 @@ impl Drop for RoundRetirement {
 pub(super) fn retire_for_lifecycle(
     viewing: &mut viewing_api::ViewingOwner,
     session: &mut SessionOwner,
-) -> Option<RoundRetirement> {
-    retire_round(viewing, session, false)
+) -> Result<Option<RoundRetirement>, SealNativeStatus> {
+    if viewing.closing_round.is_some() {
+        if viewing.round_worker_fault {
+            return Err(SealNativeStatus::Internal);
+        }
+        let has_session = matches!(session.state, SessionState::Round(_));
+        let has_accepted = viewing.accepted_round.is_some();
+        if has_session || has_accepted {
+            RoundRetirement::preflight(viewing)?;
+        }
+        let retired_session =
+            has_session.then(|| std::mem::replace(&mut session.state, SessionState::Idle));
+        let accepted = viewing.accepted_round.take();
+        viewing
+            .closing_round
+            .as_mut()
+            .expect("checked closing marker")
+            .intent = ClosingIntent::Terminal;
+        return Ok((has_session || has_accepted)
+            .then(|| RoundRetirement::new_preflighted(viewing, retired_session, accepted, None)));
+    }
+    retire_round(
+        viewing,
+        session,
+        ClosingIntent::Terminal,
+        AcceptedRetirement::Detach,
+    )
+}
+
+pub(super) fn preflight_lifecycle_retirement(
+    viewing: &viewing_api::ViewingOwner,
+    session: &SessionOwner,
+) -> Result<(), SealNativeStatus> {
+    if viewing.closing_round.is_some()
+        || viewing.accepted_round.is_some()
+        || matches!(session.state, SessionState::Round(_))
+    {
+        RoundRetirement::preflight(viewing)?;
+    } else if viewing.round_worker_fault {
+        return Err(SealNativeStatus::Internal);
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+enum AcceptedRetirement {
+    PreserveEligible,
+    RetainAsLost,
+    Detach,
 }
 
 fn retire_for_request_loss(
     viewing: &mut viewing_api::ViewingOwner,
     session: &mut SessionOwner,
-) -> Option<RoundRetirement> {
-    retire_round(viewing, session, true)
+) -> Result<Option<RoundRetirement>, SealNativeStatus> {
+    let preserve_eligible_prior = matches!(
+        &session.state,
+        SessionState::Round(round)
+            if matches!(round.as_ref(), RoundSession::Active(ActiveRoundSession {
+                lineage: ActiveLineage::Continuation(_),
+                ..
+            }))
+    );
+    retire_round(
+        viewing,
+        session,
+        ClosingIntent::RequestLoss,
+        if preserve_eligible_prior {
+            AcceptedRetirement::PreserveEligible
+        } else {
+            AcceptedRetirement::RetainAsLost
+        },
+    )
 }
 
 fn retire_round(
     viewing: &mut viewing_api::ViewingOwner,
     session: &mut SessionOwner,
-    retain_accepted_prefix: bool,
-) -> Option<RoundRetirement> {
+    intent: ClosingIntent,
+    accepted_retirement: AcceptedRetirement,
+) -> Result<Option<RoundRetirement>, SealNativeStatus> {
     let has_round =
         matches!(session.state, SessionState::Round(_)) || viewing.accepted_round.is_some();
     if !has_round {
-        return None;
+        return Ok(None);
     }
+    RoundRetirement::preflight(viewing)?;
     let (request_retire, terminal_cancel, operation_id) = match &session.state {
         SessionState::Round(round) => (
             round.request_retire(),
@@ -1796,48 +2130,51 @@ fn retire_round(
     };
     let retired_session = matches!(session.state, SessionState::Round(_))
         .then(|| std::mem::replace(&mut session.state, SessionState::Idle));
-    let (accepted, selected_identity) = if retain_accepted_prefix {
-        let selected_identity = viewing.accepted_round.as_mut().and_then(|accepted| {
-            accepted.delivery = RoundDeliveryState::DeliveryLost;
-            accepted.selected_identity.take()
-        });
-        viewing.closing_round = Some(ClosingRoundMarker {
-            request_retire,
-            terminal_cancel,
-            generation: viewing.generation,
-            operation_id,
-        });
-        (None, selected_identity)
-    } else {
-        let accepted = viewing.accepted_round.take();
-        viewing.closing_round = Some(ClosingRoundMarker {
-            request_retire,
-            terminal_cancel,
-            generation: viewing.generation,
-            operation_id,
-        });
-        (accepted, None)
+    let (accepted, selected_identity) = match accepted_retirement {
+        AcceptedRetirement::PreserveEligible => (None, None),
+        AcceptedRetirement::RetainAsLost => {
+            let selected_identity = viewing.accepted_round.as_mut().and_then(|accepted| {
+                accepted.delivery = RoundDeliveryState::DeliveryLost;
+                accepted.selected_identity.take()
+            });
+            (None, selected_identity)
+        }
+        AcceptedRetirement::Detach => (viewing.accepted_round.take(), None),
     };
-    Some(RoundRetirement::new(
+    viewing.closing_round = Some(ClosingRoundMarker {
+        request_retire,
+        terminal_cancel,
+        generation: viewing.generation,
+        operation_id,
+        intent,
+    });
+    Ok(Some(RoundRetirement::new_preflighted(
         viewing,
         retired_session,
         accepted,
         selected_identity,
-    ))
+    )))
 }
 
-pub(super) fn finish_lifecycle_retirement(viewing: &mut viewing_api::ViewingOwner) -> bool {
-    if viewing.round_worker_claims == 0 && !viewing.round_worker_fault {
-        if let Some(mut closing) = viewing.closing_round.take() {
-            // Read and wipe the exact marker before permitting replacement.
-            let _same_generation = closing.generation == viewing.generation;
-            let _operation_id = closing.operation_id;
-            closing.request_retire.zeroize();
-            closing.terminal_cancel.zeroize();
-        }
-        true
-    } else {
-        false
+pub(super) fn closing_identity(
+    viewing: &viewing_api::ViewingOwner,
+) -> Option<ClosingRoundIdentity> {
+    viewing
+        .closing_round
+        .as_ref()
+        .map(ClosingRoundIdentity::from)
+}
+
+pub(super) fn finish_lifecycle_retirement(
+    viewing: &mut viewing_api::ViewingOwner,
+    expected: Option<ClosingRoundIdentity>,
+) -> bool {
+    if viewing.round_worker_claims != 0 || viewing.round_worker_fault {
+        return false;
+    }
+    match expected {
+        Some(expected) => finish_exact_retirement(viewing, expected).unwrap_or(false),
+        None => viewing.closing_round.is_none(),
     }
 }
 
@@ -1851,8 +2188,16 @@ fn finish_exact_retirement(
     let Some(current) = viewing.closing_round.as_ref() else {
         return Err(SealNativeStatus::InvalidHandle);
     };
-    if ClosingRoundIdentity::from(current) != expected {
+    let actual = ClosingRoundIdentity::from(current);
+    if actual.request_retire != expected.request_retire
+        || actual.terminal_cancel != expected.terminal_cancel
+        || actual.generation != expected.generation
+        || actual.operation_id != expected.operation_id
+    {
         return Err(SealNativeStatus::InvalidHandle);
+    }
+    if actual.intent != expected.intent {
+        return Ok(false);
     }
     if viewing.round_worker_claims != 0 {
         return Ok(false);
@@ -1874,10 +2219,325 @@ mod tests {
         install_empty_hidden_selection, install_nfkd_hidden_selection, nfkd_hidden_request,
         nonfinal_first_round, retained_round_fixture,
     };
-    use seal_protocol::{RequestId, SigningRequest};
+    use seal_protocol::{
+        RequestId, SigningRequest,
+        logical_manifest::{LogicalManifestRound, LogicalSigningManifest},
+        signing_round::SigningRoundRequestChild,
+    };
 
     fn limits() -> NativeSigningRoundLimits {
         NativeSigningRoundLimits::new(64, 4096, 64, 8 * 1024 * 1024, 8 * 1024 * 1024, 64).unwrap()
+    }
+
+    struct IndependentRoundPair {
+        round_zero: SigningRoundRequest,
+        operation_id: seal_protocol::logical_manifest::LogicalOperationId,
+        network: NetworkId,
+        account: AccountCommitment,
+        manifest_digest: LogicalManifestDigest,
+        second: SigningRequest,
+    }
+
+    struct IndependentRoundSequence {
+        round_zero: SigningRoundRequest,
+        operation_id: LogicalOperationId,
+        network: NetworkId,
+        account: AccountCommitment,
+        manifest_digest: LogicalManifestDigest,
+        later: [SigningRequest; 2],
+    }
+
+    impl IndependentRoundSequence {
+        fn later(&self, round_index: u32, prefix: AcceptedPrefixDigest) -> SigningRoundRequest {
+            let index = usize::try_from(round_index - 1).unwrap();
+            SigningRoundRequest::later(
+                self.operation_id,
+                self.network,
+                self.account,
+                self.manifest_digest,
+                round_index,
+                prefix,
+                vec![SigningRoundRequestChild::new(
+                    round_index,
+                    self.later[index].clone(),
+                )],
+            )
+            .unwrap()
+        }
+    }
+
+    impl IndependentRoundPair {
+        fn later(&self, expected_prefix: AcceptedPrefixDigest) -> SigningRoundRequest {
+            self.later_at(1, expected_prefix)
+        }
+
+        fn later_at(
+            &self,
+            round_index: u32,
+            expected_prefix: AcceptedPrefixDigest,
+        ) -> SigningRoundRequest {
+            SigningRoundRequest::later(
+                self.operation_id,
+                self.network,
+                self.account,
+                self.manifest_digest,
+                round_index,
+                expected_prefix,
+                vec![SigningRoundRequestChild::new(1, self.second.clone())],
+            )
+            .unwrap()
+        }
+
+        fn later_with_request(
+            &self,
+            expected_prefix: AcceptedPrefixDigest,
+            request: SigningRequest,
+        ) -> SigningRoundRequest {
+            SigningRoundRequest::later(
+                self.operation_id,
+                self.network,
+                self.account,
+                self.manifest_digest,
+                1,
+                expected_prefix,
+                vec![SigningRoundRequestChild::new(1, request)],
+            )
+            .unwrap()
+        }
+    }
+
+    fn independent_two_round_requests() -> IndependentRoundPair {
+        let account = retained_round_fixture(RetainedRoundCase::Ordinary)
+            .pairing
+            .base_account
+            .account_commitment;
+        let requests = [0_usize, 1].map(|ordinal| {
+            let fixture =
+                seal_test_host::fixture::build_independent_batch_item_for_seed_and_network(
+                    &seal_test_host::fixture::SYNTHETIC_VAULT_SEED,
+                    ordinal,
+                    true,
+                    crate::SIGNER_NETWORK,
+                )
+                .unwrap();
+            SigningRequest::new(
+                RequestId::new([0xe0 + u8::try_from(ordinal).unwrap(); 32]),
+                crate::SIGNER_NETWORK,
+                account,
+                fixture.signer_pczt,
+            )
+            .unwrap()
+        });
+        let [first, second] = requests;
+        independent_round_pair(first, second)
+    }
+
+    fn independent_three_round_requests() -> IndependentRoundSequence {
+        let account = retained_round_fixture(RetainedRoundCase::Ordinary)
+            .pairing
+            .base_account
+            .account_commitment;
+        let requests = [0_usize, 1, 2].map(|ordinal| {
+            let fixture =
+                seal_test_host::fixture::build_independent_batch_item_for_seed_and_network(
+                    &seal_test_host::fixture::SYNTHETIC_VAULT_SEED,
+                    ordinal,
+                    true,
+                    crate::SIGNER_NETWORK,
+                )
+                .unwrap();
+            SigningRequest::new(
+                RequestId::new([0xd0 + u8::try_from(ordinal).unwrap(); 32]),
+                crate::SIGNER_NETWORK,
+                account,
+                fixture.signer_pczt,
+            )
+            .unwrap()
+        });
+        let [first, second, third] = requests;
+        let manifest = LogicalSigningManifest::new(
+            LogicalOperationId::new(*first.request_id.as_bytes()),
+            first.network,
+            first.account_commitment,
+            vec![
+                seal_protocol::logical_manifest::LogicalManifestChild::new(
+                    0,
+                    first.request_id,
+                    first.request_digest,
+                ),
+                seal_protocol::logical_manifest::LogicalManifestChild::new(
+                    1,
+                    second.request_id,
+                    second.request_digest,
+                ),
+                seal_protocol::logical_manifest::LogicalManifestChild::new(
+                    2,
+                    third.request_id,
+                    third.request_digest,
+                ),
+            ],
+            vec![
+                LogicalManifestRound::new(0, 0, 1),
+                LogicalManifestRound::new(1, 1, 2),
+                LogicalManifestRound::new(2, 2, 3),
+            ],
+            vec![],
+        )
+        .unwrap();
+        let operation_id = manifest.operation_id();
+        let network = manifest.network();
+        let account = manifest.account_commitment();
+        let manifest_digest = manifest.digest();
+        let round_zero = SigningRoundRequest::round_zero(
+            manifest,
+            vec![SigningRoundRequestChild::new(0, first)],
+        )
+        .unwrap();
+        IndependentRoundSequence {
+            round_zero,
+            operation_id,
+            network,
+            account,
+            manifest_digest,
+            later: [second, third],
+        }
+    }
+
+    fn independent_round_pair(
+        first: SigningRequest,
+        second: SigningRequest,
+    ) -> IndependentRoundPair {
+        assert_eq!(first.network, second.network);
+        assert_eq!(first.account_commitment, second.account_commitment);
+        let manifest = LogicalSigningManifest::new(
+            seal_protocol::logical_manifest::LogicalOperationId::new(*first.request_id.as_bytes()),
+            first.network,
+            first.account_commitment,
+            vec![
+                seal_protocol::logical_manifest::LogicalManifestChild::new(
+                    0,
+                    first.request_id,
+                    first.request_digest,
+                ),
+                seal_protocol::logical_manifest::LogicalManifestChild::new(
+                    1,
+                    second.request_id,
+                    second.request_digest,
+                ),
+            ],
+            vec![
+                LogicalManifestRound::new(0, 0, 1),
+                LogicalManifestRound::new(1, 1, 2),
+            ],
+            vec![],
+        )
+        .unwrap();
+        let operation_id = manifest.operation_id();
+        let network = manifest.network();
+        let account = manifest.account_commitment();
+        let digest = manifest.digest();
+        let round_zero = SigningRoundRequest::round_zero(
+            manifest,
+            vec![SigningRoundRequestChild::new(0, first)],
+        )
+        .unwrap();
+        IndependentRoundPair {
+            round_zero,
+            operation_id,
+            network,
+            account,
+            manifest_digest: digest,
+            second,
+        }
+    }
+
+    fn nfkd_hidden_two_round_requests(
+        selection: &fixture_tests::InstalledSelection,
+    ) -> IndependentRoundPair {
+        let first = nfkd_hidden_request(selection);
+        let seed = hex::decode(concat!(
+            "2027607ffd9ff66d6d1eac724af639883bf55433dc21e063afa8678d970e8c8f1",
+            "a6bb0904839814b4ea9dabed4f88f532c92209c2dcde33ce7161d89b2095df1"
+        ))
+        .unwrap();
+        let fixture = seal_test_host::fixture::build_independent_batch_item_for_seed_and_network(
+            &seed,
+            1,
+            true,
+            crate::SIGNER_NETWORK,
+        )
+        .unwrap();
+        let second = SigningRequest::new(
+            RequestId::new([0xc9; 32]),
+            crate::SIGNER_NETWORK,
+            selection.account_commitment,
+            fixture.signer_pczt,
+        )
+        .unwrap();
+        independent_round_pair(first, second)
+    }
+
+    fn publish_eligible_prior(
+        selection: &fixture_tests::InstalledSelection,
+        requests: &IndependentRoundPair,
+    ) -> (
+        RoundBegin,
+        AcceptedPrefixDigest,
+        std::sync::Weak<AcceptedLogicalPrefix>,
+        std::sync::Weak<VaultProcessViewingIdentity>,
+    ) {
+        let begun = prepare_round_zero(
+            requests.round_zero.clone(),
+            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            limits(),
+        )
+        .unwrap();
+        let snapshot = review(begun.review()).unwrap();
+        let binding = snapshot.review_binding();
+        drop(snapshot);
+        let response = finish(
+            approve(begun.review(), binding).unwrap(),
+            selection.payload.as_slice(),
+        )
+        .unwrap();
+        assert_eq!(
+            acknowledge(response).unwrap(),
+            RoundDeliveryState::ContinuationEligible
+        );
+        let viewing = viewing_api::owner().lock().unwrap();
+        let accepted = viewing.accepted_round.as_ref().unwrap();
+        (
+            begun,
+            AcceptedPrefixDigest::new(accepted.accepted.prefix.digest()),
+            Arc::downgrade(&accepted.accepted),
+            Arc::downgrade(accepted.selected_identity.as_ref().unwrap()),
+        )
+    }
+
+    fn linked_transparent_parent_split() -> SigningRoundRequest {
+        let fixture = retained_round_fixture(RetainedRoundCase::LinkedTransparentParent);
+        let original = fixture.request;
+        let manifest = original.manifest().unwrap();
+        let manifest = LogicalSigningManifest::new(
+            manifest.operation_id(),
+            manifest.network(),
+            manifest.account_commitment(),
+            manifest.children().to_vec(),
+            vec![
+                LogicalManifestRound::new(0, 0, 1),
+                LogicalManifestRound::new(1, 1, 2),
+            ],
+            manifest.edges().to_vec(),
+        )
+        .unwrap();
+        SigningRoundRequest::round_zero(
+            manifest,
+            vec![SigningRoundRequestChild::new(
+                0,
+                original.children()[0].request().clone(),
+            )],
+        )
+        .unwrap()
     }
 
     fn arm_signing_pause() {
@@ -2031,10 +2691,10 @@ mod tests {
             let SessionState::Round(round) = &session.state else {
                 panic!("round owner")
             };
-            let RoundPhase::Responded(value) = &round.phase else {
+            let RoundSession::Responded(value) = round.as_ref() else {
                 panic!("responded phase")
             };
-            Arc::downgrade(&value.response)
+            Arc::downgrade(&value.value.response)
         };
         (begun, response, weak)
     }
@@ -2516,10 +3176,10 @@ mod tests {
             let SessionState::Round(round) = &mut session.state else {
                 panic!("round owner")
             };
-            let RoundPhase::Responded(value) = &mut round.phase else {
+            let RoundSession::Responded(value) = round.as_mut() else {
                 panic!("responded phase")
             };
-            value.deadline = Instant::now();
+            value.value.deadline = Instant::now();
         }
         arm_cleanup_pause(&ACK_RETIREMENT_DROP_PAUSE);
         release_ack_pause();
@@ -3040,7 +3700,10 @@ mod tests {
             let SessionState::Round(round) = &mut owner.state else {
                 panic!("round owner")
             };
-            let RoundPhase::Reviewing(value) = &mut round.phase else {
+            let RoundSession::Active(round) = round.as_mut() else {
+                panic!("active round")
+            };
+            let ActiveRoundPhase::Reviewing(value) = &mut round.phase else {
                 panic!("reviewing phase")
             };
             value.deadline = Instant::now();
@@ -3149,7 +3812,26 @@ mod tests {
             acknowledge(response).unwrap(),
             RoundDeliveryState::ContinuationEligible
         );
-        let close = crate::seal_passphrase_context_close_begin();
+        let (prefix, identity) = {
+            let viewing = viewing_api::owner().lock().unwrap();
+            let accepted = viewing.accepted_round.as_ref().unwrap();
+            (
+                Arc::downgrade(&accepted.accepted),
+                Arc::downgrade(accepted.selected_identity.as_ref().unwrap()),
+            )
+        };
+        let context = selection.hidden_context.unwrap();
+        arm_cleanup_pause(&LIFECYCLE_RETIREMENT_DROP_PAUSE);
+        let close_worker = std::thread::spawn(|| crate::seal_passphrase_context_close_begin());
+        wait_for_cleanup_pause(&LIFECYCLE_RETIREMENT_DROP_PAUSE);
+        assert!(prefix.upgrade().is_some());
+        assert!(identity.upgrade().is_some());
+        assert_eq!(
+            crate::seal_passphrase_context_close_commit(context),
+            SealNativeStatus::Pending
+        );
+        release_cleanup_pause(&LIFECYCLE_RETIREMENT_DROP_PAUSE);
+        let close = close_worker.join().unwrap();
         assert_eq!(close.status, SealNativeStatus::Ok);
         assert_eq!(
             crate::seal_passphrase_context_close_commit(close.close),
@@ -3162,12 +3844,77 @@ mod tests {
                 .accepted_round
                 .is_none()
         );
+        assert!(prefix.upgrade().is_none());
+        assert!(identity.upgrade().is_none());
+        let reopened = install_empty_hidden_selection();
+        assert_ne!(reopened.generation, selection.generation);
+    }
+
+    #[test]
+    fn hidden_close_retires_an_active_continuation_and_all_native_anchors() {
+        let _guard = crate::lock_process_owner_for_test();
+        let selection = install_empty_hidden_selection();
+        let requests = independent_two_round_requests();
+        let first = prepare_round_zero(
+            requests.round_zero.clone(),
+            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            limits(),
+        )
+        .unwrap();
+        let snapshot = review(first.review()).unwrap();
+        let binding = snapshot.review_binding();
+        drop(snapshot);
+        let response = finish(
+            approve(first.review(), binding).unwrap(),
+            selection.payload.as_slice(),
+        )
+        .unwrap();
+        assert_eq!(
+            acknowledge(response).unwrap(),
+            RoundDeliveryState::ContinuationEligible
+        );
+        let (expected_prefix, prefix, identity) = {
+            let viewing = viewing_api::owner().lock().unwrap();
+            let accepted = viewing.accepted_round.as_ref().unwrap();
+            (
+                AcceptedPrefixDigest::new(accepted.accepted.prefix.digest()),
+                Arc::downgrade(&accepted.accepted),
+                Arc::downgrade(accepted.selected_identity.as_ref().unwrap()),
+            )
+        };
+        let _active = prepare_continuation(
+            requests.later(expected_prefix),
+            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            limits(),
+        )
+        .unwrap();
+        let context = selection.hidden_context.unwrap();
+        arm_cleanup_pause(&LIFECYCLE_RETIREMENT_DROP_PAUSE);
+        let close_worker = std::thread::spawn(|| crate::seal_passphrase_context_close_begin());
+        wait_for_cleanup_pause(&LIFECYCLE_RETIREMENT_DROP_PAUSE);
+        assert!(prefix.upgrade().is_some());
+        assert!(identity.upgrade().is_some());
+        assert_eq!(
+            crate::seal_passphrase_context_close_commit(context),
+            SealNativeStatus::Pending
+        );
+        release_cleanup_pause(&LIFECYCLE_RETIREMENT_DROP_PAUSE);
+        let close = close_worker.join().unwrap();
+        assert_eq!(close.status, SealNativeStatus::Ok);
+        assert_eq!(
+            crate::seal_passphrase_context_close_commit(close.close),
+            SealNativeStatus::Ok
+        );
+        assert!(prefix.upgrade().is_none());
+        assert!(identity.upgrade().is_none());
+        let reopened = install_empty_hidden_selection();
+        assert_ne!(reopened.generation, selection.generation);
     }
 
     #[test]
     fn full_invalidation_after_ack_drains_the_whole_logical_prefix() {
         let _guard = crate::lock_process_owner_for_test();
-        let selection = install_base_selection();
+        let selection = install_empty_hidden_selection();
         let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
         let child = fixture.request.children()[0].request().clone();
         let future = SigningRequest::new(
@@ -3195,10 +3942,1051 @@ mod tests {
             acknowledge(response).unwrap(),
             RoundDeliveryState::ContinuationEligible
         );
+        let (prefix, identity) = {
+            let viewing = viewing_api::owner().lock().unwrap();
+            let accepted = viewing.accepted_round.as_ref().unwrap();
+            (
+                Arc::downgrade(&accepted.accepted),
+                Arc::downgrade(accepted.selected_identity.as_ref().unwrap()),
+            )
+        };
+        arm_cleanup_pause(&LIFECYCLE_RETIREMENT_DROP_PAUSE);
+        let invalidation = std::thread::spawn(|| crate::seal_viewing_invalidate());
+        wait_for_cleanup_pause(&LIFECYCLE_RETIREMENT_DROP_PAUSE);
+        assert!(prefix.upgrade().is_some());
+        assert!(identity.upgrade().is_some());
         assert_eq!(crate::seal_viewing_invalidate(), SealNativeStatus::Pending);
+        release_cleanup_pause(&LIFECYCLE_RETIREMENT_DROP_PAUSE);
+        assert_eq!(invalidation.join().unwrap(), SealNativeStatus::Pending);
         assert_eq!(crate::seal_viewing_invalidate(), SealNativeStatus::Ok);
         let viewing = viewing_api::owner().lock().unwrap();
         assert!(viewing.accepted_round.is_none());
         assert!(viewing.closing_round.is_none());
+        drop(viewing);
+        assert!(prefix.upgrade().is_none());
+        assert!(identity.upgrade().is_none());
+    }
+
+    #[test]
+    fn lifecycle_fault_preflight_preserves_base_and_hidden_selection() {
+        let _guard = crate::lock_process_owner_for_test();
+        let base = install_base_selection();
+        {
+            let mut viewing = viewing_api::owner().lock().unwrap();
+            assert_eq!(viewing.generation, base.generation);
+            viewing.round_worker_fault = true;
+        }
+        assert_eq!(crate::seal_viewing_invalidate(), SealNativeStatus::Internal);
+        {
+            let mut viewing = viewing_api::owner().lock().unwrap();
+            assert_eq!(viewing.generation, base.generation);
+            assert_eq!(
+                viewing_api::selected_origin(&viewing),
+                Some(viewing_api::SelectedOrigin::Base)
+            );
+            assert!(!viewing_api::selection_mutation_pending(&viewing));
+            assert!(viewing.closing_round.is_none());
+            viewing.round_worker_fault = false;
+        }
+        assert_eq!(crate::seal_viewing_invalidate(), SealNativeStatus::Ok);
+
+        let hidden = install_empty_hidden_selection();
+        {
+            let mut viewing = viewing_api::owner().lock().unwrap();
+            assert_eq!(viewing.generation, hidden.generation);
+            viewing.round_worker_fault = true;
+        }
+        assert_eq!(
+            crate::seal_passphrase_context_close_begin().status,
+            SealNativeStatus::Internal
+        );
+        {
+            let mut viewing = viewing_api::owner().lock().unwrap();
+            assert_eq!(viewing.generation, hidden.generation);
+            assert_eq!(
+                viewing_api::selected_origin(&viewing),
+                Some(viewing_api::SelectedOrigin::Passphrase)
+            );
+            assert!(!viewing_api::selection_mutation_pending(&viewing));
+            assert!(viewing.closing_round.is_none());
+            viewing.round_worker_fault = false;
+        }
+        let close = crate::seal_passphrase_context_close_begin();
+        assert_eq!(close.status, SealNativeStatus::Ok);
+        assert_eq!(
+            crate::seal_passphrase_context_close_commit(close.close),
+            SealNativeStatus::Ok
+        );
+    }
+
+    #[test]
+    fn full_invalidation_cannot_clear_a_marker_installed_after_payload_drop() {
+        let _guard = crate::lock_process_owner_for_test();
+        let _selection = install_base_selection();
+        arm_cleanup_pause(&RETIREMENT_FINAL_FENCE_PAUSE);
+        let cleanup = std::thread::spawn(|| crate::seal_viewing_invalidate());
+        wait_for_cleanup_pause(&RETIREMENT_FINAL_FENCE_PAUSE);
+        let replacement = ClosingRoundIdentity {
+            request_retire: [0x31; HANDLE_BYTES],
+            terminal_cancel: [0x32; HANDLE_BYTES],
+            generation: viewing_api::owner().lock().unwrap().generation,
+            operation_id: seal_protocol::logical_manifest::LogicalOperationId::new([0x33; 32]),
+            intent: ClosingIntent::Terminal,
+        };
+        {
+            let mut viewing = viewing_api::owner().lock().unwrap();
+            viewing.closing_round = Some(ClosingRoundMarker {
+                request_retire: replacement.request_retire,
+                terminal_cancel: replacement.terminal_cancel,
+                generation: replacement.generation,
+                operation_id: replacement.operation_id,
+                intent: replacement.intent,
+            });
+        }
+        release_cleanup_pause(&RETIREMENT_FINAL_FENCE_PAUSE);
+        assert_eq!(cleanup.join().unwrap(), SealNativeStatus::Pending);
+        assert_eq!(
+            closing_identity(&viewing_api::owner().lock().unwrap()),
+            Some(replacement)
+        );
+        assert_eq!(crate::seal_viewing_invalidate(), SealNativeStatus::Ok);
+        assert!(viewing_api::owner().lock().unwrap().closing_round.is_none());
+    }
+
+    #[test]
+    fn external_transparent_parent_cannot_be_deferred_to_a_later_round() {
+        let _guard = crate::lock_process_owner_for_test();
+        let _selection = install_base_selection();
+        assert_eq!(
+            prepare_round_zero(
+                linked_transparent_parent_split(),
+                SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+                limits(),
+            )
+            .err(),
+            Some(SealNativeStatus::BindingMismatch)
+        );
+        assert!(matches!(
+            crate::OWNER.get().unwrap().lock().unwrap().state,
+            SessionState::Idle
+        ));
+        let viewing = viewing_api::owner().lock().unwrap();
+        assert!(viewing.accepted_round.is_none());
+        assert!(viewing.closing_round.is_none());
+        assert_eq!(viewing.round_worker_claims, 0);
+    }
+
+    #[test]
+    fn independent_requests_complete_as_two_native_rounds() {
+        let _guard = crate::lock_process_owner_for_test();
+        let selection = install_base_selection();
+        let requests = independent_two_round_requests();
+        let first = prepare_round_zero(
+            requests.round_zero.clone(),
+            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            limits(),
+        )
+        .unwrap();
+        let first_review = review(first.review()).unwrap();
+        let first_binding = first_review.review_binding();
+        drop(first_review);
+        let first_response = finish(
+            approve(first.review(), first_binding).unwrap(),
+            selection.payload.as_slice(),
+        )
+        .unwrap();
+        assert_eq!(
+            acknowledge(first_response).unwrap(),
+            RoundDeliveryState::ContinuationEligible
+        );
+        let expected_prefix = {
+            let viewing = viewing_api::owner().lock().unwrap();
+            let accepted = viewing.accepted_round.as_ref().unwrap();
+            assert_eq!(accepted.accepted.binding.request.round_index, 0);
+            AcceptedPrefixDigest::new(accepted.accepted.prefix.digest())
+        };
+        let second = prepare_continuation(
+            requests.later(expected_prefix),
+            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            limits(),
+        )
+        .unwrap();
+        assert_eq!(second.terminal_cancel(), first.terminal_cancel());
+        assert_ne!(second.review(), first.review());
+        assert_ne!(second.request_retire(), first.request_retire());
+        let second_review = review(second.review()).unwrap();
+        assert!(second_review.verified_intermediates().is_empty());
+        let second_binding = second_review.review_binding();
+        drop(second_review);
+        let second_response = finish(
+            approve(second.review(), second_binding).unwrap(),
+            selection.payload.as_slice(),
+        )
+        .unwrap();
+        {
+            let session = crate::OWNER.get().unwrap().lock().unwrap();
+            let SessionState::Round(round) = &session.state else {
+                panic!("round owner")
+            };
+            let RoundSession::Responded(responded) = round.as_ref() else {
+                panic!("responded phase")
+            };
+            let [child] = responded.value.response.response.response().children() else {
+                panic!("one second-round child")
+            };
+            assert_eq!(child.global_ordinal(), 1);
+        }
+        assert_eq!(
+            acknowledge(second_response).unwrap(),
+            RoundDeliveryState::Completed
+        );
+        assert!(
+            viewing_api::owner()
+                .lock()
+                .unwrap()
+                .accepted_round
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn three_distinct_independent_requests_advance_through_two_continuations() {
+        let _guard = crate::lock_process_owner_for_test();
+        let selection = install_base_selection();
+        let requests = independent_three_round_requests();
+        let mut next = Some(requests.round_zero.clone());
+        for round_index in 0_u32..3 {
+            let request = next.take().expect("each round installs its successor");
+            let begun = if round_index == 0 {
+                prepare_round_zero(
+                    request,
+                    SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+                    limits(),
+                )
+            } else {
+                prepare_continuation(
+                    request,
+                    SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+                    limits(),
+                )
+            }
+            .unwrap();
+            let snapshot = review(begun.review()).unwrap();
+            let binding = snapshot.review_binding();
+            drop(snapshot);
+            let response = finish(
+                approve(begun.review(), binding).unwrap(),
+                selection.payload.as_slice(),
+            )
+            .unwrap();
+            let delivery = acknowledge(response).unwrap();
+            if round_index == 2 {
+                assert_eq!(delivery, RoundDeliveryState::Completed);
+                assert!(
+                    viewing_api::owner()
+                        .lock()
+                        .unwrap()
+                        .accepted_round
+                        .is_none()
+                );
+            } else {
+                assert_eq!(delivery, RoundDeliveryState::ContinuationEligible);
+                let prefix = {
+                    let viewing = viewing_api::owner().lock().unwrap();
+                    let accepted = viewing.accepted_round.as_ref().unwrap();
+                    assert_eq!(accepted.accepted.binding.request.round_index, round_index);
+                    AcceptedPrefixDigest::new(accepted.accepted.prefix.digest())
+                };
+                next = Some(requests.later(round_index + 1, prefix));
+            }
+        }
+    }
+
+    #[test]
+    fn nfkd_hidden_selection_completes_distinct_independent_rounds() {
+        let _guard = crate::lock_process_owner_for_test();
+        let selection = install_nfkd_hidden_selection();
+        let requests = nfkd_hidden_two_round_requests(&selection);
+        let first = prepare_round_zero(
+            requests.round_zero.clone(),
+            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            limits(),
+        )
+        .unwrap();
+        let first_review = review(first.review()).unwrap();
+        let first_binding = first_review.review_binding();
+        drop(first_review);
+        let first_response = finish(
+            approve(first.review(), first_binding).unwrap(),
+            selection.payload.as_slice(),
+        )
+        .unwrap();
+        assert_eq!(
+            acknowledge(first_response).unwrap(),
+            RoundDeliveryState::ContinuationEligible
+        );
+        let expected_prefix = {
+            let viewing = viewing_api::owner().lock().unwrap();
+            let accepted = viewing.accepted_round.as_ref().unwrap();
+            assert_eq!(accepted.origin, viewing_api::SelectedOrigin::Passphrase);
+            assert_eq!(accepted.generation, selection.generation);
+            AcceptedPrefixDigest::new(accepted.accepted.prefix.digest())
+        };
+        let second = prepare_continuation(
+            requests.later(expected_prefix),
+            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            limits(),
+        )
+        .unwrap();
+        assert_eq!(second.terminal_cancel(), first.terminal_cancel());
+        let second_review = review(second.review()).unwrap();
+        let second_binding = second_review.review_binding();
+        drop(second_review);
+        let second_response = finish(
+            approve(second.review(), second_binding).unwrap(),
+            selection.payload.as_slice(),
+        )
+        .unwrap();
+        assert_eq!(
+            acknowledge(second_response).unwrap(),
+            RoundDeliveryState::Completed
+        );
+        assert!(
+            viewing_api::owner()
+                .lock()
+                .unwrap()
+                .accepted_round
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn continuation_request_loss_preserves_the_exact_eligible_prefix() {
+        let _guard = crate::lock_process_owner_for_test();
+        let selection = install_base_selection();
+        let requests = independent_two_round_requests();
+        let first = prepare_round_zero(
+            requests.round_zero.clone(),
+            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            limits(),
+        )
+        .unwrap();
+        let first_review = review(first.review()).unwrap();
+        let first_binding = first_review.review_binding();
+        drop(first_review);
+        let first_response = finish(
+            approve(first.review(), first_binding).unwrap(),
+            selection.payload.as_slice(),
+        )
+        .unwrap();
+        assert_eq!(
+            acknowledge(first_response).unwrap(),
+            RoundDeliveryState::ContinuationEligible
+        );
+        let (expected_prefix, accepted_weak, identity_weak) = {
+            let viewing = viewing_api::owner().lock().unwrap();
+            let accepted = viewing.accepted_round.as_ref().unwrap();
+            (
+                AcceptedPrefixDigest::new(accepted.accepted.prefix.digest()),
+                Arc::downgrade(&accepted.accepted),
+                Arc::downgrade(accepted.selected_identity.as_ref().unwrap()),
+            )
+        };
+        let wrong_prefix = AcceptedPrefixDigest::new([0xa5; 32]);
+        assert_eq!(
+            prepare_continuation(
+                requests.later(wrong_prefix),
+                SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+                limits(),
+            )
+            .err(),
+            Some(SealNativeStatus::BindingMismatch)
+        );
+        assert_eq!(
+            prepare_continuation(
+                requests.later_at(2, expected_prefix),
+                SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+                limits(),
+            )
+            .err(),
+            Some(SealNativeStatus::BindingMismatch)
+        );
+        let mut altered_pczt = requests.second.pczt().to_vec();
+        *altered_pczt.last_mut().unwrap() ^= 1;
+        let altered = SigningRequest::new(
+            requests.second.request_id,
+            requests.second.network,
+            requests.second.account_commitment,
+            altered_pczt,
+        )
+        .unwrap();
+        assert_eq!(
+            prepare_continuation(
+                requests.later_with_request(expected_prefix, altered),
+                SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+                limits(),
+            )
+            .err(),
+            Some(SealNativeStatus::BindingMismatch)
+        );
+        {
+            let viewing = viewing_api::owner().lock().unwrap();
+            let accepted = viewing.accepted_round.as_ref().unwrap();
+            assert_eq!(accepted.delivery, RoundDeliveryState::ContinuationEligible);
+            assert!(Arc::ptr_eq(
+                &accepted.accepted,
+                &accepted_weak.upgrade().unwrap()
+            ));
+            assert!(Arc::ptr_eq(
+                accepted.selected_identity.as_ref().unwrap(),
+                &identity_weak.upgrade().unwrap()
+            ));
+            assert!(viewing.closing_round.is_none());
+        }
+        let second_request = requests.later(expected_prefix);
+        let second = prepare_continuation(
+            second_request.clone(),
+            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            limits(),
+        )
+        .unwrap();
+        assert_eq!(conceal_request(second.request_retire()), Ok(()));
+        {
+            let viewing = viewing_api::owner().lock().unwrap();
+            let accepted = viewing.accepted_round.as_ref().unwrap();
+            assert_eq!(accepted.delivery, RoundDeliveryState::ContinuationEligible);
+            assert!(Arc::ptr_eq(
+                &accepted.accepted,
+                &accepted_weak.upgrade().unwrap()
+            ));
+            assert!(Arc::ptr_eq(
+                accepted.selected_identity.as_ref().unwrap(),
+                &identity_weak.upgrade().unwrap()
+            ));
+            assert!(viewing.closing_round.is_none());
+        }
+        let retry = prepare_continuation(
+            second_request,
+            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            limits(),
+        )
+        .unwrap();
+        assert_eq!(terminal_cancel(retry.terminal_cancel()), Ok(()));
+        assert!(
+            viewing_api::owner()
+                .lock()
+                .unwrap()
+                .accepted_round
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn published_successor_remains_counted_until_finish_releases_its_worker() {
+        let _guard = crate::lock_process_owner_for_test();
+        let selection = install_base_selection();
+        let requests = independent_two_round_requests();
+        let begun = prepare_round_zero(
+            requests.round_zero.clone(),
+            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            limits(),
+        )
+        .unwrap();
+        let review_snapshot = review(begun.review()).unwrap();
+        let binding = review_snapshot.review_binding();
+        drop(review_snapshot);
+        let lease = approve(begun.review(), binding).unwrap();
+        let payload = selection.payload.to_vec();
+        arm_cleanup_pause(&FINISH_PUBLICATION_PAUSE);
+        let worker = std::thread::spawn(move || finish(lease, &payload));
+        wait_for_cleanup_pause(&FINISH_PUBLICATION_PAUSE);
+
+        let prefix = {
+            let viewing = viewing_api::owner().lock().unwrap();
+            Arc::downgrade(&viewing.accepted_round.as_ref().unwrap().accepted)
+        };
+        assert!(prefix.upgrade().is_some());
+        assert_eq!(
+            terminal_cancel(begun.terminal_cancel()),
+            Err(SealNativeStatus::Pending)
+        );
+        assert!(prefix.upgrade().is_none());
+        release_cleanup_pause(&FINISH_PUBLICATION_PAUSE);
+        let _response = worker.join().unwrap().unwrap();
+        terminal_cancel(begun.terminal_cancel()).unwrap();
+    }
+
+    #[test]
+    fn successor_swap_counts_the_real_old_anchor_until_off_lock_drop() {
+        let _guard = crate::lock_process_owner_for_test();
+        let selection = install_base_selection();
+        let requests = independent_two_round_requests();
+        let first = prepare_round_zero(
+            requests.round_zero.clone(),
+            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            limits(),
+        )
+        .unwrap();
+        let review_snapshot = review(first.review()).unwrap();
+        let binding = review_snapshot.review_binding();
+        drop(review_snapshot);
+        let first_response = finish(
+            approve(first.review(), binding).unwrap(),
+            selection.payload.as_slice(),
+        )
+        .unwrap();
+        assert_eq!(
+            acknowledge(first_response).unwrap(),
+            RoundDeliveryState::ContinuationEligible
+        );
+        let (expected_prefix, old_prefix, selected_identity) = {
+            let viewing = viewing_api::owner().lock().unwrap();
+            let accepted = viewing.accepted_round.as_ref().unwrap();
+            (
+                AcceptedPrefixDigest::new(accepted.accepted.prefix.digest()),
+                Arc::downgrade(&accepted.accepted),
+                Arc::downgrade(accepted.selected_identity.as_ref().unwrap()),
+            )
+        };
+        let second = prepare_continuation(
+            requests.later(expected_prefix),
+            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            limits(),
+        )
+        .unwrap();
+        let review_snapshot = review(second.review()).unwrap();
+        let binding = review_snapshot.review_binding();
+        drop(review_snapshot);
+        let lease = approve(second.review(), binding).unwrap();
+        let payload = selection.payload.to_vec();
+        arm_cleanup_pause(&PUBLICATION_RETIREMENT_DROP_PAUSE);
+        let worker = std::thread::spawn(move || finish(lease, &payload));
+        wait_for_cleanup_pause(&PUBLICATION_RETIREMENT_DROP_PAUSE);
+
+        assert!(old_prefix.upgrade().is_some());
+        assert!(selected_identity.upgrade().is_some());
+        assert_eq!(crate::seal_viewing_invalidate(), SealNativeStatus::Pending);
+        assert!(old_prefix.upgrade().is_some());
+        release_cleanup_pause(&PUBLICATION_RETIREMENT_DROP_PAUSE);
+        let _response = worker.join().unwrap().unwrap();
+        assert!(old_prefix.upgrade().is_none());
+        assert_eq!(crate::seal_viewing_invalidate(), SealNativeStatus::Ok);
+        assert!(selected_identity.upgrade().is_none());
+    }
+
+    #[test]
+    fn stale_request_loss_finalizer_cannot_clear_zero_count_terminal_escalation() {
+        let _guard = crate::lock_process_owner_for_test();
+        let selection = install_base_selection();
+        let requests = independent_two_round_requests();
+        let begun = prepare_round_zero(
+            requests.round_zero,
+            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            limits(),
+        )
+        .unwrap();
+        let review_snapshot = review(begun.review()).unwrap();
+        let binding = review_snapshot.review_binding();
+        drop(review_snapshot);
+        let _response = finish(
+            approve(begun.review(), binding).unwrap(),
+            selection.payload.as_slice(),
+        )
+        .unwrap();
+
+        arm_cleanup_pause(&RETIREMENT_FINAL_FENCE_PAUSE);
+        let request_token = begun.request_retire();
+        let stale = std::thread::spawn(move || conceal_request(request_token));
+        wait_for_cleanup_pause(&RETIREMENT_FINAL_FENCE_PAUSE);
+        assert_eq!(viewing_api::owner().lock().unwrap().round_worker_claims, 0);
+
+        arm_cleanup_pause(&RETIREMENT_DROP_PAUSE);
+        let terminal_token = begun.terminal_cancel();
+        let terminal = std::thread::spawn(move || terminal_cancel(terminal_token));
+        wait_for_cleanup_pause(&RETIREMENT_DROP_PAUSE);
+        assert_eq!(
+            closing_identity(&viewing_api::owner().lock().unwrap())
+                .unwrap()
+                .intent,
+            ClosingIntent::Terminal
+        );
+        release_cleanup_pause(&RETIREMENT_FINAL_FENCE_PAUSE);
+        assert_eq!(stale.join().unwrap(), Err(SealNativeStatus::Pending));
+        release_cleanup_pause(&RETIREMENT_DROP_PAUSE);
+        terminal.join().unwrap().unwrap();
+    }
+
+    #[test]
+    fn failed_continuation_guard_preserves_prior_and_cannot_clear_escalation() {
+        let _guard = crate::lock_process_owner_for_test();
+        let selection = install_base_selection();
+        let requests = independent_two_round_requests();
+        let first = prepare_round_zero(
+            requests.round_zero.clone(),
+            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            limits(),
+        )
+        .unwrap();
+        let snapshot = review(first.review()).unwrap();
+        let binding = snapshot.review_binding();
+        drop(snapshot);
+        let response = finish(
+            approve(first.review(), binding).unwrap(),
+            selection.payload.as_slice(),
+        )
+        .unwrap();
+        assert_eq!(
+            acknowledge(response).unwrap(),
+            RoundDeliveryState::ContinuationEligible
+        );
+        let (expected_prefix, prior, identity) = {
+            let viewing = viewing_api::owner().lock().unwrap();
+            let accepted = viewing.accepted_round.as_ref().unwrap();
+            (
+                AcceptedPrefixDigest::new(accepted.accepted.prefix.digest()),
+                Arc::downgrade(&accepted.accepted),
+                Arc::downgrade(accepted.selected_identity.as_ref().unwrap()),
+            )
+        };
+        let second = prepare_continuation(
+            requests.later(expected_prefix),
+            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            limits(),
+        )
+        .unwrap();
+        let snapshot = review(second.review()).unwrap();
+        let binding = snapshot.review_binding();
+        drop(snapshot);
+        let lease = approve(second.review(), binding).unwrap();
+        arm_cleanup_pause(&EXACT_GUARD_FINAL_FENCE_PAUSE);
+        let failed = std::thread::spawn(move || finish(lease, &[]));
+        wait_for_cleanup_pause(&EXACT_GUARD_FINAL_FENCE_PAUSE);
+        {
+            let viewing = viewing_api::owner().lock().unwrap();
+            let accepted = viewing.accepted_round.as_ref().unwrap();
+            assert_eq!(accepted.delivery, RoundDeliveryState::ContinuationEligible);
+            assert!(Arc::ptr_eq(&accepted.accepted, &prior.upgrade().unwrap()));
+            assert!(Arc::ptr_eq(
+                accepted.selected_identity.as_ref().unwrap(),
+                &identity.upgrade().unwrap()
+            ));
+            assert_eq!(
+                viewing.closing_round.as_ref().unwrap().intent,
+                ClosingIntent::RequestLoss
+            );
+        }
+        arm_cleanup_pause(&RETIREMENT_DROP_PAUSE);
+        let token = second.terminal_cancel();
+        let terminal = std::thread::spawn(move || terminal_cancel(token));
+        wait_for_cleanup_pause(&RETIREMENT_DROP_PAUSE);
+        release_cleanup_pause(&EXACT_GUARD_FINAL_FENCE_PAUSE);
+        assert_eq!(failed.join().unwrap(), Err(SealNativeStatus::InvalidInput));
+        assert_eq!(
+            closing_identity(&viewing_api::owner().lock().unwrap())
+                .unwrap()
+                .intent,
+            ClosingIntent::Terminal
+        );
+        release_cleanup_pause(&RETIREMENT_DROP_PAUSE);
+        terminal.join().unwrap().unwrap();
+        assert!(prior.upgrade().is_none());
+        assert!(identity.upgrade().is_some());
+    }
+
+    #[test]
+    fn cleanup_preflight_failures_leave_exact_owner_and_intent_unchanged() {
+        let _guard = crate::lock_process_owner_for_test();
+        let _selection = install_base_selection();
+        let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
+        let begun = prepare_round_zero(
+            fixture.request,
+            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            limits(),
+        )
+        .unwrap();
+        {
+            let mut viewing = viewing_api::owner().lock().unwrap();
+            viewing.round_worker_fault = true;
+        }
+        assert_eq!(
+            conceal_request(begun.request_retire()),
+            Err(SealNativeStatus::Internal)
+        );
+        assert_eq!(
+            terminal_cancel(begun.terminal_cancel()),
+            Err(SealNativeStatus::Internal)
+        );
+        {
+            let mut viewing = viewing_api::owner().lock().unwrap();
+            assert!(viewing.closing_round.is_none());
+            assert!(matches!(
+                OWNER.get().unwrap().lock().unwrap().state,
+                SessionState::Round(_)
+            ));
+            viewing.round_worker_fault = false;
+            viewing.round_worker_claims = usize::MAX;
+        }
+        assert_eq!(
+            conceal_request(begun.request_retire()),
+            Err(SealNativeStatus::ResourceLimit)
+        );
+        assert_eq!(
+            terminal_cancel(begun.terminal_cancel()),
+            Err(SealNativeStatus::ResourceLimit)
+        );
+        {
+            let mut viewing = viewing_api::owner().lock().unwrap();
+            assert!(viewing.closing_round.is_none());
+            assert!(matches!(
+                OWNER.get().unwrap().lock().unwrap().state,
+                SessionState::Round(_)
+            ));
+            viewing.round_worker_claims = 0;
+        }
+
+        let detached = {
+            let mut viewing = viewing_api::owner().lock().unwrap();
+            let mut session = OWNER.get().unwrap().lock().unwrap();
+            retire_for_request_loss(&mut viewing, &mut session)
+                .unwrap()
+                .unwrap()
+        };
+        drop(detached);
+        {
+            let mut viewing = viewing_api::owner().lock().unwrap();
+            assert_eq!(
+                viewing.closing_round.as_ref().unwrap().intent,
+                ClosingIntent::RequestLoss
+            );
+            viewing.round_worker_fault = true;
+        }
+        assert_eq!(
+            terminal_cancel(begun.terminal_cancel()),
+            Err(SealNativeStatus::Internal)
+        );
+        {
+            let mut viewing = viewing_api::owner().lock().unwrap();
+            assert_eq!(
+                viewing.closing_round.as_ref().unwrap().intent,
+                ClosingIntent::RequestLoss
+            );
+            viewing.round_worker_fault = false;
+        }
+        terminal_cancel(begun.terminal_cancel()).unwrap();
+    }
+
+    #[test]
+    fn continuation_escalation_and_lifecycle_preflights_preserve_real_prior() {
+        for lifecycle in [false, true] {
+            let _guard = crate::lock_process_owner_for_test();
+            let selection = install_base_selection();
+            let requests = independent_two_round_requests();
+            let (first, prefix, prior, identity) = publish_eligible_prior(&selection, &requests);
+            let second = prepare_continuation(
+                requests.later(prefix),
+                SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+                limits(),
+            )
+            .unwrap();
+            if lifecycle {
+                for capacity in [false, true] {
+                    {
+                        let mut viewing = viewing_api::owner().lock().unwrap();
+                        if capacity {
+                            viewing.round_worker_claims = usize::MAX;
+                        } else {
+                            viewing.round_worker_fault = true;
+                        }
+                    }
+                    assert_eq!(
+                        crate::seal_viewing_invalidate(),
+                        if capacity {
+                            SealNativeStatus::ResourceLimit
+                        } else {
+                            SealNativeStatus::Internal
+                        }
+                    );
+                    {
+                        let mut viewing = viewing_api::owner().lock().unwrap();
+                        let accepted = viewing.accepted_round.as_ref().unwrap();
+                        assert!(Arc::ptr_eq(&accepted.accepted, &prior.upgrade().unwrap()));
+                        assert!(Arc::ptr_eq(
+                            accepted.selected_identity.as_ref().unwrap(),
+                            &identity.upgrade().unwrap()
+                        ));
+                        assert!(viewing.closing_round.is_none());
+                        assert!(matches!(
+                            OWNER.get().unwrap().lock().unwrap().state,
+                            SessionState::Round(_)
+                        ));
+                        viewing.round_worker_fault = false;
+                        viewing.round_worker_claims = 0;
+                    }
+                }
+                terminal_cancel(second.terminal_cancel()).unwrap();
+                continue;
+            }
+
+            let retirement = {
+                let mut viewing = viewing_api::owner().lock().unwrap();
+                let mut session = OWNER.get().unwrap().lock().unwrap();
+                retire_for_request_loss(&mut viewing, &mut session)
+                    .unwrap()
+                    .unwrap()
+            };
+            drop(retirement);
+            let expected = closing_identity(&viewing_api::owner().lock().unwrap()).unwrap();
+            assert_eq!(expected.intent, ClosingIntent::RequestLoss);
+            for capacity in [false, true] {
+                {
+                    let mut viewing = viewing_api::owner().lock().unwrap();
+                    if capacity {
+                        viewing.round_worker_claims = usize::MAX;
+                    } else {
+                        viewing.round_worker_fault = true;
+                    }
+                }
+                assert_eq!(
+                    terminal_cancel(first.terminal_cancel()),
+                    Err(if capacity {
+                        SealNativeStatus::ResourceLimit
+                    } else {
+                        SealNativeStatus::Internal
+                    })
+                );
+                {
+                    let mut viewing = viewing_api::owner().lock().unwrap();
+                    let accepted = viewing.accepted_round.as_ref().unwrap();
+                    assert!(Arc::ptr_eq(&accepted.accepted, &prior.upgrade().unwrap()));
+                    assert!(Arc::ptr_eq(
+                        accepted.selected_identity.as_ref().unwrap(),
+                        &identity.upgrade().unwrap()
+                    ));
+                    assert_eq!(closing_identity(&viewing).unwrap(), expected);
+                    viewing.round_worker_fault = false;
+                    viewing.round_worker_claims = 0;
+                }
+            }
+            terminal_cancel(first.terminal_cancel()).unwrap();
+        }
+    }
+
+    #[test]
+    fn publication_preflight_faults_leave_the_signing_owner_unpublished() {
+        for fault in [true, false] {
+            let _guard = crate::lock_process_owner_for_test();
+            let selection = install_base_selection();
+            let requests = independent_two_round_requests();
+            let begun = prepare_round_zero(
+                requests.round_zero,
+                SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+                limits(),
+            )
+            .unwrap();
+            let snapshot = review(begun.review()).unwrap();
+            let binding = snapshot.review_binding();
+            drop(snapshot);
+            let lease = approve(begun.review(), binding).unwrap();
+            let payload = selection.payload.to_vec();
+            arm_signing_pause();
+            let worker = std::thread::spawn(move || finish(lease, &payload));
+            wait_for_signing_pause();
+            {
+                let mut viewing = viewing_api::owner().lock().unwrap();
+                if fault {
+                    viewing.round_worker_fault = true;
+                } else {
+                    viewing.round_worker_claims = usize::MAX;
+                }
+            }
+            release_signing_pause();
+            assert_eq!(
+                worker.join().unwrap().err(),
+                Some(if fault {
+                    SealNativeStatus::Internal
+                } else {
+                    SealNativeStatus::ResourceLimit
+                })
+            );
+            {
+                let mut viewing = viewing_api::owner().lock().unwrap();
+                assert!(viewing.accepted_round.is_none());
+                assert!(viewing.closing_round.is_none());
+                assert!(matches!(
+                    OWNER.get().unwrap().lock().unwrap().state,
+                    SessionState::Round(ref round)
+                        if matches!(round.as_ref(), RoundSession::Active(ActiveRoundSession {
+                            phase: ActiveRoundPhase::Signing(_),
+                            ..
+                        }))
+                ));
+                viewing.round_worker_fault = false;
+                viewing.round_worker_claims = 0;
+            }
+            conceal_request(begun.request_retire()).unwrap();
+        }
+    }
+
+    #[test]
+    fn continuation_phase_fences_reject_stale_native_authority() {
+        {
+            let _guard = crate::lock_process_owner_for_test();
+            let selection = install_base_selection();
+            let requests = independent_two_round_requests();
+            let (first, prefix, prior, identity) = publish_eligible_prior(&selection, &requests);
+            arm_cleanup_pause(&PREPARE_FINAL_FENCE_PAUSE);
+            let request = requests.later(prefix);
+            let worker = std::thread::spawn(move || {
+                prepare_continuation(
+                    request,
+                    SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+                    limits(),
+                )
+            });
+            wait_for_cleanup_pause(&PREPARE_FINAL_FENCE_PAUSE);
+            let (original_wrapper, replacement_wrapper) = {
+                let mut viewing = viewing_api::owner().lock().unwrap();
+                let accepted = viewing.accepted_round.as_mut().unwrap();
+                let original = Arc::downgrade(&accepted.accepted);
+                let replacement = Arc::new(AcceptedLogicalPrefix {
+                    prefix: Arc::clone(&accepted.accepted.prefix),
+                    binding: accepted.accepted.binding,
+                });
+                assert_eq!(
+                    replacement.prefix.digest(),
+                    accepted.accepted.prefix.digest()
+                );
+                let replacement_weak = Arc::downgrade(&replacement);
+                accepted.accepted = replacement;
+                (original, replacement_weak)
+            };
+            release_cleanup_pause(&PREPARE_FINAL_FENCE_PAUSE);
+            assert_eq!(
+                worker.join().unwrap().err(),
+                Some(SealNativeStatus::ViewingStale)
+            );
+            assert!(original_wrapper.upgrade().is_none());
+            assert!(replacement_wrapper.upgrade().is_some());
+            let viewing = viewing_api::owner().lock().unwrap();
+            let accepted = viewing.accepted_round.as_ref().unwrap();
+            assert_eq!(accepted.delivery, RoundDeliveryState::ContinuationEligible);
+            assert!(Arc::ptr_eq(
+                &accepted.accepted,
+                &replacement_wrapper.upgrade().unwrap()
+            ));
+            drop(viewing);
+            assert!(prior.upgrade().is_none());
+            assert!(identity.upgrade().is_some());
+            terminal_cancel(first.terminal_cancel()).unwrap();
+            assert!(replacement_wrapper.upgrade().is_none());
+        }
+        {
+            let _guard = crate::lock_process_owner_for_test();
+            let selection = install_base_selection();
+            let requests = independent_two_round_requests();
+            let (first, prefix, prior, identity) = publish_eligible_prior(&selection, &requests);
+            let second = prepare_continuation(
+                requests.later(prefix),
+                SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+                limits(),
+            )
+            .unwrap();
+            let snapshot = review(second.review()).unwrap();
+            let binding = snapshot.review_binding();
+            drop(snapshot);
+            arm_cleanup_pause(&APPROVE_FINAL_FENCE_PAUSE);
+            let worker = std::thread::spawn(move || approve(second.review(), binding));
+            wait_for_cleanup_pause(&APPROVE_FINAL_FENCE_PAUSE);
+            {
+                let mut viewing = viewing_api::owner().lock().unwrap();
+                viewing.accepted_round.as_mut().unwrap().origin =
+                    viewing_api::SelectedOrigin::Passphrase;
+            }
+            release_cleanup_pause(&APPROVE_FINAL_FENCE_PAUSE);
+            assert_eq!(
+                worker.join().unwrap().err(),
+                Some(SealNativeStatus::ViewingStale)
+            );
+            viewing_api::owner()
+                .lock()
+                .unwrap()
+                .accepted_round
+                .as_mut()
+                .unwrap()
+                .origin = viewing_api::SelectedOrigin::Base;
+            assert!(prior.upgrade().is_some());
+            assert!(identity.upgrade().is_some());
+            terminal_cancel(first.terminal_cancel()).unwrap();
+        }
+        {
+            let _guard = crate::lock_process_owner_for_test();
+            let selection = install_base_selection();
+            let requests = independent_two_round_requests();
+            let (first, prefix, prior, identity) = publish_eligible_prior(&selection, &requests);
+            let second = prepare_continuation(
+                requests.later(prefix),
+                SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+                limits(),
+            )
+            .unwrap();
+            let selected = {
+                let mut viewing = viewing_api::owner().lock().unwrap();
+                viewing
+                    .accepted_round
+                    .as_mut()
+                    .unwrap()
+                    .selected_identity
+                    .take()
+            };
+            assert_eq!(
+                review(second.review()).err(),
+                Some(SealNativeStatus::ViewingStale)
+            );
+            viewing_api::owner()
+                .lock()
+                .unwrap()
+                .accepted_round
+                .as_mut()
+                .unwrap()
+                .selected_identity = selected;
+            assert!(prior.upgrade().is_some());
+            assert!(identity.upgrade().is_some());
+            terminal_cancel(first.terminal_cancel()).unwrap();
+        }
+        {
+            let _guard = crate::lock_process_owner_for_test();
+            let selection = install_base_selection();
+            let requests = independent_two_round_requests();
+            let (first, prefix, prior, identity) = publish_eligible_prior(&selection, &requests);
+            let second = prepare_continuation(
+                requests.later(prefix),
+                SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+                limits(),
+            )
+            .unwrap();
+            let snapshot = review(second.review()).unwrap();
+            let binding = snapshot.review_binding();
+            drop(snapshot);
+            let lease = approve(second.review(), binding).unwrap();
+            let payload = selection.payload.to_vec();
+            arm_signing_pause();
+            let worker = std::thread::spawn(move || finish(lease, &payload));
+            wait_for_signing_pause();
+            let generation = {
+                let mut viewing = viewing_api::owner().lock().unwrap();
+                let generation = viewing.generation;
+                viewing.generation = generation.wrapping_add(1);
+                generation
+            };
+            release_signing_pause();
+            assert_eq!(
+                worker.join().unwrap().err(),
+                Some(SealNativeStatus::ViewingStale)
+            );
+            viewing_api::owner().lock().unwrap().generation = generation;
+            assert!(prior.upgrade().is_some());
+            assert!(identity.upgrade().is_some());
+            terminal_cancel(first.terminal_cancel()).unwrap();
+        }
     }
 }
