@@ -203,6 +203,10 @@ class IOSPassphraseVerifierTests(unittest.TestCase):
         value = {
             "schema": "seal.ios-passphrase-signing-app-e2e.v1",
             "protectedReads": 5,
+            "passphraseNativeReviews": [
+                {"status": 0, "reviewJsonBytes": 2048, "bindingPresent": True},
+                {"status": 0, "reviewJsonBytes": 2048, "bindingPresent": True},
+            ],
             "passphraseReviewCheckpoints": [
                 {
                     "authenticationPresented": 3, "authenticationResolved": 3,
@@ -223,6 +227,13 @@ class IOSPassphraseVerifierTests(unittest.TestCase):
             },
         }
         MODULE["verify_hidden_signing_evidence"](value)
+        for field, replacement in (("status", 8), ("reviewJsonBytes", 0), ("bindingPresent", False)):
+            with self.subTest(native_field=field):
+                saved = value["passphraseNativeReviews"][0][field]
+                value["passphraseNativeReviews"][0][field] = replacement
+                with self.assertRaisesRegex(RuntimeError, "Hidden native review failed"):
+                    MODULE["verify_hidden_signing_evidence"](value)
+                value["passphraseNativeReviews"][0][field] = saved
         value["passphraseReviewCheckpoints"][1]["reviewProtectedReads"] = 1
         with self.assertRaisesRegex(RuntimeError, "accessed keys"):
             MODULE["verify_hidden_signing_evidence"](value)

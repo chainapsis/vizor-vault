@@ -304,6 +304,17 @@ def verify_hidden_signing_evidence(value):
         raise RuntimeError("Hidden signing did not use one fresh protected read")
     if value.get("protectedReads") != 5:
         raise RuntimeError("Hidden signing protected-read total changed")
+    native = value.get("passphraseNativeReviews")
+    if not isinstance(native, list) or len(native) != 2:
+        raise RuntimeError("Missing exact hidden native review results")
+    for result in native:
+        if not isinstance(result, dict) or set(result) != {
+                "status", "reviewJsonBytes", "bindingPresent"} \
+                or type(result["status"]) is not int or result["status"] != 0 \
+                or type(result["reviewJsonBytes"]) is not int \
+                or not 1 <= result["reviewJsonBytes"] <= 128 * 1024 \
+                or result["bindingPresent"] is not True:
+            raise RuntimeError("Hidden native review failed or returned an empty binding")
 
 
 def verify_hidden_roundtrip_receipt(value):

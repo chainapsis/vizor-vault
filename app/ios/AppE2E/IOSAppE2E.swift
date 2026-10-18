@@ -1583,6 +1583,7 @@ enum IOSAppE2E {
   private static var passphraseEvidence: [[String: Any]] = []
   private static var passphraseSigningReadBaselines: [Int] = []
   private static var passphraseSigningReviews: [[String: Any]] = []
+  private static var passphraseNativeReviews: [[String: Any]] = []
   private static var passphraseSigningAfterSign: [String: Any]?
   private static var passphraseObserversInstalled = false
   private static var sharedRouteViewingStatus: UInt32?
@@ -1713,6 +1714,7 @@ enum IOSAppE2E {
     passphraseEvidence = []
     passphraseSigningReadBaselines = []
     passphraseSigningReviews = []
+    passphraseNativeReviews = []
     passphraseSigningAfterSign = nil
     sharedRouteViewingStatus = nil
     sharedRouteBeforeSlide = nil
@@ -2429,6 +2431,20 @@ enum IOSAppE2E {
     }
   }
 
+  static func recordPassphraseNativeReview(_ result: SealSpendReviewResult) {
+    guard passphraseE2E else { return }
+    let status = result.status
+    let bytes = result.review_json.len
+    let hasBinding = withUnsafeBytes(of: result.binding.handle) { $0.contains { $0 != 0 } }
+    DispatchQueue.main.sync {
+      precondition(passphraseNativeReviews.count < 2)
+      passphraseNativeReviews.append([
+        "status": status, "reviewJsonBytes": bytes, "bindingPresent": hasBinding,
+      ])
+      writeEvidence()
+    }
+  }
+
   static func recordSigningResponse(_ response: UnsafeBufferPointer<UInt8>) {
     if IOSCurrentSharedPairingE2E.isEnabled {
       IOSCurrentSharedPairingE2E.recordCanonicalResponse(response)
@@ -2702,6 +2718,7 @@ enum IOSAppE2E {
       object["afterSign"] = ordinaryViewingAfterSign.map { $0 as Any } ?? NSNull()
     }
     if passphraseE2E {
+      object["passphraseNativeReviews"] = passphraseNativeReviews
       object["passphraseReviewCheckpoints"] = passphraseSigningReviews
       object["passphraseAfterSign"] = passphraseSigningAfterSign.map { $0 as Any } ?? NSNull()
     }
@@ -2762,6 +2779,7 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
   }
   func reviewSpend(_ handle: SealNativeToken) -> SealSpendReviewResult {
     let result = seal_vault_spend_review(handle)
+    IOSAppE2E.recordPassphraseNativeReview(result)
     IOSAppE2E.recordViewingRouteNativeCall(signing: false)
     IOSSigningFaultE2E.reviewed(result)
     IOSCurrentSharedPairingE2E.recordSpendReview(result)
