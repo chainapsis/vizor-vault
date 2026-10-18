@@ -652,7 +652,7 @@ class SharedSpendCoordinatorTest {
         val arbitrary = List(512) { 0xff }
 
         assertTrue(validateTransparentOperationReview(review(recipient("unified", "empty", empty))))
-        assertTrue(validateTransparentOperationReview(review(recipient("sapling", "text", text))))
+        assertFalse(validateTransparentOperationReview(review(recipient("sapling", "text", text))))
         assertTrue(validateTransparentOperationReview(review(recipient("unified", "arbitrary", arbitrary))))
         assertTrue(validateTransparentOperationReview(review(recipient("transparent", "none", null))))
         assertFalse(validateTransparentOperationReview(review(recipient("transparent", "empty", empty))))
@@ -662,6 +662,61 @@ class SharedSpendCoordinatorTest {
         assertFalse(validateTransparentOperationReview(review(
             recipient("unified", "empty", empty) + ("address" to ("u1" + "q".repeat(104))),
         )))
+    }
+
+    @Test fun sharedSpendReviewRejectsSaplingFactsAcrossSchemaTwoCollections() {
+        fun review(): MutableMap<String, Any?> = mutableMapOf(
+            "schema_version" to 2,
+            "network" to "testnet",
+            "transaction_version" to 5,
+            "consensus_branch_id" to 1,
+            "expiry_height" to 100,
+            "fee_zat" to 10_000,
+            "conventional_fee_zat" to 10_000,
+            "fee_overpay_zat" to 0,
+            "external_payment_zat" to 1,
+            "external_debit_zat" to 10_001,
+            "request_id" to "11".repeat(32),
+            "request_digest" to "22".repeat(32),
+            "review_hash" to "33".repeat(32),
+            "account_commitment" to "44".repeat(32),
+            "effect_hash" to "55".repeat(32),
+            "shielded_sighash" to "66".repeat(32),
+            "scope" to mapOf("kind" to "single"),
+            "inputs" to listOf(mapOf(
+                "pool" to "orchard", "action_index" to 0, "value_zat" to 1,
+                "nullifier" to "01".repeat(32), "randomized_key" to "02".repeat(32),
+                "authorization" to "required",
+            )),
+            "outputs" to listOf(mapOf(
+                "pool" to "orchard", "action_index" to 0, "role" to "external_payment",
+                "address_kind" to "unified", "receiver_kind" to "orchard", "address" to "utest1q",
+                "receiver_hex" to "01", "amount_zat" to 1, "memo_hex" to null, "memo_kind" to "none",
+            )),
+            "pool_balances" to listOf(mapOf("pool" to "orchard", "input_zat" to 1, "output_zat" to 1, "net_zat" to 0)),
+            "required_signatures" to listOf(mapOf("pool" to "orchard", "action_index" to 0)),
+            "action_counts" to listOf(mapOf("pool" to "orchard", "actions" to 1)),
+            "resource_usage" to mapOf("signer_pczt_bytes" to 1, "total_actions" to 1, "required_signatures" to 1, "review_cbor_bytes" to 1),
+        )
+        assertTrue(validateSharedSpendReview(review()))
+        for (field in listOf("inputs", "pool_balances", "required_signatures", "action_counts")) {
+            val changed = review()
+            @Suppress("UNCHECKED_CAST")
+            val item = ((changed[field] as List<Map<String, Any?>>).single()).toMutableMap()
+            item["pool"] = "sapling"
+            changed[field] = listOf(item)
+            assertFalse("accepted Sapling in $field", validateSharedSpendReview(changed))
+        }
+        for ((field, value) in listOf(
+            "pool" to "sapling", "address_kind" to "sapling", "receiver_kind" to "sapling",
+        )) {
+            val changed = review()
+            @Suppress("UNCHECKED_CAST")
+            val output = ((changed["outputs"] as List<Map<String, Any?>>).single()).toMutableMap()
+            output[field] = value
+            changed["outputs"] = listOf(output)
+            assertFalse("accepted Sapling $field", validateSharedSpendReview(changed))
+        }
     }
 
     @Test fun linkedTexReviewRequiresSelectedNetworkAndTexAddressPrefix() {

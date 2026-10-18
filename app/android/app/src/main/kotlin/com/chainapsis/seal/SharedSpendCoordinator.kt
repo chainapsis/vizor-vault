@@ -866,8 +866,6 @@ internal fun validateTransparentOperationReview(value: Map<String, Any?>): Boole
             "transparent" to "testnet" -> Regex("^(tm|t2)$base58{33}$").matches(text)
             "tex" to "mainnet" -> Regex("^tex1$bech32{38}$").matches(text)
             "tex" to "testnet" -> Regex("^textest1$bech32{38}$").matches(text)
-            "sapling" to "mainnet" -> Regex("^zs1$bech32{75}$").matches(text)
-            "sapling" to "testnet" -> Regex("^ztestsapling1$bech32{74}$").matches(text)
             "unified" to "mainnet" -> text.length in 106..512 && Regex("^u1$bech32+$").matches(text)
             "unified" to "testnet" -> text.length in 110..512 && Regex("^utest1$bech32+$").matches(text)
             else -> false
@@ -882,7 +880,7 @@ internal fun validateTransparentOperationReview(value: Map<String, Any?>): Boole
     if (recipient != null) {
         @Suppress("UNCHECKED_CAST") val item = recipient as? Map<String, Any?> ?: return false
         val kind = item["kind"] as? String ?: return false
-        if (item.keys != setOf("kind", "address", "memo_kind", "memo") || kind !in setOf("unified", "sapling", "transparent", "tex") ||
+        if (item.keys != setOf("kind", "address", "memo_kind", "memo") || kind !in setOf("unified", "transparent", "tex") ||
             !validAddress(kind, value["network"] as String, item["address"]) ||
             !validMemo(kind, item["memo_kind"], item["memo"])) return false
     }
@@ -983,7 +981,7 @@ internal fun validateLinkedTexReview(
         ).all { value[it].uint() }
 }
 
-private fun validateSharedSpendReview(value: Map<String, Any?>): Boolean {
+internal fun validateSharedSpendReview(value: Map<String, Any?>): Boolean {
     fun Map<String, Any?>.exact(vararg names: String) = keys == names.toSet()
     fun Any?.uint() = (this is Int && this >= 0) || (this is Long && this >= 0)
     fun Any?.hex(bytes: Int? = null): Boolean = this is String && length % 2 == 0 &&
@@ -1003,7 +1001,7 @@ private fun validateSharedSpendReview(value: Map<String, Any?>): Boolean {
     @Suppress("UNCHECKED_CAST")
     val scope = value["scope"] as? Map<String, Any?> ?: return false
     if (!scope.exact("kind") || scope["kind"] != "single") return false
-    val pools = setOf("transparent", "sapling", "orchard", "ironwood")
+    val pools = setOf("transparent", "orchard", "ironwood")
     val inputs = objects("inputs") ?: return false
     if (inputs.any { item -> !item.exact("pool", "action_index", "value_zat", "nullifier", "randomized_key", "authorization") ||
             item["pool"] !in pools || !item["action_index"].uint() || !item["value_zat"].uint() ||
@@ -1013,8 +1011,8 @@ private fun validateSharedSpendReview(value: Map<String, Any?>): Boolean {
     if (outputs.any { item -> !item.exact("pool", "action_index", "role", "address_kind", "receiver_kind", "address", "receiver_hex", "amount_zat", "memo_hex", "memo_kind") ||
             item["pool"] !in pools || !item["action_index"].uint() || !item["amount_zat"].uint() ||
             item["role"] !in setOf("external_payment", "owned_external_payment", "owned_internal") ||
-            item["address_kind"] !in setOf("unified", "sapling", "transparent", "tex") ||
-            item["receiver_kind"] !in setOf("transparent", "sapling", "orchard") ||
+            item["address_kind"] !in setOf("unified", "transparent", "tex") ||
+            item["receiver_kind"] !in setOf("transparent", "orchard") ||
             (item["address"] as? String).isNullOrEmpty() || (item["receiver_hex"] as? String).isNullOrEmpty() ||
             !item["receiver_hex"].hex() ||
             (item["memo_hex"] != null && !item["memo_hex"].hex()) ||

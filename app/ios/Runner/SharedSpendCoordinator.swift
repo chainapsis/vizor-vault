@@ -250,6 +250,7 @@ final class IOSSharedSpendReview {
           review["required_signatures"] is [[String: Any]],
           review["action_counts"] is [[String: Any]],
           review["resource_usage"] is [String: Any],
+          Self.validateSupportedReviewFacts(review),
           let expected = binding.dictionary(),
           review["request_id"] as? String == expected["requestId"],
           review["request_digest"] as? String == expected["requestDigest"],
@@ -430,7 +431,7 @@ final class IOSSharedSpendReview {
     else if let recipient = recipient as? [String: Any],
             Set(recipient.keys) == ["kind", "address", "memo_kind", "memo"],
             let kind = recipient["kind"] as? String,
-            ["unified", "sapling", "transparent", "tex"].contains(kind),
+            ["unified", "transparent", "tex"].contains(kind),
             let network = review["network"] as? String,
             validRecipientAddress(kind: kind, network: network, value: recipient["address"]),
             validRecipientMemo(kind: kind, kindValue: recipient["memo_kind"], value: recipient["memo"]) {
@@ -458,8 +459,6 @@ final class IOSSharedSpendReview {
     case ("transparent", "testnet"): pattern = "^(tm|t2)" + base58 + "{33}$"
     case ("tex", "mainnet"): pattern = "^tex1" + bech32 + "{38}$"
     case ("tex", "testnet"): pattern = "^textest1" + bech32 + "{38}$"
-    case ("sapling", "mainnet"): pattern = "^zs1" + bech32 + "{75}$"
-    case ("sapling", "testnet"): pattern = "^ztestsapling1" + bech32 + "{74}$"
     case ("unified", "mainnet"):
       guard (106...512).contains(address.utf8.count) else { return false }
       pattern = "^u1" + bech32 + "+$"
@@ -469,6 +468,25 @@ final class IOSSharedSpendReview {
     default: return false
     }
     return address.range(of: pattern, options: .regularExpression) != nil
+  }
+
+  private static func validateSupportedReviewFacts(_ review: [String: Any]) -> Bool {
+    let pools: Set<String> = ["transparent", "orchard", "ironwood"]
+    for field in ["inputs", "outputs", "pool_balances", "required_signatures", "action_counts"] {
+      guard let items = review[field] as? [[String: Any]],
+            items.allSatisfy({ item in
+              guard let pool = item["pool"] as? String else { return false }
+              return pools.contains(pool)
+            })
+      else { return false }
+    }
+    guard let outputs = review["outputs"] as? [[String: Any]] else { return false }
+    return outputs.allSatisfy { output in
+      let addressKind = output["address_kind"] as? String
+      let receiverKind = output["receiver_kind"] as? String
+      return (addressKind.map { ["unified", "transparent", "tex"].contains($0) } ?? true) &&
+        (receiverKind.map { ["transparent", "orchard"].contains($0) } ?? true)
+    }
   }
 
   private static func validRecipientMemo(kind: String, kindValue: Any?, value: Any?) -> Bool {

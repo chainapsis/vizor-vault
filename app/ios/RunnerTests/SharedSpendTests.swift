@@ -465,7 +465,7 @@ final class SharedSpendTests: XCTestCase {
     let arbitrary = [Int](repeating: 0xff, count: 512)
 
     XCTAssertNotNil(parsed(kind: "unified", memoKind: "empty", memo: empty))
-    XCTAssertNotNil(parsed(kind: "sapling", memoKind: "text", memo: text))
+    XCTAssertNil(parsed(kind: "sapling", memoKind: "text", memo: text))
     XCTAssertNotNil(parsed(kind: "unified", memoKind: "arbitrary", memo: arbitrary))
     XCTAssertNil(parsed(kind: "transparent", memoKind: "empty", memo: empty))
     XCTAssertNil(parsed(kind: "unified", memoKind: "none", memo: NSNull()))
@@ -484,6 +484,32 @@ final class SharedSpendTests: XCTestCase {
       ))
     }
     XCTAssertNil(wrongNetwork)
+  }
+
+  func testReviewParserRejectsSaplingFactsAcrossSchemaTwoCollections() {
+    for field in ["inputs", "outputs", "pool_balances", "required_signatures", "action_counts"] {
+      let owner = binding(seed: UInt8(field.count + 30))
+      let parsed = reviewBytes(owner) { $0[field] = [["pool": "sapling"]] }.withUnsafeBytes {
+        IOSSharedSpendReview(
+          bytes: UnsafeBufferPointer(start: $0.bindMemory(to: UInt8.self).baseAddress, count: $0.count),
+          binding: owner
+        )
+      }
+      XCTAssertNil(parsed, "accepted Sapling in \(field)")
+    }
+
+    for (field, value) in [("address_kind", "sapling"), ("receiver_kind", "sapling")] {
+      let owner = binding(seed: UInt8(field.count + 50))
+      let parsed = reviewBytes(owner) {
+        $0["outputs"] = [["pool": "orchard", field: value]]
+      }.withUnsafeBytes {
+        IOSSharedSpendReview(
+          bytes: UnsafeBufferPointer(start: $0.bindMemory(to: UInt8.self).baseAddress, count: $0.count),
+          binding: owner
+        )
+      }
+      XCTAssertNil(parsed, "accepted Sapling \(field)")
+    }
   }
 
   func testResponseParserRetainsOnlyBoundedIndividualMatrices() {
