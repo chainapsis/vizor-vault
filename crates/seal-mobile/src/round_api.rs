@@ -74,6 +74,10 @@ static PREPARE_REPLY_PAUSE: OnceLock<(Mutex<SigningPauseState>, std::sync::Condv
     OnceLock::new();
 
 #[cfg(test)]
+static ROUND_PROJECTION_PAUSE: OnceLock<(Mutex<SigningPauseState>, std::sync::Condvar)> =
+    OnceLock::new();
+
+#[cfg(test)]
 static APPROVE_FINAL_FENCE_PAUSE: OnceLock<(Mutex<SigningPauseState>, std::sync::Condvar)> =
     OnceLock::new();
 
@@ -154,6 +158,11 @@ fn pause_before_acknowledgement_fence_for_test() {
         state = wake.wait(state).unwrap();
     }
     *state = SigningPauseState::default();
+}
+
+#[cfg(test)]
+fn pause_before_round_projection_for_test() {
+    pause_cleanup_once_for_test(&ROUND_PROJECTION_PAUSE);
 }
 
 #[cfg(test)]
@@ -337,6 +346,14 @@ impl RoundReviewSnapshot {
         &self.data.as_ref().expect("live review snapshot").payload
     }
 
+    pub fn review_json(&self) -> &[u8] {
+        &self
+            .data
+            .as_ref()
+            .expect("live review snapshot")
+            .review_json
+    }
+
     pub fn review_binding(&self) -> SigningRoundReviewBinding {
         self.data.as_ref().expect("live review snapshot").binding
     }
@@ -378,6 +395,7 @@ impl Drop for RoundReviewSnapshot {
 
 struct RoundReviewData {
     payload: Zeroizing<Vec<u8>>,
+    review_json: Zeroizing<Vec<u8>>,
     binding: SigningRoundReviewBinding,
     fee_zat: u64,
     total_leaving_zat: u64,
@@ -1867,6 +1885,33 @@ fn complete_preparation(
     let payload = prepared
         .encode_member_review_payload()
         .map_err(map_projection)?;
+    let projected_prefix_digest = prepared.projected_prefix_digest();
+    let aggregate_review_hash = *prepared.review().binding().as_bytes();
+    #[cfg(test)]
+    pause_before_round_projection_for_test();
+    let review_json = spend_api::encode_round_review_json(
+        spend_api::RoundReviewProjectionFacts {
+            operation_id: request_identity.operation_id.as_bytes(),
+            manifest_digest: request_identity.manifest_digest.as_bytes(),
+            round_index: request_identity.round_index,
+            first_ordinal: request_identity.first_ordinal,
+            end_ordinal: request_identity.end_ordinal,
+            expected_prefix_digest: request_identity
+                .expected_prefix
+                .as_ref()
+                .map(AcceptedPrefixDigest::as_bytes),
+            projected_prefix_digest: &projected_prefix_digest,
+            final_round: prepared.final_round(),
+            review_binding: &aggregate_review_hash,
+            fee_zat: prepared.review().fee_zat(),
+            total_leaving_zat: prepared.review().total_leaving_zat(),
+            projected_response_canonical_bytes: projection.canonical_bytes(),
+            projected_response_fragment_count: projection.fragment_count(),
+            pools: prepared.review().pools(),
+            verified_intermediates: prepared.review().verified_intermediates(),
+        },
+        prepared.member_reviews_with_hashes(),
+    )?;
     let mut pools = Vec::new();
     pools
         .try_reserve_exact(prepared.review().pools().len())
@@ -1879,6 +1924,7 @@ fn complete_preparation(
     verified_intermediates.extend_from_slice(prepared.review().verified_intermediates());
     let review = Arc::new(RoundReviewData {
         payload,
+        review_json,
         binding: prepared.review().binding(),
         fee_zat: prepared.review().fee_zat(),
         total_leaving_zat: prepared.review().total_leaving_zat(),

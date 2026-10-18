@@ -706,6 +706,22 @@ impl PreparedSigningRound {
     ) -> impl ExactSizeIterator<Item = (u32, &crate::spend_v2::SpendReviewV2)> {
         self.state.member_reviews()
     }
+    pub fn member_reviews_with_hashes(
+        &self,
+    ) -> impl ExactSizeIterator<Item = (u32, &crate::spend_v2::SpendReviewV2, ReviewHash)> + '_
+    {
+        self.state
+            .members
+            .iter()
+            .zip(self.state.request.children())
+            .map(|(member, child)| {
+                (
+                    child.global_ordinal(),
+                    member.review(),
+                    *member.review_hash(),
+                )
+            })
+    }
     pub fn response_projection(
         &self,
         fragment_data_bytes: usize,

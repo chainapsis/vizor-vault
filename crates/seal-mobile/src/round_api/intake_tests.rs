@@ -926,3 +926,194 @@ fn mixed_request_fragments_fail_closed_without_review_publication() {
         Err(SealNativeStatus::InvalidHandle)
     ));
 }
+
+#[test]
+fn projection_schema3_freezes_exact_empty_transparent_member_before_publication() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (_selection, request, begun) = begin_base();
+    let round = complete_intake(begun.scan, &request);
+    let snapshot = review(round.review()).unwrap();
+    let projection: serde_json::Value = serde_json::from_slice(snapshot.review_json()).unwrap();
+    assert_eq!(projection["schema_version"], 1);
+    assert_eq!(projection["profile"], "signing_round_v1");
+    assert_eq!(projection["members"].as_array().unwrap().len(), 1);
+    assert_eq!(projection["members"][0]["global_ordinal"], 0);
+    assert_eq!(projection["members"][0]["review"]["schema_version"], 3);
+    assert_eq!(
+        projection["members"][0]["review"]["transparent_inputs"],
+        serde_json::json!([])
+    );
+    assert_eq!(
+        projection["review_binding"],
+        hex::encode(snapshot.review_binding().as_bytes())
+    );
+    assert!(
+        projection["projected_response_geometry"]["canonical_bytes"]
+            .as_u64()
+            .unwrap()
+            > 0
+    );
+    assert!(
+        projection["projected_response_geometry"]["fragment_count"]
+            .as_u64()
+            .unwrap()
+            > 0
+    );
+    drop(snapshot);
+    assert_eq!(conceal_request(round.request_retire()), Ok(()));
+}
+
+#[test]
+fn projection_schema3_owned_transparent_member_contains_all_validated_fields() {
+    let _guard = crate::lock_process_owner_for_test();
+    let selection = install_base_selection();
+    let request = retained_round_fixture(RetainedRoundCase::OrdinaryTransparentInput).request;
+    let begun = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let round = complete_intake(begun.scan, &request);
+    let snapshot = review(round.review()).unwrap();
+    let projection: serde_json::Value = serde_json::from_slice(snapshot.review_json()).unwrap();
+    let inputs = projection["members"][0]["review"]["transparent_inputs"]
+        .as_array()
+        .unwrap();
+    assert_eq!(inputs.len(), 1);
+    let input = inputs[0].as_object().unwrap();
+    assert_eq!(input.len(), 9);
+    for field in [
+        "action_index",
+        "prevout_txid",
+        "prevout_index",
+        "value_zat",
+        "pubkey",
+        "scope",
+        "child_index",
+        "sighash_type",
+        "sighash",
+    ] {
+        assert!(input.contains_key(field), "missing {field}");
+    }
+    assert_eq!(input["prevout_txid"].as_str().unwrap().len(), 64);
+    assert_eq!(input["pubkey"].as_str().unwrap().len(), 66);
+    assert_eq!(input["sighash"].as_str().unwrap().len(), 64);
+    let binding = snapshot.review_binding();
+    drop(snapshot);
+    let response = finish(
+        approve(round.review(), binding).unwrap(),
+        selection.payload.as_slice(),
+    )
+    .unwrap();
+    assert_eq!(acknowledge(response), Ok(RoundDeliveryState::Completed));
+}
+
+#[test]
+fn projection_snapshot_counts_borrowed_json_until_drop() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (_selection, request, begun) = begin_base();
+    let round = complete_intake(begun.scan, &request);
+    let snapshot = review(round.review()).unwrap();
+    assert!(!snapshot.review_json().is_empty());
+    assert_eq!(
+        conceal_request(round.request_retire()),
+        Err(SealNativeStatus::Pending)
+    );
+    drop(snapshot);
+    assert_eq!(conceal_request(round.request_retire()), Ok(()));
+}
+
+#[test]
+fn projection_failures_publish_no_review_and_drain_before_fresh_intake() {
+    let _guard = crate::lock_process_owner_for_test();
+    let _selection = install_base_selection();
+    let request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
+
+    for (fault, expected) in [
+        (
+            crate::spend_api::RoundProjectionTestFault::Reserve,
+            SealNativeStatus::ResourceLimit,
+        ),
+        (
+            crate::spend_api::RoundProjectionTestFault::Write,
+            SealNativeStatus::ResponseLimit,
+        ),
+    ] {
+        let begun =
+            scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+        feed(begun.scan, &request);
+        let hidden = camera_stopped(begun.scan).unwrap();
+        crate::spend_api::fail_next_round_projection(fault);
+        assert!(matches!(acknowledge_hidden(hidden), Err(status) if status == expected));
+        assert!(matches!(
+            scan_status(begun.scan),
+            Err(SealNativeStatus::InvalidHandle)
+        ));
+
+        let replacement =
+            scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+        assert_eq!(cancel_intake(replacement.scan), Ok(()));
+    }
+}
+
+#[test]
+fn projection_worker_cannot_publish_after_exact_cancel() {
+    let _guard = crate::lock_process_owner_for_test();
+    let _selection = install_base_selection();
+    let request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
+    let begun = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    feed(begun.scan, &request);
+    let hidden = camera_stopped(begun.scan).unwrap();
+
+    arm_pause(&ROUND_PROJECTION_PAUSE);
+    let worker = std::thread::spawn(move || acknowledge_hidden(hidden));
+    wait_for_pause(&ROUND_PROJECTION_PAUSE);
+    assert_eq!(cancel_intake(begun.scan), Err(SealNativeStatus::Pending));
+    release_pause(&ROUND_PROJECTION_PAUSE);
+    assert!(matches!(
+        worker.join().unwrap(),
+        Err(SealNativeStatus::ViewingStale)
+    ));
+    assert_eq!(cancel_intake(begun.scan), Ok(()));
+
+    let replacement =
+        scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    assert_eq!(cancel_intake(replacement.scan), Ok(()));
+}
+
+#[test]
+fn projection_worker_cannot_publish_after_deadline_retirement() {
+    let _guard = crate::lock_process_owner_for_test();
+    let _selection = install_base_selection();
+    let request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
+    let begun = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    feed(begun.scan, &request);
+    let hidden = camera_stopped(begun.scan).unwrap();
+
+    arm_pause(&ROUND_PROJECTION_PAUSE);
+    let worker = std::thread::spawn(move || acknowledge_hidden(hidden));
+    wait_for_pause(&ROUND_PROJECTION_PAUSE);
+    {
+        let mut owner = crate::OWNER.get().unwrap().lock().unwrap();
+        let SessionState::Round(round) = &mut owner.state else {
+            panic!("round owner expected")
+        };
+        let RoundSession::Active(active) = round.as_mut() else {
+            panic!("active round expected")
+        };
+        let ActiveRoundPhase::Preparing(preparing) = &mut active.phase else {
+            panic!("preparing phase expected")
+        };
+        preparing.deadline = Instant::now();
+    }
+    assert!(matches!(
+        scan_status(begun.scan),
+        Err(SealNativeStatus::Expired)
+    ));
+    release_pause(&ROUND_PROJECTION_PAUSE);
+    assert!(matches!(
+        worker.join().unwrap(),
+        Err(SealNativeStatus::ViewingStale)
+    ));
+    assert_eq!(cancel_intake(begun.scan), Ok(()));
+
+    let replacement =
+        scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    assert_eq!(cancel_intake(replacement.scan), Ok(()));
+}

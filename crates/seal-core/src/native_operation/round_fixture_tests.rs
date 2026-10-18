@@ -167,6 +167,14 @@ fn assert_complete_response(
         .zip(request.children())
         .map(|(member, child)| (child.global_ordinal(), *member.review_hash()))
         .collect::<Vec<_>>();
+    let accessor_reviews = prepared
+        .member_reviews_with_hashes()
+        .map(|(ordinal, review, hash)| {
+            assert_eq!(review.schema_version, 3);
+            (ordinal, hash)
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(accessor_reviews, child_reviews);
     let expected_locations = prepared
         .state
         .members

@@ -2,15 +2,21 @@
 
 use super::*;
 use seal_core::{
-    native_operation::{BeginError, NativeSpendOperation, SpendReviewBinding},
+    native_operation::{
+        BeginError, NativeSpendOperation, SigningRoundPoolReview, SigningRoundVerifiedIntermediate,
+        SpendReviewBinding,
+    },
     spend_v2::{
         ActionCountV2, AddressKindV2, InputAuthorizationV2, OutputRoleV2, PoolBalanceV2,
         PreflightedSpendV2, ReceiverKindV2, ReviewPoolV2, SignatureLocationV2, SpendMemoKindV2,
         SpendPolicyV2, SpendReviewV2, SpendScopeV2, ValidatedSpendV2, preflight_spend_v2,
     },
+    transparent_inputs::{ReviewedTransparentInput, TransparentInputScope},
 };
+use serde::{Serialize, Serializer, ser::SerializeSeq};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::io::{self, Write};
 
 const SCAN_TIMEOUT: Duration = Duration::from_secs(120);
 const REVIEW_TIMEOUT: Duration = Duration::from_secs(300);
@@ -18,6 +24,24 @@ const AUTH_TIMEOUT: Duration = Duration::from_secs(120);
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_REVIEW_JSON_BYTES: usize = 128 * 1024;
 const MAX_SPEND_RESPONSE_DISPLAY_INPUT: usize = seal_protocol::MAX_ENVELOPE_BYTES;
+
+#[cfg(test)]
+#[derive(Clone, Copy)]
+pub(super) enum RoundProjectionTestFault {
+    Reserve,
+    Write,
+}
+
+#[cfg(test)]
+thread_local! {
+    static ROUND_PROJECTION_TEST_FAULT: std::cell::Cell<Option<RoundProjectionTestFault>> =
+        const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+pub(super) fn fail_next_round_projection(fault: RoundProjectionTestFault) {
+    ROUND_PROJECTION_TEST_FAULT.set(Some(fault));
+}
 
 pub(super) struct SpendScanningSession {
     pub(super) handle: [u8; HANDLE_BYTES],
@@ -361,14 +385,14 @@ fn action_json(value: &ActionCountV2) -> Value {
     json!({"pool": pool(value.pool), "actions": value.actions})
 }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum JsonNetwork {
     Mainnet,
     Testnet,
 }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum JsonPool {
     Transparent,
@@ -377,14 +401,14 @@ enum JsonPool {
     Ironwood,
 }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum JsonAuthorization {
     Required,
     PreauthorizedDummy,
 }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum JsonOutputRole {
     ExternalPayment,
@@ -392,7 +416,7 @@ enum JsonOutputRole {
     OwnedInternal,
 }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum JsonAddressKind {
     Unified,
@@ -401,7 +425,7 @@ enum JsonAddressKind {
     Tex,
 }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum JsonReceiverKind {
     Transparent,
@@ -409,7 +433,7 @@ enum JsonReceiverKind {
     Orchard,
 }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum JsonMemoKind {
     None,
@@ -418,10 +442,60 @@ enum JsonMemoKind {
     Arbitrary,
 }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum JsonScopeKind {
     Single,
+}
+
+fn json_pool_name(value: JsonPool) -> &'static str {
+    match value {
+        JsonPool::Transparent => "transparent",
+        JsonPool::Sapling => "sapling",
+        JsonPool::Orchard => "orchard",
+        JsonPool::Ironwood => "ironwood",
+    }
+}
+
+fn json_authorization_name(value: JsonAuthorization) -> &'static str {
+    match value {
+        JsonAuthorization::Required => "required",
+        JsonAuthorization::PreauthorizedDummy => "preauthorized_dummy",
+    }
+}
+
+fn json_output_role_name(value: JsonOutputRole) -> &'static str {
+    match value {
+        JsonOutputRole::ExternalPayment => "external_payment",
+        JsonOutputRole::OwnedExternalPayment => "owned_external_payment",
+        JsonOutputRole::OwnedInternal => "owned_internal",
+    }
+}
+
+fn json_address_kind_name(value: JsonAddressKind) -> &'static str {
+    match value {
+        JsonAddressKind::Unified => "unified",
+        JsonAddressKind::Sapling => "sapling",
+        JsonAddressKind::Transparent => "transparent",
+        JsonAddressKind::Tex => "tex",
+    }
+}
+
+fn json_receiver_kind_name(value: JsonReceiverKind) -> &'static str {
+    match value {
+        JsonReceiverKind::Transparent => "transparent",
+        JsonReceiverKind::Sapling => "sapling",
+        JsonReceiverKind::Orchard => "orchard",
+    }
+}
+
+fn json_memo_kind_name(value: JsonMemoKind) -> &'static str {
+    match value {
+        JsonMemoKind::None => "none",
+        JsonMemoKind::Empty => "empty",
+        JsonMemoKind::Text => "text",
+        JsonMemoKind::Arbitrary => "arbitrary",
+    }
 }
 
 #[derive(Deserialize)]
@@ -685,6 +759,1021 @@ fn encode_review_json(
     }
     strict_review_json(&bytes).map_err(|_| SealNativeStatus::Internal)?;
     Ok(bytes)
+}
+
+#[derive(Clone, Copy)]
+struct HexBytes<'a>(&'a [u8]);
+
+impl Serialize for HexBytes<'_> {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        let encoded_len = self
+            .0
+            .len()
+            .checked_mul(2)
+            .ok_or_else(|| serde::ser::Error::custom("hex length overflow"))?;
+        let mut encoded = [0u8; 1024];
+        let encoded = encoded
+            .get_mut(..encoded_len)
+            .ok_or_else(|| serde::ser::Error::custom("hex value exceeds review bound"))?;
+        hex::encode_to_slice(self.0, &mut *encoded).map_err(serde::ser::Error::custom)?;
+        let value = std::str::from_utf8(encoded).map_err(serde::ser::Error::custom)?;
+        serializer.serialize_str(value)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct OwnedHex32([u8; 32]);
+
+impl Serialize for OwnedHex32 {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        HexBytes(&self.0).serialize(serializer)
+    }
+}
+
+#[derive(Serialize)]
+struct RoundScopeJson {
+    kind: &'static str,
+}
+
+#[derive(Serialize)]
+struct RoundInputJson<'a> {
+    pool: &'static str,
+    action_index: u32,
+    value_zat: u64,
+    nullifier: HexBytes<'a>,
+    randomized_key: HexBytes<'a>,
+    authorization: &'static str,
+}
+
+struct RoundInputs<'a>(&'a [seal_core::spend_v2::SpendInputV2]);
+
+impl Serialize for RoundInputs<'_> {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        let mut sequence = serializer.serialize_seq(Some(self.0.len()))?;
+        for value in self.0 {
+            sequence.serialize_element(&RoundInputJson {
+                pool: pool(value.pool),
+                action_index: value.action_index,
+                value_zat: value.value_zat,
+                nullifier: HexBytes(&value.nullifier),
+                randomized_key: HexBytes(&value.randomized_key),
+                authorization: authorization(value.authorization),
+            })?;
+        }
+        sequence.end()
+    }
+}
+
+#[derive(Serialize)]
+struct RoundTransparentInputJson<'a> {
+    action_index: u32,
+    prevout_txid: HexBytes<'a>,
+    prevout_index: u32,
+    value_zat: u64,
+    pubkey: HexBytes<'a>,
+    scope: &'static str,
+    child_index: u32,
+    sighash_type: u8,
+    sighash: HexBytes<'a>,
+}
+
+fn transparent_scope(value: TransparentInputScope) -> &'static str {
+    match value {
+        TransparentInputScope::External => "external",
+        TransparentInputScope::Internal => "internal",
+        TransparentInputScope::Ephemeral => "ephemeral",
+    }
+}
+
+struct RoundTransparentInputs<'a>(&'a [ReviewedTransparentInput]);
+
+impl Serialize for RoundTransparentInputs<'_> {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        let mut sequence = serializer.serialize_seq(Some(self.0.len()))?;
+        for value in self.0 {
+            sequence.serialize_element(&RoundTransparentInputJson {
+                action_index: value.action_index,
+                prevout_txid: HexBytes(&value.prevout_txid),
+                prevout_index: value.prevout_index,
+                value_zat: value.value_zat,
+                pubkey: HexBytes(&value.pubkey),
+                scope: transparent_scope(value.scope),
+                child_index: value.child_index,
+                sighash_type: value.sighash_type,
+                sighash: HexBytes(&value.sighash),
+            })?;
+        }
+        sequence.end()
+    }
+}
+
+#[derive(Serialize)]
+struct RoundOutputJson<'a> {
+    pool: &'static str,
+    action_index: u32,
+    role: &'static str,
+    address_kind: &'static str,
+    receiver_kind: &'static str,
+    address: &'a str,
+    receiver_hex: HexBytes<'a>,
+    amount_zat: u64,
+    memo_hex: Option<HexBytes<'a>>,
+    memo_kind: &'static str,
+}
+
+struct RoundOutputs<'a>(&'a [seal_core::spend_v2::SpendOutputV2]);
+
+impl Serialize for RoundOutputs<'_> {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        let mut sequence = serializer.serialize_seq(Some(self.0.len()))?;
+        for value in self.0 {
+            sequence.serialize_element(&RoundOutputJson {
+                pool: pool(value.pool),
+                action_index: value.action_index,
+                role: output_role(value.role),
+                address_kind: address_kind(value.address_kind),
+                receiver_kind: receiver_kind(value.receiver_kind),
+                address: &value.address,
+                receiver_hex: HexBytes(&value.receiver),
+                amount_zat: value.amount_zat,
+                memo_hex: value.memo.as_deref().map(HexBytes),
+                memo_kind: memo_kind(value.memo_kind),
+            })?;
+        }
+        sequence.end()
+    }
+}
+
+#[derive(Serialize)]
+struct RoundPoolBalanceJson {
+    pool: &'static str,
+    input_zat: u64,
+    output_zat: u64,
+    net_zat: i128,
+}
+
+struct RoundPoolBalances<'a>(&'a [PoolBalanceV2]);
+
+impl Serialize for RoundPoolBalances<'_> {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        let mut sequence = serializer.serialize_seq(Some(self.0.len()))?;
+        for value in self.0 {
+            sequence.serialize_element(&RoundPoolBalanceJson {
+                pool: pool(value.pool),
+                input_zat: value.input_zat,
+                output_zat: value.output_zat,
+                net_zat: value.net_zat,
+            })?;
+        }
+        sequence.end()
+    }
+}
+
+#[derive(Serialize)]
+struct RoundSignatureJson {
+    pool: &'static str,
+    action_index: u32,
+}
+
+struct RoundSignatures<'a>(&'a [SignatureLocationV2]);
+
+impl Serialize for RoundSignatures<'_> {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        let mut sequence = serializer.serialize_seq(Some(self.0.len()))?;
+        for value in self.0 {
+            sequence.serialize_element(&RoundSignatureJson {
+                pool: pool(value.pool),
+                action_index: value.action_index,
+            })?;
+        }
+        sequence.end()
+    }
+}
+
+#[derive(Serialize)]
+struct RoundActionCountJson {
+    pool: &'static str,
+    actions: u32,
+}
+
+struct RoundActionCounts<'a>(&'a [ActionCountV2]);
+
+impl Serialize for RoundActionCounts<'_> {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        let mut sequence = serializer.serialize_seq(Some(self.0.len()))?;
+        for value in self.0 {
+            sequence.serialize_element(&RoundActionCountJson {
+                pool: pool(value.pool),
+                actions: value.actions,
+            })?;
+        }
+        sequence.end()
+    }
+}
+
+#[derive(Serialize)]
+struct RoundResourceUsageJson {
+    signer_pczt_bytes: u32,
+    total_actions: u32,
+    required_signatures: u32,
+    review_cbor_bytes: u32,
+}
+
+#[derive(Serialize)]
+struct RoundMemberJson<'a> {
+    #[serde(skip)]
+    source: &'a SpendReviewV2,
+    schema_version: u8,
+    request_id: HexBytes<'a>,
+    request_digest: HexBytes<'a>,
+    review_hash: OwnedHex32,
+    network: &'static str,
+    account_commitment: HexBytes<'a>,
+    transaction_version: u32,
+    consensus_branch_id: u32,
+    expiry_height: u32,
+    scope: RoundScopeJson,
+    effect_hash: HexBytes<'a>,
+    shielded_sighash: HexBytes<'a>,
+    inputs: RoundInputs<'a>,
+    transparent_inputs: RoundTransparentInputs<'a>,
+    outputs: RoundOutputs<'a>,
+    pool_balances: RoundPoolBalances<'a>,
+    fee_zat: u64,
+    conventional_fee_zat: u64,
+    fee_overpay_zat: u64,
+    external_payment_zat: u64,
+    external_debit_zat: u64,
+    required_signatures: RoundSignatures<'a>,
+    action_counts: RoundActionCounts<'a>,
+    resource_usage: RoundResourceUsageJson,
+}
+
+impl<'a> RoundMemberJson<'a> {
+    fn new(review: &'a SpendReviewV2, review_hash: [u8; 32]) -> Self {
+        Self {
+            source: review,
+            schema_version: review.schema_version,
+            request_id: HexBytes(&review.request_id),
+            request_digest: HexBytes(&review.request_digest),
+            review_hash: OwnedHex32(review_hash),
+            network: match review.network {
+                seal_core::ReviewNetwork::Mainnet => "mainnet",
+                seal_core::ReviewNetwork::Testnet => "testnet",
+            },
+            account_commitment: HexBytes(&review.account_commitment),
+            transaction_version: review.transaction_version,
+            consensus_branch_id: review.consensus_branch_id,
+            expiry_height: review.expiry_height,
+            scope: RoundScopeJson { kind: "single" },
+            effect_hash: HexBytes(&review.effect_hash),
+            shielded_sighash: HexBytes(&review.shielded_sighash),
+            inputs: RoundInputs(&review.inputs),
+            transparent_inputs: RoundTransparentInputs(&review.transparent_inputs),
+            outputs: RoundOutputs(&review.outputs),
+            pool_balances: RoundPoolBalances(&review.pool_balances),
+            fee_zat: review.fee_zat,
+            conventional_fee_zat: review.conventional_fee_zat,
+            fee_overpay_zat: review.fee_overpay_zat,
+            external_payment_zat: review.external_payment_zat,
+            external_debit_zat: review.external_debit_zat,
+            required_signatures: RoundSignatures(&review.required_signatures),
+            action_counts: RoundActionCounts(&review.action_counts),
+            resource_usage: RoundResourceUsageJson {
+                signer_pczt_bytes: review.resource_usage.signer_pczt_bytes,
+                total_actions: review.resource_usage.total_actions,
+                required_signatures: review.resource_usage.required_signatures,
+                review_cbor_bytes: review.resource_usage.review_cbor_bytes,
+            },
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct RoundMemberEnvelope<'a> {
+    global_ordinal: u32,
+    review: RoundMemberJson<'a>,
+}
+
+#[derive(Clone, Copy)]
+struct DecimalI128(i128);
+
+impl Serialize for DecimalI128 {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        let negative = self.0.is_negative();
+        let mut value = self.0.unsigned_abs();
+        let mut bytes = [0u8; 40];
+        let mut cursor = bytes.len();
+        loop {
+            cursor -= 1;
+            bytes[cursor] = b'0' + u8::try_from(value % 10).expect("decimal digit");
+            value /= 10;
+            if value == 0 {
+                break;
+            }
+        }
+        if negative {
+            cursor -= 1;
+            bytes[cursor] = b'-';
+        }
+        serializer.serialize_str(std::str::from_utf8(&bytes[cursor..]).expect("decimal is ASCII"))
+    }
+}
+
+#[derive(Serialize)]
+struct RoundAggregatePoolJson {
+    pool: &'static str,
+    input_zat: u64,
+    owned_output_zat: u64,
+    external_output_zat: u64,
+    net_zat: DecimalI128,
+}
+
+struct RoundAggregatePools<'a>(&'a [SigningRoundPoolReview]);
+
+impl Serialize for RoundAggregatePools<'_> {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        let mut sequence = serializer.serialize_seq(Some(self.0.len()))?;
+        for value in self.0 {
+            sequence.serialize_element(&RoundAggregatePoolJson {
+                pool: match value.pool() {
+                    seal_protocol::PoolId::Transparent => "transparent",
+                    seal_protocol::PoolId::Sapling => "sapling",
+                    seal_protocol::PoolId::Orchard => "orchard",
+                    seal_protocol::PoolId::Ironwood => "ironwood",
+                },
+                input_zat: value.input_zat(),
+                owned_output_zat: value.owned_output_zat(),
+                external_output_zat: value.external_output_zat(),
+                net_zat: DecimalI128(value.net_zat()),
+            })?;
+        }
+        sequence.end()
+    }
+}
+
+#[derive(Serialize)]
+struct RoundIntermediateJson {
+    parent_ordinal: u32,
+    pool: &'static str,
+    action_index: u32,
+    value_zat: u64,
+}
+
+struct RoundIntermediates<'a>(&'a [SigningRoundVerifiedIntermediate]);
+
+impl Serialize for RoundIntermediates<'_> {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        let mut sequence = serializer.serialize_seq(Some(self.0.len()))?;
+        for value in self.0 {
+            sequence.serialize_element(&RoundIntermediateJson {
+                parent_ordinal: value.parent_ordinal(),
+                pool: match value.pool() {
+                    seal_protocol::PoolId::Transparent => "transparent",
+                    seal_protocol::PoolId::Sapling => "sapling",
+                    seal_protocol::PoolId::Orchard => "orchard",
+                    seal_protocol::PoolId::Ironwood => "ironwood",
+                },
+                action_index: value.action_index(),
+                value_zat: value.value_zat(),
+            })?;
+        }
+        sequence.end()
+    }
+}
+
+#[derive(Serialize)]
+struct RoundResponseGeometryJson {
+    canonical_bytes: usize,
+    fragment_count: usize,
+    max_qr_side: Option<usize>,
+    qr_payload_bytes: Option<usize>,
+}
+
+#[derive(Serialize)]
+struct RoundReviewJson<'a> {
+    schema_version: u8,
+    profile: &'static str,
+    operation_id: HexBytes<'a>,
+    manifest_digest: HexBytes<'a>,
+    round_index: u32,
+    first_ordinal: u32,
+    end_ordinal: u32,
+    expected_prefix_digest: Option<HexBytes<'a>>,
+    projected_prefix_digest: HexBytes<'a>,
+    final_round: bool,
+    review_binding: HexBytes<'a>,
+    fee_zat: u64,
+    total_leaving_zat: u64,
+    projected_response_geometry: RoundResponseGeometryJson,
+    pools: RoundAggregatePools<'a>,
+    verified_intermediates: RoundIntermediates<'a>,
+    members: &'a [RoundMemberEnvelope<'a>],
+}
+
+pub(super) struct RoundReviewProjectionFacts<'a> {
+    pub operation_id: &'a [u8; 32],
+    pub manifest_digest: &'a [u8; 32],
+    pub round_index: u32,
+    pub first_ordinal: u32,
+    pub end_ordinal: u32,
+    pub expected_prefix_digest: Option<&'a [u8; 32]>,
+    pub projected_prefix_digest: &'a [u8; 32],
+    pub final_round: bool,
+    pub review_binding: &'a [u8; 32],
+    pub fee_zat: u64,
+    pub total_leaving_zat: u64,
+    pub projected_response_canonical_bytes: usize,
+    pub projected_response_fragment_count: usize,
+    pub pools: &'a [SigningRoundPoolReview],
+    pub verified_intermediates: &'a [SigningRoundVerifiedIntermediate],
+}
+
+struct CountingWriter {
+    len: usize,
+    cap: usize,
+}
+
+impl Write for CountingWriter {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let next = self
+            .len
+            .checked_add(bytes.len())
+            .ok_or_else(|| io::Error::other("round review length overflow"))?;
+        if next > self.cap {
+            return Err(io::Error::other("round review limit"));
+        }
+        self.len = next;
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+struct CappedReviewWriter<'a> {
+    bytes: &'a mut Vec<u8>,
+    cap: usize,
+}
+
+impl Write for CappedReviewWriter<'_> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let next = self
+            .bytes
+            .len()
+            .checked_add(bytes.len())
+            .ok_or_else(|| io::Error::other("round review length overflow"))?;
+        if next > self.cap || next > self.bytes.capacity() {
+            return Err(io::Error::other("round review limit"));
+        }
+        self.bytes.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn round_projection_preflight(review: &SpendReviewV2) -> Result<(), SealNativeStatus> {
+    if review.schema_version != 3 || !matches!(review.scope, SpendScopeV2::Single) {
+        return Err(SealNativeStatus::BindingMismatch);
+    }
+    for fixed in [32usize; 7] {
+        fixed
+            .checked_mul(2)
+            .ok_or(SealNativeStatus::ResourceLimit)?;
+    }
+    for input in &review.inputs {
+        input
+            .nullifier
+            .len()
+            .checked_mul(2)
+            .and_then(|value| value.checked_add(input.randomized_key.len().checked_mul(2)?))
+            .ok_or(SealNativeStatus::ResourceLimit)?;
+    }
+    for input in &review.transparent_inputs {
+        input
+            .prevout_txid
+            .len()
+            .checked_mul(2)
+            .and_then(|value| value.checked_add(input.pubkey.len().checked_mul(2)?))
+            .and_then(|value| value.checked_add(input.sighash.len().checked_mul(2)?))
+            .ok_or(SealNativeStatus::ResourceLimit)?;
+    }
+    for output in &review.outputs {
+        output
+            .address
+            .len()
+            .checked_add(0)
+            .and_then(|value| value.checked_add(output.receiver.len().checked_mul(2)?))
+            .and_then(|value| {
+                value.checked_add(
+                    output
+                        .memo
+                        .as_ref()
+                        .map_or(Some(0), |memo| memo.len().checked_mul(2))?,
+                )
+            })
+            .ok_or(SealNativeStatus::ResourceLimit)?;
+    }
+    review
+        .inputs
+        .len()
+        .checked_add(review.transparent_inputs.len())
+        .and_then(|value| value.checked_add(review.outputs.len()))
+        .and_then(|value| value.checked_add(review.pool_balances.len()))
+        .and_then(|value| value.checked_add(review.required_signatures.len()))
+        .and_then(|value| value.checked_add(review.action_counts.len()))
+        .ok_or(SealNativeStatus::ResourceLimit)?;
+    Ok(())
+}
+
+fn serialize_round_review_json(
+    wrapper: &impl Serialize,
+    cap: usize,
+) -> Result<Zeroizing<Vec<u8>>, SealNativeStatus> {
+    let mut counter = CountingWriter { len: 0, cap };
+    serde_json::to_writer(&mut counter, wrapper).map_err(|_| SealNativeStatus::ResponseLimit)?;
+    if counter.len == 0 {
+        return Err(SealNativeStatus::Internal);
+    }
+    #[cfg(test)]
+    let fault = ROUND_PROJECTION_TEST_FAULT.take();
+    #[cfg(test)]
+    if matches!(fault, Some(RoundProjectionTestFault::Reserve)) {
+        return Err(SealNativeStatus::ResourceLimit);
+    }
+    let mut bytes = Zeroizing::new(Vec::new());
+    bytes
+        .try_reserve_exact(counter.len)
+        .map_err(|_| SealNativeStatus::ResourceLimit)?;
+    serde_json::to_writer(
+        CappedReviewWriter {
+            bytes: &mut bytes,
+            #[cfg(test)]
+            cap: if matches!(fault, Some(RoundProjectionTestFault::Write)) {
+                counter.len.saturating_sub(1)
+            } else {
+                counter.len
+            },
+            #[cfg(not(test))]
+            cap: counter.len,
+        },
+        wrapper,
+    )
+    .map_err(|_| SealNativeStatus::ResponseLimit)?;
+    if bytes.len() != counter.len {
+        return Err(SealNativeStatus::Internal);
+    }
+    Ok(bytes)
+}
+
+pub(super) fn encode_round_review_json<'a>(
+    facts: RoundReviewProjectionFacts<'a>,
+    members: impl ExactSizeIterator<Item = (u32, &'a SpendReviewV2, seal_protocol::ReviewHash)>,
+) -> Result<Zeroizing<Vec<u8>>, SealNativeStatus> {
+    encode_round_review_json_with_cap(facts, members, MAX_OUTPUT_BYTES)
+}
+
+fn encode_round_review_json_with_cap<'a>(
+    facts: RoundReviewProjectionFacts<'a>,
+    members: impl ExactSizeIterator<Item = (u32, &'a SpendReviewV2, seal_protocol::ReviewHash)>,
+    output_cap: usize,
+) -> Result<Zeroizing<Vec<u8>>, SealNativeStatus> {
+    let member_count = members.len();
+    if member_count == 0
+        || member_count
+            .checked_mul(std::mem::size_of::<RoundMemberEnvelope<'a>>())
+            .is_none_or(|bytes| bytes > MAX_OUTPUT_BYTES)
+    {
+        return Err(SealNativeStatus::ResponseLimit);
+    }
+    let mut projected = Vec::new();
+    projected
+        .try_reserve_exact(member_count)
+        .map_err(|_| SealNativeStatus::ResourceLimit)?;
+    for (ordinal, review, hash) in members {
+        round_projection_preflight(review)?;
+        let member = RoundMemberEnvelope {
+            global_ordinal: ordinal,
+            review: RoundMemberJson::new(review, *hash.as_bytes()),
+        };
+        let mut counter = CountingWriter {
+            len: 0,
+            cap: MAX_REVIEW_JSON_BYTES,
+        };
+        serde_json::to_writer(&mut counter, &member)
+            .map_err(|_| SealNativeStatus::ResponseLimit)?;
+        projected.push(member);
+    }
+    let wrapper = RoundReviewJson {
+        schema_version: 1,
+        profile: "signing_round_v1",
+        operation_id: HexBytes(facts.operation_id),
+        manifest_digest: HexBytes(facts.manifest_digest),
+        round_index: facts.round_index,
+        first_ordinal: facts.first_ordinal,
+        end_ordinal: facts.end_ordinal,
+        expected_prefix_digest: facts.expected_prefix_digest.map(|value| HexBytes(value)),
+        projected_prefix_digest: HexBytes(facts.projected_prefix_digest),
+        final_round: facts.final_round,
+        review_binding: HexBytes(facts.review_binding),
+        fee_zat: facts.fee_zat,
+        total_leaving_zat: facts.total_leaving_zat,
+        projected_response_geometry: RoundResponseGeometryJson {
+            canonical_bytes: facts.projected_response_canonical_bytes,
+            fragment_count: facts.projected_response_fragment_count,
+            max_qr_side: None,
+            qr_payload_bytes: None,
+        },
+        pools: RoundAggregatePools(facts.pools),
+        verified_intermediates: RoundIntermediates(facts.verified_intermediates),
+        members: &projected,
+    };
+    let bytes = serialize_round_review_json(&wrapper, output_cap)?;
+    strict_round_review_json(&bytes, &projected, &facts)?;
+    Ok(bytes)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StrictRoundTransparentInput {
+    action_index: u32,
+    prevout_txid: String,
+    prevout_index: u32,
+    value_zat: u64,
+    pubkey: String,
+    scope: String,
+    child_index: u32,
+    sighash_type: u8,
+    sighash: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StrictRoundMember {
+    schema_version: u8,
+    request_id: String,
+    request_digest: String,
+    review_hash: String,
+    network: JsonNetwork,
+    account_commitment: String,
+    transaction_version: u32,
+    consensus_branch_id: u32,
+    expiry_height: u32,
+    scope: JsonScope,
+    effect_hash: String,
+    shielded_sighash: String,
+    inputs: Vec<JsonInput>,
+    transparent_inputs: Vec<StrictRoundTransparentInput>,
+    outputs: Vec<JsonOutput>,
+    pool_balances: Vec<JsonPoolBalance>,
+    fee_zat: u64,
+    conventional_fee_zat: u64,
+    fee_overpay_zat: u64,
+    external_payment_zat: u64,
+    external_debit_zat: u64,
+    required_signatures: Vec<JsonSignature>,
+    action_counts: Vec<JsonActionCount>,
+    resource_usage: JsonResourceUsage,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StrictRoundMemberEnvelope {
+    global_ordinal: u32,
+    review: StrictRoundMember,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StrictRoundGeometry {
+    canonical_bytes: usize,
+    fragment_count: usize,
+    max_qr_side: Option<usize>,
+    qr_payload_bytes: Option<usize>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StrictRoundPool {
+    pool: JsonPool,
+    input_zat: u64,
+    owned_output_zat: u64,
+    external_output_zat: u64,
+    net_zat: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StrictRoundIntermediate {
+    parent_ordinal: u32,
+    pool: JsonPool,
+    action_index: u32,
+    value_zat: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StrictRoundReview {
+    schema_version: u8,
+    profile: String,
+    operation_id: String,
+    manifest_digest: String,
+    round_index: u32,
+    first_ordinal: u32,
+    end_ordinal: u32,
+    expected_prefix_digest: Option<String>,
+    projected_prefix_digest: String,
+    final_round: bool,
+    review_binding: String,
+    fee_zat: u64,
+    total_leaving_zat: u64,
+    projected_response_geometry: StrictRoundGeometry,
+    pools: Vec<StrictRoundPool>,
+    verified_intermediates: Vec<StrictRoundIntermediate>,
+    members: Vec<StrictRoundMemberEnvelope>,
+}
+
+fn strict_round_review_json(
+    bytes: &[u8],
+    expected_members: &[RoundMemberEnvelope<'_>],
+    facts: &RoundReviewProjectionFacts<'_>,
+) -> Result<(), SealNativeStatus> {
+    let value: StrictRoundReview =
+        serde_json::from_slice(bytes).map_err(|_| SealNativeStatus::BindingMismatch)?;
+    if value.schema_version != 1
+        || value.profile != "signing_round_v1"
+        || value.members.len() != expected_members.len()
+        || value
+            .end_ordinal
+            .checked_sub(value.first_ordinal)
+            .and_then(|count| usize::try_from(count).ok())
+            != Some(value.members.len())
+        || value.pools.len() != facts.pools.len()
+        || value.verified_intermediates.len() != facts.verified_intermediates.len()
+        || !is_lower_hex(&value.operation_id, Some(32))
+        || !is_lower_hex(&value.manifest_digest, Some(32))
+        || !is_lower_hex(&value.projected_prefix_digest, Some(32))
+        || !is_lower_hex(&value.review_binding, Some(32))
+        || value
+            .expected_prefix_digest
+            .as_deref()
+            .is_some_and(|digest| !is_lower_hex(digest, Some(32)))
+        || value.operation_id != hex::encode(facts.operation_id)
+        || value.manifest_digest != hex::encode(facts.manifest_digest)
+        || value.round_index != facts.round_index
+        || value.first_ordinal != facts.first_ordinal
+        || value.end_ordinal != facts.end_ordinal
+        || value.expected_prefix_digest != facts.expected_prefix_digest.map(hex::encode)
+        || value.projected_prefix_digest != hex::encode(facts.projected_prefix_digest)
+        || value.final_round != facts.final_round
+        || value.review_binding != hex::encode(facts.review_binding)
+        || value.fee_zat != facts.fee_zat
+        || value.total_leaving_zat != facts.total_leaving_zat
+        || value.projected_response_geometry.canonical_bytes
+            != facts.projected_response_canonical_bytes
+        || value.projected_response_geometry.fragment_count
+            != facts.projected_response_fragment_count
+        || value.projected_response_geometry.max_qr_side.is_some()
+        || value.projected_response_geometry.qr_payload_bytes.is_some()
+        || facts.projected_response_canonical_bytes == 0
+        || facts.projected_response_fragment_count == 0
+    {
+        return Err(SealNativeStatus::BindingMismatch);
+    }
+    for (actual, expected) in value.pools.iter().zip(facts.pools) {
+        let expected_pool = match expected.pool() {
+            seal_protocol::PoolId::Transparent => JsonPool::Transparent,
+            seal_protocol::PoolId::Sapling => JsonPool::Sapling,
+            seal_protocol::PoolId::Orchard => JsonPool::Orchard,
+            seal_protocol::PoolId::Ironwood => JsonPool::Ironwood,
+        };
+        if actual.pool != expected_pool
+            || actual.input_zat != expected.input_zat()
+            || actual.owned_output_zat != expected.owned_output_zat()
+            || actual.external_output_zat != expected.external_output_zat()
+            || actual.net_zat != expected.net_zat().to_string()
+        {
+            return Err(SealNativeStatus::BindingMismatch);
+        }
+    }
+    for (actual, expected) in value
+        .verified_intermediates
+        .iter()
+        .zip(facts.verified_intermediates)
+    {
+        let expected_pool = match expected.pool() {
+            seal_protocol::PoolId::Transparent => JsonPool::Transparent,
+            seal_protocol::PoolId::Sapling => JsonPool::Sapling,
+            seal_protocol::PoolId::Orchard => JsonPool::Orchard,
+            seal_protocol::PoolId::Ironwood => JsonPool::Ironwood,
+        };
+        if actual.parent_ordinal != expected.parent_ordinal()
+            || actual.pool != expected_pool
+            || actual.action_index != expected.action_index()
+            || actual.value_zat != expected.value_zat()
+        {
+            return Err(SealNativeStatus::BindingMismatch);
+        }
+    }
+    for (index, envelope) in value.members.iter().enumerate() {
+        let expected_projection = &expected_members[index];
+        let expected = expected_projection.review.source;
+        let expected_ordinal = expected_projection.global_ordinal;
+        let member = &envelope.review;
+        let action_total = member
+            .action_counts
+            .iter()
+            .try_fold(0u32, |total, item| total.checked_add(item.actions));
+        let fee_matches = member
+            .conventional_fee_zat
+            .checked_add(member.fee_overpay_zat)
+            == Some(member.fee_zat);
+        if envelope.global_ordinal != expected_ordinal
+            || u32::try_from(index)
+                .ok()
+                .and_then(|offset| value.first_ordinal.checked_add(offset))
+                != Some(envelope.global_ordinal)
+            || member.schema_version != 3
+            || member.network
+                != match expected.network {
+                    seal_core::ReviewNetwork::Mainnet => JsonNetwork::Mainnet,
+                    seal_core::ReviewNetwork::Testnet => JsonNetwork::Testnet,
+                }
+            || member.request_id != hex::encode(expected.request_id)
+            || member.request_digest != hex::encode(expected.request_digest)
+            || member.review_hash != hex::encode(expected_projection.review.review_hash.0)
+            || member.account_commitment != hex::encode(expected.account_commitment)
+            || member.effect_hash != hex::encode(expected.effect_hash)
+            || member.shielded_sighash != hex::encode(expected.shielded_sighash)
+            || member.transaction_version != expected.transaction_version
+            || member.consensus_branch_id != expected.consensus_branch_id
+            || member.expiry_height != expected.expiry_height
+            || member.fee_zat != expected.fee_zat
+            || member.conventional_fee_zat != expected.conventional_fee_zat
+            || member.fee_overpay_zat != expected.fee_overpay_zat
+            || member.external_payment_zat != expected.external_payment_zat
+            || member.external_debit_zat != expected.external_debit_zat
+            || member.inputs.len() != expected.inputs.len()
+            || member.transparent_inputs.len() != expected.transparent_inputs.len()
+            || member.outputs.len() != expected.outputs.len()
+            || member.pool_balances.len() != expected.pool_balances.len()
+            || member.required_signatures.len() != expected.required_signatures.len()
+            || member.action_counts.len() != expected.action_counts.len()
+            || member.resource_usage.signer_pczt_bytes != expected.resource_usage.signer_pczt_bytes
+            || member.resource_usage.total_actions != expected.resource_usage.total_actions
+            || member.resource_usage.required_signatures
+                != expected.resource_usage.required_signatures
+            || member.resource_usage.review_cbor_bytes != expected.resource_usage.review_cbor_bytes
+            || !matches!(member.scope.kind, JsonScopeKind::Single)
+            || !matches!(member.transaction_version, 5 | 6)
+            || !is_lower_hex(&member.request_id, Some(32))
+            || !is_lower_hex(&member.request_digest, Some(32))
+            || !is_lower_hex(&member.review_hash, Some(32))
+            || !is_lower_hex(&member.account_commitment, Some(32))
+            || !is_lower_hex(&member.effect_hash, Some(32))
+            || !is_lower_hex(&member.shielded_sighash, Some(32))
+            || !fee_matches
+            || member.external_debit_zat
+                > member.external_payment_zat.saturating_add(member.fee_zat)
+            || action_total != Some(member.resource_usage.total_actions)
+            || usize::try_from(member.resource_usage.required_signatures).ok()
+                != Some(member.required_signatures.len())
+            || member.resource_usage.signer_pczt_bytes == 0
+            || member.resource_usage.review_cbor_bytes == 0
+            || member.inputs.iter().any(|input| {
+                !is_lower_hex(&input.nullifier, Some(32))
+                    || !is_lower_hex(&input.randomized_key, Some(32))
+            })
+            || member
+                .inputs
+                .iter()
+                .zip(&expected.inputs)
+                .any(|(input, expected)| {
+                    json_pool_name(input.pool) != pool(expected.pool)
+                        || input.action_index != expected.action_index
+                        || input.value_zat != expected.value_zat
+                        || input.nullifier != hex::encode(expected.nullifier)
+                        || input.randomized_key != hex::encode(expected.randomized_key)
+                        || json_authorization_name(input.authorization)
+                            != authorization(expected.authorization)
+                })
+            || member.outputs.iter().any(|output| {
+                output.address.is_empty()
+                    || output.receiver_hex.is_empty()
+                    || !is_lower_hex(&output.receiver_hex, None)
+                    || output
+                        .memo_hex
+                        .as_deref()
+                        .is_some_and(|memo| !is_lower_hex(memo, None))
+            })
+            || member
+                .outputs
+                .iter()
+                .zip(&expected.outputs)
+                .any(|(output, expected)| {
+                    json_pool_name(output.pool) != pool(expected.pool)
+                        || output.action_index != expected.action_index
+                        || json_output_role_name(output.role) != output_role(expected.role)
+                        || json_address_kind_name(output.address_kind)
+                            != address_kind(expected.address_kind)
+                        || json_receiver_kind_name(output.receiver_kind)
+                            != receiver_kind(expected.receiver_kind)
+                        || output.address != expected.address
+                        || output.receiver_hex != hex::encode(&expected.receiver)
+                        || output.amount_zat != expected.amount_zat
+                        || output.memo_hex.as_deref()
+                            != expected.memo.as_deref().map(hex::encode).as_deref()
+                        || json_memo_kind_name(output.memo_kind) != memo_kind(expected.memo_kind)
+                })
+            || member
+                .pool_balances
+                .iter()
+                .zip(&expected.pool_balances)
+                .any(|(balance, expected)| {
+                    json_pool_name(balance.pool) != pool(expected.pool)
+                        || balance.input_zat != expected.input_zat
+                        || balance.output_zat != expected.output_zat
+                        || balance.net_zat != expected.net_zat
+                })
+            || member
+                .required_signatures
+                .iter()
+                .zip(&expected.required_signatures)
+                .any(|(signature, expected)| {
+                    json_pool_name(signature.pool) != pool(expected.pool)
+                        || signature.action_index != expected.action_index
+                })
+            || member
+                .action_counts
+                .iter()
+                .zip(&expected.action_counts)
+                .any(|(count, expected)| {
+                    json_pool_name(count.pool) != pool(expected.pool)
+                        || count.actions != expected.actions
+                })
+            || member.transparent_inputs.iter().any(|input| {
+                !is_lower_hex(&input.prevout_txid, Some(32))
+                    || !is_lower_hex(&input.pubkey, Some(33))
+                    || !is_lower_hex(&input.sighash, Some(32))
+                    || !matches!(input.scope.as_str(), "external" | "internal" | "ephemeral")
+            })
+            || member
+                .transparent_inputs
+                .iter()
+                .zip(&expected.transparent_inputs)
+                .any(|(input, expected)| {
+                    input.action_index != expected.action_index
+                        || input.prevout_txid != hex::encode(expected.prevout_txid)
+                        || input.prevout_index != expected.prevout_index
+                        || input.value_zat != expected.value_zat
+                        || input.pubkey != hex::encode(expected.pubkey)
+                        || input.scope != transparent_scope(expected.scope)
+                        || input.child_index != expected.child_index
+                        || input.sighash_type != expected.sighash_type
+                        || input.sighash != hex::encode(expected.sighash)
+                })
+        {
+            return Err(SealNativeStatus::BindingMismatch);
+        }
+    }
+    Ok(())
 }
 
 fn binding(handle: [u8; 32], request: &ValidatedSpendV2) -> SealSpendBinding {
@@ -2469,6 +3558,304 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    fn schema3_review() -> (SpendReviewV2, ReviewHash) {
+        let material = vault_material();
+        let context = material.into_review_context().unwrap();
+        let request = request();
+        let validated = preflight_spend_v2(SpendPolicyV2::provisional(SIGNER_NETWORK), request)
+            .unwrap()
+            .validate(&context)
+            .unwrap();
+        let mut review = validated.review().clone();
+        review.schema_version = 3;
+        (review, *validated.review_hash())
+    }
+
+    fn projection_facts<'a>(
+        aggregate: &'a [u8; 32],
+        prefix: &'a [u8; 32],
+    ) -> RoundReviewProjectionFacts<'a> {
+        static OPERATION: [u8; 32] = [0x01; 32];
+        static MANIFEST: [u8; 32] = [0x02; 32];
+        RoundReviewProjectionFacts {
+            operation_id: &OPERATION,
+            manifest_digest: &MANIFEST,
+            round_index: 0,
+            first_ordinal: 0,
+            end_ordinal: 1,
+            expected_prefix_digest: None,
+            projected_prefix_digest: prefix,
+            final_round: true,
+            review_binding: aggregate,
+            fee_zat: 20_000,
+            total_leaving_zat: 30_000,
+            projected_response_canonical_bytes: 512,
+            projected_response_fragment_count: 2,
+            pools: &[],
+            verified_intermediates: &[],
+        }
+    }
+
+    #[test]
+    fn round_projection_schema3_preserves_legacy_schema2_and_empty_transparent_inputs() {
+        let (review, hash) = schema3_review();
+        let aggregate = [0x11; 32];
+        let prefix = [0x12; 32];
+        let bytes = encode_round_review_json(
+            projection_facts(&aggregate, &prefix),
+            std::iter::once((0, &review, hash)),
+        )
+        .unwrap();
+        let value: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(value["schema_version"], 1);
+        assert_eq!(value["profile"], "signing_round_v1");
+        assert_eq!(value["members"][0]["review"]["schema_version"], 3);
+        assert_eq!(
+            value["members"][0]["review"]["transparent_inputs"],
+            json!([])
+        );
+
+        let legacy = encode_review_json(
+            &SpendReviewV2 {
+                schema_version: 2,
+                ..review
+            },
+            hash.as_bytes(),
+        )
+        .unwrap();
+        assert_eq!(strict_review_json(&legacy).unwrap().schema_version, 2);
+        assert!(
+            serde_json::from_slice::<Value>(&legacy)
+                .unwrap()
+                .get("transparent_inputs")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn round_projection_schema3_serializes_every_transparent_input_field() {
+        let (mut review, hash) = schema3_review();
+        review.transparent_inputs.push(ReviewedTransparentInput {
+            action_index: 7,
+            prevout_txid: [0x21; 32],
+            prevout_index: 8,
+            value_zat: 9,
+            pubkey: [0x02; 33],
+            scope: TransparentInputScope::Ephemeral,
+            child_index: 10,
+            sighash_type: 1,
+            sighash: [0x22; 32],
+        });
+        let aggregate = [0x11; 32];
+        let prefix = [0x12; 32];
+        let mut facts = projection_facts(&aggregate, &prefix);
+        facts.first_ordinal = 4;
+        facts.end_ordinal = 5;
+        let bytes = encode_round_review_json(facts, std::iter::once((4, &review, hash))).unwrap();
+        let value: Value = serde_json::from_slice(&bytes).unwrap();
+        let input = &value["members"][0]["review"]["transparent_inputs"][0];
+        assert_eq!(input.as_object().unwrap().len(), 9);
+        assert_eq!(input["action_index"], 7);
+        assert_eq!(input["prevout_txid"], hex::encode([0x21; 32]));
+        assert_eq!(input["prevout_index"], 8);
+        assert_eq!(input["value_zat"], 9);
+        assert_eq!(input["pubkey"], hex::encode([0x02; 33]));
+        assert_eq!(input["scope"], "ephemeral");
+        assert_eq!(input["child_index"], 10);
+        assert_eq!(input["sighash_type"], 1);
+        assert_eq!(input["sighash"], hex::encode([0x22; 32]));
+    }
+
+    #[test]
+    fn round_projection_schema3_rejects_wrong_schema_and_oversized_member() {
+        let (mut review, hash) = schema3_review();
+        review.schema_version = 2;
+        assert_eq!(
+            encode_round_review_json(
+                projection_facts(&[0x11; 32], &[0x12; 32]),
+                std::iter::once((0, &review, hash)),
+            )
+            .unwrap_err(),
+            SealNativeStatus::BindingMismatch
+        );
+        review.schema_version = 3;
+        let member_len = |review: &SpendReviewV2, ordinal, hash: ReviewHash| {
+            serde_json::to_vec(&RoundMemberEnvelope {
+                global_ordinal: ordinal,
+                review: RoundMemberJson::new(review, *hash.as_bytes()),
+            })
+            .unwrap()
+            .len()
+        };
+        let base_without_address = member_len(&review, 0, hash) - review.outputs[0].address.len();
+        review.outputs[0].address = "x".repeat(MAX_REVIEW_JSON_BYTES - base_without_address);
+        assert_eq!(member_len(&review, 0, hash), MAX_REVIEW_JSON_BYTES);
+        encode_round_review_json(
+            projection_facts(&[0x11; 32], &[0x12; 32]),
+            std::iter::once((0, &review, hash)),
+        )
+        .unwrap();
+
+        review.outputs[0].address.push('x');
+        assert_eq!(
+            encode_round_review_json(
+                projection_facts(&[0x11; 32], &[0x12; 32]),
+                std::iter::once((0, &review, hash)),
+            )
+            .unwrap_err(),
+            SealNativeStatus::ResponseLimit
+        );
+
+        review.outputs[0].address.pop();
+        let first = review.clone();
+        let mut second = review;
+        let aggregate = [0x11; 32];
+        let prefix = [0x12; 32];
+        let mut two_member_facts = projection_facts(&aggregate, &prefix);
+        two_member_facts.end_ordinal = 2;
+        let oversized_wrapper = encode_round_review_json_with_cap(
+            two_member_facts,
+            [(0, &first, hash), (1, &second, hash)].into_iter(),
+            MAX_OUTPUT_BYTES + 4096,
+        )
+        .unwrap();
+        let wrapper_overage = oversized_wrapper.len() - MAX_OUTPUT_BYTES;
+        assert!(wrapper_overage > 0 && wrapper_overage < second.outputs[0].address.len());
+        let exact_second_address = second.outputs[0].address.len() - wrapper_overage;
+        second.outputs[0].address.truncate(exact_second_address);
+
+        let mut two_member_facts = projection_facts(&aggregate, &prefix);
+        two_member_facts.end_ordinal = 2;
+        let exact_wrapper = encode_round_review_json_with_cap(
+            two_member_facts,
+            [(0, &first, hash), (1, &second, hash)].into_iter(),
+            MAX_OUTPUT_BYTES,
+        )
+        .unwrap();
+        assert_eq!(exact_wrapper.len(), MAX_OUTPUT_BYTES);
+
+        second.outputs[0].address.push('x');
+        let mut two_member_facts = projection_facts(&aggregate, &prefix);
+        two_member_facts.end_ordinal = 2;
+        assert_eq!(
+            encode_round_review_json_with_cap(
+                two_member_facts,
+                [(0, &first, hash), (1, &second, hash)].into_iter(),
+                MAX_OUTPUT_BYTES,
+            )
+            .unwrap_err(),
+            SealNativeStatus::ResponseLimit
+        );
+    }
+
+    #[test]
+    fn round_projection_strict_validator_rejects_key_hex_scope_and_ordinal_mutations() {
+        let (mut review, hash) = schema3_review();
+        review.transparent_inputs.push(ReviewedTransparentInput {
+            action_index: 0,
+            prevout_txid: [0x31; 32],
+            prevout_index: 1,
+            value_zat: 2,
+            pubkey: [0x02; 33],
+            scope: TransparentInputScope::External,
+            child_index: 3,
+            sighash_type: 1,
+            sighash: [0x32; 32],
+        });
+        let aggregate = [0x41; 32];
+        let prefix = [0x42; 32];
+        let mut facts = projection_facts(&aggregate, &prefix);
+        facts.first_ordinal = 7;
+        facts.end_ordinal = 8;
+        let mut encode_facts = projection_facts(&aggregate, &prefix);
+        encode_facts.first_ordinal = 7;
+        encode_facts.end_ordinal = 8;
+        let bytes =
+            encode_round_review_json(encode_facts, std::iter::once((7, &review, hash))).unwrap();
+        let expected = [RoundMemberEnvelope {
+            global_ordinal: 7,
+            review: RoundMemberJson::new(&review, *hash.as_bytes()),
+        }];
+        for mutate in [
+            |value: &mut Value| value["members"][0]["global_ordinal"] = json!(8),
+            |value: &mut Value| value["members"][0]["review"]["review_hash"] = json!("0"),
+            |value: &mut Value| value["operation_id"] = json!(hex::encode([0x99; 32])),
+            |value: &mut Value| value["review_binding"] = json!(hex::encode([0x98; 32])),
+            |value: &mut Value| value["fee_zat"] = json!("20000"),
+            |value: &mut Value| {
+                value["members"].as_array_mut().unwrap().clear();
+            },
+            |value: &mut Value| {
+                value["members"][0]["review"]["transparent_inputs"][0]["scope"] = json!("change")
+            },
+            |value: &mut Value| {
+                value["members"][0]["review"]["transparent_inputs"][0]
+                    .as_object_mut()
+                    .unwrap()
+                    .insert("unknown".to_owned(), json!(true));
+            },
+        ] {
+            let mut value: Value = serde_json::from_slice(&bytes).unwrap();
+            mutate(&mut value);
+            let mutated = serde_json::to_vec(&value).unwrap();
+            assert_eq!(
+                strict_round_review_json(&mutated, &expected, &facts),
+                Err(SealNativeStatus::BindingMismatch)
+            );
+        }
+    }
+
+    #[test]
+    fn round_projection_capped_writer_rejects_plus_one_without_partial_write() {
+        let mut bytes = Vec::new();
+        bytes.try_reserve_exact(4).unwrap();
+        let mut writer = CappedReviewWriter {
+            bytes: &mut bytes,
+            cap: 4,
+        };
+        assert_eq!(writer.write(&[1, 2, 3, 4]).unwrap(), 4);
+        assert!(writer.write(&[5]).is_err());
+        assert_eq!(writer.bytes.as_slice(), &[1, 2, 3, 4]);
+
+        let mut counter = CountingWriter {
+            len: usize::MAX,
+            cap: usize::MAX,
+        };
+        assert!(counter.write(&[1]).is_err());
+
+        let mut reserve = Vec::<u8>::new();
+        assert!(reserve.try_reserve_exact(usize::MAX).is_err());
+
+        let (review, hash) = schema3_review();
+        let aggregate = [0x61; 32];
+        let prefix = [0x62; 32];
+        let exact = encode_round_review_json_with_cap(
+            projection_facts(&aggregate, &prefix),
+            std::iter::once((0, &review, hash)),
+            MAX_OUTPUT_BYTES,
+        )
+        .unwrap();
+        assert_eq!(
+            encode_round_review_json_with_cap(
+                projection_facts(&aggregate, &prefix),
+                std::iter::once((0, &review, hash)),
+                exact.len(),
+            )
+            .unwrap()
+            .as_slice(),
+            exact.as_slice()
+        );
+        assert_eq!(
+            encode_round_review_json_with_cap(
+                projection_facts(&aggregate, &prefix),
+                std::iter::once((0, &review, hash)),
+                exact.len() - 1,
+            )
+            .unwrap_err(),
+            SealNativeStatus::ResponseLimit
+        );
     }
 
     #[test]
