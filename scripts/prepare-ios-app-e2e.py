@@ -21,7 +21,8 @@ if output.exists():
     shutil.rmtree(output)
 if enabled:
     corpus_mode = os.environ.get("SEAL_NATIVE_PRODUCER_CORPUS", "native-roundtrip")
-    if corpus_mode not in {"native-roundtrip", "native-immediate", "shared-routes"}:
+    if corpus_mode not in {
+            "native-roundtrip", "native-immediate", "shared-routes", "signing-round-v1"}:
         raise RuntimeError("Unknown native-producer fixture corpus")
     generated = Path(os.environ["DERIVED_FILE_DIR"]) / "seal-app-e2e-qr"
     subprocess.run(["cargo", "run", "--locked", "-p", "seal-test-host", "--",
@@ -140,4 +141,16 @@ if enabled:
             ):
                 shutil.copyfile(generated_case / source, target / destination)
         (output / "native-producer-cases.json").write_bytes(lane_descriptor(network, reviews, manifests))
+    if corpus_mode == "signing-round-v1":
+        round_fixtures = generated / "signing-round-v1"
+        if round_fixtures.is_symlink():
+            raise RuntimeError("Signing-round fixture generation path must not be a symlink")
+        if round_fixtures.exists():
+            shutil.rmtree(round_fixtures)
+        subprocess.run(
+            ["cargo", "run", "--locked", "--offline", "-p", "seal-test-host", "--bin",
+             "package_signing_round_app_e2e", "--", str(round_fixtures)],
+            cwd=ROOT, check=True,
+        )
+        shutil.copytree(round_fixtures, output / "signing-round-v1")
     print(json.dumps({"testFixtures": "public native-vault QR/review only", "isolatedSimulatorApp": True}))

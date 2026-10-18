@@ -1,0 +1,218 @@
+//! Packages accepted signing-round fixtures for isolated application E2E lanes.
+
+use std::{
+    collections::BTreeMap,
+    env, fs,
+    path::{Path, PathBuf},
+    process::ExitCode,
+};
+
+use anyhow::{Context, Result, bail, ensure};
+use seal_protocol::{
+    UrFragmentEncoder,
+    signing_round::{SigningRoundRequest, SigningRoundRequestReassembler},
+};
+use serde_json::json;
+use sha2::{Digest as _, Sha256};
+
+const CASES: &[(&str, usize)] = &[
+    ("base-ordinary-ironwood", 1),
+    ("base-owned-transparent-two-round", 2),
+];
+const FRAGMENT_BYTES: usize = 200;
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run() -> Result<()> {
+    let mut args = env::args_os().skip(1);
+    let destination = PathBuf::from(
+        args.next()
+            .context("usage: package_signing_round_app_e2e <destination>")?,
+    );
+    ensure!(
+        args.next().is_none(),
+        "usage: package_signing_round_app_e2e <destination>"
+    );
+    ensure!(
+        fs::symlink_metadata(&destination).is_err(),
+        "destination already exists"
+    );
+    let root =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../seal-core/tests/fixtures/signing-round-v1");
+    let expected = checksum_inventory(&root)?;
+    let parent = destination.parent().context("destination has no parent")?;
+    fs::create_dir_all(parent).context("create destination parent")?;
+    let stage = parent.join(format!(".signing-round-app-e2e-{}", std::process::id()));
+    ensure!(fs::symlink_metadata(&stage).is_err(), "staging path exists");
+    fs::create_dir(&stage).context("create staging directory")?;
+    let result = package(&root, &stage, &expected).and_then(|_| {
+        ensure!(
+            fs::symlink_metadata(&destination).is_err(),
+            "destination appeared during packaging"
+        );
+        fs::rename(&stage, &destination).context("publish fixture directory")
+    });
+    if result.is_err() {
+        let _ = fs::remove_dir_all(&stage);
+    }
+    result
+}
+
+fn checksum_inventory(root: &Path) -> Result<BTreeMap<String, String>> {
+    let text = fs::read_to_string(root.join("SHA256SUMS")).context("read SHA256SUMS")?;
+    let mut result = BTreeMap::new();
+    for line in text.lines() {
+        let (digest, path) = line.split_once("  ").context("invalid SHA256SUMS line")?;
+        ensure!(
+            digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit()),
+            "invalid SHA256 digest"
+        );
+        ensure!(
+            result.insert(path.to_owned(), digest.to_owned()).is_none(),
+            "duplicate checksum path"
+        );
+    }
+    ensure!(result.len() == 109, "accepted fixture inventory changed");
+    Ok(result)
+}
+
+fn package(root: &Path, output: &Path, expected: &BTreeMap<String, String>) -> Result<()> {
+    let mut descriptors = Vec::new();
+    for (case, round_count) in CASES {
+        let relative = format!("testnet/{case}");
+        let source = root.join(&relative);
+        let target = output.join(case);
+        fs::create_dir(&target)?;
+        for name in ["account-pairing.cbor", "case.json", "manifest.cbor"] {
+            copy_checked(
+                root,
+                output,
+                expected,
+                &relative,
+                name,
+                &target.join(name),
+                &mut descriptors,
+            )?;
+        }
+        let rounds = target.join("rounds");
+        fs::create_dir(&rounds)?;
+        for round in 0..*round_count {
+            let prefix = format!("rounds/{round:03}");
+            for suffix in [
+                "request.cbor",
+                "response.cbor",
+                "review.json",
+                "projection.json",
+            ] {
+                let source_name = format!("{prefix}-{suffix}");
+                let destination_name = format!("{round:03}-{suffix}");
+                copy_checked(
+                    root,
+                    output,
+                    expected,
+                    &relative,
+                    &source_name,
+                    &rounds.join(destination_name),
+                    &mut descriptors,
+                )?;
+            }
+            let request_bytes = fs::read(source.join(format!("{prefix}-request.cbor")))?;
+            let request = SigningRoundRequest::decode(&request_bytes)
+                .context("decode accepted signing-round request")?;
+            let mut encoder =
+                UrFragmentEncoder::for_signing_round_request(&request, FRAGMENT_BYTES)
+                    .context("encode signing-round request frames")?;
+            let frames = (0..encoder.fragment_count())
+                .map(|_| encoder.next_fragment().context("encode request fragment"))
+                .collect::<Result<Vec<_>>>()?;
+            ensure!(
+                frames.len() <= 70 && frames.iter().all(|frame| frame.len() <= 4096),
+                "request frame bounds"
+            );
+            let frames_path = rounds.join(format!("{round:03}-request-frames.json"));
+            let frame_bytes = serde_json::to_vec_pretty(&json!({
+                "schema": "seal.signing-round-app-e2e-frames.v1",
+                "message": "SigningRoundRequest",
+                "fragmentDataBytes": FRAGMENT_BYTES,
+                "frames": &frames,
+            }))?;
+            fs::write(&frames_path, [&frame_bytes[..], b"\n"].concat())?;
+            descriptors.push(descriptor(output, &frames_path)?);
+
+            let mut replay = SigningRoundRequestReassembler::new();
+            let mut completed = None;
+            for (index, frame) in frames.iter().enumerate() {
+                use seal_protocol::signing_round::SigningRoundRequestReceiveStatus as Status;
+                match replay.receive(frame, std::time::Duration::from_millis(index as u64))? {
+                    Status::Pending { .. } => {}
+                    Status::Duplicate { .. } => bail!("primary request frames contain a duplicate"),
+                    Status::Complete(value) => completed = Some(*value),
+                }
+            }
+            ensure!(
+                completed.as_ref() == Some(&request),
+                "request frame replay changed bytes"
+            );
+        }
+    }
+    descriptors.sort_by(|left, right| left["path"].as_str().cmp(&right["path"].as_str()));
+    let index = output.join("index.json");
+    fs::write(
+        &index,
+        [
+            serde_json::to_vec_pretty(&json!({
+                "schema": "seal.signing-round-app-e2e-fixtures.v1",
+                "network": "testnet",
+                "cases": CASES.iter().map(|(name, rounds)| json!({"case": name, "roundCount": rounds})).collect::<Vec<_>>(),
+                "files": descriptors,
+            }))?
+            .as_slice(),
+            b"\n",
+        ]
+        .concat(),
+    )?;
+    Ok(())
+}
+
+fn copy_checked(
+    root: &Path,
+    output: &Path,
+    expected: &BTreeMap<String, String>,
+    case: &str,
+    name: &str,
+    destination: &Path,
+    descriptors: &mut Vec<serde_json::Value>,
+) -> Result<()> {
+    let relative = format!("{case}/{name}");
+    let source = root.join(&relative);
+    let bytes = fs::read(&source).with_context(|| format!("read {relative}"))?;
+    let actual = sha256(&bytes);
+    ensure!(
+        expected.get(&relative).map(String::as_str) == Some(actual.as_str()),
+        "accepted fixture checksum changed: {relative}"
+    );
+    fs::write(destination, bytes)?;
+    descriptors.push(descriptor(output, destination)?);
+    Ok(())
+}
+
+fn descriptor(root: &Path, path: &Path) -> Result<serde_json::Value> {
+    let bytes = fs::read(path)?;
+    Ok(json!({
+        "path": path.strip_prefix(root)?.to_string_lossy(),
+        "bytes": bytes.len(),
+        "sha256": sha256(&bytes),
+    }))
+}
+
+fn sha256(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
