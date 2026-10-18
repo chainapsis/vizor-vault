@@ -797,6 +797,27 @@ class E2EMainActivity : MainActivity() {
         }))
     }
 
+    internal fun signingRoundFrameSnapshot(): org.json.JSONObject? {
+        val delegate = MainActivity::class.java.getDeclaredField("sharedSpends\$delegate").apply {
+            isAccessible = true
+        }.get(this) as Lazy<*>
+        val coordinator = delegate.value ?: return null
+        val rounds = coordinator.javaClass.getDeclaredField("rounds").apply { isAccessible = true }
+            .get(coordinator)
+        val operation = rounds.javaClass.getDeclaredField("operation").apply { isAccessible = true }
+            .get(rounds) ?: return null
+        val response = operation.javaClass.getDeclaredField("response").apply { isAccessible = true }
+            .get(operation) ?: return null
+        val frames = response.javaClass.getDeclaredField("frames").apply { isAccessible = true }
+            .get(response) as? List<*> ?: return null
+        return org.json.JSONObject().put("version", 1).put("frames", org.json.JSONArray(frames.map { frame ->
+            checkNotNull(frame)
+            fun value(name: String) = frame.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(frame)
+            org.json.JSONObject().put("index", value("index")).put("count", value("count"))
+                .put("size", value("size")).put("modules", value("modules"))
+        }))
+    }
+
     internal fun sharedSpendRuntimeDiagnostic(): org.json.JSONObject {
         val delegate = MainActivity::class.java.getDeclaredField("sharedSpends\$delegate").apply {
             isAccessible = true
@@ -1001,6 +1022,19 @@ class E2EMainActivity : MainActivity() {
                 }
                 return packet
             }
+            override fun roundFinish(
+                lease: ByteArray,
+                terminal: ByteArray,
+                payload: ByteBuffer,
+            ): ByteArray {
+                appFaultCounters.signProtectedReads.incrementAndGet()
+                appFaultCounters.finishCalls.incrementAndGet()
+                return NativeBridge.vaultRoundFinish(lease, terminal, payload)
+            }
+            override fun roundConceal(requestRetire: ByteArray) =
+                NativeBridge.roundConcealRequest(requestRetire)
+            override fun roundTerminate(terminal: ByteArray) =
+                NativeBridge.roundTerminalCancel(terminal)
             override fun linkedTexReview(handle: ByteArray): ByteArray {
                 appFaultCounters.reviewNativeCalls.incrementAndGet()
                 val packet = NativeBridge.vaultLinkedTexReview(handle)

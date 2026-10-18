@@ -28,6 +28,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private var independentBatch = false
     private var cameraPath = false
     private var sharedSpendPath = false
+    private var signingRoundPath = false
     private var coldEntryPath = false
     private var passphrasePath = false
     private var passphraseUiOnly = false
@@ -62,6 +63,7 @@ class RecoveryInstrumentation : Instrumentation() {
         appFlow = lane == "app"
         cameraPath = lane == "camera"
         sharedSpendPath = lane == "shared-spend"
+        signingRoundPath = lane == "signing-round"
         coldEntryPath = lane == "cold-entry"
         passphrasePath = lane == "passphrase"
         passphraseUiOnly = arguments?.getString("passphraseUiOnly") == "true"
@@ -248,6 +250,10 @@ class RecoveryInstrumentation : Instrumentation() {
             }
             if (sharedSpendPath) {
                 runSharedSpendPath(report)
+                return
+            }
+            if (signingRoundPath) {
+                runSigningRoundPath(report)
                 return
             }
             if (coldEntryPath) {
@@ -2364,6 +2370,204 @@ class RecoveryInstrumentation : Instrumentation() {
             .put("staleOwnerRejected", true)
             .put("osAuthentication", "synthetic-substitute")
             .toString())
+        finish(Activity.RESULT_OK, report)
+    }
+
+    private data class SigningRoundAsset(
+        val case: String,
+        val round: Int,
+        val frames: List<String>,
+        val requestSha256: String,
+        val responseSha256: String,
+    )
+
+    private fun signingRoundAsset(case: String, round: Int): SigningRoundAsset {
+        check(case in setOf("base-ordinary-ironwood", "base-owned-transparent-two-round"))
+        check(round in 0..1 && (case != "base-ordinary-ironwood" || round == 0))
+        val root = "signing-round-v1/$case/rounds/${round.toString().padStart(3, '0')}"
+        val frameBytes = targetContext.assets.open("$root-request-frames.json").use { it.readBytes() }
+        val source = JSONObject(frameBytes.toString(Charsets.UTF_8))
+        check(source.getString("schema") == "seal.signing-round-app-e2e-frames.v1")
+        check(source.getString("message") == "SigningRoundRequest")
+        check(source.getInt("fragmentDataBytes") == 200)
+        val values = source.getJSONArray("frames")
+        val frames = List(values.length()) { index -> values.getString(index) }
+        check(frames.size == when (case to round) {
+            "base-ordinary-ironwood" to 0 -> 9
+            "base-owned-transparent-two-round" to 0 -> 10
+            else -> 3
+        })
+        val request = targetContext.assets.open("$root-request.cbor").use { it.readBytes() }
+        val response = targetContext.assets.open("$root-response.cbor").use { it.readBytes() }
+        return SigningRoundAsset(case, round, frames, sha256(request), sha256(response))
+    }
+
+    private fun verifySigningRoundPairing(activity: E2EMainActivity): String {
+        stage = "signing-round authenticated pairing identity"
+        scrollFlutterToTop()
+        clickFlutter("Connect a wallet app")
+        awaitFlutter("Check what your wallet app can see")
+        clickFlutter("I understand this shares viewing access")
+        clickFlutter("Show account QR")
+        allow(activity)
+        awaitFlutter("Scan with your wallet app")
+        val ordinary = targetContext.assets.open(
+            "signing-round-v1/base-ordinary-ironwood/account-pairing.cbor",
+        ).use { it.readBytes() }
+        val linked = targetContext.assets.open(
+            "signing-round-v1/base-owned-transparent-two-round/account-pairing.cbor",
+        ).use { it.readBytes() }
+        check(ordinary.contentEquals(linked))
+        val exported = activity.pairingContextExport ?: error("Missing signing-round pairing context")
+        check(exported.contentEquals(ordinary))
+        clickFlutter("Hide account QR")
+        awaitSharedSpendHome()
+        exported.fill(0)
+        activity.pairingContextExport = null
+        return sha256(ordinary)
+    }
+
+    private fun presentSigningRound(
+        activity: E2EMainActivity,
+        fixture: SigningRoundAsset,
+        replay: Boolean,
+    ): JSONObject {
+        stage = "signing-round ${fixture.case} round ${fixture.round}${if (replay) " replay" else ""}"
+        val reads = E2EVaultKeys.protectedReads.get()
+        val auth = activity.testAuth.snapshot().length()
+        activity.twoAppRequestFrames = fixture.frames
+        scrollFlutterToTop()
+        clickFlutter("Scan request")
+        if (!replay) {
+            awaitFlutter("Review payment")
+            activateFlutterAssistive("Slide to sign")
+            allow(activity)
+        }
+        awaitFlutter("Show to your wallet app")
+        var matrices: JSONObject? = null
+        mainNow { matrices = activity.signingRoundFrameSnapshot() }
+        val frameEvidence = matrices ?: error("Missing signing-round response matrices")
+        val decodedFrames = decodeSigningRoundMatrices(frameEvidence)
+        clickFlutter("My wallet scanned it")
+        awaitSigningRoundHome()
+        val readDelta = E2EVaultKeys.protectedReads.get() - reads
+        val authDelta = activity.testAuth.snapshot().length() - auth
+        check(readDelta == if (replay) 0 else 1)
+        check(authDelta == if (replay) 0 else 2)
+        return JSONObject()
+            .put("case", fixture.case)
+            .put("round", fixture.round)
+            .put("replay", replay)
+            .put("requestFrameCount", fixture.frames.size)
+            .put("requestSha256", fixture.requestSha256)
+            .put("acceptedFixtureResponseSha256", fixture.responseSha256)
+            .put("protectedReadDelta", readDelta)
+            .put("authenticationEventDelta", authDelta)
+            .put("responseMatrices", frameEvidence)
+            .put("decodedResponseFrames", decodedFrames)
+            .put("responsePixelEvidence", "zxing-rasterized-native-matrix-not-ui-screenshot")
+            .put("responseCryptographicVerification", "pending-independent-host-verifier")
+    }
+
+    private fun decodeSigningRoundMatrices(source: JSONObject): org.json.JSONArray {
+        check(source.getInt("version") == 1)
+        val frames = source.getJSONArray("frames")
+        check(frames.length() in 1..12)
+        return org.json.JSONArray().also { decoded ->
+            repeat(frames.length()) { index ->
+                val frame = frames.getJSONObject(index)
+                val size = frame.getInt("size")
+                val modules = frame.getString("modules")
+                check(size in 21..177 && modules.length == size * size)
+                check(frame.getInt("index") == index && frame.getInt("count") == frames.length())
+                val quiet = 4
+                val scale = 4
+                val edge = (size + quiet * 2) * scale
+                val pixels = IntArray(edge * edge) { android.graphics.Color.WHITE }
+                repeat(size) { y ->
+                    repeat(size) { x ->
+                        val value = modules[y * size + x]
+                        check(value == '0' || value == '1')
+                        if (value == '1') repeat(scale) { dy ->
+                            repeat(scale) { dx ->
+                                pixels[((y + quiet) * scale + dy) * edge + (x + quiet) * scale + dx] =
+                                    android.graphics.Color.BLACK
+                            }
+                        }
+                    }
+                }
+                val luminance = com.google.zxing.RGBLuminanceSource(edge, edge, pixels)
+                val decodedFrame = com.google.zxing.qrcode.QRCodeReader().decode(
+                    com.google.zxing.BinaryBitmap(com.google.zxing.common.HybridBinarizer(luminance)),
+                    mapOf(com.google.zxing.DecodeHintType.PURE_BARCODE to true),
+                ).text
+                check(decodedFrame.startsWith("ur:"))
+                decoded.put(decodedFrame)
+            }
+        }
+    }
+
+    private fun runSigningRoundPath(report: Bundle) {
+        check(targetContext.packageName == "com.chainapsis.seal.e2e")
+        val root = targetContext.noBackupFilesDir.toPath().resolve("e2e-recovery")
+        Files.deleteIfExists(root.resolve("vault/vault.bin"))
+        Files.deleteIfExists(root.resolve("vault/vault.expected"))
+        Files.deleteIfExists(root.resolve("key-marker"))
+        val activity = startActivitySync(
+            fixtureIntent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        ) as E2EMainActivity
+        currentActivity = activity
+        waitForIdleSync()
+
+        stage = "signing-round public fixture restoration"
+        verifyAppNavigation(activity)
+        enterAndConfirm(activity)
+        click(activity, "Protect vault")
+        allow(activity)
+        awaitSharedSpendHome()
+        val pairingSha256 = verifySigningRoundPairing(activity)
+        val expectedPairing = "982c68febb5d84b3adc7dbb7dec768584c74b3102db76b00bebdcf254232ed9a"
+        check(pairingSha256 == expectedPairing)
+        E2EVaultKeys.protectedReads.set(0)
+        mainNow { activity.appFaultCounters.reset(); activity.testAuth.resetEvidence() }
+
+        val ordinary = signingRoundAsset("base-ordinary-ironwood", 0)
+        val linked0 = signingRoundAsset("base-owned-transparent-two-round", 0)
+        val linked1 = signingRoundAsset("base-owned-transparent-two-round", 1)
+        val cases = org.json.JSONArray()
+        cases.put(presentSigningRound(activity, ordinary, replay = false))
+        cases.put(presentSigningRound(activity, ordinary, replay = true))
+
+        stage = "signing-round future child rejected before parent"
+        val readsBeforeBadStage = E2EVaultKeys.protectedReads.get()
+        activity.twoAppRequestFrames = linked1.frames
+        scrollFlutterToTop()
+        clickFlutter("Scan request")
+        awaitFlutter("Could not open this request")
+        check(E2EVaultKeys.protectedReads.get() == readsBeforeBadStage)
+        clickFlutter("Close request")
+        awaitSigningRoundHome()
+
+        cases.put(presentSigningRound(activity, linked0, replay = false))
+        cases.put(presentSigningRound(activity, linked1, replay = false))
+        check(E2EVaultKeys.protectedReads.get() == 3)
+        check(activity.appFaultCounters.finishCalls.get() == 3)
+        report.putString(
+            "signingRoundEvidence",
+            JSONObject()
+                .put("schema", "seal.android-signing-round-app-e2e.v1")
+                .put("syntheticOnly", org.json.JSONArray(listOf(
+                    "vault custody", "authentication", "decoded camera frames",
+                )))
+                .put("network", "testnet")
+                .put("pairingSha256", pairingSha256)
+                .put("cases", cases)
+                .put("badStageRejectedBeforeProtectedRead", true)
+                .put("donePreservesNativeReplay", true)
+                .put("continuationUsesPrivateNativePrefix", true)
+                .toString(),
+        )
+        activity.twoAppRequestFrames = null
         finish(Activity.RESULT_OK, report)
     }
 
@@ -5595,6 +5799,23 @@ class RecoveryInstrumentation : Instrumentation() {
             check(!activity.nativeVault.isBusy)
             check(runtime.getInt("ownerCount") == 0)
             check(!runtime.getBoolean("cleanupFault"))
+        }
+    }
+
+    private fun awaitSigningRoundHome() {
+        awaitFlutter("Vizor Vault")
+        awaitFlutterActions("Scan request", "Connect a wallet app")
+        await {
+            val activity = currentActivity ?: error("Missing owned app activity")
+            activity.lastInventoryState == VaultInventoryState.LOCKED &&
+                !activity.nativeVault.isBusy &&
+                activity.sharedSpendRuntimeDiagnostic().getInt("ownerCount") == 1
+        }
+        mainNow {
+            val activity = currentActivity ?: error("Missing owned app activity")
+            check(activity.lastInventoryState == VaultInventoryState.LOCKED)
+            check(!activity.nativeVault.isBusy)
+            check(activity.sharedSpendRuntimeDiagnostic().getInt("ownerCount") == 1)
         }
     }
 

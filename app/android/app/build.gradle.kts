@@ -171,6 +171,7 @@ abstract class GenerateE2eAssets : DefaultTask() {
     @get:InputDirectory abstract val nativeCorpusQrSource: DirectoryProperty
     @get:InputDirectory abstract val nativeImmediateQrSource: DirectoryProperty
     @get:InputDirectory abstract val appFaultSource: DirectoryProperty
+    @get:InputDirectory abstract val signingRoundSource: DirectoryProperty
     @get:InputDirectory abstract val requestQr: DirectoryProperty
     @get:OutputDirectory abstract val output: DirectoryProperty
     @get:Inject abstract val files: FileSystemOperations
@@ -333,6 +334,10 @@ abstract class GenerateE2eAssets : DefaultTask() {
             }
             into(output.dir("app-faults"))
         }
+        files.sync {
+            from(signingRoundSource)
+            into(output.dir("signing-round-v1"))
+        }
     }
 }
 
@@ -342,6 +347,7 @@ val e2eNativeProducerQr = layout.buildDirectory.dir("generated/e2eNativeProducer
 val e2eNativeCorpusQr = layout.buildDirectory.dir("generated/e2eNativeCorpusQr")
 val e2eNativeImmediateQr = layout.buildDirectory.dir("generated/e2eNativeImmediateQr")
 val e2eAppFaults = layout.buildDirectory.dir("generated/e2eAppFaults")
+val e2eSigningRound = layout.buildDirectory.dir("generated/e2eSigningRound")
 val nativeProducerProfiles = listOf(
     "maximum-no-change",
     "ordinary",
@@ -454,6 +460,23 @@ val generateE2eAppFaults by tasks.registering(Exec::class) {
     outputs.upToDateWhen { false }
 }
 
+val generateE2eSigningRound by tasks.registering(Exec::class) {
+    workingDir = rootProject.file("../..")
+    doFirst { project.delete(e2eSigningRound) }
+    commandLine(
+        "cargo", "run", "--locked", "--offline", "-p", "seal-test-host", "--bin",
+        "package_signing_round_app_e2e", "--", e2eSigningRound.get().asFile.absolutePath,
+    )
+    inputs.files(
+        rootProject.file("../../crates/seal-test-host/src/bin/package_signing_round_app_e2e.rs"),
+        rootProject.file("../../crates/seal-core/tests/fixtures/signing-round-v1/SHA256SUMS"),
+    )
+    inputs.dir(rootProject.file("../../crates/seal-core/tests/fixtures/signing-round-v1/testnet/base-ordinary-ironwood"))
+    inputs.dir(rootProject.file("../../crates/seal-core/tests/fixtures/signing-round-v1/testnet/base-owned-transparent-two-round"))
+    outputs.dir(e2eSigningRound)
+    outputs.upToDateWhen { false }
+}
+
 val generateE2eRequestQr by tasks.registering(Exec::class) {
     workingDir = rootProject.file("../..")
     commandLine("cargo", "run", "--locked", "-p", "seal-test-host", "--",
@@ -480,6 +503,7 @@ val prepareE2eFixtures by tasks.registering(GenerateE2eAssets::class) {
         *generateE2eNativeCorpusQr.toTypedArray(),
         *generateE2eNativeImmediateQr.toTypedArray(),
         generateE2eAppFaults,
+        generateE2eSigningRound,
     )
     source.set(rootProject.file("../../fixtures/native-vault"))
     compiledAccountSource.set(e2eCompiledAccount)
@@ -493,6 +517,7 @@ val prepareE2eFixtures by tasks.registering(GenerateE2eAssets::class) {
     nativeCorpusQrSource.set(e2eNativeCorpusQr)
     nativeImmediateQrSource.set(e2eNativeImmediateQr)
     appFaultSource.set(e2eAppFaults)
+    signingRoundSource.set(e2eSigningRound)
     requestQr.set(e2eRequestQr)
     output.set(layout.buildDirectory.dir("generated/e2eAssets"))
 }
