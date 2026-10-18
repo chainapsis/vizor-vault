@@ -3321,14 +3321,12 @@ class RecoveryInstrumentation : Instrumentation() {
             check(target.getString("pool") == "ironwood" && target.getLong("amount_zat") > 0)
             check(review.getLong("external_payment_zat") == 0L)
             check(review.getLong("external_debit_zat") == review.getLong("fee_zat"))
-            revealFlutter("Migration output, ${formatZat(target.getLong("amount_zat"))} ZEC")
-            revealFlutter("Stays in Account 0 · verified by this phone")
-            revealFlutter("Change output, Ironwood")
-            revealFlutter("Full address, ${target.getString("address")}")
             check(target.getString("memo_kind") == "empty")
-            verifyNativeCorpusMemo(
+            verifyNativeCorpusOutputCard(
                 "Migration output, ${formatZat(target.getLong("amount_zat"))} ZEC",
                 target,
+                "Stays in Account 0 · verified by this phone",
+                "Change output, Ironwood",
             )
         } else {
             check(payments.isNotEmpty())
@@ -3336,16 +3334,16 @@ class RecoveryInstrumentation : Instrumentation() {
                 val title = if (payments.size == 1) "To recipient" else {
                     "Recipient ${index + 1} of ${payments.size}"
                 }
-                revealFlutter("$title, ${formatZat(payment.getLong("amount_zat"))} ZEC")
-                if (payment.getString("role") == "owned_external_payment") {
-                    revealFlutter("This address belongs to Account 0")
-                }
-                revealFlutter("Recipient output, ${poolLabel(payment.getString("pool"))}")
-                revealFlutter("Full address, ${payment.getString("address")}")
                 check(payment.getString("memo_kind") == "empty")
-                verifyNativeCorpusMemo(
+                verifyNativeCorpusOutputCard(
                     "$title, ${formatZat(payment.getLong("amount_zat"))} ZEC",
                     payment,
+                    if (payment.getString("role") == "owned_external_payment") {
+                        "This address belongs to Account 0"
+                    } else {
+                        null
+                    },
+                    "Recipient output, ${poolLabel(payment.getString("pool"))}",
                 )
             }
         }
@@ -3360,27 +3358,24 @@ class RecoveryInstrumentation : Instrumentation() {
                 } else {
                     "Change retained ${index + 1} of ${internal.size}"
                 }
-                revealFlutter("$label, ${formatZat(output.getLong("amount_zat"))} ZEC")
-                revealFlutter("Back to Account 0 · verified by this phone")
-                revealFlutter("Change output, ${poolLabel(output.getString("pool"))}")
-                revealFlutter("Full address, ${output.getString("address")}")
                 check(output.getString("memo_kind") == "empty")
-                verifyNativeCorpusMemo(
+                verifyNativeCorpusOutputCard(
                     "$label, ${formatZat(output.getLong("amount_zat"))} ZEC",
                     output,
+                    "Back to Account 0 · verified by this phone",
+                    "Change output, ${poolLabel(output.getString("pool"))}",
                 )
             }
         }
         revealFlutter(
             "Total leaving Account 0\n${formatZat(review.getLong("external_debit_zat"))} ZEC",
         )
-        revealFlutter("Signing with")
-        revealFlutter("Account 0 · Zcash ${review.getString("network")}")
-        check(flutterNode("Expires at block")?.isVisibleToUser != true)
+        revealFlutter("Signing with\nAccount 0 · Zcash ${review.getString("network")}")
+        val expiryFact = "Expires at block\n${review.getLong("expiry_height")}"
+        check(flutterNode(expiryFact)?.isVisibleToUser != true)
         revealFlutter("Details for support")
         clickFlutter("Details for support")
-        revealFlutter("Expires at block")
-        revealFlutter(review.getLong("expiry_height").toString())
+        revealFlutter(expiryFact)
         if (immediateMigration) {
             clickFlutter("How this is funded")
             revealFlutter(
@@ -3398,7 +3393,7 @@ class RecoveryInstrumentation : Instrumentation() {
             }
         }
         clickFlutter("Details for support")
-        check(flutterNode("Expires at block")?.isVisibleToUser != true)
+        check(flutterNode(expiryFact)?.isVisibleToUser != true)
         scrollFlutterToTop()
         revealFlutter(
             "From Account 0, selected input ${formatZat(selectedInputZat)} ZEC, input pool $sourcePools",
@@ -3417,55 +3412,111 @@ class RecoveryInstrumentation : Instrumentation() {
             .put("noChangeReturned", internal.isEmpty())
     }
 
-    private fun verifyNativeCorpusMemo(summary: String, output: JSONObject) {
+    private fun verifyNativeCorpusOutputCard(
+        summary: String,
+        output: JSONObject,
+        ownershipFact: String?,
+        poolFact: String,
+    ) {
         check(output.getString("memo_kind") == "empty")
         val memoHex = output.getString("memo_hex")
         check(memoHex.length == 1024 && memoHex.matches(Regex("[0-9a-f]+")))
         revealFlutter(summary)
-        repeat(16) {
+        val remainingFacts = listOfNotNull(
+            summary,
+            ownershipFact,
+            poolFact,
+            "Full address, ${output.getString("address")}",
+            "Message",
+            "Empty memo",
+            "Inspect memo bytes",
+        ).toMutableSet()
+        repeat(24) {
             val root = uiAutomation.rootInActiveWindow ?: error("Missing Flutter accessibility root")
-            val labels = mutableListOf<Pair<String, android.graphics.Rect>>()
-            val disclosures = mutableListOf<Pair<android.graphics.Rect, AccessibilityNodeInfo>>()
-            fun inspect(node: AccessibilityNodeInfo) {
-                val nodeLabel = node.text?.toString() ?: node.contentDescription?.toString()
-                val bounds = android.graphics.Rect().also(node::getBoundsInScreen)
-                if (node.isVisibleToUser && !bounds.isEmpty && nodeLabel != null) {
-                    for (label in listOf(summary, "Message", "Empty memo")) {
-                        if (nodeLabel.lineSequence().any { it == label }) labels.add(label to bounds)
-                    }
-                    if (nodeLabel.lineSequence().any { it == "Inspect memo bytes" }) {
-                        var target: AccessibilityNodeInfo? = node
-                        while (target != null && !(target.isVisibleToUser && target.isEnabled && target.isClickable)) {
-                            target = target.parent
-                        }
-                        target?.let {
-                            val targetBounds = android.graphics.Rect().also(it::getBoundsInScreen)
-                            disclosures.add(targetBounds to it)
-                        }
-                    }
-                }
-                repeat(node.childCount) { node.getChild(it)?.let(::inspect) }
-            }
-            inspect(root)
-            val summaryBounds = labels.firstOrNull { it.first == summary }?.second
-            val disclosure = disclosures
-                .filter { summaryBounds == null || it.first.centerY() >= summaryBounds.centerY() }
-                .minByOrNull { it.first.centerY() }
-            if (disclosure != null) {
-                for (label in listOf("Message", "Empty memo")) {
-                    check(labels.any { it.first == label && it.second.centerY() <= disclosure.first.centerY() }) {
-                        "Missing exact $label fact for $summary"
-                    }
+            val card = verifiedOutputCard(root, summary)
+            if (card != null) {
+                val visibleLines = accessibilityDescendants(card)
+                    .filter(::isVisibleAccessibilityNode)
+                    .flatMap(::accessibilityLines)
+                    .toSet()
+                remainingFacts.removeAll(visibleLines)
+                if (remainingFacts.isNotEmpty()) {
+                    swipeFlutter(forward = true)
+                    Thread.sleep(150)
+                    return@repeat
                 }
                 val rawLabel = "Raw memo bytes, $memoHex"
                 check(flutterNode(rawLabel) == null) {
                     "A prior memo disclosure remained open before $summary"
                 }
-                check(disclosure.second.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+                val disclosure = accessibilityDescendants(card).firstOrNull {
+                    isVisibleAccessibilityNode(it) &&
+                        accessibilityLines(it).any { line -> line == "Inspect memo bytes" }
+                } ?: error("Missing memo disclosure for $summary")
+                var action: AccessibilityNodeInfo? = disclosure
+                while (action != null && action != card &&
+                    !(action.isVisibleToUser && action.isEnabled && action.isClickable)
+                ) {
+                    action = action.parent
+                }
+                val openAction = checkNotNull(action)
+                check(openAction != card)
+                check(openAction.performAction(AccessibilityNodeInfo.ACTION_CLICK))
                 Thread.sleep(150)
-                check(flutterNode(rawLabel) != null) { "Missing exact raw memo bytes for $summary" }
-                check(disclosure.second.refresh())
-                check(disclosure.second.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+                var rawObserved = false
+                repeat(16) rawSearch@{
+                    if (rawObserved) return@rawSearch
+                    val openRoot = uiAutomation.rootInActiveWindow
+                        ?: error("Missing Flutter accessibility root")
+                    val openCard = verifiedOutputCard(openRoot, summary)
+                        ?: error("Output card disappeared after opening memo for $summary")
+                    val cardRawNodes = accessibilityDescendants(openCard).filter {
+                        accessibilityLines(it).any { line -> line == rawLabel }
+                    }
+                    check(cardRawNodes.size == 1) {
+                        "Raw memo bytes were missing or duplicated in the output card for $summary"
+                    }
+                    check(accessibilityDescendants(openRoot).count {
+                        accessibilityLines(it).any { line -> line == rawLabel }
+                    } == 1) { "Raw memo bytes escaped their output card for $summary" }
+                    if (isVisibleAccessibilityNode(cardRawNodes.single())) {
+                        rawObserved = true
+                        return@rawSearch
+                    }
+                    swipeFlutter(forward = true)
+                    Thread.sleep(150)
+                }
+                check(rawObserved) { "Raw memo bytes never became visible for $summary" }
+                var openCard: AccessibilityNodeInfo? = null
+                var openDisclosure: AccessibilityNodeInfo? = null
+                repeat(16) closeSearch@{
+                    if (openDisclosure != null) return@closeSearch
+                    val closeRoot = uiAutomation.rootInActiveWindow
+                        ?: error("Missing Flutter accessibility root")
+                    val candidateCard = verifiedOutputCard(closeRoot, summary)
+                        ?: error("Output card disappeared before closing memo for $summary")
+                    val candidateDisclosure = accessibilityDescendants(candidateCard).firstOrNull {
+                        isVisibleAccessibilityNode(it) &&
+                            accessibilityLines(it).any { line -> line == "Inspect memo bytes" }
+                    }
+                    if (candidateDisclosure != null) {
+                        openCard = candidateCard
+                        openDisclosure = candidateDisclosure
+                        return@closeSearch
+                    }
+                    swipeFlutter(forward = false)
+                    Thread.sleep(150)
+                }
+                val visibleOpenCard = checkNotNull(openCard)
+                var closeAction: AccessibilityNodeInfo? = openDisclosure
+                while (closeAction != null && closeAction != visibleOpenCard &&
+                    !(closeAction.isVisibleToUser && closeAction.isEnabled && closeAction.isClickable)
+                ) {
+                    closeAction = closeAction.parent
+                }
+                val collapseAction = checkNotNull(closeAction)
+                check(collapseAction != visibleOpenCard)
+                check(collapseAction.performAction(AccessibilityNodeInfo.ACTION_CLICK))
                 Thread.sleep(150)
                 check(flutterNode(rawLabel) == null) { "Memo disclosure did not close for $summary" }
                 return
@@ -3473,8 +3524,59 @@ class RecoveryInstrumentation : Instrumentation() {
             swipeFlutter(forward = true)
             Thread.sleep(150)
         }
-        error("Missing exact memo disclosure for $summary")
+        error("Missing visible output-card facts for $summary: ${remainingFacts.sorted()}")
     }
+
+    private fun verifiedOutputCard(
+        root: AccessibilityNodeInfo,
+        summary: String,
+    ): AccessibilityNodeInfo? {
+        val summaryNode = accessibilityDescendants(root).firstOrNull {
+            accessibilityLines(it).any { line -> line == summary }
+        } ?: return null
+        var ancestor = summaryNode.parent
+        while (ancestor != null && ancestor != root && !ancestor.isScrollable) {
+            val descendants = accessibilityDescendants(ancestor)
+            val summaries = descendants.flatMap(::accessibilityLines).filter(::isVerifiedOutputSummary)
+            if (summaries == listOf(summary) && descendants.any {
+                    accessibilityLines(it).any(::isVerifiedOutputPoolFact)
+                }
+            ) {
+                return ancestor
+            }
+            ancestor = ancestor.parent
+        }
+        return null
+    }
+
+    private fun accessibilityDescendants(root: AccessibilityNodeInfo): List<AccessibilityNodeInfo> {
+        val result = mutableListOf<AccessibilityNodeInfo>()
+        fun visit(node: AccessibilityNodeInfo) {
+            result.add(node)
+            repeat(node.childCount) { node.getChild(it)?.let(::visit) }
+        }
+        visit(root)
+        return result
+    }
+
+    private fun accessibilityLines(node: AccessibilityNodeInfo): List<String> =
+        (node.text?.toString() ?: node.contentDescription?.toString())
+            ?.lineSequence()
+            ?.toList()
+            .orEmpty()
+
+    private fun isVisibleAccessibilityNode(node: AccessibilityNodeInfo): Boolean {
+        val bounds = android.graphics.Rect().also(node::getBoundsInScreen)
+        return node.isVisibleToUser && !bounds.isEmpty
+    }
+
+    private fun isVerifiedOutputSummary(line: String): Boolean =
+        Regex(
+            "^(To recipient|Recipient \\d+ of \\d+|Change retained(?: \\d+ of \\d+)?|Migration output), .+ ZEC$",
+        ).matches(line)
+
+    private fun isVerifiedOutputPoolFact(line: String): Boolean =
+        Regex("^(Recipient output|Change output), .+$").matches(line)
 
     private fun nativeImmediateTargetAmount(reviewPacket: ByteArray): Long {
         check(reviewPacket.size > SharedSpendBinding.BYTES)
