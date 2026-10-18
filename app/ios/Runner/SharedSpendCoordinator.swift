@@ -42,6 +42,65 @@ enum IOSSharedSpendRequest {
   }
 }
 
+/// Channel parsing for the canonical signing-round product path. Native
+/// capabilities never cross this boundary; `handle`, `reviewId`, and
+/// `displayId` are presentation aliases minted by the app.
+enum IOSSigningRoundRequest {
+  static func id(_ arguments: Any?) -> String? { IOSAccountReveal.parse(arguments) }
+
+  static func acknowledgeHidden(_ arguments: Any?) -> (id: String, handle: String)? {
+    cancelScan(arguments)
+  }
+
+  static func cancelScan(_ arguments: Any?) -> (id: String, handle: String)? {
+    guard let source = arguments as? [String: Any],
+          Set(source.keys) == ["version", "id", "handle"],
+          let version = source["version"], let candidate = source["id"],
+          let id = IOSAccountReveal.parse(["version": version, "id": candidate]),
+          let handle = source["handle"] as? String, IOSSharedSpendBinding.isDigest(handle)
+    else { return nil }
+    return (id, handle)
+  }
+
+  static func cancelReview(_ arguments: Any?) -> (id: String, reviewId: String)? {
+    guard let source = arguments as? [String: Any],
+          Set(source.keys) == ["version", "id", "reviewId"],
+          let version = source["version"], let candidate = source["id"],
+          let id = IOSAccountReveal.parse(["version": version, "id": candidate]),
+          let reviewId = source["reviewId"] as? String,
+          IOSSharedSpendBinding.isDigest(reviewId)
+    else { return nil }
+    return (id, reviewId)
+  }
+
+  static func finish(_ arguments: Any?) -> (id: String, reviewId: String, binding: String)? {
+    guard let source = arguments as? [String: Any],
+          Set(source.keys) == ["version", "id", "reviewId", "binding"],
+          let version = source["version"], let candidate = source["id"],
+          let id = IOSAccountReveal.parse(["version": version, "id": candidate]),
+          let reviewId = source["reviewId"] as? String,
+          let binding = source["binding"] as? String,
+          IOSSharedSpendBinding.isDigest(reviewId), IOSSharedSpendBinding.isDigest(binding)
+    else { return nil }
+    return (id, reviewId, binding)
+  }
+
+  static func frame(_ arguments: Any?) -> (id: String, displayId: String, index: Int)? {
+    IOSSharedSpendRequest.frame(arguments)
+  }
+
+  static func conceal(_ arguments: Any?) -> (id: String, displayId: String)? {
+    guard let source = arguments as? [String: Any],
+          Set(source.keys) == ["version", "id", "displayId"],
+          let version = source["version"], let candidate = source["id"],
+          let id = IOSAccountReveal.parse(["version": version, "id": candidate]),
+          let displayId = source["displayId"] as? String,
+          IOSSharedSpendBinding.isDigest(displayId)
+    else { return nil }
+    return (id, displayId)
+  }
+}
+
 /// The schema-2 spend path is native-owned from camera admission through
 /// response concealment. Flutter receives review facts and one QR matrix at a
 /// time; it never receives protected custody bytes or canonical response CBOR.
@@ -584,6 +643,35 @@ final class IOSSharedSpendLeaseOwner {
     withUnsafeMutableBytes(of: &copy) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
     if released { lock.lock(); closed = true; lock.unlock() }
     return released
+  }
+}
+
+/// Exact canonical signing-round lease held only across one fresh protected
+/// vault read. Successful finish transfers the response capabilities out.
+final class IOSSigningRoundLeaseOwner {
+  private let lock = NSLock()
+  private var token: SealNativeToken
+  private var closed = false
+
+  init(taking token: inout SealNativeToken) {
+    self.token = token
+    withUnsafeMutableBytes(of: &token) { IOSSharedSpendBinding.erase($0) }
+  }
+
+  deinit { close() }
+
+  func withToken<T>(_ body: (SealNativeToken) -> T) -> T? {
+    lock.lock(); guard !closed else { lock.unlock(); return nil }
+    var copy = token; lock.unlock()
+    defer { withUnsafeMutableBytes(of: &copy) { IOSSharedSpendBinding.erase($0) } }
+    return body(copy)
+  }
+
+  func close() {
+    lock.lock()
+    closed = true
+    withUnsafeMutableBytes(of: &token) { IOSSharedSpendBinding.erase($0) }
+    lock.unlock()
   }
 }
 
@@ -1319,5 +1407,802 @@ final class IOSSharedSpendCoordinator {
       case .failure(let failure): waiter(.failure(failure))
       }
     }
+  }
+}
+
+/// Bounded Rust allocation for the public signing-round review projection.
+final class IOSSigningRoundReviewBuffer {
+  private let lock = NSLock()
+  private var allocation: SealMobileBuffer
+  let status: UInt32
+
+  init(_ result: SealRoundReviewResult) {
+    status = result.status
+    allocation = result.review_json
+  }
+
+  deinit { close() }
+
+  func close() {
+    lock.lock()
+    let owned = allocation
+    allocation = SealMobileBuffer(data: nil, len: 0)
+    lock.unlock()
+    seal_mobile_free(owned)
+  }
+
+  func withBytes<T>(_ body: (UnsafeBufferPointer<UInt8>) -> T) -> T? {
+    lock.lock(); defer { lock.unlock() }
+    guard status == 0, let data = allocation.data, allocation.len > 0,
+          allocation.len <= NativeBridge.maximumPayloadBytes else { return nil }
+    return body(UnsafeBufferPointer(start: data, count: allocation.len))
+  }
+}
+
+/// Strict public review and the exact 32-byte approval binding returned by the
+/// canonical signing-round ABI.
+final class IOSSigningRoundReview {
+  private static let fields: Set<String> = [
+    "schema_version", "profile", "operation_id", "manifest_digest",
+    "round_index", "first_ordinal", "end_ordinal", "expected_prefix_digest",
+    "projected_prefix_digest", "final_round", "review_binding", "fee_zat",
+    "total_leaving_zat", "projected_response_geometry", "pools",
+    "verified_intermediates", "members",
+  ]
+
+  let review: [String: Any]
+  private(set) var binding: [UInt8]
+  let finalRound: Bool
+  let operationId: String
+  let roundIndex: Int
+
+  init?(bytes: UnsafeBufferPointer<UInt8>, binding: [UInt8]) {
+    guard binding.count == 32,
+          let object = try? JSONSerialization.jsonObject(with: Data(buffer: bytes)),
+          let review = object as? [String: Any], Set(review.keys) == Self.fields,
+          Self.integer(review["schema_version"]) == 1,
+          review["profile"] as? String == "signing_round_v1",
+          Self.digest(review["operation_id"]), Self.digest(review["manifest_digest"]),
+          Self.digest(review["projected_prefix_digest"]),
+          Self.digest(review["review_binding"]),
+          review["review_binding"] as? String == IOSSharedSpendBinding.hex(binding),
+          let round = Self.integer(review["round_index"]), round >= 0,
+          let first = Self.integer(review["first_ordinal"]), first >= 0,
+          let end = Self.integer(review["end_ordinal"]), end > first,
+          Self.optionalDigest(review["expected_prefix_digest"], required: round > 0),
+          Self.boolean(review["final_round"]) != nil,
+          Self.integer(review["fee_zat"]) != nil,
+          Self.integer(review["total_leaving_zat"]) != nil,
+          let geometry = review["projected_response_geometry"] as? [String: Any],
+          Set(geometry.keys) == ["canonical_bytes", "fragment_count", "max_qr_side", "qr_payload_bytes"],
+          Self.integer(geometry["canonical_bytes"]).map({ $0 > 0 }) == true,
+          Self.integer(geometry["fragment_count"]).map({ $0 > 0 && $0 <= IOSSharedSpendFrames.maximumFrames }) == true,
+          geometry["max_qr_side"] is NSNull, geometry["qr_payload_bytes"] is NSNull,
+          let pools = review["pools"] as? [[String: Any]], !pools.isEmpty,
+          pools.allSatisfy(Self.validPool),
+          let intermediates = review["verified_intermediates"] as? [[String: Any]],
+          intermediates.allSatisfy(Self.validIntermediate),
+          let members = review["members"] as? [[String: Any]], !members.isEmpty,
+          members.allSatisfy({ Set($0.keys) == ["global_ordinal", "review"] &&
+            Self.integer($0["global_ordinal"]) != nil && $0["review"] is [String: Any] })
+    else { return nil }
+    self.review = review
+    self.binding = binding
+    self.finalRound = Self.boolean(review["final_round"])!
+    self.operationId = review["operation_id"] as! String
+    self.roundIndex = round
+  }
+
+  deinit { close() }
+
+  var bindingHex: String { IOSSharedSpendBinding.hex(binding) }
+
+  func close() {
+    binding.withUnsafeMutableBytes { IOSSharedSpendBinding.erase($0) }
+    binding.removeAll(keepingCapacity: false)
+  }
+
+  private static func digest(_ value: Any?) -> Bool {
+    guard let value = value as? String else { return false }
+    return IOSSharedSpendBinding.isDigest(value)
+  }
+
+  private static func optionalDigest(_ value: Any?, required: Bool) -> Bool {
+    if value is NSNull { return !required }
+    return required && digest(value)
+  }
+
+  private static func boolean(_ value: Any?) -> Bool? {
+    guard let value = value as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID() else { return nil }
+    return value.boolValue
+  }
+
+  private static func integer(_ value: Any?) -> Int? {
+    guard let value = value as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID() else { return nil }
+    return value.intValue
+  }
+
+  private static func validPool(_ value: [String: Any]) -> Bool {
+    guard Set(value.keys) == ["pool", "input_zat", "owned_output_zat", "external_output_zat", "net_zat"],
+          let pool = value["pool"] as? String,
+          ["transparent", "sapling", "orchard", "ironwood"].contains(pool),
+          integer(value["input_zat"]) != nil, integer(value["owned_output_zat"]) != nil,
+          integer(value["external_output_zat"]) != nil,
+          let net = value["net_zat"] as? String, !net.isEmpty,
+          Int64(net) != nil else { return false }
+    return true
+  }
+
+  private static func validIntermediate(_ value: [String: Any]) -> Bool {
+    guard Set(value.keys) == ["parent_ordinal", "pool", "action_index", "value_zat"],
+          integer(value["parent_ordinal"]) != nil,
+          integer(value["action_index"]) != nil,
+          integer(value["value_zat"]) != nil,
+          let pool = value["pool"] as? String,
+          ["transparent", "sapling", "orchard", "ironwood"].contains(pool) else { return false }
+    return true
+  }
+}
+
+/// Strict parser for the QR matrices produced by `seal_round_redisplay`.
+final class IOSSigningRoundFrames {
+  private static let fields: Set<String> = [
+    "ok", "kind", "protocol_version", "operation_id", "round_index",
+    "round_digest", "aggregate_review_hash", "accepted_prefix_digest",
+    "item_count", "frames",
+  ]
+  private let frames: [IOSSharedSpendFrame]
+  let operationId: String
+  let roundIndex: Int
+
+  init?(bytes: UnsafeBufferPointer<UInt8>) {
+    guard !bytes.isEmpty, bytes.count <= IOSSharedSpendFrames.maximumDisplayBytes,
+          let object = try? JSONSerialization.jsonObject(with: Data(buffer: bytes)),
+          let value = object as? [String: Any], Set(value.keys) == Self.fields,
+          Self.boolean(value["ok"]) == true,
+          value["kind"] as? String == "signingRoundResponse",
+          Self.integer(value["protocol_version"]) == 1,
+          ["operation_id", "round_digest", "aggregate_review_hash", "accepted_prefix_digest"].allSatisfy({
+            guard let digest = value[$0] as? String else { return false }
+            return IOSSharedSpendBinding.isDigest(digest)
+          }),
+          Self.integer(value["round_index"]).map({ $0 >= 0 }) == true,
+          Self.integer(value["item_count"]).map({ $0 > 0 }) == true,
+          let source = value["frames"] as? [[String: Any]],
+          !source.isEmpty, source.count <= IOSSharedSpendFrames.maximumFrames
+    else { return nil }
+    var parsed: [IOSSharedSpendFrame] = []
+    for frame in source {
+      guard Set(frame.keys) == ["size", "modules"],
+            let size = Self.integer(frame["size"]), (21...IOSSharedSpendFrames.maximumSide).contains(size),
+            size % 4 == 1, let modules = frame["modules"] as? String,
+            modules.utf8.count == size * size,
+            modules.utf8.allSatisfy({ $0 == 48 || $0 == 49 }) else { return nil }
+      parsed.append(IOSSharedSpendFrame(size: size, modules: Array(modules.utf8)))
+    }
+    frames = parsed
+    operationId = value["operation_id"] as! String
+    roundIndex = Self.integer(value["round_index"])!
+  }
+
+  var count: Int { frames.count }
+  func frame(at index: Int) -> IOSSharedSpendFrame? { frames.indices.contains(index) ? frames[index] : nil }
+  func close() { frames.forEach { $0.close() } }
+
+  private static func boolean(_ value: Any?) -> Bool? {
+    guard let value = value as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID() else { return nil }
+    return value.boolValue
+  }
+  private static func integer(_ value: Any?) -> Int? {
+    guard let value = value as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID() else { return nil }
+    return value.intValue
+  }
+}
+
+/// Product owner for the canonical multi-round signing API. A logical id is
+/// stable across stages; every camera, review, and display id is an app-only
+/// alias. Rust tokens stay private to this object and the vault coordinator.
+final class IOSSigningRoundCoordinator {
+  struct Adoption { let handle: String; let remainingMs: UInt32 }
+  typealias Acknowledge = (SealNativeToken, @escaping (SealRoundHiddenAcknowledgeResult) -> Void) -> Void
+  typealias Review = (SealNativeToken, TimeInterval, IOSVaultStorageGate.Owner,
+                      @escaping (Result<IOSSigningRoundReview, IOSVaultFailure>) -> Void) -> Void
+  typealias Finish = (SealNativeToken, [UInt8], TimeInterval, IOSVaultStorageGate.Owner,
+                      @escaping (Result<(SealRoundResponseHandle, UInt32), IOSVaultFailure>) -> Void) -> Void
+  typealias Redisplay = (SealRoundResponseHandle, TimeInterval, IOSVaultStorageGate.Owner,
+                         @escaping (Result<(IOSSigningRoundFrames, UInt32), IOSVaultFailure>) -> Void) -> Void
+  typealias Event = ([String: Any]) -> Void
+
+  private enum Phase: Equatable { case scanning, awaitingCameraStop, awaitingHidden, preparing, reviewing, authorizing }
+  private final class Stage {
+    let alias: String
+    let scan: SealNativeToken
+    var hidden: SealNativeToken?
+    var phase: Phase = .scanning
+    var review: IOSSigningRoundReview?
+    var reviewToken: SealNativeToken?
+    var reviewId: String?
+    var requestRetire: SealNativeToken?
+    var deadline: TimeInterval
+    init(alias: String, scan: SealNativeToken, deadline: TimeInterval) {
+      self.alias = alias; self.scan = scan; self.deadline = deadline
+    }
+  }
+  private final class Response {
+    var handle: SealRoundResponseHandle
+    var frames: IOSSigningRoundFrames?
+    var displayId: String?
+    var deadline: TimeInterval
+    let roundIndex: Int
+    init(handle: SealRoundResponseHandle, frames: IOSSigningRoundFrames?, displayId: String?,
+         deadline: TimeInterval, roundIndex: Int) {
+      self.handle = handle; self.frames = frames; self.displayId = displayId
+      self.deadline = deadline; self.roundIndex = roundIndex
+    }
+  }
+  private final class Operation {
+    var id: String
+    var nativeOperationId: String?
+    let storageOwner: IOSVaultStorageGate.Owner
+    var stage: Stage?
+    var response: Response?
+    var retainedPrefix = false
+    var terminalCancel: SealNativeToken?
+    var lifecycleTerminating = false
+    var pendingTermination: (requestedId: String, completion: (Result<[String: Any], IOSVaultFailure>) -> Void)?
+    init(id: String, storageOwner: IOSVaultStorageGate.Owner) {
+      self.id = id; self.storageOwner = storageOwner
+    }
+  }
+
+  private let now: () -> TimeInterval
+  private let foreground: () -> Bool
+  private let acknowledge: Acknowledge
+  private let review: Review
+  private let finishProtected: Finish
+  private let redisplayProtected: Redisplay
+  private let cancelIntake: (SealNativeToken) -> UInt32
+  private let concealRequest: (SealNativeToken) -> UInt32
+  private let terminalCancel: (SealNativeToken) -> UInt32
+  private let clearCamera: (String) -> Void
+  private let makeAlias: () -> String?
+  private let concealDisplay: (String) -> Void
+  private let event: Event
+  private var operation: Operation?
+  private(set) var hasCleanupFault = false
+
+  init(now: @escaping () -> TimeInterval = IOSMonotonicClock.now,
+       foreground: @escaping () -> Bool, acknowledge: @escaping Acknowledge,
+       review: @escaping Review, finish: @escaping Finish, redisplay: @escaping Redisplay,
+       cancelIntake: @escaping (SealNativeToken) -> UInt32,
+       concealRequest: @escaping (SealNativeToken) -> UInt32,
+       terminalCancel: @escaping (SealNativeToken) -> UInt32,
+       clearCamera: @escaping (String) -> Void,
+       makeAlias: @escaping () -> String? = IOSSharedSpendCoordinator.randomDisplayId,
+       concealDisplay: @escaping (String) -> Void = { _ in },
+       event: @escaping Event) {
+    self.now = now; self.foreground = foreground; self.acknowledge = acknowledge
+    self.review = review; finishProtected = finish; redisplayProtected = redisplay
+    self.cancelIntake = cancelIntake; self.concealRequest = concealRequest
+    self.terminalCancel = terminalCancel; self.clearCamera = clearCamera
+    self.makeAlias = makeAlias; self.concealDisplay = concealDisplay; self.event = event
+  }
+
+  var hasOwner: Bool { operation != nil }
+  var hasPrivatePresentation: Bool {
+    guard let current = operation else { return false }
+    return current.stage != nil || current.response?.frames != nil
+  }
+  var requiresPrivacyCover: Bool { hasCleanupFault }
+  func canStart(id: String) -> Bool {
+    guard let current = operation else { return true }
+    return current.id == id && current.stage == nil &&
+      (current.response != nil || current.retainedPrefix)
+  }
+  func reusableStorageOwner(id: String) -> IOSVaultStorageGate.Owner? {
+    guard let current = operation, current.id == id, current.stage == nil,
+          (current.response != nil || current.retainedPrefix),
+          current.storageOwner.isCurrent else { return nil }
+    return current.storageOwner
+  }
+
+  func adopt(id: String, begin: SealRoundScanResult,
+             storageOwner: IOSVaultStorageGate.Owner) -> Result<Adoption, IOSVaultFailure> {
+    precondition(Thread.isMainThread)
+    let nonzero = Self.nonzero(begin.scan)
+    guard begin.status == 0, nonzero, begin.unique_fragments == 0,
+          begin.expected_fragments == 0, begin.remaining_ms > 0, begin.frame_state == 0 else {
+      if nonzero { _ = cancelIntake(begin.scan) }
+      if operation == nil { storageOwner.close() }
+      return .failure(begin.status == 4 ? .busy : begin.status == 7 ? .unavailable : .native)
+    }
+    guard foreground(), !hasCleanupFault, canStart(id: id),
+          let alias = makeAlias(), IOSSharedSpendBinding.isDigest(alias) else {
+      let released = [UInt32(0), 2, 5].contains(cancelIntake(begin.scan))
+      if !released { hasCleanupFault = true; storageOwner.block() }
+      if operation == nil { storageOwner.close() }
+      return .failure(operation == nil ? .inactive : .busy)
+    }
+    let current: Operation
+    if let existing = operation {
+      guard existing.storageOwner === storageOwner else {
+        _ = cancelIntake(begin.scan); return .failure(.storage)
+      }
+      current = existing
+    } else {
+      current = Operation(id: id, storageOwner: storageOwner)
+      operation = current
+    }
+    current.stage = Stage(alias: alias, scan: begin.scan, deadline: deadline(begin.remaining_ms))
+    return .success(Adoption(handle: alias, remainingMs: begin.remaining_ms))
+  }
+
+  func ownsHandle(_ alias: String) -> Bool { operation?.stage?.alias == alias }
+  func id(for alias: String) -> String? { operation?.stage?.alias == alias ? operation?.id : nil }
+  func token(for alias: String) -> SealNativeToken? { operation?.stage?.alias == alias ? operation?.stage?.scan : nil }
+  func storageOwner(for alias: String) -> IOSVaultStorageGate.Owner? {
+    guard let current = operation, current.stage?.alias == alias,
+          current.storageOwner.isCurrent else { return nil }
+    return current.storageOwner
+  }
+  func allowsCamera(_ alias: String) -> Bool {
+    guard let current = operation, let stage = current.stage,
+          stage.alias == alias, stage.phase == .scanning,
+          foreground(), current.storageOwner.isCurrent else { return false }
+    return true
+  }
+
+  func acceptFrame(_ result: SealRoundScanResult, handle alias: String) -> [String: Any]? {
+    precondition(Thread.isMainThread)
+    guard let current = operation, let stage = current.stage,
+          stage.alias == alias, stage.phase == .scanning else { return nil }
+    if [UInt32(13), 19].contains(result.status) {
+      let canonical = Self.zero(result.scan) && result.unique_fragments == 0 &&
+        result.expected_fragments == 0 && result.remaining_ms == 0 && result.frame_state == 0
+      let failure: IOSVaultFailure = result.status == 13 ? .resourceLimit : .unsupportedAddress
+      terminateCurrent(canonical ? failure : .native)
+      return nil
+    }
+    guard foreground(), current.storageOwner.isCurrent,
+          Self.same(result.scan, stage.scan), result.remaining_ms > 0 else {
+      terminateCurrent(.cancelled); return nil
+    }
+    stage.deadline = deadline(result.remaining_ms)
+    if result.status == 4, [UInt32(1), 2].contains(result.frame_state) {
+      let progress: [String: Any] = [
+        "uniqueFragments": result.unique_fragments,
+        "expectedFragments": result.expected_fragments,
+        "remainingMs": result.remaining_ms,
+      ]
+      event(envelope(current, phase: "scanProgress", result: progress))
+      return ["ok": true, "handle": alias, "status": "incomplete"]
+        .merging(progress) { old, _ in old }
+    }
+    if result.status == 0, result.frame_state == 3,
+       result.unique_fragments > 0, result.expected_fragments > 0 {
+      stage.phase = .awaitingCameraStop
+      return ["ok": true, "handle": alias, "status": "sharedSpendAccepted"]
+    }
+    terminateCurrent(result.status == 5 ? .expired : .native)
+    return nil
+  }
+
+  func cameraStopped(handle alias: String, result: SealRoundHiddenResult,
+                     completeCamera: () -> Bool) -> Bool {
+    precondition(Thread.isMainThread)
+    guard let current = operation, let stage = current.stage,
+          stage.alias == alias, stage.phase == .awaitingCameraStop,
+          result.status == 0, Self.nonzero(result.hidden), result.remaining_ms > 0,
+          completeCamera(), foreground(), current.storageOwner.isCurrent else {
+      if operation?.stage?.alias == alias { terminateCurrent(.native) }
+      return false
+    }
+    stage.hidden = result.hidden
+    stage.phase = .awaitingHidden
+    stage.deadline = deadline(result.remaining_ms)
+    event(envelope(current, phase: "scanReady", result: ["handle": alias, "remainingMs": result.remaining_ms]))
+    return true
+  }
+
+  func acknowledgeHidden(id: String, handle alias: String,
+                         completion: @escaping (Result<[String: Any], IOSVaultFailure>) -> Void) {
+    precondition(Thread.isMainThread)
+    guard let current = operation, current.id == id, let stage = current.stage,
+          stage.alias == alias, stage.phase == .awaitingHidden, let hidden = stage.hidden else {
+      completion(.failure(operation == nil ? .cancelled : .busy)); return
+    }
+    guard foreground(), current.storageOwner.isCurrent else {
+      completion(.failure(.cancelled)); terminateCurrent(.cancelled); return
+    }
+    stage.phase = .preparing
+    acknowledge(hidden) { native in
+      guard self.operation === current, current.stage === stage, stage.phase == .preparing else { return }
+      if current.lifecycleTerminating {
+        if native.status == 0, native.outcome == 1, Self.nonzero(native.terminal_cancel) {
+          current.terminalCancel = native.terminal_cancel
+        }
+        _ = self.terminateNow(current)
+        completion(.failure(.cancelled))
+        return
+      }
+      guard native.status == 0, native.remaining_ms > 0 else {
+        let failure: IOSVaultFailure = native.status == 5 ? .expired : .native
+        completion(.failure(failure)); self.terminateCurrent(failure); return
+      }
+      stage.deadline = self.deadline(native.remaining_ms)
+      if native.outcome == 2 {
+        guard Self.zero(native.review), Self.zero(native.request_retire), Self.zero(native.terminal_cancel),
+              Self.validResponse(native.response) else {
+          completion(.failure(.native)); self.terminateCurrent(.native); return
+        }
+        self.redisplayProtected(native.response, stage.deadline, current.storageOwner) { result in
+          guard self.operation === current, current.stage === stage else {
+            if case .success(let (frames, _)) = result { frames.close() }
+            return
+          }
+          if current.lifecycleTerminating {
+            if case .success(let (frames, _)) = result { frames.close() }
+            _ = self.terminateNow(current)
+            completion(.failure(.cancelled))
+            return
+          }
+          switch result {
+          case .failure(let failure): completion(.failure(failure)); self.terminateCurrent(failure)
+          case .success(let (frames, remainingMs)):
+            if let prior = current.nativeOperationId, prior != frames.operationId {
+              frames.close(); completion(.failure(.native)); self.terminateCurrent(.native); return
+            }
+            guard let displayId = self.makeAlias() else {
+              frames.close(); completion(.failure(.native)); self.terminateCurrent(.native); return
+            }
+            current.nativeOperationId = frames.operationId
+            current.retainedPrefix = frames.roundIndex > 0
+            if let display = current.response?.displayId { self.concealDisplay(display) }
+            current.response?.frames?.close()
+            current.response = Response(handle: native.response, frames: frames, displayId: displayId,
+                                        deadline: self.deadline(remainingMs), roundIndex: frames.roundIndex)
+            current.stage = nil
+            if let pending = current.pendingTermination {
+              current.pendingTermination = nil
+              let outcome = self.terminateNow(current)
+              pending.completion(outcome)
+              completion(.failure(.cancelled))
+              return
+            }
+            var descriptor = self.responseDescriptor(current, displayId: displayId,
+                                                     count: frames.count, remainingMs: remainingMs,
+                                                     outcome: "replay")
+            descriptor["id"] = id
+            descriptor["ownerId"] = current.id
+            completion(.success(descriptor))
+          }
+        }
+        return
+      }
+      guard native.outcome == 1, Self.nonzero(native.review), Self.nonzero(native.request_retire),
+            Self.nonzero(native.terminal_cancel), !Self.validResponse(native.response) else {
+        completion(.failure(.native)); self.terminateCurrent(.native); return
+      }
+      stage.reviewToken = native.review
+      stage.requestRetire = native.request_retire
+      current.terminalCancel = native.terminal_cancel
+      stage.phase = .reviewing
+      self.review(native.review, stage.deadline, current.storageOwner) { result in
+        guard self.operation === current, current.stage === stage, stage.phase == .reviewing else {
+          if case .success(let review) = result { review.close() }
+          return
+        }
+        switch result {
+        case .failure(let failure): completion(.failure(failure)); self.terminateCurrent(failure)
+        case .success(let review):
+          guard let reviewId = self.makeAlias() else {
+            review.close(); completion(.failure(.native)); self.terminateCurrent(.native); return
+          }
+          let ownerId: String
+          if let priorOperation = current.nativeOperationId, priorOperation != review.operationId {
+            guard let replacementId = self.makeAlias() else {
+              review.close(); completion(.failure(.native)); self.terminateCurrent(.native); return
+            }
+            current.id = replacementId
+            ownerId = replacementId
+          } else {
+            ownerId = current.id
+          }
+          current.nativeOperationId = review.operationId
+          if let display = current.response?.displayId { self.concealDisplay(display) }
+          current.response?.frames?.close()
+          current.response = nil
+          current.retainedPrefix = review.roundIndex > 0
+          stage.review = review; stage.reviewId = reviewId
+          if let pending = current.pendingTermination {
+            current.pendingTermination = nil
+            if pending.requestedId != current.id {
+              pending.completion(.success(["version": 1, "id": pending.requestedId, "status": "absent"]))
+            } else {
+              let outcome = self.terminateNow(current)
+              pending.completion(outcome)
+              completion(.failure(.cancelled))
+              return
+            }
+          }
+          if current.lifecycleTerminating {
+            _ = self.terminateNow(current); completion(.failure(.cancelled)); return
+          }
+          completion(.success([
+            "version": 1, "outcome": "reviewed", "id": id, "ownerId": ownerId,
+            "phase": "reviewing", "reviewId": reviewId,
+            "binding": review.bindingHex, "review": review.review,
+            "remainingMs": max(1, Int((stage.deadline - self.now()) * 1_000)),
+          ]))
+        }
+      }
+    }
+  }
+
+  func finish(id: String, reviewId: String, binding: String,
+              completion: @escaping (Result<[String: Any], IOSVaultFailure>) -> Void) {
+    precondition(Thread.isMainThread)
+    guard let current = operation, current.id == id, let stage = current.stage,
+          stage.phase == .reviewing, stage.reviewId == reviewId,
+          let review = stage.review, review.bindingHex == binding,
+          let reviewToken = stage.reviewToken else {
+      completion(.failure(operation == nil ? .cancelled : .native)); return
+    }
+    guard foreground(), current.storageOwner.isCurrent else {
+      completion(.failure(.cancelled)); terminateCurrent(.cancelled); return
+    }
+    stage.phase = .authorizing
+    finishProtected(reviewToken, review.binding, stage.deadline, current.storageOwner) { result in
+      guard self.operation === current, current.stage === stage, stage.phase == .authorizing else { return }
+      if current.lifecycleTerminating {
+        _ = self.terminateNow(current); completion(.failure(.cancelled)); return
+      }
+      switch result {
+      case .failure(let failure):
+        if [.denied, .cancelled].contains(failure), let reviewId = stage.reviewId {
+          stage.phase = .reviewing
+          switch self.cancelReview(id: current.id, reviewId: reviewId) {
+          case .success:
+            completion(.failure(failure))
+          case .failure(let cleanupFailure):
+            completion(.failure(cleanupFailure))
+          }
+        } else {
+          completion(.failure(failure)); self.terminateCurrent(failure)
+        }
+      case .success(let (response, remainingMs)):
+        let responseDeadline = self.deadline(remainingMs)
+        self.redisplayProtected(response, responseDeadline, current.storageOwner) { displayed in
+          guard self.operation === current, current.stage === stage else {
+            if case .success(let (frames, _)) = displayed { frames.close() }
+            return
+          }
+          if current.lifecycleTerminating {
+            if case .success(let (frames, _)) = displayed { frames.close() }
+            _ = self.terminateNow(current); completion(.failure(.cancelled)); return
+          }
+          switch displayed {
+          case .failure(let failure): completion(.failure(failure)); self.terminateCurrent(failure)
+          case .success(let (frames, displayRemaining)):
+            guard frames.operationId == review.operationId,
+                  frames.roundIndex == review.roundIndex else {
+              frames.close(); completion(.failure(.native)); self.terminateCurrent(.native); return
+            }
+            guard let displayId = self.makeAlias() else {
+              frames.close(); completion(.failure(.native)); self.terminateCurrent(.native); return
+            }
+            stage.review?.close(); stage.review = nil
+            current.stage = nil
+            current.response = Response(handle: response, frames: frames, displayId: displayId,
+                                        deadline: self.deadline(displayRemaining),
+                                        roundIndex: review.roundIndex)
+            completion(.success(self.responseDescriptor(current, displayId: displayId,
+                                                        count: frames.count, remainingMs: displayRemaining)))
+          }
+        }
+      }
+    }
+  }
+
+  func frame(id: String, displayId: String, index: Int) -> Result<[String: Any], IOSVaultFailure> {
+    precondition(Thread.isMainThread)
+    guard let current = operation, current.id == id, let response = current.response,
+          response.displayId == displayId, let frames = response.frames,
+          let frame = frames.frame(at: index), let modules = frame.string(),
+          foreground(), current.storageOwner.isCurrent, now() < response.deadline
+    else { return .failure(operation == nil ? .cancelled : .native) }
+    return .success([
+      "version": 1, "id": id, "displayId": displayId, "index": index,
+      "count": frames.count, "size": frame.size, "modules": modules,
+    ])
+  }
+
+  func concealResponse(id: String, displayId: String) -> Result<[String: Any], IOSVaultFailure> {
+    precondition(Thread.isMainThread)
+    guard let current = operation, current.id == id, let response = current.response else {
+      return .success(["version": 1, "id": id, "status": "absent"])
+    }
+    guard response.displayId == displayId else { return .failure(.cancelled) }
+    concealDisplay(displayId)
+    response.frames?.close(); response.frames = nil; response.displayId = nil
+    return .success(["version": 1, "id": id, "status": "hidden"])
+  }
+
+  func redisplayResponse(id: String,
+                         completion: @escaping (Result<[String: Any], IOSVaultFailure>) -> Void) {
+    precondition(Thread.isMainThread)
+    guard let current = operation, current.id == id, let response = current.response else {
+      completion(.failure(.cancelled)); return
+    }
+    guard response.frames == nil, foreground(), current.storageOwner.isCurrent,
+          now() < response.deadline else { completion(.failure(.busy)); return }
+    redisplayProtected(response.handle, response.deadline, current.storageOwner) { result in
+      guard self.operation === current, current.response === response else {
+        if case .success(let (frames, _)) = result { frames.close() }
+        return
+      }
+      switch result {
+      case .failure(let failure): completion(.failure(failure))
+      case .success(let (frames, remainingMs)):
+        guard current.nativeOperationId == frames.operationId,
+              response.roundIndex == frames.roundIndex else {
+          frames.close(); completion(.failure(.native)); return
+        }
+        guard let displayId = self.makeAlias() else {
+          frames.close(); completion(.failure(.native)); return
+        }
+        response.frames = frames; response.displayId = displayId
+        response.deadline = self.deadline(remainingMs)
+        completion(.success(self.responseDescriptor(current, displayId: displayId,
+                                                    count: frames.count, remainingMs: remainingMs)))
+      }
+    }
+  }
+
+  func cancelScan(id: String, handle alias: String) -> Result<[String: Any], IOSVaultFailure> {
+    precondition(Thread.isMainThread)
+    guard let current = operation, current.id == id, let stage = current.stage,
+          stage.alias == alias, [.scanning, .awaitingCameraStop, .awaitingHidden, .preparing].contains(stage.phase)
+    else { return .success(["version": 1, "id": id, "status": "absent"])}
+    let status = cancelIntake(stage.scan)
+    guard [UInt32(0), 2, 5].contains(status) else {
+      hasCleanupFault = true; current.storageOwner.block(); return .failure(.storage)
+    }
+    clearCamera(alias); stage.review?.close(); current.stage = nil
+    closeIfEmpty(current)
+    return .success(["version": 1, "id": id, "status": "revoked"])
+  }
+
+  func cancelReview(id: String, reviewId: String) -> Result<[String: Any], IOSVaultFailure> {
+    precondition(Thread.isMainThread)
+    guard let current = operation, current.id == id, let stage = current.stage,
+          stage.phase == .reviewing, stage.reviewId == reviewId,
+          let token = stage.requestRetire else {
+      let retained = operation.map { $0.response != nil || $0.retainedPrefix } ?? false
+      return .success(["version": 1, "id": id, "status": "absent", "retained": retained])
+    }
+    let status = concealRequest(token)
+    guard [UInt32(0), 2, 5].contains(status) else {
+      hasCleanupFault = true; current.storageOwner.block(); return .failure(.storage)
+    }
+    stage.review?.close(); current.stage = nil
+    let retained = current.retainedPrefix
+    closeIfEmpty(current)
+    return .success(["version": 1, "id": id, "status": "cancelled", "retained": retained])
+  }
+
+  func terminate(id: String,
+                 completion: @escaping (Result<[String: Any], IOSVaultFailure>) -> Void) {
+    precondition(Thread.isMainThread)
+    guard let current = operation, current.id == id else {
+      completion(.success(["version": 1, "id": id, "status": "absent"])); return
+    }
+    if current.stage?.phase == .preparing {
+      guard current.pendingTermination == nil else { completion(.failure(.busy)); return }
+      current.pendingTermination = (id, completion)
+      return
+    }
+    completion(terminateNow(current))
+  }
+
+  private func terminateNow(_ current: Operation) -> Result<[String: Any], IOSVaultFailure> {
+    let id = current.id
+    let released: Bool
+    if let token = current.terminalCancel {
+      released = [UInt32(0), 2, 5].contains(terminalCancel(token))
+    } else if let scan = current.stage?.scan {
+      released = [UInt32(0), 2, 5].contains(cancelIntake(scan))
+    } else { released = false }
+    guard released else {
+      hasCleanupFault = true; current.storageOwner.block(); return .failure(.storage)
+    }
+    close(current)
+    return .success(["version": 1, "id": id, "status": "closed"])
+  }
+
+  func interrupt() {
+    precondition(Thread.isMainThread)
+    guard let current = operation else { return }
+    if let stage = current.stage,
+       stage.phase == .preparing || (stage.phase == .reviewing && stage.review == nil) ||
+         stage.phase == .authorizing {
+      current.lifecycleTerminating = true
+      clearCamera(stage.alias)
+      if let display = current.response?.displayId { concealDisplay(display) }
+      current.response?.frames?.close(); current.response?.frames = nil
+      return
+    }
+    let released: Bool
+    if let token = current.terminalCancel {
+      released = [UInt32(0), 2, 5].contains(terminalCancel(token))
+    } else if let scan = current.stage?.scan {
+      released = [UInt32(0), 2, 5].contains(cancelIntake(scan))
+    } else { released = false }
+    if !released { hasCleanupFault = true; current.storageOwner.block() }
+    close(current)
+  }
+
+  private func terminateCurrent(_ failure: IOSVaultFailure) {
+    guard let current = operation else { return }
+    if failure != .cancelled {
+      event(envelope(current, phase: "error", result: ["code": errorCode(failure)]))
+    }
+    _ = terminateNow(current)
+  }
+
+  private func closeIfEmpty(_ current: Operation) {
+    if current.stage == nil && current.response == nil && !current.retainedPrefix { close(current) }
+  }
+
+  private func close(_ current: Operation) {
+    guard operation === current else { return }
+    if let alias = current.stage?.alias { clearCamera(alias) }
+    if let display = current.response?.displayId { concealDisplay(display) }
+    let pending = current.pendingTermination
+    current.pendingTermination = nil
+    current.stage?.review?.close(); current.response?.frames?.close()
+    current.stage = nil; current.response = nil; operation = nil
+    current.storageOwner.close()
+    pending?.completion(.failure(.cancelled))
+  }
+
+  private func responseDescriptor(_ current: Operation, displayId: String, count: Int,
+                                  remainingMs: UInt32, outcome: String? = nil) -> [String: Any] {
+    var value: [String: Any] = [
+      "version": 1, "id": current.id, "phase": "response",
+      "displayId": displayId, "frameCount": count, "remainingMs": remainingMs,
+    ]
+    if let outcome { value["outcome"] = outcome }
+    return value
+  }
+
+  private func envelope(_ current: Operation, phase: String, result: [String: Any]) -> [String: Any] {
+    ["version": 1, "kind": "sharedSpend", "id": current.id, "phase": phase, "result": result]
+  }
+  private func deadline(_ remainingMs: UInt32) -> TimeInterval { now() + TimeInterval(remainingMs) / 1_000 }
+  private func errorCode(_ failure: IOSVaultFailure) -> String {
+    switch failure {
+    case .inactive: return "inactive"
+    case .busy: return "busy"
+    case .cancelled: return "cancelled"
+    case .expired: return "expired"
+    case .denied: return "denied"
+    case .authenticationRequired: return "authentication_required"
+    case .unavailable: return "unavailable"
+    case .storage: return "storage"
+    case .resourceLimit: return "resource_limit"
+    case .networkMismatch: return "network_mismatch"
+    default: return "native"
+    }
+  }
+  private static func nonzero(_ token: SealNativeToken) -> Bool {
+    withUnsafeBytes(of: token) { $0.contains { $0 != 0 } }
+  }
+  private static func zero(_ token: SealNativeToken) -> Bool { !nonzero(token) }
+  private static func same(_ lhs: SealNativeToken, _ rhs: SealNativeToken) -> Bool {
+    withUnsafeBytes(of: lhs) { Array($0) } == withUnsafeBytes(of: rhs) { Array($0) }
+  }
+  static func validResponse(_ response: SealRoundResponseHandle) -> Bool {
+    nonzero(response.display) && nonzero(response.acknowledgement)
   }
 }
