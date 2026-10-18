@@ -62,6 +62,7 @@ pub mod native_producer_finalization;
 pub mod native_producer_spend_fixture;
 pub mod native_vault_independent_batch_fixture;
 pub mod native_vault_multiple_recipient_fixture;
+pub mod sapling_rejection_fixture;
 pub mod shared_spend_fixture;
 pub mod signed_fixture;
 pub mod transport_boundary_fixture;
