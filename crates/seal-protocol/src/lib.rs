@@ -17,6 +17,7 @@ mod linked_tex;
 pub mod logical_manifest;
 mod resource_policy;
 mod sensitive;
+pub mod signing_round;
 pub mod transparent_operation;
 mod view_context;
 
@@ -1298,10 +1299,26 @@ pub struct UrFragmentEncoder {
 
 impl UrFragmentEncoder {
     pub fn new(message: &Message, fragment_data_bytes: usize) -> Result<Self, Error> {
+        Self::from_public_envelope(message.encode()?, fragment_data_bytes)
+    }
+
+    /// Encodes a closed-codec signing-round request without admitting it to
+    /// the global [`Message`] decoder.
+    pub fn for_signing_round_request(
+        request: &signing_round::SigningRoundRequest,
+        fragment_data_bytes: usize,
+    ) -> Result<Self, Error> {
+        Self::from_public_envelope(request.encode()?, fragment_data_bytes)
+    }
+
+    fn from_public_envelope(envelope: Vec<u8>, fragment_data_bytes: usize) -> Result<Self, Error> {
         if fragment_data_bytes == 0 || fragment_data_bytes > MAX_FRAGMENT_DATA_BYTES {
             return Err(Error::FragmentDataLimit(fragment_data_bytes));
         }
-        let bytes = encode_ur_bytes_payload(&message.encode()?)?;
+        if envelope.is_empty() || envelope.len() > MAX_ENVELOPE_BYTES {
+            return Err(Error::EnvelopeTooLarge(envelope.len()));
+        }
+        let bytes = encode_ur_bytes_payload(&envelope)?;
         if bytes.len() <= fragment_data_bytes {
             return Ok(Self {
                 inner: None,
@@ -1344,8 +1361,28 @@ impl UrFragmentEncoder {
         response: &independent_spend_bundle::IndependentSpendBundleResponse,
         fragment_data_bytes: usize,
     ) -> Result<Self, Error> {
-        validate_fragment_data_bytes(fragment_data_bytes)?;
         let envelope = independent_spend_bundle::encode_response_sensitive(response)?;
+        Self::from_sensitive_envelope(envelope, fragment_data_bytes)
+    }
+
+    /// Encodes a closed-codec signing-round response as a zeroizing primary UR
+    /// cycle without admitting it to the global [`Message`] decoder.
+    pub fn for_signing_round_response(
+        response: &signing_round::SigningRoundResponse,
+        fragment_data_bytes: usize,
+    ) -> Result<Self, Error> {
+        let envelope = signing_round::encode_response_sensitive(response)?;
+        Self::from_sensitive_envelope(envelope, fragment_data_bytes)
+    }
+
+    fn from_sensitive_envelope(
+        envelope: Zeroizing<Vec<u8>>,
+        fragment_data_bytes: usize,
+    ) -> Result<Self, Error> {
+        validate_fragment_data_bytes(fragment_data_bytes)?;
+        if envelope.is_empty() || envelope.len() > MAX_ENVELOPE_BYTES {
+            return Err(Error::EnvelopeTooLarge(envelope.len()));
+        }
         let payload = encode_ur_bytes_payload_sensitive(&envelope)?;
         let sensitive_primary = SensitivePrimaryEncoder::new(payload, fragment_data_bytes)?;
         let fragment_count = sensitive_primary.fragment_count;
@@ -1924,6 +1961,7 @@ fn parse_canonical_u32(value: &str) -> Result<u32, Error> {
 pub enum Error {
     InvalidIndependentSpendBundle(&'static str),
     InvalidLogicalManifest(&'static str),
+    InvalidSigningRound(&'static str),
     InvalidTransparentOperation(&'static str),
     UnsupportedVersion(u8),
     UnsupportedMessageKind(u8),
