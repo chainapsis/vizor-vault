@@ -2015,7 +2015,7 @@ mod tests {
             preflight_spend_v2(SpendPolicyV2::provisional(SIGNER_NETWORK), request()).unwrap();
         let context = vault_api::selected_material(payload.as_slice())
             .unwrap()
-            .into_private_review_context()
+            .into_review_context()
             .unwrap();
         let validated = preflight.validate(&context).unwrap();
         let handle = [0x71; 32];
@@ -2349,7 +2349,7 @@ mod tests {
         let payload = material.protected_payload().unwrap();
         let context = vault_api::selected_material(payload.as_slice())
             .unwrap()
-            .into_private_review_context()
+            .into_review_context()
             .unwrap();
         let validated = preflight_spend_v2(SpendPolicyV2::provisional(SIGNER_NETWORK), request())
             .unwrap()
@@ -2366,7 +2366,7 @@ mod tests {
 
         let context = vault_api::selected_material(payload.as_slice())
             .unwrap()
-            .into_private_review_context()
+            .into_review_context()
             .unwrap();
         let validated = preflight_spend_v2(SpendPolicyV2::provisional(SIGNER_NETWORK), request())
             .unwrap()
@@ -2503,5 +2503,71 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[test]
+    fn genuine_sapling_spend_is_rejected_at_the_mobile_scan_boundary() {
+        let _global = crate::global_c_abi_test_guard();
+        if SIGNER_NETWORK == NetworkId::Mainnet {
+            return;
+        }
+        native_api::with_owner(|owner| owner.state = SessionState::Idle).unwrap();
+        assert_eq!(seal_viewing_invalidate(), SealNativeStatus::Ok);
+        assert_eq!(seal_viewing_status(), SealNativeStatus::ViewingUnavailable);
+
+        let material = vault_material();
+        let account = material.paired_account_export().unwrap();
+        let pczt = include_bytes!("../../../fixtures/sapling-rejection/nonzero-sapling-spend.pczt");
+        assert_eq!(pczt.len(), 7_774);
+        assert_eq!(
+            hex::encode(Sha256::digest(pczt)),
+            "b0ac66a6ca1ca510ea01f1dfd970aa7b14bebbc33272055369d1103a8f3794ba"
+        );
+        let fixture_manifest: serde_json::Value = serde_json::from_slice(include_bytes!(
+            "../../../fixtures/sapling-rejection/manifest.json"
+        ))
+        .unwrap();
+        assert_eq!(fixture_manifest["nonzero"]["sapling_spends"], 1);
+        assert_eq!(fixture_manifest["nonzero"]["sapling_outputs"], 2);
+        assert_eq!(
+            fixture_manifest["nonzero"]["sha256"],
+            hex::encode(Sha256::digest(pczt))
+        );
+        let request = SigningRequest::new(
+            RequestId::new([0x54; 32]),
+            NetworkId::Testnet,
+            account.account_commitment,
+            pczt.to_vec(),
+        )
+        .unwrap();
+        let frames = encode_ur_fragments(&Message::SigningRequest(request)).unwrap();
+
+        let begun = seal_spend_scan_begin();
+        assert_eq!(begun.status, SealNativeStatus::Ok);
+        let mut status = SealNativeStatus::Pending;
+        for frame in &frames {
+            status =
+                unsafe { seal_spend_scan_frame(begun.handle, frame.as_ptr(), frame.len()).status };
+        }
+        assert_eq!(status, SealNativeStatus::UnsupportedSapling);
+        assert_eq!(
+            seal_spend_phase(begun.handle).status,
+            SealNativeStatus::InvalidHandle
+        );
+        assert_eq!(
+            seal_spend_camera_stopped(begun.handle),
+            SealNativeStatus::InvalidHandle
+        );
+        assert_eq!(
+            seal_vault_spend_review(begun.handle).status,
+            SealNativeStatus::InvalidHandle
+        );
+        let mut binding = empty_binding();
+        binding.handle = begun.handle;
+        assert_eq!(
+            seal_spend_begin(binding).status,
+            SealNativeStatus::InvalidHandle
+        );
+        assert_eq!(seal_viewing_status(), SealNativeStatus::ViewingUnavailable);
     }
 }
