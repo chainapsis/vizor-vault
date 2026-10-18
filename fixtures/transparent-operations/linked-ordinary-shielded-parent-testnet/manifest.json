@@ -1,8 +1,8 @@
 {
   "files": {
     "account.cbor": {
-      "bytes": 550,
-      "sha256": "613944c75a47ae5e766d76ea6f59d129ca841f964d20daaa6bcc538f2b0d81e6"
+      "bytes": 389,
+      "sha256": "982c68febb5d84b3adc7dbb7dec768584c74b3102db76b00bebdcf254232ed9a"
     },
     "child-final.tx": {
       "bytes": 207,
@@ -22,15 +22,15 @@
     },
     "parent-final.tx": {
       "bytes": 9200,
-      "sha256": "c965a629b109ea775cbf84154f56c5b391ef93b59ee39c6cf38ae52b9c42d702"
+      "sha256": "52dc87cde84cf85290529447791b5e32a08f7e3139196866511940995b35d6e4"
     },
     "parent-proven.pczt": {
       "bytes": 12154,
-      "sha256": "b8890da9e14e6e70d518f29c688f76ee3edfeb9faed4ba97600b1f46422be346"
+      "sha256": "fdce1bf6a296154d1693bf2c6fb18c4b60275e863a9fff2c210731fe2f470613"
     },
     "parent-signed.pczt": {
       "bytes": 4952,
-      "sha256": "33a228fa731c5200518ead30be3446514e5673c202b7524d5e15e71334c4760c"
+      "sha256": "b3c505dd3c2f3518329e483691f714a104b953b983b2acfa80e6a4b2450f697c"
     },
     "parent.pczt": {
       "bytes": 4888,
@@ -38,19 +38,19 @@
     },
     "request-frames.json": {
       "bytes": 3713,
-      "sha256": "b7b3429fedd3e700cd9f3261ec4dc3eb30fb9b9695975858f58af6497dbe0345"
+      "sha256": "889adc77485d387923310273fb77a17c584fba024a0a123032479abc6eb8b282"
     },
     "request.cbor": {
       "bytes": 1768,
-      "sha256": "4221273326d0fb65318b07b03c834a47ca6aee9d0ef540743229f733863afc40"
+      "sha256": "739567dafb34209de79b8eb71ebd31713c0300e9d123763581bc4b4e21250262"
     },
     "response.cbor": {
       "bytes": 596,
-      "sha256": "8dd4ac292dcc37ef938b30b93f3fde91a34929c5b2d5074dcaec9f73f5145311"
+      "sha256": "2d751ac151e2609c76b8e195d332fe03f67d22790d674c9a6f8019fd519dd4db"
     },
     "review.json": {
-      "bytes": 1181,
-      "sha256": "3dc2b25b30900bc31dca6ae385c7db8ca67f930420b71a856213590a9559884a"
+      "bytes": 1184,
+      "sha256": "48e20f93d5a865817cd0951223d7a0183fb871bbf9a3c4b34de3113b00141eb4"
     }
   },
   "fixture": "linked-ordinary-shielded-parent-testnet",
@@ -80,5 +80,6 @@
     "transparent_account_pubkey_hex": "12ed17c3e72223beb38ea98ec1317581f02458f02b0ecf4abe02c6490eca170a03b9385a6fbee0caa6e79407f83b0053e2d864b6c7a8f32ce61c3f495b5dd5d027"
   },
   "proof_and_final_transaction_verified": true,
-  "synthetic_only": true
+  "synthetic_only": true,
+  "tex_source_restriction": false
 }

@@ -255,7 +255,7 @@ pub fn vault_pairing(
     vault: &seal_core::native_vault::VaultMaterial,
 ) -> Result<seal_protocol::AccountPairingEnvelopeV1> {
     let base = vault
-        .account_export()
+        .paired_account_export()
         .map_err(|_| anyhow::anyhow!("synthetic account export"))?;
     let base = seal_protocol::AccountExport::new(
         base.network,
@@ -268,7 +268,7 @@ pub fn vault_pairing(
         )?,
     )?;
     vault
-        .account_pairing_envelope(base, true)
+        .account_pairing_envelope(base)
         .map_err(|_| anyhow::anyhow!("synthetic account pairing"))
 }
 

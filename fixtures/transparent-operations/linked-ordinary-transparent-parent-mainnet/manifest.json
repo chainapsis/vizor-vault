@@ -1,8 +1,8 @@
 {
   "files": {
     "account.cbor": {
-      "bytes": 546,
-      "sha256": "aaa19db40f486a2618abb987e44321e2afbe4c1f68302254942e0f3345054842"
+      "bytes": 385,
+      "sha256": "49fb76b63456defcf8bd86655d134bd3dcfd34f1012cd371d2a7a19a6bf6acae"
     },
     "child-final.tx": {
       "bytes": 207,
@@ -22,11 +22,11 @@
     },
     "parent-final.tx": {
       "bytes": 9348,
-      "sha256": "4295dbc76ec82ae190163e4e9a91388a471d6b0a04df1a914f6198b3f5d6abb5"
+      "sha256": "3df11135b3f6b179907b688f8d504b68a63f22b149a59dab3c60cb630d3e364c"
     },
     "parent-proven.pczt": {
       "bytes": 12331,
-      "sha256": "ce1abe3fda059aea5673be76642f69994998c35d3cdd8c8d5d66773a39beb0e7"
+      "sha256": "39e13e4b558e9db8fe10b3be7232868b90e71e9521dde2f1edf765d2ccadde90"
     },
     "parent-signed.pczt": {
       "bytes": 5225,
@@ -38,19 +38,19 @@
     },
     "request-frames.json": {
       "bytes": 4061,
-      "sha256": "07074032764f6ebc43ef9a0810486c4b9469af331abb29f0af89819ec1bfdfea"
+      "sha256": "4d840a7307aac7427d6dea67d9e9b82aca8cc05d9f6a67b22ef43aa7db7dd972"
     },
     "request.cbor": {
       "bytes": 1942,
-      "sha256": "e4b41206c8cca234454cc808fd842a1aadbc1dfcadd0ca71541521ca213bd0c1"
+      "sha256": "ae172d05231a0d0f0b86486f9b56298ca8918e799a45bced264397874b5ddda7"
     },
     "response.cbor": {
       "bytes": 596,
-      "sha256": "a79c5ad58a69ce4a6958679d67f86e26955a05249568eead97e4f7e2a8f1c865"
+      "sha256": "51ca6a40be224158259a07d888a84795ad40015cd6b50c667c522aad0b927d46"
     },
     "review.json": {
-      "bytes": 1182,
-      "sha256": "3f23305f2095f034c258f9e042b65011715faad3ed351449803a25f4259f2e7b"
+      "bytes": 1176,
+      "sha256": "8c1411b6f3d429bea4a456d83fe7891c7f1ba0a89ef49c1edeadf43c3a0f7c90"
     }
   },
   "fixture": "linked-ordinary-transparent-parent-mainnet",
@@ -79,5 +79,6 @@
     "transparent_account_pubkey_hex": "6c45319b1c8584ecd4dba2a3007b2a888763ed598deae0c7a8cfbcb22979a6250312be82c958a3c40ea8ada4f598568e47a46d9e00f0a33b3eba876bd99520de59"
   },
   "proof_and_final_transaction_verified": true,
-  "synthetic_only": true
+  "synthetic_only": true,
+  "tex_source_restriction": false
 }

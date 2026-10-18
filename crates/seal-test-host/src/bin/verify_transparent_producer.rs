@@ -2,6 +2,8 @@
 
 use std::{fs, path::Path};
 
+use zcash_address::unified::{Container, Encoding};
+
 use anyhow::{Context, Result, ensure};
 use seal_core::{
     native_operation::{NativeTransparentOperation, TransparentOperationReviewBinding},
@@ -31,10 +33,15 @@ fn bounded_file(path: &Path, limit: usize) -> Result<Vec<u8>> {
 fn main() -> Result<()> {
     let args = std::env::args().collect::<Vec<_>>();
     ensure!(
-        args.len() == 3 || (args.len() == 4 && args[3] == "--prove"),
-        "usage: verify_transparent_producer <captured-directory> <output-directory> [--prove]"
+        (3..=5).contains(&args.len())
+            && args[3..]
+                .iter()
+                .all(|flag| flag == "--prove" || flag == "--tex")
+            && (args.len() != 5 || args[3] != args[4]),
+        "usage: verify_transparent_producer <captured-directory> <output-directory> [--prove] [--tex]"
     );
-    let prove = args.len() == 4;
+    let prove = args[3..].iter().any(|flag| flag == "--prove");
+    let as_tex = args[3..].iter().any(|flag| flag == "--tex");
     let mut entries = fs::read_dir(&args[1])?.collect::<std::io::Result<Vec<_>>>()?;
     entries.sort_by_key(|entry| entry.file_name());
     let mut results = Vec::new();
@@ -85,14 +92,22 @@ fn main() -> Result<()> {
             .confirm(&answers)
             .map_err(|_| anyhow::anyhow!("confirm synthetic vault"))?;
         let paired = seal_test_host::transparent_operation::vault_pairing(&vault)?;
+        let (_, parsed_ufvk) =
+            zcash_address::unified::Ufvk::decode(&paired.base_account.canonical_ufvk)
+                .map_err(|_| anyhow::anyhow!("paired viewing key"))?;
+        let transparent = parsed_ufvk
+            .items_as_parsed()
+            .iter()
+            .find_map(|item| {
+                if let zcash_address::unified::Fvk::P2pkh(key) = item {
+                    Some(*key)
+                } else {
+                    None
+                }
+            })
+            .context("paired transparent data")?;
         ensure!(
-            hex::encode(
-                paired
-                    .transparent_context
-                    .as_ref()
-                    .context("paired transparent data")?
-                    .transparent_account_pubkey
-            ) == manifest["transparent_account_pubkey_hex"],
+            hex::encode(transparent) == manifest["transparent_account_pubkey_hex"],
             "producer tpub differs"
         );
         ensure!(
@@ -141,7 +156,7 @@ fn main() -> Result<()> {
         } else {
             None
         };
-        let request = TransparentOperationRequest::new(
+        let mut request = TransparentOperationRequest::new(
             operation_id,
             network,
             paired.base_account.account_commitment,
@@ -150,6 +165,42 @@ fn main() -> Result<()> {
             edge,
             None,
         )?;
+        if as_tex {
+            let ordinary = validate_transparent_operation(
+                SpendPolicyV2::provisional(network),
+                &request,
+                &context,
+            )?;
+            let recipient = ordinary
+                .review()
+                .recipient
+                .as_ref()
+                .context("TEX requires a final external recipient")?;
+            let params = match network {
+                NetworkId::Mainnet => zcash_protocol::consensus::Network::MainNetwork,
+                NetworkId::Testnet => zcash_protocol::consensus::Network::TestNetwork,
+            };
+            let Some(zcash_keys::address::Address::Transparent(
+                transparent::address::TransparentAddress::PublicKeyHash(hash),
+            )) = zcash_keys::address::Address::decode(&params, &recipient.address)
+            else {
+                anyhow::bail!("TEX requires the verified P2PKH recipient");
+            };
+            let tex = zcash_keys::address::Address::Tex(hash)
+                .to_zcash_address(&params)
+                .encode();
+            // Add the source restriction through the public constructor. The
+            // exact retained producer PCZTs and recipient script stay unchanged.
+            request = TransparentOperationRequest::new(
+                request.operation_id,
+                request.network,
+                request.account_commitment,
+                request.context_commitment,
+                request.transactions,
+                request.edge,
+                Some(tex),
+            )?;
+        }
         let validated =
             validate_transparent_operation(SpendPolicyV2::provisional(network), &request, &context)
                 .with_context(|| format!("validate actual Vizor producer {label}"))?;
@@ -241,7 +292,7 @@ fn main() -> Result<()> {
         let result = json!({"fixture": label, "network": manifest["network"],
             "synthetic_only": true, "producer_manifest": manifest,
             "native_vault_signing": true, "original_pczt_signatures_verified": true,
-            "proof_and_final_transaction_verified": prove, "files": hashes});
+            "proof_and_final_transaction_verified": prove, "tex_source_restriction": as_tex, "files": hashes});
         fs::write(
             destination.join("manifest.json"),
             serde_json::to_vec_pretty(&result)?,

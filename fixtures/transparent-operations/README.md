@@ -18,8 +18,10 @@ input paying a shielded recipient with a nonempty text memo. Regtest captures
 are excluded rather than relabeled as a supported signer network.
 
 `account.cbor` is the existing kind-9 Connect envelope for the same shielded
-account zero. Its policy-enabled Sapling and transparent viewing components
-travel together. There is no separate transparent account or kind-14 QR.
+account zero. Its standard UFVK contains Orchard and transparent viewing components only.
+The canonical Connect envelope has three items and carries no Sapling viewing
+key or separate transparent context. Original producer metadata remains unchanged
+and is distinct from the current account export. There is no separate transparent account or kind-14 QR.
 
 Each manifest hashes all captured and generated files and records producer
 metadata. `request.cbor`, `response.cbor` and `review.json` bind the complete
