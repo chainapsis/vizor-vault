@@ -75,6 +75,7 @@ pub struct SealRoundReviewResult {
 pub struct SealRoundLeaseResult {
     pub status: SealNativeStatus,
     pub lease: SealNativeToken,
+    pub remaining_ms: u32,
 }
 
 #[repr(C)]
@@ -88,12 +89,14 @@ pub struct SealRoundResponseHandle {
 pub struct SealRoundResponseResult {
     pub status: SealNativeStatus,
     pub response: SealRoundResponseHandle,
+    pub remaining_ms: u32,
 }
 
 #[repr(C)]
 pub struct SealRoundDisplayResult {
     pub status: SealNativeStatus,
     pub response_json: SealMobileBuffer,
+    pub remaining_ms: u32,
 }
 
 #[repr(C)]
@@ -169,6 +172,7 @@ impl SealRoundLeaseResult {
         Self {
             status,
             lease: empty_token(),
+            remaining_ms: 0,
         }
     }
 }
@@ -191,6 +195,7 @@ impl SealRoundResponseResult {
         Self {
             status,
             response: SealRoundResponseHandle::empty(),
+            remaining_ms: 0,
         }
     }
 }
@@ -200,6 +205,7 @@ impl SealRoundDisplayResult {
         Self {
             status,
             response_json: SealMobileBuffer::empty(),
+            remaining_ms: 0,
         }
     }
 }
@@ -428,9 +434,10 @@ pub unsafe extern "C" fn seal_round_approve(
             };
             match round_api::approve_observed(RoundReviewHandle::from_bytes(review.bytes), observed)
             {
-                Ok(lease) => SealRoundLeaseResult {
+                Ok(approved) => SealRoundLeaseResult {
                     status: SealNativeStatus::Ok,
-                    lease: token(*lease.as_bytes()),
+                    lease: token(*approved.lease.as_bytes()),
+                    remaining_ms: approved.remaining_ms,
                 },
                 Err(status) => SealRoundLeaseResult::error(status),
             }
@@ -455,14 +462,15 @@ pub unsafe extern "C" fn seal_vault_round_finish(
             // SAFETY: exact bounds were checked and the caller contract guarantees readability.
             let protected_record = unsafe { std::slice::from_raw_parts(protected_record, len) };
             match round_api::finish(RoundLease::from_bytes(lease.bytes), protected_record) {
-                Ok(response) => {
-                    let (display, acknowledgement) = response.parts();
+                Ok(finished) => {
+                    let (display, acknowledgement) = finished.response.parts();
                     SealRoundResponseResult {
                         status: SealNativeStatus::Ok,
                         response: SealRoundResponseHandle {
                             display: token(display),
                             acknowledgement: token(acknowledgement),
                         },
+                        remaining_ms: finished.remaining_ms,
                     }
                 }
                 Err(status) => SealRoundResponseResult::error(status),
@@ -483,6 +491,7 @@ pub extern "C" fn seal_round_redisplay(
                 Err(status) => return SealRoundDisplayResult::error(status),
             };
             let source = snapshot.display();
+            let remaining_ms = snapshot.remaining_ms();
             if source.is_empty() || source.len() > MAX_OUTPUT_BYTES {
                 return SealRoundDisplayResult::error(SealNativeStatus::ResponseLimit);
             }
@@ -499,6 +508,7 @@ pub extern "C" fn seal_round_redisplay(
             SealRoundDisplayResult {
                 status: SealNativeStatus::Ok,
                 response_json: crate::into_buffer(copied),
+                remaining_ms,
             }
         },
         || SealRoundDisplayResult::error(SealNativeStatus::Internal),
@@ -598,7 +608,8 @@ mod tests {
         assert_eq!(align_of::<SealRoundLeaseResult>(), align_of::<u32>());
         assert_eq!(offset_of!(SealRoundLeaseResult, status), 0);
         assert_eq!(offset_of!(SealRoundLeaseResult, lease), 4);
-        assert_eq!(size_of::<SealRoundLeaseResult>(), 36);
+        assert_eq!(offset_of!(SealRoundLeaseResult, remaining_ms), 36);
+        assert_eq!(size_of::<SealRoundLeaseResult>(), 40);
         assert_eq!(align_of::<SealRoundResponseHandle>(), 1);
         assert_eq!(offset_of!(SealRoundResponseHandle, display), 0);
         assert_eq!(offset_of!(SealRoundResponseHandle, acknowledgement), 32);
@@ -606,11 +617,13 @@ mod tests {
         assert_eq!(align_of::<SealRoundResponseResult>(), align_of::<u32>());
         assert_eq!(offset_of!(SealRoundResponseResult, status), 0);
         assert_eq!(offset_of!(SealRoundResponseResult, response), 4);
-        assert_eq!(size_of::<SealRoundResponseResult>(), 68);
+        assert_eq!(offset_of!(SealRoundResponseResult, remaining_ms), 68);
+        assert_eq!(size_of::<SealRoundResponseResult>(), 72);
         assert_eq!(align_of::<SealRoundDisplayResult>(), align_of::<usize>());
         assert_eq!(offset_of!(SealRoundDisplayResult, status), 0);
         assert_eq!(offset_of!(SealRoundDisplayResult, response_json), 8);
-        assert_eq!(size_of::<SealRoundDisplayResult>(), 24);
+        assert_eq!(offset_of!(SealRoundDisplayResult, remaining_ms), 24);
+        assert_eq!(size_of::<SealRoundDisplayResult>(), 32);
         assert_eq!(align_of::<SealRoundDeliveryResult>(), align_of::<u32>());
         assert_eq!(offset_of!(SealRoundDeliveryResult, status), 0);
         assert_eq!(offset_of!(SealRoundDeliveryResult, delivery_state), 4);
@@ -643,12 +656,15 @@ mod tests {
         assert_eq!(review.remaining_ms, 0);
         let lease = SealRoundLeaseResult::error(SealNativeStatus::InvalidInput);
         assert_eq!(lease.lease.bytes, [0; 32]);
+        assert_eq!(lease.remaining_ms, 0);
         let response = SealRoundResponseResult::error(SealNativeStatus::InvalidInput);
         assert_eq!(response.response.display.bytes, [0; 32]);
         assert_eq!(response.response.acknowledgement.bytes, [0; 32]);
+        assert_eq!(response.remaining_ms, 0);
         let display = SealRoundDisplayResult::error(SealNativeStatus::InvalidInput);
         assert!(display.response_json.data.is_null());
         assert_eq!(display.response_json.len, 0);
+        assert_eq!(display.remaining_ms, 0);
         let delivery = SealRoundDeliveryResult::error(SealNativeStatus::InvalidInput);
         assert_eq!(delivery.delivery_state, 0);
     }
@@ -665,10 +681,10 @@ mod tests {
             "typedef struct SealRoundHiddenResult { uint32_t status; SealNativeToken hidden; uint32_t remaining_ms; } SealRoundHiddenResult;",
             "typedef struct SealRoundBeginResult { uint32_t status; SealNativeToken review; SealNativeToken request_retire; SealNativeToken terminal_cancel; uint32_t remaining_ms; } SealRoundBeginResult;",
             "typedef struct SealRoundReviewResult { uint32_t status; SealNativeToken review; uint8_t review_binding[32]; SealMobileBuffer review_json; uint32_t remaining_ms; } SealRoundReviewResult;",
-            "typedef struct SealRoundLeaseResult { uint32_t status; SealNativeToken lease; } SealRoundLeaseResult;",
+            "typedef struct SealRoundLeaseResult { uint32_t status; SealNativeToken lease; uint32_t remaining_ms; } SealRoundLeaseResult;",
             "typedef struct SealRoundResponseHandle { SealNativeToken display; SealNativeToken acknowledgement; } SealRoundResponseHandle;",
-            "typedef struct SealRoundResponseResult { uint32_t status; SealRoundResponseHandle response; } SealRoundResponseResult;",
-            "typedef struct SealRoundDisplayResult { uint32_t status; SealMobileBuffer response_json; } SealRoundDisplayResult;",
+            "typedef struct SealRoundResponseResult { uint32_t status; SealRoundResponseHandle response; uint32_t remaining_ms; } SealRoundResponseResult;",
+            "typedef struct SealRoundDisplayResult { uint32_t status; SealMobileBuffer response_json; uint32_t remaining_ms; } SealRoundDisplayResult;",
             "typedef struct SealRoundDeliveryResult { uint32_t status; uint32_t delivery_state; /* 2 continuation, 3 complete, 4 lost */ } SealRoundDeliveryResult;",
             "SealRoundScanResult seal_round_scan_frame(SealNativeToken scan, const uint8_t *fragment, size_t len);",
             "SealRoundScanStatusResult seal_round_scan_status(SealNativeToken scan);",
@@ -961,26 +977,33 @@ mod tests {
         let null = unsafe { seal_round_approve(begun.review, std::ptr::null(), 32) };
         assert_eq!(null.status, SealNativeStatus::InvalidInput);
         assert_eq!(null.lease.bytes, [0; 32]);
+        assert_eq!(null.remaining_ms, 0);
         let short =
             unsafe { seal_round_approve(begun.review, reviewed.review_binding.as_ptr(), 31) };
         assert_eq!(short.status, SealNativeStatus::InvalidInput);
+        assert_eq!(short.remaining_ms, 0);
         let long =
             unsafe { seal_round_approve(begun.review, reviewed.review_binding.as_ptr(), 33) };
         assert_eq!(long.status, SealNativeStatus::InvalidInput);
+        assert_eq!(long.remaining_ms, 0);
         let mut wrong_binding = reviewed.review_binding;
         wrong_binding[0] ^= 1;
         let wrong = unsafe { seal_round_approve(begun.review, wrong_binding.as_ptr(), 32) };
         assert_eq!(wrong.status, SealNativeStatus::BindingMismatch);
         assert_eq!(wrong.lease.bytes, [0; 32]);
+        assert_eq!(wrong.remaining_ms, 0);
         let approved =
             unsafe { seal_round_approve(begun.review, reviewed.review_binding.as_ptr(), 32) };
         assert_eq!(approved.status, SealNativeStatus::Ok);
         assert_ne!(approved.lease.bytes, [0; 32]);
+        assert!(approved.remaining_ms > 0);
+        assert!(approved.remaining_ms <= reviewed.remaining_ms);
 
         let invalid_record =
             unsafe { seal_vault_round_finish(approved.lease, record.as_ptr(), record.len() - 1) };
         assert_eq!(invalid_record.status, SealNativeStatus::InvalidInput);
         assert_eq!(invalid_record.response.display.bytes, [0; 32]);
+        assert_eq!(invalid_record.remaining_ms, 0);
         let null_record = unsafe {
             seal_vault_round_finish(
                 approved.lease,
@@ -989,15 +1012,19 @@ mod tests {
             )
         };
         assert_eq!(null_record.status, SealNativeStatus::InvalidInput);
+        assert_eq!(null_record.remaining_ms, 0);
         let oversized = [0u8; seal_core::native_vault::PAYLOAD_BYTES + 1];
         let long_record =
             unsafe { seal_vault_round_finish(approved.lease, oversized.as_ptr(), oversized.len()) };
         assert_eq!(long_record.status, SealNativeStatus::InvalidInput);
+        assert_eq!(long_record.remaining_ms, 0);
         let finished =
             unsafe { seal_vault_round_finish(approved.lease, record.as_ptr(), record.len()) };
         assert_eq!(finished.status, SealNativeStatus::Ok);
         assert_ne!(finished.response.display.bytes, [0; 32]);
         assert_ne!(finished.response.acknowledgement.bytes, [0; 32]);
+        assert!(finished.remaining_ms > 0);
+        assert!(finished.remaining_ms <= approved.remaining_ms);
         assert_ne!(
             finished.response.display.bytes,
             finished.response.acknowledgement.bytes
@@ -1011,6 +1038,7 @@ mod tests {
         assert_eq!(swapped_display.status, SealNativeStatus::InvalidHandle);
         assert!(swapped_display.response_json.data.is_null());
         assert_eq!(swapped_display.response_json.len, 0);
+        assert_eq!(swapped_display.remaining_ms, 0);
         let swapped_ack = seal_round_acknowledge_delivered(swapped);
         assert_eq!(swapped_ack.status, SealNativeStatus::InvalidHandle);
         assert_eq!(swapped_ack.delivery_state, 0);
@@ -1028,10 +1056,13 @@ mod tests {
         let failed_copy = seal_round_redisplay(finished.response);
         assert_eq!(failed_copy.status, SealNativeStatus::ResourceLimit);
         assert!(failed_copy.response_json.data.is_null());
+        assert_eq!(failed_copy.remaining_ms, 0);
         let displayed = seal_round_redisplay(finished.response);
         assert_eq!(displayed.status, SealNativeStatus::Ok);
         assert!(!displayed.response_json.data.is_null());
         assert!(displayed.response_json.len > 0);
+        assert!(displayed.remaining_ms > 0);
+        assert!(displayed.remaining_ms <= finished.remaining_ms);
         // SAFETY: ownership of this exact Rust allocation is released once.
         unsafe { crate::seal_mobile_free(displayed.response_json) };
 
@@ -1052,9 +1083,12 @@ mod tests {
         unsafe { crate::seal_mobile_free(reviewed.review_json) };
         let approved =
             unsafe { seal_round_approve(begun.review, reviewed.review_binding.as_ptr(), 32) };
+        assert!(approved.remaining_ms > 0);
         let finished =
             unsafe { seal_vault_round_finish(approved.lease, record.as_ptr(), record.len()) };
         assert_eq!(finished.status, SealNativeStatus::Ok);
+        assert!(finished.remaining_ms > 0);
+        assert!(finished.remaining_ms <= approved.remaining_ms);
         let delivered = seal_round_acknowledge_delivered(finished.response);
         assert_eq!(delivered.status, SealNativeStatus::Ok);
         assert_eq!(delivered.delivery_state, 2);

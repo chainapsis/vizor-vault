@@ -159,6 +159,7 @@ typedef struct SealRoundReviewResult {
 typedef struct SealRoundLeaseResult {
   uint32_t status;
   SealNativeToken lease;
+  uint32_t remaining_ms;
 } SealRoundLeaseResult;
 
 typedef struct SealRoundResponseHandle {
@@ -169,11 +170,13 @@ typedef struct SealRoundResponseHandle {
 typedef struct SealRoundResponseResult {
   uint32_t status;
   SealRoundResponseHandle response;
+  uint32_t remaining_ms;
 } SealRoundResponseResult;
 
 typedef struct SealRoundDisplayResult {
   uint32_t status;
   SealMobileBuffer response_json;
+  uint32_t remaining_ms;
 } SealRoundDisplayResult;
 
 typedef struct SealRoundDeliveryResult {

@@ -222,10 +222,20 @@ pub struct RoundRequestRetireToken([u8; HANDLE_BYTES]);
 #[derive(Debug)]
 pub struct RoundLease(Zeroizing<[u8; HANDLE_BYTES]>);
 
+pub struct RoundApproveResult {
+    pub lease: RoundLease,
+    pub remaining_ms: u32,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RoundResponseHandle {
     handle: [u8; HANDLE_BYTES],
     acknowledgement: [u8; HANDLE_BYTES],
+}
+
+pub struct RoundFinishResult {
+    pub response: RoundResponseHandle,
+    pub remaining_ms: u32,
 }
 
 pub struct RoundBegin {
@@ -381,11 +391,16 @@ pub struct RoundReviewSnapshot {
 pub struct RoundResponseSnapshot {
     data: Option<Zeroizing<Vec<u8>>>,
     claim: Option<RoundWorkerClaim>,
+    remaining_ms: u32,
 }
 
 impl RoundResponseSnapshot {
     pub fn display(&self) -> &[u8] {
         self.data.as_deref().map_or(&[], Vec::as_slice)
+    }
+
+    pub const fn remaining_ms(&self) -> u32 {
+        self.remaining_ms
     }
 }
 
@@ -1140,6 +1155,15 @@ fn remaining_ms(deadline: Instant) -> u32 {
             .min(u128::from(u32::MAX)),
     )
     .unwrap_or(u32::MAX)
+}
+
+fn positive_remaining_ms(deadline: Instant) -> Result<u32, SealNativeStatus> {
+    let remaining = remaining_ms(deadline);
+    if remaining == 0 {
+        Err(SealNativeStatus::Expired)
+    } else {
+        Ok(remaining)
+    }
 }
 
 fn map_intake_transport(error: seal_protocol::Error) -> SealNativeStatus {
@@ -2163,7 +2187,7 @@ pub fn review(handle: RoundReviewHandle) -> Result<RoundReviewSnapshot, SealNati
 pub fn approve(
     handle: RoundReviewHandle,
     observed: SigningRoundReviewBinding,
-) -> Result<RoundLease, SealNativeStatus> {
+) -> Result<RoundApproveResult, SealNativeStatus> {
     if expire_round_if_needed()? {
         return Err(SealNativeStatus::Expired);
     }
@@ -2245,7 +2269,7 @@ pub fn approve(
     let lease = *operation.lease_bytes();
     #[cfg(test)]
     pause_cleanup_once_for_test(&APPROVE_FINAL_FENCE_PAUSE);
-    {
+    let remaining_ms = {
         let viewing = viewing_api::owner()
             .lock()
             .map_err(|_| SealNativeStatus::Internal)?;
@@ -2278,6 +2302,7 @@ pub fn approve(
         {
             return Err(SealNativeStatus::ViewingStale);
         }
+        let remaining_ms = positive_remaining_ms(marker.4)?;
         round.phase = ActiveRoundPhase::Authorizing(Box::new(RoundAuthorizing {
             handle: marker.0,
             request_retire: marker.1,
@@ -2290,16 +2315,20 @@ pub fn approve(
             lease: Zeroizing::new(lease),
             expected_geometry: geometry,
         }));
-    }
+        remaining_ms
+    };
     let claim = phase_guard.disarm();
     drop(claim);
-    Ok(RoundLease(Zeroizing::new(lease)))
+    Ok(RoundApproveResult {
+        lease: RoundLease(Zeroizing::new(lease)),
+        remaining_ms,
+    })
 }
 
 pub(crate) fn approve_observed(
     handle: RoundReviewHandle,
     observed: &[u8; 32],
-) -> Result<RoundLease, SealNativeStatus> {
+) -> Result<RoundApproveResult, SealNativeStatus> {
     let snapshot = review(handle)?;
     let binding = snapshot.review_binding();
     if binding.as_bytes() != observed {
@@ -2312,7 +2341,7 @@ pub(crate) fn approve_observed(
 pub fn finish(
     lease: RoundLease,
     protected_record: &[u8],
-) -> Result<RoundResponseHandle, SealNativeStatus> {
+) -> Result<RoundFinishResult, SealNativeStatus> {
     if expire_round_if_needed()? {
         return Err(SealNativeStatus::Expired);
     }
@@ -2432,7 +2461,7 @@ pub fn finish(
     });
     #[cfg(test)]
     pause_before_publication_for_test();
-    {
+    let remaining_ms = {
         let mut viewing = viewing_api::owner()
             .lock()
             .map_err(|_| SealNativeStatus::Internal)?;
@@ -2491,6 +2520,7 @@ pub fn finish(
             terminal_cancel: marker.2,
             delivery: RoundDeliveryState::AwaitingExplicitAcknowledgement,
         };
+        let remaining_ms = positive_remaining_ms(marker.3)?;
         let retired_session =
             std::mem::replace(&mut session.state, SessionState::Round(Box::new(responded)));
         let retired_accepted = viewing.accepted_round.replace(accepted_owner);
@@ -2505,7 +2535,8 @@ pub fn finish(
         #[cfg(test)]
         pause_cleanup_once_for_test(&PUBLICATION_RETIREMENT_DROP_PAUSE);
         drop(retirement);
-    }
+        remaining_ms
+    };
     #[cfg(test)]
     pause_cleanup_once_for_test(&FINISH_PUBLICATION_PAUSE);
     drop(fresh_identity);
@@ -2513,9 +2544,12 @@ pub fn finish(
     drop(payload_probe);
     let claim = phase_guard.disarm();
     drop(claim);
-    Ok(RoundResponseHandle {
-        handle: marker.0,
-        acknowledgement,
+    Ok(RoundFinishResult {
+        response: RoundResponseHandle {
+            handle: marker.0,
+            acknowledgement,
+        },
+        remaining_ms,
     })
 }
 
@@ -2579,7 +2613,7 @@ pub fn redisplay(handle: RoundResponseHandle) -> Result<RoundResponseSnapshot, S
     bytes.extend_from_slice(&worker.response().display);
     #[cfg(test)]
     pause_before_redisplay_fence_for_test();
-    {
+    let remaining_ms = {
         let viewing = viewing_api::owner()
             .lock()
             .map_err(|_| SealNativeStatus::Internal)?;
@@ -2613,11 +2647,13 @@ pub fn redisplay(handle: RoundResponseHandle) -> Result<RoundResponseSnapshot, S
         {
             return Err(SealNativeStatus::ViewingStale);
         }
-    }
+        positive_remaining_ms(current.deadline)?
+    };
     let claim = worker.into_claim();
     Ok(RoundResponseSnapshot {
         data: Some(bytes),
         claim: Some(claim),
+        remaining_ms,
     })
 }
 
@@ -3727,10 +3763,11 @@ mod tests {
         let binding = snapshot.review_binding();
         drop(snapshot);
         let response = finish(
-            approve(begun.review(), binding).unwrap(),
+            approve(begun.review(), binding).unwrap().lease,
             selection.payload.as_slice(),
         )
-        .unwrap();
+        .unwrap()
+        .response;
         assert_eq!(
             acknowledge(response).unwrap(),
             RoundDeliveryState::ContinuationEligible
@@ -3956,10 +3993,11 @@ mod tests {
         let approved = reviewing_owner_binding(begun.review());
         drop(snapshot);
         let response = finish(
-            approve(begun.review(), binding).unwrap(),
+            approve(begun.review(), binding).unwrap().lease,
             selection.payload.as_slice(),
         )
-        .unwrap();
+        .unwrap()
+        .response;
         assert_response_locations(
             &request,
             approved,
@@ -4004,10 +4042,11 @@ mod tests {
         let first_approved = reviewing_owner_binding(first.review());
         drop(first_review);
         let first_response = finish(
-            approve(first.review(), first_binding).unwrap(),
+            approve(first.review(), first_binding).unwrap().lease,
             selection.payload.as_slice(),
         )
-        .unwrap();
+        .unwrap()
+        .response;
         assert_response_locations(
             &first_request,
             first_approved,
@@ -4050,9 +4089,11 @@ mod tests {
         let second_child_hashes = reviewed_child_hashes(second_review.review_payload());
         let second_approved = reviewing_owner_binding(second.review());
         drop(second_review);
-        let second_lease = approve(second.review(), second_binding).unwrap();
+        let second_lease = approve(second.review(), second_binding).unwrap().lease;
         assert_eligible_prior_unchanged(&prior);
-        let second_response = finish(second_lease, selection.payload.as_slice()).unwrap();
+        let second_response = finish(second_lease, selection.payload.as_slice())
+            .unwrap()
+            .response;
         assert_response_locations(
             &second_request,
             second_approved,
@@ -4215,10 +4256,11 @@ mod tests {
         let binding = snapshot.review_binding();
         drop(snapshot);
         let response = finish(
-            approve(begun.review(), binding).unwrap(),
+            approve(begun.review(), binding).unwrap().lease,
             selection.payload.as_slice(),
         )
-        .unwrap();
+        .unwrap()
+        .response;
         let weak = {
             let session = crate::OWNER.get().unwrap().lock().unwrap();
             let SessionState::Round(round) = &session.state else {
@@ -4249,8 +4291,8 @@ mod tests {
         assert!(!review.review_payload().is_empty());
         let binding = review.review_binding();
         drop(review);
-        let lease = approve(begun.review(), binding).unwrap();
-        let response = finish(lease, &selection.payload).unwrap();
+        let lease = approve(begun.review(), binding).unwrap().lease;
+        let response = finish(lease, &selection.payload).unwrap().response;
         assert!(!redisplay(response).unwrap().display().is_empty());
         assert_eq!(
             acknowledge(response).unwrap(),
@@ -4433,8 +4475,8 @@ mod tests {
         let snapshot = review(begun.review()).unwrap();
         let binding = snapshot.review_binding();
         drop(snapshot);
-        let lease = approve(begun.review(), binding).unwrap();
-        let response = finish(lease, &selection.payload).unwrap();
+        let lease = approve(begun.review(), binding).unwrap().lease;
+        let response = finish(lease, &selection.payload).unwrap().response;
         acknowledge(response).unwrap();
         assert_eq!(
             conceal_request(begun.request_retire()),
@@ -4538,10 +4580,11 @@ mod tests {
         let binding = snapshot.review_binding();
         drop(snapshot);
         let response = finish(
-            approve(begun.review(), binding).unwrap(),
+            approve(begun.review(), binding).unwrap().lease,
             &selection.payload,
         )
-        .unwrap();
+        .unwrap()
+        .response;
         assert_eq!(
             mark_delivery_lost(response).unwrap(),
             RoundDeliveryState::DeliveryLost
@@ -4565,10 +4608,11 @@ mod tests {
         let binding = review.review_binding();
         drop(review);
         let response = finish(
-            approve(begun.review(), binding).unwrap(),
+            approve(begun.review(), binding).unwrap().lease,
             selection.payload.as_slice(),
         )
-        .unwrap();
+        .unwrap()
+        .response;
         let snapshot = redisplay(response).unwrap();
         assert!(!snapshot.display().is_empty());
         assert_eq!(mark_delivery_lost(response), Err(SealNativeStatus::Pending));
@@ -4595,10 +4639,11 @@ mod tests {
         let binding = review.review_binding();
         drop(review);
         let response = finish(
-            approve(begun.review(), binding).unwrap(),
+            approve(begun.review(), binding).unwrap().lease,
             selection.payload.as_slice(),
         )
-        .unwrap();
+        .unwrap()
+        .response;
         arm_redisplay_pause();
         let worker = std::thread::spawn(move || {
             reset_worker_drain_probe();
@@ -4643,10 +4688,11 @@ mod tests {
         let binding = review_snapshot.review_binding();
         drop(review_snapshot);
         let response = finish(
-            approve(begun.review(), binding).unwrap(),
+            approve(begun.review(), binding).unwrap().lease,
             selection.payload.as_slice(),
         )
-        .unwrap();
+        .unwrap()
+        .response;
         let display_snapshot = redisplay(response).unwrap();
         assert_eq!(
             conceal_request(begun.request_retire()),
@@ -4931,10 +4977,11 @@ mod tests {
             let binding = snapshot.review_binding();
             drop(snapshot);
             let response = finish(
-                approve(begun.review(), binding).unwrap(),
+                approve(begun.review(), binding).unwrap().lease,
                 selection.payload.as_slice(),
             )
-            .unwrap();
+            .unwrap()
+            .response;
             assert!(!redisplay(response).unwrap().display().is_empty());
             acknowledge(response).unwrap();
         }
@@ -4961,10 +5008,11 @@ mod tests {
             let binding = snapshot.review_binding();
             drop(snapshot);
             let response = finish(
-                approve(begun.review(), binding).unwrap(),
+                approve(begun.review(), binding).unwrap().lease,
                 selection.payload.as_slice(),
             )
-            .unwrap();
+            .unwrap()
+            .response;
             acknowledge(response).unwrap();
         }
         {
@@ -4982,10 +5030,11 @@ mod tests {
             let binding = snapshot.review_binding();
             drop(snapshot);
             let response = finish(
-                approve(begun.review(), binding).unwrap(),
+                approve(begun.review(), binding).unwrap().lease,
                 selection.payload.as_slice(),
             )
-            .unwrap();
+            .unwrap()
+            .response;
             acknowledge(response).unwrap();
         }
     }
@@ -5142,9 +5191,12 @@ mod tests {
         let snapshot = review(begun.review()).unwrap();
         let binding = snapshot.review_binding();
         drop(snapshot);
-        let lease = approve(begun.review(), binding).unwrap();
+        let lease = approve(begun.review(), binding).unwrap().lease;
         reset_worker_drain_probe();
-        assert_eq!(finish(lease, &[]), Err(SealNativeStatus::InvalidInput));
+        assert_eq!(
+            finish(lease, &[]).err(),
+            Some(SealNativeStatus::InvalidInput)
+        );
         assert_worker_payloads_drained_before_claim();
 
         let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
@@ -5199,10 +5251,11 @@ mod tests {
             let binding = snapshot.review_binding();
             drop(snapshot);
             let response = finish(
-                approve(begun.review(), binding).unwrap(),
+                approve(begun.review(), binding).unwrap().lease,
                 selection.payload.as_slice(),
             )
-            .unwrap();
+            .unwrap()
+            .response;
             conceal_request(begun.request_retire()).unwrap();
             assert!(matches!(
                 redisplay(response),
@@ -5267,7 +5320,7 @@ mod tests {
             let snapshot = review(begun.review()).unwrap();
             let binding = snapshot.review_binding();
             drop(snapshot);
-            let lease = approve(begun.review(), binding).unwrap();
+            let lease = approve(begun.review(), binding).unwrap().lease;
             let duplicate = RoundLease(Zeroizing::new(*lease.as_bytes()));
             let payload = selection.payload.to_vec();
             arm_signing_pause();
@@ -5337,10 +5390,11 @@ mod tests {
         let binding = snapshot.review_binding();
         drop(snapshot);
         let response = finish(
-            approve(begun.review(), binding).unwrap(),
+            approve(begun.review(), binding).unwrap().lease,
             selection.payload.as_slice(),
         )
-        .unwrap();
+        .unwrap()
+        .response;
         assert_eq!(
             acknowledge(response).unwrap(),
             RoundDeliveryState::ContinuationEligible
@@ -5398,10 +5452,11 @@ mod tests {
         let binding = snapshot.review_binding();
         drop(snapshot);
         let response = finish(
-            approve(first.review(), binding).unwrap(),
+            approve(first.review(), binding).unwrap().lease,
             selection.payload.as_slice(),
         )
-        .unwrap();
+        .unwrap()
+        .response;
         assert_eq!(
             acknowledge(response).unwrap(),
             RoundDeliveryState::ContinuationEligible
@@ -5467,10 +5522,11 @@ mod tests {
         let binding = snapshot.review_binding();
         drop(snapshot);
         let response = finish(
-            approve(begun.review(), binding).unwrap(),
+            approve(begun.review(), binding).unwrap().lease,
             selection.payload.as_slice(),
         )
-        .unwrap();
+        .unwrap()
+        .response;
         assert_eq!(
             acknowledge(response).unwrap(),
             RoundDeliveryState::ContinuationEligible
@@ -5783,9 +5839,11 @@ mod tests {
         let child_hashes = reviewed_child_hashes(snapshot.review_payload());
         let approved = reviewing_owner_binding(second.review());
         drop(snapshot);
-        let lease = approve(second.review(), binding).unwrap();
+        let lease = approve(second.review(), binding).unwrap().lease;
         assert_eligible_prior_unchanged(&prior);
-        let response = finish(lease, selection.payload.as_slice()).unwrap();
+        let response = finish(lease, selection.payload.as_slice())
+            .unwrap()
+            .response;
         assert_response_locations(
             &second_request,
             approved,
@@ -5818,10 +5876,11 @@ mod tests {
         let first_binding = first_review.review_binding();
         drop(first_review);
         let first_response = finish(
-            approve(first.review(), first_binding).unwrap(),
+            approve(first.review(), first_binding).unwrap().lease,
             selection.payload.as_slice(),
         )
-        .unwrap();
+        .unwrap()
+        .response;
         assert_eq!(
             acknowledge(first_response).unwrap(),
             RoundDeliveryState::ContinuationEligible
@@ -5846,10 +5905,11 @@ mod tests {
         let second_binding = second_review.review_binding();
         drop(second_review);
         let second_response = finish(
-            approve(second.review(), second_binding).unwrap(),
+            approve(second.review(), second_binding).unwrap().lease,
             selection.payload.as_slice(),
         )
-        .unwrap();
+        .unwrap()
+        .response;
         {
             let session = crate::OWNER.get().unwrap().lock().unwrap();
             let SessionState::Round(round) = &session.state else {
@@ -5902,10 +5962,11 @@ mod tests {
             let binding = snapshot.review_binding();
             drop(snapshot);
             let response = finish(
-                approve(begun.review(), binding).unwrap(),
+                approve(begun.review(), binding).unwrap().lease,
                 selection.payload.as_slice(),
             )
-            .unwrap();
+            .unwrap()
+            .response;
             let delivery = acknowledge(response).unwrap();
             if round_index == 2 {
                 assert_eq!(delivery, RoundDeliveryState::Completed);
@@ -5944,10 +6005,11 @@ mod tests {
         let first_binding = first_review.review_binding();
         drop(first_review);
         let first_response = finish(
-            approve(first.review(), first_binding).unwrap(),
+            approve(first.review(), first_binding).unwrap().lease,
             selection.payload.as_slice(),
         )
-        .unwrap();
+        .unwrap()
+        .response;
         assert_eq!(
             acknowledge(first_response).unwrap(),
             RoundDeliveryState::ContinuationEligible
@@ -5970,10 +6032,11 @@ mod tests {
         let second_binding = second_review.review_binding();
         drop(second_review);
         let second_response = finish(
-            approve(second.review(), second_binding).unwrap(),
+            approve(second.review(), second_binding).unwrap().lease,
             selection.payload.as_slice(),
         )
-        .unwrap();
+        .unwrap()
+        .response;
         assert_eq!(
             acknowledge(second_response).unwrap(),
             RoundDeliveryState::Completed
@@ -6002,10 +6065,11 @@ mod tests {
         let first_binding = first_review.review_binding();
         drop(first_review);
         let first_response = finish(
-            approve(first.review(), first_binding).unwrap(),
+            approve(first.review(), first_binding).unwrap().lease,
             selection.payload.as_slice(),
         )
-        .unwrap();
+        .unwrap()
+        .response;
         assert_eq!(
             acknowledge(first_response).unwrap(),
             RoundDeliveryState::ContinuationEligible
@@ -6122,7 +6186,7 @@ mod tests {
         let review_snapshot = review(begun.review()).unwrap();
         let binding = review_snapshot.review_binding();
         drop(review_snapshot);
-        let lease = approve(begun.review(), binding).unwrap();
+        let lease = approve(begun.review(), binding).unwrap().lease;
         let payload = selection.payload.to_vec();
         arm_cleanup_pause(&FINISH_PUBLICATION_PAUSE);
         let worker = std::thread::spawn(move || finish(lease, &payload));
@@ -6158,10 +6222,11 @@ mod tests {
         let binding = review_snapshot.review_binding();
         drop(review_snapshot);
         let first_response = finish(
-            approve(first.review(), binding).unwrap(),
+            approve(first.review(), binding).unwrap().lease,
             selection.payload.as_slice(),
         )
-        .unwrap();
+        .unwrap()
+        .response;
         assert_eq!(
             acknowledge(first_response).unwrap(),
             RoundDeliveryState::ContinuationEligible
@@ -6184,7 +6249,7 @@ mod tests {
         let review_snapshot = review(second.review()).unwrap();
         let binding = review_snapshot.review_binding();
         drop(review_snapshot);
-        let lease = approve(second.review(), binding).unwrap();
+        let lease = approve(second.review(), binding).unwrap().lease;
         let payload = selection.payload.to_vec();
         arm_cleanup_pause(&PUBLICATION_RETIREMENT_DROP_PAUSE);
         let worker = std::thread::spawn(move || finish(lease, &payload));
@@ -6216,10 +6281,11 @@ mod tests {
         let binding = review_snapshot.review_binding();
         drop(review_snapshot);
         let _response = finish(
-            approve(begun.review(), binding).unwrap(),
+            approve(begun.review(), binding).unwrap().lease,
             selection.payload.as_slice(),
         )
-        .unwrap();
+        .unwrap()
+        .response;
 
         arm_cleanup_pause(&RETIREMENT_FINAL_FENCE_PAUSE);
         let request_token = begun.request_retire();
@@ -6258,10 +6324,11 @@ mod tests {
         let binding = snapshot.review_binding();
         drop(snapshot);
         let response = finish(
-            approve(first.review(), binding).unwrap(),
+            approve(first.review(), binding).unwrap().lease,
             selection.payload.as_slice(),
         )
-        .unwrap();
+        .unwrap()
+        .response;
         assert_eq!(
             acknowledge(response).unwrap(),
             RoundDeliveryState::ContinuationEligible
@@ -6284,7 +6351,7 @@ mod tests {
         let snapshot = review(second.review()).unwrap();
         let binding = snapshot.review_binding();
         drop(snapshot);
-        let lease = approve(second.review(), binding).unwrap();
+        let lease = approve(second.review(), binding).unwrap().lease;
         arm_cleanup_pause(&EXACT_GUARD_FINAL_FENCE_PAUSE);
         let failed = std::thread::spawn(move || finish(lease, &[]));
         wait_for_cleanup_pause(&EXACT_GUARD_FINAL_FENCE_PAUSE);
@@ -6307,7 +6374,10 @@ mod tests {
         let terminal = std::thread::spawn(move || terminal_cancel(token));
         wait_for_cleanup_pause(&RETIREMENT_DROP_PAUSE);
         release_cleanup_pause(&EXACT_GUARD_FINAL_FENCE_PAUSE);
-        assert_eq!(failed.join().unwrap(), Err(SealNativeStatus::InvalidInput));
+        assert_eq!(
+            failed.join().unwrap().err(),
+            Some(SealNativeStatus::InvalidInput)
+        );
         assert_eq!(
             closing_identity(&viewing_api::owner().lock().unwrap())
                 .unwrap()
@@ -6513,7 +6583,7 @@ mod tests {
             let snapshot = review(begun.review()).unwrap();
             let binding = snapshot.review_binding();
             drop(snapshot);
-            let lease = approve(begun.review(), binding).unwrap();
+            let lease = approve(begun.review(), binding).unwrap().lease;
             let payload = selection.payload.to_vec();
             arm_signing_pause();
             let worker = std::thread::spawn(move || finish(lease, &payload));
@@ -6694,7 +6764,7 @@ mod tests {
             let snapshot = review(second.review()).unwrap();
             let binding = snapshot.review_binding();
             drop(snapshot);
-            let lease = approve(second.review(), binding).unwrap();
+            let lease = approve(second.review(), binding).unwrap().lease;
             let payload = selection.payload.to_vec();
             arm_signing_pause();
             let worker = std::thread::spawn(move || finish(lease, &payload));
@@ -6715,5 +6785,299 @@ mod tests {
             assert!(identity.upgrade().is_some());
             terminal_cancel(first.terminal_cancel()).unwrap();
         }
+    }
+
+    #[test]
+    fn atomic_time_preserves_original_deadline_across_round_transitions() {
+        let _guard = crate::lock_process_owner_for_test();
+        let selection = install_base_selection();
+        let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
+        let begun = prepare_round_zero(
+            fixture.request,
+            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            limits(),
+        )
+        .unwrap();
+        let begin_remaining = begun.remaining_ms();
+        let snapshot = review(begun.review()).unwrap();
+        let binding = snapshot.review_binding();
+        let review_remaining = snapshot.remaining_ms();
+        drop(snapshot);
+        let original_deadline = {
+            let owner = OWNER.get().unwrap().lock().unwrap();
+            let SessionState::Round(round) = &owner.state else {
+                panic!("round owner")
+            };
+            let RoundSession::Active(round) = round.as_ref() else {
+                panic!("active round")
+            };
+            let ActiveRoundPhase::Reviewing(value) = &round.phase else {
+                panic!("reviewing phase")
+            };
+            value.deadline
+        };
+        arm_cleanup_pause(&APPROVE_FINAL_FENCE_PAUSE);
+        let review = begun.review();
+        let approving = std::thread::spawn(move || approve(review, binding));
+        wait_for_cleanup_pause(&APPROVE_FINAL_FENCE_PAUSE);
+        {
+            let owner = OWNER.get().unwrap().lock().unwrap();
+            let SessionState::Round(round) = &owner.state else {
+                panic!("round owner")
+            };
+            let RoundSession::Active(round) = round.as_ref() else {
+                panic!("active round")
+            };
+            let ActiveRoundPhase::Approving(value) = &round.phase else {
+                panic!("approving phase")
+            };
+            assert_eq!(value.deadline, original_deadline);
+        }
+        release_cleanup_pause(&APPROVE_FINAL_FENCE_PAUSE);
+        let approved = approving.join().unwrap().unwrap();
+        let approve_remaining = approved.remaining_ms;
+        {
+            let owner = OWNER.get().unwrap().lock().unwrap();
+            let SessionState::Round(round) = &owner.state else {
+                panic!("round owner")
+            };
+            let RoundSession::Active(round) = round.as_ref() else {
+                panic!("active round")
+            };
+            let ActiveRoundPhase::Authorizing(value) = &round.phase else {
+                panic!("authorizing phase")
+            };
+            assert_eq!(value.deadline, original_deadline);
+        }
+        arm_signing_pause();
+        let payload = selection.payload.to_vec();
+        let signing = std::thread::spawn(move || finish(approved.lease, &payload));
+        wait_for_signing_pause();
+        {
+            let owner = OWNER.get().unwrap().lock().unwrap();
+            let SessionState::Round(round) = &owner.state else {
+                panic!("round owner")
+            };
+            let RoundSession::Active(round) = round.as_ref() else {
+                panic!("active round")
+            };
+            let ActiveRoundPhase::Signing(value) = &round.phase else {
+                panic!("signing phase")
+            };
+            assert_eq!(value.deadline, original_deadline);
+        }
+        release_signing_pause();
+        let finished = signing.join().unwrap().unwrap();
+        let finish_remaining = finished.remaining_ms;
+        {
+            let owner = OWNER.get().unwrap().lock().unwrap();
+            let SessionState::Round(round) = &owner.state else {
+                panic!("round owner")
+            };
+            let RoundSession::Responded(value) = round.as_ref() else {
+                panic!("responded phase")
+            };
+            assert_eq!(value.value.deadline, original_deadline);
+        }
+        let display = redisplay(finished.response).unwrap();
+        let display_remaining = display.remaining_ms();
+
+        assert!(display_remaining > 0);
+        assert!(display_remaining <= finish_remaining);
+        assert!(finish_remaining <= approve_remaining);
+        assert!(approve_remaining <= review_remaining);
+        assert!(review_remaining <= begin_remaining);
+        assert_eq!(remaining_ms(Instant::now()), 0);
+        assert_eq!(
+            positive_remaining_ms(Instant::now()),
+            Err(SealNativeStatus::Expired)
+        );
+        drop(display);
+        assert_eq!(
+            acknowledge(finished.response).unwrap(),
+            RoundDeliveryState::Completed
+        );
+    }
+
+    #[test]
+    fn atomic_time_approval_expiry_exports_no_lease() {
+        let _guard = crate::lock_process_owner_for_test();
+        let _selection = install_base_selection();
+        let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
+        let begun = prepare_round_zero(
+            fixture.request,
+            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            limits(),
+        )
+        .unwrap();
+        let snapshot = review(begun.review()).unwrap();
+        let binding = snapshot.review_binding();
+        drop(snapshot);
+        let short_deadline = Instant::now() + Duration::from_secs(1);
+        {
+            let mut owner = OWNER.get().unwrap().lock().unwrap();
+            let SessionState::Round(round) = &mut owner.state else {
+                panic!("round owner")
+            };
+            let RoundSession::Active(round) = round.as_mut() else {
+                panic!("active round")
+            };
+            let ActiveRoundPhase::Reviewing(value) = &mut round.phase else {
+                panic!("reviewing phase")
+            };
+            value.deadline = short_deadline;
+        }
+        arm_cleanup_pause(&APPROVE_FINAL_FENCE_PAUSE);
+        let review = begun.review();
+        let worker = std::thread::spawn(move || approve(review, binding));
+        wait_for_cleanup_pause(&APPROVE_FINAL_FENCE_PAUSE);
+        {
+            let owner = OWNER.get().unwrap().lock().unwrap();
+            let SessionState::Round(round) = &owner.state else {
+                panic!("round owner")
+            };
+            let RoundSession::Active(round) = round.as_ref() else {
+                panic!("active round")
+            };
+            let ActiveRoundPhase::Approving(value) = &round.phase else {
+                panic!("approving phase")
+            };
+            assert_eq!(value.deadline, short_deadline);
+        }
+        std::thread::sleep(
+            short_deadline.saturating_duration_since(Instant::now()) + Duration::from_millis(10),
+        );
+        release_cleanup_pause(&APPROVE_FINAL_FENCE_PAUSE);
+        assert_eq!(
+            worker.join().unwrap().err(),
+            Some(SealNativeStatus::Expired)
+        );
+        assert!(
+            viewing_api::owner()
+                .lock()
+                .unwrap()
+                .accepted_round
+                .is_none()
+        );
+        assert!(matches!(
+            OWNER.get().unwrap().lock().unwrap().state,
+            SessionState::Idle
+        ));
+        assert_eq!(
+            terminal_cancel(begun.terminal_cancel()),
+            Err(SealNativeStatus::InvalidHandle)
+        );
+    }
+
+    #[test]
+    fn atomic_time_finish_expiry_exports_no_response() {
+        let _guard = crate::lock_process_owner_for_test();
+        let selection = install_base_selection();
+        let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
+        let begun = prepare_round_zero(
+            fixture.request,
+            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            limits(),
+        )
+        .unwrap();
+        let snapshot = review(begun.review()).unwrap();
+        let binding = snapshot.review_binding();
+        drop(snapshot);
+        let lease = approve(begun.review(), binding).unwrap().lease;
+        let short_deadline = Instant::now() + Duration::from_secs(1);
+        {
+            let mut owner = OWNER.get().unwrap().lock().unwrap();
+            let SessionState::Round(round) = &mut owner.state else {
+                panic!("round owner")
+            };
+            let RoundSession::Active(round) = round.as_mut() else {
+                panic!("active round")
+            };
+            let ActiveRoundPhase::Authorizing(value) = &mut round.phase else {
+                panic!("authorizing phase")
+            };
+            value.deadline = short_deadline;
+        }
+        let payload = selection.payload.to_vec();
+        arm_signing_pause();
+        let worker = std::thread::spawn(move || finish(lease, &payload));
+        wait_for_signing_pause();
+        {
+            let owner = OWNER.get().unwrap().lock().unwrap();
+            let SessionState::Round(round) = &owner.state else {
+                panic!("round owner")
+            };
+            let RoundSession::Active(round) = round.as_ref() else {
+                panic!("active round")
+            };
+            let ActiveRoundPhase::Signing(value) = &round.phase else {
+                panic!("signing phase")
+            };
+            assert_eq!(value.deadline, short_deadline);
+        }
+        std::thread::sleep(
+            short_deadline.saturating_duration_since(Instant::now()) + Duration::from_millis(10),
+        );
+        release_signing_pause();
+        assert_eq!(
+            worker.join().unwrap().err(),
+            Some(SealNativeStatus::Expired)
+        );
+        assert!(
+            viewing_api::owner()
+                .lock()
+                .unwrap()
+                .accepted_round
+                .is_none()
+        );
+        assert!(matches!(
+            OWNER.get().unwrap().lock().unwrap().state,
+            SessionState::Idle
+        ));
+        assert_eq!(
+            terminal_cancel(begun.terminal_cancel()),
+            Err(SealNativeStatus::InvalidHandle)
+        );
+    }
+
+    #[test]
+    fn atomic_time_redisplay_expiry_exports_no_display() {
+        let _guard = crate::lock_process_owner_for_test();
+        let selection = install_base_selection();
+        let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
+        let begun = prepare_round_zero(
+            fixture.request,
+            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            limits(),
+        )
+        .unwrap();
+        let snapshot = review(begun.review()).unwrap();
+        let binding = snapshot.review_binding();
+        drop(snapshot);
+        let finished = finish(
+            approve(begun.review(), binding).unwrap().lease,
+            selection.payload.as_slice(),
+        )
+        .unwrap();
+        arm_redisplay_pause();
+        let response = finished.response;
+        let worker = std::thread::spawn(move || redisplay(response));
+        wait_for_redisplay_pause();
+        {
+            let mut owner = OWNER.get().unwrap().lock().unwrap();
+            let SessionState::Round(round) = &mut owner.state else {
+                panic!("round owner")
+            };
+            let RoundSession::Responded(value) = round.as_mut() else {
+                panic!("responded phase")
+            };
+            value.value.deadline = Instant::now();
+        }
+        release_redisplay_pause();
+        assert_eq!(
+            worker.join().unwrap().err(),
+            Some(SealNativeStatus::Expired)
+        );
+        terminal_cancel(begun.terminal_cancel()).unwrap();
     }
 }

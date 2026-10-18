@@ -232,10 +232,11 @@ fn sign_and_ack(
     let binding = snapshot.review_binding();
     drop(snapshot);
     let response = finish(
-        approve(begun.review(), binding).unwrap(),
+        approve(begun.review(), binding).unwrap().lease,
         selection.payload.as_slice(),
     )
-    .unwrap();
+    .unwrap()
+    .response;
     acknowledge(response).unwrap()
 }
 
@@ -1203,10 +1204,11 @@ fn projection_schema3_owned_transparent_member_contains_all_validated_fields() {
     let binding = snapshot.review_binding();
     drop(snapshot);
     let response = finish(
-        approve(round.review(), binding).unwrap(),
+        approve(round.review(), binding).unwrap().lease,
         selection.payload.as_slice(),
     )
-    .unwrap();
+    .unwrap()
+    .response;
     assert_eq!(acknowledge(response), Ok(RoundDeliveryState::Completed));
 }
 
