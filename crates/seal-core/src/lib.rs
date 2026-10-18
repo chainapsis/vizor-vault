@@ -20,6 +20,9 @@ mod operation_candidate;
 #[cfg(test)]
 mod operation_prototype;
 
+#[cfg(test)]
+mod verified_graph;
+
 use orchard::{
     keys::{FullViewingKey, Scope, SpendAuthorizingKey, SpendingKey},
     pczt::{Bundle as OrchardBundle, VerifyError},
