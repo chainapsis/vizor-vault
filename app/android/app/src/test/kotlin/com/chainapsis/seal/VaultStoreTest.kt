@@ -347,6 +347,31 @@ internal class SyntheticVaultNative : VaultNativeAccess {
             spendSigningStatus,
         ).also(spendSignPackets::add)
     }
+    var roundFinishes = 0
+    var afterRoundFinish: (() -> Unit)? = null
+    val roundPackets = mutableListOf<ByteArray>()
+    val roundConceals = mutableListOf<ByteArray>()
+    val roundTerminations = mutableListOf<ByteArray>()
+    override fun roundFinish(lease: ByteArray, terminal: ByteArray, payload: ByteBuffer): ByteArray {
+        roundFinishes++
+        spendBuffersWereDirect = spendBuffersWereDirect && payload.isDirect
+        val bytes = ByteArray(payload.remaining()).also(payload::get)
+        assert(bytes.contentEquals(expected))
+        bytes.fill(0)
+        spendBuffers.add(payload)
+        val result = packet(ByteArray(64) { 9 } + ByteBuffer.allocate(4).putInt(60_000).array())
+        roundPackets.add(result)
+        afterRoundFinish?.invoke()
+        return result
+    }
+    override fun roundConceal(requestRetire: ByteArray): Int {
+        roundConceals.add(requestRetire.copyOf())
+        return 0
+    }
+    override fun roundTerminate(terminal: ByteArray): Int {
+        roundTerminations.add(terminal.copyOf())
+        return 0
+    }
     override fun linkedTexReview(handle: ByteArray): ByteArray {
         linkedTexReviews++
         if (enforceViewingForReviews && !viewingReady) return packet(byteArrayOf(), 14)

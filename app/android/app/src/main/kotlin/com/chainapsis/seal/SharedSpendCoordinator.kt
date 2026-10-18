@@ -222,6 +222,10 @@ internal interface SharedSpendProtectedAccess {
         deadline: Long,
         completion: (Result<ByteArray>) -> Unit,
     )
+    fun finishRound(
+        id: String, lease: ByteArray, requestRetire: ByteArray, terminal: ByteArray, deadline: Long,
+        completion: (Result<ByteArray>) -> Unit,
+    ) { completion(Result.failure(VaultFailure(VaultFailureCode.NATIVE))) }
     fun cancel(completion: ((Result<Unit>) -> Unit)? = null)
 }
 
@@ -250,13 +254,28 @@ internal class AndroidSharedSpendCoordinator(
 
     private var operation: Operation? = null
     private var cleanupFault = false
-    val hasOwner get() = synchronized(this) { operation != null }
-    val hasCleanupFault get() = synchronized(this) { cleanupFault }
+    private val rounds = AndroidSigningRoundAdapter(scheduler, DirectSigningRoundNative, protected,
+        foreground, registerCamera, clearCamera, event)
+    val hasOwner get() = synchronized(this) { operation != null || rounds.hasOwner }
+    val hasCleanupFault get() = synchronized(this) { cleanupFault || rounds.hasCleanupFault }
+    fun ownsRound(id: String) = rounds.owns(id)
+    @Synchronized fun startRound(id: String): Result<Pair<String, Int>> {
+        if (operation != null) return Result.failure(VaultFailure(VaultFailureCode.BUSY))
+        return rounds.start(id)
+    }
+    fun acknowledgeRoundHidden(id: String, handle: String, completion: (Result<Map<String, Any?>>) -> Unit) = rounds.acknowledgeHidden(id, handle, completion)
+    fun finishRound(id: String, reviewId: String, binding: String, completion: (Result<Map<String, Any?>>) -> Unit) =
+        rounds.finish(id, reviewId, binding, completion)
+    fun concealRound(id: String, displayId: String) = rounds.conceal(id, displayId)
+    fun redisplayRound(id: String) = rounds.redisplay(id)
+    fun cancelRoundScan(id: String, handle: String, completion: (Result<Boolean>) -> Unit) = rounds.cancelScan(id, handle, completion)
+    fun cancelRoundReview(id: String, reviewId: String, completion: (Result<Boolean>) -> Unit) = rounds.cancelReview(id, reviewId, completion)
+    fun terminateRound(id: String, completion: (Result<Boolean>) -> Unit) = rounds.terminate(id, completion)
 
     @Synchronized fun start(id: String): Result<Pair<String, Int>> {
         scheduler.requireMain()
         if (cleanupFault) return Result.failure(VaultFailure(VaultFailureCode.STORAGE))
-        if (operation != null) return Result.failure(VaultFailure(VaultFailureCode.BUSY))
+        if (operation != null || rounds.hasOwner) return Result.failure(VaultFailure(VaultFailureCode.BUSY))
         if (!foreground()) return Result.failure(VaultFailure(VaultFailureCode.INACTIVE))
         val packet = runCatching { native.beginScan() }.getOrElse {
             return Result.failure(VaultFailure(VaultFailureCode.NATIVE))
@@ -282,11 +301,13 @@ internal class AndroidSharedSpendCoordinator(
     }
 
     @Synchronized fun allowsCamera(handle: String): Boolean {
+        if (rounds.ownsCamera(handle)) return rounds.allowsCamera(handle)
         val current = operation ?: return false
         return current.phase == Phase.SCANNING && current.handle.hex() == handle && active(current) == null
     }
 
     @Synchronized fun scanFrame(handle: String, fragment: ByteArray): Result<SharedSpendScanProgress> {
+        if (rounds.ownsCamera(handle)) return rounds.scanFrame(handle, fragment)
         val current = operation
             ?.takeIf { it.phase == Phase.SCANNING && it.handle.hex() == handle }
             ?: return Result.failure(VaultFailure(VaultFailureCode.CANCELLED))
@@ -346,12 +367,14 @@ internal class AndroidSharedSpendCoordinator(
     /** Allows delivery of the one terminal scan response without reopening
      * admission for another camera frame. */
     @Synchronized fun allowsTerminalResponse(handle: String): Boolean {
+        if (rounds.ownsCamera(handle)) return rounds.allowsStopped(handle)
         val current = operation ?: return false
         return current.phase == Phase.CAPTURE_STOPPING && current.handle.hex() == handle &&
             active(current) == null
     }
 
     @Synchronized fun cameraStopped(handle: String): Boolean {
+        if (rounds.ownsCamera(handle)) return rounds.cameraStopped(handle)
         scheduler.requireMain()
         val current = operation?.takeIf {
             it.phase == Phase.CAPTURE_STOPPING && it.handle.hex() == handle
@@ -543,12 +566,12 @@ internal class AndroidSharedSpendCoordinator(
     }
 
     @Synchronized fun frame(id: String, displayId: String, index: Int): SharedSpendFrame? =
-        operation?.takeIf {
+        if (rounds.owns(id)) rounds.frame(id, displayId, index) else operation?.takeIf {
             it.id == id && it.phase == Phase.RESPONSE && it.displayId == displayId && active(it) == null
         }?.frames?.getOrNull(index)
 
     @Synchronized fun displayId(id: String): String? =
-        operation?.takeIf { it.id == id }?.displayId
+        if (rounds.owns(id)) rounds.displayId(id) else operation?.takeIf { it.id == id }?.displayId
 
     @Synchronized fun matchesDisplay(id: String, displayId: String?): Boolean {
         val current = operation?.takeIf { it.id == id } ?: return false
@@ -563,6 +586,7 @@ internal class AndroidSharedSpendCoordinator(
     }
 
     @Synchronized fun cancelHandle(handle: String): Boolean {
+        if (rounds.ownsCamera(handle)) return rounds.cancelCamera(handle)
         scheduler.requireMain()
         val current = operation?.takeIf { it.handle.hex() == handle } ?: return false
         retire(current, VaultFailureCode.CANCELLED)
@@ -570,6 +594,7 @@ internal class AndroidSharedSpendCoordinator(
     }
 
     @Synchronized fun rejectResourceLimit(handle: String): Boolean {
+        if (rounds.ownsCamera(handle)) return rounds.cancelCamera(handle)
         scheduler.requireMain()
         val current = operation?.takeIf { it.handle.hex() == handle && it.phase == Phase.SCANNING }
             ?: return false
@@ -600,6 +625,7 @@ internal class AndroidSharedSpendCoordinator(
     }
 
     @Synchronized fun interrupt() {
+        rounds.interrupt()
         scheduler.requireMain()
         operation?.let { retire(it, VaultFailureCode.CANCELLED) }
     }

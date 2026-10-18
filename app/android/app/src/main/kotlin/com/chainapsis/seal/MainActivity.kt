@@ -13,6 +13,7 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
+import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.platform.PlatformViewFactory
 import org.json.JSONObject
 import java.security.SecureRandom
@@ -66,7 +67,7 @@ internal fun publishAccountDisplayAfterRetirement(
 
 open class MainActivity : FlutterActivity() {
     private enum class ScopeKind { RECOVERY, PHRASE, PASSPHRASE, ACCOUNT, REVIEW, SHARED_SPEND, ADDRESS, GENERIC }
-    private class NativeScope(val kind: ScopeKind, val id: String, val owner: AndroidVaultStorageGate.Owner) {
+    private class NativeScope(val kind: ScopeKind, var id: String, val owner: AndroidVaultStorageGate.Owner) {
         var committed = false
     }
     @Volatile private var nativeScope: NativeScope? = null
@@ -152,9 +153,14 @@ open class MainActivity : FlutterActivity() {
         val phase = value["phase"] as? String
         val id = value["id"] as? String
         if (phase in setOf("revoked", "error") && id != null) {
+            if (nativeScope?.let { it.kind == ScopeKind.SHARED_SPEND && it.id == id } != true) {
+                accountChannel?.invokeMethod("sharedSpendEvent", value)
+                return@runOnUiThread
+            }
             sharedDisplayId?.let(qrPresentation::revoke)
             sharedDisplayId = null
-            finishScope(ScopeKind.SHARED_SPEND, id, !sharedSpends.hasCleanupFault) {
+            if (sharedSpends.hasOwner) accountChannel?.invokeMethod("sharedSpendEvent", value)
+            else finishScope(ScopeKind.SHARED_SPEND, id, !sharedSpends.hasCleanupFault) {
                 accountChannel?.invokeMethod("sharedSpendEvent", value)
             }
         } else accountChannel?.invokeMethod("sharedSpendEvent", value)
@@ -275,13 +281,14 @@ open class MainActivity : FlutterActivity() {
         startOwnedScan(ScopeKind.ADDRESS, id, result, null, { addressScans.hasOwner }) { addressScans.start(id, it) }
 
     internal fun startSharedSpend(id: String, result: MethodChannel.Result) {
-        val scope = try { reserveScope(ScopeKind.SHARED_SPEND, id) }
+        val retained = nativeScope?.takeIf { it.kind == ScopeKind.SHARED_SPEND && it.id == id && sharedSpends.ownsRound(id) }
+        val scope = try { retained ?: reserveScope(ScopeKind.SHARED_SPEND, id) }
         catch (error: Exception) {
             result.error("vault_${AndroidVaultStore.failureCode(error).name.lowercase(java.util.Locale.ROOT)}", "Signing scan is unavailable now.", null)
             return
         }
         scope.committed = true
-        val started = runCatching { rustAdmission.transition { sharedSpends.start(id) } }
+        val started = runCatching { rustAdmission.transition { sharedSpends.startRound(id) } }
             .getOrElse { Result.failure(VaultFailure(VaultFailureCode.NATIVE)) }
         started.fold(
             { started -> result.success(mapOf(
@@ -289,12 +296,105 @@ open class MainActivity : FlutterActivity() {
                 "phase" to "scanning", "remainingMs" to started.second,
             )) },
             { failure ->
-                finishScope(scope, !sharedSpends.hasCleanupFault) {
+                val deliver = {
                     val code = (failure as? VaultFailure)?.code ?: VaultFailureCode.NATIVE
                     result.success(sharedSpendError(id, code.name.lowercase(java.util.Locale.ROOT)))
                 }
+                if (sharedSpends.hasOwner) deliver() else finishScope(scope, !sharedSpends.hasCleanupFault, deliver)
             },
         )
+    }
+
+    private fun handleRoundCall(call: MethodCall, result: MethodChannel.Result): Boolean {
+        val methods = setOf("startSigningScan", "acknowledgeSigningScanHidden", "concealSharedSpendResponse",
+            "redisplaySharedSpendResponse", "cancelSharedSpendReview", "terminateSigningOperation")
+        val source = call.arguments as? Map<*, *>
+        val id = source?.let { VaultReviewScanRequest.parse(mapOf("version" to it["version"], "id" to it["id"])) }
+        val round = id != null && sharedSpends.ownsRound(id)
+        val selected = call.method in methods ||
+            call.method == "finishSharedSpend" && (source?.containsKey("reviewId") == true || round) ||
+            call.method == "cancelSigningScan" && (source?.containsKey("handle") == true || round)
+        if (!selected) return false
+        fun invalid() = result.error("invalid_argument", "Invalid signing request.", null)
+        fun failed(error: Throwable) {
+            val code = (error as? VaultFailure)?.code ?: VaultFailureCode.NATIVE
+            result.error("vault_${code.name.lowercase(java.util.Locale.ROOT)}", "The signing request did not complete.", null)
+        }
+        fun reply(value: Map<String, Any?>) {
+            val next = value["ownerId"] as? String
+            if (next != null && id != null) {
+                nativeScope?.takeIf { it.kind == ScopeKind.SHARED_SPEND && it.id == id }?.id = next
+            }
+            (value["displayId"] as? String)?.let { sharedDisplayId = it }
+            result.success(value)
+        }
+        fun exact(vararg extras: String) = source?.keys == (setOf("version", "id") + extras)
+        if (id == null) { invalid(); return true }
+        when (call.method) {
+            "startSigningScan" -> {
+                when {
+                    !exact() -> invalid()
+                    !isForeground -> result.success(sharedSpendError(id, "inactive"))
+                    custodyFault -> result.success(sharedSpendError(id, "storage"))
+                    (custodyBusy && !round) || cameraAdmissions.hasOwner -> result.success(sharedSpendError(id, "busy"))
+                    ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED ->
+                        result.success(sharedSpendError(id, "camera_permission"))
+                    else -> startSharedSpend(id, result)
+                }
+            }
+            "acknowledgeSigningScanHidden" -> {
+                val handle = source?.get("handle") as? String
+                if (!exact("handle") || handle == null || !CameraFramePolicy.isValidHandle(handle)) invalid()
+                else sharedSpends.acknowledgeRoundHidden(id, handle) { it.fold(::reply, ::failed) }
+            }
+            "finishSharedSpend" -> {
+                val review = source?.get("reviewId") as? String
+                val binding = source?.get("binding") as? String
+                if (!exact("reviewId", "binding") || review == null || !CameraFramePolicy.isValidHandle(review) ||
+                    binding == null || !CameraFramePolicy.isValidHandle(binding)) invalid()
+                else sharedSpends.finishRound(id, review, binding) { it.fold(::reply, ::failed) }
+            }
+            "concealSharedSpendResponse" -> {
+                val display = source?.get("displayId") as? String
+                if (!exact("displayId") || display == null || !CameraFramePolicy.isValidHandle(display)) invalid()
+                else {
+                    val concealed = sharedSpends.concealRound(id, display)
+                    if (concealed) { qrPresentation.revoke(display); if (sharedDisplayId == display) sharedDisplayId = null }
+                    result.success(mapOf("version" to 1, "id" to id, "status" to if (concealed) "hidden" else "absent"))
+                }
+            }
+            "redisplaySharedSpendResponse" -> if (!exact()) invalid() else sharedSpends.redisplayRound(id).fold(::reply, ::failed)
+            "cancelSigningScan" -> {
+                val handle = source?.get("handle") as? String
+                if (!exact("handle") || handle == null || !CameraFramePolicy.isValidHandle(handle)) invalid()
+                else sharedSpends.cancelRoundScan(id, handle) { outcome -> outcome.fold(
+                    { retained ->
+                        val deliver = { result.success(mapOf("version" to 1, "id" to id, "status" to if (retained) "revoked" else "absent")) }
+                        if (sharedSpends.hasOwner) deliver() else finishScope(ScopeKind.SHARED_SPEND, id, !sharedSpends.hasCleanupFault, deliver)
+                    }, ::failed,
+                ) }
+            }
+            "cancelSharedSpendReview" -> {
+                val review = source?.get("reviewId") as? String
+                if (!exact("reviewId") || review == null || !CameraFramePolicy.isValidHandle(review)) invalid()
+                else sharedSpends.cancelRoundReview(id, review) { outcome -> outcome.fold(
+                    { retained ->
+                        val deliver = { result.success(mapOf("version" to 1, "id" to id, "status" to "cancelled", "retained" to retained)) }
+                        if (sharedSpends.hasOwner) deliver() else finishScope(ScopeKind.SHARED_SPEND, id, !sharedSpends.hasCleanupFault, deliver)
+                    }, ::failed,
+                ) }
+            }
+            "terminateSigningOperation" -> if (!exact()) invalid() else sharedSpends.terminateRound(id) { outcome -> outcome.fold(
+                { closed ->
+                    val deliver = { result.success(mapOf("version" to 1, "id" to id, "status" to if (closed) "closed" else "absent")) }
+                    if (!closed) deliver() else finishScope(ScopeKind.SHARED_SPEND, id, !sharedSpends.hasCleanupFault) {
+                        sharedDisplayId?.let(qrPresentation::revoke); sharedDisplayId = null
+                        deliver()
+                    }
+                }, ::failed,
+            ) }
+        }
+        return true
     }
 
     internal fun presentRetirement(id: String, completion: (Result<VaultRetirementOutcome>) -> Unit) {
@@ -504,6 +604,7 @@ open class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL_NAME)
             .also { accountChannel = it }
             .setMethodCallHandler { call, result ->
+                if (handleRoundCall(call, result)) return@setMethodCallHandler
                 when (call.method) {
                     "launchVaultRetirement" -> {
                         val id = VaultReviewScanRequest.parse(call.arguments)

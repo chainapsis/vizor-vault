@@ -9,6 +9,7 @@ import android.os.Looper
 import android.os.SystemClock
 import java.nio.ByteBuffer
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import javax.crypto.Cipher
 
@@ -364,6 +365,9 @@ internal class AndroidVaultCoordinator(
             val token: ByteArray,
         ) : Intent
         class SharedSpendSign(val id: String, val profile: SharedSpendProfile, val lease: ByteArray) : Intent
+        class RoundSign(val id: String, val lease: ByteArray, val requestRetire: ByteArray, val terminal: ByteArray) : Intent {
+            val published = AtomicBoolean(false)
+        }
         class Sign(val lease: ByteArray) : Intent
         class PhraseReveal(val id: String, val handle: ByteArray, val conceal: (VaultFailureCode) -> Unit) : Intent
         class PassphraseOpen(
@@ -377,6 +381,7 @@ internal class AndroidVaultCoordinator(
                 is ViewingInstall -> Unit
                 is Sign -> lease.fill(0)
                 is SharedSpendSign -> lease.fill(0)
+                is RoundSign -> { lease.fill(0); requestRetire.fill(0); terminal.fill(0) }
                 is PhraseReveal -> handle.fill(0)
                 is AccountExport -> token.fill(0)
                 is PassphraseOpen -> token.fill(0)
@@ -512,6 +517,22 @@ internal class AndroidVaultCoordinator(
             return
         }
         start(Intent.SharedSpendSign(id, profile, lease.copyOf()), { result ->
+            completion(result.mapCatching { it ?: throw VaultFailure(VaultFailureCode.NATIVE) })
+        }, deadline = deadline)
+    }
+
+    override fun finishRound(
+        id: String, lease: ByteArray, requestRetire: ByteArray, terminal: ByteArray, deadline: Long,
+        completion: (Result<ByteArray>) -> Unit,
+    ) {
+        scheduler.requireMain()
+        if (!id.matches(Regex("^[0-9a-f]{64}$")) ||
+            lease.size != 32 || lease.all { it == 0.toByte() } ||
+            requestRetire.size != 32 || requestRetire.all { it == 0.toByte() } ||
+            terminal.size != 32 || terminal.all { it == 0.toByte() }) {
+            completion(Result.failure(VaultFailure(VaultFailureCode.NATIVE))); return
+        }
+        start(Intent.RoundSign(id, lease.copyOf(), requestRetire.copyOf(), terminal.copyOf()), { result ->
             completion(result.mapCatching { it ?: throw VaultFailure(VaultFailureCode.NATIVE) })
         }, deadline = deadline)
     }
@@ -1192,6 +1213,9 @@ internal class AndroidVaultCoordinator(
                     is Intent.Create -> store.prepareCreation(intent.profile)
                     is Intent.ViewingInstall -> store.prepareViewingInstall(intent.viewing.copyToken())
                     is Intent.Sign -> store.prepareSigning(intent.lease)
+                    is Intent.RoundSign -> store.prepareRoundSigning(intent.lease, intent.terminal) {
+                        intent.published.set(true)
+                    }
                     is Intent.SharedSpendSign -> when (intent.profile) {
                         SharedSpendProfile.SHARED_SPEND -> store.prepareSharedSpendSigning(intent.lease)
                         SharedSpendProfile.LINKED_TEX_V1 -> store.prepareLinkedTexSigning(intent.lease)
@@ -1236,7 +1260,7 @@ internal class AndroidVaultCoordinator(
         current.phase = Phase.AUTHENTICATING
         val handoffPurpose = when (current.intent) {
             is Intent.ViewingInstall -> "entry"
-            is Intent.SharedSpendSign -> "signing"
+            is Intent.SharedSpendSign, is Intent.RoundSign -> "signing"
             else -> null
         }
         val nativeHandoffPurpose = when (val intent = current.intent) {
@@ -1249,10 +1273,14 @@ internal class AndroidVaultCoordinator(
             }
             is Intent.PhraseReveal -> "phraseReveal"
             is Intent.PassphraseOpen -> "passphraseOpen"
-            is Intent.ViewingInstall, is Intent.SharedSpendSign -> null
+            is Intent.ViewingInstall, is Intent.SharedSpendSign, is Intent.RoundSign -> null
         }
         run {
-            val id = (current.intent as? Intent.SharedSpendSign)?.id
+            val id = when (val intent = current.intent) {
+                is Intent.SharedSpendSign -> intent.id
+                is Intent.RoundSign -> intent.id
+                else -> null
+            }
             val remaining = (current.ticket.deadline - scheduler.now()).coerceIn(1, 120_000).toInt()
             val accepted: (Result<CredentialHandoffTicket>) -> Unit = accepted@{ result ->
                 scheduler.requireMain()
@@ -1355,6 +1383,12 @@ internal class AndroidVaultCoordinator(
                 if (current.intent is Intent.PassphraseOpen) {
                     result.getOrNull()?.fill(0)
                     finishPassphraseOpen(current)
+                    return@main
+                }
+                if (current.intent is Intent.RoundSign) {
+                    // The round owner retains the response. Release only the
+                    // exact protected read before handing its descriptor back.
+                    complete(current, result)
                     return@main
                 }
                 // A shared-spend review has copied all public review data out
@@ -1563,7 +1597,7 @@ internal class AndroidVaultCoordinator(
             VaultFailureCode.UNAVAILABLE -> 3
             else -> 1
         }
-        val released = if (current.intent is Intent.PassphraseOpen) true
+        val released = if (current.intent is Intent.PassphraseOpen || current.intent is Intent.RoundSign) true
         else releaseNative(current.intent, reason)
         if (!released) cleanupFault = true
         // The serial worker owns any already-running derivation and its answers.
@@ -1574,6 +1608,9 @@ internal class AndroidVaultCoordinator(
         try { scheduler.worker {
             val cleanup = runCatching {
                 prepared?.close()
+                if (current.intent is Intent.RoundSign && !releaseNative(current.intent, reason)) {
+                    throw VaultFailure(VaultFailureCode.STORAGE)
+                }
                 val passphrase = current.intent as? Intent.PassphraseOpen
                 if (passphrase != null) {
                     val status = admission.transition { sessions.cancelPassphrase(passphrase.token) }
@@ -1626,6 +1663,12 @@ internal class AndroidVaultCoordinator(
             // and preserves any replacement; an unknown status is not proof.
             return@transition runCatching { sessions.abortSigning(intent.lease, reason) in setOf(0, 5, 6) }.getOrDefault(false)
         }
+        if (intent is Intent.RoundSign) {
+            return@transition runCatching {
+                if (intent.published.get()) nativeAccess.roundTerminate(intent.terminal) in setOf(0, 2, 5)
+                else nativeAccess.roundConceal(intent.requestRetire) in setOf(0, 2, 5)
+            }.getOrDefault(false)
+        }
         if (intent is Intent.SharedSpendSign) {
             return@transition runCatching {
                 sharedSpendLeaseAbort(intent.profile, intent.lease) in setOf(0, 2, 5, 6)
@@ -1637,6 +1680,7 @@ internal class AndroidVaultCoordinator(
             val status = when (intent) {
                 is Intent.Sign -> error("Signing uses exact cleanup")
                 is Intent.SharedSpendSign -> error("Shared signing uses exact cleanup")
+                is Intent.RoundSign -> error("Round signing uses exact cleanup")
                 is Intent.PhraseReveal -> error("Phrase viewing uses exact cleanup")
                 is Intent.Create -> {
                     val draft = sessions.abortDraft(intent.draft)
@@ -1653,7 +1697,7 @@ internal class AndroidVaultCoordinator(
     }
 
     private fun protectedCustodyFault(intent: Intent, code: VaultFailureCode): Boolean {
-        val freshRead = intent is Intent.Sign || intent is Intent.SharedSpendSign ||
+        val freshRead = intent is Intent.Sign || intent is Intent.SharedSpendSign || intent is Intent.RoundSign ||
             intent is Intent.ViewingInstall || intent is Intent.PhraseReveal ||
             intent is Intent.AccountExport || intent is Intent.PassphraseOpen
         return freshRead && code in setOf(
@@ -1722,6 +1766,7 @@ internal class AndroidVaultCoordinator(
         is Intent.Create -> "Protect the confirmed recovery phrase."
         is Intent.ViewingInstall -> "Unlock Vizor Vault."
         is Intent.Sign -> "Sign the reviewed transaction."
+        is Intent.RoundSign -> "Sign the reviewed transactions."
         is Intent.SharedSpendSign -> when (intent.profile) {
             SharedSpendProfile.SHARED_SPEND -> "Sign the reviewed transaction."
             SharedSpendProfile.LINKED_TEX_V1 -> "Sign the reviewed linked TEX request."

@@ -510,6 +510,10 @@ internal interface VaultNativeAccess {
     fun revealPhrase(handle: ByteArray, payload: ByteArray): ByteArray
     fun spendReview(handle: ByteArray): ByteArray
     fun spendFinish(lease: ByteArray, payload: ByteBuffer): ByteArray
+    fun roundFinish(lease: ByteArray, terminal: ByteArray, payload: ByteBuffer): ByteArray =
+        throw VaultFailure(VaultFailureCode.NATIVE)
+    fun roundConceal(requestRetire: ByteArray): Int = throw VaultFailure(VaultFailureCode.NATIVE)
+    fun roundTerminate(terminal: ByteArray): Int = throw VaultFailure(VaultFailureCode.NATIVE)
     fun linkedTexReview(handle: ByteArray): ByteArray
     fun linkedTexFinish(lease: ByteArray, payload: ByteBuffer): ByteArray
     fun transparentOperationReview(handle: ByteArray): ByteArray
@@ -540,6 +544,9 @@ internal object DirectVaultNativeAccess : VaultNativeAccess {
     override fun revealPhrase(handle: ByteArray, payload: ByteArray) = NativeBridge.revealVaultPhrase(handle, payload)
     override fun spendReview(handle: ByteArray) = NativeBridge.vaultSpendReview(handle)
     override fun spendFinish(lease: ByteArray, payload: ByteBuffer) = NativeBridge.vaultSpendFinish(lease, payload)
+    override fun roundFinish(lease: ByteArray, terminal: ByteArray, payload: ByteBuffer) = NativeBridge.vaultRoundFinish(lease, terminal, payload)
+    override fun roundConceal(requestRetire: ByteArray) = NativeBridge.roundConcealRequest(requestRetire)
+    override fun roundTerminate(terminal: ByteArray) = NativeBridge.roundTerminalCancel(terminal)
     override fun linkedTexReview(handle: ByteArray) = NativeBridge.vaultLinkedTexReview(handle)
     override fun linkedTexFinish(lease: ByteArray, payload: ByteBuffer) = NativeBridge.vaultLinkedTexFinish(lease, payload)
     override fun transparentOperationReview(handle: ByteArray) = NativeBridge.vaultTransparentOperationReview(handle)
@@ -758,6 +765,7 @@ internal class AndroidVaultStore(
     internal enum class ReadPurpose {
         ACCOUNT_EXPORT,
         SHARED_SPEND_SIGN,
+        SIGNING_ROUND_SIGN,
         LINKED_TEX_SIGN,
         TRANSPARENT_OPERATION_SIGN,
         VIEWING_INSTALL,
@@ -786,6 +794,12 @@ internal class AndroidVaultStore(
         return prepareRead(ReadPurpose.SHARED_SPEND_SIGN, lease)
     }
 
+    fun prepareRoundSigning(lease: ByteArray, terminal: ByteArray, onPublished: () -> Unit): Read {
+        if (lease.size != 32 || lease.all { it == 0.toByte() }) throw VaultFailure(VaultFailureCode.NATIVE)
+        if (terminal.size != 32 || terminal.all { it == 0.toByte() }) throw VaultFailure(VaultFailureCode.NATIVE)
+        return prepareRead(ReadPurpose.SIGNING_ROUND_SIGN, lease, roundTerminal = terminal, roundPublished = onPublished)
+    }
+
     fun prepareLinkedTexSigning(lease: ByteArray): Read {
         if (lease.size != 32 || lease.all { it == 0.toByte() }) throw VaultFailure(VaultFailureCode.NATIVE)
         return prepareRead(ReadPurpose.LINKED_TEX_SIGN, lease)
@@ -807,7 +821,8 @@ internal class AndroidVaultStore(
     }
 
     private fun prepareRead(purpose: ReadPurpose, lease: ByteArray? = null,
-        addressHandle: ByteArray? = null, address: ByteArray? = null, phraseHandle: ByteArray? = null): Read = custodyGuarded {
+        addressHandle: ByteArray? = null, address: ByteArray? = null, phraseHandle: ByteArray? = null,
+        roundTerminal: ByteArray? = null, roundPublished: (() -> Unit)? = null): Read = custodyGuarded {
         val use = storageOwner.acquireUse()
         try {
             synchronized(CREATION_LOCK) {
@@ -831,7 +846,7 @@ internal class AndroidVaultStore(
                     val cipher = Cipher.getInstance("AES/GCM/NoPadding")
                     cipher.init(Cipher.DECRYPT_MODE, key.key, GCMParameterSpec(128, envelope.iv))
                     cipher.updateAAD(VaultEnvelope.aad(form))
-                    Read(cipher, envelope, form, purpose, lease?.copyOf(), addressHandle?.copyOf(), address?.copyOf(), phraseHandle?.copyOf(), use)
+                    Read(cipher, envelope, form, purpose, lease?.copyOf(), addressHandle?.copyOf(), address?.copyOf(), phraseHandle?.copyOf(), use, roundTerminal?.copyOf(), roundPublished)
                 } catch (failure: Exception) { envelope.close(); throw failure }
             }
         } catch (failure: Exception) { use.close(); throw failure }
@@ -847,6 +862,8 @@ internal class AndroidVaultStore(
         private val address: ByteArray?,
         private val phraseHandle: ByteArray?,
         private val use: AndroidVaultStorageGate.Use,
+        private val roundTerminal: ByteArray? = null,
+        private val roundPublished: (() -> Unit)? = null,
     ) : AutoCloseable {
         private val consumed = AtomicBoolean(false)
 
@@ -903,6 +920,13 @@ internal class AndroidVaultStore(
                                 viewingStaleIsUnavailable = true,
                             )
                         }
+                        ReadPurpose.SIGNING_ROUND_SIGN -> directSpendPayload(payload) {
+                            val packet = native.roundFinish(lease!!, roundTerminal!!, it)
+                            // Publish before checking the post-call lifetime: cleanup must
+                            // close the exact terminal if native signing already succeeded.
+                            if (packet.size >= 4 && ByteBuffer.wrap(packet).int == 0) roundPublished?.invoke()
+                            nativePayload(packet, maximumSize = 68, viewingStaleIsUnavailable = true)
+                        }
                         ReadPurpose.LINKED_TEX_SIGN -> directSpendPayload(payload) {
                             nativePayload(
                                 native.linkedTexFinish(lease!!, it),
@@ -948,7 +972,7 @@ internal class AndroidVaultStore(
                     }
                     result
                 } finally { payload.fill(0) }
-            } finally { envelope.close(); lease?.fill(0); addressHandle?.fill(0); address?.fill(0); phraseHandle?.fill(0) }
+            } finally { envelope.close(); lease?.fill(0); addressHandle?.fill(0); address?.fill(0); phraseHandle?.fill(0); roundTerminal?.fill(0) }
         }
 
         private fun directSpendPayload(payload: ByteArray, body: (ByteBuffer) -> ByteArray): ByteArray {
@@ -964,7 +988,7 @@ internal class AndroidVaultStore(
 
         @Synchronized override fun close() {
             try {
-                if (consumed.compareAndSet(false, true)) { envelope.close(); lease?.fill(0); addressHandle?.fill(0); address?.fill(0); phraseHandle?.fill(0) }
+                if (consumed.compareAndSet(false, true)) { envelope.close(); lease?.fill(0); addressHandle?.fill(0); address?.fill(0); phraseHandle?.fill(0); roundTerminal?.fill(0) }
             } catch (failure: Exception) { use.block(); throw failure }
             finally { use.close() }
         }

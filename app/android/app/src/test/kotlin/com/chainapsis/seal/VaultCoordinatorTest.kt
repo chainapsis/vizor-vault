@@ -928,6 +928,73 @@ class VaultCoordinatorTest {
         assertFalse(f.coordinator.isBusy)
     }
 
+    @Test fun roundSigningReleasesProtectedReadWithoutRetiringPublishedResponse() {
+        val f = fixture()
+        f.existingVault()
+        val results = mutableListOf<Result<ByteArray>>()
+        f.coordinator.finishRound("ab".repeat(32), ByteArray(32) { 7 }, ByteArray(32) { 8 },
+            ByteArray(32) { 9 }, f.scheduler.now() + 120_000, results::add)
+        f.scheduler.drain()
+        assertEquals(1, f.auth.prompts.size)
+        f.success()
+        assertEquals(68, results.single().getOrThrow().size)
+        assertEquals(1, f.native.roundFinishes)
+        assertFalse(f.coordinator.isBusy)
+        assertTrue(f.native.roundConceals.isEmpty())
+        assertTrue(f.native.roundTerminations.isEmpty())
+        assertTrue(f.native.spendBuffersWereDirect)
+        assertTrue(f.native.spendBuffers.all { it.isZeroedDirectBuffer() })
+        assertTrue(f.native.roundPackets.all { packet -> packet.all { it == 0.toByte() } })
+    }
+
+    @Test fun deniedRoundSigningRetiresOnlyTheRequestBeforeNativeFinish() {
+        val f = fixture()
+        f.existingVault()
+        val results = mutableListOf<Result<ByteArray>>()
+        f.coordinator.finishRound("ab".repeat(32), ByteArray(32) { 7 }, ByteArray(32) { 8 },
+            ByteArray(32) { 9 }, f.scheduler.now() + 120_000, results::add)
+        f.scheduler.drain()
+        f.auth.prompts.single().failure(VaultFailureCode.DENIED)
+        f.scheduler.drain()
+        assertEquals(VaultFailureCode.DENIED, (results.single().exceptionOrNull() as VaultFailure).code)
+        assertEquals(0, f.native.roundFinishes)
+        assertArrayEquals(ByteArray(32) { 8 }, f.native.roundConceals.single())
+        assertTrue(f.native.roundTerminations.isEmpty())
+        assertFalse(f.coordinator.isBusy)
+    }
+
+    @Test fun backgroundDuringRoundFinishClosesPublishedNativeTerminal() {
+        roundFinishLifetimeRace(background = true)
+    }
+
+    @Test fun expiryDuringRoundFinishClosesPublishedNativeTerminal() {
+        roundFinishLifetimeRace(background = false)
+    }
+
+    private fun roundFinishLifetimeRace(background: Boolean) {
+        val f = fixture()
+        f.existingVault()
+        val results = mutableListOf<Result<ByteArray>>()
+        val deadline = f.scheduler.now() + 120_000
+        f.native.afterRoundFinish = {
+            if (background) f.scheduler.mainNow { f.coordinator.stop() }
+            else f.scheduler.clock = deadline
+        }
+        f.coordinator.finishRound("ab".repeat(32), ByteArray(32) { 7 }, ByteArray(32) { 8 },
+            ByteArray(32) { 9 }, deadline, results::add)
+        f.scheduler.drain()
+        f.success()
+        assertTrue(results.single().isFailure)
+        assertEquals(if (background) VaultFailureCode.CANCELLED else VaultFailureCode.EXPIRED,
+            (results.single().exceptionOrNull() as VaultFailure).code)
+        assertEquals(1, f.native.roundFinishes)
+        assertArrayEquals(ByteArray(32) { 9 }, f.native.roundTerminations.single())
+        assertTrue(f.native.roundConceals.isEmpty())
+        assertFalse(f.coordinator.isBusy)
+        assertTrue(f.native.spendBuffers.all { it.isZeroedDirectBuffer() })
+        assertTrue(f.native.roundPackets.all { packet -> packet.all { it == 0.toByte() } })
+    }
+
     @Test fun sharedSpendReviewReleasesCustodyBeforeFreshSigningRead() {
         val f = fixture()
         f.existingVault()
