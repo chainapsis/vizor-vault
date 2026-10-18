@@ -657,7 +657,6 @@ fn transparent_script_matches(
         .unwrap_or(false)
 }
 
-#[cfg(any(test, feature = "native-vault"))]
 pub(crate) mod prefix;
 
 #[cfg(test)]

@@ -211,7 +211,6 @@ pub(crate) fn fail_next_prior_signature_location_copy_for_test() {
     FAIL_NEXT_PRIOR_SIGNATURE_LOCATION_COPY.with(|fault| fault.set(true));
 }
 
-#[cfg(feature = "native-vault")]
 impl ComputedNativePrefix {
     pub(crate) fn digest(&self) -> [u8; 32] {
         self.digest

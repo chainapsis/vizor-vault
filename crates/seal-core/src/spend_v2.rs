@@ -13,7 +13,10 @@ use orchard::{
 use pczt::{
     Pczt,
     orchard::EncCiphertext,
-    roles::{signer::Signer, verifier::Verifier},
+    roles::{
+        signer::{Signer, SpendAuthSignature},
+        verifier::Verifier,
+    },
 };
 use sha2::{Digest as _, Sha256};
 use std::collections::BTreeSet;
@@ -31,7 +34,7 @@ use zcash_protocol::{
 use crate::transparent_inputs::{
     ReviewedTransparentInput, ReviewedTransparentOutput, TransparentAccountContext,
     TransparentOutputClassification, classify_transparent_outputs, sign_transparent_inputs,
-    validate_transparent_inputs,
+    validate_transparent_inputs, verify_transparent_input_signature,
 };
 use crate::verified_facts::{
     VerifiedShieldedInputFactV2, VerifiedShieldedOutputFactV2, VerifiedSpendFactsV2,
@@ -537,6 +540,81 @@ impl ValidatedSpendV2 {
     pub(crate) fn authorize_native(self) -> AuthorizedSpendV2 {
         AuthorizedSpendV2 { validated: self }
     }
+}
+
+/// Verifies an exact child response against the validator-owned Compact PCZT
+/// and retained facts. This grants no signing or original-PCZT application
+/// authority and returns no partially verified signature set.
+pub(crate) fn verify_spend_v2_response(
+    validated: &ValidatedSpendV2,
+    response: &SigningResponse,
+) -> Result<(), SpendError> {
+    if response.request_id != validated.request_id
+        || response.account_commitment != validated.account_commitment
+        || response.request_digest != validated.request_digest
+        || response.review_hash != validated.review_hash
+        || response.signatures.len() != validated.review.required_signatures.len()
+    {
+        return Err(SpendError::ReviewBinding);
+    }
+    for (signature, required) in response
+        .signatures
+        .iter()
+        .zip(&validated.review.required_signatures)
+    {
+        if signature.pool
+            != required
+                .pool
+                .signature_pool()
+                .ok_or(SpendError::UnsupportedInputPool)?
+            || signature.action_index != required.action_index
+        {
+            return Err(SpendError::ReviewBinding);
+        }
+    }
+
+    let pczt = Pczt::parse(&validated.exact_pczt)
+        .map_err(|error| SpendError::Parse(format!("{error:?}")))?;
+    let mut signer =
+        Signer::new(pczt).map_err(|error| SpendError::Signing(format!("{error:?}")))?;
+    for (signature, required) in response
+        .signatures
+        .iter()
+        .zip(&validated.review.required_signatures)
+    {
+        match required.pool {
+            ReviewPoolV2::Transparent => {
+                let reviewed = validated
+                    .review
+                    .transparent_inputs
+                    .iter()
+                    .find(|input| input.action_index == required.action_index)
+                    .ok_or(SpendError::MissingSignature {
+                        pool: required.pool,
+                        action_index: required.action_index,
+                    })?;
+                verify_transparent_input_signature(reviewed, &signature.signature)
+                    .map_err(|error| SpendError::TransparentInput(error.to_string()))?;
+            }
+            ReviewPoolV2::Orchard | ReviewPoolV2::Ironwood => {
+                let pool = match required.pool {
+                    ReviewPoolV2::Orchard => orchard::ValuePool::Orchard,
+                    ReviewPoolV2::Ironwood => orchard::ValuePool::Ironwood,
+                    _ => unreachable!(),
+                };
+                signer
+                    .apply_orchard_spend_auth_signature(&SpendAuthSignature::from_parts(
+                        pool,
+                        usize::try_from(required.action_index).map_err(|_| SpendError::Overflow)?,
+                        signature.signature,
+                    ))
+                    .map_err(|error| SpendError::Signing(format!("{error:?}")))?;
+            }
+            ReviewPoolV2::Sapling => return Err(SpendError::UnsupportedInputPool),
+        }
+    }
+    let _verified = signer.finish();
+    Ok(())
 }
 
 pub struct AuthorizedSpendV2 {

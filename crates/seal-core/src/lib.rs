@@ -20,8 +20,9 @@ mod operation_candidate;
 #[cfg(test)]
 mod operation_prototype;
 
-#[cfg(any(test, feature = "native-vault"))]
 mod verified_graph;
+
+pub mod signing_round_verification;
 
 use orchard::{
     keys::{FullViewingKey, Scope, SpendAuthorizingKey, SpendingKey},

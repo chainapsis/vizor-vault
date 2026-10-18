@@ -1,0 +1,938 @@
+//! Custody-free verification for canonical signing rounds.
+//!
+//! This facade validates exact Compact signing requests and response
+//! cryptography. It grants no native approval, signing, original-PCZT
+//! application, producer-completion, or publication authority.
+
+use std::sync::Arc;
+
+use seal_protocol::{
+    ActionSignature, MAX_ACTION_SIGNATURES, PoolId, ReviewHash, SigningResponse, UrFragmentEncoder,
+    logical_manifest::{LogicalManifestRound, LogicalSigningManifest},
+    signing_round::{
+        AcceptedPrefixDigest, SigningRoundRequest, SigningRoundResponse, SigningRoundResponseItem,
+    },
+};
+
+use crate::{
+    spend_v2::{
+        OutputRoleV2, SpendError, SpendPolicyV2, SpendScopeV2, ValidatedSpendV2,
+        verify_spend_v2_response,
+    },
+    transparent_inputs::TransparentOutputClassification,
+    transparent_operation::TransparentOperationContext,
+    verified_graph::prefix::{ComputedNativePrefix, PrefixError, compute_prefix_round},
+    verified_graph::{GraphCheckError, OrderedValidatedMember, RetainedGraphFacts},
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SigningRoundLimitError {
+    Zero,
+}
+
+/// Explicit caller-supplied bounds for one verified round. This type has no
+/// defaults and is not a product, wire, or persistence policy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SigningRoundLimits {
+    pub(crate) max_members: usize,
+    pub(crate) max_facts: usize,
+    pub(crate) max_signatures: usize,
+    pub(crate) max_prefix_bytes: usize,
+    pub(crate) max_review_bytes: usize,
+    pub(crate) max_response_items: usize,
+}
+
+impl SigningRoundLimits {
+    pub fn new(
+        max_members: usize,
+        max_facts: usize,
+        max_signatures: usize,
+        max_prefix_bytes: usize,
+        max_review_bytes: usize,
+        max_response_items: usize,
+    ) -> Result<Self, SigningRoundLimitError> {
+        if [
+            max_members,
+            max_facts,
+            max_signatures,
+            max_prefix_bytes,
+            max_review_bytes,
+            max_response_items,
+        ]
+        .contains(&0)
+        {
+            return Err(SigningRoundLimitError::Zero);
+        }
+        Ok(Self {
+            max_members,
+            max_facts,
+            max_signatures,
+            max_prefix_bytes,
+            max_review_bytes,
+            max_response_items,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SigningRoundReviewBinding(pub(crate) [u8; 32]);
+
+impl SigningRoundReviewBinding {
+    pub const fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SigningRoundPoolReview {
+    pool: PoolId,
+    input_zat: u64,
+    owned_output_zat: u64,
+    external_output_zat: u64,
+    net_zat: i128,
+}
+
+impl SigningRoundPoolReview {
+    pub const fn pool(&self) -> PoolId {
+        self.pool
+    }
+    pub const fn input_zat(&self) -> u64 {
+        self.input_zat
+    }
+    pub const fn owned_output_zat(&self) -> u64 {
+        self.owned_output_zat
+    }
+    pub const fn external_output_zat(&self) -> u64 {
+        self.external_output_zat
+    }
+    pub const fn net_zat(&self) -> i128 {
+        self.net_zat
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SigningRoundVerifiedIntermediate {
+    parent_ordinal: u32,
+    pool: PoolId,
+    action_index: u32,
+    value_zat: u64,
+}
+
+impl SigningRoundVerifiedIntermediate {
+    pub const fn parent_ordinal(&self) -> u32 {
+        self.parent_ordinal
+    }
+    pub const fn pool(&self) -> PoolId {
+        self.pool
+    }
+    pub const fn action_index(&self) -> u32 {
+        self.action_index
+    }
+    pub const fn value_zat(&self) -> u64 {
+        self.value_zat
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct SigningRoundReview {
+    pub(crate) binding: SigningRoundReviewBinding,
+    pools: Vec<SigningRoundPoolReview>,
+    verified_intermediates: Vec<SigningRoundVerifiedIntermediate>,
+    fee_zat: u64,
+    total_leaving_zat: u64,
+}
+
+impl SigningRoundReview {
+    pub const fn binding(&self) -> SigningRoundReviewBinding {
+        self.binding
+    }
+    pub fn pools(&self) -> &[SigningRoundPoolReview] {
+        &self.pools
+    }
+    pub fn verified_intermediates(&self) -> &[SigningRoundVerifiedIntermediate] {
+        &self.verified_intermediates
+    }
+    pub const fn fee_zat(&self) -> u64 {
+        self.fee_zat
+    }
+    pub const fn total_leaving_zat(&self) -> u64 {
+        self.total_leaving_zat
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum SigningRoundPrepareError {
+    NotRoundZero,
+    Binding,
+    Validation,
+    Graph,
+    FutureTransparentDependencyUnproven,
+    Conservation,
+    ResourceLimit,
+    Arithmetic,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum SigningRoundProjectionError {
+    ResourceLimit,
+    Protocol,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum SigningRoundVerificationError {
+    Protocol,
+    Binding,
+    Coordinates,
+    Signature,
+    ResourceLimit,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SigningRoundResponseProjection {
+    canonical_bytes: usize,
+    fragment_count: usize,
+}
+
+impl SigningRoundResponseProjection {
+    pub const fn canonical_bytes(&self) -> usize {
+        self.canonical_bytes
+    }
+    pub const fn fragment_count(&self) -> usize {
+        self.fragment_count
+    }
+}
+
+pub(crate) struct RoundPrefixState {
+    pub(crate) inner: ComputedNativePrefix,
+    pub(crate) manifest: Arc<LogicalSigningManifest>,
+}
+
+/// Process-local verified continuation state. It cannot be decoded, imported,
+/// serialized, or converted into native custody authority.
+pub struct CustodyFreeVerifiedPrefix {
+    pub(crate) state: Arc<RoundPrefixState>,
+}
+
+impl CustodyFreeVerifiedPrefix {
+    pub fn digest(&self) -> [u8; 32] {
+        self.state.inner.digest()
+    }
+}
+
+pub(crate) struct PreparedRoundState {
+    pub(crate) request: SigningRoundRequest,
+    pub(crate) members: Vec<ValidatedSpendV2>,
+    pub(crate) candidate: ComputedNativePrefix,
+    pub(crate) prior: Option<Arc<RoundPrefixState>>,
+    pub(crate) review: SigningRoundReview,
+    #[cfg(feature = "native-vault")]
+    pub(crate) limits: SigningRoundLimits,
+}
+
+/// Exact validated Compact request state without signing authority.
+pub struct PreparedCustodyFreeRound {
+    pub(crate) state: PreparedRoundState,
+}
+
+impl PreparedCustodyFreeRound {
+    pub fn review(&self) -> &SigningRoundReview {
+        &self.state.review
+    }
+    pub fn projected_prefix_digest(&self) -> [u8; 32] {
+        self.state.candidate.digest()
+    }
+    pub fn final_round(&self) -> bool {
+        self.state.final_round()
+    }
+    pub fn member_reviews(
+        &self,
+    ) -> impl ExactSizeIterator<Item = (u32, &crate::spend_v2::SpendReviewV2)> {
+        self.state.member_reviews()
+    }
+    pub fn response_projection(
+        &self,
+        fragment_data_bytes: usize,
+    ) -> Result<SigningRoundResponseProjection, SigningRoundProjectionError> {
+        self.state.response_projection(fragment_data_bytes)
+    }
+    pub fn verify_response(
+        self,
+        canonical_response: &[u8],
+    ) -> Result<VerifiedCustodyFreeRound, SigningRoundVerificationError> {
+        self.state.verify_response(canonical_response)
+    }
+}
+
+/// A response verified for the exact retained Compact request and graph state.
+/// This is not producer-original completion or native publication authority.
+pub struct VerifiedCustodyFreeRound {
+    response: SigningRoundResponse,
+    prefix: CustodyFreeVerifiedPrefix,
+}
+
+impl VerifiedCustodyFreeRound {
+    pub fn response(&self) -> &SigningRoundResponse {
+        &self.response
+    }
+    pub fn prefix(&self) -> &CustodyFreeVerifiedPrefix {
+        &self.prefix
+    }
+    pub fn into_parts(self) -> (SigningRoundResponse, CustodyFreeVerifiedPrefix) {
+        (self.response, self.prefix)
+    }
+}
+
+pub fn prepare_round_zero(
+    context: &TransparentOperationContext,
+    policy: SpendPolicyV2,
+    request: SigningRoundRequest,
+    limits: SigningRoundLimits,
+) -> Result<PreparedCustodyFreeRound, SigningRoundPrepareError> {
+    prepare_round(context, policy, request, None, limits)
+        .map(|state| PreparedCustodyFreeRound { state })
+}
+
+pub fn prepare_round_continuation(
+    context: &TransparentOperationContext,
+    policy: SpendPolicyV2,
+    request: SigningRoundRequest,
+    prior: Arc<CustodyFreeVerifiedPrefix>,
+    limits: SigningRoundLimits,
+) -> Result<PreparedCustodyFreeRound, SigningRoundPrepareError> {
+    prepare_round(
+        context,
+        policy,
+        request,
+        Some(Arc::clone(&prior.state)),
+        limits,
+    )
+    .map(|state| PreparedCustodyFreeRound { state })
+}
+
+pub(crate) fn prepare_round(
+    context: &TransparentOperationContext,
+    policy: SpendPolicyV2,
+    request: SigningRoundRequest,
+    prior: Option<Arc<RoundPrefixState>>,
+    limits: SigningRoundLimits,
+) -> Result<PreparedRoundState, SigningRoundPrepareError> {
+    match &prior {
+        None if request.round_index() == 0
+            && request.expected_prefix_digest().is_none()
+            && request.manifest().is_some() => {}
+        None => return Err(SigningRoundPrepareError::NotRoundZero),
+        Some(prefix)
+            if request.manifest().is_none()
+                && request.round_index()
+                    == prefix
+                        .inner
+                        .accepted_round_index()
+                        .checked_add(1)
+                        .ok_or(SigningRoundPrepareError::Arithmetic)?
+                && request.expected_prefix_digest()
+                    == Some(AcceptedPrefixDigest::new(prefix.inner.digest())) => {}
+        Some(_) => return Err(SigningRoundPrepareError::Binding),
+    }
+    if request.network() != policy.network
+        || request.network() != context.paired_account().base_account.network
+        || request.account_commitment() != context.paired_account().base_account.account_commitment
+    {
+        return Err(SigningRoundPrepareError::Binding);
+    }
+    if request.children().len() > limits.max_members
+        || request.children().len() > limits.max_response_items
+    {
+        return Err(SigningRoundPrepareError::ResourceLimit);
+    }
+    let manifest = match &prior {
+        Some(prefix) => prefix.manifest.as_ref(),
+        None => request
+            .manifest()
+            .ok_or(SigningRoundPrepareError::Binding)?,
+    };
+    request
+        .validate_against_manifest(manifest)
+        .map_err(|_| SigningRoundPrepareError::Binding)?;
+    let round = manifest
+        .rounds()
+        .get(
+            usize::try_from(request.round_index())
+                .map_err(|_| SigningRoundPrepareError::Binding)?,
+        )
+        .ok_or(SigningRoundPrepareError::Binding)?;
+    if round.start_ordinal()
+        != prior
+            .as_deref()
+            .map_or(0, |prefix| prefix.inner.next_ordinal())
+    {
+        return Err(SigningRoundPrepareError::Binding);
+    }
+    let mut members = Vec::new();
+    members
+        .try_reserve_exact(request.children().len())
+        .map_err(|_| SigningRoundPrepareError::ResourceLimit)?;
+    for child in request.children() {
+        members.push(
+            context
+                .validate_member(policy, child.request(), SpendScopeV2::Single)
+                .map_err(map_spend_prepare_error)?,
+        );
+    }
+    let fact_count = members
+        .iter()
+        .try_fold(0usize, |sum, member| {
+            let facts = member.verified_facts();
+            sum.checked_add(facts.shielded_inputs().len())
+                .and_then(|v| v.checked_add(facts.shielded_outputs().len()))
+                .and_then(|v| v.checked_add(facts.transparent_inputs().len()))
+                .and_then(|v| v.checked_add(facts.transparent_outputs().len()))
+        })
+        .ok_or(SigningRoundPrepareError::Arithmetic)?;
+    let signature_count = members
+        .iter()
+        .try_fold(0usize, |sum, member| {
+            sum.checked_add(member.required_signatures().len())
+        })
+        .ok_or(SigningRoundPrepareError::Arithmetic)?;
+    if fact_count > limits.max_facts
+        || signature_count > limits.max_signatures
+        || signature_count > MAX_ACTION_SIGNATURES
+    {
+        return Err(SigningRoundPrepareError::ResourceLimit);
+    }
+    if member_resource_bytes(&members)? > limits.max_review_bytes {
+        return Err(SigningRoundPrepareError::ResourceLimit);
+    }
+    let mut refs = Vec::new();
+    refs.try_reserve_exact(members.len())
+        .map_err(|_| SigningRoundPrepareError::ResourceLimit)?;
+    for (child, validated) in request.children().iter().zip(&members) {
+        refs.push(OrderedValidatedMember {
+            global_ordinal: child.global_ordinal(),
+            validated,
+        });
+    }
+    let candidate = compute_prefix_round(
+        manifest,
+        round,
+        prior.as_deref().map(|prefix| &prefix.inner),
+        &refs,
+        limits.max_prefix_bytes,
+    )
+    .map_err(map_prefix_prepare_error)?;
+    enforce_future_parent_ownership(manifest, round, candidate.graph())?;
+    let review = aggregate_review(&request, manifest, round, &candidate, &refs, &limits)?;
+    Ok(PreparedRoundState {
+        request,
+        members,
+        candidate,
+        prior,
+        review,
+        #[cfg(feature = "native-vault")]
+        limits,
+    })
+}
+
+impl PreparedRoundState {
+    pub(crate) fn final_round(&self) -> bool {
+        let manifest = self
+            .prior
+            .as_deref()
+            .map(|prefix| prefix.manifest.as_ref())
+            .or_else(|| self.request.manifest());
+        usize::try_from(self.request.round_index())
+            .ok()
+            .and_then(|index| index.checked_add(1))
+            .zip(manifest.map(|manifest| manifest.rounds().len()))
+            .is_some_and(|(next, count)| next == count)
+    }
+
+    pub(crate) fn member_reviews(
+        &self,
+    ) -> impl ExactSizeIterator<Item = (u32, &crate::spend_v2::SpendReviewV2)> {
+        self.members
+            .iter()
+            .zip(self.request.children())
+            .map(|(member, child)| (child.global_ordinal(), member.review()))
+    }
+
+    pub(crate) fn response_projection(
+        &self,
+        fragment_data_bytes: usize,
+    ) -> Result<SigningRoundResponseProjection, SigningRoundProjectionError> {
+        let mut items = Vec::new();
+        items
+            .try_reserve_exact(self.members.len())
+            .map_err(|_| SigningRoundProjectionError::ResourceLimit)?;
+        for (member, child) in self.members.iter().zip(self.request.children()) {
+            let mut signatures = Vec::new();
+            signatures
+                .try_reserve_exact(member.required_signatures().len())
+                .map_err(|_| SigningRoundProjectionError::ResourceLimit)?;
+            for location in member.required_signatures() {
+                signatures.push(ActionSignature {
+                    pool: pool_from_review(location.pool)
+                        .map_err(|_| SigningRoundProjectionError::Protocol)?,
+                    action_index: location.action_index,
+                    signature: [0; 64],
+                });
+            }
+            let request = child.request();
+            items.push(SigningRoundResponseItem::new(
+                child.global_ordinal(),
+                SigningResponse {
+                    request_id: request.request_id,
+                    account_commitment: request.account_commitment,
+                    request_digest: request.request_digest,
+                    review_hash: *member.review_hash(),
+                    signatures,
+                },
+            ));
+        }
+        let response = SigningRoundResponse::new(
+            &self.request,
+            ReviewHash::new(*self.review.binding.as_bytes()),
+            AcceptedPrefixDigest::new(self.candidate.digest()),
+            items,
+        )
+        .map_err(|_| SigningRoundProjectionError::Protocol)?;
+        let canonical_bytes = response
+            .encode()
+            .map_err(|_| SigningRoundProjectionError::Protocol)?
+            .len();
+        let encoder = UrFragmentEncoder::for_signing_round_response(&response, fragment_data_bytes)
+            .map_err(|_| SigningRoundProjectionError::Protocol)?;
+        Ok(SigningRoundResponseProjection {
+            canonical_bytes,
+            fragment_count: encoder.fragment_count(),
+        })
+    }
+
+    fn verify_response(
+        self,
+        canonical_response: &[u8],
+    ) -> Result<VerifiedCustodyFreeRound, SigningRoundVerificationError> {
+        let response = SigningRoundResponse::decode(canonical_response)
+            .map_err(|_| SigningRoundVerificationError::Protocol)?;
+        let mut review_hashes = Vec::new();
+        review_hashes
+            .try_reserve_exact(self.members.len())
+            .map_err(|_| SigningRoundVerificationError::ResourceLimit)?;
+        for (member, child) in self.members.iter().zip(self.request.children()) {
+            review_hashes.push((child.global_ordinal(), *member.review_hash()));
+        }
+        response
+            .verify_binding(
+                &self.request,
+                ReviewHash::new(*self.review.binding.as_bytes()),
+                AcceptedPrefixDigest::new(self.candidate.digest()),
+                &review_hashes,
+            )
+            .map_err(|_| SigningRoundVerificationError::Binding)?;
+        if response.children().len() != self.members.len() {
+            return Err(SigningRoundVerificationError::Coordinates);
+        }
+        for (item, member) in response.children().iter().zip(&self.members) {
+            verify_spend_v2_response(member, item.response()).map_err(|error| match error {
+                SpendError::ResourceBytes(_)
+                | SpendError::ResourceCollections
+                | SpendError::OnlineProvenResourceBytes
+                | SpendError::ResourceActions
+                | SpendError::ResourceSignatures
+                | SpendError::ResourceReviewItems
+                | SpendError::ResourceReviewBytes
+                | SpendError::Overflow => SigningRoundVerificationError::ResourceLimit,
+                SpendError::ReviewBinding | SpendError::MissingSignature { .. } => {
+                    SigningRoundVerificationError::Coordinates
+                }
+                _ => SigningRoundVerificationError::Signature,
+            })?;
+        }
+        let manifest = match self.prior {
+            Some(prefix) => Arc::clone(&prefix.manifest),
+            None => Arc::new(
+                self.request
+                    .into_round_zero_manifest()
+                    .map_err(|_| SigningRoundVerificationError::Binding)?,
+            ),
+        };
+        Ok(VerifiedCustodyFreeRound {
+            response,
+            prefix: CustodyFreeVerifiedPrefix {
+                state: Arc::new(RoundPrefixState {
+                    inner: self.candidate,
+                    manifest,
+                }),
+            },
+        })
+    }
+}
+
+pub(crate) fn member_resource_bytes(
+    members: &[ValidatedSpendV2],
+) -> Result<usize, SigningRoundPrepareError> {
+    members
+        .iter()
+        .try_fold(0usize, |total, member| {
+            let scripts = member
+                .verified_facts()
+                .transparent_outputs()
+                .iter()
+                .try_fold(0usize, |scripts, output| {
+                    scripts.checked_add(output.script_pubkey.len())
+                })?;
+            total
+                .checked_add(member.review().resource_usage.review_cbor_bytes as usize)
+                .and_then(|value| value.checked_add(scripts))
+                .and_then(|value| value.checked_add(164))
+                .and_then(|value| {
+                    value.checked_add(member.required_signatures().len().checked_mul(5)?)
+                })
+        })
+        .ok_or(SigningRoundPrepareError::Arithmetic)
+}
+
+pub(crate) fn map_prefix_prepare_error(error: PrefixError) -> SigningRoundPrepareError {
+    match error {
+        PrefixError::EncodingBound
+        | PrefixError::GrowthOverflow
+        | PrefixError::Graph(GraphCheckError::GrowthOverflow) => {
+            SigningRoundPrepareError::ResourceLimit
+        }
+        _ => SigningRoundPrepareError::Graph,
+    }
+}
+
+pub(crate) fn spend_error_is_resource(error: &SpendError) -> bool {
+    matches!(
+        error,
+        SpendError::ResourceBytes(_)
+            | SpendError::ResourceCollections
+            | SpendError::OnlineProvenResourceBytes
+            | SpendError::ResourceActions
+            | SpendError::ResourceSignatures
+            | SpendError::ResourceReviewItems
+            | SpendError::ResourceReviewBytes
+    )
+}
+
+pub(crate) fn map_spend_prepare_error(error: SpendError) -> SigningRoundPrepareError {
+    if spend_error_is_resource(&error) {
+        SigningRoundPrepareError::ResourceLimit
+    } else {
+        SigningRoundPrepareError::Validation
+    }
+}
+
+pub(crate) fn reject_unproven_future_transparent_parents(
+    manifest: &seal_protocol::logical_manifest::LogicalSigningManifest,
+    round: &seal_protocol::logical_manifest::LogicalManifestRound,
+    facts: &RetainedGraphFacts,
+) -> Result<(), SigningRoundPrepareError> {
+    for edge in manifest.edges().iter().filter(|edge| {
+        edge.parent_ordinal() >= round.start_ordinal()
+            && edge.parent_ordinal() < round.end_ordinal_exclusive()
+            && edge.child_ordinal() >= round.end_ordinal_exclusive()
+    }) {
+        if edge.parent_pool() == PoolId::Transparent {
+            let output = facts
+                .transparent_outputs
+                .iter()
+                .find(|output| {
+                    output.ordinal == edge.parent_ordinal()
+                        && output.fact.action_index == edge.parent_output_index()
+                })
+                .ok_or(SigningRoundPrepareError::Graph)?;
+            if output.fact.value_zat == 0
+                || matches!(
+                    output.fact.classification,
+                    TransparentOutputClassification::External
+                )
+            {
+                return Err(SigningRoundPrepareError::FutureTransparentDependencyUnproven);
+            }
+        } else {
+            let output = facts
+                .shielded_outputs
+                .iter()
+                .find(|output| {
+                    output.ordinal == edge.parent_ordinal()
+                        && output.pool == edge.parent_pool()
+                        && output.action_index == edge.parent_output_index()
+                })
+                .ok_or(SigningRoundPrepareError::Graph)?;
+            if output.value_zat == 0
+                || output.receiver.is_none()
+                || !matches!(
+                    output.role,
+                    Some(OutputRoleV2::OwnedExternalPayment | OutputRoleV2::OwnedInternal)
+                )
+            {
+                return Err(SigningRoundPrepareError::Graph);
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn enforce_future_parent_ownership(
+    manifest: &LogicalSigningManifest,
+    round: &LogicalManifestRound,
+    facts: &RetainedGraphFacts,
+) -> Result<(), SigningRoundPrepareError> {
+    #[cfg(all(test, feature = "native-vault"))]
+    if SKIP_NEXT_PREPARE_FUTURE_PARENT_GUARD.with(|skip| skip.replace(false)) {
+        return Ok(());
+    }
+    reject_unproven_future_transparent_parents(manifest, round, facts)
+}
+
+#[cfg(all(test, feature = "native-vault"))]
+thread_local! {
+    static SKIP_NEXT_PREPARE_FUTURE_PARENT_GUARD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(all(test, feature = "native-vault"))]
+pub(crate) fn skip_next_prepare_future_parent_guard_for_test() {
+    SKIP_NEXT_PREPARE_FUTURE_PARENT_GUARD.with(|skip| skip.set(true));
+}
+
+pub(crate) fn aggregate_review(
+    request: &SigningRoundRequest,
+    manifest: &LogicalSigningManifest,
+    round: &LogicalManifestRound,
+    candidate: &ComputedNativePrefix,
+    members: &[OrderedValidatedMember<'_>],
+    limits: &SigningRoundLimits,
+) -> Result<SigningRoundReview, SigningRoundPrepareError> {
+    use sha2::{Digest as _, Sha256};
+    let mut inputs = [0u64; 4];
+    let mut owned = [0u64; 4];
+    let mut external = [0u64; 4];
+    let mut fee = 0u64;
+    let current_child_edges = manifest.edges().iter().filter(|edge| {
+        edge.child_ordinal() >= round.start_ordinal()
+            && edge.child_ordinal() < round.end_ordinal_exclusive()
+    });
+    let same_round_edges = current_child_edges.clone().filter(|edge| {
+        edge.parent_ordinal() >= round.start_ordinal()
+            && edge.parent_ordinal() < round.end_ordinal_exclusive()
+    });
+    for member in members {
+        fee = fee
+            .checked_add(member.validated.review().fee_zat)
+            .ok_or(SigningRoundPrepareError::Arithmetic)?;
+        let facts = member.validated.verified_facts();
+        for input in facts.shielded_inputs() {
+            let index = pool_index(pool_from_review(input.pool())?)?;
+            inputs[index] = inputs[index]
+                .checked_add(input.value_zat())
+                .ok_or(SigningRoundPrepareError::Arithmetic)?;
+        }
+        for input in facts.transparent_inputs() {
+            let index = pool_index(PoolId::Transparent)?;
+            inputs[index] = inputs[index]
+                .checked_add(input.value_zat)
+                .ok_or(SigningRoundPrepareError::Arithmetic)?;
+        }
+        for output in facts.shielded_outputs() {
+            let index = pool_index(pool_from_review(output.pool())?)?;
+            match output.role() {
+                Some(OutputRoleV2::ExternalPayment) => {
+                    external[index] = external[index]
+                        .checked_add(output.value_zat())
+                        .ok_or(SigningRoundPrepareError::Arithmetic)?
+                }
+                Some(OutputRoleV2::OwnedExternalPayment | OutputRoleV2::OwnedInternal) => {
+                    owned[index] = owned[index]
+                        .checked_add(output.value_zat())
+                        .ok_or(SigningRoundPrepareError::Arithmetic)?
+                }
+                None => {}
+            }
+        }
+        for output in facts.transparent_outputs() {
+            let index = pool_index(PoolId::Transparent)?;
+            let consumed = same_round_edges.clone().any(|edge| {
+                edge.parent_ordinal() == member.global_ordinal
+                    && edge.parent_pool() == PoolId::Transparent
+                    && edge.parent_output_index() == output.action_index
+            });
+            match output.classification {
+                TransparentOutputClassification::External if consumed => {
+                    owned[index] = owned[index]
+                        .checked_add(output.value_zat)
+                        .ok_or(SigningRoundPrepareError::Arithmetic)?
+                }
+                TransparentOutputClassification::External => {
+                    external[index] = external[index]
+                        .checked_add(output.value_zat)
+                        .ok_or(SigningRoundPrepareError::Arithmetic)?
+                }
+                TransparentOutputClassification::OwnedExternal { .. }
+                | TransparentOutputClassification::VerifiedChange { .. } => {
+                    owned[index] = owned[index]
+                        .checked_add(output.value_zat)
+                        .ok_or(SigningRoundPrepareError::Arithmetic)?
+                }
+            }
+        }
+    }
+    let pools_ids = [PoolId::Transparent, PoolId::Orchard, PoolId::Ironwood];
+    let mut pools = Vec::new();
+    pools
+        .try_reserve_exact(pools_ids.len())
+        .map_err(|_| SigningRoundPrepareError::ResourceLimit)?;
+    let mut signed_sum = 0i128;
+    let mut external_sum = 0u64;
+    for pool in pools_ids {
+        let index = pool_index(pool)?;
+        let net = i128::from(inputs[index]) - i128::from(owned[index]);
+        signed_sum = signed_sum
+            .checked_add(net)
+            .ok_or(SigningRoundPrepareError::Arithmetic)?;
+        external_sum = external_sum
+            .checked_add(external[index])
+            .ok_or(SigningRoundPrepareError::Arithmetic)?;
+        pools.push(SigningRoundPoolReview {
+            pool,
+            input_zat: inputs[index],
+            owned_output_zat: owned[index],
+            external_output_zat: external[index],
+            net_zat: net,
+        });
+    }
+    let total_leaving = external_sum
+        .checked_add(fee)
+        .ok_or(SigningRoundPrepareError::Arithmetic)?;
+    if signed_sum != i128::from(total_leaving) {
+        return Err(SigningRoundPrepareError::Conservation);
+    }
+    let mut verified_intermediates = Vec::new();
+    verified_intermediates
+        .try_reserve_exact(current_child_edges.clone().count())
+        .map_err(|_| SigningRoundPrepareError::ResourceLimit)?;
+    for edge in current_child_edges {
+        let pool = edge.parent_pool();
+        let value_zat = if pool == PoolId::Transparent {
+            candidate
+                .graph()
+                .transparent_outputs
+                .iter()
+                .find(|output| {
+                    output.ordinal == edge.parent_ordinal()
+                        && output.fact.action_index == edge.parent_output_index()
+                })
+                .map(|output| output.fact.value_zat)
+        } else {
+            candidate
+                .graph()
+                .shielded_outputs
+                .iter()
+                .find(|output| {
+                    output.ordinal == edge.parent_ordinal()
+                        && output.pool == pool
+                        && output.action_index == edge.parent_output_index()
+                })
+                .map(|output| output.value_zat)
+        }
+        .ok_or(SigningRoundPrepareError::Graph)?;
+        verified_intermediates.push(SigningRoundVerifiedIntermediate {
+            parent_ordinal: edge.parent_ordinal(),
+            pool,
+            action_index: edge.parent_output_index(),
+            value_zat,
+        });
+    }
+    let review_bytes = members
+        .iter()
+        .try_fold(candidate.canonical_cbor().len(), |total, member| {
+            total
+                .checked_add(member.validated.review().resource_usage.review_cbor_bytes as usize)
+                .and_then(|value| value.checked_add(164))
+                .and_then(|value| {
+                    value.checked_add(
+                        member
+                            .validated
+                            .required_signatures()
+                            .len()
+                            .checked_mul(5)?,
+                    )
+                })
+        })
+        .and_then(|value| value.checked_add(pools.len().checked_mul(49)?))
+        .and_then(|value| value.checked_add(verified_intermediates.len().checked_mul(17)?))
+        .ok_or(SigningRoundPrepareError::Arithmetic)?;
+    if review_bytes > limits.max_review_bytes {
+        return Err(SigningRoundPrepareError::ResourceLimit);
+    }
+    let mut hash = Sha256::new();
+    hash.update(b"zcash-offline-signer/native-signing-round-review/v1\0");
+    hash.update(request.operation_id().as_bytes());
+    hash.update([request.network() as u8]);
+    hash.update(request.account_commitment().as_bytes());
+    hash.update(request.manifest_digest().as_bytes());
+    hash.update(request.round_index().to_be_bytes());
+    hash.update(request.round_digest().as_bytes());
+    hash.update(candidate.digest());
+    hash.update(fee.to_be_bytes());
+    hash.update(total_leaving.to_be_bytes());
+    for pool in &pools {
+        hash.update([pool.pool as u8]);
+        hash.update(pool.input_zat.to_be_bytes());
+        hash.update(pool.owned_output_zat.to_be_bytes());
+        hash.update(pool.external_output_zat.to_be_bytes());
+        hash.update(pool.net_zat.to_be_bytes());
+    }
+    for intermediate in &verified_intermediates {
+        hash.update(intermediate.parent_ordinal.to_be_bytes());
+        hash.update([intermediate.pool as u8]);
+        hash.update(intermediate.action_index.to_be_bytes());
+        hash.update(intermediate.value_zat.to_be_bytes());
+    }
+    for member in members {
+        hash.update(member.global_ordinal.to_be_bytes());
+        hash.update(member.validated.request_id().as_bytes());
+        hash.update(member.validated.request_digest().as_bytes());
+        hash.update(member.validated.review_hash().as_bytes());
+        hash.update(member.validated.effect_hash());
+        hash.update(member.validated.shielded_sighash());
+        for location in member.validated.required_signatures() {
+            hash.update([pool_from_review(location.pool)? as u8]);
+            hash.update(location.action_index.to_be_bytes());
+        }
+        for output in &member.validated.review().outputs {
+            hash.update(output.address.as_bytes());
+            if let Some(memo) = &output.memo {
+                hash.update(memo);
+            }
+        }
+    }
+    Ok(SigningRoundReview {
+        binding: SigningRoundReviewBinding(hash.finalize().into()),
+        pools,
+        verified_intermediates,
+        fee_zat: fee,
+        total_leaving_zat: total_leaving,
+    })
+}
+
+pub(crate) fn pool_from_review(
+    pool: crate::spend_v2::ReviewPoolV2,
+) -> Result<PoolId, SigningRoundPrepareError> {
+    match pool {
+        crate::spend_v2::ReviewPoolV2::Transparent => Ok(PoolId::Transparent),
+        crate::spend_v2::ReviewPoolV2::Orchard => Ok(PoolId::Orchard),
+        crate::spend_v2::ReviewPoolV2::Ironwood => Ok(PoolId::Ironwood),
+        crate::spend_v2::ReviewPoolV2::Sapling => Err(SigningRoundPrepareError::Validation),
+    }
+}
+
+fn pool_index(pool: PoolId) -> Result<usize, SigningRoundPrepareError> {
+    match pool {
+        PoolId::Transparent => Ok(0),
+        PoolId::Sapling => Err(SigningRoundPrepareError::Validation),
+        PoolId::Orchard => Ok(2),
+        PoolId::Ironwood => Ok(3),
+    }
+}

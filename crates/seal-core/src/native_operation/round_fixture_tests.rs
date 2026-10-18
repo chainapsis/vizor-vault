@@ -158,15 +158,17 @@ fn assert_complete_response(
     material: &VaultMaterial,
     prepared: PreparedSigningRound,
 ) -> CompletedSigningRound {
-    let request = prepared.request.clone();
-    let aggregate_review = ReviewHash::new(prepared.review.binding.0);
+    let request = prepared.state.request.clone();
+    let aggregate_review = ReviewHash::new(*prepared.review().binding().as_bytes());
     let child_reviews = prepared
+        .state
         .members
         .iter()
         .zip(request.children())
         .map(|(member, child)| (child.global_ordinal(), *member.review_hash()))
         .collect::<Vec<_>>();
     let expected_locations = prepared
+        .state
         .members
         .iter()
         .map(|member| {

@@ -498,6 +498,35 @@ pub fn sign_transparent_inputs(
     Ok(signatures)
 }
 
+/// Verifies one compact response signature against validator-retained input
+/// facts. The facts remain descriptive outside the owning validated member;
+/// callers cannot use this helper to authorize a different request.
+pub(crate) fn verify_transparent_input_signature(
+    reviewed: &ReviewedTransparentInput,
+    signature: &[u8; 64],
+) -> Result<(), TransparentInputError> {
+    if reviewed.sighash_type != SIGHASH_ALL {
+        return Err(TransparentInputError::SignatureSighash(
+            reviewed.action_index,
+        ));
+    }
+    let signature = secp256k1::ecdsa::Signature::from_compact(signature)
+        .map_err(|_| TransparentInputError::InvalidSignature(reviewed.action_index))?;
+    let mut normalized = signature;
+    normalized.normalize_s();
+    if normalized != signature {
+        return Err(TransparentInputError::InvalidSignature(
+            reviewed.action_index,
+        ));
+    }
+    let pubkey = secp256k1::PublicKey::from_slice(&reviewed.pubkey)
+        .map_err(|_| TransparentInputError::InvalidSignature(reviewed.action_index))?;
+    let message = secp256k1::Message::from_digest(reviewed.sighash);
+    secp256k1::Secp256k1::verification_only()
+        .verify_ecdsa(&message, &signature, &pubkey)
+        .map_err(|_| TransparentInputError::InvalidSignature(reviewed.action_index))
+}
+
 #[derive(Deserialize)]
 #[cfg_attr(test, derive(serde::Serialize))]
 struct TransparentBundleWire {
