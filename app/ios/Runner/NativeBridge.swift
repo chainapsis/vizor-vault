@@ -198,6 +198,16 @@ final class NativeBridge {
     cancelIntake: { [unowned self] scan in
       self.rustAdmission.transition { seal_round_cancel_intake(scan) }
     },
+    drainIntake: { [unowned self] scan, deadline, completion in
+      self.rustQueue.async {
+        var status = self.rustAdmission.transition { seal_round_cancel_intake(scan) }
+        while status == 4, IOSMonotonicClock.now() < deadline {
+          Thread.sleep(forTimeInterval: min(0.01, max(0, deadline - IOSMonotonicClock.now())))
+          status = self.rustAdmission.transition { seal_round_cancel_intake(scan) }
+        }
+        DispatchQueue.main.async { completion(status) }
+      }
+    },
     concealRequest: { [unowned self] token in
       self.rustAdmission.transition { seal_round_conceal_request(token) }
     },

@@ -289,6 +289,18 @@ final class SharedSpendTests: XCTestCase {
     return value
   }
 
+  private func roundHiddenFailure(_ status: UInt32) -> SealRoundHiddenAcknowledgeResult {
+    var value = SealRoundHiddenAcknowledgeResult()
+    value.status = status
+    return value
+  }
+
+  private func roundScanFailure(_ status: UInt32) -> SealRoundScanResult {
+    var value = SealRoundScanResult()
+    value.status = status
+    return value
+  }
+
   private func roundReview(operationId: String) -> IOSSigningRoundReview {
     let approvalBinding = [UInt8](repeating: 7, count: 32)
     let digest = String(repeating: "ab", count: 32)
@@ -1414,6 +1426,209 @@ final class SharedSpendTests: XCTestCase {
       var redisplayFailure: IOSVaultFailure?
       coordinator.redisplayResponse(id: id) { redisplayFailure = $0.failure }
       XCTAssertEqual(redisplayFailure, .cancelled)
+    }
+  }
+
+  func testSigningRoundRejectedReplacementStagesRetainSignedPredecessorWithoutAnotherApproval() {
+    onMain {
+      let id = String(repeating: "a", count: 64)
+      let operationId = String(repeating: "ab", count: 32)
+      var alias = 0
+      var acknowledgement: ((SealRoundHiddenAcknowledgeResult) -> Void)?
+      var reviewCalls = 0
+      var finishCalls = 0
+      var redisplayCalls = 0
+      var redisplayDeadlines: [TimeInterval] = []
+      var events: [[String: Any]] = []
+      let gate = IOSVaultStorageGate()
+      let owner = try! gate.reserveOwner()
+      let response = roundReplay(70).response
+      let coordinator = IOSSigningRoundCoordinator(
+        now: { 100 }, foreground: { true },
+        acknowledge: { _, completion in acknowledgement = completion },
+        review: { _, _, _, completion in
+          reviewCalls += 1
+          completion(.success(self.roundReview(operationId: operationId)))
+        },
+        finish: { _, _, _, _, completion in
+          finishCalls += 1
+          completion(.success((response, 36_000)))
+        },
+        redisplay: { actual, deadline, _, completion in
+          redisplayCalls += 1
+          redisplayDeadlines.append(deadline)
+          XCTAssertEqual(
+            withUnsafeBytes(of: actual) { Array($0) },
+            withUnsafeBytes(of: response) { Array($0) }
+          )
+          completion(.success((self.roundFrames(roundIndex: 1), 36_000)))
+        },
+        cancelIntake: { _ in 0 }, concealRequest: { _ in 0 }, terminalCancel: { _ in 0 },
+        clearCamera: { _ in },
+        makeAlias: {
+          defer { alias += 1 }
+          return String(format: "%064llx", UInt64(alias + 1))
+        },
+        event: { events.append($0) }
+      )
+
+      let first = try! coordinator.adopt(
+        id: id, begin: roundScan(10), storageOwner: owner
+      ).get()
+      _ = coordinator.acceptFrame(
+        roundScan(10, state: 3, unique: 1, expected: 1), handle: first.handle
+      )
+      XCTAssertTrue(coordinator.cameraStopped(
+        handle: first.handle, result: roundHidden(11), completeCamera: { true }
+      ))
+      var reviewed: [String: Any]?
+      coordinator.acknowledgeHidden(id: id, handle: first.handle) { reviewed = try? $0.get() }
+      acknowledgement?(roundReviewed(12))
+      var signed: [String: Any]?
+      coordinator.finish(
+        id: id,
+        reviewId: reviewed!["reviewId"] as! String,
+        binding: reviewed!["binding"] as! String
+      ) { signed = try? $0.get() }
+      XCTAssertNotNil(signed)
+      XCTAssertEqual(reviewCalls, 1)
+      XCTAssertEqual(finishCalls, 1)
+      XCTAssertEqual(redisplayCalls, 1)
+      XCTAssertEqual(try! coordinator.concealResponse(
+        id: id, displayId: signed!["displayId"] as! String
+      ).get()["status"] as? String, "hidden")
+
+      let resourceStage = try! coordinator.adopt(
+        id: id, begin: roundScan(20), storageOwner: owner
+      ).get()
+      XCTAssertNil(coordinator.acceptFrame(
+        roundScanFailure(13), handle: resourceStage.handle
+      ))
+      XCTAssertTrue(coordinator.hasOwner)
+      XCTAssertTrue(owner.isCurrent)
+      XCTAssertTrue(coordinator.canStart(id: id))
+      var afterResource: [String: Any]?
+      coordinator.redisplayResponse(id: id) { afterResource = try? $0.get() }
+      XCTAssertNotNil(afterResource)
+      XCTAssertEqual(try! coordinator.concealResponse(
+        id: id, displayId: afterResource!["displayId"] as! String
+      ).get()["status"] as? String, "hidden")
+
+      let wrongPrefixStage = try! coordinator.adopt(
+        id: id, begin: roundScan(30), storageOwner: owner
+      ).get()
+      _ = coordinator.acceptFrame(
+        roundScan(30, state: 3, unique: 1, expected: 1), handle: wrongPrefixStage.handle
+      )
+      XCTAssertTrue(coordinator.cameraStopped(
+        handle: wrongPrefixStage.handle, result: roundHidden(31), completeCamera: { true }
+      ))
+      var wrongPrefixFailure: IOSVaultFailure?
+      coordinator.acknowledgeHidden(id: id, handle: wrongPrefixStage.handle) {
+        wrongPrefixFailure = $0.failure
+      }
+      acknowledgement?(roundHiddenFailure(2))
+      XCTAssertEqual(wrongPrefixFailure, .native)
+      XCTAssertTrue(coordinator.hasOwner)
+      XCTAssertTrue(owner.isCurrent)
+      XCTAssertTrue(coordinator.canStart(id: id))
+      var afterWrongPrefix: [String: Any]?
+      coordinator.redisplayResponse(id: id) { afterWrongPrefix = try? $0.get() }
+      XCTAssertNotNil(afterWrongPrefix)
+      XCTAssertEqual(reviewCalls, 1)
+      XCTAssertEqual(finishCalls, 1)
+      XCTAssertEqual(redisplayCalls, 3)
+      XCTAssertEqual(redisplayDeadlines, [136, 136, 136])
+      XCTAssertFalse(coordinator.hasCleanupFault)
+      XCTAssertEqual(
+        events.compactMap { ($0["result"] as? [String: Any])?["code"] as? String },
+        ["resource_limit", "native"]
+      )
+    }
+  }
+
+  func testSigningRoundPreparingCancellationWaitsForPendingDrainAndRetainsPredecessor() {
+    onMain {
+      let id = String(repeating: "b", count: 64)
+      var alias = 0
+      var acknowledgement: ((SealRoundHiddenAcknowledgeResult) -> Void)?
+      var drainCompletion: ((UInt32) -> Void)?
+      var observedDrainStatuses: [UInt32] = []
+      let gate = IOSVaultStorageGate()
+      let owner = try! gate.reserveOwner()
+      let coordinator = IOSSigningRoundCoordinator(
+        now: { 100 }, foreground: { true },
+        acknowledge: { _, completion in acknowledgement = completion },
+        review: { _, _, _, _ in XCTFail("Cancelled preparation must not review") },
+        finish: { _, _, _, _, _ in XCTFail("Cancelled preparation must not sign") },
+        redisplay: { _, _, _, completion in
+          completion(.success((self.roundFrames(), 36_000)))
+        },
+        cancelIntake: { _ in XCTFail("Preparing cancellation must drain off the caller"); return 9 },
+        drainIntake: { _, _, completion in
+          observedDrainStatuses.append(4)
+          drainCompletion = {
+            observedDrainStatuses.append($0)
+            completion($0)
+          }
+        },
+        concealRequest: { _ in 0 }, terminalCancel: { _ in 0 }, clearCamera: { _ in },
+        makeAlias: {
+          defer { alias += 1 }
+          return String(format: "%064llx", UInt64(alias + 1))
+        },
+        event: { _ in }
+      )
+
+      let predecessor = try! coordinator.adopt(
+        id: id, begin: roundScan(40), storageOwner: owner
+      ).get()
+      _ = coordinator.acceptFrame(
+        roundScan(40, state: 3, unique: 1, expected: 1), handle: predecessor.handle
+      )
+      XCTAssertTrue(coordinator.cameraStopped(
+        handle: predecessor.handle, result: roundHidden(41), completeCamera: { true }
+      ))
+      var replay: [String: Any]?
+      coordinator.acknowledgeHidden(id: id, handle: predecessor.handle) { replay = try? $0.get() }
+      acknowledgement?(roundReplay(42))
+      XCTAssertEqual(try! coordinator.concealResponse(
+        id: id, displayId: replay!["displayId"] as! String
+      ).get()["status"] as? String, "hidden")
+
+      let replacement = try! coordinator.adopt(
+        id: id, begin: roundScan(50), storageOwner: owner
+      ).get()
+      _ = coordinator.acceptFrame(
+        roundScan(50, state: 3, unique: 1, expected: 1), handle: replacement.handle
+      )
+      XCTAssertTrue(coordinator.cameraStopped(
+        handle: replacement.handle, result: roundHidden(51), completeCamera: { true }
+      ))
+      var preparationFailure: IOSVaultFailure?
+      coordinator.acknowledgeHidden(id: id, handle: replacement.handle) {
+        preparationFailure = $0.failure
+      }
+      XCTAssertEqual(try! coordinator.cancelScan(
+        id: id, handle: replacement.handle
+      ).get()["status"] as? String, "revoked")
+      XCTAssertEqual(observedDrainStatuses, [4])
+      XCTAssertTrue(coordinator.hasOwner)
+      XCTAssertTrue(owner.isCurrent)
+      XCTAssertFalse(coordinator.hasCleanupFault)
+
+      acknowledgement?(roundReviewed(52))
+      XCTAssertNil(preparationFailure)
+      drainCompletion?(0)
+      XCTAssertEqual(observedDrainStatuses, [4, 0])
+      XCTAssertEqual(preparationFailure, .cancelled)
+      XCTAssertTrue(coordinator.hasOwner)
+      XCTAssertTrue(owner.isCurrent)
+      XCTAssertTrue(coordinator.canStart(id: id))
+      XCTAssertFalse(coordinator.hasCleanupFault)
+      var retained: [String: Any]?
+      coordinator.redisplayResponse(id: id) { retained = try? $0.get() }
+      XCTAssertNotNil(retained)
     }
   }
 }
