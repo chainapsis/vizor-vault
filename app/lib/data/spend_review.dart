@@ -14,6 +14,12 @@ enum SpendNetwork { mainnet, testnet }
 
 enum SpendPool { transparent, sapling, orchard, ironwood }
 
+const _reviewPools = <SpendPool>{
+  SpendPool.transparent,
+  SpendPool.orchard,
+  SpendPool.ironwood,
+};
+
 enum SpendInputAuthorization { required, preauthorizedDummy }
 
 enum SpendOutputRole { externalPayment, ownedExternalPayment, ownedInternal }
@@ -218,7 +224,7 @@ final class SpendReview {
       ).map(_output).toList(growable: false);
       final poolBalances = _boundedList(
         value['pool_balances'],
-        4,
+        _reviewPools.length,
       ).map(_poolBalance).toList(growable: false);
       final feeZat = _uint(value['fee_zat'], _maximumMoney);
       final conventionalFeeZat = _uint(
@@ -243,7 +249,7 @@ final class SpendReview {
       ).map(_signatureLocation).toList(growable: false);
       final actionCounts = _boundedList(
         value['action_counts'],
-        SpendPool.values.length,
+        _reviewPools.length,
       ).map(_actionCount).toList(growable: false);
       final resourceUsage = _resourceUsage(value['resource_usage']);
       final scope = _scope(
@@ -475,6 +481,7 @@ SpendOutput _output(Object? value) {
     'memo_kind',
   });
   final pool = _pool(map['pool']);
+  if (!_reviewPools.contains(pool)) throw const FormatException();
   final role = _outputRole(map['role']);
   final addressKind = _addressKind(map['address_kind']);
   final receiverKind = _receiverKind(map['receiver_kind']);
@@ -493,23 +500,19 @@ SpendOutput _output(Object? value) {
   final receiver = _bytesOneOf(map['receiver'], receiverLength);
   final expectedReceiver = switch (pool) {
     SpendPool.transparent => SpendReceiverKind.transparent,
-    SpendPool.sapling => SpendReceiverKind.sapling,
     SpendPool.orchard || SpendPool.ironwood => SpendReceiverKind.orchard,
+    SpendPool.sapling => throw const FormatException(),
   };
   final addressKindMatchesPool = switch (pool) {
     SpendPool.transparent => addressKind == SpendAddressKind.transparent,
-    SpendPool.sapling =>
-      addressKind == SpendAddressKind.sapling ||
-          addressKind == SpendAddressKind.unified,
     SpendPool.orchard ||
     SpendPool.ironwood => addressKind == SpendAddressKind.unified,
+    SpendPool.sapling => throw const FormatException(),
   };
   final roleMatchesPool = switch (pool) {
     SpendPool.transparent => role == SpendOutputRole.externalPayment,
-    SpendPool.sapling =>
-      role == SpendOutputRole.externalPayment ||
-          addressKind == SpendAddressKind.sapling,
     SpendPool.orchard || SpendPool.ironwood => true,
+    SpendPool.sapling => throw const FormatException(),
   };
   final amount = _uint(map['amount_zat'], _maximumMoney);
   if (receiverKind != expectedReceiver ||
@@ -561,8 +564,10 @@ SpendPoolBalance _poolBalance(Object? value) {
   final output = _uint(map['output_zat'], _maximumMoney);
   final net = _signed(map['net_zat'], _maximumMoney);
   if (net != input - output) throw const FormatException();
+  final pool = _pool(map['pool']);
+  if (!_reviewPools.contains(pool)) throw const FormatException();
   return SpendPoolBalance._(
-    pool: _pool(map['pool']),
+    pool: pool,
     inputZat: input,
     outputZat: output,
     netZat: net,
@@ -586,9 +591,11 @@ SpendActionCount _actionCount(Object? value) {
   final map = _object(value);
   _requireKeys(map, const {'pool', 'actions'});
   final pool = _pool(map['pool']);
+  if (!_reviewPools.contains(pool)) throw const FormatException();
   final maximum = switch (pool) {
     SpendPool.orchard || SpendPool.ironwood => _maximumActionsPerPool,
-    SpendPool.transparent || SpendPool.sapling => _maximumTotalActions,
+    SpendPool.transparent => _maximumTotalActions,
+    SpendPool.sapling => throw const FormatException(),
   };
   return SpendActionCount._(
     pool: pool,
@@ -710,8 +717,8 @@ void _validateTopology({
     }
     countByPool[count.pool] = count.actions;
   }
-  if (countByPool.length != SpendPool.values.length ||
-      !countByPool.keys.toSet().containsAll(SpendPool.values)) {
+  if (countByPool.length != _reviewPools.length ||
+      !countByPool.keys.toSet().containsAll(_reviewPools)) {
     throw const FormatException();
   }
   final totalActions = countByPool.values.fold(0, (sum, count) => sum + count);
@@ -731,7 +738,7 @@ void _validateTopology({
   final inputNullifiers = <String>{};
   final requiredInputIdentities = <String>{};
   final requiredAnchorIdentities = <String>{};
-  final inputTotals = {for (final pool in SpendPool.values) pool: 0};
+  final inputTotals = {for (final pool in _reviewPools) pool: 0};
   for (final input in inputs) {
     final count = countByPool[input.pool];
     final identity = _locationIdentity(input.pool, input.actionIndex);
@@ -786,9 +793,9 @@ void _validateTopology({
     }
   }
 
-  final outputTotals = {for (final pool in SpendPool.values) pool: 0};
+  final outputTotals = {for (final pool in _reviewPools) pool: 0};
   final outputIdentities = <String>{};
-  final outputCounts = {for (final pool in SpendPool.values) pool: 0};
+  final outputCounts = {for (final pool in _reviewPools) pool: 0};
   var computedExternalPayment = 0;
   var nonownedExternalPayment = 0;
   for (final output in outputs) {
@@ -831,7 +838,7 @@ void _validateTopology({
     }
     balances[balance.pool] = balance;
   }
-  if (balances.length != SpendPool.values.length) {
+  if (balances.length != _reviewPools.length) {
     throw const FormatException();
   }
   final totalInput = balances.values.fold(

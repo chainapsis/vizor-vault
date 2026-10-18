@@ -74,13 +74,6 @@ Map<String, dynamic> spendReviewFields(String scenario) {
       ..['memo'] = null
       ..['memo_kind'] = 'none';
   }
-  if (scenario == 'sapling-output') {
-    outputs[0]
-      ..['pool'] = 'sapling'
-      ..['address_kind'] = 'sapling'
-      ..['receiver_kind'] = 'sapling'
-      ..['address'] = 'ztestsapling1syntheticpresentation';
-  }
   if (scenario == 'empty-memo') {
     outputs[0]
       ..['memo'] = [0xf6, ...List<int>.filled(511, 0)]
@@ -151,7 +144,7 @@ Map<String, dynamic> spendReviewFields(String scenario) {
   var nonOwnedPayment = 0;
   final balances = <Map<String, dynamic>>[];
   final actions = <Map<String, dynamic>>[];
-  for (final pool in ['orchard', 'ironwood', 'transparent', 'sapling']) {
+  for (final pool in ['orchard', 'ironwood', 'transparent']) {
     final poolInputs = inputs.where((item) => item['pool'] == pool);
     final poolOutputs = outputs.where((item) => item['pool'] == pool);
     final inputTotal = poolInputs.fold<int>(

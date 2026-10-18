@@ -103,7 +103,6 @@ Map<String, dynamic> _review() => {
     {'pool': 'orchard', 'input_zat': 1000, 'output_zat': 900, 'net_zat': 100},
     {'pool': 'ironwood', 'input_zat': 700, 'output_zat': 700, 'net_zat': 0},
     {'pool': 'transparent', 'input_zat': 0, 'output_zat': 0, 'net_zat': 0},
-    {'pool': 'sapling', 'input_zat': 0, 'output_zat': 0, 'net_zat': 0},
   ],
   'fee_zat': 100,
   'conventional_fee_zat': 100,
@@ -116,7 +115,6 @@ Map<String, dynamic> _review() => {
   ],
   'action_counts': [
     {'pool': 'transparent', 'actions': 0},
-    {'pool': 'sapling', 'actions': 0},
     {'pool': 'orchard', 'actions': 2},
     {'pool': 'ironwood', 'actions': 1},
   ],
@@ -172,7 +170,11 @@ void main() {
     expect(review.outputs, hasLength(3));
     expect(review.payments, hasLength(2));
     expect(review.internalOutputs, hasLength(1));
-    expect(review.actionCounts.map((count) => count.pool), SpendPool.values);
+    expect(review.actionCounts.map((count) => count.pool), [
+      SpendPool.transparent,
+      SpendPool.orchard,
+      SpendPool.ironwood,
+    ]);
     expect(review.feeZat, 100);
     expect(review.conventionalFeeZat, 100);
     expect(review.feeOverpayZat, 0);
@@ -212,6 +214,24 @@ void main() {
     expect(review.internalOutputs.single.amountZat, 500);
   });
 
+  test('rejects Sapling facts even when they are empty', () {
+    final withBalance = _review();
+    (withBalance['pool_balances'] as List).add({
+      'pool': 'sapling',
+      'input_zat': 0,
+      'output_zat': 0,
+      'net_zat': 0,
+    });
+    expect(() => SpendReview.fromVerifiedFacts(withBalance), _invalidReview);
+
+    final withActions = _review();
+    (withActions['action_counts'] as List).add({
+      'pool': 'sapling',
+      'actions': 0,
+    });
+    expect(() => SpendReview.fromVerifiedFacts(withActions), _invalidReview);
+  });
+
   test(
     'accepts zero internal outputs and multiple mixed-pool internal outputs',
     () {
@@ -236,36 +256,20 @@ void main() {
         SpendPool.ironwood,
       ]);
 
-      final saplingOwned = _review();
-      ((saplingOwned['outputs'] as List)[1] as Map)['amount_zat'] = 450;
-      (saplingOwned['outputs'] as List).add(
+      final saplingOutput = _review();
+      (saplingOutput['outputs'] as List).add(
         _output(
           pool: 'sapling',
           index: 0,
-          role: 'owned_internal',
+          role: 'external_payment',
           amount: 50,
           marker: 61,
           addressKind: 'sapling',
           receiverKind: 'sapling',
         ),
       );
-      final orchard = (saplingOwned['pool_balances'] as List).first as Map;
-      orchard['output_zat'] = 850;
-      orchard['net_zat'] = 150;
-      final sapling = (saplingOwned['pool_balances'] as List).last as Map;
-      sapling['output_zat'] = 50;
-      sapling['net_zat'] = -50;
-      ((saplingOwned['action_counts'] as List)[1] as Map)['actions'] = 1;
-      (saplingOwned['resource_usage'] as Map)['total_actions'] = 4;
       expect(
-        SpendReview.fromVerifiedFacts(saplingOwned).internalOutputs.last.pool,
-        SpendPool.sapling,
-      );
-      final invalidOwnedSapling = _copy(saplingOwned);
-      ((invalidOwnedSapling['outputs'] as List).last as Map)['address_kind'] =
-          'unified';
-      expect(
-        () => SpendReview.fromVerifiedFacts(invalidOwnedSapling),
+        () => SpendReview.fromVerifiedFacts(saplingOutput),
         _invalidReview,
       );
     },
@@ -311,7 +315,6 @@ void main() {
       json['inputs'] = inputs;
       json['action_counts'] = [
         {'pool': 'transparent', 'actions': 0},
-        {'pool': 'sapling', 'actions': 0},
         {'pool': 'orchard', 'actions': 17},
         {'pool': 'ironwood', 'actions': 0},
       ];
@@ -333,7 +336,6 @@ void main() {
         },
         {'pool': 'ironwood', 'input_zat': 0, 'output_zat': 0, 'net_zat': 0},
         {'pool': 'transparent', 'input_zat': 0, 'output_zat': 0, 'net_zat': 0},
-        {'pool': 'sapling', 'input_zat': 0, 'output_zat': 0, 'net_zat': 0},
       ];
       json['external_payment_zat'] = 1600;
       json['external_debit_zat'] = 1700;
@@ -476,7 +478,7 @@ void main() {
             ((value['inputs'] as List)[1] as Map)['nullifier'] = _bytes(10),
         (value) =>
             ((value['action_counts'] as List).first as Map)['actions'] = 65,
-        (value) => (value['action_counts'] as List)[1] = {
+        (value) => (value['action_counts'] as List)[2] = {
           'pool': 'orchard',
           'actions': 1,
         },

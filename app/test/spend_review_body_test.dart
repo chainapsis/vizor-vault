@@ -271,7 +271,6 @@ void main() {
     'full-precision',
     'large-amount',
     'transparent-output',
-    'sapling-output',
   ]) {
     for (final viewport in captureViewports) {
       testWidgets('reflows $scenario at ${viewport.name}', (tester) async {
