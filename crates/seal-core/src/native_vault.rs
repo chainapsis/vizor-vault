@@ -17,9 +17,10 @@ use zeroize::Zeroizing;
 use crate::{
     FullViewingKey, NetworkId,
     native_operation::{
-        NativeIndependentBatchOperation, NativeIndependentSpendBundleOperation,
-        NativeLinkedTexOperation, NativeOperation, NativeSpendOperation,
-        NativeTransparentOperation,
+        CompletedSigningRound, NativeIndependentBatchOperation,
+        NativeIndependentSpendBundleOperation, NativeLinkedTexOperation, NativeOperation,
+        NativeSigningRoundLimits, NativeSigningRoundOperation, NativeSpendOperation,
+        NativeTransparentOperation, PreparedSigningRound, SigningRoundPrepareError,
     },
     transparent_operation::TransparentOperationContext,
 };
@@ -82,7 +83,7 @@ pub struct VaultProcessViewingIdentity {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct VaultViewingIdentityBinding {
+pub(crate) struct VaultViewingIdentityBinding {
     network: NetworkId,
     account_index: u32,
     legacy_account_commitment: seal_protocol::AccountCommitment,
@@ -116,6 +117,33 @@ impl VaultProcessViewingIdentity {
     pub fn matches(&self, other: &Self) -> bool {
         self.binding == other.binding
     }
+
+    pub(crate) fn binding(&self) -> VaultViewingIdentityBinding {
+        self.binding.clone()
+    }
+
+    /// Prepares a complete round-zero review from the selected process identity.
+    /// This grants no signing or prefix-publication authority.
+    pub fn prepare_signing_round_zero(
+        &self,
+        policy: crate::spend_v2::SpendPolicyV2,
+        request: seal_protocol::signing_round::SigningRoundRequest,
+        limits: NativeSigningRoundLimits,
+    ) -> Result<PreparedSigningRound, SigningRoundPrepareError> {
+        crate::native_operation::prepare_signing_round_zero(self, policy, request, limits)
+    }
+}
+
+#[cfg(all(test, feature = "native-vault"))]
+pub(crate) fn process_viewing_identity_from_raw_seed_for_test(
+    network: NetworkId,
+    seed: &[u8],
+) -> Result<VaultProcessViewingIdentity, VaultError> {
+    VaultMaterial {
+        entropy: Zeroizing::new([0; 32]),
+        network,
+    }
+    .process_viewing_identity_from_seed(seed)
 }
 
 impl VaultDraft {
@@ -745,6 +773,39 @@ impl VaultMaterial {
         }
         operation
             .finish(lease, seed)
+            .map_err(|_| VaultError::SigningFailed)
+    }
+
+    /// Completes one approved round after the caller's fresh protected
+    /// retrieval. This method does not perform or attest OS authentication.
+    pub fn finish_signing_round(
+        &self,
+        operation: NativeSigningRoundOperation,
+        lease: &[u8; 32],
+    ) -> Result<CompletedSigningRound, VaultError> {
+        let seed = self.seed()?;
+        self.finish_signing_round_from_seed(operation, lease, seed.as_slice())
+    }
+
+    pub fn finish_signing_round_with_passphrase(
+        &self,
+        operation: NativeSigningRoundOperation,
+        lease: &[u8; 32],
+        passphrase: &crate::passphrase::NativePassphrase,
+    ) -> Result<CompletedSigningRound, VaultError> {
+        let seed = self.seed_with_passphrase(passphrase)?;
+        self.finish_signing_round_from_seed(operation, lease, seed.as_slice())
+    }
+
+    fn finish_signing_round_from_seed(
+        &self,
+        operation: NativeSigningRoundOperation,
+        lease: &[u8; 32],
+        seed: &[u8],
+    ) -> Result<CompletedSigningRound, VaultError> {
+        let identity = self.process_viewing_identity_from_seed(seed)?;
+        operation
+            .finish(lease, &identity, seed)
             .map_err(|_| VaultError::SigningFailed)
     }
 

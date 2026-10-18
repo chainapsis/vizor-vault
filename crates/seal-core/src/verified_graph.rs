@@ -1,9 +1,10 @@
-//! Test-only prototype for checking one ordered logical-graph round.
+//! Native checker for one ordered logical-graph round.
 //!
 //! The checker consumes facts emitted by the complete transaction validator.
 //! Its returned prefix is computed data only: it is not admission, signing,
 //! persistence, publication, or lifecycle authority.
 
+#[cfg(test)]
 use std::collections::BTreeSet;
 
 use seal_protocol::{
@@ -13,83 +14,83 @@ use seal_protocol::{
     },
 };
 
+#[cfg(test)]
+use crate::transparent_inputs::TransparentOutputClassification;
 use crate::{
     ReviewNetwork,
     spend_v2::{OutputRoleV2, ReviewPoolV2, ValidatedSpendV2},
-    transparent_inputs::{
-        ReviewedTransparentInput, ReviewedTransparentOutput, TransparentOutputClassification,
-    },
+    transparent_inputs::{ReviewedTransparentInput, ReviewedTransparentOutput},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct OutputCoordinate {
-    ordinal: u32,
-    pool: u8,
-    action_index: u32,
+pub(crate) struct OutputCoordinate {
+    pub(crate) ordinal: u32,
+    pub(crate) pool: u8,
+    pub(crate) action_index: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct RetainedShieldedInput {
-    ordinal: u32,
-    pool: PoolId,
-    action_index: u32,
-    value_zat: u64,
-    recipient: [u8; 43],
-    nullifier: [u8; 32],
-    note_commitment: [u8; 32],
+pub(crate) struct RetainedShieldedInput {
+    pub(crate) ordinal: u32,
+    pub(crate) pool: PoolId,
+    pub(crate) action_index: u32,
+    pub(crate) value_zat: u64,
+    pub(crate) recipient: [u8; 43],
+    pub(crate) nullifier: [u8; 32],
+    pub(crate) note_commitment: [u8; 32],
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct RetainedShieldedOutput {
-    ordinal: u32,
-    pool: PoolId,
-    action_index: u32,
-    value_zat: u64,
-    receiver: Option<[u8; 43]>,
-    role: Option<OutputRoleV2>,
-    note_commitment: [u8; 32],
+pub(crate) struct RetainedShieldedOutput {
+    pub(crate) ordinal: u32,
+    pub(crate) pool: PoolId,
+    pub(crate) action_index: u32,
+    pub(crate) value_zat: u64,
+    pub(crate) receiver: Option<[u8; 43]>,
+    pub(crate) role: Option<OutputRoleV2>,
+    pub(crate) note_commitment: [u8; 32],
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct RetainedTransparentInput {
-    ordinal: u32,
-    fact: ReviewedTransparentInput,
+pub(crate) struct RetainedTransparentInput {
+    pub(crate) ordinal: u32,
+    pub(crate) fact: ReviewedTransparentInput,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct RetainedTransparentOutput {
-    ordinal: u32,
-    parent_effect_hash: [u8; 32],
-    fact: ReviewedTransparentOutput,
+pub(crate) struct RetainedTransparentOutput {
+    pub(crate) ordinal: u32,
+    pub(crate) parent_effect_hash: [u8; 32],
+    pub(crate) fact: ReviewedTransparentOutput,
 }
 
 /// Native-computed facts that a later round must retain in full.
 ///
 /// This value does not mean that a round was accepted or published.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct RetainedGraphFacts {
-    operation_id: LogicalOperationId,
-    manifest_digest: LogicalManifestDigest,
-    network: NetworkId,
-    account_commitment: AccountCommitment,
-    next_ordinal: u32,
-    shielded_inputs: Vec<RetainedShieldedInput>,
-    shielded_outputs: Vec<RetainedShieldedOutput>,
-    transparent_inputs: Vec<RetainedTransparentInput>,
-    transparent_outputs: Vec<RetainedTransparentOutput>,
-    consumed_outputs: BTreeSet<OutputCoordinate>,
+pub(crate) struct RetainedGraphFacts {
+    pub(crate) operation_id: LogicalOperationId,
+    pub(crate) manifest_digest: LogicalManifestDigest,
+    pub(crate) network: NetworkId,
+    pub(crate) account_commitment: AccountCommitment,
+    pub(crate) next_ordinal: u32,
+    pub(crate) shielded_inputs: Vec<RetainedShieldedInput>,
+    pub(crate) shielded_outputs: Vec<RetainedShieldedOutput>,
+    pub(crate) transparent_inputs: Vec<RetainedTransparentInput>,
+    pub(crate) transparent_outputs: Vec<RetainedTransparentOutput>,
+    pub(crate) consumed_outputs: Vec<OutputCoordinate>,
 }
 
-type GraphPrefixFacts = RetainedGraphFacts;
+pub(crate) type GraphPrefixFacts = RetainedGraphFacts;
 
 #[derive(Clone, Copy)]
-struct OrderedValidatedMember<'a> {
-    global_ordinal: u32,
-    validated: &'a ValidatedSpendV2,
+pub(crate) struct OrderedValidatedMember<'a> {
+    pub(crate) global_ordinal: u32,
+    pub(crate) validated: &'a ValidatedSpendV2,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum GraphCheckError {
+pub(crate) enum GraphCheckError {
     ManifestRound,
     PrefixIdentity,
     MemberCount,
@@ -118,7 +119,7 @@ struct EdgeCoordinate {
     child_input_index: u32,
 }
 
-fn check_verified_round(
+pub(crate) fn check_verified_round(
     manifest: &LogicalSigningManifest,
     round: &LogicalManifestRound,
     prior: Option<&GraphPrefixFacts>,
@@ -161,7 +162,7 @@ fn check_verified_round(
             shielded_outputs: Vec::new(),
             transparent_inputs: Vec::new(),
             transparent_outputs: Vec::new(),
-            consumed_outputs: BTreeSet::new(),
+            consumed_outputs: Vec::new(),
         },
         None => return Err(GraphCheckError::PrefixIdentity),
     };
@@ -234,37 +235,57 @@ fn check_verified_round(
 
     validate_unique_inputs(&next)?;
     let actual = actual_edges_for_round(&next, round)?;
-    let declared = manifest
+    let declared_count = manifest
         .edges()
         .iter()
         .filter(|edge| {
             edge.child_ordinal() >= round.start_ordinal()
                 && edge.child_ordinal() < round.end_ordinal_exclusive()
         })
-        .map(|edge| EdgeCoordinate {
-            parent_ordinal: edge.parent_ordinal(),
-            parent_pool: edge.parent_pool() as u8,
-            parent_output_index: edge.parent_output_index(),
-            child_ordinal: edge.child_ordinal(),
-            child_pool: edge.child_pool() as u8,
-            child_input_index: edge.child_input_index(),
-        })
-        .collect::<BTreeSet<_>>();
-    if actual.difference(&declared).next().is_some() {
-        return Err(GraphCheckError::MissingDeclaredEdge);
-    }
-    if declared.difference(&actual).next().is_some() {
+        .count();
+    let mut declared = Vec::new();
+    declared
+        .try_reserve_exact(declared_count)
+        .map_err(|_| GraphCheckError::GrowthOverflow)?;
+    declared.extend(
+        manifest
+            .edges()
+            .iter()
+            .filter(|edge| {
+                edge.child_ordinal() >= round.start_ordinal()
+                    && edge.child_ordinal() < round.end_ordinal_exclusive()
+            })
+            .map(|edge| EdgeCoordinate {
+                parent_ordinal: edge.parent_ordinal(),
+                parent_pool: edge.parent_pool() as u8,
+                parent_output_index: edge.parent_output_index(),
+                child_ordinal: edge.child_ordinal(),
+                child_pool: edge.child_pool() as u8,
+                child_input_index: edge.child_input_index(),
+            }),
+    );
+    let mut actual = actual;
+    actual.sort_unstable();
+    declared.sort_unstable();
+    if actual != declared {
+        if actual.iter().any(|edge| !declared.contains(edge)) {
+            return Err(GraphCheckError::MissingDeclaredEdge);
+        }
         return Err(GraphCheckError::ExtraDeclaredEdge);
     }
+    next.consumed_outputs
+        .try_reserve_exact(actual.len())
+        .map_err(|_| GraphCheckError::GrowthOverflow)?;
     for edge in actual {
         let coordinate = OutputCoordinate {
             ordinal: edge.parent_ordinal,
             pool: edge.parent_pool,
             action_index: edge.parent_output_index,
         };
-        if !next.consumed_outputs.insert(coordinate) {
+        if next.consumed_outputs.contains(&coordinate) {
             return Err(GraphCheckError::DuplicateConsumption);
         }
+        next.consumed_outputs.push(coordinate);
     }
     next.next_ordinal = round.end_ordinal_exclusive();
     Ok(next)
@@ -331,29 +352,48 @@ fn append_member(
             .cloned()
             .map(|fact| RetainedTransparentInput { ordinal, fact }),
     );
-    next.transparent_outputs
-        .extend(facts.transparent_outputs().iter().cloned().map(|fact| {
-            RetainedTransparentOutput {
-                ordinal,
-                parent_effect_hash: *facts.effect_hash(),
-                fact,
-            }
-        }));
+    for output in facts.transparent_outputs() {
+        let mut script_pubkey = Vec::new();
+        script_pubkey
+            .try_reserve_exact(output.script_pubkey.len())
+            .map_err(|_| GraphCheckError::GrowthOverflow)?;
+        script_pubkey.extend_from_slice(&output.script_pubkey);
+        next.transparent_outputs.push(RetainedTransparentOutput {
+            ordinal,
+            parent_effect_hash: *facts.effect_hash(),
+            fact: ReviewedTransparentOutput {
+                action_index: output.action_index,
+                value_zat: output.value_zat,
+                script_pubkey,
+                classification: output.classification.clone(),
+            },
+        });
+    }
     Ok(())
 }
 
 fn validate_unique_inputs(facts: &RetainedGraphFacts) -> Result<(), GraphCheckError> {
-    let mut nullifiers = BTreeSet::new();
+    let mut nullifiers = Vec::new();
+    nullifiers
+        .try_reserve_exact(facts.shielded_inputs.len())
+        .map_err(|_| GraphCheckError::GrowthOverflow)?;
     for input in &facts.shielded_inputs {
-        if !nullifiers.insert((input.pool as u8, input.nullifier)) {
+        let key = (input.pool as u8, input.nullifier);
+        if nullifiers.contains(&key) {
             return Err(GraphCheckError::DuplicateInput);
         }
+        nullifiers.push(key);
     }
-    let mut outpoints = BTreeSet::new();
+    let mut outpoints = Vec::new();
+    outpoints
+        .try_reserve_exact(facts.transparent_inputs.len())
+        .map_err(|_| GraphCheckError::GrowthOverflow)?;
     for input in &facts.transparent_inputs {
-        if !outpoints.insert((input.fact.prevout_txid, input.fact.prevout_index)) {
+        let key = (input.fact.prevout_txid, input.fact.prevout_index);
+        if outpoints.contains(&key) {
             return Err(GraphCheckError::DuplicateInput);
         }
+        outpoints.push(key);
     }
     Ok(())
 }
@@ -361,28 +401,45 @@ fn validate_unique_inputs(facts: &RetainedGraphFacts) -> Result<(), GraphCheckEr
 fn actual_edges_for_round(
     facts: &RetainedGraphFacts,
     round: &LogicalManifestRound,
-) -> Result<BTreeSet<EdgeCoordinate>, GraphCheckError> {
-    let mut edges = BTreeSet::new();
+) -> Result<Vec<EdgeCoordinate>, GraphCheckError> {
+    let current_inputs = facts
+        .shielded_inputs
+        .iter()
+        .filter(|input| {
+            input.ordinal >= round.start_ordinal() && input.ordinal < round.end_ordinal_exclusive()
+        })
+        .count()
+        .checked_add(
+            facts
+                .transparent_inputs
+                .iter()
+                .filter(|input| {
+                    input.ordinal >= round.start_ordinal()
+                        && input.ordinal < round.end_ordinal_exclusive()
+                })
+                .count(),
+        )
+        .ok_or(GraphCheckError::GrowthOverflow)?;
+    let mut edges = Vec::new();
+    edges
+        .try_reserve_exact(current_inputs)
+        .map_err(|_| GraphCheckError::GrowthOverflow)?;
     for input in facts.shielded_inputs.iter().filter(|input| {
         input.ordinal >= round.start_ordinal() && input.ordinal < round.end_ordinal_exclusive()
     }) {
-        let candidates = facts
-            .shielded_outputs
-            .iter()
-            .filter(|output| {
-                output.pool == input.pool && output.note_commitment == input.note_commitment
-            })
-            .collect::<Vec<_>>();
-        if candidates
-            .iter()
-            .any(|output| output.ordinal >= input.ordinal)
-        {
-            return Err(GraphCheckError::BackwardDependency);
+        let mut candidate = None;
+        for output in facts.shielded_outputs.iter().filter(|output| {
+            output.pool == input.pool && output.note_commitment == input.note_commitment
+        }) {
+            if output.ordinal >= input.ordinal {
+                return Err(GraphCheckError::BackwardDependency);
+            }
+            if candidate.is_some() {
+                return Err(GraphCheckError::AmbiguousDependency);
+            }
+            candidate = Some(output);
         }
-        if candidates.len() > 1 {
-            return Err(GraphCheckError::AmbiguousDependency);
-        }
-        if let Some(output) = candidates.first() {
+        if let Some(output) = candidate {
             if output.value_zat == 0
                 || output.value_zat != input.value_zat
                 || output.receiver != Some(input.recipient)
@@ -408,31 +465,30 @@ fn actual_edges_for_round(
             }) {
                 return Err(GraphCheckError::DuplicateConsumption);
             }
-            edges.insert(edge);
+            if edges.contains(&edge) {
+                return Err(GraphCheckError::AmbiguousDependency);
+            }
+            edges.push(edge);
         }
     }
 
     for input in facts.transparent_inputs.iter().filter(|input| {
         input.ordinal >= round.start_ordinal() && input.ordinal < round.end_ordinal_exclusive()
     }) {
-        let candidates = facts
-            .transparent_outputs
-            .iter()
-            .filter(|output| {
-                output.parent_effect_hash == input.fact.prevout_txid
-                    && output.fact.action_index == input.fact.prevout_index
-            })
-            .collect::<Vec<_>>();
-        if candidates
-            .iter()
-            .any(|output| output.ordinal >= input.ordinal)
-        {
-            return Err(GraphCheckError::BackwardDependency);
+        let mut candidate = None;
+        for output in facts.transparent_outputs.iter().filter(|output| {
+            output.parent_effect_hash == input.fact.prevout_txid
+                && output.fact.action_index == input.fact.prevout_index
+        }) {
+            if output.ordinal >= input.ordinal {
+                return Err(GraphCheckError::BackwardDependency);
+            }
+            if candidate.is_some() {
+                return Err(GraphCheckError::AmbiguousDependency);
+            }
+            candidate = Some(output);
         }
-        if candidates.len() > 1 {
-            return Err(GraphCheckError::AmbiguousDependency);
-        }
-        if let Some(output) = candidates.first() {
+        if let Some(output) = candidate {
             if output.fact.value_zat == 0
                 || output.fact.value_zat != input.fact.value_zat
                 || !transparent_script_matches(&input.fact, &output.fact)
@@ -447,14 +503,18 @@ fn actual_edges_for_round(
             if facts.consumed_outputs.contains(&coordinate) {
                 return Err(GraphCheckError::DuplicateConsumption);
             }
-            edges.insert(EdgeCoordinate {
+            let edge = EdgeCoordinate {
                 parent_ordinal: output.ordinal,
                 parent_pool: PoolId::Transparent as u8,
                 parent_output_index: output.fact.action_index,
                 child_ordinal: input.ordinal,
                 child_pool: PoolId::Transparent as u8,
                 child_input_index: input.fact.action_index,
-            });
+            };
+            if edges.contains(&edge) {
+                return Err(GraphCheckError::AmbiguousDependency);
+            }
+            edges.push(edge);
         }
     }
 
@@ -482,6 +542,7 @@ fn actual_edges_for_round(
             return Err(GraphCheckError::BackwardDependency);
         }
     }
+    edges.sort_unstable();
     Ok(edges)
 }
 
@@ -502,11 +563,11 @@ fn transparent_script_matches(
         .unwrap_or(false)
 }
 
-#[cfg(test)]
-mod prefix;
+#[cfg(any(test, feature = "native-vault"))]
+pub(crate) mod prefix;
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::{
         fs,
         path::{Path, PathBuf},
@@ -530,13 +591,13 @@ mod tests {
 
     use super::*;
 
-    pub(super) struct LoadedFixture {
-        pub(super) name: String,
-        pub(super) validated: Vec<ValidatedSpendV2>,
-        pub(super) manifest: LogicalSigningManifest,
-        pub(super) expected_edges: usize,
-        pub(super) account: AccountContext,
-        pub(super) requests: Vec<seal_protocol::SigningRequest>,
+    pub(crate) struct LoadedFixture {
+        pub(crate) name: String,
+        pub(crate) validated: Vec<ValidatedSpendV2>,
+        pub(crate) manifest: LogicalSigningManifest,
+        pub(crate) expected_edges: usize,
+        pub(crate) account: AccountContext,
+        pub(crate) requests: Vec<seal_protocol::SigningRequest>,
     }
 
     fn fixture_root() -> PathBuf {
@@ -616,7 +677,7 @@ mod tests {
         edges
     }
 
-    pub(super) fn load_fixture(
+    pub(crate) fn load_fixture(
         name: &str,
         expected_nodes: usize,
         expected_edges: usize,
@@ -813,7 +874,7 @@ mod tests {
                         "consumed_coordinate_record": std::mem::size_of::<OutputCoordinate>(),
                     },
                     "not_measured": [
-                        "btree_set_node_heap",
+                        "temporary_edge_sorting_vec_capacity",
                         "transient_lookup_allocations",
                         "transient_clone_allocations",
                         "crypto_allocations",
@@ -842,7 +903,7 @@ mod tests {
             shielded_outputs: vec![],
             transparent_inputs: vec![],
             transparent_outputs: vec![],
-            consumed_outputs: BTreeSet::new(),
+            consumed_outputs: Vec::new(),
         }
     }
 
@@ -880,7 +941,7 @@ mod tests {
         facts
             .shielded_inputs
             .push(shielded_input(1, PoolId::Orchard, 0, 1));
-        facts.consumed_outputs.insert(OutputCoordinate {
+        facts.consumed_outputs.push(OutputCoordinate {
             ordinal: 0,
             pool: PoolId::Orchard as u8,
             action_index: 0,
@@ -910,7 +971,7 @@ mod tests {
         ]);
         let edges = actual_edges_for_round(&facts, &LogicalManifestRound::new(1, 2, 3)).unwrap();
         assert_eq!(edges.len(), 2);
-        assert_eq!(edges.iter().next().unwrap().parent_ordinal, 0);
+        assert_eq!(edges.first().unwrap().parent_ordinal, 0);
     }
 
     #[test]
@@ -1013,14 +1074,14 @@ mod tests {
         let edges = actual_edges_for_round(&facts, &LogicalManifestRound::new(1, 1, 2)).unwrap();
         assert_eq!(
             edges,
-            BTreeSet::from([EdgeCoordinate {
+            vec![EdgeCoordinate {
                 parent_ordinal: 0,
                 parent_pool: PoolId::Transparent as u8,
                 parent_output_index: 2,
                 child_ordinal: 1,
                 child_pool: PoolId::Transparent as u8,
                 child_input_index: 5,
-            }])
+            }]
         );
         facts.transparent_outputs[0].fact.value_zat = 0;
         assert_eq!(

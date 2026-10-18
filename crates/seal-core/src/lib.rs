@@ -20,7 +20,7 @@ mod operation_candidate;
 #[cfg(test)]
 mod operation_prototype;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "native-vault"))]
 mod verified_graph;
 
 use orchard::{

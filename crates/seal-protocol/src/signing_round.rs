@@ -529,6 +529,12 @@ impl SigningRoundResponse {
         Ok(std::mem::take(&mut *bytes))
     }
 
+    /// Encodes the response without ever exposing the canonical bytes through
+    /// an ordinary, non-zeroizing allocation.
+    pub fn encode_sensitive(&self) -> Result<Zeroizing<Vec<u8>>, Error> {
+        encode_response_sensitive(self)
+    }
+
     /// Verifies public request, review, and prefix bindings.
     ///
     /// The expected hashes must come from the native validator. This method does
@@ -1255,6 +1261,10 @@ mod tests {
         )
         .unwrap();
         let response_bytes = response.encode().unwrap();
+        assert_eq!(
+            response.encode_sensitive().unwrap().as_slice(),
+            response_bytes
+        );
         let request_ur = crate::UrFragmentEncoder::for_signing_round_request(&later, 200).unwrap();
         let response_ur =
             crate::UrFragmentEncoder::for_signing_round_response(&response, 400).unwrap();

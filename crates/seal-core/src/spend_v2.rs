@@ -955,6 +955,13 @@ pub(crate) struct RevalidatedBundleMember {
     validated: ValidatedSpendV2,
 }
 
+#[cfg(feature = "native-vault")]
+impl RevalidatedBundleMember {
+    pub(crate) fn validated(&self) -> &ValidatedSpendV2 {
+        &self.validated
+    }
+}
+
 fn sign_validated_spend_v2(
     validated: ValidatedSpendV2,
     seed: &[u8],
@@ -968,7 +975,7 @@ pub(crate) fn revalidate_bundle_member(
     validated: ValidatedSpendV2,
     seed: &[u8],
 ) -> Result<RevalidatedBundleMember, SpendError> {
-    revalidate_validated_spend(&validated, seed)?;
+    let fresh = revalidate_validated_spend(&validated, seed)?;
     // Establish the complete selected O+T identity for every member before the
     // bundle signing phase can produce its first signature. This check is also
     // required for transparent-output-only members, whose ownership was
@@ -979,13 +986,13 @@ pub(crate) fn revalidate_bundle_member(
             .verify_selected_seed(&validated.account, seed)
             .map_err(|error| SpendError::TransparentInput(error.to_string()))?;
     }
-    Ok(RevalidatedBundleMember { validated })
+    Ok(RevalidatedBundleMember { validated: fresh })
 }
 
 fn revalidate_validated_spend(
     validated: &ValidatedSpendV2,
     _seed: &[u8],
-) -> Result<(), SpendError> {
+) -> Result<ValidatedSpendV2, SpendError> {
     if ReviewHash::new(hash_review(&validated.review)?) != validated.review_hash {
         return Err(SpendError::ReviewBinding);
     }
@@ -1008,7 +1015,7 @@ fn revalidate_validated_spend(
         return Err(SpendError::ReviewBinding);
     }
 
-    Ok(())
+    Ok(fresh)
 }
 
 #[cfg(feature = "native-vault")]
@@ -1016,7 +1023,24 @@ pub(crate) fn sign_revalidated_bundle_member(
     member: RevalidatedBundleMember,
     seed: &[u8],
 ) -> Result<SignedSpendV2, SpendError> {
+    #[cfg(test)]
+    BUNDLE_SIGN_OBSERVER.with(|count| count.set(count.get() + 1));
     sign_revalidated_spend(member.validated, seed)
+}
+
+#[cfg(all(test, feature = "native-vault"))]
+std::thread_local! {
+    static BUNDLE_SIGN_OBSERVER: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(all(test, feature = "native-vault"))]
+pub(crate) fn reset_bundle_sign_observer() {
+    BUNDLE_SIGN_OBSERVER.with(|count| count.set(0));
+}
+
+#[cfg(all(test, feature = "native-vault"))]
+pub(crate) fn bundle_sign_observer() -> usize {
+    BUNDLE_SIGN_OBSERVER.with(std::cell::Cell::get)
 }
 
 fn sign_revalidated_spend(

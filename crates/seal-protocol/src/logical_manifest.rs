@@ -6,7 +6,7 @@
 
 use std::collections::HashSet;
 
-use minicbor::{Decoder, Encoder};
+use minicbor::{Decoder, Encoder, encode::Write};
 use sha2::{Digest as _, Sha256};
 
 use crate::{
@@ -279,16 +279,21 @@ impl LogicalSigningManifest {
     }
 
     pub fn encode(&self) -> Result<Vec<u8>, Error> {
-        let bytes = encode_fields(
+        self.encode_bounded(MAX_ENVELOPE_BYTES)
+    }
+
+    /// Encodes canonical manifest bytes without allowing the output vector to
+    /// grow beyond an explicit caller bound.
+    pub fn encode_bounded(&self, max_bytes: usize) -> Result<Vec<u8>, Error> {
+        encode_fields_bounded(
             self.operation_id,
             self.network,
             self.account_commitment,
             &self.children,
             &self.rounds,
             &self.edges,
-        )?;
-        check_envelope(&bytes)?;
-        Ok(bytes)
+            max_bytes.min(MAX_ENVELOPE_BYTES),
+        )
     }
 
     pub const fn operation_id(&self) -> LogicalOperationId {
@@ -419,7 +424,62 @@ fn encode_fields(
     rounds: &[LogicalManifestRound],
     edges: &[LogicalManifestEdge],
 ) -> Result<Vec<u8>, Error> {
-    let mut encoder = Encoder::new(Vec::new());
+    encode_fields_bounded(
+        operation_id,
+        network,
+        account_commitment,
+        children,
+        rounds,
+        edges,
+        MAX_ENVELOPE_BYTES,
+    )
+}
+
+fn encode_fields_bounded(
+    operation_id: LogicalOperationId,
+    network: NetworkId,
+    account_commitment: AccountCommitment,
+    children: &[LogicalManifestChild],
+    rounds: &[LogicalManifestRound],
+    edges: &[LogicalManifestEdge],
+    max_bytes: usize,
+) -> Result<Vec<u8>, Error> {
+    let mut counter = Encoder::new(ManifestCountingWriter::default());
+    encode_fields_into(
+        &mut counter,
+        operation_id,
+        network,
+        account_commitment,
+        children,
+        rounds,
+        edges,
+    )?;
+    let measured = counter.into_writer().len;
+    if measured > max_bytes || measured > MAX_ENVELOPE_BYTES {
+        return Err(Error::EnvelopeTooLarge(measured));
+    }
+    let mut writer = ManifestBoundedWriter::new(measured)?;
+    encode_fields_into(
+        &mut Encoder::new(&mut writer),
+        operation_id,
+        network,
+        account_commitment,
+        children,
+        rounds,
+        edges,
+    )?;
+    writer.finish()
+}
+
+fn encode_fields_into<W: Write>(
+    encoder: &mut Encoder<W>,
+    operation_id: LogicalOperationId,
+    network: NetworkId,
+    account_commitment: AccountCommitment,
+    children: &[LogicalManifestChild],
+    rounds: &[LogicalManifestRound],
+    edges: &[LogicalManifestEdge],
+) -> Result<(), Error> {
     encoder
         .array(7)
         .and_then(|value| value.u8(MANIFEST_VERSION))
@@ -461,7 +521,59 @@ fn encode_fields(
             .and_then(|value| value.u32(edge.child_input_index))
             .map_err(|_| Error::CborEncode)?;
     }
-    Ok(encoder.into_writer())
+    Ok(())
+}
+
+#[derive(Default)]
+struct ManifestCountingWriter {
+    len: usize,
+}
+
+impl Write for ManifestCountingWriter {
+    type Error = ();
+
+    fn write_all(&mut self, bytes: &[u8]) -> Result<(), Self::Error> {
+        match self.len.checked_add(bytes.len()) {
+            Some(next) => self.len = next,
+            None => return Err(()),
+        }
+        Ok(())
+    }
+}
+
+struct ManifestBoundedWriter {
+    bytes: Vec<u8>,
+    measured: usize,
+}
+
+impl ManifestBoundedWriter {
+    fn new(measured: usize) -> Result<Self, Error> {
+        let mut bytes = Vec::new();
+        bytes
+            .try_reserve_exact(measured)
+            .map_err(|_| Error::CborEncode)?;
+        Ok(Self { bytes, measured })
+    }
+
+    fn finish(self) -> Result<Vec<u8>, Error> {
+        if self.bytes.len() != self.measured {
+            return Err(Error::CborEncode);
+        }
+        Ok(self.bytes)
+    }
+}
+
+impl Write for &mut ManifestBoundedWriter {
+    type Error = ();
+
+    fn write_all(&mut self, incoming: &[u8]) -> Result<(), Self::Error> {
+        let next = self.bytes.len().checked_add(incoming.len()).ok_or(())?;
+        if next > self.measured || next > self.bytes.capacity() {
+            return Err(());
+        }
+        self.bytes.extend_from_slice(incoming);
+        Ok(())
+    }
 }
 
 fn digest(bytes: &[u8]) -> LogicalManifestDigest {
@@ -549,6 +661,21 @@ mod tests {
         let bytes = large.encode().unwrap();
         assert!(bytes.len() < MAX_ENVELOPE_BYTES);
         assert_eq!(LogicalSigningManifest::decode(&bytes).unwrap(), large);
+    }
+
+    #[test]
+    fn bounded_encoding_preserves_canonical_bytes_and_rejects_one_less() {
+        let value = manifest(
+            3,
+            vec![LogicalManifestRound::new(0, 0, 3)],
+            vec![edge(0, 1, 0), edge(1, 2, 1)],
+        );
+        let canonical = value.encode().unwrap();
+        assert_eq!(value.encode_bounded(canonical.len()).unwrap(), canonical);
+        assert_eq!(
+            value.encode_bounded(canonical.len() - 1),
+            Err(Error::EnvelopeTooLarge(canonical.len()))
+        );
     }
 
     #[test]

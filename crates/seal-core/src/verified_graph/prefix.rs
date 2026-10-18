@@ -1,11 +1,11 @@
-//! Test-only computed prefix representation for an already validated graph.
+//! Computed prefix representation for an already validated graph.
 //!
 //! This module deliberately has no wire decoder, FFI, persistence, signing,
 //! admission, or publication API. A returned value is computed evidence only.
 
+#[cfg(test)]
 use std::{
     alloc::{GlobalAlloc, Layout, System},
-    collections::BTreeSet,
     mem::size_of,
     sync::atomic::{AtomicBool, AtomicUsize, Ordering},
 };
@@ -13,9 +13,7 @@ use std::{
 use minicbor::{Encoder, encode::Write};
 use seal_protocol::{
     PoolId,
-    logical_manifest::{
-        LogicalManifestChild, LogicalManifestEdge, LogicalManifestRound, LogicalSigningManifest,
-    },
+    logical_manifest::{LogicalManifestRound, LogicalSigningManifest},
 };
 use sha2::{Digest as _, Sha256};
 
@@ -32,6 +30,7 @@ use super::{
 
 const PREFIX_VERSION: u8 = 1;
 const PREFIX_DOMAIN: &[u8] = b"zcash-offline-signer/unified-spend-prefix/v1\0";
+#[cfg(test)]
 const MEASUREMENT_ENCODING_BOUND: usize = 8 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -56,8 +55,7 @@ struct RetainedMemberBinding {
 /// The type is intentionally non-`Clone`; it grants no acceptance or
 /// publication authority and cannot be decoded or imported.
 #[derive(Debug, PartialEq, Eq)]
-struct ComputedNativePrefix {
-    manifest: LogicalSigningManifest,
+pub(crate) struct ComputedNativePrefix {
     manifest_canonical: Vec<u8>,
     accepted_round_index: u32,
     members: Vec<RetainedMemberBinding>,
@@ -67,7 +65,7 @@ struct ComputedNativePrefix {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum PrefixError {
+pub(crate) enum PrefixError {
     Graph(GraphCheckError),
     ManifestEncoding,
     PrefixIdentity,
@@ -77,16 +75,17 @@ enum PrefixError {
     EncodingBound,
 }
 
+#[cfg(test)]
 #[derive(Clone, Copy, Debug)]
 struct PrefixResourceUsage {
     canonical_cbor_bytes: usize,
     digest_input_bytes: usize,
     retained_struct_known_capacity_bytes: usize,
-    manifest_element_payload_bytes: usize,
     transparent_script_capacity_bytes: usize,
-    consumed_coordinate_payload_bytes: usize,
+    consumed_coordinate_capacity_bytes: usize,
 }
 
+#[cfg(test)]
 fn checked_add_payload(total: &mut usize, count: usize, item: usize) -> Result<(), PrefixError> {
     *total = total
         .checked_add(count.checked_mul(item).ok_or(PrefixError::GrowthOverflow)?)
@@ -100,20 +99,30 @@ impl From<GraphCheckError> for PrefixError {
     }
 }
 
-fn compute_prefix_round(
+pub(crate) fn compute_prefix_round(
     manifest: &LogicalSigningManifest,
     round: &LogicalManifestRound,
     prior: Option<&ComputedNativePrefix>,
     members: &[OrderedValidatedMember<'_>],
     encoding_bound: usize,
 ) -> Result<ComputedNativePrefix, PrefixError> {
-    let manifest_canonical = manifest
-        .encode()
-        .map_err(|_| PrefixError::ManifestEncoding)?;
+    let manifest_canonical = manifest.encode_bounded(encoding_bound).map_err(|error| {
+        if matches!(
+            error,
+            seal_protocol::Error::EnvelopeTooLarge(_) | seal_protocol::Error::CborEncode
+        ) {
+            PrefixError::EncodingBound
+        } else {
+            PrefixError::ManifestEncoding
+        }
+    })?;
     match prior {
         Some(prefix)
             if prefix.manifest_canonical == manifest_canonical
-                && prefix.manifest == *manifest
+                && prefix.graph.operation_id == manifest.operation_id()
+                && prefix.graph.manifest_digest == manifest.digest()
+                && prefix.graph.network == manifest.network()
+                && prefix.graph.account_commitment == manifest.account_commitment()
                 && prefix.accepted_round_index.checked_add(1) == Some(round.round_index()) => {}
         Some(_) => return Err(PrefixError::PrefixIdentity),
         None if round.round_index() == 0 => {}
@@ -133,7 +142,6 @@ fn compute_prefix_round(
     }
 
     let mut prefix = ComputedNativePrefix {
-        manifest: manifest.clone(),
         manifest_canonical,
         accepted_round_index: round.round_index(),
         members: retained_members,
@@ -155,15 +163,32 @@ fn compute_prefix_round(
     Ok(prefix)
 }
 
+#[cfg(feature = "native-vault")]
+impl ComputedNativePrefix {
+    pub(crate) fn digest(&self) -> [u8; 32] {
+        self.digest
+    }
+
+    pub(crate) fn canonical_cbor(&self) -> &[u8] {
+        &self.canonical_cbor
+    }
+
+    pub(crate) fn graph(&self) -> &RetainedGraphFacts {
+        &self.graph
+    }
+}
+
 fn retain_member(
     member: &OrderedValidatedMember<'_>,
 ) -> Result<RetainedMemberBinding, PrefixError> {
-    let signatures = member
-        .validated
-        .required_signatures()
-        .iter()
-        .map(retain_signature)
-        .collect::<Result<Vec<_>, _>>()?;
+    let required = member.validated.required_signatures();
+    let mut signatures = Vec::new();
+    signatures
+        .try_reserve_exact(required.len())
+        .map_err(|_| PrefixError::GrowthOverflow)?;
+    for location in required {
+        signatures.push(retain_signature(location)?);
+    }
     Ok(RetainedMemberBinding {
         ordinal: member.global_ordinal,
         request_id: *member.validated.request_id().as_bytes(),
@@ -266,13 +291,13 @@ fn encode_prefix<W: Write>(
         .map_err(|_| PrefixError::Encoding)?
         .u8(PREFIX_VERSION)
         .map_err(|_| PrefixError::Encoding)?
-        .bytes(prefix.manifest.operation_id().as_bytes())
+        .bytes(prefix.graph.operation_id.as_bytes())
         .map_err(|_| PrefixError::Encoding)?
         .bytes(&prefix.manifest_canonical)
         .map_err(|_| PrefixError::Encoding)?
-        .u8(prefix.manifest.network() as u8)
+        .u8(prefix.graph.network as u8)
         .map_err(|_| PrefixError::Encoding)?
-        .bytes(prefix.manifest.account_commitment().as_bytes())
+        .bytes(prefix.graph.account_commitment.as_bytes())
         .map_err(|_| PrefixError::Encoding)?
         .u32(prefix.accepted_round_index)
         .map_err(|_| PrefixError::Encoding)?
@@ -291,7 +316,11 @@ fn encode_members<W: Write>(
     encoder: &mut Encoder<W>,
     members: &[RetainedMemberBinding],
 ) -> Result<(), PrefixError> {
-    let mut ordered = members.iter().collect::<Vec<_>>();
+    let mut ordered = Vec::new();
+    ordered
+        .try_reserve_exact(members.len())
+        .map_err(|_| PrefixError::GrowthOverflow)?;
+    ordered.extend(members);
     ordered.sort_by_key(|member| member.ordinal);
     encoder
         .array(u64::try_from(ordered.len()).map_err(|_| PrefixError::GrowthOverflow)?)
@@ -334,7 +363,11 @@ fn encode_shielded_inputs<W: Write>(
     encoder: &mut Encoder<W>,
     inputs: &[RetainedShieldedInput],
 ) -> Result<(), PrefixError> {
-    let mut ordered = inputs.iter().collect::<Vec<_>>();
+    let mut ordered = Vec::new();
+    ordered
+        .try_reserve_exact(inputs.len())
+        .map_err(|_| PrefixError::GrowthOverflow)?;
+    ordered.extend(inputs);
     ordered.sort_by_key(|input| (input.ordinal, input.pool as u8, input.action_index));
     encoder
         .array(u64::try_from(ordered.len()).map_err(|_| PrefixError::GrowthOverflow)?)
@@ -365,7 +398,11 @@ fn encode_transparent_inputs<W: Write>(
     encoder: &mut Encoder<W>,
     inputs: &[RetainedTransparentInput],
 ) -> Result<(), PrefixError> {
-    let mut ordered = inputs.iter().collect::<Vec<_>>();
+    let mut ordered = Vec::new();
+    ordered
+        .try_reserve_exact(inputs.len())
+        .map_err(|_| PrefixError::GrowthOverflow)?;
+    ordered.extend(inputs);
     ordered.sort_by_key(|input| (input.ordinal, input.fact.action_index));
     encoder
         .array(u64::try_from(ordered.len()).map_err(|_| PrefixError::GrowthOverflow)?)
@@ -402,7 +439,11 @@ fn encode_shielded_outputs<W: Write>(
     encoder: &mut Encoder<W>,
     outputs: &[RetainedShieldedOutput],
 ) -> Result<(), PrefixError> {
-    let mut ordered = outputs.iter().collect::<Vec<_>>();
+    let mut ordered = Vec::new();
+    ordered
+        .try_reserve_exact(outputs.len())
+        .map_err(|_| PrefixError::GrowthOverflow)?;
+    ordered.extend(outputs);
     ordered.sort_by_key(|output| (output.ordinal, output.pool as u8, output.action_index));
     encoder
         .array(u64::try_from(ordered.len()).map_err(|_| PrefixError::GrowthOverflow)?)
@@ -442,7 +483,11 @@ fn encode_transparent_outputs<W: Write>(
     encoder: &mut Encoder<W>,
     outputs: &[RetainedTransparentOutput],
 ) -> Result<(), PrefixError> {
-    let mut ordered = outputs.iter().collect::<Vec<_>>();
+    let mut ordered = Vec::new();
+    ordered
+        .try_reserve_exact(outputs.len())
+        .map_err(|_| PrefixError::GrowthOverflow)?;
+    ordered.extend(outputs);
     ordered.sort_by_key(|output| (output.ordinal, output.fact.action_index));
     encoder
         .array(u64::try_from(ordered.len()).map_err(|_| PrefixError::GrowthOverflow)?)
@@ -515,7 +560,7 @@ fn encode_transparent_classification<W: Write>(
 
 fn encode_consumed<W: Write>(
     encoder: &mut Encoder<W>,
-    consumed: &BTreeSet<OutputCoordinate>,
+    consumed: &[OutputCoordinate],
 ) -> Result<(), PrefixError> {
     encoder
         .array(u64::try_from(consumed.len()).map_err(|_| PrefixError::GrowthOverflow)?)
@@ -550,36 +595,9 @@ fn output_role_tag(role: OutputRoleV2) -> u8 {
     }
 }
 
+#[cfg(test)]
 fn retained_payload(prefix: &ComputedNativePrefix) -> Result<PrefixResourceUsage, PrefixError> {
     let mut bytes = size_of::<ComputedNativePrefix>();
-    // The manifest API exposes slices, not backing Vec capacities. This is the
-    // exact live element payload; any spare allocation capacity is deliberately
-    // excluded here and remains visible only to the scoped allocator peak.
-    let manifest_element_payload_bytes = prefix
-        .manifest
-        .children()
-        .len()
-        .checked_mul(size_of::<LogicalManifestChild>())
-        .and_then(|value| {
-            prefix
-                .manifest
-                .rounds()
-                .len()
-                .checked_mul(size_of::<LogicalManifestRound>())
-                .and_then(|rounds| value.checked_add(rounds))
-        })
-        .and_then(|value| {
-            prefix
-                .manifest
-                .edges()
-                .len()
-                .checked_mul(size_of::<LogicalManifestEdge>())
-                .and_then(|edges| value.checked_add(edges))
-        })
-        .ok_or(PrefixError::GrowthOverflow)?;
-    bytes = bytes
-        .checked_add(manifest_element_payload_bytes)
-        .ok_or(PrefixError::GrowthOverflow)?;
     checked_add_payload(
         &mut bytes,
         prefix.manifest_canonical.capacity(),
@@ -628,14 +646,14 @@ fn retained_payload(prefix: &ComputedNativePrefix) -> Result<PrefixResourceUsage
     bytes = bytes
         .checked_add(transparent_script_capacity_bytes)
         .ok_or(PrefixError::GrowthOverflow)?;
-    let consumed_coordinate_payload_bytes = prefix
+    let consumed_coordinate_capacity_bytes = prefix
         .graph
         .consumed_outputs
-        .len()
+        .capacity()
         .checked_mul(size_of::<OutputCoordinate>())
         .ok_or(PrefixError::GrowthOverflow)?;
     bytes = bytes
-        .checked_add(consumed_coordinate_payload_bytes)
+        .checked_add(consumed_coordinate_capacity_bytes)
         .ok_or(PrefixError::GrowthOverflow)?;
     checked_add_payload(
         &mut bytes,
@@ -649,22 +667,28 @@ fn retained_payload(prefix: &ComputedNativePrefix) -> Result<PrefixResourceUsage
             .checked_add(prefix.canonical_cbor.len())
             .ok_or(PrefixError::GrowthOverflow)?,
         retained_struct_known_capacity_bytes: bytes,
-        manifest_element_payload_bytes,
         transparent_script_capacity_bytes,
-        consumed_coordinate_payload_bytes,
+        consumed_coordinate_capacity_bytes,
     })
 }
 
+#[cfg(test)]
 struct RequestedSystem;
 
+#[cfg(test)]
 static REQUESTED_LIVE: AtomicUsize = AtomicUsize::new(0);
+#[cfg(test)]
 static SCOPED_PEAK: AtomicUsize = AtomicUsize::new(0);
+#[cfg(test)]
 static SCOPE_ACTIVE: AtomicBool = AtomicBool::new(false);
+#[cfg(test)]
 static MEASUREMENT_BROKEN: AtomicBool = AtomicBool::new(false);
 
+#[cfg(test)]
 #[global_allocator]
 static GLOBAL: RequestedSystem = RequestedSystem;
 
+#[cfg(test)]
 fn update_peak(value: usize) {
     if !SCOPE_ACTIVE.load(Ordering::Relaxed) {
         return;
@@ -678,11 +702,12 @@ fn update_peak(value: usize) {
     }
 }
 
+#[cfg(test)]
 fn add_live(bytes: usize) {
     if bytes == 0 {
         return;
     }
-    match REQUESTED_LIVE.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+    match REQUESTED_LIVE.try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
         current.checked_add(bytes)
     }) {
         Ok(previous) => update_peak(previous + bytes),
@@ -690,12 +715,13 @@ fn add_live(bytes: usize) {
     }
 }
 
+#[cfg(test)]
 fn subtract_live(bytes: usize) {
     if bytes == 0 {
         return;
     }
     if REQUESTED_LIVE
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
             current.checked_sub(bytes)
         })
         .is_err()
@@ -704,6 +730,7 @@ fn subtract_live(bytes: usize) {
     }
 }
 
+#[cfg(test)]
 unsafe impl GlobalAlloc for RequestedSystem {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let value = unsafe { System.alloc(layout) };
@@ -739,6 +766,7 @@ unsafe impl GlobalAlloc for RequestedSystem {
     }
 }
 
+#[cfg(test)]
 #[derive(Clone, Copy, Debug)]
 struct RequestedHeapMeasurement {
     baseline_requested_live: usize,
@@ -748,11 +776,13 @@ struct RequestedHeapMeasurement {
     final_delta_from_baseline: usize,
 }
 
+#[cfg(test)]
 struct RequestedHeapScope {
     baseline: usize,
     finished: bool,
 }
 
+#[cfg(test)]
 impl RequestedHeapScope {
     fn begin() -> Result<Self, &'static str> {
         if SCOPE_ACTIVE
@@ -797,6 +827,7 @@ impl RequestedHeapScope {
     }
 }
 
+#[cfg(test)]
 impl Drop for RequestedHeapScope {
     fn drop(&mut self) {
         if !self.finished {
@@ -818,7 +849,7 @@ mod tests {
         },
     };
     use serde_json::Value;
-    use sha2::{Digest as _, Sha256};
+    use sha2::Sha256;
 
     use crate::{
         spend_v2::{SpendPolicyV2, SpendScopeV2, validate_spend_v2},
@@ -1381,8 +1412,8 @@ mod tests {
                 "\"manifestDigest\":\"{}\",\"rounds\":{},\"members\":{},",
                 "\"canonicalCborBytes\":{},\"digestInputBytes\":{},",
                 "\"retainedStructAndKnownCapacityBytes\":{},\"transparentScriptCapacityBytes\":{},",
-                "\"manifestLiveElementPayloadBytes\":{},",
-                "\"consumedCoordinatePayloadBytes\":{},",
+                "\"retainedManifestObject\":false,",
+                "\"consumedCoordinateCapacityBytes\":{},",
                 "\"baselineRequestedLive\":{},\"peakRequestedLive\":{},",
                 "\"finalRequestedLive\":{},\"peakDeltaFromBaseline\":{},",
                 "\"finalDeltaAfterTransientReferenceDrop\":{},",
@@ -1390,8 +1421,8 @@ mod tests {
                 "\"testThreading\":\"exact-filter---test-threads=1; measured code synchronous and spawns no workers; participating thread IDs not instrumented\",",
                 "\"authority\":false,\"shippingCap\":\"not_selected\",",
                 "\"retainedPayloadExclusions\":[",
-                "\"manifest backing-vector spare capacity\",",
-                "\"BTreeSet node/link overhead\",",
+                "\"input manifest backing storage outside the retained prefix\",",
+                "\"temporary edge and encoder reference-vector capacity freed before retention\",",
                 "\"allocator metadata alignment and fragmentation\"],",
                 "\"requestedHeapScopeExclusions\":[\"stack\",",
                 "\"fixture and validator storage live before scope\",",
@@ -1408,8 +1439,7 @@ mod tests {
             usage.digest_input_bytes,
             usage.retained_struct_known_capacity_bytes,
             usage.transparent_script_capacity_bytes,
-            usage.manifest_element_payload_bytes,
-            usage.consumed_coordinate_payload_bytes,
+            usage.consumed_coordinate_capacity_bytes,
             heap.baseline_requested_live,
             heap.peak_requested_live,
             heap.final_requested_live,
