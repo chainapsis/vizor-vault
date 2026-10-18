@@ -186,6 +186,7 @@ typedef struct SealRoundDeliveryResult {
   uint32_t delivery_state; /* 4 lost */
 } SealRoundDeliveryResult;
 
+SealRoundScanResult seal_vault_round_scan_begin(void);
 SealRoundScanResult seal_round_scan_frame(SealNativeToken scan,
     const uint8_t *fragment, size_t len);
 SealRoundScanStatusResult seal_round_scan_status(SealNativeToken scan);

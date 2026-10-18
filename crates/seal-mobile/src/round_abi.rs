@@ -5,7 +5,14 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 #[cfg(test)]
 use std::cell::Cell;
 
-use seal_protocol::MAX_UR_FRAGMENT_BYTES;
+use seal_core::{
+    native_operation::NativeSigningRoundLimits,
+    spend_v2::{PROVISIONAL_MAX_REVIEW_CBOR_BYTES, PROVISIONAL_MAX_REVIEW_ITEMS, SpendPolicyV2},
+};
+use seal_protocol::{
+    MAX_ACTION_SIGNATURES, MAX_ENVELOPE_BYTES, MAX_INDEPENDENT_BATCH_ITEMS, MAX_PCZT_BYTES,
+    MAX_UR_FRAGMENT_BYTES,
+};
 
 use crate::{
     MAX_OUTPUT_BYTES, SealMobileBuffer,
@@ -20,6 +27,49 @@ use crate::{
 const FRAME_INCOMPLETE: u32 = 1;
 const FRAME_DUPLICATE: u32 = 2;
 const FRAME_READY: u32 = 3;
+
+const CLOSED_ROUND_MEMBERS: usize = MAX_INDEPENDENT_BATCH_ITEMS;
+const CLOSED_ROUND_SIGNATURES: usize = MAX_ACTION_SIGNATURES;
+const CLOSED_ROUND_PREFIX_BYTES: usize = MAX_ENVELOPE_BYTES;
+const CLOSED_ROUND_RESPONSE_ITEMS: usize = CLOSED_ROUND_MEMBERS;
+
+fn closed_round_facts() -> Option<usize> {
+    CLOSED_ROUND_MEMBERS.checked_mul(PROVISIONAL_MAX_REVIEW_ITEMS)
+}
+
+fn closed_round_member_review_bytes() -> Option<usize> {
+    CLOSED_ROUND_MEMBERS
+        .checked_mul(PROVISIONAL_MAX_REVIEW_CBOR_BYTES)?
+        .checked_add(MAX_PCZT_BYTES)?
+        .checked_add(164usize.checked_mul(CLOSED_ROUND_MEMBERS)?)?
+        .checked_add(5usize.checked_mul(CLOSED_ROUND_SIGNATURES)?)
+}
+
+fn closed_round_aggregate_review_bytes(facts: usize) -> Option<usize> {
+    CLOSED_ROUND_PREFIX_BYTES
+        .checked_add(CLOSED_ROUND_MEMBERS.checked_mul(PROVISIONAL_MAX_REVIEW_CBOR_BYTES)?)?
+        .checked_add(164usize.checked_mul(CLOSED_ROUND_MEMBERS)?)?
+        .checked_add(5usize.checked_mul(CLOSED_ROUND_SIGNATURES)?)?
+        .checked_add(3usize.checked_mul(49)?)?
+        .checked_add(facts.checked_mul(17)?)
+}
+
+fn closed_round_review_bytes(facts: usize) -> Option<usize> {
+    Some(closed_round_member_review_bytes()?.max(closed_round_aggregate_review_bytes(facts)?))
+}
+
+fn closed_round_limits() -> Result<NativeSigningRoundLimits, SealNativeStatus> {
+    let facts = closed_round_facts().ok_or(SealNativeStatus::Internal)?;
+    NativeSigningRoundLimits::new(
+        CLOSED_ROUND_MEMBERS,
+        facts,
+        CLOSED_ROUND_SIGNATURES,
+        CLOSED_ROUND_PREFIX_BYTES,
+        closed_round_review_bytes(facts).ok_or(SealNativeStatus::Internal)?,
+        CLOSED_ROUND_RESPONSE_ITEMS,
+    )
+    .map_err(|_| SealNativeStatus::Internal)
+}
 
 #[cfg(test)]
 thread_local! {
@@ -225,6 +275,32 @@ impl SealRoundDeliveryResult {
 
 fn catch_result<T>(f: impl FnOnce() -> T, internal: impl FnOnce() -> T) -> T {
     catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|_| internal())
+}
+
+/// Starts the product signing-round scanner with the compiled network and
+/// closed native policy. No caller controls policy or resource limits.
+#[unsafe(no_mangle)]
+pub extern "C" fn seal_vault_round_scan_begin() -> SealRoundScanResult {
+    catch_result(
+        || {
+            let limits = match closed_round_limits() {
+                Ok(limits) => limits,
+                Err(status) => return SealRoundScanResult::error(status),
+            };
+            match round_api::scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits) {
+                Ok(value) => SealRoundScanResult {
+                    status: SealNativeStatus::Ok,
+                    scan: token(value.scan.bytes()),
+                    unique_fragments: 0,
+                    expected_fragments: 0,
+                    remaining_ms: value.remaining_ms,
+                    frame_state: 0,
+                },
+                Err(status) => SealRoundScanResult::error(status),
+            }
+        },
+        || SealRoundScanResult::error(SealNativeStatus::Internal),
+    )
 }
 
 /// # Safety
@@ -569,6 +645,42 @@ mod tests {
     use std::mem::{align_of, offset_of, size_of};
 
     #[test]
+    fn closed_round_factory_uses_compiled_policy_and_finite_current_caps() {
+        assert_eq!(CLOSED_ROUND_MEMBERS, 4);
+        assert_eq!(closed_round_facts(), Some(512));
+        assert_eq!(CLOSED_ROUND_SIGNATURES, 64);
+        assert_eq!(CLOSED_ROUND_PREFIX_BYTES, 70 * 1024);
+        assert_eq!(closed_round_member_review_bytes(), Some(328_656));
+        assert_eq!(closed_round_aggregate_review_bytes(512), Some(343_651));
+        assert_eq!(closed_round_review_bytes(512), Some(343_651));
+        assert_eq!(CLOSED_ROUND_RESPONSE_ITEMS, 4);
+        assert!(closed_round_limits().is_ok());
+
+        let _guard = crate::global_c_abi_test_guard();
+        let unavailable = seal_vault_round_scan_begin();
+        assert_eq!(unavailable.status, SealNativeStatus::ViewingUnavailable);
+        assert_eq!(unavailable.scan.bytes, [0; 32]);
+        assert_eq!(unavailable.unique_fragments, 0);
+        assert_eq!(unavailable.expected_fragments, 0);
+        assert_eq!(unavailable.remaining_ms, 0);
+        assert_eq!(unavailable.frame_state, 0);
+
+        let (existing, _) = round_api::intake_tests::abi_begin_and_fragments();
+        assert_eq!(
+            seal_round_cancel_intake(token_from_scan(existing.scan)),
+            SealNativeStatus::Ok
+        );
+        let begun = seal_vault_round_scan_begin();
+        assert_eq!(begun.status, SealNativeStatus::Ok);
+        assert_ne!(begun.scan.bytes, [0; 32]);
+        assert_eq!(begun.unique_fragments, 0);
+        assert_eq!(begun.expected_fragments, 0);
+        assert!(begun.remaining_ms > 0);
+        assert_eq!(begun.frame_state, 0);
+        assert_eq!(seal_round_cancel_intake(begun.scan), SealNativeStatus::Ok);
+    }
+
+    #[test]
     fn result_layouts_are_fixed_and_failure_payloads_are_zero() {
         assert_eq!(align_of::<SealRoundScanResult>(), align_of::<u32>());
         assert_eq!(offset_of!(SealRoundScanResult, status), 0);
@@ -710,6 +822,7 @@ mod tests {
             "typedef struct SealRoundResponseResult { uint32_t status; SealRoundResponseHandle response; uint32_t remaining_ms; } SealRoundResponseResult;",
             "typedef struct SealRoundDisplayResult { uint32_t status; SealMobileBuffer response_json; uint32_t remaining_ms; } SealRoundDisplayResult;",
             "typedef struct SealRoundDeliveryResult { uint32_t status; uint32_t delivery_state; /* 4 lost */ } SealRoundDeliveryResult;",
+            "SealRoundScanResult seal_vault_round_scan_begin(void);",
             "SealRoundScanResult seal_round_scan_frame(SealNativeToken scan, const uint8_t *fragment, size_t len);",
             "SealRoundScanStatusResult seal_round_scan_status(SealNativeToken scan);",
             "SealRoundHiddenResult seal_round_camera_stopped(SealNativeToken scan);",

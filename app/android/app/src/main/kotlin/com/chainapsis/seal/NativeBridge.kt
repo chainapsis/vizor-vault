@@ -42,6 +42,28 @@ internal object NativeBridge {
     external fun spendRenderResponse(lease: ByteArray, response: ByteArray): ByteArray
     external fun spendStatus(lease: ByteArray): Int
     external fun spendAbort(lease: ByteArray): Int
+    // Closed signing-round custody. All capabilities remain in Kotlin/native
+    // memory and must never be serialized over a Flutter channel.
+    external fun roundScanBegin(): ByteArray
+    external fun roundScanFrame(scan: ByteArray, fragment: ByteArray): ByteArray
+    external fun roundScanStatus(scan: ByteArray): ByteArray
+    external fun roundCameraStopped(scan: ByteArray): ByteArray
+    external fun roundAcknowledgeHidden(hidden: ByteArray): ByteArray
+    external fun vaultRoundReview(review: ByteArray): ByteArray
+    external fun roundApproveObserved(
+        review: ByteArray,
+        observedBinding: ByteArray,
+        terminalCancel: ByteArray,
+    ): ByteArray
+    external fun vaultRoundFinish(
+        lease: ByteArray,
+        terminalCancel: ByteArray,
+        authenticated: ByteBuffer,
+    ): ByteArray
+    external fun roundRedisplay(display: ByteArray, acknowledgement: ByteArray): ByteArray
+    external fun roundCancelIntake(scan: ByteArray): Int
+    external fun roundConcealRequest(requestRetire: ByteArray): Int
+    external fun roundTerminalCancel(terminalCancel: ByteArray): Int
     external fun vaultDictionary(): ByteArray
     external fun vaultCreate(): ByteArray
     external fun vaultCreateDice(): ByteArray

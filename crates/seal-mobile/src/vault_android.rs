@@ -115,6 +115,24 @@ impl Drop for NativeDisplayBuffer {
     }
 }
 
+struct NativeRoundReviewBuffer(SealRoundReviewResult);
+impl Drop for NativeRoundReviewBuffer {
+    fn drop(&mut self) {
+        let buffer = std::mem::replace(&mut self.0.review_json, SealMobileBuffer::empty());
+        // SAFETY: The round review entry point allocated this buffer once.
+        unsafe { seal_mobile_free(buffer) };
+    }
+}
+
+struct NativeRoundDisplayBuffer(SealRoundDisplayResult);
+impl Drop for NativeRoundDisplayBuffer {
+    fn drop(&mut self) {
+        let buffer = std::mem::replace(&mut self.0.response_json, SealMobileBuffer::empty());
+        // SAFETY: The round redisplay entry point allocated this buffer once.
+        unsafe { seal_mobile_free(buffer) };
+    }
+}
+
 fn direct_payload<'local>(
     env: &JNIEnv<'local>,
     buffer: &JByteBuffer<'local>,
@@ -133,6 +151,75 @@ fn direct_payload<'local>(
     }
     // SAFETY: JNI guarantees this direct buffer remains live through the call.
     Ok(unsafe { std::slice::from_raw_parts(address.cast_const(), capacity) })
+}
+
+fn append_round_response(output: &mut Vec<u8>, response: SealRoundResponseHandle) {
+    output.extend_from_slice(&response.display.bytes);
+    output.extend_from_slice(&response.acknowledgement.bytes);
+}
+
+fn round_scan_packet(env: &JNIEnv<'_>, result: SealRoundScanResult) -> jbyteArray {
+    let mut output = [0u8; 48];
+    output[..32].copy_from_slice(&result.scan.bytes);
+    output[32..36].copy_from_slice(&result.unique_fragments.to_be_bytes());
+    output[36..40].copy_from_slice(&result.expected_fragments.to_be_bytes());
+    output[40..44].copy_from_slice(&result.remaining_ms.to_be_bytes());
+    output[44..48].copy_from_slice(&result.frame_state.to_be_bytes());
+    native_packet(env, result.status, &output).unwrap_or_else(|_| {
+        if result.status == SealNativeStatus::Ok || result.status == SealNativeStatus::Pending {
+            let _ = seal_round_cancel_intake(result.scan);
+        }
+        ptr::null_mut()
+    })
+}
+
+fn round_status_packet(env: &JNIEnv<'_>, result: SealRoundScanStatusResult) -> jbyteArray {
+    let mut output = [0u8; 16];
+    output[..4].copy_from_slice(&result.phase.to_be_bytes());
+    output[4..8].copy_from_slice(&result.unique_fragments.to_be_bytes());
+    output[8..12].copy_from_slice(&result.expected_fragments.to_be_bytes());
+    output[12..16].copy_from_slice(&result.remaining_ms.to_be_bytes());
+    native_packet(env, result.status, &output).unwrap_or(ptr::null_mut())
+}
+
+fn round_hidden_packet(env: &JNIEnv<'_>, result: SealRoundHiddenResult) -> jbyteArray {
+    let mut output = [0u8; 36];
+    output[..32].copy_from_slice(&result.hidden.bytes);
+    output[32..].copy_from_slice(&result.remaining_ms.to_be_bytes());
+    native_packet(env, result.status, &output).unwrap_or(ptr::null_mut())
+}
+
+fn round_hidden_outcome_packet(
+    env: &JNIEnv<'_>,
+    result: SealRoundHiddenAcknowledgeResult,
+) -> jbyteArray {
+    let mut output = Zeroizing::new(Vec::with_capacity(168));
+    output.extend_from_slice(&result.outcome.to_be_bytes());
+    output.extend_from_slice(&result.review.bytes);
+    output.extend_from_slice(&result.request_retire.bytes);
+    output.extend_from_slice(&result.terminal_cancel.bytes);
+    append_round_response(&mut output, result.response);
+    output.extend_from_slice(&result.remaining_ms.to_be_bytes());
+    native_packet(env, result.status, &output).unwrap_or_else(|_| {
+        if result.status == SealNativeStatus::Ok && result.outcome == 1 {
+            let _ = seal_round_terminal_cancel(result.terminal_cancel);
+        }
+        ptr::null_mut()
+    })
+}
+
+fn round_lease_packet(env: &JNIEnv<'_>, result: SealRoundLeaseResult) -> jbyteArray {
+    let mut output = Zeroizing::new(Vec::with_capacity(36));
+    output.extend_from_slice(&result.lease.bytes);
+    output.extend_from_slice(&result.remaining_ms.to_be_bytes());
+    native_packet(env, result.status, &output).unwrap_or(ptr::null_mut())
+}
+
+fn round_response_packet(env: &JNIEnv<'_>, result: SealRoundResponseResult) -> jbyteArray {
+    let mut output = Zeroizing::new(Vec::with_capacity(68));
+    append_round_response(&mut output, result.response);
+    output.extend_from_slice(&result.remaining_ms.to_be_bytes());
+    native_packet(env, result.status, &output).unwrap_or(ptr::null_mut())
 }
 
 fn direct_passphrase<'local>(
@@ -472,6 +559,308 @@ fn address_bytes(
     env.convert_byte_array(array)
         .map(Zeroizing::new)
         .map_err(|_| SealNativeStatus::InvalidInput)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_roundScanBegin<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        round_scan_packet(&env, seal_vault_round_scan_begin())
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_roundScanFrame<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    scan: JByteArray<'local>,
+    fragment: JByteArray<'local>,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        let scan = match native_token(&env, &scan) {
+            Ok(scan) => scan,
+            Err(status) => {
+                return native_packet(&env, status, &[0; 48]).unwrap_or(ptr::null_mut());
+            }
+        };
+        let Ok(length) = env.get_array_length(&fragment) else {
+            return ptr::null_mut();
+        };
+        if length <= 0 || length as usize > seal_protocol::MAX_UR_FRAGMENT_BYTES {
+            return round_scan_packet(&env, unsafe {
+                seal_round_scan_frame(scan, ptr::null(), length.max(0) as usize)
+            });
+        }
+        let Ok(fragment) = env.convert_byte_array(&fragment) else {
+            return ptr::null_mut();
+        };
+        // SAFETY: The owned public UR fragment remains readable through the call.
+        round_scan_packet(&env, unsafe {
+            seal_round_scan_frame(scan, fragment.as_ptr(), fragment.len())
+        })
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_roundScanStatus<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    scan: JByteArray<'local>,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| match native_token(&env, &scan) {
+        Ok(scan) => round_status_packet(&env, seal_round_scan_status(scan)),
+        Err(status) => native_packet(&env, status, &[0; 16]).unwrap_or(ptr::null_mut()),
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_roundCameraStopped<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    scan: JByteArray<'local>,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| match native_token(&env, &scan) {
+        Ok(scan) => {
+            let result = seal_round_camera_stopped(scan);
+            let status = result.status;
+            let packet = round_hidden_packet(&env, result);
+            if packet.is_null() && status == SealNativeStatus::Ok {
+                let _ = seal_round_cancel_intake(scan);
+            }
+            packet
+        }
+        Err(status) => native_packet(&env, status, &[0; 36]).unwrap_or(ptr::null_mut()),
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_roundAcknowledgeHidden<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    hidden: JByteArray<'local>,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| match native_token(&env, &hidden) {
+        Ok(hidden) => round_hidden_outcome_packet(&env, seal_round_acknowledge_hidden(hidden)),
+        Err(status) => native_packet(&env, status, &[0; 168]).unwrap_or(ptr::null_mut()),
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultRoundReview<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    review: JByteArray<'local>,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        let review = match native_token(&env, &review) {
+            Ok(review) => review,
+            Err(status) => {
+                return native_packet(&env, status, &[0; 68]).unwrap_or(ptr::null_mut());
+            }
+        };
+        let result = NativeRoundReviewBuffer(seal_vault_round_review(review));
+        let mut output = Zeroizing::new(Vec::new());
+        output.extend_from_slice(&result.0.review.bytes);
+        output.extend_from_slice(&result.0.review_binding);
+        output.extend_from_slice(&result.0.remaining_ms.to_be_bytes());
+        if result.0.status == SealNativeStatus::Ok {
+            if result.0.review_json.data.is_null()
+                || result.0.review_json.len == 0
+                || result.0.review_json.len > MAX_OUTPUT_BYTES
+            {
+                return ptr::null_mut();
+            }
+            if output.try_reserve_exact(result.0.review_json.len).is_err() {
+                return ptr::null_mut();
+            }
+            // SAFETY: The guarded result owns this allocation until return.
+            output.extend_from_slice(unsafe {
+                std::slice::from_raw_parts(result.0.review_json.data, result.0.review_json.len)
+            });
+        }
+        native_packet(&env, result.0.status, &output).unwrap_or(ptr::null_mut())
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_roundApproveObserved<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    review: JByteArray<'local>,
+    observed_binding: JByteArray<'local>,
+    terminal_cancel: JByteArray<'local>,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        let review = match native_token(&env, &review) {
+            Ok(review) => review,
+            Err(status) => {
+                return native_packet(&env, status, &[0; 36]).unwrap_or(ptr::null_mut());
+            }
+        };
+        let observed_binding = match fixed_bytes::<32>(&env, &observed_binding) {
+            Ok(binding) => binding,
+            Err(status) => {
+                return native_packet(&env, status, &[0; 36]).unwrap_or(ptr::null_mut());
+            }
+        };
+        let terminal_cancel = match native_token(&env, &terminal_cancel) {
+            Ok(terminal_cancel) => Zeroizing::new(terminal_cancel.bytes),
+            Err(status) => {
+                return native_packet(&env, status, &[0; 36]).unwrap_or(ptr::null_mut());
+            }
+        };
+        // SAFETY: The exact-size owned binding remains readable through the call.
+        let result = unsafe {
+            seal_round_approve(review, observed_binding.as_ptr(), observed_binding.len())
+        };
+        let status = result.status;
+        let packet = round_lease_packet(&env, result);
+        if packet.is_null() && status == SealNativeStatus::Ok {
+            let _ = seal_round_terminal_cancel(SealNativeToken {
+                bytes: *terminal_cancel,
+            });
+        }
+        packet
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultRoundFinish<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    lease: JByteArray<'local>,
+    terminal_cancel: JByteArray<'local>,
+    authenticated: JByteBuffer<'local>,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        let lease = match native_token(&env, &lease) {
+            Ok(lease) => lease,
+            Err(status) => {
+                return native_packet(&env, status, &[0; 68]).unwrap_or(ptr::null_mut());
+            }
+        };
+        let terminal_cancel = match native_token(&env, &terminal_cancel) {
+            Ok(terminal_cancel) => Zeroizing::new(terminal_cancel.bytes),
+            Err(status) => {
+                return native_packet(&env, status, &[0; 68]).unwrap_or(ptr::null_mut());
+            }
+        };
+        let protected_record = match direct_payload(&env, &authenticated) {
+            Ok(protected_record) => protected_record,
+            Err(status) => {
+                return native_packet(&env, status, &[0; 68]).unwrap_or(ptr::null_mut());
+            }
+        };
+        // SAFETY: The direct buffer remains readable through the call.
+        let result = unsafe {
+            seal_vault_round_finish(lease, protected_record.as_ptr(), protected_record.len())
+        };
+        let status = result.status;
+        let packet = round_response_packet(&env, result);
+        if packet.is_null() && status == SealNativeStatus::Ok {
+            let _ = seal_round_terminal_cancel(SealNativeToken {
+                bytes: *terminal_cancel,
+            });
+        }
+        packet
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_roundRedisplay<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    display: JByteArray<'local>,
+    acknowledgement: JByteArray<'local>,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        let display = match native_token(&env, &display) {
+            Ok(display) => display,
+            Err(status) => return native_packet(&env, status, &[0; 4]).unwrap_or(ptr::null_mut()),
+        };
+        let acknowledgement = match native_token(&env, &acknowledgement) {
+            Ok(acknowledgement) => acknowledgement,
+            Err(status) => return native_packet(&env, status, &[0; 4]).unwrap_or(ptr::null_mut()),
+        };
+        let result = NativeRoundDisplayBuffer(seal_round_redisplay(SealRoundResponseHandle {
+            display,
+            acknowledgement,
+        }));
+        let mut output = Zeroizing::new(Vec::new());
+        output.extend_from_slice(&result.0.remaining_ms.to_be_bytes());
+        if result.0.status == SealNativeStatus::Ok {
+            if result.0.response_json.data.is_null()
+                || result.0.response_json.len == 0
+                || result.0.response_json.len > MAX_OUTPUT_BYTES
+            {
+                return ptr::null_mut();
+            }
+            if output
+                .try_reserve_exact(result.0.response_json.len)
+                .is_err()
+            {
+                return ptr::null_mut();
+            }
+            // SAFETY: The guarded result owns this allocation until return.
+            output.extend_from_slice(unsafe {
+                std::slice::from_raw_parts(result.0.response_json.data, result.0.response_json.len)
+            });
+        }
+        native_packet(&env, result.0.status, &output).unwrap_or(ptr::null_mut())
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_roundCancelIntake<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    scan: JByteArray<'local>,
+) -> jint {
+    catch_unwind(AssertUnwindSafe(|| {
+        native_token(&env, &scan)
+            .map(|scan| seal_round_cancel_intake(scan))
+            .unwrap_or_else(|status| status) as jint
+    }))
+    .unwrap_or(SealNativeStatus::Internal as jint)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_roundConcealRequest<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    request_retire: JByteArray<'local>,
+) -> jint {
+    catch_unwind(AssertUnwindSafe(|| {
+        native_token(&env, &request_retire)
+            .map(|request_retire| seal_round_conceal_request(request_retire))
+            .unwrap_or_else(|status| status) as jint
+    }))
+    .unwrap_or(SealNativeStatus::Internal as jint)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_roundTerminalCancel<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    terminal_cancel: JByteArray<'local>,
+) -> jint {
+    catch_unwind(AssertUnwindSafe(|| {
+        native_token(&env, &terminal_cancel)
+            .map(|terminal_cancel| seal_round_terminal_cancel(terminal_cancel))
+            .unwrap_or_else(|status| status) as jint
+    }))
+    .unwrap_or(SealNativeStatus::Internal as jint)
 }
 
 #[unsafe(no_mangle)]

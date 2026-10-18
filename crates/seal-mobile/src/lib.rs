@@ -49,6 +49,7 @@ pub use round_abi::{
     seal_round_cancel_intake, seal_round_conceal_request, seal_round_mark_delivery_lost,
     seal_round_redisplay, seal_round_scan_frame, seal_round_scan_status,
     seal_round_terminal_cancel, seal_vault_round_finish, seal_vault_round_review,
+    seal_vault_round_scan_begin,
 };
 pub use spend_api::{
     SealSpendBinding, SealSpendPhaseResult, SealSpendReviewResult, SealSpendScanResult,
@@ -2486,6 +2487,7 @@ mod tests {
             "seal_viewing_install_cancel(",
             "seal_viewing_invalidate(",
             "seal_viewing_status(",
+            "seal_vault_round_scan_begin(",
             "seal_round_scan_frame(",
             "seal_round_scan_status(",
             "seal_round_camera_stopped(",
