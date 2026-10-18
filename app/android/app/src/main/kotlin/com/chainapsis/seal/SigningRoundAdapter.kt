@@ -150,8 +150,18 @@ internal class AndroidSigningRoundAdapter(
             if (operation !== current || current.stage !== stage || !live(current, stage.deadline)) fail(VaultFailureCode.CANCELLED)
             stage.deadline = minOf(stage.deadline, started + remaining)
             if (state == 3) stage.phase = Phase.STOPPING
+            else publishStageEvent(current, stage, "scanProgress", mapOf(
+                "uniqueFragments" to unique, "expectedFragments" to expected,
+                "remainingMs" to remaining(current, stage.deadline),
+            ))
             SharedSpendScanProgress(state == 3, unique, expected, remaining(current, stage.deadline))
         } finally { packet.fill(0) }
+    }.onFailure { error ->
+        val current = operation
+        val stage = current?.stage?.takeIf { it.alias == alias }
+        if (current != null && stage != null) publishStageEvent(current, stage, "error", mapOf(
+            "code" to ((error as? VaultFailure)?.code ?: VaultFailureCode.NATIVE).name.lowercase(java.util.Locale.ROOT),
+        ))
     }
 
     @Synchronized fun cameraStopped(alias: String): Boolean = runCatching {
@@ -166,6 +176,9 @@ internal class AndroidSigningRoundAdapter(
             stage.deadline = minOf(stage.deadline, started + positive(ByteBuffer.wrap(packet, 36, 4).int))
             stage.phase = Phase.STOPPED
             clearCamera(alias)
+            publishStageEvent(current, stage, "scanReady", mapOf(
+                "handle" to alias, "remainingMs" to remaining(current, stage.deadline),
+            ))
             true
         } finally { packet.fill(0) }
     }.getOrDefault(false)
@@ -487,6 +500,18 @@ internal class AndroidSigningRoundAdapter(
             return mapOf("version" to 1, "id" to current.id, "phase" to "response", "displayId" to response.displayId,
                 "frameCount" to values.size, "remainingMs" to remaining(current, response.deadline))
         } finally { packet.fill(0) }
+    }
+
+    private fun publishStageEvent(current: Operation, stage: Stage, phase: String, result: Map<String, Any?>) {
+        val id = current.id
+        scheduler.main {
+            synchronized(this) {
+                if (operation !== current || current.stage !== stage || current.id != id ||
+                    current.terminating || stage.phase == Phase.CLOSING) return@synchronized
+                event(mapOf("version" to 1, "kind" to "sharedSpend", "id" to id,
+                    "phase" to phase, "result" to result))
+            }
+        }
     }
 
     private fun roundIndex(value: Any?): Long {

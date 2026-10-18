@@ -32,6 +32,8 @@ private class RoundScheduler : VaultScheduler {
 }
 
 private class RoundNativeFake : SigningRoundNative {
+    var frameStatusOverride: Int? = null
+    var frameState = 3
     var outcome = 1
     var hiddenStatus = 0
     var nativeId = "11".repeat(32)
@@ -52,7 +54,10 @@ private class RoundNativeFake : SigningRoundNative {
     private fun packet(vararg values: ByteArray) = ByteBuffer.allocate(4 + values.sumOf { it.size }).putInt(0).also { b -> values.forEach(b::put) }.array()
     private fun number(value: Int) = ByteBuffer.allocate(4).putInt(value).array()
     override fun begin() = packet(scan, number(0), number(0), number(remaining), number(0))
-    override fun frame(scan: ByteArray, fragment: ByteArray) = packet(this.scan, number(1), number(1), number(remaining), number(3))
+    override fun frame(scan: ByteArray, fragment: ByteArray) = packet(this.scan, number(1),
+        number(if (frameState == 3) 1 else 2), number(remaining), number(frameState)).also {
+        ByteBuffer.wrap(it).putInt(frameStatusOverride ?: if (frameState == 3) 0 else 4)
+    }
     override fun stopped(scan: ByteArray) = packet(this.scan, number(remaining))
     override fun hidden(hidden: ByteArray): ByteArray {
         if (hiddenStatus != 0) return ByteBuffer.allocate(172).putInt(hiddenStatus).array()
@@ -124,6 +129,79 @@ class SigningRoundAdapterTest {
             var response: Result<Map<String, Any?>>? = null
             coordinator.finish(id, review["reviewId"] as String, review["binding"] as String) { response = it }
             return response!!.getOrThrow()
+        }
+    }
+
+    @Test fun `native progress and physical stop publish the events that advance Flutter`() {
+        val f = Fixture()
+        val alias = f.coordinator.start(f.id).getOrThrow().first
+        f.native.frameState = 1
+        assertFalse(f.coordinator.scanFrame(alias, byteArrayOf(1)).getOrThrow().complete)
+        f.scheduler.drain()
+        assertEquals("scanProgress", f.events.single()["phase"])
+        assertEquals(0, f.protected.reads)
+        f.native.frameState = 3
+        assertTrue(f.coordinator.scanFrame(alias, byteArrayOf(2)).getOrThrow().complete)
+        f.scheduler.drain()
+        assertEquals(1, f.events.size)
+        assertTrue(f.coordinator.cameraStopped(alias))
+        assertFalse(f.coordinator.cameraStopped(alias))
+        f.scheduler.drain()
+        assertEquals(1, f.events.count { it["phase"] == "scanReady" })
+        assertEquals("scanReady", f.events.last()["phase"])
+        val result = f.events.last()["result"] as Map<*, *>
+        assertEquals(alias, result["handle"])
+        assertEquals(f.id, f.events.last()["id"])
+        assertEquals(0, f.protected.reads)
+    }
+
+    @Test fun `cancelled stage and replacement alias discard queued progress and ready`() {
+        for (ready in listOf(false, true)) {
+            val f = Fixture(); f.response(); f.events.clear()
+            val stale = f.coordinator.start(f.id).getOrThrow().first
+            f.native.frameState = if (ready) 3 else 1
+            f.coordinator.scanFrame(stale, byteArrayOf(1)).getOrThrow()
+            if (ready) assertTrue(f.coordinator.cameraStopped(stale))
+            val delayedEvent = f.scheduler.mains.removeFirst()
+            f.coordinator.cancelScan(f.id, stale) {}
+            f.scheduler.drain()
+            val replacement = f.coordinator.start(f.id).getOrThrow().first
+            assertNotEquals(stale, replacement)
+            f.scheduler.mains.addLast(delayedEvent)
+            f.scheduler.drain()
+            assertTrue(f.events.isEmpty())
+            assertTrue(f.coordinator.ownsCamera(replacement))
+            assertEquals(1, f.protected.reads)
+        }
+    }
+
+    @Test fun `replacement logical owner discards the old queued scan events`() {
+        val f = Fixture()
+        val stale = f.coordinator.start(f.id).getOrThrow().first
+        f.native.frameState = 1
+        f.coordinator.scanFrame(stale, byteArrayOf(1)).getOrThrow()
+        f.coordinator.terminate(f.id) {}
+        val replacementId = "cd".repeat(32)
+        f.coordinator.start(replacementId).getOrThrow()
+        f.scheduler.drain()
+        assertTrue(f.events.none { it["phase"] in setOf("scanProgress", "scanReady") })
+        assertTrue(f.coordinator.owns(replacementId))
+        assertEquals(0, f.protected.reads)
+    }
+
+    @Test fun `rejected staged frames publish actionable errors and preserve the predecessor`() {
+        for ((status, code) in listOf(13 to "resource_limit", 19 to "unsupported_address")) {
+            val f = Fixture(); f.response(); f.events.clear()
+            val alias = f.coordinator.start(f.id).getOrThrow().first
+            f.native.frameStatusOverride = status
+            assertTrue(f.coordinator.scanFrame(alias, byteArrayOf(1)).isFailure)
+            f.scheduler.drain()
+            assertEquals("error", f.events.single()["phase"])
+            assertEquals(code, (f.events.single()["result"] as Map<*, *>)["code"])
+            f.coordinator.cancelScan(f.id, alias) {}; f.scheduler.drain()
+            assertTrue(f.coordinator.redisplay(f.id).isSuccess)
+            assertEquals(1, f.protected.reads)
+            assertEquals(0, f.native.terminals)
         }
     }
 
