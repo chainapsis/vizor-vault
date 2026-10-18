@@ -40,6 +40,50 @@ fn begin_base() -> (
     (selection, request, begun)
 }
 
+pub(crate) fn abi_begin_and_fragments() -> (RoundScanBegin, Vec<String>) {
+    let (_selection, request, begun) = begin_base();
+    (begun, fragments(&request))
+}
+
+pub(crate) fn abi_expire_collecting(scan: RoundScanHandle) {
+    let mut owner = OWNER.get().unwrap().lock().unwrap();
+    let SessionState::Round(round) = &mut owner.state else {
+        panic!("round owner must be live")
+    };
+    let RoundSession::Intake(intake) = round.as_mut() else {
+        panic!("intake owner must be live")
+    };
+    let RoundIntakePhase::Collecting(collecting) = &mut intake.phase else {
+        panic!("intake must be collecting")
+    };
+    assert_eq!(collecting.context.scan, scan.0);
+    collecting.context.deadline = Instant::now();
+}
+
+pub(crate) fn abi_arm_receive_pause() {
+    arm_pause(&INTAKE_RECEIVE_PAUSE);
+}
+
+pub(crate) fn abi_wait_receive_pause() {
+    wait_for_pause(&INTAKE_RECEIVE_PAUSE);
+}
+
+pub(crate) fn abi_release_receive_pause() {
+    release_pause(&INTAKE_RECEIVE_PAUSE);
+}
+
+pub(crate) fn abi_arm_prepare_pause() {
+    arm_pause(&PREPARE_FINAL_FENCE_PAUSE);
+}
+
+pub(crate) fn abi_wait_prepare_pause() {
+    wait_for_pause(&PREPARE_FINAL_FENCE_PAUSE);
+}
+
+pub(crate) fn abi_release_prepare_pause() {
+    release_pause(&PREPARE_FINAL_FENCE_PAUSE);
+}
+
 fn independent_rounds() -> IndependentRounds {
     let account = retained_round_fixture(RetainedRoundCase::Ordinary)
         .pairing
@@ -141,7 +185,7 @@ fn nfkd_hidden_rounds(selection: &fixture_tests::InstalledSelection) -> Independ
 
 fn complete_intake(scan: RoundScanHandle, request: &SigningRoundRequest) -> RoundBegin {
     feed(scan, request);
-    let hidden = camera_stopped(scan).unwrap();
+    let hidden = camera_stopped(scan).unwrap().hidden;
     acknowledge_hidden(hidden).unwrap()
 }
 
@@ -165,7 +209,10 @@ fn feed(scan: RoundScanHandle, request: &SigningRoundRequest) {
     for (index, fragment) in fragments.iter().enumerate() {
         let result = scan_frame(scan, fragment).unwrap();
         if index + 1 == fragments.len() {
-            assert_eq!(result.status, RoundScanFrameStatus::RequestReady);
+            assert!(matches!(
+                result.status,
+                RoundScanFrameStatus::RequestReady { .. }
+            ));
         } else {
             assert!(matches!(
                 result.status,
@@ -213,6 +260,130 @@ fn assert_reset_pending() {
 }
 
 #[test]
+fn abi_progress_is_native_owned_across_all_intake_phases_and_duplicates() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (_selection, request, begun) = begin_base();
+    let frames = fragments(&request);
+    assert!(frames.len() > 1);
+    let initial = scan_status(begun.scan).unwrap();
+    assert_eq!(initial.phase, RoundScanPhase::Collecting);
+    assert_eq!(
+        (initial.unique_fragments, initial.expected_fragments),
+        (0, 0)
+    );
+
+    let first = scan_frame(begun.scan, &frames[0]).unwrap();
+    let RoundScanFrameStatus::Incomplete {
+        unique_fragments,
+        expected_fragments,
+    } = first.status
+    else {
+        panic!("first multipart frame must remain incomplete")
+    };
+    assert_eq!(unique_fragments, 1);
+    assert!(expected_fragments > 1);
+    let duplicate = scan_frame(begun.scan, &frames[0]).unwrap();
+    assert_eq!(
+        duplicate.status,
+        RoundScanFrameStatus::Duplicate {
+            unique_fragments,
+            expected_fragments
+        }
+    );
+
+    for frame in &frames[1..frames.len() - 1] {
+        scan_frame(begun.scan, frame).unwrap();
+    }
+    let before_complete = scan_status(begun.scan).unwrap();
+    let ready = scan_frame(begun.scan, frames.last().unwrap()).unwrap();
+    assert_eq!(
+        ready.status,
+        RoundScanFrameStatus::RequestReady {
+            unique_fragments: before_complete.unique_fragments + 1,
+            expected_fragments: before_complete.expected_fragments,
+        }
+    );
+    let decoded = scan_status(begun.scan).unwrap();
+    assert_eq!(decoded.phase, RoundScanPhase::AwaitingCameraStop);
+    assert_eq!(
+        (decoded.unique_fragments, decoded.expected_fragments),
+        (
+            before_complete.unique_fragments + 1,
+            before_complete.expected_fragments
+        )
+    );
+
+    let hidden = camera_stopped(begun.scan).unwrap();
+    assert!(hidden.remaining_ms > 0);
+    let hidden_status = scan_status(begun.scan).unwrap();
+    assert_eq!(
+        hidden_status.phase,
+        RoundScanPhase::AwaitingHiddenAcknowledgement
+    );
+    assert_eq!(
+        (
+            hidden_status.unique_fragments,
+            hidden_status.expected_fragments
+        ),
+        (decoded.unique_fragments, decoded.expected_fragments)
+    );
+
+    arm_pause(&PREPARE_FINAL_FENCE_PAUSE);
+    let hidden_handle = hidden.hidden;
+    let worker = std::thread::spawn(move || acknowledge_hidden(hidden_handle));
+    wait_for_pause(&PREPARE_FINAL_FENCE_PAUSE);
+    let preparing = scan_status(begun.scan).unwrap();
+    assert_eq!(preparing.phase, RoundScanPhase::Preparing);
+    assert_eq!(
+        (preparing.unique_fragments, preparing.expected_fragments),
+        (decoded.unique_fragments, decoded.expected_fragments)
+    );
+    release_pause(&PREPARE_FINAL_FENCE_PAUSE);
+    let begun = worker.join().unwrap().unwrap();
+    assert_eq!(terminal_cancel(begun.terminal_cancel()), Ok(()));
+}
+
+#[test]
+fn abi_receiving_reports_only_the_last_committed_progress_snapshot() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (_selection, request, begun) = begin_base();
+    let frames = fragments(&request);
+    let first = scan_frame(begun.scan, &frames[0]).unwrap();
+    let RoundScanFrameStatus::Incomplete {
+        unique_fragments,
+        expected_fragments,
+    } = first.status
+    else {
+        panic!("first multipart frame must remain incomplete")
+    };
+    arm_pause(&INTAKE_RECEIVE_PAUSE);
+    let scan = begun.scan;
+    let frame = frames[1].clone();
+    let worker = std::thread::spawn(move || scan_frame(scan, &frame));
+    wait_for_pause(&INTAKE_RECEIVE_PAUSE);
+    let receiving = scan_status(scan).unwrap();
+    assert_eq!(receiving.phase, RoundScanPhase::Receiving);
+    assert_eq!(
+        (receiving.unique_fragments, receiving.expected_fragments),
+        (unique_fragments, expected_fragments)
+    );
+    release_pause(&INTAKE_RECEIVE_PAUSE);
+    worker.join().unwrap().unwrap();
+    assert_eq!(cancel_intake(scan), Ok(()));
+}
+
+#[test]
+fn abi_single_part_completion_progress_is_one_of_one() {
+    assert_eq!(
+        completed_progress(RoundScanProgress::default()).unwrap(),
+        RoundScanProgress {
+            unique: 1,
+            expected: 1
+        }
+    );
+}
+
+#[test]
 fn closed_intake_requires_camera_stop_and_hidden_ack_before_review() {
     let _guard = crate::lock_process_owner_for_test();
     let (_selection, request, begun) = begin_base();
@@ -226,7 +397,7 @@ fn closed_intake_requires_camera_stop_and_hidden_ack_before_review() {
         acknowledge_hidden(RoundHiddenHandle(begun.scan.0)),
         Err(SealNativeStatus::Pending)
     ));
-    let hidden = camera_stopped(begun.scan).unwrap();
+    let hidden = camera_stopped(begun.scan).unwrap().hidden;
     assert_eq!(
         scan_status(begun.scan).unwrap().phase,
         RoundScanPhase::AwaitingHiddenAcknowledgement
@@ -298,7 +469,7 @@ fn hidden_selection_uses_the_selected_identity_only_after_ack() {
     let request = final_one_child_round(nfkd_hidden_request(&selection));
     let begun = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
     feed(begun.scan, &request);
-    let hidden = camera_stopped(begun.scan).unwrap();
+    let hidden = camera_stopped(begun.scan).unwrap().hidden;
     let round = acknowledge_hidden(hidden).unwrap();
     assert_eq!(review(round.review()).unwrap().fee_zat(), 10_000);
     assert_eq!(conceal_request(round.request_retire()), Ok(()));
@@ -419,7 +590,7 @@ fn typed_resource_failure_retires_only_the_linked_intake() {
     )
     .unwrap();
     feed(begun.scan, &request);
-    let hidden = camera_stopped(begun.scan).unwrap();
+    let hidden = camera_stopped(begun.scan).unwrap().hidden;
     assert!(matches!(
         acknowledge_hidden(hidden),
         Err(SealNativeStatus::ResourceLimit)
@@ -532,7 +703,7 @@ fn expiry_retires_decoded_and_counted_preparing_boundaries() {
 
     let (_selection, request, preparing) = begin_base();
     feed(preparing.scan, &request);
-    let hidden = camera_stopped(preparing.scan).unwrap();
+    let hidden = camera_stopped(preparing.scan).unwrap().hidden;
     arm_pause(&PREPARE_FINAL_FENCE_PAUSE);
     let worker = std::thread::spawn(move || acknowledge_hidden(hidden));
     wait_for_pause(&PREPARE_FINAL_FENCE_PAUSE);
@@ -637,7 +808,7 @@ fn cancellation_during_prepare_waits_for_private_preparation_payloads() {
     let _guard = crate::lock_process_owner_for_test();
     let (_selection, request, begun) = begin_base();
     feed(begun.scan, &request);
-    let hidden = camera_stopped(begun.scan).unwrap();
+    let hidden = camera_stopped(begun.scan).unwrap().hidden;
     arm_pause(&PREPARE_FINAL_FENCE_PAUSE);
     let preparing = std::thread::spawn(move || {
         let result = acknowledge_hidden(hidden);
@@ -768,7 +939,7 @@ fn nondefault_policy_reaches_core_preparation_as_a_typed_failure() {
     policy.max_review_cbor_bytes = 1;
     let begun = scan_begin(policy, limits()).unwrap();
     feed(begun.scan, &request);
-    let hidden = camera_stopped(begun.scan).unwrap();
+    let hidden = camera_stopped(begun.scan).unwrap().hidden;
     assert!(matches!(
         acknowledge_hidden(hidden),
         Err(SealNativeStatus::ResourceLimit)
@@ -784,7 +955,7 @@ fn reviewing_publication_wins_before_the_acknowledgement_reply_returns() {
     let _guard = crate::lock_process_owner_for_test();
     let (_selection, request, begun) = begin_base();
     feed(begun.scan, &request);
-    let hidden = camera_stopped(begun.scan).unwrap();
+    let hidden = camera_stopped(begun.scan).unwrap().hidden;
     arm_pause(&PREPARE_REPLY_PAUSE);
     let reply = std::thread::spawn(move || acknowledge_hidden(hidden));
     wait_for_pause(&PREPARE_REPLY_PAUSE);
@@ -1038,7 +1209,7 @@ fn projection_failures_publish_no_review_and_drain_before_fresh_intake() {
         let begun =
             scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
         feed(begun.scan, &request);
-        let hidden = camera_stopped(begun.scan).unwrap();
+        let hidden = camera_stopped(begun.scan).unwrap().hidden;
         crate::spend_api::fail_next_round_projection(fault);
         assert!(matches!(acknowledge_hidden(hidden), Err(status) if status == expected));
         assert!(matches!(
@@ -1059,7 +1230,7 @@ fn projection_worker_cannot_publish_after_exact_cancel() {
     let request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
     let begun = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
     feed(begun.scan, &request);
-    let hidden = camera_stopped(begun.scan).unwrap();
+    let hidden = camera_stopped(begun.scan).unwrap().hidden;
 
     arm_pause(&ROUND_PROJECTION_PAUSE);
     let worker = std::thread::spawn(move || acknowledge_hidden(hidden));
@@ -1084,7 +1255,7 @@ fn projection_worker_cannot_publish_after_deadline_retirement() {
     let request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
     let begun = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
     feed(begun.scan, &request);
-    let hidden = camera_stopped(begun.scan).unwrap();
+    let hidden = camera_stopped(begun.scan).unwrap().hidden;
 
     arm_pause(&ROUND_PROJECTION_PAUSE);
     let worker = std::thread::spawn(move || acknowledge_hidden(hidden));

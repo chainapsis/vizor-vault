@@ -115,6 +115,57 @@ typedef struct SealNativeDisplayResult {
 SealNativeDisplayResult seal_native_render_response(SealNativeToken lease,
                                                    const uint8_t *input, size_t len);
 
+/* Closed native signing-round intake. Admission creates the scan capability in
+ * Rust with explicit native policy and limits; this ABI exposes no defaults. */
+typedef struct SealRoundScanResult {
+  uint32_t status;
+  SealNativeToken scan;
+  uint32_t unique_fragments;
+  uint32_t expected_fragments;
+  uint32_t remaining_ms;
+  uint32_t frame_state; /* 1 incomplete, 2 duplicate, 3 request ready */
+} SealRoundScanResult;
+
+typedef struct SealRoundScanStatusResult {
+  uint32_t status;
+  uint32_t phase; /* 1 collecting, 2 receiving, 3 camera stop, 4 hidden ack, 5 preparing */
+  uint32_t unique_fragments;
+  uint32_t expected_fragments;
+  uint32_t remaining_ms;
+} SealRoundScanStatusResult;
+
+typedef struct SealRoundHiddenResult {
+  uint32_t status;
+  SealNativeToken hidden;
+  uint32_t remaining_ms;
+} SealRoundHiddenResult;
+
+typedef struct SealRoundBeginResult {
+  uint32_t status;
+  SealNativeToken review;
+  SealNativeToken request_retire;
+  SealNativeToken terminal_cancel;
+  uint32_t remaining_ms;
+} SealRoundBeginResult;
+
+typedef struct SealRoundReviewResult {
+  uint32_t status;
+  SealNativeToken review;
+  uint8_t review_binding[32];
+  SealMobileBuffer review_json;
+  uint32_t remaining_ms;
+} SealRoundReviewResult;
+
+SealRoundScanResult seal_round_scan_frame(SealNativeToken scan,
+    const uint8_t *fragment, size_t len);
+SealRoundScanStatusResult seal_round_scan_status(SealNativeToken scan);
+SealRoundHiddenResult seal_round_camera_stopped(SealNativeToken scan);
+SealRoundBeginResult seal_round_acknowledge_hidden(SealNativeToken hidden);
+uint32_t seal_round_cancel_intake(SealNativeToken scan);
+SealRoundReviewResult seal_vault_round_review(SealNativeToken review);
+uint32_t seal_round_conceal_request(SealNativeToken request_retire);
+uint32_t seal_round_terminal_cancel(SealNativeToken terminal_cancel);
+
 /* Schema-2 single-transaction path. Scanning is keyless. A complete kind-2
  * message is structurally preflighted before the platform stops and hides the
  * camera, acknowledges that transition, and verifies the review using only

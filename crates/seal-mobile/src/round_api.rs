@@ -232,6 +232,7 @@ pub struct RoundBegin {
     review: RoundReviewHandle,
     request_retire: RoundRequestRetireToken,
     terminal_cancel: RoundTerminalCancelToken,
+    remaining_ms: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -248,14 +249,17 @@ pub struct RoundScanBegin {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RoundScanFrameStatus {
     Incomplete {
-        unique_fragments: usize,
+        unique_fragments: u32,
         expected_fragments: u32,
     },
     Duplicate {
-        unique_fragments: usize,
+        unique_fragments: u32,
         expected_fragments: u32,
     },
-    RequestReady,
+    RequestReady {
+        unique_fragments: u32,
+        expected_fragments: u32,
+    },
 }
 
 pub struct RoundScanFrameResult {
@@ -274,6 +278,13 @@ pub enum RoundScanPhase {
 
 pub struct RoundScanStatus {
     pub phase: RoundScanPhase,
+    pub unique_fragments: u32,
+    pub expected_fragments: u32,
+    pub remaining_ms: u32,
+}
+
+pub struct RoundHiddenResult {
+    pub hidden: RoundHiddenHandle,
     pub remaining_ms: u32,
 }
 
@@ -289,7 +300,30 @@ impl RoundBegin {
     pub const fn request_retire(&self) -> RoundRequestRetireToken {
         self.request_retire
     }
+
+    pub const fn remaining_ms(&self) -> u32 {
+        self.remaining_ms
+    }
 }
+
+macro_rules! impl_round_token {
+    ($type:ty) => {
+        impl $type {
+            pub(crate) const fn from_bytes(bytes: [u8; HANDLE_BYTES]) -> Self {
+                Self(bytes)
+            }
+            pub(crate) const fn bytes(self) -> [u8; HANDLE_BYTES] {
+                self.0
+            }
+        }
+    };
+}
+
+impl_round_token!(RoundReviewHandle);
+impl_round_token!(RoundTerminalCancelToken);
+impl_round_token!(RoundRequestRetireToken);
+impl_round_token!(RoundScanHandle);
+impl_round_token!(RoundHiddenHandle);
 
 impl RoundLease {
     pub fn as_bytes(&self) -> &[u8; HANDLE_BYTES] {
@@ -321,6 +355,7 @@ pub struct RoundResponseGeometry {
 pub struct RoundReviewSnapshot {
     data: Option<Arc<RoundReviewData>>,
     claim: Option<RoundWorkerClaim>,
+    remaining_ms: u32,
 }
 
 pub struct RoundResponseSnapshot {
@@ -342,6 +377,9 @@ impl Drop for RoundResponseSnapshot {
 }
 
 impl RoundReviewSnapshot {
+    pub const fn remaining_ms(&self) -> u32 {
+        self.remaining_ms
+    }
     pub fn review_payload(&self) -> &[u8] {
         &self.data.as_ref().expect("live review snapshot").payload
     }
@@ -494,6 +532,30 @@ struct RoundIntakeContext {
     lineage: ActiveLineage,
     policy: SpendPolicyV2,
     limits: NativeSigningRoundLimits,
+    progress: RoundScanProgress,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct RoundScanProgress {
+    unique: u32,
+    expected: u32,
+}
+
+fn completed_progress(previous: RoundScanProgress) -> Result<RoundScanProgress, SealNativeStatus> {
+    if previous.expected == 0 {
+        Ok(RoundScanProgress {
+            unique: 1,
+            expected: 1,
+        })
+    } else {
+        Ok(RoundScanProgress {
+            unique: previous
+                .unique
+                .checked_add(1)
+                .ok_or(SealNativeStatus::ResourceLimit)?,
+            expected: previous.expected,
+        })
+    }
 }
 
 struct RoundIntakeCollecting {
@@ -508,6 +570,7 @@ struct RoundIntakeReceiving {
     deadline: Instant,
     generation: u64,
     preserves_eligible_prior: bool,
+    progress: RoundScanProgress,
 }
 
 struct RoundIntakeDecoded {
@@ -558,6 +621,7 @@ struct RoundPreparing {
     deadline: Instant,
     generation: u64,
     intake_scan: Option<[u8; HANDLE_BYTES]>,
+    intake_progress: RoundScanProgress,
 }
 
 struct RoundReviewing {
@@ -1240,6 +1304,7 @@ pub fn scan_begin(
                     lineage,
                     policy,
                     limits,
+                    progress: RoundScanProgress::default(),
                 },
                 reassembler: SigningRoundRequestReassembler::new(),
             }),
@@ -1318,6 +1383,7 @@ pub fn scan_frame(
                 &collecting.context.lineage,
                 ActiveLineage::Continuation(_)
             ),
+            progress: collecting.context.progress,
         };
         session.state = SessionState::Round(Box::new(RoundSession::Intake(Box::new(
             RoundIntakeSession {
@@ -1330,40 +1396,60 @@ pub fn scan_frame(
     let received = worker.receive(fragment)?;
     #[cfg(test)]
     pause_cleanup_once_for_test(&INTAKE_RECEIVE_PAUSE);
-    let (context, reassembler) = worker.take_payload();
+    let (mut context, reassembler) = worker.take_payload();
     let deadline = context.deadline;
     let (status, next_phase) = match received {
         SigningRoundRequestReceiveStatus::Pending {
             unique_fragments,
             expected_fragments,
-        } => (
-            RoundScanFrameStatus::Incomplete {
-                unique_fragments,
-                expected_fragments,
-            },
-            RoundIntakePhase::Collecting(RoundIntakeCollecting {
-                context,
-                reassembler,
-            }),
-        ),
+        } => {
+            let unique_fragments =
+                u32::try_from(unique_fragments).map_err(|_| SealNativeStatus::ResourceLimit)?;
+            context.progress = RoundScanProgress {
+                unique: unique_fragments,
+                expected: expected_fragments,
+            };
+            (
+                RoundScanFrameStatus::Incomplete {
+                    unique_fragments,
+                    expected_fragments,
+                },
+                RoundIntakePhase::Collecting(RoundIntakeCollecting {
+                    context,
+                    reassembler,
+                }),
+            )
+        }
         SigningRoundRequestReceiveStatus::Duplicate {
             unique_fragments,
             expected_fragments,
-        } => (
-            RoundScanFrameStatus::Duplicate {
-                unique_fragments,
-                expected_fragments,
-            },
-            RoundIntakePhase::Collecting(RoundIntakeCollecting {
-                context,
-                reassembler,
-            }),
-        ),
+        } => {
+            let unique_fragments =
+                u32::try_from(unique_fragments).map_err(|_| SealNativeStatus::ResourceLimit)?;
+            context.progress = RoundScanProgress {
+                unique: unique_fragments,
+                expected: expected_fragments,
+            };
+            (
+                RoundScanFrameStatus::Duplicate {
+                    unique_fragments,
+                    expected_fragments,
+                },
+                RoundIntakePhase::Collecting(RoundIntakeCollecting {
+                    context,
+                    reassembler,
+                }),
+            )
+        }
         SigningRoundRequestReceiveStatus::Complete(request) => {
+            context.progress = completed_progress(context.progress)?;
             let request_identity = RoundRequestIdentity::from_request(&request)?;
             context.validate_request(request_identity)?;
             (
-                RoundScanFrameStatus::RequestReady,
+                RoundScanFrameStatus::RequestReady {
+                    unique_fragments: context.progress.unique,
+                    expected_fragments: context.progress.expected,
+                },
                 RoundIntakePhase::AwaitingCameraStop(RoundIntakeDecoded {
                     context,
                     request: *request,
@@ -1421,42 +1507,51 @@ pub fn scan_status(scan: RoundScanHandle) -> Result<RoundScanStatus, SealNativeS
     let SessionState::Round(round) = &session.state else {
         return Err(SealNativeStatus::InvalidHandle);
     };
-    let (phase, deadline) = match round.as_ref() {
+    let (phase, deadline, progress) = match round.as_ref() {
         RoundSession::Intake(intake) => match &intake.phase {
-            RoundIntakePhase::Collecting(value) if value.context.scan == scan.0 => {
-                (RoundScanPhase::Collecting, value.context.deadline)
-            }
+            RoundIntakePhase::Collecting(value) if value.context.scan == scan.0 => (
+                RoundScanPhase::Collecting,
+                value.context.deadline,
+                value.context.progress,
+            ),
             RoundIntakePhase::Receiving(value) if value.scan == scan.0 => {
-                (RoundScanPhase::Receiving, value.deadline)
+                (RoundScanPhase::Receiving, value.deadline, value.progress)
             }
-            RoundIntakePhase::AwaitingCameraStop(value) if value.context.scan == scan.0 => {
-                (RoundScanPhase::AwaitingCameraStop, value.context.deadline)
-            }
+            RoundIntakePhase::AwaitingCameraStop(value) if value.context.scan == scan.0 => (
+                RoundScanPhase::AwaitingCameraStop,
+                value.context.deadline,
+                value.context.progress,
+            ),
             RoundIntakePhase::AwaitingHiddenAcknowledgement(value)
                 if value.context.scan == scan.0 =>
             {
                 (
                     RoundScanPhase::AwaitingHiddenAcknowledgement,
                     value.context.deadline,
+                    value.context.progress,
                 )
             }
             _ => return Err(SealNativeStatus::InvalidHandle),
         },
         RoundSession::Active(active) => match &active.phase {
-            ActiveRoundPhase::Preparing(value) if value.intake_scan == Some(scan.0) => {
-                (RoundScanPhase::Preparing, value.deadline)
-            }
+            ActiveRoundPhase::Preparing(value) if value.intake_scan == Some(scan.0) => (
+                RoundScanPhase::Preparing,
+                value.deadline,
+                value.intake_progress,
+            ),
             _ => return Err(SealNativeStatus::InvalidHandle),
         },
         RoundSession::Responded(_) => return Err(SealNativeStatus::InvalidHandle),
     };
     Ok(RoundScanStatus {
         phase,
+        unique_fragments: progress.unique,
+        expected_fragments: progress.expected,
         remaining_ms: remaining_ms(deadline),
     })
 }
 
-pub fn camera_stopped(scan: RoundScanHandle) -> Result<RoundHiddenHandle, SealNativeStatus> {
+pub fn camera_stopped(scan: RoundScanHandle) -> Result<RoundHiddenResult, SealNativeStatus> {
     if expire_round_if_needed()? {
         return Err(SealNativeStatus::Expired);
     }
@@ -1494,12 +1589,16 @@ pub fn camera_stopped(scan: RoundScanHandle) -> Result<RoundHiddenHandle, SealNa
     let RoundIntakePhase::AwaitingCameraStop(decoded) = phase else {
         unreachable!("validated decoded intake")
     };
+    let deadline = decoded.context.deadline;
     session.state = SessionState::Round(Box::new(RoundSession::Intake(Box::new(
         RoundIntakeSession {
             phase: RoundIntakePhase::AwaitingHiddenAcknowledgement(decoded),
         },
     ))));
-    Ok(RoundHiddenHandle(scan.0))
+    Ok(RoundHiddenResult {
+        hidden: RoundHiddenHandle(scan.0),
+        remaining_ms: remaining_ms(deadline),
+    })
 }
 
 pub fn acknowledge_hidden(hidden: RoundHiddenHandle) -> Result<RoundBegin, SealNativeStatus> {
@@ -1557,6 +1656,7 @@ pub fn acknowledge_hidden(hidden: RoundHiddenHandle) -> Result<RoundBegin, SealN
                 deadline: decoded.context.deadline,
                 generation: decoded.context.generation,
                 intake_scan: Some(hidden.0),
+                intake_progress: decoded.context.progress,
             }),
         })));
         (decoded, claim, prior)
@@ -1578,6 +1678,7 @@ pub fn acknowledge_hidden(hidden: RoundHiddenHandle) -> Result<RoundBegin, SealN
         lineage,
         policy,
         limits,
+        progress: _,
     } = context;
     drop(identity);
     drop(lineage);
@@ -1809,6 +1910,7 @@ fn prepare_round(
                 deadline: expires_at,
                 generation,
                 intake_scan: None,
+                intake_progress: RoundScanProgress::default(),
             }),
         })));
         (generation, terminal_cancel, claim, prior)
@@ -1940,7 +2042,7 @@ fn complete_preparation(
     };
     #[cfg(test)]
     pause_cleanup_once_for_test(&PREPARE_FINAL_FENCE_PAUSE);
-    {
+    let begin_remaining_ms = {
         let viewing = viewing_api::owner()
             .lock()
             .map_err(|_| SealNativeStatus::Internal)?;
@@ -1981,7 +2083,8 @@ fn complete_preparation(
             prepared,
             review,
         }));
-    }
+        remaining_ms(expires_at)
+    };
     #[cfg(test)]
     pause_cleanup_once_for_test(&PREPARE_REPLY_PAUSE);
     drop(payload_probe);
@@ -1991,6 +2094,7 @@ fn complete_preparation(
         review: RoundReviewHandle(handle),
         request_retire: RoundRequestRetireToken(request_retire),
         terminal_cancel: RoundTerminalCancelToken(terminal_cancel),
+        remaining_ms: begin_remaining_ms,
     })
 }
 
@@ -2027,10 +2131,12 @@ pub fn review(handle: RoundReviewHandle) -> Result<RoundReviewSnapshot, SealNati
         return Err(SealNativeStatus::ViewingStale);
     }
     let data = Arc::clone(&value.review);
+    let remaining_ms = remaining_ms(value.deadline);
     let claim = arm_worker(&mut viewing, identity, None)?;
     Ok(RoundReviewSnapshot {
         data: Some(data),
         claim: Some(claim),
+        remaining_ms,
     })
 }
 
@@ -3193,7 +3299,7 @@ fn finish_exact_retirement(
 mod fixture_tests;
 
 #[cfg(test)]
-mod intake_tests;
+pub(crate) mod intake_tests;
 
 #[cfg(test)]
 mod tests {

@@ -12,6 +12,7 @@ mod export_api;
 mod linked_tex_api;
 mod native_api;
 mod phrase_api;
+mod round_abi;
 pub mod round_api;
 mod spend_api;
 mod transparent_operation_api;
@@ -40,6 +41,12 @@ pub use native_api::{
     seal_native_render_response, seal_native_status,
 };
 pub use phrase_api::{SealPhraseBeginResult, seal_phrase_reveal_begin, seal_vault_reveal_phrase};
+pub use round_abi::{
+    SealRoundBeginResult, SealRoundHiddenResult, SealRoundReviewResult, SealRoundScanResult,
+    SealRoundScanStatusResult, seal_round_acknowledge_hidden, seal_round_camera_stopped,
+    seal_round_cancel_intake, seal_round_conceal_request, seal_round_scan_frame,
+    seal_round_scan_status, seal_round_terminal_cancel, seal_vault_round_review,
+};
 pub use spend_api::{
     SealSpendBinding, SealSpendPhaseResult, SealSpendReviewResult, SealSpendScanResult,
     seal_spend_abort, seal_spend_begin, seal_spend_camera_stopped, seal_spend_phase,
@@ -93,7 +100,7 @@ use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, Zeroizing};
 
 const MAX_INPUT_BYTES: usize = 256 * 1024;
-const MAX_OUTPUT_BYTES: usize = 256 * 1024;
+pub(crate) const MAX_OUTPUT_BYTES: usize = 256 * 1024;
 const HANDLE_BYTES: usize = 32;
 const SESSION_TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -1054,7 +1061,7 @@ pub struct SealMobileBuffer {
 }
 
 impl SealMobileBuffer {
-    const fn empty() -> Self {
+    pub(crate) const fn empty() -> Self {
         Self {
             data: ptr::null_mut(),
             len: 0,
@@ -1062,7 +1069,7 @@ impl SealMobileBuffer {
     }
 }
 
-fn into_buffer(bytes: Vec<u8>) -> SealMobileBuffer {
+pub(crate) fn into_buffer(bytes: Vec<u8>) -> SealMobileBuffer {
     if bytes.is_empty() || bytes.len() > MAX_OUTPUT_BYTES {
         return SealMobileBuffer::empty();
     }
@@ -2476,6 +2483,14 @@ mod tests {
             "seal_viewing_install_cancel(",
             "seal_viewing_invalidate(",
             "seal_viewing_status(",
+            "seal_round_scan_frame(",
+            "seal_round_scan_status(",
+            "seal_round_camera_stopped(",
+            "seal_round_acknowledge_hidden(",
+            "seal_round_cancel_intake(",
+            "seal_vault_round_review(",
+            "seal_round_conceal_request(",
+            "seal_round_terminal_cancel(",
         ] {
             assert!(header.contains(symbol));
         }
@@ -2500,6 +2515,9 @@ mod tests {
             "seal_vault_export_pairing_context(",
             concat!("seal_vault_export_transparent_", "operation_account"),
             concat!("seal_vault_render_transparent_", "operation_account"),
+            "seal_round_scan_begin(",
+            "seal_round_approve(",
+            "seal_round_finish(",
         ] {
             assert!(!header.to_ascii_lowercase().contains(forbidden));
         }
