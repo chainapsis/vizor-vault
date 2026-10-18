@@ -9,17 +9,17 @@
 //! signatures, or authorize signing. In particular, a later-round prefix digest
 //! is only a comparison value for already-owned native state.
 
-use std::collections::HashSet;
+use std::{collections::HashSet, time::Duration};
 
 use minicbor::{Decoder, Encoder, data::Type};
 use sha2::{Digest as _, Sha256};
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
-    AccountCommitment, ActionSignature, Error, MAX_ACTION_SIGNATURES, MAX_ENVELOPE_BYTES,
-    MAX_PCZT_BYTES, NetworkId, PROTOCOL_VERSION, PoolId, RequestDigest, RequestId, ReviewHash,
-    SigningRequest, SigningResponse, decode_internal_signing_request,
-    encode_internal_signing_request, encode_signing_response,
+    AccountCommitment, ActionSignature, BoundedReceiveStatus, BoundedUrReassembler, Error,
+    MAX_ACTION_SIGNATURES, MAX_ENVELOPE_BYTES, MAX_PCZT_BYTES, NetworkId, PROTOCOL_VERSION, PoolId,
+    RequestDigest, RequestId, ReviewHash, SigningRequest, SigningResponse,
+    decode_internal_signing_request, encode_internal_signing_request, encode_signing_response,
     logical_manifest::{LogicalManifestDigest, LogicalOperationId, LogicalSigningManifest},
     read_fixed,
     sensitive::{CountingWriter, SensitiveWriter},
@@ -32,6 +32,80 @@ pub const UNIFIED_SIGNING_ROUND_RESPONSE_KIND: u8 = 3;
 const ROUND_REQUEST_DOMAIN: &[u8] = b"zcash-offline-signer/unified-spend-round/request/v1\0";
 const REQUEST_CHILD_MIN_ENCODED_BYTES: usize = 112;
 const RESPONSE_CHILD_MIN_ENCODED_BYTES: usize = 212;
+
+/// Bounded transport progress for one closed-codec signing-round request.
+#[derive(Debug, PartialEq, Eq)]
+pub enum SigningRoundRequestReceiveStatus {
+    Pending {
+        unique_fragments: usize,
+        expected_fragments: u32,
+    },
+    Duplicate {
+        unique_fragments: usize,
+        expected_fragments: u32,
+    },
+    Complete(Box<SigningRoundRequest>),
+}
+
+/// Reassembles only closed-codec [`SigningRoundRequest`] values.
+///
+/// This shares the global transport's byte, fragment, attempt, duplicate and
+/// timeout limits without admitting the eleven-field envelope to
+/// [`crate::Message`]. Any error clears the pending session.
+pub struct SigningRoundRequestReassembler {
+    inner: BoundedUrReassembler,
+}
+
+impl Default for SigningRoundRequestReassembler {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SigningRoundRequestReassembler {
+    pub fn new() -> Self {
+        Self {
+            inner: BoundedUrReassembler::new(),
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.inner.reset();
+    }
+
+    /// Cancels the pending session and discards all accumulated state.
+    pub fn cancel(&mut self) {
+        self.reset();
+    }
+
+    pub fn receive(
+        &mut self,
+        fragment: &str,
+        now: Duration,
+    ) -> Result<SigningRoundRequestReceiveStatus, Error> {
+        self.inner
+            .receive(fragment, now, SigningRoundRequest::decode)
+            .map(|status| match status {
+                BoundedReceiveStatus::Incomplete {
+                    unique_fragments,
+                    expected_fragments,
+                } => SigningRoundRequestReceiveStatus::Pending {
+                    unique_fragments,
+                    expected_fragments,
+                },
+                BoundedReceiveStatus::Duplicate {
+                    unique_fragments,
+                    expected_fragments,
+                } => SigningRoundRequestReceiveStatus::Duplicate {
+                    unique_fragments,
+                    expected_fragments,
+                },
+                BoundedReceiveStatus::Complete(request) => {
+                    SigningRoundRequestReceiveStatus::Complete(Box::new(request))
+                }
+            })
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SigningRoundDigest([u8; 32]);

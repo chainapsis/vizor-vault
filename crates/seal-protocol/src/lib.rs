@@ -1731,6 +1731,10 @@ pub enum ReceiveStatus {
 }
 
 pub struct UrReassembler {
+    inner: BoundedUrReassembler,
+}
+
+struct BoundedUrReassembler {
     decoder: ur::Decoder,
     started_at: Option<Duration>,
     metadata: Option<SessionMetadata>,
@@ -1738,6 +1742,18 @@ pub struct UrReassembler {
     cumulative_bytes: usize,
     seen: HashSet<[u8; 32]>,
     simple_parts: HashMap<u32, [u8; 32]>,
+}
+
+enum BoundedReceiveStatus<T> {
+    Incomplete {
+        unique_fragments: usize,
+        expected_fragments: u32,
+    },
+    Duplicate {
+        unique_fragments: usize,
+        expected_fragments: u32,
+    },
+    Complete(T),
 }
 
 impl Default for UrReassembler {
@@ -1749,6 +1765,45 @@ impl Default for UrReassembler {
 impl UrReassembler {
     pub fn new() -> Self {
         Self {
+            inner: BoundedUrReassembler::new(),
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.inner.reset();
+    }
+
+    /// Cancels the one pending session and discards all accumulated state.
+    pub fn cancel(&mut self) {
+        self.reset();
+    }
+
+    pub fn receive(&mut self, fragment: &str, now: Duration) -> Result<ReceiveStatus, Error> {
+        self.inner
+            .receive(fragment, now, Message::decode)
+            .map(|status| match status {
+                BoundedReceiveStatus::Incomplete {
+                    unique_fragments,
+                    expected_fragments,
+                } => ReceiveStatus::Incomplete {
+                    unique_fragments,
+                    expected_fragments,
+                },
+                BoundedReceiveStatus::Duplicate {
+                    unique_fragments,
+                    expected_fragments,
+                } => ReceiveStatus::Duplicate {
+                    unique_fragments,
+                    expected_fragments,
+                },
+                BoundedReceiveStatus::Complete(message) => ReceiveStatus::Complete(message),
+            })
+    }
+}
+
+impl BoundedUrReassembler {
+    fn new() -> Self {
+        Self {
             decoder: ur::Decoder::default(),
             started_at: None,
             metadata: None,
@@ -1759,24 +1814,29 @@ impl UrReassembler {
         }
     }
 
-    pub fn reset(&mut self) {
+    fn reset(&mut self) {
         *self = Self::new();
     }
 
-    /// Cancels the one pending session and discards all accumulated state.
-    pub fn cancel(&mut self) {
-        self.reset();
-    }
-
-    pub fn receive(&mut self, fragment: &str, now: Duration) -> Result<ReceiveStatus, Error> {
-        let result = self.receive_inner(fragment, now);
+    fn receive<T>(
+        &mut self,
+        fragment: &str,
+        now: Duration,
+        decode: impl FnOnce(&[u8]) -> Result<T, Error>,
+    ) -> Result<BoundedReceiveStatus<T>, Error> {
+        let result = self.receive_inner(fragment, now, decode);
         if result.is_err() {
             self.reset();
         }
         result
     }
 
-    fn receive_inner(&mut self, fragment: &str, now: Duration) -> Result<ReceiveStatus, Error> {
+    fn receive_inner<T>(
+        &mut self,
+        fragment: &str,
+        now: Duration,
+        decode: impl FnOnce(&[u8]) -> Result<T, Error>,
+    ) -> Result<BoundedReceiveStatus<T>, Error> {
         match self.started_at {
             Some(start) if now < start => return Err(Error::ClockWentBackwards),
             Some(start) if now - start >= SESSION_TIMEOUT => {
@@ -1807,9 +1867,9 @@ impl UrReassembler {
             if self.metadata.is_some() || !self.seen.is_empty() {
                 return Err(Error::MixedSession);
             }
-            let message = decode_ur_bytes_payload(&bytes)?;
+            let message = decode_ur_bytes_payload(&bytes, decode)?;
             self.reset();
-            return Ok(ReceiveStatus::Complete(message));
+            return Ok(BoundedReceiveStatus::Complete(message));
         }
         let metadata = parsed.metadata.ok_or(Error::InvalidUrFraming)?;
         if let Some(current) = self.metadata {
@@ -1822,7 +1882,7 @@ impl UrReassembler {
 
         let fragment_hash: [u8; 32] = Sha256::digest(fragment.as_bytes()).into();
         if self.seen.contains(&fragment_hash) {
-            return Ok(ReceiveStatus::Duplicate {
+            return Ok(BoundedReceiveStatus::Duplicate {
                 unique_fragments: self.seen.len(),
                 expected_fragments: metadata.sequence_count,
             });
@@ -1852,11 +1912,11 @@ impl UrReassembler {
                 .message()
                 .map_err(|_| Error::InvalidUrFraming)?
                 .ok_or(Error::InvalidUrFraming)?;
-            let result = decode_ur_bytes_payload(&bytes);
+            let result = decode_ur_bytes_payload(&bytes, decode);
             self.reset();
-            return result.map(ReceiveStatus::Complete);
+            return result.map(BoundedReceiveStatus::Complete);
         }
-        Ok(ReceiveStatus::Incomplete {
+        Ok(BoundedReceiveStatus::Incomplete {
             unique_fragments: self.seen.len(),
             expected_fragments: metadata.sequence_count,
         })
@@ -1991,7 +2051,10 @@ fn encode_ur_bytes_payload(envelope: &[u8]) -> Result<Vec<u8>, Error> {
     Ok(bytes)
 }
 
-fn decode_ur_bytes_payload(bytes: &[u8]) -> Result<Message, Error> {
+fn decode_ur_bytes_payload<T>(
+    bytes: &[u8],
+    decode: impl FnOnce(&[u8]) -> Result<T, Error>,
+) -> Result<T, Error> {
     if bytes.len() > MAX_UR_PAYLOAD_BYTES {
         return Err(Error::EnvelopeTooLarge(bytes.len()));
     }
@@ -2006,7 +2069,7 @@ fn decode_ur_bytes_payload(bytes: &[u8]) -> Result<Message, Error> {
     if encode_ur_bytes_payload(envelope)?.as_slice() != bytes {
         return Err(Error::NonCanonicalCbor);
     }
-    Message::decode(envelope)
+    decode(envelope)
 }
 
 fn parse_canonical_u32(value: &str) -> Result<u32, Error> {
@@ -2111,7 +2174,7 @@ mod boundary_tests {
         for value in 0..count {
             let mut digest = [0_u8; 32];
             digest[..8].copy_from_slice(&(value as u64).to_be_bytes());
-            reassembler.seen.insert(digest);
+            reassembler.inner.seen.insert(digest);
         }
     }
 
@@ -2131,6 +2194,6 @@ mod boundary_tests {
             reassembler.receive(&fragments[1], Duration::from_secs(1)),
             Err(Error::UniqueFragmentLimit)
         );
-        assert!(reassembler.seen.is_empty());
+        assert!(reassembler.inner.seen.is_empty());
     }
 }
