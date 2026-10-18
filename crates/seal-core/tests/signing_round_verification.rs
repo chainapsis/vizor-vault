@@ -180,6 +180,75 @@ fn captured_rounds_verify_with_default_features() {
 }
 
 #[test]
+fn captured_member_review_hashes_match_bound_response_children() {
+    verify_inventory();
+    for case_name in CASES {
+        let case = fixture_root().join(case_name);
+        let account_pairing = pairing(&case);
+        let context = TransparentOperationContext::from_pairing(&account_pairing).unwrap();
+        let policy = SpendPolicyV2::provisional(account_pairing.base_account.network);
+        let limits = limits(&case);
+        let metadata: Value = serde_json::from_slice(&read(case.join("case.json"))).unwrap();
+        let round_count = metadata["roundCount"].as_u64().unwrap() as usize;
+        let mut prior: Option<Arc<CustodyFreeVerifiedPrefix>> = None;
+
+        for round in 0..round_count {
+            let request = SigningRoundRequest::decode(&read(
+                case.join(format!("rounds/{round:03}-request.cbor")),
+            ))
+            .unwrap();
+            let response_bytes = read(case.join(format!("rounds/{round:03}-response.cbor")));
+            let response = SigningRoundResponse::decode(&response_bytes).unwrap();
+            let prepared = match prior.as_ref() {
+                None => prepare_round_zero(&context, policy, request.clone(), limits).unwrap(),
+                Some(prior) => prepare_round_continuation(
+                    &context,
+                    policy,
+                    request.clone(),
+                    Arc::clone(prior),
+                    limits,
+                )
+                .unwrap(),
+            };
+            let actual = prepared.member_review_hashes().collect::<Vec<_>>();
+            let expected = response
+                .children()
+                .iter()
+                .map(|child| (child.global_ordinal(), child.response().review_hash))
+                .collect::<Vec<_>>();
+            assert_eq!(actual, expected, "{case_name} round {round}");
+
+            let mut changed_items = clone_response_items(&response);
+            let mut changed_hash = *changed_items[0].response.review_hash.as_bytes();
+            changed_hash[0] ^= 1;
+            changed_items[0].response_mut().review_hash = ReviewHash::new(changed_hash);
+            let changed_child = SigningRoundResponse::new(
+                &request,
+                ReviewHash::new(*prepared.review().binding().as_bytes()),
+                AcceptedPrefixDigest::new(prepared.projected_prefix_digest()),
+                into_items(changed_items),
+            )
+            .unwrap()
+            .encode()
+            .unwrap();
+            assert!(matches!(
+                prepared.verify_response(&changed_child),
+                Err(SigningRoundVerificationError::Binding)
+            ));
+
+            let prepared = match prior.take() {
+                None => prepare_round_zero(&context, policy, request, limits).unwrap(),
+                Some(prior) => {
+                    prepare_round_continuation(&context, policy, request, prior, limits).unwrap()
+                }
+            };
+            let verified = prepared.verify_response(&response_bytes).unwrap();
+            prior = Some(Arc::new(verified.into_parts().1));
+        }
+    }
+}
+
+#[test]
 fn captured_continuations_preserve_manifest_graph_and_prefix() {
     for case in CASES.into_iter().filter(|case| case.contains("two-round")) {
         let result = verify_case(case);

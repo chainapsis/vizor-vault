@@ -249,6 +249,16 @@ impl PreparedCustodyFreeRound {
     ) -> impl ExactSizeIterator<Item = (u32, &crate::spend_v2::SpendReviewV2)> {
         self.state.member_reviews()
     }
+    /// Returns the already-validated member review hashes in canonical member
+    /// order. These request-bound facts carry no signing or publication
+    /// authority.
+    pub fn member_review_hashes(&self) -> impl ExactSizeIterator<Item = (u32, ReviewHash)> + '_ {
+        self.state
+            .members
+            .iter()
+            .zip(self.state.request.children())
+            .map(|(member, child)| (child.global_ordinal(), *member.review_hash()))
+    }
     pub fn response_projection(
         &self,
         fragment_data_bytes: usize,
