@@ -35,5 +35,22 @@ class MobilePrivilegeTests(unittest.TestCase):
             POLICY.validate_mobile_privileges(metadata, {"seal-mobile", "seal-core"})
 
 
+class Bip39FeatureTests(unittest.TestCase):
+    def test_native_passphrase_normalization_requires_the_exact_pinned_features(self):
+        POLICY.validate_bip39_features({"alloc", "unicode-normalization", "zeroize"})
+
+    def test_missing_zeroization_or_normalization_is_rejected(self):
+        for removed in ("alloc", "unicode-normalization", "zeroize"):
+            with self.subTest(removed=removed), self.assertRaises(AssertionError):
+                POLICY.validate_bip39_features(
+                    {"alloc", "unicode-normalization", "zeroize"} - {removed})
+
+    def test_unrequested_std_random_or_language_features_are_rejected(self):
+        for extra in ("std", "rand", "rand_core", "all-languages"):
+            with self.subTest(extra=extra), self.assertRaises(AssertionError):
+                POLICY.validate_bip39_features(
+                    {"alloc", "unicode-normalization", "zeroize", extra})
+
+
 if __name__ == "__main__":
     unittest.main()

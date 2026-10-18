@@ -21,6 +21,13 @@ def validate_mobile_privileges(metadata, reachable_packages):
     return consumers
 
 
+
+def validate_bip39_features(enabled):
+    # Native passphrase wallets use BIP39 NFKD normalization. The pinned crate's
+    # alloc feature enables unicode-normalization; zeroize remains mandatory.
+    assert enabled == {"alloc", "unicode-normalization", "zeroize"}, enabled
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--network", choices=("testnet", "mainnet"), default="testnet")
@@ -50,7 +57,7 @@ def main():
                 assert name == "seal-core", (target, name)
                 native_vault_seen = True
             if name == "bip39":
-                assert enabled == {"zeroize"}, (target, enabled)
+                validate_bip39_features(enabled)
             packages.add(name)
         assert native_vault_seen, target
         consumers = validate_mobile_privileges(metadata, packages)
