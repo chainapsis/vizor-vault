@@ -3295,82 +3295,97 @@ class RecoveryInstrumentation : Instrumentation() {
                 else -> error("Unknown schema-2 output role")
             }
         }
+        check(payments.sumOf { it.getLong("amount_zat") } == review.getLong("external_payment_zat"))
+        check(
+            payments.filter { it.getString("role") == "external_payment" }
+                .sumOf { it.getLong("amount_zat") } + review.getLong("fee_zat") ==
+                review.getLong("external_debit_zat"),
+        )
+        val requiredInputs = review.getJSONArray("inputs").let { inputs ->
+            (0 until inputs.length()).map { inputs.getJSONObject(it) }.filter {
+                it.getString("authorization") == "required"
+            }
+        }
+        val selectedInputZat = requiredInputs.sumOf { it.getLong("value_zat") }
+        val balances = review.getJSONArray("pool_balances")
+        val sourcePools = (0 until balances.length()).map { balances.getJSONObject(it) }
+            .filter { it.getLong("input_zat") != 0L }
+            .joinToString(", ") { poolLabel(it.getString("pool")) }
+        check(sourcePools.isNotEmpty())
+        revealFlutter(
+            "From Account 0, selected input ${formatZat(selectedInputZat)} ZEC, input pool $sourcePools",
+        )
         if (immediateMigration) {
             check(payments.isEmpty() && internal.size == 1)
             val target = internal.single()
             check(target.getString("pool") == "ironwood" && target.getLong("amount_zat") > 0)
             check(review.getLong("external_payment_zat") == 0L)
             check(review.getLong("external_debit_zat") == review.getLong("fee_zat"))
-            revealFlutter("Amount")
-            revealFlutter("${formatZat(target.getLong("amount_zat"))} ZEC")
-            revealFlutter("Fees")
-            revealFlutter("${formatZat(review.getLong("fee_zat"))} ZEC")
-        } else if (payments.isEmpty()) {
-            revealFlutter("Within this account")
-            revealFlutter("No payment leaves this account.")
-            revealFlutter("Tx fee")
-            revealFlutter("${formatZat(review.getLong("fee_zat"))} ZEC")
+            revealFlutter("Migration output, ${formatZat(target.getLong("amount_zat"))} ZEC")
+            revealFlutter("Stays in Account 0 · verified by this phone")
+            revealFlutter("Change output, Ironwood")
+            revealFlutter("Full address, ${target.getString("address")}")
+            check(target.getString("memo_kind") == "empty")
+            verifyNativeCorpusMemo(
+                "Migration output, ${formatZat(target.getLong("amount_zat"))} ZEC",
+                target,
+            )
         } else {
-            if (payments.size > 1) {
-                revealFlutter("Amount")
-                revealFlutter("${formatZat(review.getLong("external_payment_zat"))} ZEC")
-                revealFlutter("Tx fee")
-                revealFlutter("${formatZat(review.getLong("fee_zat"))} ZEC")
-            }
+            check(payments.isNotEmpty())
             payments.forEachIndexed { index, payment ->
-                if (payments.size > 1) revealFlutter("Recipient ${index + 1} of ${payments.size}")
-                revealFlutter("${formatZat(payment.getLong("amount_zat"))} ZEC")
+                val title = if (payments.size == 1) "To recipient" else {
+                    "Recipient ${index + 1} of ${payments.size}"
+                }
+                revealFlutter("$title, ${formatZat(payment.getLong("amount_zat"))} ZEC")
                 if (payment.getString("role") == "owned_external_payment") {
                     revealFlutter("This address belongs to Account 0")
                 }
-                revealFlutter(payment.getString("address"))
-                revealFlutter("Output pool · ${poolLabel(payment.getString("pool"))}")
-            }
-            if (payments.size == 1) {
-                revealFlutter("Tx fee")
-                revealFlutter("${formatZat(review.getLong("fee_zat"))} ZEC")
+                revealFlutter("Recipient output, ${poolLabel(payment.getString("pool"))}")
+                revealFlutter("Full address, ${payment.getString("address")}")
+                check(payment.getString("memo_kind") == "empty")
+                verifyNativeCorpusMemo(
+                    "$title, ${formatZat(payment.getLong("amount_zat"))} ZEC",
+                    payment,
+                )
             }
         }
 
-        if (internal.isEmpty()) {
+        revealFlutter("Network fee, ${formatZat(review.getLong("fee_zat"))} ZEC")
+        if (internal.isEmpty() && !immediateMigration) {
             revealFlutter("No change returned")
-        } else {
+        } else if (!immediateMigration) {
             internal.forEachIndexed { index, output ->
-                val label = if (internal.size > 1) {
-                    "Change ${index + 1} of ${internal.size}"
+                val label = if (internal.size == 1) {
+                    "Change retained"
                 } else {
-                    "Change"
+                    "Change retained ${index + 1} of ${internal.size}"
                 }
-                if (!immediateMigration) {
-                    revealFlutter(label)
-                    revealFlutter("${formatZat(output.getLong("amount_zat"))} ZEC")
-                }
-                val ownership = if (payments.isEmpty()) {
-                    "Belongs to Account 0 · verified by this phone"
-                } else {
-                    "Back to Account 0 · verified by this phone"
-                }
-                revealFlutter(ownership)
-                revealFlutter(poolLabel(output.getString("pool")))
-                clickFlutterBelow("Full address", if (immediateMigration) ownership else label)
-                revealFlutter(output.getString("address"))
+                revealFlutter("$label, ${formatZat(output.getLong("amount_zat"))} ZEC")
+                revealFlutter("Back to Account 0 · verified by this phone")
+                revealFlutter("Change output, ${poolLabel(output.getString("pool"))}")
+                revealFlutter("Full address, ${output.getString("address")}")
+                check(output.getString("memo_kind") == "empty")
+                verifyNativeCorpusMemo(
+                    "$label, ${formatZat(output.getLong("amount_zat"))} ZEC",
+                    output,
+                )
             }
         }
-        revealFlutter("Total leaving Account 0")
-        revealFlutter("${formatZat(review.getLong("external_debit_zat"))} ZEC")
+        revealFlutter(
+            "Total leaving Account 0\n${formatZat(review.getLong("external_debit_zat"))} ZEC",
+        )
         revealFlutter("Signing with")
         revealFlutter("Account 0 · Zcash ${review.getString("network")}")
+        check(flutterNode("Expires at block")?.isVisibleToUser != true)
+        revealFlutter("Details for support")
+        clickFlutter("Details for support")
         revealFlutter("Expires at block")
         revealFlutter(review.getLong("expiry_height").toString())
         if (immediateMigration) {
             clickFlutter("How this is funded")
-            val requiredInputs = review.getJSONArray("inputs").let { inputs ->
-                (0 until inputs.length()).count {
-                    inputs.getJSONObject(it).getString("authorization") == "required"
-                }
-            }
-            revealFlutter("$requiredInputs ${if (requiredInputs == 1) "input" else "inputs"}")
-            val balances = review.getJSONArray("pool_balances")
+            revealFlutter(
+                "${requiredInputs.size} ${if (requiredInputs.size == 1) "input" else "inputs"}",
+            )
             repeat(balances.length()) { index ->
                 val balance = balances.getJSONObject(index)
                 if (balance.getLong("input_zat") != 0L || balance.getLong("output_zat") != 0L) {
@@ -3382,6 +3397,12 @@ class RecoveryInstrumentation : Instrumentation() {
                 }
             }
         }
+        clickFlutter("Details for support")
+        check(flutterNode("Expires at block")?.isVisibleToUser != true)
+        scrollFlutterToTop()
+        revealFlutter(
+            "From Account 0, selected input ${formatZat(selectedInputZat)} ZEC, input pool $sourcePools",
+        )
 
         return JSONObject()
             .put("expectedReviewSha256", sha256(expectedBytes))
@@ -3394,6 +3415,65 @@ class RecoveryInstrumentation : Instrumentation() {
             }.map { it.getString("address") }))
             .put("internalAddresses", org.json.JSONArray(internal.map { it.getString("address") }))
             .put("noChangeReturned", internal.isEmpty())
+    }
+
+    private fun verifyNativeCorpusMemo(summary: String, output: JSONObject) {
+        check(output.getString("memo_kind") == "empty")
+        val memoHex = output.getString("memo_hex")
+        check(memoHex.length == 1024 && memoHex.matches(Regex("[0-9a-f]+")))
+        revealFlutter(summary)
+        repeat(16) {
+            val root = uiAutomation.rootInActiveWindow ?: error("Missing Flutter accessibility root")
+            val labels = mutableListOf<Pair<String, android.graphics.Rect>>()
+            val disclosures = mutableListOf<Pair<android.graphics.Rect, AccessibilityNodeInfo>>()
+            fun inspect(node: AccessibilityNodeInfo) {
+                val nodeLabel = node.text?.toString() ?: node.contentDescription?.toString()
+                val bounds = android.graphics.Rect().also(node::getBoundsInScreen)
+                if (node.isVisibleToUser && !bounds.isEmpty && nodeLabel != null) {
+                    for (label in listOf(summary, "Message", "Empty memo")) {
+                        if (nodeLabel.lineSequence().any { it == label }) labels.add(label to bounds)
+                    }
+                    if (nodeLabel.lineSequence().any { it == "Inspect memo bytes" }) {
+                        var target: AccessibilityNodeInfo? = node
+                        while (target != null && !(target.isVisibleToUser && target.isEnabled && target.isClickable)) {
+                            target = target.parent
+                        }
+                        target?.let {
+                            val targetBounds = android.graphics.Rect().also(it::getBoundsInScreen)
+                            disclosures.add(targetBounds to it)
+                        }
+                    }
+                }
+                repeat(node.childCount) { node.getChild(it)?.let(::inspect) }
+            }
+            inspect(root)
+            val summaryBounds = labels.firstOrNull { it.first == summary }?.second
+            val disclosure = disclosures
+                .filter { summaryBounds == null || it.first.centerY() >= summaryBounds.centerY() }
+                .minByOrNull { it.first.centerY() }
+            if (disclosure != null) {
+                for (label in listOf("Message", "Empty memo")) {
+                    check(labels.any { it.first == label && it.second.centerY() <= disclosure.first.centerY() }) {
+                        "Missing exact $label fact for $summary"
+                    }
+                }
+                val rawLabel = "Raw memo bytes, $memoHex"
+                check(flutterNode(rawLabel) == null) {
+                    "A prior memo disclosure remained open before $summary"
+                }
+                check(disclosure.second.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+                Thread.sleep(150)
+                check(flutterNode(rawLabel) != null) { "Missing exact raw memo bytes for $summary" }
+                check(disclosure.second.refresh())
+                check(disclosure.second.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+                Thread.sleep(150)
+                check(flutterNode(rawLabel) == null) { "Memo disclosure did not close for $summary" }
+                return
+            }
+            swipeFlutter(forward = true)
+            Thread.sleep(150)
+        }
+        error("Missing exact memo disclosure for $summary")
     }
 
     private fun nativeImmediateTargetAmount(reviewPacket: ByteArray): Long {

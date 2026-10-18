@@ -98,25 +98,47 @@ final class AppFlowUITests: XCTestCase {
     let amountZat: Int64
     let pool: String
     let role: String
+    let memoHex: String
     let memoKind: String
     enum CodingKeys: String, CodingKey {
       case address, pool, role
-      case amountZat = "amount_zat", memoKind = "memo_kind"
+      case amountZat = "amount_zat", memoHex = "memo_hex", memoKind = "memo_kind"
     }
   }
   private struct NativeCorpusReview: Decodable {
+    struct Input: Decodable {
+      let pool: String
+      let valueZat: Int64
+      let authorization: String
+      enum CodingKeys: String, CodingKey {
+        case pool, authorization
+        case valueZat = "value_zat"
+      }
+    }
+    struct PoolBalance: Decodable {
+      let pool: String
+      let inputZat: Int64
+      let outputZat: Int64
+      enum CodingKeys: String, CodingKey {
+        case pool
+        case inputZat = "input_zat", outputZat = "output_zat"
+      }
+    }
     let network: String
     let schemaVersion: Int
     let externalPaymentZat: Int64
     let externalDebitZat: Int64
     let feeZat: Int64
     let expiryHeight: Int
+    let inputs: [Input]
     let outputs: [NativeCorpusOutput]
+    let poolBalances: [PoolBalance]
     enum CodingKeys: String, CodingKey {
-      case network, outputs
+      case network, inputs, outputs
       case schemaVersion = "schema_version", externalPaymentZat = "external_payment_zat"
       case externalDebitZat = "external_debit_zat", feeZat = "fee_zat"
       case expiryHeight = "expiry_height"
+      case poolBalances = "pool_balances"
     }
   }
   private struct NativeCorpusCase: Decodable {
@@ -1836,43 +1858,59 @@ final class AppFlowUITests: XCTestCase {
     }
     let payments = review.outputs.filter { $0.role != "owned_internal" }
     let internalOutputs = review.outputs.filter { $0.role == "owned_internal" }
-    if payments.isEmpty {
-      reveal("Within this account")
-      reveal("No payment leaves this account.")
+    XCTAssertEqual(payments.reduce(Int64(0)) { $0 + $1.amountZat }, review.externalPaymentZat)
+    XCTAssertEqual(
+      payments.filter { $0.role == "external_payment" }.reduce(review.feeZat) { $0 + $1.amountZat },
+      review.externalDebitZat)
+    verifyNativeCorpusSource(review)
+    guard !payments.isEmpty else {
+      XCTFail("Ordinary native corpus review must contain a recipient")
+      return
     }
-    for payment in payments {
-      reveal(corpusZec(payment.amountZat))
-      reveal(payment.address)
+    for (index, payment) in payments.enumerated() {
+      let title = payments.count == 1
+        ? "To recipient"
+        : "Recipient \(index + 1) of \(payments.count)"
+      reveal("\(title), \(corpusZec(payment.amountZat))")
+      reveal("Recipient output, \(payment.pool.capitalized)")
+      reveal("Full address, \(payment.address)")
       let exact = app.descendants(matching: .any)
-        .matching(NSPredicate(format: "label == %@", payment.address)).allElementsBoundByIndex
+        .matching(NSPredicate(format: "label == %@", "Full address, \(payment.address)"))
+        .allElementsBoundByIndex
         .filter { $0.isHittable && !$0.frame.isEmpty }
       XCTAssertEqual(exact.count, 1, "Missing exact corpus recipient address")
-      reveal("Output pool · \(payment.pool.capitalized)")
       if payment.role == "owned_external_payment" { reveal("This address belongs to Account 0") }
-      reveal("Message")
-      reveal("None")
+      XCTAssertEqual(payment.memoKind, "empty")
+      verifyNativeCorpusMemo(summary: "\(title), \(corpusZec(payment.amountZat))", output: payment)
     }
-    reveal("Tx fee")
-    reveal(corpusZec(review.feeZat))
+    reveal("Network fee, \(corpusZec(review.feeZat))")
     if internalOutputs.isEmpty { reveal("No change returned") }
     for (index, output) in internalOutputs.enumerated() {
       let heading = internalOutputs.count == 1
-        ? "Change"
-        : "Change \(index + 1) of \(internalOutputs.count)"
-      verifyNativeProducerInternalOutput(heading: heading, pool: output.pool.capitalized,
-        amount: corpusZec(output.amountZat), address: output.address,
-        hasPayments: !payments.isEmpty)
+        ? "Change retained"
+        : "Change retained \(index + 1) of \(internalOutputs.count)"
+      reveal("\(heading), \(corpusZec(output.amountZat))")
+      reveal("Back to Account 0 · verified by this phone")
+      reveal("Change output, \(output.pool.capitalized)")
+      reveal("Full address, \(output.address)")
+      XCTAssertEqual(output.memoKind, "empty")
+      verifyNativeCorpusMemo(summary: "\(heading), \(corpusZec(output.amountZat))", output: output)
     }
-    reveal("Total leaving Account 0")
-    reveal(corpusZec(review.externalDebitZat))
+    reveal("Total leaving Account 0\n\(corpusZec(review.externalDebitZat))")
     reveal("Signing with")
     reveal("Account 0 · Zcash \(expected.network)")
+    XCTAssertFalse(element("Expires at block").isHittable)
+    reveal("Details for support")
+    tap("Details for support")
     reveal("Expires at block")
     XCTAssertTrue(app.descendants(matching: .any)
       .matching(NSPredicate(format: "label == %@", "Expires at block")).firstMatch.isHittable)
     reveal(String(review.expiryHeight))
     XCTAssertTrue(app.descendants(matching: .any)
       .matching(NSPredicate(format: "label == %@", String(review.expiryHeight))).firstMatch.isHittable)
+    tap("Details for support")
+    XCTAssertFalse(element("Expires at block").isHittable)
+    _ = revealNativeProducerOutputForCapture(nativeCorpusSourceLabel(review))
     recordDesignScreen("native-producer-\(expected.profile)-review.png")
   }
 
@@ -1884,28 +1922,89 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertEqual(output.pool, "ironwood")
     XCTAssertEqual(review.externalPaymentZat, 0)
     XCTAssertEqual(review.externalDebitZat, review.feeZat)
-    reveal("Amount")
-    reveal(corpusZec(output.amountZat))
-    reveal("Fees")
-    reveal(corpusZec(review.feeZat))
-    reveal("Belongs to Account 0 · verified by this phone")
-    reveal("Ironwood")
-    reveal("Full address")
-    let fullAddress = app.buttons.matching(NSPredicate(format: "label == %@", "Full address")).firstMatch
-    XCTAssertTrue(fullAddress.isHittable)
-    fullAddress.tap()
-    reveal(output.address)
+    verifyNativeCorpusSource(review)
+    reveal("Migration output, \(corpusZec(output.amountZat))")
+    reveal("Stays in Account 0 · verified by this phone")
+    reveal("Change output, Ironwood")
+    reveal("Full address, \(output.address)")
     let exact = app.descendants(matching: .any)
-      .matching(NSPredicate(format: "label == %@", output.address)).allElementsBoundByIndex
+      .matching(NSPredicate(format: "label == %@", "Full address, \(output.address)"))
+      .allElementsBoundByIndex
       .filter { $0.isHittable && !$0.frame.isEmpty }
     XCTAssertEqual(exact.count, 1, "Missing exact Immediate owned Ironwood address")
-    reveal("Total leaving Account 0")
-    reveal(corpusZec(review.externalDebitZat))
+    XCTAssertEqual(output.memoKind, "empty")
+    verifyNativeCorpusMemo(summary: "Migration output, \(corpusZec(output.amountZat))", output: output)
+    reveal("Network fee, \(corpusZec(review.feeZat))")
+    reveal("Total leaving Account 0\n\(corpusZec(review.externalDebitZat))")
     reveal("Signing with")
     reveal("Account 0 · Zcash \(expected.network)")
+    XCTAssertFalse(element("Expires at block").isHittable)
+    reveal("Details for support")
+    tap("Details for support")
     reveal("Expires at block")
     reveal(String(review.expiryHeight))
+    tap("Details for support")
+    XCTAssertFalse(element("Expires at block").isHittable)
+    _ = revealNativeProducerOutputForCapture(nativeCorpusSourceLabel(review))
     recordDesignScreen("native-producer-\(expected.profile)-review.png")
+  }
+
+  private func nativeCorpusSourceLabel(_ review: NativeCorpusReview) -> String {
+    let selectedInput = review.inputs
+      .filter { $0.authorization == "required" }
+      .reduce(Int64(0)) { $0 + $1.valueZat }
+    let pools = review.poolBalances
+      .filter { $0.inputZat != 0 }
+      .map { $0.pool.capitalized }
+      .joined(separator: ", ")
+    XCTAssertFalse(pools.isEmpty)
+    return "From Account 0, selected input \(corpusZec(selectedInput)), input pool \(pools)"
+  }
+
+  private func verifyNativeCorpusSource(_ review: NativeCorpusReview) {
+    reveal(nativeCorpusSourceLabel(review))
+  }
+
+  private func verifyNativeCorpusMemo(summary: String, output: NativeCorpusOutput) {
+    XCTAssertEqual(output.memoKind, "empty")
+    XCTAssertEqual(output.memoHex.count, 1024)
+    XCTAssertNotNil(output.memoHex.range(of: "^[0-9a-f]{1024}$", options: .regularExpression))
+    guard revealNativeProducerOutputForCapture(summary) != nil else { return }
+    for _ in 0..<16 {
+      let summaryFrame = app.descendants(matching: .any)
+        .matching(NSPredicate(format: "label == %@", summary)).allElementsBoundByIndex
+        .first(where: { $0.isHittable && !$0.frame.isEmpty })?.frame
+      let candidates = app.descendants(matching: .any)
+        .matching(NSPredicate(format: "label == %@", "Inspect memo bytes"))
+        .allElementsBoundByIndex.filter {
+          $0.exists && $0.isHittable && !$0.frame.isEmpty &&
+            (summaryFrame == nil || $0.frame.minY >= summaryFrame!.maxY)
+        }.sorted { $0.frame.minY < $1.frame.minY }
+      if let disclosure = candidates.first {
+        for label in ["Message", "Empty memo"] {
+          let visible = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == %@", label)).allElementsBoundByIndex
+            .contains { $0.isHittable && !$0.frame.isEmpty && $0.frame.maxY <= disclosure.frame.maxY }
+          XCTAssertTrue(visible, "Missing exact \(label) fact for native corpus output: \(summary)")
+        }
+        let rawMemos = app.descendants(matching: .any)
+          .matching(NSPredicate(format: "label == %@", "Raw memo bytes, \(output.memoHex)"))
+        XCTAssertEqual(rawMemos.count, 0, "A prior memo disclosure remained open before \(summary)")
+        disclosure.tap()
+        for _ in 0..<20 where rawMemos.count != 1 {
+          RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        }
+        XCTAssertEqual(rawMemos.count, 1, "Missing exact raw memo bytes for \(summary)")
+        disclosure.tap()
+        for _ in 0..<20 where rawMemos.count != 0 {
+          RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        }
+        XCTAssertEqual(rawMemos.count, 0, "Memo disclosure did not close for \(summary)")
+        return
+      }
+      app.swipeUp(velocity: .slow)
+    }
+    XCTFail("Missing exact memo disclosure below native corpus output: \(summary)")
   }
 
   private func verifyNativeImmediateResponse(_ expected: NativeCorpusCase) {
