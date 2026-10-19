@@ -901,7 +901,7 @@ final class RecoveryTests: XCTestCase {
     wait(for: [done], timeout: 8)
   }
 
-  func testRestoreUIUsesSystemInputInlineCorrectionAndOneRestoreAction() throws {
+  func testRestoreUIUsesSecureSystemInputLocalCandidatesAndOneRestoreAction() throws {
     let shown = expectation(description: "native restore shown")
     let done = expectation(description: "native restore cancelled")
     var ui: NativeRecoveryTestUI?
@@ -916,6 +916,7 @@ final class RecoveryTests: XCTestCase {
     try onMain {
       let input = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui!.controller.view)
         .compactMap { $0 as? UITextField }.first)
+      XCTAssertTrue(input.isSecureTextEntry)
       XCTAssertEqual(input.autocorrectionType, .no)
       XCTAssertEqual(input.spellCheckingType, .no)
       let keyboardTop = ui!.controller.view.bounds.height * 0.55
@@ -927,8 +928,12 @@ final class RecoveryTests: XCTestCase {
       XCTAssertFalse(input.delegate?.textField?(input, shouldChangeCharactersIn: NSRange(location: 0, length: 0),
         replacementString: "ABANDON!") ?? true)
       XCTAssertTrue(input.text?.isEmpty == true)
-      XCTAssertFalse(input.delegate?.textField?(input, shouldChangeCharactersIn: NSRange(location: 0, length: 0),
-        replacementString: "abandon ") ?? true)
+      input.text = "aban"
+      input.sendActions(for: .editingChanged)
+      let candidate = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui!.controller.view)
+        .compactMap { $0 as? UIButton }
+        .first { $0.configuration?.title == "abandon" })
+      candidate.sendActions(for: .touchUpInside)
       XCTAssertTrue(input.text?.isEmpty == true)
       for _ in 0..<22 { try ui!.typeAndSubmit("abandon") }
       try ui!.typeAndSubmit("art")

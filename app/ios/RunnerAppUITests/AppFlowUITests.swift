@@ -3678,7 +3678,7 @@ final class AppFlowUITests: XCTestCase {
   }
 
   private func enterRecoveryWord(_ word: String) {
-    let input = app.textFields["Recovery word input"]
+    let input = app.secureTextFields["Recovery word input"]
     XCTAssertTrue(input.waitForExistence(timeout: 10))
     input.tap()
     input.typeText(word + "\n")

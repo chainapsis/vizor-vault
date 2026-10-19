@@ -38,6 +38,9 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 
+internal const val SECRET_INPUT_PRIVATE_IME_OPTIONS =
+    "com.android.inputmethod.latin.noMicrophoneKey,com.google.android.inputmethod.latin.noMicrophoneKey"
+
 /// A native modal mounted in the existing Activity. It creates no separate
 /// Activity or saved state, clipboard, and Flutter never receive the recovery
 /// words. Restore uses this overlay's hardened native EditText and system IME.
@@ -355,6 +358,7 @@ internal class AndroidRecoveryOverlay(
             setRawInputType(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or
                 InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
             imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_ACTION_NEXT
+            privateImeOptions = SECRET_INPUT_PRIVATE_IME_OPTIONS
             importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
             importantForContentCapture = IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
             isSaveEnabled = false

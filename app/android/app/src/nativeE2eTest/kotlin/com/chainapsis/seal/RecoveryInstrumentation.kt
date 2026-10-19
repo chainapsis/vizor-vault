@@ -2567,6 +2567,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 .single()
             val inputs = descendants(overlay).filterIsInstance<android.widget.EditText>().toList()
             check(inputs.map { it.hint.toString() } == listOf("Passphrase", "Confirm passphrase"))
+            checkPassphraseInputPrivacy(inputs)
             inputs[0].setText("Café")
             inputs[1].setText("Cafe\u0301")
         }
@@ -5403,6 +5404,7 @@ class RecoveryInstrumentation : Instrumentation() {
             val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidPassphraseOverlay>().single()
             val inputs = descendants(overlay).filterIsInstance<android.widget.EditText>().toList()
             check(inputs.map { it.hint.toString() } == listOf("Passphrase", "Confirm passphrase"))
+            checkPassphraseInputPrivacy(inputs)
             inputs[0].setText(publicPassphrase)
             inputs[1].setText(mismatch)
         }
@@ -6649,7 +6651,9 @@ class RecoveryInstrumentation : Instrumentation() {
             val overlay = descendants(activity.window.decorView)
                 .filterIsInstance<AndroidPassphraseOverlay>()
                 .single()
-            val first = descendants(overlay).filterIsInstance<android.widget.EditText>().first()
+            val inputs = descendants(overlay).filterIsInstance<android.widget.EditText>().toList()
+            checkPassphraseInputPrivacy(inputs)
+            val first = inputs.first()
             check(first.requestFocus())
             val input = activity.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
             check(input.showSoftInput(first, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT))
@@ -7259,8 +7263,14 @@ class RecoveryInstrumentation : Instrumentation() {
         mainNow {
             val input = descendants(activity.window.decorView).filterIsInstance<EditText>().single()
             check(input.isEnabled)
+            check(input.inputType and android.text.InputType.TYPE_MASK_CLASS ==
+                android.text.InputType.TYPE_CLASS_TEXT)
+            check(input.inputType and android.text.InputType.TYPE_MASK_VARIATION ==
+                android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD)
             check(input.inputType and android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0)
             check(input.imeOptions and android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0)
+            check(input.privateImeOptions ==
+                "com.android.inputmethod.latin.noMicrophoneKey,com.google.android.inputmethod.latin.noMicrophoneKey")
             check(input.importantForAutofill == View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS)
             check(input.importantForContentCapture == View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS)
             check(!input.isSaveEnabled)
@@ -7292,6 +7302,18 @@ class RecoveryInstrumentation : Instrumentation() {
                 Thread.sleep(50)
             }
             error("Recovery input must remain fully visible above the actual system keyboard: $geometry")
+        }
+    }
+
+    private fun checkPassphraseInputPrivacy(inputs: List<EditText>) {
+        check(inputs.size == 2)
+        inputs.forEach { input ->
+            check(input.inputType and android.text.InputType.TYPE_MASK_CLASS ==
+                android.text.InputType.TYPE_CLASS_TEXT)
+            check(input.inputType and android.text.InputType.TYPE_MASK_VARIATION ==
+                android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD)
+            check(input.privateImeOptions ==
+                "com.android.inputmethod.latin.noMicrophoneKey,com.google.android.inputmethod.latin.noMicrophoneKey")
         }
     }
 

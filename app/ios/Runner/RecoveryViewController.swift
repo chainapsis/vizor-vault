@@ -401,6 +401,7 @@ final class IOSRecoveryViewController: UIViewController {
     let input = IOSRecoveryTextField()
     input.borderStyle = .roundedRect
     input.placeholder = "Type the next recovery word"
+    input.isSecureTextEntry = true
     input.keyboardType = .asciiCapable
     input.autocapitalizationType = .none
     input.autocorrectionType = .no
@@ -729,7 +730,13 @@ final class IOSRecoveryViewController: UIViewController {
   }
 }
 
-private final class IOSRecoveryTextField: UITextField, UITextFieldDelegate {
+class IOSPrivateTextField: UITextField {
+  // UIKit delivers this callback after recognition. Dropping the result only
+  // prevents recognized text from being inserted; it does not stop recording.
+  override func insertDictationResult(_ dictationResult: [UIDictationPhrase]) {}
+}
+
+private final class IOSRecoveryTextField: IOSPrivateTextField, UITextFieldDelegate {
   var submitWord: (() -> Void)?
   override init(frame: CGRect) {
     super.init(frame: frame)

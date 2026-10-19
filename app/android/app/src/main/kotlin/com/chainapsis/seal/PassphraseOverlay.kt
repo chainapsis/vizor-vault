@@ -224,6 +224,7 @@ internal class AndroidPassphraseOverlay(
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD or
                 InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+            privateImeOptions = SECRET_INPUT_PRIVATE_IME_OPTIONS
             isSingleLine = true
             isSaveEnabled = false
             importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO
