@@ -344,12 +344,13 @@ final class NativeBridge {
     return IOSVaultInventory.observe()
   }
 
-  private var cameraAuthorized: Bool {
+  private var cameraAuthorizationStatus: AVAuthorizationStatus {
     #if DEBUG
-    if let testCameraAuthorized { return testCameraAuthorized() }
+    if let testCameraAuthorized { return testCameraAuthorized() ? .authorized : .denied }
     #endif
-    return AVCaptureDevice.authorizationStatus(for: .video) == .authorized
+    return AVCaptureDevice.authorizationStatus(for: .video)
   }
+  private var cameraAuthorized: Bool { cameraAuthorizationStatus == .authorized }
 
   func presentRecovery(mode: IOSRecoverySession.Mode, from presenter: UIViewController,
                        storageOwner suppliedOwner: IOSVaultStorageGate.Owner? = nil,
@@ -570,13 +571,16 @@ final class NativeBridge {
 
   var canRequestCameraPermission: Bool {
     precondition(Thread.isMainThread)
-    return lifecycleGate.ticketIfActive() != nil && !custodyUnavailable && !cameraAdmissions.hasOwner
+    guard lifecycleGate.ticketIfActive() != nil else { return false }
+    return cameraAuthorized || (!custodyUnavailable && !cameraAdmissions.hasOwner)
   }
 
   func requestCameraPermission(reply: @escaping (Bool) -> Void) {
     precondition(Thread.isMainThread)
-    guard canRequestCameraPermission else { reply(false); return }
-    let status = AVCaptureDevice.authorizationStatus(for: .video)
+    guard lifecycleGate.ticketIfActive() != nil else { reply(false); return }
+    let status = cameraAuthorizationStatus
+    if status == .authorized { reply(true); return }
+    guard !custodyUnavailable, !cameraAdmissions.hasOwner else { reply(false); return }
     do {
       try cameraPermission.request({ completed in
         switch status {

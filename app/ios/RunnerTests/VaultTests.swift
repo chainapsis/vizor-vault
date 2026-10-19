@@ -6356,6 +6356,41 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(sessions.resets, 0)
   }
 
+  func testGrantedCameraPermissionQueryDoesNotReserveCustodyAroundExistingOwner() {
+    let keychain = SyntheticVaultKeychain()
+    let sessions = FaultVaultSessions()
+    let admission = IOSRustAdmission()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: keychain, testExpectations: SyntheticVaultExpectations(),
+      admission: admission, sessions: sessions)
+    let bridge = NativeBridge(
+      testVault: coordinator, admission: admission,
+      testPresentationSafe: { true }, testCameraAuthorized: { true })
+    let messenger = NativeBridgeTestMessenger()
+    onMain { bridge.configure(messenger: messenger, presenter: { nil }); bridge.didBecomeActive() }
+    create(coordinator)
+
+    let arguments: [String: Any] = [
+      "version": 1, "id": String(repeating: "a", count: 64),
+    ]
+    XCTAssertNotNil(
+      (bridgeCall(messenger, "startVaultReviewScan", arguments) as? [String: Any])?["handle"])
+
+    var granted: Bool?
+    onMain {
+      XCTAssertTrue(bridge.canRequestCameraPermission)
+      bridge.requestCameraPermission { granted = $0 }
+    }
+    XCTAssertEqual(granted, true)
+
+    XCTAssertEqual(
+      (bridgeCall(messenger, "cancelVaultReviewScan", arguments) as? [String: Any])?["status"] as? String,
+      "revoked")
+    XCTAssertEqual(
+      (bridgeCall(messenger, "acknowledgeVaultReviewScanHidden", arguments) as? [String: Any])?["status"] as? String,
+      "closed")
+  }
+
   func testLinkedTexSharedSpendUsesFreshProtectedReviewAndSignThenExactResponseAck() {
     guard seal_signer_network() == 2 else { return }
     let keychain = SyntheticVaultKeychain()
