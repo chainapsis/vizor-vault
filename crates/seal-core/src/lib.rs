@@ -951,8 +951,9 @@ pub(crate) fn validate_global_fields(policy: Policy, pczt: &Pczt) -> Result<(), 
     {
         return Err(Error::ModifiableTransaction);
     }
-    // Opaque proprietary metadata is bounded by the structural preflight and
-    // ignored: it is never part of policy, ownership, balance, or review.
+    // Unrelated proprietary metadata is bounded by the structural preflight
+    // and ignored. Reserved Vault metadata is checked before map materialization
+    // and cannot enter this payment-only admission path.
     Ok(())
 }
 

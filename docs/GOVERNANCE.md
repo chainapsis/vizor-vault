@@ -32,12 +32,15 @@ validates public fields as well. Witness objects deliberately have no Debug
 implementation that would expose openings.
 
 The codec operates on the context value, not a previously parsed PCZT map.
-Production voting admission is not implemented by this module. The admission
-boundary must recognize reserved `vizor-vault:` keys in the bounded raw-PCZT
-structural pass, before map deserialization loses duplicate-key identity. It
-must reject duplicate reserved keys, wrong-map placement and unknown reserved
-keys, and bind exact context bytes to the retained request and review. A context
-marker alone grants no signing permission. Existing payment rules are unchanged.
+The existing bounded raw-PCZT structural pass recognizes reserved
+`vizor-vault:` keys before map deserialization loses duplicate-key identity.
+It rejects duplicate reserved keys, wrong-map placement, unknown reserved keys
+and malformed context values in both supported PCZT encodings. Unrelated
+bounded metadata retains its existing interpretation. The structural result
+classifies the purpose only; it does not establish ownership or permission to
+sign. Existing payment-only admission rejects a recognized governance context.
+The purpose-aware validator and typed review must bind exact context bytes to
+the retained request before production voting admission can be enabled.
 
 ## Deterministic local calculations
 

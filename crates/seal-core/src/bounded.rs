@@ -18,7 +18,30 @@ const MAX_COLLECTION_ITEMS: usize = 1024;
 // Allocation ceiling only. Each validator applies its own lower semantic action policy.
 const MAX_PREFLIGHT_ACTIONS: usize = 64;
 
+#[derive(Default)]
+struct PreflightState {
+    exceeded: Cell<bool>,
+    governance: Cell<bool>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PcztPurpose {
+    Payment,
+    Governance,
+}
+
 pub(crate) fn preflight(bytes: &[u8], max_bytes: usize) -> Result<(), Error> {
+    match inspect_purpose(bytes, max_bytes)? {
+        PcztPurpose::Payment => Ok(()),
+        // Existing callers have payment-only reviews. They cannot sign a
+        // governance marker until the purpose-aware review boundary is ready.
+        PcztPurpose::Governance => Err(Error::Preflight(
+            "governance requires a purpose-aware review".to_owned(),
+        )),
+    }
+}
+
+pub(crate) fn inspect_purpose(bytes: &[u8], max_bytes: usize) -> Result<PcztPurpose, Error> {
     if bytes.len() > max_bytes {
         return Err(Error::PcztTooLarge);
     }
@@ -30,15 +53,15 @@ pub(crate) fn preflight(bytes: &[u8], max_bytes: usize) -> Result<(), Error> {
     // Postcard collapses every custom deserialization failure into one variant.
     // Track only limits raised by this wrapper so upstream validation failures
     // cannot be mistaken for allocation bounds.
-    let limit_exceeded = Cell::new(false);
-    let limited = Limited::new(&mut deserializer, &limit_exceeded);
+    let state = PreflightState::default();
+    let limited = Limited::new(&mut deserializer, &state);
     match version {
         1 => pczt::v1::Pczt::deserialize(limited)
             .map(|_| ())
-            .map_err(|error| map_preflight_error(error, limit_exceeded.get()))?,
+            .map_err(|error| map_preflight_error(error, state.exceeded.get()))?,
         2 => pczt::v2::Pczt::deserialize(limited)
             .map(|_| ())
-            .map_err(|error| map_preflight_error(error, limit_exceeded.get()))?,
+            .map_err(|error| map_preflight_error(error, state.exceeded.get()))?,
         _ => return Err(Error::UnsupportedPcztEncoding),
     }
     let remaining = deserializer
@@ -47,7 +70,11 @@ pub(crate) fn preflight(bytes: &[u8], max_bytes: usize) -> Result<(), Error> {
     if !remaining.is_empty() {
         return Err(Error::Preflight("trailing PCZT bytes".to_owned()));
     }
-    Ok(())
+    Ok(if state.governance.get() {
+        PcztPurpose::Governance
+    } else {
+        PcztPurpose::Payment
+    })
 }
 
 fn map_preflight_error(error: postcard::Error, limit_exceeded: bool) -> Error {
@@ -61,27 +88,31 @@ fn map_preflight_error(error: postcard::Error, limit_exceeded: bool) -> Error {
 struct Limited<'limit, D> {
     inner: D,
     sequence_limit: usize,
-    limit_exceeded: &'limit Cell<bool>,
+    proprietary_global: Option<bool>,
+    state: &'limit PreflightState,
 }
 
 impl<'limit, D> Limited<'limit, D> {
-    fn new(inner: D, limit_exceeded: &'limit Cell<bool>) -> Self {
+    fn new(inner: D, state: &'limit PreflightState) -> Self {
         Self {
             inner,
             sequence_limit: MAX_COLLECTION_ITEMS,
-            limit_exceeded,
+            proprietary_global: None,
+            state,
         }
     }
 
     fn with_sequence_limit(
         inner: D,
         sequence_limit: usize,
-        limit_exceeded: &'limit Cell<bool>,
+        proprietary_global: Option<bool>,
+        state: &'limit PreflightState,
     ) -> Self {
         Self {
             inner,
             sequence_limit,
-            limit_exceeded,
+            proprietary_global,
+            state,
         }
     }
 }
@@ -93,7 +124,7 @@ macro_rules! deserialize_scalar {
             where
                 V: Visitor<'de>,
             {
-                self.inner.$name(LimitedVisitor::new(visitor, self.limit_exceeded))
+                self.inner.$name(LimitedVisitor::new(visitor, self.state))
             }
         )*
     };
@@ -139,7 +170,7 @@ where
             .deserialize_seq(LimitedVisitor::with_sequence_limit(
                 visitor,
                 self.sequence_limit,
-                self.limit_exceeded,
+                self.state,
             ))
     }
 
@@ -147,8 +178,11 @@ where
     where
         V: Visitor<'de>,
     {
-        self.inner
-            .deserialize_map(LimitedVisitor::new(visitor, self.limit_exceeded))
+        self.inner.deserialize_map(LimitedVisitor::for_map(
+            visitor,
+            self.proprietary_global,
+            self.state,
+        ))
     }
 
     fn deserialize_unit_struct<V>(
@@ -160,7 +194,7 @@ where
         V: Visitor<'de>,
     {
         self.inner
-            .deserialize_unit_struct(name, LimitedVisitor::new(visitor, self.limit_exceeded))
+            .deserialize_unit_struct(name, LimitedVisitor::new(visitor, self.state))
     }
 
     fn deserialize_newtype_struct<V>(
@@ -172,16 +206,16 @@ where
         V: Visitor<'de>,
     {
         self.inner
-            .deserialize_newtype_struct(name, LimitedVisitor::new(visitor, self.limit_exceeded))
+            .deserialize_newtype_struct(name, LimitedVisitor::new(visitor, self.state))
     }
 
     fn deserialize_tuple<V>(self, len: usize, visitor: V) -> Result<V::Value, Self::Error>
     where
         V: Visitor<'de>,
     {
-        check_len::<D::Error>(len, self.limit_exceeded)?;
+        check_len::<D::Error>(len, self.state)?;
         self.inner
-            .deserialize_tuple(len, LimitedVisitor::new(visitor, self.limit_exceeded))
+            .deserialize_tuple(len, LimitedVisitor::new(visitor, self.state))
     }
 
     fn deserialize_tuple_struct<V>(
@@ -193,12 +227,9 @@ where
     where
         V: Visitor<'de>,
     {
-        check_len::<D::Error>(len, self.limit_exceeded)?;
-        self.inner.deserialize_tuple_struct(
-            name,
-            len,
-            LimitedVisitor::new(visitor, self.limit_exceeded),
-        )
+        check_len::<D::Error>(len, self.state)?;
+        self.inner
+            .deserialize_tuple_struct(name, len, LimitedVisitor::new(visitor, self.state))
     }
 
     fn deserialize_struct<V>(
@@ -210,12 +241,18 @@ where
     where
         V: Visitor<'de>,
     {
-        check_len::<D::Error>(fields.len(), self.limit_exceeded)?;
+        check_len::<D::Error>(fields.len(), self.state)?;
         let action_field = is_orchard_bundle(name, fields).then_some(0);
         self.inner.deserialize_struct(
             name,
             fields,
-            LimitedVisitor::with_struct_fields(visitor, fields, action_field, self.limit_exceeded),
+            LimitedVisitor::with_struct_fields(
+                visitor,
+                fields,
+                action_field,
+                name == "Global",
+                self.state,
+            ),
         )
     }
 
@@ -228,12 +265,9 @@ where
     where
         V: Visitor<'de>,
     {
-        check_len::<D::Error>(variants.len(), self.limit_exceeded)?;
-        self.inner.deserialize_enum(
-            name,
-            variants,
-            LimitedVisitor::new(visitor, self.limit_exceeded),
-        )
+        check_len::<D::Error>(variants.len(), self.state)?;
+        self.inner
+            .deserialize_enum(name, variants, LimitedVisitor::new(visitor, self.state))
     }
 
     fn is_human_readable(&self) -> bool {
@@ -246,31 +280,33 @@ struct LimitedVisitor<'limit, V> {
     sequence_limit: usize,
     struct_fields: Option<&'static [&'static str]>,
     action_field: Option<usize>,
-    limit_exceeded: &'limit Cell<bool>,
+    global_struct: bool,
+    proprietary_global: Option<bool>,
+    state: &'limit PreflightState,
 }
 
 impl<'limit, V> LimitedVisitor<'limit, V> {
-    fn new(inner: V, limit_exceeded: &'limit Cell<bool>) -> Self {
+    fn new(inner: V, state: &'limit PreflightState) -> Self {
         Self {
             inner,
             sequence_limit: MAX_COLLECTION_ITEMS,
             struct_fields: None,
             action_field: None,
-            limit_exceeded,
+            global_struct: false,
+            proprietary_global: None,
+            state,
         }
     }
 
-    fn with_sequence_limit(
-        inner: V,
-        sequence_limit: usize,
-        limit_exceeded: &'limit Cell<bool>,
-    ) -> Self {
+    fn with_sequence_limit(inner: V, sequence_limit: usize, state: &'limit PreflightState) -> Self {
         Self {
             inner,
             sequence_limit,
             struct_fields: None,
             action_field: None,
-            limit_exceeded,
+            global_struct: false,
+            proprietary_global: None,
+            state,
         }
     }
 
@@ -278,14 +314,24 @@ impl<'limit, V> LimitedVisitor<'limit, V> {
         inner: V,
         fields: &'static [&'static str],
         action_field: Option<usize>,
-        limit_exceeded: &'limit Cell<bool>,
+        global_struct: bool,
+        state: &'limit PreflightState,
     ) -> Self {
         Self {
             inner,
             sequence_limit: MAX_COLLECTION_ITEMS,
             struct_fields: Some(fields),
             action_field,
-            limit_exceeded,
+            global_struct,
+            proprietary_global: None,
+            state,
+        }
+    }
+
+    fn for_map(inner: V, proprietary_global: Option<bool>, state: &'limit PreflightState) -> Self {
+        Self {
+            proprietary_global,
+            ..Self::new(inner, state)
         }
     }
 }
@@ -334,7 +380,7 @@ where
     where
         E: de::Error,
     {
-        check_len::<E>(value.len(), self.limit_exceeded)?;
+        check_len::<E>(value.len(), self.state)?;
         self.inner.visit_str(value)
     }
 
@@ -342,7 +388,7 @@ where
     where
         E: de::Error,
     {
-        check_len::<E>(value.len(), self.limit_exceeded)?;
+        check_len::<E>(value.len(), self.state)?;
         self.inner.visit_borrowed_str(value)
     }
 
@@ -350,7 +396,7 @@ where
     where
         E: de::Error,
     {
-        check_len::<E>(value.len(), self.limit_exceeded)?;
+        check_len::<E>(value.len(), self.state)?;
         self.inner.visit_string(value)
     }
 
@@ -358,7 +404,7 @@ where
     where
         E: de::Error,
     {
-        check_len::<E>(value.len(), self.limit_exceeded)?;
+        check_len::<E>(value.len(), self.state)?;
         self.inner.visit_bytes(value)
     }
 
@@ -366,7 +412,7 @@ where
     where
         E: de::Error,
     {
-        check_len::<E>(value.len(), self.limit_exceeded)?;
+        check_len::<E>(value.len(), self.state)?;
         self.inner.visit_borrowed_bytes(value)
     }
 
@@ -374,7 +420,7 @@ where
     where
         E: de::Error,
     {
-        check_len::<E>(value.len(), self.limit_exceeded)?;
+        check_len::<E>(value.len(), self.state)?;
         self.inner.visit_byte_buf(value)
     }
 
@@ -390,7 +436,7 @@ where
         D: Deserializer<'de>,
     {
         self.inner
-            .visit_some(Limited::new(deserializer, self.limit_exceeded))
+            .visit_some(Limited::new(deserializer, self.state))
     }
 
     fn visit_unit<E>(self) -> Result<Self::Value, E>
@@ -405,7 +451,7 @@ where
         D: Deserializer<'de>,
     {
         self.inner
-            .visit_newtype_struct(Limited::new(deserializer, self.limit_exceeded))
+            .visit_newtype_struct(Limited::new(deserializer, self.state))
     }
 
     fn visit_seq<A>(self, seq: A) -> Result<Self::Value, A::Error>
@@ -413,7 +459,7 @@ where
         A: SeqAccess<'de>,
     {
         let has_size_hint = if let Some(len) = seq.size_hint() {
-            check_limit::<A::Error>(len, self.sequence_limit, self.limit_exceeded)?;
+            check_limit::<A::Error>(len, self.sequence_limit, self.state)?;
             true
         } else {
             false
@@ -425,7 +471,8 @@ where
             enforce_incrementally: !has_size_hint,
             struct_fields: self.struct_fields,
             action_field: self.action_field,
-            limit_exceeded: self.limit_exceeded,
+            global_struct: self.global_struct,
+            state: self.state,
         })
     }
 
@@ -434,12 +481,22 @@ where
         A: MapAccess<'de>,
     {
         if let Some(len) = map.size_hint() {
-            check_len::<A::Error>(len, self.limit_exceeded)?;
+            check_len::<A::Error>(len, self.state)?;
+        }
+        if let Some(global) = self.proprietary_global {
+            return self.inner.visit_map(ProprietaryMap {
+                inner: map,
+                state: self.state,
+                global,
+                seen: 0,
+                governance_seen: false,
+                governance_value: false,
+            });
         }
         self.inner.visit_map(LimitedMap {
             inner: map,
             seen: 0,
-            limit_exceeded: self.limit_exceeded,
+            state: self.state,
         })
     }
 
@@ -449,7 +506,7 @@ where
     {
         self.inner.visit_enum(LimitedEnum {
             inner: data,
-            limit_exceeded: self.limit_exceeded,
+            state: self.state,
         })
     }
 }
@@ -457,7 +514,8 @@ where
 struct LimitedSeed<'limit, S> {
     inner: S,
     sequence_limit: usize,
-    limit_exceeded: &'limit Cell<bool>,
+    proprietary_global: Option<bool>,
+    state: &'limit PreflightState,
 }
 
 impl<'de, 'limit, S> DeserializeSeed<'de> for LimitedSeed<'limit, S>
@@ -473,7 +531,8 @@ where
         self.inner.deserialize(Limited::with_sequence_limit(
             deserializer,
             self.sequence_limit,
-            self.limit_exceeded,
+            self.proprietary_global,
+            self.state,
         ))
     }
 }
@@ -485,7 +544,8 @@ struct LimitedSeq<'limit, A> {
     enforce_incrementally: bool,
     struct_fields: Option<&'static [&'static str]>,
     action_field: Option<usize>,
-    limit_exceeded: &'limit Cell<bool>,
+    global_struct: bool,
+    state: &'limit PreflightState,
 }
 
 impl<'de, 'limit, A> SeqAccess<'de> for LimitedSeq<'limit, A>
@@ -499,17 +559,23 @@ where
         T: DeserializeSeed<'de>,
     {
         if self.enforce_incrementally {
-            check_limit::<A::Error>(self.seen.saturating_add(1), self.limit, self.limit_exceeded)?;
+            check_limit::<A::Error>(self.seen.saturating_add(1), self.limit, self.state)?;
         }
         let sequence_limit = if self.action_field == Some(self.seen) {
             MAX_PREFLIGHT_ACTIONS
         } else {
             MAX_COLLECTION_ITEMS
         };
+        let proprietary_global = self
+            .struct_fields
+            .and_then(|fields| fields.get(self.seen))
+            .filter(|name| **name == "proprietary")
+            .map(|_| self.global_struct);
         let value = self.inner.next_element_seed(LimitedSeed {
             inner: seed,
             sequence_limit,
-            limit_exceeded: self.limit_exceeded,
+            proprietary_global,
+            state: self.state,
         })?;
         if value.is_some() {
             self.seen += 1;
@@ -529,7 +595,74 @@ where
 struct LimitedMap<'limit, A> {
     inner: A,
     seen: usize,
-    limit_exceeded: &'limit Cell<bool>,
+    state: &'limit PreflightState,
+}
+
+/// Inspect reserved keys while the original map still contains every entry.
+/// Replaying each bounded scalar value to the upstream seed preserves its
+/// ordinary map semantics without letting duplicate keys disappear first.
+struct ProprietaryMap<'limit, A> {
+    inner: A,
+    state: &'limit PreflightState,
+    global: bool,
+    seen: usize,
+    governance_seen: bool,
+    governance_value: bool,
+}
+
+impl<'de, A: MapAccess<'de>> MapAccess<'de> for ProprietaryMap<'_, A> {
+    type Error = A::Error;
+
+    fn next_key_seed<K: DeserializeSeed<'de>>(
+        &mut self,
+        seed: K,
+    ) -> Result<Option<K::Value>, Self::Error> {
+        let key = self.inner.next_key_seed(LimitedSeed {
+            inner: std::marker::PhantomData::<String>,
+            sequence_limit: MAX_COLLECTION_ITEMS,
+            proprietary_global: None,
+            state: self.state,
+        })?;
+        let Some(key) = key else {
+            return Ok(None);
+        };
+        self.seen += 1;
+        check_len::<A::Error>(self.seen, self.state)?;
+        self.governance_value = false;
+        if key.starts_with(crate::governance::RESERVED_NAMESPACE) {
+            if !self.global || key != crate::governance::CONTEXT_KEY || self.governance_seen {
+                return Err(de::Error::custom("invalid reserved PCZT metadata"));
+            }
+            self.governance_seen = true;
+            self.governance_value = true;
+        }
+        seed.deserialize(serde::de::value::StringDeserializer::<A::Error>::new(key))
+            .map(Some)
+    }
+
+    fn next_value_seed<V: DeserializeSeed<'de>>(
+        &mut self,
+        seed: V,
+    ) -> Result<V::Value, Self::Error> {
+        let value = self.inner.next_value_seed(LimitedSeed {
+            inner: std::marker::PhantomData::<Vec<u8>>,
+            sequence_limit: MAX_COLLECTION_ITEMS,
+            proprietary_global: None,
+            state: self.state,
+        })?;
+        if self.governance_value {
+            crate::governance::GovernanceContext::decode(&value)
+                .map_err(|_| de::Error::custom("invalid governance context"))?;
+            self.state.governance.set(true);
+        }
+        seed.deserialize(serde::de::value::SeqDeserializer::<_, A::Error>::new(
+            value.into_iter(),
+        ))
+    }
+
+    fn size_hint(&self) -> Option<usize> {
+        self.inner.size_hint()
+    }
 }
 
 impl<'de, 'limit, A> MapAccess<'de> for LimitedMap<'limit, A>
@@ -545,11 +678,12 @@ where
         let key = self.inner.next_key_seed(LimitedSeed {
             inner: seed,
             sequence_limit: MAX_COLLECTION_ITEMS,
-            limit_exceeded: self.limit_exceeded,
+            proprietary_global: None,
+            state: self.state,
         })?;
         if key.is_some() {
             self.seen += 1;
-            check_len::<A::Error>(self.seen, self.limit_exceeded)?;
+            check_len::<A::Error>(self.seen, self.state)?;
         }
         Ok(key)
     }
@@ -561,7 +695,8 @@ where
         self.inner.next_value_seed(LimitedSeed {
             inner: seed,
             sequence_limit: MAX_COLLECTION_ITEMS,
-            limit_exceeded: self.limit_exceeded,
+            proprietary_global: None,
+            state: self.state,
         })
     }
 
@@ -572,7 +707,7 @@ where
 
 struct LimitedEnum<'limit, A> {
     inner: A,
-    limit_exceeded: &'limit Cell<bool>,
+    state: &'limit PreflightState,
 }
 
 impl<'de, 'limit, A> EnumAccess<'de> for LimitedEnum<'limit, A>
@@ -589,13 +724,14 @@ where
         let (value, variant) = self.inner.variant_seed(LimitedSeed {
             inner: seed,
             sequence_limit: MAX_COLLECTION_ITEMS,
-            limit_exceeded: self.limit_exceeded,
+            proprietary_global: None,
+            state: self.state,
         })?;
         Ok((
             value,
             LimitedVariant {
                 inner: variant,
-                limit_exceeded: self.limit_exceeded,
+                state: self.state,
             },
         ))
     }
@@ -603,7 +739,7 @@ where
 
 struct LimitedVariant<'limit, A> {
     inner: A,
-    limit_exceeded: &'limit Cell<bool>,
+    state: &'limit PreflightState,
 }
 
 impl<'de, 'limit, A> VariantAccess<'de> for LimitedVariant<'limit, A>
@@ -623,7 +759,8 @@ where
         self.inner.newtype_variant_seed(LimitedSeed {
             inner: seed,
             sequence_limit: MAX_COLLECTION_ITEMS,
-            limit_exceeded: self.limit_exceeded,
+            proprietary_global: None,
+            state: self.state,
         })
     }
 
@@ -631,9 +768,9 @@ where
     where
         V: Visitor<'de>,
     {
-        check_len::<A::Error>(len, self.limit_exceeded)?;
+        check_len::<A::Error>(len, self.state)?;
         self.inner
-            .tuple_variant(len, LimitedVisitor::new(visitor, self.limit_exceeded))
+            .tuple_variant(len, LimitedVisitor::new(visitor, self.state))
     }
 
     fn struct_variant<V>(
@@ -644,23 +781,19 @@ where
     where
         V: Visitor<'de>,
     {
-        check_len::<A::Error>(fields.len(), self.limit_exceeded)?;
+        check_len::<A::Error>(fields.len(), self.state)?;
         self.inner
-            .struct_variant(fields, LimitedVisitor::new(visitor, self.limit_exceeded))
+            .struct_variant(fields, LimitedVisitor::new(visitor, self.state))
     }
 }
 
-fn check_len<E: de::Error>(len: usize, limit_exceeded: &Cell<bool>) -> Result<(), E> {
-    check_limit::<E>(len, MAX_COLLECTION_ITEMS, limit_exceeded)
+fn check_len<E: de::Error>(len: usize, state: &PreflightState) -> Result<(), E> {
+    check_limit::<E>(len, MAX_COLLECTION_ITEMS, state)
 }
 
-fn check_limit<E: de::Error>(
-    len: usize,
-    limit: usize,
-    limit_exceeded: &Cell<bool>,
-) -> Result<(), E> {
+fn check_limit<E: de::Error>(len: usize, limit: usize, state: &PreflightState) -> Result<(), E> {
     if len > limit {
-        limit_exceeded.set(true);
+        state.exceeded.set(true);
         Err(E::custom("Seal collection limit exceeded"))
     } else {
         Ok(())
@@ -686,7 +819,10 @@ fn is_orchard_bundle(name: &str, fields: &[&str]) -> bool {
 mod tests {
     use super::*;
     use crate::MAX_PCZT_BYTES;
-    use pczt::roles::creator::Creator;
+    use pczt::{
+        Pczt,
+        roles::{creator::Creator, updater::Updater},
+    };
     use std::collections::BTreeMap;
     use zcash_protocol::consensus::BranchId;
 
@@ -717,6 +853,148 @@ mod tests {
             .expect("v2 serialization")
     }
 
+    fn governance_value() -> Vec<u8> {
+        use crate::governance::{GovernanceContext, PaddingOpening, RealNoteOpening};
+        GovernanceContext {
+            round_id: [1; 32],
+            round_name: "Public parser fixture".into(),
+            snapshot_height: 1,
+            real_notes: vec![RealNoteOpening {
+                scope: 0,
+                diversifier: [0; 11],
+                value_zat: 13_000_000,
+                rho: [0; 32],
+                rseed: [0; 32],
+            }],
+            padding: vec![
+                PaddingOpening {
+                    rho: [0; 32],
+                    rseed: [0; 32]
+                };
+                4
+            ],
+            van_blinding: [2; 32],
+        }
+        .encode()
+        .unwrap()
+    }
+
+    fn global_metadata(branch: BranchId, entries: &[(&str, Vec<u8>)]) -> Vec<u8> {
+        let pczt = Creator::new(branch.into(), 1, 1, None, None)
+            .unwrap()
+            .build()
+            .unwrap();
+        Updater::new(pczt)
+            .update_global_with(|mut global| {
+                for (key, value) in entries {
+                    global.set_proprietary((*key).to_owned(), value.clone());
+                }
+            })
+            .finish()
+            .serialize()
+            .unwrap()
+    }
+
+    #[test]
+    fn governance_raw_preflight_recognizes_both_encodings_but_payment_admission_stays_closed() {
+        for (branch, version) in [(BranchId::Nu6, 1), (BranchId::Nu6_3, 2)] {
+            let bytes = global_metadata(
+                branch,
+                &[(crate::governance::CONTEXT_KEY, governance_value())],
+            );
+            assert_eq!(u32::from_le_bytes(bytes[4..8].try_into().unwrap()), version);
+            assert_eq!(
+                inspect_purpose(&bytes, MAX_PCZT_BYTES).unwrap(),
+                PcztPurpose::Governance
+            );
+            assert!(preflight(&bytes, MAX_PCZT_BYTES).is_err());
+        }
+    }
+
+    #[test]
+    fn governance_raw_preflight_rejects_duplicates_before_upstream_map_collapse() {
+        let alternate = "vizor-vault:governancf";
+        let key = crate::governance::CONTEXT_KEY;
+        for branch in [BranchId::Nu6, BranchId::Nu6_3] {
+            let mut bytes = global_metadata(
+                branch,
+                &[(key, governance_value()), (alternate, governance_value())],
+            );
+            let offset = bytes
+                .windows(alternate.len())
+                .position(|part| part == alternate.as_bytes())
+                .unwrap();
+            bytes[offset..offset + key.len()].copy_from_slice(key.as_bytes());
+            let upstream = Pczt::parse(&bytes).unwrap();
+            assert_eq!(
+                upstream.global().proprietary().len(),
+                1,
+                "upstream already lost the duplicate identity"
+            );
+            assert!(inspect_purpose(&bytes, MAX_PCZT_BYTES).is_err());
+        }
+    }
+
+    #[test]
+    fn governance_raw_preflight_rejects_wrong_spend_and_output_maps() {
+        let source = include_bytes!(
+            "../tests/fixtures/signing-round-v1/testnet/base-ordinary-ironwood/members/000-signer.pczt"
+        );
+        for output in [false, true] {
+            let bytes = Updater::new(Pczt::parse(source).unwrap())
+                .update_ironwood_with(|mut bundle| {
+                    bundle.update_action_with(0, |mut action| {
+                        if output {
+                            action.set_output_proprietary(
+                                crate::governance::CONTEXT_KEY.into(),
+                                governance_value(),
+                            );
+                        } else {
+                            action.set_spend_proprietary(
+                                crate::governance::CONTEXT_KEY.into(),
+                                governance_value(),
+                            );
+                        }
+                        Ok(())
+                    })
+                })
+                .unwrap()
+                .finish()
+                .serialize()
+                .unwrap();
+            assert!(Pczt::parse(&bytes).is_ok());
+            assert!(inspect_purpose(&bytes, MAX_PCZT_BYTES).is_err());
+        }
+    }
+
+    #[test]
+    fn governance_raw_preflight_rejects_unknown_namespace_and_malformed_context() {
+        for (key, value) in [
+            ("vizor-vault:unknown", governance_value()),
+            (crate::governance::CONTEXT_KEY, vec![0x87, 1]),
+            (crate::governance::CONTEXT_KEY, vec![0; 1025]),
+        ] {
+            let bytes = global_metadata(BranchId::Nu6_3, &[(key, value)]);
+            assert!(inspect_purpose(&bytes, MAX_PCZT_BYTES).is_err());
+        }
+    }
+
+    #[test]
+    fn governance_raw_preflight_preserves_bounded_unrelated_metadata() {
+        let bytes = global_metadata(
+            BranchId::Nu6_3,
+            &[
+                ("vendor:opaque", vec![0x9f; 1024]),
+                ("vendor:text", b"vizor-vault:governance".to_vec()),
+            ],
+        );
+        assert_eq!(
+            inspect_purpose(&bytes, MAX_PCZT_BYTES).unwrap(),
+            PcztPurpose::Payment
+        );
+        preflight(&bytes, MAX_PCZT_BYTES).unwrap();
+    }
+
     #[test]
     fn rejects_actions_length_above_allocation_ceiling_before_elements() {
         // `actions` is the first Orchard-v2 Bundle field. A postcard Vec
@@ -726,11 +1004,11 @@ mod tests {
         let mut bytes = vec![u8::try_from(MAX_PREFLIGHT_ACTIONS + 1).expect("small limit")];
         bytes.resize(MAX_PREFLIGHT_ACTIONS + 2, 0);
         let mut deserializer = postcard::Deserializer::from_bytes(&bytes);
-        let limit_exceeded = Cell::new(false);
-        let error = Bundle::deserialize(Limited::new(&mut deserializer, &limit_exceeded))
+        let state = PreflightState::default();
+        let error = Bundle::deserialize(Limited::new(&mut deserializer, &state))
             .expect_err("65 actions must exceed the allocation ceiling");
         assert_eq!(error, postcard::Error::SerdeDeCustom);
-        assert!(limit_exceeded.get());
+        assert!(state.exceeded.get());
     }
 
     #[test]
@@ -740,11 +1018,11 @@ mod tests {
         let mut bytes = vec![u8::try_from(MAX_PREFLIGHT_ACTIONS).expect("small limit")];
         bytes.resize(MAX_PREFLIGHT_ACTIONS + 1, 0);
         let mut deserializer = postcard::Deserializer::from_bytes(&bytes);
-        let limit_exceeded = Cell::new(false);
-        let error = Bundle::deserialize(Limited::new(&mut deserializer, &limit_exceeded))
+        let state = PreflightState::default();
+        let error = Bundle::deserialize(Limited::new(&mut deserializer, &state))
             .expect_err("elements are intentionally omitted");
         assert!(!error.to_string().contains("Seal collection limit"));
-        assert!(!limit_exceeded.get());
+        assert!(!state.exceeded.get());
     }
 
     #[test]
@@ -766,12 +1044,11 @@ mod tests {
             .collect::<BTreeMap<_, _>>();
         let bytes = postcard::to_allocvec(&expected).expect("serialize map");
         let mut deserializer = postcard::Deserializer::from_bytes(&bytes);
-        let limit_exceeded = Cell::new(false);
-        let actual =
-            BTreeMap::<u16, u8>::deserialize(Limited::new(&mut deserializer, &limit_exceeded))
-                .expect("the inclusive map limit must parse");
+        let state = PreflightState::default();
+        let actual = BTreeMap::<u16, u8>::deserialize(Limited::new(&mut deserializer, &state))
+            .expect("the inclusive map limit must parse");
         assert_eq!(actual, expected);
-        assert!(!limit_exceeded.get());
+        assert!(!state.exceeded.get());
     }
 
     #[test]
@@ -781,14 +1058,13 @@ mod tests {
             .collect::<BTreeMap<_, _>>();
         let bytes = postcard::to_allocvec(&oversized).expect("serialize map");
         let mut deserializer = postcard::Deserializer::from_bytes(&bytes);
-        let limit_exceeded = Cell::new(false);
-        let error =
-            BTreeMap::<u16, u8>::deserialize(Limited::new(&mut deserializer, &limit_exceeded))
-                .expect_err("a map above the generic cap must be rejected");
+        let state = PreflightState::default();
+        let error = BTreeMap::<u16, u8>::deserialize(Limited::new(&mut deserializer, &state))
+            .expect_err("a map above the generic cap must be rejected");
         assert_eq!(error, postcard::Error::SerdeDeCustom);
-        assert!(limit_exceeded.get());
+        assert!(state.exceeded.get());
         assert!(matches!(
-            map_preflight_error(error, limit_exceeded.get()),
+            map_preflight_error(error, state.exceeded.get()),
             Error::CollectionTooLarge
         ));
     }
@@ -797,17 +1073,15 @@ mod tests {
     fn upstream_custom_deserialization_error_is_not_a_collection_limit() {
         let bytes = postcard::to_allocvec(&vec![1u8, 0]).expect("serialize malformed memo");
         let mut deserializer = postcard::Deserializer::from_bytes(&bytes);
-        let limit_exceeded = Cell::new(false);
-        let error = pczt::orchard::MemoPlaintext::deserialize(Limited::new(
-            &mut deserializer,
-            &limit_exceeded,
-        ))
-        .expect_err("a memo plaintext with a trailing zero is noncanonical");
+        let state = PreflightState::default();
+        let error =
+            pczt::orchard::MemoPlaintext::deserialize(Limited::new(&mut deserializer, &state))
+                .expect_err("a memo plaintext with a trailing zero is noncanonical");
 
         assert_eq!(error, postcard::Error::SerdeDeCustom);
-        assert!(!limit_exceeded.get());
+        assert!(!state.exceeded.get());
         assert!(matches!(
-            map_preflight_error(error, limit_exceeded.get()),
+            map_preflight_error(error, state.exceeded.get()),
             Error::Preflight(_)
         ));
     }
