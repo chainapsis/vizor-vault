@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 
 import 'app_controller.dart';
-import 'design_tokens.dart';
 import 'scroll_affordance.dart';
 import 'haze_components.dart';
-import 'task_heading.dart';
+import 'task_components.dart';
+import 'action_dock.dart';
 import 'vault_problem.dart';
 import 'vault_problem_details.dart';
 import 'unlock_help_screen.dart';
@@ -65,103 +65,96 @@ class RecoveryGuide extends StatelessWidget {
         title: const Text('Recovery'),
       ),
       body: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(
-              maxWidth: HazeSizing.contentWidth,
-            ),
-            child: LayoutBuilder(
-              builder: (context, bounds) => ScrollAffordance(
-                key: ValueKey(controller.recoveryTopic),
-                builder: (scroll) => ListView(
-                  controller: scroll,
-                  padding: EdgeInsets.fromLTRB(
-                    HazeSpacing.pageInset(bounds.maxWidth),
-                    24,
-                    HazeSpacing.pageInset(bounds.maxWidth),
-                    28,
-                  ),
-                  children: [
-                    if (controller.guideProblem case final problem?) ...[
-                      Text(
-                        problem.title,
-                        style: Theme.of(context).textTheme.bodyMedium,
-                      ),
-                      const SizedBox(height: 8),
-                      Text(problem.description),
-                      const SizedBox(height: 28),
-                    ],
-                    TaskHeading(
-                      icon: exposure
-                          ? Icons.warning_amber_outlined
-                          : Icons.restore_outlined,
-                      title: exposure
-                          ? 'Protect a fresh wallet'
-                          : 'Recover on another signer',
-                      description: exposure
-                          ? 'Restoring the same recovery words does not make them secret again.'
-                          : 'A device or storage fault does not by itself prove that your recovery words were exposed.',
+        child: HazePage(
+          child: ScrollAffordance(
+            builder: (scroll) => ListView(
+              controller: scroll,
+              children: [
+                if (controller.guideProblem case final problem?) ...[
+                  Text(problem.title),
+                  if (problem.kind == VaultProblemKind.cleanupUncertain)
+                    const Text(
+                      'Close and reopen this app before another protected action.',
                     ),
-                    const SizedBox(height: 32),
-                    for (final (index, step) in steps.indexed) ...[
-                      Semantics(
-                        header: true,
-                        child: Text(
-                          '${index + 1}. ${step.$1}',
+                  const SizedBox(height: 12),
+                ],
+                Text(
+                  exposure
+                      ? 'Protect a fresh wallet'
+                      : 'Recover on another signer',
+                  style: Theme.of(context).textTheme.headlineMedium,
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  exposure
+                      ? 'Restoring the same recovery words does not make them secret again.'
+                      : 'Keep this phone and your backup until the restored account is verified.',
+                ),
+                const SizedBox(height: 16),
+                for (final (index, step) in steps.indexed)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Text(
+                      '${index + 1}. ${step.$1}',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                  ),
+                const SizedBox(height: 12),
+                const HazeNotice(
+                  tone: HazeNoticeTone.caution,
+                  title: 'Recovery words stay offline',
+                ),
+                const SizedBox(height: 12),
+                HazeDetailsRow(
+                  label: 'Details',
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (final step in steps) ...[
+                        Text(
+                          step.$1,
                           style: Theme.of(context).textTheme.titleMedium,
                         ),
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        step.$2,
-                        style: Theme.of(context).textTheme.bodyLarge,
-                      ),
-                      const SizedBox(height: 28),
-                    ],
-                    const HazeNotice(
-                      tone: HazeNoticeTone.caution,
-                      icon: Icons.key_outlined,
-                      title: 'Recovery words stay offline',
-                      body: 'Enter recovery words only in the signer’s native recovery screen. Never send them through QR or type them into another app.',
-                    ),
-                    const SizedBox(height: 24),
-                    TextButton(
-                      onPressed: controller.canOpenRecoveryGuide
-                          ? () => controller.openRecoveryGuide(
-                              topic: exposure
-                                  ? RecoveryTopic.deviceFault
-                                  : RecoveryTopic.phraseExposure,
-                            )
-                          : null,
-                      child: Text(
-                        exposure
-                            ? 'This is a device or storage fault'
-                            : 'My recovery words may be exposed',
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    OutlinedButton(
-                      onPressed: controller.closeRecoveryGuide,
-                      child: Text(
-                        controller.guideFromStorage
-                            ? 'Back to storage status'
-                            : 'Back to security',
-                      ),
-                    ),
-                    if (controller.canOpenRetirement) ...[
-                      const SizedBox(height: 16),
-                      TextButton(
-                        onPressed: controller.openRetirement,
-                        child: const Text('Remove wallet from this phone'),
+                        const SizedBox(height: 8),
+                        Text(step.$2),
+                        const SizedBox(height: 16),
+                      ],
+                      const Text(
+                        'Enter recovery words only on a prepared offline signer. Never send them through QR or type them into your wallet app. A device fault does not by itself prove that recovery words were exposed.',
                       ),
                     ],
-                    if (controller.guideProblem case final problem?)
-                      VaultProblemDetails(problem: problem),
-                  ],
+                  ),
                 ),
-              ),
+                HazeSettingsRow(
+                  label: exposure
+                      ? 'This is a device or storage fault'
+                      : 'My recovery words may be exposed',
+                  onTap: controller.canOpenRecoveryGuide
+                      ? () => controller.openRecoveryGuide(
+                          topic: exposure
+                              ? RecoveryTopic.deviceFault
+                              : RecoveryTopic.phraseExposure,
+                        )
+                      : null,
+                ),
+                if (controller.canOpenRetirement)
+                  HazeSettingsRow(
+                    label: 'Remove wallet from this phone',
+                    destructive: true,
+                    onTap: controller.openRetirement,
+                  ),
+                if (controller.guideProblem case final problem?)
+                  VaultProblemDetails(problem: problem),
+              ],
             ),
           ),
+        ),
+      ),
+      bottomNavigationBar: HazeActionDock(
+        child: HazeButton(
+          label: controller.guideFromStorage ? 'Back to wallet check' : 'Back',
+          onPressed: controller.closeRecoveryGuide,
         ),
       ),
     );

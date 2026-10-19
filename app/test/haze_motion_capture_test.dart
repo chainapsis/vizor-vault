@@ -4,6 +4,7 @@ import 'package:seal/data/recovery_service.dart';
 import 'package:seal/data/vault_service.dart';
 import 'package:seal/ui/app_controller.dart';
 import 'package:seal/ui/app_theme.dart';
+import 'package:seal/ui/design_tokens.dart';
 import 'package:seal/ui/product_shell.dart';
 import 'package:seal/ui/seal_controller.dart';
 import 'package:seal/ui/vault_entry_transition.dart';
@@ -51,7 +52,12 @@ void main() {
       );
       await tester.pump();
       var elapsed = 0;
-      for (final sample in [0, 240, 520, 776]) {
+      for (final sample in [
+        0,
+        400,
+        800,
+        HazeMotion.paperReveal.inMilliseconds + 16,
+      ]) {
         await tester.pump(Duration(milliseconds: sample - elapsed));
         elapsed = sample;
         await captureDesignSurface(
@@ -59,7 +65,7 @@ void main() {
           boundaryKey: boundary,
           scenario: 'haze-paper-$sample',
           viewport: viewport,
-          primaryControls: sample < 760
+          primaryControls: sample < HazeMotion.paperReveal.inMilliseconds
               ? const ['Continue']
               : const ['Scan request'],
           evidence: {

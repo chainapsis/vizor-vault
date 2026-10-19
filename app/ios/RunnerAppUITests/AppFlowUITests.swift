@@ -3337,10 +3337,10 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertFalse(multipleRecipient || independentBatch)
     wait("Your own path.")
     tap("Create a wallet")
-    for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] {
+    for label in ["Set a screen lock", "Install current OS updates", "Turn off radios", "Prepare a private space"] {
       tap(label)
     }
-    tap("Check device protection"); tap("Inspect protection")
+    tap("Check device protection"); tap("Check device protection")
     wait("Create wallet"); tap("Create wallet")
     var pages: [Int] = []
     var generatedWords = [String](repeating: "", count: 24)
@@ -3422,11 +3422,11 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertFalse(multipleRecipient || independentBatch)
     wait("Your own path.")
     tap("Create a wallet")
-    for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] {
+    for label in ["Set a screen lock", "Install current OS updates", "Turn off radios", "Prepare a private space"] {
       tap(label)
     }
-    tap("Check device protection"); tap("Inspect protection")
-    reveal("Create with physical dice"); tap("Create with physical dice")
+    tap("Check device protection"); tap("Check device protection")
+    tap("Other options"); reveal("Create with physical dice"); tap("Create with physical dice")
 
     var basePages: [Int] = []
     for page in 0..<4 {
@@ -3812,7 +3812,7 @@ final class AppFlowUITests: XCTestCase {
     screenshot.lifetime = .keepAlways
     add(screenshot)
     let labels = ["Device protection", "Vault setup cancelled.", "Vault storage needs attention",
-                  "Vault setup did not complete. Inspect storage before trying again.", "Create wallet", "Use a recovery phrase instead"]
+                  "Vault setup did not complete. Inspect storage before trying again.", "Create wallet", "Other options"]
       .map { "\($0):exists=\(element($0).exists),visible=\(element($0).exists && element($0).isHittable)" }
     let tree = app.debugDescription.split(separator: "\n").filter { $0.contains("Vault") || $0.contains("cancelled") || $0.contains("recovery") }
     let state = XCTAttachment(string: labels.joined(separator: "\n") + "\n" + tree.joined(separator: "\n"))

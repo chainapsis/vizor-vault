@@ -474,9 +474,9 @@ void main() {
   }
 
   const productScenarios = {
-    'protection': ['Inspect protection'],
+    'protection': ['Check device protection'],
     'create': ['Create wallet'],
-    'restore': ['Use a recovery phrase instead'],
+    'restore': ['Restore wallet'],
     'locked-home': ['Scan request'],
     'account-consent': ['Slide to show QR'],
     'account-reveal': ['Hide account QR'],
@@ -499,7 +499,16 @@ void main() {
         });
         final boundary = GlobalKey();
         await tester.pumpWidget(
-          _captureShell(boundary, viewport, ProductShell(controller: rig.app)),
+          _captureShell(
+            boundary,
+            viewport,
+            entry.key == 'restore'
+                ? ProtectionScreen(
+                    controller: rig.app,
+                    setupMode: RecoveryMode.restore,
+                  )
+                : ProductShell(controller: rig.app),
+          ),
         );
         await _renderStableFrame(tester);
         if (entry.value.isNotEmpty) {

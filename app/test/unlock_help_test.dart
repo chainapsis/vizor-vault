@@ -224,8 +224,8 @@ void main() {
           expect(
             find.textContaining(
               android
-                  ? 'enter your phone’s PIN, pattern or password'
-                  : 'enter your phone’s passcode',
+                  ? 'Enter your phone’s PIN, pattern or password'
+                  : 'Enter your phone’s passcode',
             ),
             findsOneWidget,
           );

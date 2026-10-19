@@ -78,7 +78,7 @@ abstract final class HazeMotion {
   static const feedback = Duration(milliseconds: 140);
   static const disclosure = Duration(milliseconds: 200);
   static const page = Duration(milliseconds: 220);
-  static const paperReveal = Duration(milliseconds: 760);
+  static const paperReveal = Duration(milliseconds: 1200);
   static const enter = Curves.easeOutCubic;
   static const exit = Curves.easeInCubic;
 

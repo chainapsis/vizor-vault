@@ -22,6 +22,7 @@ class RevealConsent extends StatefulWidget {
     required this.onApproved,
     required this.onCancel,
     required this.details,
+    this.body,
     this.status,
     this.supportDetails,
   });
@@ -34,7 +35,7 @@ class RevealConsent extends StatefulWidget {
   final Future<void> Function() onApproved;
   final VoidCallback onCancel;
   final Widget details;
-  final Widget? status, supportDetails;
+  final Widget? body, status, supportDetails;
 
   @override
   State<RevealConsent> createState() => _RevealConsentState();
@@ -57,33 +58,38 @@ class _RevealConsentState extends State<RevealConsent> {
     appBar: hazeAppBar(context, title: Text(widget.title)),
     body: SafeArea(
       child: HazePage(
-        child: ScrollAffordance(
-          builder: (scroll) => ListView(
-            controller: scroll,
-            children: [
-              HazeScopeLine(
-                labels: widget.scopeLabels,
-                cautionLabels: widget.cautionLabels,
+        child:
+            widget.body ??
+            ScrollAffordance(
+              builder: (scroll) => ListView(
+                controller: scroll,
+                children: [
+                  HazeScopeLine(
+                    labels: widget.scopeLabels,
+                    cautionLabels: widget.cautionLabels,
+                  ),
+                  const SizedBox(height: 20),
+                  Text(
+                    widget.heading,
+                    style: Theme.of(context).textTheme.headlineMedium,
+                  ),
+                  const SizedBox(height: 12),
+                  Text(widget.description),
+                  const SizedBox(height: 20),
+                  HazeNotice(
+                    tone: HazeNoticeTone.caution,
+                    title: widget.warning,
+                  ),
+                  const SizedBox(height: 12),
+                  HazeDetailsRow(label: 'Details', child: widget.details),
+                  if (widget.status case final status?) ...[
+                    const SizedBox(height: 12),
+                    status,
+                  ],
+                  ?widget.supportDetails,
+                ],
               ),
-              const SizedBox(height: 20),
-              Text(
-                widget.heading,
-                style: Theme.of(context).textTheme.headlineMedium,
-              ),
-              const SizedBox(height: 12),
-              Text(widget.description),
-              const SizedBox(height: 20),
-              HazeNotice(tone: HazeNoticeTone.caution, title: widget.warning),
-              const SizedBox(height: 12),
-              HazeDetailsRow(label: 'Details', child: widget.details),
-              if (widget.status case final status?) ...[
-                const SizedBox(height: 12),
-                status,
-              ],
-              ?widget.supportDetails,
-            ],
-          ),
-        ),
+            ),
       ),
     ),
     bottomNavigationBar: ReviewApprovalDock(

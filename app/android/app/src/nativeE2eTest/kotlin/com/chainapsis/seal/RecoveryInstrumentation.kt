@@ -5401,11 +5401,11 @@ class RecoveryInstrumentation : Instrumentation() {
     private fun verifyAppNavigation(activity: E2EMainActivity) {
         stage = "Flutter bootstrap and preparation"
         clickFlutter("Create a wallet")
-        for (title in listOf("Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space")) {
+        for (title in listOf("Set a screen lock", "Install current OS updates", "Turn off radios", "Prepare a private space")) {
             clickFlutter(title)
         }
         clickFlutter("Check device protection")
-        clickFlutter(listOf("Inspect protection", "Check protection again"))
+        clickFlutter(listOf("Check device protection", "Check protection again"))
         stage = "Flutter creation launch and native cancellation"
         clickFlutter("Create wallet")
         await { descendants(activity.window.decorView).any { it is AndroidRecoveryOverlay } }
@@ -6541,7 +6541,7 @@ class RecoveryInstrumentation : Instrumentation() {
             Thread.sleep(50)
         }
         // Only known public UI labels and structural test state enter diagnostics.
-        val visible = listOf("Vault locked", "Vault storage needs attention", "Device protection", "Check what Vizor can see", "To your wallet app", "Create wallet", "Use a recovery phrase instead",
+        val visible = listOf("Vault locked", "Vault storage needs attention", "Device protection", "Check what Vizor can see", "To your wallet app", "Create wallet", "Other options",
             "View in private", "View recovery words", "Recovery words hidden.", "Phrase viewing cancelled.",
             "Phrase viewing did not complete. Try again while this app is active.",
             "The account could not be revealed. Keep your recovery backup and inspect this device before retrying.",

@@ -158,20 +158,31 @@ void main() {
               raster.dispose();
             });
             if (surface == 'exposure-guide') {
+              await tester.scrollUntilVisible(find.text('Details'), 200);
+              await tester.pumpAndSettle();
+              await tester.ensureVisible(find.text('Details'));
+              await tester.pumpAndSettle();
+              expect(find.text('Details').hitTestable(), findsOneWidget);
+              await tester.tap(find.text('Details'));
+              await tester.pumpAndSettle();
+              expect(find.byType(BottomSheet), findsOneWidget);
               await tester.scrollUntilVisible(
                 find.textContaining('If protected access still works'),
                 250,
+                scrollable: find.byType(Scrollable).last,
               );
               expect(
                 find.textContaining('Otherwise, restore the old wallet'),
                 findsOneWidget,
               );
+              await tester.tap(find.byTooltip('Close'));
+              await tester.pumpAndSettle();
             }
             final terminal = find.text(
               surface.endsWith('guide')
                   ? (surface == 'security-guide'
-                        ? 'Back to security'
-                        : 'Back to storage status')
+                        ? 'Back'
+                        : 'Back to wallet check')
                   : 'Review recovery steps',
             );
             await tester.scrollUntilVisible(terminal, 250);

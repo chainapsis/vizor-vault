@@ -80,11 +80,7 @@ class VaultProblem {
       'Close this app completely, then reopen it to check storage again. This check does not access recovery words or sign a transaction.',
     VaultProblemKind.unavailable => 'Return to this app and inspect storage again. This check does not access recovery words or sign a transaction.',
     VaultProblemKind.missing => 'The protected vault needed by this app could not be found. Keep your recovery backup. Do not overwrite storage or reinstall the app to repair it.',
-    VaultProblemKind.corrupt =>
-      canInspect
-          ? 'The stored vault or its protection metadata failed validation. Keep your recovery backup before taking recovery steps.'
-          : 'Protected vault data failed validation. Signing and key viewing are blocked. A public storage check cannot validate or repair protected data.',
-    VaultProblemKind.inconsistent => 'The vault and its protection metadata do not match. Keep your recovery backup and inspect this device before continuing.',
+    VaultProblemKind.corrupt || VaultProblemKind.inconsistent => 'Your wallet data didn’t pass its check. Keep your recovery backup before continuing.',
     VaultProblemKind.profileChanged => 'The vault no longer matches the protection profile this app first observed. Signing and key viewing are blocked.',
     VaultProblemKind.setupUnverified => 'The app could not confirm the expected vault after setup. Keep your recovery backup and inspect storage again.',
     VaultProblemKind.cleanupUncertain => 'Close and reopen this app before another protected action. If this keeps happening, review recovery on another prepared offline signer.',

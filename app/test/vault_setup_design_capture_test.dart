@@ -1,0 +1,176 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:seal/data/custody_fault.dart';
+import 'package:seal/data/native_service.dart';
+import 'package:seal/data/vault_service.dart';
+import 'package:seal/ui/app_controller.dart';
+import 'package:seal/ui/app_theme.dart';
+import 'package:seal/ui/product_shell.dart';
+import 'package:seal/ui/seal_controller.dart';
+import 'package:seal/ui/vault_problem.dart';
+
+import 'support/custody_fakes.dart';
+import 'support/design_capture.dart';
+import 'support/passphrase_fakes.dart';
+import 'support/phrase_fakes.dart';
+
+void main() {
+  setUpAll(loadCaptureFonts);
+  for (final viewport in captureViewports) {
+    for (final scene in [
+      'preparation',
+      'protection-pending',
+      'protection-android',
+      'protection-ios',
+      'protection-unsupported',
+      'protection-details',
+      'loading',
+      'storage-fault',
+      'unlock-android',
+      'unlock-ios',
+      'device-guide',
+      'exposure-guide',
+      'phrase-failure',
+      'phrase-support',
+    ]) {
+      testWidgets('setup $scene ${viewport.name}', (tester) async {
+        configureCaptureViewport(tester, viewport);
+        tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
+        tester.view.viewPadding = const FakeViewPadding(top: 47, bottom: 34);
+        addTearDown(tester.view.resetPadding);
+        addTearDown(tester.view.resetViewPadding);
+        final native = CustodyObservationNative();
+        if (scene.endsWith('ios')) {
+          native.platform = 'ios';
+          native.profile = 'ios-keychain-device-passcode';
+        }
+        if (scene == 'protection-unsupported') native.status = 'unsupported';
+        final signer = SealController(native);
+        final phrase = RecordingPhraseService();
+        final isSetup =
+            scene == 'preparation' || scene.startsWith('protection-');
+        final vault = MemoryVaultService(
+          state: isSetup ? VaultState.empty : VaultState.locked,
+          profile: isSetup ? null : 'android-strongbox',
+        );
+        final app = AppController(
+          signer,
+          vaultService: vault,
+          passphraseService: PassphraseFake(),
+          phraseService: phrase,
+        );
+        addTearDown(() {
+          app.dispose();
+          signer.dispose();
+        });
+        if (scene != 'loading') await app.refreshInventory();
+        if (isSetup) {
+          app.begin();
+          if (scene != 'preparation') {
+            for (var index = 0; index < 4; index++) {
+              app.setPreparationItem(index, checked: true);
+            }
+            app.inspectProtection();
+            if (scene != 'protection-pending') await app.runCapabilityProbe();
+          }
+        } else if (scene.startsWith('unlock-')) {
+          vault.onInventory = () async =>
+              throw const NativeFailure('vault_cancelled');
+          await app.refreshInventory();
+          app.openRecoveryGuide(topic: RecoveryTopic.unlockHelp);
+        } else if (scene == 'device-guide' || scene == 'exposure-guide') {
+          app.openRecoveryGuide(
+            topic: scene == 'device-guide'
+                ? RecoveryTopic.deviceFault
+                : RecoveryTopic.phraseExposure,
+          );
+        } else if (scene == 'storage-fault' || scene.startsWith('phrase-')) {
+          phrase.onLaunch = () async => throw scene == 'storage-fault'
+              ? const CustodyFault.corrupt()
+              : const NativeFailure('phrase_unavailable');
+          app.openPhraseView();
+          app.acknowledgePhrase(true);
+          await app.launchPhraseView();
+        }
+        final boundary = GlobalKey();
+        final theme = buildAppTheme(viewport.brightness).copyWith(
+          platform: scene.endsWith('ios')
+              ? TargetPlatform.iOS
+              : TargetPlatform.android,
+        );
+        await tester.pumpWidget(
+          RepaintBoundary(
+            key: boundary,
+            child: MaterialApp(
+              debugShowCheckedModeBanner: false,
+              theme: theme,
+              home: ProductShell(controller: app),
+            ),
+          ),
+        );
+        if (scene == 'loading') {
+          await tester.pump(const Duration(milliseconds: 200));
+          expect(find.text('Opening your wallet…'), findsOneWidget);
+        } else {
+          await tester.pumpAndSettle();
+        }
+        if (scene == 'protection-details' || scene == 'phrase-support') {
+          final label = scene == 'protection-details'
+              ? 'Details'
+              : 'Details for support';
+          await tester.scrollUntilVisible(find.text(label), 200);
+          await tester.pumpAndSettle();
+          await tester.tap(find.text(label));
+          await tester.pumpAndSettle();
+          expect(find.byType(BottomSheet), findsOneWidget);
+        }
+        if (scene.startsWith('phrase-')) {
+          expect(app.stage, AppStage.phraseView);
+          expect(find.text('Viewing stopped'), findsOneWidget);
+          expect(phrase.launches, hasLength(1));
+        }
+        if (scene == 'protection-ios') {
+          expect(find.text('Device passcode'), findsOneWidget);
+        }
+        if (scene == 'protection-android') {
+          expect(find.text('Secure chip'), findsOneWidget);
+        }
+        if (viewport.textScale == 1 &&
+            scene != 'protection-details' &&
+            scene != 'phrase-support') {
+          for (final element in find.byType(Scrollable).evaluate()) {
+            final scroll =
+                (element as StatefulElement).state as ScrollableState;
+            expect(
+              scroll.position.maxScrollExtent,
+              lessThanOrEqualTo(1),
+              reason: '$scene fits without scrolling',
+            );
+          }
+        }
+        await captureDesignSurface(
+          tester,
+          boundaryKey: boundary,
+          scenario: 'setup-$scene',
+          viewport: viewport,
+          primaryControls: [
+            if (scene == 'preparation' || scene == 'protection-pending')
+              'Check device protection',
+            if (scene == 'protection-android' || scene == 'protection-ios')
+              'Create wallet',
+            if (scene == 'protection-unsupported') 'Check protection again',
+            if (scene.startsWith('unlock-')) 'Unlock vault',
+            if (scene == 'device-guide' || scene == 'exposure-guide') 'Back',
+            if (scene.startsWith('phrase-')) 'Slide to view words',
+          ],
+          evidence: const {
+            'scope': 'production widgets; public synthetic custody outcomes',
+            'safeAreaTop': 47,
+            'safeAreaBottom': 34,
+            'authenticationExecuted': false,
+          },
+        );
+      });
+    }
+  }
+}

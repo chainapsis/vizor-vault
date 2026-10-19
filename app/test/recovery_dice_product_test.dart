@@ -64,9 +64,16 @@ void main() {
         find.widgetWithText(FilledButton, 'Create wallet'),
         findsOneWidget,
       );
+      expect(find.text('Create with physical dice'), findsNothing);
+      await tester.scrollUntilVisible(find.text('Other options'), 180);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Other options'));
+      await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsOneWidget);
       await tester.scrollUntilVisible(
         find.text('Create with physical dice').hitTestable(),
         180,
+        scrollable: find.byType(Scrollable).last,
       );
       await tester.tap(find.text('Create with physical dice'));
       await tester.pumpAndSettle();
@@ -100,9 +107,14 @@ void main() {
       configureCaptureViewport(tester, viewport);
       final key = GlobalKey();
       await pumpEntry(tester, viewport: viewport, captureKey: key);
+      await tester.scrollUntilVisible(find.text('Other options'), 120);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Other options'));
+      await tester.pumpAndSettle();
       await tester.scrollUntilVisible(
         find.text('Create with physical dice').hitTestable(),
         120,
+        scrollable: find.byType(Scrollable).last,
       );
       await captureDesignSurface(
         tester,

@@ -295,6 +295,8 @@ void main() {
         viewport: viewport,
         primaryControls: ['Details for support'],
       );
+      await tester.tap(find.byTooltip('Close'));
+      await tester.pumpAndSettle();
       app.openRecoveryGuide(topic: RecoveryTopic.deviceFault);
       await tester.pumpAndSettle();
       expect(find.textContaining('IOS-A04'), findsNothing);

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:seal/probes/motion_probe.dart';
 import 'package:seal/ui/app_theme.dart';
+import 'package:seal/ui/design_tokens.dart';
 
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
@@ -28,7 +29,9 @@ void main() {
       await tester.tap(find.text('Run paper reveal'));
       await tester.pump();
       expect(find.byKey(const ValueKey('vault-entry-reveal')), findsOneWidget);
-      await tester.pump(const Duration(milliseconds: 800));
+      await tester.pump(
+        HazeMotion.paperReveal + const Duration(milliseconds: 40),
+      );
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 1600));
       await tester.pump();
@@ -199,7 +202,9 @@ void main() {
     expect(find.byKey(const ValueKey('vault-entry-reveal')), findsNothing);
     await tester.pump(const Duration(seconds: 1));
     expect(find.byKey(const ValueKey('vault-entry-reveal')), findsOneWidget);
-    await tester.pump(const Duration(milliseconds: 800));
+    await tester.pump(
+      HazeMotion.paperReveal + const Duration(milliseconds: 40),
+    );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 1600));
     await tester.pump();
@@ -272,7 +277,9 @@ void main() {
   ) async {
     await scheduleInterruption(tester);
     await tester.pump(const Duration(seconds: 4));
-    await tester.pump(const Duration(milliseconds: 800));
+    await tester.pump(
+      HazeMotion.paperReveal + const Duration(milliseconds: 40),
+    );
     await tester.pump();
     binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     await tester.pump();

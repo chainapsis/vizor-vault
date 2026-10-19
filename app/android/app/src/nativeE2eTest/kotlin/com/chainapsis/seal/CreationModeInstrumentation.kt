@@ -112,7 +112,7 @@ class CreationModeInstrumentation : Instrumentation() {
         revealFlutter("Create a wallet")
         clickFlutter("Create a wallet")
         completePreparation()
-        clickFlutter(listOf("Inspect protection", "Check protection again"))
+        clickFlutter(listOf("Check device protection", "Check protection again"))
         clickFlutter("Create wallet")
         awaitOverlay(owned)
 
@@ -209,7 +209,7 @@ class CreationModeInstrumentation : Instrumentation() {
         awaitFlutter("Restore a wallet")
         clickFlutter("Restore a wallet")
         completePreparation()
-        clickFlutter(listOf("Inspect protection", "Check protection again"))
+        clickFlutter(listOf("Check device protection", "Check protection again"))
         clickFlutter("Restore wallet")
         awaitOverlay(owned)
         repeat(23) { enterWord(owned, "abandon") }
@@ -227,7 +227,7 @@ class CreationModeInstrumentation : Instrumentation() {
 
     private fun completePreparation() {
         for (title in listOf(
-            "Use a dedicated phone",
+            "Set a screen lock",
             "Install current OS updates",
             "Turn off radios",
             "Prepare a private space",
