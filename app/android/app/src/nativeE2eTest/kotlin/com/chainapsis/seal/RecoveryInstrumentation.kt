@@ -53,6 +53,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private var signingFaultCompletedCases: org.json.JSONArray? = null
     private var signingRoundCompletedCases: org.json.JSONArray? = null
     private var signingRoundFrameCaptureProgress: JSONObject? = null
+    private var canonicalPairedMatrixEvidence: JSONObject? = null
     private var linkedTexNativePath = false
     private var transparentOperationNativePath = false
     private var transparentOperationCase: String? = null
@@ -624,6 +625,25 @@ class RecoveryInstrumentation : Instrumentation() {
                         .toString())
                 }.onFailure { diagnosticFailure ->
                     report.putString("signingRoundDiagnosticError", diagnosticFailure.javaClass.simpleName)
+                }
+            }
+            if (canonicalPairedPath) {
+                runCatching {
+                    val activity = checkNotNull(currentActivity)
+                    val diagnostic = JSONObject()
+                        .put("syntheticOnly", true)
+                        .put("stage", stage)
+                        .put("exceptionClass", error.javaClass.name)
+                        .put("nativeMatrix", canonicalPairedMatrixEvidence ?: JSONObject.NULL)
+                        .put("frameCaptureProgress", signingRoundFrameCaptureProgress ?: JSONObject.NULL)
+                        .put("runtime", canonicalPairedResponseDiagnostic(activity))
+                    val file = preserveCanonicalDiagnostic(
+                        activity, checkNotNull(canonicalPairedNamespace),
+                        "response-failure-diagnostic.json", diagnostic,
+                    )
+                    report.putString("canonicalPairedFailureDiagnostic", file.toString())
+                }.onFailure { failure ->
+                    report.putString("canonicalPairedFailureDiagnosticError", failure.javaClass.simpleName)
                 }
             }
             if (signingFaultsPath) {
@@ -2850,29 +2870,54 @@ class RecoveryInstrumentation : Instrumentation() {
                 val modules = frame.getString("modules")
                 check(size in 21..177 && modules.length == size * size)
                 check(frame.getInt("index") == index && frame.getInt("count") == frames.length())
-                val quiet = 4
-                val scale = 4
-                val edge = (size + quiet * 2) * scale
-                val pixels = IntArray(edge * edge) { android.graphics.Color.WHITE }
-                repeat(size) { y ->
-                    repeat(size) { x ->
-                        val value = modules[y * size + x]
-                        check(value == '0' || value == '1')
-                        if (value == '1') repeat(scale) { dy ->
-                            repeat(scale) { dx ->
-                                pixels[((y + quiet) * scale + dy) * edge + (x + quiet) * scale + dx] =
-                                    android.graphics.Color.BLACK
-                            }
-                        }
-                    }
-                }
-                val luminance = com.google.zxing.RGBLuminanceSource(edge, edge, pixels)
-                val decodedFrame = com.google.zxing.qrcode.QRCodeReader().decode(
-                    com.google.zxing.BinaryBitmap(com.google.zxing.common.HybridBinarizer(luminance)),
-                ).text
+                val decodedFrame = ExpectedQrMatrixDecoder.decode(size, modules)
                 check(decodedFrame.startsWith("ur:"))
                 decoded.put(decodedFrame)
             }
+        }
+    }
+
+    private fun canonicalPairedResponseDiagnostic(activity: E2EMainActivity): JSONObject =
+        mainNowResult {
+            val authentication = activity.testAuth.snapshot()
+            JSONObject()
+                .put("native", activity.signingRoundRuntimeDiagnostic())
+                .put("protectedReads", E2EVaultKeys.protectedReads.get())
+                .put("authenticationEventCount", authentication.length())
+                .put("authenticationEvents", JSONArray(List(authentication.length()) { index ->
+                    authentication.getJSONObject(index).getString("event")
+                }))
+        }
+
+    private fun preserveCanonicalDiagnostic(
+        activity: E2EMainActivity,
+        namespace: String,
+        name: String,
+        value: JSONObject,
+    ): JSONObject {
+        check(canonicalPairedPath && targetContext.packageName == "com.chainapsis.seal.e2e")
+        check(namespace.matches(Regex("^[a-f0-9]{32}$")))
+        check(name in setOf(
+            "response-native-matrices.json", "response-pre-decode-diagnostic.json",
+            "response-failure-diagnostic.json",
+        ))
+        val directory = activity.filesDir.toPath().resolve("seal-canonical-paired").resolve(namespace)
+        check(Files.isDirectory(directory, java.nio.file.LinkOption.NOFOLLOW_LINKS))
+        val bytes = value.toString().toByteArray(Charsets.UTF_8)
+        check(bytes.size in 1..512 * 1024)
+        val path = directory.resolve(name)
+        try {
+            java.nio.channels.FileChannel.open(
+                path, java.nio.file.StandardOpenOption.CREATE_NEW, java.nio.file.StandardOpenOption.WRITE,
+            ).use { channel ->
+                val buffer = ByteBuffer.wrap(bytes)
+                while (buffer.hasRemaining()) channel.write(buffer)
+                channel.force(true)
+            }
+            return JSONObject().put("path", path.toString())
+                .put("bytes", bytes.size).put("sha256", sha256(bytes))
+        } finally {
+            bytes.fill(0)
         }
     }
 
@@ -3766,11 +3811,26 @@ class RecoveryInstrumentation : Instrumentation() {
 
             stage = "canonical paired protected signing"
             activateFlutterAssistive(currentSharedSigningAction())
+            stage = "canonical paired approval authentication"
             allow(activity)
+            stage = "canonical paired response presentation"
             awaitFlutter("Show to your wallet app")
+            stage = "canonical paired native matrix snapshot"
             val frameEvidence = mainNowResult { activity.signingRoundFrameSnapshot() }
                 ?: error("Missing canonical signing-round response matrices")
+            canonicalPairedMatrixEvidence = preserveCanonicalDiagnostic(
+                activity, namespace, "response-native-matrices.json", frameEvidence,
+            )
+            preserveCanonicalDiagnostic(
+                activity, namespace, "response-pre-decode-diagnostic.json",
+                JSONObject().put("syntheticOnly", true).put("stage", stage)
+                    .put("requestSha256", request.requestSha256)
+                    .put("nativeMatrix", canonicalPairedMatrixEvidence)
+                    .put("runtime", canonicalPairedResponseDiagnostic(activity)),
+            )
+            stage = "canonical paired pure native matrix decode"
             val decodedFrames = decodeSigningRoundMatrices(frameEvidence)
+            stage = "canonical paired displayed response capture"
             val pixelEvidence = captureSigningRoundResponseFrames(
                 activity = activity,
                 expected = decodedFrames,
@@ -3788,6 +3848,7 @@ class RecoveryInstrumentation : Instrumentation() {
             check(afterSign.getBoolean("ownerPresent") && afterSign.getBoolean("responsePresent"))
             val responseFrames = List(decodedFrames.length()) { decodedFrames.getString(it) }
             val responseFramesSha256 = CanonicalPairedSigningContract.frameCycleSha256(responseFrames)
+            stage = "canonical paired response receipt"
             val responseReady = contract.publishResponse(
                 request,
                 decodedFrames,
@@ -3797,6 +3858,7 @@ class RecoveryInstrumentation : Instrumentation() {
             )
             mainNow { activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
             val responseSha256 = try {
+                stage = "canonical paired response handoff"
                 awaitTwoAppFile(120_000, contract::responseConsumedExists)
                 contract.readResponseConsumed(
                     responseReady,
