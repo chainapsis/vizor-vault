@@ -2802,7 +2802,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT,
             ))
             await { activity.hasWindowFocus() }
-            awaitSigningRoundHome()
+            awaitSigningRoundHome(expectedOwners = 0)
             assertNativeOwnerAbsent()
         }
 
@@ -6095,20 +6095,20 @@ class RecoveryInstrumentation : Instrumentation() {
         }
     }
 
-    private fun awaitSigningRoundHome() {
+    private fun awaitSigningRoundHome(expectedOwners: Int = 1) {
         awaitFlutter("Vizor Vault")
         awaitFlutterActions("Scan request", "Connect a wallet app")
         await {
             val activity = currentActivity ?: error("Missing owned app activity")
             activity.lastInventoryState == VaultInventoryState.LOCKED &&
                 !activity.nativeVault.isBusy &&
-                activity.sharedSpendRuntimeDiagnostic().getInt("ownerCount") == 1
+                activity.sharedSpendRuntimeDiagnostic().getInt("ownerCount") == expectedOwners
         }
         mainNow {
             val activity = currentActivity ?: error("Missing owned app activity")
             check(activity.lastInventoryState == VaultInventoryState.LOCKED)
             check(!activity.nativeVault.isBusy)
-            check(activity.sharedSpendRuntimeDiagnostic().getInt("ownerCount") == 1)
+            check(activity.sharedSpendRuntimeDiagnostic().getInt("ownerCount") == expectedOwners)
         }
     }
 
