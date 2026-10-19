@@ -4,10 +4,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:seal/data/account_display_name.dart';
 import 'package:seal/data/camera_service.dart';
+import 'package:seal/data/presentation_preferences_service.dart';
 import 'package:seal/data/shared_spend_service.dart';
 import 'package:seal/ui/request_controller.dart';
 import 'package:seal/ui/shared_request_controller.dart';
 import 'package:seal/ui/shared_request_screen.dart';
+import 'package:seal/ui/lazy_qr_frame_player.dart';
 
 import 'support/shared_spend_fixture_service.dart';
 
@@ -16,11 +18,23 @@ final class _AllowedCamera implements CameraService {
   Future<bool> requestPermission() async => true;
 }
 
+final class _AllowedPresentation implements QrPresentationService {
+  @override
+  Future<void> begin(String id, {bool boostBrightness = true}) async {}
+
+  @override
+  Future<void> end(String id) async {}
+}
+
 const _replacementOwnerId =
     'cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd';
 
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
+  final binding = TestWidgetsFlutterBinding.ensureInitialized();
+
+  setUp(
+    () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
+  );
 
   test('canonical round review approves with app identifiers only', () async {
     final service = RecordingSharedSpendService(canonicalRound: true)
@@ -157,6 +171,64 @@ void main() {
     },
   );
 
+  testWidgets('same-owner replay restores the signed response presentation', (
+    tester,
+  ) async {
+    final service = RecordingSharedSpendService(
+      canonicalRound: true,
+      replayAfterFirstReview: true,
+    )..installChannel();
+    final controller = SharedRequestController(
+      service,
+      waitForHiddenFrame: () async {},
+      camera: _AllowedCamera(),
+    );
+    addTearDown(() async {
+      if (controller.hasOwner) await controller.close(terminal: true);
+      controller.dispose();
+      await service.dispose();
+    });
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SharedRequestScreen(
+          controller: controller,
+          accountName: AccountDisplayName.defaultAccount0,
+          onExit: () async {},
+          onResponseDone: controller.hideResponse,
+          presentationService: _AllowedPresentation(),
+        ),
+      ),
+    );
+    await controller.start();
+    final id = controller.operationId!;
+    service.emitScanReady(id);
+    await tester.pump();
+    await tester.pump();
+    await controller.approve();
+    await _pumpWidgetFrames(tester);
+
+    expect(find.text('Show to your wallet app'), findsOneWidget);
+    expect(find.byType(LazyQrFramePlayer), findsOneWidget);
+    await tester.tap(find.text('My wallet scanned it'));
+    await tester.pump();
+    expect(controller.phase, RequestPhase.idle);
+
+    await controller.start();
+    service.emitScanReady(id);
+    await _pumpWidgetFrames(tester);
+
+    expect(find.text('Show to your wallet app'), findsOneWidget);
+    expect(find.byType(LazyQrFramePlayer), findsOneWidget);
+    expect(service.approvals, [id]);
+    expect(
+      service.channelCalls.where((call) => call.method == 'finishSharedSpend'),
+      hasLength(1),
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+    await controller.close(terminal: true);
+  });
+
   test(
     'terminal close retires a retained owner before cancelling its stage',
     () async {
@@ -278,6 +350,12 @@ void main() {
 Future<void> _flush() async {
   await Future<void>.delayed(Duration.zero);
   await Future<void>.delayed(Duration.zero);
+}
+
+Future<void> _pumpWidgetFrames(WidgetTester tester) async {
+  for (var index = 0; index < 6; ++index) {
+    await tester.pump(const Duration(milliseconds: 16));
+  }
 }
 
 Future<void> _startRetainedSuccessor(

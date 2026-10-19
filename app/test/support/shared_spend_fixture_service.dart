@@ -23,6 +23,7 @@ final class RecordingSharedSpendService implements SharedSpendService {
     this.canonicalRound = false,
     this.roundOwnerId,
     this.roundReviewBuilder,
+    this.replayAfterFirstReview = false,
   }) : _platform = PlatformSharedSpendService(),
        _review =
            review ??
@@ -38,6 +39,7 @@ final class RecordingSharedSpendService implements SharedSpendService {
   final bool canonicalRound;
   final String? roundOwnerId;
   final Map<String, dynamic> Function(String id)? roundReviewBuilder;
+  final bool replayAfterFirstReview;
   final _events = StreamController<SharedSpendEvent>.broadcast(sync: true);
 
   final starts = <String>[];
@@ -270,17 +272,29 @@ final class RecordingSharedSpendService implements SharedSpendService {
         'phase': 'scanning',
         'remainingMs': 120000,
       },
-      'acknowledgeSigningScanHidden' => {
-        'version': 1,
-        'outcome': 'reviewed',
-        'id': id,
-        'phase': 'reviewing',
-        'ownerId': roundOwnerId ?? id,
-        'reviewId': sharedSpendFixtureHandle,
-        'binding': sharedSpendFixtureHandle,
-        'review': _roundReview(id),
-        'remainingMs': 120000,
-      },
+      'acknowledgeSigningScanHidden' =>
+        replayAfterFirstReview && roundScanAcknowledgements.length > 1
+            ? {
+                'version': 1,
+                'outcome': 'replay',
+                'id': id,
+                'phase': 'response',
+                'ownerId': roundOwnerId ?? id,
+                'displayId': sharedSpendFixtureDisplayId,
+                'frameCount': 2,
+                'remainingMs': 120000,
+              }
+            : {
+                'version': 1,
+                'outcome': 'reviewed',
+                'id': id,
+                'phase': 'reviewing',
+                'ownerId': roundOwnerId ?? id,
+                'reviewId': sharedSpendFixtureHandle,
+                'binding': sharedSpendFixtureHandle,
+                'review': _roundReview(id),
+                'remainingMs': 120000,
+              },
       'finishSharedSpend' => {
         'version': 1,
         'id': id,

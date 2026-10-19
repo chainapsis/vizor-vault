@@ -36,6 +36,7 @@ final class _SharedRequestOperation {
   bool terminalCleanup = false;
   SharedRoundBinding? roundBinding;
   bool retainedOwner = false;
+  SharedReviewReady? responseReview;
 }
 
 sealed class _FinishOutcome {
@@ -446,9 +447,12 @@ final class SharedRequestController extends ChangeNotifier {
           current.id = ready.id;
           _acceptReview(current, ready);
         case SharedRoundReplay(:final response):
+          final retainedReview = current.id == response.id
+              ? current.responseReview
+              : null;
           current.canonicalRound = true;
           current.id = response.id;
-          _publishResponse(current, response);
+          _publishResponse(current, response, review: retainedReview);
       }
     } catch (failure) {
       if (current.cleanup == null && identical(_operation, current)) {
@@ -473,6 +477,7 @@ final class SharedRequestController extends ChangeNotifier {
       );
       return;
     }
+    current.responseReview = null;
     _review = event;
     if (event is SharedRoundReviewReady) {
       current.roundBinding = event.binding;
@@ -488,13 +493,17 @@ final class SharedRequestController extends ChangeNotifier {
 
   void _publishResponse(
     _SharedRequestOperation current,
-    SharedSpendResponse pending,
-  ) {
+    SharedSpendResponse pending, {
+    SharedReviewReady? review,
+  }) {
+    final presentedReview = review ?? _review;
+    current.responseReview = presentedReview;
     current.finishResult = pending;
     current.displayId = pending.displayId;
     current.roundBinding = null;
     current.retainedOwner = true;
     current.session = null;
+    _review = presentedReview;
     _response = pending;
     _clearCredentialHandoff();
     _responseSource?.close();
@@ -603,6 +612,7 @@ final class SharedRequestController extends ChangeNotifier {
         shown == null) {
       return;
     }
+    _hasUnconfirmedResponse = true;
     _clearBudget();
     _response = null;
     _review = null;
@@ -736,7 +746,8 @@ final class SharedRequestController extends ChangeNotifier {
       _operation = !failed && retainOwner
           ? (_SharedRequestOperation(current.id)
               ..canonicalRound = true
-              ..retainedOwner = true)
+              ..retainedOwner = true
+              ..responseReview = current.responseReview)
           : null;
     }
     _custodyFault ??= current.terminalFault;

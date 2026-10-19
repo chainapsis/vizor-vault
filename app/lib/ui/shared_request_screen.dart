@@ -141,8 +141,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
       final source = controller.responseSource;
       final id = controller.operationId;
       final handle = controller.scanHandle;
-      final showingResponse =
-          frozen != null && response != null && source != null;
+      final showingResponse = response != null && source != null;
       final showingReview = frozen != null && response == null;
       final presentationReview = singleRoundReview ?? review;
       final migrationOutput = presentationReview?.orchardToIronwoodOutput;
@@ -288,87 +287,95 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                               remaining: controller.remaining,
                             ),
                             const SizedBox(height: 16),
-                            HazeSurface(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                            if (frozen != null) ...[
+                              HazeSurface(
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    HazeFactRow(
+                                      label: 'Amount',
+                                      valueChild: HazeAmountText(
+                                        responseAmount,
+                                      ),
+                                    ),
+                                    HazeFactRow(
+                                      label: 'To',
+                                      value: operationReview != null
+                                          ? operationReview.recipient == null
+                                                ? '${widget.accountName.signingLabel} · Shielded balance'
+                                                : compactReviewAddress(
+                                                    operationReview
+                                                        .recipient!
+                                                        .address,
+                                                  )
+                                          : linkedReview != null
+                                          ? compactReviewAddress(
+                                              linkedReview.recipientTexAddress,
+                                            )
+                                          : batchRound
+                                          ? '${roundReview.members.length} transactions'
+                                          : presentationReview!
+                                                    .payments
+                                                    .length ==
+                                                1
+                                          ? compactReviewAddress(
+                                              presentationReview
+                                                  .payments
+                                                  .single
+                                                  .address,
+                                            )
+                                          : presentationReview.payments.isEmpty
+                                          ? shielding
+                                                ? '${widget.accountName.signingLabel} · Shielded balance'
+                                                : 'This account'
+                                          : '${presentationReview.payments.length} recipients',
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              ExpansionTile(
+                                tilePadding: EdgeInsets.zero,
+                                title: Text(
+                                  linkedReview != null
+                                      ? 'Signed TEX payment details'
+                                      : operationReview != null
+                                      ? shielding
+                                            ? 'Signed shielding details'
+                                            : operationReview
+                                                      .presentationKind ==
+                                                  TransparentOperationPresentation
+                                                      .linkedPayment
+                                            ? 'Signed linked payment details'
+                                            : 'Signed payment details'
+                                      : migrationOutput == null
+                                      ? 'Signed payment details'
+                                      : 'Signed migration details',
+                                ),
                                 children: [
-                                  HazeFactRow(
-                                    label: 'Amount',
-                                    valueChild: HazeAmountText(responseAmount),
-                                  ),
-                                  HazeFactRow(
-                                    label: 'To',
-                                    value: operationReview != null
-                                        ? operationReview.recipient == null
-                                              ? '${widget.accountName.signingLabel} · Shielded balance'
-                                              : compactReviewAddress(
-                                                  operationReview
-                                                      .recipient!
-                                                      .address,
-                                                )
-                                        : linkedReview != null
-                                        ? compactReviewAddress(
-                                            linkedReview.recipientTexAddress,
-                                          )
-                                        : batchRound
-                                        ? '${roundReview.members.length} transactions'
-                                        : presentationReview!.payments.length ==
-                                              1
-                                        ? compactReviewAddress(
-                                            presentationReview
-                                                .payments
-                                                .single
-                                                .address,
-                                          )
-                                        : presentationReview.payments.isEmpty
-                                        ? shielding
-                                              ? '${widget.accountName.signingLabel} · Shielded balance'
-                                              : 'This account'
-                                        : '${presentationReview.payments.length} recipients',
-                                  ),
+                                  if (roundReview != null)
+                                    SigningRoundReviewBody(
+                                      review: roundReview,
+                                      accountName: widget.accountName,
+                                    )
+                                  else if (linkedReview != null)
+                                    LinkedTexReviewBody(
+                                      review: linkedReview,
+                                      accountName: widget.accountName,
+                                    )
+                                  else if (operationReview != null)
+                                    TransparentOperationReviewBody(
+                                      review: operationReview,
+                                      accountName: widget.accountName,
+                                    )
+                                  else
+                                    SpendReviewBody(
+                                      review: review!,
+                                      accountName: widget.accountName,
+                                    ),
                                 ],
                               ),
-                            ),
-                            ExpansionTile(
-                              tilePadding: EdgeInsets.zero,
-                              title: Text(
-                                linkedReview != null
-                                    ? 'Signed TEX payment details'
-                                    : operationReview != null
-                                    ? shielding
-                                          ? 'Signed shielding details'
-                                          : operationReview.presentationKind ==
-                                                TransparentOperationPresentation
-                                                    .linkedPayment
-                                          ? 'Signed linked payment details'
-                                          : 'Signed payment details'
-                                    : migrationOutput == null
-                                    ? 'Signed payment details'
-                                    : 'Signed migration details',
-                              ),
-                              children: [
-                                if (roundReview != null)
-                                  SigningRoundReviewBody(
-                                    review: roundReview,
-                                    accountName: widget.accountName,
-                                  )
-                                else if (linkedReview != null)
-                                  LinkedTexReviewBody(
-                                    review: linkedReview,
-                                    accountName: widget.accountName,
-                                  )
-                                else if (operationReview != null)
-                                  TransparentOperationReviewBody(
-                                    review: operationReview,
-                                    accountName: widget.accountName,
-                                  )
-                                else
-                                  SpendReviewBody(
-                                    review: review!,
-                                    accountName: widget.accountName,
-                                  ),
-                              ],
-                            ),
+                            ],
                             const Text(
                               'Hiding this QR does not erase a response already copied to your wallet app. Check your wallet app before signing this transaction again.',
                             ),

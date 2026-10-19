@@ -258,4 +258,28 @@ void main() {
     expect(rig.request.terminated, [id]);
     expect(rig.app.requests.hasOwner, isFalse);
   });
+
+  test('Back hides a canonical response without retiring its owner', () async {
+    await rig.dispose();
+    rig = _LifecycleRig(canonicalRound: true);
+    await rig.app.refreshInventory();
+
+    await rig.app.openRequestReview();
+    final id = rig.app.requests.operationId!;
+    rig.request.emitScanReady(id);
+    await _settleUntil(() => rig.app.requests.phase == RequestPhase.reviewing);
+    await rig.app.requests.approve();
+    expect(rig.app.requests.phase, RequestPhase.responded);
+
+    await rig.app.goBack();
+
+    expect(rig.app.stage, AppStage.shell);
+    expect(rig.app.requests.phase, RequestPhase.idle);
+    expect(rig.app.requests.hasOwner, isTrue);
+    expect(rig.app.requests.hasUnconfirmedResponse, isTrue);
+    expect(rig.request.concealedResponses, [
+      (id: id, displayId: sharedSpendFixtureDisplayId),
+    ]);
+    expect(rig.request.terminated, isEmpty);
+  });
 }

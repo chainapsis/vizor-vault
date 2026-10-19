@@ -18,6 +18,7 @@ import '../data/setup_metadata_service.dart';
 import '../data/vault_service.dart';
 import '../data/custody_fault.dart';
 import 'vault_problem.dart';
+import 'request_controller.dart' show RequestPhase;
 import 'seal_controller.dart';
 import 'shared_request_controller.dart';
 import 'address_controller.dart';
@@ -1973,7 +1974,12 @@ class AppController extends ChangeNotifier {
       return;
     }
     if (stage == AppStage.requestReview) {
-      await closeRequestReview();
+      if (requests.phase == RequestPhase.responded &&
+          requests.response != null) {
+        await hideRequestResponse();
+      } else {
+        await closeRequestReview();
+      }
       return;
     }
     if (stage == AppStage.accountReveal) {
