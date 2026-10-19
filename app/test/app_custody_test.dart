@@ -136,12 +136,17 @@ void main() {
       RecoveryProfile.androidStrongBox.wireId,
       RecoveryProfile.androidStrongBox,
     ),
+    (
+      'android TEE',
+      RecoveryProfile.androidTee.wireId,
+      RecoveryProfile.androidTee,
+    ),
     ('ios', RecoveryProfile.iosKeychain.wireId, RecoveryProfile.iosKeychain),
   ]) {
     test(
       'restore entry probes once and directly launches safe $platform custody',
       () async {
-        native.platform = platform;
+        native.platform = platform.startsWith('android') ? 'android' : platform;
         native.profile = profile;
         await app.refreshInventory();
 
@@ -154,22 +159,6 @@ void main() {
       },
     );
   }
-
-  test('explicit TEE restore cancellation returns to Welcome after empty inspection', () async {
-    native.profile = RecoveryProfile.androidTee.wireId;
-    await app.refreshInventory();
-    await app.beginRestore();
-    app.selectRecoveryProfile(RecoveryProfile.androidTee);
-
-    await app.launchRecovery(RecoveryMode.restore);
-
-    expect(recovery.calls, [
-      (RecoveryMode.restore, RecoveryProfile.androidTee),
-    ]);
-    expect(app.inventory?.state, VaultState.empty);
-    expect(app.stage, AppStage.welcome);
-    expect(app.recoveryMessage, isNull);
-  });
 
   test(
     'Welcome restore cancellation blocks a nonempty cleanup observation',
@@ -214,21 +203,6 @@ void main() {
     expect(app.stage, AppStage.protection);
     expect(app.recoveryMessage, contains('cancelled'));
   });
-
-  test(
-    'restore entry leaves TEE-only protection for explicit guidance',
-    () async {
-      native.profile = RecoveryProfile.androidTee.wireId;
-      await app.refreshInventory();
-
-      await app.beginRestore();
-
-      expect(native.probeCalls, 1);
-      expect(app.stage, AppStage.protection);
-      expect(app.selectedProfile, isNull);
-      expect(recovery.calls, isEmpty);
-    },
-  );
 
   test(
     'restore entry does not probe current custody from another network',
@@ -311,14 +285,10 @@ void main() {
   );
 
   test(
-    'back invalidates explicit TEE restore while signer cleanup is pending',
+    'back invalidates automatic TEE restore while signer cleanup is pending',
     () async {
       native.profile = RecoveryProfile.androidTee.wireId;
       await app.refreshInventory();
-      await app.beginRestore();
-      expect(app.stage, AppStage.protection);
-      expect(app.selectedProfile, isNull);
-      app.selectRecoveryProfile(RecoveryProfile.androidTee);
 
       final resetStarted = Completer<void>();
       final releaseReset = Completer<void>();
@@ -330,7 +300,7 @@ void main() {
         return {'ok': true};
       };
 
-      final pending = app.launchRecovery(RecoveryMode.restore);
+      final pending = app.beginRestore();
       await resetStarted.future;
       await app.goBack();
       expect(app.stage, AppStage.welcome);
@@ -343,12 +313,10 @@ void main() {
   );
 
   test(
-    'background invalidates explicit TEE restore during signer cleanup',
+    'background invalidates automatic TEE restore during signer cleanup',
     () async {
       native.profile = RecoveryProfile.androidTee.wireId;
       await app.refreshInventory();
-      await app.beginRestore();
-      app.selectRecoveryProfile(RecoveryProfile.androidTee);
 
       final resetStarted = Completer<void>();
       final releaseReset = Completer<void>();
@@ -360,7 +328,7 @@ void main() {
         return {'ok': true};
       };
 
-      final pending = app.launchRecovery(RecoveryMode.restore);
+      final pending = app.beginRestore();
       await resetStarted.future;
       app.setActive(false);
       app.setActive(true);
@@ -403,20 +371,24 @@ void main() {
     },
   );
 
-  test('TEE requires an explicit separate choice and unavailable profiles cannot launch', () async {
-    native.profile = 'android-tee';
-    await ready();
-    expect(app.selectedProfile, isNull);
-    await app.launchRecovery(RecoveryMode.create);
-    expect(recovery.calls, isEmpty);
-    app.selectRecoveryProfile(RecoveryProfile.androidTee);
-    expect(app.canAttemptRecovery, isTrue);
-    native.status = 'unverified';
-    await app.runCapabilityProbe();
-    expect(app.selectedProfile, isNull);
-    await app.launchRecovery(RecoveryMode.create);
-    expect(recovery.calls, isEmpty);
-  });
+  test(
+    'measured TEE is automatic for creation and unverified results block it',
+    () async {
+      native.profile = 'android-tee';
+      await ready();
+      expect(app.selectedProfile, RecoveryProfile.androidTee);
+      expect(app.canAttemptRecovery, isTrue);
+      await app.launchRecovery(RecoveryMode.create);
+      expect(recovery.calls, [
+        (RecoveryMode.create, RecoveryProfile.androidTee),
+      ]);
+      native.status = 'unverified';
+      await app.runCapabilityProbe();
+      expect(app.selectedProfile, isNull);
+      await app.launchRecovery(RecoveryMode.create);
+      expect(recovery.calls, hasLength(1));
+    },
+  );
 
   test(
     'completed setup requires fresh inventory with the exact profile',
@@ -434,6 +406,38 @@ void main() {
       expect(signer.capability!.physicalValidation, isFalse);
     },
   );
+
+  for (final observed in [
+    RecoveryProfile.androidTee,
+    RecoveryProfile.androidStrongBox,
+  ]) {
+    test(
+      'automatic TEE completion checks the recorded ${observed.name} profile',
+      () async {
+        native.profile = RecoveryProfile.androidTee.wireId;
+        await app.refreshInventory();
+        recovery.onLaunch = () async {
+          vault.state = VaultState.locked;
+          vault.profile = observed.wireId;
+          return RecoveryOutcome.completed;
+        };
+
+        await app.beginRestore();
+
+        expect(recovery.calls, [
+          (RecoveryMode.restore, RecoveryProfile.androidTee),
+        ]);
+        expect(
+          app.stage,
+          observed == RecoveryProfile.androidTee
+              ? AppStage.shell
+              : AppStage.storageBlocked,
+        );
+        expect(app.hasLockedVault, observed == RecoveryProfile.androidTee);
+        expect(app.canAttemptRecovery, isFalse);
+      },
+    );
+  }
 
   test('completed with absent or mismatched storage fails closed until exact observation', () async {
     await ready();

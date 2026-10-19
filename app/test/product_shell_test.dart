@@ -23,6 +23,22 @@ Map<String, dynamic> _review() {
   return requestReviewFixture(List.filled(64, 'a').join());
 }
 
+Map<String, dynamic> _teeObservation() => {
+  'platform': 'android',
+  'status': 'available',
+  'physicalValidation': false,
+  'details': ['A hardware-enforced TEE key was measured.'],
+  'profiles': [
+    {
+      'id': 'android-tee',
+      'status': 'available',
+      'securityLevel': 'trusted_environment',
+      'hardwareAuthentication': true,
+      'reason': 'A hardware-enforced TEE key was measured.',
+    },
+  ],
+};
+
 class ProductNative implements NativeService {
   ProductNative({Map<String, dynamic>? observation})
     : observation =
@@ -122,13 +138,8 @@ Future<void> _reachProtection(
     'Turn off radios',
     'Prepare a private space',
   ]) {
-    await tester.scrollUntilVisible(find.text(title), 160);
-    await tester.tap(
-      find.ancestor(
-        of: find.text(title),
-        matching: find.byType(CheckboxListTile),
-      ),
-    );
+    await tester.scrollUntilVisible(find.text(title).hitTestable(), 160);
+    await tester.tap(find.text(title).hitTestable());
     await tester.pump();
   }
   await tester.scrollUntilVisible(find.text('Check device protection'), 200);
@@ -354,9 +365,9 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  for (final restoring in [false, true]) {
+  for (final tee in [false, true]) {
     testWidgets(
-      'groups secondary protection options for ${restoring ? 'restore' : 'create'}',
+      'automatically selects ${tee ? 'TEE' : 'StrongBox'} without a profile picker',
       (tester) async {
         tester.view.physicalSize = const Size(390, 844);
         tester.view.devicePixelRatio = 1;
@@ -364,24 +375,7 @@ void main() {
         addTearDown(tester.view.resetDevicePixelRatio);
         final controller = _controller(
           ProductNative(
-            observation:
-                restoring
-                    ? {
-                      'platform': 'android',
-                      'status': 'available',
-                      'physicalValidation': false,
-                      'details': ['TEE requires an explicit choice.'],
-                      'profiles': [
-                        {
-                          'id': 'android-tee',
-                          'status': 'available',
-                          'securityLevel': 'trusted_environment',
-                          'hardwareAuthentication': true,
-                          'reason': 'TEE requires an explicit choice.',
-                        },
-                      ],
-                    }
-                    : null,
+            observation: tee ? _teeObservation() : null,
           ),
         );
         addTearDown(() async {
@@ -395,31 +389,22 @@ void main() {
             vaultService: MemoryVaultService(),
           ),
         );
-        if (restoring) {
-          await tester.pumpAndSettle();
-          await tester.tap(find.text('Restore a wallet'));
-          await tester.pumpAndSettle();
-          expect(find.text('Prepare this phone'), findsNothing);
-          expect(find.text('Inspect protection'), findsNothing);
-          await tester.tap(find.text('Trusted environment'));
-          await tester.pumpAndSettle();
-        } else {
-          await _reachProtection(tester);
-          await tester.tap(find.text('Inspect protection'));
-          await tester.pumpAndSettle();
-        }
+        await _reachProtection(tester);
+        await tester.tap(find.text('Inspect protection'));
+        await tester.pumpAndSettle();
+        expect(find.byType(ChoiceChip), findsNothing);
 
         expect(find.text('Protected storage available'), findsOneWidget);
         final mark = find.byKey(const ValueKey('protection-heading-mark'));
         expect(tester.getSize(mark), const Size(48, 48));
         expect(
-          find.text(restoring ? 'Trusted environment' : 'StrongBox'),
+          find.text(tee ? 'Trusted environment' : 'StrongBox'),
           findsOneWidget,
         );
         expect(
           find.descendant(
             of: find.byType(HazeActionDock),
-            matching: find.text(restoring ? 'Restore wallet' : 'Create wallet'),
+            matching: find.text('Create wallet'),
           ),
           findsOneWidget,
         );
@@ -435,7 +420,7 @@ void main() {
         expect(find.text('Check again'), findsNothing);
 
         final titles = [
-          if (!restoring) 'Use a recovery phrase instead',
+          'Use a recovery phrase instead',
           'Check protection again',
           'Open limited preview',
           'Device observation',
@@ -451,14 +436,11 @@ void main() {
           matching: find.byType(HazeSurface),
         );
         expect(group, findsOneWidget);
-        final contentLeft =
-            tester
-                .getRect(
-                  find
-                      .descendant(of: group, matching: find.byType(Column))
-                      .first,
-                )
-                .left;
+        final contentLeft = tester
+            .getRect(
+              find.descendant(of: group, matching: find.byType(Column)).first,
+            )
+            .left;
         for (final title in titles) {
           final label = find.text(title);
           expect(
@@ -589,48 +571,55 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets(
-    'native recovery completion routes to a freshly observed locked vault',
-    (tester) async {
-      tester.view.physicalSize = const Size(390, 844);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      final native = ProductNative();
-      final signer = _controller(native);
-      final vault = MemoryVaultService();
-      final recovery =
-          RecordingRecoveryService()
-            ..onLaunch = () async {
-              vault.state = VaultState.locked;
-              vault.profile = RecoveryProfile.androidStrongBox.wireId;
-              return RecoveryOutcome.completed;
-            };
-      addTearDown(signer.dispose);
-      await tester.pumpWidget(
-        SealApp(
-          passphraseService: PassphraseFake(),
-          controller: signer,
-          vaultService: vault,
-          recoveryService: recovery,
-        ),
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Restore a wallet'));
-      await tester.pumpAndSettle();
-      expect(native.probeCalls, 1);
-      expect(recovery.calls, [
-        (RecoveryMode.restore, RecoveryProfile.androidStrongBox),
-      ]);
-      expect(find.text('Prepare this phone'), findsNothing);
-      expect(find.text('Inspect protection'), findsNothing);
-      expect(find.text('Connect your wallet app'), findsOneWidget);
-      expect(find.text('Scan request'), findsOneWidget);
-      expect(find.text('Zcash\u00A0testnet'), findsOneWidget);
-      expect(find.textContaining('Zcash testnet ·'), findsNothing);
-      expect(find.text('Create a wallet'), findsNothing);
-    },
-  );
+  for (final profile in [RecoveryProfile.androidStrongBox, RecoveryProfile.androidTee]) {
+    testWidgets(
+      'automatic ${profile.name} restore routes to its freshly observed vault',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final native = ProductNative(
+          observation: profile == RecoveryProfile.androidTee ? _teeObservation() : null,
+        );
+        final signer = _controller(native);
+        final vault = MemoryVaultService();
+        final recovery =
+            RecordingRecoveryService()
+              ..onLaunch = () async {
+                vault.state = VaultState.locked;
+                vault.profile = profile.wireId;
+                return RecoveryOutcome.completed;
+              };
+        addTearDown(signer.dispose);
+        await tester.pumpWidget(
+          SealApp(
+            passphraseService: PassphraseFake(),
+            controller: signer,
+            vaultService: vault,
+            recoveryService: recovery,
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Restore a wallet'));
+        await tester.pumpAndSettle();
+        expect(native.probeCalls, 1);
+        expect(recovery.calls, [
+          (RecoveryMode.restore, profile),
+        ]);
+        expect(find.text('Prepare this phone'), findsNothing);
+        expect(find.text('Inspect protection'), findsNothing);
+        expect(find.byType(ChoiceChip), findsNothing);
+        expect(find.byType(ProtectionScreen), findsNothing);
+        expect(find.text('Connect your wallet app'), findsOneWidget);
+        expect(find.text('Scan request'), findsOneWidget);
+        expect(find.text('Zcash\u00A0testnet'), findsOneWidget);
+        expect(find.textContaining('Zcash testnet ·'), findsNothing);
+        expect(find.text('Create a wallet'), findsNothing);
+      },
+    );
+
+  }
 
   testWidgets('existing and failed bootstrap inventories bypass empty setup', (
     tester,
@@ -770,6 +759,48 @@ void main() {
     expect(vault.inspections, 2);
     expect(find.text('Details for support'), findsOneWidget);
     expect(native.calls, isEmpty);
+  });
+
+  group('automatic TEE protection presentation', () {
+    setUpAll(loadCaptureFonts);
+    for (final viewport in captureViewports) {
+      testWidgets('read-only method and enabled setup ${viewport.name}', (tester) async {
+        configureCaptureViewport(tester, viewport);
+        final boundary = GlobalKey();
+        final signer = _controller(ProductNative(observation: _teeObservation()));
+        addTearDown(signer.dispose);
+        await tester.pumpWidget(
+          RepaintBoundary(
+            key: boundary,
+            child: SealApp(
+              passphraseService: PassphraseFake(),
+              controller: signer,
+              vaultService: MemoryVaultService(),
+              recoveryService: RecordingRecoveryService(),
+            ),
+          ),
+        );
+        await _reachProtection(tester);
+        await tester.tap(find.text('Inspect protection'));
+        await tester.pumpAndSettle();
+        expect(find.byType(ChoiceChip), findsNothing);
+        await tester.scrollUntilVisible(find.text('Trusted environment'), 160);
+        expect(find.text('Trusted environment'), findsOneWidget);
+        final create = find.widgetWithText(FilledButton, 'Create wallet');
+        expect(tester.widget<FilledButton>(create).onPressed, isNotNull);
+        expect(create.hitTestable(), findsOneWidget);
+        await tester.ensureVisible(find.text('Trusted environment'));
+        await tester.pumpAndSettle();
+        await captureDesignSurface(
+          tester,
+          boundaryKey: boundary,
+          scenario: 'automatic-tee-protection',
+          viewport: viewport,
+          primaryControls: ['Create wallet'],
+          evidence: {'selectedProfile': 'android-tee', 'profilePicker': false},
+        );
+      });
+    }
   });
 
   group('startup storage fault guidance', () {

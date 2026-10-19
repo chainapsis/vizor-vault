@@ -134,6 +134,20 @@ class CapabilityAssessment {
         )
       : const [];
 
+  /// Prefer measured StrongBox, then measured TEE. The native store verifies
+  /// the chosen profile again on the actual persistent key.
+  RecoveryProfile? get preferredRecoveryProfile {
+    final available = recoveryProfiles;
+    for (final profile in const [
+      RecoveryProfile.androidStrongBox,
+      RecoveryProfile.androidTee,
+      RecoveryProfile.iosKeychain,
+    ]) {
+      if (available.contains(profile)) return profile;
+    }
+    return null;
+  }
+
   String get platformLabel => switch (platform) {
     CapabilityPlatform.android => 'Android',
     CapabilityPlatform.ios => 'iOS',

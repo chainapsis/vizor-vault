@@ -999,20 +999,6 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  void selectRecoveryProfile(RecoveryProfile profile) {
-    if (busy ||
-        _setupCleanupFault ||
-        _establishedProfile != null ||
-        _expectedCreatedProfile != null ||
-        inventory?.state != VaultState.empty ||
-        !recoveryProfiles.contains(profile)) {
-      return;
-    }
-    selectedProfile = profile;
-    recoveryMessage = null;
-    notifyListeners();
-  }
-
   Future<void> launchRecovery(RecoveryMode mode) => _launchRecovery(
     mode,
     restoreRouteEpoch: mode == RecoveryMode.restore && _restoreEntryRoute
@@ -1911,11 +1897,7 @@ class AppController extends ChangeNotifier {
     await signer.probe();
     if (!_isLiveRestoreEntry(intent)) return;
 
-    final profile = recoveryProfiles.contains(RecoveryProfile.androidStrongBox)
-        ? RecoveryProfile.androidStrongBox
-        : recoveryProfiles.contains(RecoveryProfile.iosKeychain)
-        ? RecoveryProfile.iosKeychain
-        : null;
+    final profile = signer.capability?.preferredRecoveryProfile;
     selectedProfile = profile;
     notifyListeners();
     if (profile == null) {
@@ -1955,15 +1937,7 @@ class AppController extends ChangeNotifier {
     if (busy) return;
     await signer.probe();
     if (_disposed) return;
-    if (!recoveryProfiles.contains(selectedProfile)) selectedProfile = null;
-    // TEE is always an explicit choice, including on phones without StrongBox.
-    if (selectedProfile == null &&
-        recoveryProfiles.contains(RecoveryProfile.androidStrongBox)) {
-      selectedProfile = RecoveryProfile.androidStrongBox;
-    } else if (selectedProfile == null &&
-        recoveryProfiles.contains(RecoveryProfile.iosKeychain)) {
-      selectedProfile = RecoveryProfile.iosKeychain;
-    }
+    selectedProfile = signer.capability?.preferredRecoveryProfile;
     notifyListeners();
   }
 

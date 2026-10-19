@@ -32,6 +32,10 @@ void main() {
       expect(assessment.primitivesObserved, isTrue);
       expect(assessment.physicalValidation, isFalse);
       expect(assessment.recoveryProfiles, [RecoveryProfile.androidStrongBox]);
+      expect(
+        assessment.preferredRecoveryProfile,
+        RecoveryProfile.androidStrongBox,
+      );
     },
   );
 
@@ -61,6 +65,7 @@ void main() {
     for (final source in cases) {
       final assessment = CapabilityAssessment.fromNative(source);
       expect(assessment.recoveryProfiles, isEmpty);
+      expect(assessment.preferredRecoveryProfile, isNull);
     }
     expect(
       CapabilityAssessment.fromNative(cases.first).status,
@@ -91,5 +96,61 @@ void main() {
     expect(assessment.profiles.single.name, 'iOS device-only Keychain');
     expect(assessment.physicalValidation, isFalse);
     expect(assessment.recoveryProfiles, [RecoveryProfile.iosKeychain]);
+    expect(assessment.preferredRecoveryProfile, RecoveryProfile.iosKeychain);
   });
+
+  test('StrongBox is preferred regardless of native profile order', () {
+    final source = androidObservation();
+    (source['profiles'] as List).insert(0, {
+      'id': 'android-tee',
+      'status': 'available',
+      'securityLevel': 'trusted_environment',
+      'hardwareAuthentication': true,
+      'reason': 'TEE measured independently.',
+    });
+
+    expect(
+      CapabilityAssessment.fromNative(source).preferredRecoveryProfile,
+      RecoveryProfile.androidStrongBox,
+    );
+  });
+
+  for (final strongBoxStatus in ['unsupported', 'unverified']) {
+    test('measured TEE is selected when StrongBox is $strongBoxStatus', () {
+      final source = androidObservation(status: strongBoxStatus);
+      source['status'] = 'available';
+      (source['profiles'] as List).add({
+        'id': 'android-tee',
+        'status': 'available',
+        'securityLevel': 'trusted_environment',
+        'hardwareAuthentication': true,
+        'reason': 'TEE measured independently.',
+      });
+
+      expect(
+        CapabilityAssessment.fromNative(source).preferredRecoveryProfile,
+        RecoveryProfile.androidTee,
+      );
+    });
+  }
+
+  for (final level in ['software', 'unknown', 'unknown_secure', 'unverified']) {
+    test('an available TEE claim at $level never permits setup', () {
+      final source = androidObservation();
+      source['profiles'] = [
+        {
+          'id': 'android-tee',
+          'status': 'available',
+          'securityLevel': level,
+          'hardwareAuthentication': true,
+          'reason': 'Mismatched actual level.',
+        },
+      ];
+
+      expect(
+        CapabilityAssessment.fromNative(source).preferredRecoveryProfile,
+        isNull,
+      );
+    });
+  }
 }

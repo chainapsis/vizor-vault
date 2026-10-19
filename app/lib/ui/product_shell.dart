@@ -494,26 +494,10 @@ class _RecoveryControls extends StatelessWidget {
     children: [
       Text('Protection method', style: Theme.of(context).textTheme.titleMedium),
       const SizedBox(height: 12),
-      Wrap(
-        spacing: 8,
-        runSpacing: 8,
-        children: [
-          for (final profile in controller.recoveryProfiles)
-            ChoiceChip(
-              label: Text(profile.label),
-              selected: controller.selectedProfile == profile,
-              onSelected:
-                  controller.busy
-                      ? null
-                      : (_) => controller.selectRecoveryProfile(profile),
-            ),
-        ],
-      ),
+      Text(controller.selectedProfile?.label ?? 'Checking protection…'),
       const SizedBox(height: 12),
       Text(
-        controller.selectedProfile == RecoveryProfile.androidTee
-            ? 'The app checks the trusted environment again before saving the wallet. It is evaluated separately from StrongBox.'
-            : 'The app checks ${controller.selectedProfile?.label ?? 'this method'} again before saving the wallet.',
+        'The app checks this phone’s protected storage again before saving the wallet.',
         style: Theme.of(
           context,
         ).textTheme.bodySmall?.copyWith(color: context.secondaryText),
