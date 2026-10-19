@@ -106,6 +106,18 @@ def canonical_json(value: object) -> bytes:
     return (json.dumps(value, sort_keys=True, separators=(",", ":")) + "\n").encode()
 
 
+def persist_response_receipts(
+    output: Path, response_ready_raw: bytes, response_pixels_raw: bytes,
+) -> dict[str, str]:
+    """Preserve the Android authority and separately identify host pixel QA."""
+    atomic_write(output / "response-ready.json", response_ready_raw)
+    return {
+        "captureReceiptSha256": sha256_bytes(response_ready_raw),
+        "responseReadySha256": sha256_bytes(response_ready_raw),
+        "responsePixelSha256": sha256_bytes(response_pixels_raw),
+    }
+
+
 @dataclass(frozen=True)
 class SourcePins:
     namespace: str
@@ -1359,6 +1371,9 @@ class CanonicalRun:
         pixel_response_frames, response_pixels_raw = self.pixel.verify_android_crops(
             self.android, records, response_frames,
         )
+        response_receipts = persist_response_receipts(
+            self.output, response_ready_raw, response_pixels_raw,
+        )
         response, response_transport_raw = transport_decode(
             self.runner, self.args.transport_decoder, self.output,
             "response", pixel_response_frames,
@@ -1374,7 +1389,7 @@ class CanonicalRun:
             "responseFrameCount": len(response_frames),
             "frames": response_frames,
             "source": "vault-app-pixel-frames",
-            "captureReceiptSha256": sha256_bytes(response_pixels_raw),
+            "captureReceiptSha256": response_receipts["captureReceiptSha256"],
             "responseTransportReceiptSha256": sha256_bytes(response_transport_raw),
         }
         atomic_write(self.input / "response.cbor", response)
@@ -1484,8 +1499,8 @@ class CanonicalRun:
             "nativeExportSha256": native["receiptSha"],
             "requestExportSha256": sha256_bytes(request_export_raw),
             "requestPixelSha256": sha256_bytes(request_pixels_raw),
-            "responseReadySha256": sha256_bytes(response_ready_raw),
-            "responsePixelSha256": sha256_bytes(response_pixels_raw),
+            "responseReadySha256": response_receipts["responseReadySha256"],
+            "responsePixelSha256": response_receipts["responsePixelSha256"],
             "nativeAcceptedSha256": sha256_bytes(accepted_raw),
             "nativeCheckpointSha256": sha256_bytes(checkpoint_raw),
             "transportReadySha256": sha256_bytes(transport_raw),

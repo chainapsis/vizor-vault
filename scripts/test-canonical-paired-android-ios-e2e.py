@@ -103,6 +103,31 @@ class CanonicalContractTest(unittest.TestCase):
         with self.assertRaisesRegex(MODULE.ContractError, "source identity"):
             MODULE.validate_native_export(value, self.request, raw, self.pins)
 
+    def test_response_input_binds_persisted_literal_android_receipt(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            android_receipt = b'{"schema":"literal-android-response-ready","order":1}\n'
+            host_pixel_receipt = b'{"schema":"independent-host-pixel-cycle","order":2}\n'
+            receipts = MODULE.persist_response_receipts(
+                output, android_receipt, host_pixel_receipt,
+            )
+            self.assertEqual((output / "response-ready.json").read_bytes(), android_receipt)
+            self.assertEqual(
+                receipts["captureReceiptSha256"],
+                MODULE.sha256_bytes(android_receipt),
+            )
+            self.assertEqual(
+                receipts["responseReadySha256"],
+                MODULE.sha256_bytes(android_receipt),
+            )
+            self.assertEqual(
+                receipts["responsePixelSha256"],
+                MODULE.sha256_bytes(host_pixel_receipt),
+            )
+            self.assertNotEqual(
+                receipts["captureReceiptSha256"], receipts["responsePixelSha256"],
+            )
+
     def test_complete_bundle_identity_detects_non_runner_component_change(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
