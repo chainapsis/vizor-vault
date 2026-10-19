@@ -47,6 +47,51 @@ class _PrivateRead {
   int? cleanupRoute;
 }
 
+final class _EntryInspectionFailure {
+  const _EntryInspectionFailure(
+    this.supportCode,
+    this.classificationCode,
+    this.diagnostic,
+  );
+
+  factory _EntryInspectionFailure.fromNative(NativeFailure failure) =>
+      _EntryInspectionFailure(
+        _supportCode(failure.code),
+        failure is CustodyFault
+            ? null
+            : VaultInspectionCode.fromFailure(failure.code),
+        failure.diagnostic,
+      );
+
+  factory _EntryInspectionFailure.fromObservation(VaultInventory inventory) {
+    final code = inventory.inspectionCode!;
+    return _EntryInspectionFailure(code.wireId, code, null);
+  }
+
+  static String _supportCode(String code) =>
+      const {
+        'vault_busy',
+        'vault_inactive',
+        'vault_storage',
+        'vault_cancelled',
+        'vault_denied',
+        'vault_expired',
+        'vault_authentication_required',
+        'vault_network_mismatch',
+        'vault_custody_missing',
+        'vault_custody_corrupt',
+        'vault_inventory_unavailable',
+        'invalid_vault_inventory',
+        'invalid_argument',
+      }.contains(code)
+      ? code
+      : 'vault_inventory_unavailable';
+
+  final String supportCode;
+  final VaultInspectionCode? classificationCode;
+  final NativeSupportDiagnostic? diagnostic;
+}
+
 class _RetirementAttempt {
   _RetirementAttempt(this.id);
   final String id;
@@ -209,6 +254,8 @@ class AppController extends ChangeNotifier {
   VaultInventory? inventory;
   VaultInspectionCode? _inventoryFailure;
   NativeSupportDiagnostic? _inventoryDiagnostic;
+  _EntryInspectionFailure? _entryInspectionFailure;
+  bool _inventoryContextIsEntry = false;
   bool _inventoryRequiresAuthentication = false;
   bool get requiresInventoryAuthentication => _inventoryRequiresAuthentication;
   int? _inventoryAuthenticationEpoch;
@@ -422,13 +469,21 @@ class AppController extends ChangeNotifier {
           stage == AppStage.recoveryGuide);
   bool get guideFromStorage => _guideOrigin == AppStage.storageBlocked;
   VaultProblem get storageProblem {
+    final entryInspection = _entryInspectionFailure;
+    final currentInspectionCode = _inventoryContextIsEntry
+        ? null
+        : _inventoryFailure ?? inventory?.inspectionCode;
+    final classificationCode =
+        currentInspectionCode ?? entryInspection?.classificationCode;
     final primaryPhraseCode = _phraseSupportCode(_phraseAttemptFailure?.code);
     final primaryPhraseDiagnostic = _phraseAttemptFailure?.diagnostic;
     if (_setupCleanupFault ||
         requests.hasCleanupFault ||
         addresses.hasCleanupFault) {
       return VaultProblem.cleanup(
-        inspectionCode: _inventoryFailure ?? inventory?.inspectionCode,
+        inspectionCode: currentInspectionCode,
+        entryInspectionCode: entryInspection?.supportCode,
+        entryInspectionDiagnostic: entryInspection?.diagnostic,
         primaryPhraseCode: primaryPhraseCode,
         primaryPhraseDiagnostic: primaryPhraseDiagnostic,
         inventoryDiagnostic: _inventoryDiagnostic,
@@ -437,22 +492,25 @@ class AppController extends ChangeNotifier {
     if (custodyFault case final fault?) {
       return VaultProblem.custody(
         fault.kind,
-        inspectionCode: _inventoryFailure ?? inventory?.inspectionCode,
+        inspectionCode: currentInspectionCode,
+        entryInspectionCode: entryInspection?.supportCode,
+        entryInspectionDiagnostic: entryInspection?.diagnostic,
         primaryPhraseCode: primaryPhraseCode,
         primaryPhraseDiagnostic: primaryPhraseDiagnostic,
         inventoryDiagnostic: _inventoryDiagnostic,
       );
     }
-    if (_inventoryFailure == VaultInspectionCode.networkMismatch) {
+    if (classificationCode == VaultInspectionCode.networkMismatch) {
       return VaultProblem.observation(
         VaultProblemKind.networkMismatch,
-        inspectionCode: _inventoryFailure,
+        inspectionCode: currentInspectionCode,
+        entryInspectionCode: entryInspection?.supportCode,
+        entryInspectionDiagnostic: entryInspection?.diagnostic,
         primaryPhraseCode: primaryPhraseCode,
         primaryPhraseDiagnostic: primaryPhraseDiagnostic,
         inventoryDiagnostic: _inventoryDiagnostic,
       );
     }
-    final inspectionCode = _inventoryFailure ?? inventory?.inspectionCode;
     if (_inventoryRequiresAuthentication &&
         const {
           VaultInspectionCode.iosInteractionRequired,
@@ -460,10 +518,12 @@ class AppController extends ChangeNotifier {
           VaultInspectionCode.inspectionCancelled,
           VaultInspectionCode.inspectionDenied,
           VaultInspectionCode.inspectionExpired,
-        }.contains(inspectionCode)) {
+        }.contains(classificationCode)) {
       return VaultProblem.observation(
         VaultProblemKind.authenticationRequired,
-        inspectionCode: inspectionCode,
+        inspectionCode: currentInspectionCode,
+        entryInspectionCode: entryInspection?.supportCode,
+        entryInspectionDiagnostic: entryInspection?.diagnostic,
         primaryPhraseCode: primaryPhraseCode,
         primaryPhraseDiagnostic: primaryPhraseDiagnostic,
         inventoryDiagnostic: _inventoryDiagnostic,
@@ -472,26 +532,31 @@ class AppController extends ChangeNotifier {
     if (_expectedCreatedProfile != null) {
       return VaultProblem.observation(
         VaultProblemKind.setupUnverified,
-        inspectionCode: _inventoryFailure ?? inventory?.inspectionCode,
+        inspectionCode: currentInspectionCode,
+        entryInspectionCode: entryInspection?.supportCode,
+        entryInspectionDiagnostic: entryInspection?.diagnostic,
         primaryPhraseCode: primaryPhraseCode,
         primaryPhraseDiagnostic: primaryPhraseDiagnostic,
         inventoryDiagnostic: _inventoryDiagnostic,
       );
     }
-    return VaultProblem.observation(switch (inventory?.state) {
-      VaultState.networkMismatch => VaultProblemKind.storedNetworkMismatch,
-      VaultState.empty when _establishedProfile != null =>
-        VaultProblemKind.missing,
-      VaultState.locked
-          when _establishedProfile != null &&
-              inventory?.profile != _establishedProfile =>
-        VaultProblemKind.profileChanged,
-      VaultState.missing => VaultProblemKind.missing,
-      VaultState.corrupt => VaultProblemKind.corrupt,
-      VaultState.inconsistent => VaultProblemKind.inconsistent,
-      _ => VaultProblemKind.unavailable,
-    },
-      inspectionCode: _inventoryFailure ?? inventory?.inspectionCode,
+    return VaultProblem.observation(
+      switch (inventory?.state) {
+        VaultState.networkMismatch => VaultProblemKind.storedNetworkMismatch,
+        VaultState.empty when _establishedProfile != null =>
+          VaultProblemKind.missing,
+        VaultState.locked
+            when _establishedProfile != null &&
+                inventory?.profile != _establishedProfile =>
+          VaultProblemKind.profileChanged,
+        VaultState.missing => VaultProblemKind.missing,
+        VaultState.corrupt => VaultProblemKind.corrupt,
+        VaultState.inconsistent => VaultProblemKind.inconsistent,
+        _ => VaultProblemKind.unavailable,
+      },
+      inspectionCode: currentInspectionCode,
+      entryInspectionCode: entryInspection?.supportCode,
+      entryInspectionDiagnostic: entryInspection?.diagnostic,
       primaryPhraseCode: primaryPhraseCode,
       primaryPhraseDiagnostic: primaryPhraseDiagnostic,
       inventoryDiagnostic: _inventoryDiagnostic,
@@ -501,11 +566,13 @@ class AppController extends ChangeNotifier {
   static String? _phraseSupportCode(String? code) {
     if (code == null) return null;
     return {
-      ...PlatformPhraseService.terminalFailures,
-      'phrase_not_supported',
-      'invalid_phrase_result',
-      'invalid_phrase_id',
-    }.contains(code) ? code : 'phrase_unavailable';
+          ...PlatformPhraseService.terminalFailures,
+          'phrase_not_supported',
+          'invalid_phrase_result',
+          'invalid_phrase_id',
+        }.contains(code)
+        ? code
+        : 'phrase_unavailable';
   }
 
   void _newPrivateRoute() {
@@ -740,6 +807,9 @@ class AppController extends ChangeNotifier {
     inventoryBusy = true;
     var entryRequested = authenticate;
     if (entryRequested) {
+      _entryInspectionFailure = null;
+      _inventoryFailure = null;
+      _inventoryDiagnostic = null;
       _coldEntryAttempted = true;
       _inventoryAuthenticationEpoch = epoch;
     }
@@ -747,6 +817,7 @@ class AppController extends ChangeNotifier {
     VaultInventory? observed;
     VaultInspectionCode? failureCode;
     NativeSupportDiagnostic? failureDiagnostic;
+    NativeFailure? caughtFailure;
     try {
       if (!_networkVerified) {
         await _vault.verifyNetwork();
@@ -772,15 +843,22 @@ class AppController extends ChangeNotifier {
           // attempt requires the user's explicit Unlock vault retry.
           _coldEntryAttempted = true;
           entryRequested = true;
+          _entryInspectionFailure = null;
+          _inventoryFailure = null;
+          _inventoryDiagnostic = null;
           _inventoryAuthenticationEpoch = epoch;
           notifyListeners();
           observed = await _vault.inspect();
         }
       }
     } on NativeFailure catch (failure) {
-      failureCode = VaultInspectionCode.fromFailure(failure.code);
+      caughtFailure = failure;
+      if (failure is! CustodyFault) {
+        failureCode = VaultInspectionCode.fromFailure(failure.code);
+      }
       failureDiagnostic = failure.diagnostic;
     } catch (_) {
+      caughtFailure = const NativeFailure('vault_inventory_unavailable');
       failureCode = VaultInspectionCode.channelUnavailable;
     }
     if (entryRequested && !_disposed && !_active) {
@@ -799,8 +877,36 @@ class AppController extends ChangeNotifier {
     }
     inventoryBusy = false;
     inventory = observed;
-    _inventoryFailure = failureCode;
-    _inventoryDiagnostic = failureDiagnostic;
+    final protectedFailure = caughtFailure is CustodyFault;
+    if (caughtFailure case final CustodyFault fault) {
+      _ownCustodyFault ??= fault;
+    }
+    if (entryRequested) {
+      _inventoryContextIsEntry = true;
+      _inventoryFailure = null;
+      _inventoryDiagnostic = null;
+      if (caughtFailure != null) {
+        _entryInspectionFailure = _EntryInspectionFailure.fromNative(
+          caughtFailure,
+        );
+      } else if (observed?.inspectionCode != null &&
+          observed?.state != VaultState.locked) {
+        _entryInspectionFailure = _EntryInspectionFailure.fromObservation(
+          observed!,
+        );
+      }
+    } else if (protectedFailure && _entryInspectionFailure == null) {
+      _inventoryContextIsEntry = true;
+      _inventoryFailure = null;
+      _inventoryDiagnostic = null;
+      _entryInspectionFailure = _EntryInspectionFailure.fromNative(
+        caughtFailure,
+      );
+    } else {
+      _inventoryContextIsEntry = false;
+      _inventoryFailure = failureCode;
+      _inventoryDiagnostic = failureDiagnostic;
+    }
     if (const {
           VaultInspectionCode.entryAuthenticationRequired,
           VaultInspectionCode.inspectionCancelled,
@@ -861,6 +967,7 @@ class AppController extends ChangeNotifier {
         (_establishedProfile == null ||
             observed?.profile == _establishedProfile)) {
       _phraseAttemptFailure = null;
+      _entryInspectionFailure = null;
       _establishedProfile = observed!.profile;
       if (_establishedInventoryFault) recoveryMessage = null;
       _establishedInventoryFault = false;
@@ -1903,7 +2010,8 @@ class AppController extends ChangeNotifier {
       final navigationEpoch = _navigationEpoch;
       await inspectStorage();
       if (navigationEpoch == _navigationEpoch &&
-          _inventoryFailure == VaultInspectionCode.inspectionCancelled &&
+          (_entryInspectionFailure?.classificationCode ?? _inventoryFailure) ==
+              VaultInspectionCode.inspectionCancelled &&
           storageProblem.kind == VaultProblemKind.authenticationRequired &&
           stage == AppStage.storageBlocked &&
           canOpenRecoveryGuide) {

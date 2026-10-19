@@ -12,10 +12,22 @@ final class NativeSupportDiagnostic {
     'phrase-derive',
     'phrase-presentation',
     'inventory',
+    'viewing-begin',
+    'viewing-derive',
+    'viewing-install',
+    'viewing-cleanup',
   };
 
   static const reasons = {
     'cancelled',
+    'auth-failed',
+    'interaction-not-allowed',
+    'not-available',
+    'item-not-found',
+    'decode',
+    'missing-entitlement',
+    'invalid-parameter',
+    'unexpected-keychain',
     'expired',
     'denied',
     'unavailable',

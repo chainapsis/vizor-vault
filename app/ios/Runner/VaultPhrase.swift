@@ -1,16 +1,20 @@
 import Darwin
 import Foundation
+import Security
 
-/// Fixed, non-secret failure context owned by one phrase attempt. No custody
-/// values or provider text are accepted, logged or persisted.
+/// Fixed, non-secret failure context owned by one vault inspection or phrase
+/// attempt. No custody values or provider text are accepted, logged or persisted.
 final class IOSPhraseDiagnosticTrace {
   private static let phases: Set<String> = [
     "protected-precheck", "protected-read", "protected-postcheck", "protected-attributes",
     "protected-payload", "phrase-derive", "phrase-presentation", "inventory",
+    "viewing-begin", "viewing-derive", "viewing-install", "viewing-cleanup",
   ]
   private static let reasons: Set<String> = [
     "cancelled", "expired", "denied", "unavailable", "missing", "corrupt",
     "network-mismatch", "native", "storage", "inactive", "busy", "invalid-input",
+    "auth-failed", "interaction-not-allowed", "not-available", "item-not-found", "decode",
+    "missing-entitlement", "invalid-parameter", "unexpected-keychain",
     "capture-unsafe", "view-detached", "viewing-absent", "viewing-pending", "viewing-internal",
     "IOS-A00", "IOS-A01", "IOS-A02", "IOS-A03", "IOS-A04", "IOS-A05", "IOS-A06", "IOS-A07",
   ]
@@ -38,6 +42,20 @@ final class IOSPhraseDiagnosticTrace {
 }
 
 extension IOSVaultFailure {
+  static func keychainDiagnosticReason(_ status: OSStatus) -> String {
+    switch status {
+    case errSecUserCanceled: return "cancelled"
+    case errSecAuthFailed: return "auth-failed"
+    case errSecInteractionNotAllowed: return "interaction-not-allowed"
+    case errSecNotAvailable: return "not-available"
+    case errSecItemNotFound: return "item-not-found"
+    case errSecDecode: return "decode"
+    case errSecMissingEntitlement: return "missing-entitlement"
+    case errSecParam: return "invalid-parameter"
+    default: return "unexpected-keychain"
+    }
+  }
+
   var diagnosticReason: String {
     switch self {
     case .cancelled: return "cancelled"

@@ -1066,7 +1066,9 @@ private final class IOSVaultStore {
       let (status, object) = keychain.copy(IOSVaultQueries.retrieval(context: context, identity: identity))
       endRead()
       guard status == errSecSuccess else {
-        return failed(IOSVaultFailure.keychain(status).custodyReadFailure)
+        return failed(
+          IOSVaultFailure.keychain(status).custodyReadFailure,
+          reason: IOSVaultFailure.keychainDiagnosticReason(status))
       }
       guard isCurrent() else { return failed(.cancelled) }
       diagnostics?.mark("protected-postcheck")
@@ -1108,29 +1110,30 @@ private final class IOSVaultStore {
       if !phrase {
         switch sessions.networkStatus(UnsafeBufferPointer(start: pointer, count: IOSVaultQueries.payloadBytes)) {
         case 0: break
-        case 11: return .failure(.networkMismatch)
+        case 11: return failed(.networkMismatch)
 
-        case 1: return .failure(.custodyCorrupt)
-        default: return .failure(.native)
+        case 1: return failed(.custodyCorrupt)
+        default: return failed(.native)
         }
       }
       guard isCurrent() else { return failed(.cancelled) }
       if case .viewingInstall(let owner) = intent {
-        guard admission.isCurrent(admissionTicket) else { return .failure(.cancelled) }
+        guard admission.isCurrent(admissionTicket) else { return failed(.cancelled) }
+        diagnostics?.mark("viewing-derive")
         let status = owner.withToken {
           sessions.viewingInstallPrepare(
             $0, UnsafeBufferPointer(start: pointer, count: IOSVaultQueries.payloadBytes))
         }
-        guard isCurrent(), admission.isCurrent(admissionTicket) else { return .failure(.cancelled) }
+        guard isCurrent(), admission.isCurrent(admissionTicket) else { return failed(.cancelled) }
         switch status {
         case 0?:
           return .success(.viewingPrepared(
             owner, IOSVaultInventoryObservation(.locked, recoveryEligible: true)))
-        case 2?: return .failure(.cancelled)
-        case 5?: return .failure(.expired)
-        case 11?: return .failure(.networkMismatch)
-        case 14?, 15?: return .failure(.unavailable)
-        default: return .failure(.native)
+        case 2?: return failed(.cancelled)
+        case 5?: return failed(.expired)
+        case 11?: return failed(.networkMismatch)
+        case 14?, 15?: return failed(.unavailable)
+        default: return failed(.native)
         }
       }
       if case .passphrase(let owner) = intent {
@@ -2236,13 +2239,21 @@ final class IOSVaultCoordinator {
     else { notifyCleanupWaiters() }
   }
 
-  /// A deliberate attributes-only inspection has no Rust or key-use authority.
-  func inspectInventory(completion: @escaping (Result<IOSVaultInventoryObservation, IOSVaultFailure>) -> Void) {
+  /// Metadata inspection may authorize one bounded protected read that installs
+  /// the process viewing context; it never publishes protected record bytes.
+  func inspectInventory(diagnostics: IOSPhraseDiagnosticTrace? = nil,
+                        completion: @escaping (Result<IOSVaultInventoryObservation, IOSVaultFailure>) -> Void) {
     precondition(Thread.isMainThread)
-    if let failure = lifetime.admissionFailure { completion(.failure(failure)); return }
+    diagnostics?.mark("inventory")
+    if let failure = lifetime.admissionFailure {
+      diagnostics?.fail(failure.diagnosticReason); completion(.failure(failure)); return
+    }
     let custody: Custody
     do { custody = try captureCustody() }
-    catch { completion(.failure((error as? IOSVaultFailure) ?? .storage)); return }
+    catch {
+      let failure = (error as? IOSVaultFailure) ?? .storage
+      diagnostics?.fail(failure.diagnosticReason); completion(.failure(failure)); return
+    }
     let admissionTicket = admission.ticket()
     worker.async {
       let context = LAContext()
@@ -2252,10 +2263,12 @@ final class IOSVaultCoordinator {
         ? self.store.inspectProtectedMetadata(context: context) : .failure(.cancelled)
       DispatchQueue.main.async {
         guard custody.isCurrent, self.admission.isCurrent(admissionTicket) else {
+          diagnostics?.fail(IOSVaultFailure.cancelled.diagnosticReason)
           custody.close(released: !self.hasCleanupFault)
           completion(.failure(.cancelled)); return
         }
         guard case .success(let observation) = observed else {
+          if case .failure(let failure) = observed { diagnostics?.fail(failure.diagnosticReason) }
           custody.close(released: !self.hasCleanupFault)
           completion(observed.map { $0 }); return
         }
@@ -2269,12 +2282,15 @@ final class IOSVaultCoordinator {
           custody.close(released: !self.hasCleanupFault)
           completion(.success(observation)); return
         }
+        diagnostics?.mark("viewing-begin")
         if case .invalidated = self.viewingBootstrap {
+          diagnostics?.fail(IOSVaultFailure.unavailable.diagnosticReason)
           custody.close(released: !self.hasCleanupFault)
           completion(.failure(.unavailable)); return
         }
         if case .ready = self.viewingBootstrap {
           self.viewingBootstrap = .invalidated
+          diagnostics?.fail(IOSVaultFailure.unavailable.diagnosticReason)
           custody.close(released: !self.hasCleanupFault)
           completion(.failure(.unavailable)); return
         }
@@ -2286,24 +2302,32 @@ final class IOSVaultCoordinator {
         guard begun.status == 0, nonzero else {
           self.viewingBootstrap = .invalidated
           let expectedUnavailable = !nonzero && (begun.status == 14 || begun.status == 15)
+          let failure: IOSVaultFailure = begun.status == 14 || begun.status == 15
+            ? .unavailable : .storage
+          diagnostics?.fail(failure.diagnosticReason)
           custody.close(released: expectedUnavailable)
-          completion(.failure(begun.status == 14 || begun.status == 15 ? .unavailable : .storage)); return
+          completion(.failure(failure)); return
         }
         let owner = IOSViewingInstallOwner(&begun.install, cancel: self.sessions.viewingInstallCancel)
         guard let ticket = self.lifetime.reserve(deadline: self.now() + 120) else {
           let released = owner.cancel()
+          let failure: IOSVaultFailure = released ? .inactive : .storage
+          if !released { diagnostics?.mark("viewing-cleanup") }
+          diagnostics?.fail(failure.diagnosticReason)
           custody.close(released: released)
-          completion(.failure(released ? .inactive : .storage)); return
+          completion(.failure(failure)); return
         }
         let context = LAContext()
         context.touchIDAuthenticationAllowableReuseDuration = 0
         context.localizedReason = "Unlock Vizor Vault."
         let operation = Operation(ticket: ticket, intent: .read(.viewingInstall(owner)), custody: custody,
-                                  context: context) { result in
+                                  context: context, diagnostics: diagnostics) { result in
           switch result {
           case .success(.inventory(let observation)): completion(.success(observation))
           case .failure(let failure): completion(.failure(failure))
-          case .success: completion(.failure(.storage))
+          case .success:
+            diagnostics?.fail(IOSVaultFailure.storage.diagnosticReason)
+            completion(.failure(.storage))
           }
         }
         self.start(operation)
@@ -2313,7 +2337,8 @@ final class IOSVaultCoordinator {
             admissionTicket: installTicket,
             isCurrent: { self.lifetime.isCurrent(ticket) && custody.isCurrent },
             beginRead: { custody.isCurrent && self.lifetime.beginProtectedRead(ticket) },
-            endRead: { self.lifetime.endProtectedRead(ticket) }, now: self.now)
+            endRead: { self.lifetime.endProtectedRead(ticket) }, now: self.now,
+            diagnostics: diagnostics)
           DispatchQueue.main.async {
             guard self.operation === operation else { return }
             operation.ready = result
@@ -3390,12 +3415,16 @@ final class IOSVaultCoordinator {
       operation.context?.invalidate()
       lifetime.beginCleanup(operation.ticket)
       operation.custody.close(released: !hasCleanupFault)
+      operation.diagnostics?.mark("viewing-install")
       let committed = admission.transition {
         owner.commit { sessions.viewingInstallCommit($0) }
       }
       lifetime.finishCleanup(released: committed)
       viewingBootstrap = committed ? .ready : .invalidated
-      if !committed { latchCleanupFault() }
+      if !committed {
+        operation.diagnostics?.fail(IOSVaultFailure.storage.diagnosticReason)
+        latchCleanupFault()
+      }
       let callback = operation.completion
       operation.completion = nil
       callback?(committed ? .success(.inventory(observation)) : .failure(.storage))

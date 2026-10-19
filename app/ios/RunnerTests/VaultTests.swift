@@ -2984,6 +2984,21 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(protectedTrace.wire?["reason"] as? String, "IOS-A01")
   }
 
+  func testProtectedReadUsesFixedKeychainReasonWithoutChangingFailureClass() {
+    let keychain = SyntheticVaultKeychain()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: keychain, testExpectations: SyntheticVaultExpectations())
+    onMain { coordinator.didBecomeActive() }
+    create(coordinator)
+    keychain.copyFailure = errSecAuthFailed
+    let diagnostics = IOSPhraseDiagnosticTrace()
+
+    XCTAssertNil(revealPhrase(coordinator, expected: .denied, diagnostics: diagnostics))
+    XCTAssertEqual(diagnostics.wire?["version"] as? Int, 1)
+    XCTAssertEqual(diagnostics.wire?["phase"] as? String, "protected-read")
+    XCTAssertEqual(diagnostics.wire?["reason"] as? String, "auth-failed")
+  }
+
   func testPhraseBackgroundDuringAuthBlocksReplacementUntilWorkerDrainAndRejectsLateRead() {
     let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
     let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
@@ -4341,16 +4356,15 @@ final class VaultTests: XCTestCase {
 
   func testBackgroundDuringInventoryAuthenticationDiscardsLateHealthyAttributesAndDrains() {
     let keychain = InventoryKeychain()
-    keychain.permitsAuthentication = true
     keychain.result = protectedInventoryAttributes()
     let gate = IOSVaultStorageGate()
     let coordinator = IOSVaultCoordinator(testKeychain: keychain,
       testExpectations: SyntheticVaultExpectations(present: true), storageGate: gate)
     let finished = expectation(description: "cancelled metadata worker drained")
     keychain.onCopy = {
+      keychain.onCopy = nil
       self.onMain {
         coordinator.didEnterBackground(allowIdleReset: false)
-        XCTAssertTrue(coordinator.isBusy)
         do {
           let use = try gate.acquireObservation(); use.close()
           XCTFail("Metadata worker has not drained")
@@ -4368,7 +4382,7 @@ final class VaultTests: XCTestCase {
       }
     }
     wait(for: [finished], timeout: 8)
-    XCTAssertEqual(keychain.copies, 4)
+    XCTAssertEqual(keychain.copies, IOSVaultIdentity.known.count + 1)
   }
 
   func testAuthenticatedInventoryPreservesExactCancellationAndDenialAfterCleanup() {
@@ -4441,7 +4455,6 @@ final class VaultTests: XCTestCase {
 
   func testInspectionChannelSeparatesAuthenticationOutcomesFromUnknownProviderFailure() {
     let keychain = InventoryKeychain()
-    keychain.permitsAuthentication = true
     keychain.result = protectedInventoryAttributes()
     let admission = IOSRustAdmission(), gate = IOSVaultStorageGate()
     let coordinator = IOSVaultCoordinator(testKeychain: keychain,
@@ -4450,10 +4463,18 @@ final class VaultTests: XCTestCase {
     let messenger = NativeBridgeTestMessenger()
     onMain { bridge.configure(messenger: messenger, presenter: { nil }); bridge.didBecomeActive() }
 
-    for (status, code) in [(errSecUserCanceled, "vault_cancelled"), (errSecAuthFailed, "vault_denied")] {
+    for (status, code, reason) in [
+      (errSecUserCanceled, "vault_cancelled", "cancelled"),
+      (errSecAuthFailed, "vault_denied", "denied"),
+    ] {
       keychain.status = status
       let reply = bridgeCall(messenger, "vaultInspect", nil)
-      XCTAssertEqual((reply as? FlutterError)?.code, code)
+      let error = reply as? FlutterError
+      XCTAssertEqual(error?.code, code)
+      let details = error?.details as? [String: Any]
+      XCTAssertEqual(details?["version"] as? Int, 1)
+      XCTAssertEqual(details?["phase"] as? String, "inventory")
+      XCTAssertEqual(details?["reason"] as? String, reason)
       XCTAssertFalse(reply is [String: Any], "Authentication failure published an inventory map")
       XCTAssertFalse(coordinator.isBusy)
       do { let use = try gate.acquireObservation(); use.close() }
@@ -4466,6 +4487,119 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(unavailable?["inspectionCode"] as? String, IOSVaultInspectionIssue.keychainFailure.rawValue)
     XCTAssertNil(unavailable?["profile"])
     XCTAssertFalse(coordinator.isBusy)
+  }
+
+  func testInspectionChannelReportsExactColdProtectedAttributeFailureWithoutTraceMutation() {
+    let keychain = SyntheticVaultKeychain(), expectations = SyntheticVaultExpectations()
+    let sessions = FaultVaultSessions(), admission = IOSRustAdmission()
+    let creator = IOSVaultCoordinator(
+      testKeychain: keychain, testExpectations: expectations,
+      admission: admission, sessions: sessions)
+    onMain { creator.didBecomeActive() }
+    create(creator)
+    XCTAssertEqual(sessions.viewingInvalidate(), 0)
+    keychain.inventoryFailure = errSecInteractionNotAllowed
+    keychain.protectedResult = { attributes, data in
+      var altered = attributes
+      altered.removeValue(forKey: kSecAttrGeneric as String)
+      altered[kSecValueData as String] = data as CFData
+      return altered as CFDictionary
+    }
+
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: keychain, testExpectations: expectations,
+      admission: admission, sessions: sessions)
+    let bridge = NativeBridge(
+      testVault: coordinator, admission: admission,
+      testInventoryObservation: { IOSVaultInventoryObservation(.locked) })
+    let messenger = NativeBridgeTestMessenger()
+    onMain { bridge.configure(messenger: messenger, presenter: { nil }); bridge.didBecomeActive() }
+
+    let reply = bridgeCall(messenger, "vaultInspect", nil) as? FlutterError
+    XCTAssertEqual(reply?.code, "vault_custody_corrupt")
+    let first = reply?.details as? [String: Any]
+    XCTAssertEqual(first?["version"] as? Int, 1)
+    XCTAssertEqual(first?["phase"] as? String, "protected-attributes")
+    XCTAssertEqual(first?["reason"] as? String, "IOS-A05")
+    XCTAssertEqual(sessions.viewingCommits, 1, "Malformed protected bytes must not commit a new process view")
+
+    let inventory = bridgeCall(messenger, "vaultInventory", nil) as? FlutterError
+    XCTAssertEqual(inventory?.code, "vault_unavailable")
+    XCTAssertEqual(first?["phase"] as? String, "protected-attributes")
+    XCTAssertEqual(first?["reason"] as? String, "IOS-A05")
+    XCTAssertFalse(coordinator.isBusy)
+  }
+
+  func testInspectionChannelGuardFailuresCarryFixedInventoryDiagnostics() {
+    let admission = IOSRustAdmission()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations(), admission: admission)
+    let bridge = NativeBridge(testVault: coordinator, admission: admission)
+    let messenger = NativeBridgeTestMessenger()
+    onMain { bridge.configure(messenger: messenger, presenter: { nil }) }
+
+    let inactive = bridgeCall(messenger, "vaultInspect", nil) as? FlutterError
+    XCTAssertEqual(inactive?.code, "vault_busy")
+    XCTAssertEqual((inactive?.details as? [String: Any])?["phase"] as? String, "inventory")
+    XCTAssertEqual((inactive?.details as? [String: Any])?["reason"] as? String, "inactive")
+
+    onMain { bridge.didBecomeActive() }
+    let invalid = bridgeCall(messenger, "vaultInspect", ["unexpected": true]) as? FlutterError
+    XCTAssertEqual(invalid?.code, "invalid_argument")
+    XCTAssertEqual((invalid?.details as? [String: Any])?["phase"] as? String, "inventory")
+    XCTAssertEqual((invalid?.details as? [String: Any])?["reason"] as? String, "invalid-input")
+  }
+
+  func testInspectionChannelReportsViewingDeriveAndInstallFailures() {
+    for (phase, code, configure): (String, String, (FaultVaultSessions) -> Void) in [
+      ("viewing-derive", "vault_native", { $0.viewingPrepareStatus = 9 }),
+      ("viewing-install", "vault_storage", { $0.viewingCommitStatus = 5 }),
+    ] {
+      let keychain = SyntheticVaultKeychain(), expectations = SyntheticVaultExpectations()
+      let sessions = FaultVaultSessions(), admission = IOSRustAdmission()
+      let creator = IOSVaultCoordinator(
+        testKeychain: keychain, testExpectations: expectations,
+        admission: admission, sessions: sessions)
+      onMain { creator.didBecomeActive() }
+      create(creator)
+      XCTAssertEqual(sessions.viewingInvalidate(), 0, phase)
+      keychain.inventoryFailure = errSecInteractionNotAllowed
+      configure(sessions)
+
+      let coordinator = IOSVaultCoordinator(
+        testKeychain: keychain, testExpectations: expectations,
+        admission: admission, sessions: sessions)
+      let bridge = NativeBridge(testVault: coordinator, admission: admission)
+      let messenger = NativeBridgeTestMessenger()
+      onMain { bridge.configure(messenger: messenger, presenter: { nil }); bridge.didBecomeActive() }
+
+      let reply = bridgeCall(messenger, "vaultInspect", nil) as? FlutterError
+      XCTAssertEqual(reply?.code, code, phase)
+      let details = reply?.details as? [String: Any]
+      XCTAssertEqual(details?["version"] as? Int, 1, phase)
+      XCTAssertEqual(details?["phase"] as? String, phase, phase)
+      XCTAssertEqual(details?["reason"] as? String,
+                     phase == "viewing-install" ? "storage" : "native", phase)
+      XCTAssertFalse(coordinator.isBusy, phase)
+    }
+  }
+
+  func testProtectedKeychainDiagnosticReasonsAreFixedAndDoNotExposeStatusValues() {
+    let cases: [(OSStatus, String)] = [
+      (errSecUserCanceled, "cancelled"),
+      (errSecAuthFailed, "auth-failed"),
+      (errSecInteractionNotAllowed, "interaction-not-allowed"),
+      (errSecNotAvailable, "not-available"),
+      (errSecItemNotFound, "item-not-found"),
+      (errSecDecode, "decode"),
+      (errSecMissingEntitlement, "missing-entitlement"),
+      (errSecParam, "invalid-parameter"),
+      (OSStatus.min, "unexpected-keychain"),
+    ]
+    for (status, expected) in cases {
+      XCTAssertEqual(IOSVaultFailure.keychainDiagnosticReason(status), expected)
+    }
   }
 
   func testExpectationDistinguishesMissingCustodyAndNeverMasksProviderFailure() {

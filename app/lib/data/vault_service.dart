@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 
+import 'custody_fault.dart';
 import 'native_service.dart';
 import 'native_support_diagnostic.dart';
 import 'signer_network.dart';
@@ -125,10 +126,9 @@ class VaultInventory {
         state == VaultState.locked && !recoveryEligible) {
       throw const NativeFailure('invalid_vault_inventory');
     }
-    final inspectionCode =
-        source.containsKey('inspectionCode')
-            ? VaultInspectionCode.parse(source['inspectionCode'])
-            : null;
+    final inspectionCode = source.containsKey('inspectionCode')
+        ? VaultInspectionCode.parse(source['inspectionCode'])
+        : null;
     if (inspectionCode != null && inspectionCode.state != state) {
       throw const NativeFailure('invalid_vault_inventory');
     }
@@ -178,22 +178,24 @@ class PlatformVaultService implements VaultService {
       rethrow;
     } on PlatformException catch (error) {
       final diagnostic = NativeSupportDiagnostic.tryParse(error.details);
-      throw NativeFailure(
-        const {
-              'vault_busy',
-              'vault_inactive',
-              'vault_storage',
-              'vault_cancelled',
-              'vault_denied',
-              'vault_expired',
-              'vault_authentication_required',
-              'invalid_vault_inventory',
-              'invalid_argument',
-            }.contains(error.code)
-            ? error.code
-            : 'vault_inventory_unavailable',
-        diagnostic: diagnostic,
-      );
+      throw CustodyFault.fromCode(error.code, diagnostic: diagnostic) ??
+          NativeFailure(
+            const {
+                  'vault_busy',
+                  'vault_inactive',
+                  'vault_storage',
+                  'vault_cancelled',
+                  'vault_denied',
+                  'vault_expired',
+                  'vault_authentication_required',
+                  'vault_network_mismatch',
+                  'invalid_vault_inventory',
+                  'invalid_argument',
+                }.contains(error.code)
+                ? error.code
+                : 'vault_inventory_unavailable',
+            diagnostic: diagnostic,
+          );
     } catch (_) {
       throw const NativeFailure('vault_inventory_unavailable');
     }

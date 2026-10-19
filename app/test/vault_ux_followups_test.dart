@@ -400,9 +400,7 @@ void main() {
       findsOneWidget,
     );
     expect(
-      find.text(
-        'Phrase diagnostic: protected-attributes / viewing-internal',
-      ),
+      find.text('Phrase diagnostic: protected-attributes / viewing-internal'),
       findsOneWidget,
     );
     expect(
@@ -415,6 +413,63 @@ void main() {
     expect(find.text('Storage inspection code: APP-I05'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'authenticated entry diagnostic stays inside collapsed support details',
+    (tester) async {
+      final diagnostic = NativeSupportDiagnostic.fromNative({
+        'version': 1,
+        'phase': 'protected-read',
+        'reason': 'auth-failed',
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: VaultProblemDetails(
+              problem: VaultProblem.observation(
+                VaultProblemKind.authenticationRequired,
+                entryInspectionCode: 'vault_denied',
+                entryInspectionDiagnostic: diagnostic,
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(find.text('Details for support'), findsOneWidget);
+      expect(find.textContaining('vault_denied'), findsNothing);
+      expect(find.textContaining('protected-read'), findsNothing);
+      await tester.tap(find.text('Details for support'));
+      await tester.pumpAndSettle();
+      expect(find.text('Vault inspection error: vault_denied'), findsOneWidget);
+      expect(
+        find.text('Vault inspection diagnostic: protected-read / auth-failed'),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets(
+    'authenticated entry code alone enables collapsed support details',
+    (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: VaultProblemDetails(
+              problem: VaultProblem.observation(
+                VaultProblemKind.authenticationRequired,
+                entryInspectionCode: 'IOS-K03',
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(find.text('Details for support'), findsOneWidget);
+      expect(find.textContaining('IOS-K03'), findsNothing);
+      await tester.tap(find.text('Details for support'));
+      await tester.pumpAndSettle();
+      expect(find.text('Vault inspection error: IOS-K03'), findsOneWidget);
+    },
+  );
 
   testWidgets('empty preview Settings has no recovery-word action', (
     tester,

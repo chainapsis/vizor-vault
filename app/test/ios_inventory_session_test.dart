@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:seal/data/custody_fault.dart';
 import 'package:seal/data/native_service.dart';
+import 'package:seal/data/native_support_diagnostic.dart';
 import 'package:seal/data/vault_service.dart';
 import 'package:seal/ui/app_controller.dart';
 import 'package:seal/ui/seal_controller.dart';
@@ -32,6 +33,13 @@ void main() {
     'profile': 'ios-keychain-device-passcode',
     'recoveryEligible': true,
   });
+
+  NativeSupportDiagnostic diagnostic(String phase, String reason) =>
+      NativeSupportDiagnostic.fromNative({
+        'version': 1,
+        'phase': phase,
+        'reason': reason,
+      });
 
   setUp(() {
     signer = SealController(CustodyObservationNative());
@@ -104,6 +112,180 @@ void main() {
     expect(phrase.launches, isEmpty);
     expect(request.approvals, isEmpty);
   });
+
+  test('cold inspection keeps its failure separate from a later passive inventory failure', () async {
+    vault.onInspect = () => Future.error(
+      NativeFailure(
+        'vault_denied',
+        diagnostic: diagnostic('protected-read', 'auth-failed'),
+      ),
+    );
+    await app.refreshInventory();
+    expect(app.storageProblem.title, 'Vault locked');
+    expect(app.storageProblem.entryInspectionCode, 'vault_denied');
+    expect(
+      app.storageProblem.entryInspectionDiagnostic?.phase,
+      'protected-read',
+    );
+    expect(app.storageProblem.entryInspectionDiagnostic?.reason, 'auth-failed');
+    expect(app.storageProblem.inspectionCode, isNull);
+    expect(app.storageProblem.inventoryDiagnostic, isNull);
+
+    vault.onInventory = () => Future.error(
+      NativeFailure(
+        'vault_inventory_unavailable',
+        diagnostic: diagnostic('inventory', 'viewing-absent'),
+      ),
+    );
+    await app.refreshInventory();
+    final problem = app.storageProblem;
+    expect(problem.title, 'Storage could not be checked');
+    expect(problem.entryInspectionCode, 'vault_denied');
+    expect(problem.entryInspectionDiagnostic?.phase, 'protected-read');
+    expect(problem.entryInspectionDiagnostic?.reason, 'auth-failed');
+    expect(problem.inspectionCode, VaultInspectionCode.channelUnavailable);
+    expect(problem.inventoryDiagnostic?.phase, 'inventory');
+    expect(problem.inventoryDiagnostic?.reason, 'viewing-absent');
+  });
+
+  test(
+    'cold nonlocked authentication code survives a later passive failure',
+    () async {
+      vault.onInspect = () async => VaultInventory.fromNative({
+        'version': 1,
+        'state': 'unavailable',
+        'recoveryEligible': false,
+        'inspectionCode': 'IOS-K03',
+      });
+      await app.refreshInventory();
+      expect(app.storageProblem.title, 'Vault locked');
+      expect(app.storageProblem.entryInspectionCode, 'IOS-K03');
+      expect(app.storageProblem.inspectionCode, isNull);
+
+      vault.onInventory = () =>
+          Future.error(const NativeFailure('vault_inventory_unavailable'));
+      await app.refreshInventory();
+      expect(app.storageProblem.entryInspectionCode, 'IOS-K03');
+      expect(
+        app.storageProblem.inspectionCode,
+        VaultInspectionCode.channelUnavailable,
+      );
+    },
+  );
+
+  for (final entry in {
+    CustodyFaultKind.missing: 'vault_custody_missing',
+    CustodyFaultKind.corrupt: 'vault_custody_corrupt',
+  }.entries) {
+    test(
+      'cold typed ${entry.key.name} custody fault remains primary',
+      () async {
+        final original = diagnostic(
+          'protected-attributes',
+          entry.key == CustodyFaultKind.missing ? 'missing' : 'corrupt',
+        );
+        vault.onInspect = () => Future.error(
+          entry.key == CustodyFaultKind.missing
+              ? CustodyFault.missing(diagnostic: original)
+              : CustodyFault.corrupt(diagnostic: original),
+        );
+        await app.refreshInventory();
+        expect(app.custodyFault?.kind, entry.key);
+        expect(app.storageProblem.entryInspectionCode, entry.value);
+        expect(
+          app.storageProblem.entryInspectionDiagnostic?.phase,
+          'protected-attributes',
+        );
+        expect(app.storageProblem.inspectionCode, isNull);
+
+        vault.onInventory = () => Future.error(
+          CustodyFault.corrupt(
+            diagnostic: diagnostic('protected-payload', 'corrupt'),
+          ),
+        );
+        await app.refreshInventory();
+        expect(app.custodyFault?.kind, entry.key);
+        expect(app.storageProblem.entryInspectionCode, entry.value);
+        expect(
+          app.storageProblem.entryInspectionDiagnostic?.phase,
+          'protected-attributes',
+        );
+        expect(
+          app.storageProblem.inventoryDiagnostic?.phase,
+          'protected-payload',
+        );
+      },
+    );
+  }
+
+  test('explicit retry clears stale entry context and replaces only its current result', () async {
+    vault.onInspect = () => Future.error(
+      NativeFailure(
+        'vault_denied',
+        diagnostic: diagnostic('protected-read', 'denied'),
+      ),
+    );
+    await app.refreshInventory();
+    expect(app.storageProblem.entryInspectionCode, 'vault_denied');
+
+    final retryResult = Completer<VaultInventory>();
+    vault.onInspect = () => retryResult.future;
+    final retry = app.inspectStorage();
+    await Future<void>.delayed(Duration.zero);
+    expect(app.storageProblem.entryInspectionCode, isNull);
+    retryResult.completeError(
+      NativeFailure(
+        'vault_expired',
+        diagnostic: diagnostic('viewing-install', 'expired'),
+      ),
+    );
+    await retry;
+    expect(app.storageProblem.entryInspectionCode, 'vault_expired');
+    expect(
+      app.storageProblem.entryInspectionDiagnostic?.phase,
+      'viewing-install',
+    );
+
+    vault.onInspect = () async {
+      viewingReady = true;
+      return lockedInventory();
+    };
+    await app.inspectStorage();
+    expect(app.stage, AppStage.shell);
+    expect(app.storageProblem.entryInspectionCode, isNull);
+  });
+
+  test(
+    'backgrounded stale inspection cannot republish its diagnostic',
+    () async {
+      vault.onInspect = () => Future.error(
+        NativeFailure(
+          'vault_denied',
+          diagnostic: diagnostic('protected-read', 'denied'),
+        ),
+      );
+      await app.refreshInventory();
+      expect(app.storageProblem.entryInspectionCode, 'vault_denied');
+
+      final staleResult = Completer<VaultInventory>();
+      vault.onInspect = () => staleResult.future;
+      final retry = app.inspectStorage();
+      await Future<void>.delayed(Duration.zero);
+      expect(app.storageProblem.entryInspectionCode, isNull);
+      app.onLifecycle(AppLifecycleState.paused);
+      staleResult.completeError(
+        NativeFailure(
+          'vault_expired',
+          diagnostic: diagnostic('viewing-install', 'expired'),
+        ),
+      );
+      app.onLifecycle(AppLifecycleState.resumed);
+      await retry;
+      await Future<void>.delayed(Duration.zero);
+      expect(app.storageProblem.entryInspectionCode, isNull);
+      expect(app.storageProblem.entryInspectionDiagnostic, isNull);
+    },
+  );
 
   test(
     'a verified session never substitutes for protected authentication',

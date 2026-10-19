@@ -1574,18 +1574,29 @@ final class NativeBridge {
       }
       result(Int(seal_signer_network()))
     case "vaultInspect":
+      let diagnostics = IOSPhraseDiagnosticTrace()
+      diagnostics.mark("inventory")
       guard call.arguments == nil else {
-        result(Self.flutterError(code: "invalid_argument", message: "Vault inspection takes no arguments.")); return
+        diagnostics.fail(IOSVaultFailure.invalidInput.diagnosticReason)
+        result(Self.flutterError(code: "invalid_argument", message: "Vault inspection takes no arguments.",
+          diagnostic: diagnostics.wire)); return
       }
-      guard !custodyUnavailable, !cameraAdmissions.hasOwner, !genericWork.hasOwner,
-            lifecycleGate.ticketIfActive() != nil else {
-        result(Self.flutterError(code: "vault_busy", message: "Vault inspection is unavailable now.")); return
+      guard lifecycleGate.ticketIfActive() != nil else {
+        diagnostics.fail(IOSVaultFailure.inactive.diagnosticReason)
+        result(Self.flutterError(code: "vault_busy", message: "Vault inspection is unavailable now.",
+          diagnostic: diagnostics.wire)); return
       }
-      vault.inspectInventory { outcome in
+      guard !custodyUnavailable, !cameraAdmissions.hasOwner, !genericWork.hasOwner else {
+        diagnostics.fail(IOSVaultFailure.busy.diagnosticReason)
+        result(Self.flutterError(code: "vault_busy", message: "Vault inspection is unavailable now.",
+          diagnostic: diagnostics.wire)); return
+      }
+      vault.inspectInventory(diagnostics: diagnostics) { outcome in
         switch outcome {
         case .success(let observation): result(observation.wire)
         case .failure(let failure):
-          result(Self.flutterError(code: failure.channelCode, message: "Vault inspection did not complete."))
+          result(Self.flutterError(code: failure.channelCode, message: "Vault inspection did not complete.",
+            diagnostic: diagnostics.wire))
         }
       }
     case "vaultInventory":

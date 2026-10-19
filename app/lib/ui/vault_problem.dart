@@ -20,33 +20,38 @@ class VaultProblem {
   const VaultProblem.observation(
     this.kind, {
     this.inspectionCode,
+    this.entryInspectionCode,
+    this.entryInspectionDiagnostic,
     this.primaryPhraseCode,
     this.primaryPhraseDiagnostic,
     this.inventoryDiagnostic,
-  })
-    : canInspect = true;
+  }) : canInspect = true;
   const VaultProblem.custody(
     CustodyFaultKind fault, {
     this.inspectionCode,
+    this.entryInspectionCode,
+    this.entryInspectionDiagnostic,
     this.primaryPhraseCode,
     this.primaryPhraseDiagnostic,
     this.inventoryDiagnostic,
-  })
-    : kind = fault == CustodyFaultKind.missing
-          ? VaultProblemKind.missing
-          : VaultProblemKind.corrupt,
-      canInspect = false;
+  }) : kind = fault == CustodyFaultKind.missing
+           ? VaultProblemKind.missing
+           : VaultProblemKind.corrupt,
+       canInspect = false;
   const VaultProblem.cleanup({
     this.inspectionCode,
+    this.entryInspectionCode,
+    this.entryInspectionDiagnostic,
     this.primaryPhraseCode,
     this.primaryPhraseDiagnostic,
     this.inventoryDiagnostic,
-  })
-    : kind = VaultProblemKind.cleanupUncertain,
-      canInspect = false;
+  }) : kind = VaultProblemKind.cleanupUncertain,
+       canInspect = false;
   final VaultProblemKind kind;
   final bool canInspect;
   final VaultInspectionCode? inspectionCode;
+  final String? entryInspectionCode;
+  final NativeSupportDiagnostic? entryInspectionDiagnostic;
   final String? primaryPhraseCode;
   final NativeSupportDiagnostic? primaryPhraseDiagnostic;
   final NativeSupportDiagnostic? inventoryDiagnostic;

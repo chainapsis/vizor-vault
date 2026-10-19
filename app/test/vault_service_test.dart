@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:seal/data/custody_fault.dart';
 import 'package:seal/data/native_service.dart';
 import 'package:seal/data/vault_service.dart';
 
@@ -254,11 +255,7 @@ void main() {
 
   test('platform inventory retains only strict fixed diagnostics', () async {
     for (final details in <Object?>[
-      {
-        'version': 1,
-        'phase': 'inventory',
-        'reason': 'viewing-absent',
-      },
+      {'version': 1, 'phase': 'inventory', 'reason': 'viewing-absent'},
       {
         'version': 1,
         'phase': 'inventory',
@@ -287,6 +284,76 @@ void main() {
         }
       }
     }
+  });
+
+  test('platform inspection retains a fixed protected read reason', () async {
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'vaultInspect');
+      throw PlatformException(
+        code: 'vault_storage',
+        message: 'provider-private body',
+        details: const {
+          'version': 1,
+          'phase': 'protected-read',
+          'reason': 'missing-entitlement',
+        },
+      );
+    });
+
+    try {
+      await PlatformVaultService().inspect();
+      fail('inspection should fail');
+    } on NativeFailure catch (failure) {
+      expect(failure.code, 'vault_storage');
+      expect(failure.diagnostic?.phase, 'protected-read');
+      expect(failure.diagnostic?.reason, 'missing-entitlement');
+    }
+  });
+
+  test(
+    'platform inspection preserves typed custody failures and diagnostics',
+    () async {
+      for (final entry in {
+        'vault_custody_missing': CustodyFaultKind.missing,
+        'vault_custody_corrupt': CustodyFaultKind.corrupt,
+      }.entries) {
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          expect(call.method, 'vaultInspect');
+          throw PlatformException(
+            code: entry.key,
+            message: 'provider-private body',
+            details: {
+              'version': 1,
+              'phase': 'protected-attributes',
+              'reason': entry.value == CustodyFaultKind.missing
+                  ? 'missing'
+                  : 'corrupt',
+            },
+          );
+        });
+        try {
+          await PlatformVaultService().inspect();
+          fail('inspection should fail');
+        } on CustodyFault catch (failure) {
+          expect(failure.kind, entry.value);
+          expect(failure.diagnostic?.phase, 'protected-attributes');
+          expect(
+            failure.diagnostic?.reason,
+            entry.value == CustodyFaultKind.missing ? 'missing' : 'corrupt',
+          );
+        }
+      }
+    },
+  );
+
+  test('platform inspection retains the fixed network mismatch code', () async {
+    messenger.setMockMethodCallHandler(channel, (_) async {
+      throw PlatformException(code: 'vault_network_mismatch');
+    });
+    await expectLater(
+      PlatformVaultService().inspect(),
+      fails('vault_network_mismatch'),
+    );
   });
 
   test('channel diagnostics map only fixed codes and never provider text', () {
