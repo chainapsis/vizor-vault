@@ -93,6 +93,11 @@ final class AppFlowUITests: XCTestCase {
     return nil
   }
   private var isIOSSigningFaultBatch: Bool { name.contains("testIOSSigningFaultBatch") }
+  private var signingRoundProfile: String? {
+    if name.contains("testCanonicalSigningRoundOrdinaryReplay") { return "ordinary" }
+    if name.contains("testCanonicalSigningRoundTwoRoundContinuation") { return "two-round" }
+    return nil
+  }
   private struct NativeCorpusOutput: Decodable {
     let address: String
     let amountZat: Int64
@@ -419,6 +424,9 @@ final class AppFlowUITests: XCTestCase {
     if name.contains("testSharedSpendV2SigningFlow") {
       app.launchArguments += ["--seal-ordinary-viewing-e2e"]
     }
+    if let signingRoundProfile {
+      app.launchArguments += ["--seal-signing-round-e2e", signingRoundProfile]
+    }
     if name.contains("testPassphraseWalletNativeFlow") {
       app.launchArguments += ["--seal-passphrase-e2e"]
     }
@@ -686,6 +694,75 @@ final class AppFlowUITests: XCTestCase {
     add(screenshot)
     tap("My wallet scanned it")
     waitForLockedHome()
+  }
+
+  func testCanonicalSigningRoundOrdinaryReplay() throws {
+    prepareCanonicalSigningRoundWallet()
+
+    tap("Scan request")
+    allowCameraIfPrompted()
+    wait("Review payment")
+    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    slideToSign()
+    authenticate("Allow")
+    captureCanonicalSigningRoundResponse(
+      profile: "signing-round-ordinary", suffix: "signed-response")
+
+    // Product Done conceals the visible QR while retaining the native logical
+    // owner. Scanning the same request must replay without another sign/read.
+    tap("My wallet scanned it")
+    waitForLockedHome()
+    tap("Scan request")
+    captureCanonicalSigningRoundResponse(
+      profile: "signing-round-ordinary", suffix: "replay-response")
+    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    // Deliberately leave the replay unacknowledged. Cleanup belongs to test
+    // process teardown, not a second product action in this lane.
+  }
+
+  func testCanonicalSigningRoundTwoRoundContinuation() throws {
+    prepareCanonicalSigningRoundWallet()
+
+    tap("Scan request")
+    allowCameraIfPrompted()
+    wait("Review payment")
+    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    slideToSign()
+    authenticate("Allow")
+    captureCanonicalSigningRoundResponse(
+      profile: "signing-round-two-round", suffix: "round-0-response")
+
+    // Conceal round 0, retain its accepted prefix, then admit the exact child.
+    tap("My wallet scanned it")
+    waitForLockedHome()
+    tap("Scan request")
+    wait("Review payment")
+    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    slideToSign()
+    authenticate("Allow")
+    captureCanonicalSigningRoundResponse(
+      profile: "signing-round-two-round", suffix: "round-1-response")
+    // Leave the final response visible. The wallet app has not acknowledged
+    // round 1, so teardown remains the only cleanup action in this lane.
+  }
+
+  private func prepareCanonicalSigningRoundWallet() {
+    tap("Create a wallet")
+    for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] {
+      tap(label)
+    }
+    tap("Check device protection")
+    tap("Inspect protection")
+    // The 23-abandon + art public vector is the seed used by the accepted
+    // signing-round corpus and by the Android isolated lane.
+    restoreFixture()
+  }
+
+  @discardableResult
+  private func captureCanonicalSigningRoundResponse(profile: String, suffix: String) -> Int {
+    wait("Show to your wallet app")
+    return captureNativeProducerQr(
+      profile: profile, label: "Signed response QR", suffix: suffix)
   }
 
   func testIOSSigningFaultCameraPermissionDenied() throws {

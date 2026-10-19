@@ -107,6 +107,140 @@ private enum IOSDiceCreationE2E {
   }
 }
 
+/// Canonical signing-round coverage for the isolated Simulator app. The
+/// camera adapter injects only decoded public UR strings from the accepted
+/// fixture corpus; custody and authentication remain the existing synthetic
+/// AppE2E substitutes.
+private enum IOSSigningRoundE2E {
+  enum Profile: String { case ordinary, twoRound = "two-round" }
+
+  private static let lock = NSLock()
+  private static var scans = 0
+  private static var reviews = 0
+  private static var approvals = 0
+  private static var finishes = 0
+  private static var redisplays = 0
+
+  static let profile: Profile? = {
+    let arguments = ProcessInfo.processInfo.arguments
+    guard let index = arguments.firstIndex(of: "--seal-signing-round-e2e") else { return nil }
+    guard index + 1 < arguments.count, let profile = Profile(rawValue: arguments[index + 1]) else {
+      preconditionFailure("Missing or invalid signing-round AppE2E profile")
+    }
+    return profile
+  }()
+  static var enabled: Bool { profile != nil }
+
+  static func validateLaunch() {
+    precondition(enabled && Bundle.main.bundleIdentifier == "com.chainapsis.seal.e2e")
+    precondition(!IOSCreationModeE2E.enabled && !IOSDiceCreationE2E.enabled)
+    precondition(IOSVaultNetwork.selected == .testnet)
+    let ordinary = pairing(caseName: "base-ordinary-ironwood")
+    let linked = pairing(caseName: "base-owned-transparent-two-round")
+    precondition(ordinary == linked)
+    precondition(digest(ordinary) == "982c68febb5d84b3adc7dbb7dec768584c74b3102db76b00bebdcf254232ed9a")
+  }
+
+  static func nextFrames() -> [String] {
+    precondition(Thread.isMainThread)
+    lock.lock()
+    let index = scans
+    scans += 1
+    lock.unlock()
+    let selected: (caseName: String, round: Int)
+    switch (profile, index) {
+    case (.ordinary, 0), (.ordinary, 1):
+      selected = ("base-ordinary-ironwood", 0)
+    case (.twoRound, 0):
+      selected = ("base-owned-transparent-two-round", 0)
+    case (.twoRound, 1):
+      selected = ("base-owned-transparent-two-round", 1)
+    default:
+      preconditionFailure("Unexpected signing-round AppE2E scan")
+    }
+    let name = String(format: "%03d-request-frames", selected.round)
+    let directory = "seal-app-e2e/signing-round-v1/\(selected.caseName)/rounds"
+    let url = Bundle.main.url(forResource: name, withExtension: "json", subdirectory: directory)!
+    let data = try! Data(contentsOf: url)
+    precondition(data.count <= 96 * 1024)
+    let source = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
+    precondition(Set(source.keys) == ["schema", "message", "fragmentDataBytes", "frames"])
+    precondition(source["schema"] as? String == "seal.signing-round-app-e2e-frames.v1")
+    precondition(source["message"] as? String == "SigningRoundRequest")
+    precondition(source["fragmentDataBytes"] as? Int == 200)
+    let frames = source["frames"] as! [String]
+    let expected = selected.caseName == "base-ordinary-ironwood" ? 9 : selected.round == 0 ? 10 : 3
+    precondition(frames.count == expected && frames.allSatisfy(IOSQrFrameValidator.isValidFragment))
+    return frames
+  }
+
+  static func recordReview(protectedReads: Int) {
+    lock.lock()
+    precondition(protectedReads == finishes)
+    reviews += 1
+    precondition(reviews <= (profile == .twoRound ? 2 : 1))
+    if profile == .twoRound && reviews == 2 {
+      precondition(scans == 2 && approvals == 1 && finishes == 1 && redisplays == 1)
+    }
+    lock.unlock()
+    DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
+  }
+
+  static func recordApproval(protectedReads: Int) {
+    lock.lock()
+    precondition(protectedReads == approvals)
+    approvals += 1
+    precondition(approvals <= (profile == .twoRound ? 2 : 1))
+    lock.unlock()
+    DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
+  }
+
+  static func recordFinish(protectedReads: Int) {
+    lock.lock()
+    precondition(protectedReads == finishes + 1 && approvals == finishes + 1)
+    finishes += 1
+    precondition(finishes <= (profile == .twoRound ? 2 : 1))
+    lock.unlock()
+    DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
+  }
+
+  static func recordRedisplay(protectedReads: Int) {
+    lock.lock()
+    redisplays += 1
+    precondition(redisplays <= 2)
+    if redisplays == 2 {
+      let expectedSignatures = profile == .twoRound ? 2 : 1
+      precondition(scans == 2 && reviews == expectedSignatures)
+      precondition(approvals == expectedSignatures && finishes == expectedSignatures)
+      precondition(protectedReads == expectedSignatures)
+    }
+    lock.unlock()
+    DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
+  }
+
+  static func evidence() -> [String: Any] {
+    lock.lock(); defer { lock.unlock() }
+    return [
+      "profile": profile!.rawValue, "scanCount": scans, "reviewCalls": reviews,
+      "approveCalls": approvals, "finishCalls": finishes, "redisplayCalls": redisplays,
+      "pairingSha256": "982c68febb5d84b3adc7dbb7dec768584c74b3102db76b00bebdcf254232ed9a",
+    ]
+  }
+
+  private static func pairing(caseName: String) -> Data {
+    let url = Bundle.main.url(
+      forResource: "account-pairing", withExtension: "cbor",
+      subdirectory: "seal-app-e2e/signing-round-v1/\(caseName)")!
+    let data = try! Data(contentsOf: url)
+    precondition(!data.isEmpty && data.count <= 16 * 1024)
+    return data
+  }
+
+  private static func digest(_ data: Data) -> String {
+    SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+  }
+}
+
 private struct IOSCreationModeRecoveryNative: IOSRecoveryNative {
   let direct: IOSDirectRecoveryNative
   func dictionary() -> SealNativeFinishResult { direct.dictionary() }
@@ -1660,6 +1794,7 @@ enum IOSAppE2E {
     precondition(ProcessInfo.processInfo.arguments.contains("--seal-app-e2e"))
     if IOSCreationModeE2E.enabled { IOSCreationModeE2E.validateLaunch() }
     if IOSDiceCreationE2E.enabled { IOSDiceCreationE2E.validateLaunch() }
+    if IOSSigningRoundE2E.enabled { IOSSigningRoundE2E.validateLaunch() }
     if IOSCurrentSharedPairingE2E.isEnabled {
       IOSCurrentSharedPairingE2E.awaitRuntimeVerification(
         protectedReads: { keychain.reads }, nativeCreations: { keychain.creations })
@@ -2695,7 +2830,8 @@ enum IOSAppE2E {
       return
     }
     var object: [String: Any] = [
-      "schema": ordinaryViewingE2E ? "seal.ios-shared-spend-app-e2e.v2"
+      "schema": IOSSigningRoundE2E.enabled ? "seal.ios-signing-round-app-e2e.v1"
+        : ordinaryViewingE2E ? "seal.ios-shared-spend-app-e2e.v2"
         : passphraseE2E ? "seal.ios-passphrase-signing-app-e2e.v1"
         : sharedRouteCase == nil ? "seal.ios-app-review.v1" : "seal.ios-shared-route-app-e2e.v2",
       "captures": captures, "addressCaptures": addressCaptures,
@@ -2708,6 +2844,11 @@ enum IOSAppE2E {
       "retirementReceipts": retirementReceipts, "retirementEmptyObservations": retirementEmptyObservations,
       "cameraAuthorization": AVCaptureDevice.authorizationStatus(for: .video).rawValue,
     ]
+    if IOSSigningRoundE2E.enabled {
+      object["signingRound"] = IOSSigningRoundE2E.evidence()
+      object["syntheticOnly"] = ["vault custody", "authentication", "decoded camera frames"]
+      object["network"] = "testnet"
+    }
     if sharedRouteCase != nil {
       object["viewingStatusBeforeScan"] = sharedRouteViewingStatus.map { Int($0) as Any } ?? NSNull()
       object["beforeSlide"] = sharedRouteBeforeSlide.map { $0 as Any } ?? NSNull()
@@ -2833,6 +2974,34 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
     IOSCurrentSharedPairingE2E.recordSpendAbort(before: before, status: status, after: seal_spend_phase(lease))
     IOSNativeProducerE2E.recordSpendAbort(before: before, status: status, after: seal_spend_phase(lease))
     return status
+  }
+  func reviewRound(_ review: SealNativeToken) -> SealRoundReviewResult {
+    if IOSSigningRoundE2E.enabled {
+      IOSSigningRoundE2E.recordReview(protectedReads: IOSAppE2E.keychain.reads)
+    }
+    return seal_vault_round_review(review)
+  }
+  func approveRound(
+    _ review: SealNativeToken, _ binding: UnsafeBufferPointer<UInt8>
+  ) -> SealRoundLeaseResult {
+    if IOSSigningRoundE2E.enabled {
+      IOSSigningRoundE2E.recordApproval(protectedReads: IOSAppE2E.keychain.reads)
+    }
+    return seal_round_approve(review, binding.baseAddress, binding.count)
+  }
+  func finishRound(
+    _ lease: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>
+  ) -> SealRoundResponseResult {
+    if IOSSigningRoundE2E.enabled {
+      IOSSigningRoundE2E.recordFinish(protectedReads: IOSAppE2E.keychain.reads)
+    }
+    return seal_vault_round_finish(lease, protected.baseAddress, protected.count)
+  }
+  func redisplayRound(_ response: SealRoundResponseHandle) -> SealRoundDisplayResult {
+    if IOSSigningRoundE2E.enabled {
+      IOSSigningRoundE2E.recordRedisplay(protectedReads: IOSAppE2E.keychain.reads)
+    }
+    return seal_round_redisplay(response)
   }
   func beginPhrase() -> SealPhraseBeginResult { seal_phrase_reveal_begin() }
   func beginReviewScan(_ profile: IOSVaultReviewProfile) -> SealVaultScanResult {
@@ -3222,6 +3391,10 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
         if IOSAppE2E.usesPassphraseSigningFixture {
           fixture = "request-frames"
           subdirectory = "seal-app-e2e/passphrase-hidden"
+        } else if IOSSigningRoundE2E.enabled {
+          frames = IOSSigningRoundE2E.nextFrames()
+          fixture = ""
+          subdirectory = ""
         } else if let sharedRouteCase = IOSAppE2E.sharedRouteCase {
           fixture = "request-frames"
           subdirectory = "seal-app-e2e/transparent-operations/\(sharedRouteCase)"
@@ -3238,15 +3411,17 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
           fixture = "request-frames"
           subdirectory = "seal-app-e2e"
         }
-        let data = try! Data(contentsOf: Bundle.main.url(forResource: fixture, withExtension: "json", subdirectory: subdirectory)!)
-        precondition(data.count <= 96 * 1024)
-        let decoded = try! JSONSerialization.jsonObject(with: data)
-        if let array = decoded as? [String] {
-          frames = array
-        } else {
-          frames = (decoded as! [String: Any])["frames"] as! [String]
+        if !IOSSigningRoundE2E.enabled {
+          let data = try! Data(contentsOf: Bundle.main.url(forResource: fixture, withExtension: "json", subdirectory: subdirectory)!)
+          precondition(data.count <= 96 * 1024)
+          let decoded = try! JSONSerialization.jsonObject(with: data)
+          if let array = decoded as? [String] {
+            frames = array
+          } else {
+            frames = (decoded as! [String: Any])["frames"] as! [String]
+          }
+          precondition((1...128).contains(frames.count) && frames.allSatisfy(IOSQrFrameValidator.isValidFragment))
         }
-        precondition((1...128).contains(frames.count) && frames.allSatisfy(IOSQrFrameValidator.isValidFragment))
       }
     }
     channel = FlutterMethodChannel(name: "com.chainapsis.seal/qr-camera/\(viewId)", binaryMessenger: messenger)
