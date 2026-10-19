@@ -1127,6 +1127,8 @@ enum IOSCanonicalPairedE2E {
       guard let pairingPublishedAt else { throw InputError.code("pairing_not_published") }
       let value = try Self.readJSON(root.appendingPathComponent("pairing-consumed.json"),
                                     maximum: 64 * 1024, minimumDate: pairingPublishedAt)
+      let capture = try validateCapture(phase: "account", count: pairingFrameCount,
+                                        minimumDate: pairingPublishedAt)
       let required = sourceKeys.union(["schema", "syntheticOnly", "namespace", "pairingSha256",
         "pairingBytes", "accountFrameCount", "accountTransportReceiptSha256", "captureReceiptSha256"])
       guard Set(value.keys) == required,
@@ -1136,8 +1138,7 @@ enum IOSCanonicalPairedE2E {
             Self.integer(value["accountFrameCount"]) == pairingFrameCount,
             Self.isDigest(value["accountTransportReceiptSha256"]),
             let captureHash = value["captureReceiptSha256"] as? String,
-            captureHash == try validateCapture(phase: "account", count: pairingFrameCount,
-                                               minimumDate: pairingPublishedAt).hash else {
+            captureHash == capture.hash else {
         throw InputError.code("invalid_pairing_receipt")
       }
     }
@@ -1367,7 +1368,12 @@ enum IOSCanonicalPairedE2E {
     private static func createPrivateDirectory(_ url: URL) {
       do { try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false,
                                                     attributes: [.posixPermissions: 0o700]) }
-      catch CocoaError.fileWriteFileExists {}
+      catch {
+        var existing = stat()
+        precondition(lstat(url.path, &existing) == 0
+          && existing.st_mode & S_IFMT == S_IFDIR,
+          "Canonical paired private directory creation failed: \(error)")
+      }
       var state = stat()
       precondition(lstat(url.path, &state) == 0 && state.st_mode & S_IFMT == S_IFDIR)
     }
