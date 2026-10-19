@@ -1664,6 +1664,12 @@ final class IOSVaultLifetime {
     return currentFailureLocked(ticket) == nil
   }
 
+  func isProtectedReadInFlight(_ ticket: Ticket) -> Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return currentFailureLocked(ticket) == nil && authenticationHandoff
+  }
+
   func currentFailure(_ ticket: Ticket) -> IOSVaultFailure? {
     lock.lock()
     defer { lock.unlock() }
@@ -2145,6 +2151,15 @@ final class IOSVaultCoordinator {
 
   var isBusy: Bool { lifetime.isBusy || passphraseCloseInFlight }
   var hasCleanupFault: Bool { lifetime.hasCleanupFault || storageGate.hasCleanupFault }
+
+  /// Only this exact, still-owned phrase read can defer concealed presentation.
+  func phrasePresentationState(id: String) -> (current: Bool, protectedRead: Bool) {
+    precondition(Thread.isMainThread)
+    guard let operation, case .read(.phrase(let owner)) = operation.intent,
+          owner.id == id, operation.custody.isCurrent,
+          lifetime.isCurrent(operation.ticket) else { return (false, false) }
+    return (true, lifetime.isProtectedReadInFlight(operation.ticket))
+  }
 
   /// Presentation owners lend their exact root only during synchronous admission.
   /// Accepted operations capture a counted use before native begin or enqueue.

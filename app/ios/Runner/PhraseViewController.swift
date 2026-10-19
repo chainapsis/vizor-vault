@@ -15,6 +15,8 @@ final class IOSPhraseViewController: UIViewController {
   private var closeWaiters: [(Result<Void, IOSVaultFailure>) -> Void] = []
   private var closed = false
   private var started = false
+  private var protectedHandoffObserved = false
+  private var hasShownWords = false
   private var disappearanceStarted = false
   private var disappeared = false
   private var dismissalScheduled = false
@@ -91,6 +93,13 @@ final class IOSPhraseViewController: UIViewController {
         self?.finish(.failure(.cancelled))
       })
     }
+    for name in [UIApplication.didBecomeActiveNotification, UIScene.didActivateNotification] {
+      observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+        guard let self else { return }
+        if let scene = note.object as? UIWindowScene, scene !== self.attachedScene { return }
+        self.resumeWhenSafe()
+      })
+    }
     if #available(iOS 17.0, *) {
       registerForTraitChanges([UITraitSceneCaptureState.self]) { (owner: IOSPhraseViewController, _: UITraitCollection) in
         owner.captureChanged()
@@ -117,7 +126,8 @@ final class IOSPhraseViewController: UIViewController {
       diagnostics.fail("capture-unsafe")
       finish(.failure(.unavailable)); return
     }
-    guard UIApplication.shared.applicationState == .active else { finish(.failure(.inactive)); return }
+    guard UIApplication.shared.applicationState == .active,
+          attachedScene?.activationState == .foregroundActive else { finish(.failure(.inactive)); return }
     do {
       try IOSRecoveryStyle.registerFonts()
       dictionary = try IOSRecoveryDictionary.load()
@@ -129,21 +139,16 @@ final class IOSPhraseViewController: UIViewController {
         switch result {
         case .failure(let failure): self.finish(.failure(failure))
         case .success(let words):
-          guard self.displayIsSafe() else {
-            words.close()
-            self.diagnostics.mark("phrase-presentation")
-            self.diagnostics.fail(self.captureState() == .safe ? "view-detached" : "capture-unsafe")
-            self.finish(.failure(.unavailable)); return
-          }
           guard IOSMonotonicClock.now() < self.deadline else { words.close(); self.finish(.failure(.expired)); return }
           self.words = words
-          self.render()
+          self.resumeWhenSafe()
         }
       } }
       guard !closed else { return }
       let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
         guard let self else { return }
         if IOSMonotonicClock.now() >= self.deadline { self.finish(.failure(.expired)) }
+        else if !self.hasShownWords { self.resumeWhenSafe() }
       }
       expiry = timer
       RunLoop.main.add(timer, forMode: .common)
@@ -174,18 +179,27 @@ final class IOSPhraseViewController: UIViewController {
   }
   func willResignActive(protectedReadHandoff: Bool) {
     precondition(Thread.isMainThread)
+    guard !closed else { return }
     // A native protected read may hand off to the OS prompt before any words
     // exist. Visible words never survive inactivity, even with a stale handoff.
     shield.isHidden = false
     column.accessibilityElementsHidden = true
-    if words != nil || !protectedReadHandoff { finish(.failure(.cancelled)) }
+    if words != nil || hasShownWords {
+      finish(.failure(.cancelled))
+    } else if !protectedReadHandoff {
+      diagnostics.mark("phrase-auth-handoff")
+      diagnostics.fail("handoff-missing")
+      finish(.failure(.cancelled))
+    } else if coordinator.phrasePresentationState(id: id).current {
+      protectedHandoffObserved = true
+    } else { finish(.failure(.cancelled)) }
   }
 
   private func captureState() -> CaptureState {
     #if DEBUG
     if let testCapture { return testCapture() }
     #endif
-    guard let scene = view.window?.windowScene, scene.activationState == .foregroundActive else { return .unknown }
+    guard let scene = view.window?.windowScene else { return .unknown }
     if #available(iOS 17.0, *) {
       switch traitCollection.sceneCaptureState {
       case .inactive: return .safe
@@ -196,12 +210,59 @@ final class IOSPhraseViewController: UIViewController {
     }
     return scene.screen.isCaptured ? .captured : .safe
   }
+  func captureProtectionChanged() { captureChanged() }
+
+  private var canDeferPresentation: Bool {
+    guard started, !hasShownWords else { return false }
+    let state = coordinator.phrasePresentationState(id: id)
+    return state.current && (state.protectedRead || protectedHandoffObserved || words != nil)
+  }
+
+  private func presentationFailureReason() -> String {
+    guard attachedWindow === view.window, attachedScene === view.window?.windowScene else { return "view-detached" }
+    switch captureState() {
+    case .captured: return "capture-detected"
+    case .unknown: return "capture-unknown"
+    case .safe: break
+    }
+    if UIApplication.shared.applicationState != .active { return "app-inactive" }
+    if attachedScene?.activationState != .foregroundActive { return "scene-inactive" }
+    return "view-detached"
+  }
+
+  private func failPresentation(phase: String) {
+    diagnostics.mark(phase)
+    diagnostics.fail(presentationFailureReason())
+    finish(.failure(.unavailable))
+  }
+
+  private func resumeWhenSafe() {
+    guard started, !closed else { return }
+    guard coordinator.phrasePresentationState(id: id).current else {
+      finish(.failure(.cancelled)); return
+    }
+    guard attachedWindow === view.window, attachedScene === view.window?.windowScene else {
+      failPresentation(phase: "phrase-presentation"); return
+    }
+    if captureState() == .captured { failPresentation(phase: "phrase-presentation"); return }
+    guard displayIsSafe() else {
+      shield.isHidden = false
+      column.accessibilityElementsHidden = true
+      if canDeferPresentation {
+        diagnostics.mark("phrase-waiting-display")
+      } else { failPresentation(phase: "phrase-presentation") }
+      return
+    }
+    if words != nil, !hasShownWords { render() }
+  }
+
   private func captureChanged() {
     guard !closed, viewIfLoaded?.window != nil else { return }
-    if !displayIsSafe() { finish(.failure(.unavailable)) }
+    resumeWhenSafe()
   }
   private func displayIsSafe() -> Bool {
     captureState() == .safe && UIApplication.shared.applicationState == .active &&
+      attachedScene?.activationState == .foregroundActive &&
       attachedWindow === view.window && attachedScene === view.window?.windowScene
   }
 
@@ -209,7 +270,10 @@ final class IOSPhraseViewController: UIViewController {
     shield.isHidden = false
     column.accessibilityElementsHidden = true
     guard !closed else { return }
-    guard displayIsSafe() else { finish(.failure(.unavailable)); return }
+    guard coordinator.phrasePresentationState(id: id).current else {
+      finish(.failure(.cancelled)); return
+    }
+    guard displayIsSafe() else { failPresentation(phase: "phrase-render"); return }
     guard IOSMonotonicClock.now() < deadline, let words, words.wordIndex(at: page * 6) != nil else { finish(.failure(.expired)); return }
     clearColumn()
     addButton("Hide recovery words", filled: false) { self.finish(.success(())) }
@@ -225,10 +289,15 @@ final class IOSPhraseViewController: UIViewController {
     if page < 3 { addButton("Next words", filled: true) { self.page += 1; self.render(); self.scroll.setContentOffset(.zero, animated: false) } }
     else { addButton("Done viewing", filled: true) { self.finish(.success(())) } }
     addText("Do not photograph or share this screen. It closes within two minutes of starting authentication.", size: 14)
-    guard displayIsSafe() else { finish(.failure(.unavailable)); return }
+    guard displayIsSafe() else { failPresentation(phase: "phrase-render"); return }
     guard IOSMonotonicClock.now() < deadline, words.wordIndex(at: page * 6 + 5) != nil else { finish(.failure(.expired)); return }
+    guard !closed, coordinator.phrasePresentationState(id: id).current else {
+      finish(.failure(.cancelled)); return
+    }
     column.accessibilityElementsHidden = false
     shield.isHidden = true
+    hasShownWords = true
+    protectedHandoffObserved = false
     postScreenFocus(heading)
   }
 

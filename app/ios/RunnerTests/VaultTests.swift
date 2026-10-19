@@ -3166,7 +3166,7 @@ final class VaultTests: XCTestCase {
   }
 
   func testPhrasePublicationRechecksCaptureAfterRenderingBeforeUnshielding() throws {
-    for captureCheck in [3, 4] {
+    for captureCheck in [4, 5] {
       let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
       let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
       onMain { coordinator.didBecomeActive() }; create(coordinator)
@@ -3190,6 +3190,215 @@ final class VaultTests: XCTestCase {
       XCTAssertGreaterThanOrEqual(checks, captureCheck); XCTAssertEqual(sessions.cancellations, 1); XCTAssertEqual(sessions.resets, 0)
       onMain { window.isHidden = true; previous?.makeKey() }
     }
+  }
+
+  func testPhraseCaptureUnknownDuringProtectedReadStaysShieldedUntilSafe() throws {
+    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
+    onMain { coordinator.didBecomeActive() }; create(coordinator)
+    let reading = expectation(description: "protected copy blocked")
+    let resume = DispatchSemaphore(value: 0)
+    let focused = expectation(description: "words focused after capture becomes safe")
+    let done = expectation(description: "exact phrase owner closed")
+    keychain.onCopy = { reading.fulfill(); _ = resume.wait(timeout: .now() + 8) }
+    var controller: IOSPhraseViewController!, window: UIWindow!, previous: UIWindow?
+    var capture = IOSPhraseViewController.CaptureState.safe
+    var focusCount = 0
+    onMain {
+      let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        .first { $0.activationState == .foregroundActive }!
+      previous = scene.windows.first { $0.isKeyWindow }
+      let presenter = UIViewController()
+      window = UIWindow(windowScene: scene); window.rootViewController = presenter; window.makeKeyAndVisible()
+      controller = IOSPhraseViewController(id: "phrase-capture-wait", coordinator: coordinator,
+        storageOwner: try! coordinator.storageGate.reserveOwner()) { result in
+        XCTAssertEqual(result.failure, .cancelled); done.fulfill()
+      }
+      controller.setTestCapture { capture }
+      controller.testScreenFocus = { target in
+        focusCount += 1
+        XCTAssertEqual((target as? UILabel)?.text, "Your recovery words")
+        focused.fulfill()
+      }
+      presenter.present(controller, animated: false)
+    }
+    wait(for: [reading], timeout: 8)
+    onMain {
+      XCTAssertTrue(coordinator.phrasePresentationState(id: "phrase-capture-wait").protectedRead)
+      capture = .unknown
+      controller.testCaptureChanged()
+      XCTAssertTrue(controller.testShieldVisible)
+      XCTAssertTrue(NativeRecoveryTestUI.descendants(controller.view)
+        .allSatisfy { $0.accessibilityLabel?.hasPrefix("Recovery word ") != true })
+    }
+    resume.signal()
+    let readFinished = expectation(for: NSPredicate { _, _ in
+      var finished = false
+      self.onMain {
+        let state = coordinator.phrasePresentationState(id: "phrase-capture-wait")
+        finished = state.current && !state.protectedRead
+      }
+      return finished
+    }, evaluatedWith: controller)
+    wait(for: [readFinished], timeout: 8)
+    onMain {
+      XCTAssertTrue(controller.testShieldVisible)
+      XCTAssertTrue(NativeRecoveryTestUI.descendants(controller.view)
+        .allSatisfy { $0.accessibilityLabel?.hasPrefix("Recovery word ") != true })
+      capture = .safe
+      controller.testCaptureChanged()
+    }
+    wait(for: [focused], timeout: 8)
+    onMain {
+      XCTAssertEqual(focusCount, 1)
+      XCTAssertFalse(controller.testShieldVisible)
+      XCTAssertEqual(NativeRecoveryTestUI.descendants(controller.view)
+        .filter { $0.accessibilityLabel?.hasPrefix("Recovery word ") == true }.count, 6)
+      controller.close()
+    }
+    wait(for: [done], timeout: 8)
+    XCTAssertEqual(sessions.cancellations, 1); XCTAssertEqual(sessions.resets, 0)
+    onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
+  }
+
+  func testPhraseOwnerInvalidationWhileCaptureUnknownRetiresBeforeDisplay() throws {
+    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
+    onMain { coordinator.didBecomeActive() }; create(coordinator)
+    let reading = expectation(description: "protected copy blocked")
+    let resume = DispatchSemaphore(value: 0)
+    let neverFocused = expectation(description: "invalidated words never focused")
+    neverFocused.isInverted = true
+    let done = expectation(description: "invalidated phrase owner retired")
+    keychain.onCopy = { reading.fulfill(); _ = resume.wait(timeout: .now() + 8) }
+    var controller: IOSPhraseViewController!, window: UIWindow!, previous: UIWindow?
+    var capture = IOSPhraseViewController.CaptureState.safe
+    let root = try coordinator.storageGate.reserveOwner()
+    onMain {
+      let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        .first { $0.activationState == .foregroundActive }!
+      previous = scene.windows.first { $0.isKeyWindow }
+      let presenter = UIViewController()
+      window = UIWindow(windowScene: scene); window.rootViewController = presenter; window.makeKeyAndVisible()
+      controller = IOSPhraseViewController(id: "phrase-owner-invalidated", coordinator: coordinator,
+        storageOwner: root) { result in
+        XCTAssertEqual(result.failure, .cancelled); done.fulfill()
+      }
+      controller.setTestCapture { capture }
+      controller.testScreenFocus = { _ in neverFocused.fulfill() }
+      presenter.present(controller, animated: false)
+    }
+    wait(for: [reading], timeout: 8)
+    onMain {
+      capture = .unknown
+      controller.testCaptureChanged()
+      XCTAssertTrue(controller.testShieldVisible)
+    }
+    resume.signal()
+    let readFinished = expectation(for: NSPredicate { _, _ in
+      var finished = false
+      self.onMain {
+        let state = coordinator.phrasePresentationState(id: "phrase-owner-invalidated")
+        finished = state.current && !state.protectedRead
+      }
+      return finished
+    }, evaluatedWith: controller)
+    wait(for: [readFinished], timeout: 8)
+    onMain {
+      root.close()
+      XCTAssertFalse(root.isCurrent)
+      XCTAssertFalse(coordinator.phrasePresentationState(id: "phrase-owner-invalidated").current)
+      capture = .safe
+      controller.testCaptureChanged()
+      XCTAssertTrue(controller.testShieldVisible)
+      XCTAssertTrue(NativeRecoveryTestUI.descendants(controller.view)
+        .allSatisfy { $0.accessibilityLabel?.hasPrefix("Recovery word ") != true })
+    }
+    wait(for: [done], timeout: 8)
+    wait(for: [neverFocused], timeout: 0.2)
+    XCTAssertFalse(coordinator.isBusy)
+    XCTAssertEqual(sessions.cancellations, 1); XCTAssertEqual(sessions.resets, 0)
+    onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
+  }
+
+  func testPhraseCaptureDetectedDuringProtectedReadCancelsAfterExactDrain() throws {
+    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
+    onMain { coordinator.didBecomeActive() }; create(coordinator)
+    let reading = expectation(description: "protected copy blocked")
+    let resume = DispatchSemaphore(value: 0)
+    let done = expectation(description: "captured phrase read drained")
+    keychain.onCopy = { reading.fulfill(); _ = resume.wait(timeout: .now() + 8) }
+    var controller: IOSPhraseViewController!, window: UIWindow!, previous: UIWindow?
+    var capture = IOSPhraseViewController.CaptureState.safe
+    onMain {
+      let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        .first { $0.activationState == .foregroundActive }!
+      previous = scene.windows.first { $0.isKeyWindow }
+      let presenter = UIViewController()
+      window = UIWindow(windowScene: scene); window.rootViewController = presenter; window.makeKeyAndVisible()
+      controller = IOSPhraseViewController(id: "phrase-capture-cancel", coordinator: coordinator,
+        storageOwner: try! coordinator.storageGate.reserveOwner()) { result in
+        XCTAssertEqual(result.failure, .unavailable); done.fulfill()
+      }
+      controller.setTestCapture { capture }
+      presenter.present(controller, animated: false)
+    }
+    wait(for: [reading], timeout: 8)
+    onMain {
+      capture = .captured
+      controller.testCaptureChanged()
+      XCTAssertTrue(controller.testShieldVisible)
+      XCTAssertTrue(coordinator.isBusy)
+      XCTAssertTrue(NativeRecoveryTestUI.descendants(controller.view)
+        .allSatisfy { $0.accessibilityLabel?.hasPrefix("Recovery word ") != true })
+    }
+    resume.signal()
+    wait(for: [done], timeout: 8)
+    XCTAssertFalse(coordinator.isBusy)
+    XCTAssertEqual(sessions.cancellations, 1); XCTAssertEqual(sessions.resets, 0)
+    onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
+  }
+
+  func testVisiblePhraseAlwaysCancelsOnStaleProtectedReadHandoff() throws {
+    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
+    onMain { coordinator.didBecomeActive() }; create(coordinator)
+    let visible = expectation(description: "phrase words visible")
+    let done = expectation(description: "visible phrase cancelled")
+    var controller: IOSPhraseViewController!, window: UIWindow!, previous: UIWindow?
+    onMain {
+      let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        .first { $0.activationState == .foregroundActive }!
+      previous = scene.windows.first { $0.isKeyWindow }
+      let presenter = UIViewController()
+      window = UIWindow(windowScene: scene); window.rootViewController = presenter; window.makeKeyAndVisible()
+      controller = IOSPhraseViewController(id: "phrase-stale-handoff", coordinator: coordinator,
+        storageOwner: try! coordinator.storageGate.reserveOwner()) { result in
+        XCTAssertEqual(result.failure, .cancelled); done.fulfill()
+      }
+      controller.setTestCapture { .safe }
+      controller.testScreenFocus = { _ in visible.fulfill() }
+      presenter.present(controller, animated: false)
+    }
+    wait(for: [visible], timeout: 8)
+    onMain {
+      XCTAssertFalse(controller.testShieldVisible)
+      XCTAssertEqual(NativeRecoveryTestUI.descendants(controller.view)
+        .filter { $0.accessibilityLabel?.hasPrefix("Recovery word ") == true }.count, 6)
+      controller.willResignActive(protectedReadHandoff: true)
+      XCTAssertTrue(controller.testShieldVisible)
+      XCTAssertTrue(NativeRecoveryTestUI.descendants(controller.view)
+        .allSatisfy { $0.accessibilityLabel?.hasPrefix("Recovery word ") != true && $0.accessibilityValue == nil })
+    }
+    wait(for: [done], timeout: 8)
+    XCTAssertFalse(coordinator.isBusy)
+    XCTAssertEqual(sessions.cancellations, 1); XCTAssertEqual(sessions.resets, 0)
+    onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
   }
 
   func testPhrasePagesMoveFocusToNonSecretHeadingAndSuppressLateFocusAfterClose() throws {

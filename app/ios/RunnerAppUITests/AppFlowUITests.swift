@@ -6,14 +6,21 @@ import Darwin
 private final class DarwinSignal {
   let expectation: XCTestExpectation
   private let name: CFString
+  private let oneShot: Bool
 
-  init(test: XCTestCase, name: String) {
+  init(test: XCTestCase, name: String, oneShot: Bool = false) {
     expectation = test.expectation(description: name)
     self.name = name as CFString
+    self.oneShot = oneShot
     CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
       Unmanaged.passUnretained(self).toOpaque(), { _, observer, _, _, _ in
         guard let observer else { return }
-        Unmanaged<DarwinSignal>.fromOpaque(observer).takeUnretainedValue().expectation.fulfill()
+        let signal = Unmanaged<DarwinSignal>.fromOpaque(observer).takeUnretainedValue()
+        if signal.oneShot {
+          CFNotificationCenterRemoveObserver(CFNotificationCenterGetDarwinNotifyCenter(),
+            observer, CFNotificationName(signal.name), nil)
+        }
+        signal.expectation.fulfill()
       }, self.name, nil, .deliverImmediately)
   }
 
@@ -452,6 +459,9 @@ final class AppFlowUITests: XCTestCase {
     }
     if name.contains("testPassphraseWalletNativeFlow") {
       app.launchArguments += ["--seal-passphrase-e2e"]
+    }
+    if name.contains("testPhraseProtectedReadReturns") {
+      app.launchArguments += ["--seal-phrase-lifecycle-e2e"]
     }
     if name.contains("testSuccessfulCreationModeRestartAndRestore") {
       app.launchArguments += ["--seal-create-mode-e2e"]
@@ -2876,6 +2886,115 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertFalse(multipleRecipient || independentBatch)
     restoreFixture()
     assertPhraseViewClosesToHome()
+  }
+
+  func testPhraseProtectedReadReturnsBeforeSceneActive() throws {
+    try runPhraseProtectedReadControlCenter(returnBeforeActive: true)
+  }
+
+  func testPhraseProtectedReadReturnsAfterSceneActive() throws {
+    try runPhraseProtectedReadControlCenter(returnBeforeActive: false)
+  }
+
+  private func runPhraseProtectedReadControlCenter(returnBeforeActive: Bool) throws {
+    XCTAssertNil(twoAppNamespace)
+    XCTAssertFalse(multipleRecipient || independentBatch)
+    restoreFixture()
+    openSettings()
+    tap("View recovery words")
+    tap(renderedConditionalLabel(
+      regular: "I am in a private place and will keep these words secret",
+      compact: "Keep these words private"
+    ))
+    tap("Authenticate to view words")
+    let held = DarwinSignal(test: self,
+      name: "com.chainapsis.seal.phrase-lifecycle-e2e.held", oneShot: true)
+    authenticate("Hold public read")
+    wait(for: [held.expectation], timeout: 10)
+
+    let inactive = DarwinSignal(test: self,
+      name: "com.chainapsis.seal.phrase-lifecycle-e2e.inactive", oneShot: true)
+    openControlCenter()
+    wait(for: [inactive.expectation], timeout: 10)
+
+    var actualOrder = ["inactive"]
+    if returnBeforeActive {
+      let returned = DarwinSignal(test: self,
+        name: "com.chainapsis.seal.phrase-lifecycle-e2e.returned", oneShot: true)
+      DarwinSignal.post("com.chainapsis.seal.phrase-lifecycle-e2e.release")
+      wait(for: [returned.expectation], timeout: 10)
+      actualOrder.append("protectedReadReturned")
+    }
+
+    let active = DarwinSignal(test: self,
+      name: "com.chainapsis.seal.phrase-lifecycle-e2e.active", oneShot: true)
+    dismissControlCenter()
+    wait(for: [active.expectation], timeout: 10)
+    actualOrder.append("active")
+
+    if !returnBeforeActive {
+      let returned = DarwinSignal(test: self,
+        name: "com.chainapsis.seal.phrase-lifecycle-e2e.returned", oneShot: true)
+      DarwinSignal.post("com.chainapsis.seal.phrase-lifecycle-e2e.release")
+      wait(for: [returned.expectation], timeout: 10)
+      actualOrder.append("protectedReadReturned")
+    }
+
+    let wordsVisible = element("Your recovery words").waitForExistence(timeout: 10)
+    let unavailableVisible = element("Phrase viewing is unavailable on this device.").exists
+    attachPhraseLifecycleTrace(order: actualOrder, returnBeforeActive: returnBeforeActive,
+      wordsVisible: wordsVisible, unavailableVisible: unavailableVisible)
+    XCTAssertTrue(wordsVisible,
+      "Protected read returned across actual Control Center inactivity; observed: \(actualOrder); " +
+      "vaultUnavailableVisible=\(unavailableVisible)")
+
+    let background = DarwinSignal(test: self,
+      name: "com.chainapsis.seal.phrase-lifecycle-e2e.background", oneShot: true)
+    XCUIDevice.shared.press(.home)
+    wait(for: [background.expectation], timeout: 10)
+    XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) ||
+      app.state == .runningBackgroundSuspended)
+    let reactivated = DarwinSignal(test: self,
+      name: "com.chainapsis.seal.phrase-lifecycle-e2e.active", oneShot: true)
+    app.activate()
+    wait(for: [reactivated.expectation], timeout: 10)
+    wait("Phrase viewing cancelled.")
+    XCTAssertFalse(element("Your recovery words").exists)
+  }
+
+  private func openControlCenter() {
+    let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    let start = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.01))
+    let end = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.68))
+    start.press(forDuration: 0.05, thenDragTo: end)
+  }
+
+  private func dismissControlCenter() {
+    let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    let start = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9))
+    let end = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05))
+    start.press(forDuration: 0.05, thenDragTo: end)
+  }
+
+  private func attachPhraseLifecycleTrace(
+    order: [String], returnBeforeActive: Bool, wordsVisible: Bool, unavailableVisible: Bool
+  ) {
+    let data = try! JSONSerialization.data(withJSONObject: [
+      "schema": "seal.phrase-control-center-lifecycle.v1",
+      "actualOSLifecycle": true,
+      "controlCenter": true,
+      "publicSyntheticProtectedRead": true,
+      "realOSAuthenticationEstablished": false,
+      "returnBeforeActive": returnBeforeActive,
+      "observedOrder": order,
+      "wordsVisible": wordsVisible,
+      "vaultUnavailableVisible": unavailableVisible,
+    ], options: [.prettyPrinted, .sortedKeys])
+    let attachment = XCTAttachment(data: data, uniformTypeIdentifier: "public.json")
+    attachment.name = returnBeforeActive
+      ? "phrase-return-before-active.json" : "phrase-return-after-active.json"
+    attachment.lifetime = .keepAlways
+    add(attachment)
   }
 
   func testBasicRecoveryAccountAddressPhraseAndRetirementWithoutSigning() throws {

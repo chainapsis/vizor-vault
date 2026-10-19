@@ -29,7 +29,7 @@ class SceneDelegate: FlutterSceneDelegate {
     installCaptureObserver()
     NativeBridge.shared.didBecomeActive()
     if captureObserver?.isSafe != true, NativeBridge.shared.hasPrivatePresentation {
-      NativeBridge.shared.revokePrivatePresentation()
+      NativeBridge.shared.captureProtectionChanged()
     }
     removePrivacyCoverIfSafe()
   }
@@ -44,6 +44,14 @@ class SceneDelegate: FlutterSceneDelegate {
         guard NativeBridge.shared.hasPrivatePresentation else { return }
         self?.installPrivacyCover()
         NativeBridge.shared.revokePrivatePresentation()
+      }
+      observer.onCaptureChange = { [weak self, weak observer] in
+        guard let self, let observer else { return }
+        if !observer.isSafe, NativeBridge.shared.hasPrivatePresentation {
+          self.installPrivacyCover()
+          NativeBridge.shared.captureProtectionChanged()
+        }
+        self.removePrivacyCoverIfSafe()
       }
       window.addSubview(observer)
       observer.attach()
@@ -76,6 +84,7 @@ class SceneDelegate: FlutterSceneDelegate {
 /// A scene-bound capture signal. It cannot prevent an ordinary screenshot.
 private final class AccountCaptureObserver: UIView {
   var onUnsafe: (() -> Void)?
+  var onCaptureChange: (() -> Void)?
   private var notifications: [NSObjectProtocol] = []
   var isSafe: Bool {
     guard let scene = window?.windowScene, scene.activationState == .foregroundActive else { return false }
@@ -85,12 +94,12 @@ private final class AccountCaptureObserver: UIView {
   func attach() {
     if #available(iOS 17.0, *) {
       registerForTraitChanges([UITraitSceneCaptureState.self]) { (owner: AccountCaptureObserver, _: UITraitCollection) in
-        if !owner.isSafe { owner.onUnsafe?() }
+        owner.onCaptureChange?()
       }
     } else if let screen = window?.windowScene?.screen {
       notifications.append(NotificationCenter.default.addObserver(forName: UIScreen.capturedDidChangeNotification,
         object: screen, queue: .main) { [weak self] _ in
-          if self?.isSafe != true { self?.onUnsafe?() }
+          self?.onCaptureChange?()
         })
     }
     notifications.append(NotificationCenter.default.addObserver(forName: UIApplication.userDidTakeScreenshotNotification,

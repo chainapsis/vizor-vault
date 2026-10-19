@@ -2005,6 +2005,7 @@ enum IOSAppE2E {
   static func makeBridge() -> NativeBridge {
     precondition(Bundle.main.bundleIdentifier == "com.chainapsis.seal.e2e")
     precondition(ProcessInfo.processInfo.arguments.contains("--seal-app-e2e"))
+    IOSPhraseLifecycleE2E.install()
     if IOSCreationModeE2E.enabled { IOSCreationModeE2E.validateLaunch() }
     if IOSDiceCreationE2E.enabled { IOSDiceCreationE2E.validateLaunch() }
     if IOSSigningRoundE2E.enabled { IOSSigningRoundE2E.validateLaunch() }
@@ -3397,6 +3398,7 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
     DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
     precondition(!Thread.isMainThread && !context.interactionNotAllowed && context.touchIDAuthenticationAllowableReuseDuration == 0)
     let (status, corruptFixture) = IOSAppE2EAuthentication().authorize()
+    IOSPhraseLifecycleE2E.protectedReadReturned()
     if status == errSecSuccess && IOSSigningFaultE2E.shouldCorruptProtectedRead() {
       let invalid = Data(repeating: 255, count: 80)
       lock.lock(); record = invalid; corruptReadCount += 1; lock.unlock()
@@ -3437,6 +3439,185 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
   }
 }
 
+private enum IOSPhraseLifecycleE2E {
+  private static let prefix = "com.chainapsis.seal.phrase-lifecycle-e2e."
+  private static let condition = NSCondition()
+  private static var releaseGeneration = 0
+  private static var observers: [NSObjectProtocol] = []
+  private static var events: [[String: Any]] = []
+  private static weak var observedPhrase: IOSPhraseViewController?
+  private static var installed = false
+  private static let trace = FileManager.default.urls(
+    for: .documentDirectory, in: .userDomainMask
+  )[0].appendingPathComponent("seal-phrase-lifecycle-e2e.json")
+  static var enabled: Bool {
+    ProcessInfo.processInfo.arguments.contains("--seal-phrase-lifecycle-e2e")
+  }
+
+  static func install() {
+    guard enabled, !installed else { return }
+    installed = true
+    CFNotificationCenterAddObserver(
+      CFNotificationCenterGetDarwinNotifyCenter(), nil,
+      iosPhraseLifecycleE2ENotificationCallback,
+      "\(prefix)release" as CFString, nil, .deliverImmediately)
+    events = []
+    writeTrace()
+    for (name, event, signal) in [
+      (UIScene.willDeactivateNotification, "sceneWillDeactivate", nil),
+      (UIApplication.willResignActiveNotification, "applicationWillResignActive", "inactive"),
+      (UIScene.didActivateNotification, "sceneDidActivate", nil),
+      (UIApplication.didBecomeActiveNotification, "applicationDidBecomeActive", "active"),
+      (UIApplication.didEnterBackgroundNotification, "applicationDidEnterBackground", "background"),
+    ] {
+      observers.append(NotificationCenter.default.addObserver(
+        forName: name, object: nil, queue: .main
+      ) { note in
+        record(event, scene: note.object as? UIWindowScene)
+        if let signal { post(signal) }
+      })
+    }
+  }
+
+  static func holdProtectedRead() {
+    guard enabled else { return }
+    condition.lock()
+    let generation = releaseGeneration
+    post("held")
+    while generation == releaseGeneration { condition.wait() }
+    condition.unlock()
+  }
+
+  static func release() {
+    guard enabled else { return }
+    condition.lock()
+    releaseGeneration += 1
+    condition.broadcast()
+    condition.unlock()
+  }
+
+  static func protectedReadReturned() {
+    guard enabled else { return }
+    let recordReturn = {
+      record("protectedReadReturned")
+      post("returned")
+    }
+    if Thread.isMainThread { recordReturn() }
+    else { DispatchQueue.main.sync(execute: recordReturn) }
+  }
+
+  @MainActor
+  static func observeCaptureTrait(_ phrase: IOSPhraseViewController) {
+    guard enabled, observedPhrase !== phrase else { return }
+    observedPhrase = phrase
+    if #available(iOS 17.0, *) {
+      phrase.registerForTraitChanges([UITraitSceneCaptureState.self]) {
+        (_: IOSPhraseViewController, _: UITraitCollection) in
+        record("phraseSceneCaptureTraitChanged")
+      }
+    }
+  }
+
+  private static func post(_ phase: String) {
+    CFNotificationCenterPostNotification(
+      CFNotificationCenterGetDarwinNotifyCenter(),
+      CFNotificationName("\(prefix)\(phase)" as CFString), nil, nil, true)
+  }
+
+  private static func record(_ event: String, scene: UIWindowScene? = nil) {
+    precondition(Thread.isMainThread)
+    guard events.count < 32 else { preconditionFailure("Phrase lifecycle trace overflow") }
+    let phrase = phraseController()
+    let targetScene = scene ?? phrase?.viewIfLoaded?.window?.windowScene
+      ?? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+    var snapshot: [String: Any] = [
+      "sequence": events.count + 1,
+      "event": event,
+      "applicationState": applicationState(UIApplication.shared.applicationState),
+      "sceneState": sceneState(targetScene?.activationState),
+      "phrasePresent": phrase != nil,
+      "phraseAttached": phrase?.viewIfLoaded?.window != nil,
+    ]
+    if #available(iOS 17.0, *) {
+      snapshot["phraseSceneCaptureState"] = captureState(
+        phrase?.traitCollection.sceneCaptureState)
+    } else {
+      snapshot["phraseSceneCaptureState"] = "unavailable"
+    }
+    events.append(snapshot)
+    writeTrace()
+  }
+
+  private static func phraseController() -> IOSPhraseViewController? {
+    func find(_ controller: UIViewController?) -> IOSPhraseViewController? {
+      guard let controller else { return nil }
+      if let phrase = controller as? IOSPhraseViewController { return phrase }
+      if let found = find(controller.presentedViewController) { return found }
+      for child in controller.children {
+        if let found = find(child) { return found }
+      }
+      return nil
+    }
+    for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
+      for window in scene.windows {
+        if let phrase = find(window.rootViewController) { return phrase }
+      }
+    }
+    return nil
+  }
+
+  private static func applicationState(_ state: UIApplication.State) -> String {
+    switch state {
+    case .active: return "active"
+    case .inactive: return "inactive"
+    case .background: return "background"
+    @unknown default: return "unknown"
+    }
+  }
+
+  private static func sceneState(_ state: UIScene.ActivationState?) -> String {
+    switch state {
+    case .foregroundActive: return "foregroundActive"
+    case .foregroundInactive: return "foregroundInactive"
+    case .background: return "background"
+    case .unattached: return "unattached"
+    case nil: return "absent"
+    @unknown default: return "unknown"
+    }
+  }
+
+  @available(iOS 17.0, *)
+  private static func captureState(_ state: UISceneCaptureState?) -> String {
+    switch state {
+    case .active: return "active"
+    case .inactive: return "inactive"
+    case .unspecified: return "unspecified"
+    case nil: return "absent"
+    @unknown default: return "unknown"
+    }
+  }
+
+  private static func writeTrace() {
+    let payload: [String: Any] = [
+      "schema": "seal.phrase-control-center-app-trace.v1",
+      "publicSyntheticProtectedRead": true,
+      "realOSAuthenticationEstablished": false,
+      "events": events,
+    ]
+    let data = try! JSONSerialization.data(
+      withJSONObject: payload, options: [.prettyPrinted, .sortedKeys])
+    precondition(data.count <= 32 * 1024)
+    try! data.write(to: trace, options: [.atomic])
+  }
+}
+
+private func iosPhraseLifecycleE2ENotificationCallback(
+  _: CFNotificationCenter?, _: UnsafeMutableRawPointer?, _: CFNotificationName?,
+  _: UnsafeRawPointer?, _: CFDictionary?
+) {
+  IOSPhraseLifecycleE2E.release()
+}
+
 // SecItemCopyMatching normally blocks its worker. This synthetic replacement
 // waits for a test UIAlert action and never presents or evaluates LAContext.
 private final class IOSAppE2EAuthentication {
@@ -3461,6 +3642,9 @@ private final class IOSAppE2EAuthentication {
         self.finish(errSecNotAvailable); return
       }
       if let phrase = presenter.presentedViewController as? IOSPhraseViewController { presenter = phrase }
+      if let phrase = presenter as? IOSPhraseViewController {
+        IOSPhraseLifecycleE2E.observeCaptureTrait(phrase)
+      }
       guard presenter.presentedViewController == nil, presenter.viewIfLoaded?.window != nil,
             !presenter.isBeingDismissed else { self.finish(errSecNotAvailable); return }
       let alert = UIAlertController(title: "Synthetic key access",
@@ -3474,6 +3658,14 @@ private final class IOSAppE2EAuthentication {
           self.finish(errSecSuccess, source: "delayedAllow")
         }
       })
+      if IOSPhraseLifecycleE2E.enabled {
+        alert.addAction(UIAlertAction(title: "Hold public read", style: .default) { _ in
+          DispatchQueue.global(qos: .userInitiated).async {
+            IOSPhraseLifecycleE2E.holdProtectedRead()
+            self.finish(errSecSuccess, source: "heldPublicRead")
+          }
+        })
+      }
       alert.addAction(UIAlertAction(title: "Return corrupt fixture", style: .destructive) { _ in
         self.finish(errSecSuccess, corruptFixture: true, source: "corruptFixture")
       })

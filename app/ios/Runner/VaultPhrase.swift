@@ -8,6 +8,7 @@ final class IOSPhraseDiagnosticTrace {
   private static let phases: Set<String> = [
     "protected-precheck", "protected-read", "protected-postcheck", "protected-attributes",
     "protected-payload", "phrase-derive", "phrase-presentation", "inventory",
+    "phrase-auth-handoff", "phrase-waiting-display", "phrase-render",
     "viewing-begin", "viewing-derive", "viewing-install", "viewing-cleanup",
   ]
   private static let reasons: Set<String> = [
@@ -16,6 +17,7 @@ final class IOSPhraseDiagnosticTrace {
     "auth-failed", "interaction-not-allowed", "not-available", "item-not-found", "decode",
     "missing-entitlement", "invalid-parameter", "unexpected-keychain",
     "capture-unsafe", "view-detached", "viewing-absent", "viewing-pending", "viewing-internal",
+    "capture-unknown", "capture-detected", "app-inactive", "scene-inactive", "handoff-missing",
     "IOS-A00", "IOS-A01", "IOS-A02", "IOS-A03", "IOS-A04", "IOS-A05", "IOS-A06", "IOS-A07",
   ]
   private let lock = NSLock()

@@ -838,6 +838,17 @@ final class NativeBridge {
   }
 
   func revokePrivatePresentation() {
+    revokePrivatePresentation(closePhrase: true)
+  }
+
+  /// A capture-trait transition may arrive during the exact phrase OS handoff.
+  /// Every other private owner retains its existing strict interruption policy.
+  func captureProtectionChanged() {
+    revokePrivatePresentation(closePhrase: false)
+    phrasePresenter?.captureProtectionChanged()
+  }
+
+  private func revokePrivatePresentation(closePhrase: Bool) {
     precondition(Thread.isMainThread)
     NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
     reviewScans.interrupt()
@@ -845,7 +856,7 @@ final class NativeBridge {
     signingRounds.interrupt()
     addressScans.interrupt()
     revokeAccountDisplay(cancelPending: true)
-    phrasePresenter?.close()
+    if closePhrase { phrasePresenter?.close() }
     passphrasePresenter?.close()
   }
 
