@@ -1,0 +1,21 @@
+{
+  "schema": "vizor.current-paired-voting-complete.v1",
+  "syntheticOnly": true,
+  "namespace": "11111111111111111111111111111111",
+  "runId": "2222222222222222222222222222222222222222222222222222222222222222",
+  "network": "testnet",
+  "vaultCommit": "3333333333333333333333333333333333333333",
+  "vaultTree": "4444444444444444444444444444444444444444",
+  "companionCommit": "5555555555555555555555555555555555555555",
+  "companionTree": "6666666666666666666666666666666666666666",
+  "accountUuid": "account",
+  "ownerRequestId": "native-owner",
+  "roundId": "0101010101010101010101010101010101010101010101010101010101010101",
+  "nativeCompletionReceiptSha256": "5d5cb6c8856d82b0418ecd72764e7486a20a86f0ae80f7bcad685d6f997fbd92",
+  "storedCheckReceiptSha256": "e74739a5aa2c6b7a247670332e83cdfeaca70e47edcb10659eb144a6780747dd",
+  "persistedBundleIndices": [
+    0,
+    1
+  ],
+  "doneReturnedHome": true
+}

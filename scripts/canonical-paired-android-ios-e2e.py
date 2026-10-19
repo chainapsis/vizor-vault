@@ -39,6 +39,8 @@ MAX_JSON = 512 * 1024
 MAX_CBOR = 64 * 1024
 MAX_PAIRING = 2048
 MAX_PNG = 16 * 1024 * 1024
+MAX_DB = 128 * 1024 * 1024
+MAX_ORIGINAL = MAX_CBOR  # Current seal_protocol::MAX_PCZT_BYTES.
 PIXEL_SECONDS = 20.0
 HEX_32 = re.compile(r"^[0-9a-f]{32}$")
 HEX_64 = re.compile(r"^[0-9a-f]{64}$")
@@ -174,6 +176,14 @@ class SourcePins:
             value["runId"] = self.run_id
         return value
 
+    def fixture_header(self, schema: str, profile: str) -> dict:
+        return {
+            "schema": schema, "syntheticOnly": True, "namespace": self.namespace,
+            "runId": self.run_id, "network": self.network, "profile": profile,
+            "pocCommit": self.vault_commit, "pocTree": self.vault_tree,
+            "companionCommit": self.companion_commit, "companionTree": self.companion_tree,
+        }
+
 
 def require_closed(value: dict, expected: dict, fields: Iterable[str], label: str) -> None:
     field_set = set(fields)
@@ -238,7 +248,10 @@ def _snapshot(info: os.stat_result) -> tuple[int, int, int, int, int, int, int]:
     )
 
 
-def stable_read(path: Path, maximum: int, *, minimum_mtime_ns: int | None = None) -> bytes:
+def stable_read(
+    path: Path, maximum: int, *, minimum_mtime_ns: int | None = None,
+    allow_empty: bool = False,
+) -> bytes:
     def read_once() -> tuple[bytes, os.stat_result]:
         try:
             descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
@@ -249,7 +262,7 @@ def stable_read(path: Path, maximum: int, *, minimum_mtime_ns: int | None = None
             if (
                 not stat.S_ISREG(before.st_mode)
                 or before.st_nlink != 1
-                or not 0 < before.st_size <= maximum
+                or not (0 if allow_empty else 1) <= before.st_size <= maximum
                 or (minimum_mtime_ns is not None and before.st_mtime_ns < minimum_mtime_ns)
             ):
                 raise ContractError(f"artifact is stale, linked, or outside bounds: {path}")
@@ -622,6 +635,259 @@ def validate_native_voting_completion(
     return tuple(records)
 
 
+def validate_voting_plan(value: dict, pins: SourcePins, profile: str, pairing_sha: str) -> dict:
+    count = {"voting-single": 1, "voting-multi": 2}.get(profile)
+    if count is None:
+        raise ContractError("unsupported voting plan profile")
+    require_closed(value, pins.fixture_header("vizor.current-paired-fixture-plan.v1", profile), {
+        "birthdayHeight", "chainTipHeight", "expectedPairingSha256", "endpoint", "funding", "voting",
+    }, "voting fixture plan")
+    birthday = require_int(value["birthdayHeight"], 1, 0xFFFFFFFF, "voting birthday")
+    require_int(value["chainTipHeight"], birthday, 0xFFFFFFFF, "voting tip")
+    if (value["expectedPairingSha256"] != pairing_sha
+            or not isinstance(value["endpoint"], str)
+            or not re.fullmatch(r"http://127\.0\.0\.1:[1-9][0-9]{0,4}", value["endpoint"])
+            or not 1 <= int(value["endpoint"].rsplit(":", 1)[1]) <= 65535):
+        raise ContractError("voting fixture changed pairing or loopback endpoint")
+    funding = value["funding"]
+    notes = [13000000] * (1 if count == 1 else 6)
+    if (not isinstance(funding, dict) or set(funding) != {"orchardNoteValues", "ironwoodNoteValues"}
+            or funding["orchardNoteValues"] != []
+            or funding["ironwoodNoteValues"] != notes
+            or any(type(item) is not int for item in funding["ironwoodNoteValues"])):
+        raise ContractError("voting fixture funding changed")
+    voting = value["voting"]
+    if not isinstance(voting, dict) or set(voting) != {
+        "roundId", "snapshotHeight", "eaPk", "ncRoot", "nullifierImtRoot", "roundName",
+        "bundleIndices", "treeStateSha256",
+    }:
+        raise ContractError("voting plan round fields changed")
+    for key in ("roundId", "eaPk", "ncRoot", "nullifierImtRoot", "treeStateSha256"):
+        require_sha(voting[key], key)
+    require_exact_int(voting["snapshotHeight"], value["chainTipHeight"], "voting snapshot height")
+    if (voting["roundName"] != "Public paired voting round"
+            or not isinstance(voting["bundleIndices"], list)
+            or voting["bundleIndices"] != list(range(count))
+            or any(type(index) is not int for index in voting["bundleIndices"])):
+        raise ContractError("voting plan name or ordered bundle set changed")
+    return voting
+
+
+@dataclass(frozen=True)
+class VotingProducerOriginal:
+    bundle_index: int
+    ordinal: int
+    message_id: str
+    path: Path
+    data: bytes
+    sighash: str
+    rk: str
+
+
+def validate_voting_originals(
+    value: dict, native: VotingNativeExport, pins: SourcePins, profile: str, root: Path,
+) -> tuple[VotingProducerOriginal, ...]:
+    prepared = _voting_receipt_context(value, native.prepared.context, profile,
+        "vizor.current-paired-voting-originals.v1", {
+            "nativeExportReceiptSha256", "requestSha256", "sidecarSnapshotSha256",
+            "signaturesBefore", "originals",
+        }, pins)
+    if (prepared != native.prepared or value["nativeExportReceiptSha256"] != native.receipt_sha
+            or value["requestSha256"] != native.request_sha
+            or type(value["signaturesBefore"]) is not list or value["signaturesBefore"]):
+        raise ContractError("producer originals changed owner, raw export or unsigned boundary")
+    snapshot = stable_read(root / "producer-sidecar-snapshot.db", MAX_DB)
+    if value["sidecarSnapshotSha256"] != sha256_bytes(snapshot):
+        raise ContractError("producer originals changed their coherent source snapshot")
+    rows = value["originals"]
+    if not isinstance(rows, list) or len(rows) != len(prepared.context.bundle_indices):
+        raise ContractError("producer originals omitted an ordered member")
+    originals = []
+    for ordinal, (index, message, row) in enumerate(zip(
+            prepared.context.bundle_indices, prepared.message_ids, rows)):
+        if not isinstance(row, dict) or set(row) != {
+            "bundleIndex", "globalOrdinal", "messageId", "path", "bytes", "sha256",
+            "sighash", "rk", "actionIndex",
+        }:
+            raise ContractError("producer original row fields changed")
+        require_exact_int(row["bundleIndex"], index, "original bundle index")
+        require_exact_int(row["globalOrdinal"], ordinal, "original global ordinal")
+        require_exact_int(row["actionIndex"], 0, "original action index")
+        path = root / f"producer-original-{ordinal}.pczt"
+        if row["messageId"] != message or row["path"] != str(path):
+            raise ContractError("producer original changed ordered message or fixed path")
+        data = stable_read(path, MAX_ORIGINAL)
+        require_exact_int(row["bytes"], len(data), "original byte size")
+        if row["sha256"] != sha256_bytes(data):
+            raise ContractError("producer original bytes differ from the source snapshot receipt")
+        require_sha(row["sighash"], "original sighash")
+        require_sha(row["rk"], "original randomized key")
+        originals.append(VotingProducerOriginal(index, ordinal, message, path, data,
+                                                row["sighash"], row["rk"]))
+    return tuple(originals)
+
+
+def validate_voting_stored(
+    value: dict, native: VotingNativeExport, response: bytes, completion_raw: bytes,
+    originals_raw: bytes, rows: tuple[tuple[int, str, str, str], ...],
+    pins: SourcePins, profile: str, snapshot: bytes,
+) -> None:
+    prepared = _voting_receipt_context(value, native.prepared.context, profile,
+        "vizor.current-paired-voting-stored.v1", {
+            "nativeExportReceiptSha256", "requestSha256", "responseSha256",
+            "nativeCompletionReceiptSha256", "producerOriginalsReceiptSha256",
+            "sidecarSnapshotSha256", "storedSignatures", "storedContinuationTreeStateCalls",
+        }, pins)
+    expected_rows = [{"bundleIndex": index, "sig": sig, "sighash": sighash, "rk": rk}
+                     for index, sig, sighash, rk in rows]
+    if (prepared != native.prepared or value["nativeExportReceiptSha256"] != native.receipt_sha
+            or value["requestSha256"] != native.request_sha
+            or value["responseSha256"] != sha256_bytes(response)
+            or value["nativeCompletionReceiptSha256"] != sha256_bytes(completion_raw)
+            or value["producerOriginalsReceiptSha256"] != sha256_bytes(originals_raw)
+            or value["sidecarSnapshotSha256"] != sha256_bytes(snapshot)
+            or canonical_json(value["storedSignatures"]) != canonical_json(expected_rows)):
+        raise ContractError("independent stored check changed source, response, snapshot or signatures")
+    require_exact_int(value["storedContinuationTreeStateCalls"], 1, "fresh Stored TreeState calls")
+
+
+def validate_voting_flow_completion(
+    value: dict, native: VotingNativeExport, completion_raw: bytes,
+    stored_raw: bytes, pins: SourcePins,
+) -> None:
+    require_closed(value, pins.companion_header("vizor.current-paired-voting-complete.v1"), {
+        "accountUuid", "ownerRequestId", "roundId", "nativeCompletionReceiptSha256",
+        "storedCheckReceiptSha256", "persistedBundleIndices", "doneReturnedHome",
+    }, "voting flow completion")
+    expected = native.prepared
+    if (value["accountUuid"] != expected.context.account_uuid
+            or value["ownerRequestId"] != expected.owner
+            or value["roundId"] != expected.context.round_id
+            or value["nativeCompletionReceiptSha256"] != sha256_bytes(completion_raw)
+            or value["storedCheckReceiptSha256"] != sha256_bytes(stored_raw)
+            or value["doneReturnedHome"] is not True):
+        raise ContractError("voting flow did not finish the exact native persisted owner")
+    indices = value["persistedBundleIndices"]
+    if (not isinstance(indices, list) or any(type(index) is not int for index in indices)
+            or tuple(indices) != expected.context.bundle_indices):
+        raise ContractError("voting flow omitted or reordered persisted members")
+
+
+def capture_idle_sidecar(source: Path) -> tuple[bytes, bytes | None]:
+    """Read the actual DB and optional WAL twice; never open or mutate the live SQLite files."""
+    wal = Path(str(source) + "-wal")
+    def capture():
+        before = _snapshot(source.lstat())
+        try:
+            wal_before = _snapshot(wal.lstat())
+        except FileNotFoundError:
+            wal_before = None
+        db = stable_read(source, MAX_DB)
+        wal_bytes = None if wal_before is None else stable_read(wal, MAX_DB, allow_empty=True)
+        try:
+            wal_after = _snapshot(wal.lstat())
+        except FileNotFoundError:
+            wal_after = None
+        if _snapshot(source.lstat()) != before or wal_after != wal_before:
+            raise ContractError("actual idle DB/WAL identity changed across capture")
+        return db, wal_bytes, before, wal_before
+    first, second = capture(), capture()
+    if first != second:
+        raise ContractError("actual idle DB/WAL changed between captures")
+    return first[0], first[1]
+
+
+def stage_voting_sidecar(
+    source: Path, fixture_root: Path, phase: str, pins: SourcePins, profile: str,
+    native: VotingNativeExport, ready_raw: bytes, completion_raw: bytes | None = None,
+) -> bytes:
+    if phase not in ("prepared", "completed") or (phase == "completed") != (completion_raw is not None):
+        raise ContractError("invalid voting sidecar observation phase")
+    captured = capture_idle_sidecar(source)
+    atomic_write(fixture_root / f"{phase}-sidecar.db", captured[0])
+    if captured[1] is not None:
+        atomic_write(fixture_root / f"{phase}-sidecar.db-wal", captured[1])
+    if capture_idle_sidecar(source) != captured:
+        raise ContractError("actual sidecar changed while staging its owned copy")
+    value = {
+        **pins.fixture_header(f"vizor.current-paired-voting-{phase}-sidecar-staged.v1", profile),
+        "accountUuid": native.prepared.context.account_uuid, "ownerRequestId": native.prepared.owner,
+        "nativeExportReceiptSha256": native.receipt_sha,
+        "sourceReceiptSha256": sha256_bytes(ready_raw), "sidecarDbSha256": sha256_bytes(captured[0]),
+        "sidecarWalSha256": None if captured[1] is None else sha256_bytes(captured[1]),
+    }
+    if completion_raw is not None:
+        value["nativeCompletionReceiptSha256"] = sha256_bytes(completion_raw)
+    return atomic_json(fixture_root / f"{phase}-sidecar-staged.json", value)
+
+
+def validate_voting_verification(
+    value: dict, native: VotingNativeExport, pairing: bytes, response: bytes,
+    originals: tuple[VotingProducerOriginal, ...], pins: SourcePins, plan: dict,
+    account_commitment: str,
+) -> None:
+    require_closed(value, {"schema": "seal.dynamic-voting-response-verification.v1"}, {
+        "network", "accountCommitment", "pairingSha256", "requestSha256", "responseSha256",
+        "originalPcztSha256", "roundId", "roundName", "snapshotHeight", "hotkeyAddress",
+        "rawAmountZat", "delegatedAmountZat", "memberDelegatedAmountsZat", "feeZat",
+        "totalLeavingZat", "memberRequestDigests", "memberCount", "signatureCount", "signatureMapping",
+    }, "dynamic voting verification")
+    count = len(originals)
+    for key in ("memberCount", "signatureCount"):
+        require_exact_int(value[key], count, key)
+    for key in ("feeZat", "totalLeavingZat"):
+        require_exact_int(value[key], 0, key)
+    require_exact_int(value["snapshotHeight"], plan["snapshotHeight"], "verified voting snapshot")
+    require_string(value["hotkeyAddress"], 4096, "verified voting recipient")
+    require_int(value["rawAmountZat"], 0, 2100000000000000, "verified voting raw amount")
+    require_int(value["delegatedAmountZat"], 0, value["rawAmountZat"], "verified voting power")
+    hashes = [sha256_bytes(original.data) for original in originals]
+    if (value["network"] != pins.network or value["accountCommitment"] != account_commitment
+            or value["pairingSha256"] != sha256_bytes(pairing)
+            or value["requestSha256"] != native.request_sha
+            or value["responseSha256"] != sha256_bytes(response)
+            or value["originalPcztSha256"] != hashes
+            or value["roundId"] != native.prepared.context.round_id
+            or value["roundName"] != plan["roundName"]):
+        raise ContractError("dynamic verifier changed actual input/source/round binding")
+    mapping = [{"ordinal": original.ordinal, "pool": "ironwood", "actionIndex": 0,
+                "originalPcztSha256": digest} for original, digest in zip(originals, hashes)]
+    if canonical_json(value["signatureMapping"]) != canonical_json(mapping):
+        raise ContractError("dynamic verifier changed positional original signature mapping")
+    amounts, digests = value["memberDelegatedAmountsZat"], value["memberRequestDigests"]
+    if (not isinstance(amounts, list) or len(amounts) != count
+            or any(type(amount) is not int or amount < 0 for amount in amounts)
+            or sum(amounts) != value["delegatedAmountZat"]
+            or not isinstance(digests, list) or len(digests) != count):
+        raise ContractError("dynamic verifier changed ordered voting review members")
+    for digest in digests:
+        require_sha(digest, "verified member request digest")
+    if len(set(digests)) != count:
+        raise ContractError("dynamic verifier repeated a voting review member")
+
+
+def validate_voting_ui_evidence(raw: bytes, verified: dict, profile: str) -> dict:
+    if profile not in {"voting-single", "voting-multi"}:
+        raise ContractError("unsupported voting UI profile")
+    prefix = "INSTRUMENTATION_RESULT: canonicalPairedVotingEvidence="
+    matches = [line[len(prefix):] for line in raw.decode("utf-8").splitlines() if line.startswith(prefix)]
+    if len(matches) != 1:
+        raise ContractError("missing unique native voting UI evidence")
+    try:
+        value = json.loads(matches[0])
+    except json.JSONDecodeError as error:
+        raise ContractError("invalid native voting UI evidence") from error
+    fields = {"profile", "roundId", "roundName", "snapshotHeight", "hotkeyAddress",
+        "delegatedAmountZat", "rawAmountZat", "memberRequestDigests", "memberDelegatedAmountsZat",
+        "protectedReadDelta", "authenticationEventDelta", "finishCalls"}
+    expected = {key: verified[key] for key in fields if key in verified}
+    expected.update(profile=profile, protectedReadDelta=1, authenticationEventDelta=2, finishCalls=1)
+    require_closed(value, expected, (), "native voting UI")
+    if canonical_json(value) != canonical_json(expected):
+        raise ContractError("native voting UI differs from independently verified actual request")
+    return value
+
+
 def validate_native_export(
     value: dict, raw_request: bytes, raw_receipt: bytes, pins: SourcePins
 ) -> dict:
@@ -923,7 +1189,10 @@ def validate_android_instrumentation(
     request_frames: list[str],
     response_frames: list[str],
     response_sha: str,
+    *, profile: str = "ordinary",
 ) -> dict:
+    if profile not in {"ordinary", "voting-single", "voting-multi"}:
+        raise ContractError("unsupported instrumentation profile")
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError as error:
@@ -960,7 +1229,8 @@ def validate_android_instrumentation(
         value["schema"] != "seal.android-canonical-paired-evidence.v1"
         or value["namespace"] != pins.namespace
         or value["network"] != pins.network
-        or value["source"] != "companion-native-signing-round"
+        or value["source"] != ("companion-native-signing-round" if profile == "ordinary"
+                               else "companion-native-voting-signing-round")
         or value["pairingSha256"] != pairing_sha
         or value["runId"] != pins.run_id
         or value["ownerRequestId"] != native["owner"]
@@ -1331,6 +1601,7 @@ def verify_png_header(data: bytes) -> None:
 class CanonicalRun:
     def __init__(self, args: argparse.Namespace):
         self.args = args
+        self.profile = args.profile
         self.pins = SourcePins(
             args.namespace, args.run_id, args.network,
             args.vault_commit, args.vault_tree,
@@ -1357,6 +1628,12 @@ class CanonicalRun:
             "externalFixtureBroadcastVerification": "required-caller-gate-not-consumed",
             "producerProofVerification": "required-caller-gate-not-consumed",
         }
+        if self.profile != "ordinary":
+            self.report["schema"] = "vizor.canonical-paired-voting-host-run.v1"
+            self.report["profile"] = self.profile
+            self.report["acceptanceScope"] = "actual-voting-app-pixels-original-signatures-native-persistence-Stored"
+            del self.report["externalFixtureBroadcastVerification"]
+            del self.report["producerProofVerification"]
 
     def command(self, values: Sequence[object], **kwargs) -> subprocess.CompletedProcess:
         return self.runner.run(values, **kwargs)
@@ -1487,6 +1764,8 @@ class CanonicalRun:
             "preparedPairingSha256": sha256_bytes(pairing),
             "fundedDbStagedSha256": sha256_path(self.input / "funded-db-staged.json"),
         }
+        if self.profile != "ordinary":
+            self._voting_preflight(pairing)
         return pairing
 
     def start_apps(self) -> None:
@@ -1506,6 +1785,7 @@ class CanonicalRun:
         self.runner.start("vault-instrumentation", [
             self.args.adb, "-s", self.args.android_serial, "shell", "am", "instrument", "-w", "-r",
             "-e", "lane", "canonical-paired",
+            "-e", "canonicalProfile", self.profile,
             "-e", "namespace", self.pins.namespace,
             "-e", "network", self.pins.network,
             "-e", "vaultCommit", self.pins.vault_commit,
@@ -1515,7 +1795,7 @@ class CanonicalRun:
             VAULT_INSTRUMENTATION,
         ])
 
-    def run(self) -> None:
+    def _exchange_pairing(self) -> tuple[bytes, bytes, bytes]:
         prepared_pairing = self.preflight()
         self.start_apps()
 
@@ -1541,6 +1821,14 @@ class CanonicalRun:
             "captureReceiptSha256": sha256_bytes(account_pixels_raw),
         }
         self.android.write_json("pairing-consumed.json", pairing_consumed)
+
+        return pairing, pairing_ready_raw, account_pixels_raw
+
+    def run(self) -> None:
+        pairing, pairing_ready_raw, account_pixels_raw = self._exchange_pairing()
+        if self.profile != "ordinary":
+            self._run_voting(pairing, pairing_ready_raw, account_pixels_raw)
+            return
 
         native_export, native_export_raw = self._local_wait("native-export-r0.json")
         native_request = stable_read(
@@ -1740,6 +2028,286 @@ class CanonicalRun:
             "sendCompleteSha256": sha256_bytes(send_raw),
         }
 
+    def _fixture_wait(self, name: str) -> tuple[dict, bytes]:
+        return wait_for(
+            lambda: stable_json(self.fixture_root / name, minimum_mtime_ns=self.started_ns)
+                if (self.fixture_root / name).exists() else None,
+            f"genuine voting producer {name}", 300,
+        )
+
+    def _voting_preflight(self, pairing: bytes) -> None:
+        if self.args.fixture_root is None or self.args.voting_verifier is None:
+            raise ContractError("voting requires its actual fixture root and prebuilt verifier")
+        root = self.args.fixture_root.absolute()
+        info = root.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
+            raise ContractError("voting fixture root is not one owned private directory")
+        self.fixture_root = root.resolve()
+        verifier = self.args.voting_verifier
+        if not verifier.is_file() or verifier.is_symlink() or not os.access(verifier, os.X_OK):
+            raise ContractError("voting verifier is not one prebuilt executable")
+        plan, plan_raw = stable_json(self.fixture_root / "plan.json")
+        self.voting_plan = validate_voting_plan(plan, self.pins, self.profile, sha256_bytes(pairing))
+        app_plan, _ = stable_json(self.input / "plan.json")
+        validate_voting_plan(app_plan, self.pins, self.profile, sha256_bytes(pairing))
+        if canonical_json(plan) != canonical_json(app_plan):
+            raise ContractError("app plan differs from the genuine producer plan")
+        connect, connect_raw = stable_json(self.companion_output / "connect-import.json")
+        require_closed(connect, self.pins.fixture_header("vizor.current-shared-connect-import.v1", self.profile), {
+            "accountUuid", "dbFileName", "birthdayHeight", "name", "address", "accountCommitment",
+            "pairingSha256", "captureReceiptSha256", "nativeAdmitted", "bundle", "storageNamespace", "pid",
+        }, "actual Connect import")
+        account = require_string(connect["accountUuid"], 256, "actual connected account")
+        filename = require_string(connect["dbFileName"], 256, "actual connected DB filename")
+        if Path(filename).name != filename or filename in (".", ".."):
+            raise ContractError("actual Connect DB filename escaped support directory")
+        if (connect["nativeAdmitted"] is not True or connect["bundle"] != COMPANION_BUNDLE
+                or connect["storageNamespace"] != self.pins.namespace[:16]
+                or connect["pairingSha256"] != sha256_bytes(pairing)):
+            raise ContractError("actual Connect import changed account isolation/pairing")
+        require_exact_int(connect["birthdayHeight"], plan["birthdayHeight"], "connected birthday")
+        require_sha(connect["accountCommitment"], "connected account commitment")
+        require_sha(connect["captureReceiptSha256"], "Connect pixel receipt")
+        require_int(connect["pid"], 1, 2**31 - 1, "Connect PID")
+        staged, _ = stable_json(self.input / "funded-db-staged.json")
+        require_closed(staged, self.pins.fixture_header("vizor.current-shared-funded-db-staged.v1", self.profile), {
+            "accountUuid", "dbFileName", "fundedDbSha256", "fundedDbBytes", "connectReceiptSha256",
+            "fundingReceiptSha256", "appPhaseExited",
+        }, "funded connected DB staging")
+        actual_db = self.companion.parent.parent / filename
+        funded = stable_read(actual_db, MAX_DB)
+        require_exact_int(staged["fundedDbBytes"], len(funded), "funded actual DB bytes")
+        if (staged["accountUuid"] != account or staged["dbFileName"] != filename
+                or staged["connectReceiptSha256"] != sha256_bytes(connect_raw)
+                or staged["fundedDbSha256"] != sha256_bytes(funded)
+                or staged["appPhaseExited"] is not True):
+            raise ContractError("funded staging changed the actual connected account")
+        require_sha(staged["fundingReceiptSha256"], "actual funding receipt")
+        self.voting_context = VotingNativeContext(account,
+            "main" if self.pins.network == "mainnet" else "test", self.voting_plan["roundId"],
+            "paired-voting-" + self.pins.run_id, tuple(self.voting_plan["bundleIndices"]))
+        self.connected = connect
+        self.sidecar = Path(str(actual_db) + ".voting")
+        if (self.input / "voting-stored-check.json").exists():
+            raise ContractError("voting input contains a stale Stored result")
+        for name in ("voting-export-ready.json", "producer-originals.json", "native-voting-export-r0.json",
+                     "prepared-sidecar-staged.json", "completed-sidecar-staged.json", "response.cbor",
+                     "voting-stored-check.json", "voting-complete.json", "fixture-check-complete.json", "stop"):
+            if (self.fixture_root / name).exists() or (self.companion_output / name).exists():
+                raise ContractError("voting exchange contains stale owner/result artifacts")
+        self.report["artifacts"].update({"votingVerifierSha256": sha256_path(verifier),
+                                        "genuineVotingPlanSha256": sha256_bytes(plan_raw)})
+
+    def _voting_ready(
+        self, phase: str, native: VotingNativeExport, completion_raw: bytes | None = None,
+    ) -> tuple[dict, bytes]:
+        if phase not in {"export", "native-complete"} or (
+                (phase == "native-complete") != (completion_raw is not None)):
+            raise ContractError("invalid voting ready phase")
+        name = "voting-export-ready.json" if phase == "export" else "voting-native-complete-ready.json"
+        value, raw = self._local_wait(name)
+        fields = {"accountUuid", "ownerRequestId"}
+        fields |= {"dbFileName", "nativeExportReceiptSha256", "requestSha256"} if phase == "export" else {
+            "nativeCompletionReceiptSha256"}
+        schema = "vizor.current-paired-voting-" + phase + "-ready.v1"
+        require_closed(value, self.pins.fixture_header(schema, self.profile), fields, name)
+        if (value["accountUuid"] != native.prepared.context.account_uuid
+                or value["ownerRequestId"] != native.prepared.owner):
+            raise ContractError("idle voting boundary changed native owner")
+        if phase == "export":
+            if (value["dbFileName"] != self.connected["dbFileName"]
+                    or value["nativeExportReceiptSha256"] != native.receipt_sha
+                    or value["requestSha256"] != native.request_sha):
+                raise ContractError("idle producer boundary changed actual source DB/export")
+        elif value["nativeCompletionReceiptSha256"] != sha256_bytes(completion_raw):
+            raise ContractError("idle completed boundary changed the native completion")
+        atomic_write(self.fixture_root / name, raw)
+        return value, raw
+
+    def _verify_voting_pixels_response(
+        self, native: VotingNativeExport, pairing: bytes, request: bytes, response: bytes,
+        originals: tuple[VotingProducerOriginal, ...],
+    ) -> tuple[dict, bytes]:
+        root = self.output / "voting-verification"
+        root.mkdir(mode=0o700)
+        paths = []
+        for name, data in (("pairing.cbor", pairing), ("request.cbor", request), ("response.cbor", response)):
+            path = root / name
+            atomic_write(path, data)
+            paths.append(path)
+        for original in originals:
+            if stable_read(original.path, MAX_ORIGINAL) != original.data:
+                raise ContractError("producer original changed before independent verification")
+            path = root / f"original-{original.ordinal}.pczt"
+            atomic_write(path, original.data)
+            paths.append(path)
+        result = self.command([self.args.voting_verifier, *paths], timeout=60)
+        if result.stderr:
+            raise ContractError("dynamic voting verifier wrote stderr")
+        try:
+            value = json.loads(result.stdout)
+        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+            raise ContractError("dynamic voting verifier did not emit one receipt") from error
+        validate_voting_verification(value, native, pairing, response, originals, self.pins,
+                                     self.voting_plan, self.connected["accountCommitment"])
+        for original, path in zip(originals, paths[3:]):
+            if (stable_read(original.path, MAX_ORIGINAL) != original.data
+                    or stable_read(path, MAX_ORIGINAL) != original.data):
+                raise ContractError("actual original bytes changed during SDK verification")
+        raw = atomic_write(root / "verification.json", result.stdout)
+        return value, raw
+
+    def _voting_pages(self) -> list[dict]:
+        root = self.output / "companion-pages"
+        root.mkdir(mode=0o700)
+        records = []
+        for page in ("request", "scanner", "progress"):
+            stem = f"{self.profile}-{page}"
+            source = self.companion_output / f"capture-{stem}"
+            png = stable_read(source / f"{stem}.png", MAX_PNG, minimum_mtime_ns=self.started_ns)
+            metadata, metadata_raw = stable_json(source / f"{stem}.json", minimum_mtime_ns=self.started_ns)
+            verify_png_header(png)
+            fields = {"syntheticOnly", "renderer", "formFactor", "theme", "logicalViewport",
+                      "devicePixelRatio", "nativeInsets", "textScale"}
+            if (set(metadata) != fields or metadata["syntheticOnly"] is not True
+                    or metadata["formFactor"] != "mobile" or metadata["theme"] != "dark"
+                    or metadata["renderer"] != "native UIKit after a settled route and later rasterized frame"):
+                raise ContractError("Companion page capture is not its actual native mobile surface")
+            atomic_write(root / f"{stem}.png", png)
+            atomic_write(root / f"{stem}.json", metadata_raw)
+            records.append({"page": page, "png": f"companion-pages/{stem}.png",
+                "pngSha256": sha256_bytes(png), "metadataSha256": sha256_bytes(metadata_raw)})
+        return records
+
+    def _run_voting(self, pairing: bytes, pairing_ready_raw: bytes, account_pixels_raw: bytes) -> None:
+        exported, exported_raw = self._local_wait("native-voting-export-r0.json")
+        request = stable_read(self.companion_output / "native-request-r0.cbor", MAX_CBOR,
+                              minimum_mtime_ns=self.started_ns)
+        native = validate_native_voting_export(exported, request, exported_raw, self.pins,
+                                               self.voting_context, self.profile)
+        identity = native.transport_identity()
+        expected_path = str(self.companion_output / "native-request-r0.cbor")
+        if exported["requestArtifactPath"] != expected_path:
+            raise ContractError("native voting request escaped the actual exchange")
+        export, export_raw = self._local_wait("request-export.json")
+        frames = validate_request_export(export, request, export_raw, identity,
+                                         sha256_bytes(pairing), self.pins, profile=self.profile)
+        if export["companionRequestArtifactPath"] != expected_path:
+            raise ContractError("voting display uses a different native artifact")
+        for name, data in (("native-voting-export-r0.json", exported_raw), ("native-request-r0.cbor", request)):
+            atomic_write(self.fixture_root / name, data)
+        _, ready_raw = self._voting_ready("export", native)
+        prepared_stage_raw = stage_voting_sidecar(self.sidecar, self.fixture_root, "prepared",
+            self.pins, self.profile, native, ready_raw)
+        originals_value, originals_raw = self._fixture_wait("producer-originals.json")
+        originals = validate_voting_originals(originals_value, native, self.pins, self.profile, self.fixture_root)
+        atomic_write(self.output / "producer-originals.json", originals_raw)
+        pixel_frames, request_pixels_raw = self.pixel.capture_cycle("request", self._capture_ios,
+            frames, timeout=request_pixel_budget(len(frames)))
+        reconstructed, request_transport_raw = transport_decode(self.runner, self.args.transport_decoder,
+            self.output, "request", pixel_frames, request)
+        confirmed = {**self.pins.companion_header("vizor.canonical-request-confirmed.v1"),
+            "ownerRequestId": identity["owner"], "roundIndex": 0, "requestSha256": native.request_sha,
+            "requestBytes": len(request), "nativeExportReceiptSha256": native.receipt_sha,
+            "requestExportSha256": sha256_bytes(export_raw),
+            "requestTransportReceiptSha256": sha256_bytes(request_transport_raw)}
+        atomic_write(self.input / "request-reassembled.cbor", reconstructed)
+        atomic_json(self.input / "request-confirmed.json", confirmed)
+        self.android.write("request.cbor", request)
+        self.android.write_json("request.json", {
+            **self.pins.vault_header("seal.canonical-paired-android-request.v1", include_run=True),
+            "source": "companion-native-voting-signing-round", "ownerRequestId": identity["owner"],
+            "roundIndex": 0, "nativeExportReceiptSha256": native.receipt_sha,
+            "companionRequestArtifactPath": expected_path, "pairingSha256": sha256_bytes(pairing),
+            "requestSha256": native.request_sha, "requestBytes": len(request),
+            "requestFrameCount": len(frames), "fragmentDataBytes": 200,
+            "requestTransportReceiptSha256": sha256_bytes(request_transport_raw), "frames": frames,
+        })
+        response_ready, response_ready_raw = self._android_wait("response-ready.json")
+        response_frames = validate_response_ready(response_ready, identity, frames, self.pins)
+        crops = validate_android_pixel_evidence(response_ready["pixelEvidence"], response_frames)
+        displayed_frames, response_pixels_raw = self.pixel.verify_android_crops(self.android, crops, response_frames)
+        response_receipts = persist_response_receipts(self.output, response_ready_raw, response_pixels_raw)
+        response, response_transport_raw = transport_decode(self.runner, self.args.transport_decoder,
+            self.output, "response", displayed_frames)
+        verified, verified_raw = self._verify_voting_pixels_response(native, pairing, request, response, originals)
+        atomic_write(self.fixture_root / "response.cbor", response)
+        atomic_write(self.input / "response.cbor", response)
+        atomic_json(self.input / "response-input.json", {
+            **self.pins.companion_header("vizor.canonical-response-input.v1"),
+            "ownerRequestId": identity["owner"], "roundIndex": 0, "requestSha256": native.request_sha,
+            "nativeExportReceiptSha256": native.receipt_sha, "responseSha256": sha256_bytes(response),
+            "responseBytes": len(response), "responseFrameCount": len(response_frames), "frames": response_frames,
+            "source": "vault-app-pixel-frames", "captureReceiptSha256": response_receipts["captureReceiptSha256"],
+            "responseTransportReceiptSha256": sha256_bytes(response_transport_raw),
+        })
+        accepted, accepted_raw = self._local_wait("native-voting-accept-r0.json")
+        completed, completed_raw = self._local_wait("native-voting-completion.json")
+        rows = validate_native_voting_completion(accepted, completed, accepted_raw,
+            native, response, self.pins, self.profile)
+        for original, (index, _, sighash, rk) in zip(originals, rows):
+            if (index, sighash, rk) != (original.bundle_index, original.sighash, original.rk):
+                raise ContractError("stored native tuple changed its actual original sighash/key")
+        self.report["companionScreens"] = self._voting_pages()
+        _, completed_ready_raw = self._voting_ready("native-complete", native, completed_raw)
+        for name, data in (("native-voting-accept-r0.json", accepted_raw),
+                           ("native-voting-completion.json", completed_raw)):
+            atomic_write(self.fixture_root / name, data)
+        completed_stage_raw = stage_voting_sidecar(self.sidecar, self.fixture_root, "completed",
+            self.pins, self.profile, native, completed_ready_raw, completed_raw)
+        stored, stored_raw = self._fixture_wait("voting-stored-check.json")
+        completed_snapshot = stable_read(self.fixture_root / "completed-sidecar-snapshot.db", MAX_DB)
+        validate_voting_stored(stored, native, response, completed_raw, originals_raw, rows,
+                               self.pins, self.profile, completed_snapshot)
+        # The same response remains redisplayable until actual native persistence and Stored pass.
+        self.android.write_json("response-consumed.json", {
+            **self.pins.vault_header("seal.canonical-paired-android-response-consumed.v1", include_run=True),
+            "ownerRequestId": identity["owner"], "roundIndex": 0, "requestSha256": native.request_sha,
+            "responseFramesSha256": frame_cycle_sha(response_frames), "responseFrameCount": len(response_frames),
+            "responseSha256": sha256_bytes(response), "responseBytes": len(response),
+            "responseTransportReceiptSha256": sha256_bytes(response_transport_raw),
+            "companionNativeAccepted": True, "preparedOperationId": identity["owner"],
+            "checkpointOperationId": identity["owner"], "nativeReceiptSha256": sha256_bytes(completed_raw),
+        })
+        atomic_write(self.input / "voting-stored-check.json", stored_raw)
+        complete, complete_raw = self._android_wait("complete.json")
+        require_closed(complete,
+            {**self.pins.vault_header("seal.canonical-paired-android-complete.v1", include_run=True),
+             "ownerRequestId": identity["owner"], "roundIndex": 0, "requestSha256": native.request_sha,
+             "responseSha256": sha256_bytes(response), "returnedHome": True}, (), "Vault voting completion")
+        require_exact_int(complete["roundIndex"], 0, "Vault voting completion round")
+        flow, flow_raw = self._local_wait("voting-complete.json")
+        validate_voting_flow_completion(flow, native, completed_raw, stored_raw, self.pins)
+        atomic_write(self.fixture_root / "voting-complete.json", flow_raw)
+        fixture_done, fixture_done_raw = self._fixture_wait("fixture-check-complete.json")
+        if canonical_json(fixture_done) != canonical_json(flow):
+            raise ContractError("genuine fixture completion differs from actual app completion")
+        process_outputs = self.runner.finish()
+        instrumentation = validate_android_instrumentation(process_outputs["vault-instrumentation"],
+            self.pins, identity, sha256_bytes(pairing), len(request), frames, response_frames,
+            sha256_bytes(response), profile=self.profile)
+        validate_voting_ui_evidence(process_outputs["vault-instrumentation"], verified, self.profile)
+        atomic_write(self.output / "native-voting-completion.json", completed_raw)
+        atomic_write(self.output / "voting-stored-check.json", stored_raw)
+        self.report.update(status="passed", ownerRequestId=identity["owner"],
+            requestSha256=native.request_sha, responseSha256=sha256_bytes(response),
+            roundId=native.prepared.context.round_id, persistedBundleIndices=list(native.prepared.context.bundle_indices),
+            companionTypographyReview="requires-human-or-independent-render-review",
+            lifecycle={"companionLeftResidentAfterTerminalReceipt": True,
+                       "vaultInstrumentationFinished": True, "vaultRetainedOwnerPhase": instrumentation["retainedOwnerPhase"]})
+        self.report["receipts"] = {
+            "pairingReadySha256": sha256_bytes(pairing_ready_raw), "accountPixelSha256": sha256_bytes(account_pixels_raw),
+            "nativeExportSha256": native.receipt_sha, "requestExportSha256": sha256_bytes(export_raw),
+            "requestPixelSha256": sha256_bytes(request_pixels_raw), "responseReadySha256": sha256_bytes(response_ready_raw),
+            "responsePixelSha256": sha256_bytes(response_pixels_raw), "dynamicVerificationSha256": sha256_bytes(verified_raw),
+            "preparedSidecarStageSha256": sha256_bytes(prepared_stage_raw), "originalsSha256": sha256_bytes(originals_raw),
+            "nativeAcceptedSha256": sha256_bytes(accepted_raw), "nativeCompletionSha256": sha256_bytes(completed_raw),
+            "completedSidecarStageSha256": sha256_bytes(completed_stage_raw), "storedCheckSha256": sha256_bytes(stored_raw),
+            "vaultCompleteSha256": sha256_bytes(complete_raw), "votingCompleteSha256": sha256_bytes(flow_raw),
+            "fixtureCompleteSha256": sha256_bytes(fixture_done_raw),
+        }
+        atomic_write(self.fixture_root / "stop", b"completed\n")
+
     def persist_report(self) -> None:
         atomic_json(self.output / "canonical-paired-host-report.json", self.report)
 
@@ -1757,6 +2325,9 @@ def parser() -> argparse.ArgumentParser:
     value.add_argument("--namespace", required=True)
     value.add_argument("--run-id", required=True)
     value.add_argument("--network", required=True, choices=("mainnet", "testnet"))
+    value.add_argument("--profile", choices=("ordinary", "voting-single", "voting-multi"), default="ordinary")
+    value.add_argument("--fixture-root", type=Path)
+    value.add_argument("--voting-verifier", type=Path)
     value.add_argument("--vault-commit", required=True)
     value.add_argument("--vault-tree", required=True)
     value.add_argument("--companion-commit", required=True)

@@ -1,0 +1,27 @@
+{
+  "schema": "vizor.canonical-voting-request-export.v1",
+  "syntheticOnly": true,
+  "namespace": "11111111111111111111111111111111",
+  "runId": "2222222222222222222222222222222222222222222222222222222222222222",
+  "network": "testnet",
+  "vaultCommit": "3333333333333333333333333333333333333333",
+  "vaultTree": "4444444444444444444444444444444444444444",
+  "companionCommit": "5555555555555555555555555555555555555555",
+  "companionTree": "6666666666666666666666666666666666666666",
+  "source": "companion-native-voting-signing-round",
+  "accountUuid": "account",
+  "ownerRequestId": "native-owner",
+  "roundIndex": 0,
+  "nativeExportReceiptSha256": "abac3be05869bc6c8aea8e3437d31ebecc90fb5ba79e2f598f2e34288a805fb4",
+  "companionRequestArtifactPath": "/excluded/synthetic/native-request-r0.cbor",
+  "requestSha256": "06df4f7e1394f1c57cc6583fba4d8060a5a66f4f4771c14aeff6b9af8a28c9b3",
+  "requestBytes": 3,
+  "pairingSha256": "8888888888888888888888888888888888888888888888888888888888888888",
+  "fragmentDataBytes": 200,
+  "requestFrameCount": 1,
+  "frames": [
+    "ur:bytes/shape-only"
+  ],
+  "frameSource": "actual-displayed-widget-cycle",
+  "pixelVerificationOwner": "Advanced"
+}

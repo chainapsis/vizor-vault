@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import shutil
 import shlex
+import sqlite3
 import stat
 import sys
 import tempfile
@@ -271,6 +272,415 @@ class VotingObserverReceiptTest(unittest.TestCase):
         self.assertNotEqual(native.receipt_sha, self.native.receipt_sha)
         with self.assertRaises(MODULE.ContractError):
             self.validate(native=native)
+
+
+class VotingPairedDriverTest(unittest.TestCase):
+    """Receipt examples test formats only; runtime supplies the actual SDK originals."""
+    def setUp(self):
+        observer = VotingObserverReceiptTest()
+        observer.setUp()
+        self.pins, self.native = observer.pins, observer.native
+        self.request, self.response = observer.request, observer.response
+        self.completion_raw = observer.compact(observer.completion)
+        self.rows = observer.validate()
+        self.profile = observer.profile
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        self.snapshot = b"format-only coherent snapshot placeholder"
+        (self.root / "producer-sidecar-snapshot.db").write_bytes(self.snapshot)
+        self.examples = SCRIPT.parent / "fixtures/canonical-voting-paired"
+        self.originals_value = json.loads((self.examples / "originals-shape-only.json").read_text())
+        for ordinal, row in enumerate(self.originals_value["originals"]):
+            path = self.root / f"producer-original-{ordinal}.pczt"
+            data = bytes([ordinal + 1, 1])
+            path.write_bytes(data)
+            row.update(path=str(path), bytes=len(data), sha256=MODULE.sha256_bytes(data))
+        self.originals_value["sidecarSnapshotSha256"] = MODULE.sha256_bytes(self.snapshot)
+        self.originals_raw = observer.compact(self.originals_value)
+        self.originals = self.validate_originals()
+        self.stored = json.loads((self.examples / "stored-shape-only.json").read_text())
+        self.stored.update(
+            nativeCompletionReceiptSha256=MODULE.sha256_bytes(self.completion_raw),
+            producerOriginalsReceiptSha256=MODULE.sha256_bytes(self.originals_raw),
+            sidecarSnapshotSha256=MODULE.sha256_bytes(self.snapshot),
+        )
+        self.stored_raw = observer.compact(self.stored)
+        self.flow = json.loads((self.examples / "complete-shape-only.json").read_text())
+        self.flow.update(nativeCompletionReceiptSha256=MODULE.sha256_bytes(self.completion_raw),
+                         storedCheckReceiptSha256=MODULE.sha256_bytes(self.stored_raw))
+        self.plan = {
+            **self.pins.fixture_header("vizor.current-paired-fixture-plan.v1", self.profile),
+            "birthdayHeight": 4000000, "chainTipHeight": 4000003,
+            "expectedPairingSha256": "8" * 64, "endpoint": "http://127.0.0.1:12345",
+            "funding": {"orchardNoteValues": [], "ironwoodNoteValues": [13000000] * 6},
+            "voting": {"roundId": "01" * 32, "snapshotHeight": 4000003,
+                       "eaPk": "a" * 64, "ncRoot": "b" * 64, "nullifierImtRoot": "c" * 64,
+                       "roundName": "Public paired voting round", "bundleIndices": [0, 1],
+                       "treeStateSha256": "d" * 64},
+        }
+
+    def validate_originals(self, value=None):
+        return MODULE.validate_voting_originals(
+            self.originals_value if value is None else value, self.native,
+            self.pins, self.profile, self.root,
+        )
+
+    def validate_stored(self, value=None):
+        return MODULE.validate_voting_stored(
+            self.stored if value is None else value, self.native, self.response,
+            self.completion_raw, self.originals_raw, self.rows, self.pins, self.profile, self.snapshot,
+        )
+
+    def validate_flow(self, value=None):
+        return MODULE.validate_voting_flow_completion(
+            self.flow if value is None else value, self.native, self.completion_raw,
+            self.stored_raw, self.pins,
+        )
+
+    def test_all_four_committed_format_examples_bind_the_same_native_owner(self):
+        self.validate_stored()
+        self.validate_flow()
+        transport = json.loads((self.examples / "request-export-shape-only.json").read_text())
+        transport["frames"] = ["ur:bytes/shapeonly"]
+        self.assertEqual(MODULE.validate_request_export(
+            transport, self.request, VotingObserverReceiptTest.compact(transport),
+            self.native.transport_identity(), "8" * 64, self.pins, profile=self.profile,
+        ), transport["frames"])
+        self.assertEqual([item.data for item in self.originals], [b"\x01\x01", b"\x02\x01"])
+
+    def test_new_wrappers_reject_missing_extra_and_cross_source_fields(self):
+        for value, validate in ((self.originals_value, self.validate_originals),
+                                (self.stored, self.validate_stored), (self.flow, self.validate_flow)):
+            variants = [{**value, "unexpected": True}, {**value, "companionCommit": "9" * 40},
+                        {**value, "ownerRequestId": "another-owner"}, {**value, "syntheticOnly": 1}]
+            variants += [{key: item for key, item in value.items() if key != missing} for missing in value]
+            for changed in variants:
+                with self.subTest(schema=value["schema"], keys=set(changed)), self.assertRaises(MODULE.ContractError):
+                    validate(changed)
+
+    def test_originals_require_unsigned_snapshot_and_exact_ordered_source_bytes(self):
+        variants = [
+            {**self.originals_value, "signaturesBefore": ["already-signed"]},
+            {**self.originals_value, "sidecarSnapshotSha256": "9" * 64},
+            {**self.originals_value, "originals": self.originals_value["originals"][:1]},
+            {**self.originals_value, "originals": list(reversed(self.originals_value["originals"]))},
+        ]
+        for key, replacement in (("bundleIndex", False), ("globalOrdinal", True), ("actionIndex", False),
+                                 ("messageId", "other"), ("path", "/other/original.pczt"),
+                                 ("bytes", True), ("sha256", "9" * 64), ("sighash", "x"), ("rk", "x")):
+            changed = copy.deepcopy(self.originals_value)
+            changed["originals"][0][key] = replacement
+            variants.append(changed)
+        for value in variants:
+            with self.subTest(value=value), self.assertRaises(MODULE.ContractError):
+                self.validate_originals(value)
+        path = self.originals[0].path
+        # Metadata-only PCZT mutations may preserve a valid signature, but not this byte binding.
+        path.write_bytes(b"metadata mutation")
+        with self.assertRaises(MODULE.ContractError):
+            self.validate_originals()
+
+    def test_stored_and_completion_reject_partial_reordered_changed_or_boolean_results(self):
+        for key in ("nativeExportReceiptSha256", "requestSha256", "responseSha256",
+                    "nativeCompletionReceiptSha256", "producerOriginalsReceiptSha256", "sidecarSnapshotSha256"):
+            with self.subTest(key=key), self.assertRaises(MODULE.ContractError):
+                self.validate_stored({**self.stored, key: "9" * 64})
+        for rows in (self.stored["storedSignatures"][:1], list(reversed(self.stored["storedSignatures"])),
+                     [{**self.stored["storedSignatures"][0], "bundleIndex": False}, self.stored["storedSignatures"][1]]):
+            with self.subTest(rows=rows), self.assertRaises(MODULE.ContractError):
+                self.validate_stored({**self.stored, "storedSignatures": rows})
+        for count in (0, True, 2):
+            with self.subTest(count=count), self.assertRaises(MODULE.ContractError):
+                self.validate_stored({**self.stored, "storedContinuationTreeStateCalls": count})
+        for key, replacement in (("persistedBundleIndices", [0]), ("persistedBundleIndices", [1, 0]),
+                                 ("persistedBundleIndices", [False, 1]), ("doneReturnedHome", 1),
+                                 ("storedCheckReceiptSha256", "9" * 64)):
+            with self.subTest(key=key), self.assertRaises(MODULE.ContractError):
+                self.validate_flow({**self.flow, key: replacement})
+        # Parsed equality cannot replace the literal bytes hashed by the native writer.
+        with self.assertRaises(MODULE.ContractError):
+            MODULE.validate_voting_stored(self.stored, self.native, self.response,
+                self.completion_raw + b"\n", self.originals_raw, self.rows, self.pins, self.profile, self.snapshot)
+
+    def test_plan_closes_profile_network_source_funding_and_round(self):
+        for network in ("mainnet", "testnet"):
+            pins = replace(self.pins, network=network)
+            for profile, count in (("voting-single", 1), ("voting-multi", 2)):
+                plan = copy.deepcopy(self.plan)
+                plan.update(network=network, profile=profile)
+                plan["funding"]["ironwoodNoteValues"] = [13000000] * (1 if count == 1 else 6)
+                plan["voting"]["bundleIndices"] = list(range(count))
+                MODULE.validate_voting_plan(plan, pins, profile, "8" * 64)
+        variants = [{**self.plan, "endpoint": endpoint} for endpoint in (
+            "https://remote:443", "http://localhost:1234", "http://127.0.0.1:65536", "http://127.0.0.1:0")]
+        for key, value in (("bundleIndices", [False, 1]), ("snapshotHeight", True),
+                           ("snapshotHeight", 4000002), ("eaPk", "x"), ("roundName", "other")):
+            variants.append({**self.plan, "voting": {**self.plan["voting"], key: value}})
+        variants.append({**self.plan, "funding": {"orchardNoteValues": [1], "ironwoodNoteValues": []}})
+        for value in variants:
+            with self.subTest(value=value), self.assertRaises(MODULE.ContractError):
+                MODULE.validate_voting_plan(value, self.pins, self.profile, "8" * 64)
+
+    def test_idle_capture_handles_absent_empty_nonempty_and_real_sqlite_wal(self):
+        source = self.root / "actual.db.voting"
+        source.write_bytes(b"database bytes")
+        wal = Path(str(source) + "-wal")
+        for data in (None, b"", b"wal bytes"):
+            if data is not None:
+                wal.write_bytes(data)
+            self.assertEqual(MODULE.capture_idle_sidecar(source), (b"database bytes", data))
+        source = self.root / "real.db.voting"
+        with sqlite3.connect(source) as connection:
+            connection.execute("PRAGMA journal_mode=WAL")
+            connection.execute("CREATE TABLE observed(value INTEGER)")
+            connection.execute("INSERT INTO observed VALUES(7)")
+            connection.commit()
+            before = MODULE.capture_idle_sidecar(source)
+            stage = self.root / "fixture"
+            stage.mkdir()
+            raw = MODULE.stage_voting_sidecar(source, stage, "prepared", self.pins, self.profile,
+                                              self.native, b"actual ready bytes")
+            self.assertEqual(json.loads(raw)["sidecarWalSha256"], MODULE.sha256_bytes(before[1]))
+            with sqlite3.connect(stage / "prepared-sidecar.db") as copy_db:
+                self.assertEqual(copy_db.execute("PRAGMA integrity_check").fetchone(), ("ok",))
+                self.assertEqual(copy_db.execute("SELECT value FROM observed").fetchall(), [(7,)])
+            self.assertEqual(MODULE.capture_idle_sidecar(source), before)
+
+    def test_sidecar_capture_rejects_linked_changed_or_oversized_sources(self):
+        source = self.root / "live.db.voting"
+        source.write_bytes(b"source")
+        alias = self.root / "alias"
+        alias.symlink_to(source)
+        with self.assertRaises(MODULE.ContractError):
+            MODULE.capture_idle_sidecar(alias)
+        alias.unlink()
+        os.link(source, alias)
+        with self.assertRaises(MODULE.ContractError):
+            MODULE.capture_idle_sidecar(source)
+        alias.unlink()
+        with mock.patch.object(MODULE, "MAX_DB", 2), self.assertRaises(MODULE.ContractError):
+            MODULE.capture_idle_sidecar(source)
+        read = MODULE.stable_read
+        calls = []
+        def changing(path, maximum, **kwargs):
+            data = read(path, maximum, **kwargs)
+            calls.append(path)
+            if len(calls) == 1:
+                path.write_bytes(b"changed")
+            return data
+        with mock.patch.object(MODULE, "stable_read", side_effect=changing), self.assertRaises(MODULE.ContractError):
+            MODULE.capture_idle_sidecar(source)
+
+    def test_staging_never_publishes_ready_when_live_sidecar_changes(self):
+        stage = self.root / "staging"
+        stage.mkdir()
+        with mock.patch.object(MODULE, "capture_idle_sidecar", side_effect=[(b"db", b""), (b"changed", b"")]), \
+                self.assertRaises(MODULE.ContractError):
+            MODULE.stage_voting_sidecar(self.root / "source", stage, "prepared", self.pins,
+                                        self.profile, self.native, b"ready")
+        self.assertFalse((stage / "prepared-sidecar-staged.json").exists())
+        with self.assertRaises(MODULE.ContractError):
+            MODULE.stage_voting_sidecar(self.root / "source", stage, "completed", self.pins,
+                                        self.profile, self.native, b"ready")
+
+    def verified_receipt(self):
+        return {
+            "schema": "seal.dynamic-voting-response-verification.v1", "network": self.pins.network,
+            "accountCommitment": "a" * 64, "pairingSha256": MODULE.sha256_bytes(b"pairing"),
+            "requestSha256": self.native.request_sha, "responseSha256": MODULE.sha256_bytes(self.response),
+            "originalPcztSha256": [MODULE.sha256_bytes(item.data) for item in self.originals],
+            "roundId": self.native.prepared.context.round_id, "roundName": self.plan["voting"]["roundName"],
+            "snapshotHeight": self.plan["voting"]["snapshotHeight"], "hotkeyAddress": "public fixture recipient",
+            "rawAmountZat": 26000000, "delegatedAmountZat": 20000000, "memberDelegatedAmountsZat": [10000000]*2,
+            "feeZat": 0, "totalLeavingZat": 0, "memberRequestDigests": ["d"*64, "e"*64],
+            "memberCount": 2, "signatureCount": 2,
+            "signatureMapping": [{"ordinal": item.ordinal, "pool": "ironwood", "actionIndex": 0,
+                "originalPcztSha256": MODULE.sha256_bytes(item.data)} for item in self.originals],
+        }
+
+    def verify(self, value):
+        MODULE.validate_voting_verification(value, self.native, b"pairing", self.response,
+            self.originals, self.pins, self.plan["voting"], "a" * 64)
+
+    def test_dynamic_verifier_binds_actual_original_hashes_mapping_and_review_totals(self):
+        value = self.verified_receipt()
+        self.verify(value)
+        for key, changed in (("originalPcztSha256", list(reversed(value["originalPcztSha256"]))),
+                             ("signatureMapping", list(reversed(value["signatureMapping"]))),
+                             ("snapshotHeight", True), ("feeZat", False), ("totalLeavingZat", 1),
+                             ("memberDelegatedAmountsZat", [10000000]), ("memberCount", True),
+                             ("memberRequestDigests", [[], "e" * 64]),
+                             ("memberRequestDigests", ["e" * 64] * 2), ("responseSha256", "9" * 64)):
+            with self.subTest(key=key), self.assertRaises(MODULE.ContractError):
+                self.verify({**value, key: changed})
+
+    def test_voting_ui_must_match_independent_actual_review_and_one_approval_read(self):
+        verified = self.verified_receipt()
+        keys = ("roundId", "roundName", "snapshotHeight", "hotkeyAddress", "delegatedAmountZat",
+                "rawAmountZat", "memberRequestDigests", "memberDelegatedAmountsZat")
+        value = {**{key: verified[key] for key in keys}, "profile": self.profile,
+                 "protectedReadDelta": 1, "authenticationEventDelta": 2, "finishCalls": 1}
+        def line(value):
+            return b"INSTRUMENTATION_RESULT: canonicalPairedVotingEvidence=" + MODULE.canonical_json(value)
+        MODULE.validate_voting_ui_evidence(line(value), verified, self.profile)
+        for key, replacement in (("protectedReadDelta", 2), ("finishCalls", True), ("hotkeyAddress", "other"),
+                                 ("memberRequestDigests", ["e"*64, "d"*64]), ("rawAmountZat", 1)):
+            with self.subTest(key=key), self.assertRaises(MODULE.ContractError):
+                MODULE.validate_voting_ui_evidence(line({**value, key: replacement}), verified, self.profile)
+        for raw in (b"", line(value) * 2):
+            with self.assertRaises(MODULE.ContractError):
+                MODULE.validate_voting_ui_evidence(raw, verified, self.profile)
+
+    def test_wait_parses_and_preserves_one_bounded_read_without_reserializing(self):
+        path = self.root / "voting-stored-check.json"
+        path.write_bytes(self.stored_raw)
+        run = MODULE.CanonicalRun.__new__(MODULE.CanonicalRun)
+        run.fixture_root, run.started_ns = self.root, 0
+        value, raw = run._fixture_wait(path.name)
+        self.assertEqual(value, self.stored)
+        self.assertEqual(raw, self.stored_raw)
+        self.assertNotEqual(raw, MODULE.canonical_json(value))
+
+    def test_dynamic_adapter_passes_the_exact_ordered_originals_and_preserves_raw_stdout(self):
+        for mutate_source in (False, True):
+            run = MODULE.CanonicalRun.__new__(MODULE.CanonicalRun)
+            run.output = self.root / ("mutation" if mutate_source else "verification")
+            run.output.mkdir()
+            run.pins, run.voting_plan = self.pins, self.plan["voting"]
+            run.connected = {"accountCommitment": "a" * 64}
+            run.args = SimpleNamespace(voting_verifier=Path("/prebuilt/verifier"))
+            receipt = VotingObserverReceiptTest.compact(self.verified_receipt())
+            def command(argv, **kwargs):
+                self.assertEqual(argv[0], run.args.voting_verifier)
+                self.assertEqual([path.read_bytes() for path in argv[1:]],
+                    [b"pairing", self.request, self.response, *[item.data for item in self.originals]])
+                if mutate_source:
+                    self.originals[0].path.write_bytes(b"metadata changed after verification started")
+                return SimpleNamespace(stdout=receipt, stderr=b"")
+            run.command = command
+            if mutate_source:
+                with self.assertRaises(MODULE.ContractError):
+                    run._verify_voting_pixels_response(self.native, b"pairing", self.request,
+                                                      self.response, self.originals)
+            else:
+                value, raw = run._verify_voting_pixels_response(self.native, b"pairing", self.request,
+                                                               self.response, self.originals)
+                self.assertEqual(raw, receipt)
+                self.assertEqual(value, json.loads(raw))
+                self.assertEqual((run.output / "voting-verification/verification.json").read_bytes(), receipt)
+
+    def test_voting_driver_orders_actual_export_originals_response_stored_and_home(self):
+        """Exercise orchestration only; pixel/crypto adapters have independent focused checks."""
+        run = MODULE.CanonicalRun.__new__(MODULE.CanonicalRun)
+        run.pins, run.profile = self.pins, self.profile
+        run.output, run.fixture_root = self.root / "output", self.root
+        run.input, run.companion_output = self.root / "app-input", self.root / "app-output"
+        for path in (run.output, run.input, run.companion_output):
+            path.mkdir()
+        run.started_ns, run.voting_context = 0, self.native.prepared.context
+        run.connected = {"dbFileName": "actual-wallet.db", "accountCommitment": "a" * 64}
+        run.sidecar = self.root / "actual-wallet.db.voting"
+        run.sidecar.write_bytes(b"stable actual app sidecar bytes")
+        run.report = {"receipts": {}}
+        compact = VotingObserverReceiptTest.compact
+        observer = VotingObserverReceiptTest()
+        observer.setUp()
+        exported = observer.export
+        exported["requestArtifactPath"] = str(run.companion_output / "native-request-r0.cbor")
+        exported_raw = compact(exported)
+        self.native = MODULE.validate_native_voting_export(exported, self.request, exported_raw,
+            self.pins, run.voting_context, self.profile)
+        (run.companion_output / "native-request-r0.cbor").write_bytes(self.request)
+        transport = json.loads((self.examples / "request-export-shape-only.json").read_text())
+        transport.update(nativeExportReceiptSha256=self.native.receipt_sha,
+                         companionRequestArtifactPath=exported["requestArtifactPath"],
+                         pairingSha256=MODULE.sha256_bytes(b"pairing"), frames=["ur:bytes/shapeonly"])
+        self.originals_value["nativeExportReceiptSha256"] = self.native.receipt_sha
+        self.originals_raw = compact(self.originals_value)
+        accepted = {**observer.accept, "nativeExportReceiptSha256": self.native.receipt_sha}
+        accepted_raw = compact(accepted)
+        completed = {**observer.completion, "nativeExportReceiptSha256": self.native.receipt_sha,
+                     "nativeAcceptReceiptSha256": MODULE.sha256_bytes(accepted_raw)}
+        self.completion_raw = compact(completed)
+        self.stored.update(nativeExportReceiptSha256=self.native.receipt_sha,
+            nativeCompletionReceiptSha256=MODULE.sha256_bytes(self.completion_raw),
+            producerOriginalsReceiptSha256=MODULE.sha256_bytes(self.originals_raw))
+        self.stored_raw = compact(self.stored)
+        self.flow.update(nativeCompletionReceiptSha256=MODULE.sha256_bytes(self.completion_raw),
+                         storedCheckReceiptSha256=MODULE.sha256_bytes(self.stored_raw))
+        (self.root / "completed-sidecar-snapshot.db").write_bytes(self.snapshot)
+        ready = {**self.pins.fixture_header("vizor.current-paired-voting-export-ready.v1", self.profile),
+                 "accountUuid": "account", "ownerRequestId": "native-owner", "dbFileName": "actual-wallet.db",
+                 "nativeExportReceiptSha256": self.native.receipt_sha, "requestSha256": self.native.request_sha}
+        complete_ready = {**self.pins.fixture_header("vizor.current-paired-voting-native-complete-ready.v1", self.profile),
+            "accountUuid": "account", "ownerRequestId": "native-owner",
+            "nativeCompletionReceiptSha256": MODULE.sha256_bytes(self.completion_raw)}
+        events = []
+        local = {"native-voting-export-r0.json": (exported, exported_raw),
+                 "request-export.json": (transport, compact(transport)),
+                 "voting-export-ready.json": (ready, compact(ready)),
+                 "native-voting-accept-r0.json": (accepted, accepted_raw),
+                 "native-voting-completion.json": (completed, self.completion_raw),
+                 "voting-native-complete-ready.json": (complete_ready, compact(complete_ready)),
+                 "voting-complete.json": (self.flow, compact(self.flow))}
+        def local_wait(name):
+            events.append(name)
+            if name == "native-voting-accept-r0.json":
+                self.assertEqual((run.input / "response.cbor").read_bytes(), self.response)
+            if name == "voting-complete.json":
+                self.assertEqual((run.input / "voting-stored-check.json").read_bytes(), self.stored_raw)
+            return local[name]
+        def fixture_wait(name):
+            events.append(name)
+            if name == "producer-originals.json":
+                self.assertTrue((self.root / "prepared-sidecar-staged.json").exists())
+                return self.originals_value, self.originals_raw
+            if name == "voting-stored-check.json":
+                self.assertTrue((self.root / "completed-sidecar-staged.json").exists())
+                self.assertEqual((self.root / "native-voting-completion.json").read_bytes(), self.completion_raw)
+                return self.stored, self.stored_raw
+            self.assertEqual(name, "fixture-check-complete.json")
+            self.assertEqual((self.root / "voting-complete.json").read_bytes(), compact(self.flow))
+            return self.flow, compact(self.flow)
+        response_frames = ["ur:bytes/responseonly"]
+        response_ready = {"pixelEvidence": {}}
+        response_sha = MODULE.sha256_bytes(self.response)
+        complete = {**self.pins.vault_header("seal.canonical-paired-android-complete.v1", include_run=True),
+            "ownerRequestId": "native-owner", "roundIndex": 0, "requestSha256": self.native.request_sha,
+            "responseSha256": response_sha, "returnedHome": True}
+        def android_wait(name):
+            events.append(name)
+            value = response_ready if name == "response-ready.json" else complete
+            return value, compact(value)
+        def write_android(name, data):
+            events.append(name)
+            if name == "response-consumed.json":
+                self.assertIn("voting-stored-check.json", events)
+                self.assertEqual(data["nativeReceiptSha256"], MODULE.sha256_bytes(self.completion_raw))
+        run._local_wait, run._fixture_wait, run._android_wait = local_wait, fixture_wait, android_wait
+        run._voting_pages = lambda: []
+        run.android = SimpleNamespace(write=write_android, write_json=write_android)
+        run.pixel = SimpleNamespace(capture_cycle=lambda *a, **k: (transport["frames"], b"request pixels"),
+            verify_android_crops=lambda *a: (response_frames, b"response pixels"))
+        run.runner = SimpleNamespace(finish=lambda: {"vault-instrumentation": b"instrumentation"})
+        run._verify_voting_pixels_response = lambda *a: (self.verified_receipt(), b"independent receipt")
+        def decode(runner, decoder, output, kind, frames, expected=None):
+            return (self.request if kind == "request" else self.response), b"transport receipt"
+        run.args = SimpleNamespace(transport_decoder=self.root / "decoder")
+        with mock.patch.object(MODULE, "transport_decode", side_effect=decode), \
+                mock.patch.object(MODULE, "validate_response_ready", return_value=response_frames), \
+                mock.patch.object(MODULE, "validate_android_pixel_evidence", return_value=[]), \
+                mock.patch.object(MODULE, "validate_android_instrumentation", return_value={"retainedOwnerPhase": "IDLE"}), \
+                mock.patch.object(MODULE, "validate_voting_ui_evidence"):
+            run._run_voting(b"pairing", b"pairing ready", b"account pixels")
+        self.assertEqual(run.report["status"], "passed")
+        self.assertEqual((self.root / "stop").read_bytes(), b"completed\n")
+        for first, second in (("producer-originals.json", "response-ready.json"),
+                              ("native-voting-completion.json", "voting-stored-check.json"),
+                              ("voting-stored-check.json", "response-consumed.json"),
+                              ("response-consumed.json", "complete.json")):
+            self.assertLess(events.index(first), events.index(second))
 
 
 class CanonicalContractTest(unittest.TestCase):
@@ -856,6 +1266,20 @@ class CanonicalContractTest(unittest.TestCase):
                 request_frames, response_frames, MODULE.sha256_bytes(response),
             )
 
+    def test_instrumentation_profile_dispatch_does_not_relax_the_ordinary_source(self):
+        raw, native, response, request_frames, response_frames = self.instrumentation_output()
+        for profile in ("voting-single", "voting-multi"):
+            voting = raw.replace(b"companion-native-signing-round", b"companion-native-voting-signing-round")
+            MODULE.validate_android_instrumentation(voting, self.pins, native, "77" * 32,
+                len(self.request), request_frames, response_frames, MODULE.sha256_bytes(response), profile=profile)
+            with self.assertRaises(MODULE.ContractError):
+                MODULE.validate_android_instrumentation(raw, self.pins, native, "77" * 32,
+                    len(self.request), request_frames, response_frames, MODULE.sha256_bytes(response), profile=profile)
+        for profile in ("voting", None, ""):
+            with self.assertRaises(MODULE.ContractError):
+                MODULE.validate_android_instrumentation(voting, self.pins, native, "77" * 32,
+                    len(self.request), request_frames, response_frames, MODULE.sha256_bytes(response), profile=profile)
+
     def test_companion_launch_detaches_without_waiting_for_resident_app(self):
         class Runner:
             def __init__(self):
@@ -877,6 +1301,7 @@ class CanonicalContractTest(unittest.TestCase):
                 android_serial="emulator-5600",
             )
             run.pins = self.pins
+            run.profile = "ordinary"
             run.output = Path(directory)
             run.runner = Runner()
             run.start_apps()
