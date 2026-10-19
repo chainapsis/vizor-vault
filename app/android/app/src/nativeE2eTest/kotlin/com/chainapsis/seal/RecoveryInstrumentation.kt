@@ -29,6 +29,8 @@ class RecoveryInstrumentation : Instrumentation() {
     private var cameraPath = false
     private var sharedSpendPath = false
     private var signingRoundPath = false
+    private var signingRoundLifetimePath = false
+    private var signingRoundProfile: String? = null
     private var coldEntryPath = false
     private var passphrasePath = false
     private var passphraseUiOnly = false
@@ -66,6 +68,10 @@ class RecoveryInstrumentation : Instrumentation() {
         cameraPath = lane == "camera"
         sharedSpendPath = lane == "shared-spend"
         signingRoundPath = lane == "signing-round"
+        signingRoundLifetimePath = lane == "signing-round-lifetime"
+        signingRoundProfile = arguments?.getString("signingRoundProfile")
+        check(signingRoundProfile == null ||
+            (signingRoundPath && signingRoundProfile == "continuation"))
         coldEntryPath = lane == "cold-entry"
         passphrasePath = lane == "passphrase"
         passphraseUiOnly = arguments?.getString("passphraseUiOnly") == "true"
@@ -256,6 +262,10 @@ class RecoveryInstrumentation : Instrumentation() {
             }
             if (signingRoundPath) {
                 runSigningRoundPath(report)
+                return
+            }
+            if (signingRoundLifetimePath) {
+                runSigningRoundLifetimePath(report)
                 return
             }
             if (coldEntryPath) {
@@ -485,7 +495,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     report.putString("pairingBoundaryFailureDiagnostic", diagnostic)
                 }
             }
-            if (sharedSpendPath || signingRoundPath || signingFaultsPath) {
+            if (sharedSpendPath || signingRoundPath || signingRoundLifetimePath || signingFaultsPath) {
                 runCatching {
                     currentActivity?.let { activity ->
                         report.putString(
@@ -500,7 +510,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     )
                 }
             }
-            if (signingRoundPath) {
+            if (signingRoundPath || signingRoundLifetimePath) {
                 runCatching {
                     report.putString("signingRoundCompletedCases", (signingRoundCompletedCases ?: org.json.JSONArray()).toString())
                     report.putString("signingRoundFailureDiagnostic", JSONObject()
@@ -2704,23 +2714,31 @@ class RecoveryInstrumentation : Instrumentation() {
         val linked0 = signingRoundAsset("base-owned-transparent-two-round", 0)
         val linked1 = signingRoundAsset("base-owned-transparent-two-round", 1)
         val cases = org.json.JSONArray().also { signingRoundCompletedCases = it }
-        cases.put(presentSigningRound(activity, ordinary, replay = false))
-        cases.put(presentSigningRound(activity, ordinary, replay = true))
+        val continuationOnly = signingRoundProfile == "continuation"
+        if (continuationOnly) {
+            cases.put(presentSigningRound(activity, linked0, replay = false))
+            cases.put(presentSigningRound(activity, linked1, replay = false))
+            check(E2EVaultKeys.protectedReads.get() == 2)
+            check(activity.appFaultCounters.finishCalls.get() == 2)
+        } else {
+            cases.put(presentSigningRound(activity, ordinary, replay = false))
+            cases.put(presentSigningRound(activity, ordinary, replay = true))
 
-        stage = "signing-round future child rejected before parent"
-        val readsBeforeBadStage = E2EVaultKeys.protectedReads.get()
-        activity.twoAppRequestFrames = linked1.frames
-        scrollFlutterToTop()
-        clickFlutter("Scan request")
-        awaitFlutter("Try again")
-        check(E2EVaultKeys.protectedReads.get() == readsBeforeBadStage)
-        clickFlutter("Close request")
-        awaitSigningRoundHome()
+            stage = "signing-round future child rejected before parent"
+            val readsBeforeBadStage = E2EVaultKeys.protectedReads.get()
+            activity.twoAppRequestFrames = linked1.frames
+            scrollFlutterToTop()
+            clickFlutter("Scan request")
+            awaitFlutter("Try again")
+            check(E2EVaultKeys.protectedReads.get() == readsBeforeBadStage)
+            clickFlutter("Close request")
+            awaitSigningRoundHome()
 
-        cases.put(presentSigningRound(activity, linked0, replay = false))
-        cases.put(presentSigningRound(activity, linked1, replay = false))
-        check(E2EVaultKeys.protectedReads.get() == 3)
-        check(activity.appFaultCounters.finishCalls.get() == 3)
+            cases.put(presentSigningRound(activity, linked0, replay = false))
+            cases.put(presentSigningRound(activity, linked1, replay = false))
+            check(E2EVaultKeys.protectedReads.get() == 3)
+            check(activity.appFaultCounters.finishCalls.get() == 3)
+        }
         report.putString(
             "signingRoundEvidence",
             JSONObject()
@@ -2729,11 +2747,115 @@ class RecoveryInstrumentation : Instrumentation() {
                     "vault custody", "authentication", "decoded camera frames",
                 )))
                 .put("network", "testnet")
+                .put("profile", signingRoundProfile ?: "all")
                 .put("pairingSha256", pairingSha256)
                 .put("cases", cases)
-                .put("badStageRejectedBeforeProtectedRead", true)
-                .put("donePreservesNativeReplay", true)
+                .put("badStageRejectedBeforeProtectedRead", !continuationOnly)
+                .put("donePreservesNativeReplay", !continuationOnly)
                 .put("continuationUsesPrivateNativePrefix", true)
+                .toString(),
+        )
+        activity.twoAppRequestFrames = null
+        finish(Activity.RESULT_OK, report)
+    }
+
+    private fun runSigningRoundLifetimePath(report: Bundle) {
+        check(targetContext.packageName == "com.chainapsis.seal.e2e")
+        val root = targetContext.noBackupFilesDir.toPath().resolve("e2e-recovery")
+        Files.deleteIfExists(root.resolve("vault/vault.bin"))
+        Files.deleteIfExists(root.resolve("vault/vault.expected"))
+        Files.deleteIfExists(root.resolve("key-marker"))
+        val activity = startActivitySync(
+            fixtureIntent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        ) as E2EMainActivity
+        currentActivity = activity
+        waitForIdleSync()
+
+        stage = "signing-round lifetime public fixture restoration"
+        verifyAppNavigation(activity)
+        enterAndConfirm(activity)
+        click(activity, "Protect vault")
+        allow(activity)
+        awaitSharedSpendHome()
+        val pairingSha256 = verifySigningRoundPairing(activity)
+        check(pairingSha256 == "982c68febb5d84b3adc7dbb7dec768584c74b3102db76b00bebdcf254232ed9a")
+        E2EVaultKeys.protectedReads.set(0)
+        mainNow { activity.appFaultCounters.reset(); activity.testAuth.resetEvidence() }
+        val ordinary = signingRoundAsset("base-ordinary-ironwood", 0)
+        val cases = org.json.JSONArray().also { signingRoundCompletedCases = it }
+
+        fun assertNativeOwnerAbsent() {
+            val current = activity.signingRoundRuntimeDiagnostic()
+            check(!current.getBoolean("ownerPresent"))
+            check(!current.getBoolean("stagePresent"))
+            check(!current.getBoolean("reviewPresent"))
+            check(!current.getBoolean("responsePresent"))
+        }
+
+        fun backgroundAndReturn() {
+            check(uiAutomation.performGlobalAction(
+                android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME,
+            ))
+            await { !activity.hasWindowFocus() && !activity.nativeVault.isBusy }
+            await { !activity.signingRoundRuntimeDiagnostic().getBoolean("ownerPresent") }
+            targetContext.startActivity(fixtureIntent().addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT,
+            ))
+            await { activity.hasWindowFocus() }
+            awaitSigningRoundHome()
+            assertNativeOwnerAbsent()
+        }
+
+        stage = "signing-round review closes on actual Home background"
+        activity.twoAppRequestFrames = ordinary.frames
+        scrollFlutterToTop()
+        clickFlutter("Scan request")
+        awaitFlutter("Review payment")
+        check(E2EVaultKeys.protectedReads.get() == 0)
+        check(activity.testAuth.snapshot().length() == 0)
+        backgroundAndReturn()
+        check(E2EVaultKeys.protectedReads.get() == 0)
+        check(activity.testAuth.snapshot().length() == 0)
+
+        stage = "signing-round synthetic credential signs while active"
+        cases.put(presentSigningRound(activity, ordinary, replay = false))
+        check(E2EVaultKeys.protectedReads.get() == 1)
+        val authentication = activity.testAuth.snapshot()
+        check(authentication.length() == 2)
+        check(authentication.getJSONObject(0).getString("event") == "presented")
+        check(authentication.getJSONObject(1).getString("event") == "resolved")
+        val retained = activity.signingRoundRuntimeDiagnostic()
+        check(retained.getBoolean("ownerPresent"))
+        check(retained.getString("ownerPhase") == "IDLE")
+        check(!retained.getBoolean("stagePresent"))
+        check(!retained.getBoolean("reviewPresent"))
+        check(retained.getBoolean("responsePresent"))
+
+        stage = "signing-round retained response closes on actual Home background"
+        backgroundAndReturn()
+        check(E2EVaultKeys.protectedReads.get() == 1)
+        check(activity.testAuth.snapshot().toString() == authentication.toString())
+
+        report.putString(
+            "signingRoundLifetimeEvidence",
+            JSONObject()
+                .put("schema", "seal.android-signing-round-lifetime-e2e.v1")
+                .put("syntheticOnly", org.json.JSONArray(listOf(
+                    "vault custody", "authentication", "decoded camera frames",
+                )))
+                .put("network", "testnet")
+                .put("pairingSha256", pairingSha256)
+                .put("reviewBackgroundOwnerAbsent", true)
+                .put("reviewBackgroundProtectedReads", 0)
+                .put("reviewBackgroundAuthenticationEvents", 0)
+                .put("signedCases", cases)
+                .put("signProtectedReads", 1)
+                .put("signAuthenticationEvents", authentication)
+                .put("doneRetainedResponse", true)
+                .put("responseBackgroundOwnerAbsent", true)
+                .put("responseBackgroundAdditionalProtectedReads", 0)
+                .put("responseBackgroundAdditionalAuthenticationEvents", 0)
+                .put("physicalAuthenticationClaim", false)
                 .toString(),
         )
         activity.twoAppRequestFrames = null
