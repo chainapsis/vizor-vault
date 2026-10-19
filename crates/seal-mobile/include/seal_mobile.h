@@ -59,13 +59,12 @@ typedef struct SealNativeTransparentOperationBinding {
 /* Status: 0 ok, 1 invalid input, 2 invalid handle, 3 binding mismatch,
  * 4 pending, 5 expired, 6 invalid lease, 7 unavailable, 8 operation failed,
  * 9 internal, 10 response limit, 11 protected record for another network,
- * 12 network adoption required (valid testnet record, mainnet build),
  * 13 scan/preflight resource limit (the matched scan owner is discarded),
  * 14 process viewing identity unavailable, 15 stale viewing generation/install,
  * 16 passphrase entries differ after standard NFKD normalization,
  * 17 fewer than 50 physical dice rolls, 18 a dice face exceeds 30 percent,
  * 19 unsupported Sapling spend or output (the matched scan owner is discarded).
- * 11 and 12 describe a valid record and never mean corrupt custody.
+ * 11 describes a valid record and never means corrupt custody.
  * Failure outputs are empty/zero. */
 typedef struct SealNativeLeaseResult {
   uint32_t status;
@@ -289,10 +288,14 @@ SealDiceMutationResult seal_vault_dice_undo(SealNativeToken token);
 uint32_t seal_vault_dice_finish(SealNativeToken token);
 /* Exactly 24 big-endian u16 English word indices: 48 borrowed secret bytes. */
 SealNativeLeaseResult seal_vault_restore(const uint8_t *input, size_t len);
+/* Completes only the exact checksum-validated restore draft. Success returns
+ * the same 80-byte SECRET plaintext as backup confirmation. */
+SealNativeFinishResult seal_vault_complete_restore(SealNativeToken token);
 SealNativeFinishResult seal_vault_words(SealNativeToken token); /* 48 secret bytes */
 SealNativeFinishResult seal_vault_challenge(SealNativeToken token); /* 3 positions */
-/* Three big-endian u16 answers; consumes the matching draft even on a wrong
- * answer. Success returns the 80-byte SECRET plaintext to protect atomically.
+/* Three big-endian u16 answers; consumes the matching creation draft even on
+ * a wrong answer. Restored drafts use seal_vault_complete_restore instead.
+ * Success returns the 80-byte SECRET plaintext to protect atomically.
  * Free every output with seal_mobile_free and clear native caller copies. */
 SealNativeFinishResult seal_vault_confirm(SealNativeToken token,
                                         const uint8_t *input, size_t len);
@@ -319,36 +322,8 @@ SealNativeDisplayResult seal_vault_render_pairing_context(
  * another network returns 0 here and is typed by seal_vault_network_status. */
 uint32_t seal_vault_validate(const uint8_t *input, size_t len);
 /* After protected retrieval and integrity validation: 0 this build's network,
- * 1 invalid, 11 another network, 12 adoption required. Grants no authority. */
+ * 1 invalid, 11 another network. Grants no authority. */
 uint32_t seal_vault_network_status(const uint8_t *input, size_t len);
-
-/* Native-only bounded adoption of the deployed testnet-encoded record by a
- * mainnet build. The target is always the build network; Flutter, JSON and
- * callers cannot select it. Begin is keyless and reserves the exclusive shared
- * owner with an original 120-second deadline; other builds return 11 with a
- * zero handle. The platform must require deliberate consent, fresh protected
- * retrieval of the legacy record, a protected readback of the staged record
- * and its own storage commit point, then cancel the exact handle with
- * seal_native_cancel_handle (status 0, 2 or 5) on every path. */
-typedef struct SealAdoptionBeginResult {
-  uint32_t status;
-  SealNativeToken handle;
-} SealAdoptionBeginResult;
-SealAdoptionBeginResult seal_vault_adoption_begin(void);
-/* One-use claim. Success writes the 80-byte SECRET mainnet-encoded record for
- * the same entropy to caller-owned native memory that must not overlap the
- * borrowed legacy payload. It exports exactly the account that mainnet builds
- * previously derived in memory from this record. Output is zeroed before every
- * failure; null/wrong-size output is never written. Status 1 invalid record,
- * 11 not a testnet record; failure after claim consumes the owner. Erase both
- * buffers on every path. */
-uint32_t seal_vault_adopt_network(SealNativeToken handle,
-    const uint8_t *payload, size_t payload_len, uint8_t *output, size_t output_len);
-/* One-use: accepts only a protected readback byte-identical to the computed
- * record and valid for this build network (3 different, 1 invalid, 11 foreign;
- * failure consumes the owner). Required before the platform commit point. */
-uint32_t seal_vault_adoption_verify(SealNativeToken handle,
-    const uint8_t *payload, size_t len);
 
 /* Native-only phrase viewing, distinct from draft/signing capabilities.
  * Begin is keyless. Fresh protected retrieval is the platform caller's duty.

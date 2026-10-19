@@ -193,9 +193,6 @@ pub enum SealNativeStatus {
     ResponseLimit = 10,
     /// A valid protected record for another network; never corrupt custody.
     NetworkMismatch = 11,
-    /// A valid testnet record under a mainnet build: only the separate
-    /// bounded adoption intent may use it, never a normal operation.
-    AdoptionRequired = 12,
     /// A scan or keyless preflight exceeded a supported resource bound.
     ResourceLimit = 13,
     /// No process viewing identity has been installed.
@@ -1022,7 +1019,7 @@ pub extern "C" fn seal_native_begin(binding: SealNativeBinding) -> SealNativeLea
 }
 
 /// Begins authorization for the exact complete independent transaction batch.
-/// This cannot adopt ordinary or multiple-recipient review state.
+/// This cannot accept ordinary or multiple-recipient review state.
 #[unsafe(no_mangle)]
 pub extern "C" fn seal_native_begin_independent_batch(
     binding: SealNativeBatchBinding,
@@ -1152,7 +1149,7 @@ mod tests {
     };
 
     /// The public synthetic vault encoded for this build's network, the form
-    /// fresh custody and adopted records take on the device.
+    /// fresh custody records take on the device.
     fn synthetic_vault(correct: bool) -> seal_core::native_vault::VaultMaterial {
         synthetic_vault_for(correct, SIGNER_NETWORK)
     }
@@ -1228,17 +1225,6 @@ mod tests {
             SealNativeStatus::Ok
         );
         begun.context
-    }
-
-    /// The deployed legacy shape: the public vault as a testnet-encoded record.
-    #[cfg(feature = "mainnet")]
-    fn legacy_testnet_payload() -> Zeroizing<Vec<u8>> {
-        Zeroizing::new(
-            synthetic_vault_for(true, NetworkId::Testnet)
-                .protected_payload()
-                .unwrap()
-                .to_vec(),
-        )
     }
 
     fn ordinary_wires() -> &'static (Vec<u8>, Vec<u8>) {
@@ -2382,163 +2368,6 @@ mod tests {
             finish_authenticated(&owner, lease, payload),
             Err(SealNativeStatus::InvalidLease)
         ));
-    }
-
-    #[cfg(feature = "mainnet")]
-    #[test]
-    fn mainnet_round_trip_requires_the_adopted_record_and_keeps_the_paired_account() {
-        let _guard = crate::global_c_abi_test_guard();
-        // The deployed shape: a valid testnet-encoded version-1 record.
-        let legacy = legacy_testnet_payload();
-        let stored_legacy = legacy.to_vec();
-        assert_eq!(&legacy[8..10], &1u16.to_be_bytes());
-        assert_eq!(legacy[10], NetworkId::Testnet as u8);
-        let payload = Zeroizing::new(
-            seal_core::native_vault::VaultMaterial::adopt_testnet_record_for_mainnet(&legacy)
-                .unwrap()
-                .to_vec(),
-        );
-        let stored_payload = payload.to_vec();
-        assert_eq!(&payload[8..10], &1u16.to_be_bytes());
-        assert_eq!(payload[10], NetworkId::Mainnet as u8);
-
-        crate::install_viewing_for_test(payload.as_slice());
-        let rejected = crate::export_api::export_for_test(1, legacy.as_slice());
-        assert_eq!(rejected.status, SealNativeStatus::AdoptionRequired);
-        assert!(rejected.response.data.is_null());
-        assert_eq!(*legacy, stored_legacy);
-
-        let exported = crate::export_api::export_for_test(1, payload.as_slice());
-        assert_eq!(exported.status, SealNativeStatus::Ok);
-        let account_wire = unsafe {
-            std::slice::from_raw_parts(exported.response.data, exported.response.len).to_vec()
-        };
-        unsafe { super::super::seal_mobile_free(exported.response) };
-        assert_eq!(*payload, stored_payload);
-        let Message::AccountExport(account) = Message::decode(&account_wire).unwrap() else {
-            panic!("vault export must return an account export")
-        };
-        assert_eq!(account.network, NetworkId::Mainnet);
-
-        let fixture =
-            seal_test_host::fixture::build_vault_fixture_for_network(NetworkId::Mainnet).unwrap();
-        assert_eq!(account.canonical_ufvk, fixture.account_ufvk);
-        let request = SigningRequest::new(
-            RequestId::new([0x6d; 32]),
-            NetworkId::Mainnet,
-            account.account_commitment,
-            fixture.signer_pczt.clone(),
-        )
-        .unwrap();
-        let request_wire = Message::SigningRequest(request.clone()).encode().unwrap();
-
-        let now = Instant::now();
-        let mut owner = SessionOwner::default();
-        let review = command(
-            &mut owner,
-            json!({
-                "op": "open",
-                "account": hex::encode(&account_wire),
-                "request": hex::encode(&request_wire),
-            }),
-            now,
-        );
-        assert_eq!(review["ok"], true);
-        assert_eq!(review["review"]["network"], "mainnet");
-        assert_eq!(review["review"]["pool"], "ironwood");
-        assert_eq!(review["review"]["external"]["amount_zat"], 200_000);
-        assert_eq!(review["review"]["change"]["amount_zat"], 790_000);
-        assert_eq!(review["review"]["fee_zat"], 10_000);
-        let field = |name: &str| -> [u8; 32] {
-            hex::decode(review[name].as_str().unwrap())
-                .unwrap()
-                .try_into()
-                .unwrap()
-        };
-        let binding = SealNativeBinding {
-            handle: SealNativeToken {
-                bytes: field("handle"),
-            },
-            request_digest: field("requestDigest"),
-            review_hash: field("reviewHash"),
-            effect_hash: field("effectHash"),
-        };
-        assert_eq!(binding.effect_hash, fixture.effect_hash);
-        let lease = owner.begin_native(binding, now).unwrap();
-        let owner = Mutex::new(owner);
-        let response_wire = finish_authenticated(&owner, lease, payload.clone()).unwrap();
-        assert_eq!(*payload, stored_payload);
-        let Message::SigningResponse(response) = Message::decode(&response_wire).unwrap() else {
-            panic!("ordinary finish must return a signing response")
-        };
-        let finalized = seal_test_host::finalization::verify_and_finalize(
-            &fixture.proven_pczt,
-            &request,
-            ReviewHash::new(binding.review_hash),
-            &response,
-        )
-        .unwrap();
-        assert_eq!(finalized.effect_hash, fixture.effect_hash);
-        assert_eq!(finalized.txid, fixture.effect_hash);
-        assert!(!finalized.bytes.is_empty());
-
-        assert!(matches!(
-            finish_authenticated(&owner, lease, payload.clone()),
-            Err(SealNativeStatus::InvalidLease)
-        ));
-        assert_eq!(*payload, stored_payload);
-
-        // The unadopted record cannot sign the same reviewed request: the exact
-        // lease ends before the operation is taken and nothing is returned.
-        let mut legacy_owner = SessionOwner::default();
-        let review = command(
-            &mut legacy_owner,
-            json!({
-                "op": "open",
-                "account": hex::encode(&account_wire),
-                "request": hex::encode(&request_wire),
-            }),
-            now,
-        );
-        let field = |name: &str| -> [u8; 32] {
-            hex::decode(review[name].as_str().unwrap())
-                .unwrap()
-                .try_into()
-                .unwrap()
-        };
-        let binding = SealNativeBinding {
-            handle: SealNativeToken {
-                bytes: field("handle"),
-            },
-            request_digest: field("requestDigest"),
-            review_hash: field("reviewHash"),
-            effect_hash: field("effectHash"),
-        };
-        let lease = legacy_owner.begin_native(binding, now).unwrap();
-        let legacy_owner = Mutex::new(legacy_owner);
-        assert!(matches!(
-            finish_authenticated(&legacy_owner, lease, legacy.clone()),
-            Err(SealNativeStatus::AdoptionRequired)
-        ));
-        let mut legacy_owner = legacy_owner.into_inner().unwrap();
-        assert_eq!(
-            legacy_owner.native_status(lease, now),
-            SealNativeStatus::InvalidLease
-        );
-        assert!(matches!(legacy_owner.state, SessionState::Idle));
-        assert_eq!(*legacy, stored_legacy);
-
-        let mut foreign_owner = SessionOwner::default();
-        let rejected = command(
-            &mut foreign_owner,
-            json!({
-                "op": "open",
-                "account": hex::encode(include_bytes!("../../../fixtures/native-vault/account-export.cbor")),
-                "request": hex::encode(include_bytes!("../../../fixtures/native-vault/request.cbor")),
-            }),
-            now,
-        );
-        assert_eq!(rejected, json!({"ok": false, "error": "wrong_network"}));
     }
 
     #[test]

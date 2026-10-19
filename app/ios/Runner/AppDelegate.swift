@@ -45,4 +45,11 @@ import UIKit
     NativeBridge.shared.resetSensitiveState()
     super.applicationDidEnterBackground(application)
   }
+
+  override func application(
+    _ application: UIApplication,
+    shouldAllowExtensionPointIdentifier extensionPointIdentifier: UIApplication.ExtensionPointIdentifier
+  ) -> Bool {
+    extensionPointIdentifier != .keyboard
+  }
 }

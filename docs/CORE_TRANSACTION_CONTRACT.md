@@ -242,17 +242,12 @@ Protected records, AAD, platform storage identity/policy and expectation
 metadata bind the network. Normal export, review, address checks and signing
 reject a custody/build mismatch. No automatic `into_network` conversion.
 
-The already installed same-identity testnet record requires a deliberate,
-one-time authenticated adoption if retained for mainnet. This is a bounded
-transition for the observed installed record, not a general legacy fallback.
-Preserve the seed and original protected record through cancellation or
-failure; interrupted commits fail closed with a recoverable state. Mainnet
-keeps the installed identity; testnet uses a distinct identity. No automatic
-reset or silent protected-record rewrite is permitted.
-The newly persisted mainnet record must export the same canonical mainnet
-UFVK and account commitment as the installed build's ephemeral mainnet export
-that the Companion already paired. Verify this inside native custody using
-public synthetic regressions; never log or extract the real UFVK to prove it.
+Current version-3 custody is bound to its encoded network. A current record for
+another network remains blocked by the network-mismatch guard; it is never
+converted, reset or silently rewritten for the build. Earlier protected-item
+formats have no lookup, compatibility or migration path. Verify the selected
+network and account commitment inside native custody using public synthetic
+regressions; never log or extract a real UFVK to prove it.
 
 Use one scan entry, determine message kind after bounded parsing, validate,
 review, obtain deliberate approval and fresh native signing authentication,
@@ -294,8 +289,8 @@ Define bounded non-secret error categories for malformed input, network or
 account mismatch, unsupported kind/version/pool, resource limit, session or
 transaction expiry, OS authorization cancellation/unavailability, custody
 fault and cleanup uncertainty. Their allowed next actions must match the
-native terminal state. Keep app/native build mismatch distinct from protected
-record mismatch/adoption-required and interrupted-adoption uncertainty. Never
+native terminal state. Keep app/native build mismatch distinct from a current
+protected-record network mismatch and from uncertain current storage. Never
 show raw request/native exception text or turn those states into an empty
 wallet, automatic reset, or automatic signing retry.
 

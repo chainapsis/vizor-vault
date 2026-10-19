@@ -506,7 +506,8 @@ final class AppFlowUITests: XCTestCase {
       app.launchEnvironment["SEAL_IOS_SIGNING_FAULT_RUN_ID"] = runId
       app.launchEnvironment["SEAL_IOS_SIGNING_FAULT_NONCE"] = nonce
     }
-    if name.contains("testAccountNameAndQrPresentationLifetime") ||
+    if name.contains("testBasicRecoveryAccountAddressPhraseAndRetirementWithoutSigning") ||
+       name.contains("testAccountNameAndQrPresentationLifetime") ||
        name.contains("testColdLaunchViewingLifetime") {
       app.launchArguments += ["--seal-presentation-preferences-e2e", "--seal-presentation-fresh"]
     }
@@ -563,14 +564,6 @@ final class AppFlowUITests: XCTestCase {
           environment["SEAL_CANONICAL_PAIRED_\(name)"])
       }
     }
-    if name.contains("testNetworkAdoptionFlow") {
-      let network = try XCTUnwrap(ProcessInfo.processInfo.environment["SEAL_ADOPTION_NETWORK"])
-      guard ["mainnet", "testnet"].contains(network) else {
-        throw NSError(domain: "NetworkAdoptionE2E", code: 1)
-      }
-      app.launchArguments += ["--seal-network-adoption-e2e", "--seal-adoption-scenario",
-                              network == "mainnet" ? "consent-cancel" : "reverse"]
-    }
     if let twoAppNamespace {
       app.launchArguments += ["--seal-two-app-e2e", twoAppNamespace]
     } else if multipleRecipient {
@@ -590,10 +583,6 @@ final class AppFlowUITests: XCTestCase {
 
   private func runTwoAppDynamicOrdinarySigningRoundTrip(namespace: String) throws {
     let signalPrefix = "com.chainapsis.seal.two-app.\(namespace)."
-    tap("Create a wallet")
-    for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] { tap(label) }
-    tap("Check device protection")
-    tap("Inspect protection")
     restoreFixture()
 
     let ready = DarwinSignal(test: self, name: signalPrefix + "ready-written")
@@ -675,12 +664,6 @@ final class AppFlowUITests: XCTestCase {
   }
 
   func testSharedSpendV2SigningFlow() throws {
-    tap("Create a wallet")
-    for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] {
-      tap(label)
-    }
-    tap("Check device protection")
-    tap("Inspect protection")
     restoreFixture()
 
     // First owner: review uses the process viewing identity. The fresh read is
@@ -1039,12 +1022,6 @@ final class AppFlowUITests: XCTestCase {
   }
 
   private func prepareSigningFaultWallet() {
-    tap("Create a wallet")
-    for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] {
-      tap(label)
-    }
-    tap("Check device protection")
-    tap("Inspect protection")
     restoreFixture()
   }
 
@@ -1074,12 +1051,6 @@ final class AppFlowUITests: XCTestCase {
 
   func testIOSSourcePartBoundaryRecovery() throws {
     XCTAssertTrue(isIOSSourcePartBoundaryTest)
-    tap("Create a wallet")
-    for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] {
-      tap(label)
-    }
-    tap("Check device protection")
-    tap("Inspect protection")
     restoreFixture()
 
     tap("Scan request")
@@ -1100,12 +1071,6 @@ final class AppFlowUITests: XCTestCase {
 
   func testIOSIntakeBudgetRecovery() throws {
     XCTAssertTrue(isIOSIntakeBudgetTest)
-    tap("Create a wallet")
-    for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] {
-      tap(label)
-    }
-    tap("Check device protection")
-    tap("Inspect protection")
     restoreFixture()
 
     for index in 0..<4 {
@@ -1122,12 +1087,6 @@ final class AppFlowUITests: XCTestCase {
 
   func testIOSByteBoundaryRecovery() throws {
     XCTAssertTrue(isIOSByteBoundaryTest)
-    tap("Create a wallet")
-    for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] {
-      tap(label)
-    }
-    tap("Check device protection")
-    tap("Inspect protection")
     restoreFixture()
 
     tap("Scan request")
@@ -1155,12 +1114,6 @@ final class AppFlowUITests: XCTestCase {
 
   private func runIOSIntakeFault(caseName: String) {
     XCTAssertEqual(iosIntakeFaultCase, caseName)
-    tap("Create a wallet")
-    for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] {
-      tap(label)
-    }
-    tap("Check device protection")
-    tap("Inspect protection")
     restoreFixture()
 
     tap("Scan request")
@@ -1206,12 +1159,6 @@ final class AppFlowUITests: XCTestCase {
     let retained = linked ? "0.00125 ZEC" : "0.00135 ZEC"
     let recipient = "tmFxYdVvXwUpXC9DNuewqQoqPUBcxLsqV3L"
 
-    tap("Create a wallet")
-    for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] {
-      tap(label)
-    }
-    tap("Check device protection")
-    tap("Inspect protection")
     restoreFixture()
 
     tap("Scan request")
@@ -1310,12 +1257,6 @@ final class AppFlowUITests: XCTestCase {
     let namespace = try XCTUnwrap(ProcessInfo.processInfo.environment["SEAL_CURRENT_SHARED_NAMESPACE"])
     let profile = try currentSharedProfile()
     let prefix = "com.chainapsis.seal.current-shared.\(namespace)."
-    tap("Create a wallet")
-    for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] {
-      tap(label)
-    }
-    tap("Check device protection")
-    tap("Inspect protection")
     restoreFixture()
 
     tap("Connect a wallet app")
@@ -1994,12 +1935,6 @@ final class AppFlowUITests: XCTestCase {
       func observed(_ label: String) {
         actions.append(["sequence": actions.count + 1, "kind": "ui", "label": label])
       }
-      tap("Create a wallet")
-      for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] {
-        tap(label)
-      }
-      tap("Check device protection")
-      tap("Inspect protection")
       restoreFixture()
       observed("restored-public-vault")
 
@@ -2655,10 +2590,6 @@ final class AppFlowUITests: XCTestCase {
 
   func testBasicNavigationAvoidsKeyAccessPrompt() throws {
     XCTAssertNil(twoAppNamespace)
-    tap("Create a wallet")
-    for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] { tap(label) }
-    tap("Check device protection")
-    tap("Inspect protection")
     restoreFixture()
     recordDesignScreen("basic-home.png")
     tap("Settings")
@@ -2680,12 +2611,6 @@ final class AppFlowUITests: XCTestCase {
   func testAccountNameAndQrPresentationLifetime() throws {
     XCTAssertNil(twoAppNamespace)
     XCTAssertFalse(multipleRecipient || independentBatch)
-    tap("Create a wallet")
-    for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] {
-      tap(label)
-    }
-    tap("Check device protection")
-    tap("Inspect protection")
     restoreFixture()
 
     tap("Settings")
@@ -2739,12 +2664,6 @@ final class AppFlowUITests: XCTestCase {
   func testColdLaunchViewingLifetime() throws {
     XCTAssertNil(twoAppNamespace)
     XCTAssertFalse(multipleRecipient || independentBatch)
-    tap("Create a wallet")
-    for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] {
-      tap(label)
-    }
-    tap("Check device protection")
-    tap("Inspect protection")
     restoreFixture()
 
     app.terminate()
@@ -2775,153 +2694,6 @@ final class AppFlowUITests: XCTestCase {
     wait(for: [written.expectation], timeout: 10)
   }
 
-  /// Public fixtures cross the real Flutter route, native consent sheet and
-  /// native adoption ABI. The key-access alert remains synthetic custody.
-  func testNetworkAdoptionFlow() throws {
-    XCTAssertNil(twoAppNamespace)
-    XCTAssertFalse(multipleRecipient || independentBatch)
-    let network = try XCTUnwrap(ProcessInfo.processInfo.environment["SEAL_ADOPTION_NETWORK"])
-    let scenarios = network == "mainnet"
-      ? ["consent-cancel", "auth-denied", "background-consent", "background-auth",
-         "success", "postcommit", "foreign", "corrupt-marker", "corrupt-record"]
-      : ["reverse", "unadoptable"]
-    for (index, scenario) in scenarios.enumerated() {
-      if index > 0 { launchNetworkAdoption(scenario) }
-      try runNetworkAdoption(scenario, network: network)
-    }
-  }
-
-  private func launchNetworkAdoption(_ scenario: String, resume: Bool = false) {
-    app.terminate()
-    app.launchArguments = ["--seal-app-e2e", "--seal-network-adoption-e2e",
-                           "--seal-adoption-scenario", scenario]
-    if resume { app.launchArguments.append("--seal-adoption-resume") }
-    app.launch()
-  }
-
-  private func captureNetworkAdoption(_ scenario: String, _ label: String) {
-    let prefix = "com.chainapsis.seal.network-adoption-e2e.\(scenario)."
-    let written = DarwinSignal(test: self, name: prefix + label + "-written")
-    DarwinSignal.post(prefix + "capture-" + label)
-    wait(for: [written.expectation], timeout: 10)
-  }
-
-  private func runNetworkAdoption(_ scenario: String, network: String) throws {
-    var actions: [[String: Any]] = []
-    func observed(_ label: String) {
-      actions.append(["sequence": actions.count + 1, "kind": "ui", "label": label])
-    }
-    func snapshot(_ label: String) {
-      captureNetworkAdoption(scenario, label)
-      observed("snapshot-" + label)
-    }
-    var terminalRoute = "blocked"
-    if ["foreign", "reverse", "unadoptable", "corrupt-marker"].contains(scenario) {
-      wait(scenario == "corrupt-marker" ? "Vault data could not be validated" : "Vault network differs")
-      XCTAssertFalse(element("Update vault for Mainnet").exists)
-      XCTAssertFalse(element("Finish Mainnet update").exists)
-      XCTAssertFalse(element("Scan request").exists)
-      XCTAssertFalse(app.alerts["Synthetic key access"].exists)
-      XCTAssertFalse(app.buttons["networkAdoption.confirm"].exists)
-      observed("blocked-without-consent-or-key-access")
-      snapshot("terminal")
-    } else {
-      wait("Vault update available")
-      XCTAssertFalse(app.alerts["Synthetic key access"].exists)
-      observed("adoption-required")
-      tap("Update vault for Mainnet")
-      wait("Use this wallet on Zcash Mainnet")
-      XCTAssertFalse(app.alerts["Synthetic key access"].exists)
-      observed("native-consent-before-key-access")
-      snapshot("sheet")
-      if scenario == "consent-cancel" {
-        tap("Cancel")
-        observed("native-cancel")
-      } else if scenario == "background-consent" {
-        backgroundNetworkAdoption()
-        observed("background-before-consent")
-      } else {
-        tap("Use on Mainnet")
-        observed("native-confirm")
-        XCTAssertTrue(app.alerts["Synthetic key access"].waitForExistence(timeout: 15))
-        if scenario == "background-auth" {
-          authenticate("Allow after delay")
-          observed("delayed-authentication-scheduled")
-          backgroundNetworkAdoption(waitForDelayedAuthentication: true)
-          observed("background-during-key-access")
-        } else {
-          authenticate(scenario == "auth-denied" ? "Deny" : "Allow")
-          observed(scenario == "auth-denied" ? "authentication-denied" : "authentication-allowed")
-        }
-      }
-
-      if scenario == "success" {
-        waitForLockedHome()
-        observed("locked-home")
-        snapshot("complete")
-        terminalRoute = "locked-home"
-      } else if scenario == "postcommit" {
-        wait("The vault update needs to be checked again before signing.")
-        XCTAssertFalse(element("Scan request").exists)
-        XCTAssertFalse(app.alerts["Synthetic key access"].exists)
-        observed("postcommit-blocked")
-        snapshot("blocked")
-        launchNetworkAdoption(scenario, resume: true)
-        observed("process-restarted")
-        wait("Vault update incomplete")
-        XCTAssertFalse(element("Scan request").exists)
-        XCTAssertFalse(app.alerts["Synthetic key access"].exists)
-        observed("reconciliation-required")
-        snapshot("resumed")
-        tap("Finish Mainnet update")
-        wait("Finish this phone's Mainnet update")
-        XCTAssertFalse(app.alerts["Synthetic key access"].exists)
-        observed("native-reconciliation-consent")
-        tap("Finish update")
-        observed("native-finish")
-        authenticate("Allow")
-        observed("reconciliation-authentication-allowed")
-        waitForLockedHome()
-        observed("locked-home")
-        snapshot("complete")
-        terminalRoute = "locked-home"
-      } else {
-        if scenario == "corrupt-record" {
-          wait("Vault update did not complete. Inspect storage before trying again.")
-          observed("corrupt-record-refused")
-        } else {
-          wait(scenario == "auth-denied"
-            ? "Device authentication was denied. Your stored vault was not changed."
-            : "Vault update cancelled. Your stored vault was not changed.")
-          observed(scenario == "auth-denied" ? "adoption-denied" : "adoption-cancelled")
-        }
-        // Public metadata remains legacy even when protected validation fails.
-        // Observe the route as well as the operation's transient result copy.
-        wait("Vault update available")
-        reveal("Update vault for Mainnet")
-        XCTAssertTrue(element("Update vault for Mainnet").isEnabled)
-        terminalRoute = "adoption-required"
-        XCTAssertFalse(element("Scan request").exists)
-        XCTAssertFalse(app.alerts["Synthetic key access"].exists)
-        snapshot("terminal")
-      }
-    }
-    recordDesignScreen("network-adoption-\(network)-\(scenario)-terminal.png")
-    try recordPublicDesignReceipt([
-      "schema": "seal.ios-network-adoption-ui.v1", "syntheticCustodyOnly": true,
-      "buildNetwork": network, "scenario": scenario, "actions": actions,
-      "terminalRoute": terminalRoute,
-    ], name: "seal-ios-network-adoption-ui-\(scenario).json")
-  }
-
-  private func backgroundNetworkAdoption(waitForDelayedAuthentication: Bool = false) {
-    XCUIDevice.shared.press(.home)
-    XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) ||
-                  app.state == .runningBackgroundSuspended)
-    if waitForDelayedAuthentication { Thread.sleep(forTimeInterval: 2.2) }
-    app.activate()
-  }
-
   private func waitForNamedHome() {
     wait("Scan request")
     wait("Field signer (Account\u{00A0}0)")
@@ -2944,12 +2716,7 @@ final class AppFlowUITests: XCTestCase {
     )
     XCTAssertNotNil(revision.range(of: "^[0-9a-f]{40}$", options: .regularExpression))
     wait("Your own path.")
-    // This selects the setup intent only. Never invoke native generation in
-    // the recordable case; restoreFixture enters the known public mnemonic.
-    tap("Create a wallet")
-    for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] { tap(label) }
-    tap("Check device protection")
-    tap("Inspect protection")
+    // Restore the known public mnemonic without entering create preparation.
     restoreFixture(captureDesign: true)
     return revision
   }
@@ -3235,19 +3002,16 @@ final class AppFlowUITests: XCTestCase {
   ) throws {
     wait("Your own path.")
     recordDesignScreen("haze-welcome.png")
-    tap("Create a wallet")
-    wait("Use a dedicated phone")
-    recordDesignScreen("haze-preparation.png")
-    for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] { tap(label) }
-    tap("Check device protection")
-    tap("Inspect protection")
-    wait("Create wallet")
-    recordDesignScreen("haze-protection.png")
-    tap("Create wallet")
-    tap("Cancel")
-    reveal("Vault setup cancelled.")
-    recordDesignScreen("haze-create-cancelled.png")
     restoreFixture(captureDesign: true, exerciseEditReturn: true)
+    if !includeExpandedSigning {
+      app.terminate()
+      app.launchArguments = [
+        "--seal-app-e2e", "--seal-presentation-preferences-e2e", "--seal-presentation-resume",
+      ]
+      app.launch()
+      authenticate("Allow")
+      waitForLockedHome()
+    }
     tap("Connect a wallet app")
     tap(renderedConditionalLabel(
       regular: "I understand this shares viewing access",
@@ -3445,9 +3209,6 @@ final class AppFlowUITests: XCTestCase {
     faultRecord.name = "app-custody-fault-cases.json"; faultRecord.lifetime = .keepAlways; add(faultRecord)
     removeFixture()
     XCTAssertFalse(element("Vault data could not be validated").exists)
-    tap("Create a wallet")
-    for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] { tap(label) }
-    tap("Check device protection"); tap("Check protection again")
     restoreFixture()
     openSettings(); reveal("View recovery words")
     removeFixture()
@@ -3465,8 +3226,8 @@ final class AppFlowUITests: XCTestCase {
     tap("Security")
   }
 
-  /// Only the create-mode draft source is deterministic. The native editor,
-  /// backup challenge, commit, restart and account export are real app paths.
+  /// Generated provenance, the native editor, backup challenge, commit,
+  /// restart and account export are all exercised through the real paths.
   func testSuccessfulCreationModeRestartAndRestore() throws {
     XCTAssertNil(twoAppNamespace)
     XCTAssertFalse(multipleRecipient || independentBatch)
@@ -3478,6 +3239,7 @@ final class AppFlowUITests: XCTestCase {
     tap("Check device protection"); tap("Inspect protection")
     wait("Create wallet"); tap("Create wallet")
     var pages: [Int] = []
+    var generatedWords = [String](repeating: "", count: 24)
     for page in 0..<4 {
       wait("Write down your recovery words")
       reveal("Words \(page * 6 + 1)–\(page * 6 + 6) of 24")
@@ -3487,7 +3249,8 @@ final class AppFlowUITests: XCTestCase {
       for position in page * 6..<(page * 6 + 6) {
         let item = words.matching(NSPredicate(format: "label == %@", "Recovery word \(position + 1)")).firstMatch
         XCTAssertTrue(item.exists)
-        XCTAssertEqual(item.value as? String, position == 23 ? "art" : "abandon")
+        generatedWords[position] = try XCTUnwrap(item.value as? String)
+        XCTAssertFalse(generatedWords[position].isEmpty)
       }
       XCTAssertEqual(app.textFields.count, 0); XCTAssertEqual(app.textViews.count, 0)
       pages.append(words.count)
@@ -3506,13 +3269,13 @@ final class AppFlowUITests: XCTestCase {
       let position = try XCTUnwrap(Int(challenge.label.replacingOccurrences(of: "Enter word ", with: "")))
       XCTAssertTrue((1...24).contains(position))
       challenges.append(position)
-      word(position == 24)
+      enterRecoveryWord(generatedWords[position - 1])
     }
     XCTAssertEqual(Set(challenges).count, 3)
     wait("Backup confirmed"); tap("Protect vault")
     waitForLockedHome()
     XCTAssertFalse(element("Write down your recovery words").exists)
-    captureCreationModeAccount("created")
+    let createdQrFrames = captureCreationModeAccount("created")
 
     app.terminate()
     app.launchArguments = ["--seal-app-e2e", "--seal-create-mode-e2e", "--seal-create-mode-resume"]
@@ -3520,18 +3283,13 @@ final class AppFlowUITests: XCTestCase {
     authenticate("Allow")
     waitForLockedHome()
     XCTAssertFalse(element("Your own path.").exists)
-    captureCreationModeAccount("restarted")
+    let restartedQrFrames = captureCreationModeAccount("restarted")
 
-    // Remove only the isolated, public fixture before restoring the same
-    // account through the actual recovery input and confirmation controls.
+    // Remove the generated fixture, then restore the accepted public account
+    // through the actual recovery text field and single completion action.
     openSettings(); removeFixture()
-    tap("Create a wallet")
-    for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] {
-      tap(label)
-    }
-    tap("Check device protection"); tap("Inspect protection")
     restoreFixture(exerciseEditReturn: true)
-    captureCreationModeAccount("restored")
+    let restoredQrFrames = captureCreationModeAccount("restored")
     tap("Check receive address"); tap("Scan address")
     allowCameraIfPrompted()
     wait("This address belongs to Account\u{00A0}0")
@@ -3542,19 +3300,19 @@ final class AppFlowUITests: XCTestCase {
     tap("Hide and return home"); waitForLockedHome()
     let receipt = try JSONSerialization.data(withJSONObject: [
       "schema": "seal.ios-create-mode-ui.v1", "syntheticCustodyOnly": true,
-      "productionCreateExercised": false, "wordCounts": pages,
+      "productionCreateExercised": true, "wordCounts": pages,
       "challengePositions": challenges,
+      "accountQrFrameCounts": [createdQrFrames, restartedQrFrames, restoredQrFrames],
       "cases": ["createModeReveal", "recoveryPreviousRoundTrip", "backupConfirmation", "protectedCommit", "accountQr",
         "processRestart", "protectedAccountQrAfterRestart", "removePublicFixture",
-        "restoreEditReturn", "restoreSamePublicAccount", "rotatedAddressOwnership"],
+        "restoreEditReturn", "restorePublicAccount", "rotatedAddressOwnership"],
     ], options: [.sortedKeys])
     let attachment = XCTAttachment(data: receipt, uniformTypeIdentifier: "public.json")
     attachment.name = "creation-mode-ui.json"; attachment.lifetime = .keepAlways; add(attachment)
   }
 
-  /// The UI adapter uses a public final vector so screenshots and XCTest
-  /// diagnostics cannot retain a random wallet. Production dice mixing is
-  /// covered by the focused direct-C native test.
+  /// The dice UI adapter uses a genuine generated draft for the backup and
+  /// challenge path. Screenshots contain only words shown by that flow.
   func testSuccessfulDiceCreationWithPublicUIAdapter() throws {
     XCTAssertNil(twoAppNamespace)
     XCTAssertFalse(multipleRecipient || independentBatch)
@@ -3578,7 +3336,7 @@ final class AppFlowUITests: XCTestCase {
           NSPredicate(format: "label == %@", "Recomputation base word \(position + 1)"))
           .firstMatch
         XCTAssertTrue(item.exists)
-        XCTAssertEqual(item.value as? String, position == 23 ? "art" : "abandon")
+        XCTAssertFalse((item.value as? String ?? "").isEmpty)
       }
       XCTAssertEqual(app.textFields.count, 0); XCTAssertEqual(app.textViews.count, 0)
       basePages.append(words.count)
@@ -3597,6 +3355,7 @@ final class AppFlowUITests: XCTestCase {
     tap("Mix and show wallet backup")
 
     var walletPages: [Int] = []
+    var diceWalletWords = [String](repeating: "", count: 24)
     for page in 0..<4 {
       wait("Write down your recovery words")
       reveal("Words \(page * 6 + 1)–\(page * 6 + 6) of 24")
@@ -3607,7 +3366,8 @@ final class AppFlowUITests: XCTestCase {
         let item = words.matching(NSPredicate(format: "label == %@", "Recovery word \(position + 1)"))
           .firstMatch
         XCTAssertTrue(item.exists)
-        XCTAssertEqual(item.value as? String, position == 23 ? "art" : "abandon")
+        diceWalletWords[position] = try XCTUnwrap(item.value as? String)
+        XCTAssertFalse(diceWalletWords[position].isEmpty)
       }
       walletPages.append(words.count)
       tap(page < 3 ? "Next words" : "I've written all 24 words")
@@ -3624,7 +3384,7 @@ final class AppFlowUITests: XCTestCase {
         return
       }
       challenges.append(position)
-      word(position == 24)
+      enterRecoveryWord(diceWalletWords[position - 1])
     }
     XCTAssertEqual(Set(challenges).count, 3)
     wait("Backup confirmed"); tap("Protect vault")
@@ -3649,27 +3409,29 @@ final class AppFlowUITests: XCTestCase {
 
     let receipt = try JSONSerialization.data(withJSONObject: [
       "schema": "seal.ios-dice-create-ui.v1", "syntheticCustodyOnly": true,
-      "publicFinalVector": true, "productionDiceMixExercised": false,
+      "publicFinalVector": false, "productionDiceMixExercised": false,
       "basePageCounts": basePages, "walletPageCounts": walletPages,
       "diceRollsBeforeMix": 50, "challengePositions": challenges,
       "accountQrFrames": frames, "setupOrigin": "created",
       "cases": ["diceSelector", "basePreviousRoundTrip", "fixedDiceControls", "undo",
-        "publicWalletBackup", "backupConfirmation", "protectedCommit", "createdSetupMetadata",
+        "generatedWalletBackup", "backupConfirmation", "protectedCommit", "createdSetupMetadata",
         "accountQr"],
     ], options: [.sortedKeys])
     let attachment = XCTAttachment(data: receipt, uniformTypeIdentifier: "public.json")
     attachment.name = "dice-creation-ui.json"; attachment.lifetime = .keepAlways; add(attachment)
   }
 
-  private func captureCreationModeAccount(_ stage: String) {
+  @discardableResult
+  private func captureCreationModeAccount(_ stage: String) -> Int {
     tap("Connect a wallet app")
     tap(renderedConditionalLabel(
       regular: "I understand this shares viewing access",
       compact: "Share viewing access"
     ))
     tap("Show account QR"); authenticate("Allow"); wait("Scan with your wallet app")
-    captureAccountQrFrames(attachmentPrefix: "creation-\(stage)-account")
+    let frames = captureAccountQrFrames(attachmentPrefix: "creation-\(stage)-account")
     tap("Hide account QR"); waitForLockedHome()
+    return frames
   }
 
   @discardableResult
@@ -3721,12 +3483,6 @@ final class AppFlowUITests: XCTestCase {
 
   private func restorePublicFixtureForPassphraseTest() {
     wait("Your own path.")
-    tap("Create a wallet")
-    for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] {
-      tap(label)
-    }
-    tap("Check device protection")
-    tap("Inspect protection")
     restoreFixture()
   }
 
@@ -3740,28 +3496,26 @@ final class AppFlowUITests: XCTestCase {
     captureDesign: Bool = false,
     exerciseEditReturn: Bool = false
   ) {
-    tap("Use a recovery phrase instead"); wait("Restore your vault")
+    tap("Restore a wallet")
+    wait("Restore your vault")
     if captureDesign { recordDesignScreen("haze-native-restore.png") }
-    for _ in 0..<23 { word(false) }; word(true)
+    for position in 0..<24 {
+      enterRecoveryWord(position == 23 ? "art" : "abandon")
+    }
     if exerciseEditReturn {
-      wait("Review your recovery words")
       tap("Recovery word 2")
       tap("Keep current word")
-      wait("Word 2 kept")
-      wait("Review your recovery words")
+      wait("All 24 words entered")
+      let unchanged = app.descendants(matching: .any)
+        .matching(NSPredicate(format: "label == %@", "Recovery word 2")).firstMatch
+      XCTAssertTrue(unchanged.exists)
+      XCTAssertEqual(unchanged.value as? String, "abandon")
     }
-    tap("Confirm recovery words")
-    for _ in 0..<3 {
-      let challenge = app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", "^Enter word [0-9]+$")).firstMatch
-      XCTAssertTrue(challenge.waitForExistence(timeout: 10)); word(challenge.label == "Enter word 24")
-    }
-    if captureDesign {
-      wait("Backup confirmed")
-      recordDesignScreen("haze-native-backup-confirmation.png")
-    }
-    tap("Protect vault"); waitForLockedHome()
+    tap("Restore wallet")
+    waitForLockedHome()
     if captureDesign { recordDesignScreen("haze-persisted-home.png") }
   }
+
   private func openRemoval() {
     tap("Remove wallet from this phone"); tap("Review removal on this phone")
     wait("This phone will stop signing for this wallet. Keep a recovery copy, or verify that your funds have moved to another wallet, before continuing.")
@@ -3773,10 +3527,11 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertFalse(element("Remove wallet").exists)
   }
 
-  private func word(_ last: Bool) {
-    tap("a")
-    if last { tap("r"); tap("t") }
-    tap(last ? "art" : "abandon")
+  private func enterRecoveryWord(_ word: String) {
+    let input = app.textFields["Recovery word input"]
+    XCTAssertTrue(input.waitForExistence(timeout: 10))
+    input.tap()
+    input.typeText(word + "\n")
   }
   private func authenticate(_ action: String, timeout: TimeInterval = 15) {
     let alert = app.alerts["Synthetic key access"]

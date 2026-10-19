@@ -40,11 +40,12 @@ internal class AndroidRecoverySession(
     val mode: Mode,
 ) : AutoCloseable {
     enum class Mode { CREATE, CREATE_DICE, RESTORE }
-    enum class Phase { DICE_BASE, DICE_ENTRY, ENTERING, REVEALING, CONFIRMING, COMMITTING, CLOSED }
+    enum class Phase { DICE_BASE, DICE_ENTRY, ENTERING, REVEALING, CONFIRMING, READY_TO_PROTECT, COMMITTING, CLOSED }
     enum class DiceFinish { READY, TOO_FEW, BIASED }
 
     val dictionary: List<String>
-    val deadline = now() + LIFETIME_MILLIS
+    var deadline = now() + LIFETIME_MILLIS
+        private set
     var phase = when (mode) {
         Mode.CREATE -> Phase.REVEALING
         Mode.CREATE_DICE -> Phase.DICE_BASE
@@ -166,11 +167,29 @@ internal class AndroidRecoverySession(
             (phase == Phase.CONFIRMING && answerCount == 3)) return
         if (letter !in 'a'..'z' || prefixLength >= prefix.size) return
         prefix[prefixLength++] = letter
+        refreshRestoreInactivity()
+    }
+
+    fun replacePrefix(value: CharSequence) {
+        requireInput()
+        if (value.length > prefix.size || value.any { it !in 'a'..'z' }) {
+            throw VaultFailure(VaultFailureCode.CORRUPT)
+        }
+        if (!canEnter && value.isNotEmpty()) throw VaultFailure(VaultFailureCode.CORRUPT)
+        val unchanged = value.length == prefixLength && value.indices.all { prefix[it] == value[it] }
+        if (unchanged) return
+        erasePrefix()
+        value.forEach { prefix[prefixLength++] = it }
+        refreshRestoreInactivity()
     }
 
     fun eraseLast() {
         requireInput()
-        if (prefixLength > 0) prefix[--prefixLength] = '\u0000'
+        var changed = false
+        if (prefixLength > 0) {
+            prefix[--prefixLength] = '\u0000'
+            changed = true
+        }
         else if (phase == Phase.ENTERING && editingPosition != null) {
             // The existing word remains intact until a replacement candidate is
             // selected. An empty-prefix delete must not shorten the phrase.
@@ -178,11 +197,14 @@ internal class AndroidRecoverySession(
             selectedCount--
             indices[selectedCount * 2] = 0
             indices[selectedCount * 2 + 1] = 0
+            changed = true
         } else if (phase == Phase.CONFIRMING && answerCount > 0) {
             answerCount--
             answers[answerCount * 2] = 0
             answers[answerCount * 2 + 1] = 0
+            changed = true
         }
+        if (changed) refreshRestoreInactivity()
     }
 
     fun candidates(): List<Int> {
@@ -214,6 +236,7 @@ internal class AndroidRecoverySession(
         }
         target[offset] = (index ushr 8).toByte()
         target[offset + 1] = index.toByte()
+        refreshRestoreInactivity()
         erasePrefix()
     }
 
@@ -239,14 +262,19 @@ internal class AndroidRecoverySession(
         }
     }
 
+    val readyForConfirmation: Boolean
+        get() = phase == Phase.ENTERING && selectedCount == 24 &&
+            editingPosition == null && prefixLength == 0
+
     fun beginEdit(position: Int) {
         requireLive()
         if (position !in 0 until 24) throw VaultFailure(VaultFailureCode.CORRUPT)
-        if (mode != Mode.RESTORE || phase != Phase.ENTERING || selectedCount != 24) {
+        if (mode != Mode.RESTORE || phase != Phase.ENTERING || position >= selectedCount) {
             throw VaultFailure(VaultFailureCode.CANCELLED)
         }
         erasePrefix()
         editingPosition = position
+        refreshRestoreInactivity()
     }
 
     fun cancelEdit() {
@@ -256,15 +284,25 @@ internal class AndroidRecoverySession(
         }
         erasePrefix()
         editingPosition = null
+        refreshRestoreInactivity()
     }
 
     fun beginConfirmation() {
         requireLive()
         if (phase == Phase.ENTERING) {
-            if (selectedCount != 24 || editingPosition != null) throw VaultFailure(VaultFailureCode.CORRUPT)
+            if (!readyForConfirmation) throw VaultFailure(VaultFailureCode.CORRUPT)
             // On invalid checksum Rust creates no draft. Keep the entered words
             // available for correction until the user cancels or times out.
             takeDraft { native.restore(indices) }
+            deadline = now() + LIFETIME_MILLIS
+            indices.fill(0)
+            answers.fill(0)
+            selectedCount = 0
+            answerCount = 0
+            editingPosition = null
+            erasePrefix()
+            phase = Phase.READY_TO_PROTECT
+            return
         } else if (phase != Phase.REVEALING) throw VaultFailure(VaultFailureCode.CANCELLED)
         val current = token ?: throw VaultFailure(VaultFailureCode.NATIVE)
         try {
@@ -306,15 +344,21 @@ internal class AndroidRecoverySession(
     }
 
     fun commit(
-        accept: (ByteArray, ByteArray) -> Boolean,
+        acceptConfirmed: (ByteArray, ByteArray) -> Boolean,
+        acceptRestored: (ByteArray) -> Boolean,
     ): Boolean {
         requireLive()
-        if (phase != Phase.CONFIRMING || answerCount != 3) throw VaultFailure(VaultFailureCode.CORRUPT)
+        val restored = phase == Phase.READY_TO_PROTECT
+        if (!restored && (phase != Phase.CONFIRMING || answerCount != 3)) {
+            throw VaultFailure(VaultFailureCode.CORRUPT)
+        }
         val current = token ?: throw VaultFailure(VaultFailureCode.NATIVE)
         phase = Phase.COMMITTING
         // The coordinator synchronously copies these buffers on acceptance.
         // A rejected admission leaves exact draft cleanup with this owner.
-        val accepted = try { accept(current, answers) }
+        val accepted = try {
+            if (restored) acceptRestored(current) else acceptConfirmed(current, answers)
+        }
             catch (failure: Exception) { close(); throw failure }
         if (accepted) {
             token?.fill(0)
@@ -348,6 +392,15 @@ internal class AndroidRecoverySession(
     private fun requireInput() {
         requireLive()
         if (phase != Phase.ENTERING && phase != Phase.CONFIRMING) throw VaultFailure(VaultFailureCode.CANCELLED)
+    }
+
+    private val canEnter: Boolean
+        get() = if (phase == Phase.ENTERING) {
+            editingPosition != null || selectedCount < 24
+        } else answerCount < 3
+
+    private fun refreshRestoreInactivity() {
+        if (mode == Mode.RESTORE && phase == Phase.ENTERING) deadline = now() + LIFETIME_MILLIS
     }
 
     private fun readWords() {

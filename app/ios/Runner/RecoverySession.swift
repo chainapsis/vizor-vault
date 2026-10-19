@@ -99,21 +99,20 @@ private final class IOSRecoveryBytes {
 /// public dictionary entry at a time; there is no complete-phrase getter.
 final class IOSRecoverySession {
   enum Mode { case create, createDice, restore }
-  enum Phase { case diceBase, diceEntry, entering, revealing, confirming, committing, closed }
+  enum Phase { case diceBase, diceEntry, entering, revealing, confirming, readyToProtect, committing, closed }
   enum DiceFinish { case ready, tooFew, biased }
 
   static let minimumDiceRolls = 50
   static let maximumDiceRolls = 256
 
   let dictionary: [String]
-  let deadline: TimeInterval
+  private(set) var deadline: TimeInterval
   private(set) var phase: Phase
   private(set) var selectedCount = 0
   private(set) var answerCount = 0
   private(set) var prefixLength = 0
   private(set) var editingPosition: Int?
   private(set) var lastEditedPosition: Int?
-  private(set) var reviewingWords = false
   private(set) var diceCount = 0
   private(set) var diceRestartRequired = false
 
@@ -162,6 +161,20 @@ final class IOSRecoverySession {
   func requireLive() throws {
     guard phase != .closed else { throw IOSVaultFailure.cancelled }
     if now() >= deadline { throw close().failure ?? IOSVaultFailure.expired }
+  }
+
+  func replacePrefix(_ value: String) throws {
+    try requireInput()
+    let bytes = Array(value.utf8)
+    guard bytes.count <= prefix.count, bytes.allSatisfy({ (97...122).contains($0) }) else {
+      throw IOSVaultFailure.corrupt
+    }
+    let unchanged = bytes.count == prefixLength && bytes.indices.allSatisfy { prefix[$0] == bytes[$0] }
+    if unchanged { return }
+    guard canEnter || bytes.isEmpty else { throw IOSVaultFailure.corrupt }
+    prefix.erase(); prefixLength = 0
+    for byte in bytes { prefix[prefixLength] = byte; prefixLength += 1 }
+    refreshRestoreInactivity()
   }
 
   func finishDiceBasePreview() throws {
@@ -221,19 +234,25 @@ final class IOSRecoverySession {
     guard canEnter, (97...122).contains(letter), prefixLength < prefix.count else { return }
     prefix[prefixLength] = letter
     prefixLength += 1
+    refreshRestoreInactivity()
   }
 
   func eraseLast() throws {
     try requireInput()
+    var changed = false
     if prefixLength > 0 {
       prefixLength -= 1; prefix[prefixLength] = 0
+      changed = true
     } else if phase == .entering, editingPosition != nil {
       return
-    } else if phase == .entering, selectedCount > 0, !reviewingWords {
+    } else if phase == .entering, selectedCount > 0 {
       selectedCount -= 1; indices.setIndex(0, at: selectedCount); lastEditedPosition = nil
+      changed = true
     } else if phase == .confirming, answerCount > 0 {
       answerCount -= 1; answers.setIndex(0, at: answerCount)
+      changed = true
     }
+    if changed { refreshRestoreInactivity() }
   }
 
   func candidates() throws -> [Int] {
@@ -259,18 +278,17 @@ final class IOSRecoverySession {
         indices.setIndex(index, at: position)
         editingPosition = nil
         lastEditedPosition = position
-        reviewingWords = true
       } else {
         guard selectedCount < 24 else { throw IOSVaultFailure.corrupt }
         indices.setIndex(index, at: selectedCount); selectedCount += 1
         lastEditedPosition = nil
-        reviewingWords = selectedCount == 24
       }
     } else {
       guard answerCount < 3 else { throw IOSVaultFailure.corrupt }
       answers.setIndex(index, at: answerCount); answerCount += 1
     }
     erasePrefix()
+    refreshRestoreInactivity()
   }
 
   func wordIndex(at position: Int) throws -> Int? {
@@ -281,7 +299,7 @@ final class IOSRecoverySession {
   }
 
   var readyForConfirmation: Bool {
-    phase == .entering && reviewingWords && selectedCount == 24 &&
+    phase == .entering && selectedCount == 24 &&
       editingPosition == nil && prefixLength == 0
   }
 
@@ -300,14 +318,14 @@ final class IOSRecoverySession {
   func beginEditing(at position: Int) throws {
     try requireLive()
     guard phase == .entering else { throw IOSVaultFailure.cancelled }
-    guard token == nil, reviewingWords, (0..<selectedCount).contains(position) else {
+    guard token == nil, (0..<selectedCount).contains(position) else {
       throw IOSVaultFailure.corrupt
     }
-    reviewingWords = false
     editingPosition = position
     lastEditedPosition = nil
     answers.erase(); positions.erase(); answerCount = 0; hasChallenge = false
     erasePrefix()
+    refreshRestoreInactivity()
   }
 
   func keepCurrentWord() throws {
@@ -316,7 +334,7 @@ final class IOSRecoverySession {
     erasePrefix()
     editingPosition = nil
     lastEditedPosition = nil
-    reviewingWords = true
+    refreshRestoreInactivity()
   }
 
   func drawPrefix(_ draw: (UnsafeBufferPointer<UInt8>) -> Void) throws {
@@ -330,6 +348,12 @@ final class IOSRecoverySession {
       guard readyForConfirmation else { throw IOSVaultFailure.corrupt }
       // Invalid checksum leaves no draft; the input remains editable.
       try indices.borrow { try takeDraft(native.restore($0)) }
+      deadline = now() + 300
+      indices.erase(); answers.erase(); erasePrefix()
+      selectedCount = 0; answerCount = 0
+      editingPosition = nil; lastEditedPosition = nil
+      phase = .readyToProtect
+      return
     } else if phase != .revealing { throw IOSVaultFailure.cancelled }
     guard let token else { throw IOSVaultFailure.native }
     do {
@@ -343,7 +367,7 @@ final class IOSRecoverySession {
       try requireLive()
       indices.erase(); answers.erase(); erasePrefix()
       selectedCount = 0; answerCount = 0
-      editingPosition = nil; lastEditedPosition = nil; reviewingWords = false
+      editingPosition = nil; lastEditedPosition = nil
       phase = .confirming
     } catch { let cleanup = close(); throw cleanup.failure ?? error }
   }
@@ -364,11 +388,15 @@ final class IOSRecoverySession {
 
   /// Acceptance synchronously copies the answers inside the native coordinator.
   /// Rejected admission cannot cancel a different signing/export operation.
-  func commit(_ accept: (SealNativeToken, UnsafeRawBufferPointer) -> Bool) throws -> Bool {
+  func commit(confirmed: (SealNativeToken, UnsafeRawBufferPointer) -> Bool,
+              restored: (SealNativeToken) -> Bool) throws -> Bool {
     try requireLive()
-    guard phase == .confirming, answerCount == 3, let token else { throw IOSVaultFailure.corrupt }
+    let isRestore = phase == .readyToProtect
+    guard (isRestore || (phase == .confirming && answerCount == 3)), let token else {
+      throw IOSVaultFailure.corrupt
+    }
     phase = .committing
-    let accepted = answers.borrow { accept(token, $0) }
+    let accepted = isRestore ? restored(token) : answers.borrow { confirmed(token, $0) }
     if accepted { self.token = nil; eraseBuffers() }
     else if let failure = close().failure { throw failure }
     return accepted
@@ -391,7 +419,7 @@ final class IOSRecoverySession {
   }
 
   private var canEnter: Bool {
-    phase == .entering ? editingPosition != nil || (!reviewingWords && selectedCount < 24) : answerCount < 3
+    phase == .entering ? editingPosition != nil || selectedCount < 24 : answerCount < 3
   }
   private func requireDiceEntry() throws {
     try requireLive()
@@ -401,12 +429,15 @@ final class IOSRecoverySession {
     try requireLive()
     guard phase == .entering || phase == .confirming else { throw IOSVaultFailure.cancelled }
   }
+  private func refreshRestoreInactivity() {
+    if phase == .entering { deadline = now() + 300 }
+  }
   private func erasePrefix() { prefix.erase(); prefixLength = 0 }
   private func eraseBuffers() {
     indices.erase(); answers.erase(); prefix.erase(); positions.erase()
     selectedCount = 0; answerCount = 0; prefixLength = 0
     diceCount = 0; diceRestartRequired = false
-    editingPosition = nil; lastEditedPosition = nil; reviewingWords = false
+    editingPosition = nil; lastEditedPosition = nil
     hasChallenge = false
   }
   private func takeDraft(_ result: SealNativeLeaseResult) throws {

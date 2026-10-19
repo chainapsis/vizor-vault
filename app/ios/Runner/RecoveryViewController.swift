@@ -23,8 +23,9 @@ final class IOSRecoveryAdmission {
   }
 }
 
-/// Native secret UI. No UITextInput, IME, clipboard, state restoration or
-/// complete-phrase String is used. Screen capture prevention is not promised.
+/// Native secret UI. Word input stays in this controller and is never sent to
+/// Flutter. State restoration, correction, smart punctuation and third-party
+/// keyboards are disabled. Screen capture prevention is not promised.
 final class IOSRecoveryViewController: UIViewController {
   enum CaptureState { case safe, captured, unknown }
   private let mode: IOSRecoverySession.Mode
@@ -49,16 +50,19 @@ final class IOSRecoveryViewController: UIViewController {
   private let scroll = UIScrollView()
   private let column = UIStackView()
   private var inputTitle: UILabel?
-  private var prefixView: IOSRecoveryPrefixView?
+  private var prefixInput: UITextField?
+  private var updatingPrefixInput = false
   private var matches: UIStackView?
   private var selectedWords: UIStackView?
   private var primary: UIButton?
+  private var keepCurrent: UIButton?
   private var closeControl: UIButton?
   private var diceCountLabel: UILabel?
   private var diceMessageLabel: UILabel?
   private var diceFaceControls: [UIButton] = []
   private var diceUndoControl: UIButton?
   private var diceFinishControl: UIButton?
+  private var keyboardTopInView: CGFloat?
 
   #if DEBUG
   private var testCapture: (() -> CaptureState)?
@@ -72,6 +76,21 @@ final class IOSRecoveryViewController: UIViewController {
   }
   func testCaptureChanged() { captureChanged() }
   var testShieldVisible: Bool { !shield.isHidden }
+  func testApplyKeyboardFrame(_ frame: CGRect) {
+    view.layoutIfNeeded()
+    applyKeyboardFrame(frame, duration: 0, options: [])
+    view.layoutIfNeeded()
+    keepRecoveryControlVisible(animated: false)
+    view.layoutIfNeeded()
+  }
+  var testRecoveryInputFrame: CGRect? {
+    prefixInput.map { $0.convert($0.bounds, to: view) }
+  }
+  var testRestoreActionFrame: CGRect? {
+    primary.map { $0.convert($0.bounds, to: view) }
+  }
+  var testKeyboardTop: CGFloat? { keyboardTopInView }
+  var testRecoveryInputIsFirstResponder: Bool { prefixInput?.isFirstResponder == true }
   #endif
 
   init(mode: IOSRecoverySession.Mode, native: IOSRecoveryNative, committer: IOSRecoveryCommitter,
@@ -127,6 +146,14 @@ final class IOSRecoveryViewController: UIViewController {
         self?.finish(.failure(.cancelled))
       })
     }
+    observers.append(NotificationCenter.default.addObserver(forName: UIResponder.keyboardWillChangeFrameNotification,
+      object: nil, queue: .main) { [weak self] notification in
+        self?.keyboardFrameChanged(notification)
+      })
+    observers.append(NotificationCenter.default.addObserver(forName: UIResponder.keyboardWillHideNotification,
+      object: nil, queue: .main) { [weak self] notification in
+        self?.keyboardFrameChanged(notification, hiding: true)
+      })
     if #available(iOS 17.0, *) {
       registerForTraitChanges([UITraitSceneCaptureState.self]) { (owner: IOSRecoveryViewController, _: UITraitCollection) in
         owner.captureChanged()
@@ -240,6 +267,12 @@ final class IOSRecoveryViewController: UIViewController {
       }
       addText("Do not photograph or share this screen.", size: 14)
     case .entering, .confirming: focusTarget = try renderInput(session)
+    case .readyToProtect:
+      // The single Restore wallet action consumes this transient phase
+      // synchronously. If rendering reaches it, fail closed instead of
+      // exposing a second confirmation page.
+      focusTarget = nil
+      finish(.failure(.native))
     case .committing:
       focusTarget = addText("Protecting vault", size: 28, weight: "SemiBold")
       addText("Keep this app open while your recovery words are protected on this device.")
@@ -348,7 +381,6 @@ final class IOSRecoveryViewController: UIViewController {
 
   private func renderInput(_ session: IOSRecoverySession) throws -> UIView {
     let restoring = session.phase == .entering
-    if restoring, session.reviewingWords { return try renderRestoreReview(session) }
     if !restoring, session.answerCount == 3 {
       let heading = addText("Backup confirmed", size: 28, weight: "SemiBold")
       addText("Protect your vault on this device to finish setup. Keep your written backup somewhere safe.")
@@ -366,80 +398,89 @@ final class IOSRecoveryViewController: UIViewController {
     selectedWords = stack()
     if restoring { column.addArrangedSubview(selectedWords!) }
     inputTitle = addText("", size: 16, weight: "SemiBold")
-    let prefix = IOSRecoveryPrefixView(session)
-    prefixView = prefix
-    column.addArrangedSubview(prefix)
+    let input = IOSRecoveryTextField()
+    input.borderStyle = .roundedRect
+    input.placeholder = "Type the next recovery word"
+    input.keyboardType = .asciiCapable
+    input.autocapitalizationType = .none
+    input.autocorrectionType = .no
+    input.spellCheckingType = .no
+    input.smartQuotesType = .no
+    input.smartDashesType = .no
+    input.smartInsertDeleteType = .no
+    input.textContentType = nil
+    input.restorationIdentifier = nil
+    input.accessibilityLabel = "Recovery word input"
+    input.returnKeyType = .next
+    input.submitWord = { [weak self] in self?.acceptTypedWord() }
+    input.addTarget(self, action: #selector(prefixChanged(_:)), for: .editingChanged)
+    prefixInput = input
+    column.addArrangedSubview(input)
     matches = stack()
     column.addArrangedSubview(matches!)
-    for letters in ["abcdef", "ghijkl", "mnopqr", "stuvwx", "yz"] {
-      let row = stack(); row.axis = .horizontal; row.distribution = .fillEqually; row.spacing = 0
-      for letter in letters.utf8 {
-        row.addArrangedSubview(button(IOSRecoveryStyle.alphabet[Int(letter - 97)], filled: false) {
-          self.mutate { try session.type(letter); try self.refreshInput() }
-        })
-      }
-      column.addArrangedSubview(row)
-    }
-    addButton("Delete", filled: false) { self.mutate { try session.eraseLast(); try self.refreshInput() } }
-    if restoring, session.editingPosition != nil {
-      addButton("Keep current word", filled: false) {
+    if restoring {
+      keepCurrent = addButton("Keep current word", filled: false) {
         self.mutate {
           let position = session.editingPosition
           try session.keepCurrentWord()
-          try self.render(postFocus: false)
-          self.scroll.setContentOffset(.zero, animated: false)
-          if let position, let target = self.inputTitle {
-            target.text = "Word \(position + 1) kept. Review all 24 words."
-            target.accessibilityLabel = "Word \(position + 1) kept"
-            self.postReviewFocus(target)
+          self.updatingPrefixInput = true
+          self.prefixInput?.text = ""
+          self.updatingPrefixInput = false
+          try self.refreshInput(postFocus: false)
+          if let position { UIAccessibility.post(notification: .announcement, argument: "Word \(position + 1) kept") }
+        }
+      }
+      keepCurrent?.isHidden = session.editingPosition == nil
+    }
+    if restoring {
+      primary = addButton("Restore wallet", filled: true) {
+        self.mutate {
+          do {
+            try session.beginConfirmation()
+            try self.submitRecovery()
+          } catch IOSVaultFailure.corrupt where session.phase == .entering {
+            self.inputTitle?.text = "These words are not a valid recovery phrase. Check all 24 words and their order."
+            UIAccessibility.post(notification: .announcement, argument: self.inputTitle?.text)
           }
         }
       }
-    } else if !restoring {
+    } else {
       primary = addButton("Protect vault", filled: true) {
         self.mutate { try self.submitRecovery() }
       }
       addShowWordsAgain(session)
     }
     try refreshInput()
+    input.becomeFirstResponder()
     return heading
   }
 
-  private func renderRestoreReview(_ session: IOSRecoverySession) throws -> UIView {
-    let heading = addText("Review your recovery words", size: 28, weight: "SemiBold")
-    addText("Check all 24 numbered words and their order. Select a word to replace only that position.")
-    inputTitle = addText(session.lastEditedPosition.map {
-      "Word \($0 + 1) replaced. Review all 24 words."
-    } ?? "All 24 words entered. Review them before continuing.", size: 16, weight: "SemiBold")
-    selectedWords = stack()
-    column.addArrangedSubview(selectedWords!)
-    for position in 0..<session.selectedCount {
-      selectedWords?.addArrangedSubview(IOSRecoveryWordView(session, position) {
-        self.mutate {
-          try session.beginEditing(at: position)
-          try self.render(postFocus: false)
-          self.scroll.setContentOffset(.zero, animated: false)
-          UIAccessibility.post(notification: .layoutChanged, argument: self.prefixView)
-          UIAccessibility.post(notification: .announcement, argument: "Replacing word \(position + 1)")
-        }
-      })
+  @objc private func prefixChanged(_ sender: UITextField) {
+    guard !updatingPrefixInput else { return }
+    mutate {
+      try session?.replacePrefix(sender.text ?? "")
+      try refreshInput()
     }
-    primary = addButton("Confirm recovery words", filled: true) {
-      self.mutate {
-        do {
-          try session.beginConfirmation()
-          try self.render()
-          self.scroll.setContentOffset(.zero, animated: false)
-        } catch IOSVaultFailure.corrupt where session.phase == .entering {
-          let guidance = "Check all 24 words and their order. Select a numbered word to replace it."
-          self.inputTitle?.text = guidance
-          UIAccessibility.post(notification: .announcement, argument: guidance)
-        }
-      }
-    }
-    primary?.isEnabled = session.readyForConfirmation
-    return heading
   }
+
+  private func acceptTypedWord() {
+    mutate {
+      guard let session, let word = prefixInput?.text,
+            let index = session.dictionary.firstIndex(of: word),
+            try session.candidates().contains(index)
+      else {
+        inputTitle?.text = "Enter a valid BIP39 English word."
+        UIAccessibility.post(notification: .announcement, argument: inputTitle?.text)
+        return
+      }
+      try session.select(index)
+      updatingPrefixInput = true
+      prefixInput?.text = ""
+      updatingPrefixInput = false
+      try refreshInput()
+    }
+  }
+
   private func submitRecovery() throws {
     try submission?.submit { self.finish($0) }
     if !closed { try render() }
@@ -453,26 +494,20 @@ final class IOSRecoveryViewController: UIViewController {
   private func refreshInput(postFocus: Bool = true) throws {
     guard let session, !closed else { return }
     let restoring = session.phase == .entering
-    if restoring, session.reviewingWords {
-      try render(postFocus: postFocus)
-      scroll.setContentOffset(.zero, animated: false)
-      return
-    }
     if !restoring, session.answerCount == 3 {
       try render(postFocus: postFocus); scroll.setContentOffset(.zero, animated: false); return
     }
     if restoring {
       if let position = session.editingPosition {
         inputTitle?.text = "Replace word \(position + 1) of 24"
+      } else if session.selectedCount == 24 {
+        inputTitle?.text = "All 24 words entered"
       } else {
         inputTitle?.text = "Enter word \(session.selectedCount + 1) of 24"
       }
     } else {
       inputTitle?.text = try session.confirmationPosition().map { "Enter word \($0 + 1)" } ?? "Three words entered"
     }
-    prefixView?.invalidateIntrinsicContentSize()
-    prefixView?.setNeedsDisplay()
-    prefixView?.refreshAccessibility()
     clear(matches); clear(selectedWords)
     for index in try session.candidates() {
       matches?.addArrangedSubview(button(session.dictionary[index], filled: false) {
@@ -480,6 +515,9 @@ final class IOSRecoveryViewController: UIViewController {
           let replaced = session.editingPosition
           let acceptedPosition = try session.inputPosition() ?? 0
           try session.select(index)
+          self.updatingPrefixInput = true
+          self.prefixInput?.text = ""
+          self.updatingPrefixInput = false
           try self.refreshInput(postFocus: replaced == nil)
           if let replaced, let target = self.inputTitle {
             target.accessibilityLabel = "Word \(replaced + 1) replaced"
@@ -492,13 +530,70 @@ final class IOSRecoveryViewController: UIViewController {
       })
     }
     if restoring {
-      let positions = session.editingPosition.map { [$0] }
-        ?? Array(max(0, session.selectedCount - 3)..<session.selectedCount)
-      for position in positions {
-        selectedWords?.addArrangedSubview(IOSRecoveryWordView(session, position))
+      for position in 0..<session.selectedCount {
+        selectedWords?.addArrangedSubview(IOSRecoveryWordView(session, position) {
+          self.mutate {
+            try session.beginEditing(at: position)
+            self.updatingPrefixInput = true
+            self.prefixInput?.text = ""
+            self.updatingPrefixInput = false
+            try self.refreshInput(postFocus: false)
+            self.prefixInput?.becomeFirstResponder()
+          }
+        })
       }
     }
-    primary?.isEnabled = !restoring && session.answerCount == 3
+    prefixInput?.isEnabled = restoring
+      ? session.editingPosition != nil || session.selectedCount < 24
+      : session.answerCount < 3
+    primary?.isEnabled = restoring ? session.readyForConfirmation : session.answerCount == 3
+    keepCurrent?.isHidden = !restoring || session.editingPosition == nil
+    if restoring && session.selectedCount == 24 && session.editingPosition == nil {
+      prefixInput?.resignFirstResponder()
+    }
+    keepRecoveryControlVisible(animated: false)
+  }
+
+  private func keyboardFrameChanged(_ notification: Notification, hiding: Bool = false) {
+    let userInfo = notification.userInfo ?? [:]
+    let frame = hiding ? nil : (userInfo[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue
+    let duration = (userInfo[UIResponder.keyboardAnimationDurationUserInfoKey] as? NSNumber)?.doubleValue ?? 0
+    let curve = (userInfo[UIResponder.keyboardAnimationCurveUserInfoKey] as? NSNumber)?.uintValue ?? 0
+    applyKeyboardFrame(frame, duration: duration,
+      options: UIView.AnimationOptions(rawValue: curve << 16))
+  }
+
+  private func applyKeyboardFrame(_ frame: CGRect?, duration: TimeInterval,
+                                  options: UIView.AnimationOptions) {
+    guard !closed else { return }
+    view.layoutIfNeeded()
+    let keyboard = frame.map { view.convert($0, from: nil) }
+    let overlap = keyboard.map { max(0, scroll.frame.maxY - $0.minY) } ?? 0
+    keyboardTopInView = overlap > 0 ? keyboard?.minY : nil
+    let updates = {
+      self.scroll.contentInset.bottom = overlap
+      self.scroll.verticalScrollIndicatorInsets.bottom = overlap
+      self.keepRecoveryControlVisible(animated: false)
+      self.view.layoutIfNeeded()
+    }
+    if duration > 0 {
+      UIView.animate(withDuration: duration, delay: 0, options: options, animations: updates)
+    } else {
+      updates()
+    }
+  }
+
+  private func keepRecoveryControlVisible(animated: Bool) {
+    guard !closed else { return }
+    let target: UIView?
+    if prefixInput?.isEnabled == true { target = prefixInput }
+    else if primary?.isEnabled == true { target = primary }
+    else { target = prefixInput ?? primary }
+    guard let target else { return }
+    view.layoutIfNeeded()
+    var rect = target.convert(target.bounds, to: scroll)
+    rect = rect.insetBy(dx: 0, dy: -16)
+    scroll.scrollRectToVisible(rect, animated: animated)
   }
 
   private func finish(_ result: Result<Void, IOSVaultFailure>) {
@@ -571,9 +666,17 @@ final class IOSRecoveryViewController: UIViewController {
     }
   }
   private func clearColumn() {
+    updatingPrefixInput = true
+    prefixInput?.text = ""
+    prefixInput?.resignFirstResponder()
+    prefixInput = nil
+    keyboardTopInView = nil
+    scroll.contentInset.bottom = 0
+    scroll.verticalScrollIndicatorInsets.bottom = 0
+    updatingPrefixInput = false
     closeControl?.removeFromSuperview(); closeControl = nil
     scroll.accessibilityElements = nil
-    clear(column); inputTitle = nil; prefixView = nil; matches = nil; selectedWords = nil; primary = nil
+    clear(column); inputTitle = nil; matches = nil; selectedWords = nil; primary = nil; keepCurrent = nil
     diceCountLabel = nil; diceMessageLabel = nil; diceFaceControls.removeAll()
     diceUndoControl = nil; diceFinishControl = nil
   }
@@ -626,8 +729,34 @@ final class IOSRecoveryViewController: UIViewController {
   }
 }
 
+private final class IOSRecoveryTextField: UITextField, UITextFieldDelegate {
+  var submitWord: (() -> Void)?
+  override init(frame: CGRect) {
+    super.init(frame: frame)
+    delegate = self
+  }
+  required init?(coder: NSCoder) { nil }
+  func textField(_ textField: UITextField, shouldChangeCharactersIn range: NSRange,
+                 replacementString string: String) -> Bool {
+    if string == " " || string == "\n" { submitWord?(); return false }
+    guard let value = textField.text, let target = Range(range, in: value) else { return false }
+    let updated = value.replacingCharacters(in: target, with: string)
+    if updated.last == " " {
+      let word = String(updated.dropLast())
+      guard !word.isEmpty, word.utf8.count <= 8,
+            word.utf8.allSatisfy({ (97...122).contains($0) }) else { return false }
+      textField.text = word
+      textField.sendActions(for: .editingChanged)
+      submitWord?()
+      return false
+    }
+    return updated.utf8.count <= 8 && updated.utf8.allSatisfy { (97...122).contains($0) }
+  }
+  func textFieldShouldReturn(_ textField: UITextField) -> Bool { submitWord?(); return false }
+  override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool { false }
+}
+
 enum IOSRecoveryStyle {
-  static let alphabet = Array("abcdefghijklmnopqrstuvwxyz").map(String.init)
   static func role(_ light: UInt32, _ dark: UInt32) -> UIColor {
     UIColor { traits in let rgb = traits.userInterfaceStyle == .dark ? dark : light
       return UIColor(red: CGFloat(rgb >> 16 & 255) / 255, green: CGFloat(rgb >> 8 & 255) / 255,
@@ -708,22 +837,6 @@ final class IOSRecoveryButton: UIButton {
 }
 
 enum IOSRecoveryWordLayout {
-  static func prefix(_ bytes: UnsafeBufferPointer<UInt8>, font: UIFont, width: CGFloat,
-                     drawing: Bool) -> CGFloat {
-    guard width > 0 else { return ceil(font.lineHeight) + 32 }
-    let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: IOSRecoveryStyle.heading]
-    var x: CGFloat = 16
-    var y: CGFloat = 16
-    for byte in bytes {
-      let letter = IOSRecoveryStyle.alphabet[Int(byte - 97)]
-      let letterWidth = letter.size(withAttributes: attributes).width
-      if x > 16 && x + letterWidth > width - 16 { x = 16; y += font.lineHeight }
-      if drawing { letter.draw(at: CGPoint(x: x, y: y), withAttributes: attributes) }
-      x += letterWidth
-    }
-    return ceil(y + font.lineHeight) + 16
-  }
-
   static func origin(_ font: UIFont) -> CGFloat {
     16 + max(48, ("24" as NSString).size(withAttributes: [.font: font]).width + 16)
   }
@@ -800,49 +913,4 @@ private final class IOSRecoveryWordView: UIControl {
     let font = IOSRecoveryStyle.font(18, "Medium")
     IOSRecoveryWordLayout.draw(session.dictionary[index], position: position, font: font, bounds: bounds)
   }
-}
-
-private final class IOSRecoveryPrefixView: UIView {
-  private let session: IOSRecoverySession
-  private var measuredWidth: CGFloat = 0
-  init(_ session: IOSRecoverySession) {
-    self.session = session; super.init(frame: .zero)
-    backgroundColor = IOSRecoveryStyle.base; layer.cornerRadius = 12
-    isAccessibilityElement = true
-    refreshAccessibility()
-  }
-  required init?(coder: NSCoder) { nil }
-  override var intrinsicContentSize: CGSize {
-    CGSize(width: UIView.noIntrinsicMetric, height: contentHeight(drawing: false))
-  }
-  override func layoutSubviews() {
-    super.layoutSubviews()
-    if abs(measuredWidth - bounds.width) > 0.5 {
-      measuredWidth = bounds.width; invalidateIntrinsicContentSize(); setNeedsDisplay()
-    }
-  }
-  override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
-    super.traitCollectionDidChange(previousTraitCollection)
-    invalidateIntrinsicContentSize(); setNeedsDisplay()
-  }
-  private func contentHeight(drawing: Bool) -> CGFloat {
-    let font = IOSRecoveryStyle.font(20, "Medium")
-    var height = ceil(font.lineHeight) + 32
-    try? session.drawPrefix { bytes in
-      height = IOSRecoveryWordLayout.prefix(bytes, font: font, width: bounds.width, drawing: drawing)
-    }
-    return height
-  }
-  func refreshAccessibility() {
-    let position: Int?
-    do { position = try session.inputPosition() } catch { position = nil }
-    accessibilityLabel = position.map { "Recovery word input, word \($0 + 1) of 24" }
-      ?? "Recovery word input"
-    let value = (try? session.prefixText()) ?? ""
-    accessibilityValue = value.isEmpty ? "No letters entered" : "Prefix \(value)"
-    accessibilityHint = session.editingPosition == nil
-      ? "Use the alphabet and candidate controls to enter this word."
-      : "Use the alphabet and candidate controls to replace only this word."
-  }
-  override func draw(_ rect: CGRect) { _ = contentHeight(drawing: true) }
 }

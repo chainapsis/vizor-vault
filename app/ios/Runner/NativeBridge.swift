@@ -74,7 +74,6 @@ final class NativeBridge {
   private let rustAdmission: IOSRustAdmission
   let vault: IOSVaultCoordinator
   private let retirements: IOSVaultRetirementRegistry
-  private let adoptions = IOSVaultAdoptionRegistry()
   private var storageGate: IOSVaultStorageGate { vault.storageGate }
   private lazy var genericWork = IOSGenericNativeWork(gate: storageGate)
   private lazy var cameraPermission = IOSCameraPermissionOwner(gate: storageGate)
@@ -258,7 +257,7 @@ final class NativeBridge {
   static let accountDisplayClosed = Notification.Name("com.chainapsis.seal.accountDisplayClosed")
   static let accountDisplayRevoked = Notification.Name("com.chainapsis.seal.accountDisplayRevoked")
   private var custodyUnavailable: Bool {
-    vault.isBusy || vault.hasCleanupFault || storageGate.removalPending || adoptions.hasOwner || cameraPermission.isPending ||
+    vault.isBusy || vault.hasCleanupFault || storageGate.removalPending || cameraPermission.isPending ||
       recoveryAdmission.unavailable || phraseAdmission.unavailable || passphraseAdmission.unavailable || hasAccountReveal ||
       reviewScans.hasOwner || reviewScans.hasCleanupFault || sharedSpends.hasOwner || sharedSpends.hasCleanupFault || signingRounds.hasOwner || signingRounds.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault
   }
@@ -754,7 +753,6 @@ final class NativeBridge {
     else { IOSAppE2E.recordPresentationBackgroundIfPending() }
     #endif
     retirements.interrupt()
-    adoptions.interrupt()
     cameraPermission.interrupt()
     NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
     let externalOwner = phraseAdmission.unavailable || passphraseAdmission.unavailable || reviewScans.hasOwner || reviewScans.hasCleanupFault || sharedSpends.hasOwner || sharedSpends.hasCleanupFault || signingRounds.hasOwner || signingRounds.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || cameraAdmissions.hasOwner
@@ -803,7 +801,6 @@ final class NativeBridge {
     if qrRevoked { IOSAppE2E.recordPresentationSnapshot(action: "inactive") }
     #endif
     retirements.interrupt()
-    adoptions.interrupt()
     NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
     let externalOwner = phraseAdmission.unavailable || passphraseAdmission.unavailable || reviewScans.hasOwner || reviewScans.hasCleanupFault || sharedSpends.hasOwner || sharedSpends.hasCleanupFault || signingRounds.hasOwner || signingRounds.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || cameraAdmissions.hasOwner
     revokeAccountDisplay(cancelPending: false)
@@ -1023,7 +1020,7 @@ final class NativeBridge {
         result(Self.sharedSpendError(id: id, code: "storage")); return
       }
       let resuming = signingRounds.canStart(id: id)
-      let otherCustodyUnavailable = vault.isBusy || storageGate.removalPending || adoptions.hasOwner ||
+      let otherCustodyUnavailable = vault.isBusy || storageGate.removalPending ||
         cameraPermission.isPending || recoveryAdmission.unavailable || phraseAdmission.unavailable ||
         passphraseAdmission.unavailable || hasAccountReveal || reviewScans.hasOwner ||
         reviewScans.hasCleanupFault || sharedSpends.hasOwner || sharedSpends.hasCleanupFault ||
@@ -1585,61 +1582,6 @@ final class NativeBridge {
         case .success(let observation): result(observation.wire)
         case .failure(let failure):
           result(Self.flutterError(code: failure.channelCode, message: "Vault inspection did not complete."))
-        }
-      }
-    case "adoptVaultNetwork", "cancelVaultAdoption":
-      // Exact {version:1,id} only. This launches the native sheet; that sheet's
-      // explicit action, not this call or the OS prompt, is the final consent.
-      guard let id = IOSAccountReveal.parse(call.arguments) else {
-        result(Self.flutterError(code: "invalid_argument", message: "Invalid vault update.")); return
-      }
-      if call.method == "cancelVaultAdoption" {
-        // The terminal outcome, including a committed one, arrives on the
-        // original adoptVaultNetwork reply.
-        result(["version": 1, "id": id, "status": adoptions.cancel(id: id) ? "cancelling" : "absent"]); return
-      }
-      adoptions.launch(id: id, create: {
-        guard !self.vault.hasCleanupFault, !self.reviewScans.hasCleanupFault, !self.addressScans.hasCleanupFault,
-              !self.recoveryAdmission.hasFault, !self.phraseAdmission.hasFault, !self.passphraseAdmission.hasFault else { throw IOSVaultFailure.storage }
-        guard !self.custodyUnavailable, !self.cameraAdmissions.hasOwner, !self.genericWork.hasOwner else {
-          throw IOSVaultFailure.busy
-        }
-        guard self.lifecycleGate.ticketIfActive() != nil, self.accountDisplayIsSafe,
-              let presenter = self.recoveryPresentationSource(), presenter.presentedViewController == nil,
-              presenter.viewIfLoaded?.window != nil, !presenter.isBeingPresented,
-              !presenter.isBeingDismissed else { throw IOSVaultFailure.inactive }
-        let controller = IOSNetworkAdoptionViewController(), coordinator = self.vault
-        return IOSVaultAdoptionFlow(id: id,
-          begin: { awaitConsent, completion in
-            coordinator.adoptNetwork(id: id, deadline: IOSMonotonicClock.now() + 120,
-                                     awaitConsent: awaitConsent, completion: completion)
-          }, redeem: coordinator.confirmAdoption, cancelOwner: coordinator.cancelAdoption,
-          foreground: { [weak self] in self?.lifecycleGate.ticketIfActive() != nil },
-          presentationCurrent: { controller.presentationIsCurrent },
-          present: { disclosure, confirm, cancel in
-            try controller.present(from: presenter, disclosure: disclosure, confirm: confirm, cancel: cancel)
-          }, disable: controller.disable, dismiss: controller.dismissVerified)
-      }) { outcome in
-        switch outcome {
-        case .success:
-          do {
-            let existing: IOSVaultPresentationIdentity?
-            if let current = self.presentationIdentity { existing = current }
-            else { existing = try self.presentationStore.openExisting(network: .testnet) }
-            if let existing {
-              self.presentationIdentity = try self.presentationStore.adopt(existing, to: .mainnet)
-            } else {
-              self.presentationIdentity = try self.presentationStore.bootstrapExisting(network: .mainnet)
-            }
-            result(["version": 1, "id": id, "status": "adopted"])
-          } catch {
-            // Custody adoption is already committed. Keep the account usable
-            // with a truthful fallback rather than claiming the local alias.
-            self.presentationIdentity = nil
-            result(["version": 1, "id": id, "status": "adopted"])
-          }
-        case .failure(let failure):
-          result(Self.flutterError(code: failure.channelCode, message: "Vault update did not complete."))
         }
       }
     case "vaultInventory":

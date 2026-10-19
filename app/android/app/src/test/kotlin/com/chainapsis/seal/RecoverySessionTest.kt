@@ -248,7 +248,7 @@ class RecoverySessionTest {
         assertEquals(1, rolls.native.aborts)
     }
 
-    @Test fun restoreUsesExactIndicesThenClearsPhraseBeforeConfirmation() {
+    @Test fun restoreUsesExactIndicesThenClearsPhraseWithoutBackupChallenge() {
         val f = Fixture(AndroidRecoverySession.Mode.RESTORE)
         f.enterPhrase()
         assertEquals(23, f.session.wordIndex(23))
@@ -256,7 +256,35 @@ class RecoverySessionTest {
         assertEquals(1, f.native.restores)
         assertTrue(f.native.inputReference!!.all { it == 0.toByte() })
         assertNull(f.session.wordIndex(0))
-        assertEquals(AndroidRecoverySession.Phase.CONFIRMING, f.session.phase)
+        assertEquals(AndroidRecoverySession.Phase.READY_TO_PROTECT, f.session.phase)
+        assertEquals(0, f.native.challenges)
+        var restored = false
+        assertTrue(f.session.commit({ _, _ -> fail("Restore must not use confirmation answers"); false }, {
+            restored = true
+            true
+        }))
+        assertTrue(restored)
+        assertEquals(AndroidRecoverySession.Phase.COMMITTING, f.session.phase)
+        f.session.close()
+    }
+
+    @Test fun restoreTypingUsesForegroundInactivityThenFreezesDraftDeadline() {
+        val f = Fixture(AndroidRecoverySession.Mode.RESTORE)
+        val original = f.session.deadline
+        f.clock += 100
+        f.session.replacePrefix("a")
+        assertEquals(original + 100, f.session.deadline)
+        f.session.select(0)
+        f.clock += 200
+        f.session.beginEdit(0)
+        assertEquals(f.clock + AndroidRecoverySession.LIFETIME_MILLIS, f.session.deadline)
+        f.session.cancelEdit()
+        repeat(22) { f.choose(it + 1) }
+        f.choose(23)
+        f.session.beginConfirmation()
+        val draftDeadline = f.session.deadline
+        f.clock += 1
+        assertEquals(draftDeadline, f.session.deadline)
         f.session.close()
     }
 
@@ -315,7 +343,7 @@ class RecoverySessionTest {
         assertCode(VaultFailureCode.CANCELLED) { f.session.beginEdit(0) }
         f.enterPhrase()
         f.session.beginConfirmation()
-        assertEquals(AndroidRecoverySession.Phase.CONFIRMING, f.session.phase)
+        assertEquals(AndroidRecoverySession.Phase.READY_TO_PROTECT, f.session.phase)
         assertCode(VaultFailureCode.CANCELLED) { f.session.beginEdit(0) }
         assertNull(f.session.wordIndex(0))
         f.session.close()
@@ -398,17 +426,19 @@ class RecoverySessionTest {
         var borrowedToken: ByteArray? = null
         var borrowedAnswers: ByteArray? = null
         var coordinatorCopy: ByteArray? = null
-        assertTrue(f.session.commit { token, answers ->
+        assertTrue(f.session.commit({ token, answers ->
             borrowedToken = token
             borrowedAnswers = answers
             coordinatorCopy = answers.copyOf()
             true
-        })
+        }, { fail("Creation must use confirmed answers"); false }))
         assertTrue(borrowedToken!!.all { it == 0.toByte() })
         assertTrue(borrowedAnswers!!.all { it == 0.toByte() })
         assertArrayEquals(byteArrayOf(0, 0, 0, 1, 0, 2), coordinatorCopy)
         assertEquals(AndroidRecoverySession.Phase.COMMITTING, f.session.phase)
-        assertCode(VaultFailureCode.CORRUPT) { f.session.commit { _, _ -> fail(); true } }
+        assertCode(VaultFailureCode.CORRUPT) {
+            f.session.commit({ _, _ -> fail(); true }, { fail(); true })
+        }
         f.session.close()
         assertEquals(0, f.native.aborts) // The accepted coordinator owns cancellation.
         coordinatorCopy!!.fill(0)
@@ -418,11 +448,13 @@ class RecoverySessionTest {
         val f = Fixture(AndroidRecoverySession.Mode.CREATE)
         f.session.beginConfirmation()
         f.enterAnswers()
-        assertFalse(f.session.commit { _, _ -> false })
+        assertFalse(f.session.commit({ _, _ -> false }, { fail(); false }))
         assertEquals(AndroidRecoverySession.Phase.CLOSED, f.session.phase)
         assertEquals(1, f.native.aborts)
         assertFalse(f.native.owned)
-        assertCode(VaultFailureCode.CANCELLED) { f.session.commit { _, _ -> fail(); true } }
+        assertCode(VaultFailureCode.CANCELLED) {
+            f.session.commit({ _, _ -> fail(); true }, { fail(); true })
+        }
     }
 
     @Test fun expiryUsesOriginalMonotonicDeadlineAndAlwaysErasesTheDraft() {

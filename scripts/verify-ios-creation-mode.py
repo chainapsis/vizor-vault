@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Verify successful create-mode composition using a public draft on Simulator.
+"""Verify generated create, restart, and public restore on Simulator.
 
-This app case deliberately does not exercise seal_vault_create() or its CSPRNG.
-Only the native draft source is replaced; no production Keychain is accessed.
+The app case exercises native generation and backup confirmation with a
+synthetic keychain, then restores the accepted public account independently.
 """
 import argparse
 import hashlib
@@ -23,7 +23,7 @@ REQUIRED_TEST = "AppFlowUITests/testSuccessfulCreationModeRestartAndRestore()"
 TEST_SELECTOR = "RunnerAppUITests/" + REQUIRED_TEST.removesuffix("()")
 CASES = ["createModeReveal", "recoveryPreviousRoundTrip", "backupConfirmation", "protectedCommit", "accountQr",
          "processRestart", "protectedAccountQrAfterRestart", "removePublicFixture",
-         "restoreEditReturn", "restoreSamePublicAccount", "rotatedAddressOwnership"]
+         "restoreEditReturn", "restorePublicAccount", "rotatedAddressOwnership"]
 BASIC = runpy.run_path(str(ROOT / "scripts/verify-ios-app.py"))
 run = BASIC["run"]
 
@@ -65,9 +65,10 @@ def verify_native(fresh, resumed, run_id, nonce, rotated_address):
                 record["schema"] != "seal.ios-create-mode-app.v1" or record["phase"] != phase or \
                 record["syntheticCustodyOnly"] is not True or record["runId"] != run_id or record["nonce"] != nonce:
             raise RuntimeError("Missing or stale native creation-mode evidence")
-        if record["productionCreateExercised"] is not False or record["systemKeychainExercised"] is not False or \
-                record["draftSource"] != "native restore of public BIP39 vector in create mode":
-            raise RuntimeError("The deterministic app case misstates its draft or custody scope")
+        expected_source = "native generated draft" if phase == "fresh" else "native restored public BIP39 vector"
+        if record["productionCreateExercised"] is not True or record["systemKeychainExercised"] is not False or \
+                record["draftSource"] != expected_source:
+            raise RuntimeError("The app case misstates generated or restored draft provenance")
         expected = {"createDraftCalls": 1 if phase == "fresh" else 0,
                     "restoreDraftCalls": 0 if phase == "fresh" else 1,
                     "storeCommits": 1, "protectedReads": 1 if phase == "fresh" else 3,
@@ -99,12 +100,17 @@ def verify_native(fresh, resumed, run_id, nonce, rotated_address):
 
 def verify_ui(record):
     if not isinstance(record, dict) or set(record) != {"schema", "syntheticCustodyOnly",
-            "productionCreateExercised", "wordCounts", "challengePositions", "cases"} or \
+            "productionCreateExercised", "wordCounts", "challengePositions", "accountQrFrameCounts", "cases"} or \
             record["schema"] != "seal.ios-create-mode-ui.v1" or record["syntheticCustodyOnly"] is not True or \
-            record["productionCreateExercised"] is not False or record["cases"] != CASES:
+            record["productionCreateExercised"] is not True or record["cases"] != CASES:
         raise RuntimeError("Missing successful create-mode UI stages or incorrect scope")
     if record["wordCounts"] != [6, 6, 6, 6] or any(type(v) is not int for v in record["wordCounts"]):
         raise RuntimeError("All four native six-word reveal pages were not exercised")
+    counts = record["accountQrFrameCounts"]
+    if not isinstance(counts, list) or len(counts) != 3 or any(type(v) is not int or not 1 <= v <= 6 for v in counts):
+        raise RuntimeError("Missing bounded generated, restarted or restored account QR frames")
+    if counts[0] != counts[1]:
+        raise RuntimeError("Generated account QR geometry changed across restart")
     positions = record["challengePositions"]
     if not isinstance(positions, list) or len(positions) != 3 or \
             any(type(v) is not int or not 1 <= v <= 24 for v in positions) or len(set(positions)) != 3:
@@ -205,18 +211,27 @@ def main():
     frame_count = len(json.loads((oracle / "frames.json").read_text())["frames"])
     if not 1 <= frame_count <= 6:
         raise RuntimeError("Unexpected public pairing oracle frame count")
-    for stage in ("created", "restarted", "restored"):
+    counts = json.loads(ui_bytes)["accountQrFrameCounts"]
+    stage_pixels = {}
+    for stage, count in zip(("created", "restarted", "restored"), counts):
         captures = current / stage
         captures.mkdir()
-        shutil.copyfile(oracle / "frames.json", captures / "frames.json")
-        for index in range(1, frame_count + 1):
+        stage_pixels[stage] = []
+        for index in range(1, count + 1):
             pixels = attachment(result, REQUIRED_TEST, f"*creation-{stage}-account-{index}*", 16 * 1024 * 1024)
             if not pixels.startswith(b"\x89PNG\r\n\x1a\n"):
                 raise RuntimeError("Actual account capture is not PNG")
+            stage_pixels[stage].append(pixels)
             (captures / f"frame-{index - 1:03}.png").write_bytes(pixels)
-        run(["swift", ROOT / "scripts/decode-qr-raster.swift", captures], timeout=180)
-        run(["cargo", "run", "--locked", "-p", "seal-test-host", "--", "verify-pairing-context-frames",
-             captures / "decoded-frames.json", oracle / "pairing-context.cbor"], timeout=180)
+    if stage_pixels["created"] != stage_pixels["restarted"]:
+        raise RuntimeError("Generated account QR pixels changed across process restart")
+    if counts[2] != frame_count:
+        raise RuntimeError("Restored public account QR geometry differs from the independent oracle")
+    restored = current / "restored"
+    shutil.copyfile(oracle / "frames.json", restored / "frames.json")
+    run(["swift", ROOT / "scripts/decode-qr-raster.swift", restored], timeout=180)
+    run(["cargo", "run", "--locked", "-p", "seal-test-host", "--", "verify-pairing-context-frames",
+         restored / "decoded-frames.json", oracle / "pairing-context.cbor"], timeout=180)
     if (data_path / "Documents/seal-app-e2e-signed-response.cbor").exists():
         raise RuntimeError("Creation case unexpectedly produced a signing response")
     # The independent decoder and account oracle are source inputs too. Bind
@@ -230,14 +245,14 @@ def main():
               "buildCommand": command, "testCommand": test_command,
               "testManifestSha256": selected_hash, "testRunnerHashes": runner_hashes,
               "installedAppHashes": expected, "xcresult": str(result.relative_to(ROOT)),
-              "syntheticCustodyOnly": True, "productionCreateExercised": False,
-              "verified": CASES + ["three actual QR captures match the same independent account oracle"],
-              "notEstablished": ["production seal_vault_create() or CSPRNG in this app case",
-                  "system Keychain or OS authentication", "physical file protection",
+              "syntheticCustodyOnly": True, "productionCreateExercised": True,
+              "verified": CASES + ["generated account QR is pixel-identical across restart",
+                                    "restored public QR matches the independent account oracle"],
+              "notEstablished": ["system Keychain or OS authentication", "physical file protection",
                   "camera acquisition", "physical acceptance", "private Vizor integration"]}
     (current / "report.json").write_text(json.dumps(report, indent=2) + "\n")
     shutil.copyfile(current / "report.json", output / "report.json")
-    print("iOS create-mode/restart/restore app case passed with a public native draft; CSPRNG and physical custody are separate.")
+    print("iOS generated-create/restart/public-restore app case passed; physical custody remains separate.")
 
 
 if __name__ == "__main__":

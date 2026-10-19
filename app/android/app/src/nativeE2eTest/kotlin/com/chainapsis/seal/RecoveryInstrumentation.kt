@@ -11,6 +11,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.EditText
 import android.widget.TextView
 import android.view.accessibility.AccessibilityNodeInfo
 import java.nio.file.Files
@@ -33,6 +34,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private var canonicalPairedPath = false
     private var signingRoundProfile: String? = null
     private var coldEntryPath = false
+    private var restoreEntryPath = false
     private var passphrasePath = false
     private var passphraseUiOnly = false
     private var diceDraftPath = false
@@ -67,7 +69,8 @@ class RecoveryInstrumentation : Instrumentation() {
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         val lane = arguments?.getString("lane")
-        appFlow = lane == "app"
+        restoreEntryPath = lane == "restore-entry"
+        appFlow = lane == "app" || restoreEntryPath
         cameraPath = lane == "camera"
         sharedSpendPath = lane == "shared-spend"
         signingRoundPath = lane == "signing-round"
@@ -299,6 +302,10 @@ class RecoveryInstrumentation : Instrumentation() {
                 runColdEntryPath(report)
                 return
             }
+            if (restoreEntryPath) {
+                runRestoreEntryPath(report)
+                return
+            }
             if (cameraPath) {
                 runCameraPath(report)
                 return
@@ -362,7 +369,12 @@ class RecoveryInstrumentation : Instrumentation() {
                 check(overlay.importantForAutofill == View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS)
                 check(overlay.importantForContentCapture == View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS)
                 check(!overlay.isSaveEnabled && !overlay.isSaveFromParentEnabled)
-                check(descendants(overlay).none { it is android.widget.EditText })
+                val input = descendants(overlay).filterIsInstance<EditText>().single()
+                check(input.inputType and android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0)
+                check(input.imeOptions and android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0)
+                check(input.importantForAutofill == View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS)
+                check(input.importantForContentCapture == View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS)
+                check(!input.isSaveEnabled)
                 val now = SystemClock.uptimeMillis()
                 listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP).forEach { action ->
                     val event = MotionEvent.obtain(now, now + 10, action, 1f, 1f, 0)
@@ -372,10 +384,9 @@ class RecoveryInstrumentation : Instrumentation() {
                 content.removeView(underlying)
             }
             capture(activity, report, "restorePng")
-            enterAndConfirm(activity)
-            capture(activity, report, "confirmPng")
+            enterAndRestore(activity)
+            capture(activity, report, "restoreSubmissionPng")
             stage = "protect restored vault"
-            click(activity, "Protect vault")
             allow(activity)
             stage = "persist confirmed restoration"
             if (appFlow || passphrasePath) {
@@ -495,8 +506,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 Files.deleteIfExists(activity.testRoot.resolve("key-marker"))
                 activity.beginRestore()
             }
-            enterAndConfirm(activity)
-            click(activity, "Protect vault")
+            enterAndRestore(activity)
             await { activity.testAuth.dialog?.isShowing == true }
             mainNow {
                 activity.testKeys.cleanupNoop = true
@@ -613,8 +623,7 @@ class RecoveryInstrumentation : Instrumentation() {
         waitForIdleSync()
         stage = "app-fault public fixture restoration"
         verifyAppNavigation(activity)
-        enterAndConfirm(activity)
-        click(activity, "Protect vault")
+        enterAndRestore(activity)
         allow(activity)
         awaitSharedSpendHome(expectedHeading = "Connect your wallet app")
 
@@ -767,8 +776,7 @@ class RecoveryInstrumentation : Instrumentation() {
         waitForIdleSync()
         stage = "byte boundary public fixture restoration"
         verifyAppNavigation(activity)
-        enterAndConfirm(activity)
-        click(activity, "Protect vault")
+        enterAndRestore(activity)
         allow(activity)
         awaitSharedSpendHome(expectedHeading = "Connect your wallet app")
         val evidenceCases = org.json.JSONArray()
@@ -856,8 +864,7 @@ class RecoveryInstrumentation : Instrumentation() {
         waitForIdleSync()
         stage = "intake budget public fixture restoration"
         verifyAppNavigation(activity)
-        enterAndConfirm(activity)
-        click(activity, "Protect vault")
+        enterAndRestore(activity)
         allow(activity)
         awaitSharedSpendHome(expectedHeading = "Connect your wallet app")
         val evidenceCases = org.json.JSONArray()
@@ -977,8 +984,7 @@ class RecoveryInstrumentation : Instrumentation() {
         waitForIdleSync()
         stage = "source-part boundary public fixture restoration"
         verifyAppNavigation(activity)
-        enterAndConfirm(activity)
-        click(activity, "Protect vault")
+        enterAndRestore(activity)
         allow(activity)
         awaitSharedSpendHome(expectedHeading = "Connect your wallet app")
 
@@ -1393,8 +1399,7 @@ class RecoveryInstrumentation : Instrumentation() {
         waitForIdleSync()
         stage = "signing-fault ${scenario.wireName} public fixture restoration"
         verifyAppNavigation(activity)
-        enterAndConfirm(activity)
-        click(activity, "Protect vault")
+        enterAndRestore(activity)
         allow(activity)
         awaitSharedSpendHome(expectedHeading = "Connect your wallet app")
         E2EVaultKeys.protectedReads.set(0)
@@ -1554,17 +1559,8 @@ class RecoveryInstrumentation : Instrumentation() {
             stage = "restore direct dice backup without external secret transfer"
             mainNow { activity.beginRestore() }
             await { descendants(activity.window.decorView).any { it is TextView && it.text == "Restore your vault" } }
-            repeat(24) { position ->
-                mainNow { activity.enterDirectDiceRestoreWord(position) }
-                waitForIdleSync()
-            }
-            click(activity, "Confirm recovery words")
-            repeat(3) {
-                mainNow { activity.answerDirectDiceConfirmation() }
-                waitForIdleSync()
-            }
-            await { descendants(activity.window.decorView).any { it is TextView && it.text == "Backup confirmed" } }
-            click(activity, "Protect vault")
+            PublicDiceRecoveryNative.RESULT_WORDS.split(' ').forEach { enterWord(activity, it) }
+            click(activity, "Restore wallet")
             allow(activity)
             await { activity.recoveryResult != null && !activity.nativeVault.isBusy }
             mainNow {
@@ -1842,7 +1838,7 @@ class RecoveryInstrumentation : Instrumentation() {
         companion object {
             const val PUBLIC_DICE_ROLLS = "12345612345612345612345612345612345612345612345612"
             private const val BASE_WORDS = "abandon amount liar amount expire adjust cage candy arch gather drum bullet absurd math era live bid rhythm alien crouch range attend journey unaware"
-            private const val RESULT_WORDS = "satisfy disorder absent crisp grunt hawk update motion large pair require sea property sustain skate trigger pelican roof volcano burst mix style sheriff elegant"
+            const val RESULT_WORDS = "satisfy disorder absent crisp grunt hawk update motion large pair require sea property sustain skate trigger pelican roof volcano burst mix style sheriff elegant"
             private fun dictionaryWords(): List<String> {
                 val packet = NativeBridge.vaultDictionary()
                 return try {
@@ -1928,15 +1924,14 @@ class RecoveryInstrumentation : Instrumentation() {
                 repeat(23) { select(0, "abandon") }
                 select(102, "art")
                 session.beginConfirmation()
-                repeat(3) {
-                    val position = checkNotNull(session.confirmationPosition())
-                    if (position == 23) select(102, "art") else select(0, "abandon")
-                }
                 var payload: ByteArray? = null
-                check(session.commit { token, answers ->
-                    payload = statusBody(NativeBridge.vaultConfirm(token, answers), 80)
-                    true
-                })
+                check(session.commit(
+                    { _, _ -> error("Restored draft used confirmation") },
+                    { token ->
+                        payload = statusBody(NativeBridge.vaultCompleteRestore(token), 80)
+                        true
+                    },
+                ))
                 checkNotNull(payload).also { check(it.size == 80) }
             } finally {
                 session.close()
@@ -2151,15 +2146,14 @@ class RecoveryInstrumentation : Instrumentation() {
                 repeat(23) { select(0, "abandon") }
                 select(102, "art")
                 session.beginConfirmation()
-                repeat(3) {
-                    val position = checkNotNull(session.confirmationPosition())
-                    if (position == 23) select(102, "art") else select(0, "abandon")
-                }
                 var payload: ByteArray? = null
-                check(session.commit { token, answers ->
-                    payload = statusBody(NativeBridge.vaultConfirm(token, answers), 80)
-                    true
-                })
+                check(session.commit(
+                    { _, _ -> error("Restored draft used confirmation") },
+                    { token ->
+                        payload = statusBody(NativeBridge.vaultCompleteRestore(token), 80)
+                        true
+                    },
+                ))
                 checkNotNull(payload).also { check(it.size == 80) }
             } finally {
                 session.close()
@@ -2794,8 +2788,7 @@ class RecoveryInstrumentation : Instrumentation() {
 
         stage = "signing-round public fixture restoration"
         verifyAppNavigation(activity)
-        enterAndConfirm(activity)
-        click(activity, "Protect vault")
+        enterAndRestore(activity)
         allow(activity)
         awaitSharedSpendHome()
         val hiddenOnly = signingRoundProfile == "hidden"
@@ -2954,8 +2947,7 @@ class RecoveryInstrumentation : Instrumentation() {
 
         stage = "signing-round lifetime public fixture restoration"
         verifyAppNavigation(activity)
-        enterAndConfirm(activity)
-        click(activity, "Protect vault")
+        enterAndRestore(activity)
         allow(activity)
         awaitSharedSpendHome()
         val pairingSha256 = verifySigningRoundPairing(activity)
@@ -3055,8 +3047,7 @@ class RecoveryInstrumentation : Instrumentation() {
 
         stage = "shared-spend public fixture restoration"
         verifyAppNavigation(activity)
-        enterAndConfirm(activity)
-        click(activity, "Protect vault")
+        enterAndRestore(activity)
         allow(activity)
         awaitSharedSpendHome()
         nativeProducerProfile?.let { verifyNativeProducerPairing(activity, it) }
@@ -3335,6 +3326,22 @@ class RecoveryInstrumentation : Instrumentation() {
         check(Files.exists(root.resolve("vault/vault.bin"))) {
             "Cold-entry lane requires custody persisted by an earlier process"
         }
+        val checkpointPath = root.resolve("restore-entry-checkpoint.json")
+        check(Files.isRegularFile(checkpointPath, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+            "Cold-entry lane requires the exact restore-entry checkpoint"
+        }
+        val checkpoint = JSONObject(Files.readAllBytes(checkpointPath).toString(Charsets.UTF_8))
+        check(checkpoint.getString("schema") == "seal.android-restore-entry-checkpoint.v1")
+        val expectedRecordSha256 = checkpoint.getString("recordSha256")
+        val expectedAccountSha256 = checkpoint.getString("accountSha256")
+        val originalProcessId = checkpoint.getInt("processId")
+        check(originalProcessId != android.os.Process.myPid()) {
+            "Cold reopen must run in a different app process"
+        }
+        check(sha256(Files.readAllBytes(root.resolve("vault/vault.expected"))) == checkpoint.getString("expectationSha256"))
+        check(sha256(Files.readAllBytes(root.resolve("key-marker"))) == checkpoint.getString("keyMarkerSha256"))
+        val recordBefore = sha256(Files.readAllBytes(root.resolve("vault/vault.bin")))
+        check(recordBefore == expectedRecordSha256)
         E2EVaultKeys.protectedReads.set(0)
         var activity = startActivitySync(
             fixtureIntent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
@@ -3367,20 +3374,163 @@ class RecoveryInstrumentation : Instrumentation() {
         check(E2EVaultKeys.protectedReads.get() == 1)
         check(NativeBridge.viewingStatus() == 0)
         check(activity.testAuth.snapshot().toString() == coldAuthentication.toString())
+        val resumeAuthentication = activity.testAuth.snapshot()
+        val resumeProtectedReads = E2EVaultKeys.protectedReads.get()
+
+        stage = "cold entry exact restored account reveal"
+        val coldAccountSha256 = revealAccountExportHash(activity)
+        check(coldAccountSha256 == expectedAccountSha256)
+        val recordAfter = sha256(Files.readAllBytes(root.resolve("vault/vault.bin")))
+        check(recordAfter == expectedRecordSha256)
 
         report.putString("coldEntryEvidence", JSONObject()
             .put("schema", "seal.android-cold-entry-viewing.v1")
             .put("syntheticOnly", true)
             .put("persistedCustody", true)
+            .put("originalProcessId", originalProcessId)
+            .put("processId", android.os.Process.myPid())
             .put("protectedReadsAtPrompt", 1)
             .put("coldProtectedReads", 1)
             .put("coldAuthenticationEvents", coldAuthentication)
             .put("viewingStatusAfterColdBootstrap", NativeBridge.viewingStatus())
-            .put("resumeProtectedReads", E2EVaultKeys.protectedReads.get())
-            .put("resumeAuthenticationEvents", activity.testAuth.snapshot())
+            .put("resumeProtectedReads", resumeProtectedReads)
+            .put("resumeAuthenticationEvents", resumeAuthentication)
+            .put("accountRevealProtectedReads", E2EVaultKeys.protectedReads.get() - resumeProtectedReads)
+            .put("recordSha256", recordAfter)
+            .put("accountSha256", coldAccountSha256)
+            .put("sameRestoredRecord", true)
+            .put("sameRestoredAccount", true)
+            .put("createOrReseedFallback", false)
             .put("returnedHome", true)
             .toString())
         finish(Activity.RESULT_OK, report)
+    }
+
+    private fun runRestoreEntryPath(report: Bundle) {
+        check(targetContext.packageName == "com.chainapsis.seal.e2e")
+        val root = targetContext.noBackupFilesDir.toPath().resolve("e2e-recovery")
+        Files.createDirectories(root.resolve("vault"))
+        listOf("vault/vault.bin", "vault/vault.expected", "key-marker", "restore-entry-checkpoint.json")
+            .forEach { Files.deleteIfExists(root.resolve(it)) }
+
+        val activity = startActivitySync(
+            fixtureIntent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        ) as E2EMainActivity
+        currentActivity = activity
+        waitForIdleSync()
+
+        stage = "cancel clears actual system recovery input"
+        awaitFlutter("Restore a wallet")
+        clickFlutter("Restore a wallet")
+        await { descendants(activity.window.decorView).any { it is AndroidRecoveryOverlay } }
+        lateinit var cancelledInput: EditText
+        mainNow {
+            cancelledInput = descendants(activity.window.decorView).filterIsInstance<EditText>().single()
+            cancelledInput.setText("aban")
+            check(cancelledInput.text.toString() == "aban")
+        }
+        click(activity, "Cancel")
+        await { descendants(activity.window.decorView).none { it is AndroidRecoveryOverlay } }
+        mainNow { check(cancelledInput.text.isEmpty()) }
+        awaitFlutter("Restore a wallet")
+
+        stage = "background clears accepted and partially typed recovery input"
+        clickFlutter("Restore a wallet")
+        await { descendants(activity.window.decorView).any { it is AndroidRecoveryOverlay } }
+        enterWord(activity, "abandon")
+        lateinit var backgroundInput: EditText
+        mainNow {
+            backgroundInput = descendants(activity.window.decorView).filterIsInstance<EditText>().single()
+            backgroundInput.setText("ar")
+        }
+        check(uiAutomation.performGlobalAction(
+            android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME,
+        ))
+        await { descendants(activity.window.decorView).none { it is AndroidRecoveryOverlay } }
+        mainNow { check(backgroundInput.text.isEmpty()) }
+        targetContext.startActivity(fixtureIntent().addFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT,
+        ))
+        await { activity.hasWindowFocus() }
+        awaitFlutter("Restore a wallet")
+        check(!Files.exists(root.resolve("vault/vault.bin")))
+        check(!Files.exists(root.resolve("vault/vault.expected")))
+
+        stage = "actual welcome restore entry"
+        clickFlutter("Restore a wallet")
+        await { descendants(activity.window.decorView).any { it is AndroidRecoveryOverlay } }
+
+        stage = "system keyboard restore words and protected completion"
+        verifyAtomicRestoreWordInput(activity, report)
+        enterAndRestore(activity, acceptedWords = 1)
+        allow(activity)
+        awaitSharedSpendHome(expectedHeading = "Connect your wallet app")
+        mainNow {
+            check(activity.lastInventoryState == VaultInventoryState.LOCKED)
+            check(!activity.nativeVault.isBusy && !activity.nativeVault.hasCleanupFault)
+        }
+
+        val recordPath = root.resolve("vault/vault.bin")
+        check(Files.isRegularFile(recordPath, java.nio.file.LinkOption.NOFOLLOW_LINKS))
+        val recordBeforeReveal = sha256(Files.readAllBytes(recordPath))
+        stage = "restored account reveal"
+        val accountSha256 = revealAccountExportHash(activity)
+        val recordAfterReveal = sha256(Files.readAllBytes(recordPath))
+        check(recordAfterReveal == recordBeforeReveal)
+
+        val checkpoint = JSONObject()
+            .put("schema", "seal.android-restore-entry-checkpoint.v1")
+            .put("processId", android.os.Process.myPid())
+            .put("expectationSha256", sha256(Files.readAllBytes(root.resolve("vault/vault.expected"))))
+            .put("keyMarkerSha256", sha256(Files.readAllBytes(root.resolve("key-marker"))))
+            .put("recordSha256", recordAfterReveal)
+            .put("accountSha256", accountSha256)
+        val checkpointPath = root.resolve("restore-entry-checkpoint.json")
+        Files.write(
+            checkpointPath,
+            checkpoint.toString().encodeToByteArray(),
+            java.nio.file.StandardOpenOption.CREATE_NEW,
+            java.nio.file.StandardOpenOption.WRITE,
+        )
+        android.system.Os.chmod(checkpointPath.toString(), 0x180)
+
+        report.putString("restoreEntryEvidence", JSONObject()
+            .put("schema", "seal.android-restore-entry.v1")
+            .put("syntheticOnly", true)
+            .put("processId", android.os.Process.myPid())
+            .put("actualWelcomeRestore", true)
+            .put("cancelClearedText", true)
+            .put("backgroundClearedText", true)
+            .put("cancelledInputNeverPersisted", true)
+            .put("systemWordInput", true)
+            .put("backupChallenge", false)
+            .put("completeRestore", true)
+            .put("recordSha256", recordAfterReveal)
+            .put("accountSha256", accountSha256)
+            .put("recordUnchangedByAccountReveal", true)
+            .put("readyHome", true)
+            .put("earlyReturnBeforeSigning", true)
+            .toString())
+        finish(Activity.RESULT_OK, report)
+    }
+
+    private fun revealAccountExportHash(activity: E2EMainActivity): String {
+        activity.pairingContextExport?.fill(0)
+        activity.pairingContextExport = null
+        clickFlutter("Connect a wallet app")
+        awaitFlutter("Check what your wallet app can see")
+        clickFlutter("I understand this shares viewing access")
+        clickFlutter("Show account QR")
+        allow(activity)
+        awaitFlutter("Scan with your wallet app")
+        val account = checkNotNull(activity.pairingContextExport)
+        check(account.isNotEmpty())
+        val digest = sha256(account)
+        clickFlutter("Hide account QR")
+        awaitSharedSpendHome(expectedHeading = "Sign a payment")
+        account.fill(0)
+        activity.pairingContextExport = null
+        return digest
     }
 
     private fun runCanonicalPaired(
@@ -3411,8 +3561,7 @@ class RecoveryInstrumentation : Instrumentation() {
 
         stage = "canonical paired fixture restoration"
         verifyAppNavigation(activity)
-        enterAndConfirm(activity)
-        click(activity, "Protect vault")
+        enterAndRestore(activity)
         allow(activity)
         awaitSharedSpendHome(expectedHeading = "Connect your wallet app")
 
@@ -3576,8 +3725,7 @@ class RecoveryInstrumentation : Instrumentation() {
 
         stage = "current paired fixture restoration"
         verifyAppNavigation(activity)
-        enterAndConfirm(activity)
-        click(activity, "Protect vault")
+        enterAndRestore(activity)
         allow(activity)
         awaitSharedSpendHome(expectedHeading = "Connect your wallet app")
         E2EVaultKeys.protectedReads.set(0)
@@ -3586,7 +3734,7 @@ class RecoveryInstrumentation : Instrumentation() {
         stage = "current paired authenticated account display"
         scrollFlutterToTop()
         clickFlutter("Connect a wallet app")
-        awaitFlutter("Check what Vizor can see")
+        awaitFlutter("Check what your wallet app can see")
         clickFlutter("I understand this shares viewing access")
         clickFlutter("Show account QR")
         allow(activity)
@@ -3973,7 +4121,7 @@ class RecoveryInstrumentation : Instrumentation() {
         stage = "native producer authenticated pairing identity"
         scrollFlutterToTop()
         clickFlutter("Connect a wallet app")
-        awaitFlutter("Check what Vizor can see")
+        awaitFlutter("Check what your wallet app can see")
         clickFlutter("I understand this shares viewing access")
         clickFlutter("Show account QR")
         allow(activity)
@@ -3995,7 +4143,7 @@ class RecoveryInstrumentation : Instrumentation() {
         stage = "native corpus authenticated pairing identity"
         scrollFlutterToTop()
         clickFlutter("Connect a wallet app")
-        awaitFlutter("Check what Vizor can see")
+        awaitFlutter("Check what your wallet app can see")
         clickFlutter("I understand this shares viewing access")
         clickFlutter("Show account QR")
         allow(activity)
@@ -4038,7 +4186,7 @@ class RecoveryInstrumentation : Instrumentation() {
         stage = "native Immediate authenticated pairing identity"
         scrollFlutterToTop()
         clickFlutter("Connect a wallet app")
-        awaitFlutter("Check what Vizor can see")
+        awaitFlutter("Check what your wallet app can see")
         clickFlutter("I understand this shares viewing access")
         clickFlutter("Show account QR")
         allow(activity)
@@ -4538,8 +4686,7 @@ class RecoveryInstrumentation : Instrumentation() {
 
         stage = "camera-path synthetic restoration"
         verifyAppNavigation(activity)
-        enterAndConfirm(activity)
-        click(activity, "Protect vault")
+        enterAndRestore(activity)
         allow(activity)
         awaitLockedHome()
         mainNow {
@@ -4767,8 +4914,7 @@ class RecoveryInstrumentation : Instrumentation() {
         stage = "two-app native restoration"
         publish("awaiting_home")
         verifyAppNavigation(activity)
-        enterAndConfirm(activity)
-        click(activity, "Protect vault")
+        enterAndRestore(activity)
         allow(activity)
         awaitLockedHome()
         mainNow { check(!activity.nativeVault.isBusy && activity.lastInventoryState == VaultInventoryState.LOCKED) }
@@ -5078,7 +5224,7 @@ class RecoveryInstrumentation : Instrumentation() {
         stage = "native healthy-vault retirement after fresh restoration"
         await { activity.hasWindowFocus() }
         mainNow { activity.beginRestore() }
-        enterAndConfirm(activity); click(activity, "Protect vault"); allow(activity)
+        enterAndRestore(activity); allow(activity)
         await { activity.recoveryResult != null && !activity.nativeVault.isBusy }
         mainNow { activity.recoveryResult!!.getOrThrow() }
         launch("74".repeat(32))
@@ -5119,8 +5265,8 @@ class RecoveryInstrumentation : Instrumentation() {
         var emptyInventories = 0
         fun restore() {
             verifyAppNavigation(activity)
-            enterAndConfirm(activity)
-            click(activity, "Protect vault"); allow(activity)
+            enterAndRestore(activity)
+            allow(activity)
             awaitLockedHome()
             mainNow { check(activity.lastInventoryState == VaultInventoryState.LOCKED) }
         }
@@ -5203,7 +5349,10 @@ class RecoveryInstrumentation : Instrumentation() {
         click(activity, "Cancel")
         revealFlutter("Vault setup cancelled.")
         stage = "Flutter restoration launch"
-        clickFlutter("Use a recovery phrase instead")
+        clickFlutter("Back")
+        clickFlutter("Back")
+        awaitFlutter("Restore a wallet")
+        clickFlutter("Restore a wallet")
         await { descendants(activity.window.decorView).any { it is AndroidRecoveryOverlay } }
     }
 
@@ -5444,7 +5593,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private fun verifyAccountNavigation(activity: E2EMainActivity, report: Bundle) {
         stage = "Flutter viewing-key acknowledgement and denied authentication"
         clickFlutter("Connect a wallet app")
-        awaitFlutter("Check what Vizor can see")
+        awaitFlutter("Check what your wallet app can see")
         clickFlutter("I understand this shares viewing access")
         clickFlutter("Show account QR")
         await { activity.testAuth.dialog?.isShowing == true }
@@ -6973,30 +7122,77 @@ class RecoveryInstrumentation : Instrumentation() {
         }
     }
 
-    private fun enterAndConfirm(activity: E2EMainActivity) {
-        repeat(23) { enterWord(activity, "abandon") }
+    private fun enterAndRestore(activity: E2EMainActivity, acceptedWords: Int = 0) {
+        repeat(23 - acceptedWords) { enterWord(activity, "abandon") }
         enterWord(activity, "art")
-        click(activity, "Confirm recovery words")
-        repeat(3) {
-            var position = 0
+        if (restoreEntryPath) {
+            await { activity.window.decorView.rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime()) != true }
             mainNow {
-                val title = descendants(activity.window.decorView).filterIsInstance<TextView>()
-                    .map { it.text.toString() }.single { it.matches(Regex("Enter word [0-9]+")) }
-                position = title.substringAfterLast(' ').toInt()
+                val action = descendants(activity.window.decorView).filterIsInstance<Button>()
+                    .single { it.text.toString() == "Restore wallet" }
+                val visible = android.graphics.Rect()
+                activity.window.decorView.getWindowVisibleDisplayFrame(visible)
+                val actionRect = android.graphics.Rect()
+                check(action.getGlobalVisibleRect(actionRect))
+                check(actionRect.height() == action.height && actionRect.bottom <= visible.bottom)
             }
-            enterWord(activity, if (position == 24) "art" else "abandon")
         }
+        click(activity, "Restore wallet")
+    }
+
+    private fun showRecoveryKeyboard(activity: E2EMainActivity) {
         mainNow {
-            val views = descendants(activity.window.decorView)
-            check(views.filterIsInstance<TextView>().count { it.text.toString() == "Backup confirmed" } == 1)
-            check(views.filterIsInstance<Button>().none {
-                it.text.toString() == "Delete" || it.text.toString().matches(Regex("[a-z]"))
-            })
-            val close = views.single { it.contentDescription?.toString() == "Cancel" && it.isClickable }
-            val minimumTarget = (48 * activity.resources.displayMetrics.density).toInt()
-            check(close.width >= minimumTarget && close.height >= minimumTarget)
-            check(close.filterTouchesWhenObscured && close.background is android.graphics.drawable.RippleDrawable)
+            val input = descendants(activity.window.decorView).filterIsInstance<EditText>().single()
+            input.requestFocus()
+            val ime = activity.getSystemService(android.content.Context.INPUT_METHOD_SERVICE)
+                as android.view.inputmethod.InputMethodManager
+            ime.showSoftInput(input, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
         }
+        await {
+            descendants(activity.window.decorView).filterIsInstance<EditText>().single()
+                .rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime()) == true
+        }
+    }
+
+    private fun verifyAtomicRestoreWordInput(activity: E2EMainActivity, report: Bundle) {
+        showRecoveryKeyboard(activity)
+        mainNow {
+            val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidRecoveryOverlay>().single()
+            val input = descendants(overlay).filterIsInstance<EditText>().single()
+            input.setText("ABANDON!")
+            check(input.text.all { it in 'a'..'z' || it == ' ' })
+            check(descendants(overlay).filterIsInstance<TextView>().any {
+                it.text.toString() == "Enter word 1 of 24"
+            })
+            input.setText("abandonxx")
+            check(input.text.toString() == "abandonx")
+            input.setText("abandön")
+            check(input.text.all { it in 'a'..'z' || it == ' ' })
+            check(descendants(activity.window.decorView).any { it === overlay })
+            input.setText("zzzz ")
+            check(input.text.toString() == "zzzz")
+            input.append("a")
+            check(input.text.toString() == "zzzza")
+            check(descendants(activity.window.decorView).any { it === overlay })
+            check(descendants(overlay).filterIsInstance<TextView>().any {
+                it.text.toString() == "Enter word 1 of 24"
+            })
+            input.setText("")
+            val connection = checkNotNull(input.onCreateInputConnection(android.view.inputmethod.EditorInfo()))
+            check(connection.commitText("abandon ", 1))
+            check(input.text.isEmpty())
+            check(descendants(overlay).filterIsInstance<TextView>().any {
+                it.text.toString() == "Enter word 2 of 24"
+            })
+        }
+        report.putString("restoreWordInputEvidence", JSONObject()
+            .put("schema", "seal.android-restore-word-input.v1")
+            .put("systemImeVisible", true)
+            .put("atomicWordAndSpace", true)
+            .put("invalidCharactersNonterminal", true)
+            .put("invalidSubmittedWordRemainsEditable", true)
+            .put("ninthLetterFiltered", true)
+            .toString())
     }
 
     private fun capture(activity: Activity, report: Bundle, key: String) {
@@ -7044,8 +7240,44 @@ class RecoveryInstrumentation : Instrumentation() {
     }
 
     private fun enterWord(activity: E2EMainActivity, word: String) {
-        word.forEach { click(activity, it.toString()) }
-        click(activity, word)
+        if (restoreEntryPath) showRecoveryKeyboard(activity)
+        mainNow {
+            val input = descendants(activity.window.decorView).filterIsInstance<EditText>().single()
+            check(input.isEnabled)
+            check(input.inputType and android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0)
+            check(input.imeOptions and android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0)
+            check(input.importantForAutofill == View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS)
+            check(input.importantForContentCapture == View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS)
+            check(!input.isSaveEnabled)
+            input.setText(word)
+            input.setSelection(word.length)
+            input.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT)
+        }
+        waitForIdleSync()
+        if (restoreEntryPath) {
+            var geometry = "not measured"
+            repeat(30) {
+                var visibleAboveKeyboard = false
+                mainNow {
+                    val input = descendants(activity.window.decorView).filterIsInstance<EditText>().single()
+                    if (!input.isEnabled) {
+                        visibleAboveKeyboard = true
+                    } else {
+                        val visible = android.graphics.Rect()
+                        activity.window.decorView.getWindowVisibleDisplayFrame(visible)
+                        val inputRect = android.graphics.Rect()
+                        val hasRect = input.getGlobalVisibleRect(inputRect)
+                        val imeVisible = input.rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime()) == true
+                        geometry = "input=$inputRect height=${input.height} viewport=$visible ime=$imeVisible"
+                        visibleAboveKeyboard = imeVisible && hasRect && inputRect.height() == input.height &&
+                            inputRect.bottom <= visible.bottom
+                    }
+                }
+                if (visibleAboveKeyboard) return
+                Thread.sleep(50)
+            }
+            error("Recovery input must remain fully visible above the actual system keyboard: $geometry")
+        }
     }
 
     private fun click(activity: E2EMainActivity, label: String) {

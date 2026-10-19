@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Verify the iOS physical-dice creation UI with a public final wallet vector.
+"""Validate the iOS synthetic dice-UI evidence contract.
 
-The app lane exercises the Flutter selector, native base/dice/backup UI, native
-challenge, protected creation, created setup metadata, and account QR. A
-separate focused direct-C test covers production dice mixing; this runner never
-claims that its public UI adapter derives entropy.
+The adapter now uses a genuinely generated backup draft, so the former public
+account QR oracle no longer applies. The runtime selector stays deferred until
+it has an independent oracle for the generated account; direct-C tests remain
+the production dice-mixing evidence.
 """
 import argparse
 import hashlib
@@ -25,7 +25,7 @@ PACKAGE = "com.chainapsis.seal.e2e"
 REQUIRED_TEST = "AppFlowUITests/testSuccessfulDiceCreationWithPublicUIAdapter()"
 TEST_SELECTOR = "RunnerAppUITests/" + REQUIRED_TEST.removesuffix("()")
 CASES = ["diceSelector", "basePreviousRoundTrip", "fixedDiceControls", "undo",
-         "publicWalletBackup", "backupConfirmation", "protectedCommit",
+         "generatedWalletBackup", "backupConfirmation", "protectedCommit",
          "createdSetupMetadata", "accountQr"]
 BASIC = None
 
@@ -88,8 +88,8 @@ def verify_native(record, run_id, nonce):
         raise RuntimeError("Missing or stale native dice-creation evidence")
     if record["productionDiceMixExercised"] is not False or \
             record["systemKeychainExercised"] is not False or \
-            record["draftSource"] != "native restore of public BIP39 vector behind a dice UI adapter":
-        raise RuntimeError("The public app lane misstates its entropy or custody scope")
+            record["draftSource"] != "native generated draft behind synthetic dice roll-count observations":
+        raise RuntimeError("The synthetic dice UI lane misstates its generated draft or custody scope")
     expected = {"createCalls": 1, "diceCount": 50, "finishCalls": 1,
                 "storeCommits": 1, "protectedReads": 1, "removals": 0}
     if any(type(record[key]) is not int or record[key] != value for key, value in expected.items()):
@@ -110,7 +110,7 @@ def verify_ui(record):
     if not isinstance(record, dict) or set(record) != keys or \
             record["schema"] != "seal.ios-dice-create-ui.v1" or \
             record["syntheticCustodyOnly"] is not True or \
-            record["publicFinalVector"] is not True or \
+            record["publicFinalVector"] is not False or \
             record["productionDiceMixExercised"] is not False or \
             record["setupOrigin"] != "created" or record["cases"] != CASES:
         raise RuntimeError("Missing dice-creation UI stages or incorrect scope")
@@ -231,6 +231,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--simulator", required=True)
     args = parser.parse_args()
+    raise RuntimeError(
+        "Dice creation UI selector is deferred: its generated account has no independent QR oracle")
     head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     source = source_identity()
     basic_path = ROOT / "scripts/verify-ios-app.py"
@@ -394,8 +396,8 @@ def main():
               "xcresult": str(result.relative_to(ROOT)),
               "analysisXcresult": str(analysis_result.relative_to(ROOT)),
               "finalInputs": final_inputs, "syntheticCustodyOnly": True,
-              "publicFinalVector": True, "productionDiceMixExercised": False,
-              "verified": CASES + ["actual captured QR cycle matches the independent public account oracle"],
+              "publicFinalVector": False, "productionDiceMixExercised": False,
+              "verified": CASES,
               "notEstablished": ["production dice mixing in this UI lane", "physical dice quality",
                   "system Keychain or OS authentication", "camera acquisition", "physical acceptance"]}
     def revalidate_final_inputs():
@@ -412,7 +414,7 @@ def main():
         verify_file_hashes(immutable_files)
 
     publish_checked_report(current / "report.json", report, revalidate_final_inputs)
-    print("iOS dice creation app case passed with a public UI vector; direct-C mixing evidence is separate.")
+    print("iOS dice creation app case passed; direct-C mixing evidence is separate.")
 
 
 if __name__ == "__main__":

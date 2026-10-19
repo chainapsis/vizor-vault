@@ -65,14 +65,11 @@ internal interface VaultKeys {
     fun deleteCreated(key: VaultWrappingKey)
 }
 
-/// The wrapping key alias is bound to the build network. Any known alias,
-/// including the historical unbound one, counts as existing custody: it blocks
-/// creation and is never treated as an empty installation.
+/// Only current network-bound aliases participate in custody operations.
 internal object VaultKeyAliases {
-    const val LEGACY = "vizor_offline_vault_v1"
     fun bound(network: VaultNetwork) = "vizor_offline_vault_${network.label}_v2"
-    val known: List<String> = listOf(LEGACY) + VaultNetwork.entries.map(::bound)
-    fun forForm(form: AndroidVaultStorageForm): String = form.network?.let(::bound) ?: LEGACY
+    val known: List<String> = VaultNetwork.entries.map(::bound)
+    fun forForm(form: AndroidVaultStorageForm): String = bound(form.network)
 }
 
 private class SystemVaultKeys(private val network: VaultNetwork) : VaultKeys, VaultRemovalKeys {
@@ -83,7 +80,7 @@ private class SystemVaultKeys(private val network: VaultNetwork) : VaultKeys, Va
     override fun containsExactly(form: AndroidVaultStorageForm): Boolean =
         VaultKeyAliases.known.filter(store::containsAlias) == listOf(VaultKeyAliases.forForm(form))
 
-    // Explicit removal retires every known alias, including unbound or foreign ones.
+    // Explicit removal retires only current app-owned network aliases.
     override fun deleteFixed() { val fresh = freshStore(); VaultKeyAliases.known.forEach(fresh::deleteEntry) }
     override fun requireAbsent() {
         val fresh = freshStore()
@@ -433,13 +430,8 @@ internal class VaultEnvelope private constructor(
         const val PLAINTEXT_BYTES = 80
         const val BYTES = 8 + 2 + 1 + 12 + PLAINTEXT_BYTES + 16
         private val MAGIC = byteArrayOf(0x56, 0x5a, 0x41, 0x56, 0x4c, 0x54, 0x31, 0)
-        // Version 2 authenticates the build network; version 1 had a fixed
-        // historical domain that did not select the signing network.
-        private const val LEGACY_VERSION = 1
+        // Keep the current network-authenticated envelope bytes unchanged.
         private const val BOUND_VERSION = 2
-
-        private val legacyDomain =
-            "com.chainapsis.seal/vault/bip39-english-24/testnet/0".encodeToByteArray()
 
         private fun domain(network: VaultNetwork) =
             "com.chainapsis.seal/vault/bip39-english-24/${network.label}/0".encodeToByteArray()
@@ -450,9 +442,7 @@ internal class VaultEnvelope private constructor(
                 .putShort(BOUND_VERSION.toShort()).put(profile.tag).put(network.wire).put(domain).array()
         }
 
-        fun aad(form: AndroidVaultStorageForm): ByteArray = form.network?.let { aad(form.profile, it) }
-            ?: ByteBuffer.allocate(MAGIC.size + 3 + legacyDomain.size).put(MAGIC)
-                .putShort(LEGACY_VERSION.toShort()).put(form.profile.tag).put(legacyDomain).array()
+        fun aad(form: AndroidVaultStorageForm): ByteArray = aad(form.profile, form.network)
 
         fun encrypted(profile: AndroidVaultProfile, iv: ByteArray, ciphertext: ByteArray): VaultEnvelope {
             if (iv.size != 12 || ciphertext.size != PLAINTEXT_BYTES + 16) {
@@ -462,32 +452,26 @@ internal class VaultEnvelope private constructor(
         }
 
         fun parse(bytes: ByteArray): VaultEnvelope {
-            val envelope = parseAny(bytes)
-            if (envelope.version != BOUND_VERSION) { envelope.close(); throw VaultFailure(VaultFailureCode.CORRUPT) }
-            return envelope
-        }
-
-        fun parseAny(bytes: ByteArray): VaultEnvelope {
             if (bytes.size != BYTES) throw VaultFailure(VaultFailureCode.CORRUPT)
             val source = ByteBuffer.wrap(bytes)
-            val (version, profile) = parseAnyHeader(bytes.copyOfRange(0, HEADER_BYTES))
+            val (version, profile) = parseRecordHeader(bytes.copyOfRange(0, HEADER_BYTES))
             source.position(HEADER_BYTES)
             return VaultEnvelope(version, profile, ByteArray(12).also { source.get(it) },
                 ByteArray(PLAINTEXT_BYTES + 16).also { source.get(it) })
         }
 
         fun parseHeader(bytes: ByteArray): AndroidVaultProfile {
-            val (version, profile) = parseAnyHeader(bytes)
+            val (version, profile) = parseRecordHeader(bytes)
             if (version != BOUND_VERSION) throw VaultFailure(VaultFailureCode.CORRUPT)
             return profile
         }
 
-        fun parseAnyHeader(bytes: ByteArray): Pair<Int, AndroidVaultProfile> {
+        fun parseRecordHeader(bytes: ByteArray): Pair<Int, AndroidVaultProfile> {
             if (bytes.size != HEADER_BYTES) throw VaultFailure(VaultFailureCode.CORRUPT)
             val source = ByteBuffer.wrap(bytes)
             val marker = ByteArray(8).also { source.get(it) }
             val version = source.short.toInt()
-            if (!marker.contentEquals(MAGIC) || version !in setOf(LEGACY_VERSION, BOUND_VERSION)) {
+            if (!marker.contentEquals(MAGIC) || version != BOUND_VERSION) {
                 throw VaultFailure(VaultFailureCode.CORRUPT)
             }
             return version to AndroidVaultProfile.fromTag(source.get())
@@ -499,6 +483,7 @@ internal class VaultEnvelope private constructor(
 
 internal interface VaultNativeAccess {
     fun confirm(token: ByteArray, answers: ByteArray): ByteArray
+    fun completeRestore(token: ByteArray): ByteArray
     fun validate(payload: ByteArray): Int
     fun networkStatus(payload: ByteArray): Int
     fun exportFinish(token: ByteArray, payload: ByteBuffer): ByteArray
@@ -532,6 +517,7 @@ internal interface VaultNativeAccess {
 
 internal object DirectVaultNativeAccess : VaultNativeAccess {
     override fun confirm(token: ByteArray, answers: ByteArray) = NativeBridge.vaultConfirm(token, answers)
+    override fun completeRestore(token: ByteArray) = NativeBridge.vaultCompleteRestore(token)
     override fun validate(payload: ByteArray) = NativeBridge.vaultValidate(payload)
     override fun networkStatus(payload: ByteArray) = NativeBridge.vaultNetworkStatus(payload)
     override fun exportFinish(token: ByteArray, payload: ByteBuffer) =
@@ -690,6 +676,22 @@ internal class AndroidVaultStore(
             authenticated: Cipher?, token: ByteArray, answers: ByteArray,
             lifetime: AndroidVaultLifetime, ticket: AndroidVaultLifetime.Ticket,
             viewingToken: ByteArray? = null,
+        ): ByteArray = persist(authenticated, answers, lifetime, ticket, viewingToken) {
+            native.confirm(token, answers)
+        }
+
+        @Synchronized fun completeRestoreAndPersist(
+            authenticated: Cipher?, token: ByteArray,
+            lifetime: AndroidVaultLifetime, ticket: AndroidVaultLifetime.Ticket,
+            viewingToken: ByteArray?,
+        ): ByteArray = persist(authenticated, ByteArray(0), lifetime, ticket, viewingToken) {
+            native.completeRestore(token)
+        }
+
+        private fun persist(
+            authenticated: Cipher?, answers: ByteArray,
+            lifetime: AndroidVaultLifetime, ticket: AndroidVaultLifetime.Ticket,
+            viewingToken: ByteArray?, finishDraft: () -> ByteArray,
         ): ByteArray = guarded {
             var claimed = false
             try {
@@ -697,7 +699,7 @@ internal class AndroidVaultStore(
                 if (!claimed) throw VaultFailure(VaultFailureCode.CANCELLED)
                 if (authenticated !== cipher) throw VaultFailure(VaultFailureCode.DENIED)
                 lifetime.requireActive(ticket)
-                val payload = nativePayload(native.confirm(token, answers), VaultEnvelope.PLAINTEXT_BYTES)
+                val payload = nativePayload(finishDraft(), VaultEnvelope.PLAINTEXT_BYTES)
                 try {
                     lifetime.requireActive(ticket)
                     if (native.validate(payload) != 0 || native.networkStatus(payload) != 0) throw VaultFailure(VaultFailureCode.CORRUPT)
@@ -836,8 +838,7 @@ internal class AndroidVaultStore(
                 if (!keys.containsExactly(form)) throw VaultFailure(VaultFailureCode.CORRUPT)
                 val encoded = blobs.read()
                 val envelope = try {
-                    if (purpose == ReadPurpose.PHRASE_REVEAL) VaultEnvelope.parseAny(encoded)
-                    else VaultEnvelope.parse(encoded)
+                    VaultEnvelope.parse(encoded)
                 } finally { encoded.fill(0) }
                 try {
                     if (!envelope.matches(form)) throw VaultFailure(VaultFailureCode.CORRUPT)

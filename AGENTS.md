@@ -43,7 +43,7 @@
 - Bind a response to its request and verify signatures against the host's original PCZT. Request IDs/checksums alone do not authenticate a transaction or a peer.
 - Bound QR reassembly, decoded bytes, actions, allocation, and parsing time. Derive caps from fixtures and measured device limits; do not invent compatibility claims.
 - No wallet sync, RPC, proof generation, finalization, or broadcast in the offline signer app. No telemetry, remote crash upload, WebView, deep-link import, share/clipboard export, Bluetooth, NFC, or runtime USB transport in the proposed MVP.
-- Do not add legacy protocol compatibility or fallback to unshipped surfaces. Preserve deployed contracts only when there is evidence of actual deployment.
+- This product is unshipped. Implement only the current contract; do not add backward compatibility, migration, legacy-state handling or fallback paths for prior custody or protocol designs. Preserve a compatibility path only when there is evidence that its contract was deployed.
 
 ## Key custody and release
 

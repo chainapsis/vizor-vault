@@ -21,19 +21,16 @@ fn invalid() -> io::Error {
 fn same(a: &Metadata, b: &Metadata) -> bool {
     a.dev() == b.dev() && a.ino() == b.ino()
 }
-/// Exact Android expectation forms that explicit removal may retire: the
-/// historical unbound version 1 and the network-bound version 2. Removal
-/// never needs the protected record, so a foreign or legacy installation is
-/// removable only through this same explicit final intent.
+/// Exact current Android expectation form that explicit removal may retire.
+/// Removal never needs the protected record, so either current network value
+/// remains removable through the same explicit final intent.
 fn known_marker(bytes: &[u8; 16]) -> bool {
     const DOMAIN: [u8; 9] = [83, 69, 65, 76, 69, 88, 80, 0, 0];
     bytes[..9] == DOMAIN
+        && bytes[9] == 2
         && [1, 2].contains(&bytes[10])
-        && match bytes[9] {
-            1 => bytes[11..] == [0; 5],
-            2 => [1, 2].contains(&bytes[11]) && bytes[12..] == [0; 4],
-            _ => false,
-        }
+        && [1, 2].contains(&bytes[11])
+        && bytes[12..] == [0; 4]
 }
 fn private_file(meta: &Metadata) -> bool {
     // SAFETY: getuid has no pointer or ownership arguments.
@@ -433,7 +430,7 @@ mod tests {
             let value = Self { root, directory };
             value.write(
                 "vault.expected",
-                &[83, 69, 65, 76, 69, 88, 80, 0, 0, 1, 1, 0, 0, 0, 0, 0],
+                &[83, 69, 65, 76, 69, 88, 80, 0, 0, 2, 1, 2, 0, 0, 0, 0],
             );
             value.write("vault.bin", &[0; 119]);
             value.write("neighbor", b"public-neighbor-fixture");
@@ -521,9 +518,8 @@ mod tests {
     }
 
     #[test]
-    fn legacy_and_network_bound_markers_are_both_removable() {
+    fn current_network_bound_markers_are_removable_for_both_networks() {
         for marker in [
-            [83, 69, 65, 76, 69, 88, 80, 0, 0, 1, 2, 0, 0, 0, 0, 0],
             [83, 69, 65, 76, 69, 88, 80, 0, 0, 2, 1, 1, 0, 0, 0, 0],
             [83, 69, 65, 76, 69, 88, 80, 0, 0, 2, 2, 2, 0, 0, 0, 0],
         ] {
@@ -547,6 +543,8 @@ mod tests {
             vec![],
             vec![0; 16],
             vec![0; 17],
+            vec![83, 69, 65, 76, 69, 88, 80, 0, 0, 1, 1, 0, 0, 0, 0, 0],
+            vec![83, 69, 65, 76, 69, 88, 80, 0, 0, 1, 2, 0, 0, 0, 0, 0],
             vec![83, 69, 65, 76, 69, 88, 80, 0, 0, 1, 3, 0, 0, 0, 0, 0],
             vec![83, 69, 65, 76, 69, 88, 80, 0, 0, 1, 1, 1, 0, 0, 0, 0],
             vec![83, 69, 65, 76, 69, 88, 80, 0, 0, 2, 1, 0, 0, 0, 0, 0],

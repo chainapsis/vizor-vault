@@ -145,29 +145,24 @@ class VaultInventoryTest {
                 try { VaultExpectationCodec.decode(it, network); fail("Malformed expectation accepted") }
                 catch (failure: VaultFailure) { assertEquals(VaultFailureCode.CORRUPT, failure.code) }
             }
-            // Valid custody for another network, or the historical unbound
-            // form, is typed as a network mismatch and never as absence.
+            // Valid current custody for another network is typed as a network
+            // mismatch and never as absence.
             val other = VaultNetwork.entries.single { it != network }
-            val legacy = byteArrayOf(83, 69, 65, 76, 69, 88, 80, 0, 0, 1, profile.tag, 0, 0, 0, 0, 0)
-            for (foreign in listOf(VaultExpectationCodec.encode(profile, other), legacy)) {
-                try { VaultExpectationCodec.decode(foreign, network); fail("Foreign expectation accepted") }
-                catch (failure: VaultFailure) { assertEquals(VaultFailureCode.NETWORK_MISMATCH, failure.code) }
-            }
+            val foreign = VaultExpectationCodec.encode(profile, other)
+            try { VaultExpectationCodec.decode(foreign, network); fail("Foreign expectation accepted") }
+            catch (failure: VaultFailure) { assertEquals(VaultFailureCode.NETWORK_MISMATCH, failure.code) }
         }
     }
 
-    @Test fun exactLegacyOrForeignCustodyIsRecoveryEligibleButAmbiguityIsNot() {
+    @Test fun exactForeignCurrentCustodyIsRecoveryEligibleButAmbiguityIsNot() {
         val foreign = AndroidVaultStorageForm.bound(AndroidVaultProfile.STRONGBOX, VaultNetwork.MAINNET)
-        val legacy = AndroidVaultStorageForm.legacy(AndroidVaultProfile.STRONGBOX)
-        for (form in listOf(foreign, legacy)) {
-            val marker = SyntheticVaultExpectations().apply { this.form = form }
-            val keys = Keys(true)
-            val result = inspectVaultInventory(keys, marker, { true }, { form.version to form.profile })
-            assertEquals(VaultInventoryState.NETWORK_MISMATCH, result.state)
-            assertEquals(AndroidVaultProfile.STRONGBOX, result.profile)
-            assertTrue(result.recoveryEligible)
-            assertEquals(1, keys.loads)
-        }
+        val marker = SyntheticVaultExpectations().apply { form = foreign }
+        val keys = Keys(true)
+        val result = inspectVaultInventory(keys, marker, { true }, { foreign.version to foreign.profile })
+        assertEquals(VaultInventoryState.NETWORK_MISMATCH, result.state)
+        assertEquals(AndroidVaultProfile.STRONGBOX, result.profile)
+        assertTrue(result.recoveryEligible)
+        assertEquals(1, keys.loads)
         val ambiguous = SyntheticVaultKeys().apply {
             generate(AndroidVaultProfile.STRONGBOX)
             exactForm = foreign
@@ -181,11 +176,12 @@ class VaultInventoryTest {
             AndroidVaultInventory(VaultInventoryState.NETWORK_MISMATCH).wire())
     }
 
-    @Test fun wrappingKeyAliasesAreNetworkBoundAndIncludeTheHistoricalAlias() {
+    @Test fun wrappingKeyAliasesContainOnlyCurrentNetworkBoundAliases() {
         assertEquals("vizor_offline_vault_mainnet_v2", VaultKeyAliases.bound(VaultNetwork.MAINNET))
         assertEquals("vizor_offline_vault_testnet_v2", VaultKeyAliases.bound(VaultNetwork.TESTNET))
-        assertEquals(listOf("vizor_offline_vault_v1", "vizor_offline_vault_mainnet_v2", "vizor_offline_vault_testnet_v2"),
+        assertEquals(listOf("vizor_offline_vault_mainnet_v2", "vizor_offline_vault_testnet_v2"),
             VaultKeyAliases.known)
+        assertFalse(VaultKeyAliases.known.contains("vizor_offline_vault_v1"))
         assertEquals(VaultNetwork.MAINNET, VaultNetwork.fromWire(1))
         assertEquals(VaultNetwork.TESTNET, VaultNetwork.fromWire(2))
         for (wire in listOf(0, 3, -1)) {

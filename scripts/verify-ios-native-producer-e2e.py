@@ -156,7 +156,7 @@ def inject_test_manifest(base: Path, destination: Path, *, corpus_descriptor: st
     target = manifest["RunnerAppUITests"]
     for key in ("EnvironmentVariables", "TestingEnvironmentVariables", "UITargetAppEnvironmentVariables"):
         values = target.setdefault(key, {})
-        for stale in ("SEAL_SIGNING_PROFILE", "SEAL_TWO_APP_NAMESPACE", "SEAL_ADOPTION_NETWORK", "SEAL_NATIVE_CORPUS_UI_DESCRIPTOR", "SEAL_NATIVE_PRODUCER_RUN_ID", "SEAL_NATIVE_PRODUCER_RUNTIME_NONCE"):
+        for stale in ("SEAL_SIGNING_PROFILE", "SEAL_TWO_APP_NAMESPACE", "SEAL_NATIVE_CORPUS_UI_DESCRIPTOR", "SEAL_NATIVE_PRODUCER_RUN_ID", "SEAL_NATIVE_PRODUCER_RUNTIME_NONCE"):
             values.pop(stale, None)
     if corpus_descriptor is not None:
         if not 0 < len(corpus_descriptor.encode("utf-8")) <= 96 * 1024:

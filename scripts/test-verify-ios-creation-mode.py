@@ -16,8 +16,8 @@ RUN_ID, NONCE, ADDRESS = "a" * 64, "b" * 64, "public-fixture-rotated-address"
 def native_records():
     fresh = {"schema": "seal.ios-create-mode-app.v1", "syntheticCustodyOnly": True,
              "runId": RUN_ID, "nonce": NONCE, "phase": "fresh", "processId": 100,
-             "draftSource": "native restore of public BIP39 vector in create mode",
-             "productionCreateExercised": False, "systemKeychainExercised": False,
+             "draftSource": "native generated draft",
+             "productionCreateExercised": True, "systemKeychainExercised": False,
              "createDraftCalls": 1, "restoreDraftCalls": 0, "storeCommits": 1,
              "protectedReads": 1, "removals": 0, "signingOperations": 0,
              "authenticationEvents": [{"sequence": 1, "event": "presented"},
@@ -25,7 +25,8 @@ def native_records():
              "addressCaptures": []}
     resumed = copy.deepcopy(fresh)
     resumed.update(phase="resume", processId=101, createDraftCalls=0,
-                   restoreDraftCalls=1, protectedReads=3, removals=1)
+                   restoreDraftCalls=1, protectedReads=3, removals=1,
+                   draftSource="native restored public BIP39 vector")
     for index in (2, 3):
         resumed["authenticationEvents"] += [
             {"sequence": index, "event": "presented"},
@@ -37,8 +38,9 @@ def native_records():
 
 def ui_record():
     return {"schema": "seal.ios-create-mode-ui.v1", "syntheticCustodyOnly": True,
-            "productionCreateExercised": False, "wordCounts": [6, 6, 6, 6],
-            "challengePositions": [1, 8, 24], "cases": creation.CASES.copy()}
+            "productionCreateExercised": True, "wordCounts": [6, 6, 6, 6],
+            "challengePositions": [1, 8, 24], "accountQrFrameCounts": [2, 2, 2],
+            "cases": creation.CASES.copy()}
 
 
 class CreationModeEvidenceTests(unittest.TestCase):
@@ -68,8 +70,8 @@ class CreationModeEvidenceTests(unittest.TestCase):
                         self.verify(records)
 
     def test_rejects_scope_inflation_and_extra_payload(self):
-        for key, value in (("productionCreateExercised", True), ("systemKeychainExercised", True),
-                           ("syntheticCustodyOnly", False), ("draftSource", "production RNG"),
+        for key, value in (("productionCreateExercised", False), ("systemKeychainExercised", True),
+                           ("syntheticCustodyOnly", False), ("draftSource", "wrong provenance"),
                            ("recoveryWords", ["public fixture must not be in this receipt"])):
             with self.subTest(key=key), self.assertRaises(RuntimeError):
                 records = native_records()
@@ -95,8 +97,9 @@ class CreationModeEvidenceTests(unittest.TestCase):
     def test_rejects_incomplete_pages_challenge_and_ui_path(self):
         for key, value in (("wordCounts", [6, 6, 6]), ("wordCounts", [True, 6, 6, 6]),
                            ("challengePositions", [1, 1, 24]), ("challengePositions", [0, 2, 4]),
-                           ("challengePositions", [True, 2, 4]), ("cases", creation.CASES[:-1]),
-                           ("productionCreateExercised", True)):
+                           ("challengePositions", [True, 2, 4]), ("accountQrFrameCounts", [2, 3, 2]),
+                           ("accountQrFrameCounts", [0, 0, 0]), ("cases", creation.CASES[:-1]),
+                           ("productionCreateExercised", False)):
             with self.subTest(key=key, value=value), self.assertRaises(RuntimeError):
                 receipt = ui_record()
                 receipt[key] = value

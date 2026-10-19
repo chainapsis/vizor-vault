@@ -26,13 +26,12 @@ internal enum class VaultNetwork(val wire: Byte, val label: String) {
     }
 }
 
-/// One exact, fixed storage contract. Version 1 is the historical unbound
-/// Testnet form; version 2 names its network. It is public metadata only.
+/// The current fixed network-bound storage contract; public metadata only.
 internal data class AndroidVaultStorageForm(
     val profile: AndroidVaultProfile,
-    val network: VaultNetwork?,
+    val network: VaultNetwork,
 ) {
-    val version: Int get() = if (network == null) 1 else 2
+    val version: Int get() = 2
 
     fun requireBoundTo(selected: VaultNetwork): AndroidVaultProfile {
         if (network != selected) throw VaultFailure(VaultFailureCode.NETWORK_MISMATCH)
@@ -40,7 +39,6 @@ internal data class AndroidVaultStorageForm(
     }
 
     companion object {
-        fun legacy(profile: AndroidVaultProfile) = AndroidVaultStorageForm(profile, null)
         fun bound(profile: AndroidVaultProfile, network: VaultNetwork) = AndroidVaultStorageForm(profile, network)
     }
 }
@@ -48,11 +46,10 @@ internal data class AndroidVaultStorageForm(
 /// Public installation state only. It carries no key, address or account id.
 /// Absence is meaningful only when the protected vault is also absent.
 internal interface VaultExpectations {
-    /// The profile of custody bound to this build's network. Unbound legacy or
-    /// other-network custody is `NETWORK_MISMATCH`, never absence.
+    /// Foreign current-network custody is `NETWORK_MISMATCH`, never absence.
     fun read(): AndroidVaultProfile?
     /// Any recognised fixed form, independent of the running build network.
-    /// Only the phrase path may consume a foreign or legacy form.
+    /// Only the phrase path may consume a foreign current form.
     fun readForm(): AndroidVaultStorageForm?
     fun commitNew(profile: AndroidVaultProfile)
     fun commitOwned(profile: AndroidVaultProfile, transactionId: ByteArray, expected: ByteArray) {
@@ -69,7 +66,7 @@ internal interface VaultExpectations {
     ) = Unit
 
     private fun expectedNetwork(expected: ByteArray): VaultNetwork =
-        VaultExpectationCodec.decodeForm(expected).network ?: throw VaultFailure(VaultFailureCode.STORAGE)
+        VaultExpectationCodec.decodeForm(expected).network
 }
 
 internal object VaultExpectationCodec {
@@ -86,19 +83,14 @@ internal object VaultExpectationCodec {
             throw VaultFailure(VaultFailureCode.CORRUPT)
         }
         val profile = AndroidVaultProfile.fromTag(bytes[10])
-        return when (bytes[9].toInt()) {
-            1 -> if ((11..<BYTES).all { bytes[it] == 0.toByte() }) AndroidVaultStorageForm.legacy(profile)
-                else throw VaultFailure(VaultFailureCode.CORRUPT)
-            2 -> if ((12..<BYTES).all { bytes[it] == 0.toByte() }) {
-                val bound = VaultNetwork.entries.singleOrNull { it.wire == bytes[11] }
-                    ?: throw VaultFailure(VaultFailureCode.CORRUPT)
-                AndroidVaultStorageForm.bound(profile, bound)
-            } else throw VaultFailure(VaultFailureCode.CORRUPT)
-            else -> throw VaultFailure(VaultFailureCode.CORRUPT)
+        if (bytes[9] != 2.toByte() || !(12..<BYTES).all { bytes[it] == 0.toByte() }) {
+            throw VaultFailure(VaultFailureCode.CORRUPT)
         }
+        val network = VaultNetwork.entries.singleOrNull { it.wire == bytes[11] }
+            ?: throw VaultFailure(VaultFailureCode.CORRUPT)
+        return AndroidVaultStorageForm.bound(profile, network)
     }
-    /// Version 2 binds the network. The historical version-1 form has no
-    /// network and no deployed Android signer record, so it is not adopted.
+    /// The current bytes retain their network binding unchanged.
     fun decode(bytes: ByteArray, network: VaultNetwork): AndroidVaultProfile =
         decodeForm(bytes).requireBoundTo(network)
 }

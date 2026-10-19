@@ -24,11 +24,14 @@ internal class AndroidRecoverySubmission(
             ownsCustody = false
             completion(result.fold({ Result.success(Unit) }, { Result.failure(it) }))
         }
-        val accepted = session.commit { token, answers ->
-            coordinator.createConfirmedDraft(profile, token, answers, session.deadline) { result ->
-                if (admissionKnown) deliver(result) else early = result
-            }
+        fun callback(result: Result<ByteArray?>) {
+            if (admissionKnown) deliver(result) else early = result
         }
+        val accepted = session.commit({ token, answers ->
+            coordinator.createConfirmedDraft(profile, token, answers, session.deadline, ::callback)
+        }, { token ->
+            coordinator.completeRestoredDraft(profile, token, session.deadline, ::callback)
+        })
         ownsCustody = accepted
         admissionKnown = true
         early?.let(::deliver)

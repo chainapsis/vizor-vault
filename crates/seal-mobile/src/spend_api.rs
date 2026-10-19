@@ -3489,7 +3489,7 @@ mod tests {
         let foreign = draft.confirm(answers.as_slice()).unwrap();
         let expected = match SIGNER_NETWORK {
             NetworkId::Testnet => SealNativeStatus::NetworkMismatch,
-            NetworkId::Mainnet => SealNativeStatus::AdoptionRequired,
+            NetworkId::Mainnet => SealNativeStatus::NetworkMismatch,
         };
         assert!(matches!(
             vault_api::selected_material(foreign.protected_payload().unwrap().as_slice()),

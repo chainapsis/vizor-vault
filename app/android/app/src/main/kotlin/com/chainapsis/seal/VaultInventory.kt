@@ -89,7 +89,7 @@ internal fun inspectAndroidVaultHeader(path: Path): Pair<Int, AndroidVaultProfil
         val header = ByteArray(VaultEnvelope.HEADER_BYTES)
         try {
             if (Os.pread(descriptor, header, 0, header.size, 0L) != header.size) throw VaultFailure(VaultFailureCode.CORRUPT)
-            return VaultEnvelope.parseAnyHeader(header)
+            return VaultEnvelope.parseRecordHeader(header)
         } finally { header.fill(0) }
     } finally { Os.close(descriptor) }
 }

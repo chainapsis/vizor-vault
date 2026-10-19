@@ -130,6 +130,279 @@ void main() {
     expect(app.recoveryMessage, contains('cancelled'));
   });
 
+  for (final (platform, profile, expected) in [
+    (
+      'android',
+      RecoveryProfile.androidStrongBox.wireId,
+      RecoveryProfile.androidStrongBox,
+    ),
+    ('ios', RecoveryProfile.iosKeychain.wireId, RecoveryProfile.iosKeychain),
+  ]) {
+    test(
+      'restore entry probes once and directly launches safe $platform custody',
+      () async {
+        native.platform = platform;
+        native.profile = profile;
+        await app.refreshInventory();
+
+        await app.beginRestore();
+
+        expect(native.probeCalls, 1);
+        expect(recovery.calls, [(RecoveryMode.restore, expected)]);
+        expect(app.stage, AppStage.welcome);
+        expect(app.recoveryMessage, isNull);
+      },
+    );
+  }
+
+  test('explicit TEE restore cancellation returns to Welcome after empty inspection', () async {
+    native.profile = RecoveryProfile.androidTee.wireId;
+    await app.refreshInventory();
+    await app.beginRestore();
+    app.selectRecoveryProfile(RecoveryProfile.androidTee);
+
+    await app.launchRecovery(RecoveryMode.restore);
+
+    expect(recovery.calls, [
+      (RecoveryMode.restore, RecoveryProfile.androidTee),
+    ]);
+    expect(app.inventory?.state, VaultState.empty);
+    expect(app.stage, AppStage.welcome);
+    expect(app.recoveryMessage, isNull);
+  });
+
+  test(
+    'Welcome restore cancellation blocks a nonempty cleanup observation',
+    () async {
+      recovery.onLaunch = () async {
+        vault
+          ..state = VaultState.locked
+          ..profile = RecoveryProfile.androidStrongBox.wireId;
+        return RecoveryOutcome.cancelled;
+      };
+      await app.refreshInventory();
+
+      await app.beginRestore();
+
+      expect(app.inventory?.state, VaultState.locked);
+      expect(app.stage, AppStage.storageBlocked);
+    },
+  );
+
+  test(
+    'Welcome restore cancellation preserves an uncertain inventory block',
+    () async {
+      recovery.onLaunch = () async {
+        vault.onInventory = () =>
+            Future.error(const NativeFailure('vault_storage'));
+        return RecoveryOutcome.cancelled;
+      };
+      await app.refreshInventory();
+
+      await app.beginRestore();
+
+      expect(app.stage, AppStage.storageBlocked);
+      expect(app.inventory, isNull);
+    },
+  );
+
+  test('manual create cancellation stays on its protection origin', () async {
+    await ready();
+
+    await app.launchRecovery(RecoveryMode.create);
+
+    expect(app.stage, AppStage.protection);
+    expect(app.recoveryMessage, contains('cancelled'));
+  });
+
+  test(
+    'restore entry leaves TEE-only protection for explicit guidance',
+    () async {
+      native.profile = RecoveryProfile.androidTee.wireId;
+      await app.refreshInventory();
+
+      await app.beginRestore();
+
+      expect(native.probeCalls, 1);
+      expect(app.stage, AppStage.protection);
+      expect(app.selectedProfile, isNull);
+      expect(recovery.calls, isEmpty);
+    },
+  );
+
+  test(
+    'restore entry does not probe current custody from another network',
+    () async {
+      vault
+        ..state = VaultState.networkMismatch
+        ..profile = RecoveryProfile.androidStrongBox.wireId
+        ..recoveryEligible = true;
+      await app.refreshInventory();
+
+      await app.beginRestore();
+
+      expect(app.stage, AppStage.storageBlocked);
+      expect(native.probeCalls, 0);
+      expect(recovery.calls, isEmpty);
+    },
+  );
+
+  test(
+    'back invalidates a delayed restore probe before native launch',
+    () async {
+      final probe = Completer<Map<String, dynamic>>();
+      native.onProbe = () => probe.future;
+      await app.refreshInventory();
+
+      final pending = app.beginRestore();
+      await Future<void>.delayed(Duration.zero);
+      expect(app.stage, AppStage.protection);
+      await app.goBack();
+      expect(app.stage, AppStage.welcome);
+
+      probe.complete({
+        'platform': 'android',
+        'status': 'available',
+        'physicalValidation': false,
+        'details': ['Delayed observation.'],
+        'profiles': [
+          {
+            'id': RecoveryProfile.androidStrongBox.wireId,
+            'status': 'available',
+            'reason': 'Delayed observation.',
+            'securityLevel': 'strongbox',
+            'hardwareAuthentication': true,
+          },
+        ],
+      });
+      await pending;
+
+      expect(recovery.calls, isEmpty);
+      expect(app.stage, AppStage.welcome);
+    },
+  );
+
+  test(
+    'back invalidates restore while previous signer cleanup is pending',
+    () async {
+      final resetStarted = Completer<void>();
+      final releaseReset = Completer<void>();
+      native.onCall = (command) async {
+        if (command['op'] == 'reset') {
+          resetStarted.complete();
+          await releaseReset.future;
+        }
+        return {'ok': true};
+      };
+      await app.refreshInventory();
+
+      final pending = app.beginRestore();
+      await resetStarted.future;
+      expect(app.stage, AppStage.protection);
+
+      await app.goBack();
+      expect(app.stage, AppStage.welcome);
+      releaseReset.complete();
+      await pending;
+
+      expect(recovery.calls, isEmpty);
+      expect(app.stage, AppStage.welcome);
+    },
+  );
+
+  test(
+    'back invalidates explicit TEE restore while signer cleanup is pending',
+    () async {
+      native.profile = RecoveryProfile.androidTee.wireId;
+      await app.refreshInventory();
+      await app.beginRestore();
+      expect(app.stage, AppStage.protection);
+      expect(app.selectedProfile, isNull);
+      app.selectRecoveryProfile(RecoveryProfile.androidTee);
+
+      final resetStarted = Completer<void>();
+      final releaseReset = Completer<void>();
+      native.onCall = (command) async {
+        if (command['op'] == 'reset') {
+          resetStarted.complete();
+          await releaseReset.future;
+        }
+        return {'ok': true};
+      };
+
+      final pending = app.launchRecovery(RecoveryMode.restore);
+      await resetStarted.future;
+      await app.goBack();
+      expect(app.stage, AppStage.welcome);
+      releaseReset.complete();
+      await pending;
+
+      expect(recovery.calls, isEmpty);
+      expect(app.stage, AppStage.welcome);
+    },
+  );
+
+  test(
+    'background invalidates explicit TEE restore during signer cleanup',
+    () async {
+      native.profile = RecoveryProfile.androidTee.wireId;
+      await app.refreshInventory();
+      await app.beginRestore();
+      app.selectRecoveryProfile(RecoveryProfile.androidTee);
+
+      final resetStarted = Completer<void>();
+      final releaseReset = Completer<void>();
+      native.onCall = (command) async {
+        if (command['op'] == 'reset') {
+          resetStarted.complete();
+          await releaseReset.future;
+        }
+        return {'ok': true};
+      };
+
+      final pending = app.launchRecovery(RecoveryMode.restore);
+      await resetStarted.future;
+      app.setActive(false);
+      app.setActive(true);
+      releaseReset.complete();
+      await pending;
+
+      expect(recovery.calls, isEmpty);
+      expect(app.stage, AppStage.protection);
+    },
+  );
+
+  test(
+    'background invalidates a delayed restore probe before native launch',
+    () async {
+      final probe = Completer<Map<String, dynamic>>();
+      native.onProbe = () => probe.future;
+      await app.refreshInventory();
+
+      final pending = app.beginRestore();
+      await Future<void>.delayed(Duration.zero);
+      app.setActive(false);
+      probe.complete({
+        'platform': 'android',
+        'status': 'available',
+        'physicalValidation': false,
+        'details': ['Delayed observation.'],
+        'profiles': [
+          {
+            'id': RecoveryProfile.androidStrongBox.wireId,
+            'status': 'available',
+            'reason': 'Delayed observation.',
+            'securityLevel': 'strongbox',
+            'hardwareAuthentication': true,
+          },
+        ],
+      });
+      await pending;
+
+      expect(recovery.calls, isEmpty);
+    },
+  );
+
   test('TEE requires an explicit separate choice and unavailable profiles cannot launch', () async {
     native.profile = 'android-tee';
     await ready();

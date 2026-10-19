@@ -24,12 +24,7 @@ void main() {
       VaultState.locked || VaultState.networkMismatch => true,
       _ => false,
     },
-    if (const {
-      VaultState.locked,
-      VaultState.adoptionRequired,
-      VaultState.adoptionIncomplete,
-      VaultState.networkMismatch,
-    }.contains(state))
+    if (const {VaultState.locked, VaultState.networkMismatch}.contains(state))
       'profile': 'ios-keychain-device-passcode',
     'inspectionCode': ?inspectionCode,
   };
@@ -67,16 +62,6 @@ void main() {
       expect(parsed.recoveryEligible, isTrue);
     }
     expect(
-      VaultInventory.fromNative(inventoryFor(VaultState.adoptionRequired))
-          .state,
-      VaultState.adoptionRequired,
-    );
-    expect(
-      VaultInventory.fromNative(inventoryFor(VaultState.adoptionIncomplete))
-          .state,
-      VaultState.adoptionIncomplete,
-    );
-    expect(
       VaultInventory.fromNative(inventoryFor(VaultState.networkMismatch)).state,
       VaultState.networkMismatch,
     );
@@ -87,6 +72,18 @@ void main() {
     });
     expect(genericMismatch.profile, isNull);
     expect(genericMismatch.recoveryEligible, isFalse);
+    final blockedIosMismatch = VaultInventory.fromNative({
+      'version': 1,
+      'state': 'networkMismatch',
+      'inspectionCode': 'IOS-N04',
+      'recoveryEligible': false,
+    });
+    expect(
+      blockedIosMismatch.inspectionCode,
+      VaultInspectionCode.iosForeignNetwork,
+    );
+    expect(blockedIosMismatch.profile, isNull);
+    expect(blockedIosMismatch.recoveryEligible, isFalse);
   });
 
   test(
@@ -115,12 +112,6 @@ void main() {
         },
         {
           'version': 1,
-          'state': 'unavailable',
-          'inspectionCode': 'IOS-N06',
-          'recoveryEligible': true,
-        },
-        {
-          'version': 1,
           'state': 'locked',
           'profile': 'ios-keychain-device-passcode',
           'recoveryEligible': false,
@@ -132,12 +123,6 @@ void main() {
           'recoveryEligible': false,
         },
         {'version': 1, 'state': 'empty', 'recoveryEligible': true},
-        {
-          'version': 1,
-          'state': 'adoptionIncomplete',
-          'profile': 'ios-keychain-device-passcode',
-          'recoveryEligible': true,
-        },
         {'version': 1, 'state': 'networkMismatch', 'recoveryEligible': true},
         {
           'version': 1,
@@ -188,11 +173,7 @@ void main() {
       expect(parsed.inspectionCode, code);
       expect(
         parsed.profile,
-        const {
-              VaultState.adoptionRequired,
-              VaultState.adoptionIncomplete,
-              VaultState.networkMismatch,
-            }.contains(code.state)
+        code.state == VaultState.networkMismatch
             ? 'ios-keychain-device-passcode'
             : isNull,
       );

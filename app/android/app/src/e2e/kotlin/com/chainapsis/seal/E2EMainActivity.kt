@@ -971,6 +971,7 @@ class E2EMainActivity : MainActivity() {
         val exactOwner = { componentOwner ?: owner() }
         val native = object : VaultNativeAccess {
             override fun confirm(token: ByteArray, answers: ByteArray) = NativeBridge.vaultConfirm(token, answers)
+            override fun completeRestore(token: ByteArray) = NativeBridge.vaultCompleteRestore(token)
             override fun validate(payload: ByteArray) = NativeBridge.vaultValidate(payload)
             override fun networkStatus(payload: ByteArray) = NativeBridge.vaultNetworkStatus(payload)
             override fun exportFinish(token: ByteArray, payload: ByteBuffer): ByteArray = try {

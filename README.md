@@ -1,9 +1,10 @@
 # Vizor Offline Wallet PoC
 
-A separate offline Zcash signing app for Android and iOS, connected to the
-online Vizor wallet through QR codes. The interface is **Vizor Vault**; Haze is
-the internal codename. The final product name remains undecided. The existing
-`seal` technical namespace and custody/protocol identities are unchanged.
+A current-only, unreleased offline Zcash signing app for Android and iOS,
+connected to the online Vizor wallet through QR codes. The interface is
+**Vizor Vault**; Haze is the internal codename. The final product name remains
+undecided. The existing `seal` technical namespace and custody/protocol
+identities are unchanged.
 
 Repository: [chainapsis/vizor-offline-wallet-poc](https://github.com/chainapsis/vizor-offline-wallet-poc) (private).
 
@@ -12,6 +13,8 @@ Repository: [chainapsis/vizor-offline-wallet-poc](https://github.com/chainapsis/
 The repository contains a Rust transaction-review/signing core, bounded CBOR/UR
 transport, a Flutter app and native Android/iOS custody and presentation
 components. The online companion lives in a separate private repository.
+Custody uses only current device-passcode version-3 records bound to one network;
+the app has no compatibility or migration path for earlier protected-item formats.
 
 Recorded host and Android/iOS software checkpoints cover ordinary signing and
 basic wallet flows with synthetic custody and injected decoded camera input.

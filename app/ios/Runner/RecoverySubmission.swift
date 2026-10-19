@@ -3,6 +3,8 @@ import Foundation
 protocol IOSRecoveryCommitter {
   func protectRecovery(token: SealNativeToken, answers: UnsafeRawBufferPointer, deadline: TimeInterval,
                        completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) -> Bool
+  func completeRestoredDraft(token: SealNativeToken, deadline: TimeInterval,
+                             completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) -> Bool
   func cancelRecovery(completion: @escaping (Result<Void, IOSVaultFailure>) -> Void)
 }
 
@@ -19,6 +21,18 @@ struct IOSRecoveryVaultCommitter: IOSRecoveryCommitter {
       case .failure(let failure): completion(.failure(failure))
       }
     } }
+  }
+  func completeRestoredDraft(token: SealNativeToken, deadline: TimeInterval,
+                             completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) -> Bool {
+    coordinator.withStorageOwner(storageOwner) {
+      coordinator.completeRestoredDraft(token: token, deadline: deadline) { result in
+        switch result {
+        case .success(nil): completion(.success(()))
+        case .success: coordinator.cancel { _ in completion(.failure(.storage)) }
+        case .failure(let failure): completion(.failure(failure))
+        }
+      }
+    }
   }
   func cancelRecovery(completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
     coordinator.cancel(completion: completion)
@@ -51,11 +65,16 @@ final class IOSRecoverySubmission {
       ownsCustody = false
       completion(result)
     }
-    let accepted = try session.commit { token, answers in
-      committer.protectRecovery(token: token, answers: answers, deadline: session.deadline) { result in
-        if admissionKnown { deliver(result) } else { early = result }
-      }
+    func callback(_ result: Result<Void, IOSVaultFailure>) {
+      if admissionKnown { deliver(result) } else { early = result }
     }
+    let accepted = try session.commit(confirmed: { token, answers in
+      committer.protectRecovery(token: token, answers: answers, deadline: session.deadline) { result in
+        callback(result)
+      }
+    }, restored: { token in
+      committer.completeRestoredDraft(token: token, deadline: session.deadline, completion: callback)
+    })
     ownsCustody = accepted
     admissionKnown = true
     if let early { deliver(early) }

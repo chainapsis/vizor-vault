@@ -1585,6 +1585,15 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultRestore<'local
     .unwrap_or(ptr::null_mut())
 }
 
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultCompleteRestore<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    token: JByteArray<'local>,
+) -> jbyteArray {
+    token_buffer(&env, &token, |token| seal_vault_complete_restore(token))
+}
+
 fn token_buffer(
     env: &JNIEnv<'_>,
     token: &JByteArray<'_>,

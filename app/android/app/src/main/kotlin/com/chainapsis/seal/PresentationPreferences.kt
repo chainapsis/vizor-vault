@@ -123,15 +123,6 @@ internal class AndroidVaultPresentationStore(
         openExisting(network) ?: bindFresh(network)
 
     @Synchronized
-    fun adopt(identity: VaultPresentationIdentity, network: VaultNetwork): VaultPresentationIdentity {
-        val current = openExisting(identity.network) ?: throw VaultPresentationStorageException()
-        if (!current.generation.contentEquals(identity.generation)) throw VaultPresentationStorageException()
-        val adopted = VaultPresentationIdentity(network, identity.copyGeneration())
-        writeAtomically(identityPath, IdentityCodec.encode(adopted))
-        return adopted
-    }
-
-    @Synchronized
     fun readName(identity: VaultPresentationIdentity): String? {
         requireCurrent(identity)
         val bytes = readBounded(aliasPath, AliasCodec.MAX_BYTES) ?: return null

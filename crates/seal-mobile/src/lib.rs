@@ -6,7 +6,6 @@ compile_error!("seal-mobile supports exactly one signing network");
 compile_error!("seal-mobile requires either the mainnet or testnet feature");
 
 mod address_api;
-mod adoption_api;
 mod display;
 mod export_api;
 mod linked_tex_api;
@@ -25,10 +24,6 @@ mod viewing_api;
 pub use address_api::{
     SealAddressVerificationResult, seal_address_scan_begin, seal_address_validate_candidate,
     seal_vault_verify_address,
-};
-pub use adoption_api::{
-    SealAdoptionBeginResult, seal_vault_adopt_network, seal_vault_adoption_begin,
-    seal_vault_adoption_verify,
 };
 pub use export_api::{seal_vault_export_begin, seal_vault_export_cancel, seal_vault_export_finish};
 pub use linked_tex_api::{seal_request_profile, seal_vault_linked_tex_review};
@@ -62,9 +57,9 @@ pub use vault_api::{
     SealDiceMutationResult, SealVaultScanResult, seal_vault_abort,
     seal_vault_begin_independent_batch_review_scan, seal_vault_begin_linked_tex_review_scan,
     seal_vault_begin_multiple_recipient_review_scan, seal_vault_begin_review_scan,
-    seal_vault_challenge, seal_vault_confirm, seal_vault_create, seal_vault_create_dice,
-    seal_vault_dice_append, seal_vault_dice_base_words, seal_vault_dice_finish,
-    seal_vault_dice_undo, seal_vault_dictionary, seal_vault_network_status,
+    seal_vault_challenge, seal_vault_complete_restore, seal_vault_confirm, seal_vault_create,
+    seal_vault_create_dice, seal_vault_dice_append, seal_vault_dice_base_words,
+    seal_vault_dice_finish, seal_vault_dice_undo, seal_vault_dictionary, seal_vault_network_status,
     seal_vault_render_pairing_context, seal_vault_render_tex_account_extension, seal_vault_restore,
     seal_vault_validate, seal_vault_words,
 };
@@ -327,7 +322,6 @@ enum SessionState {
     Idle,
     Phrase(phrase_api::PhraseSession),
     Address(address_api::AddressSession),
-    Adoption(adoption_api::AdoptionSession),
     Scanning(ScanningSession),
     Reviewing(PendingSession),
     Authorizing(native_api::AuthorizingSession),
@@ -923,9 +917,6 @@ impl SessionOwner {
             SessionState::Address(address) => {
                 now.saturating_duration_since(address.opened_at) >= SESSION_TIMEOUT
             }
-            SessionState::Adoption(adoption) => {
-                now.saturating_duration_since(adoption.opened_at) >= SESSION_TIMEOUT
-            }
             SessionState::Scanning(scanning) => {
                 now.saturating_duration_since(scanning.opened_at) >= SESSION_TIMEOUT
             }
@@ -959,7 +950,6 @@ impl SessionOwner {
             SessionState::Idle => None,
             SessionState::Phrase(phrase) => Some(phrase.handle),
             SessionState::Address(address) => Some(address.handle),
-            SessionState::Adoption(adoption) => Some(adoption.handle),
             SessionState::Scanning(scanning) => Some(scanning.handle),
             SessionState::Reviewing(pending) => Some(pending.handle),
             SessionState::Authorizing(pending) => Some(pending.handle),
@@ -2477,6 +2467,8 @@ mod tests {
             "seal_vault_dice_append(",
             "seal_vault_dice_undo(",
             "seal_vault_dice_finish(",
+            "seal_vault_complete_restore(",
+            "seal_vault_network_status(",
             "seal_vault_render_tex_account_extension(",
             "seal_native_begin_transparent_operation(",
             "seal_vault_transparent_operation_review(",
@@ -2527,6 +2519,9 @@ mod tests {
             concat!("seal_vault_render_transparent_", "operation_account"),
             "seal_round_scan_begin(",
             "seal_round_finish(",
+            "seal_vault_adoption_begin(",
+            "seal_vault_adopt_network(",
+            "seal_vault_adoption_verify(",
         ] {
             assert!(!header.to_ascii_lowercase().contains(forbidden));
         }

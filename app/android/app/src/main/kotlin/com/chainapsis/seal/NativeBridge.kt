@@ -76,6 +76,7 @@ internal object NativeBridge {
     // native draft live under its original deadline.
     external fun vaultDiceFinish(token: ByteArray): Int
     external fun vaultRestore(words: ByteArray): ByteArray
+    external fun vaultCompleteRestore(token: ByteArray): ByteArray
     external fun vaultWords(token: ByteArray): ByteArray
     external fun vaultChallenge(token: ByteArray): ByteArray
     external fun vaultConfirm(token: ByteArray, answers: ByteArray): ByteArray
@@ -95,7 +96,7 @@ internal object NativeBridge {
     external fun verifyVaultAddress(handle: ByteArray, address: ByteArray): ByteArray
     external fun cancelNativeHandle(handle: ByteArray): Int
     external fun vaultValidate(authenticated: ByteArray): Int
-    // 0 build network, 1 invalid, 11 another network, 12 adoption required.
+    // 0 build network, 1 invalid, 11 another network.
     external fun vaultNetworkStatus(authenticated: ByteArray): Int
     external fun publishVaultFile(directory: ByteArray, temporaryName: ByteArray, target: Int): Int
     external fun beginVaultRemovalFiles(directory: ByteArray): ByteArray

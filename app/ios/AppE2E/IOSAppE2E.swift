@@ -36,8 +36,8 @@ private var iosColdEntryE2E: Bool {
   ProcessInfo.processInfo.arguments.contains("--seal-cold-entry-e2e")
 }
 
-// This lane exercises the actual create-mode editor with a known public draft.
-// It does not exercise seal_vault_create() or make an entropy-quality claim.
+// This lane exercises a genuinely generated create draft, then restores the
+// accepted public fixture after restart and removal. Custody remains synthetic.
 private enum IOSCreationModeE2E {
   static var enabled: Bool { ProcessInfo.processInfo.arguments.contains("--seal-create-mode-e2e") }
   static var resuming: Bool { ProcessInfo.processInfo.arguments.contains("--seal-create-mode-resume") }
@@ -421,12 +421,9 @@ private struct IOSCreationModeRecoveryNative: IOSRecoveryNative {
   func create() -> SealNativeLeaseResult {
     precondition(Thread.isMainThread && IOSCreationModeE2E.enabled && !IOSCreationModeE2E.resuming)
     IOSCreationModeE2E.createDraftCalls += 1
-    // BIP39's public all-zero 256-bit entropy vector: 23 abandon, then art.
-    // Only the draft source changes; words, challenge and commit stay native.
-    var indices = [UInt8](repeating: 0, count: 48)
-    defer { indices.withUnsafeMutableBytes { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
-    indices[47] = 102
-    let result = indices.withUnsafeBytes { direct.restore($0) }
+    // Exercise genuine generated provenance so backup challenge completion
+    // cannot be satisfied by a restored draft.
+    let result = direct.create()
     IOSAppE2E.flushEvidence()
     return result
   }
@@ -458,13 +455,10 @@ private struct IOSDiceCreationRecoveryNative: IOSRecoveryNative {
     precondition(Thread.isMainThread && IOSDiceCreationE2E.enabled)
     IOSDiceCreationE2E.createCalls += 1
     IOSDiceCreationE2E.diceCount = 0
-    // BIP39's public all-zero 256-bit entropy vector: 23 abandon, then art.
-    // It supplies a deterministic final draft for screenshots and assertions;
-    // production dice derivation is exercised by the separate direct C test.
-    var indices = [UInt8](repeating: 0, count: 48)
-    defer { indices.withUnsafeMutableBytes { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
-    indices[47] = 102
-    let result = indices.withUnsafeBytes { direct.restore($0) }
+    // Use a genuine generated draft for the backup/challenge half of this
+    // synthetic dice-UI fixture. The adapter never converts a restored draft
+    // into one that can pass the generated-backup challenge.
+    let result = direct.create()
     IOSAppE2E.flushEvidence()
     return result
   }
@@ -2028,9 +2022,6 @@ enum IOSAppE2E {
       IOSNativeProducerE2E.awaitRuntimeVerification(
         protectedReads: { keychain.reads }, nativeCreations: { keychain.creations })
     }
-    if IOSNetworkAdoptionE2E.isEnabled {
-      return IOSNetworkAdoptionE2E.makeBridge()
-    }
     precondition(!iosPresentationE2EEnabled || iosPresentationE2EFresh != iosPresentationE2EResuming)
     precondition([
       intakeFault != nil, sourcePartBoundary != nil, intakeBudget != nil, byteBoundary != nil,
@@ -3042,7 +3033,7 @@ enum IOSAppE2E {
       writeAtomicJSON([
         "schema": "seal.ios-dice-create-app.v1", "syntheticCustodyOnly": true,
         "runId": IOSDiceCreationE2E.runId, "nonce": IOSDiceCreationE2E.nonce,
-        "draftSource": "native restore of public BIP39 vector behind a dice UI adapter",
+        "draftSource": "native generated draft behind synthetic dice roll-count observations",
         "productionDiceMixExercised": false, "systemKeychainExercised": false,
         "createCalls": IOSDiceCreationE2E.createCalls,
         "diceCount": IOSDiceCreationE2E.diceCount,
@@ -3058,8 +3049,10 @@ enum IOSAppE2E {
         "schema": "seal.ios-create-mode-app.v1", "syntheticCustodyOnly": true,
         "runId": IOSCreationModeE2E.runId, "nonce": IOSCreationModeE2E.nonce,
         "phase": IOSCreationModeE2E.phase, "processId": ProcessInfo.processInfo.processIdentifier,
-        "draftSource": "native restore of public BIP39 vector in create mode",
-        "productionCreateExercised": false, "systemKeychainExercised": false,
+        "draftSource": IOSCreationModeE2E.resuming
+          ? "native restored public BIP39 vector"
+          : "native generated draft",
+        "productionCreateExercised": true, "systemKeychainExercised": false,
         "createDraftCalls": IOSCreationModeE2E.createDraftCalls,
         "restoreDraftCalls": IOSCreationModeE2E.restoreDraftCalls,
         "storeCommits": keychain.creations, "protectedReads": keychain.reads,
@@ -3468,9 +3461,6 @@ private final class IOSAppE2EAuthentication {
         self.finish(errSecNotAvailable); return
       }
       if let phrase = presenter.presentedViewController as? IOSPhraseViewController { presenter = phrase }
-      if let adoption = presenter.presentedViewController as? IOSNetworkAdoptionViewController {
-        presenter = adoption
-      }
       guard presenter.presentedViewController == nil, presenter.viewIfLoaded?.window != nil,
             !presenter.isBeingDismissed else { self.finish(errSecNotAvailable); return }
       let alert = UIAlertController(title: "Synthetic key access",

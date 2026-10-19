@@ -10,7 +10,6 @@
 		7D5345414C0000010000002C /* RetirementTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C0000020000002C /* RetirementTests.swift */; };
 		7D5345414C0000010000002B /* RetirementViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C0000020000002B /* RetirementViewController.swift */; };
 		7D5345414C00000100000041 /* PresentationPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000041 /* PresentationPreferences.swift */; };
-		7D5345414C00000100000040 /* NetworkAdoptionViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000040 /* NetworkAdoptionViewController.swift */; };
 		7D5345414C0000010000002A /* VaultRetirement.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C0000020000002A /* VaultRetirement.swift */; };
 		1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */ = {isa = PBXBuildFile; fileRef = 1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */; };
 		331C808B294A63AB00263BE5 /* RunnerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 331C807B294A618700263BE5 /* RunnerTests.swift */; };
@@ -55,7 +54,6 @@
 		7D5345414C00000100000020 /* VaultAddressVerification.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000020 /* VaultAddressVerification.swift */; };
 		2C5CB1987BB4702DCAD33DB5 /* IOSAppE2E.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86B51BC9965DFE35BBBAE3CF /* IOSAppE2E.swift */; };
 		A84C11F010174A2B8C2A0001 /* IOSSigningFaultE2E.swift in Sources */ = {isa = PBXBuildFile; fileRef = A84C11F010174A2B8C2A0002 /* IOSSigningFaultE2E.swift */; };
-		91D6DA35C4A648CC82EAC1D0 /* IOSNetworkAdoptionE2E.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71F2566232AC4B1FA31E7AE1 /* IOSNetworkAdoptionE2E.swift */; };
 		5E42D5E3A99244338E654370 /* IOSNativeProducerE2E.swift in Sources */ = {isa = PBXBuildFile; fileRef = F36230187BBC4712880A4187 /* IOSNativeProducerE2E.swift */; };
 		B5E8A0D95F5A4D1D8D602A3D /* IOSCurrentSharedPairingE2E.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0938C3F9644F4C6CB38D71D8 /* IOSCurrentSharedPairingE2E.swift */; };
 		3119BCDBB3BD3C60EBF7D6DE /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 296FE114B6694136E308B737 /* Foundation.framework */; };
@@ -103,7 +101,6 @@
 		7D5345414C0000020000002C /* RetirementTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RetirementTests.swift; sourceTree = "<group>"; };
 		7D5345414C0000020000002B /* RetirementViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RetirementViewController.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000041 /* PresentationPreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PresentationPreferences.swift; sourceTree = "<group>"; };
-		7D5345414C00000200000040 /* NetworkAdoptionViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetworkAdoptionViewController.swift; sourceTree = "<group>"; };
 		7D5345414C0000020000002A /* VaultRetirement.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultRetirement.swift; sourceTree = "<group>"; };
 		1498D2321E8E86230040F4C2 /* GeneratedPluginRegistrant.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = GeneratedPluginRegistrant.h; sourceTree = "<group>"; };
 		1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = GeneratedPluginRegistrant.m; sourceTree = "<group>"; };
@@ -162,7 +159,6 @@
 		43BBF3AD228E5AA87021AF11 /* RunnerAppUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RunnerAppUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		86B51BC9965DFE35BBBAE3CF /* IOSAppE2E.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = IOSAppE2E.swift; sourceTree = "<group>"; };
 		A84C11F010174A2B8C2A0002 /* IOSSigningFaultE2E.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = IOSSigningFaultE2E.swift; sourceTree = "<group>"; };
-		71F2566232AC4B1FA31E7AE1 /* IOSNetworkAdoptionE2E.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = IOSNetworkAdoptionE2E.swift; sourceTree = "<group>"; };
 		F36230187BBC4712880A4187 /* IOSNativeProducerE2E.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = IOSNativeProducerE2E.swift; sourceTree = "<group>"; };
 		0938C3F9644F4C6CB38D71D8 /* IOSCurrentSharedPairingE2E.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = IOSCurrentSharedPairingE2E.swift; sourceTree = "<group>"; };
 		B68C8B7E6A55D4154AF9DE94 /* AppFlowUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AppFlowUITests.swift; sourceTree = "<group>"; };
@@ -224,7 +220,6 @@
 			children = (
 				86B51BC9965DFE35BBBAE3CF /* IOSAppE2E.swift */,
 				A84C11F010174A2B8C2A0002 /* IOSSigningFaultE2E.swift */,
-				71F2566232AC4B1FA31E7AE1 /* IOSNetworkAdoptionE2E.swift */,
 				F36230187BBC4712880A4187 /* IOSNativeProducerE2E.swift */,
 				0938C3F9644F4C6CB38D71D8 /* IOSCurrentSharedPairingE2E.swift */,
 			);
@@ -295,7 +290,6 @@
 				7D5345414C00000200000028 /* NativeWork.swift */,
 				7D5345414C0000020000002B /* RetirementViewController.swift */,
 				7D5345414C00000200000041 /* PresentationPreferences.swift */,
-				7D5345414C00000200000040 /* NetworkAdoptionViewController.swift */,
 				7D5345414C0000020000002A /* VaultRetirement.swift */,
 				7D5345414C00000200000024 /* PhraseViewController.swift */,
 				7D5041535300000200000060 /* VaultPassphrase.swift */,
@@ -587,7 +581,6 @@
 				7D5345414C00000100000028 /* NativeWork.swift in Sources */,
 				7D5345414C0000010000002B /* RetirementViewController.swift in Sources */,
 				7D5345414C00000100000041 /* PresentationPreferences.swift in Sources */,
-				7D5345414C00000100000040 /* NetworkAdoptionViewController.swift in Sources */,
 				7D5345414C0000010000002A /* VaultRetirement.swift in Sources */,
 				7D5345414C00000100000024 /* PhraseViewController.swift in Sources */,
 				7D5041535300000100000060 /* VaultPassphrase.swift in Sources */,
@@ -601,7 +594,6 @@
 				7D5345414C00000100000007 /* RecoverySession.swift in Sources */,
 				2C5CB1987BB4702DCAD33DB5 /* IOSAppE2E.swift in Sources */,
 				A84C11F010174A2B8C2A0001 /* IOSSigningFaultE2E.swift in Sources */,
-				91D6DA35C4A648CC82EAC1D0 /* IOSNetworkAdoptionE2E.swift in Sources */,
 				5E42D5E3A99244338E654370 /* IOSNativeProducerE2E.swift in Sources */,
 				B5E8A0D95F5A4D1D8D602A3D /* IOSCurrentSharedPairingE2E.swift in Sources */,
 			);

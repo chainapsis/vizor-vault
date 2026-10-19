@@ -146,6 +146,8 @@ def main():
     library.seal_vault_create.restype = LeaseResult
     library.seal_vault_restore.argtypes = [ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t]
     library.seal_vault_restore.restype = LeaseResult
+    library.seal_vault_complete_restore.argtypes = [Token]
+    library.seal_vault_complete_restore.restype = FinishResult
     for name in ("seal_vault_words", "seal_vault_challenge"):
         getattr(library, name).argtypes = [Token]
         getattr(library, name).restype = FinishResult
@@ -278,6 +280,11 @@ def main():
         assert status == 0 and len(words) == 48
         if not generate:
             assert words == word_bytes
+            assert take(library.seal_vault_challenge(token)) == (3, b"")
+            status, payload = take(library.seal_vault_complete_restore(token))
+            assert status == 0 and len(payload) == 80
+            assert take(library.seal_vault_complete_restore(token)) == (6, b"")
+            return payload
         status, positions = take(library.seal_vault_challenge(token))
         assert status == 0 and len(positions) == 3 and len(set(positions)) == 3
         assert all(position < 24 for position in positions)
@@ -333,7 +340,10 @@ def main():
         corrupted[:] = bytes(len(corrupted))
     assert library.seal_viewing_invalidate() == 0
     draft = secret_call(library.seal_vault_restore, word_bytes).lease
-    assert take(secret_call(library.seal_vault_confirm, bytes([7, 255])*3, draft)) == (1, b"")
+    assert take(secret_call(library.seal_vault_confirm, bytes([7, 255])*3, draft)) == (3, b"")
+    assert take(library.seal_vault_words(draft)) == (0, word_bytes)
+    status, restored = take(library.seal_vault_complete_restore(draft))
+    assert status == 0 and len(restored) == 80
     assert take(library.seal_vault_words(draft)) == (6, b"")
     draft = library.seal_vault_create().lease
     assert call({"op":"reset"}) == {"ok":True}

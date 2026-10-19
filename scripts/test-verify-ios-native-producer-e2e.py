@@ -580,8 +580,8 @@ class NativeProducerVerifierTests(unittest.TestCase):
             manifest = test_manifest()
             manifest["RunnerAppUITests"].update({
                 "EnvironmentVariables": {"SEAL_SIGNING_PROFILE": "stale"},
-                "TestingEnvironmentVariables": {"SEAL_ADOPTION_NETWORK": "stale"},
-                "UITargetAppEnvironmentVariables": {"SEAL_TWO_APP_NAMESPACE": "stale"},
+                "TestingEnvironmentVariables": {"SEAL_TWO_APP_NAMESPACE": "stale"},
+                "UITargetAppEnvironmentVariables": {"SEAL_SIGNING_PROFILE": "stale"},
                 "UITargetAppCommandLineArguments": ["--stale"],
             })
             source.write_bytes(plistlib.dumps(manifest))

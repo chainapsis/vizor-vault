@@ -105,13 +105,6 @@ final class IOSVaultPresentationStore {
     try openExisting(network: network) ?? bindFresh(network: network)
   }
 
-  func adopt(_ identity: IOSVaultPresentationIdentity, to network: IOSVaultNetwork) throws -> IOSVaultPresentationIdentity {
-    guard try openExisting(network: identity.network) == identity else { throw IOSPresentationFailure.storage }
-    let adopted = try IOSVaultPresentationIdentity(network: network, generation: identity.generation)
-    try write(identityURL, bytes: IdentityCodec.encode(adopted))
-    return adopted
-  }
-
   func readName(identity: IOSVaultPresentationIdentity) throws -> String? {
     try requireCurrent(identity)
     guard let bytes = try read(aliasURL, maximum: AliasCodec.maximumBytes) else { return nil }

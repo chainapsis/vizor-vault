@@ -37,7 +37,6 @@ internal class VaultPendingCreation(
     val record: ByteArray,
 ) {
     init {
-        require(form.network != null)
         require(transactionId.size == TRANSACTION_ID_BYTES)
         require(recordDigest.size == DIGEST_BYTES)
         require(expectation.size == VaultExpectationCodec.BYTES)
@@ -85,7 +84,7 @@ internal object VaultPendingCreationCodec {
     }
 
     fun encode(value: VaultPendingCreation): ByteArray {
-        val network = value.form.network ?: throw VaultFailure(VaultFailureCode.STORAGE)
+        val network = value.form.network
         val body = ByteBuffer.allocate(BODY_BYTES)
             .put(MAGIC).put(VERSION).put(value.state.wire).put(value.form.profile.tag).put(network.wire)
             .putInt(0).put(value.transactionId).put(value.recordDigest).put(value.expectation).put(value.record)

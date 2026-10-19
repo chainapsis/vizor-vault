@@ -6,6 +6,7 @@ import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
@@ -15,21 +16,31 @@ import android.graphics.drawable.shapes.PathShape
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.text.Editable
+import android.text.InputFilter
+import android.text.InputType
+import android.text.Spanned
+import android.text.TextWatcher
+import android.text.method.DigitsKeyListener
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 
 /// A native modal mounted in the existing Activity. It creates no separate
-/// Activity, saved state, EditText, IME, clipboard or Flutter secret payload.
+/// Activity or saved state, clipboard, and Flutter never receive the recovery
+/// words. Restore uses this overlay's hardened native EditText and system IME.
 internal class AndroidRecoveryOverlay(
     private val activity: Activity,
     private val session: AndroidRecoverySession,
@@ -58,9 +69,12 @@ internal class AndroidRecoveryOverlay(
     private val submission = AndroidRecoverySubmission(session, profile, coordinator)
     private var inputTitle: TextView? = null
     private var prefixView: View? = null
+    private var prefixInput: EditText? = null
+    private var updatingPrefixInput = false
     private var matches: LinearLayout? = null
     private var selectedWords: LinearLayout? = null
     private var primary: Button? = null
+    private var keepCurrent: Button? = null
     private var restoreError: String? = null
     private var diceMessage: String? = null
     private var diceCountView: TextView? = null
@@ -70,8 +84,6 @@ internal class AndroidRecoveryOverlay(
     private var diceFinishControl: Button? = null
     private var revealHeading: TextView? = null
     private var revealRange: TextView? = null
-    private var reviewHeading: TextView? = null
-    private val reviewWords = mutableMapOf<Int, View>()
     private val hiddenSiblings = mutableListOf<Pair<View, Int>>()
 
     private val expiry = object : Runnable {
@@ -94,7 +106,9 @@ internal class AndroidRecoveryOverlay(
         setBackgroundColor(ground)
         setOnApplyWindowInsetsListener { _, insets ->
             val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars())
-            setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            val ime = insets.getInsets(android.view.WindowInsets.Type.ime())
+            setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
+            post { keepRecoveryControlVisible() }
             insets
         }
         column.setPadding(dp(24), dp(16), dp(24), dp(32))
@@ -139,6 +153,7 @@ internal class AndroidRecoveryOverlay(
             AndroidRecoverySession.Phase.DICE_ENTRY -> renderDiceEntry()
             AndroidRecoverySession.Phase.REVEALING -> renderReveal()
             AndroidRecoverySession.Phase.ENTERING, AndroidRecoverySession.Phase.CONFIRMING -> renderInput()
+            AndroidRecoverySession.Phase.READY_TO_PROTECT -> renderReadyToProtect()
             AndroidRecoverySession.Phase.COMMITTING -> {
                 column.addView(heading("Protecting vault"))
                 column.addView(text("Complete the system key-access prompt on this device.", 16f, regular, body, 12))
@@ -316,10 +331,6 @@ internal class AndroidRecoveryOverlay(
 
     private fun renderInput() {
         val restoring = session.phase == AndroidRecoverySession.Phase.ENTERING
-        if (restoring && session.selectedCount == 24 && session.editingPosition == null) {
-            renderRestoreReview()
-            return
-        }
         if (!restoring && session.answerCount == 3) {
             column.addView(heading("Backup confirmed"))
             column.addView(text("Protect your vault on this device to finish setup. Keep your written backup somewhere safe.",
@@ -338,37 +349,72 @@ internal class AndroidRecoveryOverlay(
         inputTitle = text("", 16f, semibold, heading, 24).apply {
             accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
         }.also { column.addView(it) }
-        prefixView = PrefixView().also { column.addView(it, rowParams(12)) }
+        prefixInput = SecureRecoveryEditText(activity).apply {
+            keyListener = DigitsKeyListener.getInstance("abcdefghijklmnopqrstuvwxyz ")
+            setSingleLine(true)
+            setRawInputType(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or
+                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
+            imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_ACTION_NEXT
+            importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+            importantForContentCapture = IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
+            isSaveEnabled = false
+            filters = arrayOf(RecoveryWordInputFilter(), InputFilter.LengthFilter(9))
+            hint = "Type the next recovery word"
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                    if (closed || updatingPrefixInput) return
+                    val value = s?.toString().orEmpty()
+                    if (value.endsWith(' ')) acceptTypedWord(value.dropLast(1))
+                    else mutate { session.replacePrefix(value); refreshInput() }
+                }
+                override fun afterTextChanged(s: Editable?) = Unit
+            })
+            setOnEditorActionListener { _, actionId, _ ->
+                if (actionId != EditorInfo.IME_ACTION_NEXT && actionId != EditorInfo.IME_ACTION_DONE) false
+                else { acceptTypedWord(text?.toString().orEmpty()); true }
+            }
+        }.also {
+            prefixView = it
+            column.addView(it, rowParams(12))
+            it.requestFocus()
+        }
         matches = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }.also {
             column.addView(it, rowParams(8))
         }
-        // Six large targets per row stay usable at narrow widths. These buttons
-        // never create an input connection or invoke a system keyboard service.
-        listOf("abcdef", "ghijkl", "mnopqr", "stuvwx", "yz").forEach { letters ->
-            val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
-            letters.forEach { letter ->
-                val key = button(letter.toString(), false) {
-                    mutate { session.type(letter); refreshInput() }
-                }
-                key.setPadding(0, dp(12), 0, dp(12))
-                row.addView(key, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-            }
-            column.addView(row, rowParams(4))
-        }
-        column.addView(button("Delete", false) {
-            mutate { session.eraseLast(); refreshInput() }
-        }, rowParams(8))
-        if (editing) {
-            column.addView(button("Keep current word", false) {
+        if (restoring) {
+            keepCurrent = button("Keep current word", false) {
                 mutate {
                     val position = session.editingPosition ?: throw VaultFailure(VaultFailureCode.CANCELLED)
                     session.cancelEdit()
-                    render()
-                    scroll.scrollTo(0, 0)
-                    focusReview(position, "Word ${position + 1} kept")
+                    updatingPrefixInput = true
+                    prefixInput?.setText("")
+                    updatingPrefixInput = false
+                    refreshInput()
+                    prefixInput?.announceForAccessibility("Word ${position + 1} kept")
                 }
-            }, rowParams(16))
-        } else if (!restoring) {
+            }.also {
+                it.visibility = if (editing) View.VISIBLE else View.GONE
+                column.addView(it, rowParams(16))
+            }
+        }
+        if (restoring) {
+            primary = button("Restore wallet", true) {
+                mutate {
+                    try {
+                        restoreError = null
+                        session.beginConfirmation()
+                        protectVault()
+                    } catch (error: VaultFailure) {
+                        if (error.code == VaultFailureCode.CORRUPT &&
+                            session.phase == AndroidRecoverySession.Phase.ENTERING) {
+                            restoreError = "These words are not a valid recovery phrase. Check all 24 words and their order."
+                            refreshInput()
+                        } else throw error
+                    }
+                }
+            }.also { column.addView(it, rowParams(20)) }
+        } else {
             primary = button("Protect vault", true) { mutate { protectVault() } }
                 .also { column.addView(it, rowParams(20)) }
         }
@@ -376,46 +422,33 @@ internal class AndroidRecoveryOverlay(
         refreshInput()
     }
 
-    private fun renderRestoreReview() {
-        reviewHeading = heading("Review your recovery words").also {
-            it.isFocusable = true
-            column.addView(it)
-        }
-        column.addView(text("Check all 24 words and their order. Select any word to replace it before continuing.",
-            16f, regular, body, 12))
-        restoreError?.let { message ->
-            column.addView(text(message, 16f, semibold, heading, 16).apply {
-                accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_ASSERTIVE
-            })
-        }
-        val words = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            background = surface(base)
-        }
-        repeat(24) { position ->
-            val word = WordView(position, editable = true)
-            reviewWords[position] = word
-            words.addView(word)
-        }
-        column.addView(words, rowParams(16))
-        column.addView(button("Confirm recovery words", true) {
-            mutate {
-                try {
-                    restoreError = null
-                    session.beginConfirmation()
-                    render()
-                    scroll.scrollTo(0, 0)
-                } catch (error: VaultFailure) {
-                    if (error.code == VaultFailureCode.CORRUPT &&
-                        session.phase == AndroidRecoverySession.Phase.ENTERING) {
-                        restoreError = "These words are not a valid recovery phrase. Check all 24 words and their order."
-                        render()
-                        scroll.scrollTo(0, 0)
-                        requestAccessibilityFocus(reviewHeading, AndroidRecoverySession.Phase.ENTERING)
-                    } else throw error
-                }
+    private fun acceptTypedWord(word: String) {
+        mutate {
+            if (prefixInput?.text?.toString() != word) {
+                updatingPrefixInput = true
+                prefixInput?.setText(word)
+                prefixInput?.setSelection(word.length)
+                updatingPrefixInput = false
             }
-        }, rowParams(20))
+            session.replacePrefix(word)
+            val index = session.dictionary.indexOf(word)
+            if (index < 0 || index !in session.candidates()) {
+                inputTitle?.text = "Enter a valid BIP39 English word."
+                inputTitle?.announceForAccessibility(inputTitle?.text)
+                return@mutate
+            }
+            session.select(index)
+            updatingPrefixInput = true
+            prefixInput?.setText("")
+            updatingPrefixInput = false
+            refreshInput()
+        }
+    }
+
+    private fun renderReadyToProtect() {
+        // This phase is consumed synchronously by the single Restore wallet
+        // action. Rendering it would indicate an interrupted submission.
+        finish(failure(VaultFailureCode.NATIVE))
     }
 
     private fun addShowWordsAgain() {
@@ -427,12 +460,6 @@ internal class AndroidRecoveryOverlay(
     private fun refreshInput() {
         if (closed) return
         val restoring = session.phase == AndroidRecoverySession.Phase.ENTERING
-        if (restoring && session.selectedCount == 24 && session.editingPosition == null) {
-            render()
-            scroll.scrollTo(0, 0)
-            requestAccessibilityFocus(reviewHeading, AndroidRecoverySession.Phase.ENTERING)
-            return
-        }
         if (!restoring && session.answerCount == 3) {
             render()
             scroll.scrollTo(0, 0)
@@ -445,6 +472,7 @@ internal class AndroidRecoveryOverlay(
             } ?: "All 24 words entered"
         } else session.confirmationPosition()?.let { "Enter word ${it + 1}" } ?: "Three words entered"
         if (inputTitle?.text?.toString() != nextTitle) inputTitle?.text = nextTitle
+        restoreError?.let { inputTitle?.text = it }
         prefixView?.requestLayout()
         prefixView?.invalidate()
         matches?.removeAllViews()
@@ -453,29 +481,46 @@ internal class AndroidRecoveryOverlay(
                 mutate {
                     val replaced = session.editingPosition
                     session.select(index)
-                    if (replaced == null) refreshInput()
-                    else {
-                        render()
-                        scroll.scrollTo(0, 0)
-                        focusReview(replaced, "Word ${replaced + 1} replaced")
-                    }
+                    updatingPrefixInput = true
+                    prefixInput?.setText("")
+                    updatingPrefixInput = false
+                    refreshInput()
+                    if (replaced != null) prefixInput?.announceForAccessibility("Word ${replaced + 1} replaced")
                 }
             })
         }
         selectedWords?.removeAllViews()
         if (restoring) {
-            val editingPosition = session.editingPosition
-            if (editingPosition != null) selectedWords?.addView(WordView(editingPosition))
-            else {
-                val first = maxOf(0, session.selectedCount - 3)
-                for (position in first until session.selectedCount) selectedWords?.addView(WordView(position))
+            for (position in 0 until session.selectedCount) {
+                selectedWords?.addView(WordView(position, editable = true))
             }
         }
         prefixView?.sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
+        prefixInput?.isEnabled = if (restoring) {
+            session.editingPosition != null || session.selectedCount < 24
+        } else session.answerCount < 3
         primary?.isEnabled = if (restoring) {
-            session.selectedCount == 24 && session.editingPosition == null
+            session.readyForConfirmation
         } else session.answerCount == 3
         primary?.alpha = if (primary?.isEnabled == true) 1f else 0.45f
+        keepCurrent?.visibility = if (restoring && session.editingPosition != null) View.VISIBLE else View.GONE
+        if (restoring && session.selectedCount == 24 && session.editingPosition == null) {
+            prefixInput?.clearFocus()
+            prefixInput?.windowToken?.let { token ->
+                activity.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(token, 0)
+            }
+        }
+        keepRecoveryControlVisible()
+    }
+
+    private fun keepRecoveryControlVisible() {
+        val target = if (prefixInput?.isEnabled == true) prefixInput else primary
+        target ?: return
+        scroll.post {
+            if (!closed && target.isAttachedToWindow) {
+                target.requestRectangleOnScreen(Rect(0, -dp(16), target.width, target.height + dp(16)), false)
+            }
+        }
     }
 
     private fun protectVault() {
@@ -508,6 +553,11 @@ internal class AndroidRecoveryOverlay(
     }
 
     private fun clearColumn() {
+        updatingPrefixInput = true
+        prefixInput?.text?.clear()
+        prefixInput?.clearFocus()
+        prefixInput = null
+        updatingPrefixInput = false
         closeControl?.let(content::removeView)
         closeControl = null
         column.removeAllViews()
@@ -516,6 +566,7 @@ internal class AndroidRecoveryOverlay(
         matches = null
         selectedWords = null
         primary = null
+        keepCurrent = null
         revealHeading = null
         revealRange = null
         diceCountView = null
@@ -523,8 +574,40 @@ internal class AndroidRecoveryOverlay(
         diceFaceControls.clear()
         diceUndoControl = null
         diceFinishControl = null
-        reviewHeading = null
-        reviewWords.clear()
+    }
+
+    private class SecureRecoveryEditText(activity: Activity) : EditText(activity) {
+        init {
+            isLongClickable = false
+            setTextIsSelectable(false)
+        }
+        override fun onTextContextMenuItem(id: Int): Boolean = false
+    }
+
+    private class RecoveryWordInputFilter : InputFilter {
+        override fun filter(source: CharSequence, start: Int, end: Int, dest: Spanned,
+                            dstart: Int, dend: Int): CharSequence? {
+            val retainedLetters = dest.indices.count { position ->
+                position !in dstart until dend && dest[position] in 'a'..'z'
+            }
+            var remainingLetters = (8 - retainedLetters).coerceAtLeast(0)
+            val replacingTail = dend == dest.length
+            val retainedSpace = dest.indices.any { position ->
+                position !in dstart until dend && dest[position] == ' '
+            }
+            val accepted = StringBuilder(end - start)
+            for (position in start until end) {
+                val value = source[position]
+                if (value in 'a'..'z' && remainingLetters > 0) {
+                    accepted.append(value)
+                    remainingLetters--
+                } else if (value == ' ' && position == end - 1 && replacingTail && !retainedSpace &&
+                    retainedLetters + accepted.count { it in 'a'..'z' } > 0) {
+                    accepted.append(value)
+                }
+            }
+            return if (accepted.length == end - start) null else accepted.toString()
+        }
     }
 
     private fun addCloseControl() {
@@ -571,8 +654,11 @@ internal class AndroidRecoveryOverlay(
                     mutate {
                         restoreError = null
                         session.beginEdit(position)
-                        render()
-                        scroll.scrollTo(0, 0)
+                        updatingPrefixInput = true
+                        prefixInput?.setText("")
+                        updatingPrefixInput = false
+                        refreshInput()
+                        prefixInput?.requestFocus()
                         requestAccessibilityFocus(prefixView, AndroidRecoverySession.Phase.ENTERING)
                     }
                 }
@@ -614,47 +700,6 @@ internal class AndroidRecoveryOverlay(
         }
     }
 
-    private inner class PrefixView : View(activity) {
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = medium; textSize = sp(20f); color = heading }
-        init {
-            background = surface(base)
-            isSaveEnabled = false
-            importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO
-            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
-            isFocusable = true
-        }
-        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-            val width = MeasureSpec.getSize(widthMeasureSpec)
-            var lines = 1
-            runCatching { session.drawPrefix { chars, count ->
-                lines = NativeRecoveryWordLayout.prefixLines(paint, chars, count, width - dp(32).toFloat())
-            } }
-            setMeasuredDimension(width, kotlin.math.ceil(paint.fontSpacing * lines + dp(32)).toInt())
-        }
-        override fun onDraw(canvas: Canvas) {
-            runCatching { session.drawPrefix { chars, count ->
-                var start = 0
-                var y = dp(16) - paint.fontMetrics.ascent
-                while (start < count) {
-                    val length = paint.breakText(chars, start, count - start,
-                        maxOf(1f, width - dp(32).toFloat()), null).coerceAtLeast(1)
-                    canvas.drawText(chars, start, length, dp(16).toFloat(), y, paint)
-                    start += length; y += paint.fontSpacing
-                }
-            } }
-        }
-        override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
-            super.onInitializeAccessibilityNodeInfo(info)
-            val position = runCatching { session.inputPosition() }.getOrNull() ?: return
-            info.contentDescription = "Recovery word ${position + 1} of 24 input"
-            runCatching { session.drawPrefix { chars, count ->
-                val state = if (count == 0) "No letters entered" else "Prefix ${String(chars, 0, count)}"
-                info.text = state
-                info.stateDescription = state
-            } }
-        }
-    }
-
     private fun text(value: String, size: Float, face: Typeface, ink: Int, top: Int) = TextView(activity).apply {
         text = value
         textSize = size
@@ -690,13 +735,6 @@ internal class AndroidRecoveryOverlay(
 
     private fun rowParams(top: Int) = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
         topMargin = dp(top)
-    }
-    private fun focusReview(position: Int, announcement: String) {
-        requestAccessibilityFocus(
-            reviewWords[position] ?: reviewHeading,
-            AndroidRecoverySession.Phase.ENTERING,
-            announcement,
-        )
     }
     private fun requestAccessibilityFocus(
         target: View?,

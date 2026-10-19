@@ -356,6 +356,7 @@ internal class AndroidVaultCoordinator(
             val profile: AndroidVaultProfile,
             val draft: ByteArray,
             val answers: ByteArray,
+            val restored: Boolean,
             val viewing: AndroidViewingInstallOwner,
         ) : Intent
         class ViewingInstall(val viewing: AndroidViewingInstallOwner) : Intent
@@ -589,8 +590,30 @@ internal class AndroidVaultCoordinator(
             completion(Result.failure(stableFailure(failure)))
             return false
         }
-        val intent = Intent.Create(profile, token.copyOf(), answers.copyOf(), viewing)
+        val intent = Intent.Create(profile, token.copyOf(), answers.copyOf(), false, viewing)
         return start(intent, completion, deadline = deadline)
+    }
+
+    fun completeRestoredDraft(
+        profile: AndroidVaultProfile, token: ByteArray, deadline: Long,
+        completion: (Result<ByteArray?>) -> Unit,
+    ): Boolean {
+        scheduler.requireMain()
+        if (token.size != 32) {
+            completion(Result.failure(VaultFailure(VaultFailureCode.CORRUPT)))
+            return false
+        }
+        if (deadline <= scheduler.now() || deadline - scheduler.now() > 300_000) {
+            completion(Result.failure(VaultFailure(VaultFailureCode.EXPIRED)))
+            return false
+        }
+        val viewing = try { beginViewingInstall() }
+        catch (failure: Exception) {
+            completion(Result.failure(stableFailure(failure)))
+            return false
+        }
+        return start(Intent.Create(profile, token.copyOf(), ByteArray(0), true, viewing),
+            completion, deadline = deadline)
     }
 
     fun bootstrapViewing(completion: (Result<Unit>) -> Unit) {
@@ -1364,7 +1387,9 @@ internal class AndroidVaultCoordinator(
                 when (val prepared = ownedPrepared) {
                     is AndroidVaultStore.Creation -> {
                         val intent = current.intent as Intent.Create
-                        prepared.confirmAndPersist(cipher, intent.draft, intent.answers,
+                        if (intent.restored) prepared.completeRestoreAndPersist(cipher, intent.draft,
+                            lifetime, current.ticket, intent.viewing.copyToken())
+                        else prepared.confirmAndPersist(cipher, intent.draft, intent.answers,
                             lifetime, current.ticket, intent.viewing.copyToken())
                     }
                     is AndroidVaultStore.Read -> prepared.finish(cipher, lifetime, current.ticket)

@@ -94,7 +94,7 @@ def verify_native_evidence(evidence):
     if evidence["captures"] or evidence["sharedSpendEvents"] or evidence["sharedSpendCameraStops"] or evidence["sharedSpendRenderEvents"]:
         raise RuntimeError("Basic iOS app evidence unexpectedly includes a signing operation")
     verify_authentication_events(evidence["authenticationEvents"])
-    for key, value in {"nativeCreations": 2, "protectedReads": 7, "corruptFixtureReads": 1, "cameraAuthorization": 3}.items():
+    for key, value in {"nativeCreations": 2, "protectedReads": 8, "corruptFixtureReads": 1, "cameraAuthorization": 3}.items():
         if type(evidence[key]) is not int or evidence[key] != value:
             raise RuntimeError("Expected native creation, fresh protected reads and authorized camera")
     verify_post_fault_custody(evidence["postFaultCustody"])
@@ -105,6 +105,7 @@ def verify_native_evidence(evidence):
 
 def verify_authentication_events(events):
     expected_sources = [
+        "allow",  # cold reopen of the restored synthetic record
         "deny", "allow",
         "deny", "allow", "allow", "allow", "corruptFixture",
     ]
@@ -140,7 +141,7 @@ def verify_retirement_receipts(receipts, observations):
         raise RuntimeError("Missing exact native retirement receipts")
     for i, receipt in enumerate(receipts):
         removed = i >= 2
-        expected = {"protectedReadsBefore": [6, 6, 7, 7][i], "protectedReadsAfter": [6, 6, 7, 7][i],
+        expected = {"protectedReadsBefore": [7, 7, 8, 8][i], "protectedReadsAfter": [7, 7, 8, 8][i],
                     "removalsBefore": [0, 0, 0, 1][i], "removalsAfter": [0, 0, 1, 2][i], "creations": [1, 1, 1, 2][i]}
         if not isinstance(receipt, dict) or set(receipt) != keys or receipt["status"] != ("removed" if removed else "cancelled") or \
                 receipt["preconfirmBytesUnchanged"] is not (not removed) or receipt["custodyAbsent"] is not removed or receipt["expectationAbsent"] is not removed or \
@@ -149,7 +150,7 @@ def verify_retirement_receipts(receipts, observations):
     if not isinstance(observations, list) or len(observations) != 2:
         raise RuntimeError("Missing fresh empty inventories after exact removal")
     for i, observation in enumerate(observations, start=1):
-        expected = {"removals": i, "protectedReads": 7, "creations": i}
+        expected = {"removals": i, "protectedReads": 8, "creations": i}
         if not isinstance(observation, dict) or set(observation) != {*expected, "expectationAbsent", "custodyAbsent"} or \
                 any(type(observation[k]) is not int or observation[k] != v for k, v in expected.items()) or \
                 observation["expectationAbsent"] is not True or observation["custodyAbsent"] is not True:

@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:seal/data/account_service.dart';
-import 'package:seal/data/adoption_service.dart';
 import 'package:seal/data/native_service.dart';
 import 'package:seal/data/recovery_service.dart';
 import 'package:seal/data/vault_service.dart';
@@ -64,29 +63,6 @@ class MemoryVaultService implements VaultService {
   }
 }
 
-class RecordingAdoptionService implements AdoptionService {
-  RecordingAdoptionService({this.isSupported = true});
-
-  @override
-  final bool isSupported;
-  final launches = <String>[];
-  final cancellations = <String>[];
-  Future<void> Function(String id)? onLaunch;
-  Future<void> Function(String id)? onCancel;
-
-  @override
-  Future<void> launch(String id) async {
-    launches.add(id);
-    await onLaunch?.call(id);
-  }
-
-  @override
-  Future<void> cancel(String id) async {
-    cancellations.add(id);
-    await onCancel?.call(id);
-  }
-}
-
 class RecordingRecoveryService implements RecoveryService {
   final calls = <(RecoveryMode, RecoveryProfile)>[];
   Future<RecoveryOutcome> Function()? onLaunch;
@@ -101,31 +77,40 @@ class RecordingRecoveryService implements RecoveryService {
 }
 
 class CustodyObservationNative implements NativeService {
+  String platform = 'android';
   String profile = 'android-strongbox';
   String status = 'available';
+  Future<Map<String, dynamic>> Function()? onProbe;
+  Future<Map<String, dynamic>> Function(Map<String, dynamic>)? onCall;
+  int probeCalls = 0;
   final calls = <Map<String, dynamic>>[];
   @override
   Future<Map<String, dynamic>> call(Map<String, dynamic> command) async {
     calls.add(Map.of(command));
+    if (onCall != null) return onCall!(command);
     return {'ok': true};
   }
 
   @override
-  Future<Map<String, dynamic>> probe() async => {
-    'platform': 'android',
-    'status': status,
-    'physicalValidation': false,
-    'details': ['Synthetic runtime observation only.'],
-    'profiles': [
-      {
-        'id': profile,
-        'status': status,
-        'reason': 'Synthetic runtime observation only.',
-        'securityLevel': profile == 'android-tee'
-            ? 'trusted_environment'
-            : 'strongbox',
-        'hardwareAuthentication': true,
-      },
-    ],
-  };
+  Future<Map<String, dynamic>> probe() async {
+    probeCalls++;
+    if (onProbe != null) return onProbe!();
+    return {
+      'platform': platform,
+      'status': status,
+      'physicalValidation': false,
+      'details': ['Synthetic runtime observation only.'],
+      'profiles': [
+        {
+          'id': profile,
+          'status': status,
+          'reason': 'Synthetic runtime observation only.',
+          'securityLevel': profile == 'android-tee'
+              ? 'trusted_environment'
+              : 'strongbox',
+          'hardwareAuthentication': true,
+        },
+      ],
+    };
+  }
 }

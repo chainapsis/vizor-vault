@@ -43,16 +43,7 @@ class PresentationPreferencesTest {
         assertFails { store.readName(first) }
     }
 
-    @Test fun adoptionPreservesAliasOnlyForSameGeneration() {
-        val store = AndroidVaultPresentationStore(temporary.root.toPath().resolve("presentation"), seededRandom())
-        val testnet = store.bindFresh(VaultNetwork.TESTNET)
-        store.writeName(testnet, "Ronin")
-        val mainnet = store.adopt(testnet, VaultNetwork.MAINNET)
-        assertEquals("Ronin", store.readName(mainnet))
-        assertFails { store.readName(testnet) }
-    }
-
-    @Test fun restoredSetupSurvivesRestartAndAdoption() {
+    @Test fun restoredSetupSurvivesRestartWithoutChangingNetwork() {
         val root = temporary.root.toPath().resolve("presentation")
         val store = AndroidVaultPresentationStore(root, seededRandom())
         val testnet = store.bindFresh(
@@ -63,9 +54,8 @@ class PresentationPreferencesTest {
         val existing = reopened.openExisting(VaultNetwork.TESTNET)!!
         assertArrayEquals(testnet.generation, existing.generation)
         assertEquals(VaultSetupMetadata(VaultSetupOrigin.RESTORED, "2026-09"), reopened.readSetup(existing))
-        val mainnet = reopened.adopt(existing, VaultNetwork.MAINNET)
-        assertEquals(VaultSetupMetadata(VaultSetupOrigin.RESTORED, "2026-09"), reopened.readSetup(mainnet))
-        assertFails { reopened.readSetup(existing) }
+        assertNull(reopened.openExisting(VaultNetwork.MAINNET))
+        assertEquals(VaultSetupMetadata(VaultSetupOrigin.RESTORED, "2026-09"), reopened.readSetup(existing))
     }
 
     @Test fun freshBindingWithoutMetadataIsUnknownAndClearRemovesAllRecords() {

@@ -88,7 +88,17 @@ struct PendingDraft {
 
 enum PendingDraftState {
     Dice(Box<DiceEntropyDraft>),
-    Backup(VaultDraft),
+    Backup {
+        draft: VaultDraft,
+        provenance: BackupProvenance,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BackupProvenance {
+    Generated,
+    Restored,
+    Dice,
 }
 
 struct ConfirmingDraft {
@@ -128,17 +138,23 @@ impl DraftOwner {
         if self.pending.is_some() || self.confirming.is_some() {
             return Err(SealNativeStatus::Pending);
         }
-        let draft = match words {
-            Some(words) => VaultDraft::restore_for_network(words, SIGNER_NETWORK)
-                .map_err(|_| SealNativeStatus::InvalidInput)?,
-            None => VaultDraft::generate_for_network(SIGNER_NETWORK)
-                .map_err(|_| SealNativeStatus::Unavailable)?,
+        let (draft, provenance) = match words {
+            Some(words) => (
+                VaultDraft::restore_for_network(words, SIGNER_NETWORK)
+                    .map_err(|_| SealNativeStatus::InvalidInput)?,
+                BackupProvenance::Restored,
+            ),
+            None => (
+                VaultDraft::generate_for_network(SIGNER_NETWORK)
+                    .map_err(|_| SealNativeStatus::Unavailable)?,
+                BackupProvenance::Generated,
+            ),
         };
         let token = random_handle().map_err(|_| SealNativeStatus::Unavailable)?;
         self.pending = Some(PendingDraft {
             token: Zeroizing::new(token),
             opened_at: now,
-            state: PendingDraftState::Backup(draft),
+            state: PendingDraftState::Backup { draft, provenance },
         });
         Ok(SealNativeToken { bytes: token })
     }
@@ -206,7 +222,7 @@ impl DraftOwner {
         token: SealNativeToken,
         now: Instant,
     ) -> Result<Zeroizing<Vec<u8>>, SealNativeStatus> {
-        let PendingDraftState::Backup(draft) = &self.current(token, now)?.state else {
+        let PendingDraftState::Backup { draft, .. } = &self.current(token, now)?.state else {
             return Err(SealNativeStatus::Pending);
         };
         let words = draft
@@ -289,7 +305,10 @@ impl DraftOwner {
         self.pending = Some(PendingDraft {
             token: pending.token,
             opened_at: pending.opened_at,
-            state: PendingDraftState::Backup(draft),
+            state: PendingDraftState::Backup {
+                draft,
+                provenance: BackupProvenance::Dice,
+            },
         });
         Ok(())
     }
@@ -299,9 +318,13 @@ impl DraftOwner {
         token: SealNativeToken,
         now: Instant,
     ) -> Result<Zeroizing<Vec<u8>>, SealNativeStatus> {
-        let PendingDraftState::Backup(draft) = &self.current(token, now)?.state else {
+        let PendingDraftState::Backup { draft, provenance } = &self.current(token, now)?.state
+        else {
             return Err(SealNativeStatus::Pending);
         };
+        if *provenance == BackupProvenance::Restored {
+            return Err(SealNativeStatus::BindingMismatch);
+        }
         Ok(Zeroizing::new(draft.confirmation_positions().to_vec()))
     }
 
@@ -310,16 +333,41 @@ impl DraftOwner {
         token: SealNativeToken,
         now: Instant,
     ) -> Result<VaultDraft, SealNativeStatus> {
-        let PendingDraftState::Backup(_) = &self.current(token, now)?.state else {
+        let PendingDraftState::Backup { provenance, .. } = &self.current(token, now)?.state else {
             return Err(SealNativeStatus::Pending);
         };
+        if *provenance == BackupProvenance::Restored {
+            return Err(SealNativeStatus::BindingMismatch);
+        }
         let pending = self.pending.take().ok_or(SealNativeStatus::InvalidLease)?;
         self.confirming = Some(ConfirmingDraft {
             token: pending.token,
             opened_at: pending.opened_at,
         });
-        let PendingDraftState::Backup(draft) = pending.state else {
+        let PendingDraftState::Backup { draft, .. } = pending.state else {
             unreachable!("backup state checked before ownership transfer")
+        };
+        Ok(draft)
+    }
+
+    fn take_restore_completion(
+        &mut self,
+        token: SealNativeToken,
+        now: Instant,
+    ) -> Result<VaultDraft, SealNativeStatus> {
+        let PendingDraftState::Backup { provenance, .. } = &self.current(token, now)?.state else {
+            return Err(SealNativeStatus::BindingMismatch);
+        };
+        if *provenance != BackupProvenance::Restored {
+            return Err(SealNativeStatus::BindingMismatch);
+        }
+        let pending = self.pending.take().ok_or(SealNativeStatus::InvalidLease)?;
+        self.confirming = Some(ConfirmingDraft {
+            token: pending.token,
+            opened_at: pending.opened_at,
+        });
+        let PendingDraftState::Backup { draft, .. } = pending.state else {
+            unreachable!("restore provenance checked before ownership transfer")
         };
         Ok(draft)
     }
@@ -396,6 +444,16 @@ fn derive_confirmed_payload(
     let material = draft
         .confirm(answers)
         .map_err(|_| SealNativeStatus::InvalidInput)?;
+    let payload = material
+        .protected_payload()
+        .map_err(|_| SealNativeStatus::Internal)?;
+    Ok(Zeroizing::new(payload.to_vec()))
+}
+
+fn derive_restored_payload(draft: VaultDraft) -> Result<Zeroizing<Vec<u8>>, SealNativeStatus> {
+    let material = draft
+        .complete_restore()
+        .map_err(|_| SealNativeStatus::BindingMismatch)?;
     let payload = material
         .protected_payload()
         .map_err(|_| SealNativeStatus::Internal)?;
@@ -556,6 +614,23 @@ pub unsafe extern "C" fn seal_vault_restore(input: *const u8, len: usize) -> Sea
     )
 }
 
+/// Completes only the exact checksum-validated restore draft. Generated and
+/// dice-created drafts remain in the ordinary backup-confirmation flow.
+#[unsafe(no_mangle)]
+pub extern "C" fn seal_vault_complete_restore(token: SealNativeToken) -> SealNativeFinishResult {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let draft = with_draft(|owner| owner.take_restore_completion(token, Instant::now()))??;
+        // Derivation holds no mutex, so background/reset can invalidate it.
+        let payload = derive_restored_payload(draft);
+        with_draft(|owner| owner.commit_confirmation(token, payload, Instant::now()))?
+    }))
+    .unwrap_or_else(|_| {
+        let _ = with_draft(|draft| draft.abort(token, Instant::now()));
+        Err(SealNativeStatus::Internal)
+    });
+    buffer_result(result)
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn seal_vault_words(token: SealNativeToken) -> SealNativeFinishResult {
     buffer_result(
@@ -573,7 +648,9 @@ pub extern "C" fn seal_vault_challenge(token: SealNativeToken) -> SealNativeFini
 }
 
 /// # Safety
-/// `input` must be readable for `len` bytes. Three big-endian word indices only.
+/// `input` must be readable for `len` bytes. Three big-endian word indices for
+/// a generated or dice-created draft only; restored drafts use
+/// [`seal_vault_complete_restore`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn seal_vault_confirm(
     token: SealNativeToken,
@@ -699,13 +776,8 @@ pub(super) fn selected_material(payload: &[u8]) -> Result<VaultMaterial, SealNat
     })
 }
 
-/// With exactly two networks, a mismatched record on a mainnet build is a
-/// testnet record: the bounded adoption intent is its only admissible use.
 const fn network_mismatch_status() -> SealNativeStatus {
-    match SIGNER_NETWORK {
-        NetworkId::Mainnet => SealNativeStatus::AdoptionRequired,
-        NetworkId::Testnet => SealNativeStatus::NetworkMismatch,
-    }
+    SealNativeStatus::NetworkMismatch
 }
 
 fn network_status(payload: &[u8]) -> SealNativeStatus {
@@ -990,8 +1062,8 @@ fn begin_linked_tex_review_scan(
 
 /// Checks an authenticated, already integrity-validated payload against the
 /// build network before purpose dispatch: 0 selected network, 1 invalid,
-/// 11 another network, 12 adoption required (testnet record, mainnet build).
-/// It discloses nothing else and grants no operation or adoption authority.
+/// 11 another network. It discloses nothing else and grants no operation
+/// authority.
 /// # Safety
 /// `input` must be readable for `len` bytes and cleared by the native caller.
 #[unsafe(no_mangle)]
@@ -1045,6 +1117,16 @@ mod tests {
     ) -> Result<Zeroizing<Vec<u8>>, SealNativeStatus> {
         let draft = owner.take_confirmation(token, now)?;
         let payload = derive_confirmed_payload(draft, answers);
+        owner.commit_confirmation(token, payload, now)
+    }
+
+    fn complete_restore(
+        owner: &mut DraftOwner,
+        token: SealNativeToken,
+        now: Instant,
+    ) -> Result<Zeroizing<Vec<u8>>, SealNativeStatus> {
+        let draft = owner.take_restore_completion(token, now)?;
+        let payload = derive_restored_payload(draft);
         owner.commit_confirmation(token, payload, now)
     }
 
@@ -1148,7 +1230,7 @@ mod tests {
 
     fn expected_mismatch() -> SealNativeStatus {
         match SIGNER_NETWORK {
-            NetworkId::Mainnet => SealNativeStatus::AdoptionRequired,
+            NetworkId::Mainnet => SealNativeStatus::NetworkMismatch,
             NetworkId::Testnet => SealNativeStatus::NetworkMismatch,
         }
     }
@@ -1777,8 +1859,9 @@ mod tests {
     fn draft_confirmation_is_one_use_and_stale_tokens_preserve_replacement() {
         let mut owner = DraftOwner::default();
         let now = Instant::now();
-        let words = words();
-        let token = owner.begin(Some(&words), now).unwrap();
+        let token = owner.begin(None, now).unwrap();
+        let word_packet = owner.words(token, now).unwrap();
+        let words = packet_words(&word_packet);
         assert_eq!(
             owner.begin(None, now).err(),
             Some(SealNativeStatus::Pending)
@@ -1798,7 +1881,7 @@ mod tests {
             confirm(&mut owner, token, &answers, now).err(),
             Some(SealNativeStatus::InvalidLease)
         );
-        let next = owner.begin(Some(&words), now).unwrap();
+        let next = owner.begin(None, now).unwrap();
         assert_eq!(owner.abort(token, now), SealNativeStatus::InvalidLease);
         assert_eq!(
             owner.words(token, now).err(),
@@ -1809,12 +1892,139 @@ mod tests {
     }
 
     #[test]
+    fn restore_completion_is_one_use_and_creation_drafts_cannot_bypass_confirmation() {
+        let now = Instant::now();
+        let mut owner = DraftOwner::default();
+        let words = words();
+        let restored = owner.begin(Some(&words), now).unwrap();
+        assert_eq!(
+            owner.challenge(restored, now).err(),
+            Some(SealNativeStatus::BindingMismatch)
+        );
+        assert_eq!(
+            owner.take_confirmation(restored, now).err(),
+            Some(SealNativeStatus::BindingMismatch)
+        );
+        let payload = complete_restore(&mut owner, restored, now).unwrap();
+        assert_eq!(payload.len(), PAYLOAD_BYTES);
+        assert!(VaultMaterial::from_protected_payload(&payload).is_ok());
+        assert_eq!(
+            complete_restore(&mut owner, restored, now).err(),
+            Some(SealNativeStatus::InvalidLease)
+        );
+
+        let generated = owner.begin(None, now).unwrap();
+        assert_eq!(
+            owner.take_restore_completion(generated, now).err(),
+            Some(SealNativeStatus::BindingMismatch)
+        );
+        assert!(owner.challenge(generated, now).is_ok());
+        assert_eq!(owner.abort(generated, now), SealNativeStatus::Ok);
+
+        let dice = owner.begin_dice(now).unwrap();
+        append_faces(
+            &mut owner,
+            dice,
+            now,
+            &(1u8..=6).cycle().take(50).collect::<Vec<_>>(),
+        );
+        owner.dice_finish(dice, now).unwrap();
+        assert_eq!(
+            owner.take_restore_completion(dice, now).err(),
+            Some(SealNativeStatus::BindingMismatch)
+        );
+        assert!(owner.challenge(dice, now).is_ok());
+        assert_eq!(owner.abort(dice, now), SealNativeStatus::Ok);
+    }
+
+    #[test]
+    fn restore_completion_rejects_bad_checksum_expiry_and_cancellation_before_publication() {
+        let now = Instant::now();
+        let mut owner = DraftOwner::default();
+        let mut invalid = words();
+        invalid[23] ^= 1;
+        assert_eq!(
+            owner.begin(Some(&invalid), now).err(),
+            Some(SealNativeStatus::InvalidInput)
+        );
+
+        let expired = owner.begin(Some(&words()), now).unwrap();
+        assert_eq!(
+            complete_restore(&mut owner, expired, now + DRAFT_TIMEOUT).err(),
+            Some(SealNativeStatus::Expired)
+        );
+        assert!(owner.pending.is_none());
+
+        let cancelled = owner.begin(Some(&words()), now).unwrap();
+        let draft = owner.take_restore_completion(cancelled, now).unwrap();
+        let payload = derive_restored_payload(draft);
+        assert_eq!(owner.abort(cancelled, now), SealNativeStatus::Ok);
+        assert_eq!(
+            owner.commit_confirmation(cancelled, payload, now).err(),
+            Some(SealNativeStatus::InvalidLease)
+        );
+        assert!(owner.pending.is_none());
+        assert!(owner.confirming.is_none());
+    }
+
+    #[test]
+    fn restore_completion_c_abi_returns_the_exact_payload_and_preserves_creation_challenge() {
+        let _global = crate::global_c_abi_test_guard();
+        reset_draft();
+        let encoded = Zeroizing::new(
+            words()
+                .iter()
+                .flat_map(|word| word.to_be_bytes())
+                .collect::<Vec<_>>(),
+        );
+        // SAFETY: The encoded 24-word region remains readable for the call.
+        let restored = unsafe { seal_vault_restore(encoded.as_ptr(), encoded.len()) };
+        assert_eq!(restored.status, SealNativeStatus::Ok);
+        let obsolete_challenge = seal_vault_challenge(restored.lease);
+        assert_eq!(obsolete_challenge.status, SealNativeStatus::BindingMismatch);
+        assert!(obsolete_challenge.response.data.is_null());
+        assert_eq!(obsolete_challenge.response.len, 0);
+        let completed = seal_vault_complete_restore(restored.lease);
+        assert_eq!(completed.status, SealNativeStatus::Ok);
+        assert_eq!(completed.response.len, PAYLOAD_BYTES);
+        let payload = unsafe {
+            std::slice::from_raw_parts(completed.response.data, completed.response.len).to_vec()
+        };
+        unsafe { seal_mobile_free(completed.response) };
+        assert!(VaultMaterial::from_protected_payload(&payload).is_ok());
+        let replay = seal_vault_complete_restore(restored.lease);
+        assert_eq!(replay.status, SealNativeStatus::InvalidLease);
+        assert!(replay.response.data.is_null());
+        assert_eq!(replay.response.len, 0);
+
+        let created = seal_vault_create();
+        assert_eq!(created.status, SealNativeStatus::Ok);
+        let bypass = seal_vault_complete_restore(created.lease);
+        assert_eq!(bypass.status, SealNativeStatus::BindingMismatch);
+        assert!(bypass.response.data.is_null());
+        assert_eq!(bypass.response.len, 0);
+        let challenge = seal_vault_challenge(created.lease);
+        assert_eq!(challenge.status, SealNativeStatus::Ok);
+        assert_eq!(challenge.response.len, CONFIRMATION_COUNT);
+        unsafe { seal_mobile_free(challenge.response) };
+        assert_eq!(seal_vault_abort(created.lease), SealNativeStatus::Ok);
+        reset_draft();
+    }
+
+    #[test]
     fn wrong_confirmation_expiry_and_reset_drop_secret_drafts() {
         let mut owner = DraftOwner::default();
         let now = Instant::now();
-        let token = owner.begin(Some(&words()), now).unwrap();
+        let token = owner.begin(None, now).unwrap();
+        let words = packet_words(&owner.words(token, now).unwrap());
+        let positions = owner.challenge(token, now).unwrap();
+        let mut answers = positions
+            .iter()
+            .map(|position| words[*position as usize])
+            .collect::<Vec<_>>();
+        answers[0] = (answers[0] + 1) % 2048;
         assert_eq!(
-            confirm(&mut owner, token, &[2047; 3], now).err(),
+            confirm(&mut owner, token, &answers, now).err(),
             Some(SealNativeStatus::InvalidInput)
         );
         assert!(owner.pending.is_none());
@@ -1851,8 +2061,8 @@ mod tests {
         for interruption in 0..3 {
             let mut owner = DraftOwner::default();
             let now = Instant::now();
-            let words = words();
-            let token = owner.begin(Some(&words), now).unwrap();
+            let token = owner.begin(None, now).unwrap();
+            let words = packet_words(&owner.words(token, now).unwrap());
             let positions = owner.challenge(token, now).unwrap();
             let answers = Zeroizing::new(
                 positions
@@ -1879,7 +2089,7 @@ mod tests {
                 1 => assert_eq!(owner.abort(token, now), SealNativeStatus::Ok),
                 _ => assert!(owner.expire(later)),
             }
-            let next = owner.begin(Some(&words), later).unwrap();
+            let next = owner.begin(None, later).unwrap();
             let payload = derive_confirmed_payload(draft, &answers);
             assert_eq!(
                 owner.commit_confirmation(token, payload, later).err(),

@@ -7,7 +7,7 @@ Ordinary single-transaction signing and basic wallet tasks are primary. [CORE_TR
 ## Experience principles
 
 - The signer shows only what it derives locally: parsed requests, vault-derived ownership and its own state. It never shows a balance, fiat price, history, chain tip, confirmation, sync state or "latest" claim.
-- "Offline mode" names how the phone is operated. It is not evidence that every radio is off. Device preparation is a user checklist plus a measured native key profile, not a hardware guarantee.
+- "Offline mode" names how the phone is operated. It is not evidence that every radio is off. Creation uses a user preparation checklist plus a measured native key profile; restore performs one noninteractive profile probe before native entry. Neither is a hardware guarantee.
 - Approval is a deliberate action on the exact, immutable review. The OS authentication that follows controls key access; it does not approve content. Displaying a review never opens the prompt.
 - Cancel, backgrounding and timeout end an in-progress authorization. Errors never trigger automatic retry or re-signing.
 - The signer ends at Signed. Vizor verifies, proves, finalizes, submits, reconciles partial submission and shows confirmation.
@@ -29,7 +29,7 @@ Reviewer controls, capability labels and simulated native events sit outside the
 
 | Area | Function | Status | Routes |
 | --- | --- | --- | --- |
-| Onboarding | Device checklist, measured protection profile, unsupported block | Implemented runtime setup gate; physical validation pending | ONB-01, ONB-02, ONB-03 |
+| Onboarding | Creation checklist, one measured protection probe, unsupported block | Implemented runtime setup gate; physical validation pending | ONB-01, ONB-02, ONB-03 |
 | Vault | Create, restore, backup confirmation, phrase viewing on native screens | Native create/restore/confirmation connected to Flutter; both platforms use a separate protected read and native phrase pages; app custody/authentication evidence is synthetic | VLT-01, VLT-02, VLT-03 |
 | Vault faults | Invalidated, unreadable, missing key; possible phrase exposure | Typed protected missing/corrupt faults block custody after exact cleanup; public observation retry and separate device-fault/exposure guidance are connected. Deliberate native deletion and exact-receipt/fresh-empty state clearing are connected on both platforms; full invalidation and physical recovery acceptance remain outstanding | VLT-04 |
 | App entry | Phone-credential cold entry and lifecycle concealment | Actual cold protected read installs only native process viewing identity; resume has no entry prompt. Signing, account reveal and phrase viewing retain separate fresh protected intents. No custom PIN or biometrics | LCK-01 |
@@ -41,7 +41,7 @@ Reviewer controls, capability labels and simulated native events sit outside the
 | Ordinary review | Immutable review, memo inspection, discard | Native-derived ordinary review connected to Flutter with complete values, safe memo text/bytes and exact discard; synthetic-custody app lanes on both platforms | REV-01, REV-03 |
 | Fee detail | Recomputed per-transaction fee | Native ordinary review recomputes value balance; Flutter displays exact amount, fee, debit and owned change. This does not establish a live market quote or current chain validity | REV-02 |
 | Multiple recipients | One transaction with several full recipient disclosures | Shared single-transaction contract; the historical bounded profile retains separate native/app evidence. Admission and acceptance remain specific to the paired capabilities and release | MUL-01 |
-| Independent payment batch | Ordered review, per-item details and memo, aggregate fees, one proposed approval | Separate legacy software evidence and acceptance; a shared single-transaction capability does not advertise independent batches | BAT-01, BAT-02, BAT-03, BAT-04, BAT-05 |
+| Independent payment batch | Ordered review, per-item details and memo, aggregate fees, one proposed approval | Separate prior software evidence and acceptance; a shared single-transaction capability does not advertise independent batches | BAT-01, BAT-02, BAT-03, BAT-04, BAT-05 |
 | Transparent and TEX review | One recipient with verified total fee and change; linked mechanics in Details | Native operation validation and signing implemented; current-source Companion UI and paired-app acceptance remain separate open gates | TEX-01, TEX-02 |
 | Transparent and TEX approval | One immutable operation review and one fresh protected signing approval | Native whole-operation binding implemented; platform and paired-app acceptance must be reverified for the current wire contract | TEX-03 |
 | Approve a request | Approval, OS key unlock, native signing | Slide to sign, or deliberate assistive-technology activation, is bound to the immutable review. Fresh native protected retrieval/signing follows; actual Android/iOS app lanes use synthetic authentication. OS enforcement remains unverified | SGN-01, SGN-02 |
@@ -61,7 +61,7 @@ The historical reference profile accepts one bounded Ironwood-only testnet trans
 - Onboarding and backup confirmation gate Home. A vault fault (`VLT-04`) replaces Home until resolved.
 - Native states have no wireframe route: OS camera permission (NAT-PERM), OS authentication prompt (NAT-AUTH, placeholder in SGN-01), recovery-word create/restore/view/confirm screens (NAT-SEED, placeholders in VLT-02/VLT-03), app-switcher snapshot cover (NAT-SNAP) and OS settings pages. Vizor's partial-submission handling (COMP-TEX) is an annotation only.
 
-The current Flutter presentation follows the Haze system in [DESIGN.md](../DESIGN.md). The earlier wireframe remains a historical reference for screen IDs. Welcome offers create and restore separately; both choices retain the preparation checklist, observed protection profile and native recovery gates. A locked Home does not create a reusable unlocked session.
+The current Flutter presentation follows the Haze system in [DESIGN.md](../DESIGN.md). The earlier wireframe remains a historical reference for screen IDs. Welcome offers create and restore separately. Creation retains the preparation checklist, explicit protection screen and native recovery gate. Restore skips the checklist and performs exactly one noninteractive capability probe: an explicitly available StrongBox or current iOS device-passcode profile proceeds directly to native restore, while TEE-only, unsupported, malformed or unverified results remain on the existing protection guidance for deliberate choice or retry. A locked Home does not create a reusable unlocked session.
 
 ## Cold entry and protected intents
 
@@ -74,8 +74,8 @@ Scan request opens the camera directly. After capture stops, Verifying request c
 | ID | Purpose and content | Actions | Back / cancel | States |
 | --- | --- | --- | --- | --- |
 | ONB-01 | Vizor Vault mark, Your own path., ronin artwork; no subtitle | Create a wallet / Restore a wallet | None | Light, dark, large text, removal notice |
-| ONB-02 | User checklist: OS updated, radios off, dedicated phone, private screen | Continue (validates) | ONB-01 | Error on submit |
-| ONB-03 | Measured key profile result | Continue / Open screen lock settings, Check again | ONB-02 | StrongBox, TEE, iOS Keychain, unsupported |
+| ONB-02 | Creation-only user checklist: OS updated, radios off, dedicated phone, private screen | Continue (validates) | ONB-01 | Error on submit |
+| ONB-03 | Measured key profile result; restore lands here only when its single probe cannot safely continue | Continue / Open screen lock settings, Check again | ONB-02 for creation, ONB-01 for restore fallback | StrongBox, TEE, iOS Keychain, unsupported |
 | VLT-01 | Selected setup intent and exact observed protection profile | Create wallet or Restore wallet; deliberate alternate intent | ONB-03 | Available profile, native busy, cancelled, failed |
 | VLT-02 | Native secure screen handoff; no words in wireframe | Finish (simulated) | Cancel to origin | Create, restore, view |
 | VLT-03 | Backup confirmation on native screen | Confirm, Show words again | VLT-02 | Ask, mismatch, confirmed |
@@ -136,9 +136,9 @@ Scan request opens the camera directly. After capture stops, Verifying request c
 
 | Concern | Android candidate | iOS candidate | Both platforms |
 | --- | --- | --- | --- |
-| Key protection | AES wrapping key in measured StrongBox; TEE is a separate profile (D4); software or unknown is unsupported; credential-only auth-per-use policy | Device-only Keychain item, `WhenPasscodeSetThisDeviceOnly` with `.devicePasscode`; installed user-presence custody is not migrated | Measured per device; no silent downgrade or biometric alternative |
+| Key protection | AES wrapping key in measured StrongBox; TEE is a separate profile (D4); software or unknown is unsupported; credential-only auth-per-use policy | Device-only Keychain item, `WhenPasscodeSetThisDeviceOnly` with `.devicePasscode` | Current platform-specific custody identities are bound to one network; noncurrent protected items have no query, migration, removal or warning path; no silent downgrade or biometric alternative |
 | Per-request unlock | Auth-per-use Keystore operation | Fresh, nonreused authentication context per approved request | Native owner binds account, request bytes, review, expiry; one use. Batch scope remains D1 |
-| Secret screens | Secure window, overlay/obscured-touch defenses, keyboard restrictions | Snapshot cover, recording/mirroring handling; screenshot notice arrives after capture | No Dart, MethodChannel, clipboard or logs; physical verification required |
+| Secret screens | Secure window, overlay/obscured-touch defenses, system keyboard with no personalized learning, suggestions, autofill or content capture | App-wide third-party-keyboard block; no correction, spell checking, smart punctuation, autocomplete, autofill or state restoration; snapshot cover and recording/mirroring handling | BIP39 dictionary/checksum validation remains native; no words through Dart, MethodChannel, clipboard or logs; physical verification required |
 | Backup and transfer | Backup exclusions validated | Keychain survival after app deletion observed | Cloud backup and transfer never restore custody |
 | Invalidation | Verify credential removal/change and permanent Keystore invalidation under the selected policy | Verify passcode removal/change and device-only Keychain behavior | Credential-only policy makes no biometric-enrollment invalidation claim; use VLT-04 and phrase restore, never automatic delete or reinstall |
 | Bridge | Kotlin JNI or direct native ABI | Swift C ABI | Same session owner; Dart gets opaque handles |

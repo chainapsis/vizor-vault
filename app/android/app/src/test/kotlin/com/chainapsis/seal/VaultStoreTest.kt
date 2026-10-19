@@ -212,6 +212,7 @@ internal class SyntheticVaultNative : VaultNativeAccess {
     }
     val secretReferences = mutableListOf<ByteArray>()
     var confirmations = 0
+    var restores = 0
     var exports = 0
     var afterExport: (() -> Unit)? = null
     val exportPackets = mutableListOf<ByteArray>()
@@ -261,6 +262,11 @@ internal class SyntheticVaultNative : VaultNativeAccess {
     override fun confirm(token: ByteArray, answers: ByteArray): ByteArray {
         confirmations++
         afterConfirmation?.invoke()
+        return packet(if (status == 0) expected else byteArrayOf(), status)
+            .also { secretReferences.add(it) }
+    }
+    override fun completeRestore(token: ByteArray): ByteArray {
+        restores++
         return packet(if (status == 0) expected else byteArrayOf(), status)
             .also { secretReferences.add(it) }
     }
@@ -441,6 +447,23 @@ class VaultStoreTest {
 
     private fun fixture() = Fixture(temporary.newFolder().toPath())
 
+    @Test fun restoredDraftCompletesWithoutBackupConfirmationAndPersists() {
+        val f = fixture()
+        f.store.prepareCreation(AndroidVaultProfile.STRONGBOX).use { creation ->
+            creation.completeRestoreAndPersist(
+                creation.cipher,
+                ByteArray(32) { 7 },
+                f.lifetime,
+                f.ticket,
+                null,
+            ).fill(0)
+        }
+        assertEquals(1, f.native.restores)
+        assertEquals(0, f.native.confirmations)
+        assertTrue(f.blobs.contains())
+        assertTrue(f.native.secretReferences.all { bytes -> bytes.all { it == 0.toByte() } })
+    }
+
     private class FixedVaultBlobs(var record: ByteArray) : VaultBlobs {
         override fun contains() = true
         override fun read() = record.copyOf()
@@ -518,40 +541,35 @@ class VaultStoreTest {
         }
     }
 
-    @Test fun phraseReadsExactLegacyAndForeignBoundFormsWithoutMigration() {
-        val forms = listOf(
-            AndroidVaultStorageForm.legacy(AndroidVaultProfile.STRONGBOX),
-            AndroidVaultStorageForm.bound(AndroidVaultProfile.STRONGBOX, VaultNetwork.MAINNET),
-        )
-        for (form in forms) {
-            val keys = SyntheticVaultKeys()
-            val key = keys.generate(form.profile).key
-            keys.exactForm = form
-            val native = SyntheticVaultNative()
-            val record = encryptedRecord(form, key, native.expected)
-            val blobs = FixedVaultBlobs(record.copyOf())
-            val expectations = SyntheticVaultExpectations().apply { this.form = form }
-            val store = AndroidVaultStore(keys, blobs, native, expectations,
-                AndroidVaultStorageGate().reserveOwner(), VaultNetwork.TESTNET)
-            val lifetime = AndroidVaultLifetime().also { it.resume() }
-            val ticket = lifetime.reserve()
+    @Test fun phraseReadsExactForeignCurrentFormWithoutMigration() {
+        val form = AndroidVaultStorageForm.bound(AndroidVaultProfile.STRONGBOX, VaultNetwork.MAINNET)
+        val keys = SyntheticVaultKeys()
+        val key = keys.generate(form.profile).key
+        keys.exactForm = form
+        val native = SyntheticVaultNative()
+        val record = encryptedRecord(form, key, native.expected)
+        val blobs = FixedVaultBlobs(record.copyOf())
+        val expectations = SyntheticVaultExpectations().apply { this.form = form }
+        val store = AndroidVaultStore(keys, blobs, native, expectations,
+            AndroidVaultStorageGate().reserveOwner(), VaultNetwork.TESTNET)
+        val lifetime = AndroidVaultLifetime().also { it.resume() }
+        val ticket = lifetime.reserve()
 
-            store.preparePhraseReveal(ByteArray(32) { 7 }).use { read ->
-                read.finish(read.cipher, lifetime, ticket).fill(0)
-            }
-            assertEquals(1, native.phraseReveals)
-            assertEquals(0, native.networkChecks)
-            assertArrayEquals(record, blobs.record)
-            assertEquals(form, expectations.form)
-            fails(VaultFailureCode.NETWORK_MISMATCH) { store.prepareAccountExport(ByteArray(32) { 1 }) }
-            assertEquals(0, native.exports)
-            blobs.record.fill(0)
-            record.fill(0)
+        store.preparePhraseReveal(ByteArray(32) { 7 }).use { read ->
+            read.finish(read.cipher, lifetime, ticket).fill(0)
         }
+        assertEquals(1, native.phraseReveals)
+        assertEquals(0, native.networkChecks)
+        assertArrayEquals(record, blobs.record)
+        assertEquals(form, expectations.form)
+        fails(VaultFailureCode.NETWORK_MISMATCH) { store.prepareAccountExport(ByteArray(32) { 1 }) }
+        assertEquals(0, native.exports)
+        blobs.record.fill(0)
+        record.fill(0)
     }
 
     @Test fun phraseRejectsAmbiguousAliasesAndFormChangesBeforeNativeUse() {
-        val form = AndroidVaultStorageForm.legacy(AndroidVaultProfile.STRONGBOX)
+        val form = AndroidVaultStorageForm.bound(AndroidVaultProfile.STRONGBOX, VaultNetwork.TESTNET)
         val keys = SyntheticVaultKeys()
         val key = keys.generate(form.profile).key
         keys.exactForm = form

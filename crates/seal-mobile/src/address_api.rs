@@ -409,7 +409,7 @@ mod tests {
         assert_eq!(result.ownership, 1);
 
         let (foreign, expected) = match SIGNER_NETWORK {
-            NetworkId::Mainnet => (NetworkId::Testnet, SealNativeStatus::AdoptionRequired),
+            NetworkId::Mainnet => (NetworkId::Testnet, SealNativeStatus::NetworkMismatch),
             NetworkId::Testnet => (NetworkId::Mainnet, SealNativeStatus::NetworkMismatch),
         };
         let foreign = network_payload(foreign);

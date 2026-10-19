@@ -18,7 +18,7 @@ RUN_ID, NONCE = "a" * 64, "b" * 64
 def native_record():
     return {"schema": "seal.ios-dice-create-app.v1", "syntheticCustodyOnly": True,
             "runId": RUN_ID, "nonce": NONCE,
-            "draftSource": "native restore of public BIP39 vector behind a dice UI adapter",
+            "draftSource": "native generated draft behind synthetic dice roll-count observations",
             "productionDiceMixExercised": False, "systemKeychainExercised": False,
             "createCalls": 1, "diceCount": 50, "finishCalls": 1,
             "storeCommits": 1, "protectedReads": 1, "removals": 0,
@@ -29,7 +29,7 @@ def native_record():
 
 def ui_record():
     return {"schema": "seal.ios-dice-create-ui.v1", "syntheticCustodyOnly": True,
-            "publicFinalVector": True, "productionDiceMixExercised": False,
+            "publicFinalVector": False, "productionDiceMixExercised": False,
             "basePageCounts": [6, 6, 6, 6], "walletPageCounts": [6, 6, 6, 6],
             "diceRollsBeforeMix": 50, "challengePositions": [1, 8, 24],
             "accountQrFrames": 3, "setupOrigin": "created", "cases": dice.CASES.copy()}

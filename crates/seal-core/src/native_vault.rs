@@ -38,6 +38,7 @@ pub enum VaultError {
     EntropyUnavailable,
     InvalidWords,
     InvalidConfirmation,
+    InvalidDraftProvenance,
     InvalidDiceRoll,
     DiceRollLimit,
     InsufficientDiceRolls,
@@ -71,6 +72,13 @@ pub enum VaultSigningRoundFinishError {
 pub struct VaultDraft {
     material: VaultMaterial,
     positions: [u8; CONFIRMATION_COUNT],
+    origin: VaultDraftOrigin,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum VaultDraftOrigin {
+    Created,
+    Restored,
 }
 
 /// No Debug, Clone, serialization, or seed accessor is provided.
@@ -204,17 +212,23 @@ impl VaultDraft {
         if (words[23] & 0xff) as u8 != checksum[0] {
             return Err(VaultError::InvalidWords);
         }
-        Self::from_entropy_for_network(entropy, network)
+        Self::new(
+            VaultMaterial { entropy, network },
+            VaultDraftOrigin::Restored,
+        )
     }
 
     pub(crate) fn from_entropy_for_network(
         entropy: Zeroizing<[u8; 32]>,
         network: NetworkId,
     ) -> Result<Self, VaultError> {
-        Self::new(VaultMaterial { entropy, network })
+        Self::new(
+            VaultMaterial { entropy, network },
+            VaultDraftOrigin::Created,
+        )
     }
 
-    fn new(material: VaultMaterial) -> Result<Self, VaultError> {
+    fn new(material: VaultMaterial, origin: VaultDraftOrigin) -> Result<Self, VaultError> {
         let mut positions = [0; CONFIRMATION_COUNT];
         let mut filled = 0;
         // Bounded rejection sampling avoids modulo bias and duplicate positions.
@@ -232,6 +246,7 @@ impl VaultDraft {
                     return Ok(Self {
                         material,
                         positions,
+                        origin,
                     });
                 }
             }
@@ -258,6 +273,16 @@ impl VaultDraft {
                 .any(|(position, answer)| words[*position as usize] != *answer)
         {
             return Err(VaultError::InvalidConfirmation);
+        }
+        Ok(self.material)
+    }
+
+    /// Completes only a checksum-validated restore draft without asking the
+    /// user to prove words the user just entered. Creation drafts must still
+    /// pass the ordinary backup-confirmation challenge.
+    pub fn complete_restore(self) -> Result<VaultMaterial, VaultError> {
+        if self.origin != VaultDraftOrigin::Restored {
+            return Err(VaultError::InvalidDraftProvenance);
         }
         Ok(self.material)
     }
@@ -651,46 +676,6 @@ impl VaultMaterial {
             return Err(VaultError::NetworkMismatch);
         }
         Ok(material)
-    }
-
-    /// Bounded transition for the deployed testnet-encoded record that a
-    /// mainnet build already exported ephemerally. Returns the persistent
-    /// mainnet-encoded record for the same entropy; it returns no usable
-    /// material, so it cannot serve as a consumer conversion.
-    ///
-    /// Only a valid testnet record is accepted. The output keeps every byte
-    /// except the network and its commitment, re-validates strictly for
-    /// mainnet, and must export exactly the account (canonical UFVK,
-    /// commitment, fingerprint, capabilities, index) that the removed
-    /// in-memory conversion exported for this entropy.
-    /// Call only after protected retrieval; this is not an authentication API.
-    pub fn adopt_testnet_record_for_mainnet(
-        payload: &[u8],
-    ) -> Result<Zeroizing<[u8; PAYLOAD_BYTES]>, VaultError> {
-        let legacy = Self::from_protected_payload_for_network(payload, NetworkId::Testnet)?;
-        // Mirrors the historical ephemeral derivation: same entropy, mainnet.
-        let historical = Self {
-            entropy: Zeroizing::new(*legacy.entropy),
-            network: NetworkId::Mainnet,
-        }
-        .account_export()?;
-        let adopted = Self {
-            entropy: Zeroizing::new(*legacy.entropy),
-            network: NetworkId::Mainnet,
-        }
-        .protected_payload()?;
-        let reparsed =
-            Self::from_protected_payload_for_network(adopted.as_slice(), NetworkId::Mainnet)
-                .map_err(|_| VaultError::DerivationFailed)?;
-        if reparsed.account_export()? != historical
-            || *reparsed.entropy != *legacy.entropy
-            || adopted[..10] != payload[..10]
-            || adopted[11..48] != payload[11..48]
-            || adopted[10] != NetworkId::Mainnet as u8
-        {
-            return Err(VaultError::DerivationFailed);
-        }
-        Ok(adopted)
     }
 
     pub fn verify_address(
@@ -1334,6 +1319,25 @@ mod tests {
     }
 
     #[test]
+    fn restore_completion_is_bound_to_checksum_validated_restore_provenance() {
+        let restored = VaultDraft::restore(&synthetic_words()).unwrap();
+        assert!(restored.complete_restore().is_ok());
+
+        let generated = VaultDraft::generate().unwrap();
+        assert!(matches!(
+            generated.complete_restore(),
+            Err(VaultError::InvalidDraftProvenance)
+        ));
+        let entropy_draft =
+            VaultDraft::from_entropy_for_network(Zeroizing::new([7; 32]), NetworkId::Testnet)
+                .unwrap();
+        assert!(matches!(
+            entropy_draft.complete_restore(),
+            Err(VaultError::InvalidDraftProvenance)
+        ));
+    }
+
+    #[test]
     fn confirmation_has_distinct_positions_and_checks_each_answer() {
         for wrong in 0..CONFIRMATION_COUNT {
             let words = synthetic_words();
@@ -1441,130 +1445,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    fn entropy_record(fill: u8, network: NetworkId) -> Zeroizing<[u8; PAYLOAD_BYTES]> {
-        VaultMaterial {
-            entropy: Zeroizing::new([fill; 32]),
-            network,
-        }
-        .protected_payload()
-        .unwrap()
-    }
-
-    fn decode_hex(value: &str) -> Vec<u8> {
-        (0..value.len())
-            .step_by(2)
-            .map(|index| u8::from_str_radix(&value[index..index + 2], 16).unwrap())
-            .collect()
-    }
-
-    #[test]
-    fn adopted_record_exports_the_historical_ephemeral_mainnet_account() {
-        let vectors: serde_json::Value = serde_json::from_slice(include_bytes!(
-            "../test-fixtures/network-adoption-historical.json"
-        ))
-        .unwrap();
-        let vectors = vectors["vectors"].as_array().unwrap();
-        assert_eq!(vectors.len(), 4);
-        for vector in vectors {
-            let fill = vector["entropyByte"].as_u64().unwrap() as u8;
-            let historical = decode_hex(vector["accountExport"].as_str().unwrap());
-            let legacy = entropy_record(fill, NetworkId::Testnet);
-            let adopted =
-                VaultMaterial::adopt_testnet_record_for_mainnet(legacy.as_slice()).unwrap();
-
-            let material = VaultMaterial::from_protected_payload_for_network(
-                adopted.as_slice(),
-                NetworkId::Mainnet,
-            )
-            .unwrap();
-            let export = material.account_export().unwrap();
-            let encoded = seal_protocol::Message::AccountExport(export.clone())
-                .encode()
-                .unwrap();
-            assert_eq!(encoded, historical, "entropy byte {fill}");
-            assert_eq!(export.network, NetworkId::Mainnet);
-            assert_eq!(export.account_index, 0);
-            // Every byte but the network and its commitment is preserved.
-            assert_eq!(adopted[..10], legacy[..10]);
-            assert_eq!(adopted[10], NetworkId::Mainnet as u8);
-            assert_eq!(adopted[11..48], legacy[11..48]);
-            assert_ne!(adopted[48..], legacy[48..]);
-            assert_eq!(*material.entropy, [fill; 32]);
-            // The adopted record is canonical: the same as a mainnet creation.
-            assert_eq!(*adopted, *entropy_record(fill, NetworkId::Mainnet));
-            // The original record still validates only as testnet.
-            assert_eq!(
-                VaultMaterial::from_protected_payload_for_network(
-                    legacy.as_slice(),
-                    NetworkId::Mainnet
-                )
-                .err(),
-                Some(VaultError::NetworkMismatch)
-            );
-        }
-    }
-
-    #[test]
-    fn adoption_of_the_public_vault_matches_the_mainnet_recovery_account() {
-        let words = synthetic_words();
-        let legacy = confirmed_for_network(&words, NetworkId::Testnet)
-            .protected_payload()
-            .unwrap();
-        let adopted = VaultMaterial::adopt_testnet_record_for_mainnet(legacy.as_slice()).unwrap();
-        let restored = confirmed_for_network(&words, NetworkId::Mainnet);
-        assert_eq!(*adopted, *restored.protected_payload().unwrap());
-        assert_eq!(
-            VaultMaterial::from_protected_payload_for_network(
-                adopted.as_slice(),
-                NetworkId::Mainnet
-            )
-            .unwrap()
-            .account_export()
-            .unwrap(),
-            restored.account_export().unwrap()
-        );
-    }
-
-    #[test]
-    fn adoption_rejects_every_record_except_a_valid_testnet_record() {
-        let mainnet = entropy_record(0x42, NetworkId::Mainnet);
-        assert_eq!(
-            VaultMaterial::adopt_testnet_record_for_mainnet(mainnet.as_slice()).err(),
-            Some(VaultError::NetworkMismatch)
-        );
-        let legacy = entropy_record(0x42, NetworkId::Testnet);
-        for index in 0..PAYLOAD_BYTES {
-            let mut corrupt = Zeroizing::new(*legacy);
-            corrupt[index] ^= 1;
-            assert_eq!(
-                VaultMaterial::adopt_testnet_record_for_mainnet(corrupt.as_slice()).err(),
-                Some(VaultError::InvalidPayload),
-                "byte {index}"
-            );
-        }
-        let mut relabelled = Zeroizing::new(*legacy);
-        relabelled[10] = NetworkId::Mainnet as u8;
-        assert_eq!(
-            VaultMaterial::adopt_testnet_record_for_mainnet(relabelled.as_slice()).err(),
-            Some(VaultError::InvalidPayload)
-        );
-        for length in [0, 79, 81] {
-            let mut sized = Zeroizing::new(vec![0; length]);
-            let count = length.min(PAYLOAD_BYTES);
-            sized[..count].copy_from_slice(&legacy[..count]);
-            assert_eq!(
-                VaultMaterial::adopt_testnet_record_for_mainnet(&sized).err(),
-                Some(VaultError::InvalidPayload)
-            );
-        }
-        // Adoption is not idempotent: the adopted mainnet record is rejected.
-        let adopted = VaultMaterial::adopt_testnet_record_for_mainnet(legacy.as_slice()).unwrap();
-        assert_eq!(
-            VaultMaterial::adopt_testnet_record_for_mainnet(adopted.as_slice()).err(),
-            Some(VaultError::NetworkMismatch)
-        );
     }
 
     #[test]

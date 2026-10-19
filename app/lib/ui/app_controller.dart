@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 
 import '../data/account_service.dart';
-import '../data/adoption_service.dart';
 import '../data/account_display_name.dart';
 import '../data/address_service.dart';
 import '../data/camera_service.dart';
@@ -117,7 +116,6 @@ class AppController extends ChangeNotifier {
     RecoveryService? recoveryService,
     PhraseService? phraseService,
     PassphraseService? passphraseService,
-    AdoptionService? adoptionService,
     RetirementService? retirementService,
     AccountService? accountService,
     AccountDisplayNameStore? accountDisplayNameStore,
@@ -134,7 +132,6 @@ class AppController extends ChangeNotifier {
        _recovery = recoveryService ?? PlatformRecoveryService(),
        _phrase = phraseService ?? PlatformPhraseService(),
        _passphrase = passphraseService ?? PlatformPassphraseService(),
-       _adoption = adoptionService ?? PlatformAdoptionService(),
        _retirement = retirementService ?? PlatformRetirementService(),
        _account = accountService ?? PlatformAccountService(),
        _setupMetadata = setupMetadataService,
@@ -189,7 +186,6 @@ class AppController extends ChangeNotifier {
   static final _passphraseDisplayName = AccountDisplayName.fromLocalInput(
     'Passphrase wallet',
   );
-  final AdoptionService _adoption;
   final RetirementService _retirement;
   final AccountService _account;
   final SetupMetadataService? _setupMetadata;
@@ -312,9 +308,6 @@ class AppController extends ChangeNotifier {
   bool phraseBusy = false;
   bool phraseAcknowledged = false;
   String? phraseMessage;
-  bool adoptionBusy = false;
-  String? adoptionMessage;
-  String? _adoptionId;
   bool retirementBusy = false;
   String? retirementMessage;
   _RetirementAttempt? _retirementAttempt;
@@ -335,6 +328,8 @@ class AppController extends ChangeNotifier {
   final Set<int> _checkedPreparationItems = <int>{};
   int? preparationErrorIndex;
   var _navigationEpoch = 0;
+  int? _restoreEntryIntent;
+  bool _restoreEntryRoute = false;
   var _privateRouteEpoch = 0;
   var _inventoryEpoch = 0;
   var _accountNameEpoch = 0;
@@ -403,7 +398,6 @@ class AppController extends ChangeNotifier {
   bool get _privateWork =>
       _inventoryAuthenticating ||
       recoveryBusy ||
-      adoptionBusy ||
       phraseBusy ||
       passphraseBusy ||
       accountBusy ||
@@ -435,9 +429,6 @@ class AppController extends ChangeNotifier {
       return const VaultProblem.observation(VaultProblemKind.networkMismatch);
     }
     final inspectionCode = _inventoryFailure ?? inventory?.inspectionCode;
-    if (inspectionCode == VaultInspectionCode.iosLegacyProtection) {
-      return const VaultProblem.legacyProtection();
-    }
     if (_inventoryRequiresAuthentication &&
         const {
           VaultInspectionCode.iosInteractionRequired,
@@ -459,8 +450,6 @@ class AppController extends ChangeNotifier {
     }
     return VaultProblem.observation(switch (inventory?.state) {
       VaultState.networkMismatch => VaultProblemKind.storedNetworkMismatch,
-      VaultState.adoptionRequired => VaultProblemKind.adoptionRequired,
-      VaultState.adoptionIncomplete => VaultProblemKind.adoptionIncomplete,
       VaultState.empty when _establishedProfile != null =>
         VaultProblemKind.missing,
       VaultState.locked
@@ -525,7 +514,6 @@ class AppController extends ChangeNotifier {
       inventoryBusy ||
       _inventoryAuthenticating ||
       recoveryBusy ||
-      adoptionBusy ||
       phraseBusy ||
       passphraseBusy ||
       accountBusy ||
@@ -562,18 +550,6 @@ class AppController extends ChangeNotifier {
         AppStage.storageBlocked,
         AppStage.phraseView,
       }.contains(stage);
-  bool get canAdoptVaultNetwork =>
-      _adoption.isSupported &&
-      _networkVerified &&
-      !busy &&
-      !_setupCleanupFault &&
-      custodyFault == null &&
-      _retirementAttempt == null &&
-      const {
-        VaultState.adoptionRequired,
-        VaultState.adoptionIncomplete,
-      }.contains(inventory?.state) &&
-      stage == AppStage.storageBlocked;
   List<RecoveryProfile> get recoveryProfiles =>
       signer.capability?.recoveryProfiles ?? const [];
   bool get canAttemptRecovery =>
@@ -594,10 +570,44 @@ class AppController extends ChangeNotifier {
       !addresses.hasCleanupFault &&
       (stage == AppStage.protection || stage == AppStage.shell);
 
+  bool get _canEnterRestore =>
+      !_disposed &&
+      _active &&
+      _networkVerified &&
+      !busy &&
+      !_setupCleanupFault &&
+      _expectedCreatedProfile == null &&
+      _establishedProfile == null &&
+      custodyFault == null &&
+      inventory?.state == VaultState.empty &&
+      signer.review == null &&
+      signer.scanHandle == null &&
+      !requests.hasOwner &&
+      !requests.hasCleanupFault &&
+      !addresses.hasOwner &&
+      !addresses.hasCleanupFault;
+
+  bool _isLiveRestoreRoute(int routeEpoch) =>
+      _navigationEpoch == routeEpoch &&
+      stage == AppStage.protection &&
+      _restoreEntryRoute &&
+      _canEnterRestore;
+
+  bool _isLiveRestoreEntry(int intent) =>
+      _restoreEntryIntent == intent && _isLiveRestoreRoute(intent);
+
+  void _cancelRestoreEntry() {
+    if (_restoreEntryIntent == null && !_restoreEntryRoute) return;
+    _restoreEntryIntent = null;
+    _restoreEntryRoute = false;
+    ++_navigationEpoch;
+  }
+
   void setActive(bool active) {
     if (_disposed) return;
     _active = active;
     if (!active) {
+      _cancelRestoreEntry();
       ++_walletContextEpoch;
       if (!_inventoryAuthenticating) {
         ++_inventoryEpoch;
@@ -618,7 +628,6 @@ class AppController extends ChangeNotifier {
         unawaited(_queryRetirement(attempt));
       }
       if (!recoveryBusy &&
-          !adoptionBusy &&
           !_inventoryAuthenticating &&
           !phraseBusy &&
           !passphraseBusy &&
@@ -659,7 +668,6 @@ class AppController extends ChangeNotifier {
         inventoryBusy ||
         _inventoryAuthenticating ||
         recoveryBusy ||
-        adoptionBusy ||
         phraseBusy ||
         passphraseBusy ||
         accountBusy ||
@@ -1005,20 +1013,47 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> launchRecovery(RecoveryMode mode) async {
+  Future<void> launchRecovery(RecoveryMode mode) => _launchRecovery(
+    mode,
+    restoreRouteEpoch: mode == RecoveryMode.restore && _restoreEntryRoute
+        ? _navigationEpoch
+        : null,
+  );
+
+  Future<void> _launchRecovery(
+    RecoveryMode mode, {
+    int? restoreEntryIntent,
+    int? restoreRouteEpoch,
+  }) async {
     if (!canAttemptRecovery) return;
-    _newPrivateRoute();
-    _invalidateAccountName();
     final profile = selectedProfile!;
+    final guardedRestoreEpoch = restoreEntryIntent ?? restoreRouteEpoch;
+    if (guardedRestoreEpoch != null) {
+      await signer.cancel();
+      if (!(restoreEntryIntent == null
+              ? _isLiveRestoreRoute(guardedRestoreEpoch)
+              : _isLiveRestoreEntry(restoreEntryIntent)) ||
+          selectedProfile != profile ||
+          !recoveryProfiles.contains(profile)) {
+        return;
+      }
+      _restoreEntryIntent = null;
+      _restoreEntryRoute = false;
+    }
+    _newPrivateRoute();
+    final attemptEpoch = _navigationEpoch;
+    final returnsToWelcomeOnCancel = guardedRestoreEpoch != null;
+    _invalidateAccountName();
     recoveryBusy = true;
     recoveryMessage = null;
     notifyListeners();
+    RecoveryOutcome? outcome;
     try {
       // Clear a previous non-secret review before the native modal takes custody.
       // Recovery has its own channel, so lifecycle reset is never queued behind it.
-      await signer.cancel();
+      if (guardedRestoreEpoch == null) await signer.cancel();
       if (_disposed || !_active) return;
-      final outcome = await _recovery.launch(mode, profile);
+      outcome = await _recovery.launch(mode, profile);
       if (_disposed) return;
       if (outcome == RecoveryOutcome.completed) {
         _expectedCreatedProfile = profile;
@@ -1037,7 +1072,9 @@ class AppController extends ChangeNotifier {
         };
       }
     } catch (_) {
-      if (!_disposed) recoveryMessage = 'Vault setup did not complete. Inspect storage before trying again.';
+      if (!_disposed) {
+        recoveryMessage = 'Vault setup did not complete. Inspect storage before trying again.';
+      }
     } finally {
       while (!_disposed) {
         if (!_active) {
@@ -1047,6 +1084,20 @@ class AppController extends ChangeNotifier {
         if (_disposed || await _readInventory()) break;
       }
       if (!_disposed) {
+        if (returnsToWelcomeOnCancel &&
+            outcome == RecoveryOutcome.cancelled &&
+            attemptEpoch == _navigationEpoch) {
+          if (!_setupCleanupFault &&
+              custodyFault == null &&
+              _inventoryFailure == null &&
+              inventory?.state == VaultState.empty) {
+            selectedProfile = null;
+            recoveryMessage = null;
+            stage = AppStage.welcome;
+          } else {
+            stage = AppStage.storageBlocked;
+          }
+        }
         recoveryBusy = false;
         notifyListeners();
       }
@@ -1189,63 +1240,15 @@ class AppController extends ChangeNotifier {
         _phraseClosing = false;
         stage = _phraseOrigin;
         _blockAfterCleanup();
-        if (_setupCleanupFault) recoveryMessage = 'Custody cleanup could not be confirmed. Close and reopen the app before continuing.';
+        if (_setupCleanupFault) {
+          recoveryMessage = 'Custody cleanup could not be confirmed. Close and reopen the app before continuing.';
+        }
         notifyListeners();
       }
       if (!_disposed && epoch == _phraseEpoch) await _refreshSessionInventory();
       done.complete();
     }());
     return done.future;
-  }
-
-  Future<void> adoptVaultNetwork() async {
-    if (!canAdoptVaultNetwork) return;
-    final id = newPrivateOperationId();
-    _adoptionId = id;
-    adoptionBusy = true;
-    adoptionMessage = null;
-    notifyListeners();
-    try {
-      await _adoption.launch(id);
-      if (!_disposed && _adoptionId == id) {
-        adoptionMessage = 'Vault update completed.';
-      }
-    } on NativeFailure catch (failure) {
-      if (!_disposed && _adoptionId == id) {
-        if (failure.code == 'vault_adoption_uncertain') {
-          _setupCleanupFault = true;
-        }
-        adoptionMessage = switch (failure.code) {
-          'vault_cancelled' =>
-            'Vault update cancelled. Your stored vault was not changed.',
-          'vault_denied' => 'Device authentication was denied. Your stored vault was not changed.',
-          'vault_expired' =>
-            'Vault update expired. Start again while this app is active.',
-          'vault_adoption_incomplete' =>
-            'The vault update needs to be checked again before signing.',
-          'vault_adoption_uncertain' => 'The vault update could not be confirmed. Close and reopen the app before continuing.',
-          _ => 'Vault update did not complete. Inspect storage before trying again.',
-        };
-      }
-    } catch (_) {
-      if (!_disposed && _adoptionId == id) {
-        adoptionMessage = 'Vault update did not complete. Inspect storage before trying again.';
-      }
-    } finally {
-      while (!_disposed && _adoptionId == id) {
-        if (!_active) {
-          _resume ??= Completer<void>();
-          await _resume!.future;
-          continue;
-        }
-        if (await _readInventory()) break;
-      }
-      if (!_disposed && _adoptionId == id) {
-        _adoptionId = null;
-        adoptionBusy = false;
-        notifyListeners();
-      }
-    }
   }
 
   bool isPreparationChecked(int index) =>
@@ -1301,11 +1304,11 @@ class AppController extends ChangeNotifier {
     }
     setActive(state == AppLifecycleState.resumed);
     if ((const {
-          AppLifecycleState.hidden,
-          AppLifecycleState.paused,
-          AppLifecycleState.detached,
-        }.contains(state) ||
-        requestClosedWhileInactive) &&
+              AppLifecycleState.hidden,
+              AppLifecycleState.paused,
+              AppLifecycleState.detached,
+            }.contains(state) ||
+            requestClosedWhileInactive) &&
         stage == AppStage.requestReview &&
         !requests.hasCredentialHandoff) {
       unawaited(closeRequestReview());
@@ -1482,7 +1485,9 @@ class AppController extends ChangeNotifier {
         await _latePrivateFault(read, failure, phrase: false);
       }
     } catch (_) {
-      if (!_disposed && epoch == _accountEpoch) accountMessage = 'The account could not be revealed. Try again while this app is active.';
+      if (!_disposed && epoch == _accountEpoch) {
+        accountMessage = 'The account could not be revealed. Try again while this app is active.';
+      }
     } finally {
       if (!_disposed && epoch == _accountEpoch) {
         if (accountDisplay == null) {
@@ -1547,7 +1552,9 @@ class AppController extends ChangeNotifier {
         accountBusy = false;
         if (_accountReturnHomeAfterCleanup) stage = AppStage.loading;
         _blockAfterCleanup();
-        if (_setupCleanupFault) recoveryMessage = 'Custody cleanup could not be confirmed. Close and reopen the app before continuing.';
+        if (_setupCleanupFault) {
+          recoveryMessage = 'Custody cleanup could not be confirmed. Close and reopen the app before continuing.';
+        }
         notifyListeners();
       }
       if (!_disposed &&
@@ -1883,9 +1890,39 @@ class AppController extends ChangeNotifier {
 
   void begin() {
     if (busy || stage == AppStage.storageBlocked) return;
+    _cancelRestoreEntry();
+    _restoreEntryRoute = false;
     retirementMessage = null;
     stage = AppStage.checklist;
     notifyListeners();
+  }
+
+  Future<void> beginRestore() async {
+    if (stage != AppStage.welcome || !_canEnterRestore) return;
+    retirementMessage = null;
+    recoveryMessage = null;
+    selectedProfile = null;
+    final intent = ++_navigationEpoch;
+    _restoreEntryIntent = intent;
+    _restoreEntryRoute = true;
+    stage = AppStage.protection;
+    notifyListeners();
+
+    await signer.probe();
+    if (!_isLiveRestoreEntry(intent)) return;
+
+    final profile = recoveryProfiles.contains(RecoveryProfile.androidStrongBox)
+        ? RecoveryProfile.androidStrongBox
+        : recoveryProfiles.contains(RecoveryProfile.iosKeychain)
+        ? RecoveryProfile.iosKeychain
+        : null;
+    selectedProfile = profile;
+    notifyListeners();
+    if (profile == null) {
+      _restoreEntryIntent = null;
+      return;
+    }
+    await _launchRecovery(RecoveryMode.restore, restoreEntryIntent: intent);
   }
 
   void setPreparationItem(int index, {required bool checked}) {
@@ -1963,6 +2000,14 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> goBack() async {
+    if (stage == AppStage.protection && _restoreEntryRoute) {
+      _cancelRestoreEntry();
+      _restoreEntryRoute = false;
+      selectedProfile = null;
+      stage = AppStage.welcome;
+      notifyListeners();
+      return;
+    }
     if (stage == AppStage.retirement) {
       await closeRetirement();
       return;
@@ -2038,6 +2083,7 @@ class AppController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _restoreEntryIntent = null;
     ++_passphraseEpoch;
     ++_walletContextEpoch;
     final passphraseId = _passphraseId;
@@ -2058,11 +2104,6 @@ class AppController extends ChangeNotifier {
             .cancel(attempt.id)
             .then<void>((_) {}, onError: (Object _) {}),
       );
-    }
-    final adoptionId = _adoptionId;
-    _adoptionId = null;
-    if (adoptionId != null && _adoption.isSupported) {
-      unawaited(_adoption.cancel(adoptionId).catchError((_) {}));
     }
     final phraseId = _phraseId;
     _phraseId = null;

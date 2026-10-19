@@ -1389,10 +1389,6 @@ final class IOSSharedSpendCoordinator {
     case .custodyMissing: return "custody_missing"
     case .custodyCorrupt: return "custody_corrupt"
     case .networkMismatch: return "network_mismatch"
-    case .adoptionRequired: return "adoption_required"
-    case .adoptionIncomplete: return "adoption_incomplete"
-    case .adoptionUncertain: return "adoption_uncertain"
-    case .adoptionNotRequired: return "adoption_not_required"
     }
   }
 

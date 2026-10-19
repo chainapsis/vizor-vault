@@ -10,8 +10,6 @@ enum VaultState {
   inconsistent,
   corrupt,
   unavailable,
-  adoptionRequired,
-  adoptionIncomplete,
   networkMismatch,
 }
 
@@ -32,11 +30,7 @@ enum VaultInspectionCode {
   iosPolicyMismatch('IOS-A05', VaultState.inconsistent),
   iosUnexpectedData('IOS-A06', VaultState.inconsistent),
   iosAccessControlMismatch('IOS-A07', VaultState.inconsistent),
-  iosLegacyNotAdoptable('IOS-N02', VaultState.networkMismatch),
-  iosLegacyResidue('IOS-N03', VaultState.adoptionIncomplete),
   iosForeignNetwork('IOS-N04', VaultState.networkMismatch),
-  iosUnexpectedIdentity('IOS-N05', VaultState.inconsistent),
-  iosLegacyProtection('IOS-N06', VaultState.unavailable),
   channelBusy('APP-I01', VaultState.unavailable),
   channelInactive('APP-I02', VaultState.unavailable),
   channelStorage('APP-I03', VaultState.unavailable),
@@ -105,18 +99,12 @@ class VaultInventory {
       'inconsistent' => VaultState.inconsistent,
       'corrupt' => VaultState.corrupt,
       'unavailable' => VaultState.unavailable,
-      'adoptionRequired' => VaultState.adoptionRequired,
-      'adoptionIncomplete' => VaultState.adoptionIncomplete,
       'networkMismatch' => VaultState.networkMismatch,
       _ => throw const NativeFailure('invalid_vault_inventory'),
     };
     final recoveryEligible = source['recoveryEligible'] as bool;
     final profile = source['profile'];
-    if (const {
-          VaultState.locked,
-          VaultState.adoptionRequired,
-          VaultState.adoptionIncomplete,
-        }.contains(state) ||
+    if (state == VaultState.locked ||
         state == VaultState.networkMismatch && recoveryEligible) {
       if (!const {
         'android-strongbox',
@@ -131,24 +119,15 @@ class VaultInventory {
     if (recoveryEligible &&
             !const {
               VaultState.locked,
-              VaultState.adoptionRequired,
               VaultState.networkMismatch,
             }.contains(state) ||
-        state == VaultState.locked && !recoveryEligible ||
-        state == VaultState.adoptionIncomplete && recoveryEligible) {
+        state == VaultState.locked && !recoveryEligible) {
       throw const NativeFailure('invalid_vault_inventory');
     }
     final inspectionCode = source.containsKey('inspectionCode')
         ? VaultInspectionCode.parse(source['inspectionCode'])
         : null;
     if (inspectionCode != null && inspectionCode.state != state) {
-      throw const NativeFailure('invalid_vault_inventory');
-    }
-    if (const {
-          VaultInspectionCode.iosLegacyNotAdoptable,
-          VaultInspectionCode.iosForeignNetwork,
-        }.contains(inspectionCode) &&
-        !recoveryEligible) {
       throw const NativeFailure('invalid_vault_inventory');
     }
     return VaultInventory._(

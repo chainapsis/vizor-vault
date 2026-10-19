@@ -14,6 +14,7 @@ import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button
 import android.widget.CheckBox
+import android.widget.EditText
 import android.widget.ScrollView
 import android.widget.TextView
 import java.io.ByteArrayOutputStream
@@ -215,9 +216,13 @@ class CreationModeInstrumentation : Instrumentation() {
         awaitOverlay(owned)
         repeat(23) { enterWord(owned, "abandon") }
         enterWord(owned, "art")
-        click(owned, "Confirm recovery words")
-        backupChallengePositions = answerChallenge(owned)
-        commit(owned)
+        click(owned, "Restore wallet")
+        allow(owned)
+        awaitLockedHome(owned, "Connect your wallet app")
+        mainNow {
+            check(owned.lastInventoryState == VaultInventoryState.LOCKED)
+            check(!owned.nativeVault.isBusy)
+        }
         captureAccountQr(owned)
         verifyRotatedAddressOwnership(owned)
     }
@@ -363,8 +368,19 @@ class CreationModeInstrumentation : Instrumentation() {
     }
 
     private fun enterWord(owned: E2EMainActivity, word: String) {
-        word.forEach { click(owned, it.toString()) }
-        click(owned, word)
+        mainNow {
+            val input = descendants(owned.window.decorView).filterIsInstance<EditText>().single()
+            check(input.isEnabled)
+            check(input.inputType and android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0)
+            check(input.imeOptions and android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0)
+            check(input.importantForAutofill == View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS)
+            check(input.importantForContentCapture == View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS)
+            check(!input.isSaveEnabled)
+            input.setText(word)
+            input.setSelection(word.length)
+            input.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT)
+        }
+        waitForIdleSync()
     }
 
     private fun click(owned: E2EMainActivity, label: String) {

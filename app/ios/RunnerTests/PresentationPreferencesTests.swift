@@ -13,7 +13,7 @@ final class PresentationPreferencesTests: XCTestCase {
     XCTAssertNil(IOSVaultAccountName.canonical(String(repeating: "a", count: 129)))
   }
 
-  func testFreshIdentityCannotInheritOldAliasAndAdoptionPreservesCurrentAlias() throws {
+  func testFreshIdentityCannotInheritAnotherGenerationName() throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
     var counter: UInt8 = 1
@@ -30,12 +30,10 @@ final class PresentationPreferencesTests: XCTestCase {
     XCTAssertNil(try store.readSetup(identity: second))
     XCTAssertThrowsError(try store.readName(identity: first))
     XCTAssertEqual(try store.writeName(identity: second, value: "Ronin"), "Ronin")
-    let adopted = try store.adopt(second, to: .mainnet)
-    XCTAssertEqual(try store.readName(identity: adopted), "Ronin")
-    XCTAssertThrowsError(try store.readName(identity: second))
+    XCTAssertEqual(try store.readName(identity: second), "Ronin")
   }
 
-  func testRestoredSetupSurvivesRestartAndAdoptionAndClearRemovesIt() throws {
+  func testRestoredSetupSurvivesRestartAndClearRemovesIt() throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
     let generation = Data(repeating: 7, count: 32)
@@ -47,12 +45,9 @@ final class PresentationPreferencesTests: XCTestCase {
     XCTAssertEqual(existing, testnet)
     XCTAssertEqual(try reopened.readSetup(identity: existing), try IOSVaultSetupMetadata(
       origin: .restored, month: "2026-09"))
-    let mainnet = try reopened.adopt(existing, to: .mainnet)
-    XCTAssertEqual(try reopened.readSetup(identity: mainnet), try IOSVaultSetupMetadata(
-      origin: .restored, month: "2026-09"))
-    XCTAssertThrowsError(try reopened.readSetup(identity: existing))
-    try reopened.clear()
     XCTAssertNil(try reopened.openExisting(network: .mainnet))
+    try reopened.clear()
+    XCTAssertNil(try reopened.openExisting(network: .testnet))
     XCTAssertTrue((try FileManager.default.contentsOfDirectory(atPath: root.path)).isEmpty)
   }
 
