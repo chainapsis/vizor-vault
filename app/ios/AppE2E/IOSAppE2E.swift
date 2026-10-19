@@ -113,6 +113,7 @@ private enum IOSDiceCreationE2E {
 /// AppE2E substitutes.
 private enum IOSSigningRoundE2E {
   enum Profile: String { case ordinary, twoRound = "two-round" }
+  enum LifecycleCase: String { case review, retainedResponse = "retained-response" }
 
   private static let lock = NSLock()
   private static var scans = 0
@@ -122,6 +123,9 @@ private enum IOSSigningRoundE2E {
   private static var redisplays = 0
   private static var nativeResults: [[String: Any]] = []
   private static var coordinatorRejects: [String] = []
+  private static var backgroundDrain: [String: Any]?
+  private static var backgroundObserved = false
+  private static var backgroundCompletionVerified = false
 
   static let profile: Profile? = {
     let arguments = ProcessInfo.processInfo.arguments
@@ -132,6 +136,17 @@ private enum IOSSigningRoundE2E {
     return profile
   }()
   static var enabled: Bool { profile != nil }
+  static let lifecycleCase: LifecycleCase? = {
+    let arguments = ProcessInfo.processInfo.arguments
+    guard let index = arguments.firstIndex(of: "--seal-signing-round-lifecycle-e2e") else {
+      return nil
+    }
+    guard index + 1 < arguments.count,
+          let value = LifecycleCase(rawValue: arguments[index + 1]) else {
+      preconditionFailure("Missing or invalid signing-round lifecycle AppE2E case")
+    }
+    return value
+  }()
 
   static func validateLaunch() {
     precondition(enabled && Bundle.main.bundleIdentifier == "com.chainapsis.seal.e2e")
@@ -141,6 +156,53 @@ private enum IOSSigningRoundE2E {
     let linked = pairing(caseName: "base-owned-transparent-two-round")
     precondition(ordinary == linked)
     precondition(digest(ordinary) == "982c68febb5d84b3adc7dbb7dec768584c74b3102db76b00bebdcf254232ed9a")
+    if lifecycleCase != nil { precondition(profile == .ordinary) }
+  }
+
+  static func recordBackgroundDrain(
+    ownerPresent: Bool, cleanupFault: Bool, protectedReads: Int,
+    authenticationPresented: Int, authenticationResolved: Int
+  ) {
+    lock.lock(); defer { lock.unlock() }
+    guard let lifecycleCase else { return }
+    backgroundObserved = true
+    guard backgroundDrain == nil else { return }
+    let expectedPhase: String
+    switch lifecycleCase {
+    case .review:
+      guard scans == 1, reviews == 1, approvals == 0, finishes == 0 else { return }
+      expectedPhase = "review"
+      precondition(protectedReads == 0 && authenticationPresented == 0 && authenticationResolved == 0)
+    case .retainedResponse:
+      guard scans == 1, reviews == 1, approvals == 1, finishes == 1,
+            redisplays == 1 else { return }
+      expectedPhase = "retainedResponse"
+      precondition(protectedReads == 1 && authenticationPresented == 1 && authenticationResolved == 1)
+    }
+    precondition(!ownerPresent && !cleanupFault)
+    backgroundDrain = [
+      "case": lifecycleCase.rawValue, "preDrainPhase": expectedPhase,
+      "ownerPresentAfterDrain": ownerPresent, "cleanupFaultAfterDrain": cleanupFault,
+      "protectedReads": protectedReads,
+      "authenticationPresented": authenticationPresented,
+      "authenticationResolved": authenticationResolved,
+      "physicalAuthenticationClaimed": false,
+    ]
+    DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
+  }
+
+  static func verifyBackgroundDrainOnForeground() {
+    lock.lock(); defer { lock.unlock() }
+    guard let lifecycleCase, backgroundObserved, !backgroundCompletionVerified else { return }
+    guard let receipt = backgroundDrain else {
+      preconditionFailure("Missing canonical signing-round background drain receipt")
+    }
+    precondition(receipt["case"] as? String == lifecycleCase.rawValue)
+    precondition(receipt["ownerPresentAfterDrain"] as? Bool == false)
+    precondition(receipt["cleanupFaultAfterDrain"] as? Bool == false)
+    backgroundCompletionVerified = true
+    NSLog("SEAL_SIGNING_ROUND_E2E background_drain_verified case=%@", lifecycleCase.rawValue)
+    DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
   }
 
   static func nextFrames() -> [String] {
@@ -281,6 +343,8 @@ private enum IOSSigningRoundE2E {
       "profile": profile!.rawValue, "scanCount": scans, "reviewCalls": reviews,
       "approveCalls": approvals, "finishCalls": finishes, "redisplayCalls": redisplays,
       "nativeResults": nativeResults, "coordinatorRejects": coordinatorRejects,
+      "backgroundDrain": backgroundDrain.map { $0 as Any } ?? NSNull(),
+      "backgroundCompletionVerified": backgroundCompletionVerified,
       "pairingSha256": "982c68febb5d84b3adc7dbb7dec768584c74b3102db76b00bebdcf254232ed9a",
     ]
   }
@@ -419,6 +483,23 @@ enum IOSAppE2E {
 
   static func recordSigningRoundCoordinatorReject(_ reason: String) {
     IOSSigningRoundE2E.recordCoordinatorReject(reason)
+  }
+
+  static func recordSigningRoundBackgroundDrain(ownerPresent: Bool, cleanupFault: Bool) {
+    guard IOSSigningRoundE2E.lifecycleCase != nil else { return }
+    IOSSigningRoundE2E.recordBackgroundDrain(
+      ownerPresent: ownerPresent, cleanupFault: cleanupFault,
+      protectedReads: keychain.reads,
+      authenticationPresented: authenticationEvents.filter {
+        $0["event"] as? String == "presented"
+      }.count,
+      authenticationResolved: authenticationEvents.filter {
+        $0["event"] as? String == "resolved"
+      }.count)
+  }
+
+  static func verifySigningRoundBackgroundDrainOnForeground() {
+    IOSSigningRoundE2E.verifyBackgroundDrainOnForeground()
   }
 
   // The two-app lane is enabled only by the explicit simulator launch flag.

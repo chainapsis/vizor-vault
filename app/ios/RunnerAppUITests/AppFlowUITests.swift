@@ -94,8 +94,19 @@ final class AppFlowUITests: XCTestCase {
   }
   private var isIOSSigningFaultBatch: Bool { name.contains("testIOSSigningFaultBatch") }
   private var signingRoundProfile: String? {
-    if name.contains("testCanonicalSigningRoundOrdinaryReplay") { return "ordinary" }
+    if name.contains("testCanonicalSigningRoundOrdinaryReplay") ||
+        name.contains("testCanonicalSigningRoundReviewBackgroundDrain") ||
+        name.contains("testCanonicalSigningRoundRetainedResponseBackgroundDrain") {
+      return "ordinary"
+    }
     if name.contains("testCanonicalSigningRoundTwoRoundContinuation") { return "two-round" }
+    return nil
+  }
+  private var signingRoundLifecycleCase: String? {
+    if name.contains("testCanonicalSigningRoundReviewBackgroundDrain") { return "review" }
+    if name.contains("testCanonicalSigningRoundRetainedResponseBackgroundDrain") {
+      return "retained-response"
+    }
     return nil
   }
   private struct NativeCorpusOutput: Decodable {
@@ -427,6 +438,9 @@ final class AppFlowUITests: XCTestCase {
     if let signingRoundProfile {
       app.launchArguments += ["--seal-signing-round-e2e", signingRoundProfile]
     }
+    if let signingRoundLifecycleCase {
+      app.launchArguments += ["--seal-signing-round-lifecycle-e2e", signingRoundLifecycleCase]
+    }
     if name.contains("testPassphraseWalletNativeFlow") {
       app.launchArguments += ["--seal-passphrase-e2e"]
     }
@@ -718,6 +732,44 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertFalse(app.alerts["Synthetic key access"].exists)
     // Deliberately leave the replay unacknowledged. Cleanup belongs to test
     // process teardown, not a second product action in this lane.
+  }
+
+  func testCanonicalSigningRoundReviewBackgroundDrain() throws {
+    prepareCanonicalSigningRoundWallet()
+
+    tap("Scan request")
+    allowCameraIfPrompted()
+    wait("Review payment")
+    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+
+    XCUIDevice.shared.press(.home)
+    XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) ||
+      app.state == .runningBackgroundSuspended)
+    app.activate()
+    waitForLockedHome()
+    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+  }
+
+  func testCanonicalSigningRoundRetainedResponseBackgroundDrain() throws {
+    prepareCanonicalSigningRoundWallet()
+
+    tap("Scan request")
+    allowCameraIfPrompted()
+    wait("Review payment")
+    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    slideToSign()
+    authenticate("Allow")
+    captureCanonicalSigningRoundResponse(
+      profile: "signing-round-ordinary", suffix: "lifecycle-signed-response")
+    tap("My wallet scanned it")
+    waitForLockedHome()
+
+    XCUIDevice.shared.press(.home)
+    XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) ||
+      app.state == .runningBackgroundSuspended)
+    app.activate()
+    waitForLockedHome()
+    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
   }
 
   func testCanonicalSigningRoundTwoRoundContinuation() throws {

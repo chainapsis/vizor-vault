@@ -747,6 +747,10 @@ final class NativeBridge {
     reviewScans.interrupt()
     sharedSpends.interrupt()
     signingRounds.interrupt()
+    #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+    IOSAppE2E.recordSigningRoundBackgroundDrain(
+      ownerPresent: signingRounds.hasOwner, cleanupFault: signingRounds.hasCleanupFault)
+    #endif
     addressScans.interrupt()
     closeGenericCamera()
     revokeAccountDisplay(cancelPending: true)
@@ -788,6 +792,9 @@ final class NativeBridge {
     lifecycleGate.didBecomeActive()
     vault.didBecomeActive()
     cameraPermission.didBecomeActive()
+    #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+    IOSAppE2E.verifySigningRoundBackgroundDrainOnForeground()
+    #endif
   }
 
   func revokeAccountDisplay(cancelPending: Bool) {
