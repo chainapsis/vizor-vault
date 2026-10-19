@@ -30,6 +30,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private var sharedSpendPath = false
     private var signingRoundPath = false
     private var signingRoundLifetimePath = false
+    private var canonicalPairedPath = false
     private var signingRoundProfile: String? = null
     private var coldEntryPath = false
     private var passphrasePath = false
@@ -57,6 +58,8 @@ class RecoveryInstrumentation : Instrumentation() {
     private var sharedRouteCase: String? = null
     private var creationFilesystemNonce: String? = null
     private var twoAppNamespace: String? = null
+    private var canonicalPairedNamespace: String? = null
+    private var canonicalPairedSource: CanonicalPairedSource? = null
     private var currentPairedNamespace: String? = null
     private var currentPairedProfile: String? = null
     private var currentPairedImmediateNoteCount: Int? = null
@@ -69,6 +72,7 @@ class RecoveryInstrumentation : Instrumentation() {
         sharedSpendPath = lane == "shared-spend"
         signingRoundPath = lane == "signing-round"
         signingRoundLifetimePath = lane == "signing-round-lifetime"
+        canonicalPairedPath = lane == "canonical-paired"
         signingRoundProfile = arguments?.getString("signingRoundProfile")
         check(signingRoundProfile == null ||
             (signingRoundPath && signingRoundProfile in setOf("continuation", "hidden")))
@@ -179,6 +183,24 @@ class RecoveryInstrumentation : Instrumentation() {
             twoAppNamespace = arguments.getString("namespace")
                 ?: error("Two-app lane requires an explicit namespace")
         }
+        if (canonicalPairedPath) {
+            canonicalPairedNamespace = arguments.getString("namespace")
+                ?: error("Canonical paired lane requires an explicit namespace")
+            canonicalPairedSource = CanonicalPairedSource(
+                network = arguments.getString("network")
+                    ?: error("Canonical paired lane requires an explicit network"),
+                vaultCommit = arguments.getString("vaultCommit")
+                    ?: error("Canonical paired lane requires the Vault commit"),
+                vaultTree = arguments.getString("vaultTree")
+                    ?: error("Canonical paired lane requires the Vault tree"),
+                companionCommit = arguments.getString("companionCommit")
+                    ?: error("Canonical paired lane requires the Companion commit"),
+                companionTree = arguments.getString("companionTree")
+                    ?: error("Canonical paired lane requires the Companion tree"),
+            ).also { CanonicalPairedSigningContract.validateSource(it) }
+        } else {
+            check(canonicalPairedNamespace == null && canonicalPairedSource == null)
+        }
         if (lane == "current-paired") {
             currentPairedNamespace = arguments.getString("namespace")
                 ?: error("Current paired lane requires an explicit namespace")
@@ -222,6 +244,10 @@ class RecoveryInstrumentation : Instrumentation() {
                     currentPairedImmediateNoteCount,
                     report,
                 )
+                return
+            }
+            canonicalPairedNamespace?.let { namespace ->
+                runCanonicalPaired(namespace, checkNotNull(canonicalPairedSource), report)
                 return
             }
             if (appFaultsPath) {
@@ -2562,6 +2588,21 @@ class RecoveryInstrumentation : Instrumentation() {
         fixture: SigningRoundAsset,
         replay: Boolean,
         expected: org.json.JSONArray,
+    ): JSONObject = captureSigningRoundResponseFrames(
+        activity = activity,
+        expected = expected,
+        filePrefix = "signing-round-${fixture.case}-${fixture.round}-${if (replay) "replay" else "signed"}",
+        progress = JSONObject()
+            .put("case", fixture.case)
+            .put("round", fixture.round)
+            .put("replay", replay),
+    )
+
+    private fun captureSigningRoundResponseFrames(
+        activity: E2EMainActivity,
+        expected: org.json.JSONArray,
+        filePrefix: String,
+        progress: JSONObject,
     ): JSONObject {
         val labelPattern = Regex(
             "Signed response QR frame ([1-9][0-9]?) of ([1-9][0-9]?)\\. Scan with your wallet app\\.",
@@ -2589,10 +2630,7 @@ class RecoveryInstrumentation : Instrumentation() {
         check(total in 1..12 && expected.length() == total)
         val frames = org.json.JSONArray()
         val captureAttempts = org.json.JSONArray()
-        signingRoundFrameCaptureProgress = JSONObject()
-            .put("case", fixture.case)
-            .put("round", fixture.round)
-            .put("replay", replay)
+        signingRoundFrameCaptureProgress = progress
             .put("frameCount", total)
             .put("attempts", captureAttempts)
         if (total > 1) {
@@ -2642,7 +2680,6 @@ class RecoveryInstrumentation : Instrumentation() {
                                 it.first == index && it.second == total
                             } == true
                             val matchesExpected = ordinalStable && decoded == expectedFrame
-                            val suffix = if (replay) "replay" else "signed"
                             val attempt = attemptIndex + 1
                             val fileSuffix = if (matchesExpected) {
                                 "$index-of-$total"
@@ -2650,7 +2687,7 @@ class RecoveryInstrumentation : Instrumentation() {
                                 "$index-of-$total-attempt-$attempt-mismatch"
                             }
                             val file = activity.filesDir.resolve(
-                                "signing-round-${fixture.case}-${fixture.round}-$suffix-response-$fileSuffix.png",
+                                "$filePrefix-response-$fileSuffix.png",
                             )
                             file.writeBytes(bytes)
                             val evidence = JSONObject()
@@ -3343,6 +3380,173 @@ class RecoveryInstrumentation : Instrumentation() {
             .put("returnedHome", true)
             .toString())
         finish(Activity.RESULT_OK, report)
+    }
+
+    private fun runCanonicalPaired(
+        namespace: String,
+        source: CanonicalPairedSource,
+        report: Bundle,
+    ) {
+        check(targetContext.packageName == "com.chainapsis.seal.e2e")
+        CanonicalPairedSigningContract.validateSelectedNetwork(
+            source,
+            VaultNetwork.selected().label,
+        )
+        val contract = CanonicalPairedSigningContract.open(
+            targetContext.filesDir.toPath(),
+            namespace,
+            source,
+        )
+        contract.reset()
+        val root = targetContext.noBackupFilesDir.toPath().resolve("e2e-recovery")
+        Files.deleteIfExists(root.resolve("vault/vault.bin"))
+        Files.deleteIfExists(root.resolve("vault/vault.expected"))
+        Files.deleteIfExists(root.resolve("key-marker"))
+        val activity = startActivitySync(
+            fixtureIntent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        ) as E2EMainActivity
+        currentActivity = activity
+        waitForIdleSync()
+
+        stage = "canonical paired fixture restoration"
+        verifyAppNavigation(activity)
+        enterAndConfirm(activity)
+        click(activity, "Protect vault")
+        allow(activity)
+        awaitSharedSpendHome(expectedHeading = "Connect your wallet app")
+
+        stage = "canonical paired authenticated account display"
+        scrollFlutterToTop()
+        clickFlutter("Connect a wallet app")
+        awaitFlutter("Check what your wallet app can see")
+        clickFlutter("I understand this shares viewing access")
+        clickFlutter("Show account QR")
+        allow(activity)
+        awaitFlutter("Scan with your wallet app")
+        val pairing = activity.pairingContextExport?.copyOf()
+            ?: error("Missing canonical paired account context")
+        val pairingBytes = pairing.size
+        val pairingSha256 = CanonicalPairedSigningContract.sha256(pairing)
+        val pairingReady = try {
+            contract.publishPairing(pairing)
+        } finally {
+            pairing.fill(0)
+        }
+        mainNow { activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
+        try {
+            awaitTwoAppFile(120_000, contract::pairingConsumedExists)
+            contract.readPairingConsumed(pairingReady, pairingSha256, pairingBytes)
+        } finally {
+            mainNow { activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
+            activity.pairingContextExport?.fill(0)
+            activity.pairingContextExport = null
+        }
+        clickFlutter("Hide account QR")
+        awaitSharedSpendHome()
+        E2EVaultKeys.protectedReads.set(0)
+        mainNow {
+            activity.appFaultCounters.reset()
+            activity.testAuth.resetEvidence()
+        }
+
+        stage = "canonical paired dynamic signing-round request"
+        awaitTwoAppFile(120_000, contract::requestExists)
+        val request = contract.readRequest(pairingReady, pairingSha256)
+        try {
+            activity.twoAppRequestFrames = request.frames
+            scrollFlutterToTop()
+            clickFlutter("Scan request")
+            awaitFlutter("Review payment")
+            val beforeSlide = activity.signingRoundRuntimeDiagnostic()
+            check(beforeSlide.getBoolean("ownerPresent") && beforeSlide.getBoolean("reviewPresent"))
+            check(!beforeSlide.getBoolean("responsePresent"))
+            check(E2EVaultKeys.protectedReads.get() == 0)
+            check(activity.testAuth.snapshot().length() == 0)
+
+            stage = "canonical paired protected signing"
+            activateFlutterAssistive("Slide to sign")
+            allow(activity)
+            awaitFlutter("Show to your wallet app")
+            val frameEvidence = mainNowResult { activity.signingRoundFrameSnapshot() }
+                ?: error("Missing canonical signing-round response matrices")
+            val decodedFrames = decodeSigningRoundMatrices(frameEvidence)
+            val pixelEvidence = captureSigningRoundResponseFrames(
+                activity = activity,
+                expected = decodedFrames,
+                filePrefix = "canonical-paired-$namespace",
+                progress = JSONObject()
+                    .put("lane", "canonical-paired")
+                    .put("namespace", namespace)
+                    .put("requestSha256", request.requestSha256),
+            )
+            val protectedReadDelta = E2EVaultKeys.protectedReads.get()
+            val authenticationEventDelta = activity.testAuth.snapshot().length()
+            check(protectedReadDelta == 1 && authenticationEventDelta == 2)
+            val afterSign = activity.signingRoundRuntimeDiagnostic()
+            check(afterSign.getBoolean("ownerPresent") && afterSign.getBoolean("responsePresent"))
+            val responseFrames = List(decodedFrames.length()) { decodedFrames.getString(it) }
+            val responseFramesSha256 = CanonicalPairedSigningContract.frameCycleSha256(responseFrames)
+            val responseReady = contract.publishResponse(
+                request,
+                decodedFrames,
+                pixelEvidence,
+                protectedReadDelta,
+                authenticationEventDelta,
+            )
+            mainNow { activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
+            val responseSha256 = try {
+                awaitTwoAppFile(120_000, contract::responseConsumedExists)
+                contract.readResponseConsumed(
+                    responseReady,
+                    request,
+                    responseFramesSha256,
+                    responseFrames.size,
+                )
+            } finally {
+                mainNow { activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
+            }
+            val authenticationAfterSign = activity.testAuth.snapshot().toString()
+            clickFlutter("My wallet scanned it")
+            awaitSigningRoundHome()
+            val retained = activity.signingRoundRuntimeDiagnostic()
+            check(retained.getBoolean("ownerPresent"))
+            check(retained.getString("ownerPhase") == "IDLE")
+            check(!retained.getBoolean("stagePresent"))
+            check(!retained.getBoolean("reviewPresent"))
+            check(retained.getBoolean("responsePresent"))
+            check(E2EVaultKeys.protectedReads.get() == protectedReadDelta)
+            check(activity.testAuth.snapshot().toString() == authenticationAfterSign)
+            contract.publishComplete(request, responseSha256)
+
+            report.putString("canonicalPairedEvidence", JSONObject()
+                .put("schema", "seal.android-canonical-paired-evidence.v1")
+                .put("namespace", namespace)
+                .put("network", source.network)
+                .put("source", CanonicalPairedSigningContract.SOURCE)
+                .put("pairingSha256", pairingSha256)
+                .put("runId", request.runId)
+                .put("ownerRequestId", request.ownerRequestId)
+                .put("roundIndex", request.roundIndex)
+                .put("nativeExportReceiptSha256", request.nativeExportReceiptSha256)
+                .put("requestSha256", request.requestSha256)
+                .put("requestBytes", request.requestBytes)
+                .put("requestFrameCount", request.frames.size)
+                .put("canonicalCoordinatorAccepted", true)
+                .put("protectedReadDelta", protectedReadDelta)
+                .put("authenticationEventDelta", authenticationEventDelta)
+                .put("responseFramesSha256", responseFramesSha256)
+                .put("responseSha256", responseSha256)
+                .put("responseMatrices", frameEvidence)
+                .put("decodedResponseFrames", decodedFrames)
+                .put("displayedResponseFrames", pixelEvidence)
+                .put("retainedOwnerPhase", retained.getString("ownerPhase"))
+                .put("retainedResponsePresent", retained.getBoolean("responsePresent"))
+                .put("returnedHome", true)
+                .toString())
+            finish(Activity.RESULT_OK, report)
+        } finally {
+            activity.twoAppRequestFrames = null
+        }
     }
 
     private fun runCurrentPaired(
@@ -5911,7 +6115,7 @@ class RecoveryInstrumentation : Instrumentation() {
             pureQrBounds == null ||
                 passphrasePath && diagnosticFrameOrdinal == null &&
                     qrPrefix?.matches(Regex("^ur:bytes/[1-6]-[1-6]/$")) == true ||
-                (signingRoundPath || signingRoundLifetimePath) &&
+                (signingRoundPath || signingRoundLifetimePath || canonicalPairedPath) &&
                     diagnosticFrameOrdinal == null &&
                     qrPrefix == "ur:bytes/" ||
                 appFlow && !multipleRecipient && !independentBatch &&

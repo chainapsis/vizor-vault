@@ -1,0 +1,65 @@
+package com.chainapsis.seal
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Test
+
+class CanonicalPairedSigningContractTest {
+    private val source = CanonicalPairedSource(
+        network = "mainnet",
+        vaultCommit = "a".repeat(40),
+        vaultTree = "b".repeat(40),
+        companionCommit = "c".repeat(40),
+        companionTree = "d".repeat(40),
+    )
+
+    @Test
+    fun `source identity is exact and bounded`() {
+        CanonicalPairedSigningContract.validateSource(source)
+        CanonicalPairedSigningContract.validateSelectedNetwork(source, "mainnet")
+        assertThrows(IllegalArgumentException::class.java) {
+            CanonicalPairedSigningContract.validateSource(source.copy(network = "regtest"))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            CanonicalPairedSigningContract.validateSource(source.copy(companionTree = "head"))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            CanonicalPairedSigningContract.validateSelectedNetwork(source, "testnet")
+        }
+    }
+
+    @Test
+    fun `primary cycle requires one exact ordered multipart pass`() {
+        val frames = listOf(
+            "ur:bytes/1-3/lpadamcs",
+            "ur:bytes/2-3/oeadgdst",
+            "ur:bytes/3-3/axhdclao",
+        )
+        assertEquals(frames, CanonicalPairedSigningContract.validatePrimaryCycle(frames))
+        assertThrows(IllegalArgumentException::class.java) {
+            CanonicalPairedSigningContract.validatePrimaryCycle(frames.reversed())
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            CanonicalPairedSigningContract.validatePrimaryCycle(frames + frames.first())
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            CanonicalPairedSigningContract.validatePrimaryCycle(
+                listOf("ur:bytes/1-4/lpadamcs", "ur:bytes/2-4/oeadgdst"),
+            )
+        }
+        assertThrows(IllegalStateException::class.java) {
+            CanonicalPairedSigningContract.validatePrimaryCycle(listOf("ur:crypto-psbt/1-1/lpadamcs"))
+        }
+    }
+
+    @Test
+    fun `frame-cycle hash binds order and framing`() {
+        val frames = listOf("ur:bytes/1-2/lpadamcs", "ur:bytes/2-2/oeadgdst")
+        assertEquals(
+            CanonicalPairedSigningContract.sha256(
+                "${frames[0]}\n${frames[1]}\n".encodeToByteArray(),
+            ),
+            CanonicalPairedSigningContract.frameCycleSha256(frames),
+        )
+    }
+}
