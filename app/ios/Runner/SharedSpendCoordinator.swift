@@ -1547,9 +1547,9 @@ final class IOSSigningRoundReview {
 /// Strict parser for the QR matrices produced by `seal_round_redisplay`.
 final class IOSSigningRoundFrames {
   private static let fields: Set<String> = [
-    "ok", "kind", "protocol_version", "operation_id", "round_index",
-    "round_digest", "aggregate_review_hash", "accepted_prefix_digest",
-    "item_count", "frames",
+    "ok", "kind", "protocolVersion", "operationId", "roundIndex",
+    "roundDigest", "aggregateReviewHash", "acceptedPrefixDigest",
+    "itemCount", "frames",
   ]
   private let frames: [IOSSharedSpendFrame]
   let operationId: String
@@ -1561,13 +1561,13 @@ final class IOSSigningRoundFrames {
           let value = object as? [String: Any], Set(value.keys) == Self.fields,
           Self.boolean(value["ok"]) == true,
           value["kind"] as? String == "signingRoundResponse",
-          Self.integer(value["protocol_version"]) == 1,
-          ["operation_id", "round_digest", "aggregate_review_hash", "accepted_prefix_digest"].allSatisfy({
+          Self.integer(value["protocolVersion"]) == 1,
+          ["operationId", "roundDigest", "aggregateReviewHash", "acceptedPrefixDigest"].allSatisfy({
             guard let digest = value[$0] as? String else { return false }
             return IOSSharedSpendBinding.isDigest(digest)
           }),
-          Self.integer(value["round_index"]).map({ $0 >= 0 }) == true,
-          Self.integer(value["item_count"]).map({ $0 > 0 }) == true,
+          Self.integer(value["roundIndex"]).map({ $0 >= 0 }) == true,
+          Self.integer(value["itemCount"]).map({ $0 > 0 }) == true,
           let source = value["frames"] as? [[String: Any]],
           !source.isEmpty, source.count <= IOSSharedSpendFrames.maximumFrames
     else { return nil }
@@ -1581,8 +1581,8 @@ final class IOSSigningRoundFrames {
       parsed.append(IOSSharedSpendFrame(size: size, modules: Array(modules.utf8)))
     }
     frames = parsed
-    operationId = value["operation_id"] as! String
-    roundIndex = Self.integer(value["round_index"])!
+    operationId = value["operationId"] as! String
+    roundIndex = Self.integer(value["roundIndex"])!
   }
 
   var count: Int { frames.count }

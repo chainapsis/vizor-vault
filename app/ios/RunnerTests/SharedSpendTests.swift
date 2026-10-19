@@ -336,21 +336,28 @@ final class SharedSpendTests: XCTestCase {
     }
   }
 
-  private func roundFrames(roundIndex: Int = 0) -> IOSSigningRoundFrames {
+  private func roundFrameEnvelope(roundIndex: Int = 0) -> [String: Any] {
     let digest = String(repeating: "ab", count: 32)
-    let value: [String: Any] = [
-      "ok": true, "kind": "signingRoundResponse", "protocol_version": 1,
-      "operation_id": digest, "round_index": roundIndex, "round_digest": digest,
-      "aggregate_review_hash": digest, "accepted_prefix_digest": digest,
-      "item_count": 1,
+    return [
+      "ok": true, "kind": "signingRoundResponse", "protocolVersion": 1,
+      "operationId": digest, "roundIndex": roundIndex, "roundDigest": digest,
+      "aggregateReviewHash": digest, "acceptedPrefixDigest": digest,
+      "itemCount": 1,
       "frames": [["size": 21, "modules": String(repeating: "0", count: 441)]],
     ]
+  }
+
+  private func parseRoundFrames(_ value: [String: Any]) -> IOSSigningRoundFrames? {
     let data = try! JSONSerialization.data(withJSONObject: value)
     return data.withUnsafeBytes {
       IOSSigningRoundFrames(bytes: UnsafeBufferPointer(
         start: $0.bindMemory(to: UInt8.self).baseAddress, count: $0.count
-      ))!
+      ))
     }
+  }
+
+  private func roundFrames(roundIndex: Int = 0) -> IOSSigningRoundFrames {
+    parseRoundFrames(roundFrameEnvelope(roundIndex: roundIndex))!
   }
 
   func testBindingRequiresAllSevenExactFieldsAndErasesSource() {
@@ -367,6 +374,28 @@ final class SharedSpendTests: XCTestCase {
     XCTAssertFalse(owner.matches(missing))
     var extra = exact; extra["approved"] = "true"
     XCTAssertFalse(owner.matches(extra))
+  }
+
+  func testSigningRoundFramesParseAuthoritativeNativeCamelCaseOnly() {
+    let parsed = parseRoundFrames(roundFrameEnvelope(roundIndex: 2))
+    XCTAssertEqual(parsed?.operationId, String(repeating: "ab", count: 32))
+    XCTAssertEqual(parsed?.roundIndex, 2)
+    XCTAssertEqual(parsed?.count, 1)
+    XCTAssertEqual(parsed?.frame(at: 0)?.string(), String(repeating: "0", count: 441))
+
+    var legacy = roundFrameEnvelope(roundIndex: 2)
+    for (native, legacyName) in [
+      ("protocolVersion", "protocol_version"),
+      ("operationId", "operation_id"),
+      ("roundIndex", "round_index"),
+      ("roundDigest", "round_digest"),
+      ("aggregateReviewHash", "aggregate_review_hash"),
+      ("acceptedPrefixDigest", "accepted_prefix_digest"),
+      ("itemCount", "item_count"),
+    ] {
+      legacy[legacyName] = legacy.removeValue(forKey: native)
+    }
+    XCTAssertNil(parseRoundFrames(legacy))
   }
 
   func testLinkedTexBindingHasDedicatedExactNinetySixByteShape() {
