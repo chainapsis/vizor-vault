@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = "com.chainapsis.seal.e2e"
 REQUIRED_TEST = "AppFlowUITests/testSuccessfulCreationModeRestartAndRestore()"
 TEST_SELECTOR = "RunnerAppUITests/" + REQUIRED_TEST.removesuffix("()")
-CASES = ["createModeReveal", "recoveryPreviousRoundTrip", "backupConfirmation", "protectedCommit", "accountQr",
+CASES = ["createModeReveal", "allRecoveryWords", "backupConfirmation", "protectedCommit", "accountQr",
          "processRestart", "protectedAccountQrAfterRestart", "removePublicFixture",
          "restoreEditReturn", "restorePublicAccount", "rotatedAddressOwnership"]
 BASIC = runpy.run_path(str(ROOT / "scripts/verify-ios-app.py"))
@@ -104,8 +104,8 @@ def verify_ui(record):
             record["schema"] != "seal.ios-create-mode-ui.v1" or record["syntheticCustodyOnly"] is not True or \
             record["productionCreateExercised"] is not True or record["cases"] != CASES:
         raise RuntimeError("Missing successful create-mode UI stages or incorrect scope")
-    if record["wordCounts"] != [6, 6, 6, 6] or any(type(v) is not int for v in record["wordCounts"]):
-        raise RuntimeError("All four native six-word reveal pages were not exercised")
+    if record["wordCounts"] != [24] or any(type(v) is not int for v in record["wordCounts"]):
+        raise RuntimeError("The native grid did not contain exactly 24 words")
     counts = record["accountQrFrameCounts"]
     if not isinstance(counts, list) or len(counts) != 3 or any(type(v) is not int or not 1 <= v <= 6 for v in counts):
         raise RuntimeError("Missing bounded generated, restarted or restored account QR frames")

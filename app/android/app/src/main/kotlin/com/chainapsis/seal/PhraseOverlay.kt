@@ -45,9 +45,7 @@ internal class AndroidPhraseOverlay(
     private val hiddenSiblings = mutableListOf<Pair<View, Int>>()
     private val scroll = ScrollView(activity)
     private var words: AndroidPhraseWords? = null
-    private var page = 0
     private var phraseHeading: TextView? = null
-    private var pageRange: TextView? = null
     private var closing = false
     private var finished: Result<Unit>? = null
     private val closeWaiters = mutableListOf<(Result<Unit>) -> Unit>()
@@ -123,26 +121,14 @@ internal class AndroidPhraseOverlay(
             finish(Result.failure(VaultFailure(VaultFailureCode.EXPIRED))); return
         }
         column.removeAllViews()
-        column.addView(button("Hide recovery words", false) { finish(Result.success(Unit)) })
-        phraseHeading = heading("Your recovery words").also(column::addView)
-        column.addView(text("Anyone with these words can spend your funds. Keep them private and in order.", 16f, regular, body, 12))
-        pageRange = text("Words ${page * 6 + 1}–${page * 6 + 6} of 24", 14f, medium, secondary, 24).apply {
-            isFocusable = true
-        }.also(column::addView)
-        val group = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            background = surface(base)
-            isSaveEnabled = false
+        phraseHeading = heading("Your recovery words")
+        val close = nativeSecretWordClose(activity, "Hide recovery words", ground, heading) {
+            if (!closing) finish(Result.success(Unit))
         }
-        repeat(6) { group.addView(WordView(page * 6 + it)) }
-        column.addView(group, rowParams(12))
-        if (page > 0) column.addView(button("Previous words", false) {
-            page--; render(); scroll.scrollTo(0, 0); requestAccessibilityFocus(pageRange)
-        }, rowParams(16))
-        if (page < 3) column.addView(button("Next words", true) {
-            page++; render(); scroll.scrollTo(0, 0); requestAccessibilityFocus(pageRange)
-        }, rowParams(16))
-        else column.addView(button("Done viewing", true) { finish(Result.success(Unit)) }, rowParams(16))
+        column.addView(NativeSecretWordHeader(activity, phraseHeading!!, close))
+        column.addView(text("Anyone with these words can spend your funds. Keep them private and in order.", 16f, regular, body, 12))
+        column.addView(NativeSecretWordGrid(activity, List(24) { WordView(it) }), rowParams(16))
+        column.addView(button("Done viewing", true) { finish(Result.success(Unit)) }, rowParams(16))
         column.addView(text("Do not photograph or share this screen. It closes within two minutes of starting authentication.", 14f, regular, secondary, 16))
     }
 
@@ -172,32 +158,9 @@ internal class AndroidPhraseOverlay(
         }
     }
 
-    private inner class WordView(private val position: Int) : View(activity) {
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = medium; textSize = sp(18f) }
-        init { isSaveEnabled = false; importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO; isFocusable = true }
-        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-            val width = MeasureSpec.getSize(widthMeasureSpec)
-            val index = words?.wordIndex(position)
-            val x = NativeRecoveryWordLayout.wordOrigin(paint, dp(16).toFloat(), dp(48).toFloat())
-            val lines = if (index == null) 1 else NativeRecoveryWordLayout.lineCount(
-                paint, dictionary[index], width - x - dp(16))
-            setMeasuredDimension(width, kotlin.math.ceil(paint.fontSpacing * lines + dp(32)).toInt())
-        }
-        override fun onDraw(canvas: Canvas) {
-            val index = words?.wordIndex(position) ?: return
-            val y = dp(16) - paint.fontMetrics.ascent
-            paint.color = secondary
-            canvas.drawText((position + 1).toString().padStart(2, '0'), dp(16).toFloat(), y, paint)
-            paint.color = heading
-            val x = NativeRecoveryWordLayout.wordOrigin(paint, dp(16).toFloat(), dp(48).toFloat())
-            NativeRecoveryWordLayout.draw(canvas, paint, dictionary[index], x, y, width - x - dp(16))
-        }
-        override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
-            super.onInitializeAccessibilityNodeInfo(info)
-            val index = words?.wordIndex(position) ?: return
-            info.contentDescription = "Recovery word ${position + 1}"
-            info.text = dictionary[index]
-        }
+    private inner class WordView(private val position: Int) :
+        NativeSecretWordCell(activity, position, medium, base, heading, secondary) {
+        override fun word(): String? = words?.wordIndex(position)?.let { dictionary[it] }
     }
 
     private fun text(value: String, size: Float, face: Typeface, ink: Int, top: Int) = TextView(activity).apply {
@@ -205,7 +168,7 @@ internal class AndroidPhraseOverlay(
         setPadding(0, dp(top), 0, 0); setLineSpacing(0f, 1.2f)
         isSaveEnabled = false; setTextIsSelectable(false)
     }
-    private fun heading(value: String) = text(value, 28f, semibold, heading, 28).apply {
+    private fun heading(value: String) = text(value, 28f, semibold, heading, 0).apply {
         isAccessibilityHeading = true
     }
     private fun button(label: String, filled: Boolean, action: () -> Unit) = Button(activity).apply {

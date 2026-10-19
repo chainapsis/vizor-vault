@@ -3314,7 +3314,7 @@ final class VaultTests: XCTestCase {
       XCTAssertEqual(focusCount, 1)
       XCTAssertFalse(controller.testShieldVisible)
       XCTAssertEqual(NativeRecoveryTestUI.descendants(controller.view)
-        .filter { $0.accessibilityLabel?.hasPrefix("Recovery word ") == true }.count, 6)
+        .filter { $0.accessibilityLabel?.hasPrefix("Recovery word ") == true }.count, 24)
       controller.close()
     }
     wait(for: [done], timeout: 8)
@@ -3449,7 +3449,7 @@ final class VaultTests: XCTestCase {
     onMain {
       XCTAssertFalse(controller.testShieldVisible)
       XCTAssertEqual(NativeRecoveryTestUI.descendants(controller.view)
-        .filter { $0.accessibilityLabel?.hasPrefix("Recovery word ") == true }.count, 6)
+        .filter { $0.accessibilityLabel?.hasPrefix("Recovery word ") == true }.count, 24)
       controller.willResignActive(protectedReadHandoff: true)
       XCTAssertTrue(controller.testShieldVisible)
       XCTAssertTrue(NativeRecoveryTestUI.descendants(controller.view)
@@ -3461,19 +3461,18 @@ final class VaultTests: XCTestCase {
     onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
   }
 
-  func testPhrasePagesMoveFocusToNonSecretHeadingAndSuppressLateFocusAfterClose() throws {
+  func testPhraseGridMovesFocusToNonSecretHeadingAndSuppressesLateFocusAfterClose() throws {
     let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
     let coordinator = IOSVaultCoordinator(
       testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
     onMain { coordinator.didBecomeActive() }; create(coordinator)
     let shown = expectation(description: "phrase presented")
     let firstFocused = expectation(description: "first phrase page focused")
-    let secondFocused = expectation(description: "second phrase page focused")
     let lateFocus = expectation(description: "closed phrase must not move screen focus")
     lateFocus.isInverted = true
     let done = expectation(description: "phrase closed")
     var controller: IOSPhraseViewController!, window: UIWindow!, previous: UIWindow?
-    var focusCount = 0, suppressFocus = false
+    var suppressFocus = false
     onMain {
       let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         .first { $0.activationState == .foregroundActive }!
@@ -3491,25 +3490,17 @@ final class VaultTests: XCTestCase {
         XCTAssertEqual(label?.text, "Your recovery words")
         XCTAssertTrue(label?.accessibilityTraits.contains(.header) == true)
         XCTAssertNil(target.accessibilityValue, "Focus must not publish a recovery word")
-        focusCount += 1
-        (focusCount == 1 ? firstFocused : secondFocused).fulfill()
+        firstFocused.fulfill()
       }
       presenter.present(controller, animated: false, completion: { shown.fulfill() })
     }
     wait(for: [shown, firstFocused], timeout: 8)
     onMain {
-      let next = NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? UIButton }
-        .first { $0.configuration?.title == "Next words" }!
-      next.sendActions(for: .touchUpInside)
-    }
-    wait(for: [secondFocused], timeout: 2)
-    onMain {
       XCTAssertEqual(NativeRecoveryTestUI.descendants(controller.view)
-        .filter { $0.accessibilityLabel?.hasPrefix("Recovery word ") == true }.count, 6)
+        .filter { $0.accessibilityLabel?.hasPrefix("Recovery word ") == true }.count, 24)
+      XCTAssertTrue(NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? UIButton }
+        .contains { $0.configuration?.title == "Done viewing" })
       suppressFocus = true
-      let next = NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? UIButton }
-        .first { $0.configuration?.title == "Next words" }!
-      next.sendActions(for: .touchUpInside)
       NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
     }
     wait(for: [lateFocus], timeout: 0.2)

@@ -239,15 +239,15 @@ class AppEvidenceTests(unittest.TestCase):
 
     def test_phrase_pages_cases_and_synthetic_marker_are_strict(self):
         valid = {"syntheticOnly": True,
-                 "cases": ["denied", "fourPages", "previousRoundTrip", "hide", "background"],
-                 "wordCounts": [6, 6, 6, 6]}
+                 "cases": ["denied", "allWords", "hide", "background"],
+                 "wordCounts": [24]}
         LANE["verify_phrase_cases"](valid)
         for mutation in ("missing", "reorder", "bool_count", "short_page", "marker", "words"):
             cases = copy.deepcopy(valid)
             if mutation == "missing": cases["cases"].pop()
             elif mutation == "reorder": cases["cases"].reverse()
             elif mutation == "bool_count": cases["wordCounts"][0] = True
-            elif mutation == "short_page": cases["wordCounts"][3] = 5
+            elif mutation == "short_page": cases["wordCounts"][0] = 23
             elif mutation == "marker": cases["syntheticOnly"] = 1
             else: cases["words"] = []
             with self.subTest(mutation=mutation), self.assertRaises(RuntimeError):

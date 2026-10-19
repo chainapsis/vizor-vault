@@ -387,7 +387,7 @@ def main() -> None:
         "phases": evidence,
         "verified": [
             "actual Flutter create preparation and launch",
-            "four native public recovery-word pages",
+            "one native 24-word public recovery grid",
             "actual native random-position challenge and confirmation",
             "actual native vault commit through synthetic test authentication",
             "fresh-process locked restart and exact isolated wallet removal",

@@ -129,10 +129,10 @@ def verify_post_fault_custody(receipt):
 def verify_phrase_cases(cases):
     if not isinstance(cases, dict) or set(cases) != {"syntheticOnly", "cases", "wordCounts"} or cases["syntheticOnly"] is not True:
         raise RuntimeError("Invalid native phrase UI evidence")
-    if cases["cases"] != ["denied", "fourPages", "previousRoundTrip", "hide", "background"]:
+    if cases["cases"] != ["denied", "allWords", "hide", "background"]:
         raise RuntimeError("Missing native phrase UI cases")
-    if cases["wordCounts"] != [6, 6, 6, 6] or any(type(count) is not int for count in cases["wordCounts"]):
-        raise RuntimeError("Phrase pages must contain exactly six native words")
+    if cases["wordCounts"] != [24] or any(type(count) is not int for count in cases["wordCounts"]):
+        raise RuntimeError("The phrase grid must contain exactly 24 native words")
 
 
 def verify_retirement_receipts(receipts, observations):

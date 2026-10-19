@@ -2752,37 +2752,12 @@ final class AppFlowUITests: XCTestCase {
     recordDesignScreen("haze-recovery-consent.png")
     slideToApprove("Slide to view words")
     authenticate("Allow")
-    for page in 0..<4 {
-      guard element("Your recovery words").waitForExistence(timeout: 10) else {
-        failAfterConcealingUnverifiedPhrase()
-        return
-      }
-      let first = page * 6 + 1
-      let last = page * 6 + 6
-      let words = app.descendants(matching: .any)
-        .matching(NSPredicate(format: "label MATCHES %@", "^Recovery word [0-9]+$"))
-      guard words.count == 6 else {
-        failAfterConcealingUnverifiedPhrase()
-        return
-      }
-      // Do not print an unexpected value or save a screenshot before checking
-      // that this modal still contains only the public fixture.
-      for position in first...last {
-        let word = words.matching(
-          NSPredicate(format: "label == %@", "Recovery word \(position)")
-        ).firstMatch
-        guard word.exists, word.value as? String == (position == 24 ? "art" : "abandon") else {
-          failAfterConcealingUnverifiedPhrase()
-          return
-        }
-      }
-      recordDesignScreen("haze-recovery-page-\(page + 1)-entry.png")
-      let next = page < 3 ? "Next words" : "Done viewing"
-      reveal(next)
-      XCTAssertTrue(element(next).isHittable && element(next).isEnabled)
-      recordDesignScreen("haze-recovery-page-\(page + 1)-action.png")
-      tap(next)
-    }
+    wait("Your recovery words")
+    _ = readNativeWordGrid(expectedPublic: true)
+    recordDesignScreen("haze-recovery-grid.png")
+    reveal("Done viewing")
+    XCTAssertTrue(element("Done viewing").isHittable && element("Done viewing").isEnabled)
+    tap("Done viewing")
     wait("Recovery words hidden.")
     XCTAssertFalse(element("Your recovery words").exists)
     recordDesignScreen("haze-recovery-hidden.png")
@@ -2797,7 +2772,7 @@ final class AppFlowUITests: XCTestCase {
       "syntheticOnly": true,
       "nativeGenerationInvoked": false,
       "lockedHomeObservedAfter": ["restore", "phrase-done"],
-      "publicWordPageCounts": [6, 6, 6, 6],
+      "publicWordCounts": [24],
       "normalSpeedMotionReviewed": false,
       "continuousNoReplayObservation": false,
       "realOSAuthenticationEstablished": false,
@@ -3232,30 +3207,13 @@ final class AppFlowUITests: XCTestCase {
     wait("Phrase viewing cancelled.")
     var pageCounts: [Int] = []
     slideToApprove("Slide to view words"); authenticate("Allow")
-    for page in 0..<4 {
-      wait("Your recovery words")
-      reveal("Words \(page * 6 + 1)–\(page * 6 + 6) of 24")
-      let words = app.descendants(matching: .any).matching(NSPredicate(format: "label MATCHES %@", "^Recovery word [0-9]+$"))
-      XCTAssertEqual(words.count, 6)
-      pageCounts.append(words.count)
-      for position in page * 6..<(page * 6 + 6) {
-        let word = words.matching(NSPredicate(format: "label == %@", "Recovery word \(position + 1)")).firstMatch
-        XCTAssertTrue(word.exists)
-        XCTAssertEqual(word.value as? String, position == 23 ? "art" : "abandon")
-      }
-      XCTAssertEqual(app.textFields.count, 0); XCTAssertEqual(app.textViews.count, 0)
-      if page == 0 {
-        let screenshot = XCTAttachment(screenshot: app.screenshot())
-        screenshot.name = "app-phrase-view.png"; screenshot.lifetime = .keepAlways; add(screenshot)
-      }
-      if page == 1 {
-        tap("Previous words")
-        wait("Words 1–6 of 24")
-        tap("Next words")
-        wait("Words 7–12 of 24")
-      }
-      tap(page < 3 ? "Next words" : "Done viewing")
-    }
+    wait("Your recovery words")
+    let words = readNativeWordGrid(expectedPublic: true)
+    pageCounts.append(words.count)
+    XCTAssertEqual(app.textFields.count, 0); XCTAssertEqual(app.textViews.count, 0)
+    let screenshot = XCTAttachment(screenshot: app.screenshot())
+    screenshot.name = "app-phrase-view.png"; screenshot.lifetime = .keepAlways; add(screenshot)
+    tap("Done viewing")
     wait("Recovery words hidden.")
     XCTAssertFalse(element("Your recovery words").exists)
     slideToApprove("Slide to view words"); authenticate("Allow")
@@ -3269,7 +3227,7 @@ final class AppFlowUITests: XCTestCase {
     wait("Phrase viewing cancelled.")
     XCTAssertFalse(element("Your recovery words").exists)
     let phraseCases = try JSONSerialization.data(withJSONObject: ["syntheticOnly": true,
-      "cases": ["denied", "fourPages", "previousRoundTrip", "hide", "background"], "wordCounts": pageCounts], options: [.sortedKeys])
+      "cases": ["denied", "allWords", "hide", "background"], "wordCounts": pageCounts], options: [.sortedKeys])
     let record = XCTAttachment(data: phraseCases, uniformTypeIdentifier: "public.json")
     record.name = "app-phrase-cases.json"; record.lifetime = .keepAlways; add(record)
     tap("Close phrase viewing"); reveal("View recovery words")
@@ -3302,7 +3260,7 @@ final class AppFlowUITests: XCTestCase {
     XCUIDevice.shared.press(.home)
     XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) || app.state == .runningBackgroundSuspended)
     app.activate(); wait("Protect a fresh wallet")
-    tap("Back to storage status"); wait("Vault data could not be validated")
+    tap("Back to wallet check"); wait("Vault data could not be validated")
     XCTAssertFalse(element("Inspect storage again").exists)
     XCUIDevice.shared.press(.home)
     XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) || app.state == .runningBackgroundSuspended)
@@ -3344,28 +3302,11 @@ final class AppFlowUITests: XCTestCase {
     wait("Create wallet"); tap("Create wallet")
     var pages: [Int] = []
     var generatedWords = [String](repeating: "", count: 24)
-    for page in 0..<4 {
-      wait("Write down your recovery words")
-      reveal("Words \(page * 6 + 1)–\(page * 6 + 6) of 24")
-      let words = app.descendants(matching: .any)
-        .matching(NSPredicate(format: "label MATCHES %@", "^Recovery word [0-9]+$"))
-      XCTAssertEqual(words.count, 6)
-      for position in page * 6..<(page * 6 + 6) {
-        let item = words.matching(NSPredicate(format: "label == %@", "Recovery word \(position + 1)")).firstMatch
-        XCTAssertTrue(item.exists)
-        generatedWords[position] = try XCTUnwrap(item.value as? String)
-        XCTAssertFalse(generatedWords[position].isEmpty)
-      }
-      XCTAssertEqual(app.textFields.count, 0); XCTAssertEqual(app.textViews.count, 0)
-      pages.append(words.count)
-      if page == 1 {
-        tap("Previous words")
-        wait("Words 1–6 of 24")
-        tap("Next words")
-        wait("Words 7–12 of 24")
-      }
-      tap(page < 3 ? "Next words" : "I've written all 24 words")
-    }
+    wait("Write down your recovery words")
+    generatedWords = readNativeWordGrid()
+    pages.append(generatedWords.count)
+    XCTAssertEqual(app.textFields.count, 0); XCTAssertEqual(app.textViews.count, 0)
+    tap("I've written all 24 words")
     var challenges: [Int] = []
     for _ in 0..<3 {
       let challenge = app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", "^Enter word [0-9]+$")).firstMatch
@@ -3407,7 +3348,7 @@ final class AppFlowUITests: XCTestCase {
       "productionCreateExercised": true, "wordCounts": pages,
       "challengePositions": challenges,
       "accountQrFrameCounts": [createdQrFrames, restartedQrFrames, restoredQrFrames],
-      "cases": ["createModeReveal", "recoveryPreviousRoundTrip", "backupConfirmation", "protectedCommit", "accountQr",
+      "cases": ["createModeReveal", "allRecoveryWords", "backupConfirmation", "protectedCommit", "accountQr",
         "processRestart", "protectedAccountQrAfterRestart", "removePublicFixture",
         "restoreEditReturn", "restorePublicAccount", "rotatedAddressOwnership"],
     ], options: [.sortedKeys])
@@ -3429,27 +3370,11 @@ final class AppFlowUITests: XCTestCase {
     tap("Other options"); reveal("Create with physical dice"); tap("Create with physical dice")
 
     var basePages: [Int] = []
-    for page in 0..<4 {
-      wait("Write down the recomputation base")
-      reveal("Base words \(page * 6 + 1)–\(page * 6 + 6) of 24")
-      let words = app.descendants(matching: .any)
-        .matching(NSPredicate(format: "label MATCHES %@", "^Recomputation base word [0-9]+$"))
-      XCTAssertEqual(words.count, 6)
-      for position in page * 6..<(page * 6 + 6) {
-        let item = words.matching(
-          NSPredicate(format: "label == %@", "Recomputation base word \(position + 1)"))
-          .firstMatch
-        XCTAssertTrue(item.exists)
-        XCTAssertFalse((item.value as? String ?? "").isEmpty)
-      }
-      XCTAssertEqual(app.textFields.count, 0); XCTAssertEqual(app.textViews.count, 0)
-      basePages.append(words.count)
-      if page == 1 {
-        tap("Previous base words"); wait("Base words 1–6 of 24")
-        tap("Next base words"); wait("Base words 7–12 of 24")
-      }
-      tap(page < 3 ? "Next base words" : "I've written all 24 base words")
-    }
+    wait("Write down the recomputation base")
+    let baseWords = readNativeWordGrid(labelPrefix: "Recomputation base word")
+    basePages.append(baseWords.count)
+    XCTAssertEqual(app.textFields.count, 0); XCTAssertEqual(app.textViews.count, 0)
+    tap("I've written all 24 base words")
 
     wait("Enter physical dice rolls")
     for index in 0..<50 { tap("Dice face \(index % 6 + 1)") }
@@ -3460,22 +3385,10 @@ final class AppFlowUITests: XCTestCase {
 
     var walletPages: [Int] = []
     var diceWalletWords = [String](repeating: "", count: 24)
-    for page in 0..<4 {
-      wait("Write down your recovery words")
-      reveal("Words \(page * 6 + 1)–\(page * 6 + 6) of 24")
-      let words = app.descendants(matching: .any)
-        .matching(NSPredicate(format: "label MATCHES %@", "^Recovery word [0-9]+$"))
-      XCTAssertEqual(words.count, 6)
-      for position in page * 6..<(page * 6 + 6) {
-        let item = words.matching(NSPredicate(format: "label == %@", "Recovery word \(position + 1)"))
-          .firstMatch
-        XCTAssertTrue(item.exists)
-        diceWalletWords[position] = try XCTUnwrap(item.value as? String)
-        XCTAssertFalse(diceWalletWords[position].isEmpty)
-      }
-      walletPages.append(words.count)
-      tap(page < 3 ? "Next words" : "I've written all 24 words")
-    }
+    wait("Write down your recovery words")
+    diceWalletWords = readNativeWordGrid()
+    walletPages.append(diceWalletWords.count)
+    tap("I've written all 24 words")
     var challenges: [Int] = []
     for _ in 0..<3 {
       let challenge = app.staticTexts.matching(
@@ -3593,15 +3506,28 @@ final class AppFlowUITests: XCTestCase {
     exerciseEditReturn: Bool = false
   ) {
     tap("Restore a wallet")
-    wait("Restore your vault")
+    wait("Restore wallet")
     if captureDesign { recordDesignScreen("haze-native-restore.png") }
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "Restore must show the actual system keyboard")
     for position in 0..<24 {
+      if position == 23 { XCTAssertTrue(app.keyboards.firstMatch.exists, "The actual keyboard was visible before word 24") }
       enterRecoveryWord(position == 23 ? "art" : "abandon")
     }
+    wait("Check your 24 words")
+    _ = readNativeWordGrid(expectedPublic: true)
+    let keyboardHidden = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      !self.app.keyboards.firstMatch.exists
+    }, object: nil)
+    wait(for: [keyboardHidden], timeout: 10)
+    XCTAssertFalse(app.secureTextFields["Recovery word input"].exists)
+    XCTAssertTrue(app.buttons["Restore wallet"].isHittable && app.buttons["Restore wallet"].isEnabled)
+    let reviewCapture = XCTAttachment(screenshot: app.screenshot())
+    reviewCapture.name = "native-restore-current-review-keyboard-hidden.png"
+    reviewCapture.lifetime = .keepAlways; add(reviewCapture)
     if exerciseEditReturn {
       tap("Recovery word 2")
       tap("Keep current word")
-      wait("All 24 words entered")
+      wait("Check your 24 words")
       let unchanged = app.descendants(matching: .any)
         .matching(NSPredicate(format: "label == %@", "Recovery word 2")).firstMatch
       XCTAssertTrue(unchanged.exists)
@@ -3621,6 +3547,24 @@ final class AppFlowUITests: XCTestCase {
     wait("Wallet removed from this phone. Any other copies are unchanged.")
     wait("Create a wallet")
     XCTAssertFalse(element("Remove wallet").exists)
+  }
+
+  private func readNativeWordGrid(labelPrefix: String = "Recovery word", expectedPublic: Bool = false) -> [String] {
+    let words = app.descendants(matching: .any).matching(NSPredicate(
+      format: "label MATCHES %@", "^" + labelPrefix + " [0-9]+$"))
+    guard words.count == 24 else {
+      failAfterConcealingUnverifiedPhrase(); return []
+    }
+    var result: [String] = []
+    for position in 1...24 {
+      let item = words.matching(NSPredicate(format: "label == %@", "\(labelPrefix) \(position)")).firstMatch
+      guard item.exists, let value = item.value as? String, !value.isEmpty,
+            !expectedPublic || value == (position == 24 ? "art" : "abandon") else {
+        failAfterConcealingUnverifiedPhrase(); return []
+      }
+      result.append(value)
+    }
+    return result
   }
 
   private func enterRecoveryWord(_ word: String) {

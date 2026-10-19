@@ -1,0 +1,143 @@
+package com.chainapsis.seal
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.util.TypedValue
+import android.view.View
+import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.Button
+import android.widget.LinearLayout
+import kotlin.math.ceil
+
+/// Native views borrow one dictionary word at draw time. No second phrase,
+/// editable text, saved state, clipboard or Flutter secret model is created.
+internal abstract class NativeSecretWordCell(
+    context: Context,
+    private val position: Int,
+    face: Typeface,
+    surface: Int,
+    private val heading: Int,
+    private val secondary: Int,
+) : View(context) {
+    private val wordPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = face
+        textSize = sp(15f)
+    }
+    private val numberPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = face
+        textSize = sp(13f)
+    }
+    protected abstract fun word(): String?
+    protected open fun wordLabel(): String = "Recovery word ${position + 1}"
+    init {
+        isSaveEnabled = false
+        isSaveFromParentEnabled = false
+        importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+        importantForContentCapture = IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
+        isFocusable = true
+        filterTouchesWhenObscured = true
+        background = GradientDrawable().apply { setColor(surface); cornerRadius = dp(6).toFloat() }
+    }
+    private val wordX: Float get() = dp(8) + ceil(numberPaint.measureText("24")) + dp(6)
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val width = MeasureSpec.getSize(widthMeasureSpec)
+        val lines = word()?.let { NativeRecoveryWordLayout.lineCount(wordPaint, it, width - wordX - dp(8)) } ?: 1
+        setMeasuredDimension(width, maxOf(dp(if (isClickable) 48 else 40), ceil(wordPaint.fontSpacing * lines + dp(16)).toInt()))
+    }
+    override fun onDraw(canvas: Canvas) {
+        val word = word().orEmpty()
+        val lines = NativeRecoveryWordLayout.lineCount(wordPaint, word, width - wordX - dp(8))
+        val top = maxOf(dp(8).toFloat(), (height - wordPaint.fontSpacing * lines) / 2)
+        val baseline = top - wordPaint.fontMetrics.ascent
+        numberPaint.color = secondary
+        canvas.drawText((position + 1).toString().padStart(2, '0'), dp(8).toFloat(), baseline, numberPaint)
+        wordPaint.color = heading
+        NativeRecoveryWordLayout.draw(canvas, wordPaint, word, wordX, baseline, width - wordX - dp(8))
+    }
+    override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+        info.contentDescription = wordLabel()
+        info.text = word()
+        if (isClickable) {
+            info.className = Button::class.java.name
+            info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK)
+        }
+    }
+    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+    private fun sp(value: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, value, resources.displayMetrics)
+}
+
+internal class NativeSecretWordGrid(context: Context, private val cells: List<View>) : LinearLayout(context) {
+    private var columns = 0
+    init {
+        orientation = VERTICAL
+        isSaveEnabled = false
+        isSaveFromParentEnabled = false
+        importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+        importantForContentCapture = IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
+    }
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val width = MeasureSpec.getSize(widthMeasureSpec) / resources.displayMetrics.density
+        val count = columnCount(width, resources.configuration.fontScale)
+        if (count != columns) {
+            columns = count
+            cells.forEach { (it.parent as? LinearLayout)?.removeView(it) }
+            removeAllViews()
+            cells.chunked(columns).forEachIndexed { rowIndex, group ->
+                val row = LinearLayout(context).apply { orientation = HORIZONTAL; isSaveEnabled = false }
+                repeat(columns) { index ->
+                    row.addView(group.getOrNull(index) ?: View(context), LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply {
+                        if (index > 0) marginStart = dp(4)
+                    })
+                }
+                addView(row, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+                    if (rowIndex > 0) topMargin = dp(4)
+                })
+            }
+        }
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+    }
+    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+    companion object {
+        fun columnCount(widthDp: Float, fontScale: Float): Int =
+            ((maxOf(0f, widthDp) + 4f) / (96f * maxOf(1f, fontScale) + 4f)).toInt().coerceIn(1, 3)
+    }
+}
+
+internal class NativeSecretWordHeader(context: Context, title: View, close: View) : LinearLayout(context) {
+    init {
+        orientation = HORIZONTAL
+        gravity = android.view.Gravity.CENTER_VERTICAL
+        isSaveEnabled = false
+        addView(title, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        val size = (48 * resources.displayMetrics.density).toInt()
+        addView(close, LayoutParams(size, size))
+    }
+}
+
+internal fun nativeSecretWordClose(context: Context, label: String, ground: Int, ink: Int,
+                                   close: () -> Unit): android.widget.ImageButton {
+    val density = context.resources.displayMetrics.density
+    fun dp(value: Int) = (value * density).toInt()
+    val cross = android.graphics.Path().apply {
+        moveTo(6f, 6f); lineTo(18f, 18f); moveTo(18f, 6f); lineTo(6f, 18f)
+    }
+    return android.widget.ImageButton(context).apply {
+        contentDescription = label
+        isSaveEnabled = false
+        filterTouchesWhenObscured = true
+        setPadding(dp(12), dp(12), dp(12), dp(12))
+        backgroundTintList = null; imageTintList = null
+        background = nativeRecoveryControl(ground, ink, dp(24).toFloat(), dp(2))
+        setImageDrawable(android.graphics.drawable.ShapeDrawable(
+            android.graphics.drawable.shapes.PathShape(cross, 24f, 24f)).apply {
+            intrinsicWidth = dp(24); intrinsicHeight = dp(24)
+            paint.color = ink; paint.style = Paint.Style.STROKE; paint.strokeWidth = 2f
+            paint.strokeCap = Paint.Cap.ROUND
+        })
+        setOnClickListener { close() }
+    }
+}

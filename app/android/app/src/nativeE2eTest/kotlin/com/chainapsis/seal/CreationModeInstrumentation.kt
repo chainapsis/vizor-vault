@@ -117,46 +117,17 @@ class CreationModeInstrumentation : Instrumentation() {
         awaitOverlay(owned)
 
         stage = "public creation words"
-        val pageCounts = JSONArray()
-        repeat(4) { page ->
-            val expectedTitle = "Words ${page * 6 + 1}–${page * 6 + 6} of 24"
-            awaitNativeText(owned, expectedTitle)
-            assertNativeFocusTarget(owned, if (page == 0) "Write down your recovery words" else expectedTitle)
-            val words = mainValue {
-                descendants(owned.window.decorView)
-                    .mapNotNull { view ->
-                        val node = view.createAccessibilityNodeInfo()
-                        if (node.contentDescription?.toString()?.startsWith("Recovery word ") == true) {
-                            node.text?.toString()
-                        } else null
-                    }.toList()
-            }
-            check(words.size == 6)
-            check(
-                if (page < 3) words.all { it == "abandon" }
-                else words.dropLast(1).all { it == "abandon" } && words.last() == "art",
-            )
-            pageCounts.put(words.size)
-            mainNow {
-                check(descendants(owned.window.decorView).filterIsInstance<TextView>().single {
-                    it.text.toString() == "Write down your recovery words"
-                }.isAccessibilityHeading)
-            }
-            if (page == 1) {
-                click(owned, "Previous words")
-                awaitNativeText(owned, "Words 1–6 of 24")
-                assertNativeFocusTarget(owned, "Words 1–6 of 24")
-                mainNow {
-                    check(descendants(owned.window.decorView).filterIsInstance<AndroidRecoveryOverlay>()
-                        .single().let { overlay -> descendants(overlay).filterIsInstance<ScrollView>().single().scrollY == 0 })
-                }
-                click(owned, "Next words")
-                awaitNativeText(owned, expectedTitle)
-                assertNativeFocusTarget(owned, expectedTitle)
-            }
-            click(owned, if (page < 3) "Next words" else "I've written all 24 words")
+        awaitNativeText(owned, "Write down your recovery words")
+        assertNativeFocusTarget(owned, "Write down your recovery words")
+        val words = mainValue {
+            descendants(owned.window.decorView).mapNotNull { view ->
+                val node = view.createAccessibilityNodeInfo()
+                if (node.contentDescription?.toString()?.startsWith("Recovery word ") == true) node.text?.toString() else null
+            }.toList()
         }
-        check(pageCounts.toString() == "[6,6,6,6]")
+        check(words.size == 24)
+        check(words.dropLast(1).all { it == "abandon" } && words.last() == "art")
+        click(owned, "I've written all 24 words")
         backupChallengePositions = answerChallenge(owned)
         commit(owned)
         captureAccountQr(owned)

@@ -250,3 +250,7 @@ The current single-request schema, singular external-output review, mobile owner
 - D8: Shared native phase caps are implemented as described above; physical scan and review usability acceptance remains open.
 - D9: Android and iOS distribution and update lanes.
 - D10: Product name and mark.
+
+### Native recovery-word presentation
+
+Recovery entry pins the active word above a numbered 24-word grid and keeps local suggestions beside the system keyboard. A unique prefix shows a dim completion that still needs Return or Space; ambiguous prefixes never advance automatically. After word 24, the same grid becomes an editable review with one bottom Restore wallet action. Checksum errors stay there for correction. Restore does not repeat the creation backup challenge. Creation, dice-base display and protected word viewing reuse the native grid, with fewer columns at large text and no smaller words. Authentication points, native-only custody, keyboard privacy, paste/capture handling and original expiry/cleanup rules remain unchanged.

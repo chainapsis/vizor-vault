@@ -413,8 +413,8 @@ def main():
         if not re.search(r"^INSTRUMENTATION_RESULT: flutterPhraseFlow=true\s*$", raw, re.MULTILINE):
             raise RuntimeError("No successful actual Flutter/native phrase-viewing flow acknowledgement")
         phrase_capture = re.search(r"^INSTRUMENTATION_RESULT: flutterPhraseCases=([^\r\n]+)$", raw, re.MULTILINE)
-        expected_phrase = {"syntheticOnly": True, "cases": ["denied", "fourPages", "back", "background", "callbackIsolation"],
-                           "wordCounts": [6, 6, 6, 6], "callbackOrder": ["launch", "first", "second"]}
+        expected_phrase = {"syntheticOnly": True, "cases": ["denied", "allWords", "back", "background", "callbackIsolation"],
+                           "wordCounts": [24], "callbackOrder": ["launch", "first", "second"]}
         if phrase_capture is None or len(phrase_capture[1]) > 1024 or json.loads(phrase_capture[1]) != expected_phrase:
             raise RuntimeError("Incomplete or expanded native phrase-viewing evidence")
         (output / "phrase-cases.json").write_text(json.dumps(expected_phrase, indent=2) + "\n")

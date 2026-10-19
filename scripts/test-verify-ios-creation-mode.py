@@ -38,7 +38,7 @@ def native_records():
 
 def ui_record():
     return {"schema": "seal.ios-create-mode-ui.v1", "syntheticCustodyOnly": True,
-            "productionCreateExercised": True, "wordCounts": [6, 6, 6, 6],
+            "productionCreateExercised": True, "wordCounts": [24],
             "challengePositions": [1, 8, 24], "accountQrFrameCounts": [2, 2, 2],
             "cases": creation.CASES.copy()}
 
@@ -95,7 +95,7 @@ class CreationModeEvidenceTests(unittest.TestCase):
                 self.verify(records)
 
     def test_rejects_incomplete_pages_challenge_and_ui_path(self):
-        for key, value in (("wordCounts", [6, 6, 6]), ("wordCounts", [True, 6, 6, 6]),
+        for key, value in (("wordCounts", [23]), ("wordCounts", [True]),
                            ("challengePositions", [1, 1, 24]), ("challengePositions", [0, 2, 4]),
                            ("challengePositions", [True, 2, 4]), ("accountQrFrameCounts", [2, 3, 2]),
                            ("accountQrFrameCounts", [0, 0, 0]), ("cases", creation.CASES[:-1]),

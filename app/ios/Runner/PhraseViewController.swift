@@ -21,7 +21,6 @@ final class IOSPhraseViewController: UIViewController {
   private var disappeared = false
   private var dismissalScheduled = false
   private var finishResult: Result<Void, IOSVaultFailure>?
-  private var page = 0
   private let diagnostics = IOSPhraseDiagnosticTrace()
   var supportDiagnostic: [String: Any]? { diagnostics.wire }
   private var observers: [NSObjectProtocol] = []
@@ -63,7 +62,7 @@ final class IOSPhraseViewController: UIViewController {
     column.spacing = 12
     column.translatesAutoresizingMaskIntoConstraints = false
     scroll.translatesAutoresizingMaskIntoConstraints = false
-    scroll.alwaysBounceVertical = true
+    scroll.alwaysBounceVertical = false
     view.addSubview(scroll)
     scroll.addSubview(column)
     NSLayoutConstraint.activate([
@@ -274,23 +273,19 @@ final class IOSPhraseViewController: UIViewController {
       finish(.failure(.cancelled)); return
     }
     guard displayIsSafe() else { failPresentation(phase: "phrase-render"); return }
-    guard IOSMonotonicClock.now() < deadline, let words, words.wordIndex(at: page * 6) != nil else { finish(.failure(.expired)); return }
+    guard IOSMonotonicClock.now() < deadline, let words, words.wordIndex(at: 0) != nil else { finish(.failure(.expired)); return }
     clearColumn()
-    addButton("Hide recovery words", filled: false) { self.finish(.success(())) }
-    let heading = addText("Your recovery words", size: 28, weight: "SemiBold")
+    let header = IOSSecretWordHeader(title: "Your recovery words", closeLabel: "Hide recovery words") { [weak self] in
+      self?.finish(.success(()))
+    }
+    column.addArrangedSubview(header)
+    let heading = header.titleLabel
     addText("Anyone with these words can spend your funds. Keep them private and in order.")
-    addText("Words \(page * 6 + 1)–\(page * 6 + 6) of 24", size: 14)
-    let group = UIStackView()
-    group.axis = .vertical; group.spacing = 0
-    group.backgroundColor = IOSRecoveryStyle.base; group.layer.cornerRadius = 12
-    for position in page * 6..<(page * 6 + 6) { group.addArrangedSubview(IOSPhraseWordView(words, dictionary, position)) }
-    column.addArrangedSubview(group)
-    if page > 0 { addButton("Previous words", filled: false) { self.page -= 1; self.render(); self.scroll.setContentOffset(.zero, animated: false) } }
-    if page < 3 { addButton("Next words", filled: true) { self.page += 1; self.render(); self.scroll.setContentOffset(.zero, animated: false) } }
-    else { addButton("Done viewing", filled: true) { self.finish(.success(())) } }
+    column.addArrangedSubview(IOSSecretWordGrid((0..<24).map { IOSPhraseWordView(words, dictionary, $0) }))
+    addButton("Done viewing", filled: true) { self.finish(.success(())) }
     addText("Do not photograph or share this screen. It closes within two minutes of starting authentication.", size: 14)
     guard displayIsSafe() else { failPresentation(phase: "phrase-render"); return }
-    guard IOSMonotonicClock.now() < deadline, words.wordIndex(at: page * 6 + 5) != nil else { finish(.failure(.expired)); return }
+    guard IOSMonotonicClock.now() < deadline, words.wordIndex(at: 23) != nil else { finish(.failure(.expired)); return }
     guard !closed, coordinator.phrasePresentationState(id: id).current else {
       finish(.failure(.cancelled)); return
     }
@@ -382,41 +377,11 @@ final class IOSPhraseViewController: UIViewController {
     return button
   }
 }
-private final class IOSPhraseWordView: UIView {
-  private let words: IOSPhraseWords
-  private let dictionary: [String]
-  private let position: Int
-  private var measuredWidth: CGFloat = 0
+private final class IOSPhraseWordView: IOSSecretWordCell {
   init(_ words: IOSPhraseWords, _ dictionary: [String], _ position: Int) {
-    self.words = words; self.dictionary = dictionary; self.position = position; super.init(frame: .zero)
-    backgroundColor = .clear; isAccessibilityElement = true; accessibilityLabel = "Recovery word \(position + 1)"
+    super.init(position: position, label: "Recovery word \(position + 1)", readWord: {
+      guard let index = words.wordIndex(at: position) else { return nil }; return dictionary[index]
+    })
   }
   required init?(coder: NSCoder) { nil }
-  override var intrinsicContentSize: CGSize {
-    let font = IOSRecoveryStyle.font(18, "Medium")
-    guard let index = words.wordIndex(at: position) else {
-      return CGSize(width: UIView.noIntrinsicMetric, height: ceil(font.lineHeight) + 32)
-    }
-    return CGSize(width: UIView.noIntrinsicMetric,
-      height: IOSRecoveryWordLayout.height(dictionary[index], font: font, width: bounds.width))
-  }
-  override func layoutSubviews() {
-    super.layoutSubviews()
-    if abs(measuredWidth - bounds.width) > 0.5 {
-      measuredWidth = bounds.width; invalidateIntrinsicContentSize(); setNeedsDisplay()
-    }
-  }
-  override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
-    super.traitCollectionDidChange(previousTraitCollection)
-    invalidateIntrinsicContentSize(); setNeedsDisplay()
-  }
-  override var accessibilityValue: String? {
-    get { guard let index = words.wordIndex(at: position) else { return nil }; return dictionary[index] }
-    set { }
-  }
-  override func draw(_ rect: CGRect) {
-    guard let index = words.wordIndex(at: position) else { return }
-    let font = IOSRecoveryStyle.font(18, "Medium")
-    IOSRecoveryWordLayout.draw(dictionary[index], position: position, font: font, bounds: bounds)
-  }
 }

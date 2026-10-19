@@ -1563,7 +1563,6 @@ class RecoveryInstrumentation : Instrumentation() {
         try {
             stage = "direct native dice base preview"
             await { descendants(activity.window.decorView).any { it is TextView && it.text == "Write down the recomputation base" } }
-            repeat(3) { click(activity, "Next base words") }
             click(activity, "I've written all 24 base words")
 
             stage = "direct native dice entry"
@@ -1574,7 +1573,6 @@ class RecoveryInstrumentation : Instrumentation() {
 
             stage = "direct native generated backup confirmation"
             await { descendants(activity.window.decorView).any { it is TextView && it.text == "Write down your recovery words" } }
-            repeat(3) { click(activity, "Next words") }
             click(activity, "I've written all 24 words")
             repeat(3) {
                 mainNow { activity.answerDirectDiceConfirmation() }
@@ -1621,7 +1619,7 @@ class RecoveryInstrumentation : Instrumentation() {
 
             stage = "restore direct dice backup without external secret transfer"
             mainNow { activity.beginRestore() }
-            await { descendants(activity.window.decorView).any { it is TextView && it.text == "Restore your vault" } }
+            await { descendants(activity.window.decorView).any { it is TextView && it.text == "Restore wallet" } }
             PublicDiceRecoveryNative.RESULT_WORDS.split(' ').forEach { enterWord(activity, it) }
             click(activity, "Restore wallet")
             allow(activity)
@@ -1686,7 +1684,6 @@ class RecoveryInstrumentation : Instrumentation() {
             check(overlay.importantForContentCapture == View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS)
         }
         capture(activity, report, "diceBasePng")
-        repeat(3) { click(activity, "Next base words") }
         click(activity, "I've written all 24 base words")
         stage = "six fixed physical dice controls"
         await { descendants(activity.window.decorView).any { it is TextView && it.text == "Enter physical dice rolls" } }
@@ -1790,7 +1787,6 @@ class RecoveryInstrumentation : Instrumentation() {
             activity.beginCreateDice()
         }
         await { descendants(activity.window.decorView).any { it is TextView && it.text == "Write down the recomputation base" } }
-        repeat(3) { click(activity, "Next base words") }
         click(activity, "I've written all 24 base words")
         click(activity, "1")
         await { activity.recoveryResult != null && descendants(activity.window.decorView).none { it is AndroidRecoveryOverlay } }
@@ -3524,7 +3520,7 @@ class RecoveryInstrumentation : Instrumentation() {
 
         stage = "system keyboard restore words and protected completion"
         verifyAtomicRestoreWordInput(activity, report)
-        enterAndRestore(activity, acceptedWords = 1)
+        enterAndRestore(activity, acceptedWords = 1, report = report)
         allow(activity)
         awaitSharedSpendHome(expectedHeading = "Connect your wallet app")
         mainNow {
@@ -6066,46 +6062,35 @@ class RecoveryInstrumentation : Instrumentation() {
         check(configuration.fontScale >= 1.99f && dark == expectedDark)
         check(windowScale == 0f && transitionScale == 0f && animatorScale == 0f)
 
-        stage = "native accessibility phrase page focus and backward navigation"
+        stage = "native accessibility phrase grid and scroll to action"
         var phraseCompleted: Result<Unit>? = null
         mainNow { activity.presentPhrase("98".repeat(32)) { phraseCompleted = it } }
         allow(activity)
         fun phraseOverlay() = descendants(activity.window.decorView).filterIsInstance<AndroidPhraseOverlay>().single()
-        fun phrasePage(page: Int) {
-            val range = "Words ${page * 6 + 1}–${page * 6 + 6} of 24"
-            await { descendants(phraseOverlay()).filterIsInstance<TextView>().any { it.text.toString() == range } }
-            mainNow {
-                val overlay = phraseOverlay()
-                val heading = descendants(overlay).filterIsInstance<TextView>().single {
-                    it.text.toString() == "Your recovery words"
-                }
-                val rangeView = descendants(overlay).filterIsInstance<TextView>().single {
-                    it.text.toString() == range
-                }
-                check(heading.isAccessibilityHeading && rangeView.isFocusable)
-                check(descendants(overlay).filterIsInstance<android.widget.ScrollView>().single().scrollY == 0)
+        await { descendants(phraseOverlay()).filterIsInstance<TextView>().any { it.text.toString() == "Your recovery words" } }
+        mainNow {
+            val overlay = phraseOverlay()
+            check(descendants(overlay).filterIsInstance<TextView>().single {
+                it.text.toString() == "Your recovery words"
+            }.isAccessibilityHeading)
+            val cells = descendants(overlay).filterIsInstance<NativeSecretWordCell>().toList()
+            check(cells.size == 24)
+            cells.forEachIndexed { position, cell ->
+                check(cell.createAccessibilityNodeInfo().text.toString() == if (position == 23) "art" else "abandon")
             }
         }
-        phrasePage(0)
-        click(activity, "Next words")
-        phrasePage(1)
-        click(activity, "Next words")
-        phrasePage(2)
+        capture(activity, report, "phraseAccessibilityTopPng")
         mainNow {
-            descendants(phraseOverlay()).filterIsInstance<android.widget.ScrollView>().single().scrollTo(0, 1_000)
+            descendants(phraseOverlay()).filterIsInstance<android.widget.ScrollView>().single().post {
+                descendants(phraseOverlay()).filterIsInstance<android.widget.ScrollView>().single().fullScroll(View.FOCUS_DOWN)
+            }
         }
-        click(activity, "Previous words")
-        phrasePage(1)
-        mainNow { activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
-        try {
-            capture(activity, report, "phraseAccessibilityPng")
-        } finally {
-            mainNow { activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
+        await {
+            val done = descendants(phraseOverlay()).filterIsInstance<Button>().single { it.text.toString() == "Done viewing" }
+            val rect = android.graphics.Rect()
+            done.getGlobalVisibleRect(rect) && rect.height() == done.height && done.isEnabled
         }
-        click(activity, "Next words")
-        phrasePage(2)
-        click(activity, "Next words")
-        phrasePage(3)
+        capture(activity, report, "phraseAccessibilityPng")
         click(activity, "Done viewing")
         await { phraseCompleted != null && descendants(activity.window.decorView).none { it is AndroidPhraseOverlay } }
         phraseCompleted!!.getOrThrow()
@@ -6144,8 +6129,8 @@ class RecoveryInstrumentation : Instrumentation() {
                 .put("animatorDurationScale", animatorScale.toDouble())
                 .put("recoveryModalIsolated", report.getBoolean("nativeModalSemanticsIsolated"))
                 .put("recoveryCleanupRestored", report.getBoolean("nativeModalSemanticsRestoredAfterCleanup"))
-                .put("phraseBackwardScrollReset", true)
-                .put("phraseHeadingAndRangeSemantics", true)
+                .put("phraseGridScrolledToAction", true)
+                .put("phraseHeadingAndGridSemantics", true)
                 .put("retirementHeadingSemantics", true)
                 .put("retirementCancelled", true)
                 .toString(),
@@ -6172,41 +6157,28 @@ class RecoveryInstrumentation : Instrumentation() {
         mainNow { check(!activity.nativeVault.isBusy && descendants(activity.window.decorView).none { it is AndroidPhraseOverlay }) }
 
         fun currentOverlay(): AndroidPhraseOverlay = descendants(activity.window.decorView).filterIsInstance<AndroidPhraseOverlay>().single()
-        fun assertPage(page: Int) {
-            await {
-                val overlay = currentOverlay()
-                descendants(overlay).filterIsInstance<android.widget.TextView>().any { it.text.toString() == "Words ${page * 6 + 1}–${page * 6 + 6} of 24" }
-            }
+        fun assertGrid() {
+            await { descendants(currentOverlay()).filterIsInstance<TextView>().any { it.text.toString() == "Your recovery words" } }
             mainNow {
-                check(descendants(currentOverlay()).filterIsInstance<TextView>().single {
+                val overlay = currentOverlay()
+                check(descendants(overlay).filterIsInstance<TextView>().single {
                     it.text.toString() == "Your recovery words"
                 }.isAccessibilityHeading)
-                val entries = descendants(currentOverlay()).map { it.createAccessibilityNodeInfo() }
+                val entries = descendants(overlay).map { it.createAccessibilityNodeInfo() }
                     .filter { it.contentDescription?.startsWith("Recovery word ") == true }.toList()
-                check(entries.size == 6)
-                entries.forEachIndexed { offset, info ->
-                    val position = page * 6 + offset
+                check(entries.size == 24)
+                entries.forEachIndexed { position, info ->
                     check(info.contentDescription.toString() == "Recovery word ${position + 1}")
                     check(info.text.toString() == if (position == 23) "art" else "abandon")
                 }
                 check(activity.window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE != 0)
             }
-            mainNow {
-                val expected = if (page == 0) "Your recovery words" else "Words ${page * 6 + 1}–${page * 6 + 6} of 24"
-                val target = descendants(currentOverlay()).filterIsInstance<TextView>().single {
-                    it.text.toString() == expected
-                }
-                check(target.isShown && target.isImportantForAccessibility)
-                if (page > 0) check(target.isFocusable)
-            }
         }
 
-        stage = "Flutter native phrase pages and acknowledged hide"
+        stage = "Flutter native phrase grid and acknowledged hide"
         launch(); allow(activity)
         await { descendants(activity.window.decorView).filterIsInstance<android.widget.TextView>().any { it.text.toString() == "Your recovery words" } }
-        repeat(4) { page ->
-            assertPage(page)
-            if (page == 0) {
+        assertGrid()
                 mainNow { activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
                 try {
                     Thread.sleep(200)
@@ -6223,25 +6195,17 @@ class RecoveryInstrumentation : Instrumentation() {
                         }) }
                     } finally { screen.recycle() }
                 } finally { mainNow { activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) } }
-            }
-            if (page == 2) {
-                click(activity, "Previous words")
-                assertPage(1)
-                click(activity, "Next words")
-                assertPage(2)
-            }
-            if (page < 3) click(activity, "Next words")
-        }
+
         click(activity, "Done viewing")
         awaitFlutter("Recovery words hidden.")
         mainNow { check(!activity.nativeVault.isBusy && descendants(activity.window.decorView).none { it is AndroidPhraseOverlay }) }
 
         stage = "Flutter native phrase back cancellation"
-        launch(); allow(activity); assertPage(0)
+        launch(); allow(activity); assertGrid()
         check(uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK))
         awaitFlutter("Phrase viewing cancelled.")
         stage = "Flutter native phrase background retirement"
-        launch(); allow(activity); assertPage(0)
+        launch(); allow(activity); assertGrid()
         check(uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME))
         await { !activity.hasWindowFocus() && !activity.nativeVault.isBusy && descendants(activity.window.decorView).none { it is AndroidPhraseOverlay } }
         targetContext.startActivity(fixtureIntent()
@@ -6255,7 +6219,7 @@ class RecoveryInstrumentation : Instrumentation() {
         stage = "native phrase completion callback isolation"
         val callbacks = java.util.concurrent.CopyOnWriteArrayList<String>()
         mainNow { activity.presentPhrase("98".repeat(32)) { callbacks.add("launch"); error("Synthetic callback failure") } }
-        allow(activity); assertPage(0)
+        allow(activity); assertGrid()
         mainNow {
             val overlay = currentOverlay()
             overlay.close { check(it.isSuccess); callbacks.add("first"); error("Synthetic waiter failure") }
@@ -6266,8 +6230,8 @@ class RecoveryInstrumentation : Instrumentation() {
         mainNow { check(descendants(activity.window.decorView).none { it is AndroidPhraseOverlay }) }
         report.putBoolean("flutterPhraseFlow", true)
         report.putString("flutterPhraseCases", JSONObject().put("syntheticOnly", true)
-            .put("cases", org.json.JSONArray(listOf("denied", "fourPages", "back", "background", "callbackIsolation")))
-            .put("wordCounts", org.json.JSONArray(listOf(6, 6, 6, 6))).put("callbackOrder", org.json.JSONArray(callbacks)).toString())
+            .put("cases", org.json.JSONArray(listOf("denied", "allWords", "back", "background", "callbackIsolation")))
+            .put("wordCounts", org.json.JSONArray(listOf(24))).put("callbackOrder", org.json.JSONArray(callbacks)).toString())
     }
 
     private fun verifyCustodyFaultNavigation(activity: E2EMainActivity, report: Bundle) {
@@ -6300,7 +6264,7 @@ class RecoveryInstrumentation : Instrumentation() {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
         await { activity.hasWindowFocus() }
         awaitFlutter("Protect a fresh wallet")
-        clickFlutter("Back to storage status")
+        clickFlutter("Back to wallet check")
         awaitFlutter("Vault data could not be validated")
         check(flutterNode("Inspect storage again") == null)
         check(Files.readAllBytes(path).contentEquals(corrupted))
@@ -6634,6 +6598,7 @@ class RecoveryInstrumentation : Instrumentation() {
 
     private fun awaitSharedSpendHome(expectedHeading: String = "Vizor Vault") {
         awaitFlutter(expectedHeading)
+        if (restoreEntryPath) revealFlutter("Connect a wallet app")
         awaitFlutterActions("Scan request", "Connect a wallet app")
         await {
             val activity = currentActivity ?: error("Missing owned app activity")
@@ -7184,9 +7149,26 @@ class RecoveryInstrumentation : Instrumentation() {
         }
     }
 
-    private fun enterAndRestore(activity: E2EMainActivity, acceptedWords: Int = 0) {
+    private fun enterAndRestore(activity: E2EMainActivity, acceptedWords: Int = 0, report: Bundle? = null) {
         repeat(23 - acceptedWords) { enterWord(activity, "abandon") }
-        enterWord(activity, "art")
+        if (restoreEntryPath) {
+            captureNativeFile(activity, checkNotNull(report), "restoreBeforeWord24Png")
+            enterWord(activity, "abandon")
+            mainNow {
+                check(descendants(activity.window.decorView).filterIsInstance<NativeSecretWordCell>().count() == 24)
+                check(descendants(activity.window.decorView).filterIsInstance<TextView>().any { it.text.toString() == "Check your 24 words" })
+            }
+            click(activity, "Restore wallet")
+            await { descendants(activity.window.decorView).filterIsInstance<Button>().any { it.text.toString() == "Fix a word to continue" && !it.isEnabled } }
+            mainNow { check(activity.testAuth.dialog == null) }
+            captureNativeFile(activity, checkNotNull(report), "restoreChecksumErrorPng")
+            mainNow { descendants(activity.window.decorView).filterIsInstance<NativeSecretWordCell>().last().performClick() }
+            enterWord(activity, "art")
+            captureNativeFile(activity, checkNotNull(report), "restoreReviewPng")
+            mainNow { descendants(activity.window.decorView).filterIsInstance<NativeSecretWordCell>().elementAt(1).performClick() }
+            click(activity, "Keep current word")
+            await { descendants(activity.window.decorView).filterIsInstance<TextView>().any { it.text.toString() == "Check your 24 words" } }
+        } else enterWord(activity, "art")
         if (restoreEntryPath) {
             await { activity.window.decorView.rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime()) != true }
             mainNow {
@@ -7218,13 +7200,14 @@ class RecoveryInstrumentation : Instrumentation() {
 
     private fun verifyAtomicRestoreWordInput(activity: E2EMainActivity, report: Bundle) {
         showRecoveryKeyboard(activity)
+        captureNativeFile(activity, report, "restoreEmptyPng")
         mainNow {
             val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidRecoveryOverlay>().single()
             val input = descendants(overlay).filterIsInstance<EditText>().single()
             input.setText("ABANDON!")
             check(input.text.all { it in 'a'..'z' || it == ' ' })
             check(descendants(overlay).filterIsInstance<TextView>().any {
-                it.text.toString() == "Enter word 1 of 24"
+                it.text.toString() == "0 of 24 words entered · Word 1"
             })
             input.setText("abandonxx")
             check(input.text.toString() == "abandonx")
@@ -7237,20 +7220,66 @@ class RecoveryInstrumentation : Instrumentation() {
             check(input.text.toString() == "zzzza")
             check(descendants(activity.window.decorView).any { it === overlay })
             check(descendants(overlay).filterIsInstance<TextView>().any {
-                it.text.toString() == "Enter word 1 of 24"
+                it.text.toString() == "0 of 24 words entered · Word 1"
             })
             input.setText("")
             val connection = checkNotNull(input.onCreateInputConnection(android.view.inputmethod.EditorInfo()))
             check(connection.commitText("abandon ", 1))
             check(input.text.isEmpty())
             check(descendants(overlay).filterIsInstance<TextView>().any {
-                it.text.toString() == "Enter word 2 of 24"
+                it.text.toString() == "1 of 24 words entered · Word 2"
+            })
+        }
+        mainNow {
+            descendants(activity.window.decorView).filterIsInstance<NativeSecretWordCell>().first().performClick()
+            var input = descendants(activity.window.decorView).filterIsInstance<EditText>().single()
+            input.setText("ab")
+            input.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT)
+            check(input.text.toString() == "ab")
+            input.setText("aban")
+            check(input.text.toString() == "aban")
+        }
+        showRecoveryKeyboard(activity)
+        var inputRect = android.graphics.Rect()
+        var suggestionsRect = android.graphics.Rect()
+        var visibleFrame = android.graphics.Rect()
+        await {
+            val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidRecoveryOverlay>().single()
+            val input = descendants(overlay).filterIsInstance<EditText>().single()
+            val suggestions = descendants(overlay).filterIsInstance<android.widget.HorizontalScrollView>().single()
+            activity.window.decorView.getWindowVisibleDisplayFrame(visibleFrame)
+            input.getGlobalVisibleRect(inputRect) && suggestions.getGlobalVisibleRect(suggestionsRect) &&
+                inputRect.height() == input.height && suggestionsRect.height() == suggestions.height &&
+                inputRect.bottom <= suggestionsRect.top && suggestionsRect.bottom <= visibleFrame.bottom
+        }
+        report.putString("restoreImeGeometry", JSONObject()
+            .put("inputBottom", inputRect.bottom).put("suggestionsTop", suggestionsRect.top)
+            .put("suggestionsBottom", suggestionsRect.bottom).put("imeTop", visibleFrame.bottom)
+            .put("nativeOnly", true).toString())
+        captureNativeFile(activity, report, "restoreUniquePrefixPng")
+        mainNow {
+            val input = descendants(activity.window.decorView).filterIsInstance<EditText>().single()
+            input.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT)
+            check(input.text.isEmpty())
+        }
+        await { descendants(activity.window.decorView).filterIsInstance<NativeSecretWordCell>().count() == 24 }
+        mainNow {
+            descendants(activity.window.decorView).filterIsInstance<NativeSecretWordCell>().first().performClick()
+            val edited = descendants(activity.window.decorView).filterIsInstance<EditText>().single()
+            edited.setText("aban ")
+            check(edited.text.isEmpty())
+            check(descendants(activity.window.decorView).filterIsInstance<TextView>().any {
+                it.text.toString() == "1 of 24 words entered · Word 2"
             })
         }
         report.putString("restoreWordInputEvidence", JSONObject()
             .put("schema", "seal.android-restore-word-input.v1")
             .put("systemImeVisible", true)
             .put("atomicWordAndSpace", true)
+            .put("uniquePrefixReturn", true)
+            .put("uniquePrefixSpace", true)
+            .put("ambiguousPrefixNotAccepted", true)
+            .put("noAutomaticAdvance", true)
             .put("invalidCharactersNonterminal", true)
             .put("invalidSubmittedWordRemainsEditable", true)
             .put("ninthLetterFiltered", true)
@@ -7327,8 +7356,14 @@ class RecoveryInstrumentation : Instrumentation() {
             repeat(30) {
                 var visibleAboveKeyboard = false
                 mainNow {
-                    val input = descendants(activity.window.decorView).filterIsInstance<EditText>().single()
-                    if (!input.isEnabled) {
+                    val input = descendants(activity.window.decorView).filterIsInstance<EditText>().singleOrNull()
+                    if (input == null) {
+                        val review = descendants(activity.window.decorView).filterIsInstance<TextView>().any {
+                            it.text.toString() == "Check your 24 words"
+                        }
+                        visibleAboveKeyboard = review && activity.window.decorView.rootWindowInsets
+                            ?.isVisible(android.view.WindowInsets.Type.ime()) != true
+                    } else if (!input.isEnabled) {
                         visibleAboveKeyboard = true
                     } else {
                         val visible = android.graphics.Rect()

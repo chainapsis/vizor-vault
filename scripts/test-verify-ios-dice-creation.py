@@ -30,7 +30,7 @@ def native_record():
 def ui_record():
     return {"schema": "seal.ios-dice-create-ui.v1", "syntheticCustodyOnly": True,
             "publicFinalVector": False, "productionDiceMixExercised": False,
-            "basePageCounts": [6, 6, 6, 6], "walletPageCounts": [6, 6, 6, 6],
+            "basePageCounts": [24], "walletPageCounts": [24],
             "diceRollsBeforeMix": 50, "challengePositions": [1, 8, 24],
             "accountQrFrames": 3, "setupOrigin": "created", "cases": dice.CASES.copy()}
 
@@ -60,7 +60,7 @@ class DiceCreationEvidenceTests(unittest.TestCase):
                 dice.verify_native(record, RUN_ID, NONCE)
 
     def test_rejects_incomplete_ui_or_misrepresented_mix(self):
-        for key, value in (("basePageCounts", [6, 6, 6]),
+        for key, value in (("basePageCounts", [23]),
                            ("walletPageCounts", [6, True, 6, 6]),
                            ("diceRollsBeforeMix", 49),
                            ("challengePositions", [1, 1, 24]),

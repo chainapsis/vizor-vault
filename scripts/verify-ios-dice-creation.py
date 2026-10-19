@@ -115,8 +115,8 @@ def verify_ui(record):
             record["setupOrigin"] != "created" or record["cases"] != CASES:
         raise RuntimeError("Missing dice-creation UI stages or incorrect scope")
     for key in ("basePageCounts", "walletPageCounts"):
-        if record[key] != [6, 6, 6, 6] or any(type(value) is not int for value in record[key]):
-            raise RuntimeError("All four native six-word pages were not exercised")
+        if record[key] != [24] or any(type(value) is not int for value in record[key]):
+            raise RuntimeError("The native grid did not contain exactly 24 words")
     if type(record["diceRollsBeforeMix"]) is not int or record["diceRollsBeforeMix"] != 50:
         raise RuntimeError("The minimum physical-roll UI sequence was not completed")
     positions = record["challengePositions"]
