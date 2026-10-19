@@ -9,6 +9,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import shutil
 import shlex
 import sqlite3
@@ -1049,7 +1050,7 @@ class CanonicalContractTest(unittest.TestCase):
         pixel = {
             "frameCount": 2,
             "framePolicy": "1..12",
-            "pixelDecode": "ZXing PURE_BARCODE from displayed response screenshot crop",
+            "pixelDecode": "ZXing QR detector from displayed response screenshot crop",
             "matchesNativeMatrixFragments": True,
             "captureAttempts": records,
             "frames": records,
@@ -1080,6 +1081,30 @@ class CanonicalContractTest(unittest.TestCase):
             mutator(changed)
             with self.assertRaises(MODULE.ContractError):
                 MODULE.validate_response_ready(changed, native, request_frames, self.pins)
+
+    def test_response_pixel_descriptor_matches_the_current_native_capture_helper(self):
+        native = (SCRIPT.parent.parent / "app/android/app/src/nativeE2eTest/kotlin/com/chainapsis/seal/RecoveryInstrumentation.kt").read_text()
+        helper = native[native.index("private fun captureSigningRoundResponseFrames("):
+                        native.index("private fun decodeSigningRoundMatrices(")]
+        descriptors = re.findall(r'\.put\("pixelDecode", "([^"]+)"\)', helper)
+        self.assertEqual(descriptors, ["ZXing QR detector from displayed response screenshot crop"])
+        frames = [frame(1, 2), frame(2, 2)]
+        records = [self.pixel_record(index, 2, value) for index, value in enumerate(frames, 1)]
+        # As in the actual response receipt, unsuccessful screenshot attempts
+        # remain diagnostic records; only the two exact selected crops count.
+        mismatch = {**records[0], "decoded": None, "decodeError": "NotFoundException",
+                    "observedSha256": None, "matchesExpected": False}
+        evidence = {"frameCount": 2, "framePolicy": "1..12", "pixelDecode": descriptors[0],
+                    "matchesNativeMatrixFragments": True,
+                    "captureAttempts": [mismatch, *records], "frames": records}
+        self.assertEqual(MODULE.validate_android_pixel_evidence(evidence, frames), records)
+        for invalid in ("ZXing PURE_BARCODE from displayed response screenshot crop",
+                        "ZXing QR detector from screenshot crop", "native-matrix", None, True):
+            with self.subTest(descriptor=invalid), self.assertRaises(MODULE.ContractError):
+                MODULE.validate_android_pixel_evidence({**evidence, "pixelDecode": invalid}, frames)
+        del evidence["pixelDecode"]
+        with self.assertRaisesRegex(MODULE.ContractError, "shape changed"):
+            MODULE.validate_android_pixel_evidence(evidence, frames)
 
     def completion_values(self):
         _, _, native = self.native_export()
@@ -1266,7 +1291,7 @@ class CanonicalContractTest(unittest.TestCase):
         pixels = {
             "frameCount": 2,
             "framePolicy": "1..12",
-            "pixelDecode": "ZXing PURE_BARCODE from displayed response screenshot crop",
+            "pixelDecode": "ZXing QR detector from displayed response screenshot crop",
             "matchesNativeMatrixFragments": True,
             "captureAttempts": records,
             "frames": records,

@@ -1039,7 +1039,7 @@ def validate_android_pixel_evidence(value: object, frames: list[str]) -> list[di
     require_exact_int(value.get("frameCount"), len(frames), "Android pixel frame count")
     if (
         value["framePolicy"] != "1..12"
-        or value["pixelDecode"] != "ZXing PURE_BARCODE from displayed response screenshot crop"
+        or value["pixelDecode"] != "ZXing QR detector from displayed response screenshot crop"
         or value["matchesNativeMatrixFragments"] is not True
         or not isinstance(value["captureAttempts"], list)
         or not isinstance(records, list)
