@@ -72,7 +72,9 @@ class HazeStatusPanel extends StatelessWidget {
           padding: const EdgeInsets.symmetric(vertical: HazeSpacing.md),
           child: Column(
             mainAxisSize: MainAxisSize.min,
-            mainAxisAlignment: MainAxisAlignment.center,
+            mainAxisAlignment: MediaQuery.sizeOf(context).height < 640
+                ? MainAxisAlignment.center
+                : MainAxisAlignment.start,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               HazeStatusBlock(

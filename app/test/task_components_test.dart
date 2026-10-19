@@ -121,6 +121,12 @@ void main() {
         expect(tester.takeException(), isNull);
         expect(approved, 0);
         expect(cancelled, 0);
+        if (scene == 'status') {
+          expect(
+            tester.getTopLeft(find.byType(HazeStatusBlock)).dy,
+            lessThanOrEqualTo(viewport.size.height * 0.2),
+          );
+        }
         if (scene == 'decision') {
           final dock = find.byType(ReviewApprovalDock);
           expect(
@@ -145,6 +151,37 @@ void main() {
       });
     }
   }
+
+  testWidgets('compact status viewports center without shrinking content', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 560);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: Scaffold(
+          body: HazePage(
+            child: HazeStatusPanel(
+              icon: Icons.lock_outline,
+              title: 'Unlock your wallet',
+              message: 'Use this phone’s screen lock.',
+              primary: HazeButton(label: 'Unlock wallet', onPressed: () {}),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      tester.getTopLeft(find.byType(HazeStatusBlock)).dy,
+      greaterThan(112),
+    );
+    expect(tester.getRect(find.byType(HazeButton)).bottom, lessThan(560));
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('details stay off the body and open in a dismissible sheet', (
     tester,
