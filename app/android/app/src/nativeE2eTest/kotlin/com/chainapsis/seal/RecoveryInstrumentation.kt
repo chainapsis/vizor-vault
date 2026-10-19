@@ -45,6 +45,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private val signingFaultStoppedActivity = java.util.concurrent.atomic.AtomicReference<Activity?>()
     private var signingFaultCompletedCases: org.json.JSONArray? = null
     private var signingRoundCompletedCases: org.json.JSONArray? = null
+    private var signingRoundFrameCaptureProgress: JSONObject? = null
     private var linkedTexNativePath = false
     private var transparentOperationNativePath = false
     private var transparentOperationCase: String? = null
@@ -506,6 +507,7 @@ class RecoveryInstrumentation : Instrumentation() {
                         .put("partial", true)
                         .put("stage", stage)
                         .put("currentRound", currentActivity?.signingRoundRuntimeDiagnostic())
+                        .put("frameCaptureProgress", signingRoundFrameCaptureProgress)
                         .toString())
                 }.onFailure { diagnosticFailure ->
                     report.putString("signingRoundDiagnosticError", diagnosticFailure.javaClass.simpleName)
@@ -2519,61 +2521,109 @@ class RecoveryInstrumentation : Instrumentation() {
         await { current() != null }
         val total = current()?.second ?: error("Missing signing-round response QR frame count")
         check(total in 1..12 && expected.length() == total)
+        val frames = org.json.JSONArray()
+        val captureAttempts = org.json.JSONArray()
+        signingRoundFrameCaptureProgress = JSONObject()
+            .put("case", fixture.case)
+            .put("round", fixture.round)
+            .put("replay", replay)
+            .put("frameCount", total)
+            .put("attempts", captureAttempts)
         if (total > 1) {
             clickFlutter("Pause QR")
-            repeat(total) {
-                if (current()?.first == 1) return@repeat
+            var transitions = 0
+            while (current()?.first != 1 && transitions < total) {
+                val ordinal = current()?.first ?: error("Missing paused signing-round response ordinal")
+                val next = if (ordinal == total) 1 else ordinal + 1
                 clickFlutter("Next frame")
-                Thread.sleep(100)
+                await { current()?.let { it.first == next && it.second == total } == true }
+                transitions += 1
             }
             check(current()?.let { it.first to it.second } == (1 to total))
         }
 
-        val frames = org.json.JSONArray()
         mainNow { activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
         try {
             for (index in 1..total) {
                 await { current()?.let { it.first == index && it.second == total } == true }
-                val node = checkNotNull(current()).third
-                check(node.isVisibleToUser)
-                val bounds = android.graphics.Rect().also(node::getBoundsInScreen)
-                check(!bounds.isEmpty)
-                val screen = publicScreenshot(qrPrefix = "ur:bytes/", pureQrBounds = bounds)
-                try {
-                    val decoded = decodePureQrCropText(screen, bounds)
-                    check(decoded == expected.getString(index - 1))
-                    val crop = Bitmap.createBitmap(
-                        screen,
-                        bounds.left,
-                        bounds.top,
-                        bounds.width(),
-                        bounds.height(),
-                    )
+                val expectedFrame = expected.getString(index - 1)
+                var matched: JSONObject? = null
+                for (attemptIndex in 0 until 30) {
+                    val observedBefore = checkNotNull(current())
+                    check(observedBefore.first == index && observedBefore.second == total)
+                    val node = observedBefore.third
+                    check(node.isVisibleToUser)
+                    val bounds = android.graphics.Rect().also(node::getBoundsInScreen)
+                    check(!bounds.isEmpty)
+                    val screen = publicScreenshot(qrPrefix = "ur:bytes/", pureQrBounds = bounds)
                     try {
-                        val output = ByteArrayOutputStream()
-                        check(crop.compress(Bitmap.CompressFormat.PNG, 100, output))
-                        val bytes = output.toByteArray()
-                        check(bytes.size in 1..8 * 1024 * 1024)
-                        val suffix = if (replay) "replay" else "signed"
-                        val file = activity.filesDir.resolve(
-                            "signing-round-${fixture.case}-${fixture.round}-$suffix-response-$index-of-$total.png",
+                        val crop = Bitmap.createBitmap(
+                            screen,
+                            bounds.left,
+                            bounds.top,
+                            bounds.width(),
+                            bounds.height(),
                         )
-                        file.writeBytes(bytes)
-                        frames.put(JSONObject()
-                            .put("ordinal", index)
-                            .put("total", total)
-                            .put("decoded", decoded)
-                            .put("pngSha256", sha256(bytes))
-                            .put("sandboxPath", file.absolutePath))
+                        try {
+                            val output = ByteArrayOutputStream()
+                            check(crop.compress(Bitmap.CompressFormat.PNG, 100, output))
+                            val bytes = output.toByteArray()
+                            check(bytes.size in 1..8 * 1024 * 1024)
+                            val decodedResult = runCatching { decodePureQrCropText(screen, bounds) }
+                            val decoded = decodedResult.getOrNull()
+                            val observedAfter = current()
+                            val ordinalStable = observedAfter?.let {
+                                it.first == index && it.second == total
+                            } == true
+                            val matchesExpected = ordinalStable && decoded == expectedFrame
+                            val suffix = if (replay) "replay" else "signed"
+                            val attempt = attemptIndex + 1
+                            val fileSuffix = if (matchesExpected) {
+                                "$index-of-$total"
+                            } else {
+                                "$index-of-$total-attempt-$attempt-mismatch"
+                            }
+                            val file = activity.filesDir.resolve(
+                                "signing-round-${fixture.case}-${fixture.round}-$suffix-response-$fileSuffix.png",
+                            )
+                            file.writeBytes(bytes)
+                            val evidence = JSONObject()
+                                .put("expectedOrdinal", index)
+                                .put("observedOrdinalBefore", observedBefore.first)
+                                .put("observedOrdinalAfter", observedAfter?.first ?: JSONObject.NULL)
+                                .put("total", total)
+                                .put("attempt", attempt)
+                                .put("decoded", decoded ?: JSONObject.NULL)
+                                .put(
+                                    "decodeError",
+                                    decodedResult.exceptionOrNull()?.javaClass?.simpleName ?: JSONObject.NULL,
+                                )
+                                .put("expectedSha256", sha256(expectedFrame.toByteArray()))
+                                .put("observedSha256", decoded?.let { sha256(it.toByteArray()) } ?: JSONObject.NULL)
+                                .put("pngSha256", sha256(bytes))
+                                .put("sandboxPath", file.absolutePath)
+                                .put("ordinalStable", ordinalStable)
+                                .put("matchesExpected", matchesExpected)
+                            captureAttempts.put(evidence)
+                            if (matchesExpected) {
+                                frames.put(evidence)
+                                matched = evidence
+                            }
+                        } finally {
+                            if (crop !== screen) crop.recycle()
+                        }
                     } finally {
-                        if (crop !== screen) crop.recycle()
+                        screen.recycle()
                     }
-                } finally {
-                    screen.recycle()
+                    if (matched != null) break
+                    Thread.sleep(100)
+                }
+                check(matched != null) {
+                    "Displayed signing-round response pixels did not match paused frame $index of $total"
                 }
                 if (index < total) {
                     clickFlutter("Next frame")
-                    await { current()?.first == index + 1 }
+                    await { current()?.let { it.first == index + 1 && it.second == total } == true }
                 }
             }
         } finally {
@@ -2584,6 +2634,7 @@ class RecoveryInstrumentation : Instrumentation() {
             .put("framePolicy", "1..12")
             .put("pixelDecode", "ZXing PURE_BARCODE from displayed response screenshot crop")
             .put("matchesNativeMatrixFragments", true)
+            .put("captureAttempts", captureAttempts)
             .put("frames", frames)
     }
 
