@@ -44,6 +44,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private var signingFaultsPath = false
     private val signingFaultStoppedActivity = java.util.concurrent.atomic.AtomicReference<Activity?>()
     private var signingFaultCompletedCases: org.json.JSONArray? = null
+    private var signingRoundCompletedCases: org.json.JSONArray? = null
     private var linkedTexNativePath = false
     private var transparentOperationNativePath = false
     private var transparentOperationCase: String? = null
@@ -483,7 +484,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     report.putString("pairingBoundaryFailureDiagnostic", diagnostic)
                 }
             }
-            if (sharedSpendPath || signingFaultsPath) {
+            if (sharedSpendPath || signingRoundPath || signingFaultsPath) {
                 runCatching {
                     currentActivity?.let { activity ->
                         report.putString(
@@ -496,6 +497,18 @@ class RecoveryInstrumentation : Instrumentation() {
                         "sharedSpendFailureDiagnosticError",
                         diagnosticFailure.javaClass.simpleName,
                     )
+                }
+            }
+            if (signingRoundPath) {
+                runCatching {
+                    report.putString("signingRoundCompletedCases", (signingRoundCompletedCases ?: org.json.JSONArray()).toString())
+                    report.putString("signingRoundFailureDiagnostic", JSONObject()
+                        .put("partial", true)
+                        .put("stage", stage)
+                        .put("currentRound", currentActivity?.signingRoundRuntimeDiagnostic())
+                        .toString())
+                }.onFailure { diagnosticFailure ->
+                    report.putString("signingRoundDiagnosticError", diagnosticFailure.javaClass.simpleName)
                 }
             }
             if (signingFaultsPath) {
@@ -2448,6 +2461,12 @@ class RecoveryInstrumentation : Instrumentation() {
         mainNow { matrices = activity.signingRoundFrameSnapshot() }
         val frameEvidence = matrices ?: error("Missing signing-round response matrices")
         val decodedFrames = decodeSigningRoundMatrices(frameEvidence)
+        val uiFrames = captureSigningRoundResponseFrames(
+            activity,
+            fixture,
+            replay,
+            decodedFrames,
+        )
         clickFlutter("My wallet scanned it")
         awaitSigningRoundHome()
         val readDelta = E2EVaultKeys.protectedReads.get() - reads
@@ -2465,8 +2484,107 @@ class RecoveryInstrumentation : Instrumentation() {
             .put("authenticationEventDelta", authDelta)
             .put("responseMatrices", frameEvidence)
             .put("decodedResponseFrames", decodedFrames)
-            .put("responsePixelEvidence", "zxing-rasterized-native-matrix-not-ui-screenshot")
+            .put("displayedResponseFrames", uiFrames)
+            .put("responsePixelEvidence", "ZXing native-matrix raster and displayed screenshot crop")
             .put("responseCryptographicVerification", "pending-independent-host-verifier")
+    }
+
+    private fun captureSigningRoundResponseFrames(
+        activity: E2EMainActivity,
+        fixture: SigningRoundAsset,
+        replay: Boolean,
+        expected: org.json.JSONArray,
+    ): JSONObject {
+        val labelPattern = Regex(
+            "Signed response QR frame ([1-9][0-9]?) of ([1-9][0-9]?)\\. Scan with your wallet app\\.",
+        )
+        fun current(): Triple<Int, Int, AccessibilityNodeInfo>? {
+            val root = uiAutomation.rootInActiveWindow ?: return null
+            fun visit(node: AccessibilityNodeInfo): Triple<Int, Int, AccessibilityNodeInfo>? {
+                val values = listOfNotNull(node.text?.toString(), node.contentDescription?.toString())
+                for (value in values) {
+                    for (line in value.lineSequence()) {
+                        val match = labelPattern.matchEntire(line) ?: continue
+                        return Triple(match.groupValues[1].toInt(), match.groupValues[2].toInt(), node)
+                    }
+                }
+                repeat(node.childCount) {
+                    node.getChild(it)?.let { child -> visit(child)?.let { found -> return found } }
+                }
+                return null
+            }
+            return visit(root)
+        }
+
+        await { current() != null }
+        val total = current()?.second ?: error("Missing signing-round response QR frame count")
+        check(total in 1..12 && expected.length() == total)
+        if (total > 1) {
+            clickFlutter("Pause QR")
+            repeat(total) {
+                if (current()?.first == 1) return@repeat
+                clickFlutter("Next frame")
+                Thread.sleep(100)
+            }
+            check(current()?.let { it.first to it.second } == (1 to total))
+        }
+
+        val frames = org.json.JSONArray()
+        mainNow { activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
+        try {
+            for (index in 1..total) {
+                await { current()?.let { it.first == index && it.second == total } == true }
+                val node = checkNotNull(current()).third
+                check(node.isVisibleToUser)
+                val bounds = android.graphics.Rect().also(node::getBoundsInScreen)
+                check(!bounds.isEmpty)
+                val screen = publicScreenshot(qrPrefix = "ur:bytes/", pureQrBounds = bounds)
+                try {
+                    val decoded = decodePureQrCropText(screen, bounds)
+                    check(decoded == expected.getString(index - 1))
+                    val crop = Bitmap.createBitmap(
+                        screen,
+                        bounds.left,
+                        bounds.top,
+                        bounds.width(),
+                        bounds.height(),
+                    )
+                    try {
+                        val output = ByteArrayOutputStream()
+                        check(crop.compress(Bitmap.CompressFormat.PNG, 100, output))
+                        val bytes = output.toByteArray()
+                        check(bytes.size in 1..8 * 1024 * 1024)
+                        val suffix = if (replay) "replay" else "signed"
+                        val file = activity.filesDir.resolve(
+                            "signing-round-${fixture.case}-${fixture.round}-$suffix-response-$index-of-$total.png",
+                        )
+                        file.writeBytes(bytes)
+                        frames.put(JSONObject()
+                            .put("ordinal", index)
+                            .put("total", total)
+                            .put("decoded", decoded)
+                            .put("pngSha256", sha256(bytes))
+                            .put("sandboxPath", file.absolutePath))
+                    } finally {
+                        if (crop !== screen) crop.recycle()
+                    }
+                } finally {
+                    screen.recycle()
+                }
+                if (index < total) {
+                    clickFlutter("Next frame")
+                    await { current()?.first == index + 1 }
+                }
+            }
+        } finally {
+            mainNow { activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
+        }
+        return JSONObject()
+            .put("frameCount", total)
+            .put("framePolicy", "1..12")
+            .put("pixelDecode", "ZXing PURE_BARCODE from displayed response screenshot crop")
+            .put("matchesNativeMatrixFragments", true)
+            .put("frames", frames)
     }
 
     private fun decodeSigningRoundMatrices(source: JSONObject): org.json.JSONArray {
@@ -2534,7 +2652,7 @@ class RecoveryInstrumentation : Instrumentation() {
         val ordinary = signingRoundAsset("base-ordinary-ironwood", 0)
         val linked0 = signingRoundAsset("base-owned-transparent-two-round", 0)
         val linked1 = signingRoundAsset("base-owned-transparent-two-round", 1)
-        val cases = org.json.JSONArray()
+        val cases = org.json.JSONArray().also { signingRoundCompletedCases = it }
         cases.put(presentSigningRound(activity, ordinary, replay = false))
         cases.put(presentSigningRound(activity, ordinary, replay = true))
 
@@ -2543,7 +2661,7 @@ class RecoveryInstrumentation : Instrumentation() {
         activity.twoAppRequestFrames = linked1.frames
         scrollFlutterToTop()
         clickFlutter("Scan request")
-        awaitFlutter("Could not open this request")
+        awaitFlutter("Try again")
         check(E2EVaultKeys.protectedReads.get() == readsBeforeBadStage)
         clickFlutter("Close request")
         awaitSigningRoundHome()
@@ -5477,6 +5595,8 @@ class RecoveryInstrumentation : Instrumentation() {
             pureQrBounds == null ||
                 passphrasePath && diagnosticFrameOrdinal == null &&
                     qrPrefix?.matches(Regex("^ur:bytes/[1-6]-[1-6]/$")) == true ||
+                signingRoundPath && diagnosticFrameOrdinal == null &&
+                    qrPrefix == "ur:bytes/" ||
                 appFlow && !multipleRecipient && !independentBatch &&
                 diagnosticFrameOrdinal in 1..2 &&
                 qrPrefix == "ur:bytes/$diagnosticFrameOrdinal-2/",

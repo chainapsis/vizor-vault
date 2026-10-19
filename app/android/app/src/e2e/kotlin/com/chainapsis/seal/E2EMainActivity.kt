@@ -818,6 +818,28 @@ class E2EMainActivity : MainActivity() {
         }))
     }
 
+    internal fun signingRoundRuntimeDiagnostic(): org.json.JSONObject {
+        val delegate = MainActivity::class.java.getDeclaredField("sharedSpends\$delegate").apply {
+            isAccessible = true
+        }.get(this) as Lazy<*>
+        val coordinator = delegate.value as AndroidSharedSpendCoordinator
+        val rounds = coordinator.javaClass.getDeclaredField("rounds").apply { isAccessible = true }
+            .get(coordinator)
+        val operation = rounds.javaClass.getDeclaredField("operation").apply { isAccessible = true }
+            .get(rounds)
+        fun field(owner: Any?, name: String): Any? = owner?.javaClass
+            ?.getDeclaredField(name)?.apply { isAccessible = true }?.get(owner)
+        val stage = field(operation, "stage")
+        return org.json.JSONObject()
+            .put("schema", "seal.android-signing-round-failure-runtime.v1")
+            .put("ownerPresent", operation != null)
+            .put("ownerPhase", field(operation, "phase")?.toString() ?: "none")
+            .put("stagePresent", stage != null)
+            .put("stagePhase", field(stage, "phase")?.toString() ?: "none")
+            .put("reviewPresent", field(operation, "review") != null)
+            .put("responsePresent", field(operation, "response") != null)
+    }
+
     internal fun sharedSpendRuntimeDiagnostic(): org.json.JSONObject {
         val delegate = MainActivity::class.java.getDeclaredField("sharedSpends\$delegate").apply {
             isAccessible = true
