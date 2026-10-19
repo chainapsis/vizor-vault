@@ -12,6 +12,7 @@ import argparse
 from dataclasses import dataclass
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import plistlib
@@ -1414,7 +1415,8 @@ class PixelVerifier:
         directory.mkdir(exist_ok=False)
         collector = CycleCollector(expected)
         attempts: list[dict] = []
-        deadline = time.monotonic() + timeout
+        origin = time.monotonic()
+        deadline = origin + timeout
         index = 0
         screenshots: list[tuple[Path, dict]] = []
 
@@ -1423,24 +1425,60 @@ class PixelVerifier:
         # cadence and would systematically skip ordinals.
         if expected is not None:
             maximum = min(512, len(expected) * 3 + 16)
+            # Retained screenshot timing proxies were about 391..517 ms. Use a
+            # quarter-frame grid above that range and visit distinct phases of
+            # the known cycle. Absolute starts include capture cost instead of
+            # adding a sleep to it. This remains finite sampling, not a promise
+            # of coverage for every frame count or capture duration.
+            grid = 0.2 / 4
+            stride = 11
+            while math.gcd(stride, len(expected) * 4) != 1:
+                stride += 1
+            schedule = {
+                "strategy": "absolute capture starts on a quarter-frame grid",
+                "originMonotonic": origin,
+                "deadlineMonotonic": deadline,
+                "displayFrameSeconds": 0.2,
+                "gridSeconds": grid,
+                "strideTicks": stride,
+                "primaryFrameCount": len(expected),
+                "maximumAttempts": maximum,
+            }
+            maximum_cost = 0.0
+            overrun = False
             while time.monotonic() < deadline and index < maximum:
+                planned = origin + index * stride * grid
+                now = time.monotonic()
+                if max(now, planned) + maximum_cost >= deadline:
+                    break
+                if now < planned:
+                    time.sleep(planned - now)
+                started = time.monotonic()
+                if started >= deadline:
+                    break
                 index += 1
                 screenshot = directory / f"attempt-{index:03d}.png"
                 capture(screenshot)
+                ended = time.monotonic()
                 png = stable_read(screenshot, MAX_PNG)
+                read_ended = time.monotonic()
+                maximum_cost = max(maximum_cost, read_ended - started)
+                overrun = read_ended > deadline
                 attempt = {
                     "attempt": index,
                     "png": str(screenshot.relative_to(self.output)),
                     "pngSha256": sha256_bytes(png),
+                    "scheduledStartMonotonic": planned,
+                    "captureStartMonotonic": started,
+                    "captureEndMonotonic": ended,
+                    "captureReadEndMonotonic": read_ended,
+                    "startLatenessSeconds": max(0.0, started - planned),
+                    "withinCaptureWindow": not overrun,
                 }
                 attempts.append(attempt)
                 screenshots.append((screenshot, attempt))
-                # simctl capture can itself take about 420 ms. A fixed 30 ms
-                # wait then samples a nine-part, 200 ms display at the same
-                # four phases forever. Spread capture phases deterministically
-                # across one frame interval without extending the deadline or
-                # synthesizing any missing displayed part.
-                time.sleep(((index * 0.6180339887498949) % 1.0) * 0.2)
+                if overrun:
+                    break
             completed = False
             for screenshot, attempt in screenshots:
                 attempt_index = attempt["attempt"]
@@ -1460,12 +1498,15 @@ class PixelVerifier:
                     "count": count,
                     "decoderReceiptSha256": sha256_bytes(decoder_raw),
                 })
-                completed = collector.observe(decoded) or completed
-            if not completed:
+                if attempt["withinCaptureWindow"]:
+                    completed = collector.observe(decoded) or completed
+            if not completed or overrun:
                 failure = {
                     **self.pins.companion_header("vizor.canonical-pixel-cycle-failure.v1"),
                     "surface": surface,
                     "attempts": attempts,
+                    "captureSchedule": schedule,
+                    "captureDeadlineExceeded": overrun,
                 }
                 atomic_json(self.output / f"{surface}-pixel-cycle-failure.json", failure)
                 raise ContractError(f"did not observe one complete displayed {surface} QR cycle")
@@ -1518,6 +1559,7 @@ class PixelVerifier:
             "frames": frames,
             "framesSha256": frame_cycle_sha(frames),
             "attempts": attempts,
+            **({"captureSchedule": schedule} if expected is not None else {}),
         }
         raw = atomic_json(self.output / f"{surface}-pixel-cycle.json", receipt)
         return frames, raw

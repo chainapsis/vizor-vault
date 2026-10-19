@@ -819,23 +819,42 @@ class CanonicalContractTest(unittest.TestCase):
             with self.subTest(invalid=invalid), self.assertRaises(MODULE.ContractError):
                 MODULE.request_pixel_budget(invalid)
 
-    def _capture_timed_cycle(self, phase, *, missing=False, changed=False, fixed_cadence=False):
-        expected = [frame(index, 9) for index in range(1, 10)]
+    # PNG mtime intervals minus the old post-capture waits, rounded to 1 us.
+    # These proxy command/read overhead, not exact native acquisition times;
+    # coverage tests therefore sample at capture start, midpoint and end.
+    measured_capture_costs = (
+        .432546, .401692, .408124, .411002, .405773, .391463, .404893,
+        .423930, .454503, .426071, .448247, .441909, .432546, .413300,
+        .494983, .439188, .437813, .460991, .438528, .460124, .438996,
+        .396755, .421347, .422654, .517225, .392577, .433735, .426584,
+        .442695, .424947, .440063, .416598, .440567, .454103, .430512,
+        .443196, .436317, .429026,
+    )
+
+    def _capture_timed_cycle(
+        self, phase, *, count=9, costs=(.42,), sample_fraction=1.0,
+        missing=False, changed=False, foreign=False, timeout=20.0, evidence=None,
+    ):
+        expected = [frame(index, count, chr(97 + (index - 1) % 26) * 8)
+                    for index in range(1, count + 1)]
         clock = [0.0]
         displayed = {}
 
         def capture(path):
-            # simctl takes about 420 ms, before the caller's post-capture wait.
-            clock[0] += 0.42
-            ordinal = math.floor((clock[0] + phase) / 0.2 + 1e-9) % 9 + 1
+            duration = costs[len(displayed) % len(costs)]
+            sampled = clock[0] + duration * sample_fraction
+            ordinal = math.floor((sampled + phase) / 0.2 + 1e-9) % count + 1
+            clock[0] += duration
             if missing and ordinal == 4:
                 ordinal = 3
-            displayed[path] = frame(ordinal, 9, "z" * 8) if changed else expected[ordinal - 1]
+            displayed[path] = (
+                "ur:crypto-psbt/abcdefgh" if foreign else
+                frame(ordinal, count, "z" * 8) if changed else expected[ordinal - 1]
+            )
 
         def sleep(seconds):
             self.assertGreaterEqual(seconds, 0)
-            self.assertLessEqual(seconds, 0.2)
-            clock[0] += 0.03 if fixed_cadence else seconds
+            clock[0] += seconds
 
         with tempfile.TemporaryDirectory() as directory:
             verifier = MODULE.PixelVerifier(None, Path("unused-decoder"), Path(directory), self.pins)
@@ -843,23 +862,56 @@ class CanonicalContractTest(unittest.TestCase):
             with mock.patch.object(MODULE.time, "monotonic", lambda: clock[0]), \
                     mock.patch.object(MODULE.time, "sleep", sleep), \
                     mock.patch.object(MODULE, "stable_read", return_value=b"simulated screenshot"):
-                actual, raw = verifier.capture_cycle("request", capture, expected, timeout=20.0)
+                try:
+                    actual, raw = verifier.capture_cycle("request", capture, expected, timeout=timeout)
+                finally:
+                    if evidence is not None:
+                        failure = Path(directory) / "request-pixel-cycle-failure.json"
+                        evidence.update(clock=clock[0], captures=len(displayed))
+                        if failure.exists():
+                            evidence.update(json.loads(failure.read_bytes()))
             receipt = json.loads(raw)
             self.assertEqual(actual, expected)
-            self.assertEqual(receipt["frameCount"], 9)
-            self.assertLessEqual(len(displayed), 43)
-            self.assertLess(clock[0], 20.7)
+            self.assertEqual(receipt["frameCount"], count)
+            self.assertLessEqual(len(displayed), min(512, count * 3 + 16))
+            self.assertLessEqual(clock[0], timeout)
+            schedule = receipt["captureSchedule"]
+            self.assertEqual(schedule["deadlineMonotonic"], timeout)
+            self.assertEqual(schedule["displayFrameSeconds"], .2)
+            self.assertEqual(math.gcd(schedule["strideTicks"], count * 4), 1)
+            for attempt in receipt["attempts"]:
+                self.assertTrue(attempt["withinCaptureWindow"])
+                self.assertLessEqual(attempt["captureStartMonotonic"], attempt["captureEndMonotonic"])
+                self.assertLessEqual(attempt["captureEndMonotonic"], attempt["captureReadEndMonotonic"])
+                self.assertLessEqual(attempt["captureReadEndMonotonic"], timeout)
+            return receipt
 
-    def test_pixel_capture_collects_real_display_ordinals_despite_periodic_capture_cost(self):
-        # Fixed 30 ms waits produce a 450 ms sampling period: only four of
-        # these nine displayed parts are observed, even across repeated cycles.
-        for phase_ms in range(0, 1800, 50):
-            with self.subTest(phase_ms=phase_ms):
-                self._capture_timed_cycle(phase_ms / 1000)
+    def test_pixel_capture_covers_nine_and_seventeen_parts_with_measured_and_varied_costs(self):
+        for count in (9, 17):
+            for costs in ((.42,), self.measured_capture_costs,
+                          (.39, .42, .47, .50), (.38, .45, .54, .41, .49, .43)):
+                for sample_fraction in (0.0, .5, 1.0):
+                    for phase_ms in range(0, count * 200, 25):
+                        with self.subTest(count=count, costs=costs[:3],
+                                          sample=sample_fraction, phase_ms=phase_ms):
+                            self._capture_timed_cycle(
+                                phase_ms / 1000, count=count, costs=costs,
+                                sample_fraction=sample_fraction,
+                            )
 
-    def test_pixel_capture_fixed_cadence_control_misses_required_parts(self):
-        with self.assertRaisesRegex(MODULE.ContractError, "complete displayed request"):
-            self._capture_timed_cycle(0.0, fixed_cadence=True)
+    def test_old_post_capture_schedules_miss_parts_under_measured_costs(self):
+        for count, phase, costs, golden in (
+            (9, 0.0, (.42,), False),
+            (17, .1, self.measured_capture_costs, True),
+        ):
+            now, attempts, seen = 0.0, 0, set()
+            while now < 20 and attempts < min(512, count * 3 + 16):
+                now += costs[attempts % len(costs)]
+                seen.add(math.floor((now + phase) / .2 + 1e-9) % count + 1)
+                attempts += 1
+                now += ((attempts * .6180339887498949) % 1.0) * .2 if golden else .03
+            self.assertLess(len(seen), count)
+            self._capture_timed_cycle(phase, count=count, costs=costs)
 
     def test_pixel_capture_still_rejects_a_missing_displayed_part(self):
         with self.assertRaisesRegex(MODULE.ContractError, "complete displayed request"):
@@ -868,6 +920,38 @@ class CanonicalContractTest(unittest.TestCase):
     def test_pixel_capture_still_rejects_a_changed_displayed_part(self):
         with self.assertRaisesRegex(MODULE.ContractError, "differs from the exported ordinal"):
             self._capture_timed_cycle(0.0, changed=True)
+
+    def test_pixel_capture_still_rejects_a_foreign_displayed_frame(self):
+        with self.assertRaises(MODULE.ContractError):
+            self._capture_timed_cycle(0.0, foreign=True)
+
+    def test_pixel_capture_preserves_attempt_cap_and_records_absolute_start_lateness(self):
+        capped = self._capture_timed_cycle(0.0, count=1, costs=(.01,))
+        self.assertEqual(len(capped["attempts"]), 19)
+        late = self._capture_timed_cycle(0.0, count=2, costs=(.7,), timeout=3)
+        self.assertTrue(any(a["startLatenessSeconds"] > 0 for a in late["attempts"]))
+        for index, attempt in enumerate(late["attempts"]):
+            self.assertAlmostEqual(attempt["scheduledStartMonotonic"], index * .55)
+
+    def test_pixel_capture_refuses_deadline_overrun_even_if_late_pixels_complete_the_cycle(self):
+        evidence = {}
+        with self.assertRaisesRegex(MODULE.ContractError, "complete displayed request"):
+            self._capture_timed_cycle(0.0, count=2, costs=(.42, 1.0), timeout=1.0, evidence=evidence)
+        self.assertTrue(evidence["captureDeadlineExceeded"])
+        self.assertEqual(evidence["captures"], 2)
+        self.assertFalse(evidence["attempts"][-1]["withinCaptureWindow"])
+        self.assertEqual({a["ordinal"] for a in evidence["attempts"]}, {1, 2})
+        self.assertEqual(evidence["captureSchedule"]["deadlineMonotonic"], 1.0)
+
+    def test_pixel_capture_cannot_claim_unobserved_large_cycles_within_existing_budget(self):
+        evidence = {}
+        budget = MODULE.request_pixel_budget(128)
+        with self.assertRaisesRegex(MODULE.ContractError, "complete displayed request"):
+            self._capture_timed_cycle(0.0, count=128, costs=(.42,), timeout=budget, evidence=evidence)
+        self.assertLess(evidence["captures"], 128)
+        self.assertLessEqual(evidence["clock"], budget)
+        self.assertFalse(evidence["captureDeadlineExceeded"])
+        self.assertEqual(evidence["captureSchedule"]["deadlineMonotonic"], budget)
 
     def test_cycle_validation_requires_one_ordered_primary_cycle(self):
         frames = [frame(1, 3), frame(2, 3), frame(3, 3)]
