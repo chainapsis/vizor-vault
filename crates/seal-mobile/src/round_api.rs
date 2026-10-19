@@ -3576,6 +3576,7 @@ fn complete_preparation(
     pause_before_round_projection_for_test();
     let review_json = spend_api::encode_round_review_json(
         spend_api::RoundReviewProjectionFacts {
+            voting: prepared.review().voting_delegation(),
             operation_id: request_identity.operation_id.as_bytes(),
             manifest_digest: request_identity.manifest_digest.as_bytes(),
             round_index: request_identity.round_index,
@@ -3739,6 +3740,7 @@ fn complete_staged_preparation(
     pause_before_round_projection_for_test();
     let review_json = spend_api::encode_round_review_json(
         spend_api::RoundReviewProjectionFacts {
+            voting: prepared.review().voting_delegation(),
             operation_id: request_identity.operation_id.as_bytes(),
             manifest_digest: request_identity.manifest_digest.as_bytes(),
             round_index: request_identity.round_index,
@@ -5584,13 +5586,15 @@ mod tests {
     }
 
     fn reviewed_child_hashes(payload: &[u8]) -> Vec<(u32, ReviewHash)> {
-        assert!(payload.starts_with(b"SRVW\x01"));
+        assert!(payload.starts_with(b"SRVW\x02"));
         let count = u32::from_be_bytes(payload[5..9].try_into().unwrap()) as usize;
         let mut cursor = 9usize;
         let mut hashes = Vec::with_capacity(count);
         for _ in 0..count {
             let ordinal = u32::from_be_bytes(payload[cursor..cursor + 4].try_into().unwrap());
             cursor += 4;
+            assert_eq!(payload[cursor], 0, "payment purpose");
+            cursor += 1;
             let length =
                 u32::from_be_bytes(payload[cursor..cursor + 4].try_into().unwrap()) as usize;
             cursor += 4;

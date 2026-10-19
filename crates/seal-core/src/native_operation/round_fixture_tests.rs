@@ -169,6 +169,7 @@ fn assert_complete_response(
         .collect::<Vec<_>>();
     let accessor_reviews = prepared
         .member_reviews_with_hashes()
+        .map(|(ordinal, review, hash)| (ordinal, review.payment().expect("payment fixture"), hash))
         .map(|(ordinal, review, hash)| {
             assert_eq!(review.schema_version, 3);
             (ordinal, hash)

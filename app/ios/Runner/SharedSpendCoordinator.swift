@@ -1438,13 +1438,13 @@ final class IOSSigningRoundReviewBuffer {
 /// Strict public review and the exact 32-byte approval binding returned by the
 /// canonical signing-round ABI.
 final class IOSSigningRoundReview {
+  private static let maximumCanonicalResponseBytes = 70 * 1024
   private static let fields: Set<String> = [
-    "schema_version", "profile", "operation_id", "manifest_digest",
+    "schema_version", "profile", "purpose", "operation_id", "manifest_digest",
     "round_index", "first_ordinal", "end_ordinal", "expected_prefix_digest",
-    "projected_prefix_digest", "final_round", "review_binding", "fee_zat",
-    "total_leaving_zat", "projected_response_geometry", "pools",
-    "verified_intermediates", "members",
+    "projected_prefix_digest", "final_round", "review_binding", "projected_response_geometry", "content",
   ]
+
 
   let review: [String: Any]
   private(set) var binding: [UInt8]
@@ -1453,34 +1453,29 @@ final class IOSSigningRoundReview {
   let roundIndex: Int
 
   init?(bytes: UnsafeBufferPointer<UInt8>, binding: [UInt8]) {
-    guard binding.count == 32,
+    guard binding.count == 32, !bytes.isEmpty, bytes.count <= 256 * 1024,
           let object = try? JSONSerialization.jsonObject(with: Data(buffer: bytes)),
           let review = object as? [String: Any], Set(review.keys) == Self.fields,
-          Self.integer(review["schema_version"]) == 1,
+          Self.integer(review["schema_version"]) == 2,
           review["profile"] as? String == "signing_round_v1",
           Self.digest(review["operation_id"]), Self.digest(review["manifest_digest"]),
           Self.digest(review["projected_prefix_digest"]),
           Self.digest(review["review_binding"]),
           review["review_binding"] as? String == IOSSharedSpendBinding.hex(binding),
-          let round = Self.integer(review["round_index"]), round >= 0,
-          let first = Self.integer(review["first_ordinal"]), first >= 0,
-          let end = Self.integer(review["end_ordinal"]), end > first,
+          let round = Self.uint(review["round_index"], maximum: 0xffff_ffff),
+          let first = Self.uint(review["first_ordinal"], maximum: 0xffff_ffff),
+          let end = Self.uint(review["end_ordinal"], maximum: 0xffff_ffff), end > first, end - first <= 64,
           Self.optionalDigest(review["expected_prefix_digest"], required: round > 0),
           Self.boolean(review["final_round"]) != nil,
-          Self.integer(review["fee_zat"]) != nil,
-          Self.integer(review["total_leaving_zat"]) != nil,
           let geometry = review["projected_response_geometry"] as? [String: Any],
           Set(geometry.keys) == ["canonical_bytes", "fragment_count", "max_qr_side", "qr_payload_bytes"],
-          Self.integer(geometry["canonical_bytes"]).map({ $0 > 0 }) == true,
+          Self.uint(geometry["canonical_bytes"], maximum: Self.maximumCanonicalResponseBytes)
+            .map({ $0 > 0 }) == true,
           Self.integer(geometry["fragment_count"]).map({ $0 > 0 && $0 <= IOSSharedSpendFrames.maximumFrames }) == true,
           geometry["max_qr_side"] is NSNull, geometry["qr_payload_bytes"] is NSNull,
-          let pools = review["pools"] as? [[String: Any]], !pools.isEmpty,
-          pools.allSatisfy(Self.validPool),
-          let intermediates = review["verified_intermediates"] as? [[String: Any]],
-          intermediates.allSatisfy(Self.validIntermediate),
-          let members = review["members"] as? [[String: Any]], !members.isEmpty,
-          members.allSatisfy({ Set($0.keys) == ["global_ordinal", "review"] &&
-            Self.integer($0["global_ordinal"]) != nil && $0["review"] is [String: Any] })
+          let purpose = review["purpose"] as? String,
+          let content = review["content"] as? [String: Any],
+          Self.validContent(content, purpose: purpose, first: first, end: end)
     else { return nil }
     self.review = review
     self.binding = binding
@@ -1514,8 +1509,65 @@ final class IOSSigningRoundReview {
   }
 
   private static func integer(_ value: Any?) -> Int? {
-    guard let value = value as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID() else { return nil }
-    return value.intValue
+    guard let value = value as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID(),
+          !["f", "d"].contains(String(cString: value.objCType)) else { return nil }
+    return Int(value.stringValue)
+  }
+
+  private static func uint(_ value: Any?, maximum: Int = 2_100_000_000_000_000) -> Int? {
+    guard let value = integer(value), value >= 0, value <= maximum else { return nil }; return value
+  }
+
+  private static func validContent(_ content: [String: Any], purpose: String, first: Int, end: Int) -> Bool {
+    guard let members = content["members"] as? [[String: Any]], members.count == end - first,
+          members.enumerated().allSatisfy({ index, member in
+            Set(member.keys) == ["global_ordinal", "review"] && integer(member["global_ordinal"]) == first + index && member["review"] is [String: Any]
+          }) else { return false }
+    switch purpose {
+    case "payment":
+      guard Set(content.keys) == ["fee_zat", "total_leaving_zat", "pools", "verified_intermediates", "members"],
+            uint(content["fee_zat"]) != nil, uint(content["total_leaving_zat"]) != nil,
+            let pools = content["pools"] as? [[String: Any]], (1...3).contains(pools.count), pools.allSatisfy(validPool),
+            let intermediates = content["verified_intermediates"] as? [[String: Any]], intermediates.count <= 64, intermediates.allSatisfy(validIntermediate)
+      else { return false }; return true
+    case "voting_delegation": return validVotingContent(content, members: members)
+    default: return false
+    }
+  }
+
+  private static func validVotingContent(_ content: [String: Any], members: [[String: Any]]) -> Bool {
+    let fields: Set<String> = ["round_id", "round_name", "snapshot_height", "hotkey_address", "hotkey_receiver", "raw_amount_zat", "delegated_amount_zat", "ballot_count", "members"]
+    guard Set(content.keys) == fields, digest(content["round_id"]),
+          let title = content["round_name"] as? String, (1...384).contains(title.utf8.count),
+          !title.unicodeScalars.contains(where: { scalar in
+            let c = scalar.value; return [0, 10, 11, 12, 13, 0x85, 0x61c, 0x200e, 0x200f, 0x2028, 0x2029].contains(c) || (0x202a...0x202e).contains(c) || (0x2066...0x2069).contains(c)
+          }), uint(content["snapshot_height"], maximum: 0xffff_ffff) != nil,
+          let address = content["hotkey_address"] as? String, !address.isEmpty, address.utf8.count <= 128,
+          let receiver = content["hotkey_receiver"] as? String, receiver.count == 86, receiver.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
+          let raw = uint(content["raw_amount_zat"]), let delegated = uint(content["delegated_amount_zat"]), let ballots = uint(content["ballot_count"], maximum: 168_000_000), ballots > 0,
+          delegated == ballots * 12_500_000 else { return false }
+    let memberFields: Set<String> = ["schema_version", "request_id", "request_digest", "review_hash", "network", "account_commitment", "consensus_branch_id", "round_id", "round_name", "snapshot_height", "raw_amount_zat", "delegated_amount_zat", "ballot_count", "hotkey_address", "hotkey_receiver", "effect_hash", "shielded_sighash", "context_digest", "required_signatures"]
+    var rawSum = 0; var delegatedSum = 0; var ballotSum = 0
+    var account: String?; var branch: Int?
+    for envelope in members {
+      guard let member = envelope["review"] as? [String: Any], Set(member.keys) == memberFields,
+            integer(member["schema_version"]) == 2, member["network"] as? String == IOSVaultNetwork.selected.label,
+            ["request_id", "request_digest", "review_hash", "account_commitment", "round_id", "effect_hash", "shielded_sighash", "context_digest"].allSatisfy({ digest(member[$0]) }),
+            let memberBranch = uint(member["consensus_branch_id"], maximum: 0xffff_ffff),
+            member["round_id"] as? String == content["round_id"] as? String, member["round_name"] as? String == title,
+            integer(member["snapshot_height"]) == integer(content["snapshot_height"]), member["hotkey_address"] as? String == address, member["hotkey_receiver"] as? String == receiver,
+            let memberRaw = uint(member["raw_amount_zat"]), let memberDelegated = uint(member["delegated_amount_zat"]), let memberBallots = uint(member["ballot_count"], maximum: 168_000_000), memberBallots > 0,
+            memberRaw / 12_500_000 == memberBallots, memberDelegated == memberBallots * 12_500_000,
+            let signatures = member["required_signatures"] as? [[String: Any]], signatures.count == 1,
+            Set(signatures[0].keys) == ["pool", "action_index"], signatures[0]["pool"] as? String == "ironwood", integer(signatures[0]["action_index"]) == 0
+      else { return false }
+      let nextAccount = member["account_commitment"] as? String
+      if let account, account != nextAccount { return false }; account = nextAccount
+      if let branch, branch != memberBranch { return false }; branch = memberBranch
+      let (r, ro) = rawSum.addingReportingOverflow(memberRaw); let (d, dover) = delegatedSum.addingReportingOverflow(memberDelegated); let (b, bo) = ballotSum.addingReportingOverflow(memberBallots)
+      if ro || dover || bo { return false }; rawSum = r; delegatedSum = d; ballotSum = b
+    }
+    return rawSum == raw && delegatedSum == delegated && ballotSum == ballots
   }
 
   private static func validPool(_ value: [String: Any]) -> Bool {

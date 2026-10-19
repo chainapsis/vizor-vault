@@ -13,9 +13,10 @@ const _id = 'abababababababababababababababababababababababababababababababab';
 // Exact second-round review emitted by the native C ABI transparent continuation
 // host test. The UTF-8 fixture is 3,122 bytes and has SHA-256
 // 7fa96f2e54d74899483bb9ca95ae97931eb8208672b95051cd3f09cac7f88779.
-final String _ownedTransparentReviewSource = File(
-  'test/fixtures/signing_round_owned_transparent_review.json',
-).readAsStringSync();
+final String _ownedTransparentReviewSource =
+    File(
+      'test/fixtures/signing_round_owned_transparent_review.json',
+    ).readAsStringSync();
 
 Map<String, dynamic> _ownedTransparentReview() =>
     jsonDecode(_ownedTransparentReviewSource) as Map<String, dynamic>;
@@ -75,7 +76,10 @@ void main() {
     expect(
       () => NativeSigningRoundReview.fromNative({
         ...review,
-        'fee_zat': 10001,
+        'content': {
+          ...review['content'] as Map<String, dynamic>,
+          'fee_zat': 10001,
+        },
       }, expectedBinding: sharedSpendFixtureHandle),
       throwsFormatException,
     );
@@ -86,11 +90,225 @@ void main() {
       }, expectedBinding: sharedSpendFixtureHandle),
       throwsFormatException,
     );
+    expect(
+      () => NativeSigningRoundReview.fromNative({
+        ...review,
+        'schema_version': 1,
+      }, expectedBinding: sharedSpendFixtureHandle),
+      throwsFormatException,
+    );
+  });
+
+  test('enforces response envelope and round prefix boundaries', () {
+    final service = RecordingSharedSpendService();
+    final source = service.roundReview(_id);
+    final geometry = Map<String, dynamic>.from(
+      source['projected_response_geometry'] as Map,
+    );
+
+    final atResponseLimit = NativeSigningRoundReview.fromNative({
+      ...source,
+      'projected_response_geometry': {
+        ...geometry,
+        'canonical_bytes': 70 * 1024,
+      },
+    }, expectedBinding: sharedSpendFixtureHandle);
+    expect(atResponseLimit.projectedResponseBytes, 70 * 1024);
+    expect(
+      () => NativeSigningRoundReview.fromNative({
+        ...source,
+        'projected_response_geometry': {
+          ...geometry,
+          'canonical_bytes': 70 * 1024 + 1,
+        },
+      }, expectedBinding: sharedSpendFixtureHandle),
+      throwsFormatException,
+    );
+    expect(
+      () => NativeSigningRoundReview.fromNative({
+        ...source,
+        'expected_prefix_digest': '90' * 32,
+      }, expectedBinding: sharedSpendFixtureHandle),
+      throwsFormatException,
+    );
+    expect(
+      () => NativeSigningRoundReview.fromNative({
+        ...source,
+        'round_index': 1,
+      }, expectedBinding: sharedSpendFixtureHandle),
+      throwsFormatException,
+    );
+    final continuation = NativeSigningRoundReview.fromNative({
+      ...source,
+      'round_index': 1,
+      'expected_prefix_digest': '90' * 32,
+    }, expectedBinding: sharedSpendFixtureHandle);
+    expect(continuation.roundIndex, 1);
+  });
+
+  test('decodes voting totals and rejects member or context drift', () {
+    final service = RecordingSharedSpendService();
+    final source = service.votingRoundReview(_id);
+    final review = NativeSigningRoundReview.fromNative(
+      source,
+      expectedBinding: sharedSpendFixtureHandle,
+    );
+
+    expect(review.purpose, NativeSigningRoundPurpose.votingDelegation);
+    expect(review.voting?.roundName, 'Community grants round 9');
+    expect(review.voting?.rawAmountZat, 26000000);
+    expect(review.voting?.delegatedAmountZat, 25000000);
+    expect(review.voting?.ballotCount, 2);
+    expect(review.voting?.members, hasLength(2));
+
+    final content = Map<String, dynamic>.from(source['content'] as Map);
+    expect(
+      () => NativeSigningRoundReview.fromNative({
+        ...source,
+        'content': {...content, 'delegated_amount_zat': 25000001},
+      }, expectedBinding: sharedSpendFixtureHandle),
+      throwsFormatException,
+    );
+    final members =
+        (content['members'] as List)
+            .map((value) => Map<String, dynamic>.from(value as Map))
+            .toList();
+    final secondReview = Map<String, dynamic>.from(members[1]['review'] as Map)
+      ..['hotkey_receiver'] = '46' * 43;
+    members[1] = {...members[1], 'review': secondReview};
+    expect(
+      () => NativeSigningRoundReview.fromNative({
+        ...source,
+        'content': {...content, 'members': members},
+      }, expectedBinding: sharedSpendFixtureHandle),
+      throwsFormatException,
+    );
+
+    final branchMembers =
+        (content['members'] as List)
+            .map((value) => Map<String, dynamic>.from(value as Map))
+            .toList();
+    final secondBranchReview = Map<String, dynamic>.from(
+      branchMembers[1]['review'] as Map,
+    )..['consensus_branch_id'] = 0xc8e71056;
+    branchMembers[1] = {...branchMembers[1], 'review': secondBranchReview};
+    expect(
+      () => NativeSigningRoundReview.fromNative({
+        ...source,
+        'content': {...content, 'members': branchMembers},
+      }, expectedBinding: sharedSpendFixtureHandle),
+      throwsFormatException,
+    );
+  });
+
+  test('voting review rejects unknown fields and malformed quantization', () {
+    final service = RecordingSharedSpendService();
+    final source = service.votingRoundReview(_id, memberCount: 1);
+    final content = Map<String, dynamic>.from(source['content'] as Map);
+    final envelope = Map<String, dynamic>.from(
+      (content['members'] as List).single as Map,
+    );
+    final member = Map<String, dynamic>.from(envelope['review'] as Map);
+
+    expect(
+      () => NativeSigningRoundReview.fromNative({
+        ...source,
+        'content': {...content, 'opening': '00'},
+      }, expectedBinding: sharedSpendFixtureHandle),
+      throwsFormatException,
+    );
+    expect(
+      () => NativeSigningRoundReview.fromNative({
+        ...source,
+        'content': {
+          ...content,
+          'members': [
+            {
+              ...envelope,
+              'review': {...member, 'raw_amount_zat': 12500000},
+            },
+          ],
+        },
+      }, expectedBinding: sharedSpendFixtureHandle),
+      throwsFormatException,
+    );
+  });
+
+  test('voting review enforces round-name controls and address bytes', () {
+    final service = RecordingSharedSpendService();
+    final source = service.votingRoundReview(_id, memberCount: 1);
+    final content = Map<String, dynamic>.from(source['content'] as Map);
+
+    for (final rune in const [
+      0x00,
+      0x0a,
+      0x0b,
+      0x0c,
+      0x0d,
+      0x85,
+      0x61c,
+      0x200e,
+      0x200f,
+      0x2028,
+      0x2029,
+      0x202a,
+      0x202b,
+      0x202c,
+      0x202d,
+      0x202e,
+      0x2066,
+      0x2067,
+      0x2068,
+      0x2069,
+    ]) {
+      expect(
+        () => NativeSigningRoundReview.fromNative({
+          ...source,
+          'content': {
+            ...content,
+            'round_name': 'Round${String.fromCharCode(rune)}name',
+          },
+        }, expectedBinding: sharedSpendFixtureHandle),
+        throwsFormatException,
+        reason: 'U+${rune.toRadixString(16).padLeft(4, '0')}',
+      );
+    }
+
+    Map<String, dynamic> withAddress(String address) {
+      final members =
+          (content['members'] as List).map((value) {
+            final envelope = Map<String, dynamic>.from(value as Map);
+            return {
+              ...envelope,
+              'review': {
+                ...Map<String, dynamic>.from(envelope['review'] as Map),
+                'hotkey_address': address,
+              },
+            };
+          }).toList();
+      return {
+        ...source,
+        'content': {...content, 'hotkey_address': address, 'members': members},
+      };
+    }
+
+    final atLimit = NativeSigningRoundReview.fromNative(
+      withAddress('a' * 128),
+      expectedBinding: sharedSpendFixtureHandle,
+    );
+    expect(utf8.encode(atLimit.voting!.hotkeyAddress), hasLength(128));
+    expect(
+      () => NativeSigningRoundReview.fromNative(
+        withAddress('a' * 129),
+        expectedBinding: sharedSpendFixtureHandle,
+      ),
+      throwsFormatException,
+    );
   });
 
   test('decodes the canonical owned-transparent continuation review', () {
     expect(utf8.encode(_ownedTransparentReviewSource), hasLength(3122));
-    final review = _ownedTransparentReview();
+    final review = _paymentSchema2(_ownedTransparentReview());
 
     final parsed = NativeSigningRoundReview.fromNative(
       review,
@@ -108,4 +326,23 @@ void main() {
     expect(parsed.feeZat, 10000);
     expect(parsed.totalLeavingZat, 85000);
   });
+}
+
+Map<String, dynamic> _paymentSchema2(Map<String, dynamic> legacy) {
+  final source = Map<String, dynamic>.from(legacy);
+  final content = <String, dynamic>{
+    for (final key in const [
+      'fee_zat',
+      'total_leaving_zat',
+      'pools',
+      'verified_intermediates',
+      'members',
+    ])
+      key: source.remove(key),
+  };
+  source
+    ..['schema_version'] = 2
+    ..['purpose'] = 'payment'
+    ..['content'] = content;
+  return source;
 }

@@ -184,6 +184,19 @@ pub struct SigningRequest {
     pub request_digest: RequestDigest,
 }
 
+impl Drop for SigningRequest {
+    fn drop(&mut self) {
+        self.pczt.zeroize();
+        #[cfg(test)]
+        SIGNING_REQUEST_DROPS
+            .with(|count| count.set(count.get() + usize::from(self.pczt.is_empty())));
+    }
+}
+#[cfg(test)]
+std::thread_local! { static SIGNING_REQUEST_DROPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+#[cfg(test)]
+mod signing_request_cleanup_tests;
+
 impl SigningRequest {
     pub fn new(
         request_id: RequestId,
@@ -191,6 +204,7 @@ impl SigningRequest {
         account_commitment: AccountCommitment,
         pczt: Vec<u8>,
     ) -> Result<Self, Error> {
+        let mut pczt = Zeroizing::new(pczt);
         validate_pczt(&pczt)?;
         let request_digest =
             compute_request_digest(request_id, network, account_commitment, &pczt)?;
@@ -198,7 +212,7 @@ impl SigningRequest {
             request_id,
             network,
             account_commitment,
-            pczt,
+            pczt: std::mem::take(&mut *pczt),
             request_digest,
         })
     }
@@ -207,8 +221,9 @@ impl SigningRequest {
         &self.pczt
     }
 
-    pub fn into_pczt(self) -> Vec<u8> {
-        self.pczt
+    /// Transfers the private payload; its caller becomes responsible for cleanup.
+    pub fn into_pczt(mut self) -> Vec<u8> {
+        std::mem::take(&mut self.pczt)
     }
 }
 
@@ -226,8 +241,8 @@ fn validate_signing_request(value: &SigningRequest) -> Result<(), Error> {
     Ok(())
 }
 
-fn encode_signing_request_body(
-    encoder: &mut minicbor::Encoder<Vec<u8>>,
+fn encode_signing_request_body<W: minicbor::encode::Write>(
+    encoder: &mut minicbor::Encoder<W>,
     value: &SigningRequest,
 ) -> Result<(), Error> {
     encoder
@@ -258,9 +273,8 @@ fn decode_signing_request_body(
     let account = AccountCommitment(read_fixed::<32>(decoder)?);
     let pczt = decoder.bytes().map_err(|_| Error::CborDecode)?;
     validate_pczt(pczt)?;
-    let pczt = pczt.to_vec();
     let claimed = RequestDigest(read_fixed::<32>(decoder)?);
-    let request = SigningRequest::new(request_id, network, account, pczt)?;
+    let request = SigningRequest::new(request_id, network, account, pczt.to_vec())?;
     if request.request_digest != claimed {
         return Err(Error::RequestDigestMismatch);
     }
@@ -273,13 +287,14 @@ fn decode_signing_request_body(
 /// change shape without recursively routing its children through `Message`.
 pub(crate) fn encode_internal_signing_request(value: &SigningRequest) -> Result<Vec<u8>, Error> {
     validate_signing_request(value)?;
-    let mut encoder = minicbor::Encoder::new(Vec::new());
-    encode_signing_request_body(&mut encoder, value)?;
-    let bytes = encoder.into_writer();
+    // Seven fixed fields add at most 128 CBOR bytes to the bounded PCZT.
+    let capacity = value.pczt.len().checked_add(128).ok_or(Error::CborEncode)?;
+    let mut bytes = Zeroizing::new(Vec::with_capacity(capacity));
+    encode_signing_request_body(&mut minicbor::Encoder::new(&mut *bytes), value)?;
     if bytes.len() > MAX_ENVELOPE_BYTES {
         return Err(Error::EnvelopeTooLarge(bytes.len()));
     }
-    Ok(bytes)
+    Ok(std::mem::take(&mut *bytes))
 }
 
 /// Decodes only the canonical seven-field internal signing request.
@@ -303,7 +318,7 @@ pub(crate) fn decode_internal_signing_request(bytes: &[u8]) -> Result<SigningReq
     if decoder.position() != bytes.len() {
         return Err(Error::TrailingCbor);
     }
-    if encode_internal_signing_request(&request)?.as_slice() != bytes {
+    if Zeroizing::new(encode_internal_signing_request(&request)?).as_slice() != bytes {
         return Err(Error::NonCanonicalCbor);
     }
     Ok(request)
@@ -1295,7 +1310,9 @@ pub fn compute_request_digest(
     exact_pczt: &[u8],
 ) -> Result<RequestDigest, Error> {
     validate_pczt(exact_pczt)?;
-    let mut encoder = minicbor::Encoder::new(Vec::new());
+    let capacity = exact_pczt.len().checked_add(128).ok_or(Error::CborEncode)?;
+    let mut preimage = Zeroizing::new(Vec::with_capacity(capacity));
+    let mut encoder = minicbor::Encoder::new(&mut *preimage);
     encoder
         .array(5)
         .map_err(|_| Error::CborEncode)?
@@ -1309,10 +1326,7 @@ pub fn compute_request_digest(
         .map_err(|_| Error::CborEncode)?
         .bytes(exact_pczt)
         .map_err(|_| Error::CborEncode)?;
-    Ok(RequestDigest(domain_hash(
-        REQUEST_DOMAIN,
-        &encoder.into_writer(),
-    )))
+    Ok(RequestDigest(domain_hash(REQUEST_DOMAIN, &preimage)))
 }
 
 fn domain_hash(domain: &[u8], canonical_cbor: &[u8]) -> [u8; 32] {

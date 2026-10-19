@@ -14,11 +14,11 @@ use seal_protocol::{
     },
 };
 
+pub use crate::signing_member::{SigningMemberReview, SigningPurpose};
 use crate::{
-    spend_v2::{
-        OutputRoleV2, SpendError, SpendPolicyV2, SpendScopeV2, ValidatedSpendV2,
-        verify_spend_v2_response,
-    },
+    governance::prefix::{ComputedVotingPrefix, compute_voting_prefix},
+    signing_member::{MemberError, SigningMemberRef, ValidatedSigningMember},
+    spend_v2::{OutputRoleV2, SpendError, SpendPolicyV2},
     transparent_inputs::TransparentOutputClassification,
     transparent_operation::TransparentOperationContext,
     verified_graph::prefix::{ComputedNativePrefix, PrefixError, compute_prefix_round},
@@ -140,9 +140,32 @@ pub struct SigningRoundReview {
     verified_intermediates: Vec<SigningRoundVerifiedIntermediate>,
     fee_zat: u64,
     total_leaving_zat: u64,
+    voting: Option<SigningRoundVotingReview>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct SigningRoundVotingReview {
+    pub round_id: [u8; 32],
+    pub round_name: String,
+    pub snapshot_height: u32,
+    pub hotkey_address: String,
+    pub hotkey_receiver: [u8; 43],
+    pub raw_amount_zat: u64,
+    pub delegated_amount_zat: u64,
+    pub ballot_count: u64,
 }
 
 impl SigningRoundReview {
+    pub fn purpose(&self) -> SigningPurpose {
+        if self.voting.is_some() {
+            SigningPurpose::VotingDelegation
+        } else {
+            SigningPurpose::Payment
+        }
+    }
+    pub fn voting_delegation(&self) -> Option<&SigningRoundVotingReview> {
+        self.voting.as_ref()
+    }
     pub const fn binding(&self) -> SigningRoundReviewBinding {
         self.binding
     }
@@ -203,8 +226,40 @@ impl SigningRoundResponseProjection {
 }
 
 pub(crate) struct RoundPrefixState {
-    pub(crate) inner: ComputedNativePrefix,
+    pub(crate) inner: ComputedPurposePrefix,
     pub(crate) manifest: Arc<LogicalSigningManifest>,
+}
+
+pub(crate) enum ComputedPurposePrefix {
+    Payment(ComputedNativePrefix),
+    VotingDelegation(ComputedVotingPrefix),
+}
+impl ComputedPurposePrefix {
+    pub(crate) fn digest(&self) -> [u8; 32] {
+        match self {
+            Self::Payment(value) => value.digest(),
+            Self::VotingDelegation(value) => value.digest(),
+        }
+    }
+    #[cfg(feature = "native-vault")]
+    pub(crate) fn canonical_cbor(&self) -> &[u8] {
+        match self {
+            Self::Payment(value) => value.canonical_cbor(),
+            Self::VotingDelegation(value) => value.canonical_cbor(),
+        }
+    }
+    pub(crate) fn accepted_round_index(&self) -> u32 {
+        match self {
+            Self::Payment(value) => value.accepted_round_index(),
+            Self::VotingDelegation(value) => value.accepted_round_index(),
+        }
+    }
+    pub(crate) fn next_ordinal(&self) -> u32 {
+        match self {
+            Self::Payment(value) => value.next_ordinal(),
+            Self::VotingDelegation(value) => value.next_ordinal(),
+        }
+    }
 }
 
 /// Process-local verified continuation state. It cannot be decoded, imported,
@@ -221,8 +276,8 @@ impl CustodyFreeVerifiedPrefix {
 
 pub(crate) struct PreparedRoundState {
     pub(crate) request: SigningRoundRequest,
-    pub(crate) members: Vec<ValidatedSpendV2>,
-    pub(crate) candidate: ComputedNativePrefix,
+    pub(crate) members: Vec<ValidatedSigningMember>,
+    pub(crate) candidate: ComputedPurposePrefix,
     pub(crate) prior: Option<Arc<RoundPrefixState>>,
     pub(crate) review: SigningRoundReview,
     #[cfg(feature = "native-vault")]
@@ -244,9 +299,7 @@ impl PreparedCustodyFreeRound {
     pub fn final_round(&self) -> bool {
         self.state.final_round()
     }
-    pub fn member_reviews(
-        &self,
-    ) -> impl ExactSizeIterator<Item = (u32, &crate::spend_v2::SpendReviewV2)> {
+    pub fn member_reviews(&self) -> impl ExactSizeIterator<Item = (u32, SigningMemberReview<'_>)> {
         self.state.member_reviews()
     }
     /// Returns the already-validated member review hashes in canonical member
@@ -383,20 +436,13 @@ pub(crate) fn prepare_round(
         .map_err(|_| SigningRoundPrepareError::ResourceLimit)?;
     for child in request.children() {
         members.push(
-            context
-                .validate_member(policy, child.request(), SpendScopeV2::Single)
-                .map_err(map_spend_prepare_error)?,
+            ValidatedSigningMember::validate(context, policy, child.request())
+                .map_err(map_member_prepare_error)?,
         );
     }
     let fact_count = members
         .iter()
-        .try_fold(0usize, |sum, member| {
-            let facts = member.verified_facts();
-            sum.checked_add(facts.shielded_inputs().len())
-                .and_then(|v| v.checked_add(facts.shielded_outputs().len()))
-                .and_then(|v| v.checked_add(facts.transparent_inputs().len()))
-                .and_then(|v| v.checked_add(facts.transparent_outputs().len()))
-        })
+        .try_fold(0usize, |sum, member| sum.checked_add(member.fact_count()?))
         .ok_or(SigningRoundPrepareError::Arithmetic)?;
     let signature_count = members
         .iter()
@@ -417,21 +463,16 @@ pub(crate) fn prepare_round(
     refs.try_reserve_exact(members.len())
         .map_err(|_| SigningRoundPrepareError::ResourceLimit)?;
     for (child, validated) in request.children().iter().zip(&members) {
-        refs.push(OrderedValidatedMember {
-            global_ordinal: child.global_ordinal(),
-            validated,
-        });
+        refs.push((child.global_ordinal(), SigningMemberRef::from(validated)));
     }
-    let candidate = compute_prefix_round(
+    let (candidate, review) = compute_candidate_review(
+        &request,
         manifest,
         round,
         prior.as_deref().map(|prefix| &prefix.inner),
         &refs,
-        limits.max_prefix_bytes,
-    )
-    .map_err(map_prefix_prepare_error)?;
-    enforce_future_parent_ownership(manifest, round, candidate.graph())?;
-    let review = aggregate_review(&request, manifest, round, &candidate, &refs, &limits)?;
+        &limits,
+    )?;
     Ok(PreparedRoundState {
         request,
         members,
@@ -459,7 +500,7 @@ impl PreparedRoundState {
 
     pub(crate) fn member_reviews(
         &self,
-    ) -> impl ExactSizeIterator<Item = (u32, &crate::spend_v2::SpendReviewV2)> {
+    ) -> impl ExactSizeIterator<Item = (u32, SigningMemberReview<'_>)> {
         self.members
             .iter()
             .zip(self.request.children())
@@ -543,18 +584,11 @@ impl PreparedRoundState {
             return Err(SigningRoundVerificationError::Coordinates);
         }
         for (item, member) in response.children().iter().zip(&self.members) {
-            verify_spend_v2_response(member, item.response()).map_err(|error| match error {
-                SpendError::ResourceBytes(_)
-                | SpendError::ResourceCollections
-                | SpendError::OnlineProvenResourceBytes
-                | SpendError::ResourceActions
-                | SpendError::ResourceSignatures
-                | SpendError::ResourceReviewItems
-                | SpendError::ResourceReviewBytes
-                | SpendError::Overflow => SigningRoundVerificationError::ResourceLimit,
-                SpendError::ReviewBinding | SpendError::MissingSignature { .. } => {
-                    SigningRoundVerificationError::Coordinates
-                }
+            member.verify_response(item.response()).map_err(|error| match error {
+                MemberError::Spend(SpendError::ReviewBinding | SpendError::MissingSignature { .. })
+                | MemberError::Voting(crate::governance::GovernanceValidationError::Request) => SigningRoundVerificationError::Coordinates,
+                MemberError::Spend(SpendError::Overflow) => SigningRoundVerificationError::ResourceLimit,
+                error if error.is_resource() => SigningRoundVerificationError::ResourceLimit,
                 _ => SigningRoundVerificationError::Signature,
             })?;
         }
@@ -579,25 +613,12 @@ impl PreparedRoundState {
 }
 
 pub(crate) fn member_resource_bytes(
-    members: &[ValidatedSpendV2],
+    members: &[ValidatedSigningMember],
 ) -> Result<usize, SigningRoundPrepareError> {
     members
         .iter()
         .try_fold(0usize, |total, member| {
-            let scripts = member
-                .verified_facts()
-                .transparent_outputs()
-                .iter()
-                .try_fold(0usize, |scripts, output| {
-                    scripts.checked_add(output.script_pubkey.len())
-                })?;
-            total
-                .checked_add(member.review().resource_usage.review_cbor_bytes as usize)
-                .and_then(|value| value.checked_add(scripts))
-                .and_then(|value| value.checked_add(164))
-                .and_then(|value| {
-                    value.checked_add(member.required_signatures().len().checked_mul(5)?)
-                })
+            total.checked_add(member.resource_bytes()?)
         })
         .ok_or(SigningRoundPrepareError::Arithmetic)
 }
@@ -626,8 +647,8 @@ pub(crate) fn spend_error_is_resource(error: &SpendError) -> bool {
     )
 }
 
-pub(crate) fn map_spend_prepare_error(error: SpendError) -> SigningRoundPrepareError {
-    if spend_error_is_resource(&error) {
+pub(crate) fn map_member_prepare_error(error: MemberError) -> SigningRoundPrepareError {
+    if error.is_resource() {
         SigningRoundPrepareError::ResourceLimit
     } else {
         SigningRoundPrepareError::Validation
@@ -695,6 +716,107 @@ pub(crate) fn enforce_future_parent_ownership(
         return Ok(());
     }
     reject_unproven_future_transparent_parents(manifest, round, facts)
+}
+
+/// The same current-round owner computes a prefix and review for one closed
+/// purpose. Nominal governance values never enter the payment graph.
+pub(crate) fn compute_candidate_review(
+    request: &SigningRoundRequest,
+    manifest: &LogicalSigningManifest,
+    round: &LogicalManifestRound,
+    prior: Option<&ComputedPurposePrefix>,
+    members: &[(u32, SigningMemberRef<'_>)],
+    limits: &SigningRoundLimits,
+) -> Result<(ComputedPurposePrefix, SigningRoundReview), SigningRoundPrepareError> {
+    use sha2::{Digest, Sha256};
+    let first = members.first().ok_or(SigningRoundPrepareError::Binding)?;
+    match first.1 {
+        SigningMemberRef::Payment(_) => {
+            let prior = match prior {
+                None => None,
+                Some(ComputedPurposePrefix::Payment(value)) => Some(value),
+                Some(_) => return Err(SigningRoundPrepareError::Binding),
+            };
+            let mut refs = Vec::new();
+            refs.try_reserve_exact(members.len())
+                .map_err(|_| SigningRoundPrepareError::ResourceLimit)?;
+            for (ordinal, member) in members {
+                let SigningMemberRef::Payment(validated) = member else {
+                    return Err(SigningRoundPrepareError::Binding);
+                };
+                refs.push(OrderedValidatedMember {
+                    global_ordinal: *ordinal,
+                    validated,
+                });
+            }
+            let candidate =
+                compute_prefix_round(manifest, round, prior, &refs, limits.max_prefix_bytes)
+                    .map_err(map_prefix_prepare_error)?;
+            enforce_future_parent_ownership(manifest, round, candidate.graph())?;
+            let review = aggregate_review(request, manifest, round, &candidate, &refs, limits)?;
+            Ok((ComputedPurposePrefix::Payment(candidate), review))
+        }
+        SigningMemberRef::VotingDelegation(_) => {
+            let prior = match prior {
+                None => None,
+                Some(ComputedPurposePrefix::VotingDelegation(value)) => Some(value),
+                Some(_) => return Err(SigningRoundPrepareError::Binding),
+            };
+            let mut refs = Vec::new();
+            refs.try_reserve_exact(members.len())
+                .map_err(|_| SigningRoundPrepareError::ResourceLimit)?;
+            for (ordinal, member) in members {
+                let SigningMemberRef::VotingDelegation(validated) = member else {
+                    return Err(SigningRoundPrepareError::Binding);
+                };
+                refs.push((*ordinal, *validated));
+            }
+            let candidate = compute_voting_prefix(manifest, round, prior, &refs, limits)?;
+            let mut raw_amount_zat = 0u64;
+            let mut delegated_amount_zat = 0u64;
+            let mut ballot_count = 0u64;
+            for (_, member) in &refs {
+                raw_amount_zat = raw_amount_zat
+                    .checked_add(member.review().raw_amount_zat)
+                    .filter(|v| *v <= crate::governance::MAX_MONEY)
+                    .ok_or(SigningRoundPrepareError::Arithmetic)?;
+                delegated_amount_zat = delegated_amount_zat
+                    .checked_add(member.review().delegated_amount_zat)
+                    .filter(|v| *v <= crate::governance::MAX_MONEY)
+                    .ok_or(SigningRoundPrepareError::Arithmetic)?;
+                ballot_count = ballot_count
+                    .checked_add(member.review().ballot_count)
+                    .ok_or(SigningRoundPrepareError::Arithmetic)?;
+            }
+            let mut hash = Sha256::new();
+            hash.update(b"zcash-offline-signer/native-voting-round-review/v1\0");
+            hash.update(request.operation_id().as_bytes());
+            hash.update(request.round_digest().as_bytes());
+            hash.update(candidate.digest());
+            hash.update(raw_amount_zat.to_be_bytes());
+            hash.update(delegated_amount_zat.to_be_bytes());
+            hash.update(ballot_count.to_be_bytes());
+            let first = refs[0].1.review();
+            let review = SigningRoundReview {
+                binding: SigningRoundReviewBinding(hash.finalize().into()),
+                pools: Vec::new(),
+                verified_intermediates: Vec::new(),
+                fee_zat: 0,
+                total_leaving_zat: 0,
+                voting: Some(SigningRoundVotingReview {
+                    round_id: first.round_id,
+                    round_name: first.round_name.clone(),
+                    snapshot_height: first.snapshot_height,
+                    hotkey_address: first.hotkey_address.clone(),
+                    hotkey_receiver: first.hotkey_receiver,
+                    raw_amount_zat,
+                    delegated_amount_zat,
+                    ballot_count,
+                }),
+            };
+            Ok((ComputedPurposePrefix::VotingDelegation(candidate), review))
+        }
+    }
 }
 
 #[cfg(all(test, feature = "native-vault"))]
@@ -924,6 +1046,7 @@ pub(crate) fn aggregate_review(
         verified_intermediates,
         fee_zat: fee,
         total_leaving_zat: total_leaving,
+        voting: None,
     })
 }
 

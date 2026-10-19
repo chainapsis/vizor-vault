@@ -184,6 +184,9 @@ final class RecordingSharedSpendService implements SharedSpendService {
 
   Map<String, dynamic> defaultRoundReview(String id) => _defaultRoundReview(id);
 
+  Map<String, dynamic> votingRoundReview(String id, {int memberCount = 2}) =>
+      _votingRoundReview(id, memberCount: memberCount);
+
   void emitProgress(
     String id, {
     int uniqueFragments = 1,
@@ -376,8 +379,9 @@ final class RecordingSharedSpendService implements SharedSpendService {
       });
     }
     return {
-      'schema_version': 1,
+      'schema_version': 2,
       'profile': 'signing_round_v1',
+      'purpose': 'payment',
       'operation_id': id,
       'manifest_digest': '34' * 32,
       'round_index': 0,
@@ -387,19 +391,91 @@ final class RecordingSharedSpendService implements SharedSpendService {
       'projected_prefix_digest': '56' * 32,
       'final_round': true,
       'review_binding': sharedSpendFixtureHandle,
-      'fee_zat': _review['fee_zat'],
-      'total_leaving_zat': _review['external_debit_zat'],
       'projected_response_geometry': {
         'canonical_bytes': 512,
         'fragment_count': 2,
         'max_qr_side': null,
         'qr_payload_bytes': null,
       },
-      'pools': pools,
-      'verified_intermediates': <Object>[],
-      'members': [
-        {'global_ordinal': 0, 'review': member},
-      ],
+      'content': {
+        'fee_zat': _review['fee_zat'],
+        'total_leaving_zat': _review['external_debit_zat'],
+        'pools': pools,
+        'verified_intermediates': <Object>[],
+        'members': [
+          {'global_ordinal': 0, 'review': member},
+        ],
+      },
+    };
+  }
+
+  Map<String, dynamic> _votingRoundReview(
+    String id, {
+    required int memberCount,
+  }) {
+    final roundId = '71' * 32;
+    final account = '23' * 32;
+    final receiver = '45' * 43;
+    final address = 'utest1${'q' * 80}';
+    final members = [
+      for (var index = 0; index < memberCount; index++)
+        {
+          'global_ordinal': index,
+          'review': {
+            'schema_version': 2,
+            'request_id': (index == 0 ? '81' : '82') * 32,
+            'request_digest': (index == 0 ? '83' : '84') * 32,
+            'review_hash': (index == 0 ? '85' : '86') * 32,
+            'network': 'testnet',
+            'account_commitment': account,
+            'consensus_branch_id': 0xc8e71055,
+            'round_id': roundId,
+            'round_name': 'Community grants round 9',
+            'snapshot_height': 3000000,
+            'raw_amount_zat': 13000000,
+            'delegated_amount_zat': 12500000,
+            'ballot_count': 1,
+            'hotkey_address': address,
+            'hotkey_receiver': receiver,
+            'effect_hash': (index == 0 ? '87' : '88') * 32,
+            'shielded_sighash': (index == 0 ? '89' : '8a') * 32,
+            'context_digest': (index == 0 ? '8b' : '8c') * 32,
+            'required_signatures': [
+              {'pool': 'ironwood', 'action_index': 0},
+            ],
+          },
+        },
+    ];
+    return {
+      'schema_version': 2,
+      'profile': 'signing_round_v1',
+      'purpose': 'voting_delegation',
+      'operation_id': id,
+      'manifest_digest': '34' * 32,
+      'round_index': 0,
+      'first_ordinal': 0,
+      'end_ordinal': memberCount,
+      'expected_prefix_digest': null,
+      'projected_prefix_digest': '56' * 32,
+      'final_round': true,
+      'review_binding': sharedSpendFixtureHandle,
+      'projected_response_geometry': {
+        'canonical_bytes': 512,
+        'fragment_count': 2,
+        'max_qr_side': null,
+        'qr_payload_bytes': null,
+      },
+      'content': {
+        'round_id': roundId,
+        'round_name': 'Community grants round 9',
+        'snapshot_height': 3000000,
+        'hotkey_address': address,
+        'hotkey_receiver': receiver,
+        'raw_amount_zat': 13000000 * memberCount,
+        'delegated_amount_zat': 12500000 * memberCount,
+        'ballot_count': memberCount,
+        'members': members,
+      },
     };
   }
 }

@@ -2,11 +2,12 @@ use orchard::primitives::redpallas::{Signature, SpendAuth, VerificationKey};
 use pczt::{Pczt, roles::updater::Updater};
 use seal_core::{
     AccountContext, RequestId, SigningRequest,
-    governance::{CONTEXT_KEY, validate_delegation},
+    governance::{
+        CONTEXT_KEY, GovernanceContext, PaddingOpening, RealNoteOpening, validate_delegation,
+    },
     spend_v2::{SpendError, SpendPolicyV2, SpendScopeV2, validate_spend_v2},
     transparent_operation::TransparentOperationContext,
 };
-use seal_protocol::Message;
 use serde_json::Value;
 
 #[path = "support/governance.rs"]
@@ -22,40 +23,9 @@ fn raw_pczt(value: Value) -> Vec<u8> {
         .serialize()
 }
 
-struct Fixture {
-    manifest: &'static str,
-    pairing: &'static [u8],
-    pczts: &'static [&'static [u8]],
-    signatures: &'static [&'static [u8]],
-}
-
-macro_rules! fixture {
-    ($name:literal, $($index:literal),+) => { Fixture {
-        manifest: include_str!(concat!("fixtures/governance-v3/", $name, ".json")),
-        pairing: include_bytes!(concat!("fixtures/governance-v3/", $name, ".pairing.cbor")),
-        pczts: &[$(include_bytes!(concat!("fixtures/governance-v3/", $name, "-", $index, ".pczt"))),+],
-        signatures: &[$(include_bytes!(concat!("fixtures/governance-v3/", $name, "-", $index, ".signature.bin"))),+],
-    } };
-}
-
-const FIXTURES: [Fixture; 8] = [
-    fixture!("mainnet-1", "0"),
-    fixture!("mainnet-5", "0"),
-    fixture!("mainnet-6", "0", "1"),
-    fixture!("mainnet-10", "0", "1"),
-    fixture!("testnet-1", "0"),
-    fixture!("testnet-5", "0"),
-    fixture!("testnet-6", "0", "1"),
-    fixture!("testnet-10", "0", "1"),
-];
-
-fn paired(fixture: &Fixture) -> TransparentOperationContext {
-    let Message::AccountPairingEnvelopeV1(pairing) = Message::decode(fixture.pairing).unwrap()
-    else {
-        panic!("pinned fixture must be a canonical account envelope");
-    };
-    TransparentOperationContext::from_pairing(&pairing).unwrap()
-}
+#[path = "support/governance_fixture.rs"]
+mod fixture_support;
+use fixture_support::{FIXTURES, decorate, paired};
 
 fn request(context: &TransparentOperationContext, pczt: Vec<u8>) -> SigningRequest {
     let account = &context.paired_account().base_account;
@@ -66,20 +36,6 @@ fn request(context: &TransparentOperationContext, pczt: Vec<u8>) -> SigningReque
         pczt,
     )
     .unwrap()
-}
-
-fn decorate(fixture: &Fixture, i: usize) -> Vec<u8> {
-    let manifest: Value = serde_json::from_str(fixture.manifest).unwrap();
-    let value = context(&manifest, &manifest["bundles"][i])
-        .encode()
-        .unwrap();
-    Updater::new(Pczt::parse(fixture.pczts[i]).unwrap())
-        .update_global_with(|mut global| {
-            global.set_proprietary(CONTEXT_KEY.into(), value);
-        })
-        .finish()
-        .serialize()
-        .unwrap()
 }
 
 #[test]

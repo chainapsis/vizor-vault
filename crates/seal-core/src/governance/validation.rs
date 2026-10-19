@@ -86,6 +86,12 @@ pub struct ValidatedVotingDelegation {
     review: GovernanceReview,
     review_hash: ReviewHash,
     bindings: GovernanceBindings,
+    #[cfg(feature = "native-vault")]
+    policy: SpendPolicyV2,
+    context_bytes: usize,
+    review_bytes: usize,
+    synthetic_commitment: [u8; 32],
+    synthetic_nullifier: [u8; 32],
 }
 
 impl ValidatedVotingDelegation {
@@ -121,6 +127,111 @@ impl ValidatedVotingDelegation {
             &self.review,
             crate::spend_v2::PROVISIONAL_MAX_REVIEW_CBOR_BYTES,
         )
+    }
+
+    pub(crate) fn verify_response(
+        &self,
+        response: &seal_protocol::SigningResponse,
+    ) -> Result<(), GovernanceValidationError> {
+        use pczt::roles::signer::SpendAuthSignature;
+        if response.request_id != self.request.request_id
+            || response.account_commitment != self.request.account_commitment
+            || response.request_digest != self.request.request_digest
+            || response.review_hash != self.review_hash
+            || response.signatures.len() != 1
+            || response.signatures[0].pool != seal_protocol::PoolId::Ironwood
+            || response.signatures[0].action_index != 0
+        {
+            return Err(GovernanceValidationError::Request);
+        }
+        let pczt =
+            Pczt::parse(self.request.pczt()).map_err(|_| GovernanceValidationError::Structure)?;
+        let mut signer = Signer::new(pczt).map_err(|_| GovernanceValidationError::Verification)?;
+        signer
+            .apply_orchard_spend_auth_signature(&SpendAuthSignature::from_parts(
+                orchard::ValuePool::Ironwood,
+                0,
+                response.signatures[0].signature,
+            ))
+            .map_err(|_| GovernanceValidationError::Verification)?;
+        Ok(())
+    }
+
+    #[cfg(feature = "native-vault")]
+    pub(crate) fn revalidate(
+        self,
+        context: &TransparentOperationContext,
+        seed: &[u8],
+    ) -> Result<Self, GovernanceValidationError> {
+        crate::derive_matching_spending_key(context.account_context(), seed)
+            .map_err(|_| GovernanceValidationError::Account)?;
+        let fingerprint = zip32::fingerprint::SeedFingerprint::from_seed(seed)
+            .ok_or(GovernanceValidationError::Account)?;
+        if &fingerprint.to_bytes()
+            != context
+                .paired_account()
+                .base_account
+                .seed_fingerprint
+                .as_bytes()
+        {
+            return Err(GovernanceValidationError::Account);
+        }
+        let fresh = validate_delegation(context, self.policy, &self.request)?;
+        if fresh.review != self.review
+            || fresh.review_hash != self.review_hash
+            || fresh.bindings != self.bindings
+            || fresh.synthetic_fact() != self.synthetic_fact()
+        {
+            return Err(GovernanceValidationError::Review);
+        }
+        Ok(fresh)
+    }
+
+    #[cfg(feature = "native-vault")]
+    pub(crate) fn sign_revalidated(
+        self,
+        context: &TransparentOperationContext,
+        seed: &[u8],
+    ) -> Result<crate::spend_v2::SignedSpendV2, GovernanceValidationError> {
+        #[cfg(test)]
+        crate::spend_v2::observe_bundle_sign();
+        let key = crate::derive_matching_spending_key(context.account_context(), seed)
+            .map_err(|_| GovernanceValidationError::Account)?;
+        let pczt =
+            Pczt::parse(self.request.pczt()).map_err(|_| GovernanceValidationError::Structure)?;
+        let signed = crate::spend_v2::sign_shielded_actions(
+            pczt,
+            &SIGNATURES,
+            &orchard::keys::SpendAuthorizingKey::from(&key),
+        )
+        .map_err(|_| GovernanceValidationError::Verification)?;
+        let signature = crate::spend_v2::shielded_action_signature(&signed, &SIGNATURES[0])
+            .map_err(|_| GovernanceValidationError::Verification)?;
+        Ok(crate::spend_v2::SignedSpendV2 {
+            request_id: self.request.request_id,
+            account_commitment: self.request.account_commitment,
+            request_digest: self.request.request_digest,
+            review_hash: self.review_hash,
+            required: SIGNATURES.to_vec(),
+            signatures: vec![signature],
+        })
+    }
+
+    #[cfg(all(test, feature = "native-vault"))]
+    pub(crate) fn invalidate_review_hash_for_test(&mut self) {
+        let mut hash = *self.review_hash.as_bytes();
+        hash[0] ^= 1;
+        self.review_hash = ReviewHash::new(hash);
+    }
+
+    pub(crate) fn context_bytes(&self) -> usize {
+        self.context_bytes
+    }
+    pub(crate) fn review_bytes(&self) -> usize {
+        self.review_bytes
+    }
+    pub(crate) fn synthetic_fact(&self) -> ([u8; 32], [u8; 32]) {
+        (self.synthetic_commitment, self.synthetic_nullifier)
     }
 }
 
@@ -170,6 +281,7 @@ pub fn validate_delegation(
     let witness =
         GovernanceContext::decode(value).map_err(|_| GovernanceValidationError::Context)?;
     let context_digest = Sha256::digest(value).into();
+    let context_bytes = value.len();
     let global = pczt.global();
     let wire = decode_global(global).map_err(|_| GovernanceValidationError::Structure)?;
     let branch = BranchId::for_height(
@@ -240,6 +352,7 @@ pub fn validate_delegation(
     }
     pczt.resolve_fields()
         .map_err(|_| GovernanceValidationError::Verification)?;
+    let mut synthetic_fact = None;
     let pczt = Verifier::new(pczt)
         .with_ironwood::<String, _>(|bundle| {
             if bundle.flag_byte() != 0b111 {
@@ -294,6 +407,24 @@ pub fn validate_delegation(
             spend
                 .verify_rk(Some(fvk))
                 .map_err(|_| custom("governance randomized key"))?;
+            let note = Option::<orchard::Note>::from(orchard::Note::from_parts(
+                spend
+                    .recipient()
+                    .ok_or_else(|| custom("governance input recipient"))?,
+                spend
+                    .value()
+                    .ok_or_else(|| custom("governance input value"))?,
+                spend.rho().ok_or_else(|| custom("governance input rho"))?,
+                spend
+                    .rseed()
+                    .ok_or_else(|| custom("governance input seed"))?,
+                NoteVersion::V3,
+            ))
+            .ok_or_else(|| custom("governance input note"))?;
+            synthetic_fact = Some((
+                orchard::note::ExtractedNoteCommitment::from(note.commitment()).to_bytes(),
+                spend.nullifier().to_bytes(),
+            ));
             Ok(())
         })
         .map_err(|_| GovernanceValidationError::Verification)?
@@ -310,7 +441,7 @@ pub fn validate_delegation(
         account_commitment: *request.account_commitment.as_bytes(),
         consensus_branch_id: branch.into(),
         round_id: witness.round_id,
-        round_name: witness.round_name,
+        round_name: witness.round_name.clone(),
         snapshot_height: witness.snapshot_height,
         raw_amount_zat: bindings.raw_value_zat,
         delegated_amount_zat: bindings.delegated_value_zat,
@@ -326,11 +457,19 @@ pub fn validate_delegation(
     hash.update(REVIEW_DOMAIN);
     hash.update(&encoded);
     let review_hash = ReviewHash::new(hash.finalize().into());
+    let (synthetic_commitment, synthetic_nullifier) =
+        synthetic_fact.ok_or(GovernanceValidationError::Verification)?;
     Ok(ValidatedVotingDelegation {
         request: request.clone(),
         review,
         review_hash,
         bindings,
+        #[cfg(feature = "native-vault")]
+        policy,
+        context_bytes,
+        review_bytes: encoded.len(),
+        synthetic_commitment,
+        synthetic_nullifier,
     })
 }
 

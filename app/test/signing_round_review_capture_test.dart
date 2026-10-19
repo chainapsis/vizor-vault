@@ -20,88 +20,102 @@ void main() {
   setUpAll(loadCaptureFonts);
 
   for (final viewport in captureViewports) {
-    for (final memberCount in [1, 2]) {
-      testWidgets(
-        'capture signing round $memberCount member at ${viewport.name}',
-        (tester) async {
-          late final RecordingSharedSpendService service;
-          service = RecordingSharedSpendService(
-            canonicalRound: true,
-            roundReviewBuilder: memberCount == 1
-                ? null
-                : (id) => _duplicateMember(service.defaultRoundReview(id)),
-          )..installChannel();
-          final controller = SharedRequestController(
-            service,
-            waitForHiddenFrame: () async {},
-            camera: _AllowedCamera(),
-          );
-          final boundaryKey = GlobalKey();
-          configureCaptureViewport(tester, viewport);
+    for (final scenario in const [
+      'payment-single',
+      'payment-batch',
+      'voting',
+    ]) {
+      testWidgets('capture signing round $scenario at ${viewport.name}', (
+        tester,
+      ) async {
+        late final RecordingSharedSpendService service;
+        service = RecordingSharedSpendService(
+          canonicalRound: true,
+          roundReviewBuilder: switch (scenario) {
+            'payment-single' => null,
+            'payment-batch' => (id) => _duplicateMember(
+              service.defaultRoundReview(id),
+            ),
+            'voting' => (id) => service.votingRoundReview(id),
+            _ => throw StateError('unknown capture scenario'),
+          },
+        )..installChannel();
+        final controller = SharedRequestController(
+          service,
+          waitForHiddenFrame: () async {},
+          camera: _AllowedCamera(),
+        );
+        final boundaryKey = GlobalKey();
+        configureCaptureViewport(tester, viewport);
 
-          await controller.start();
-          service.emitScanReady(controller.operationId!);
-          await tester.pump();
-          await tester.pump();
-          expect(controller.phase, RequestPhase.reviewing);
-          await tester.pumpWidget(
-            MaterialApp(
-              theme: buildAppTheme(Brightness.light),
-              darkTheme: buildAppTheme(Brightness.dark),
-              themeMode: ThemeMode.system,
-              home: RepaintBoundary(
-                key: boundaryKey,
-                child: SharedRequestScreen(
-                  controller: controller,
-                  accountName: AccountDisplayName.defaultAccount0,
-                  onExit: () async {},
-                ),
+        await controller.start();
+        service.emitScanReady(controller.operationId!);
+        await tester.pump();
+        await tester.pump();
+        expect(controller.phase, RequestPhase.reviewing);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            darkTheme: buildAppTheme(Brightness.dark),
+            themeMode: ThemeMode.system,
+            home: RepaintBoundary(
+              key: boundaryKey,
+              child: SharedRequestScreen(
+                controller: controller,
+                accountName: AccountDisplayName.defaultAccount0,
+                onExit: () async {},
               ),
             ),
-          );
-          await tester.pump();
+          ),
+        );
+        await tester.pump();
 
-          await captureDesignSurface(
-            tester,
-            boundaryKey: boundaryKey,
-            scenario: memberCount == 1
-                ? 'signing-round-single-ordinary'
-                : 'signing-round-two-member',
-            viewport: viewport,
-            primaryControls: const ['Slide to sign', 'Cancel request'],
-            evidence: {
-              'renderPath': 'SharedRequestScreen canonical round review',
-              'fixture': 'test/fixtures/spend_v2_review.json',
-              'memberCount': memberCount,
-              'nativeAuthenticationExecuted': false,
-              'physicalDeviceTested': false,
-              'capturePosition': 'initial viewport',
-            },
-          );
-          await tester.pumpWidget(const SizedBox.shrink());
-          await controller.close();
-          controller.dispose();
-          await service.dispose();
-        },
-      );
+        await captureDesignSurface(
+          tester,
+          boundaryKey: boundaryKey,
+          scenario: switch (scenario) {
+            'payment-single' => 'signing-round-single-ordinary',
+            'payment-batch' => 'signing-round-two-member',
+            _ => 'signing-round-voting-delegation',
+          },
+          viewport: viewport,
+          primaryControls: const ['Slide to sign', 'Cancel request'],
+          evidence: {
+            'renderPath': 'SharedRequestScreen canonical round review',
+            'fixture': 'test/fixtures/spend_v2_review.json',
+            'memberCount': scenario == 'payment-single' ? 1 : 2,
+            'purpose': scenario == 'voting' ? 'voting_delegation' : 'payment',
+            'nativeAuthenticationExecuted': false,
+            'physicalDeviceTested': false,
+            'capturePosition': 'initial viewport',
+          },
+        );
+        await tester.pumpWidget(const SizedBox.shrink());
+        await controller.close();
+        controller.dispose();
+        await service.dispose();
+      });
     }
   }
 }
 
 Map<String, dynamic> _duplicateMember(Map<String, dynamic> source) {
+  final content = Map<String, dynamic>.from(source['content'] as Map);
   final original = Map<String, dynamic>.from(
-    (source['members'] as List).single as Map,
+    (content['members'] as List).single as Map,
   );
   source
     ..['end_ordinal'] = 2
+    ..['content'] = content;
+  content
     ..['members'] = [
       {...original, 'global_ordinal': 0},
       {...original, 'global_ordinal': 1},
     ]
-    ..['fee_zat'] = (source['fee_zat'] as int) * 2
-    ..['total_leaving_zat'] = (source['total_leaving_zat'] as int) * 2
+    ..['fee_zat'] = (content['fee_zat'] as int) * 2
+    ..['total_leaving_zat'] = (content['total_leaving_zat'] as int) * 2
     ..['pools'] = [
-      for (final value in source['pools'] as List)
+      for (final value in content['pools'] as List)
         () {
           final pool = Map<String, dynamic>.from(value as Map);
           pool['input_zat'] = (pool['input_zat'] as int) * 2;

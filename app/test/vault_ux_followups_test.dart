@@ -54,9 +54,7 @@ Map<String, dynamic> _migrationReview() {
             'receiver' => 'receiver_hex',
             'memo' => 'memo_hex',
             final key => key,
-          }: nativeValue(
-            entry.value,
-          ),
+          }: nativeValue(entry.value),
       };
     }
     return value;
@@ -228,8 +226,8 @@ void main() {
       expect(app.inventory?.state, VaultState.locked);
       expect(app.canLaunchRetirement, isFalse);
       expect(find.text('Keep wallet'), findsNothing);
-      vault.onInventory = () =>
-          Future.error(const NativeFailure('vault_storage'));
+      vault.onInventory =
+          () => Future.error(const NativeFailure('vault_storage'));
       await app.checkRetirementAgain();
       await tester.pumpAndSettle();
       expect(app.retirementBusy, isFalse);
@@ -244,13 +242,15 @@ void main() {
       configureCaptureViewport(tester, viewport);
       final boundary = GlobalKey();
       final signer = SealController(CustodyObservationNative());
-      final vault = MemoryVaultService()
-        ..onInventory = () async => VaultInventory.fromNative({
-          'version': 1,
-          'state': 'inconsistent',
-          'recoveryEligible': false,
-          'inspectionCode': 'IOS-A04',
-        });
+      final vault =
+          MemoryVaultService()
+            ..onInventory =
+                () async => VaultInventory.fromNative({
+                  'version': 1,
+                  'state': 'inconsistent',
+                  'recoveryEligible': false,
+                  'inspectionCode': 'IOS-A04',
+                });
       final app = AppController(
         signer,
         passphraseService: PassphraseFake(),
@@ -321,6 +321,64 @@ void main() {
       await app.closeRecoveryGuide();
     });
   }
+
+  testWidgets('Home labels an unconfirmed voting response as a signature', (
+    tester,
+  ) async {
+    final signer = SealController(CustodyObservationNative());
+    late final RecordingSharedSpendService shared;
+    shared = RecordingSharedSpendService(
+      canonicalRound: true,
+      roundReviewBuilder: (id) => shared.votingRoundReview(id),
+    )..installChannel();
+    final app = AppController(
+      signer,
+      passphraseService: PassphraseFake(),
+      vaultService: MemoryVaultService(
+        state: VaultState.locked,
+        profile: 'android-strongbox',
+      ),
+      sharedSpendService: shared,
+      requestCameraService: _Camera(),
+      waitForHiddenFrame: () async {},
+      accountDisplayNameStore: _AccountNameStore(),
+    );
+    addTearDown(() async {
+      app.dispose();
+      signer.dispose();
+      await shared.dispose();
+    });
+
+    await app.refreshInventory();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ListenableBuilder(
+          listenable: app,
+          builder: (_, _) => ProductShell(controller: app),
+        ),
+      ),
+    );
+    await app.requests.start();
+    final id = shared.starts.single;
+    shared.emitScanReady(id, remainingMs: 120000);
+    await tester.pump();
+    expect(app.requests.phase, RequestPhase.reviewing);
+
+    await tester.runAsync(app.requests.approve);
+    await tester.runAsync(app.requests.hideResponse);
+    await tester.pumpAndSettle();
+
+    expect(app.requests.hasUnconfirmedResponse, isTrue);
+    expect(
+      find.text(SharedRequestController.unconfirmedVotingSignatureMessage),
+      findsOneWidget,
+    );
+    expect(
+      find.text(SharedRequestController.unconfirmedResponseMessage),
+      findsNothing,
+    );
+    await tester.runAsync(() => app.requests.close(terminal: true));
+  });
 
   testWidgets('channel inspection codes are collapsed support details', (
     tester,
@@ -486,9 +544,7 @@ void main() {
     });
     await app.refreshInventory();
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(body: SettingsScreen(controller: app)),
-      ),
+      MaterialApp(home: Scaffold(body: SettingsScreen(controller: app))),
     );
     await tester.pumpAndSettle();
     expect(app.hasLockedVault, isFalse);

@@ -5,6 +5,7 @@
 //! every sequence/map hint before the derived PCZT deserializer allocates.
 
 use std::cell::Cell;
+use zeroize::{Zeroize, Zeroizing};
 
 use serde::de::{
     self, Deserialize, DeserializeSeed, Deserializer, EnumAccess, MapAccess, SeqAccess,
@@ -601,6 +602,45 @@ struct LimitedMap<'limit, A> {
 /// Inspect reserved keys while the original map still contains every entry.
 /// Replaying each bounded scalar value to the upstream seed preserves its
 /// ordinary map semantics without letting duplicate keys disappear first.
+/// A scoped byte value inside the existing limited metadata visitor. Its
+/// partial deserialization and replay scratch are cleared on every exit.
+struct MetadataBytes(Zeroizing<Vec<u8>>);
+impl Drop for MetadataBytes {
+    fn drop(&mut self) {
+        self.0.zeroize();
+        #[cfg(test)]
+        METADATA_SCRATCH_DROPS
+            .with(|count| count.set(count.get() + usize::from(self.0.is_empty())));
+    }
+}
+#[cfg(test)]
+thread_local! { static METADATA_SCRATCH_DROPS: Cell<usize> = const { Cell::new(0) }; }
+impl<'de> Deserialize<'de> for MetadataBytes {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct BytesVisitor;
+        impl<'de> Visitor<'de> for BytesVisitor {
+            type Value = MetadataBytes;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("bounded metadata bytes")
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                // Limited already checks the declared size. A fixed reserve
+                // also prevents reallocations for an unknown-size sequence.
+                let mut bytes =
+                    MetadataBytes(Zeroizing::new(Vec::with_capacity(MAX_COLLECTION_ITEMS)));
+                while let Some(byte) = seq.next_element::<u8>()? {
+                    if bytes.0.len() >= MAX_COLLECTION_ITEMS {
+                        return Err(de::Error::custom("metadata byte limit"));
+                    }
+                    bytes.0.push(byte);
+                }
+                Ok(bytes)
+            }
+        }
+        deserializer.deserialize_seq(BytesVisitor)
+    }
+}
+
 struct ProprietaryMap<'limit, A> {
     inner: A,
     state: &'limit PreflightState,
@@ -645,18 +685,18 @@ impl<'de, A: MapAccess<'de>> MapAccess<'de> for ProprietaryMap<'_, A> {
         seed: V,
     ) -> Result<V::Value, Self::Error> {
         let value = self.inner.next_value_seed(LimitedSeed {
-            inner: std::marker::PhantomData::<Vec<u8>>,
+            inner: std::marker::PhantomData::<MetadataBytes>,
             sequence_limit: MAX_COLLECTION_ITEMS,
             proprietary_global: None,
             state: self.state,
         })?;
         if self.governance_value {
-            crate::governance::GovernanceContext::decode(&value)
+            crate::governance::GovernanceContext::decode(&value.0)
                 .map_err(|_| de::Error::custom("invalid governance context"))?;
             self.state.governance.set(true);
         }
         seed.deserialize(serde::de::value::SeqDeserializer::<_, A::Error>::new(
-            value.into_iter(),
+            value.0.iter().copied(),
         ))
     }
 
@@ -825,6 +865,39 @@ mod tests {
     };
     use std::collections::BTreeMap;
     use zcash_protocol::consensus::BranchId;
+
+    #[test]
+    fn metadata_scratch_clears_after_success_and_partial_byte_deserialization() {
+        let encoded = postcard::to_allocvec(&vec![0x53u8; 64]).unwrap();
+        METADATA_SCRATCH_DROPS.with(|count| count.set(0));
+        for end in 1..encoded.len() {
+            let state = PreflightState::default();
+            let mut decoder = postcard::Deserializer::from_bytes(&encoded[..end]);
+            let result = LimitedSeed {
+                inner: std::marker::PhantomData::<MetadataBytes>,
+                sequence_limit: MAX_COLLECTION_ITEMS,
+                proprietary_global: None,
+                state: &state,
+            }
+            .deserialize(&mut decoder);
+            assert!(result.is_err());
+        }
+        let failed = METADATA_SCRATCH_DROPS.with(Cell::get);
+        assert_eq!(failed, encoded.len() - 1);
+        let state = PreflightState::default();
+        let mut decoder = postcard::Deserializer::from_bytes(&encoded);
+        let value = LimitedSeed {
+            inner: std::marker::PhantomData::<MetadataBytes>,
+            sequence_limit: MAX_COLLECTION_ITEMS,
+            proprietary_global: None,
+            state: &state,
+        }
+        .deserialize(&mut decoder)
+        .unwrap();
+        assert_eq!(value.0.as_slice(), &[0x53; 64]);
+        drop(value);
+        assert_eq!(METADATA_SCRATCH_DROPS.with(Cell::get), failed + 1);
+    }
 
     #[allow(dead_code)]
     #[derive(Debug, serde::Deserialize, serde::Serialize)]

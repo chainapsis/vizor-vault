@@ -1102,8 +1102,13 @@ pub(crate) fn sign_revalidated_bundle_member(
     seed: &[u8],
 ) -> Result<SignedSpendV2, SpendError> {
     #[cfg(test)]
-    BUNDLE_SIGN_OBSERVER.with(|count| count.set(count.get() + 1));
+    observe_bundle_sign();
     sign_revalidated_spend(member.validated, seed)
+}
+
+#[cfg(all(test, feature = "native-vault"))]
+pub(crate) fn observe_bundle_sign() {
+    BUNDLE_SIGN_OBSERVER.with(|count| count.set(count.get() + 1));
 }
 
 #[cfg(all(test, feature = "native-vault"))]
@@ -1144,22 +1149,7 @@ fn sign_revalidated_spend(
         .map_err(|error| SpendError::TransparentInput(error.to_string()))?,
         None => Vec::new(),
     };
-    let mut signer = Signer::new(pczt).map_err(|e| SpendError::Signing(format!("{e:?}")))?;
-    for location in &validated.review.required_signatures {
-        match location.pool {
-            ReviewPoolV2::Orchard => signer
-                .sign_orchard(location.action_index as usize, &ask)
-                .map_err(|e| SpendError::Signing(format!("{e:?}")))?,
-            ReviewPoolV2::Ironwood => signer
-                .sign_ironwood(location.action_index as usize, &ask)
-                .map_err(|e| SpendError::Signing(format!("{e:?}")))?,
-            ReviewPoolV2::Transparent => {} // Signed and bound independently above.
-            ReviewPoolV2::Sapling => {
-                return Err(SpendError::UnsupportedInputPool);
-            }
-        }
-    }
-    let signed = signer.finish();
+    let signed = sign_shielded_actions(pczt, &validated.review.required_signatures, &ask)?;
     let signatures = validated
         .review
         .required_signatures
@@ -1179,24 +1169,7 @@ fn sign_revalidated_spend(
                     signature: signature.signature,
                 });
             }
-            let bundle = match location.pool {
-                ReviewPoolV2::Orchard => signed.orchard(),
-                ReviewPoolV2::Ironwood => signed.ironwood(),
-                _ => return Err(SpendError::UnsupportedInputPool),
-            };
-            let signature = bundle
-                .actions()
-                .get(location.action_index as usize)
-                .and_then(|action| *action.spend().spend_auth_sig())
-                .ok_or(SpendError::MissingSignature {
-                    pool: location.pool,
-                    action_index: location.action_index,
-                })?;
-            Ok(ActionSignature {
-                pool: location.pool.signature_pool().expect("shielded pool"),
-                action_index: location.action_index,
-                signature,
-            })
+            shielded_action_signature(&signed, location)
         })
         .collect::<Result<Vec<_>, SpendError>>()?;
 
@@ -1208,6 +1181,58 @@ fn sign_revalidated_spend(
         #[cfg(feature = "native-vault")]
         required: validated.review.required_signatures,
         signatures,
+    })
+}
+
+/// Shared signing primitive for already fully revalidated member purposes.
+/// Admission and fresh selected-account verification remain with the owner.
+pub(crate) fn sign_shielded_actions(
+    pczt: Pczt,
+    required: &[SignatureLocationV2],
+    ask: &SpendAuthorizingKey,
+) -> Result<Pczt, SpendError> {
+    let mut signer = Signer::new(pczt).map_err(|e| SpendError::Signing(format!("{e:?}")))?;
+    for location in required {
+        match location.pool {
+            ReviewPoolV2::Orchard => signer
+                .sign_orchard(location.action_index as usize, ask)
+                .map_err(|e| SpendError::Signing(format!("{e:?}")))?,
+            ReviewPoolV2::Ironwood => signer
+                .sign_ironwood(location.action_index as usize, ask)
+                .map_err(|e| SpendError::Signing(format!("{e:?}")))?,
+            ReviewPoolV2::Transparent => {} // Signed and bound independently above.
+            ReviewPoolV2::Sapling => {
+                return Err(SpendError::UnsupportedInputPool);
+            }
+        }
+    }
+    Ok(signer.finish())
+}
+
+pub(crate) fn shielded_action_signature(
+    signed: &Pczt,
+    location: &SignatureLocationV2,
+) -> Result<ActionSignature, SpendError> {
+    let bundle = match location.pool {
+        ReviewPoolV2::Orchard => signed.orchard(),
+        ReviewPoolV2::Ironwood => signed.ironwood(),
+        _ => return Err(SpendError::UnsupportedInputPool),
+    };
+    let signature = bundle
+        .actions()
+        .get(location.action_index as usize)
+        .and_then(|action| *action.spend().spend_auth_sig())
+        .ok_or(SpendError::MissingSignature {
+            pool: location.pool,
+            action_index: location.action_index,
+        })?;
+    Ok(ActionSignature {
+        pool: location
+            .pool
+            .signature_pool()
+            .ok_or(SpendError::UnsupportedInputPool)?,
+        action_index: location.action_index,
+        signature,
     })
 }
 

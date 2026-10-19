@@ -120,7 +120,11 @@ fn verify_case(case_name: &str) -> CaseResult {
             review_facts["totalLeavingZat"].as_u64().unwrap()
         );
         let expected_members = review_facts["members"].as_array().unwrap();
-        for ((ordinal, member), expected) in prepared.member_reviews().zip(expected_members) {
+        for ((ordinal, member), expected) in prepared
+            .member_reviews()
+            .map(|(ordinal, review)| (ordinal, review.payment().expect("payment fixture")))
+            .zip(expected_members)
+        {
             assert_eq!(ordinal, expected["ordinal"].as_u64().unwrap() as u32);
             assert_eq!(
                 member.effect_hash,
@@ -290,7 +294,13 @@ fn captured_request_facts_are_descriptive_and_request_bound() {
             limits(&case),
         )
         .unwrap();
-        assert_eq!(prepared.member_reviews().len(), request_child_count(&case));
+        assert_eq!(
+            prepared
+                .member_reviews()
+                .map(|(ordinal, review)| (ordinal, review.payment().expect("payment fixture")))
+                .len(),
+            request_child_count(&case)
+        );
     }
 }
 
@@ -539,6 +549,7 @@ fn response_mutations_reach_the_intended_verification_layer() {
         SigningRoundResponse::decode(&read(transparent.join("rounds/001-response.cbor"))).unwrap();
     let transparent_fact = second
         .member_reviews()
+        .map(|(ordinal, review)| (ordinal, review.payment().expect("payment fixture")))
         .flat_map(|(_, review)| review.transparent_inputs.iter())
         .next()
         .unwrap();

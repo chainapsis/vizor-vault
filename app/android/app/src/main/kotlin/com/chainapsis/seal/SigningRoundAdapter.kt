@@ -227,8 +227,7 @@ internal class AndroidSigningRoundAdapter(
                                     val binding = ByteArray(32).also(r::get)
                                     val bound = minOf(deadline, started + positive(r.int))
                                     val root = decodeObject(reviewPacket.copyOfRange(72, reviewPacket.size))
-                                    if (root["schema_version"] != 1 || root["profile"] != "signing_round_v1" ||
-                                        root["review_binding"] != binding.hex()) fail(VaultFailureCode.NATIVE)
+                                    if (!validSigningRoundReview(root, binding.hex())) fail(VaultFailureCode.NATIVE)
                                     Triple(binding, bound, root)
                                 } finally { reviewPacket.fill(0) }
                                 val nativeId = facts.third["operation_id"] as? String ?: fail(VaultFailureCode.NATIVE)
@@ -585,4 +584,95 @@ internal class AndroidSigningRoundAdapter(
     }
     private fun randomId(): String = ByteArray(32).also(SecureRandom()::nextBytes).hex()
     private fun ByteArray.hex() = joinToString("") { "%02x".format(it) }
+}
+
+/** Closed public schema; private openings stay inside the Rust owner. */
+internal fun validSigningRoundReview(
+    root: Map<String, Any?>,
+    expectedBinding: String,
+    selectedNetwork: () -> String = { VaultNetwork.selected().label },
+): Boolean {
+    val money = 2_100_000_000_000_000L
+    fun uint(value: Any?, max: Long = money): Long? = when (value) {
+        is Int -> value.toLong().takeIf { it in 0..max }
+        is Long -> value.takeIf { it in 0..max }
+        else -> null
+    }
+    fun digest(value: Any?, bytes: Int = 32) = value is String && value.length == bytes * 2 && value.all { it in "0123456789abcdef" }
+    fun obj(value: Any?): Map<*, *>? = value as? Map<*, *>
+    fun objects(value: Any?, max: Int): List<Map<*, *>>? {
+        val list = value as? List<*> ?: return null
+        if (list.size > max || list.any { it !is Map<*, *> }) return null
+        return list.map { it as Map<*, *> }
+    }
+    val fields = setOf("schema_version", "profile", "purpose", "operation_id", "manifest_digest", "round_index", "first_ordinal", "end_ordinal",
+        "expected_prefix_digest", "projected_prefix_digest", "final_round", "review_binding", "projected_response_geometry", "content")
+    if (root.keys != fields || uint(root["schema_version"]) != 2L || root["profile"] != "signing_round_v1" || root["review_binding"] != expectedBinding ||
+        listOf("operation_id", "manifest_digest", "projected_prefix_digest", "review_binding").any { !digest(root[it]) } || root["final_round"] !is Boolean) return false
+    val round = uint(root["round_index"], 0xffff_ffffL) ?: return false
+    val first = uint(root["first_ordinal"], 0xffff_ffffL) ?: return false
+    val end = uint(root["end_ordinal"], 0xffff_ffffL) ?: return false
+    if (end - first !in 1..64 || if (round == 0L) root["expected_prefix_digest"] != null else !digest(root["expected_prefix_digest"])) return false
+    val geometry = obj(root["projected_response_geometry"]) ?: return false
+    if (geometry.keys != setOf("canonical_bytes", "fragment_count", "max_qr_side", "qr_payload_bytes") ||
+        uint(geometry["canonical_bytes"], 70 * 1024L) !in 1..70 * 1024L || uint(geometry["fragment_count"], 12) !in 1..12L ||
+        geometry["max_qr_side"] != null || geometry["qr_payload_bytes"] != null) return false
+    val content = obj(root["content"]) ?: return false
+    val members = objects(content["members"], 64) ?: return false
+    if (members.size.toLong() != end - first || members.withIndex().any { (i, member) ->
+        member.keys != setOf("global_ordinal", "review") || uint(member["global_ordinal"], 0xffff_ffffL) != first + i || obj(member["review"]) == null
+    }) return false
+    when (root["purpose"]) {
+        "payment" -> {
+            if (content.keys != setOf("fee_zat", "total_leaving_zat", "pools", "verified_intermediates", "members") || uint(content["fee_zat"]) == null || uint(content["total_leaving_zat"]) == null) return false
+            val pools = objects(content["pools"], 3) ?: return false
+            if (pools.isEmpty() || pools.any { pool -> pool.keys != setOf("pool", "input_zat", "owned_output_zat", "external_output_zat", "net_zat") ||
+                pool["pool"] !in setOf("transparent", "orchard", "ironwood") || listOf("input_zat", "owned_output_zat", "external_output_zat").any { uint(pool[it]) == null } || (pool["net_zat"] as? String)?.toLongOrNull() == null
+            }) return false
+            val intermediates = objects(content["verified_intermediates"], 64) ?: return false
+            return intermediates.all { it.keys == setOf("parent_ordinal", "pool", "action_index", "value_zat") &&
+                uint(it["parent_ordinal"], 0xffff_ffffL) != null && uint(it["action_index"], 0xffff_ffffL) != null && uint(it["value_zat"]) != null && it["pool"] in setOf("transparent", "orchard", "ironwood") }
+        }
+        "voting_delegation" -> {
+            if (content.keys != setOf("round_id", "round_name", "snapshot_height", "hotkey_address", "hotkey_receiver", "raw_amount_zat", "delegated_amount_zat", "ballot_count", "members") || !digest(content["round_id"]) || !digest(content["hotkey_receiver"], 43)) return false
+            val title = content["round_name"] as? String ?: return false
+            if (title.toByteArray(Charsets.UTF_8).size !in 1..384 || title.any { c ->
+                c in charArrayOf('\u0000', '\n', '\u000b', '\u000c', '\r', '\u0085', '\u061c', '\u200e', '\u200f', '\u2028', '\u2029') || c in '\u202a'..'\u202e' || c in '\u2066'..'\u2069'
+            }) return false
+            val snapshot = uint(content["snapshot_height"], 0xffff_ffffL) ?: return false
+            val address = content["hotkey_address"] as? String ?: return false
+            if (address.isEmpty() || address.toByteArray(Charsets.UTF_8).size > 128) return false
+            val raw = uint(content["raw_amount_zat"]) ?: return false
+            val delegated = uint(content["delegated_amount_zat"]) ?: return false
+            val ballots = uint(content["ballot_count"], 168_000_000) ?: return false
+            if (ballots == 0L || delegated != ballots * 12_500_000) return false
+            val memberFields = setOf("schema_version", "request_id", "request_digest", "review_hash", "network", "account_commitment", "consensus_branch_id", "round_id", "round_name", "snapshot_height", "raw_amount_zat", "delegated_amount_zat", "ballot_count", "hotkey_address", "hotkey_receiver", "effect_hash", "shielded_sighash", "context_digest", "required_signatures")
+            val network = selectedNetwork()
+            if (network !in setOf("mainnet", "testnet")) return false
+            var account: Any? = null
+            var branch: Long? = null
+            var rawSum = 0L; var delegatedSum = 0L; var ballotSum = 0L
+            for (envelope in members) {
+                val member = obj(envelope["review"]) ?: return false
+                if (member.keys != memberFields || uint(member["schema_version"]) != 2L || member["network"] != network ||
+                    listOf("request_id", "request_digest", "review_hash", "account_commitment", "round_id", "effect_hash", "shielded_sighash", "context_digest").any { !digest(member[it]) } ||
+                    member["round_id"] != content["round_id"] || member["round_name"] != title || uint(member["snapshot_height"], 0xffff_ffffL) != snapshot || member["hotkey_address"] != address || member["hotkey_receiver"] != content["hotkey_receiver"]) return false
+                val nextBranch = uint(member["consensus_branch_id"], 0xffff_ffffL) ?: return false
+                if (account != null && account != member["account_commitment"] || branch != null && branch != nextBranch) return false
+                account = member["account_commitment"]; branch = nextBranch
+                val memberRaw = uint(member["raw_amount_zat"]) ?: return false
+                val memberDelegated = uint(member["delegated_amount_zat"]) ?: return false
+                val memberBallots = uint(member["ballot_count"], 168_000_000) ?: return false
+                if (memberBallots == 0L || memberRaw / 12_500_000 != memberBallots || memberDelegated != memberBallots * 12_500_000) return false
+                val signatures = objects(member["required_signatures"], 1) ?: return false
+                if (signatures.size != 1 || signatures[0].keys != setOf("pool", "action_index") || signatures[0]["pool"] != "ironwood" || uint(signatures[0]["action_index"]) != 0L) return false
+                // At most 64 bounded amounts fit Long; require the monetary
+                // ceiling before every retained aggregate addition.
+                if (rawSum > money - memberRaw || delegatedSum > money - memberDelegated || ballotSum > 168_000_000 - memberBallots) return false
+                rawSum += memberRaw; delegatedSum += memberDelegated; ballotSum += memberBallots
+            }
+            return rawSum == raw && delegatedSum == delegated && ballotSum == ballots
+        }
+        else -> return false
+    }
 }

@@ -103,8 +103,8 @@ void main() {
     late final RecordingSharedSpendService service;
     service = RecordingSharedSpendService(
       canonicalRound: true,
-      roundReviewBuilder: (id) =>
-          _shieldingRound(service.defaultRoundReview(id)),
+      roundReviewBuilder:
+          (id) => _shieldingRound(service.defaultRoundReview(id)),
     )..installChannel();
     final controller = SharedRequestController(
       service,
@@ -127,6 +127,42 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await controller.close();
   });
+
+  test(
+    'canonical voting response keeps signature-specific ambiguity copy',
+    () async {
+      late final RecordingSharedSpendService service;
+      service = RecordingSharedSpendService(
+        canonicalRound: true,
+        roundReviewBuilder: (id) => service.votingRoundReview(id),
+      )..installChannel();
+      final controller = SharedRequestController(
+        service,
+        waitForHiddenFrame: () async {},
+        camera: _AllowedCamera(),
+      );
+      addTearDown(() async {
+        if (controller.hasOwner) await controller.close(terminal: true);
+        controller.dispose();
+        await service.dispose();
+      });
+
+      await controller.start();
+      final id = controller.operationId!;
+      service.emitScanReady(id);
+      await _flush();
+      expect(controller.phase, RequestPhase.reviewing);
+      await controller.approve();
+      expect(controller.phase, RequestPhase.responded);
+      await controller.hideResponse();
+      expect(controller.hasUnconfirmedResponse, isTrue);
+      expect(
+        controller.unconfirmedResponseMessageForCurrent,
+        SharedRequestController.unconfirmedVotingSignatureMessage,
+      );
+      await controller.close(terminal: true);
+    },
+  );
 
   test(
     'Done hides presentation and retains the logical id for next scan',
@@ -443,13 +479,15 @@ Widget _screen(SharedRequestController controller) => MaterialApp(
 );
 
 Map<String, dynamic> _shieldingRound(Map<String, dynamic> source) {
+  final content = Map<String, dynamic>.from(source['content'] as Map);
   final member = Map<String, dynamic>.from(
-    (source['members'] as List).single as Map,
+    (content['members'] as List).single as Map,
   );
   final review = Map<String, dynamic>.from(member['review'] as Map);
-  final inputs = (review['inputs'] as List)
-      .map((value) => Map<String, dynamic>.from(value as Map))
-      .toList();
+  final inputs =
+      (review['inputs'] as List)
+          .map((value) => Map<String, dynamic>.from(value as Map))
+          .toList();
   inputs.first['value_zat'] = 900000;
   review
     ..['inputs'] = inputs
@@ -501,17 +539,18 @@ Map<String, dynamic> _shieldingRound(Map<String, dynamic> source) {
           return count;
         }(),
     ];
-  final resources = Map<String, dynamic>.from(review['resource_usage'] as Map)
-    ..['total_actions'] = 3
-    ..['required_signatures'] = 2;
+  final resources =
+      Map<String, dynamic>.from(review['resource_usage'] as Map)
+        ..['total_actions'] = 3
+        ..['required_signatures'] = 2;
   review['resource_usage'] = resources;
   member['review'] = review;
-  source
+  content
     ..['fee_zat'] = 10000
     ..['total_leaving_zat'] = 10000
     ..['members'] = [member]
     ..['pools'] = [
-      for (final value in source['pools'] as List)
+      for (final value in content['pools'] as List)
         () {
           final pool = Map<String, dynamic>.from(value as Map);
           if (pool['pool'] == 'transparent') {
@@ -528,5 +567,6 @@ Map<String, dynamic> _shieldingRound(Map<String, dynamic> source) {
           return pool;
         }(),
     ];
+  source['content'] = content;
   return source;
 }

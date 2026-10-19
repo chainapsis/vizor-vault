@@ -131,9 +131,12 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
           ? frozen
           : null;
       final roundReview = roundReady?.review;
-      final singleRoundReview = roundReview?.members.length == 1
-          ? roundReview!.members.single.review.review
-          : null;
+      final votingRound = roundReview?.voting;
+      final singleRoundReview = switch (roundReview) {
+        final value? when value.isPayment && value.members.length == 1 =>
+          value.members.single.review.review,
+        _ => null,
+      };
       final review = ordinaryReady?.review.review;
       final linkedReview = linkedReady?.review;
       final operationReview = operationReady?.review;
@@ -158,20 +161,26 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
           operationReview?.presentationKind ==
               TransparentOperationPresentation.shielding ||
           roundShielding;
-      final batchRound = roundReview != null && roundReview.members.length > 1;
+      final batchRound =
+          roundReview?.isPayment == true && roundReview!.members.length > 1;
       final authorizing = controller.phase == RequestPhase.authorizing;
       final totalDebit =
-          roundReview?.totalLeavingZat ??
+          (roundReview?.isPayment == true
+              ? roundReview!.totalLeavingZat
+              : null) ??
           operationReview?.totalDebitZat ??
           linkedReview?.totalDebitZat ??
           review?.externalDebitZat;
       final totalFee =
-          roundReview?.feeZat ??
+          (roundReview?.isPayment == true ? roundReview!.feeZat : null) ??
           operationReview?.totalFeeZat ??
           linkedReview?.totalFeeZat ??
           review?.feeZat;
       final responseAmount =
-          roundReview?.externalOutgoingZat ??
+          votingRound?.delegatedAmountZat ??
+          (roundReview?.isPayment == true
+              ? roundReview!.externalOutgoingZat
+              : null) ??
           operationReview?.amountZat ??
           linkedReview?.recipientValueZat ??
           (review == null
@@ -202,7 +211,9 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
             showingResponse
                 ? 'Show to your wallet app'
                 : showingReview
-                ? shielding
+                ? votingRound != null
+                      ? 'Delegate voting power'
+                      : shielding
                       ? 'Review shielding'
                       : batchRound
                       ? 'Review transactions'
@@ -294,14 +305,20 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                       CrossAxisAlignment.stretch,
                                   children: [
                                     HazeFactRow(
-                                      label: 'Amount',
+                                      label: votingRound == null
+                                          ? 'Amount'
+                                          : 'Voting power',
                                       valueChild: HazeAmountText(
                                         responseAmount,
                                       ),
                                     ),
                                     HazeFactRow(
-                                      label: 'To',
-                                      value: operationReview != null
+                                      label: votingRound == null
+                                          ? 'To'
+                                          : 'Round',
+                                      value: votingRound != null
+                                          ? votingRound.roundName
+                                          : operationReview != null
                                           ? operationReview.recipient == null
                                                 ? '${widget.accountName.signingLabel} · Shielded balance'
                                                 : compactReviewAddress(
@@ -339,6 +356,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                 title: Text(
                                   linkedReview != null
                                       ? 'Signed TEX payment details'
+                                      : votingRound != null
+                                      ? 'Voting signature details'
                                       : operationReview != null
                                       ? shielding
                                             ? 'Signed shielding details'
@@ -376,8 +395,10 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                 ],
                               ),
                             ],
-                            const Text(
-                              'Hiding this QR does not erase a response already copied to your wallet app. Check your wallet app before signing this transaction again.',
+                            Text(
+                              votingRound != null
+                                  ? 'Hiding this QR does not erase a signature already copied to your wallet app. Check your wallet app before signing another request.'
+                                  : 'Hiding this QR does not erase a response already copied to your wallet app. Check your wallet app before signing this transaction again.',
                             ),
                           ] else if (showingReview) ...[
                             if (!authorizing) ...[
@@ -427,7 +448,9 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                               const LinearProgressIndicator(),
                               const SizedBox(height: 12),
                               Text(
-                                migrationOutput == null
+                                votingRound != null
+                                    ? 'Follow the system prompt to sign this voting delegation.'
+                                    : migrationOutput == null
                                     ? operationReview != null
                                           ? shielding
                                                 ? 'Follow the system prompt to shield these funds.'

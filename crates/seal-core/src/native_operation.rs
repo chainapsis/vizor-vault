@@ -35,11 +35,8 @@ use crate::{AuthorizedRequest, ValidatedRequest, sign_authorized};
 #[cfg(feature = "native-vault")]
 use crate::{
     native_vault::{VaultProcessViewingIdentity, VaultViewingIdentityBinding},
-    spend_v2::{
-        SpendError, SpendPolicyV2, revalidate_bundle_member, sign_revalidated_bundle_member,
-    },
-    verified_graph::prefix::{PrefixError, compute_prefix_round},
-    verified_graph::{GraphCheckError, OrderedValidatedMember},
+    signing_member::MemberError,
+    spend_v2::SpendPolicyV2,
 };
 
 #[derive(Clone, Copy)]
@@ -626,8 +623,8 @@ impl NativeSpendOperation {
 
 #[cfg(feature = "native-vault")]
 use crate::signing_round_verification::{
-    PreparedRoundState, RoundPrefixState, SigningRoundLimits, aggregate_review,
-    enforce_future_parent_ownership, pool_from_review, prepare_round, spend_error_is_resource,
+    PreparedRoundState, RoundPrefixState, SigningMemberReview, SigningRoundLimits,
+    compute_candidate_review, pool_from_review, prepare_round,
 };
 #[cfg(feature = "native-vault")]
 pub use crate::signing_round_verification::{
@@ -637,7 +634,7 @@ pub use crate::signing_round_verification::{
 };
 #[cfg(all(test, feature = "native-vault"))]
 use crate::signing_round_verification::{
-    map_prefix_prepare_error, map_spend_prepare_error, member_resource_bytes,
+    map_member_prepare_error, map_prefix_prepare_error, member_resource_bytes,
     reject_unproven_future_transparent_parents, skip_next_prepare_future_parent_guard_for_test,
 };
 
@@ -701,15 +698,12 @@ impl PreparedSigningRound {
     pub fn final_round(&self) -> bool {
         self.state.final_round()
     }
-    pub fn member_reviews(
-        &self,
-    ) -> impl ExactSizeIterator<Item = (u32, &crate::spend_v2::SpendReviewV2)> {
+    pub fn member_reviews(&self) -> impl ExactSizeIterator<Item = (u32, SigningMemberReview<'_>)> {
         self.state.member_reviews()
     }
     pub fn member_reviews_with_hashes(
         &self,
-    ) -> impl ExactSizeIterator<Item = (u32, &crate::spend_v2::SpendReviewV2, ReviewHash)> + '_
-    {
+    ) -> impl ExactSizeIterator<Item = (u32, SigningMemberReview<'_>, ReviewHash)> + '_ {
         self.state
             .members
             .iter()
@@ -738,7 +732,7 @@ impl PreparedSigningRound {
         encoded
             .try_reserve_exact(9)
             .map_err(|_| SigningRoundProjectionError::ResourceLimit)?;
-        encoded.extend_from_slice(b"SRVW\x01");
+        encoded.extend_from_slice(b"SRVW\x02");
         encoded.extend_from_slice(
             &u32::try_from(self.state.members.len())
                 .map_err(|_| SigningRoundProjectionError::ResourceLimit)?
@@ -752,7 +746,7 @@ impl PreparedSigningRound {
             );
             let next = encoded
                 .len()
-                .checked_add(8)
+                .checked_add(9)
                 .and_then(|value| value.checked_add(review.len()))
                 .ok_or(SigningRoundProjectionError::ResourceLimit)?;
             if next > self.state.limits.max_review_bytes {
@@ -760,12 +754,16 @@ impl PreparedSigningRound {
             }
             encoded
                 .try_reserve_exact(
-                    8usize
+                    9usize
                         .checked_add(review.len())
                         .ok_or(SigningRoundProjectionError::ResourceLimit)?,
                 )
                 .map_err(|_| SigningRoundProjectionError::ResourceLimit)?;
             encoded.extend_from_slice(&child.global_ordinal().to_be_bytes());
+            encoded.push(match member.purpose() {
+                crate::signing_round_verification::SigningPurpose::Payment => 0,
+                crate::signing_round_verification::SigningPurpose::VotingDelegation => 1,
+            });
             encoded.extend_from_slice(
                 &u32::try_from(review.len())
                     .map_err(|_| SigningRoundProjectionError::ResourceLimit)?
@@ -859,9 +857,13 @@ impl NativeSigningRoundOperation {
             .try_reserve_exact(members.len())
             .map_err(|_| SigningRoundFinishError::ResourceLimit)?;
         for member in members {
-            fresh.push(revalidate_bundle_member(member, seed).map_err(|error| {
-                map_spend_finish_error(error, SigningRoundFinishError::Revalidation)
-            })?);
+            fresh.push(
+                member
+                    .revalidate(fresh_identity.transparent_operation(), seed)
+                    .map_err(|error| {
+                        map_member_finish_error(error, SigningRoundFinishError::Revalidation)
+                    })?,
+            );
         }
         #[cfg(test)]
         if SIGNING_ROUND_FINISH_RESOURCE_FAULT.with(|fault| fault.replace(false)) {
@@ -871,10 +873,7 @@ impl NativeSigningRoundOperation {
         refs.try_reserve_exact(fresh.len())
             .map_err(|_| SigningRoundFinishError::ResourceLimit)?;
         for (child, member) in request.children().iter().zip(&fresh) {
-            refs.push(OrderedValidatedMember {
-                global_ordinal: child.global_ordinal(),
-                validated: member.validated(),
-            });
+            refs.push((child.global_ordinal(), member.as_ref()));
         }
         let (candidate, review) = {
             let manifest = match &prior {
@@ -890,18 +889,15 @@ impl NativeSigningRoundOperation {
                         .map_err(|_| SigningRoundFinishError::BindingMismatch)?,
                 )
                 .ok_or(SigningRoundFinishError::BindingMismatch)?;
-            let candidate = compute_prefix_round(
+            let (candidate, review) = compute_candidate_review(
+                &request,
                 manifest,
                 round,
                 prior.as_deref().map(|prefix| &prefix.inner),
                 &refs,
-                limits.max_prefix_bytes,
+                &limits,
             )
-            .map_err(map_prefix_finish_error)?;
-            enforce_future_parent_ownership(manifest, round, candidate.graph())
-                .map_err(map_aggregate_finish_error)?;
-            let review = aggregate_review(&request, manifest, round, &candidate, &refs, &limits)
-                .map_err(map_aggregate_finish_error)?;
+            .map_err(map_aggregate_finish_error)?;
             (candidate, review)
         };
         if candidate.canonical_cbor() != prepared_candidate.canonical_cbor()
@@ -916,9 +912,9 @@ impl NativeSigningRoundOperation {
         for (child, member) in request.children().iter().zip(&fresh) {
             let mut coordinates = Vec::new();
             coordinates
-                .try_reserve_exact(member.validated().required_signatures().len())
+                .try_reserve_exact(member.as_ref().required_signatures().len())
                 .map_err(|_| SigningRoundFinishError::ResourceLimit)?;
-            for location in member.validated().required_signatures() {
+            for location in member.as_ref().required_signatures() {
                 coordinates.push((
                     pool_from_review(location.pool)
                         .map_err(|_| SigningRoundFinishError::BindingMismatch)?,
@@ -932,8 +928,11 @@ impl NativeSigningRoundOperation {
             .try_reserve_exact(fresh.len())
             .map_err(|_| SigningRoundFinishError::ResourceLimit)?;
         for ((ordinal, expected), member) in expected.into_iter().zip(fresh) {
-            let signed = sign_revalidated_bundle_member(member, seed)
-                .map_err(|error| map_spend_finish_error(error, SigningRoundFinishError::Signing))?;
+            let signed = member
+                .sign(fresh_identity.transparent_operation(), seed)
+                .map_err(|error| {
+                    map_member_finish_error(error, SigningRoundFinishError::Signing)
+                })?;
             items.push(SigningRoundResponseItem::new(
                 ordinal,
                 SigningResponse {
@@ -1102,26 +1101,14 @@ pub(crate) fn prepare_signing_round_continuation(
 }
 
 #[cfg(feature = "native-vault")]
-fn map_spend_finish_error(
-    error: SpendError,
+fn map_member_finish_error(
+    error: MemberError,
     fallback: SigningRoundFinishError,
 ) -> SigningRoundFinishError {
-    if spend_error_is_resource(&error) {
+    if error.is_resource() {
         SigningRoundFinishError::ResourceLimit
     } else {
         fallback
-    }
-}
-
-#[cfg(feature = "native-vault")]
-fn map_prefix_finish_error(error: PrefixError) -> SigningRoundFinishError {
-    match error {
-        PrefixError::EncodingBound
-        | PrefixError::GrowthOverflow
-        | PrefixError::Graph(GraphCheckError::GrowthOverflow) => {
-            SigningRoundFinishError::ResourceLimit
-        }
-        _ => SigningRoundFinishError::BindingMismatch,
     }
 }
 
@@ -1140,6 +1127,10 @@ fn map_aggregate_finish_error(error: SigningRoundPrepareError) -> SigningRoundFi
 mod round_fixture_tests;
 
 #[cfg(test)]
+#[path = "native_operation/round_voting_tests.rs"]
+mod round_voting_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::independent_batch::{IndependentBatchPolicy, validate_independent_batch_request};
@@ -1147,9 +1138,10 @@ mod tests {
         MultipleRecipientPolicy, validate_multiple_recipient_signing_request,
     };
     use crate::native_vault::process_viewing_identity_from_raw_seed_for_test;
-    use crate::spend_v2::{SpendPolicyV2, SpendScopeV2, validate_spend_v2};
+    use crate::spend_v2::{SpendError, SpendPolicyV2, SpendScopeV2, validate_spend_v2};
     use crate::spend_v2::{bundle_sign_observer, reset_bundle_sign_observer};
     use crate::verified_graph::tests::load_fixture;
+    use crate::verified_graph::{GraphCheckError, prefix::PrefixError};
     use crate::{AccountContext, Policy, validate_signing_request};
     use seal_protocol::{
         Message, NetworkId, RequestId, SigningRequest,
@@ -1362,23 +1354,13 @@ mod tests {
             .state
             .members
             .iter()
-            .map(|member| {
-                (
-                    member.review().clone(),
-                    member.required_signatures().to_vec(),
-                )
-            })
+            .map(|member| (member.review(), member.required_signatures().to_vec()))
             .collect::<Vec<_>>();
         let pure_members = pure
             .state
             .members
             .iter()
-            .map(|member| {
-                (
-                    member.review().clone(),
-                    member.required_signatures().to_vec(),
-                )
-            })
+            .map(|member| (member.review(), member.required_signatures().to_vec()))
             .collect::<Vec<_>>();
         assert_eq!(native_members, pure_members);
     }
@@ -1707,7 +1689,13 @@ mod tests {
                 round_limits(),
             )
             .unwrap();
-        assert_eq!(prepared.member_reviews().len(), 1);
+        assert_eq!(
+            prepared
+                .member_reviews()
+                .map(|(ordinal, review)| (ordinal, review.payment().expect("payment fixture")))
+                .len(),
+            1
+        );
         assert_eq!(prepared.review().pools().len(), 3);
         let observed = prepared.review().binding();
         let operation = prepared.approve(observed).unwrap();
@@ -1743,23 +1731,23 @@ mod tests {
         ];
         for error in resource_errors {
             assert_eq!(
-                map_spend_prepare_error(error),
+                map_member_prepare_error(MemberError::Spend(error)),
                 SigningRoundPrepareError::ResourceLimit
             );
         }
         assert_eq!(
-            map_spend_finish_error(
-                SpendError::ResourceReviewBytes,
+            map_member_finish_error(
+                MemberError::Spend(SpendError::ResourceReviewBytes),
                 SigningRoundFinishError::Revalidation,
             ),
             SigningRoundFinishError::ResourceLimit
         );
         assert_eq!(
-            map_prefix_finish_error(PrefixError::EncodingBound),
+            map_aggregate_finish_error(map_prefix_prepare_error(PrefixError::EncodingBound)),
             SigningRoundFinishError::ResourceLimit
         );
         assert_eq!(
-            map_prefix_finish_error(PrefixError::GrowthOverflow),
+            map_aggregate_finish_error(map_prefix_prepare_error(PrefixError::GrowthOverflow)),
             SigningRoundFinishError::ResourceLimit
         );
         assert_eq!(
@@ -1767,7 +1755,9 @@ mod tests {
             SigningRoundPrepareError::ResourceLimit
         );
         assert_eq!(
-            map_prefix_finish_error(PrefixError::Graph(GraphCheckError::GrowthOverflow)),
+            map_aggregate_finish_error(map_prefix_prepare_error(PrefixError::Graph(
+                GraphCheckError::GrowthOverflow
+            ))),
             SigningRoundFinishError::ResourceLimit
         );
         assert_eq!(
@@ -1775,8 +1765,8 @@ mod tests {
             SigningRoundFinishError::ResourceLimit
         );
         assert_eq!(
-            map_spend_finish_error(
-                SpendError::SeedMismatch,
+            map_member_finish_error(
+                MemberError::Spend(SpendError::SeedMismatch),
                 SigningRoundFinishError::Revalidation,
             ),
             SigningRoundFinishError::Revalidation
@@ -1874,6 +1864,7 @@ mod tests {
             assert_eq!(
                 prepared
                     .member_reviews()
+                    .map(|(ordinal, review)| (ordinal, review.payment().expect("payment fixture")))
                     .map(|(ordinal, _)| ordinal)
                     .collect::<Vec<_>>(),
                 (partitions[round_index].0..partitions[round_index].1).collect::<Vec<_>>()
@@ -2194,6 +2185,9 @@ mod tests {
             .unwrap();
         let members = prepared.state.members.len();
         let facts = prepared.state.members.iter().fold(0usize, |sum, member| {
+            let crate::signing_member::ValidatedSigningMember::Payment(member) = member else {
+                panic!("payment fixture");
+            };
             let verified = member.verified_facts();
             sum + verified.shielded_inputs().len()
                 + verified.shielded_outputs().len()
@@ -2213,7 +2207,14 @@ mod tests {
             .iter()
             .try_fold(prefix_bytes, |total, member| {
                 total
-                    .checked_add(member.review().resource_usage.review_cbor_bytes as usize)
+                    .checked_add(
+                        member
+                            .review()
+                            .payment()
+                            .expect("payment fixture")
+                            .resource_usage
+                            .review_cbor_bytes as usize,
+                    )
                     .and_then(|value| value.checked_add(164))
                     .and_then(|value| {
                         value.checked_add(member.required_signatures().len().checked_mul(5)?)

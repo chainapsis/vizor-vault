@@ -1,0 +1,72 @@
+package com.chainapsis.seal
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class SigningRoundReviewProjectionTest {
+    private fun projection(): MutableMap<String, Any?> {
+        val digest = "12".repeat(32)
+        fun member(index: Int) = mapOf(
+            "global_ordinal" to index,
+            "review" to mapOf(
+                "schema_version" to 2, "request_id" to digest, "request_digest" to digest, "review_hash" to digest,
+                "network" to "testnet", "account_commitment" to digest, "consensus_branch_id" to 1L,
+                "round_id" to digest, "round_name" to "Public synthetic round", "snapshot_height" to 3_500_000,
+                "raw_amount_zat" to 19_000_000, "delegated_amount_zat" to 12_500_000, "ballot_count" to 1,
+                "hotkey_address" to "utest1publicsynthetic", "hotkey_receiver" to "13".repeat(43),
+                "effect_hash" to digest, "shielded_sighash" to digest, "context_digest" to digest,
+                "required_signatures" to listOf(mapOf("pool" to "ironwood", "action_index" to 0)),
+            ),
+        )
+        return mutableMapOf(
+            "schema_version" to 2, "profile" to "signing_round_v1", "purpose" to "voting_delegation",
+            "operation_id" to digest, "manifest_digest" to digest, "round_index" to 0, "first_ordinal" to 0, "end_ordinal" to 2,
+            "expected_prefix_digest" to null, "projected_prefix_digest" to digest, "final_round" to true, "review_binding" to digest,
+            "projected_response_geometry" to mapOf("canonical_bytes" to 500, "fragment_count" to 2, "max_qr_side" to null, "qr_payload_bytes" to null),
+            "content" to mapOf("round_id" to digest, "round_name" to "Public synthetic round", "snapshot_height" to 3_500_000,
+                "hotkey_address" to "utest1publicsynthetic", "hotkey_receiver" to "13".repeat(43),
+                "raw_amount_zat" to 38_000_000, "delegated_amount_zat" to 25_000_000, "ballot_count" to 2,
+                "members" to listOf(member(0), member(1))),
+        )
+    }
+    private fun valid(value: Map<String, Any?>) = validSigningRoundReview(value, "12".repeat(32)) { "testnet" }
+
+    @Test fun acceptsClosedVotingProjectionWithPerBundleRounding() {
+        assertTrue(valid(projection()))
+    }
+    @Test fun rejectsOldSchemaPurposeSubstitutionAndUnknownFields() {
+        for ((key, value) in listOf("schema_version" to 1, "purpose" to "payment", "extra" to 1, "round_index" to true)) {
+            assertFalse(key, valid(projection().also { it[key] = value }))
+        }
+    }
+    @Test fun rejectsAggregateRoundingOverflowAndPrivateContextFields() {
+        for ((key, value) in listOf("delegated_amount_zat" to 37_500_000, "ballot_count" to Long.MAX_VALUE,
+            "real_notes" to emptyList<Any>(), "round_name" to "A\nB", "raw_amount_zat" to 38_000_000.0)) {
+            val root = projection()
+            @Suppress("UNCHECKED_CAST") val content = (root["content"] as Map<String, Any?>).toMutableMap()
+            content[key] = value; root["content"] = content
+            assertFalse(key, valid(root))
+        }
+    }
+    @Test fun rejectsForeignNetworkAndNonCanonicalCoordinates() {
+        val root = projection()
+        @Suppress("UNCHECKED_CAST") val content = (root["content"] as Map<String, Any?>).toMutableMap()
+        @Suppress("UNCHECKED_CAST") val members = (content["members"] as List<Map<String, Any?>>).toMutableList()
+        @Suppress("UNCHECKED_CAST") val review = (members[1]["review"] as Map<String, Any?>).toMutableMap()
+        review["network"] = "mainnet"
+        members[1] = mapOf("global_ordinal" to 1, "review" to review)
+        content["members"] = members; root["content"] = content
+        assertFalse(valid(root))
+        review["network"] = "testnet"; members[1] = mapOf("global_ordinal" to 0, "review" to review)
+        assertFalse(valid(root))
+    }
+    @Test fun boundsResponseEnvelopeAndExpectedPrefixByRound() {
+        fun geometry(bytes: Int) = mapOf("canonical_bytes" to bytes, "fragment_count" to 2, "max_qr_side" to null, "qr_payload_bytes" to null)
+        assertTrue(valid(projection().also { it["projected_response_geometry"] = geometry(70 * 1024) }))
+        assertFalse(valid(projection().also { it["projected_response_geometry"] = geometry(70 * 1024 + 1) }))
+        assertFalse(valid(projection().also { it["expected_prefix_digest"] = "12".repeat(32) }))
+        assertFalse(valid(projection().also { it["round_index"] = 1 }))
+        assertTrue(valid(projection().also { it["round_index"] = 1; it["expected_prefix_digest"] = "12".repeat(32) }))
+    }
+
+}

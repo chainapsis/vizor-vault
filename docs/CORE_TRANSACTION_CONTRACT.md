@@ -64,14 +64,21 @@ transaction, authenticates protected key access, signs once, and returns only
 the bound response by QR. Integrate at the signer transport boundary and reuse
 Vizor's existing producers and operation lifecycle.
 
-Core delivery includes ordinary payments with multiple owned inputs, true
-ZIP-317 MaxSpendable, self payments, zero or multiple change outputs, and
-Immediate Orchard-to-Ironwood migration. Private scheduled migration and its
-Orchard denomination split are deferred pending phone-to-phone QR measurements.
-Vizor has no standalone split entry in this MVP. Dependent whole-operation
-work remains test-only: no production kinds 12/13 or additional implementation
-is scheduled. Independent payment batches and linked TEX remain separate,
-lower-priority extensions.
+The baseline delivery includes ordinary payments with multiple owned inputs,
+true ZIP-317 MaxSpendable, self payments, zero or multiple change outputs, and
+Immediate Orchard-to-Ironwood migration. The current extended software target
+also includes Private migration preparation and transfer, linked TEX/plain
+transparent payments, and transparent refund re-shielding. These reuse Vizor's
+shared hardware-signing batch boundary as one ordered PCZT operation with
+verified dependencies. Vault verifies and signs each scanned round after one
+review and fresh authentication; Vizor owns scheduling, proof generation,
+submission, durable progress and recovery. Do not introduce a second post-mining
+signing workflow, standalone split entry, producer or message-kind family.
+
+The current 200-byte fragments and resource caps remain in force. Round planning
+must fit those limits without weakening whole-operation validation. The separate
+800-byte camera/transport/capacity proposal remains deferred. Extended software
+scope does not close physical QR or supported-device acceptance.
 
 The existing native MaxSpendable producer selects the amount and fee. Retain
 its actual proposal through Review and PCZT preparation. Never replace it with
@@ -205,13 +212,17 @@ primary-cycle configuration: 22 frames for 3 inputs and 104 for 17. These
 encoder counts are not a measured phone scanning rate or a supported-device
 limit. Current paired-companion lifecycle, physical QR exchange, custody,
 installation/update/recovery and final security/privacy acceptance remain
-separate gates. Private migration and its split remain deferred.
+separate gates. Those historical fixture counts do not establish acceptance
+for the extended ordered-batch and Private migration target.
 
-## Deferred Private migration and anchors
+## Ordered Private migration and anchors
 
-The following design is retained for deferred, test-only Private migration
-work. It does not enable production admission, define a required MVP split
-route or authorize additional implementation before transport measurements.
+Private migration uses Vizor's existing ordered preparation/transfer batch.
+Dependencies must be independently verified; no partial signature result is
+published. A later request proves prior-response receipt through its accepted
+prefix binding, without an ACK QR, extra confirmation page or extra action.
+These rules describe the current extended implementation target. Product
+admission requires its completed source, software and platform acceptance.
 
 Reuse the existing denomination planner, preparation DAG, schedules,
 reservations, part indices, stored signatures and migration run/outbox state.
@@ -297,10 +308,11 @@ wallet, automatic reset, or automatic signing retry.
 MVP acceptance requires real-producer round trips for ordinary multi-input,
 no-change Max, self payments, multiple change and Immediate migration. Each
 runs producer → PCZT → shared validator → native signer → original-PCZT
-verification → proofs/extraction → effect/txid check. Private migration and its
-denomination split require separate future acceptance after transport
-measurements; they do not block this MVP. Add
-mutation and interrupted-recovery cases at these boundaries, then paired-app
+verification → proofs/extraction → effect/txid check. The extended software
+target separately requires ordered Private migration and linked TEX/transparent
+round trips, dependency validation and durable interrupted recovery. Historical
+MVP acceptance does not establish that extension. Add mutation and interrupted
+recovery cases at these boundaries, then paired-app
 simulator and named-device evidence. Physical transaction confirmation,
 custody/privacy, backup/recovery and update/distribution remain separate
 requirements in [PRODUCT_ACCEPTANCE.md](PRODUCT_ACCEPTANCE.md).

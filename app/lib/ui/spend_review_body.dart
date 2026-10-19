@@ -21,6 +21,9 @@ class SigningRoundReviewBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (review.voting case final voting?) {
+      return _VotingRoundReviewBody(review: voting, accountName: accountName);
+    }
     if (review.members.length == 1) {
       return SpendReviewBody(
         review: review.members.single.review.review,
@@ -75,6 +78,85 @@ class SigningRoundReviewBody extends StatelessWidget {
       ],
     );
   }
+}
+
+class _VotingRoundReviewBody extends StatelessWidget {
+  const _VotingRoundReviewBody({
+    required this.review,
+    required this.accountName,
+  });
+
+  final NativeVotingRoundContent review;
+  final AccountDisplayName accountName;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      HazeSurface(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            HazeFactRow(
+              label: 'Voting power',
+              valueChild: HazeAmountText(review.delegatedAmountZat),
+            ),
+            HazeFactRow(label: 'Round', value: review.roundName),
+            const Text('From your wallet app'),
+            const SizedBox(height: HazeSpacing.sm),
+            const Text('No funds are sent'),
+            const SizedBox(height: HazeSpacing.sm),
+            HazeFactRow(
+              label: 'Signing account',
+              value: accountName.signingLabel,
+            ),
+          ],
+        ),
+      ),
+      const SizedBox(height: HazeSpacing.md),
+      ExpansionTile(
+        key: const ValueKey('voting-round-details'),
+        tilePadding: EdgeInsets.zero,
+        title: const Text('Voting details'),
+        children: [
+          HazeFactRow(
+            label: 'Raw note amount',
+            valueChild: HazeAmountText(review.rawAmountZat),
+          ),
+          HazeFactRow(
+            label: 'Snapshot height',
+            value: review.snapshotHeight.toString(),
+          ),
+          const Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: Text('Snapshot and round name are from your wallet app.'),
+          ),
+          const SizedBox(height: HazeSpacing.md),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: Text(
+              'Full voting key recipient',
+              style: Theme.of(context).textTheme.labelMedium,
+            ),
+          ),
+          const SizedBox(height: HazeSpacing.xxs),
+          HazeChunkedValue(
+            review.hotkeyAddress,
+            semanticsLabel:
+                'Full voting key recipient, ${review.hotkeyAddress}',
+          ),
+          if (review.members.length > 1) ...[
+            const SizedBox(height: HazeSpacing.md),
+            for (final member in review.members)
+              HazeFactRow(
+                label: 'Bundle ${member.globalOrdinal + 1}',
+                valueChild: HazeAmountText(member.delegatedAmountZat),
+              ),
+          ],
+        ],
+      ),
+    ],
+  );
 }
 
 class _SigningRoundMemberIntent extends StatelessWidget {

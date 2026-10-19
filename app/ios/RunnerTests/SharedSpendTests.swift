@@ -311,22 +311,24 @@ final class SharedSpendTests: XCTestCase {
     member["schema_version"] = 3
     member["transparent_inputs"] = [Any]()
     let value: [String: Any] = [
-      "schema_version": 1, "profile": "signing_round_v1",
+      "schema_version": 2, "profile": "signing_round_v1", "purpose": "payment",
       "operation_id": operationId, "manifest_digest": digest,
       "round_index": 1, "first_ordinal": 1, "end_ordinal": 2,
       "expected_prefix_digest": digest, "projected_prefix_digest": digest,
       "final_round": false, "review_binding": IOSSharedSpendBinding.hex(approvalBinding),
-      "fee_zat": 10_000, "total_leaving_zat": 10_001,
       "projected_response_geometry": [
         "canonical_bytes": 1, "fragment_count": 1,
         "max_qr_side": NSNull(), "qr_payload_bytes": NSNull(),
       ],
+      "content": [
+      "fee_zat": 10_000, "total_leaving_zat": 10_001,
       "pools": [[
         "pool": "orchard", "input_zat": 10_001, "owned_output_zat": 0,
         "external_output_zat": 1, "net_zat": "10001",
       ]],
       "verified_intermediates": [],
       "members": [["global_ordinal": 1, "review": member]],
+      ],
     ]
     let data = try! JSONSerialization.data(withJSONObject: value)
     return data.withUnsafeBytes {
@@ -334,6 +336,71 @@ final class SharedSpendTests: XCTestCase {
         start: $0.bindMemory(to: UInt8.self).baseAddress, count: $0.count
       ), binding: approvalBinding)!
     }
+  }
+
+  private func votingRoundProjection() -> [String: Any] {
+    let digest = String(repeating: "12", count: 32)
+    let receiver = String(repeating: "13", count: 43)
+    func member(_ ordinal: Int) -> [String: Any] {
+      [
+        "global_ordinal": ordinal,
+        "review": [
+          "schema_version": 2, "request_id": digest, "request_digest": digest,
+          "review_hash": digest, "network": IOSVaultNetwork.selected.label,
+          "account_commitment": digest, "consensus_branch_id": 1,
+          "round_id": digest, "round_name": "Public synthetic round",
+          "snapshot_height": 3_500_000,
+          "raw_amount_zat": 19_000_000, "delegated_amount_zat": 12_500_000,
+          "ballot_count": 1, "hotkey_address": "utest1publicsynthetic",
+          "hotkey_receiver": receiver, "effect_hash": digest,
+          "shielded_sighash": digest, "context_digest": digest,
+          "required_signatures": [["pool": "ironwood", "action_index": 0]],
+        ] as [String: Any],
+      ]
+    }
+    return [
+      "schema_version": 2, "profile": "signing_round_v1",
+      "purpose": "voting_delegation", "operation_id": digest,
+      "manifest_digest": digest, "round_index": 0, "first_ordinal": 0,
+      "end_ordinal": 2, "expected_prefix_digest": NSNull(),
+      "projected_prefix_digest": digest, "final_round": true,
+      "review_binding": digest,
+      "projected_response_geometry": [
+        "canonical_bytes": 500, "fragment_count": 2,
+        "max_qr_side": NSNull(), "qr_payload_bytes": NSNull(),
+      ],
+      "content": [
+        "round_id": digest, "round_name": "Public synthetic round",
+        "snapshot_height": 3_500_000,
+        "hotkey_address": "utest1publicsynthetic", "hotkey_receiver": receiver,
+        "raw_amount_zat": 38_000_000, "delegated_amount_zat": 25_000_000,
+        "ballot_count": 2, "members": [member(0), member(1)],
+      ] as [String: Any],
+    ]
+  }
+
+  private func parseVotingRound(_ value: [String: Any]) -> IOSSigningRoundReview? {
+    let data = try! JSONSerialization.data(withJSONObject: value)
+    return data.withUnsafeBytes {
+      IOSSigningRoundReview(bytes: UnsafeBufferPointer(
+        start: $0.bindMemory(to: UInt8.self).baseAddress, count: $0.count
+      ), binding: [UInt8](repeating: 0x12, count: 32))
+    }
+  }
+
+  private func mutateVotingMember(
+    _ value: inout [String: Any], index: Int = 0,
+    _ mutate: (inout [String: Any]) -> Void
+  ) {
+    var content = value["content"] as! [String: Any]
+    var members = content["members"] as! [[String: Any]]
+    var envelope = members[index]
+    var review = envelope["review"] as! [String: Any]
+    mutate(&review)
+    envelope["review"] = review
+    members[index] = envelope
+    content["members"] = members
+    value["content"] = content
   }
 
   private func roundFrameEnvelope(roundIndex: Int = 0) -> [String: Any] {
@@ -396,6 +463,118 @@ final class SharedSpendTests: XCTestCase {
       legacy[legacyName] = legacy.removeValue(forKey: native)
     }
     XCTAssertNil(parseRoundFrames(legacy))
+  }
+
+  func testSigningRoundReviewAcceptsVotingPerBundleFloorAndPublicIdentity() {
+    var value = votingRoundProjection()
+    var geometry = value["projected_response_geometry"] as! [String: Any]
+    geometry["canonical_bytes"] = 70 * 1024
+    value["projected_response_geometry"] = geometry
+    let parsed = parseVotingRound(value)
+    XCTAssertEqual(parsed?.review["purpose"] as? String, "voting_delegation")
+    let content = parsed?.review["content"] as? [String: Any]
+    XCTAssertEqual(content?["raw_amount_zat"] as? Int, 38_000_000)
+    XCTAssertEqual(content?["delegated_amount_zat"] as? Int, 25_000_000)
+    XCTAssertEqual(content?["ballot_count"] as? Int, 2)
+    XCTAssertEqual((content?["hotkey_receiver"] as? String)?.count, 86)
+  }
+
+  func testSigningRoundVotingReviewRequiresExactRootContentAndMemberKeys() {
+    var extraRoot = votingRoundProjection(); extraRoot["private_context"] = []
+    XCTAssertNil(parseVotingRound(extraRoot))
+    var missingRoot = votingRoundProjection(); missingRoot.removeValue(forKey: "manifest_digest")
+    XCTAssertNil(parseVotingRound(missingRoot))
+
+    var extraContent = votingRoundProjection()
+    var content = extraContent["content"] as! [String: Any]
+    content["real_notes"] = []
+    extraContent["content"] = content
+    XCTAssertNil(parseVotingRound(extraContent))
+    var missingContent = votingRoundProjection()
+    content = missingContent["content"] as! [String: Any]
+    content.removeValue(forKey: "snapshot_height")
+    missingContent["content"] = content
+    XCTAssertNil(parseVotingRound(missingContent))
+
+    var extraMember = votingRoundProjection()
+    mutateVotingMember(&extraMember) { $0["pczt"] = "private" }
+    XCTAssertNil(parseVotingRound(extraMember))
+    var missingMember = votingRoundProjection()
+    mutateVotingMember(&missingMember) { $0.removeValue(forKey: "context_digest") }
+    XCTAssertNil(parseVotingRound(missingMember))
+
+    var wrongPurpose = votingRoundProjection(); wrongPurpose["purpose"] = "payment"
+    XCTAssertNil(parseVotingRound(wrongPurpose))
+  }
+
+  func testSigningRoundVotingReviewBindsMemberIdentityAndNetwork() {
+    let mutations: [(String, Int, (inout [String: Any]) -> Void)] = [
+      ("account", 1, { $0["account_commitment"] = String(repeating: "34", count: 32) }),
+      ("branch", 1, { $0["consensus_branch_id"] = 2 }),
+      ("round", 1, { $0["round_id"] = String(repeating: "34", count: 32) }),
+      ("title", 1, { $0["round_name"] = "Another round" }),
+      ("snapshot", 1, { $0["snapshot_height"] = 3_500_001 }),
+      ("address", 1, { $0["hotkey_address"] = "utest1other" }),
+      ("receiver", 1, { $0["hotkey_receiver"] = String(repeating: "14", count: 43) }),
+      ("network", 1, { $0["network"] = IOSVaultNetwork.selected == .mainnet ? "testnet" : "mainnet" }),
+    ]
+    for (name, index, mutation) in mutations {
+      var value = votingRoundProjection()
+      mutateVotingMember(&value, index: index, mutation)
+      XCTAssertNil(parseVotingRound(value), "accepted mismatched \(name)")
+    }
+
+    var shortReceiver = votingRoundProjection()
+    var shortContent = shortReceiver["content"] as! [String: Any]
+    shortContent["hotkey_receiver"] = String(repeating: "13", count: 42)
+    shortReceiver["content"] = shortContent
+    mutateVotingMember(&shortReceiver, index: 0) {
+      $0["hotkey_receiver"] = String(repeating: "13", count: 42)
+    }
+    mutateVotingMember(&shortReceiver, index: 1) {
+      $0["hotkey_receiver"] = String(repeating: "13", count: 42)
+    }
+    XCTAssertNil(parseVotingRound(shortReceiver))
+  }
+
+  func testSigningRoundVotingReviewRejectsArithmeticAndJSONTypeDrift() {
+    var wrongAggregate = votingRoundProjection()
+    var content = wrongAggregate["content"] as! [String: Any]
+    content["delegated_amount_zat"] = 37_500_000
+    wrongAggregate["content"] = content
+    XCTAssertNil(parseVotingRound(wrongAggregate))
+
+    var overflow = votingRoundProjection()
+    content = overflow["content"] as! [String: Any]
+    content["raw_amount_zat"] = NSNumber(value: Int64.max)
+    overflow["content"] = content
+    XCTAssertNil(parseVotingRound(overflow))
+
+    let memberMutations: [(String, (inout [String: Any]) -> Void)] = [
+      ("floating amount", { $0["raw_amount_zat"] = 19_000_000.0 }),
+      ("boolean ballot", { $0["ballot_count"] = true }),
+      ("string snapshot", { $0["snapshot_height"] = "3500000" }),
+      ("fractional ballots", { $0["raw_amount_zat"] = 24_999_999 }),
+    ]
+    for (name, mutation) in memberMutations {
+      var value = votingRoundProjection()
+      mutateVotingMember(&value, mutation)
+      XCTAssertNil(parseVotingRound(value), "accepted \(name)")
+    }
+
+    var unsafeTitle = votingRoundProjection()
+    content = unsafeTitle["content"] as! [String: Any]
+    content["round_name"] = "Public\nsynthetic round"
+    unsafeTitle["content"] = content
+    mutateVotingMember(&unsafeTitle, index: 0) { $0["round_name"] = "Public\nsynthetic round" }
+    mutateVotingMember(&unsafeTitle, index: 1) { $0["round_name"] = "Public\nsynthetic round" }
+    XCTAssertNil(parseVotingRound(unsafeTitle))
+
+    var oversizedCanonical = votingRoundProjection()
+    var geometry = oversizedCanonical["projected_response_geometry"] as! [String: Any]
+    geometry["canonical_bytes"] = 70 * 1024 + 1
+    oversizedCanonical["projected_response_geometry"] = geometry
+    XCTAssertNil(parseVotingRound(oversizedCanonical))
   }
 
   func testLinkedTexBindingHasDedicatedExactNinetySixByteShape() {

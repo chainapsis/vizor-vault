@@ -1,9 +1,11 @@
 # Voting delegation context
 
-Status: shared bounded codec, deterministic calculations and a custody-free
-closed transaction predicate. These APIs grant no approval or signing authority,
-waive no payment fees and enable no app signing route. Purpose-aware native
-round retention, fresh signing and typed app review remain separate boundaries.
+Status: bounded context, closed transaction verification and homogeneous voting
+rounds use the existing native signing owner. The typed round review is schema
+2 with a closed payment/voting purpose union; member payloads use `SRVW` version
+2 with an explicit purpose byte. A codec or custody-free verification result
+alone grants no approval authority or payment-fee exception. Product admission
+and physical acceptance require their separately completed boundaries.
 
 ## Shared context
 
@@ -41,8 +43,9 @@ and malformed context values in both supported PCZT encodings. Unrelated
 bounded metadata retains its existing interpretation. The structural result
 classifies the purpose only; it does not establish ownership or permission to
 sign. Existing payment-only admission rejects a recognized governance context.
-The purpose-aware validator and typed review must bind exact context bytes to
-the retained request before production voting admission can be enabled.
+The shared ordered-round path dispatches by verified purpose and binds the exact
+context bytes to the retained request and typed review. Mixed purposes and
+voting dependency edges are rejected.
 
 ## Closed transaction predicate
 
@@ -109,6 +112,38 @@ They do not prove chain membership, snapshot unspentness, live eligibility, an
 authenticated snapshot root or an authenticated election name. The title and
 snapshot metadata are request-bound only after the transaction validator binds
 them; they are not added to the Zcash sighash by this codec.
+
+## Round approval and private data
+
+A voting operation pins the round ID, original title, snapshot, full hotkey
+receiver, selected network and account across accepted rounds. It rejects
+repeated local commitments/nullifiers and synthetic spends, and charges the
+existing member, fact, review and prefix byte budgets before retained growth.
+Raw and per-bundle quantized values are summed separately. The voting review
+has no payment fee or fictional movement of the nominal one-zatoshi action.
+
+After approval, the existing native owner consumes one exact lease, reads
+fresh protected material, checks its complete viewing identity and revalidates
+every immutable original before any signature. The original positional
+signature mapping is retained; failure publishes no partial response. No seed
+or signing key is kept through review, and no new signer or transport is added.
+
+Real-note/padding openings, blinding and context bytes are private wallet data,
+not spending-key material. Owned context fields, partial decoder owners,
+bounded-parser scratch and protocol request buffers clear on success, failure
+and drop. Encoding and digest scratch use scoped clearing buffers. The explicit
+`SigningRequest::into_pczt` operation transfers byte ownership to its caller,
+which must provide the appropriate lifetime and cleanup. Clones have separate
+owned buffers and cleanup. The normal signer graph uses the already locked
+zeroization crate without enabling native custody in Companion.
+
+Pinned upstream PCZT, role and SDK objects may allocate or clone private fields
+without a complete zeroization API. Dropping those objects or guarding their
+outer serialization does not prove overwrite of nested or earlier allocations.
+This residual native-memory privacy limitation remains; no complete heap/stack
+or compromised-OS deletion guarantee is made. Openings and raw context never
+enter the typed Dart review, production logs, diagnostics or a new persistent
+record.
 
 ## Source and license provenance
 

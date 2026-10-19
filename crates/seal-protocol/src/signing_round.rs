@@ -399,7 +399,7 @@ impl SigningRoundRequest {
             return Err(invalid("round digest"));
         }
         value.validate_against_embedded_manifest()?;
-        if value.encode()?.as_slice() != bytes {
+        if Zeroizing::new(value.encode()?).as_slice() != bytes {
             return Err(Error::NonCanonicalCbor);
         }
         value.round_digest = claimed_digest;
@@ -483,7 +483,7 @@ impl SigningRoundRequest {
     }
 
     fn ensure_envelope_bound(&self) -> Result<(), Error> {
-        self.encode().map(|_| ())
+        self.encode().map(|bytes| drop(Zeroizing::new(bytes)))
     }
 
     pub const fn operation_id(&self) -> LogicalOperationId {
@@ -829,7 +829,7 @@ fn validate_request_shape(
         {
             return Err(invalid("child request binding"));
         }
-        let encoded = encode_internal_signing_request(&child.request)?;
+        let encoded = Zeroizing::new(encode_internal_signing_request(&child.request)?);
         if encoded.len() > MAX_ENVELOPE_BYTES {
             return Err(Error::EnvelopeTooLarge(encoded.len()));
         }
@@ -892,16 +892,26 @@ fn validate_response_shape(value: &SigningRoundResponse) -> Result<(), Error> {
 }
 
 fn compute_round_digest(parts: RequestParts<'_>) -> Result<SigningRoundDigest, Error> {
-    let mut encoder = Encoder::new(Vec::new());
+    let mut counter = Encoder::new(CountingWriter::default());
+    encode_request_prefix(&mut counter, parts)?;
+    let measured = counter.into_writer().len();
+    if measured > MAX_ENVELOPE_BYTES {
+        return Err(Error::EnvelopeTooLarge(measured));
+    }
+    let mut encoder = Encoder::new(SensitiveWriter::with_capacity(measured));
     encode_request_prefix(&mut encoder, parts)?;
+    let bytes = encoder
+        .into_writer()
+        .finish()
+        .map_err(|_| Error::CborEncode)?;
     let mut hash = Sha256::new();
     hash.update(ROUND_REQUEST_DOMAIN);
-    hash.update(encoder.into_writer());
+    hash.update(&bytes);
     Ok(SigningRoundDigest(hash.finalize().into()))
 }
 
-fn encode_request_prefix(
-    encoder: &mut Encoder<Vec<u8>>,
+fn encode_request_prefix<W: minicbor::encode::Write>(
+    encoder: &mut Encoder<W>,
     parts: RequestParts<'_>,
 ) -> Result<(), Error> {
     encoder
@@ -922,7 +932,24 @@ fn encode_request_prefix(
 }
 
 fn encode_request(parts: RequestParts<'_>) -> Result<Vec<u8>, Error> {
-    let mut encoder = Encoder::new(Vec::new());
+    let mut counter = Encoder::new(CountingWriter::default());
+    encode_request_body(&mut counter, parts)?;
+    let measured = counter.into_writer().len();
+    if measured > MAX_ENVELOPE_BYTES {
+        return Err(Error::EnvelopeTooLarge(measured));
+    }
+    let mut encoder = Encoder::new(SensitiveWriter::with_capacity(measured));
+    encode_request_body(&mut encoder, parts)?;
+    let mut bytes = encoder
+        .into_writer()
+        .finish()
+        .map_err(|_| Error::CborEncode)?;
+    Ok(std::mem::take(&mut *bytes))
+}
+fn encode_request_body<W: minicbor::encode::Write>(
+    encoder: &mut Encoder<W>,
+    parts: RequestParts<'_>,
+) -> Result<(), Error> {
     encoder
         .array(11)
         .and_then(|e| e.u8(PROTOCOL_VERSION))
@@ -932,27 +959,27 @@ fn encode_request(parts: RequestParts<'_>) -> Result<Vec<u8>, Error> {
         .and_then(|e| e.bytes(parts.account_commitment.as_bytes()))
         .and_then(|e| e.bytes(parts.manifest_digest.as_bytes()))
         .map_err(|_| Error::CborEncode)?;
-    encode_optional_manifest(&mut encoder, parts.manifest)?;
+    encode_optional_manifest(encoder, parts.manifest)?;
     encoder
         .u32(parts.round_index)
         .map_err(|_| Error::CborEncode)?;
-    encode_optional_prefix(&mut encoder, parts.expected_prefix_digest)?;
-    encode_request_children(&mut encoder, parts.children)?;
+    encode_optional_prefix(encoder, parts.expected_prefix_digest)?;
+    encode_request_children(encoder, parts.children)?;
     encoder
         .bytes(compute_round_digest(parts)?.as_bytes())
         .map_err(|_| Error::CborEncode)?;
-    Ok(encoder.into_writer())
+    Ok(())
 }
 
-fn encode_request_children(
-    encoder: &mut Encoder<Vec<u8>>,
+fn encode_request_children<W: minicbor::encode::Write>(
+    encoder: &mut Encoder<W>,
     children: &[SigningRoundRequestChild],
 ) -> Result<(), Error> {
     encoder
         .array(children.len() as u64)
         .map_err(|_| Error::CborEncode)?;
     for child in children {
-        let encoded = encode_internal_signing_request(&child.request)?;
+        let encoded = Zeroizing::new(encode_internal_signing_request(&child.request)?);
         encoder
             .array(2)
             .and_then(|e| e.u32(child.global_ordinal))
@@ -962,8 +989,8 @@ fn encode_request_children(
     Ok(())
 }
 
-fn encode_optional_manifest(
-    encoder: &mut Encoder<Vec<u8>>,
+fn encode_optional_manifest<W: minicbor::encode::Write>(
+    encoder: &mut Encoder<W>,
     manifest: Option<&LogicalSigningManifest>,
 ) -> Result<(), Error> {
     match manifest {
@@ -975,8 +1002,8 @@ fn encode_optional_manifest(
     }
 }
 
-fn encode_optional_prefix(
-    encoder: &mut Encoder<Vec<u8>>,
+fn encode_optional_prefix<W: minicbor::encode::Write>(
+    encoder: &mut Encoder<W>,
     prefix: Option<AcceptedPrefixDigest>,
 ) -> Result<(), Error> {
     match prefix {

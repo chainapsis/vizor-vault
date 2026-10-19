@@ -1,4 +1,4 @@
-use seal_core::governance::{GovernanceContext, PaddingOpening, RealNoteOpening};
+use super::{GovernanceContext, PaddingOpening, RealNoteOpening};
 use serde_json::Value;
 
 pub fn bytes<const N: usize>(value: &Value) -> [u8; N] {

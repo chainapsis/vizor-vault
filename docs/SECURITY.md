@@ -195,6 +195,17 @@ The Android process cache retains only an immutable status for an exact opaque i
 
 UFVKs, addresses, memos, PCZT/QR payloads, signatures, and correlatable request/review hashes are private wallet data even when they contain no spending secret. Do not include them in production logs, exception messages, diagnostics, analytics, remote crash reports, or OS state-restoration archives. Keep transient request data within the bounded session; any persistent account/vault metadata needs an explicit purpose, protection, and deletion rule. Debug fixtures and diagnostic artifacts contain synthetic accounts only.
 
+Voting context openings, padding and blinding follow the same private-wallet-data
+rule. Directly owned context fields, partial decode owners, parser scratch,
+canonical encoding/digest buffers and retained request payloads have scoped
+clearing, including rejection and cancellation. Explicit payload ownership
+transfer requires caller cleanup. Upstream PCZT/role/SDK allocations lack a
+complete erasure API; freeing them or guarding a final serialization does not
+prove overwrite of earlier or nested copies. This is a disclosed native-memory
+privacy limit, not a promise of complete heap or stack erasure. These fields
+are excluded from Dart review and never become a new spending-key authority.
+
+
 The native presentation store may retain non-secret setup guidance: whether this installation created or restored the current vault, and the native device's local `YYYY-MM` at successful setup. The record is bound to the same random presentation generation as the local account name and is removed with the vault. It is not a wallet birthday, protocol field, signing authority or custody-health signal. Missing historical data and a failed optional write remain unknown and cannot block otherwise valid custody, signing or recovery. Corrupt or generation-mismatched data is unavailable and must not be guessed from other dates.
 
 Account QR export requires an explicit reveal action explaining that the intended Vizor receives viewing capability and that the offline signer cannot revoke a copied UFVK. Show the minimum account data needed for compatibility; do not add stable device identifiers or remote attestation services by default. Camera frames and QR decoding stay on-device, with no runtime model download or cloud decoder. Audit the final Flutter, Rust, and native dependency graphs for telemetry and networking; an SDK's platform name alone is neither evidence of network use nor an exemption from inspection.

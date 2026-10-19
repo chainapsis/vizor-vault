@@ -46,8 +46,9 @@ void main() {
   ) async {
     final service = RecordingSharedSpendService(canonicalRound: true);
     final source = service.roundReview(_id);
+    final content = Map<String, dynamic>.from(source['content'] as Map);
     final originalMember = Map<String, dynamic>.from(
-      (source['members'] as List).single as Map,
+      (content['members'] as List).single as Map,
     );
     final memberReview = Map<String, dynamic>.from(
       originalMember['review'] as Map,
@@ -60,14 +61,14 @@ void main() {
                 )['address']
             as String;
     source['end_ordinal'] = 2;
-    source['members'] = [
+    content['members'] = [
       {...originalMember, 'global_ordinal': 0},
       {...originalMember, 'global_ordinal': 1},
     ];
-    source['fee_zat'] = (source['fee_zat'] as int) * 2;
-    source['total_leaving_zat'] = (source['total_leaving_zat'] as int) * 2;
-    source['pools'] = [
-      for (final value in source['pools'] as List)
+    content['fee_zat'] = (content['fee_zat'] as int) * 2;
+    content['total_leaving_zat'] = (content['total_leaving_zat'] as int) * 2;
+    content['pools'] = [
+      for (final value in content['pools'] as List)
         () {
           final pool = Map<String, dynamic>.from(value as Map);
           pool['input_zat'] = (pool['input_zat'] as int) * 2;
@@ -79,6 +80,7 @@ void main() {
           return pool;
         }(),
     ];
+    source['content'] = content;
     final review = NativeSigningRoundReview.fromNative(
       source,
       expectedBinding: sharedSpendFixtureHandle,
@@ -105,6 +107,50 @@ void main() {
     expect(find.text('Request digest'), findsOneWidget);
     expect(_chunkedValue(recipientAddress), findsNWidgets(2));
   });
+
+  testWidgets(
+    'voting shows quantized authority and keeps raw facts collapsed',
+    (tester) async {
+      final service = RecordingSharedSpendService(canonicalRound: true);
+      final review = NativeSigningRoundReview.fromNative(
+        service.votingRoundReview(_id),
+        expectedBinding: sharedSpendFixtureHandle,
+      );
+
+      await tester.pumpWidget(_frame(review));
+
+      expect(find.text('Voting power'), findsOneWidget);
+      expect(
+        find.byWidgetPredicate(
+          (widget) => widget is HazeAmountText && widget.amount == 25000000,
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Round'), findsOneWidget);
+      expect(find.text('Community grants round 9'), findsOneWidget);
+      expect(find.text('From your wallet app'), findsOneWidget);
+      expect(find.text('No funds are sent'), findsOneWidget);
+      expect(find.text('Signing account'), findsOneWidget);
+      expect(find.text('Raw note amount'), findsNothing);
+      expect(find.text('Snapshot height'), findsNothing);
+      expect(find.textContaining('utest1'), findsNothing);
+
+      await tester.tap(find.text('Voting details'));
+      await tester.pumpAndSettle();
+      expect(find.text('Raw note amount'), findsOneWidget);
+      expect(
+        find.byWidgetPredicate(
+          (widget) => widget is HazeAmountText && widget.amount == 26000000,
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Snapshot height'), findsOneWidget);
+      expect(find.text('3000000'), findsOneWidget);
+      expect(find.text('Bundle 1'), findsOneWidget);
+      expect(find.text('Bundle 2'), findsOneWidget);
+      expect(_chunkedValue(review.voting!.hotkeyAddress), findsOneWidget);
+    },
+  );
 }
 
 Widget _frame(NativeSigningRoundReview review) => MaterialApp(
@@ -118,8 +164,9 @@ Finder _chunkedValue(String value) => find.byWidgetPredicate(
 );
 
 Map<String, dynamic> _withTransparentFunding(Map<String, dynamic> source) {
+  final content = Map<String, dynamic>.from(source['content'] as Map);
   final member = Map<String, dynamic>.from(
-    (source['members'] as List).single as Map,
+    (content['members'] as List).single as Map,
   );
   final review = Map<String, dynamic>.from(member['review'] as Map);
   final inputs = (review['inputs'] as List)
@@ -172,9 +219,9 @@ Map<String, dynamic> _withTransparentFunding(Map<String, dynamic> source) {
       (resources['required_signatures'] as int) + 1;
   review['resource_usage'] = resources;
   member['review'] = review;
-  source['members'] = [member];
-  source['pools'] = [
-    for (final value in source['pools'] as List)
+  content['members'] = [member];
+  content['pools'] = [
+    for (final value in content['pools'] as List)
       () {
         final pool = Map<String, dynamic>.from(value as Map);
         if (pool['pool'] == 'transparent') {
@@ -187,5 +234,6 @@ Map<String, dynamic> _withTransparentFunding(Map<String, dynamic> source) {
         return pool;
       }(),
   ];
+  source['content'] = content;
   return source;
 }

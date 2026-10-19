@@ -2654,13 +2654,19 @@ fn projection_schema3_freezes_exact_empty_transparent_member_before_publication(
     let round = complete_intake(begun.scan, &request);
     let snapshot = review(round.review()).unwrap();
     let projection: serde_json::Value = serde_json::from_slice(snapshot.review_json()).unwrap();
-    assert_eq!(projection["schema_version"], 1);
+    assert_eq!(projection["schema_version"], 2);
     assert_eq!(projection["profile"], "signing_round_v1");
-    assert_eq!(projection["members"].as_array().unwrap().len(), 1);
-    assert_eq!(projection["members"][0]["global_ordinal"], 0);
-    assert_eq!(projection["members"][0]["review"]["schema_version"], 3);
     assert_eq!(
-        projection["members"][0]["review"]["transparent_inputs"],
+        projection["content"]["members"].as_array().unwrap().len(),
+        1
+    );
+    assert_eq!(projection["content"]["members"][0]["global_ordinal"], 0);
+    assert_eq!(
+        projection["content"]["members"][0]["review"]["schema_version"],
+        3
+    );
+    assert_eq!(
+        projection["content"]["members"][0]["review"]["transparent_inputs"],
         serde_json::json!([])
     );
     assert_eq!(
@@ -2692,7 +2698,7 @@ fn projection_schema3_owned_transparent_member_contains_all_validated_fields() {
     let round = complete_intake(begun.scan, &request);
     let snapshot = review(round.review()).unwrap();
     let projection: serde_json::Value = serde_json::from_slice(snapshot.review_json()).unwrap();
-    let inputs = projection["members"][0]["review"]["transparent_inputs"]
+    let inputs = projection["content"]["members"][0]["review"]["transparent_inputs"]
         .as_array()
         .unwrap();
     assert_eq!(inputs.len(), 1);

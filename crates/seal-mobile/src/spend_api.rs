@@ -1184,9 +1184,10 @@ struct RoundResponseGeometryJson {
 }
 
 #[derive(Serialize)]
-struct RoundReviewJson<'a> {
+struct RoundReviewJson<'a, C: Serialize> {
     schema_version: u8,
     profile: &'static str,
+    purpose: &'static str,
     operation_id: HexBytes<'a>,
     manifest_digest: HexBytes<'a>,
     round_index: u32,
@@ -1196,15 +1197,21 @@ struct RoundReviewJson<'a> {
     projected_prefix_digest: HexBytes<'a>,
     final_round: bool,
     review_binding: HexBytes<'a>,
+    projected_response_geometry: RoundResponseGeometryJson,
+    content: C,
+}
+
+#[derive(Serialize)]
+struct RoundPaymentContent<'a> {
     fee_zat: u64,
     total_leaving_zat: u64,
-    projected_response_geometry: RoundResponseGeometryJson,
     pools: RoundAggregatePools<'a>,
     verified_intermediates: RoundIntermediates<'a>,
     members: &'a [RoundMemberEnvelope<'a>],
 }
 
 pub(super) struct RoundReviewProjectionFacts<'a> {
+    pub voting: Option<&'a seal_core::signing_round_verification::SigningRoundVotingReview>,
     pub operation_id: &'a [u8; 32],
     pub manifest_digest: &'a [u8; 32],
     pub round_index: u32,
@@ -1365,16 +1372,31 @@ fn serialize_round_review_json(
 
 pub(super) fn encode_round_review_json<'a>(
     facts: RoundReviewProjectionFacts<'a>,
-    members: impl ExactSizeIterator<Item = (u32, &'a SpendReviewV2, seal_protocol::ReviewHash)>,
+    members: impl ExactSizeIterator<
+        Item = (
+            u32,
+            seal_core::signing_round_verification::SigningMemberReview<'a>,
+            seal_protocol::ReviewHash,
+        ),
+    >,
 ) -> Result<Zeroizing<Vec<u8>>, SealNativeStatus> {
     encode_round_review_json_with_cap(facts, members, MAX_OUTPUT_BYTES)
 }
 
 fn encode_round_review_json_with_cap<'a>(
     facts: RoundReviewProjectionFacts<'a>,
-    members: impl ExactSizeIterator<Item = (u32, &'a SpendReviewV2, seal_protocol::ReviewHash)>,
+    members: impl ExactSizeIterator<
+        Item = (
+            u32,
+            seal_core::signing_round_verification::SigningMemberReview<'a>,
+            seal_protocol::ReviewHash,
+        ),
+    >,
     output_cap: usize,
 ) -> Result<Zeroizing<Vec<u8>>, SealNativeStatus> {
+    if facts.voting.is_some() {
+        return encode_voting_round_review_json(facts, members, output_cap);
+    }
     let member_count = members.len();
     if member_count == 0
         || member_count
@@ -1388,6 +1410,10 @@ fn encode_round_review_json_with_cap<'a>(
         .try_reserve_exact(member_count)
         .map_err(|_| SealNativeStatus::ResourceLimit)?;
     for (ordinal, review, hash) in members {
+        let seal_core::signing_round_verification::SigningMemberReview::Payment(review) = review
+        else {
+            return Err(SealNativeStatus::BindingMismatch);
+        };
         round_projection_preflight(review)?;
         let member = RoundMemberEnvelope {
             global_ordinal: ordinal,
@@ -1402,8 +1428,9 @@ fn encode_round_review_json_with_cap<'a>(
         projected.push(member);
     }
     let wrapper = RoundReviewJson {
-        schema_version: 1,
+        schema_version: 2,
         profile: "signing_round_v1",
+        purpose: "payment",
         operation_id: HexBytes(facts.operation_id),
         manifest_digest: HexBytes(facts.manifest_digest),
         round_index: facts.round_index,
@@ -1413,17 +1440,19 @@ fn encode_round_review_json_with_cap<'a>(
         projected_prefix_digest: HexBytes(facts.projected_prefix_digest),
         final_round: facts.final_round,
         review_binding: HexBytes(facts.review_binding),
-        fee_zat: facts.fee_zat,
-        total_leaving_zat: facts.total_leaving_zat,
         projected_response_geometry: RoundResponseGeometryJson {
             canonical_bytes: facts.projected_response_canonical_bytes,
             fragment_count: facts.projected_response_fragment_count,
             max_qr_side: None,
             qr_payload_bytes: None,
         },
-        pools: RoundAggregatePools(facts.pools),
-        verified_intermediates: RoundIntermediates(facts.verified_intermediates),
-        members: &projected,
+        content: RoundPaymentContent {
+            fee_zat: facts.fee_zat,
+            total_leaving_zat: facts.total_leaving_zat,
+            pools: RoundAggregatePools(facts.pools),
+            verified_intermediates: RoundIntermediates(facts.verified_intermediates),
+            members: &projected,
+        },
     };
     let bytes = serialize_round_review_json(&wrapper, output_cap)?;
     strict_round_review_json(&bytes, &projected, &facts)?;
@@ -1510,9 +1539,10 @@ struct StrictRoundIntermediate {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct StrictRoundReview {
+struct StrictRoundEnvelope {
     schema_version: u8,
     profile: String,
+    purpose: String,
     operation_id: String,
     manifest_digest: String,
     round_index: u32,
@@ -1522,31 +1552,79 @@ struct StrictRoundReview {
     projected_prefix_digest: String,
     final_round: bool,
     review_binding: String,
+    projected_response_geometry: StrictRoundGeometry,
+    content: serde_json::Value,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StrictPaymentContent {
     fee_zat: u64,
     total_leaving_zat: u64,
-    projected_response_geometry: StrictRoundGeometry,
     pools: Vec<StrictRoundPool>,
     verified_intermediates: Vec<StrictRoundIntermediate>,
     members: Vec<StrictRoundMemberEnvelope>,
 }
+
+fn decode_round_envelope(
+    bytes: &[u8],
+    facts: &RoundReviewProjectionFacts<'_>,
+    purpose: &str,
+) -> Result<StrictRoundEnvelope, SealNativeStatus> {
+    let value: StrictRoundEnvelope =
+        serde_json::from_slice(bytes).map_err(|_| SealNativeStatus::BindingMismatch)?;
+    if value.schema_version != 2
+        || value.profile != "signing_round_v1"
+        || value.purpose != purpose
+        || value.operation_id != hex::encode(facts.operation_id)
+        || value.manifest_digest != hex::encode(facts.manifest_digest)
+        || value.round_index != facts.round_index
+        || value.first_ordinal != facts.first_ordinal
+        || value.end_ordinal != facts.end_ordinal
+        || value.expected_prefix_digest != facts.expected_prefix_digest.map(hex::encode)
+        || value.projected_prefix_digest != hex::encode(facts.projected_prefix_digest)
+        || value.final_round != facts.final_round
+        || value.review_binding != hex::encode(facts.review_binding)
+        || value.projected_response_geometry.canonical_bytes
+            != facts.projected_response_canonical_bytes
+        || value.projected_response_geometry.fragment_count
+            != facts.projected_response_fragment_count
+        || value.projected_response_geometry.max_qr_side.is_some()
+        || value.projected_response_geometry.qr_payload_bytes.is_some()
+        || value
+            .end_ordinal
+            .checked_sub(value.first_ordinal)
+            .is_none_or(|count| count == 0 || count > 64)
+        || facts.projected_response_canonical_bytes == 0
+        || facts.projected_response_fragment_count == 0
+    {
+        return Err(SealNativeStatus::BindingMismatch);
+    }
+    Ok(value)
+}
+
+#[path = "spend_api/voting.rs"]
+mod voting;
+use voting::encode_voting_round_review_json;
 
 fn strict_round_review_json(
     bytes: &[u8],
     expected_members: &[RoundMemberEnvelope<'_>],
     facts: &RoundReviewProjectionFacts<'_>,
 ) -> Result<(), SealNativeStatus> {
-    let value: StrictRoundReview =
-        serde_json::from_slice(bytes).map_err(|_| SealNativeStatus::BindingMismatch)?;
-    if value.schema_version != 1
+    let mut value = decode_round_envelope(bytes, facts, "payment")?;
+    let content: StrictPaymentContent = serde_json::from_value(std::mem::take(&mut value.content))
+        .map_err(|_| SealNativeStatus::BindingMismatch)?;
+    if value.schema_version != 2
         || value.profile != "signing_round_v1"
-        || value.members.len() != expected_members.len()
+        || content.members.len() != expected_members.len()
         || value
             .end_ordinal
             .checked_sub(value.first_ordinal)
             .and_then(|count| usize::try_from(count).ok())
-            != Some(value.members.len())
-        || value.pools.len() != facts.pools.len()
-        || value.verified_intermediates.len() != facts.verified_intermediates.len()
+            != Some(content.members.len())
+        || content.pools.len() != facts.pools.len()
+        || content.verified_intermediates.len() != facts.verified_intermediates.len()
         || !is_lower_hex(&value.operation_id, Some(32))
         || !is_lower_hex(&value.manifest_digest, Some(32))
         || !is_lower_hex(&value.projected_prefix_digest, Some(32))
@@ -1564,8 +1642,8 @@ fn strict_round_review_json(
         || value.projected_prefix_digest != hex::encode(facts.projected_prefix_digest)
         || value.final_round != facts.final_round
         || value.review_binding != hex::encode(facts.review_binding)
-        || value.fee_zat != facts.fee_zat
-        || value.total_leaving_zat != facts.total_leaving_zat
+        || content.fee_zat != facts.fee_zat
+        || content.total_leaving_zat != facts.total_leaving_zat
         || value.projected_response_geometry.canonical_bytes
             != facts.projected_response_canonical_bytes
         || value.projected_response_geometry.fragment_count
@@ -1577,7 +1655,7 @@ fn strict_round_review_json(
     {
         return Err(SealNativeStatus::BindingMismatch);
     }
-    for (actual, expected) in value.pools.iter().zip(facts.pools) {
+    for (actual, expected) in content.pools.iter().zip(facts.pools) {
         let expected_pool = match expected.pool() {
             seal_protocol::PoolId::Transparent => JsonPool::Transparent,
             seal_protocol::PoolId::Sapling => JsonPool::Sapling,
@@ -1593,7 +1671,7 @@ fn strict_round_review_json(
             return Err(SealNativeStatus::BindingMismatch);
         }
     }
-    for (actual, expected) in value
+    for (actual, expected) in content
         .verified_intermediates
         .iter()
         .zip(facts.verified_intermediates)
@@ -1612,7 +1690,7 @@ fn strict_round_review_json(
             return Err(SealNativeStatus::BindingMismatch);
         }
     }
-    for (index, envelope) in value.members.iter().enumerate() {
+    for (index, envelope) in content.members.iter().enumerate() {
         let expected_projection = &expected_members[index];
         let expected = expected_projection.review.source;
         let expected_ordinal = expected_projection.global_ordinal;
@@ -3580,6 +3658,7 @@ mod tests {
         static OPERATION: [u8; 32] = [0x01; 32];
         static MANIFEST: [u8; 32] = [0x02; 32];
         RoundReviewProjectionFacts {
+            voting: None,
             operation_id: &OPERATION,
             manifest_digest: &MANIFEST,
             round_index: 0,
@@ -3605,15 +3684,22 @@ mod tests {
         let prefix = [0x12; 32];
         let bytes = encode_round_review_json(
             projection_facts(&aggregate, &prefix),
-            std::iter::once((0, &review, hash)),
+            std::iter::once((
+                0,
+                seal_core::signing_round_verification::SigningMemberReview::Payment(&review),
+                hash,
+            )),
         )
         .unwrap();
         let value: Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(value["schema_version"], 1);
+        assert_eq!(value["schema_version"], 2);
         assert_eq!(value["profile"], "signing_round_v1");
-        assert_eq!(value["members"][0]["review"]["schema_version"], 3);
         assert_eq!(
-            value["members"][0]["review"]["transparent_inputs"],
+            value["content"]["members"][0]["review"]["schema_version"],
+            3
+        );
+        assert_eq!(
+            value["content"]["members"][0]["review"]["transparent_inputs"],
             json!([])
         );
 
@@ -3653,9 +3739,17 @@ mod tests {
         let mut facts = projection_facts(&aggregate, &prefix);
         facts.first_ordinal = 4;
         facts.end_ordinal = 5;
-        let bytes = encode_round_review_json(facts, std::iter::once((4, &review, hash))).unwrap();
+        let bytes = encode_round_review_json(
+            facts,
+            std::iter::once((
+                4,
+                seal_core::signing_round_verification::SigningMemberReview::Payment(&review),
+                hash,
+            )),
+        )
+        .unwrap();
         let value: Value = serde_json::from_slice(&bytes).unwrap();
-        let input = &value["members"][0]["review"]["transparent_inputs"][0];
+        let input = &value["content"]["members"][0]["review"]["transparent_inputs"][0];
         assert_eq!(input.as_object().unwrap().len(), 9);
         assert_eq!(input["action_index"], 7);
         assert_eq!(input["prevout_txid"], hex::encode([0x21; 32]));
@@ -3675,7 +3769,11 @@ mod tests {
         assert_eq!(
             encode_round_review_json(
                 projection_facts(&[0x11; 32], &[0x12; 32]),
-                std::iter::once((0, &review, hash)),
+                std::iter::once((
+                    0,
+                    seal_core::signing_round_verification::SigningMemberReview::Payment(&review),
+                    hash
+                )),
             )
             .unwrap_err(),
             SealNativeStatus::BindingMismatch
@@ -3694,7 +3792,11 @@ mod tests {
         assert_eq!(member_len(&review, 0, hash), MAX_REVIEW_JSON_BYTES);
         encode_round_review_json(
             projection_facts(&[0x11; 32], &[0x12; 32]),
-            std::iter::once((0, &review, hash)),
+            std::iter::once((
+                0,
+                seal_core::signing_round_verification::SigningMemberReview::Payment(&review),
+                hash,
+            )),
         )
         .unwrap();
 
@@ -3702,7 +3804,11 @@ mod tests {
         assert_eq!(
             encode_round_review_json(
                 projection_facts(&[0x11; 32], &[0x12; 32]),
-                std::iter::once((0, &review, hash)),
+                std::iter::once((
+                    0,
+                    seal_core::signing_round_verification::SigningMemberReview::Payment(&review),
+                    hash
+                )),
             )
             .unwrap_err(),
             SealNativeStatus::ResponseLimit
@@ -3717,7 +3823,15 @@ mod tests {
         two_member_facts.end_ordinal = 2;
         let oversized_wrapper = encode_round_review_json_with_cap(
             two_member_facts,
-            [(0, &first, hash), (1, &second, hash)].into_iter(),
+            [(0, &first, hash), (1, &second, hash)]
+                .into_iter()
+                .map(|(ordinal, review, hash)| {
+                    (
+                        ordinal,
+                        seal_core::signing_round_verification::SigningMemberReview::Payment(review),
+                        hash,
+                    )
+                }),
             MAX_OUTPUT_BYTES + 4096,
         )
         .unwrap();
@@ -3730,7 +3844,15 @@ mod tests {
         two_member_facts.end_ordinal = 2;
         let exact_wrapper = encode_round_review_json_with_cap(
             two_member_facts,
-            [(0, &first, hash), (1, &second, hash)].into_iter(),
+            [(0, &first, hash), (1, &second, hash)]
+                .into_iter()
+                .map(|(ordinal, review, hash)| {
+                    (
+                        ordinal,
+                        seal_core::signing_round_verification::SigningMemberReview::Payment(review),
+                        hash,
+                    )
+                }),
             MAX_OUTPUT_BYTES,
         )
         .unwrap();
@@ -3742,7 +3864,13 @@ mod tests {
         assert_eq!(
             encode_round_review_json_with_cap(
                 two_member_facts,
-                [(0, &first, hash), (1, &second, hash)].into_iter(),
+                [(0, &first, hash), (1, &second, hash)].into_iter().map(
+                    |(ordinal, review, hash)| (
+                        ordinal,
+                        seal_core::signing_round_verification::SigningMemberReview::Payment(review),
+                        hash
+                    )
+                ),
                 MAX_OUTPUT_BYTES,
             )
             .unwrap_err(),
@@ -3772,26 +3900,36 @@ mod tests {
         let mut encode_facts = projection_facts(&aggregate, &prefix);
         encode_facts.first_ordinal = 7;
         encode_facts.end_ordinal = 8;
-        let bytes =
-            encode_round_review_json(encode_facts, std::iter::once((7, &review, hash))).unwrap();
+        let bytes = encode_round_review_json(
+            encode_facts,
+            std::iter::once((
+                7,
+                seal_core::signing_round_verification::SigningMemberReview::Payment(&review),
+                hash,
+            )),
+        )
+        .unwrap();
         let expected = [RoundMemberEnvelope {
             global_ordinal: 7,
             review: RoundMemberJson::new(&review, *hash.as_bytes()),
         }];
         for mutate in [
-            |value: &mut Value| value["members"][0]["global_ordinal"] = json!(8),
-            |value: &mut Value| value["members"][0]["review"]["review_hash"] = json!("0"),
+            |value: &mut Value| value["content"]["members"][0]["global_ordinal"] = json!(8),
+            |value: &mut Value| {
+                value["content"]["members"][0]["review"]["review_hash"] = json!("0")
+            },
             |value: &mut Value| value["operation_id"] = json!(hex::encode([0x99; 32])),
             |value: &mut Value| value["review_binding"] = json!(hex::encode([0x98; 32])),
-            |value: &mut Value| value["fee_zat"] = json!("20000"),
+            |value: &mut Value| value["content"]["fee_zat"] = json!("20000"),
             |value: &mut Value| {
-                value["members"].as_array_mut().unwrap().clear();
+                value["content"]["members"].as_array_mut().unwrap().clear();
             },
             |value: &mut Value| {
-                value["members"][0]["review"]["transparent_inputs"][0]["scope"] = json!("change")
+                value["content"]["members"][0]["review"]["transparent_inputs"][0]["scope"] =
+                    json!("change")
             },
             |value: &mut Value| {
-                value["members"][0]["review"]["transparent_inputs"][0]
+                value["content"]["members"][0]["review"]["transparent_inputs"][0]
                     .as_object_mut()
                     .unwrap()
                     .insert("unknown".to_owned(), json!(true));
@@ -3833,14 +3971,22 @@ mod tests {
         let prefix = [0x62; 32];
         let exact = encode_round_review_json_with_cap(
             projection_facts(&aggregate, &prefix),
-            std::iter::once((0, &review, hash)),
+            std::iter::once((
+                0,
+                seal_core::signing_round_verification::SigningMemberReview::Payment(&review),
+                hash,
+            )),
             MAX_OUTPUT_BYTES,
         )
         .unwrap();
         assert_eq!(
             encode_round_review_json_with_cap(
                 projection_facts(&aggregate, &prefix),
-                std::iter::once((0, &review, hash)),
+                std::iter::once((
+                    0,
+                    seal_core::signing_round_verification::SigningMemberReview::Payment(&review),
+                    hash
+                )),
                 exact.len(),
             )
             .unwrap()
@@ -3850,7 +3996,11 @@ mod tests {
         assert_eq!(
             encode_round_review_json_with_cap(
                 projection_facts(&aggregate, &prefix),
-                std::iter::once((0, &review, hash)),
+                std::iter::once((
+                    0,
+                    seal_core::signing_round_verification::SigningMemberReview::Payment(&review),
+                    hash
+                )),
                 exact.len() - 1,
             )
             .unwrap_err(),

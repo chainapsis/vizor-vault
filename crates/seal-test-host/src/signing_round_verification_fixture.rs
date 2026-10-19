@@ -809,6 +809,7 @@ fn generate_case(root: &Path, case: CaseSpec, descriptors: &mut Vec<FileDescript
         let review_hashes = parse_member_review_hashes(&review_payload, &prepared)?;
         let member_reviews = prepared
             .member_reviews()
+            .map(|(ordinal, review)| (ordinal, review.payment().expect("payment fixture")))
             .map(|(ordinal, review)| (ordinal, review.clone()))
             .collect::<Vec<_>>();
         let current_members = &members[round_index..=round_index];
@@ -1109,6 +1110,7 @@ fn parse_member_review_hashes(
     let count = u32::from_be_bytes(payload[5..9].try_into()?) as usize;
     let schemas = prepared
         .member_reviews()
+        .map(|(ordinal, review)| (ordinal, review.payment().expect("payment fixture")))
         .map(|(_, r)| r.schema_version)
         .collect::<Vec<_>>();
     ensure!(count == schemas.len(), "member review payload count");
@@ -1325,6 +1327,7 @@ pub fn verify_captured_signing_round_response(
         let review_hashes = parse_member_review_hashes(&review_payload, &prepared)?;
         let member_reviews = prepared
             .member_reviews()
+            .map(|(ordinal, review)| (ordinal, review.payment().expect("payment fixture")))
             .map(|(ordinal, review)| (ordinal, review.clone()))
             .collect::<Vec<_>>();
         let expectations = ResponseExpectations {
@@ -1653,7 +1656,7 @@ fn review_json(
         "pools": review.pools().iter().map(|p| json!({"pool":format!("{:?}",p.pool()).to_lowercase(),"inputZat":p.input_zat(),"ownedOutputZat":p.owned_output_zat(),"externalOutputZat":p.external_output_zat(),"netZat":p.net_zat().to_string()})).collect::<Vec<_>>(),
         "verifiedIntermediates": review.verified_intermediates().iter().map(|v| json!({"parentOrdinal":v.parent_ordinal(),"pool":format!("{:?}",v.pool()).to_lowercase(),"actionIndex":v.action_index(),"valueZat":v.value_zat()})).collect::<Vec<_>>(),
         "memberReviewHashes": hashes.iter().map(|(o,h)|json!({"ordinal":o,"reviewHash":hex32(h.as_bytes())})).collect::<Vec<_>>(),
-        "members": members.iter().zip(prepared.member_reviews()).map(|(member,(ordinal,review))| member_audit_json(ordinal, member, review)).collect::<Vec<_>>(),
+        "members": members.iter().zip(prepared.member_reviews().map(|(ordinal, review)| (ordinal, review.payment().expect("payment fixture")))).map(|(member,(ordinal,review))| member_audit_json(ordinal, member, review)).collect::<Vec<_>>(),
     })
 }
 
@@ -1814,6 +1817,7 @@ fn replay_cases(root: &Path) -> Result<()> {
             let review_hashes = parse_member_review_hashes(&review_payload, &prepared)?;
             let member_reviews = prepared
                 .member_reviews()
+                .map(|(ordinal, review)| (ordinal, review.payment().expect("payment fixture")))
                 .map(|(ordinal, review)| (ordinal, review.clone()))
                 .collect::<Vec<_>>();
             let expected_aggregate = ReviewHash::new(*prepared.review().binding().as_bytes());

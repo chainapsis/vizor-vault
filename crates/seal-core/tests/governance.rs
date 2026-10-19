@@ -1,5 +1,6 @@
 use seal_core::governance::{
     GovernanceContext, GovernanceError, MAX_CONTEXT_BYTES, MAX_MONEY, MAX_ROUND_NAME_BYTES,
+    PaddingOpening, RealNoteOpening,
 };
 use serde_json::Value;
 use zcash_keys::keys::UnifiedFullViewingKey;

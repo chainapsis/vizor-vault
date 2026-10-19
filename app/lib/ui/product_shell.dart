@@ -14,7 +14,6 @@ import 'app_controller.dart';
 import 'app_theme.dart';
 import 'qr_camera.dart';
 import 'shared_request_screen.dart';
-import 'shared_request_controller.dart';
 import 'phrase_screen.dart';
 import 'seal_screen.dart';
 import 'recovery_guide.dart';
@@ -761,7 +760,7 @@ class HomeScreen extends StatelessWidget {
     if (controller.requests.hasUnconfirmedResponse) ...[
       Semantics(
         liveRegion: true,
-        child: const Text(SharedRequestController.unconfirmedResponseMessage),
+        child: Text(controller.requests.unconfirmedResponseMessageForCurrent),
       ),
       const SizedBox(height: 24),
     ],

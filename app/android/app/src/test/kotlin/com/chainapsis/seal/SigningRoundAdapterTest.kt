@@ -78,8 +78,14 @@ private class RoundNativeFake : SigningRoundNative {
     override fun conceal(request: ByteArray): Int { conceals++; return 0 }
     override fun terminate(terminal: ByteArray): Int { terminals++; return 0 }
     fun decode(bytes: ByteArray): Map<String, Any?> = if (bytes.single() == 1.toByte()) mapOf(
-        "schema_version" to 1, "profile" to "signing_round_v1", "review_binding" to binding.hex(),
-        "operation_id" to nativeId, "round_index" to roundIndex,
+        "schema_version" to 2, "profile" to "signing_round_v1", "purpose" to "payment", "review_binding" to binding.hex(),
+        "operation_id" to nativeId, "manifest_digest" to "12".repeat(32), "round_index" to roundIndex,
+        "first_ordinal" to roundIndex, "end_ordinal" to roundIndex + 1, "expected_prefix_digest" to if (roundIndex > 0) "13".repeat(32) else null,
+        "projected_prefix_digest" to "14".repeat(32), "final_round" to false,
+        "projected_response_geometry" to mapOf("canonical_bytes" to 400, "fragment_count" to 1, "max_qr_side" to null, "qr_payload_bytes" to null),
+        "content" to mapOf("fee_zat" to 10_000, "total_leaving_zat" to 10_001,
+            "pools" to listOf(mapOf("pool" to "ironwood", "input_zat" to 10_001, "owned_output_zat" to 0, "external_output_zat" to 1, "net_zat" to "10001")),
+            "verified_intermediates" to emptyList<Any>(), "members" to listOf(mapOf("global_ordinal" to roundIndex, "review" to emptyMap<String, Any>()))),
     ) else mapOf(
         "ok" to true, "kind" to "signingRoundResponse", "protocolVersion" to 1,
         "operationId" to nativeId, "roundIndex" to roundIndex, "roundDigest" to "22".repeat(32),

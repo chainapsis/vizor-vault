@@ -23,6 +23,7 @@ mod operation_prototype;
 
 mod verified_graph;
 
+mod signing_member;
 pub mod signing_round_verification;
 
 use orchard::{
