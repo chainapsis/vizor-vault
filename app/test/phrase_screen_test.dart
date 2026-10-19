@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:seal/data/native_service.dart';
+import 'package:seal/data/native_support_diagnostic.dart';
 import 'package:seal/data/vault_service.dart';
 import 'package:seal/ui/app_controller.dart';
 import 'package:seal/ui/app_theme.dart';
@@ -132,4 +134,79 @@ void main() {
       },
     );
   }
+
+  testWidgets(
+    'phrase failure keeps fixed support details collapsed until requested',
+    (tester) async {
+      final phrase = RecordingPhraseService();
+      final signer = SealController(CustodyObservationNative());
+      final app = AppController(
+        signer,
+        passphraseService: PassphraseFake(),
+        phraseService: phrase,
+        vaultService: MemoryVaultService(
+          state: VaultState.locked,
+          profile: 'android-strongbox',
+        ),
+        accountService: RecordingAccountService(),
+        addressService: RecordingAddressService(),
+        sharedSpendService: RecordingSharedSpendService(),
+      );
+      addTearDown(() {
+        app.dispose();
+        signer.dispose();
+      });
+      await app.refreshInventory();
+      app.openPhraseView();
+      phrase.onLaunch = () => Future.error(
+        NativeFailure(
+          'provider-private-code',
+          diagnostic: NativeSupportDiagnostic.fromNative({
+            'version': 1,
+            'phase': 'protected-attributes',
+            'reason': 'IOS-A03',
+          }),
+        ),
+      );
+      app.acknowledgePhrase(true);
+      await app.launchPhraseView();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: ListenableBuilder(
+            listenable: app,
+            builder: (_, _) => PhraseScreen(controller: app),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text(
+          'Phrase viewing did not complete. Try again while this app is active.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Details for support'), findsOneWidget);
+      expect(find.textContaining('provider-private-code'), findsNothing);
+      expect(find.textContaining('phrase_unavailable'), findsNothing);
+      expect(find.textContaining('protected-attributes'), findsNothing);
+      expect(find.textContaining('IOS-A03'), findsNothing);
+
+      await tester.scrollUntilVisible(find.text('Details for support'), 200);
+      await tester.ensureVisible(find.text('Details for support'));
+      await tester.tap(find.text('Details for support'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Phrase error code: phrase_unavailable'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Phrase diagnostic: protected-attributes / IOS-A03'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('provider-private-code'), findsNothing);
+    },
+  );
 }

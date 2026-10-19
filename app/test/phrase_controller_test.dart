@@ -196,6 +196,35 @@ void main() {
     expect(app.storageProblem.inventoryDiagnostic?.reason, 'viewing-absent');
   });
 
+  test(
+    'healthy automatic inventory keeps phrase failure until route close',
+    () async {
+      await open();
+      app.acknowledgePhrase(true);
+      phrase.onLaunch = () => Future.error(
+        NativeFailure(
+          'provider-private-code',
+          diagnostic: diagnostic('protected-attributes', 'IOS-A03'),
+        ),
+      );
+
+      await app.launchPhraseView();
+
+      expect(app.stage, AppStage.phraseView);
+      expect(app.storageProblem.primaryPhraseCode, 'phrase_unavailable');
+      expect(
+        app.storageProblem.primaryPhraseDiagnostic?.phase,
+        'protected-attributes',
+      );
+      expect(app.storageProblem.primaryPhraseDiagnostic?.reason, 'IOS-A03');
+
+      await app.closePhraseView();
+      expect(app.stage, AppStage.shell);
+      expect(app.storageProblem.primaryPhraseCode, isNull);
+      expect(app.storageProblem.primaryPhraseDiagnostic, isNull);
+    },
+  );
+
   test('same-route retry clears retained support failure while pending', () async {
     await open();
     app.acknowledgePhrase(true);

@@ -6,6 +6,7 @@ import 'design_tokens.dart';
 import 'scroll_affordance.dart';
 import 'haze_components.dart';
 import 'task_heading.dart';
+import 'vault_problem_details.dart';
 
 class PhraseScreen extends StatelessWidget {
   const PhraseScreen({super.key, required this.controller});
@@ -68,6 +69,7 @@ class PhraseScreen extends StatelessWidget {
                       ),
                     if (controller.phraseMessage case final String message)
                       Semantics(liveRegion: true, child: Text(message)),
+                    VaultProblemDetails(problem: controller.storageProblem),
                   ],
                 ),
               ),

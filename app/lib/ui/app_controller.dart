@@ -966,7 +966,7 @@ class AppController extends ChangeNotifier {
         observed?.state == VaultState.locked &&
         (_establishedProfile == null ||
             observed?.profile == _establishedProfile)) {
-      _phraseAttemptFailure = null;
+      if (stage != AppStage.phraseView) _phraseAttemptFailure = null;
       _entryInspectionFailure = null;
       _establishedProfile = observed!.profile;
       if (_establishedInventoryFault) recoveryMessage = null;
