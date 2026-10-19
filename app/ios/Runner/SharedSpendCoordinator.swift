@@ -1701,6 +1701,14 @@ final class IOSSigningRoundCoordinator {
     return current.stage != nil || current.response?.frames != nil
   }
   var requiresPrivacyCover: Bool { hasCleanupFault }
+  #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+  func e2eRetainsResponse(nativeOperationId: String, roundIndex: Int) -> Bool {
+    precondition(Thread.isMainThread)
+    guard let current = operation, current.nativeOperationId == nativeOperationId,
+          current.stage == nil, let response = current.response else { return false }
+    return response.roundIndex == roundIndex && response.frames == nil && response.displayId == nil
+  }
+  #endif
   func canStart(id: String) -> Bool {
     guard let current = operation else { return true }
     return current.id == id && current.stage == nil &&

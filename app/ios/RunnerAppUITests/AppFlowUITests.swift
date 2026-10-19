@@ -49,6 +49,9 @@ final class AppFlowUITests: XCTestCase {
     name.contains("testCurrentSharedPairingOrdinaryFlow")
       || name.contains("testCurrentCorePairingSigningFlow")
   }
+  private var isCanonicalPairedTest: Bool {
+    name.contains("testCanonicalPairedSigningRoundFlow")
+  }
   private var isNativeProducerTest: Bool {
     name.contains("testNativeProducerSigningProfiles") || name.contains("testNativeCorpusSigningProfiles")
       || name.contains("testNativeImmediateSigningProfiles")
@@ -543,6 +546,23 @@ final class AppFlowUITests: XCTestCase {
                                        network: network, profile: profile, sources: sources)
       try awaitNativeProducerHostVerification(runId)
     }
+    if isCanonicalPairedTest {
+      let environment = ProcessInfo.processInfo.environment
+      let namespace = try XCTUnwrap(environment["SEAL_CANONICAL_PAIRED_NAMESPACE"])
+      let root = try XCTUnwrap(environment["SEAL_CANONICAL_PAIRED_ROOT"])
+      let runId = try XCTUnwrap(environment["SEAL_CANONICAL_PAIRED_RUN_ID"])
+      let network = try XCTUnwrap(environment["SEAL_CANONICAL_PAIRED_NETWORK"])
+      guard namespace.range(of: "^[0-9a-f]{32}$", options: .regularExpression) != nil,
+            runId.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil,
+            ["mainnet", "testnet"].contains(network), root.hasSuffix("/seal-canonical-paired/\(namespace)")
+      else { throw NSError(domain: "CanonicalPairedSelection", code: 1) }
+      app.launchArguments += ["--seal-canonical-paired", namespace]
+      for name in ["RUN_ID", "NETWORK", "ROOT", "VAULT_COMMIT", "VAULT_TREE",
+                   "COMPANION_COMMIT", "COMPANION_TREE"] {
+        app.launchEnvironment["SEAL_CANONICAL_PAIRED_\(name)"] = try XCTUnwrap(
+          environment["SEAL_CANONICAL_PAIRED_\(name)"])
+      }
+    }
     if name.contains("testNetworkAdoptionFlow") {
       let network = try XCTUnwrap(ProcessInfo.processInfo.environment["SEAL_ADOPTION_NETWORK"])
       guard ["mainnet", "testnet"].contains(network) else {
@@ -639,6 +659,7 @@ final class AppFlowUITests: XCTestCase {
 
   override func record(_ issue: XCTIssue) {
     if (isNativeProducerTest && nativeProducerLaunchAuthorized || isCurrentSharedPairingTest
+        || isCanonicalPairedTest
         || name.contains("testSharedTransparentRouteFlow")),
        let app, app.state == .runningForeground {
       let screenshot = XCTAttachment(screenshot: app.screenshot())
@@ -1241,6 +1262,50 @@ final class AppFlowUITests: XCTestCase {
     try runCurrentCorePairingRoundTrip()
   }
 
+  func testCanonicalPairedSigningRoundFlow() throws {
+    let environment = ProcessInfo.processInfo.environment
+    let namespace = try XCTUnwrap(environment["SEAL_CANONICAL_PAIRED_NAMESPACE"])
+    let prefix = "com.chainapsis.seal.canonical-paired.\(namespace)."
+    prepareCanonicalSigningRoundWallet()
+
+    tap("Connect a wallet app")
+    tap(renderedConditionalLabel(
+      regular: "I understand this shares viewing access",
+      compact: "Share viewing access"
+    ))
+    tap("Show account QR")
+    authenticate("Allow")
+    wait("Scan with your wallet app")
+    let pairingVisible = DarwinSignal(test: self, name: prefix + "pairing-visible-written")
+    let pairingConsumed = DarwinSignal(test: self, name: prefix + "pairing-consumed")
+    _ = try captureCanonicalPairedQr(
+      namespace: namespace, label: "Account QR", phase: "account")
+    DarwinSignal.post(prefix + "pairing-visible")
+    wait(for: [pairingVisible.expectation], timeout: 10)
+    wait(for: [pairingConsumed.expectation], timeout: 125)
+    tap("Hide account QR")
+    waitForLockedHome()
+
+    tap("Scan request")
+    allowCameraIfPrompted()
+    wait("Review payment")
+    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    slideToSign()
+    authenticate("Allow")
+    wait("Show to your wallet app")
+    let responseConsumed = DarwinSignal(test: self, name: prefix + "response-consumed")
+    _ = try captureCanonicalPairedQr(
+      namespace: namespace, label: "Signed response QR", phase: "response")
+    DarwinSignal.post(prefix + "response-visible")
+    wait(for: [responseConsumed.expectation], timeout: 125)
+
+    tap("My wallet scanned it")
+    waitForLockedHome()
+    let completed = DarwinSignal(test: self, name: prefix + "complete-written")
+    DarwinSignal.post(prefix + "complete")
+    wait(for: [completed.expectation], timeout: 10)
+  }
+
   private func runCurrentCorePairingRoundTrip() throws {
     let namespace = try XCTUnwrap(ProcessInfo.processInfo.environment["SEAL_CURRENT_SHARED_NAMESPACE"])
     let profile = try currentSharedProfile()
@@ -1761,6 +1826,71 @@ final class AppFlowUITests: XCTestCase {
     let written = DarwinSignal(test: self, name: prefix + label + "-written")
     DarwinSignal.post(prefix + "capture-" + label)
     wait(for: [written.expectation], timeout: 10)
+  }
+
+  private func captureCanonicalPairedQr(
+    namespace: String, label: String, phase: String
+  ) throws -> Int {
+    guard ["account", "response"].contains(phase) else {
+      throw NSError(domain: "CanonicalPairedCapturePhase", code: 1)
+    }
+    let root = URL(fileURLWithPath: try XCTUnwrap(
+      ProcessInfo.processInfo.environment["SEAL_CANONICAL_PAIRED_ROOT"]),
+      isDirectory: true)
+    let phaseRoot = root.appendingPathComponent("captures", isDirectory: true)
+      .appendingPathComponent(phase, isDirectory: true)
+    try FileManager.default.createDirectory(
+      at: phaseRoot, withIntermediateDirectories: false,
+      attributes: [.posixPermissions: 0o700])
+    let frame = app.images.matching(
+      NSPredicate(format: "label BEGINSWITH %@", label + " frame ")).firstMatch
+    XCTAssertTrue(frame.waitForExistence(timeout: 15))
+    func position() -> (Int, Int)? {
+      let pattern = "^" + NSRegularExpression.escapedPattern(for: label)
+        + #" frame ([1-9][0-9]?) of ([1-9][0-9]?)\. Scan with your wallet app\.$"#
+      let expression = try! NSRegularExpression(pattern: pattern)
+      let text = frame.label
+      guard let match = expression.firstMatch(
+        in: text, range: NSRange(text.startIndex..<text.endIndex, in: text)),
+        let first = Range(match.range(at: 1), in: text),
+        let second = Range(match.range(at: 2), in: text) else { return nil }
+      return (Int(text[first])!, Int(text[second])!)
+    }
+    guard let initial = position(), (1...12).contains(initial.1) else {
+      throw NSError(domain: "CanonicalPairedCaptureFrames", code: 1)
+    }
+    let count = initial.1
+    if count > 1 {
+      XCTAssertTrue(waitForStableAction("Pause QR"))
+      tap("Pause QR"); wait("Play QR")
+      for _ in 0..<count where position()?.0 != 1 { tap("Next frame") }
+    }
+    var captured: [[String: Any]] = []
+    for index in 1...count {
+      wait("\(label) frame \(index) of \(count). Scan with your wallet app.")
+      XCTAssertEqual(position()?.0, index)
+      XCTAssertEqual(position()?.1, count)
+      let screenshot = app.screenshot(), png = screenshot.pngRepresentation
+      let name = String(format: "frame-%03d.png", index)
+      guard !png.isEmpty, png.count <= 16 * 1024 * 1024 else {
+        throw NSError(domain: "CanonicalPairedCaptureBytes", code: 1)
+      }
+      try writeCurrentSharedExclusive(png, to: phaseRoot.appendingPathComponent(name))
+      captured.append(["index": index - 1, "total": count, "file": name,
+                       "pngBytes": png.count, "pngSha256": currentSharedSha256(png)])
+      let attachment = XCTAttachment(screenshot: screenshot)
+      attachment.name = "canonical-paired-\(namespace)-\(phase)-\(index).png"
+      attachment.lifetime = .keepAlways; add(attachment)
+      if index < count { tap("Next frame") }
+    }
+    let receipt: [String: Any] = [
+      "schema": "seal.canonical-paired-ios-capture.v1", "syntheticOnly": true,
+      "namespace": namespace, "phase": phase, "frameCount": count, "frames": captured,
+    ]
+    let data = try JSONSerialization.data(withJSONObject: receipt, options: [.sortedKeys])
+    try writeCurrentSharedExclusive(
+      data, to: root.appendingPathComponent("\(phase)-capture.json"))
+    return count
   }
 
   private func captureCurrentSharedQr(namespace: String, label: String, suffix: String) -> Int {

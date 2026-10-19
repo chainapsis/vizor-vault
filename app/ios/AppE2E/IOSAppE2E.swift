@@ -2014,7 +2014,14 @@ enum IOSAppE2E {
     if IOSCreationModeE2E.enabled { IOSCreationModeE2E.validateLaunch() }
     if IOSDiceCreationE2E.enabled { IOSDiceCreationE2E.validateLaunch() }
     if IOSSigningRoundE2E.enabled { IOSSigningRoundE2E.validateLaunch() }
-    if IOSCurrentSharedPairingE2E.isEnabled {
+    precondition([IOSCurrentSharedPairingE2E.isEnabled, IOSCanonicalPairedE2E.isEnabled,
+                  IOSNativeProducerE2E.isEnabled, IOSSigningRoundE2E.enabled]
+      .filter { $0 }.count <= 1)
+    if IOSCanonicalPairedE2E.isEnabled {
+      IOSCanonicalPairedE2E.configure(
+        protectedReads: { keychain.reads },
+        authenticationEvents: { authenticationEvents.count })
+    } else if IOSCurrentSharedPairingE2E.isEnabled {
       IOSCurrentSharedPairingE2E.awaitRuntimeVerification(
         protectedReads: { keychain.reads }, nativeCreations: { keychain.creations })
     } else if IOSNativeProducerE2E.isEnabled {
@@ -2088,7 +2095,9 @@ enum IOSAppE2E {
     sourcePartBoundary?.reset()
     intakeBudget?.reset()
     byteBoundary?.reset()
-    if IOSCurrentSharedPairingE2E.isEnabled {
+    if IOSCanonicalPairedE2E.isEnabled {
+      IOSCanonicalPairedE2E.prepare()
+    } else if IOSCurrentSharedPairingE2E.isEnabled {
       IOSCurrentSharedPairingE2E.prepare()
     } else if IOSNativeProducerE2E.isEnabled {
       IOSNativeProducerE2E.prepare()
@@ -2155,6 +2164,7 @@ enum IOSAppE2E {
   }
 
   static func begin(_ handle: String) -> Int {
+    if IOSCanonicalPairedE2E.isEnabled { return -1 }
     if IOSCurrentSharedPairingE2E.isEnabled {
       IOSCurrentSharedPairingE2E.recordScanStarted(handle: handle)
       return -1
@@ -3200,6 +3210,7 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
   }
   func finishAccountExport(_ lease: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> SealNativeFinishResult {
     let result = seal_vault_export_finish(lease, protected.baseAddress, protected.count)
+    IOSCanonicalPairedE2E.recordPairingExport(result)
     IOSCurrentSharedPairingE2E.recordPairingExport(result)
     IOSNativeProducerE2E.recordPairingExport(result)
     return result
@@ -3209,6 +3220,7 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
   }
   func renderPairingContext(_ pairing: UnsafeBufferPointer<UInt8>) -> SealNativeDisplayResult {
     let result = seal_vault_render_pairing_context(pairing.baseAddress, pairing.count)
+    IOSCanonicalPairedE2E.recordPairingRender(result)
     IOSCurrentSharedPairingE2E.recordPairingRender(result)
     IOSNativeProducerE2E.recordPairingRender(result)
     return result
@@ -3227,6 +3239,7 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
   }
   func reviewRound(_ review: SealNativeToken) -> SealRoundReviewResult {
     let result = seal_vault_round_review(review)
+    IOSCanonicalPairedE2E.recordReview(result)
     if IOSSigningRoundE2E.enabled {
       IOSSigningRoundE2E.recordReview(
         protectedReads: IOSAppE2E.keychain.reads, result: result)
@@ -3237,6 +3250,7 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
     _ review: SealNativeToken, _ binding: UnsafeBufferPointer<UInt8>
   ) -> SealRoundLeaseResult {
     let result = seal_round_approve(review, binding.baseAddress, binding.count)
+    IOSCanonicalPairedE2E.recordApproval(result)
     if IOSSigningRoundE2E.enabled {
       IOSSigningRoundE2E.recordApproval(
         protectedReads: IOSAppE2E.keychain.reads, result: result)
@@ -3247,6 +3261,7 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
     _ lease: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>
   ) -> SealRoundResponseResult {
     let result = seal_vault_round_finish(lease, protected.baseAddress, protected.count)
+    IOSCanonicalPairedE2E.recordFinish(result)
     if IOSSigningRoundE2E.enabled {
       IOSSigningRoundE2E.recordFinish(
         protectedReads: IOSAppE2E.keychain.reads, result: result)
@@ -3255,6 +3270,7 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
   }
   func redisplayRound(_ response: SealRoundResponseHandle) -> SealRoundDisplayResult {
     let result = seal_round_redisplay(response)
+    IOSCanonicalPairedE2E.recordRedisplay(result)
     if IOSSigningRoundE2E.enabled {
       IOSSigningRoundE2E.recordRedisplay(
         protectedReads: IOSAppE2E.keychain.reads, result: result)
@@ -3643,7 +3659,7 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
       } else if let intakeInput {
         frames = intakeInput.frames
       } else if !ProcessInfo.processInfo.arguments.contains("--seal-two-app-e2e")
-          && !IOSCurrentSharedPairingE2E.isEnabled {
+          && !IOSCurrentSharedPairingE2E.isEnabled && !IOSCanonicalPairedE2E.isEnabled {
         let fixture: String
         let subdirectory: String
         if IOSAppE2E.usesPassphraseSigningFixture {
@@ -3697,7 +3713,15 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
         if !self.started && !self.closed {
           self.started = true
           self.cameraFixture.start()
-          if IOSCurrentSharedPairingE2E.isEnabled {
+          if IOSCanonicalPairedE2E.isEnabled {
+            IOSCanonicalPairedE2E.loadRequest { [weak self] outcome in
+              guard let self, !self.closed else { return }
+              switch outcome {
+              case .success(let frames): self.frames = frames; self.submit(0)
+              case .failure: self.surface.text = "Canonical paired request rejected. No frame was submitted."
+              }
+            }
+          } else if IOSCurrentSharedPairingE2E.isEnabled {
             IOSCurrentSharedPairingE2E.loadRequest { [weak self] outcome in
               guard let self, !self.closed else { return }
               switch outcome {

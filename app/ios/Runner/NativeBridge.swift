@@ -281,6 +281,12 @@ final class NativeBridge {
       vaultBusy: vault.isBusy)
   }
 
+  func appE2ERetainsSigningRoundResponse(nativeOperationId: String, roundIndex: Int) -> Bool {
+    precondition(Thread.isMainThread)
+    return signingRounds.e2eRetainsResponse(
+      nativeOperationId: nativeOperationId, roundIndex: roundIndex)
+  }
+
   func appE2EFillPassphrasePublicFixture() -> Bool {
     precondition(Thread.isMainThread)
     guard let passphrasePresenter, passphrasePresenter.viewIfLoaded?.window != nil else { return false }
