@@ -117,7 +117,7 @@ class HazeStatusPanel extends StatelessWidget {
   }
 }
 
-/// Centers short public status content inside its usable body; long content scrolls.
+/// Centers short public task content inside its usable body; long content scrolls.
 class HazeShortStatusLayout extends StatelessWidget {
   const HazeShortStatusLayout({super.key, required this.child});
   final Widget child;
@@ -251,6 +251,7 @@ class HazeScanViewport extends StatelessWidget {
         borderRadius: BorderRadius.circular(HazeRadii.pill),
         child: LinearProgressIndicator(
           minHeight: 6,
+          borderRadius: BorderRadius.circular(3),
           value: verifying ? null : progress?.clamp(0, 1),
           color: Theme.of(context).colorScheme.primary,
           backgroundColor: context.raisedSurface,

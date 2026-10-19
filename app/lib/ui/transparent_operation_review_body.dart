@@ -25,6 +25,11 @@ class TransparentOperationReviewBody extends StatelessWidget {
   Widget build(BuildContext context) {
     final shielding =
         review.presentationKind == TransparentOperationPresentation.shielding;
+    final transparentInputsOnly = review.transactions.every(
+      (transaction) =>
+          transaction.transparentInputCount > 0 &&
+          transaction.shieldedInputCount == 0,
+    );
     final retainedTotal = review.ownedInternalOutputs.fold<int>(
       0,
       (sum, output) => sum + output.amountZat,
@@ -49,6 +54,9 @@ class TransparentOperationReviewBody extends StatelessWidget {
             facts: VerifiedValueFlowFacts(
               source: VerifiedValueSource(
                 accountLabel: accountName.signingLabel,
+                poolLabel: shielding && transparentInputsOnly
+                    ? _poolLabel(SpendPool.transparent)
+                    : null,
                 selectedInputZat: validatedValueIn,
                 amountLabel: 'Spending from (checked total)',
                 hasPublicInputs: review.transactions.any(

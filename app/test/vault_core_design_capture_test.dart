@@ -14,6 +14,8 @@ import 'package:seal/ui/app_theme.dart';
 import 'package:seal/ui/haze_components.dart';
 import 'package:seal/ui/product_shell.dart';
 import 'package:seal/ui/seal_controller.dart';
+import 'package:seal/ui/slide_to_approve.dart';
+import 'package:seal/ui/task_components.dart';
 import 'package:seal/ui/vault_problem.dart';
 
 import 'support/address_fakes.dart';
@@ -146,6 +148,45 @@ void main() {
           expect(find.textContaining('Orchard'), findsNothing);
         }
         expect(tester.takeException(), isNull);
+        if (scene == 'removal') {
+          final dock = tester.getRect(find.byType(ReviewApprovalDock));
+          if (viewport.textScale == 1) {
+            expect(
+              tester
+                  .getRect(
+                    find.byKey(const ValueKey('retirement-decision-content')),
+                  )
+                  .center
+                  .dy,
+              closeTo(
+                tester.getRect(find.byType(HazeShortStatusLayout)).center.dy,
+                0.1,
+              ),
+            );
+          } else {
+            final scroll = tester.state<ScrollableState>(
+              find.byType(Scrollable),
+            );
+            expect(scroll.position.maxScrollExtent, greaterThan(0));
+            await captureDesignSurface(
+              tester,
+              boundaryKey: boundary,
+              scenario: 'core-removal-initial',
+              viewport: viewport,
+              primaryControls: const ['Slide to remove'],
+            );
+            await tester.scrollUntilVisible(
+              find.text('Words may be exposed? Move your funds first'),
+              200,
+            );
+            await tester.pumpAndSettle();
+            expect(tester.getRect(find.byType(ReviewApprovalDock)), dock);
+            expect(
+              find.byType(ReviewApprovalDock).hitTestable(),
+              findsOneWidget,
+            );
+          }
+        }
         if (scene == 'name') {
           expect(find.text('Save').hitTestable(), findsOneWidget);
         }

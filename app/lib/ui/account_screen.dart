@@ -80,15 +80,7 @@ class AccountScreen extends StatelessWidget {
       cautionLabels: {if (kSignerNetwork == 'testnet') kSignerNetworkLabel},
     );
     return Scaffold(
-      appBar: hazeAppBar(
-        context,
-        trailing: IconButton(
-          tooltip: 'Close account QR',
-          onPressed: controller.closeAccountReveal,
-          icon: const Icon(Icons.close),
-        ),
-        title: const Text('Connect a wallet app'),
-      ),
+      appBar: hazeAppBar(context, title: const Text('Connect a wallet app')),
       body: SafeArea(
         child: HazePage(
           child: LayoutBuilder(

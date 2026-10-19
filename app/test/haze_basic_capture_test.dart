@@ -77,8 +77,8 @@ void main() {
         );
         await tester.pumpAndSettle();
         if (setup) {
-          await tester.ensureVisible(find.text('Restore a wallet'));
-          await tester.tap(find.text('Restore a wallet'));
+          await tester.ensureVisible(find.text('Restore wallet'));
+          await tester.tap(find.text('Restore wallet'));
           await tester.pumpAndSettle();
           if (scenario != 'gallery-preparation') {
             await tester.pumpAndSettle();

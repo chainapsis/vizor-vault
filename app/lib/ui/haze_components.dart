@@ -797,7 +797,7 @@ class HazeDirectionLabel extends StatelessWidget {
               text.toUpperCase(),
               style: TextStyle(
                 fontFamily: HazeType.valueFamily,
-                fontSize: 12,
+                fontSize: 13,
                 height: 1.3,
                 letterSpacing: 0.4,
                 color: color,
@@ -835,8 +835,11 @@ class HazeProgressBar extends StatelessWidget {
               FractionallySizedBox(
                 alignment: AlignmentDirectional.centerStart,
                 widthFactor: clamped,
-                child: ColoredBox(
-                  color: Theme.of(context).colorScheme.onSurface,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(3),
+                  child: ColoredBox(
+                    color: Theme.of(context).colorScheme.onSurface,
+                  ),
                 ),
               ),
             ],

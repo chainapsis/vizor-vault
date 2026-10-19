@@ -509,7 +509,9 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                     cautionLabels: const {'Zcash testnet'},
                                   ),
                                   const SizedBox(height: 12),
-                                  if (!authorizing) ...[
+                                  if (!authorizing &&
+                                      controller.remaining <=
+                                          const Duration(minutes: 1)) ...[
                                     _PhaseTime(
                                       label: 'Review closes in',
                                       remaining: controller.remaining,

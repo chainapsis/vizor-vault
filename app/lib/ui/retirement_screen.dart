@@ -40,53 +40,53 @@ class _RetirementScreenState extends State<RetirementScreen> {
           ),
     body: SafeArea(
       child: HazePage(
-        child: SizedBox.expand(
-          child: SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  'Remove this wallet?',
-                  style: Theme.of(context).textTheme.headlineMedium,
-                ),
+        child: HazeShortStatusLayout(
+          child: Column(
+            key: const ValueKey('retirement-decision-content'),
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Remove this wallet?',
+                style: Theme.of(context).textTheme.headlineMedium,
+              ),
+              const SizedBox(height: 16),
+              const Text(
+                'This phone will stop signing for Account 0; your recovery words can restore it later. You’ll confirm removal on the next screen.',
+              ),
+              const SizedBox(height: 20),
+              const HazeNotice(
+                tone: HazeNoticeTone.caution,
+                title: 'Make sure you have your recovery words first.',
+              ),
+              const SizedBox(height: 12),
+              HazeSettingsRow(
+                label: 'Words may be exposed? Move your funds first',
+                onTap: controller.canOpenRecoveryGuide
+                    ? () => controller.openRecoveryGuide(
+                        topic: RecoveryTopic.phraseExposure,
+                      )
+                    : null,
+              ),
+              if (controller.retirementBusy) ...[
                 const SizedBox(height: 16),
-                const Text(
-                  'This phone will stop signing for Account 0; your recovery words can restore it later. You’ll confirm removal on the next screen.',
-                ),
-                const SizedBox(height: 20),
-                const HazeNotice(
-                  tone: HazeNoticeTone.caution,
-                  title: 'Make sure you have your recovery words first.',
-                ),
+                const LinearProgressIndicator(),
                 const SizedBox(height: 12),
-                HazeSettingsRow(
-                  label: 'Words may be exposed? Move your funds first',
-                  onTap: controller.canOpenRecoveryGuide
-                      ? () => controller.openRecoveryGuide(
-                          topic: RecoveryTopic.phraseExposure,
-                        )
-                      : null,
+                const Text(
+                  'Finish on this phone. Closing waits for removal to finish.',
                 ),
-                if (controller.retirementBusy) ...[
-                  const SizedBox(height: 16),
-                  const LinearProgressIndicator(),
-                  const SizedBox(height: 12),
-                  const Text(
-                    'Finish on this phone. Closing waits for removal to finish.',
-                  ),
-                ],
-                if (controller.retirementMessage case final message?) ...[
-                  const SizedBox(height: 16),
-                  Semantics(liveRegion: true, child: Text(message)),
-                ],
-                if (controller.canCheckRetirement)
-                  HazeButton(
-                    label: 'Check removal again',
-                    kind: HazeButtonKind.secondary,
-                    onPressed: controller.checkRetirementAgain,
-                  ),
               ],
-            ),
+              if (controller.retirementMessage case final message?) ...[
+                const SizedBox(height: 16),
+                Semantics(liveRegion: true, child: Text(message)),
+              ],
+              if (controller.canCheckRetirement)
+                HazeButton(
+                  label: 'Check removal again',
+                  kind: HazeButtonKind.secondary,
+                  onPressed: controller.checkRetirementAgain,
+                ),
+            ],
           ),
         ),
       ),

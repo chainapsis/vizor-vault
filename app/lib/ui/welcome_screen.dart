@@ -84,7 +84,7 @@ class WelcomeScreen extends StatelessWidget {
                                 child: HazeButton(
                                   key: const ValueKey('welcome-create'),
                                   onPressed: onCreate,
-                                  label: 'Create a wallet',
+                                  label: 'Create wallet',
                                 ),
                               ),
                               const SizedBox(height: 4),
@@ -94,7 +94,7 @@ class WelcomeScreen extends StatelessWidget {
                                   key: const ValueKey('welcome-restore'),
                                   onPressed: onRestore,
                                   kind: HazeButtonKind.secondary,
-                                  label: 'Restore a wallet',
+                                  label: 'Restore wallet',
                                 ),
                               ),
                             ],

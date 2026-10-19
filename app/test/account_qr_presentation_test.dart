@@ -171,6 +171,8 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('Hide account QR'), findsOneWidget);
+      expect(find.byTooltip('Close account QR'), findsNothing);
+      expect(tester.widget<AppBar>(find.byType(AppBar)).actions, isNull);
       final display = rig.app.accountDisplay!;
       await tester.tap(find.text('Hide account QR'));
       expect(rig.app.accountDisplayId, isNull);

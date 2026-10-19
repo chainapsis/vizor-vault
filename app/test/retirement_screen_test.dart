@@ -114,8 +114,12 @@ void main() {
                 format: ui.ImageByteFormat.png,
               );
               image.dispose();
+              const directory = String.fromEnvironment(
+                'SEAL_CAPTURE_DIRECTORY',
+                defaultValue: '../artifacts/flutter-retirement',
+              );
               final output = File(
-                '../artifacts/flutter-retirement/${brightness.name}-${compact ? 'narrow-large-text' : 'phone'}.png',
+                '$directory/retirement-${brightness.name}-${compact ? 'narrow-large-text' : 'phone'}.png',
               );
               await output.parent.create(recursive: true);
               await output.writeAsBytes(bytes!.buffer.asUint8List());

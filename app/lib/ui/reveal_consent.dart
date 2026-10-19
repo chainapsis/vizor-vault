@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import 'haze_components.dart';
-import 'scroll_affordance.dart';
 import 'slide_to_approve.dart';
 import 'task_components.dart';
 
@@ -60,9 +59,11 @@ class _RevealConsentState extends State<RevealConsent> {
       child: HazePage(
         child:
             widget.body ??
-            ScrollAffordance(
-              builder: (scroll) => ListView(
-                controller: scroll,
+            HazeShortStatusLayout(
+              child: Column(
+                key: const ValueKey('reveal-consent-content'),
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   HazeScopeLine(
                     labels: widget.scopeLabels,

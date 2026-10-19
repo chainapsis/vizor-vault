@@ -11,6 +11,8 @@ import 'package:seal/ui/app_theme.dart';
 import 'package:seal/ui/phrase_screen.dart';
 import 'package:seal/ui/qr_frame_player.dart';
 import 'package:seal/ui/seal_controller.dart';
+import 'package:seal/ui/slide_to_approve.dart';
+import 'package:seal/ui/task_components.dart';
 
 import 'account_service_test.dart' show fixture;
 import 'support/custody_fakes.dart';
@@ -96,7 +98,24 @@ void main() {
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
         expect(find.byType(CheckboxListTile), findsNothing);
+        if (scene.endsWith('consent')) {
+          final usable = tester.getRect(find.byType(HazeShortStatusLayout));
+          final content = tester.getRect(
+            find.byKey(const ValueKey('reveal-consent-content')),
+          );
+          if (viewport.textScale == 1) {
+            expect(content.center.dy, closeTo(usable.center.dy, 0.1));
+          } else {
+            final scroll = tester.state<ScrollableState>(
+              find.byType(Scrollable),
+            );
+            expect(scroll.position.maxScrollExtent, greaterThan(0));
+          }
+          expect(find.byType(ReviewApprovalDock).hitTestable(), findsOneWidget);
+        }
         if (scene == 'account-display' || scene == 'account-preparing') {
+          expect(find.byTooltip('Close account QR'), findsNothing);
+          expect(find.text('Hide account QR'), findsOneWidget);
           final plate = tester.getRect(
             find.byKey(const ValueKey('qr-plate-square')),
           );
@@ -172,12 +191,14 @@ void main() {
           );
         }
         if (viewport.textScale == 2 && scene.endsWith('consent')) {
+          final dock = tester.getRect(find.byType(ReviewApprovalDock));
           final warning = scene == 'phrase-consent'
               ? 'Never share these words or record your screen.'
               : 'Anyone who copies this QR keeps the same viewing access.';
           await tester.scrollUntilVisible(find.text(warning), 200);
           await tester.pumpAndSettle();
           expect(find.text(warning).hitTestable(), findsOneWidget);
+          expect(tester.getRect(find.byType(ReviewApprovalDock)), dock);
           await captureDesignSurface(
             tester,
             boundaryKey: boundary,

@@ -4,11 +4,111 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:seal/ui/app_theme.dart';
 import 'package:seal/ui/review_route.dart';
 import 'package:seal/ui/slide_to_approve.dart';
+import 'package:seal/data/transparent_operation_review.dart';
+import 'package:seal/ui/transparent_operation_review_body.dart';
+import 'package:seal/ui/verified_value_flow.dart';
 
 import 'support/design_capture.dart';
+import 'support/transparent_operation_fixtures.dart';
 
 void main() {
   setUpAll(loadCaptureFonts);
+  for (final viewport in captureViewports) {
+    testWidgets('route keeps full pool tags readable at ${viewport.name}', (
+      tester,
+    ) async {
+      configureCaptureViewport(tester, viewport);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(viewport.brightness),
+          home: const Scaffold(
+            body: Padding(
+              padding: EdgeInsets.all(20),
+              child: ReviewRoute(
+                compact: true,
+                source: 'Account 0',
+                sourcePool: 'Transparent',
+                destinations: [
+                  ReviewRouteNode(label: 'Account 0', pool: 'Ironwood'),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(
+          ValueKey(
+            viewport.textScale == 1
+                ? 'review-route-horizontal'
+                : 'review-route-stacked',
+          ),
+        ),
+        findsOneWidget,
+      );
+      for (final pool in ['Transparent', 'Ironwood']) {
+        final tag = find.text(pool);
+        final paragraph = tester.renderObject<RenderParagraph>(tag);
+        final boxes = paragraph.getBoxesForSelection(
+          TextSelection(baseOffset: 0, extentOffset: pool.length),
+        );
+        expect(boxes, hasLength(1), reason: '$pool must stay on one line');
+        expect(boxes.single.left, greaterThanOrEqualTo(0));
+        expect(
+          boxes.single.right,
+          lessThanOrEqualTo(paragraph.size.width + .5),
+          reason: 'Allow the final glyph’s fractional letter spacing',
+        );
+        final rect = tester.getRect(tag);
+        expect(rect.left, greaterThanOrEqualTo(20));
+        expect(rect.right, lessThanOrEqualTo(viewport.size.width - 20));
+      }
+      final accounts = find.text('Account 0');
+      expect(accounts, findsNWidgets(2));
+      final from = tester.getRect(accounts.first);
+      final to = tester.getRect(accounts.last);
+      if (viewport.textScale == 1) {
+        expect(from.top, to.top);
+        expect(from.right, lessThan(to.left));
+      } else {
+        expect(from.bottom, lessThan(to.top));
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
+  testWidgets('shielding source tag follows the verified input counts', (
+    tester,
+  ) async {
+    for (final shieldedInputs in [0, 1]) {
+      final fields = transparentOperationReviewFields('shielding');
+      (fields['transactions'] as List).single['shielded_input_count'] =
+          shieldedInputs;
+      final review = TransparentOperationReview.fromNative(fields);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: TransparentOperationReviewBody(review: review),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final source = tester
+          .widget<VerifiedValueFlow>(find.byType(VerifiedValueFlow))
+          .facts
+          .source;
+      expect(source.poolLabel, shieldedInputs == 0 ? 'Transparent' : isNull);
+      expect(
+        find.text('Transparent'),
+        shieldedInputs == 0 ? findsOneWidget : findsNothing,
+      );
+      expect(source.hasPublicInputs, isTrue);
+      expect(tester.takeException(), isNull);
+    }
+  });
   for (final viewport in captureViewports) {
     for (final amount in [0, 1, 100000000, 14222500001, 2100000000000000]) {
       testWidgets('exact headline $amount at ${viewport.name}', (tester) async {

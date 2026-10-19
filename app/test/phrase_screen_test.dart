@@ -119,7 +119,7 @@ void main() {
           await tester.pumpAndSettle();
           expect(tester.takeException(), isNull);
           expect(find.text('View in private'), findsOneWidget);
-          expect(find.byType(HazeShortStatusLayout), findsNothing);
+          expect(find.byType(HazeShortStatusLayout), findsOneWidget);
           final inset = width < 360 ? 20.0 : 24.0;
           for (final edge in ['View in private', 'Recovery words']) {
             expect(
@@ -135,8 +135,12 @@ void main() {
           await tester.runAsync(() async {
             final image = await boundary.toImage();
             final png = await image.toByteData(format: ui.ImageByteFormat.png);
+            const directory = String.fromEnvironment(
+              'SEAL_CAPTURE_DIRECTORY',
+              defaultValue: '../artifacts/phrase-app-ui',
+            );
             final output = File(
-              '../artifacts/phrase-app-ui/warning-${brightness.name}-${width.toInt()}.png',
+              '$directory/phrase-warning-${brightness.name}-${width.toInt()}.png',
             );
             await output.parent.create(recursive: true);
             await output.writeAsBytes(png!.buffer.asUint8List());

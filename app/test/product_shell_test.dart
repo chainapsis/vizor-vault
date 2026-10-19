@@ -104,9 +104,7 @@ Future<void> _reachProtection(
   bool restoring = false,
 }) async {
   await tester.pumpAndSettle();
-  await tester.tap(
-    find.text(restoring ? 'Restore a wallet' : 'Create a wallet'),
-  );
+  await tester.tap(find.text(restoring ? 'Restore wallet' : 'Create wallet'));
   await tester.pumpAndSettle();
   expect(find.text('Prepare this phone'), findsOneWidget);
   await tester.scrollUntilVisible(find.text('Check device protection'), 200);
@@ -154,11 +152,11 @@ void main() {
     );
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
-      find.text('Create a wallet').hitTestable(),
+      find.text('Create wallet').hitTestable(),
       240,
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Create a wallet'));
+    await tester.tap(find.text('Create wallet'));
     await tester.pumpAndSettle();
 
     expect(
@@ -391,11 +389,11 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Create a wallet'));
+    await tester.tap(find.text('Create wallet'));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
-    expect(find.text('Create a wallet'), findsOneWidget);
+    expect(find.text('Create wallet'), findsOneWidget);
 
     await _reachProtection(tester);
     await tester.tap(find.byTooltip('Back'));
@@ -482,7 +480,7 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Restore a wallet'));
+        await tester.tap(find.text('Restore wallet'));
         await tester.pumpAndSettle();
         expect(native.probeCalls, 1);
         expect(recovery.calls, [(RecoveryMode.restore, profile)]);
@@ -494,7 +492,7 @@ void main() {
         expect(find.text('Scan request'), findsOneWidget);
         expect(find.text('Zcash testnet'), findsOneWidget);
         expect(find.textContaining('Zcash testnet ·'), findsNothing);
-        expect(find.text('Create a wallet'), findsNothing);
+        expect(find.text('Create wallet'), findsNothing);
       },
     );
   }
@@ -532,7 +530,7 @@ void main() {
       findsOneWidget,
     );
     expect(find.text(kSignerNetworkLabel), findsOneWidget);
-    expect(find.text('Create a wallet'), findsNothing);
+    expect(find.text('Create wallet'), findsNothing);
     await tester.tap(find.byTooltip('Settings'));
     await tester.pumpAndSettle();
     expect(find.text('Security'), findsNothing);
@@ -569,7 +567,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Vault records do not match'), findsOneWidget);
     expect(find.text('Create wallet'), findsNothing);
-    expect(find.text('Create a wallet'), findsNothing);
+    expect(find.text('Create wallet'), findsNothing);
     vault.state = VaultState.missing;
     await tester.pumpWidget(
       SealApp(
@@ -586,7 +584,7 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Create wallet'), findsNothing);
-    expect(find.text('Create a wallet'), findsNothing);
+    expect(find.text('Create wallet'), findsNothing);
   });
 
   testWidgets('storage inspection keeps its fixed code in support details', (
@@ -614,7 +612,7 @@ void main() {
     await tester.tap(find.text('Details for support'));
     await tester.pumpAndSettle();
     expect(find.text('Storage inspection code: IOS-A04'), findsOneWidget);
-    expect(find.text('Create a wallet'), findsNothing);
+    expect(find.text('Create wallet'), findsNothing);
     expect(find.text('Scan request'), findsNothing);
     await tester.tap(find.byTooltip('Close'));
     await tester.pumpAndSettle();

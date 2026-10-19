@@ -96,7 +96,12 @@ Future<void> captureDesignSurface(
     final png = await image.toByteData(format: ui.ImageByteFormat.png);
     final bytes = png!.buffer.asUint8List();
     image.dispose();
-    final directory = Directory('../artifacts/flutter-captures/basic-design');
+    final directory = Directory(
+      const String.fromEnvironment(
+        'SEAL_CAPTURE_DIRECTORY',
+        defaultValue: '../artifacts/flutter-captures/basic-design',
+      ),
+    );
     directory.createSync(recursive: true);
     final stem = '$scenario-${viewport.name}';
     File('${directory.path}/$stem.png').writeAsBytesSync(bytes);

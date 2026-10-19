@@ -11,6 +11,51 @@ import 'support/design_capture.dart';
 void main() {
   setUpAll(loadCaptureFonts);
 
+  testWidgets('scan progress uses six-point rounded track and fill ends', (
+    tester,
+  ) async {
+    configureCaptureViewport(tester, captureViewports[1]);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: const Scaffold(
+          body: Column(
+            children: [
+              HazeScanViewport(
+                camera: SizedBox.shrink(),
+                message: 'Scan request',
+                progress: .5,
+              ),
+              HazeProgressBar(value: .5, label: 'Receiving request'),
+              HazeDirectionLabel(HazeDirection.toWalletApp),
+            ],
+          ),
+        ),
+      ),
+    );
+    final linear = tester.widget<LinearProgressIndicator>(
+      find.byType(LinearProgressIndicator),
+    );
+    expect(linear.minHeight, 6);
+    expect(linear.borderRadius, BorderRadius.circular(3));
+    final fill = find.descendant(
+      of: find.byType(HazeProgressBar),
+      matching: find.byType(FractionallySizedBox),
+    );
+    expect(tester.getSize(fill).height, 6);
+    expect(
+      tester
+          .widget<ClipRRect>(
+            find.descendant(of: fill, matching: find.byType(ClipRRect)),
+          )
+          .borderRadius,
+      BorderRadius.circular(3),
+    );
+    final direction = tester.widget<Text>(find.text('TO YOUR WALLET APP'));
+    expect(direction.style!.fontSize, 13);
+    expect(tester.takeException(), isNull);
+  });
+
   for (final viewport in captureViewports) {
     for (final scene in ['decision', 'status', 'scan', 'qr', 'settings']) {
       testWidgets('shared $scene ${viewport.name}', (tester) async {

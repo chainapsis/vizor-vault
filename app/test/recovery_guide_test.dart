@@ -124,7 +124,7 @@ void main() {
             expect(find.text('Inspect storage again'), findsNothing);
             if (surface != 'security-guide') {
               expect(
-                find.text('Vault data could not be validated'),
+                find.text("Your wallet data didn't pass its check"),
                 surface == 'cleanup' ? findsNothing : findsOneWidget,
               );
             }

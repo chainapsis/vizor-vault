@@ -15,6 +15,7 @@ import 'package:seal/ui/app_theme.dart';
 import 'package:seal/ui/haze_components.dart';
 import 'package:seal/ui/lazy_qr_frame_player.dart';
 import 'package:seal/ui/qr_frame_player.dart';
+import 'package:seal/ui/review_route.dart';
 import 'package:seal/ui/request_controller.dart';
 import 'package:seal/ui/shared_request_controller.dart';
 import 'package:seal/ui/shared_request_screen.dart';
@@ -138,6 +139,7 @@ final class _ScreenRig {
     this.linkedTex = false,
     this.transparentPresentation,
     this.accountName = AccountDisplayName.defaultAccount0,
+    Duration Function()? now,
     Map<String, dynamic>? nativeReview,
   }) : nativeReview = nativeReview ?? _review {
     messenger.setMockMethodCallHandler(_channel, _handleCall);
@@ -148,6 +150,7 @@ final class _ScreenRig {
         await hiddenFrameGate?.future;
       },
       camera: _AllowedCamera(),
+      now: now,
     );
   }
 
@@ -170,6 +173,7 @@ final class _ScreenRig {
   bool exitCompleted = false;
   List<Map<String, dynamic>>? captureFrames;
   int? responseLifetimeMs;
+  int reviewLifetimeMs = 300000;
 
   Future<Object?> _handleCall(MethodCall call) async {
     calls.add(call);
@@ -245,22 +249,17 @@ final class _ScreenRig {
   );
 
   Future<void> reviewReady() => emit(
-    _event(
-      id!,
-      'review',
-      transparentPresentation != null
+    _event(id!, 'review', {
+      ...(transparentPresentation != null
           ? transparentOperationReviewResult(
               presentation: transparentPresentation!,
               handle: _handle,
             )
           : linkedTex
           ? linkedTexReviewResult(handle: _handle)
-          : {
-              'binding': _binding(nativeReview),
-              'review': nativeReview,
-              'remainingMs': 300000,
-            },
-    ),
+          : {'binding': _binding(nativeReview), 'review': nativeReview}),
+      'remainingMs': reviewLifetimeMs,
+    }),
   );
 
   Future<void> flush() async {
@@ -388,6 +387,52 @@ Future<void> _dragReviewGutterUntilVisible(
   );
 }
 
+Future<void> _captureRouteGuidance(
+  WidgetTester tester,
+  _ScreenRig rig,
+  CaptureViewport viewport,
+  String scenario,
+) async {
+  final route = find.byType(ReviewRoute);
+  await tester.ensureVisible(route);
+  await _pumpFrames(tester);
+  final routeRect = tester.getRect(route);
+  final bodyRect = tester.getRect(find.byType(Scrollable).first);
+  expect(routeRect.top, greaterThanOrEqualTo(bodyRect.top));
+  expect(routeRect.bottom, lessThanOrEqualTo(bodyRect.bottom));
+  for (final element
+      in find.descendant(of: route, matching: find.byType(Text)).evaluate()) {
+    final widget = element.widget as Text;
+    final text = widget.data!;
+    final paragraph = tester.renderObject<RenderParagraph>(
+      find.byWidget(widget),
+    );
+    expect(
+      paragraph.getBoxesForSelection(
+        TextSelection(baseOffset: 0, extentOffset: text.length),
+      ),
+      hasLength(1),
+      reason: 'The full route fact "$text" is readable without splitting',
+    );
+  }
+  expect(find.byType(SlideToApprove).hitTestable(), findsOneWidget);
+  await captureDesignSurface(
+    tester,
+    boundaryKey: rig.boundaryKey,
+    scenario: scenario,
+    viewport: viewport,
+    primaryControls: [
+      tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
+      'Cancel request',
+    ],
+    evidence: const {
+      'sourceAndDestinationFullyVisible': true,
+      'routeFactsRemainWhole': true,
+      'decisionDockReachable': true,
+    },
+  );
+}
+
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   final rigs = <_ScreenRig>[];
@@ -410,6 +455,7 @@ void main() {
     String? transparentPresentation,
     AccountDisplayName accountName = AccountDisplayName.defaultAccount0,
     Map<String, dynamic>? nativeReview,
+    Duration Function()? now,
   }) {
     final value = _ScreenRig(
       finishReply: finishReply,
@@ -418,10 +464,50 @@ void main() {
       transparentPresentation: transparentPresentation,
       accountName: accountName,
       nativeReview: nativeReview,
+      now: now,
     );
     rigs.add(value);
     return value;
   }
+
+  testWidgets(
+    'review countdown appears at 60 seconds and keeps the original expiry',
+    (tester) async {
+      var now = Duration.zero;
+      final value = rig(now: () => now);
+      await _reachReview(tester, value);
+      final boundReview = value.controller.review;
+      for (final (elapsed, label) in <(int, String?)>[
+        (239, null),
+        (240, 'Review closes in 1:00'),
+        (241, 'Review closes in 0:59'),
+      ]) {
+        now = Duration(seconds: elapsed);
+        await tester.pump(const Duration(seconds: 1));
+        if (label == null) {
+          expect(find.textContaining('Review closes in'), findsNothing);
+        } else {
+          expect(find.text(label), findsOneWidget);
+        }
+        expect(value.controller.remaining.inSeconds, 300 - elapsed);
+        expect(identical(value.controller.review, boundReview), isTrue);
+        expect(
+          value.calls.where((call) => call.method == 'finishSharedSpend'),
+          isEmpty,
+        );
+      }
+      now = const Duration(minutes: 5);
+      await tester.pump(const Duration(minutes: 5));
+      await _pumpFrames(tester, count: 8);
+      expect(value.controller.hasOwner, isFalse);
+      expect(value.controller.message, SharedRequestController.expiredMessage);
+      expect(find.textContaining('Review closes in'), findsNothing);
+      expect(
+        value.calls.where((call) => call.method == 'finishSharedSpend'),
+        isEmpty,
+      );
+    },
+  );
 
   testWidgets('verified move stays exact across review, signing and response', (
     tester,
@@ -704,6 +790,7 @@ void main() {
         expect(find.text('Not shown on your wallet app'), findsNothing);
         expect(find.text('Details for support'), findsOneWidget);
         if (presentation == 'shielding') {
+          expect(find.text('Transparent'), findsOneWidget);
           expect(find.text('Becomes private'), findsOneWidget);
           expect(find.text('Public recipient'), findsNothing);
         } else if (presentation == 'linked_payment') {
@@ -761,6 +848,25 @@ void main() {
         final value = rig(transparentPresentation: presentation);
         final semantics = tester.ensureSemantics();
         await _reachReview(tester, value);
+        if (presentation == 'shielding') {
+          final tag = find.text('Transparent');
+          final paragraph = tester.renderObject<RenderParagraph>(tag);
+          expect(
+            paragraph.getBoxesForSelection(
+              const TextSelection(baseOffset: 0, extentOffset: 11),
+            ),
+            hasLength(1),
+            reason: 'The verified source pool must be readable as one token',
+          );
+          final tagRect = tester.getRect(tag);
+          final visibleBody = tester.getRect(find.byType(Scrollable).first);
+          final dock = tester.getRect(find.byType(SlideToApprove));
+          expect(tagRect.top, greaterThanOrEqualTo(visibleBody.top));
+          expect(tagRect.bottom, lessThanOrEqualTo(visibleBody.bottom));
+          expect(tagRect.bottom, lessThanOrEqualTo(dock.top));
+          expect(tagRect.left, greaterThanOrEqualTo(visibleBody.left));
+          expect(tagRect.right, lessThanOrEqualTo(visibleBody.right));
+        }
         await captureDesignSurface(
           tester,
           boundaryKey: value.boundaryKey,
@@ -776,6 +882,14 @@ void main() {
             'presentation': presentation,
           },
         );
+        if (presentation == 'shielding' && viewport.textScale > 1) {
+          await _captureRouteGuidance(
+            tester,
+            value,
+            viewport,
+            'shared-transparent-shielding-route',
+          );
+        }
         await tester.scrollUntilVisible(
           find.text('Total leaving Account 0'),
           320,
@@ -1346,6 +1460,14 @@ void main() {
               'fullAddressMatchesNativeReview': true,
             },
           );
+          if (viewport.textScale > 1) {
+            await _captureRouteGuidance(
+              tester,
+              value,
+              viewport,
+              'compact-${transparent ? 'transparent' : 'ordinary'}-review-route',
+            );
+          }
           await _closeController(tester, value.controller);
         },
       );
@@ -1487,6 +1609,8 @@ void main() {
       'response',
       'preparing',
       'last-minute',
+      'review',
+      'review-last-minute',
     ]) {
       testWidgets('request design $scene ${viewport.name}', (tester) async {
         configureCaptureViewport(tester, viewport);
@@ -1507,6 +1631,7 @@ void main() {
         // It is not a generated multipart response or a current pairing claim.
         value.captureFrames = [frame, frame];
         if (scene == 'last-minute') value.responseLifetimeMs = 59000;
+        if (scene == 'review-last-minute') value.reviewLifetimeMs = 59000;
         if (scene == 'preparing') value.presentation.gate = Completer<void>();
         if (scene == 'scan' || scene == 'verifying' || scene == 'refusal') {
           await value.controller.start();
@@ -1522,7 +1647,7 @@ void main() {
           }
         } else {
           await _reachReview(tester, value);
-          await value.controller.approve();
+          if (!scene.startsWith('review')) await value.controller.approve();
         }
         await value.flush();
         await _pumpFrames(tester, count: 8);
@@ -1556,6 +1681,11 @@ void main() {
         if (scene == 'last-minute') {
           expect(find.textContaining('QR closes in'), findsOneWidget);
         }
+        if (scene == 'review') {
+          expect(find.textContaining('Review closes in'), findsNothing);
+        } else if (scene == 'review-last-minute') {
+          expect(find.textContaining('Review closes in'), findsOneWidget);
+        }
         if (viewport.textScale == 1) {
           for (final e in find.byType(Scrollable).evaluate()) {
             final scroll = (e as StatefulElement).state as ScrollableState;
@@ -1582,6 +1712,8 @@ void main() {
           scenario: 'request-design-$scene',
           viewport: viewport,
           primaryControls: [
+            if (scene.startsWith('review'))
+              tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
             scene == 'response' ||
                     scene == 'preparing' ||
                     scene == 'last-minute'
@@ -1592,7 +1724,9 @@ void main() {
             'safeAreaTop': 47,
             'safeAreaBottom': 34,
             'nativeAuthenticationExecuted': false,
-            'qrFixture': 'frozen public native-vault response-display; one static frame repeated for control geometry only',
+            'qrFixture': scene.startsWith('review')
+                ? 'none; public synthetic review model'
+                : 'frozen public native-vault response-display; one static frame repeated for control geometry only',
             'currentPairingOrMultipartAcceptance': false,
           },
         );

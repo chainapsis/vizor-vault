@@ -184,8 +184,8 @@ class ReviewRoute extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final progress = ReviewMotion.of(context);
-    Widget path(double value) => SizedBox(
-      width: 44,
+    Widget path(double value, {bool stacked = false}) => SizedBox(
+      width: stacked ? 24 : 44,
       height: 32,
       child: CustomPaint(
         key: const ValueKey('review-route-path'),
@@ -196,47 +196,97 @@ class ReviewRoute extends StatelessWidget {
         ),
       ),
     );
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Expanded(
-          child: _Node(
-            compact: compact,
-            label: source,
-            pool: sourcePool,
-            caution: sourceCaution,
-            icon: Icons.account_balance_wallet_outlined,
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.only(top: 5),
-          child: progress == null
-              ? path(0)
-              : ValueListenableBuilder<double>(
-                  valueListenable: progress,
-                  builder: (context, value, _) => path(value),
+    return LayoutBuilder(
+      builder: (context, bounds) {
+        double textWidth(String text, TextStyle? style) {
+          var effective = DefaultTextStyle.of(context).style.merge(style);
+          if (MediaQuery.boldTextOf(context)) {
+            effective = effective.copyWith(fontWeight: FontWeight.bold);
+          }
+          final painter = TextPainter(
+            text: TextSpan(text: text, style: effective),
+            textDirection: Directionality.of(context),
+            textScaler: MediaQuery.textScalerOf(context),
+          )..layout();
+          final width = painter.width;
+          painter.dispose();
+          return width;
+        }
+
+        // Keep account words and pool badges intact at the user's text size.
+        // Stack the same nodes when either column cannot hold their content.
+        final labelWidth = (bounds.maxWidth - 44) / 2 - (compact ? 44 : 0);
+        final theme = Theme.of(context).textTheme;
+        final stacked =
+            [
+              ReviewRouteNode(label: source, pool: sourcePool),
+              ...destinations,
+            ].any(
+              (node) =>
+                  node.label
+                      .split(RegExp(r'\s+'))
+                      .any(
+                        (word) =>
+                            textWidth(word, theme.labelLarge) > labelWidth,
+                      ) ||
+                  (node.pool != null &&
+                      textWidth(node.pool!, theme.labelSmall) + 16 >
+                          labelWidth),
+            );
+        final from = _Node(
+          compact: compact,
+          label: source,
+          pool: sourcePool,
+          caution: sourceCaution,
+          icon: Icons.account_balance_wallet_outlined,
+        );
+        final to = Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final node in destinations)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: _Node(
+                  compact: compact,
+                  label: node.label,
+                  pool: node.pool,
+                  icon: voting
+                      ? Icons.how_to_vote_outlined
+                      : Icons.arrow_outward_rounded,
                 ),
-        ),
-        Expanded(
-          child: Column(
+              ),
+          ],
+        );
+        final connector = progress == null
+            ? path(0, stacked: stacked)
+            : ValueListenableBuilder<double>(
+                valueListenable: progress,
+                builder: (context, value, _) => path(value, stacked: stacked),
+              );
+        if (stacked) {
+          return Column(
+            key: const ValueKey('review-route-stacked'),
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              for (final node in destinations)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: _Node(
-                    compact: compact,
-                    label: node.label,
-                    pool: node.pool,
-                    icon: voting
-                        ? Icons.how_to_vote_outlined
-                        : Icons.arrow_outward_rounded,
-                  ),
-                ),
+              from,
+              Align(
+                alignment: Alignment.centerLeft,
+                child: RotatedBox(quarterTurns: 1, child: connector),
+              ),
+              to,
             ],
-          ),
-        ),
-      ],
+          );
+        }
+        return Row(
+          key: const ValueKey('review-route-horizontal'),
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(child: from),
+            Padding(padding: const EdgeInsets.only(top: 5), child: connector),
+            Expanded(child: to),
+          ],
+        );
+      },
     );
   }
 }

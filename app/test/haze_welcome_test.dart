@@ -76,7 +76,7 @@ void main() {
           boundaryKey: boundary,
           scenario: 'haze-welcome-initial',
           viewport: viewport,
-          primaryControls: const ['Create a wallet', 'Restore a wallet'],
+          primaryControls: const ['Create wallet', 'Restore wallet'],
           evidence: const {
             'scrollOffset': 0,
             'safeAreaTop': 47,
@@ -98,7 +98,7 @@ void main() {
         boundaryKey: boundary,
         scenario: 'haze-welcome',
         viewport: viewport,
-        primaryControls: const ['Create a wallet', 'Restore a wallet'],
+        primaryControls: const ['Create wallet', 'Restore wallet'],
         evidence: const {
           'safeAreaTop': 47,
           'safeAreaBottom': 34,

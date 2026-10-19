@@ -137,7 +137,7 @@ void main() {
                     const SizedBox(height: 360),
                     FilledButton(
                       onPressed: () {},
-                      child: const Text('Restore a wallet'),
+                      child: const Text('Restore wallet'),
                     ),
                   ],
                 ),
@@ -148,7 +148,7 @@ void main() {
       ),
     );
     expect(tester.takeException(), isNull);
-    await tester.scrollUntilVisible(find.text('Restore a wallet'), 160);
+    await tester.scrollUntilVisible(find.text('Restore wallet'), 160);
     expect(tester.takeException(), isNull);
     expect(
       tester.getSize(find.byType(FilledButton)).height,
