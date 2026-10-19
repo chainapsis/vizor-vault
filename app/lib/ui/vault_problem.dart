@@ -1,4 +1,5 @@
 import '../data/custody_fault.dart';
+import '../data/native_support_diagnostic.dart';
 import '../data/vault_service.dart';
 
 enum VaultProblemKind {
@@ -16,21 +17,39 @@ enum VaultProblemKind {
 
 /// Public explanation and allowed next action, not authority to use a key.
 class VaultProblem {
-  const VaultProblem.observation(this.kind, {this.inspectionCode})
+  const VaultProblem.observation(
+    this.kind, {
+    this.inspectionCode,
+    this.primaryPhraseCode,
+    this.primaryPhraseDiagnostic,
+    this.inventoryDiagnostic,
+  })
     : canInspect = true;
-  const VaultProblem.custody(CustodyFaultKind fault)
+  const VaultProblem.custody(
+    CustodyFaultKind fault, {
+    this.inspectionCode,
+    this.primaryPhraseCode,
+    this.primaryPhraseDiagnostic,
+    this.inventoryDiagnostic,
+  })
     : kind = fault == CustodyFaultKind.missing
           ? VaultProblemKind.missing
           : VaultProblemKind.corrupt,
-      canInspect = false,
-      inspectionCode = null;
-  const VaultProblem.cleanup()
+      canInspect = false;
+  const VaultProblem.cleanup({
+    this.inspectionCode,
+    this.primaryPhraseCode,
+    this.primaryPhraseDiagnostic,
+    this.inventoryDiagnostic,
+  })
     : kind = VaultProblemKind.cleanupUncertain,
-      canInspect = false,
-      inspectionCode = null;
+      canInspect = false;
   final VaultProblemKind kind;
   final bool canInspect;
   final VaultInspectionCode? inspectionCode;
+  final String? primaryPhraseCode;
+  final NativeSupportDiagnostic? primaryPhraseDiagnostic;
+  final NativeSupportDiagnostic? inventoryDiagnostic;
 
   String get title => switch (kind) {
     VaultProblemKind.networkMismatch => 'Signing network mismatch',

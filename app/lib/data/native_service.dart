@@ -3,6 +3,8 @@ import 'dart:convert';
 
 import 'package:flutter/services.dart';
 
+import 'native_support_diagnostic.dart';
+
 /// Non-secret commands only. No custody or authorization method is exposed.
 abstract interface class NativeService {
   Future<Map<String, dynamic>> call(Map<String, dynamic> command);
@@ -10,8 +12,9 @@ abstract interface class NativeService {
 }
 
 class NativeFailure implements Exception {
-  const NativeFailure(this.code);
+  const NativeFailure(this.code, {this.diagnostic});
   final String code;
+  final NativeSupportDiagnostic? diagnostic;
 }
 
 class PlatformNativeService implements NativeService {

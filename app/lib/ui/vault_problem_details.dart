@@ -11,19 +11,45 @@ class VaultProblemDetails extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final code = problem.inspectionCode;
-    if (code == null ||
+    final primaryCode = problem.primaryPhraseCode;
+    final primaryDiagnostic = problem.primaryPhraseDiagnostic;
+    final inventoryDiagnostic = problem.inventoryDiagnostic;
+    if ((code == null &&
+            primaryCode == null &&
+            primaryDiagnostic == null &&
+            inventoryDiagnostic == null) ||
         problem.kind == VaultProblemKind.authenticationRequired) {
       return const SizedBox.shrink();
     }
     return Padding(
       padding: const EdgeInsets.only(top: 24),
       child: ExpansionTile(
-        key: ValueKey(code),
+        key: ValueKey((
+          code,
+          primaryCode,
+          primaryDiagnostic?.phase,
+          primaryDiagnostic?.reason,
+          inventoryDiagnostic?.phase,
+          inventoryDiagnostic?.reason,
+        )),
         tilePadding: EdgeInsets.zero,
         childrenPadding: const EdgeInsets.only(bottom: 12),
         expandedAlignment: AlignmentDirectional.centerStart,
         title: const Text('Details for support'),
-        children: [Text('Storage inspection code: ${code.wireId}')],
+        children: [
+          if (primaryCode != null) Text('Phrase error code: $primaryCode'),
+          if (primaryDiagnostic != null)
+            Text(
+              'Phrase diagnostic: ${primaryDiagnostic.phase} / '
+              '${primaryDiagnostic.reason}',
+            ),
+          if (inventoryDiagnostic != null)
+            Text(
+              'Storage inspection diagnostic: ${inventoryDiagnostic.phase} / '
+              '${inventoryDiagnostic.reason}',
+            ),
+          if (code != null) Text('Storage inspection code: ${code.wireId}'),
+        ],
       ),
     );
   }

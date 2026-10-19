@@ -1,6 +1,61 @@
 import Darwin
 import Foundation
 
+/// Fixed, non-secret failure context owned by one phrase attempt. No custody
+/// values or provider text are accepted, logged or persisted.
+final class IOSPhraseDiagnosticTrace {
+  private static let phases: Set<String> = [
+    "protected-precheck", "protected-read", "protected-postcheck", "protected-attributes",
+    "protected-payload", "phrase-derive", "phrase-presentation", "inventory",
+  ]
+  private static let reasons: Set<String> = [
+    "cancelled", "expired", "denied", "unavailable", "missing", "corrupt",
+    "network-mismatch", "native", "storage", "inactive", "busy", "invalid-input",
+    "capture-unsafe", "view-detached", "viewing-absent", "viewing-pending", "viewing-internal",
+    "IOS-A00", "IOS-A01", "IOS-A02", "IOS-A03", "IOS-A04", "IOS-A05", "IOS-A06", "IOS-A07",
+  ]
+  private let lock = NSLock()
+  private var phase = "phrase-presentation"
+  private var reason: String?
+
+  func mark(_ value: String) {
+    lock.lock(); defer { lock.unlock() }
+    guard reason == nil, Self.phases.contains(value) else { return }
+    phase = value
+  }
+
+  func fail(_ value: String) {
+    lock.lock(); defer { lock.unlock() }
+    guard reason == nil else { return }
+    reason = Self.reasons.contains(value) ? value : "native"
+  }
+
+  var wire: [String: Any]? {
+    lock.lock(); defer { lock.unlock() }
+    guard let reason else { return nil }
+    return ["version": 1, "phase": phase, "reason": reason]
+  }
+}
+
+extension IOSVaultFailure {
+  var diagnosticReason: String {
+    switch self {
+    case .cancelled: return "cancelled"
+    case .expired: return "expired"
+    case .denied: return "denied"
+    case .unavailable, .authenticationRequired: return "unavailable"
+    case .missing, .custodyMissing: return "missing"
+    case .corrupt, .custodyCorrupt: return "corrupt"
+    case .networkMismatch: return "network-mismatch"
+    case .storage: return "storage"
+    case .inactive: return "inactive"
+    case .busy: return "busy"
+    case .invalidInput: return "invalid-input"
+    default: return "native"
+    }
+  }
+}
+
 /// One exclusively writable allocation crosses the C boundary and is shared
 /// with the native painter. No secret Data, array or complete phrase is made.
 final class IOSPhraseWords {

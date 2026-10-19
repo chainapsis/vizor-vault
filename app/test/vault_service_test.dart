@@ -252,6 +252,43 @@ void main() {
     },
   );
 
+  test('platform inventory retains only strict fixed diagnostics', () async {
+    for (final details in <Object?>[
+      {
+        'version': 1,
+        'phase': 'inventory',
+        'reason': 'viewing-absent',
+      },
+      {
+        'version': 1,
+        'phase': 'inventory',
+        'reason': 'viewing-absent',
+        'body': 'provider-private body',
+      },
+    ]) {
+      messenger.setMockMethodCallHandler(
+        channel,
+        (_) async => throw PlatformException(
+          code: 'provider-private-code',
+          message: 'provider-private body',
+          details: details,
+        ),
+      );
+      try {
+        await PlatformVaultService().inventory();
+        fail('inventory should fail');
+      } on NativeFailure catch (failure) {
+        expect(failure.code, 'vault_inventory_unavailable');
+        if (details is Map && details.length == 3) {
+          expect(failure.diagnostic?.phase, 'inventory');
+          expect(failure.diagnostic?.reason, 'viewing-absent');
+        } else {
+          expect(failure.diagnostic, isNull);
+        }
+      }
+    }
+  });
+
   test('channel diagnostics map only fixed codes and never provider text', () {
     for (final entry in {
       'vault_busy': 'APP-I01',

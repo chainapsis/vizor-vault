@@ -20,6 +20,8 @@ final class IOSPhraseViewController: UIViewController {
   private var dismissalScheduled = false
   private var finishResult: Result<Void, IOSVaultFailure>?
   private var page = 0
+  private let diagnostics = IOSPhraseDiagnosticTrace()
+  var supportDiagnostic: [String: Any]? { diagnostics.wire }
   private var observers: [NSObjectProtocol] = []
   private var expiry: Timer?
   private weak var attachedWindow: UIWindow?
@@ -111,7 +113,10 @@ final class IOSPhraseViewController: UIViewController {
       observers.append(NotificationCenter.default.addObserver(forName: UIScreen.capturedDidChangeNotification,
         object: screen, queue: .main) { [weak self] _ in self?.captureChanged() })
     }
-    guard captureState() == .safe else { finish(.failure(.unavailable)); return }
+    guard captureState() == .safe else {
+      diagnostics.fail("capture-unsafe")
+      finish(.failure(.unavailable)); return
+    }
     guard UIApplication.shared.applicationState == .active else { finish(.failure(.inactive)); return }
     do {
       try IOSRecoveryStyle.registerFonts()
@@ -119,12 +124,17 @@ final class IOSPhraseViewController: UIViewController {
       started = true
       coordinator.withStorageOwner(storageOwner) { coordinator.revealPhrase(id: id, deadline: deadline, conceal: { [weak self] failure in
         self?.finish(.failure(failure))
-      }) { [weak self] result in
+      }, diagnostics: diagnostics) { [weak self] result in
         guard let self, !self.closed else { if case .success(let words) = result { words.close() }; return }
         switch result {
         case .failure(let failure): self.finish(.failure(failure))
         case .success(let words):
-          guard self.displayIsSafe() else { words.close(); self.finish(.failure(.unavailable)); return }
+          guard self.displayIsSafe() else {
+            words.close()
+            self.diagnostics.mark("phrase-presentation")
+            self.diagnostics.fail(self.captureState() == .safe ? "view-detached" : "capture-unsafe")
+            self.finish(.failure(.unavailable)); return
+          }
           guard IOSMonotonicClock.now() < self.deadline else { words.close(); self.finish(.failure(.expired)); return }
           self.words = words
           self.render()
@@ -224,6 +234,10 @@ final class IOSPhraseViewController: UIViewController {
 
   private func finish(_ result: Result<Void, IOSVaultFailure>) {
     guard !closed else { return }
+    if case .failure(let failure) = result {
+      diagnostics.mark("phrase-presentation")
+      diagnostics.fail(failure.diagnosticReason)
+    }
     closed = true
     shield.isHidden = false
     column.accessibilityElementsHidden = true

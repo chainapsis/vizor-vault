@@ -2073,10 +2073,13 @@ final class VaultTests: XCTestCase {
 
   private func revealPhrase(_ coordinator: IOSVaultCoordinator, deadline: TimeInterval = IOSMonotonicClock.now() + 120,
                             id: String = "phrase", expected: IOSVaultFailure? = nil,
-                            conceal: @escaping (IOSVaultFailure) -> Void = { _ in }) -> IOSPhraseWords? {
+                            conceal: @escaping (IOSVaultFailure) -> Void = { _ in },
+                            diagnostics: IOSPhraseDiagnosticTrace? = nil) -> IOSPhraseWords? {
     let done = expectation(description: "protected native phrase read")
     var words: IOSPhraseWords?
-    onMain { coordinator.revealPhrase(id: id, deadline: deadline, conceal: conceal) { result in
+    onMain { coordinator.revealPhrase(
+      id: id, deadline: deadline, conceal: conceal, diagnostics: diagnostics
+    ) { result in
       XCTAssertEqual(result.failure, expected); words = try? result.get(); done.fulfill()
     } }
     wait(for: [done], timeout: 8)
@@ -2708,6 +2711,146 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(sessions.begins, 0); XCTAssertEqual(sessions.resets, 0)
   }
 
+  func testRestoredPhraseCloseKeepsViewingReadyThroughLockedReclassification() throws {
+    let keychain = SyntheticVaultKeychain()
+    let expectations = SyntheticVaultExpectations()
+    let sessions = FaultVaultSessions()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: keychain, testExpectations: expectations, sessions: sessions)
+    onMain { coordinator.didBecomeActive() }
+
+    create(coordinator)
+    XCTAssertEqual(seal_viewing_status(), 0)
+    let words = try XCTUnwrap(revealPhrase(coordinator))
+    XCTAssertEqual(words.wordIndex(at: 0), 0)
+    XCTAssertEqual(words.wordIndex(at: 23), 102)
+    XCTAssertEqual(seal_viewing_status(), 0)
+
+    closePhrase(coordinator)
+    XCTAssertNil(words.wordIndex(at: 0))
+    XCTAssertEqual(seal_viewing_status(), 0)
+    let observation = IOSVaultInventory.observe(keychain: keychain, expectations: expectations)
+    XCTAssertEqual(observation.state, .locked)
+    onMain {
+      XCTAssertEqual(try? coordinator.classifyInventory(observation).get().state, .locked)
+    }
+    XCTAssertEqual(seal_viewing_status(), 0)
+    XCTAssertFalse(coordinator.isBusy)
+    XCTAssertFalse(coordinator.hasCleanupFault)
+    XCTAssertEqual(sessions.resets, 0)
+  }
+
+  func testColdBootstrapPhraseCloseKeepsViewingReadyThroughLockedReclassification() throws {
+    let keychain = SyntheticVaultKeychain()
+    let expectations = SyntheticVaultExpectations()
+    let sessions = FaultVaultSessions()
+    let creator = IOSVaultCoordinator(
+      testKeychain: keychain, testExpectations: expectations, sessions: sessions)
+    onMain { creator.didBecomeActive() }
+    create(creator)
+    XCTAssertEqual(sessions.viewingInvalidate(), 0)
+    XCTAssertNotEqual(seal_viewing_status(), 0)
+    keychain.inventoryFailure = errSecInteractionNotAllowed
+
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: keychain, testExpectations: expectations, sessions: sessions)
+    let bootstrapped = expectation(description: "cold protected result installs viewing before phrase reveal")
+    onMain {
+      coordinator.didBecomeActive()
+      coordinator.inspectInventory { result in
+        XCTAssertEqual(try? result.get().state, .locked)
+        bootstrapped.fulfill()
+      }
+    }
+    wait(for: [bootstrapped], timeout: 8)
+    XCTAssertEqual(seal_viewing_status(), 0)
+    let readsAfterBootstrap = keychain.readPolicies.count
+
+    let words = try XCTUnwrap(revealPhrase(coordinator))
+    XCTAssertEqual(words.wordIndex(at: 23), 102)
+    closePhrase(coordinator)
+    XCTAssertEqual(seal_viewing_status(), 0)
+    let observation = IOSVaultInventory.observe(keychain: keychain, expectations: expectations)
+    onMain {
+      XCTAssertEqual(try? coordinator.classifyInventory(observation).get().state, .locked)
+    }
+    XCTAssertEqual(seal_viewing_status(), 0)
+    XCTAssertEqual(keychain.readPolicies.count, readsAfterBootstrap + 1)
+    XCTAssertFalse(coordinator.isBusy)
+    XCTAssertFalse(coordinator.hasCleanupFault)
+    XCTAssertEqual(sessions.resets, 0)
+  }
+
+  func testSimulatorDevicePasscodeKeychainRoundTripValidatesScopedRecord() throws {
+#if targetEnvironment(simulator)
+    let suffix = UUID().uuidString.lowercased()
+    let identity = IOSVaultIdentity(
+      service: "com.chainapsis.seal.tests.vault.\(suffix)",
+      account: "public-synthetic-\(suffix)",
+      marker: Data("seal-tests/device-passcode/\(suffix)".utf8))
+    XCTAssertFalse(IOSVaultIdentity.known.contains(identity))
+
+    let record = IOSVaultNetwork.selected == .mainnet
+      ? CurrentCustodyFixture.mainnetRecord : CurrentCustodyFixture.testnetRecord
+    XCTAssertEqual(record.count, IOSVaultQueries.payloadBytes)
+
+    let creationContext = LAContext()
+    creationContext.interactionNotAllowed = true
+    creationContext.touchIDAuthenticationAllowableReuseDuration = 0
+    let retrievalContext = LAContext()
+    retrievalContext.interactionNotAllowed = true
+    retrievalContext.touchIDAuthenticationAllowableReuseDuration = 0
+    retrievalContext.localizedReason = "Authenticate to validate the test-only vault record."
+    defer {
+      creationContext.invalidate()
+      retrievalContext.invalidate()
+    }
+
+    var policyError: NSError?
+    guard retrievalContext.canEvaluatePolicy(.deviceOwnerAuthentication, error: &policyError)
+    else {
+      throw XCTSkip("Simulator cannot enforce device-owner authentication.")
+    }
+    let addition = try XCTUnwrap(
+      IOSVaultQueries.addition(record as CFData, context: creationContext, identity: identity))
+    let addStatus = SecItemAdd(addition, nil)
+    if addStatus == errSecMissingEntitlement {
+      throw XCTSkip("Unsigned Simulator host has no required Keychain entitlement.")
+    }
+    if addStatus == errSecNotAvailable || addStatus == errSecInteractionNotAllowed {
+      throw XCTSkip("Simulator cannot create a device-passcode Keychain item (OSStatus \(addStatus)).")
+    }
+    XCTAssertEqual(addStatus, errSecSuccess)
+    guard addStatus == errSecSuccess else { return }
+
+    defer {
+      let status = SecItemDelete(
+        IOSVaultQueries.removal(context: retrievalContext, identity: identity))
+      XCTAssertEqual(status, errSecSuccess)
+    }
+
+    var raw: CFTypeRef?
+    let copyStatus = SecItemCopyMatching(
+      IOSVaultQueries.retrieval(context: retrievalContext, identity: identity), &raw)
+    if copyStatus == errSecNotAvailable || copyStatus == errSecInteractionNotAllowed {
+      throw XCTSkip("Simulator cannot present device-owner authentication (OSStatus \(copyStatus)).")
+    }
+    XCTAssertEqual(copyStatus, errSecSuccess)
+    guard copyStatus == errSecSuccess, let raw else { return }
+    XCTAssertEqual(CFGetTypeID(raw), CFDictionaryGetTypeID())
+    guard CFGetTypeID(raw) == CFDictionaryGetTypeID() else { return }
+
+    let validated = IOSVaultInventory.validateAttributes(
+      unsafeBitCast(raw, to: CFDictionary.self), identity: identity, requireData: true)
+    XCTAssertNil(validated.failure)
+    let returned = try XCTUnwrap(validated.data)
+    XCTAssertEqual(CFDataGetLength(returned), IOSVaultQueries.payloadBytes)
+    XCTAssertTrue(CFEqual(returned, record as CFData))
+#else
+    throw XCTSkip("The real-Keychain measurement is Simulator-only.")
+#endif
+  }
+
   func testPhraseDenialRetiresExactOwnerWithoutReadingWordsOrReset() {
     let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
     let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
@@ -2752,6 +2895,93 @@ final class VaultTests: XCTestCase {
     wait(for: [delivered], timeout: 8)
     closePhrase(coordinator)
     XCTAssertEqual(deliveries, 1); XCTAssertEqual(sessions.resets, 0)
+  }
+
+  func testPhraseAuthenticationSurvivesDuplicateInactiveAndActiveCallbacks() {
+    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
+    onMain { coordinator.didBecomeActive() }
+    create(coordinator)
+
+    let reading = expectation(description: "protected read is in flight")
+    let computed = expectation(description: "native phrase is ready while inactive")
+    let delivered = expectation(description: "phrase delivers once after active callbacks")
+    let resume = DispatchSemaphore(value: 0)
+    let diagnostics = IOSPhraseDiagnosticTrace()
+    keychain.onCopy = { reading.fulfill(); _ = resume.wait(timeout: .now() + 8) }
+    sessions.afterPhraseWrite = { computed.fulfill() }
+    var deliveries = 0
+    var words: IOSPhraseWords?
+    onMain {
+      coordinator.revealPhrase(
+        id: "phrase", deadline: IOSMonotonicClock.now() + 120, conceal: { _ in },
+        diagnostics: diagnostics
+      ) { result in
+        XCTAssertNil(result.failure)
+        words = try? result.get()
+        deliveries += 1
+        delivered.fulfill()
+      }
+    }
+
+    wait(for: [reading], timeout: 8)
+    onMain {
+      XCTAssertTrue(coordinator.willResignActive(allowIdleReset: false))
+      XCTAssertTrue(coordinator.willResignActive(allowIdleReset: false))
+    }
+    resume.signal()
+    wait(for: [computed], timeout: 8)
+    onMain {
+      XCTAssertEqual(deliveries, 0)
+      coordinator.didBecomeActive()
+      coordinator.didBecomeActive()
+    }
+    wait(for: [delivered], timeout: 8)
+    XCTAssertEqual(deliveries, 1)
+    XCTAssertEqual(words?.wordIndex(at: 0), 0)
+    XCTAssertEqual(words?.wordIndex(at: 23), 102)
+    XCTAssertNil(diagnostics.wire)
+    closePhrase(coordinator)
+    XCTAssertNil(words?.wordIndex(at: 0))
+    XCTAssertFalse(coordinator.isBusy)
+    XCTAssertFalse(coordinator.hasCleanupFault)
+    XCTAssertEqual(sessions.phraseWrites, 1)
+    XCTAssertEqual(sessions.resets, 0)
+    XCTAssertEqual(seal_viewing_status(), 0)
+  }
+
+  func testPhraseDiagnosticPreservesAttributeOriginAndSeparatesInventoryFailure() {
+    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
+    onMain { coordinator.didBecomeActive() }
+    create(coordinator)
+    keychain.protectedResult = { attributes, data in
+      var altered = attributes
+      altered[kSecAttrService as String] = "unexpected-service"
+      altered[kSecValueData as String] = data as CFData
+      return altered as CFDictionary
+    }
+
+    let protectedTrace = IOSPhraseDiagnosticTrace()
+    XCTAssertNil(revealPhrase(
+      coordinator, expected: .custodyCorrupt, diagnostics: protectedTrace))
+    XCTAssertEqual(protectedTrace.wire?["phase"] as? String, "protected-attributes")
+    XCTAssertEqual(protectedTrace.wire?["reason"] as? String, "IOS-A01")
+    XCTAssertEqual(protectedTrace.wire?["version"] as? Int, 1)
+
+    XCTAssertNotEqual(seal_viewing_status(), 0)
+    let inventoryTrace = IOSPhraseDiagnosticTrace()
+    onMain {
+      XCTAssertEqual(
+        coordinator.classifyInventory(
+          IOSVaultInventoryObservation(.locked), diagnostics: inventoryTrace).failure,
+        .unavailable)
+    }
+    XCTAssertEqual(inventoryTrace.wire?["phase"] as? String, "inventory")
+    XCTAssertEqual(inventoryTrace.wire?["reason"] as? String, "viewing-absent")
+    XCTAssertEqual(protectedTrace.wire?["reason"] as? String, "IOS-A01")
   }
 
   func testPhraseBackgroundDuringAuthBlocksReplacementUntilWorkerDrainAndRejectsLateRead() {
@@ -2991,9 +3221,14 @@ final class VaultTests: XCTestCase {
       bridge.configure(messenger: messenger, presenter: { presenter }); bridge.didBecomeActive()
       messenger.call("launchPhraseView", arguments: ["version": true, "id": id]) { XCTAssertEqual(($0 as? FlutterError)?.code, "invalid_argument") }
       messenger.call("launchPhraseView", arguments: ["version": 1, "id": id]) { response in
-        let reply = response as? [String: Any]
-        XCTAssertEqual(Set(reply?.keys.map { $0 } ?? []), ["version", "id", "status"])
-        XCTAssertEqual(reply?["id"] as? String, id); XCTAssertEqual(reply?["status"] as? String, "cancelled")
+        let error = response as? FlutterError
+        XCTAssertEqual(error?.code, "vault_cancelled")
+        XCTAssertEqual(error?.message, "Phrase viewing was cancelled.")
+        let details = error?.details as? [String: Any]
+        XCTAssertEqual(Set(details?.keys.map { $0 } ?? []), ["version", "phase", "reason"])
+        XCTAssertEqual(details?["version"] as? Int, 1)
+        XCTAssertEqual(details?["phase"] as? String, "phrase-presentation")
+        XCTAssertEqual(details?["reason"] as? String, "cancelled")
         XCTAssertNil(presenter.presentedViewController); XCTAssertFalse(bridge.hasPrivatePresentation); XCTAssertFalse(coordinator.isBusy)
         closed.fulfill()
       }
@@ -3027,6 +3262,17 @@ final class VaultTests: XCTestCase {
     wait(for: [closed, first, second], timeout: 8)
     XCTAssertEqual(sessions.resets, 0); XCTAssertEqual(sessions.cancellations, 1)
     onMain { window.isHidden = true; previous?.makeKey() }
+  }
+
+  func testPhraseDiagnosticTraceRetainsFirstAllowlistedFailure() {
+    let diagnostics = IOSPhraseDiagnosticTrace()
+    diagnostics.mark("protected-read")
+    diagnostics.fail("IOS-A03")
+    diagnostics.mark("inventory")
+    diagnostics.fail("cancelled")
+    XCTAssertEqual(
+      diagnostics.wire as NSDictionary?,
+      ["version": 1, "phase": "protected-read", "reason": "IOS-A03"] as NSDictionary)
   }
 
   func testAddressCheckUsesProcessViewAndVerifiesAllSixOriginalVaultCases() {

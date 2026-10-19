@@ -1019,15 +1019,22 @@ private final class IOSVaultStore {
     isCurrent: () -> Bool,
     beginRead: () -> Bool,
     endRead: () -> Void,
-    now: @escaping () -> TimeInterval
+    now: @escaping () -> TimeInterval,
+    diagnostics: IOSPhraseDiagnosticTrace? = nil
   ) -> Result<IOSVaultReadResult, IOSVaultFailure> {
+    func failed(_ failure: IOSVaultFailure, reason: String? = nil)
+      -> Result<IOSVaultReadResult, IOSVaultFailure> {
+      diagnostics?.fail(reason ?? failure.diagnosticReason)
+      return .failure(failure)
+    }
     defer { context.invalidate() }
-    guard isCurrent() else { return .failure(.cancelled) }
+    diagnostics?.mark("protected-precheck")
+    guard isCurrent() else { return failed(.cancelled) }
     switch intent {
     case .sharedSpendReview, .signingRoundReview, .reviewScan, .addressVerify:
       // Review and address facts use the process viewing context and can never
       // fall through to a protected custody read.
-      return .failure(.native)
+      return failed(.native)
     default: break
     }
     let phrase: Bool
@@ -1037,56 +1044,64 @@ private final class IOSVaultStore {
     let expectedIdentities: Set<IOSVaultIdentity>
     do {
       let observed = try IOSVaultStorage.withLock { try expectations.readForm() }
-      guard let observed else { return .failure(.custodyMissing) }
+      guard let observed else { return failed(.custodyMissing) }
       form = observed
       switch (observed, phrase) {
       case (.bound(let bound), true): identity = .bound(bound)
       case (.bound(network), false): identity = .bound(network)
       default:
         _ = try IOSVaultExpectationBinding.present(observed, network: network)
-        return .failure(.networkMismatch)
+        return failed(.networkMismatch)
       }
       expectedIdentities = [identity]
       let present = try IOSVaultStorage.withLock { try IOSVaultQueries.presentIdentities(keychain) }
       guard present == expectedIdentities else {
-        return .failure(.custodyCorrupt)
+        return failed(.custodyCorrupt)
       }
-    } catch let failure as IOSVaultFailure { return .failure(failure.custodyReadFailure) }
-    catch { return .failure(.unavailable) }
+    } catch let failure as IOSVaultFailure { return failed(failure.custodyReadFailure) }
+    catch { return failed(.unavailable) }
     return autoreleasepool {
-      guard beginRead() else { return .failure(.cancelled) }
+      guard beginRead() else { return failed(.cancelled) }
+      diagnostics?.mark("protected-read")
       let (status, object) = keychain.copy(IOSVaultQueries.retrieval(context: context, identity: identity))
       endRead()
-      guard status == errSecSuccess else { return .failure(IOSVaultFailure.keychain(status).custodyReadFailure) }
-      guard isCurrent() else { return .failure(.cancelled) }
+      guard status == errSecSuccess else {
+        return failed(IOSVaultFailure.keychain(status).custodyReadFailure)
+      }
+      guard isCurrent() else { return failed(.cancelled) }
+      diagnostics?.mark("protected-postcheck")
       do {
         guard try IOSVaultStorage.withLock({
           let currentForm = try expectations.readForm()
           let currentIdentities = try IOSVaultQueries.presentIdentities(keychain)
           return currentForm == form && currentIdentities == expectedIdentities
-        }) else { return .failure(.custodyCorrupt) }
-      } catch let failure as IOSVaultFailure { return .failure(failure.custodyReadFailure) }
-      catch { return .failure(.unavailable) }
+        }) else { return failed(.custodyCorrupt) }
+      } catch let failure as IOSVaultFailure { return failed(failure.custodyReadFailure) }
+      catch { return failed(.unavailable) }
+      diagnostics?.mark("protected-attributes")
       guard let object, CFGetTypeID(object) == CFDictionaryGetTypeID() else {
-        return .failure(.custodyCorrupt)
+        return failed(.custodyCorrupt, reason: IOSVaultInspectionIssue.attributesInvalid.rawValue)
       }
       let protectedResult = unsafeBitCast(object, to: CFDictionary.self)
       let validated = IOSVaultInventory.validateAttributes(
         protectedResult, identity: identity, requireData: true)
       guard validated.failure == nil, let value = validated.data else {
-        return .failure(.custodyCorrupt)
+        return failed(
+          .custodyCorrupt,
+          reason: validated.failure?.rawValue ?? IOSVaultInspectionIssue.attributesInvalid.rawValue)
       }
       // The returned dictionary retains this OS-managed CFData. Borrow it
       // without bridging the secret into Swift Data; Rust clears its own copy
       // before this autorelease scope and the fresh LAContext are released.
+      diagnostics?.mark("protected-payload")
       guard CFDataGetLength(value) == IOSVaultQueries.payloadBytes,
-            let pointer = CFDataGetBytePtr(value) else { return .failure(.custodyCorrupt) }
+            let pointer = CFDataGetBytePtr(value) else { return failed(.custodyCorrupt) }
       // Validate the authenticated record before any purpose-specific primitive.
       // Generic native status codes after this point cannot prove key corruption.
       switch seal_vault_validate(pointer, IOSVaultQueries.payloadBytes) {
       case 0: break
-      case 1: return .failure(.custodyCorrupt)
-      default: return .failure(.native)
+      case 1: return failed(.custodyCorrupt)
+      default: return failed(.native)
       }
       // A valid record for another network is typed, never corrupt, and never
       // reaches export, review, address or signing. Phrase viewing is neutral.
@@ -1099,7 +1114,7 @@ private final class IOSVaultStore {
         default: return .failure(.native)
         }
       }
-      guard isCurrent() else { return .failure(.cancelled) }
+      guard isCurrent() else { return failed(.cancelled) }
       if case .viewingInstall(let owner) = intent {
         guard admission.isCurrent(admissionTicket) else { return .failure(.cancelled) }
         let status = owner.withToken {
@@ -1308,7 +1323,8 @@ private final class IOSVaultStore {
         guard isCurrent() else { return .failure(.cancelled) }
         return accepted ?? .failure(.cancelled)
       case .phrase(let owner):
-        guard admission.isCurrent(admissionTicket), isCurrent() else { return .failure(.cancelled) }
+        guard admission.isCurrent(admissionTicket), isCurrent() else { return failed(.cancelled) }
+        diagnostics?.mark("phrase-derive")
         let revealed = owner.withHandle { token in
           IOSPhraseWords.reveal(deadline: owner.deadline, now: now) { output in
             sessions.revealPhrase(token, UnsafeBufferPointer(start: pointer, count: IOSVaultQueries.payloadBytes), output)
@@ -1316,9 +1332,11 @@ private final class IOSVaultStore {
         }
         guard isCurrent(), admission.isCurrent(admissionTicket) else {
           if case .success(let words)? = revealed { words.close() }
-          return .failure(.cancelled)
+          return failed(.cancelled)
         }
-        return revealed?.map { .phrase($0) } ?? .failure(.cancelled)
+        guard let revealed else { return failed(.cancelled) }
+        if case .failure(let failure) = revealed { diagnostics?.fail(failure.diagnosticReason) }
+        return revealed.map { .phrase($0) }
       case .addressVerify(let input):
         // The exact Rust address claim rejects a stale owner. Do not hold the
         // admission mutex through derivation or block main-thread cancellation.
@@ -1996,16 +2014,19 @@ final class IOSVaultCoordinator {
     var ready: Result<IOSVaultReadResult, IOSVaultFailure>?
     var response: IOSVaultReadResult?
     var passphraseAttempt: ((Result<Void, IOSVaultFailure>) -> Void)?
+    let diagnostics: IOSPhraseDiagnosticTrace?
     var delivered = false
     var responseStage = ResponseStage.raw
 
     init(ticket: IOSVaultLifetime.Ticket, intent: Intent, custody: Custody,
-         context: LAContext?, completion: @escaping NativeCompletion) {
+         context: LAContext?, diagnostics: IOSPhraseDiagnosticTrace? = nil,
+         completion: @escaping NativeCompletion) {
       self.ticket = ticket
       self.intent = intent
       self.context = context
       self.custody = custody
       self.completion = completion
+      self.diagnostics = diagnostics
     }
   }
 
@@ -2132,13 +2153,21 @@ final class IOSVaultCoordinator {
   /// Metadata inventory never prompts. A supported stored vault is published
   /// as locked only after this process owns a complete native viewing context.
   func classifyInventory(
-    _ observation: IOSVaultInventoryObservation
+    _ observation: IOSVaultInventoryObservation,
+    diagnostics: IOSPhraseDiagnosticTrace? = nil
   ) -> Result<IOSVaultInventoryObservation, IOSVaultFailure> {
     precondition(Thread.isMainThread)
     guard observation.state == .locked else { return .success(observation) }
-    if sessions.viewingStatus() == 0 {
+    diagnostics?.mark("inventory")
+    let viewingStatus = sessions.viewingStatus()
+    if viewingStatus == 0 {
       viewingBootstrap = .ready
       return .success(observation)
+    }
+    switch viewingStatus {
+    case 14, 15: diagnostics?.fail("viewing-absent")
+    case 4: diagnostics?.fail("viewing-pending")
+    default: diagnostics?.fail("viewing-internal")
     }
     switch viewingBootstrap {
     case .unattempted: return .failure(.authenticationRequired)
@@ -3062,18 +3091,29 @@ final class IOSVaultCoordinator {
   }
 
   func revealPhrase(id: String, deadline: TimeInterval, conceal: @escaping (IOSVaultFailure) -> Void,
+                    diagnostics: IOSPhraseDiagnosticTrace? = nil,
                     completion: @escaping PhraseCompletion) {
     precondition(Thread.isMainThread)
-    if let failure = lifetime.admissionFailure { completion(.failure(failure)); return }
+    if let failure = lifetime.admissionFailure {
+      diagnostics?.fail(failure.diagnosticReason); completion(.failure(failure)); return
+    }
     let currentTime = now()
-    guard deadline.isFinite, deadline > currentTime, deadline - currentTime <= 120 else { completion(.failure(.expired)); return }
+    guard deadline.isFinite, deadline > currentTime, deadline - currentTime <= 120 else {
+      diagnostics?.fail(IOSVaultFailure.expired.diagnosticReason)
+      completion(.failure(.expired)); return
+    }
     let custody: Custody
     do { custody = try captureCustody() }
-    catch { completion(.failure((error as? IOSVaultFailure) ?? .storage)); return }
+    catch {
+      let failure = (error as? IOSVaultFailure) ?? .storage
+      diagnostics?.fail(failure.diagnosticReason); completion(.failure(failure)); return
+    }
     var retained = false
     defer { if !retained { custody.close(released: !hasCleanupFault) } }
     let failure: IOSVaultFailure? = admission.transitionWithTicket { admissionTicket in
-      guard let ticket = lifetime.reserve(deadline: deadline) else { return .inactive }
+      guard let ticket = lifetime.reserve(deadline: deadline) else {
+        diagnostics?.fail(IOSVaultFailure.inactive.diagnosticReason); return .inactive
+      }
       var begin = sessions.beginPhrase()
       defer { withUnsafeMutableBytes(of: &begin) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
       let nonzero = withUnsafeBytes(of: begin.handle) { $0.contains(where: { $0 != 0 }) }
@@ -3082,23 +3122,31 @@ final class IOSVaultCoordinator {
         // Only documented keyless rejection is safe to classify as not admitted.
         // An ambiguous result never permits a global reset of another owner.
         guard !nonzero, [UInt32(4), 7].contains(begin.status) else {
+          diagnostics?.fail(IOSVaultFailure.storage.diagnosticReason)
           latchCleanupFault(custody); return .storage
         }
-        return begin.status == 4 ? .busy : .unavailable
+        let failure: IOSVaultFailure = begin.status == 4 ? .busy : .unavailable
+        diagnostics?.fail(failure.diagnosticReason)
+        return failure
       }
       let owner = IOSPhraseOwner(id: id, deadline: deadline, handle: &begin.handle, conceal: conceal)
       read(ticket: ticket, intent: .phrase(owner), custody: custody, admissionTicket: admissionTicket,
-           reason: "Authenticate to view your recovery words.") { result in
+           reason: "Authenticate to view your recovery words.", diagnostics: diagnostics) { result in
         switch result {
         case .failure(let failure): completion(.failure(failure))
         case .success(.phrase(let words)): completion(.success(words))
-        case .success: self.latchCleanupFault(); completion(.failure(.storage))
+        case .success:
+          diagnostics?.fail(IOSVaultFailure.storage.diagnosticReason)
+          self.latchCleanupFault(); completion(.failure(.storage))
         }
       }
       retained = true
       return nil
     }
-    if let failure { completion(.failure(failure)) }
+    if let failure {
+      diagnostics?.fail(failure.diagnosticReason)
+      completion(.failure(failure))
+    }
   }
 
   func closePhrase(id: String, completion: @escaping (Result<Bool, IOSVaultFailure>) -> Void) {
@@ -3265,18 +3313,22 @@ final class IOSVaultCoordinator {
 
   private func read(ticket: IOSVaultLifetime.Ticket, intent: IOSVaultReadIntent, custody: Custody,
                     admissionTicket: IOSRustAdmission.Ticket,
-                    reason: String, completion: @escaping NativeCompletion) {
+                    reason: String, diagnostics: IOSPhraseDiagnosticTrace? = nil,
+                    completion: @escaping NativeCompletion) {
     let context = LAContext()
     context.touchIDAuthenticationAllowableReuseDuration = 0
     context.localizedReason = reason
-    let operation = Operation(ticket: ticket, intent: .read(intent), custody: custody, context: context, completion: completion)
+    let operation = Operation(
+      ticket: ticket, intent: .read(intent), custody: custody, context: context,
+      diagnostics: diagnostics, completion: completion)
     start(operation)
     worker.async {
       let result = self.store.useProtected(context: context, intent: intent,
         admission: self.admission, admissionTicket: admissionTicket,
         isCurrent: { self.lifetime.isCurrent(ticket) && custody.isCurrent },
         beginRead: { custody.isCurrent && self.lifetime.beginProtectedRead(ticket) },
-        endRead: { self.lifetime.endProtectedRead(ticket) }, now: self.now)
+        endRead: { self.lifetime.endProtectedRead(ticket) }, now: self.now,
+        diagnostics: diagnostics)
       #if DEBUG
       if case .reviewScan = intent { self.beforeReviewDelivery?() }
       if case .addressVerify = intent { self.beforeAddressDelivery?() }
@@ -3309,6 +3361,7 @@ final class IOSVaultCoordinator {
     guard lifetime.commitIfActive(operation.ticket, { true }) == true else { return }
     switch result {
     case .failure(let failure):
+      operation.diagnostics?.fail(failure.diagnosticReason)
       if case .read(.passphrase(let owner)) = operation.intent,
          owner.canRetryAuthentication,
          [.cancelled, .denied, .unavailable].contains(failure) {
@@ -3428,6 +3481,7 @@ final class IOSVaultCoordinator {
     invalidateViewing: Bool = false
   ) {
     guard self.operation === operation else { return }
+    if let failure { operation.diagnostics?.fail(failure.diagnosticReason) }
     if case .read(.viewingInstall) = operation.intent {
       let outcome = failure ?? .cancelled
       viewingBootstrap = [.cancelled, .denied, .expired].contains(outcome)

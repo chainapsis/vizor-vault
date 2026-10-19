@@ -2847,6 +2847,37 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertTrue(element("Settings").isHittable)
   }
 
+  private func assertPhraseViewClosesToHome() {
+    openSettings()
+    tap("View recovery words")
+    tap(renderedConditionalLabel(
+      regular: "I am in a private place and will keep these words secret",
+      compact: "Keep these words private"
+    ))
+    tap("Authenticate to view words")
+    authenticate("Allow")
+    wait("Your recovery words")
+    tap("Hide recovery words")
+    wait("Recovery words hidden.")
+    tap("Close phrase viewing")
+    wait("View recovery words")
+    XCTAssertTrue(element("View recovery words").isHittable)
+    tap("Back")
+    wait("Account name")
+    XCTAssertTrue(element("Security").isHittable)
+    tap("Back")
+    waitForLockedHome()
+    XCTAssertFalse(element("Vault storage needs attention").exists)
+    XCTAssertFalse(element("Inspect storage again").exists)
+  }
+
+  func testRestoredVaultPhraseCloseReturnsToHome() {
+    XCTAssertNil(twoAppNamespace)
+    XCTAssertFalse(multipleRecipient || independentBatch)
+    restoreFixture()
+    assertPhraseViewClosesToHome()
+  }
+
   func testBasicRecoveryAccountAddressPhraseAndRetirementWithoutSigning() throws {
     XCTAssertNil(twoAppNamespace)
     XCTAssertFalse(multipleRecipient || independentBatch)

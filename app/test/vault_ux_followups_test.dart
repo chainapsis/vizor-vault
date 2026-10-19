@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:seal/data/account_display_name.dart';
 import 'package:seal/data/camera_service.dart';
 import 'package:seal/data/native_service.dart';
+import 'package:seal/data/native_support_diagnostic.dart';
 import 'package:seal/data/retirement_service.dart';
 import 'package:seal/data/vault_service.dart';
 import 'package:seal/ui/app_controller.dart';
@@ -349,6 +350,70 @@ void main() {
     } finally {
       semantics.dispose();
     }
+  });
+
+  testWidgets('full support details fit narrow large text and stay collapsed', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 740);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final primary = NativeSupportDiagnostic.fromNative({
+      'version': 1,
+      'phase': 'protected-attributes',
+      'reason': 'viewing-internal',
+    });
+    final downstream = NativeSupportDiagnostic.fromNative({
+      'version': 1,
+      'phase': 'protected-attributes',
+      'reason': 'viewing-internal',
+    });
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: VaultProblemDetails(
+              problem: VaultProblem.observation(
+                VaultProblemKind.unavailable,
+                inspectionCode: VaultInspectionCode.channelUnavailable,
+                primaryPhraseCode: 'vault_custody_corrupt',
+                primaryPhraseDiagnostic: primary,
+                inventoryDiagnostic: downstream,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.textContaining('vault_custody_corrupt'), findsNothing);
+    expect(find.textContaining('protected-attributes'), findsNothing);
+    expect(find.textContaining('APP-I05'), findsNothing);
+
+    await tester.tap(find.text('Details for support'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Phrase error code: vault_custody_corrupt'),
+      findsOneWidget,
+    );
+    expect(
+      find.text(
+        'Phrase diagnostic: protected-attributes / viewing-internal',
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.text(
+        'Storage inspection diagnostic: protected-attributes / '
+        'viewing-internal',
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Storage inspection code: APP-I05'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('empty preview Settings has no recovery-word action', (

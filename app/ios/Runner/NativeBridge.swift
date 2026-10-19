@@ -1423,8 +1423,12 @@ final class NativeBridge {
         if !self.requiresPrivacyCover { NotificationCenter.default.post(name: Self.accountDisplayClosed, object: nil) }
         switch completion {
         case .success: result(["version": 1, "id": id, "status": "closed"])
-        case .failure(.cancelled): result(["version": 1, "id": id, "status": "cancelled"])
-        case .failure(let failure): result(Self.flutterError(code: failure.channelCode, message: "Phrase viewing did not complete."))
+        case .failure(.cancelled):
+          result(Self.flutterError(code: "vault_cancelled", message: "Phrase viewing was cancelled.",
+            diagnostic: presented.supportDiagnostic))
+        case .failure(let failure):
+          result(Self.flutterError(code: failure.channelCode, message: "Phrase viewing did not complete.",
+            diagnostic: presented.supportDiagnostic))
         }
       }
       presented = controller
@@ -1605,10 +1609,12 @@ final class NativeBridge {
                 self.rustAdmission.isCurrent(ownerTicket), !self.custodyUnavailable else {
             result(Self.flutterError(code: "vault_inactive", message: "Vault inventory was interrupted.")); return
           }
-          switch self.vault.classifyInventory(inventory) {
+          let diagnostics = IOSPhraseDiagnosticTrace()
+          switch self.vault.classifyInventory(inventory, diagnostics: diagnostics) {
           case .success(let available): result(available.wire)
           case .failure(let failure):
-            result(Self.flutterError(code: failure.channelCode, message: "Vault inventory requires an explicit unlock."))
+            result(Self.flutterError(code: failure.channelCode, message: "Vault inventory requires an explicit unlock.",
+              diagnostic: diagnostics.wire))
           }
         }
       }
@@ -1920,8 +1926,9 @@ final class NativeBridge {
     return try? JSONSerialization.data(withJSONObject: object)
   }
 
-  private static func flutterError(code: String, message: String) -> FlutterError {
-    FlutterError(code: code, message: message, details: nil)
+  private static func flutterError(code: String, message: String,
+                                   diagnostic: [String: Any]? = nil) -> FlutterError {
+    FlutterError(code: code, message: message, details: diagnostic)
   }
 
   private static func sharedSpendError(id: String, code: String) -> [String: Any] {

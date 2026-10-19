@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 
 import 'native_service.dart';
+import 'native_support_diagnostic.dart';
 import 'signer_network.dart';
 
 enum VaultState {
@@ -124,9 +125,10 @@ class VaultInventory {
         state == VaultState.locked && !recoveryEligible) {
       throw const NativeFailure('invalid_vault_inventory');
     }
-    final inspectionCode = source.containsKey('inspectionCode')
-        ? VaultInspectionCode.parse(source['inspectionCode'])
-        : null;
+    final inspectionCode =
+        source.containsKey('inspectionCode')
+            ? VaultInspectionCode.parse(source['inspectionCode'])
+            : null;
     if (inspectionCode != null && inspectionCode.state != state) {
       throw const NativeFailure('invalid_vault_inventory');
     }
@@ -175,6 +177,7 @@ class PlatformVaultService implements VaultService {
     } on NativeFailure {
       rethrow;
     } on PlatformException catch (error) {
+      final diagnostic = NativeSupportDiagnostic.tryParse(error.details);
       throw NativeFailure(
         const {
               'vault_busy',
@@ -189,6 +192,7 @@ class PlatformVaultService implements VaultService {
             }.contains(error.code)
             ? error.code
             : 'vault_inventory_unavailable',
+        diagnostic: diagnostic,
       );
     } catch (_) {
       throw const NativeFailure('vault_inventory_unavailable');

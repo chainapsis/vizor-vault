@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:seal/data/native_service.dart';
+import 'package:seal/data/custody_fault.dart';
 import 'package:seal/data/phrase_service.dart';
 
 void main() {
@@ -104,4 +105,75 @@ void main() {
       );
     },
   );
+
+  test('fixed diagnostics stay attached to normalized phrase failures', () async {
+    for (final entry in {
+      'vault_cancelled': 'vault_cancelled',
+      'private-provider-code': 'phrase_unavailable',
+    }.entries) {
+      messenger.setMockMethodCallHandler(
+        channel,
+        (_) async => throw PlatformException(
+          code: entry.key,
+          message: 'provider-private body',
+          details: {
+            'version': 1,
+            'phase': 'protected-postcheck',
+            'reason': 'viewing-internal',
+          },
+        ),
+      );
+      try {
+        await PlatformPhraseService().launch(id);
+        fail('launch should fail');
+      } on NativeFailure catch (failure) {
+        expect(failure.code, entry.value);
+        expect(failure.diagnostic?.phase, 'protected-postcheck');
+        expect(failure.diagnostic?.reason, 'viewing-internal');
+      }
+    }
+
+    messenger.setMockMethodCallHandler(
+      channel,
+      (_) async => throw PlatformException(
+        code: 'vault_custody_missing',
+        details: {
+          'version': 1,
+          'phase': 'protected-payload',
+          'reason': 'missing',
+        },
+      ),
+    );
+    try {
+      await PlatformPhraseService().launch(id);
+      fail('launch should fail');
+    } on CustodyFault catch (failure) {
+      expect(failure.kind, CustodyFaultKind.missing);
+      expect(failure.diagnostic?.phase, 'protected-payload');
+      expect(failure.diagnostic?.reason, 'missing');
+    }
+  });
+
+  test('malformed diagnostic details are discarded without changing the error', () async {
+    messenger.setMockMethodCallHandler(
+      channel,
+      (_) async => throw PlatformException(
+        code: 'vault_cancelled',
+        message: 'provider-private body',
+        details: {
+          'version': 1,
+          'phase': 'inventory',
+          'reason': 'cancelled',
+          'body': 'provider-private body',
+        },
+      ),
+    );
+    try {
+      await PlatformPhraseService().launch(id);
+      fail('launch should fail');
+    } on NativeFailure catch (failure) {
+      expect(failure.code, 'vault_cancelled');
+      expect(failure.diagnostic, isNull);
+    }
+  });
 }

@@ -7,6 +7,7 @@ import '../data/account_display_name.dart';
 import '../data/address_service.dart';
 import '../data/camera_service.dart';
 import '../data/native_service.dart';
+import '../data/native_support_diagnostic.dart';
 import '../data/privacy_events.dart';
 import '../data/phrase_service.dart';
 import '../data/passphrase_service.dart';
@@ -207,6 +208,7 @@ class AppController extends ChangeNotifier {
   AppSection section = AppSection.home;
   VaultInventory? inventory;
   VaultInspectionCode? _inventoryFailure;
+  NativeSupportDiagnostic? _inventoryDiagnostic;
   bool _inventoryRequiresAuthentication = false;
   bool get requiresInventoryAuthentication => _inventoryRequiresAuthentication;
   int? _inventoryAuthenticationEpoch;
@@ -308,6 +310,7 @@ class AppController extends ChangeNotifier {
   bool phraseBusy = false;
   bool phraseAcknowledged = false;
   String? phraseMessage;
+  NativeFailure? _phraseAttemptFailure;
   bool retirementBusy = false;
   String? retirementMessage;
   _RetirementAttempt? _retirementAttempt;
@@ -419,14 +422,35 @@ class AppController extends ChangeNotifier {
           stage == AppStage.recoveryGuide);
   bool get guideFromStorage => _guideOrigin == AppStage.storageBlocked;
   VaultProblem get storageProblem {
+    final primaryPhraseCode = _phraseSupportCode(_phraseAttemptFailure?.code);
+    final primaryPhraseDiagnostic = _phraseAttemptFailure?.diagnostic;
     if (_setupCleanupFault ||
         requests.hasCleanupFault ||
         addresses.hasCleanupFault) {
-      return const VaultProblem.cleanup();
+      return VaultProblem.cleanup(
+        inspectionCode: _inventoryFailure ?? inventory?.inspectionCode,
+        primaryPhraseCode: primaryPhraseCode,
+        primaryPhraseDiagnostic: primaryPhraseDiagnostic,
+        inventoryDiagnostic: _inventoryDiagnostic,
+      );
     }
-    if (custodyFault case final fault?) return VaultProblem.custody(fault.kind);
+    if (custodyFault case final fault?) {
+      return VaultProblem.custody(
+        fault.kind,
+        inspectionCode: _inventoryFailure ?? inventory?.inspectionCode,
+        primaryPhraseCode: primaryPhraseCode,
+        primaryPhraseDiagnostic: primaryPhraseDiagnostic,
+        inventoryDiagnostic: _inventoryDiagnostic,
+      );
+    }
     if (_inventoryFailure == VaultInspectionCode.networkMismatch) {
-      return const VaultProblem.observation(VaultProblemKind.networkMismatch);
+      return VaultProblem.observation(
+        VaultProblemKind.networkMismatch,
+        inspectionCode: _inventoryFailure,
+        primaryPhraseCode: primaryPhraseCode,
+        primaryPhraseDiagnostic: primaryPhraseDiagnostic,
+        inventoryDiagnostic: _inventoryDiagnostic,
+      );
     }
     final inspectionCode = _inventoryFailure ?? inventory?.inspectionCode;
     if (_inventoryRequiresAuthentication &&
@@ -440,12 +464,18 @@ class AppController extends ChangeNotifier {
       return VaultProblem.observation(
         VaultProblemKind.authenticationRequired,
         inspectionCode: inspectionCode,
+        primaryPhraseCode: primaryPhraseCode,
+        primaryPhraseDiagnostic: primaryPhraseDiagnostic,
+        inventoryDiagnostic: _inventoryDiagnostic,
       );
     }
     if (_expectedCreatedProfile != null) {
       return VaultProblem.observation(
         VaultProblemKind.setupUnverified,
         inspectionCode: _inventoryFailure ?? inventory?.inspectionCode,
+        primaryPhraseCode: primaryPhraseCode,
+        primaryPhraseDiagnostic: primaryPhraseDiagnostic,
+        inventoryDiagnostic: _inventoryDiagnostic,
       );
     }
     return VaultProblem.observation(switch (inventory?.state) {
@@ -460,12 +490,29 @@ class AppController extends ChangeNotifier {
       VaultState.corrupt => VaultProblemKind.corrupt,
       VaultState.inconsistent => VaultProblemKind.inconsistent,
       _ => VaultProblemKind.unavailable,
-    }, inspectionCode: _inventoryFailure ?? inventory?.inspectionCode);
+    },
+      inspectionCode: _inventoryFailure ?? inventory?.inspectionCode,
+      primaryPhraseCode: primaryPhraseCode,
+      primaryPhraseDiagnostic: primaryPhraseDiagnostic,
+      inventoryDiagnostic: _inventoryDiagnostic,
+    );
+  }
+
+  static String? _phraseSupportCode(String? code) {
+    if (code == null) return null;
+    return {
+      ...PlatformPhraseService.terminalFailures,
+      'phrase_not_supported',
+      'invalid_phrase_result',
+      'invalid_phrase_id',
+    }.contains(code) ? code : 'phrase_unavailable';
   }
 
   void _newPrivateRoute() {
     ++_navigationEpoch;
     ++_privateRouteEpoch;
+    _phraseAttemptFailure = null;
+    _inventoryDiagnostic = null;
     requests.invalidateRetiredFailures();
     addresses.invalidateRetiredFailures();
   }
@@ -699,6 +746,7 @@ class AppController extends ChangeNotifier {
     notifyListeners();
     VaultInventory? observed;
     VaultInspectionCode? failureCode;
+    NativeSupportDiagnostic? failureDiagnostic;
     try {
       if (!_networkVerified) {
         await _vault.verifyNetwork();
@@ -731,6 +779,7 @@ class AppController extends ChangeNotifier {
       }
     } on NativeFailure catch (failure) {
       failureCode = VaultInspectionCode.fromFailure(failure.code);
+      failureDiagnostic = failure.diagnostic;
     } catch (_) {
       failureCode = VaultInspectionCode.channelUnavailable;
     }
@@ -751,6 +800,7 @@ class AppController extends ChangeNotifier {
     inventoryBusy = false;
     inventory = observed;
     _inventoryFailure = failureCode;
+    _inventoryDiagnostic = failureDiagnostic;
     if (const {
           VaultInspectionCode.entryAuthenticationRequired,
           VaultInspectionCode.inspectionCancelled,
@@ -810,6 +860,7 @@ class AppController extends ChangeNotifier {
         observed?.state == VaultState.locked &&
         (_establishedProfile == null ||
             observed?.profile == _establishedProfile)) {
+      _phraseAttemptFailure = null;
       _establishedProfile = observed!.profile;
       if (_establishedInventoryFault) recoveryMessage = null;
       _establishedInventoryFault = false;
@@ -1100,6 +1151,7 @@ class AppController extends ChangeNotifier {
     _newPrivateRoute();
     phraseAcknowledged = false;
     phraseMessage = null;
+    _phraseAttemptFailure = null;
     stage = AppStage.phraseView;
     notifyListeners();
   }
@@ -1118,6 +1170,7 @@ class AppController extends ChangeNotifier {
     }
     final epoch = ++_phraseEpoch;
     final id = newPrivateOperationId();
+    _phraseAttemptFailure = null;
     final read = _PrivateRead(id);
     _phraseRead = read;
     _phraseId = id;
@@ -1131,6 +1184,7 @@ class AppController extends ChangeNotifier {
       if (_disposed || !_active || epoch != _phraseEpoch) return;
       final outcome = await _phrase.launch(id);
       if (_disposed || epoch != _phraseEpoch) return;
+      _phraseAttemptFailure = null;
       phraseMessage = outcome == PhraseOutcome.closed
           ? 'Recovery words hidden.'
           : 'Phrase viewing cancelled.';
@@ -1141,6 +1195,7 @@ class AppController extends ChangeNotifier {
         }
         return;
       }
+      _phraseAttemptFailure = failure;
       if (failure is CustodyFault) _ownCustodyFault ??= failure;
       if (failure.code == 'vault_storage') _setupCleanupFault = true;
       if (!PlatformPhraseService.terminalFailures.contains(failure.code) &&
@@ -1157,6 +1212,7 @@ class AppController extends ChangeNotifier {
       phraseMessage = _setupCleanupFault
           ? 'Custody cleanup could not be confirmed. Close and reopen the app before continuing.'
           : switch (failure.code) {
+              'vault_cancelled' => 'Phrase viewing cancelled.',
               'vault_denied' => 'Device authentication was denied. Your recovery words were not shown.',
               'vault_expired' =>
                 'Phrase viewing expired. Start again in a private space.',
@@ -1172,6 +1228,7 @@ class AppController extends ChangeNotifier {
         uncertain = true;
       }
       if (_disposed || epoch != _phraseEpoch) return;
+      _phraseAttemptFailure = const NativeFailure('phrase_unavailable');
       if (uncertain) _setupCleanupFault = true;
       phraseMessage =
           'Phrase viewing did not complete. Inspect storage before continuing.';
