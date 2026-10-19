@@ -184,18 +184,19 @@ class RecoveryInstrumentation : Instrumentation() {
                 ?: error("Two-app lane requires an explicit namespace")
         }
         if (canonicalPairedPath) {
-            canonicalPairedNamespace = arguments.getString("namespace")
+            val canonicalArguments = checkNotNull(arguments)
+            canonicalPairedNamespace = canonicalArguments.getString("namespace")
                 ?: error("Canonical paired lane requires an explicit namespace")
             canonicalPairedSource = CanonicalPairedSource(
-                network = arguments.getString("network")
+                network = canonicalArguments.getString("network")
                     ?: error("Canonical paired lane requires an explicit network"),
-                vaultCommit = arguments.getString("vaultCommit")
+                vaultCommit = canonicalArguments.getString("vaultCommit")
                     ?: error("Canonical paired lane requires the Vault commit"),
-                vaultTree = arguments.getString("vaultTree")
+                vaultTree = canonicalArguments.getString("vaultTree")
                     ?: error("Canonical paired lane requires the Vault tree"),
-                companionCommit = arguments.getString("companionCommit")
+                companionCommit = canonicalArguments.getString("companionCommit")
                     ?: error("Canonical paired lane requires the Companion commit"),
-                companionTree = arguments.getString("companionTree")
+                companionTree = canonicalArguments.getString("companionTree")
                     ?: error("Canonical paired lane requires the Companion tree"),
             ).also { CanonicalPairedSigningContract.validateSource(it) }
         } else {
