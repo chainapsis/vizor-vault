@@ -14,10 +14,12 @@ import shutil
 import shlex
 import sqlite3
 import stat
+import struct
 import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
+import zlib
 from unittest import mock
 
 
@@ -663,8 +665,17 @@ class VotingPairedDriverTest(unittest.TestCase):
         run._local_wait, run._fixture_wait, run._android_wait = local_wait, fixture_wait, android_wait
         run._voting_pages = lambda: []
         run.android = SimpleNamespace(write=write_android, write_json=write_android)
-        run.pixel = SimpleNamespace(capture_cycle=lambda *a, **k: (transport["frames"], b"request pixels"),
+        run.pixel = SimpleNamespace(capture_cycle=mock.Mock(side_effect=AssertionError("voting used simctl")),
             verify_android_crops=lambda *a: (response_frames, b"response pixels"))
+        def request_pixels(*args):
+            self.assertTrue((self.root / "prepared-sidecar-staged.json").exists())
+            self.assertIn("producer-originals.json", events)
+            events.append("validated UIKit burst")
+            return transport["frames"], b"request pixels", {
+                "requestCaptureTriggerSha256": "c" * 64,
+                "requestProducerCaptureSha256": "d" * 64,
+            }
+        run._voting_request_pixels = request_pixels
         run.runner = SimpleNamespace(finish=lambda: {"vault-instrumentation": b"instrumentation"})
         run._verify_voting_pixels_response = lambda *a: (self.verified_receipt(), b"independent receipt")
         def decode(runner, decoder, output, kind, frames, expected=None):
@@ -677,12 +688,495 @@ class VotingPairedDriverTest(unittest.TestCase):
                 mock.patch.object(MODULE, "validate_voting_ui_evidence"):
             run._run_voting(b"pairing", b"pairing ready", b"account pixels")
         self.assertEqual(run.report["status"], "passed")
+        self.assertEqual(run.report["receipts"]["requestProducerCaptureSha256"], "d" * 64)
+        self.assertLess(events.index("validated UIKit burst"), events.index("request.cbor"))
         self.assertEqual((self.root / "stop").read_bytes(), b"completed\n")
         for first, second in (("producer-originals.json", "response-ready.json"),
                               ("native-voting-completion.json", "voting-stored-check.json"),
                               ("voting-stored-check.json", "response-consumed.json"),
                               ("response-consumed.json", "complete.json")):
             self.assertLess(events.index(first), events.index(second))
+
+
+class VotingBurstContractTest(unittest.TestCase):
+    """Offline synthetic wrappers and decoder stubs, never runtime UIKit evidence."""
+
+    def setUp(self):
+        observer = VotingObserverReceiptTest()
+        observer.setUp()
+        self.pins, self.native, self.request = observer.pins, observer.native, observer.request
+        self.frames = [frame(1, 2), frame(2, 2)]
+        self.trigger = MODULE.voting_burst_trigger(
+            self.native, self.request, b"validated export bytes", self.frames,
+            self.pins, "voting-multi", "a" * 64,
+        )
+        self.trigger_raw = MODULE.canonical_json(self.trigger)
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        self.parent = self.root / "app-output"
+        self.parent.mkdir()
+        self.burst = self.parent / "request-pixels-burst"
+        self.burst.mkdir()
+        self.receipt_path = self.parent / "request-pixels-capture-complete.json"
+        self.observed_frames = [self.frames[0], self.frames[1], self.frames[0]]
+        self.host_count = 0
+        self.vision_dimensions = (1, 1)
+
+        def chunk(kind, data):
+            return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+        # A real one-pixel PNG for file/header tests. It has no QR; only the
+        # separate retained-image verification uses the real Vision executable.
+        self.png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 0, 0, 0, 0))
+                    + chunk(b"IDAT", zlib.compress(b"\x00\xff")) + chunk(b"IEND", b""))
+        self.metadata = {
+            "syntheticOnly": True, "renderer": MODULE.UIKIT_CAPTURE_METHOD,
+            "formFactor": "mobile", "theme": "dark", "logicalViewport": [1.0, 1.0],
+            "devicePixelRatio": 1.0, "nativeInsets": [0.0] * 4, "textScale": 1.0,
+        }
+        metadata = MODULE.canonical_json(self.metadata)
+        entries = []
+        for index in range(1, 4):
+            png, meta = f"voting-request-burst-{index:03d}.png", f"voting-request-burst-{index:03d}.json"
+            (self.burst / png).write_bytes(self.png)
+            (self.burst / meta).write_bytes(metadata)
+            start = (index - 1) * 100_000
+            entries.append({
+                "attempt": index, "png": png, "pngBytes": len(self.png),
+                "pngSha256": MODULE.sha256_bytes(self.png), "metadata": meta,
+                "metadataBytes": len(metadata), "metadataSha256": MODULE.sha256_bytes(metadata),
+                "captureStartUs": start, "captureEndUs": start + 50_000,
+                "captureReadEndUs": start + 60_000, "withinCaptureWindow": True,
+            })
+        self.value = {
+            **self.trigger, "schema": MODULE.VOTING_BURST_COMPLETE,
+            "captureTriggerSha256": MODULE.sha256_bytes(self.trigger_raw),
+            "captureMethod": MODULE.UIKIT_CAPTURE_METHOD, "limits": MODULE.voting_burst_limits(2),
+            "elapsedUs": 300_000, "attemptCount": 3, "totalPngBytes": len(self.png) * 3,
+            "acquisitionComplete": True, "deadlineExceeded": False,
+            "stopReason": "producer-budget", "attempts": entries,
+        }
+        self.seal()
+
+    def seal(self):
+        self.raw = MODULE.canonical_json(self.value)
+        self.receipt_path.write_bytes(self.raw)
+        self.receipt_identity = MODULE._snapshot(self.receipt_path.stat())
+
+    def validate(self, value=None):
+        return MODULE.validate_voting_burst(
+            MODULE.canonical_json(self.value if value is None else value), self.trigger, self.trigger_raw,
+        )
+
+    def verify(self, after_decode=None, *, parent=None, minimum_mtime_ns=0):
+        output = self.root / f"host-{self.host_count}"
+        self.host_count += 1
+        output.mkdir()
+        verifier = MODULE.PixelVerifier(None, Path("offline-stub"), output, self.pins)
+        def decode(path, stem):
+            index = int(path.stem.split("-")[-1])
+            if after_decode:
+                after_decode(index, path)
+            return self.observed_frames[index - 1], {
+                "width": self.vision_dimensions[0], "height": self.vision_dimensions[1],
+            }, b"offline decoder receipt"
+        verifier.decode = decode
+        return verifier.verify_uikit_burst(
+            self.parent if parent is None else parent, self.raw, self.trigger, self.trigger_raw,
+            self.receipt_identity, minimum_mtime_ns, {"withinWindow": True}, self.frames,
+        )
+
+    def test_full_native_context_and_fresh_nonce_are_in_the_closed_trigger(self):
+        self.assertEqual(self.trigger["signingSessionId"], self.native.prepared.context.signing_session_id)
+        self.assertEqual(self.trigger["roundId"], self.native.prepared.context.round_id)
+        self.assertEqual(self.trigger["ownerRequestId"], self.native.prepared.owner)
+        self.assertEqual(self.trigger["captureNonce"], "a" * 64)
+        self.assertNotIn("limits", self.trigger)
+        self.assertNotIn("frames", self.trigger)
+        for nonce in ("", "A" * 64, "a" * 32, True):
+            with self.subTest(nonce=nonce), self.assertRaises(MODULE.ContractError):
+                MODULE.voting_burst_trigger(self.native, self.request, b"export", self.frames,
+                                           self.pins, "voting-multi", nonce)
+        wrong_network = replace(self.pins, network="mainnet")
+        with self.assertRaisesRegex(MODULE.ContractError, "native network"):
+            MODULE.voting_burst_trigger(self.native, self.request, b"export", self.frames,
+                                       wrong_network, "voting-multi", "a" * 64)
+
+    def test_voting_burst_limits_keep_the_shared_window_and_current_attempt_formula(self):
+        for count, maximum in ((9, 43), (17, 67), (128, 400)):
+            limits = MODULE.voting_burst_limits(count)
+            self.assertEqual(limits["windowUs"], 20_000_000)
+            self.assertEqual(limits["producerWindowUs"], 18_000_000)
+            self.assertEqual(limits["publicationReserveUs"], 2_000_000)
+            self.assertEqual(limits["maximumAttempts"], maximum)
+            self.assertEqual(limits["maxTotalPngBytes"], 67_108_864)
+        for invalid in (True, 0, 129):
+            with self.assertRaises(MODULE.ContractError):
+                MODULE.voting_burst_limits(invalid)
+
+    def test_receipt_rejects_every_missing_extra_or_foreign_trigger_binding(self):
+        self.validate()
+        for key, value in self.trigger.items():
+            if key == "schema":
+                continue
+            different = not value if type(value) is bool else value + 1 if type(value) is int else value + "foreign"
+            for changed in ({k: v for k, v in self.value.items() if k != key},
+                            {**self.value, key: different}):
+                with self.subTest(key=key), self.assertRaises(MODULE.ContractError):
+                    self.validate(changed)
+        for value in ({**self.value, "unexpected": True}, {**self.value, "schema": MODULE.VOTING_BURST_START},
+                      {**self.value, "captureTriggerSha256": "b" * 64}, {**self.value, "roundIndex": False}):
+            with self.subTest(value=list(value)), self.assertRaises(MODULE.ContractError):
+                self.validate(value)
+
+    def test_fixed_limits_failure_receipts_and_integer_types_fail_closed(self):
+        for key, expected in self.value["limits"].items():
+            for changed in (expected + 1, True):
+                value = copy.deepcopy(self.value)
+                value["limits"][key] = changed
+                with self.subTest(key=key, changed=changed), self.assertRaises(MODULE.ContractError):
+                    self.validate(value)
+        for key, changed in (("limits", {}), ("captureMethod", "simctl"), ("elapsedUs", 18_000_001),
+                             ("elapsedUs", True), ("attemptCount", 23), ("attemptCount", True),
+                             ("totalPngBytes", True), ("totalPngBytes", 67_108_865),
+                             ("acquisitionComplete", False), ("acquisitionComplete", 1),
+                             ("deadlineExceeded", True), ("deadlineExceeded", 0),
+                             ("stopReason", "capture-failed"), ("stopReason", {})):
+            with self.subTest(key=key, changed=changed), self.assertRaises(MODULE.ContractError):
+                self.validate({**self.value, key: changed})
+        with self.assertRaises(MODULE.ContractError):
+            MODULE.validate_voting_burst(self.raw + b" " * MODULE.MAX_JSON, self.trigger, self.trigger_raw)
+
+    def test_entry_names_timing_bounds_and_aggregate_are_closed(self):
+        variants = []
+        for key, changed in (("attempt", False), ("attempt", 2), ("png", "../elsewhere.png"),
+                             ("png", "/tmp/elsewhere.png"), ("metadata", "voting-request-burst-001.png"),
+                             ("pngBytes", 16_777_217), ("metadataBytes", 32_769),
+                             ("pngSha256", "bad"), ("metadataSha256", "A" * 64),
+                             ("captureStartUs", True), ("captureEndUs", -1),
+                             ("captureReadEndUs", 300_001), ("withinCaptureWindow", False),
+                             ("withinCaptureWindow", 1), ("ordinal", 1)):
+            value = copy.deepcopy(self.value)
+            value["attempts"][0][key] = changed
+            variants.append(value)
+        overlap = copy.deepcopy(self.value)
+        overlap["attempts"][1]["captureStartUs"] = 0
+        variants.append(overlap)
+        variants += [{**self.value, "attempts": self.value["attempts"][:-1]},
+                     {**self.value, "totalPngBytes": self.value["totalPngBytes"] + 1}]
+        aggregate = copy.deepcopy(self.value)
+        aggregate.update(attemptCount=5, totalPngBytes=64 * 1024 * 1024, elapsedUs=600_000)
+        aggregate["attempts"] = [
+            {**self.value["attempts"][0], "attempt": i,
+             "png": f"voting-request-burst-{i:03d}.png", "metadata": f"voting-request-burst-{i:03d}.json",
+             "pngBytes": 16 * 1024 * 1024, "captureStartUs": (i - 1) * 100_000,
+             "captureEndUs": (i - 1) * 100_000 + 50_000,
+             "captureReadEndUs": (i - 1) * 100_000 + 60_000} for i in range(1, 6)
+        ]
+        variants.append(aggregate)
+        for index, value in enumerate(variants):
+            with self.subTest(index=index), self.assertRaises(MODULE.ContractError):
+                self.validate(value)
+        with self.assertRaisesRegex(MODULE.ContractError, "aggregate exceeds"):
+            self.validate(aggregate)
+
+    def test_all_entries_are_vision_checked_with_identical_repeated_ordinals_allowed(self):
+        observed = []
+        frames, raw = self.verify(lambda index, path: observed.append(index))
+        self.assertEqual(frames, self.frames)
+        self.assertEqual(observed, [1, 2, 3])
+        receipt = json.loads(raw)
+        self.assertEqual(receipt["producerCaptureReceiptSha256"], MODULE.sha256_bytes(self.raw))
+        self.assertEqual(len(receipt["attempts"]), 3)
+
+    def test_foreign_changed_count_or_incomplete_pixels_never_become_complete_coverage(self):
+        for observed in ([self.frames[0]] * 3,
+                         [self.frames[0], self.frames[1], "ur:crypto-psbt/abcdefgh"],
+                         [self.frames[0], self.frames[1], frame(1, 2, "changed")],
+                         [self.frames[0], self.frames[1], frame(1, 3)]):
+            self.observed_frames = observed
+            with self.subTest(observed=observed), self.assertRaises(MODULE.ContractError):
+                self.verify()
+
+    def test_later_decode_failure_is_fatal_after_earlier_complete_coverage(self):
+        def fail(index, path):
+            if index == 3:
+                raise MODULE.ContractError("offline simulated Vision failure")
+        with self.assertRaisesRegex(MODULE.ContractError, "Vision failure"):
+            self.verify(fail)
+
+    def test_missing_extra_symlink_and_hardlinked_capture_files_fail(self):
+        target = self.burst / self.value["attempts"][2]["png"]
+        target.unlink()
+        with self.assertRaises(MODULE.ContractError):
+            self.verify()
+        target.symlink_to(self.burst / self.value["attempts"][0]["png"])
+        with self.assertRaises(MODULE.ContractError):
+            self.verify()
+        target.unlink()
+        os.link(self.burst / self.value["attempts"][0]["png"], target)
+        with self.assertRaises(MODULE.ContractError):
+            self.verify()
+        target.unlink()
+        target.write_bytes(self.png)
+        (self.burst / "unlisted.png").write_bytes(self.png)
+        with self.assertRaises(MODULE.ContractError):
+            self.verify()
+
+    def test_capture_directory_links_and_source_freshness_are_refused(self):
+        alias = self.root / "output-alias"
+        alias.symlink_to(self.parent)
+        with self.assertRaises(MODULE.ContractError):
+            self.verify(parent=alias)
+        with self.assertRaises(MODULE.ContractError):
+            self.verify(minimum_mtime_ns=10**30)
+        renamed = self.parent / "old-burst"
+        self.burst.rename(renamed)
+        self.burst.symlink_to(renamed)
+        with self.assertRaises(MODULE.ContractError):
+            self.verify()
+
+    def test_same_path_burst_directory_rename_and_recreation_is_refused(self):
+        def replace_directory(index, path):
+            if index == 1:
+                displaced = self.parent / "displaced-burst"
+                self.burst.rename(displaced)
+                shutil.copytree(displaced, self.burst)
+        with self.assertRaisesRegex(MODULE.ContractError, "directory changed"):
+            self.verify(replace_directory)
+
+    def test_same_path_output_directory_rename_and_recreation_is_refused(self):
+        def replace_parent(index, path):
+            if index == 1:
+                displaced = self.root / "displaced-output"
+                self.parent.rename(displaced)
+                shutil.copytree(displaced, self.parent)
+        with self.assertRaisesRegex(MODULE.ContractError, "directory changed"):
+            self.verify(replace_parent)
+
+    def test_later_directory_append_and_vision_dimension_disagreement_fail_closed(self):
+        def append(index, path):
+            if index == 3:
+                (self.burst / "unlisted.png").write_bytes(self.png)
+        with self.assertRaisesRegex(MODULE.ContractError, "directory changed"):
+            self.verify(append)
+        (self.burst / "unlisted.png").unlink()
+        self.seal()
+        self.vision_dimensions = (2, 1)
+        with self.assertRaisesRegex(MODULE.ContractError, "Vision dimensions"):
+            self.verify()
+
+    def test_nonregular_fifo_is_refused_without_waiting_for_a_writer(self):
+        target = self.burst / self.value["attempts"][0]["png"]
+        target.unlink()
+        os.mkfifo(target)
+        with self.assertRaisesRegex(MODULE.ContractError, "linked or outside bounds"):
+            self.verify()
+
+    def test_changed_or_replaced_early_files_and_manifest_are_rechecked_at_the_end(self):
+        for name in (self.value["attempts"][0]["png"], self.value["attempts"][0]["metadata"]):
+            target = self.burst / name
+            original = target.read_bytes()
+            def replace_early(index, path):
+                if index == 3:
+                    target.unlink()
+                    target.write_bytes(original)
+            self.seal()
+            with self.subTest(name=name), self.assertRaises(MODULE.ContractError):
+                self.verify(replace_early)
+        def replace_manifest(index, path):
+            if index == 3:
+                self.receipt_path.unlink()
+                self.receipt_path.write_bytes(self.raw)
+        self.seal()
+        with self.assertRaises(MODULE.ContractError):
+            self.verify(replace_manifest)
+
+    def test_changed_copied_pixels_and_native_metadata_are_refused(self):
+        def change_copy(index, path):
+            path.write_bytes(b"changed copy")
+        with self.assertRaises(MODULE.ContractError):
+            self.verify(change_copy)
+        def change_metadata_copy(index, path):
+            path.with_suffix(".native.json").write_bytes(b"changed native metadata copy")
+        with self.assertRaises(MODULE.ContractError):
+            self.verify(change_metadata_copy)
+        metadata = {**self.metadata, "renderer": "simctl"}
+        raw = MODULE.canonical_json(metadata)
+        entry = self.value["attempts"][0]
+        (self.burst / entry["metadata"]).write_bytes(raw)
+        entry.update(metadataBytes=len(raw), metadataSha256=MODULE.sha256_bytes(raw))
+        self.seal()
+        with self.assertRaises(MODULE.ContractError):
+            self.verify()
+
+    def test_png_hash_size_dimensions_and_metadata_metrics_fail_closed(self):
+        for field, changed in (("pngSha256", "b" * 64), ("pngBytes", len(self.png) + 1)):
+            previous = self.value["attempts"][0][field]
+            self.value["attempts"][0][field] = changed
+            self.value["totalPngBytes"] = sum(e["pngBytes"] for e in self.value["attempts"])
+            self.seal()
+            with self.subTest(field=field), self.assertRaises(MODULE.ContractError):
+                self.verify()
+            self.value["attempts"][0][field] = previous
+            self.value["totalPngBytes"] = sum(e["pngBytes"] for e in self.value["attempts"])
+        self.seal()
+        for key, changed in (("logicalViewport", [2, 1]), ("logicalViewport", [True, 1]),
+                             ("devicePixelRatio", float("nan")), ("textScale", 10**500),
+                             ("nativeInsets", [0, -1, 0, 0]), ("extra", "unagreed")):
+            with self.subTest(key=key), self.assertRaises(MODULE.ContractError):
+                MODULE.validate_burst_metadata(MODULE.canonical_json({**self.metadata, key: changed}), self.png)
+        for png in (b"not PNG", self.png[:16] + (4097).to_bytes(4, "big") + self.png[20:],
+                    self.png[:12] + b"FAKE" + self.png[16:]):
+            with self.assertRaises(MODULE.ContractError):
+                MODULE.validate_burst_metadata(MODULE.canonical_json(self.metadata), png)
+
+    def arrival(self, *, publish_cost=0.0, validation_cost=0.0, produce=True,
+                delayed_publication=False, stale=None, evidence=None):
+        root = self.root / f"arrival-{self.host_count}"
+        self.host_count += 1
+        root.mkdir()
+        run = MODULE.CanonicalRun.__new__(MODULE.CanonicalRun)
+        run.pins, run.profile = self.pins, "voting-multi"
+        run.input, run.companion_output, run.output = root / "input", root / "app", root / "host"
+        for path in (run.input, run.companion_output, run.output):
+            path.mkdir()
+        run.report = {}
+        run.runner = SimpleNamespace(require_alive=mock.Mock())
+        verifier = mock.Mock(return_value=(self.frames, b"offline coverage"))
+        run.pixel = SimpleNamespace(verify_uikit_burst=verifier)
+        run._capture_ios = mock.Mock(side_effect=AssertionError("simctl fallback"))
+        run._local_wait = mock.Mock(side_effect=AssertionError("unbounded local wait"))
+        start = run.input / "request-pixels-capture-start.json"
+        if stale == "trigger":
+            start.write_bytes(b"stale trigger")
+        elif stale == "manifest":
+            (run.companion_output / "request-pixels-capture-complete.json").write_bytes(b"stale")
+        elif stale == "directory":
+            (run.companion_output / "request-pixels-burst").mkdir()
+        clock = [100.0]
+        pending = []
+        original_write, original_validate = MODULE.atomic_write, MODULE.validate_voting_burst
+        def publish_manifest(data):
+            before = run.companion_output.stat()
+            (run.companion_output / "request-pixels-burst").mkdir()
+            after = run.companion_output.stat()
+            if evidence is not None:
+                evidence.update(parent_before=before, parent_after=after)
+            trigger = json.loads(data)
+            value = {**self.value, **trigger, "schema": MODULE.VOTING_BURST_COMPLETE,
+                     "captureTriggerSha256": MODULE.sha256_bytes(data)}
+            (run.companion_output / "request-pixels-capture-complete.json").write_bytes(
+                MODULE.canonical_json(value))
+        def publish(path, data):
+            raw = original_write(path, data)
+            if path == start:
+                clock[0] += publish_cost
+                if produce:
+                    if delayed_publication:
+                        pending.append(data)
+                    else:
+                        publish_manifest(data)
+            return raw
+        def validate(*args):
+            value = original_validate(*args)
+            clock[0] += validation_cost
+            return value
+        def sleep(seconds):
+            self.assertGreaterEqual(seconds, 0)
+            clock[0] += seconds
+            if pending:
+                publish_manifest(pending.pop())
+        with mock.patch.object(MODULE.secrets, "token_hex", return_value="a" * 64), \
+                mock.patch.object(MODULE.time, "monotonic", lambda: clock[0]), \
+                mock.patch.object(MODULE.time, "time_ns", return_value=0), \
+                mock.patch.object(MODULE.time, "sleep", sleep), \
+                mock.patch.object(MODULE, "atomic_write", side_effect=publish), \
+                mock.patch.object(MODULE, "validate_voting_burst", side_effect=validate):
+            try:
+                result = run._voting_request_pixels(
+                    self.native, self.request, self.frames, b"validated export bytes",
+                )
+            finally:
+                if evidence is not None:
+                    evidence.update(run=run, clock=clock[0], verifier=verifier)
+        return result, run, verifier
+
+    def test_host_arrival_binds_the_exact_trigger_and_keeps_producer_and_vision_receipts_separate(self):
+        (frames, raw, hashes), run, verifier = self.arrival(publish_cost=1, validation_cost=.1)
+        self.assertEqual((frames, raw), (self.frames, b"offline coverage"))
+        trigger_raw = (run.input / "request-pixels-capture-start.json").read_bytes()
+        producer_raw = (run.output / "request-pixels-capture-complete.json").read_bytes()
+        self.assertEqual((run.output / "request-pixels-capture-start.json").read_bytes(), trigger_raw)
+        self.assertEqual(hashes, {"requestCaptureTriggerSha256": MODULE.sha256_bytes(trigger_raw),
+                                 "requestProducerCaptureSha256": MODULE.sha256_bytes(producer_raw)})
+        self.assertNotEqual(hashes["requestProducerCaptureSha256"], MODULE.sha256_bytes(raw))
+        timing = run.report["artifacts"]["votingPixelArrival"]
+        self.assertEqual(timing["originMonotonic"], 100)
+        self.assertEqual(timing["deadlineMonotonic"], 120)
+        self.assertTrue(timing["withinWindow"])
+        self.assertEqual(verifier.call_args.args[1], producer_raw)
+        self.assertFalse((run.input / "request-confirmed.json").exists())
+        run._local_wait.assert_not_called()
+        run._capture_ios.assert_not_called()
+
+    def test_capture_directory_may_be_created_after_parent_identity_is_pinned(self):
+        evidence = {}
+        (_, _, _), run, verifier = self.arrival(delayed_publication=True, evidence=evidence)
+        before, after = evidence["parent_before"], evidence["parent_after"]
+        self.assertEqual((before.st_dev, before.st_ino, before.st_mode),
+                         (after.st_dev, after.st_ino, after.st_mode))
+        self.assertNotEqual(before.st_nlink, after.st_nlink)
+        self.assertTrue((run.companion_output / "request-pixels-burst").is_dir())
+        run.runner.require_alive.assert_called_once_with("vault-instrumentation")
+        verifier.assert_called_once()
+
+    def test_deadline_starts_before_trigger_publication_and_includes_manifest_validation(self):
+        for publication, validation in ((21, 0), (19.5, .6)):
+            evidence = {}
+            with self.subTest(publication=publication, validation=validation), \
+                    self.assertRaises(MODULE.ContractError):
+                self.arrival(publish_cost=publication, validation_cost=validation, evidence=evidence)
+            evidence["verifier"].assert_not_called()
+            self.assertEqual(evidence["run"].report["artifacts"]["votingPixelArrival"]["deadlineMonotonic"], 120)
+            self.assertFalse((evidence["run"].input / "request-confirmed.json").exists())
+
+    def test_missing_manifest_uses_only_the_existing_twenty_second_window(self):
+        evidence = {}
+        with self.assertRaisesRegex(MODULE.ContractError, "in-window UIKit burst"):
+            self.arrival(produce=False, evidence=evidence)
+        self.assertAlmostEqual(evidence["clock"], 120)
+        evidence["verifier"].assert_not_called()
+        evidence["run"]._local_wait.assert_not_called()
+        evidence["run"]._capture_ios.assert_not_called()
+
+    def test_duplicate_trigger_manifest_or_directory_is_refused_without_overwrite(self):
+        for stale in ("trigger", "manifest", "directory"):
+            evidence = {}
+            with self.subTest(stale=stale), self.assertRaisesRegex(MODULE.ContractError, "already exists"):
+                self.arrival(stale=stale, evidence=evidence)
+
+    def test_capture_write_after_seal_and_a_file_changed_during_stable_read_are_refused(self):
+        target = self.burst / self.value["attempts"][0]["png"]
+        target.write_bytes(self.png)
+        with self.assertRaisesRegex(MODULE.ContractError, "after its final manifest"):
+            self.verify()
+        self.seal()
+        descriptor = os.open(self.burst, os.O_RDONLY | os.O_DIRECTORY)
+        original_read = MODULE.os.read
+        reads = [0]
+        def change_during_read(fd, size):
+            data = original_read(fd, size)
+            reads[0] += 1
+            if reads[0] == 1:
+                target.write_bytes(b"x" * len(self.png))
+            return data
+        try:
+            with mock.patch.object(MODULE.os, "read", side_effect=change_during_read), \
+                    self.assertRaises(MODULE.ContractError):
+                MODULE.read_burst_file(descriptor, target.name, MODULE.MAX_PNG, 0)
+        finally:
+            os.close(descriptor)
 
 
 class CanonicalContractTest(unittest.TestCase):

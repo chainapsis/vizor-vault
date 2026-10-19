@@ -18,6 +18,7 @@ from pathlib import Path
 import plistlib
 import posixpath
 import re
+import secrets
 import shlex
 import stat
 import subprocess
@@ -43,6 +44,9 @@ MAX_PNG = 16 * 1024 * 1024
 MAX_DB = 128 * 1024 * 1024
 MAX_ORIGINAL = MAX_CBOR  # Current seal_protocol::MAX_PCZT_BYTES.
 PIXEL_SECONDS = 20.0
+VOTING_BURST_START = "vizor.canonical-voting-request-pixel-burst-start.v1"
+VOTING_BURST_COMPLETE = "vizor.canonical-voting-request-pixel-burst.v1"
+UIKIT_CAPTURE_METHOD = "native UIKit after a settled route and later rasterized frame"
 HEX_32 = re.compile(r"^[0-9a-f]{32}$")
 HEX_64 = re.compile(r"^[0-9a-f]{64}$")
 GIT_OBJECT = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
@@ -1392,6 +1396,180 @@ def wait_for(
     raise ContractError(f"timed out waiting for {label}")
 
 
+def voting_burst_limits(count: int) -> dict:
+    require_int(count, 1, 128, "burst primary frame count")
+    return {
+        "windowUs": 20_000_000, "producerWindowUs": 18_000_000,
+        "publicationReserveUs": 2_000_000, "maximumAttempts": min(512, 3 * count + 16),
+        "maxPngBytes": MAX_PNG, "maxTotalPngBytes": 64 * 1024 * 1024,
+        "maxMetadataBytes": 32 * 1024, "maxReceiptBytes": MAX_JSON,
+    }
+
+
+def voting_burst_trigger(
+    native: VotingNativeExport, request: bytes, export_raw: bytes, frames: list[str],
+    pins: SourcePins, profile: str, nonce: str,
+) -> dict:
+    validate_cycle(frames)
+    require_sha(nonce, "capture nonce")
+    if (profile not in {"voting-single", "voting-multi"}
+            or len(native.prepared.context.bundle_indices) != (1 if profile == "voting-single" else 2)
+            or not 0 < len(request) <= MAX_CBOR or sha256_bytes(request) != native.request_sha):
+        raise ContractError("capture trigger changed the validated voting request")
+    context = native.prepared.context
+    if context.network != ("main" if pins.network == "mainnet" else "test"):
+        raise ContractError("capture trigger changed the validated native network")
+    return {
+        **pins.companion_header(VOTING_BURST_START),
+        "profile": profile, "source": "companion-native-voting-signing-round",
+        "accountUuid": context.account_uuid, "signingSessionId": context.signing_session_id,
+        "roundId": context.round_id, "ownerRequestId": native.prepared.owner, "roundIndex": 0,
+        "requestSha256": native.request_sha, "requestBytes": len(request),
+        "requestFrameCount": len(frames), "nativeExportReceiptSha256": native.receipt_sha,
+        "requestExportReceiptSha256": sha256_bytes(export_raw), "captureNonce": nonce,
+    }
+
+
+def validate_voting_burst(raw: bytes, trigger: dict, trigger_raw: bytes) -> dict:
+    if (type(raw) is not bytes or not 0 < len(raw) <= MAX_JSON
+            or canonical_json(trigger) != trigger_raw):
+        raise ContractError("capture receipt or original trigger is outside bounds")
+    try:
+        value = json.loads(raw)
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise ContractError("capture receipt is not JSON") from error
+    if not isinstance(value, dict):
+        raise ContractError("capture receipt is not an object")
+    require_closed(value, {**trigger, "schema": VOTING_BURST_COMPLETE}, {
+        "captureTriggerSha256", "captureMethod", "limits", "elapsedUs", "attemptCount",
+        "totalPngBytes", "acquisitionComplete", "deadlineExceeded", "stopReason", "attempts",
+    }, "UIKit burst receipt")
+    for name in ("roundIndex", "requestBytes", "requestFrameCount"):
+        require_exact_int(value[name], trigger[name], "capture " + name)
+    limits = voting_burst_limits(trigger["requestFrameCount"])
+    if not isinstance(value["limits"], dict) or set(value["limits"]) != set(limits):
+        raise ContractError("capture limits changed shape")
+    for name, expected in limits.items():
+        require_exact_int(value["limits"][name], expected, "capture limit " + name)
+    if (value["captureTriggerSha256"] != sha256_bytes(trigger_raw)
+            or value["captureMethod"] != UIKIT_CAPTURE_METHOD
+            or value["acquisitionComplete"] is not True or value["deadlineExceeded"] is not False
+            or not isinstance(value["stopReason"], str)
+            or value["stopReason"] not in {"attempt-limit", "producer-budget"}):
+        raise ContractError("capture did not publish a complete in-window UIKit burst")
+    elapsed = require_int(value["elapsedUs"], 1, limits["producerWindowUs"], "capture elapsed time")
+    count = require_int(value["attemptCount"], 1, limits["maximumAttempts"], "capture attempt count")
+    total = require_int(value["totalPngBytes"], 1, limits["maxTotalPngBytes"], "capture total PNG bytes")
+    if not isinstance(value["attempts"], list) or len(value["attempts"]) != count:
+        raise ContractError("capture entries are incomplete")
+    summed, previous = 0, 0
+    for index, entry in enumerate(value["attempts"], 1):
+        fields = {
+            "attempt", "png", "pngBytes", "pngSha256", "metadata", "metadataBytes", "metadataSha256",
+            "captureStartUs", "captureEndUs", "captureReadEndUs", "withinCaptureWindow",
+        }
+        if not isinstance(entry, dict) or set(entry) != fields:
+            raise ContractError("capture entry changed shape")
+        require_exact_int(entry["attempt"], index, "capture entry index")
+        if (entry["png"] != f"voting-request-burst-{index:03d}.png"
+                or entry["metadata"] != f"voting-request-burst-{index:03d}.json"
+                or entry["withinCaptureWindow"] is not True):
+            raise ContractError("capture entry changed its fixed name or window")
+        summed += require_int(entry["pngBytes"], 1, limits["maxPngBytes"], "capture PNG bytes")
+        require_int(entry["metadataBytes"], 1, limits["maxMetadataBytes"], "capture metadata bytes")
+        require_sha(entry["pngSha256"], "capture PNG hash")
+        require_sha(entry["metadataSha256"], "capture metadata hash")
+        start = require_int(entry["captureStartUs"], previous, elapsed, "capture start")
+        end = require_int(entry["captureEndUs"], start, elapsed, "capture end")
+        previous = require_int(entry["captureReadEndUs"], end, elapsed, "capture read end")
+        if summed > limits["maxTotalPngBytes"]:
+            raise ContractError("capture PNG aggregate exceeds its bound")
+    if summed != total:
+        raise ContractError("capture PNG aggregate does not match its entries")
+    return value
+
+
+def read_burst_file(
+    directory_fd: int, name: str, maximum: int, minimum_mtime_ns: int,
+) -> tuple[bytes, tuple]:
+    """Read one sealed fixture file twice relative to its no-follow directory."""
+    if Path(name).name != name or name in {".", ".."}:
+        raise ContractError("capture filename escaped its fixed directory")
+
+    def once():
+        try:
+            descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                                 dir_fd=directory_fd)
+        except OSError as error:
+            raise ContractError("capture file is unavailable: " + name) from error
+        try:
+            before = os.fstat(descriptor)
+            if (not stat.S_ISREG(before.st_mode) or before.st_nlink != 1
+                    or not 0 < before.st_size <= maximum or before.st_mtime_ns < minimum_mtime_ns):
+                raise ContractError("capture file is stale, linked or outside bounds: " + name)
+            chunks, length = [], 0
+            while length <= maximum:
+                data = os.read(descriptor, min(65536, maximum + 1 - length))
+                if not data:
+                    break
+                chunks.append(data)
+                length += len(data)
+            data = b"".join(chunks)
+            after = os.fstat(descriptor)
+            current = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+            if (len(data) != before.st_size or _snapshot(before) != _snapshot(after)
+                    or _snapshot(after) != _snapshot(current)):
+                raise ContractError("capture file changed while read: " + name)
+            return data, _snapshot(after)
+        finally:
+            os.close(descriptor)
+
+    first, identity = once()
+    second, current = once()
+    if first != second or identity != current:
+        raise ContractError("capture file changed between reads: " + name)
+    return first, identity
+
+
+def validate_burst_metadata(raw: bytes, png: bytes) -> dict:
+    verify_png_header(png)
+    if png[12:16] != b"IHDR" or int.from_bytes(png[8:12], "big") != 13:
+        raise ContractError("capture PNG has no canonical IHDR")
+    try:
+        value = json.loads(raw)
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise ContractError("capture metadata is not JSON") from error
+    fields = {"syntheticOnly", "renderer", "formFactor", "theme", "logicalViewport",
+              "devicePixelRatio", "nativeInsets", "textScale"}
+    if (not isinstance(value, dict) or set(value) != fields or value["syntheticOnly"] is not True
+            or value["renderer"] != UIKIT_CAPTURE_METHOD or value["formFactor"] != "mobile"
+            or value["theme"] != "dark"):
+        raise ContractError("capture metadata is not the native UIKit helper result")
+
+    def number(item, *, positive=False):
+        try:
+            valid = (type(item) in (int, float) and math.isfinite(item)
+                     and item >= 0 and (not positive or item > 0))
+        except OverflowError:
+            valid = False
+        if not valid:
+            raise ContractError("capture metadata metric is invalid")
+        return item
+
+    viewport, insets = value["logicalViewport"], value["nativeInsets"]
+    if not isinstance(viewport, list) or len(viewport) != 2 or not isinstance(insets, list) or len(insets) != 4:
+        raise ContractError("capture viewport/insets changed shape")
+    ratio = number(value["devicePixelRatio"], positive=True)
+    number(value["textScale"], positive=True)
+    for inset in insets:
+        number(inset)
+    for metric, offset in zip(viewport, (16, 20)):
+        pixels = number(metric, positive=True) * ratio
+        if not math.isfinite(pixels) or round(pixels) != int.from_bytes(png[offset:offset + 4], "big"):
+            raise ContractError("capture viewport differs from PNG dimensions")
+    return value
+
+
 class PixelVerifier:
     def __init__(self, runner: ProcessRunner, decoder: Path, output: Path, pins: SourcePins):
         self.runner, self.decoder, self.output, self.pins = runner, decoder, output, pins
@@ -1403,6 +1581,110 @@ class PixelVerifier:
             raise ContractError("pixel decoder wrote unexpected console output")
         value, raw = stable_json(receipt, 32 * 1024)
         return validate_decoder_receipt(value), value, raw
+
+    def verify_uikit_burst(
+        self, parent: Path, raw: bytes, trigger: dict, trigger_raw: bytes,
+        receipt_identity: tuple, minimum_mtime_ns: int, host_timing: dict,
+        expected: list[str],
+    ) -> tuple[list[str], bytes]:
+        value = validate_voting_burst(raw, trigger, trigger_raw)
+        collector = CycleCollector(expected)
+        if len(expected) != trigger["requestFrameCount"]:
+            raise ContractError("capture reference cycle changed")
+        directory = self.output / "request-pixels"
+        directory.mkdir(exist_ok=False)
+        parent_fd = burst_fd = None
+        evidence, observed, actual_total = [], {}, 0
+        try:
+            parent_fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            parent_identity = _snapshot(os.fstat(parent_fd))[:3]
+            burst_fd = os.open("request-pixels-burst", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                               dir_fd=parent_fd)
+            directory_identity = _snapshot(os.fstat(burst_fd))
+            names = {entry[key] for entry in value["attempts"] for key in ("png", "metadata")}
+            if set(os.listdir(burst_fd)) != names:
+                raise ContractError("sealed capture directory differs from its manifest")
+            current_raw, identity = read_burst_file(
+                parent_fd, "request-pixels-capture-complete.json", MAX_JSON, minimum_mtime_ns,
+            )
+            if current_raw != raw or identity != receipt_identity:
+                raise ContractError("capture manifest changed after arrival")
+            for entry in value["attempts"]:
+                png, png_identity = read_burst_file(burst_fd, entry["png"], MAX_PNG, minimum_mtime_ns)
+                metadata, metadata_identity = read_burst_file(
+                    burst_fd, entry["metadata"], 32 * 1024, minimum_mtime_ns,
+                )
+                for key, data, snapshot in (("png", png, png_identity),
+                                            ("metadata", metadata, metadata_identity)):
+                    if snapshot[5] > receipt_identity[5] or snapshot[6] > receipt_identity[6]:
+                        raise ContractError("capture file was written after its final manifest")
+                    if len(data) != entry[key + "Bytes"] or sha256_bytes(data) != entry[key + "Sha256"]:
+                        raise ContractError("capture file differs from the sealed entry: " + entry[key])
+                    observed[entry[key]] = (snapshot, entry[key + "Sha256"], len(data))
+                actual_total += len(png)
+                if actual_total > value["limits"]["maxTotalPngBytes"]:
+                    raise ContractError("actual capture bytes exceed their aggregate bound")
+                validate_burst_metadata(metadata, png)
+                index = entry["attempt"]
+                local = directory / f"attempt-{index:03d}.png"
+                native_metadata = directory / f"attempt-{index:03d}.native.json"
+                atomic_write(local, png)
+                atomic_write(native_metadata, metadata)
+                decoded, vision, decoder_raw = self.decode(local, f"request-pixels/attempt-{index:03d}")
+                if (stable_read(local, MAX_PNG) != png
+                        or stable_read(native_metadata, 32 * 1024) != metadata):
+                    raise ContractError("copied capture changed during decoding")
+                if (vision["width"] != int.from_bytes(png[16:20], "big")
+                        or vision["height"] != int.from_bytes(png[20:24], "big")):
+                    raise ContractError("Vision dimensions disagree with captured PNG")
+                collector.observe(decoded)
+                ordinal, count = parse_frame(decoded)
+                evidence.append({
+                    "attempt": index, "png": str(local.relative_to(self.output)),
+                    "pngSha256": entry["pngSha256"], "nativeMetadata": str(native_metadata.relative_to(self.output)),
+                    "metadataSha256": entry["metadataSha256"], "ordinal": ordinal, "count": count,
+                    "decodedSha256": sha256_bytes(decoded.encode()),
+                    "decoderReceiptSha256": sha256_bytes(decoder_raw),
+                })
+                del png, metadata
+            if actual_total != value["totalPngBytes"]:
+                raise ContractError("actual capture total differs from the manifest")
+            # Check every source again after all decodes, including an early
+            # file changed while a later image was being decoded.
+            for name, (snapshot, digest, length) in observed.items():
+                maximum = MAX_PNG if name.endswith(".png") else 32 * 1024
+                data, current = read_burst_file(burst_fd, name, maximum, minimum_mtime_ns)
+                if current != snapshot or len(data) != length or sha256_bytes(data) != digest:
+                    raise ContractError("capture source changed after decoding: " + name)
+                del data
+            current_raw, current = read_burst_file(
+                parent_fd, "request-pixels-capture-complete.json", MAX_JSON, minimum_mtime_ns,
+            )
+            if current_raw != raw or current != receipt_identity:
+                raise ContractError("capture manifest changed during verification")
+            if (_snapshot(os.fstat(burst_fd)) != directory_identity
+                    or _snapshot(os.stat("request-pixels-burst", dir_fd=parent_fd,
+                                         follow_symlinks=False)) != directory_identity
+                    or _snapshot(os.stat(parent, follow_symlinks=False))[:3] != parent_identity):
+                raise ContractError("capture directory changed during verification")
+        except OSError as error:
+            raise ContractError("sealed capture directory/file is unavailable") from error
+        finally:
+            if burst_fd is not None:
+                os.close(burst_fd)
+            if parent_fd is not None:
+                os.close(parent_fd)
+        frames = validate_cycle(collector.frames)
+        receipt = {
+            **self.pins.companion_header("vizor.canonical-pixel-cycle.v1"),
+            "surface": "request", "source": "actual-companion-uikit-burst-pixels",
+            "frameCount": len(frames), "frames": frames, "framesSha256": frame_cycle_sha(frames),
+            "attempts": evidence, "captureTriggerSha256": sha256_bytes(trigger_raw),
+            "producerCaptureReceiptSha256": sha256_bytes(raw), "captureMethod": UIKIT_CAPTURE_METHOD,
+            "producerLimits": value["limits"], "producerElapsedUs": value["elapsedUs"],
+            "hostCaptureTiming": host_timing,
+        }
+        return frames, atomic_json(self.output / "request-pixel-cycle.json", receipt)
 
     def capture_cycle(
         self,
@@ -2137,6 +2419,12 @@ class CanonicalRun:
         self.sidecar = Path(str(actual_db) + ".voting")
         if (self.input / "voting-stored-check.json").exists():
             raise ContractError("voting input contains a stale Stored result")
+        if any(os.path.lexists(path) for path in (
+            self.input / "request-pixels-capture-start.json",
+            self.companion_output / "request-pixels-capture-complete.json",
+            self.companion_output / "request-pixels-burst",
+        )):
+            raise ContractError("voting exchange contains stale pixel-burst artifacts")
         for name in ("voting-export-ready.json", "producer-originals.json", "native-voting-export-r0.json",
                      "prepared-sidecar-staged.json", "completed-sidecar-staged.json", "response.cbor",
                      "voting-stored-check.json", "voting-complete.json", "fixture-check-complete.json", "stop"):
@@ -2226,6 +2514,68 @@ class CanonicalRun:
                 "pngSha256": sha256_bytes(png), "metadataSha256": sha256_bytes(metadata_raw)})
         return records
 
+    def _voting_request_pixels(
+        self, native: VotingNativeExport, request: bytes, frames: list[str], export_raw: bytes,
+    ) -> tuple[list[str], bytes, dict]:
+        start_path = self.input / "request-pixels-capture-start.json"
+        receipt_path = self.companion_output / "request-pixels-capture-complete.json"
+        if any(os.path.lexists(path) for path in (
+            start_path, receipt_path, self.companion_output / "request-pixels-burst",
+        )):
+            raise ContractError("pixel burst already exists before its fresh trigger")
+        trigger = voting_burst_trigger(native, request, export_raw, frames,
+                                       self.pins, self.profile, secrets.token_hex(32))
+        trigger_raw = canonical_json(trigger)
+        origin = time.monotonic()
+        deadline = origin + voting_burst_limits(len(frames))["windowUs"] / 1_000_000
+        minimum_mtime_ns = time.time_ns()
+        timing = {"originMonotonic": origin, "deadlineMonotonic": deadline,
+                  "captureTriggerSha256": sha256_bytes(trigger_raw)}
+        self.report.setdefault("artifacts", {})["votingPixelArrival"] = timing
+        # The acquisition deadline starts before either publication or copying.
+        atomic_write(start_path, trigger_raw)
+        atomic_write(self.output / start_path.name, trigger_raw)
+        descriptor = None
+        try:
+            descriptor = os.open(self.companion_output, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            # Publishing the required child directory changes the parent's
+            # link count without changing which directory owns the receipt.
+            parent_identity = _snapshot(os.fstat(descriptor))[:3]
+            while time.monotonic() < deadline:
+                if os.path.lexists(receipt_path):
+                    raw, identity = read_burst_file(
+                        descriptor, receipt_path.name, MAX_JSON, minimum_mtime_ns,
+                    )
+                    timing["receiptReadMonotonic"] = time.monotonic()
+                    timing["producerReceiptSha256"] = sha256_bytes(raw)
+                    atomic_write(self.output / receipt_path.name, raw)
+                    validate_voting_burst(raw, trigger, trigger_raw)
+                    timing["receiptValidatedMonotonic"] = time.monotonic()
+                    timing["withinWindow"] = timing["receiptValidatedMonotonic"] <= deadline
+                    if not timing["withinWindow"]:
+                        raise ContractError("UIKit burst manifest arrived after the absolute capture deadline")
+                    if _snapshot(os.stat(self.companion_output, follow_symlinks=False))[:3] != parent_identity:
+                        raise ContractError("capture output directory changed during arrival")
+                    break
+                self.runner.require_alive("vault-instrumentation")
+                time.sleep(max(0.0, min(.05, deadline - time.monotonic())))
+            else:
+                timing["withinWindow"] = False
+                raise ContractError("timed out waiting for in-window UIKit burst manifest")
+        except OSError as error:
+            raise ContractError("UIKit burst output directory is unavailable") from error
+        finally:
+            if descriptor is not None:
+                os.close(descriptor)
+        decoded, coverage_raw = self.pixel.verify_uikit_burst(
+            self.companion_output, raw, trigger, trigger_raw, identity,
+            minimum_mtime_ns, timing, frames,
+        )
+        return decoded, coverage_raw, {
+            "requestCaptureTriggerSha256": sha256_bytes(trigger_raw),
+            "requestProducerCaptureSha256": sha256_bytes(raw),
+        }
+
     def _run_voting(self, pairing: bytes, pairing_ready_raw: bytes, account_pixels_raw: bytes) -> None:
         exported, exported_raw = self._local_wait("native-voting-export-r0.json")
         request = stable_read(self.companion_output / "native-request-r0.cbor", MAX_CBOR,
@@ -2249,8 +2599,9 @@ class CanonicalRun:
         originals_value, originals_raw = self._fixture_wait("producer-originals.json")
         originals = validate_voting_originals(originals_value, native, self.pins, self.profile, self.fixture_root)
         atomic_write(self.output / "producer-originals.json", originals_raw)
-        pixel_frames, request_pixels_raw = self.pixel.capture_cycle("request", self._capture_ios,
-            frames, timeout=request_pixel_budget(len(frames)))
+        pixel_frames, request_pixels_raw, capture_receipts = self._voting_request_pixels(
+            native, request, frames, export_raw,
+        )
         reconstructed, request_transport_raw = transport_decode(self.runner, self.args.transport_decoder,
             self.output, "request", pixel_frames, request)
         confirmed = {**self.pins.companion_header("vizor.canonical-request-confirmed.v1"),
@@ -2343,6 +2694,7 @@ class CanonicalRun:
             lifecycle={"companionLeftResidentAfterTerminalReceipt": True,
                        "vaultInstrumentationFinished": True, "vaultRetainedOwnerPhase": instrumentation["retainedOwnerPhase"]})
         self.report["receipts"] = {
+            **capture_receipts,
             "pairingReadySha256": sha256_bytes(pairing_ready_raw), "accountPixelSha256": sha256_bytes(account_pixels_raw),
             "nativeExportSha256": native.receipt_sha, "requestExportSha256": sha256_bytes(export_raw),
             "requestPixelSha256": sha256_bytes(request_pixels_raw), "responseReadySha256": sha256_bytes(response_ready_raw),
