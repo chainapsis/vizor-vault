@@ -104,6 +104,8 @@ final class AppFlowUITests: XCTestCase {
   }
   private var isIOSSigningFaultBatch: Bool { name.contains("testIOSSigningFaultBatch") }
   private var signingRoundProfile: String? {
+    if name.contains("testCanonicalSigningRoundVotingSingle") { return "voting-single" }
+    if name.contains("testCanonicalSigningRoundVotingMulti") { return "voting-multi" }
     if name.contains("testCanonicalSigningRoundOrdinaryReplay") ||
         name.contains("testCanonicalSigningRoundReviewBackgroundDrain") ||
         name.contains("testCanonicalSigningRoundRetainedResponseBackgroundDrain") {
@@ -781,6 +783,60 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertFalse(app.alerts["Synthetic key access"].exists)
     // Deliberately leave the replay unacknowledged. Cleanup belongs to test
     // process teardown, not a second product action in this lane.
+  }
+
+  func testCanonicalSigningRoundVotingSingle() throws {
+    try runCanonicalVotingReview("voting-single")
+  }
+
+  func testCanonicalSigningRoundVotingMulti() throws {
+    try runCanonicalVotingReview("voting-multi")
+  }
+
+  private func runCanonicalVotingReview(_ profile: String) throws {
+    let data = Data(try XCTUnwrap(
+      ProcessInfo.processInfo.environment["SEAL_VOTING_REVIEWS_JSON"]).utf8)
+    let cases = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: [String: Any]])
+    let expected = try XCTUnwrap(cases[profile])
+    XCTAssertEqual(expected["schema"] as? String, "seal.recoverable-voting-app-review.v1")
+    XCTAssertEqual(expected["sourceIndexSha256"] as? String,
+      "816947df798180deeeecfba1d959d5cc8fd77ce7756a126b38957c97d52d0560")
+    let delegated = try XCTUnwrap(expected["delegatedAmountZat"] as? Int64)
+    let raw = try XCTUnwrap(expected["rawAmountZat"] as? Int64)
+    let members = try XCTUnwrap(expected["memberCount"] as? Int)
+    XCTAssertEqual(expected["feeZat"] as? Int, 0)
+    XCTAssertEqual(expected["totalLeavingZat"] as? Int, 0)
+    prepareCanonicalSigningRoundWallet()
+    tap("Scan request")
+    allowCameraIfPrompted()
+    wait("Delegate voting power")
+    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    reveal("Delegate \(semanticAmount(delegated))")
+    reveal("No funds are sent")
+    reveal("Signing with\nAccount 0 · Zcash testnet")
+    reveal("Round\n" + (try XCTUnwrap(expected["roundName"] as? String)))
+    reveal("Delegation recipient, " + (try XCTUnwrap(expected["hotkeyAddress"] as? String)))
+    recordDesignScreen("\(profile)-review.png")
+    tap("Details for support")
+    reveal("Amount before rounding\n\(semanticAmount(raw))")
+    reveal("Snapshot height\n" + String(try XCTUnwrap(expected["snapshotHeight"] as? Int)))
+    if members > 1 {
+      let amounts = try XCTUnwrap(expected["memberDelegatedAmountsZat"] as? [Int64])
+      XCTAssertEqual(amounts.count, members)
+      for (index, value) in amounts.enumerated() {
+        reveal("Part \(index + 1) of \(members)\n\(semanticAmount(value))")
+      }
+    }
+    recordDesignScreen("\(profile)-details.png")
+    tap("Close")
+    slideToApprove("Slide to delegate")
+    authenticate("Allow")
+    captureCanonicalSigningRoundResponse(profile: profile, suffix: "signed-response")
+    tap("Done")
+    waitForLockedHome()
+    tap("Scan request")
+    captureCanonicalSigningRoundResponse(profile: profile, suffix: "replay-response")
+    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
   }
 
   func testCanonicalSigningRoundReviewBackgroundDrain() throws {

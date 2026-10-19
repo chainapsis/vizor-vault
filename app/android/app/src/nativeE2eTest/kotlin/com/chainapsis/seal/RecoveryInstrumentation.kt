@@ -80,7 +80,7 @@ class RecoveryInstrumentation : Instrumentation() {
         canonicalPairedPath = lane == "canonical-paired"
         signingRoundProfile = arguments?.getString("signingRoundProfile")
         check(signingRoundProfile == null ||
-            (signingRoundPath && signingRoundProfile in setOf("continuation", "hidden")))
+            (signingRoundPath && signingRoundProfile in setOf("continuation", "hidden", "voting-single", "voting-multi")))
         coldEntryPath = lane == "cold-entry"
         passphrasePath = lane == "passphrase"
         passphraseUiOnly = arguments?.getString("passphraseUiOnly") == "true"
@@ -2491,8 +2491,9 @@ class RecoveryInstrumentation : Instrumentation() {
             "base-ordinary-ironwood",
             "base-owned-transparent-two-round",
             "nfkd-hidden-owned-transparent-two-round",
+            "voting-single", "voting-multi",
         ))
-        check(round in 0..1 && (case != "base-ordinary-ironwood" || round == 0))
+        check(round in 0..1 && (case !in setOf("base-ordinary-ironwood", "voting-single", "voting-multi") || round == 0))
         val root = "signing-round-v1/$case/rounds/${round.toString().padStart(3, '0')}"
         val frameBytes = targetContext.assets.open("$root-request-frames.json").use { it.readBytes() }
         val source = JSONObject(frameBytes.toString(Charsets.UTF_8))
@@ -2502,6 +2503,8 @@ class RecoveryInstrumentation : Instrumentation() {
         val values = source.getJSONArray("frames")
         val frames = List(values.length()) { index -> values.getString(index) }
         check(frames.size == when (case to round) {
+            "voting-single" to 0 -> 12
+            "voting-multi" to 0 -> 23
             "base-ordinary-ironwood" to 0 -> 9
             "base-owned-transparent-two-round" to 0 -> 10
             "nfkd-hidden-owned-transparent-two-round" to 0 -> 10
@@ -2569,7 +2572,9 @@ class RecoveryInstrumentation : Instrumentation() {
         scrollFlutterToTop()
         clickFlutter("Scan request")
         if (!replay) {
-            awaitFlutter("Review payment")
+            val voting = fixture.case in setOf("voting-single", "voting-multi")
+            awaitFlutter(if (voting) "Delegate voting power" else "Review payment")
+            if (voting) verifyVotingRoundReview(fixture.case)
             if (assertReviewHasNoAuthorization) {
                 check(E2EVaultKeys.protectedReads.get() == reads)
                 check(activity.testAuth.snapshot().length() == auth)
@@ -2608,6 +2613,29 @@ class RecoveryInstrumentation : Instrumentation() {
             .put("displayedResponseFrames", uiFrames)
             .put("responsePixelEvidence", "ZXing native-matrix raster and displayed screenshot crop")
             .put("responseCryptographicVerification", "pending-independent-host-verifier")
+    }
+
+    private fun verifyVotingRoundReview(case: String) {
+        val expected = targetContext.assets.open("signing-round-v1/$case/rounds/000-review.json")
+            .use { JSONObject(it.readBytes().toString(Charsets.UTF_8)) }
+        check(expected.getString("schema") == "seal.recoverable-voting-app-review.v1")
+        check(expected.getString("sourceIndexSha256") ==
+            "816947df798180deeeecfba1d959d5cc8fd77ce7756a126b38957c97d52d0560")
+        check(expected.getLong("feeZat") == 0L && expected.getLong("totalLeavingZat") == 0L)
+        revealFlutter("Delegate ${formatZat(expected.getLong("delegatedAmountZat"))} ZEC")
+        revealFlutter("No funds are sent")
+        revealFlutter("Signing with\nAccount 0 · Zcash testnet")
+        revealFlutter("Round\n${expected.getString("roundName")}")
+        revealFlutter("Delegation recipient, ${expected.getString("hotkeyAddress")}")
+        clickFlutter("Details for support")
+        revealFlutter("Amount before rounding\n${formatZat(expected.getLong("rawAmountZat"))} ZEC")
+        revealFlutter("Snapshot height\n${expected.getInt("snapshotHeight")}")
+        val members = expected.getJSONArray("memberDelegatedAmountsZat")
+        check(members.length() == expected.getInt("memberCount"))
+        if (members.length() > 1) repeat(members.length()) { index ->
+            revealFlutter("Part ${index + 1} of ${members.length()}\n${formatZat(members.getLong(index))} ZEC")
+        }
+        clickFlutter("Close")
     }
 
     private fun openSigningRoundHiddenContext(activity: E2EMainActivity): JSONObject {
@@ -2906,7 +2934,14 @@ class RecoveryInstrumentation : Instrumentation() {
         val linked1 = signingRoundAsset("base-owned-transparent-two-round", 1)
         val cases = org.json.JSONArray().also { signingRoundCompletedCases = it }
         val continuationOnly = signingRoundProfile == "continuation"
-        if (hiddenOnly) {
+        val votingOnly = signingRoundProfile in setOf("voting-single", "voting-multi")
+        if (votingOnly) {
+            val voting = signingRoundAsset(checkNotNull(signingRoundProfile), 0)
+            cases.put(presentSigningRound(activity, voting, replay = false, assertReviewHasNoAuthorization = true))
+            cases.put(presentSigningRound(activity, voting, replay = true))
+            check(E2EVaultKeys.protectedReads.get() == 1)
+            check(activity.appFaultCounters.finishCalls.get() == 1)
+        } else if (hiddenOnly) {
             val hidden0 = signingRoundAsset("nfkd-hidden-owned-transparent-two-round", 0)
             val hidden1 = signingRoundAsset("nfkd-hidden-owned-transparent-two-round", 1)
             mainNow {
@@ -2995,9 +3030,10 @@ class RecoveryInstrumentation : Instrumentation() {
                 .put("hiddenPairing", hiddenPairingEvidence)
                 .put("hiddenBackground", hiddenBackgroundEvidence)
                 .put("cases", cases)
-                .put("badStageRejectedBeforeProtectedRead", !continuationOnly && !hiddenOnly)
+                .put("badStageRejectedBeforeProtectedRead", !continuationOnly && !hiddenOnly && !votingOnly)
                 .put("donePreservesNativeReplay", !continuationOnly && !hiddenOnly)
-                .put("continuationUsesPrivateNativePrefix", true)
+                .put("continuationUsesPrivateNativePrefix", !votingOnly)
+                .put("votingReviewValidated", votingOnly)
                 .toString(),
         )
         activity.twoAppRequestFrames = null

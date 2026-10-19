@@ -114,6 +114,7 @@ private enum IOSDiceCreationE2E {
 private enum IOSSigningRoundE2E {
   enum Profile: String {
     case ordinary, twoRound = "two-round", hiddenContext = "hidden-context"
+    case votingSingle = "voting-single", votingMulti = "voting-multi"
   }
   enum LifecycleCase: String {
     case review, retainedResponse = "retained-response", hiddenContext = "hidden-context"
@@ -142,6 +143,9 @@ private enum IOSSigningRoundE2E {
   }()
   static var enabled: Bool { profile != nil }
   static var usesHiddenContext: Bool { profile == .hiddenContext }
+  private static var usesSingleReview: Bool {
+    profile == .ordinary || profile == .votingSingle || profile == .votingMulti
+  }
   static let lifecycleCase: LifecycleCase? = {
     let arguments = ProcessInfo.processInfo.arguments
     guard let index = arguments.firstIndex(of: "--seal-signing-round-lifecycle-e2e") else {
@@ -255,6 +259,10 @@ private enum IOSSigningRoundE2E {
     switch (profile, index) {
     case (.ordinary, 0), (.ordinary, 1):
       selected = ("base-ordinary-ironwood", 0)
+    case (.votingSingle, 0), (.votingSingle, 1):
+      selected = ("voting-single", 0)
+    case (.votingMulti, 0), (.votingMulti, 1):
+      selected = ("voting-multi", 0)
     case (.twoRound, 0):
       selected = ("base-owned-transparent-two-round", 0)
     case (.twoRound, 1):
@@ -277,7 +285,13 @@ private enum IOSSigningRoundE2E {
     precondition(source["message"] as? String == "SigningRoundRequest")
     precondition(source["fragmentDataBytes"] as? Int == 200)
     let frames = source["frames"] as! [String]
-    let expected = selected.caseName == "base-ordinary-ironwood" ? 9 : selected.round == 0 ? 10 : 3
+    let expected: Int
+    switch selected.caseName {
+    case "voting-single": expected = 12
+    case "voting-multi": expected = 23
+    case "base-ordinary-ironwood": expected = 9
+    default: expected = selected.round == 0 ? 10 : 3
+    }
     precondition(frames.count == expected && frames.allSatisfy(IOSQrFrameValidator.isValidFragment))
     return frames
   }
@@ -287,8 +301,8 @@ private enum IOSSigningRoundE2E {
     precondition(scanBaselines.count > reviews)
     precondition(protectedReads == scanBaselines[reviews]["protectedReads"]!)
     reviews += 1
-    precondition(reviews <= (profile == .ordinary ? 1 : 2))
-    if profile != .ordinary && reviews == 2 {
+    precondition(reviews <= (usesSingleReview ? 1 : 2))
+    if !usesSingleReview && reviews == 2 {
       precondition(scans == 2 && approvals == 1 && finishes == 1 && redisplays == 1)
     }
     recordNativeResultLocked(
@@ -303,7 +317,7 @@ private enum IOSSigningRoundE2E {
     precondition(scanBaselines.count > approvals)
     precondition(protectedReads == scanBaselines[approvals]["protectedReads"]!)
     approvals += 1
-    precondition(approvals <= (profile == .ordinary ? 1 : 2))
+    precondition(approvals <= (usesSingleReview ? 1 : 2))
     recordNativeResultLocked(
       stage: "approve", status: result.status, remainingMs: result.remaining_ms,
       usable: nonzero(result.lease))
@@ -317,7 +331,7 @@ private enum IOSSigningRoundE2E {
     precondition(protectedReads == scanBaselines[finishes]["protectedReads"]! + 1
       && approvals == finishes + 1)
     finishes += 1
-    precondition(finishes <= (profile == .ordinary ? 1 : 2))
+    precondition(finishes <= (usesSingleReview ? 1 : 2))
     recordNativeResultLocked(
       stage: "finish", status: result.status, remainingMs: result.remaining_ms,
       usable: nonzero(result.response.display) && nonzero(result.response.acknowledgement))
@@ -330,7 +344,7 @@ private enum IOSSigningRoundE2E {
     redisplays += 1
     precondition(redisplays <= 2)
     if redisplays == 2 {
-      let expectedSignatures = profile == .ordinary ? 1 : 2
+      let expectedSignatures = usesSingleReview ? 1 : 2
       precondition(scans == 2 && reviews == expectedSignatures)
       precondition(approvals == expectedSignatures && finishes == expectedSignatures)
       precondition(protectedReads

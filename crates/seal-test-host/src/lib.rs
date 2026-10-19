@@ -54,6 +54,7 @@ pub mod byte_boundary_fixture;
 pub mod dynamic_independent_batch_response;
 pub mod finalization;
 pub mod fixture;
+pub mod governance_app_fixture;
 pub mod independent_batch_fixture;
 pub mod intake_budget_fixture;
 pub mod linked_tex_fixture;

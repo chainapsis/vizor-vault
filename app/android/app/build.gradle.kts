@@ -469,11 +469,13 @@ val generateE2eSigningRound by tasks.registering(Exec::class) {
     )
     inputs.files(
         rootProject.file("../../crates/seal-test-host/src/bin/package_signing_round_app_e2e.rs"),
+        rootProject.file("../../crates/seal-test-host/src/governance_app_fixture.rs"),
         rootProject.file("../../crates/seal-core/tests/fixtures/signing-round-v1/SHA256SUMS"),
     )
     inputs.dir(rootProject.file("../../crates/seal-core/tests/fixtures/signing-round-v1/testnet/base-ordinary-ironwood"))
     inputs.dir(rootProject.file("../../crates/seal-core/tests/fixtures/signing-round-v1/testnet/base-owned-transparent-two-round"))
     inputs.dir(rootProject.file("../../crates/seal-core/tests/fixtures/signing-round-v1/testnet/nfkd-hidden-owned-transparent-two-round"))
+    inputs.dir(rootProject.file("../../crates/seal-core/tests/fixtures/governance-bip39-v1"))
     outputs.dir(e2eSigningRound)
     outputs.upToDateWhen { false }
 }

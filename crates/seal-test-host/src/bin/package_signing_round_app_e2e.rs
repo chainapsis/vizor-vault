@@ -163,6 +163,7 @@ fn package(root: &Path, output: &Path, expected: &BTreeMap<String, String>) -> R
             );
         }
     }
+    descriptors.extend(seal_test_host::governance_app_fixture::package(output)?);
     descriptors.sort_by(|left, right| left["path"].as_str().cmp(&right["path"].as_str()));
     let index = output.join("index.json");
     fs::write(
@@ -171,7 +172,9 @@ fn package(root: &Path, output: &Path, expected: &BTreeMap<String, String>) -> R
             serde_json::to_vec_pretty(&json!({
                 "schema": "seal.signing-round-app-e2e-fixtures.v1",
                 "network": "testnet",
-                "cases": CASES.iter().map(|(name, rounds)| json!({"case": name, "roundCount": rounds})).collect::<Vec<_>>(),
+                "cases": CASES.iter().map(|(name, rounds)| json!({"case": name, "roundCount": rounds}))
+                    .chain(seal_test_host::governance_app_fixture::CASES.iter().map(|(name, _)| json!({"case": name, "roundCount": 1})))
+                    .collect::<Vec<_>>(),
                 "files": descriptors,
             }))?
             .as_slice(),

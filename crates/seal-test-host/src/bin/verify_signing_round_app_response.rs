@@ -78,7 +78,15 @@ fn verify_frames(
     }
     let response = response.context("decoded response frames did not complete")?;
     let canonical = response.encode()?;
-    verify_captured_signing_round_response(case, round, &canonical)
+    if seal_test_host::governance_app_fixture::CASES
+        .iter()
+        .any(|(name, _)| *name == case)
+    {
+        ensure!(round == 0, "voting app fixture has one round");
+        seal_test_host::governance_app_fixture::verify_response(case, &canonical)
+    } else {
+        verify_captured_signing_round_response(case, round, &canonical)
+    }
 }
 
 #[cfg(test)]
