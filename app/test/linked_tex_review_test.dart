@@ -118,11 +118,8 @@ void main() {
       ),
     );
 
-    expect(
-      find.text('Back to Main vault (Account 0) · verified by this phone'),
-      findsOneWidget,
-    );
-    expect(find.textContaining('Total leaving'), findsNothing);
+    expect(find.text('Back to you'), findsOneWidget);
+    expect(find.textContaining('Total leaving'), findsOneWidget);
     expect(find.text('Network fee'), findsOneWidget);
     expect(find.text('Funding fee'), findsNothing);
     expect(find.text('Payment fee'), findsNothing);
@@ -135,7 +132,8 @@ void main() {
     expect(fullAddress, findsOneWidget);
     final fee = find.byWidgetPredicate(
       (widget) =>
-          widget is Semantics && widget.properties.label == '0.00035 ZEC',
+          widget is Semantics &&
+          widget.properties.label == 'Network fee, 0.00035 ZEC',
     );
     expect(fee, findsOneWidget);
 
@@ -148,7 +146,7 @@ void main() {
     expect(find.text('Selected Ironwood input'), findsOneWidget);
     expect(find.text('Temporary input'), findsOneWidget);
     expect(find.text('Temporary output'), findsOneWidget);
-    expect(find.textContaining('Total leaving'), findsNothing);
+    expect(find.textContaining('Total leaving'), findsOneWidget);
     expect(fee, findsOneWidget);
   });
 
@@ -185,7 +183,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
-      expect(find.textContaining('Total leaving'), findsNothing);
+      expect(find.textContaining('Total leaving'), findsOneWidget);
       await captureDesignSurface(
         tester,
         boundaryKey: boundary,

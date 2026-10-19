@@ -6,6 +6,7 @@ import '../data/transparent_operation_review.dart';
 import 'design_tokens.dart';
 import 'haze_components.dart';
 import 'verified_value_flow.dart';
+import 'review_route.dart';
 
 /// Read-only product presentation of a native-validated transparent operation.
 class TransparentOperationReviewBody extends StatelessWidget {
@@ -36,12 +37,20 @@ class TransparentOperationReviewBody extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (review.transactions.length > 1) ...[
+            const ReviewStepChips(count: 2),
+            const SizedBox(height: 12),
+          ],
           VerifiedValueFlow(
+            supportDetails: _SupportDetails(review: review),
             facts: VerifiedValueFlowFacts(
               source: VerifiedValueSource(
                 accountLabel: accountName.signingLabel,
                 selectedInputZat: validatedValueIn,
-                amountLabel: 'Validated value in',
+                amountLabel: 'Spending from (checked total)',
+                hasPublicInputs: review.transactions.any(
+                  (t) => t.transparentInputCount > 0,
+                ),
               ),
               outputs: [
                 if (recipient != null)
@@ -56,29 +65,20 @@ class TransparentOperationReviewBody extends StatelessWidget {
                             displayText: recipient.memo!.displayText,
                             rawHex: recipient.memo!.hex,
                           ),
-                    visibilityNote:
-                        recipient.kind == SpendAddressKind.transparent ||
-                            recipient.kind == SpendAddressKind.tex
-                        ? 'This recipient is public'
-                        : null,
                   ),
-                for (final (index, output)
-                    in review.ownedInternalOutputs.indexed)
+                for (final output in review.ownedInternalOutputs)
                   VerifiedValueOutput(
                     ownership: VerifiedOutputOwnership.retained,
                     amountZat: output.amountZat,
                     poolLabel: _poolLabel(output.pool),
-                    label: shielding
-                        ? review.ownedInternalOutputs.length == 1
-                              ? 'Stays with you'
-                              : 'Shielded output ${index + 1} of ${review.ownedInternalOutputs.length}'
-                        : null,
                     ownershipNote: shielding
                         ? 'In ${accountName.signingLabel} · verified by this phone'
                         : 'Back to ${accountName.signingLabel} · verified by this phone',
                   ),
               ],
               networkFeeZat: review.totalFeeZat,
+              externalDebitZat: review.totalDebitZat,
+              action: shielding ? 'Shield' : 'Send',
             ),
           ),
           const SizedBox(height: HazeSpacing.lg),
@@ -90,13 +90,6 @@ class TransparentOperationReviewBody extends StatelessWidget {
             ),
           ),
           const SizedBox(height: HazeSpacing.lg),
-          ExpansionTile(
-            key: const ValueKey('transparent-operation-support-details'),
-            internalAddSemanticForOnTap: true,
-            tilePadding: EdgeInsets.zero,
-            title: const Text('Details for support'),
-            children: [_SupportDetails(review: review)],
-          ),
         ],
       ),
     );
@@ -271,10 +264,10 @@ String _poolLabel(SpendPool pool) => switch (pool) {
   SpendPool.ironwood => 'Ironwood',
 };
 
-String _recipientPoolLabel(SpendAddressKind kind) => switch (kind) {
+String? _recipientPoolLabel(SpendAddressKind kind) => switch (kind) {
   SpendAddressKind.transparent || SpendAddressKind.tex => 'Transparent',
   SpendAddressKind.sapling => 'Sapling',
-  SpendAddressKind.unified => 'Unified receiver',
+  SpendAddressKind.unified => null,
 };
 
 String _networkLabel(SpendNetwork network) => switch (network) {

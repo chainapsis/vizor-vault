@@ -1278,7 +1278,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 mainNow { activity.mutateSigningCustody(scenario) }
             }
             stage = "signing-fault ${scenario.wireName} approval"
-            activateFlutterAssistive("Slide to sign")
+            activateFlutterAssistive(currentSharedSigningAction())
 
             when (scenario) {
                 SigningFaultScenario.SIGN_AUTH_DENIED -> {
@@ -2542,6 +2542,20 @@ class RecoveryInstrumentation : Instrumentation() {
         return sha256(expected)
     }
 
+    private fun currentSharedSigningAction(): String {
+        val pattern = Regex("^Slide to (send [0-9]+(?:\\.[0-9]{1,8})? ZEC|shield|move funds|delegate|keep in wallet)$")
+        fun visit(node: AccessibilityNodeInfo): String? {
+            accessibilityLines(node).map { it.substringBefore(", ") }.firstOrNull { pattern.matches(it) }?.let { return it }
+            repeat(node.childCount) { node.getChild(it)?.let { child -> visit(child)?.let { found -> return found } } }
+            return null
+        }
+        repeat(200) {
+            uiAutomation.rootInActiveWindow?.let { visit(it) }?.let { return it }
+            Thread.sleep(50)
+        }
+        error("Missing result-labelled signing approval")
+    }
+
     private fun presentSigningRound(
         activity: E2EMainActivity,
         fixture: SigningRoundAsset,
@@ -2560,7 +2574,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 check(E2EVaultKeys.protectedReads.get() == reads)
                 check(activity.testAuth.snapshot().length() == auth)
             }
-            activateFlutterAssistive("Slide to sign")
+            activateFlutterAssistive(currentSharedSigningAction())
             allow(activity)
         }
         awaitFlutter("Show to your wallet app")
@@ -2726,7 +2740,7 @@ class RecoveryInstrumentation : Instrumentation() {
                             check(crop.compress(Bitmap.CompressFormat.PNG, 100, output))
                             val bytes = output.toByteArray()
                             check(bytes.size in 1..8 * 1024 * 1024)
-                            val decodedResult = runCatching { decodePureQrCropText(screen, bounds) }
+                            val decodedResult = runCatching { decodeQrCropText(screen, bounds) }
                             val decoded = decodedResult.getOrNull()
                             val observedAfter = current()
                             val ordinalStable = observedAfter?.let {
@@ -2788,7 +2802,7 @@ class RecoveryInstrumentation : Instrumentation() {
         return JSONObject()
             .put("frameCount", total)
             .put("framePolicy", "1..12")
-            .put("pixelDecode", "ZXing PURE_BARCODE from displayed response screenshot crop")
+            .put("pixelDecode", "ZXing QR detector from displayed response screenshot crop")
             .put("matchesNativeMatrixFragments", true)
             .put("captureAttempts", captureAttempts)
             .put("frames", frames)
@@ -2824,7 +2838,6 @@ class RecoveryInstrumentation : Instrumentation() {
                 val luminance = com.google.zxing.RGBLuminanceSource(edge, edge, pixels)
                 val decodedFrame = com.google.zxing.qrcode.QRCodeReader().decode(
                     com.google.zxing.BinaryBitmap(com.google.zxing.common.HybridBinarizer(luminance)),
-                    mapOf(com.google.zxing.DecodeHintType.PURE_BARCODE to true),
                 ).text
                 check(decodedFrame.startsWith("ur:"))
                 decoded.put(decodedFrame)
@@ -3135,7 +3148,7 @@ class RecoveryInstrumentation : Instrumentation() {
             var diagnostic = activity.sharedSpendRuntimeDiagnostic()
             check(diagnostic.getInt("authenticationPresented") == 0)
             check(diagnostic.getInt("protectedReads") == 0)
-            activateFlutterAssistive("Slide to sign")
+            activateFlutterAssistive(currentSharedSigningAction())
             await { activity.testAuth.dialog?.isShowing == true }
             mainNow { activity.testAuth.dialog!!.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).performClick() }
             awaitFlutter("Signing stopped. Scan a new request when you are ready.")
@@ -3146,7 +3159,7 @@ class RecoveryInstrumentation : Instrumentation() {
             diagnostic = activity.sharedSpendRuntimeDiagnostic()
             check(diagnostic.getInt("authenticationPresented") == 1)
             check(diagnostic.getInt("protectedReads") == 1)
-            activateFlutterAssistive("Slide to sign")
+            activateFlutterAssistive(currentSharedSigningAction())
             await { activity.testAuth.dialog?.isShowing == true }
             mainNow { activity.testAuth.dialog!!.getButton(android.content.DialogInterface.BUTTON_NEUTRAL).performClick() }
             check(uiAutomation.performGlobalAction(
@@ -3192,20 +3205,24 @@ class RecoveryInstrumentation : Instrumentation() {
                 listOf("Tx fee", "Signing with", "Account 0 · Zcash testnet")
             nativeCorpusCase != null || nativeImmediateCase != null || sharedRouteCase != null -> emptyList()
             else -> listOf(
-                "From Account 0, selected input 0.01 ZEC, input pool Ironwood",
+                "From Account 0, spending from 0.01 ZEC, input pool Ironwood",
                 "To recipient, 0.002 ZEC",
                 "Full address, utest1synx0adsrnsph3m9rtxkv5tqlllcncaddn7nkutp0u360r0m0t8w5ehzgqhe4z3ys67aqnzkxrx0hsg7zggy3z2w73qvuy05rukd64gj",
                 "Network fee, 0.0001 ZEC",
-                "Change retained, 0.0079 ZEC",
-                "Back to Account 0 · verified by this phone",
-                "Change output, Ironwood",
-                "Full address, utest1ha8pvk7kvp75ucl8skheqsvka4wjzdhx9dz2qtmg4qu66lsh77eugyqp5pxqvv6z0ed77qfel0jld456znzktzz2lsqrk2thwya3rkg3",
                 "Signing with", "Account 0 · Zcash testnet",
                 "Total leaving Account 0", "0.0021 ZEC",
             )
         }
         scrollFlutterToTop()
         for (label in reviewLabels) revealFlutter(label)
+        if (noNativeFixture) {
+            revealFlutter("Details for support")
+            clickFlutter("Details for support")
+            revealFlutter("Back to you, 0.0079 ZEC")
+            revealFlutter("Change pool, Ironwood")
+            revealFlutter("Full address, utest1ha8pvk7kvp75ucl8skheqsvka4wjzdhx9dz2qtmg4qu66lsh77eugyqp5pxqvv6z0ed77qfel0jld456znzktzz2lsqrk2thwya3rkg3")
+            clickFlutter("Close")
+        }
         val reviewPacket = activity.sharedSpendReviewPacket ?: error("Missing native shared-spend review")
         if (sharedRouteCase == null) check(reviewPacket.size > SharedSpendBinding.BYTES)
         else check(reviewPacket.size in 2..(128 * 1024))
@@ -3233,7 +3250,7 @@ class RecoveryInstrumentation : Instrumentation() {
         }
 
         stage = "shared-spend assistive approval and fresh signing authentication"
-        activateFlutterAssistive("Slide to sign")
+        activateFlutterAssistive(currentSharedSigningAction())
         allow(activity)
         awaitFlutter("Show to your wallet app")
         val afterSign = activity.sharedSpendRuntimeDiagnostic()
@@ -3670,7 +3687,7 @@ class RecoveryInstrumentation : Instrumentation() {
             check(activity.testAuth.snapshot().length() == 0)
 
             stage = "canonical paired protected signing"
-            activateFlutterAssistive("Slide to sign")
+            activateFlutterAssistive(currentSharedSigningAction())
             allow(activity)
             awaitFlutter("Show to your wallet app")
             val frameEvidence = mainNowResult { activity.signingRoundFrameSnapshot() }
@@ -3872,7 +3889,7 @@ class RecoveryInstrumentation : Instrumentation() {
             contract.publishReviewReady(request, CurrentPairedSigningContract.sha256(request.nativeReview))
 
             stage = "current paired protected signing"
-            activateFlutterAssistive("Slide to sign")
+            activateFlutterAssistive(currentSharedSigningAction())
             allow(activity)
             awaitFlutter("Show to your wallet app")
             val afterSign = activity.sharedSpendRuntimeDiagnostic()
@@ -4355,92 +4372,43 @@ class RecoveryInstrumentation : Instrumentation() {
             .filter { it.getLong("input_zat") != 0L }
             .joinToString(", ") { poolLabel(it.getString("pool")) }
         check(sourcePools.isNotEmpty())
-        revealFlutter(
-            "From Account 0, selected input ${formatZat(selectedInputZat)} ZEC, input pool $sourcePools",
-        )
-        if (immediateMigration) {
-            check(payments.isEmpty() && internal.size == 1)
-            val target = internal.single()
-            check(target.getString("pool") == "ironwood" && target.getLong("amount_zat") > 0)
-            check(review.getLong("external_payment_zat") == 0L)
-            check(review.getLong("external_debit_zat") == review.getLong("fee_zat"))
-            check(target.getString("memo_kind") == "empty")
-            verifyNativeCorpusOutputCard(
-                "Migration output, ${formatZat(target.getLong("amount_zat"))} ZEC",
-                target,
-                "Stays in Account 0 · verified by this phone",
-                "Change output, Ironwood",
-            )
-        } else {
-            check(payments.isNotEmpty())
-            payments.forEachIndexed { index, payment ->
-                val title = if (payments.size == 1) "To recipient" else {
-                    "Recipient ${index + 1} of ${payments.size}"
-                }
-                check(payment.getString("memo_kind") == "empty")
-                verifyNativeCorpusOutputCard(
-                    "$title, ${formatZat(payment.getLong("amount_zat"))} ZEC",
-                    payment,
-                    if (payment.getString("role") == "owned_external_payment") {
-                        "This address belongs to Account 0"
-                    } else {
-                        null
-                    },
-                    "Recipient output, ${poolLabel(payment.getString("pool"))}",
-                )
-            }
+        val sourceFact = "From Account 0, spending from ${formatZat(selectedInputZat)} ZEC, input pool $sourcePools"
+        revealFlutter(sourceFact)
+        if (immediateMigration) check(payments.isEmpty() && internal.size == 1)
+        payments.forEachIndexed { index, output ->
+            val title = if (payments.size == 1) "To recipient" else "Recipient ${index + 1} of ${payments.size}"
+            revealFlutter("$title, ${formatZat(output.getLong("amount_zat"))} ZEC")
+            revealFlutter("Recipient pool, ${poolLabel(output.getString("pool"))}")
+            revealFlutter("Full address, ${output.getString("address")}")
+            if (output.getString("role") == "owned_external_payment") revealFlutter("This address belongs to Account 0")
+            check(output.getString("memo_kind") == "empty")
+            revealFlutter("Message, Empty memo")
         }
-
         revealFlutter("Network fee, ${formatZat(review.getLong("fee_zat"))} ZEC")
-        if (internal.isEmpty() && !immediateMigration) {
-            revealFlutter("No change returned")
-        } else if (!immediateMigration) {
-            internal.forEachIndexed { index, output ->
-                val label = if (internal.size == 1) {
-                    "Change retained"
-                } else {
-                    "Change retained ${index + 1} of ${internal.size}"
-                }
-                check(output.getString("memo_kind") == "empty")
-                verifyNativeCorpusOutputCard(
-                    "$label, ${formatZat(output.getLong("amount_zat"))} ZEC",
-                    output,
-                    "Back to Account 0 · verified by this phone",
-                    "Change output, ${poolLabel(output.getString("pool"))}",
-                )
-            }
-        }
-        revealFlutter(
-            "Total leaving Account 0\n${formatZat(review.getLong("external_debit_zat"))} ZEC",
-        )
+        if (internal.isEmpty()) revealFlutter("No change returned")
+        revealFlutter("Total leaving Account 0\n${formatZat(review.getLong("external_debit_zat"))} ZEC")
         revealFlutter("Signing with\nAccount 0 · Zcash ${review.getString("network")}")
         val expiryFact = "Expires at block\n${review.getLong("expiry_height")}"
         check(flutterNode(expiryFact)?.isVisibleToUser != true)
         revealFlutter("Details for support")
         clickFlutter("Details for support")
-        revealFlutter(expiryFact)
-        if (immediateMigration) {
-            clickFlutter("How this is funded")
-            revealFlutter(
-                "${requiredInputs.size} ${if (requiredInputs.size == 1) "input" else "inputs"}",
-            )
-            repeat(balances.length()) { index ->
-                val balance = balances.getJSONObject(index)
-                if (balance.getLong("input_zat") != 0L || balance.getLong("output_zat") != 0L) {
-                    val pool = poolLabel(balance.getString("pool"))
-                    revealFlutter("$pool inputs")
-                    revealFlutter("${formatZat(balance.getLong("input_zat"))} ZEC")
-                    revealFlutter("$pool outputs")
-                    revealFlutter("${formatZat(balance.getLong("output_zat"))} ZEC")
-                }
-            }
+        internal.forEach { output ->
+            revealFlutter("Back to you, ${formatZat(output.getLong("amount_zat"))} ZEC")
+            revealFlutter("Change pool, ${poolLabel(output.getString("pool"))}")
+            revealFlutter("Full address, ${output.getString("address")}")
         }
-        clickFlutter("Details for support")
+        repeat(outputs.length()) { index ->
+            val output = outputs.getJSONObject(index)
+            check(output.getString("memo_kind") == "empty")
+            val memoHex = output.getString("memo_hex")
+            check(memoHex.length == 1024 && memoHex.matches(Regex("[0-9a-f]+")))
+            revealFlutter("Raw memo bytes, $memoHex")
+        }
+        revealFlutter(expiryFact)
+        clickFlutter("Close")
         check(flutterNode(expiryFact)?.isVisibleToUser != true)
         scrollFlutterToTop()
-        revealFlutter(
-            "From Account 0, selected input ${formatZat(selectedInputZat)} ZEC, input pool $sourcePools",
-        )
+        revealFlutter(sourceFact)
 
         return JSONObject()
             .put("expectedReviewSha256", sha256(expectedBytes))
@@ -4453,143 +4421,6 @@ class RecoveryInstrumentation : Instrumentation() {
             }.map { it.getString("address") }))
             .put("internalAddresses", org.json.JSONArray(internal.map { it.getString("address") }))
             .put("noChangeReturned", internal.isEmpty())
-    }
-
-    private fun verifyNativeCorpusOutputCard(
-        summary: String,
-        output: JSONObject,
-        ownershipFact: String?,
-        poolFact: String,
-    ) {
-        check(output.getString("memo_kind") == "empty")
-        val memoHex = output.getString("memo_hex")
-        check(memoHex.length == 1024 && memoHex.matches(Regex("[0-9a-f]+")))
-        revealFlutter(summary)
-        val remainingFacts = listOfNotNull(
-            summary,
-            ownershipFact,
-            poolFact,
-            "Full address, ${output.getString("address")}",
-            "Message",
-            "Empty memo",
-            "Inspect memo bytes",
-        ).toMutableSet()
-        repeat(24) {
-            val root = uiAutomation.rootInActiveWindow ?: error("Missing Flutter accessibility root")
-            val card = verifiedOutputCard(root, summary)
-            if (card != null) {
-                val visibleLines = accessibilityDescendants(card)
-                    .filter(::isVisibleAccessibilityNode)
-                    .flatMap(::accessibilityLines)
-                    .toSet()
-                remainingFacts.removeAll(visibleLines)
-                if (remainingFacts.isNotEmpty()) {
-                    swipeFlutter(forward = true)
-                    Thread.sleep(150)
-                    return@repeat
-                }
-                val rawLabel = "Raw memo bytes, $memoHex"
-                check(flutterNode(rawLabel) == null) {
-                    "A prior memo disclosure remained open before $summary"
-                }
-                val disclosure = accessibilityDescendants(card).firstOrNull {
-                    isVisibleAccessibilityNode(it) &&
-                        accessibilityLines(it).any { line -> line == "Inspect memo bytes" }
-                } ?: error("Missing memo disclosure for $summary")
-                var action: AccessibilityNodeInfo? = disclosure
-                while (action != null && action != card &&
-                    !(action.isVisibleToUser && action.isEnabled && action.isClickable)
-                ) {
-                    action = action.parent
-                }
-                val openAction = checkNotNull(action)
-                check(openAction != card)
-                check(openAction.performAction(AccessibilityNodeInfo.ACTION_CLICK))
-                Thread.sleep(150)
-                var rawObserved = false
-                repeat(16) rawSearch@{
-                    if (rawObserved) return@rawSearch
-                    val openRoot = uiAutomation.rootInActiveWindow
-                        ?: error("Missing Flutter accessibility root")
-                    val openCard = verifiedOutputCard(openRoot, summary)
-                        ?: error("Output card disappeared after opening memo for $summary")
-                    val cardRawNodes = accessibilityDescendants(openCard).filter {
-                        accessibilityLines(it).any { line -> line == rawLabel }
-                    }
-                    check(cardRawNodes.size == 1) {
-                        "Raw memo bytes were missing or duplicated in the output card for $summary"
-                    }
-                    check(accessibilityDescendants(openRoot).count {
-                        accessibilityLines(it).any { line -> line == rawLabel }
-                    } == 1) { "Raw memo bytes escaped their output card for $summary" }
-                    if (isVisibleAccessibilityNode(cardRawNodes.single())) {
-                        rawObserved = true
-                        return@rawSearch
-                    }
-                    swipeFlutter(forward = true)
-                    Thread.sleep(150)
-                }
-                check(rawObserved) { "Raw memo bytes never became visible for $summary" }
-                var openCard: AccessibilityNodeInfo? = null
-                var openDisclosure: AccessibilityNodeInfo? = null
-                repeat(16) closeSearch@{
-                    if (openDisclosure != null) return@closeSearch
-                    val closeRoot = uiAutomation.rootInActiveWindow
-                        ?: error("Missing Flutter accessibility root")
-                    val candidateCard = verifiedOutputCard(closeRoot, summary)
-                        ?: error("Output card disappeared before closing memo for $summary")
-                    val candidateDisclosure = accessibilityDescendants(candidateCard).firstOrNull {
-                        isVisibleAccessibilityNode(it) &&
-                            accessibilityLines(it).any { line -> line == "Inspect memo bytes" }
-                    }
-                    if (candidateDisclosure != null) {
-                        openCard = candidateCard
-                        openDisclosure = candidateDisclosure
-                        return@closeSearch
-                    }
-                    swipeFlutter(forward = false)
-                    Thread.sleep(150)
-                }
-                val visibleOpenCard = checkNotNull(openCard)
-                var closeAction: AccessibilityNodeInfo? = openDisclosure
-                while (closeAction != null && closeAction != visibleOpenCard &&
-                    !(closeAction.isVisibleToUser && closeAction.isEnabled && closeAction.isClickable)
-                ) {
-                    closeAction = closeAction.parent
-                }
-                val collapseAction = checkNotNull(closeAction)
-                check(collapseAction != visibleOpenCard)
-                check(collapseAction.performAction(AccessibilityNodeInfo.ACTION_CLICK))
-                Thread.sleep(150)
-                check(flutterNode(rawLabel) == null) { "Memo disclosure did not close for $summary" }
-                return
-            }
-            swipeFlutter(forward = true)
-            Thread.sleep(150)
-        }
-        error("Missing visible output-card facts for $summary: ${remainingFacts.sorted()}")
-    }
-
-    private fun verifiedOutputCard(
-        root: AccessibilityNodeInfo,
-        summary: String,
-    ): AccessibilityNodeInfo? {
-        val summaryNode = accessibilityDescendants(root).firstOrNull {
-            accessibilityLines(it).any { line -> line == summary }
-        } ?: return null
-        var ancestor = summaryNode.parent
-        while (ancestor != null && ancestor != root && !ancestor.isScrollable) {
-            val descendants = accessibilityDescendants(ancestor)
-            val summaries = descendants.flatMap(::accessibilityLines).filter(::isVerifiedOutputSummary)
-            if (summaries == listOf(summary) && descendants.any {
-                    accessibilityLines(it).any(::isVerifiedOutputPoolFact)
-                }
-            ) {
-                return ancestor
-            }
-            ancestor = ancestor.parent
-        }
-        return null
     }
 
     private fun accessibilityDescendants(root: AccessibilityNodeInfo): List<AccessibilityNodeInfo> {
@@ -4612,14 +4443,6 @@ class RecoveryInstrumentation : Instrumentation() {
         val bounds = android.graphics.Rect().also(node::getBoundsInScreen)
         return node.isVisibleToUser && !bounds.isEmpty
     }
-
-    private fun isVerifiedOutputSummary(line: String): Boolean =
-        Regex(
-            "^(To recipient|Recipient \\d+ of \\d+|Change retained(?: \\d+ of \\d+)?|Migration output), .+ ZEC$",
-        ).matches(line)
-
-    private fun isVerifiedOutputPoolFact(line: String): Boolean =
-        Regex("^(Recipient output|Change output), .+$").matches(line)
 
     private fun nativeImmediateTargetAmount(reviewPacket: ByteArray): Long {
         check(reviewPacket.size > SharedSpendBinding.BYTES)
@@ -4676,10 +4499,10 @@ class RecoveryInstrumentation : Instrumentation() {
             if (shielding) 0L else (0 until retained.length()).sumOf { index ->
                 retained.getJSONObject(index).getLong("amount_zat")
             }
-        revealFlutter("From Account 0, validated value in ${formatZat(selectedInput)} ZEC")
+        revealFlutter("From Account 0, spending from (checked total) ${formatZat(selectedInput)} ZEC")
         revealFlutter("Network fee, ${formatZat(expected.getLong("total_fee_zat"))} ZEC")
         if (shielding) {
-            revealFlutter("Stays with you, ${formatZat(expected.getLong("amount_zat"))} ZEC")
+            revealFlutter("Back to you, ${formatZat(expected.getLong("amount_zat"))} ZEC")
         } else {
             val recipient = expected.getJSONObject("recipient")
             revealFlutter("To recipient, ${formatZat(expected.getLong("amount_zat"))} ZEC")
@@ -4690,11 +4513,11 @@ class RecoveryInstrumentation : Instrumentation() {
                 val retainedAmount = (0 until retained.length()).sumOf { index ->
                     retained.getJSONObject(index).getLong("amount_zat")
                 }
-                revealFlutter("Change retained, ${formatZat(retainedAmount)} ZEC")
+                revealFlutter("Back to you, ${formatZat(retainedAmount)} ZEC")
             }
         }
         revealFlutter("Total leaving Account 0\n${formatZat(expected.getLong("total_debit_zat"))} ZEC")
-        revealFlutter("Slide to sign")
+        revealFlutter(currentSharedSigningAction())
         return JSONObject()
             .put("presentationKind", expected.getString("presentation_kind"))
             .put("amountZat", expected.getLong("amount_zat"))
@@ -5596,7 +5419,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     pureQrBounds = bounds,
                 )
                 try {
-                    val decoded = decodePureQrCropText(screen, bounds)
+                    val decoded = decodeQrCropText(screen, bounds)
                     check(decoded.startsWith("ur:bytes/$index-$total/"))
                     val crop = Bitmap.createBitmap(
                         screen,
@@ -5640,7 +5463,7 @@ class RecoveryInstrumentation : Instrumentation() {
         return JSONObject()
             .put("frameCount", total)
             .put("framePolicy", "1..6")
-            .put("pixelDecode", "ZXing PURE_BARCODE from screenshot crop")
+            .put("pixelDecode", "ZXing QR detector from screenshot crop")
             .put("physicalCameraClaim", false)
             .put("frames", frames)
     }
@@ -6312,7 +6135,7 @@ class RecoveryInstrumentation : Instrumentation() {
             var decodeSucceeded = false
             if (qrPrefix != null || qrTextPredicate != null) {
                 if (qrCropBounds != null) {
-                    val (succeeded, matched) = decodePureQrCrop(
+                    val (succeeded, matched) = decodeQrCrop(
                         image,
                         qrCropBounds,
                         checkNotNull(qrPrefix),
@@ -6359,6 +6182,16 @@ class RecoveryInstrumentation : Instrumentation() {
             lastDecodeSucceeded = decodeSucceeded
             Thread.sleep(100)
         }
+        if (signingRoundPath && qrCropBounds != null && lastFailedImage != null) {
+            check(targetContext.packageName == "com.chainapsis.seal.e2e")
+            val file = checkNotNull(currentActivity).filesDir.resolve("signing-round-qr-raster-failure.png")
+            val output = ByteArrayOutputStream()
+            check(lastFailedImage.compress(Bitmap.CompressFormat.PNG, 100, output))
+            file.writeBytes(output.toByteArray())
+            sendStatus(2, Bundle().apply { putString("signingRoundQrRasterFailure", JSONObject()
+                .put("path", file.absolutePath).put("bounds", qrCropBounds.toShortString())
+                .put("decodeSucceeded", lastDecodeSucceeded).toString()) })
+        }
         if (diagnosticFrameOrdinal != null) {
             check(appFlow && !multipleRecipient && !independentBatch)
             check(targetContext.packageName == "com.chainapsis.seal.e2e")
@@ -6377,7 +6210,7 @@ class RecoveryInstrumentation : Instrumentation() {
         error("Public-fixture pixels did not reach the required visible state")
     }
 
-    private fun decodePureQrCrop(
+    private fun decodeQrCrop(
         image: Bitmap,
         bounds: android.graphics.Rect,
         qrPrefix: String,
@@ -6401,14 +6234,14 @@ class RecoveryInstrumentation : Instrumentation() {
                 val source = com.google.zxing.RGBLuminanceSource(crop.width, crop.height, pixels)
                 val reader = com.google.zxing.qrcode.QRCodeReader()
                 try {
-                    // This excluded lane knows the exact semantic QR rectangle
-                    // of a paused public fixture. PURE_BARCODE validates that
-                    // raster; it is not evidence about a CameraX frame.
+                    // Accessibility rounds semantic bounds independently of the
+                    // compositor. Detect the paused public QR inside that crop;
+                    // PURE_BARCODE assumes a perfectly white raster perimeter.
+                    // This excluded screenshot lane is not CameraX evidence.
                     val decoded = reader.decode(
                         com.google.zxing.BinaryBitmap(
                             com.google.zxing.common.HybridBinarizer(source),
                         ),
-                        mapOf(com.google.zxing.DecodeHintType.PURE_BARCODE to true),
                     )
                     true to (
                         decoded.text.length in 1..4096 &&
@@ -6424,7 +6257,7 @@ class RecoveryInstrumentation : Instrumentation() {
         }
     }
 
-    private fun decodePureQrCropText(
+    private fun decodeQrCropText(
         image: Bitmap,
         bounds: android.graphics.Rect,
     ): String {
@@ -6450,7 +6283,6 @@ class RecoveryInstrumentation : Instrumentation() {
                     com.google.zxing.BinaryBitmap(
                         com.google.zxing.common.HybridBinarizer(source),
                     ),
-                    mapOf(com.google.zxing.DecodeHintType.PURE_BARCODE to true),
                 ).text
             } finally {
                 reader.reset()

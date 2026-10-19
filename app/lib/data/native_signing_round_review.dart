@@ -30,6 +30,19 @@ final class NativeSigningRoundPool {
   final int netZat;
 }
 
+final class NativeSigningRoundIntermediate {
+  const NativeSigningRoundIntermediate._({
+    required this.parentOrdinal,
+    required this.pool,
+    required this.actionIndex,
+    required this.valueZat,
+  });
+  final int parentOrdinal;
+  final SpendPool pool;
+  final int actionIndex;
+  final int valueZat;
+}
+
 final class NativeSigningRoundMember {
   const NativeSigningRoundMember._({
     required this.globalOrdinal,
@@ -248,6 +261,8 @@ final class NativeSigningRoundReview {
   int get totalLeavingZat => _paymentContent!.totalLeavingZat;
   List<NativeSigningRoundPool> get pools => _paymentContent!.pools;
   List<NativeSigningRoundMember> get members => _paymentContent!.members;
+  List<NativeSigningRoundIntermediate> get intermediates =>
+      _paymentContent!.intermediates;
   int get externalOutgoingZat =>
       pools.fold(0, (sum, pool) => sum + pool.externalOutputZat);
 }
@@ -258,11 +273,13 @@ final class _PaymentContent {
     required this.totalLeavingZat,
     required this.pools,
     required this.members,
+    required this.intermediates,
   });
   final int feeZat;
   final int totalLeavingZat;
   final List<NativeSigningRoundPool> pools;
   final List<NativeSigningRoundMember> members;
+  final List<NativeSigningRoundIntermediate> intermediates;
 }
 
 final class _ParsedContent {
@@ -366,15 +383,25 @@ _ParsedContent _payment(
       pools.fold<int>(0, (sum, pool) => sum + pool.netZat) != leaving) {
     throw const FormatException();
   }
+  final intermediates = <NativeSigningRoundIntermediate>[];
   for (final value in _list(content['verified_intermediates'], 64)) {
     final item = _object(value);
     _keys(item, const {'parent_ordinal', 'pool', 'action_index', 'value_zat'});
-    _uint(item['parent_ordinal'], 0xffffffff);
-    _pool(item['pool']);
-    _uint(item['action_index'], 0xffffffff);
-    if (_uint(item['value_zat'], _maximumMoney) == 0) {
+    final parent = _uint(item['parent_ordinal'], 0xffffffff);
+    final pool = _pool(item['pool']);
+    final action = _uint(item['action_index'], 0xffffffff);
+    final valueZat = _uint(item['value_zat'], _maximumMoney);
+    if (valueZat == 0) {
       throw const FormatException();
     }
+    intermediates.add(
+      NativeSigningRoundIntermediate._(
+        parentOrdinal: parent,
+        pool: pool,
+        actionIndex: action,
+        valueZat: valueZat,
+      ),
+    );
   }
   return _ParsedContent(
     payment: _PaymentContent(
@@ -382,6 +409,7 @@ _ParsedContent _payment(
       totalLeavingZat: leaving,
       pools: List.unmodifiable(pools),
       members: List.unmodifiable(members),
+      intermediates: List.unmodifiable(intermediates),
     ),
     voting: null,
     network: network!,

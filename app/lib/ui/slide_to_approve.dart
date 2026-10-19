@@ -21,6 +21,7 @@ class SlideToApprove extends StatefulWidget {
     required this.binding,
     required this.onCompleted,
     this.enabled = true,
+    this.onProgressChanged,
     this.label = 'Slide to sign',
     this.tone = ApprovalTone.signing,
   });
@@ -30,6 +31,7 @@ class SlideToApprove extends StatefulWidget {
   final bool enabled;
   final String label;
   final ApprovalTone tone;
+  final ValueChanged<double>? onProgressChanged;
 
   @override
   State<SlideToApprove> createState() => _SlideToApproveState();
@@ -58,8 +60,10 @@ class _SlideToApproveState extends State<SlideToApprove>
       vsync: this,
       duration: HazeMotion.feedback,
       animationBehavior: AnimationBehavior.preserve,
-    );
+    )..addListener(_reportProgress);
   }
+
+  void _reportProgress() => widget.onProgressChanged?.call(_position.value);
 
   @override
   void didChangeDependencies() {
@@ -464,6 +468,7 @@ class ReviewApprovalDock extends StatelessWidget {
     required this.onCancel,
     this.enabled = true,
     this.summary,
+    this.onProgressChanged,
     this.label = 'Slide to sign',
     this.cancelLabel = 'Cancel request',
     this.tone = ApprovalTone.signing,
@@ -477,6 +482,7 @@ class ReviewApprovalDock extends StatelessWidget {
   final String label;
   final String cancelLabel;
   final ApprovalTone tone;
+  final ValueChanged<double>? onProgressChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -519,6 +525,7 @@ class ReviewApprovalDock extends StatelessWidget {
                   enabled: enabled,
                   label: label,
                   tone: tone,
+                  onProgressChanged: onProgressChanged,
                 ),
               ),
             ],

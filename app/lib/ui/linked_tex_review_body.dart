@@ -6,6 +6,7 @@ import '../data/spend_review.dart';
 import 'design_tokens.dart';
 import 'haze_components.dart';
 import 'verified_value_flow.dart';
+import 'review_route.dart';
 
 /// Read-only presentation of one native-validated linked TEX payment pair.
 class LinkedTexReviewBody extends StatelessWidget {
@@ -25,7 +26,59 @@ class LinkedTexReviewBody extends StatelessWidget {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        const ReviewStepChips(count: 2),
+        const SizedBox(height: 12),
         VerifiedValueFlow(
+          supportDetails: _Section(
+            title: 'Two linked transactions',
+            children: [
+              const Text(
+                'The payment spends the temporary output created by the funding transaction. Both must stay together.',
+              ),
+              const SizedBox(height: HazeSpacing.md),
+              _Step(
+                number: 1,
+                title: 'Fund temporary address',
+                children: [
+                  _Amount(
+                    label: 'Selected Ironwood input',
+                    amount: review.fundingInputZat,
+                  ),
+                  _Amount(
+                    label: 'Temporary output',
+                    amount: review.ephemeralValueZat,
+                  ),
+                  _Amount(label: 'Funding fee', amount: review.fundingFeeZat),
+                ],
+              ),
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: HazeSpacing.sm),
+                child: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Icon(Icons.arrow_downward_rounded, size: 20),
+                ),
+              ),
+              _Step(
+                number: 2,
+                title: 'Pay TEX recipient',
+                children: [
+                  _Amount(
+                    label: 'Temporary input',
+                    amount: review.ephemeralValueZat,
+                  ),
+                  _Amount(label: 'Payment fee', amount: review.paymentFeeZat),
+                ],
+              ),
+              const SizedBox(height: HazeSpacing.md),
+              HazeFactRow(
+                label: 'Expires at block',
+                value: '${review.expiryHeight}',
+              ),
+              const Text(
+                'This phone cannot check the current chain height or whether the funding input remains unspent.',
+              ),
+            ],
+          ),
           facts: VerifiedValueFlowFacts(
             source: VerifiedValueSource(
               accountLabel: accountName.signingLabel,
@@ -38,7 +91,6 @@ class LinkedTexReviewBody extends StatelessWidget {
                 amountZat: review.recipientValueZat,
                 poolLabel: 'Transparent',
                 address: review.recipientTexAddress,
-                visibilityNote: 'This recipient is public',
               ),
               if (review.shieldedChangeZat > 0)
                 VerifiedValueOutput(
@@ -50,6 +102,7 @@ class LinkedTexReviewBody extends StatelessWidget {
                 ),
             ],
             networkFeeZat: review.totalFeeZat,
+            externalDebitZat: review.totalDebitZat,
           ),
         ),
         const SizedBox(height: HazeSpacing.lg),
@@ -61,64 +114,6 @@ class LinkedTexReviewBody extends StatelessWidget {
           ),
         ),
         const SizedBox(height: HazeSpacing.lg),
-        ExpansionTile(
-          key: const ValueKey('linked-tex-support-details'),
-          internalAddSemanticForOnTap: true,
-          tilePadding: EdgeInsets.zero,
-          title: const Text('Details for support'),
-          children: [
-            _Section(
-              title: 'Two linked transactions',
-              children: [
-                const Text(
-                  'The payment spends the temporary output created by the funding transaction. Both must stay together.',
-                ),
-                const SizedBox(height: HazeSpacing.md),
-                _Step(
-                  number: 1,
-                  title: 'Fund temporary address',
-                  children: [
-                    _Amount(
-                      label: 'Selected Ironwood input',
-                      amount: review.fundingInputZat,
-                    ),
-                    _Amount(
-                      label: 'Temporary output',
-                      amount: review.ephemeralValueZat,
-                    ),
-                    _Amount(label: 'Funding fee', amount: review.fundingFeeZat),
-                  ],
-                ),
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: HazeSpacing.sm),
-                  child: Align(
-                    alignment: AlignmentDirectional.centerStart,
-                    child: Icon(Icons.arrow_downward_rounded, size: 20),
-                  ),
-                ),
-                _Step(
-                  number: 2,
-                  title: 'Pay TEX recipient',
-                  children: [
-                    _Amount(
-                      label: 'Temporary input',
-                      amount: review.ephemeralValueZat,
-                    ),
-                    _Amount(label: 'Payment fee', amount: review.paymentFeeZat),
-                  ],
-                ),
-                const SizedBox(height: HazeSpacing.md),
-                HazeFactRow(
-                  label: 'Expires at block',
-                  value: '${review.expiryHeight}',
-                ),
-                const Text(
-                  'This phone cannot check the current chain height or whether the funding input remains unspent.',
-                ),
-              ],
-            ),
-          ],
-        ),
       ],
     ),
   );

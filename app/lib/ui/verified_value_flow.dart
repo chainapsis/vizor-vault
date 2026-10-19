@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../data/review.dart' show formatZat;
 import 'app_theme.dart';
+import 'task_components.dart';
+import 'review_route.dart';
 import 'design_tokens.dart';
 import 'haze_components.dart';
 
@@ -15,14 +17,16 @@ class VerifiedValueSource {
   const VerifiedValueSource({
     required this.accountLabel,
     required this.selectedInputZat,
-    this.amountLabel = 'Selected input',
+    this.amountLabel = 'Spending from',
     this.poolLabel,
+    this.hasPublicInputs = false,
   });
 
   final String accountLabel;
   final int selectedInputZat;
   final String amountLabel;
   final String? poolLabel;
+  final bool hasPublicInputs;
 }
 
 @immutable
@@ -41,21 +45,17 @@ class VerifiedValueOutput {
     required this.poolLabel,
     this.address,
     this.memo,
-    this.label,
     this.ownershipNote,
-    this.visibilityNote,
   });
 
   final VerifiedOutputOwnership ownership;
   final int amountZat;
-  final String poolLabel;
+  final String? poolLabel;
 
   /// Null when the verified projection does not include an output address.
   final String? address;
   final VerifiedMemoFacts? memo;
-  final String? label;
   final String? ownershipNote;
-  final String? visibilityNote;
 }
 
 @immutable
@@ -64,63 +64,108 @@ class VerifiedValueFlowFacts {
     required this.source,
     required List<VerifiedValueOutput> outputs,
     required this.networkFeeZat,
+    this.action = 'Send',
+    this.headlineAmountZat,
+    this.externalDebitZat,
+    this.crossPoolAmountsPublic = false,
+    this.showResult = true,
+    this.showFee = true,
   }) : outputs = List.unmodifiable(outputs);
 
   final VerifiedValueSource source;
   final List<VerifiedValueOutput> outputs;
   final int networkFeeZat;
+  final String action;
+  final int? headlineAmountZat;
+  final int? externalDebitZat;
+  final bool crossPoolAmountsPublic;
+  final bool showResult;
+  final bool showFee;
 }
 
-/// Displays only value-flow facts supplied by a verified native adapter.
-///
-/// This widget does not calculate ownership, change, pools, fees or totals.
-/// The decision dock owns the single total-debit presentation.
+/// Presents a native-verified transaction, without granting signing authority.
+/// Pool/ownership facts are supplied by adapters; address prefixes prove neither.
 class VerifiedValueFlow extends StatelessWidget {
-  const VerifiedValueFlow({super.key, required this.facts});
-
+  const VerifiedValueFlow({
+    super.key,
+    required this.facts,
+    this.supportDetails,
+  });
   final VerifiedValueFlowFacts facts;
+  final Widget? supportDetails;
 
   @override
   Widget build(BuildContext context) {
     final recipients = facts.outputs
-        .where(
-          (output) => output.ownership == VerifiedOutputOwnership.recipient,
-        )
-        .toList(growable: false);
+        .where((o) => o.ownership == VerifiedOutputOwnership.recipient)
+        .toList();
     final retained = facts.outputs
-        .where((output) => output.ownership == VerifiedOutputOwnership.retained)
-        .toList(growable: false);
-    final branches = <Widget>[];
-
-    for (var index = 0; index < recipients.length; index++) {
-      branches.add(
-        _VerifiedOutputCard(
-          key: ValueKey('verified-value-output-$index'),
-          outputIndex: index,
-          ownershipIndex: index,
-          ownershipCount: recipients.length,
-          output: recipients[index],
-        ),
-      );
-    }
-    branches.add(_NetworkFee(amountZat: facts.networkFeeZat));
-    if (retained.isEmpty) {
-      branches.add(const _NoChange());
-    } else {
-      for (var index = 0; index < retained.length; index++) {
-        final outputIndex = recipients.length + index;
-        branches.add(
-          _VerifiedOutputCard(
-            key: ValueKey('verified-value-output-$outputIndex'),
-            outputIndex: outputIndex,
-            ownershipIndex: index,
-            ownershipCount: retained.length,
-            output: retained[index],
-          ),
-        );
-      }
-    }
-
+        .where((o) => o.ownership == VerifiedOutputOwnership.retained)
+        .toList();
+    final destinations = recipients.isNotEmpty ? recipients : retained;
+    final amount =
+        facts.headlineAmountZat ??
+        destinations.fold<int>(0, (sum, o) => sum + o.amountZat);
+    final publicRecipient = recipients.any((o) => o.poolLabel == 'Transparent');
+    final publicRetained = retained.any((o) => o.poolLabel == 'Transparent');
+    final knownRecipientPools = recipients.every((o) => o.poolLabel != null);
+    final publicSource =
+        facts.source.hasPublicInputs ||
+        facts.source.poolLabel?.contains('Transparent') == true;
+    final privatePayment =
+        recipients.isNotEmpty &&
+        !publicRecipient &&
+        knownRecipientPools &&
+        !publicSource &&
+        !publicRetained &&
+        !facts.crossPoolAmountsPublic &&
+        facts.source.poolLabel != null;
+    final resultTitle = facts.action == 'Shield'
+        ? 'Becomes private'
+        : facts.action == 'Move'
+        ? 'Stays in your wallet'
+        : recipients.isEmpty
+        ? 'Stays in your wallet'
+        : publicRecipient
+        ? recipients.length == 1
+              ? 'Public recipient'
+              : 'Includes a public recipient'
+        : publicSource || publicRetained
+        ? 'Includes public funds'
+        : !knownRecipientPools
+        ? 'Checked payment'
+        : privatePayment
+        ? 'Private payment'
+        : recipients.length == 1
+        ? 'Shielded recipient'
+        : 'Shielded recipients';
+    final resultBody = facts.action == 'Shield'
+        ? publicSource
+              ? 'These funds become shielded in your wallet. Their public source addresses and amounts remain on the blockchain.'
+              : 'These funds move into the shielded pool and stay in your wallet.'
+        : facts.action == 'Move'
+        ? 'Only the pool changes. Nothing is sent to anyone else.'
+        : recipients.isEmpty
+        ? 'These funds remain in this account.'
+        : publicRecipient
+        ? recipients.length == 1
+              ? 'This amount and address will be visible on the blockchain.'
+              : 'Public recipient amounts and addresses will be visible on the blockchain.'
+        : publicSource || publicRetained
+        ? 'Transparent addresses and their amounts are public on the blockchain.'
+        : !knownRecipientPools
+        ? 'The complete destination and checked amounts are shown below.'
+        : privatePayment
+        ? 'Amount, sender and recipient stay shielded.'
+        : publicSource
+        ? recipients.length == 1
+              ? 'The recipient is shielded. The source address and amount are public.'
+              : 'The recipients are shielded. The source address and amount are public.'
+        : facts.crossPoolAmountsPublic
+        ? recipients.length == 1
+              ? 'The recipient is shielded. Cross-pool amounts are public.'
+              : 'The recipients are shielded. Cross-pool amounts are public.'
+        : 'The recipient is shielded; the source privacy is not established here.';
     return Semantics(
       key: const ValueKey('verified-value-flow'),
       container: true,
@@ -128,12 +173,139 @@ class VerifiedValueFlow extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _VerifiedSource(source: facts.source),
-          const SizedBox(height: HazeSpacing.xs),
-          for (var index = 0; index < branches.length; index++)
-            _FlowBranch(
-              isLast: index == branches.length - 1,
-              child: branches[index],
+          ReviewActionAmount(action: facts.action, amountZat: amount),
+          const SizedBox(height: HazeSpacing.lg),
+          Semantics(
+            key: const ValueKey('verified-value-source'),
+            container: true,
+            label:
+                'From ${facts.source.accountLabel}, ${facts.source.amountLabel.toLowerCase()} ${formatZat(facts.source.selectedInputZat)}${facts.source.poolLabel == null ? '' : ', input pool ${facts.source.poolLabel}'}',
+            child: ReviewRoute(
+              source: facts.source.accountLabel,
+              sourcePool: facts.source.poolLabel,
+              sourceCaution: publicSource,
+              destinations: [
+                for (final (i, output) in destinations.indexed)
+                  ReviewRouteNode(
+                    label: recipients.isEmpty
+                        ? facts.source.accountLabel
+                        : recipients.length == 1
+                        ? 'Recipient'
+                        : 'Recipient ${i + 1}',
+                    pool: output.poolLabel,
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: HazeSpacing.md),
+          ReviewValueBar(
+            total: facts.source.selectedInputZat,
+            segments: [
+              for (final (i, output) in recipients.indexed)
+                ReviewValueSegment(
+                  label: recipients.length == 1
+                      ? 'To recipient'
+                      : 'Recipient ${i + 1} of ${recipients.length}',
+                  amount: output.amountZat,
+                  kind: ReviewSegmentKind.recipient,
+                ),
+              ReviewValueSegment(
+                label: 'Network fee',
+                amount: facts.networkFeeZat,
+                kind: ReviewSegmentKind.fee,
+                showLegend: facts.showFee,
+              ),
+              for (final (i, output) in retained.indexed)
+                ReviewValueSegment(
+                  label: retained.length == 1
+                      ? 'Back to you'
+                      : 'Back to you ${i + 1} of ${retained.length}',
+                  amount: output.amountZat,
+                  kind: ReviewSegmentKind.retained,
+                ),
+            ],
+          ),
+          if (retained.isEmpty)
+            const Padding(
+              padding: EdgeInsets.only(top: 4),
+              child: Text(
+                'No change returned',
+                key: ValueKey('verified-value-no-change'),
+              ),
+            ),
+          const SizedBox(height: HazeSpacing.md),
+          if (facts.showResult) ...[
+            ReviewResultBox(
+              title: resultTitle,
+              message: resultBody,
+              caution: publicRecipient || publicSource || publicRetained,
+            ),
+            const SizedBox(height: HazeSpacing.md),
+          ],
+          for (final (i, output) in recipients.indexed) ...[
+            _Recipient(output: output, index: i, count: recipients.length),
+            const SizedBox(height: HazeSpacing.sm),
+          ],
+          HazeFactRow(
+            label: facts.source.amountLabel,
+            valueChild: HazeAmountText(facts.source.selectedInputZat),
+          ),
+          if (facts.externalDebitZat case final debit?)
+            HazeFactRow(
+              label: 'Total leaving ${facts.source.accountLabel}',
+              valueChild: HazeAmountText(debit),
+            ),
+          if (supportDetails != null ||
+              facts.outputs.any((o) => o.memo != null) ||
+              retained.isNotEmpty)
+            HazeDetailsRow(
+              label: 'Details for support',
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final (i, output) in facts.outputs.indexed) ...[
+                    Semantics(
+                      label:
+                          '${output.ownership == VerifiedOutputOwnership.retained ? 'Back to you' : 'Recipient ${recipients.indexOf(output) + 1}'}, ${formatZat(output.amountZat)}',
+                      excludeSemantics: true,
+                      child: Text(
+                        output.ownership == VerifiedOutputOwnership.retained
+                            ? (retained.length == 1
+                                  ? 'Back to you'
+                                  : 'Back to you ${retained.indexOf(output) + 1} of ${retained.length}')
+                            : 'Recipient ${recipients.indexOf(output) + 1}',
+                        style: Theme.of(context).textTheme.titleSmall,
+                      ),
+                    ),
+                    if (output.poolLabel case final pool?)
+                      Semantics(
+                        label:
+                            '${output.ownership == VerifiedOutputOwnership.retained ? 'Change pool' : 'Recipient pool'}, $pool',
+                        excludeSemantics: true,
+                        child: Text(pool),
+                      ),
+                    HazeAmountText(output.amountZat),
+                    if (output.ownershipNote case final note?) Text(note),
+                    if (output.address case final address?
+                        when output.ownership ==
+                            VerifiedOutputOwnership.retained)
+                      HazeChunkedValue(
+                        address,
+                        semanticsLabel: 'Full address, $address',
+                      ),
+                    if (output.memo case final memo?) ...[
+                      const Text('Raw memo bytes'),
+                      HazeChunkedValue(
+                        memo.rawHex,
+                        key: ValueKey('verified-value-output-memo-bytes-$i'),
+                        semanticsLabel: 'Raw memo bytes, ${memo.rawHex}',
+                      ),
+                    ],
+                    const SizedBox(height: HazeSpacing.md),
+                  ],
+                  ?supportDetails,
+                ],
+              ),
             ),
         ],
       ),
@@ -141,373 +313,69 @@ class VerifiedValueFlow extends StatelessWidget {
   }
 }
 
-class _VerifiedSource extends StatelessWidget {
-  const _VerifiedSource({required this.source});
-
-  final VerifiedValueSource source;
-
-  @override
-  Widget build(BuildContext context) => Semantics(
-    key: const ValueKey('verified-value-source'),
-    container: true,
-    label: [
-      'From ${source.accountLabel}',
-      '${source.amountLabel.toLowerCase()} ${formatZat(source.selectedInputZat)}',
-      if (source.poolLabel case final pool?) 'input pool $pool',
-    ].join(', '),
-    excludeSemantics: true,
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        DecoratedBox(
-          decoration: BoxDecoration(
-            color: context.groupedSurface,
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: const SizedBox.square(
-            dimension: 40,
-            child: Icon(Icons.account_balance_wallet_outlined, size: 20),
-          ),
-        ),
-        const SizedBox(width: HazeSpacing.sm),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'From ${source.accountLabel}',
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              const SizedBox(height: HazeSpacing.xxs),
-              _AmountFact(
-                label: source.amountLabel,
-                amountZat: source.selectedInputZat,
-                emphasized: true,
-              ),
-              if (source.poolLabel case final pool?) ...[
-                const SizedBox(height: HazeSpacing.xs),
-                _PoolFact(label: 'Input pool', value: pool),
-              ],
-            ],
-          ),
-        ),
-      ],
-    ),
-  );
-}
-
-class _VerifiedOutputCard extends StatelessWidget {
-  const _VerifiedOutputCard({
-    super.key,
-    required this.outputIndex,
-    required this.ownershipIndex,
-    required this.ownershipCount,
+class _Recipient extends StatelessWidget {
+  const _Recipient({
     required this.output,
+    required this.index,
+    required this.count,
   });
-
-  final int outputIndex;
-  final int ownershipIndex;
-  final int ownershipCount;
   final VerifiedValueOutput output;
-
-  String get _title =>
-      output.label ??
-      switch (output.ownership) {
-        VerifiedOutputOwnership.recipient =>
-          ownershipCount == 1
-              ? 'To recipient'
-              : 'Recipient ${ownershipIndex + 1} of $ownershipCount',
-        VerifiedOutputOwnership.retained =>
-          ownershipCount == 1
-              ? 'Change retained'
-              : 'Change retained ${ownershipIndex + 1} of $ownershipCount',
-      };
-
-  String get _poolLabel => switch (output.ownership) {
-    VerifiedOutputOwnership.recipient => 'Recipient output',
-    VerifiedOutputOwnership.retained => 'Change output',
-  };
-
+  final int index, count;
   @override
   Widget build(BuildContext context) => Semantics(
-    key: ValueKey('verified-value-output-semantics-$outputIndex'),
-    container: true,
-    explicitChildNodes: true,
-    child: Material(
-      color: context.groupedSurface,
-      borderRadius: BorderRadius.circular(HazeRadii.surface),
-      clipBehavior: Clip.antiAlias,
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Semantics(
-              key: ValueKey('verified-value-output-summary-$outputIndex'),
-              label: '$_title, ${formatZat(output.amountZat)}',
-              excludeSemantics: true,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(_title, style: Theme.of(context).textTheme.labelLarge),
-                  const SizedBox(height: HazeSpacing.xxs),
-                  _AmountFact(label: 'Amount', amountZat: output.amountZat),
-                ],
-              ),
-            ),
-            if (output.ownershipNote case final note?) ...[
-              const SizedBox(height: HazeSpacing.xs),
-              Text(note),
-            ],
-            const SizedBox(height: HazeSpacing.sm),
-            Semantics(
-              key: ValueKey('verified-value-output-pool-$outputIndex'),
-              label: '$_poolLabel, ${output.poolLabel}',
-              excludeSemantics: true,
-              child: Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: _PoolFact(label: _poolLabel, value: output.poolLabel),
-              ),
-            ),
-            if (output.address case final address?) ...[
-              const SizedBox(height: HazeSpacing.sm),
-              Semantics(
-                key: ValueKey('verified-value-output-address-$outputIndex'),
-                label: 'Full address, $address',
-                textDirection: TextDirection.ltr,
-                excludeSemantics: true,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Full address',
-                      style: Theme.of(context).textTheme.labelMedium,
-                    ),
-                    const SizedBox(height: HazeSpacing.xxs),
-                    HazeChunkedValue(address),
-                  ],
-                ),
-              ),
-            ],
-            if (output.visibilityNote case final note?) ...[
-              const SizedBox(height: HazeSpacing.xs),
-              Text(note),
-            ],
-            if (output.memo case final memo?) ...[
-              const SizedBox(height: HazeSpacing.sm),
-              _MemoFacts(outputIndex: outputIndex, memo: memo),
-            ],
-          ],
-        ),
-      ),
-    ),
-  );
-}
-
-class _MemoFacts extends StatelessWidget {
-  const _MemoFacts({required this.outputIndex, required this.memo});
-
-  final int outputIndex;
-  final VerifiedMemoFacts memo;
-
-  @override
-  Widget build(BuildContext context) => Semantics(
-    key: ValueKey('verified-value-output-memo-$outputIndex'),
     container: true,
     explicitChildNodes: true,
     child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      key: ValueKey('verified-value-output-$index'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text('Message', style: Theme.of(context).textTheme.labelMedium),
-        const SizedBox(height: HazeSpacing.xxs),
-        Text(memo.displayText, textDirection: TextDirection.ltr),
-        ExpansionTile(
-          key: ValueKey('verified-value-output-memo-bytes-$outputIndex'),
-          tilePadding: EdgeInsets.zero,
-          childrenPadding: const EdgeInsets.only(bottom: HazeSpacing.xs),
-          title: const Text('Inspect memo bytes'),
-          children: [
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: HazeChunkedValue(
-                memo.rawHex,
-                style: HazeType.value,
-                semanticsLabel: 'Raw memo bytes, ${memo.rawHex}',
-              ),
-            ),
-          ],
+        Semantics(
+          key: ValueKey('verified-value-output-summary-$index'),
+          label:
+              '${count == 1 ? 'To recipient' : 'Recipient ${index + 1} of $count'}, ${formatZat(output.amountZat)}',
+          excludeSemantics: true,
+          child: Text(
+            count == 1 ? 'To recipient' : 'Recipient ${index + 1} of $count',
+            style: Theme.of(context).textTheme.labelMedium,
+          ),
         ),
+        if (output.ownershipNote case final note?) Text(note),
+        if (output.poolLabel case final pool?)
+          Semantics(
+            key: ValueKey('verified-value-output-pool-$index'),
+            label: 'Recipient pool, $pool',
+            excludeSemantics: true,
+            child: Text(pool, style: Theme.of(context).textTheme.labelSmall),
+          ),
+        if (output.address case final address?)
+          Container(
+            key: ValueKey('verified-value-output-address-$index'),
+            margin: const EdgeInsets.only(top: 6),
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: context.groupedSurface,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: HazeChunkedValue(
+              address,
+              semanticsLabel: 'Full address, $address',
+            ),
+          ),
+        if (output.memo case final memo?)
+          Semantics(
+            label: 'Message, ${memo.displayText}',
+            excludeSemantics: true,
+            child: Container(
+              margin: const EdgeInsets.only(top: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: context.groupedSurface,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Text(memo.displayText, textDirection: TextDirection.ltr),
+            ),
+          ),
       ],
     ),
   );
-}
-
-class _NetworkFee extends StatelessWidget {
-  const _NetworkFee({required this.amountZat});
-
-  final int amountZat;
-
-  @override
-  Widget build(BuildContext context) => Semantics(
-    key: const ValueKey('verified-value-network-fee'),
-    container: true,
-    label: 'Network fee, ${formatZat(amountZat)}',
-    excludeSemantics: true,
-    child: _AmountFact(
-      label: 'Network fee',
-      amountZat: amountZat,
-      icon: Icons.toll_outlined,
-    ),
-  );
-}
-
-class _NoChange extends StatelessWidget {
-  const _NoChange();
-
-  @override
-  Widget build(BuildContext context) => Semantics(
-    key: const ValueKey('verified-value-no-change'),
-    container: true,
-    label: 'No change returned',
-    excludeSemantics: true,
-    child: const Text('No change returned'),
-  );
-}
-
-class _AmountFact extends StatelessWidget {
-  const _AmountFact({
-    required this.label,
-    required this.amountZat,
-    this.icon,
-    this.emphasized = false,
-  });
-
-  final String label;
-  final int amountZat;
-  final IconData? icon;
-  final bool emphasized;
-
-  @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, bounds) {
-      final stacked = HazeFactRow.stacks(context, bounds.maxWidth);
-      return HazeFactRow(
-        label: label,
-        labelChild: icon == null
-            ? Text(label)
-            : Row(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Icon(icon, size: 16, color: context.secondaryText),
-                  const SizedBox(width: 6),
-                  Flexible(child: Text(label)),
-                ],
-              ),
-        valueChild: HazeAmountText(
-          amountZat,
-          key: ValueKey('verified-value-amount-$label-$amountZat'),
-          textAlign: stacked ? TextAlign.start : TextAlign.end,
-          style:
-              (emphasized
-                      ? Theme.of(context).textTheme.titleMedium
-                      : Theme.of(context).textTheme.bodyMedium)
-                  ?.copyWith(
-                    fontFamily: HazeType.uiFamily,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-        ),
-      );
-    },
-  );
-}
-
-class _PoolFact extends StatelessWidget {
-  const _PoolFact({required this.label, required this.value});
-
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) => DecoratedBox(
-    decoration: BoxDecoration(
-      color: context.raisedSurface,
-      borderRadius: BorderRadius.circular(HazeRadii.pill),
-    ),
-    child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-      child: Text(
-        '$label · $value',
-        style: Theme.of(context).textTheme.labelMedium,
-      ),
-    ),
-  );
-}
-
-class _FlowBranch extends StatelessWidget {
-  const _FlowBranch({required this.isLast, required this.child});
-
-  final bool isLast;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) => Stack(
-    children: [
-      Positioned(
-        left: 0,
-        top: 0,
-        bottom: 0,
-        width: 28,
-        child: ExcludeSemantics(
-          child: CustomPaint(
-            painter: _BranchPainter(
-              color: Theme.of(context).dividerColor,
-              terminalColor: context.secondaryText,
-              isLast: isLast,
-            ),
-          ),
-        ),
-      ),
-      Padding(
-        padding: EdgeInsets.only(
-          left: 28,
-          bottom: isLast ? HazeSpacing.xxs : HazeSpacing.sm,
-        ),
-        child: child,
-      ),
-    ],
-  );
-}
-
-class _BranchPainter extends CustomPainter {
-  const _BranchPainter({
-    required this.color,
-    required this.terminalColor,
-    required this.isLast,
-  });
-
-  final Color color;
-  final Color terminalColor;
-  final bool isLast;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final branchY = size.height < 32 ? size.height / 2 : 24.0;
-    final line = Paint()
-      ..color = color
-      ..strokeWidth = 1;
-    canvas.drawLine(
-      const Offset(10, 0),
-      Offset(10, isLast ? branchY : size.height),
-      line,
-    );
-    canvas.drawLine(Offset(10, branchY), Offset(size.width, branchY), line);
-    canvas.drawCircle(Offset(10, branchY), 2.5, Paint()..color = terminalColor);
-  }
-
-  @override
-  bool shouldRepaint(covariant _BranchPainter oldDelegate) =>
-      color != oldDelegate.color ||
-      terminalColor != oldDelegate.terminalColor ||
-      isLast != oldDelegate.isLast;
 }

@@ -16,6 +16,7 @@ import 'qr_camera.dart';
 import 'qr_presentation_surface.dart';
 import 'request_controller.dart' show RequestPhase;
 import 'review_presentation.dart';
+import 'review_route.dart';
 import 'scroll_affordance.dart';
 import 'shared_request_controller.dart';
 import 'slide_to_approve.dart';
@@ -48,12 +49,14 @@ class SharedRequestScreen extends StatefulWidget {
 
 class _SharedRequestScreenState extends State<SharedRequestScreen> {
   final _scroll = ScrollController();
+  final _approvalProgress = ValueNotifier<double>(0);
   final _platformPresentation = PlatformQrPresentationService();
   String? _contentIdentity;
 
   @override
   void dispose() {
     _scroll.dispose();
+    _approvalProgress.dispose();
     super.dispose();
   }
 
@@ -263,20 +266,16 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
       final batchRound =
           roundReview?.isPayment == true && roundReview!.members.length > 1;
       final authorizing = controller.phase == RequestPhase.authorizing;
-      final totalDebit =
-          (roundReview?.isPayment == true
-              ? roundReview!.totalLeavingZat
-              : null) ??
-          operationReview?.totalDebitZat ??
-          linkedReview?.totalDebitZat ??
-          review?.externalDebitZat;
-      final totalFee =
-          (roundReview?.isPayment == true ? roundReview!.feeZat : null) ??
-          operationReview?.totalFeeZat ??
-          linkedReview?.totalFeeZat ??
-          review?.feeZat;
       final responseAmount =
           votingRound?.delegatedAmountZat ??
+          (singleRoundReview == null
+              ? null
+              : singleRoundReview.payments.isEmpty
+              ? singleRoundReview.internalOutputs.fold<int>(
+                  0,
+                  (sum, output) => sum + output.amountZat,
+                )
+              : singleRoundReview.externalPaymentZat) ??
           (roundReview?.isPayment == true
               ? roundReview!.externalOutgoingZat
               : null) ??
@@ -290,9 +289,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                   (sum, output) => sum + output.amountZat,
                 )
               : review.externalPaymentZat);
-      final largeDecision =
-          MediaQuery.textScalerOf(context).scale(16) >= 24 ||
-          MediaQuery.sizeOf(context).height < 620;
       final responseDestination = votingRound != null
           ? votingRound.roundName
           : operationReview != null
@@ -322,285 +318,300 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
         return _scanPage(controller, id, handle);
       }
 
-      return Scaffold(
-        appBar: hazeAppBar(
-          context,
-          title: Text(
-            showingResponse
-                ? 'Show to your wallet app'
-                : showingReview
-                ? votingRound != null
-                      ? 'Delegate voting power'
-                      : shielding
-                      ? 'Review shielding'
-                      : batchRound
-                      ? 'Review transactions'
-                      : (migrationOutput == null
-                            ? 'Review payment'
-                            : 'Review migration')
-                : 'Scan request',
+      return ReviewMotion(
+        progress: _approvalProgress,
+        child: Scaffold(
+          appBar: hazeAppBar(
+            context,
+            title: Text(
+              showingResponse
+                  ? 'Show to your wallet app'
+                  : showingReview
+                  ? votingRound != null
+                        ? 'Delegate voting power'
+                        : shielding
+                        ? 'Review shielding'
+                        : batchRound
+                        ? 'Review transactions'
+                        : (migrationOutput == null
+                              ? 'Review payment'
+                              : 'Review migration')
+                  : 'Scan request',
+            ),
+            trailing: showingReview || showingResponse
+                ? null
+                : IconButton(
+                    tooltip: 'Close request',
+                    onPressed: widget.onExit,
+                    icon: const Icon(Icons.close_rounded),
+                  ),
           ),
-          trailing: showingReview || showingResponse
-              ? null
-              : IconButton(
-                  tooltip: 'Close request',
-                  onPressed: widget.onExit,
-                  icon: const Icon(Icons.close_rounded),
-                ),
-        ),
-        body: _ReviewPhaseSemantics(
-          phase: controller.phase,
-          child: SafeArea(
-            child: LayoutBuilder(
-              builder: (context, bounds) {
-                final inset = HazeSpacing.pageInset(
-                  MediaQuery.sizeOf(context).width,
-                );
-                return Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(
-                      maxWidth: HazeSizing.contentWidth,
-                    ),
-                    child: ScrollAffordance(
-                      controller: _scroll,
-                      fadeEnabled: showingReview,
-                      builder: (scroll) => SingleChildScrollView(
-                        key: const ValueKey('shared-request-scroll'),
-                        controller: scroll,
-                        padding: EdgeInsets.fromLTRB(inset, 12, inset, 20),
-                        child: ConstrainedBox(
-                          constraints: BoxConstraints(
-                            minHeight: (bounds.maxHeight - 32).clamp(
-                              0.0,
-                              double.infinity,
+          body: _ReviewPhaseSemantics(
+            phase: controller.phase,
+            child: SafeArea(
+              child: LayoutBuilder(
+                builder: (context, bounds) {
+                  final inset = HazeSpacing.pageInset(
+                    MediaQuery.sizeOf(context).width,
+                  );
+                  return Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(
+                        maxWidth: HazeSizing.contentWidth,
+                      ),
+                      child: ScrollAffordance(
+                        controller: _scroll,
+                        fadeEnabled: showingReview,
+                        builder: (scroll) => SingleChildScrollView(
+                          key: const ValueKey('shared-request-scroll'),
+                          controller: scroll,
+                          padding: EdgeInsets.fromLTRB(inset, 12, inset, 20),
+                          child: ConstrainedBox(
+                            constraints: BoxConstraints(
+                              minHeight: (bounds.maxHeight - 32).clamp(
+                                0.0,
+                                double.infinity,
+                              ),
                             ),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            mainAxisAlignment: showingResponse
-                                ? MainAxisAlignment.center
-                                : MainAxisAlignment.start,
-                            children: [
-                              if (showingResponse) ...[
-                                const Text('Step 2 of 2'),
-                                const SizedBox(height: 12),
-                                Center(
-                                  child: ConstrainedBox(
-                                    constraints: const BoxConstraints(
-                                      maxWidth: 280,
-                                    ),
-                                    child: QrPresentationSurface(
-                                      key: ValueKey(response.displayId),
-                                      service:
-                                          widget.presentationService ??
-                                          _platformPresentation,
-                                      id: response.displayId,
-                                      onUnavailable: () => _qrUnavailable(
-                                        response.id,
-                                        response.displayId,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              mainAxisAlignment: showingResponse
+                                  ? MainAxisAlignment.center
+                                  : MainAxisAlignment.start,
+                              children: [
+                                if (showingResponse) ...[
+                                  const Text('Step 2 of 2'),
+                                  const SizedBox(height: 12),
+                                  Center(
+                                    child: ConstrainedBox(
+                                      constraints: const BoxConstraints(
+                                        maxWidth: 280,
                                       ),
-                                      preparing: LazyQrFramePlayer(
-                                        source: source,
-                                        label: 'Signed response QR',
-                                        maxSide: 280,
-                                        preparing: true,
+                                      child: QrPresentationSurface(
+                                        key: ValueKey(response.displayId),
+                                        service:
+                                            widget.presentationService ??
+                                            _platformPresentation,
+                                        id: response.displayId,
                                         onUnavailable: () => _qrUnavailable(
                                           response.id,
                                           response.displayId,
                                         ),
-                                      ),
-                                      child: LazyQrFramePlayer(
-                                        source: source,
-                                        maxSide: 280,
-                                        label: 'Signed response QR',
-                                        onUnavailable: () => _qrUnavailable(
-                                          response.id,
-                                          response.displayId,
+                                        preparing: LazyQrFramePlayer(
+                                          source: source,
+                                          label: 'Signed response QR',
+                                          maxSide: 280,
+                                          preparing: true,
+                                          onUnavailable: () => _qrUnavailable(
+                                            response.id,
+                                            response.displayId,
+                                          ),
+                                        ),
+                                        child: LazyQrFramePlayer(
+                                          source: source,
+                                          maxSide: 280,
+                                          label: 'Signed response QR',
+                                          onUnavailable: () => _qrUnavailable(
+                                            response.id,
+                                            response.displayId,
+                                          ),
                                         ),
                                       ),
                                     ),
                                   ),
-                                ),
-                                const SizedBox(height: 16),
-                                const Text(
-                                  'Scan this response with your wallet app.',
-                                ),
-                                const SizedBox(height: 12),
-                                SizedBox(
-                                  height:
-                                      MediaQuery.textScalerOf(context)
-                                          .scale(16) *
-                                      1.5,
-                                  child:
-                                      controller.remaining <=
-                                          const Duration(minutes: 1)
-                                      ? _PhaseTime(
-                                          label: 'QR closes in',
-                                          remaining: controller.remaining,
-                                        )
-                                      : null,
-                                ),
-                                const SizedBox(height: 16),
-                                if (frozen != null) ...[
-                                  HazeFactRow(
-                                    label: votingRound == null
-                                        ? 'Amount'
-                                        : 'Voting power',
-                                    valueChild: HazeAmountText(responseAmount),
+                                  const SizedBox(height: 16),
+                                  const Text(
+                                    'Scan this response with your wallet app.',
                                   ),
-                                  HazeFactRow(
-                                    label: votingRound == null ? 'To' : 'Round',
-                                    value: responseDestination,
+                                  const SizedBox(height: 12),
+                                  SizedBox(
+                                    height:
+                                        MediaQuery.textScalerOf(context)
+                                            .scale(16) *
+                                        1.5,
+                                    child:
+                                        controller.remaining <=
+                                            const Duration(minutes: 1)
+                                        ? _PhaseTime(
+                                            label: 'QR closes in',
+                                            remaining: controller.remaining,
+                                          )
+                                        : null,
                                   ),
-                                  HazeDetailsRow(
-                                    label: 'Details',
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.stretch,
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        const Text(
-                                          'Hiding this QR does not erase a response already copied to your wallet app. Check your wallet app before signing again.',
-                                        ),
-                                        const SizedBox(height: 16),
-                                        if (roundReview != null)
-                                          SigningRoundReviewBody(
+                                  const SizedBox(height: 16),
+                                  if (frozen != null) ...[
+                                    HazeFactRow(
+                                      label: votingRound == null
+                                          ? 'Amount'
+                                          : 'Voting power',
+                                      valueChild: HazeAmountText(
+                                        responseAmount,
+                                      ),
+                                    ),
+                                    HazeFactRow(
+                                      label: votingRound == null
+                                          ? 'To'
+                                          : 'Round',
+                                      value: responseDestination,
+                                    ),
+                                    HazeDetailsRow(
+                                      label: 'Details',
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.stretch,
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          const Text(
+                                            'Hiding this QR does not erase a response already copied to your wallet app. Check your wallet app before signing again.',
+                                          ),
+                                          const SizedBox(height: 16),
+                                          if (roundReview != null)
+                                            SigningRoundReviewBody(
+                                              review: roundReview,
+                                              accountName: widget.accountName,
+                                            )
+                                          else if (linkedReview != null)
+                                            LinkedTexReviewBody(
+                                              review: linkedReview,
+                                              accountName: widget.accountName,
+                                            )
+                                          else if (operationReview != null)
+                                            TransparentOperationReviewBody(
+                                              review: operationReview,
+                                              accountName: widget.accountName,
+                                            )
+                                          else
+                                            SpendReviewBody(
+                                              review: review!,
+                                              accountName: widget.accountName,
+                                            ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ] else if (showingReview) ...[
+                                  HazeScopeLine(
+                                    labels: [
+                                      widget.accountName.signingLabel,
+                                      (roundReview?.network ??
+                                                  linkedReview?.network ??
+                                                  operationReview?.network ??
+                                                  review!.network) ==
+                                              SpendNetwork.mainnet
+                                          ? 'Zcash mainnet'
+                                          : 'Zcash testnet',
+                                    ],
+                                    cautionLabels: const {'Zcash testnet'},
+                                  ),
+                                  const SizedBox(height: 12),
+                                  if (!authorizing) ...[
+                                    _PhaseTime(
+                                      label: 'Review closes in',
+                                      remaining: controller.remaining,
+                                    ),
+                                    const SizedBox(height: 16),
+                                  ],
+                                  KeyedSubtree(
+                                    key: const ValueKey('shared-bound-review'),
+                                    child: roundReview != null
+                                        ? SigningRoundReviewBody(
                                             review: roundReview,
                                             accountName: widget.accountName,
                                           )
-                                        else if (linkedReview != null)
-                                          LinkedTexReviewBody(
+                                        : linkedReview != null
+                                        ? LinkedTexReviewBody(
                                             review: linkedReview,
                                             accountName: widget.accountName,
                                           )
-                                        else if (operationReview != null)
-                                          TransparentOperationReviewBody(
+                                        : operationReview != null
+                                        ? TransparentOperationReviewBody(
                                             review: operationReview,
                                             accountName: widget.accountName,
                                           )
-                                        else
-                                          SpendReviewBody(
+                                        : SpendReviewBody(
                                             review: review!,
                                             accountName: widget.accountName,
                                           ),
-                                      ],
+                                  ),
+                                  if (authorizing) ...[
+                                    const SizedBox(height: 16),
+                                    const LinearProgressIndicator(),
+                                    const SizedBox(height: 12),
+                                    Text(
+                                      votingRound != null
+                                          ? 'Follow the system prompt to sign this voting delegation.'
+                                          : migrationOutput == null
+                                          ? operationReview != null
+                                                ? shielding
+                                                      ? 'Follow the system prompt to shield these funds.'
+                                                      : operationReview
+                                                                .presentationKind ==
+                                                            TransparentOperationPresentation
+                                                                .linkedPayment
+                                                      ? 'Follow the system prompt to sign both linked transactions.'
+                                                      : 'Follow the system prompt to sign this payment.'
+                                                : linkedReview == null
+                                                ? 'Follow the system prompt to sign this payment.'
+                                                : 'Follow the system prompt to sign both linked transactions.'
+                                          : 'Follow the system prompt to sign this migration transaction.',
                                     ),
-                                  ),
-                                ],
-                              ] else if (showingReview) ...[
-                                if (!authorizing) ...[
-                                  _PhaseTime(
-                                    label: 'Review closes in',
-                                    remaining: controller.remaining,
-                                  ),
-                                  const SizedBox(height: 16),
-                                ],
-                                KeyedSubtree(
-                                  key: const ValueKey('shared-bound-review'),
-                                  child: roundReview != null
-                                      ? SigningRoundReviewBody(
-                                          review: roundReview,
-                                          accountName: widget.accountName,
-                                          showAggregate: false,
-                                        )
-                                      : linkedReview != null
-                                      ? LinkedTexReviewBody(
-                                          review: linkedReview,
-                                          accountName: widget.accountName,
-                                        )
-                                      : operationReview != null
-                                      ? TransparentOperationReviewBody(
-                                          review: operationReview,
-                                          accountName: widget.accountName,
-                                        )
-                                      : SpendReviewBody(
-                                          review: review!,
-                                          accountName: widget.accountName,
-                                        ),
-                                ),
-                                if (largeDecision &&
-                                    totalDebit != null &&
-                                    totalFee != null) ...[
-                                  const SizedBox(height: 24),
-                                  _DecisionTotals(
-                                    debit: totalDebit,
-                                    fee: totalFee,
-                                    account: widget.accountName.signingLabel,
-                                    externalOutgoing:
-                                        roundReview?.externalOutgoingZat,
-                                  ),
-                                ],
-                                if (authorizing) ...[
-                                  const SizedBox(height: 16),
-                                  const LinearProgressIndicator(),
-                                  const SizedBox(height: 12),
-                                  Text(
-                                    votingRound != null
-                                        ? 'Follow the system prompt to sign this voting delegation.'
-                                        : migrationOutput == null
-                                        ? operationReview != null
-                                              ? shielding
-                                                    ? 'Follow the system prompt to shield these funds.'
-                                                    : operationReview
-                                                              .presentationKind ==
-                                                          TransparentOperationPresentation
-                                                              .linkedPayment
-                                                    ? 'Follow the system prompt to sign both linked transactions.'
-                                                    : 'Follow the system prompt to sign this payment.'
-                                              : linkedReview == null
-                                              ? 'Follow the system prompt to sign this payment.'
-                                              : 'Follow the system prompt to sign both linked transactions.'
-                                        : 'Follow the system prompt to sign this migration transaction.',
-                                  ),
+                                  ],
                                 ],
                               ],
-                            ],
+                            ),
                           ),
                         ),
                       ),
                     ),
-                  ),
-                );
-              },
+                  );
+                },
+              ),
             ),
           ),
-        ),
-        bottomNavigationBar: showingResponse
-            ? HazeActionDock(
-                child: HazeButton(
-                  label: 'Done',
-                  onPressed: widget.onResponseDone ?? widget.onExit,
-                ),
-              )
-            : showingReview && id != null
-            ? ReviewApprovalDock(
-                binding:
-                    '$id:${frozen.binding.toChannelValue().values.join(':')}',
-                enabled: controller.canApprove,
-                summary:
-                    !largeDecision && totalDebit != null && totalFee != null
-                    ? _DecisionTotals(
-                        debit: totalDebit,
-                        fee: totalFee,
-                        account: widget.accountName.signingLabel,
-                        externalOutgoing: roundReview?.externalOutgoingZat,
-                      )
-                    : null,
-                onCompleted: () => _approve(id, frozen),
-                onCancel: () => unawaited(widget.onExit()),
-              )
-            : controller.hasOwner || controller.phase == RequestPhase.permission
-            ? HazeActionDock(
-                child: OutlinedButton(
-                  onPressed: widget.onExit,
-                  child: Text(
-                    controller.phase == RequestPhase.scanning
-                        ? 'Cancel scan'
-                        : 'Cancel request',
+          bottomNavigationBar: showingResponse
+              ? HazeActionDock(
+                  child: HazeButton(
+                    label: 'Done',
+                    onPressed: widget.onResponseDone ?? widget.onExit,
                   ),
-                ),
-              )
-            : null,
+                )
+              : showingReview && id != null
+              ? ReviewApprovalDock(
+                  binding:
+                      '$id:${frozen.binding.toChannelValue().values.join(':')}',
+                  enabled: controller.canApprove,
+                  label: votingRound != null
+                      ? 'Slide to delegate'
+                      : shielding
+                      ? 'Slide to shield'
+                      : migrationOutput != null
+                      ? 'Slide to move funds'
+                      : batchRound && roundReview.externalOutgoingZat == 0
+                      ? 'Slide to move funds'
+                      : presentationReview != null &&
+                            presentationReview.payments.isEmpty
+                      ? 'Slide to keep in wallet'
+                      : 'Slide to send ${formatReviewZecAmount(responseAmount)} ZEC',
+                  onProgressChanged: (value) {
+                    if (mounted) _approvalProgress.value = value;
+                  },
+                  onCompleted: () => _approve(id, frozen),
+                  onCancel: () => unawaited(widget.onExit()),
+                )
+              : controller.hasOwner ||
+                    controller.phase == RequestPhase.permission
+              ? HazeActionDock(
+                  child: OutlinedButton(
+                    onPressed: widget.onExit,
+                    child: Text(
+                      controller.phase == RequestPhase.scanning
+                          ? 'Cancel scan'
+                          : 'Cancel request',
+                    ),
+                  ),
+                )
+              : null,
+        ),
       );
     },
   );
@@ -618,49 +629,6 @@ class _PhaseTime extends StatelessWidget {
       '$label ${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}',
     );
   }
-}
-
-/// The sole account debit for the active review; it moves between dock and body.
-class _DecisionTotals extends StatelessWidget {
-  const _DecisionTotals({
-    required this.debit,
-    required this.fee,
-    required this.account,
-    this.externalOutgoing,
-  });
-  final int debit;
-  final int fee;
-  final String account;
-  final int? externalOutgoing;
-
-  @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      HazeFactRow(
-        label: 'Total leaving $account',
-        valueChild: HazeAmountText(debit, style: HazeType.value),
-      ),
-      if (externalOutgoing case final outgoing?) ...[
-        const SizedBox(height: 4),
-        HazeFactRow(
-          label: 'External outgoing',
-          valueChild: HazeAmountText(outgoing, style: HazeType.value),
-        ),
-      ],
-      const SizedBox(height: 4),
-      Text.rich(
-        TextSpan(
-          children: [
-            const TextSpan(text: 'Includes '),
-            ...hazeAmountSpans(context, fee),
-            const TextSpan(text: ' network fee.'),
-          ],
-        ),
-        style: Theme.of(context).textTheme.bodySmall,
-      ),
-    ],
-  );
 }
 
 class _ReviewPhaseSemantics extends StatelessWidget {

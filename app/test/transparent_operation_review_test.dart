@@ -364,14 +364,19 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Validated value in'), findsOneWidget);
-    expect(find.text('To recipient'), findsOneWidget);
-    expect(find.text('Recipient output · Transparent'), findsOneWidget);
-    expect(find.text('Full address'), findsOneWidget);
-    expect(find.text('This recipient is public'), findsOneWidget);
+    expect(find.text('Spending from (checked total)'), findsOneWidget);
+    expect(find.text('To recipient'), findsNWidgets(2));
+    expect(find.text('Transparent'), findsWidgets);
+    expect(
+      find.byWidgetPredicate(
+        (w) => w is HazeChunkedValue && w.value == review.recipient!.address,
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Public recipient'), findsOneWidget);
     expect(find.text('Network fee'), findsOneWidget);
-    expect(find.text('Change retained'), findsOneWidget);
-    expect(find.textContaining('Total leaving'), findsNothing);
+    expect(find.text('Back to you'), findsOneWidget);
+    expect(find.textContaining('Total leaving'), findsOneWidget);
     expect(find.text('Payment transaction'), findsNothing);
 
     await tester.scrollUntilVisible(
@@ -393,7 +398,7 @@ void main() {
     await tester.pumpWidget(_frame(review));
     await tester.pumpAndSettle();
 
-    expect(find.text('Recipient output · Transparent'), findsOneWidget);
+    expect(find.text('Transparent'), findsWidgets);
     expect(find.text('Network fee'), findsOneWidget);
     expect(find.text('Two linked transactions'), findsNothing);
     expect(find.text('Temporary output'), findsNothing);
@@ -427,10 +432,14 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Message'), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp('Message, .*')), findsOneWidget);
     expect(find.text('For the orchard'), findsOneWidget);
-    expect(find.text('Inspect memo bytes'), findsOneWidget);
-    expect(find.text('This recipient is public'), findsNothing);
+    expect(find.text('Raw memo bytes'), findsNothing);
+    await tester.ensureVisible(find.text('Details for support'));
+    await tester.tap(find.text('Details for support'));
+    await tester.pumpAndSettle();
+    expect(find.text('Raw memo bytes'), findsOneWidget);
+    expect(find.text('Public recipient'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -448,9 +457,13 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Message'), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp('Message, .*')), findsOneWidget);
     expect(find.text('Binary memo'), findsOneWidget);
-    expect(find.text('Inspect memo bytes'), findsOneWidget);
+    expect(find.text('Raw memo bytes'), findsNothing);
+    await tester.ensureVisible(find.text('Details for support'));
+    await tester.tap(find.text('Details for support'));
+    await tester.pumpAndSettle();
+    expect(find.text('Raw memo bytes'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -461,12 +474,12 @@ void main() {
     await tester.pumpWidget(_frame(review));
     await tester.pumpAndSettle();
 
-    expect(find.text('Validated value in'), findsOneWidget);
-    expect(find.text('This recipient is public'), findsNothing);
-    expect(find.text('Stays with you'), findsOneWidget);
+    expect(find.text('Spending from (checked total)'), findsOneWidget);
+    expect(find.text('Public recipient'), findsNothing);
+    expect(find.text('Becomes private'), findsOneWidget);
     expect(find.text('Network fee'), findsOneWidget);
-    expect(find.textContaining('Total leaving'), findsNothing);
-    expect(find.text('Change retained'), findsNothing);
+    expect(find.textContaining('Total leaving'), findsOneWidget);
+    expect(find.text('Back to you'), findsOneWidget);
     expect(
       find.byWidgetPredicate(
         (widget) => widget is HazeAmountText && widget.amount == 1000,
@@ -515,7 +528,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
-      expect(find.textContaining('Total leaving'), findsNothing);
+      expect(find.textContaining('Total leaving'), findsOneWidget);
       await captureDesignSurface(
         tester,
         boundaryKey: boundary,

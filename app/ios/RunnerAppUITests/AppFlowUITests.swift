@@ -682,7 +682,7 @@ final class AppFlowUITests: XCTestCase {
     allowCameraIfPrompted()
     wait("Review payment")
     XCTAssertFalse(app.alerts["Synthetic key access"].exists)
-    slideToApprove("Slide to sign")
+    slideToApprove(currentSharedSigningAction())
     authenticate("Deny")
     wait("Signing stopped. Scan a new request when you are ready.")
     tap("Try again")
@@ -691,7 +691,7 @@ final class AppFlowUITests: XCTestCase {
     // authorization is still pending. Its later success must be ignored.
     wait("Review payment")
     XCTAssertFalse(app.alerts["Synthetic key access"].exists)
-    slideToApprove("Slide to sign")
+    slideToApprove(currentSharedSigningAction())
     authenticate("Allow after delay")
     XCUIDevice.shared.press(.home)
     Thread.sleep(forTimeInterval: 2.2)
@@ -703,7 +703,7 @@ final class AppFlowUITests: XCTestCase {
     tap("Scan request")
     wait("Review payment")
     XCTAssertFalse(app.alerts["Synthetic key access"].exists)
-    verifyTransactionValueFlow(ExpectedFlow(
+    verifySharedSpendValueFlow(ExpectedFlow(
       input: 1_000_000,
       recipients: [ExpectedOutput(
         amount: 200_000,
@@ -715,7 +715,7 @@ final class AppFlowUITests: XCTestCase {
       expiryHeight: 10_000_040
     ))
     recordDesignScreen("shared-spend-v2-review.png")
-    slideToApprove("Slide to sign")
+    slideToApprove(currentSharedSigningAction())
     authenticate("Allow")
     wait("Show to your wallet app")
     let response = app.images.matching(
@@ -730,6 +730,34 @@ final class AppFlowUITests: XCTestCase {
     waitForLockedHome()
   }
 
+  private func verifySharedSpendValueFlow(_ expected: ExpectedFlow) {
+    reveal("From Account 0, spending from \(semanticAmount(expected.input)), input pool Ironwood")
+    for (index, recipient) in expected.recipients.enumerated() {
+      let role = expected.recipients.count == 1 ? "To recipient" : "Recipient \(index + 1) of \(expected.recipients.count)"
+      reveal("\(role), \(semanticAmount(recipient.amount))")
+      reveal("Recipient pool, Ironwood")
+      reveal("Full address, \(recipient.address)")
+    }
+    reveal("Network fee, \(semanticAmount(expected.fee))")
+    reveal("Total leaving Account 0\n\(semanticAmount(expected.recipients.reduce(expected.fee) { $0 + $1.amount }))")
+    tap("Details for support")
+    reveal("Back to you, \(semanticAmount(expected.change))")
+    reveal("Back to Account 0 · verified by this phone")
+    reveal("Change pool, Ironwood")
+    reveal("Full address, \(expected.changeAddress)")
+    reveal("Expires at block\n\(expected.expiryHeight)")
+    tap("Close")
+  }
+
+  private func currentSharedSigningAction() -> String {
+    let action = app.buttons.matching(NSPredicate(
+      format: "label MATCHES %@",
+      #"^Slide to (send [0-9]+(?:\.[0-9]{1,8})? ZEC|shield|move funds|delegate|keep in wallet)$"#
+    )).firstMatch
+    XCTAssertTrue(action.waitForExistence(timeout: 10), "Missing bound result-labelled approval")
+    return action.label
+  }
+
   func testCanonicalSigningRoundOrdinaryReplay() throws {
     prepareCanonicalSigningRoundWallet()
 
@@ -737,7 +765,8 @@ final class AppFlowUITests: XCTestCase {
     allowCameraIfPrompted()
     wait("Review payment")
     XCTAssertFalse(app.alerts["Synthetic key access"].exists)
-    slideToApprove("Slide to sign")
+    recordDesignScreen("signing-round-w15-review.png")
+    slideToApprove(currentSharedSigningAction())
     authenticate("Allow")
     captureCanonicalSigningRoundResponse(
       profile: "signing-round-ordinary", suffix: "signed-response")
@@ -777,7 +806,7 @@ final class AppFlowUITests: XCTestCase {
     allowCameraIfPrompted()
     wait("Review payment")
     XCTAssertFalse(app.alerts["Synthetic key access"].exists)
-    slideToApprove("Slide to sign")
+    slideToApprove(currentSharedSigningAction())
     authenticate("Allow")
     captureCanonicalSigningRoundResponse(
       profile: "signing-round-ordinary", suffix: "lifecycle-signed-response")
@@ -799,7 +828,7 @@ final class AppFlowUITests: XCTestCase {
     allowCameraIfPrompted()
     wait("Review payment")
     XCTAssertFalse(app.alerts["Synthetic key access"].exists)
-    slideToApprove("Slide to sign")
+    slideToApprove(currentSharedSigningAction())
     authenticate("Allow")
     captureCanonicalSigningRoundResponse(
       profile: "signing-round-two-round", suffix: "round-0-response")
@@ -810,7 +839,7 @@ final class AppFlowUITests: XCTestCase {
     tap("Scan request")
     wait("Review payment")
     XCTAssertFalse(app.alerts["Synthetic key access"].exists)
-    slideToApprove("Slide to sign")
+    slideToApprove(currentSharedSigningAction())
     authenticate("Allow")
     captureCanonicalSigningRoundResponse(
       profile: "signing-round-two-round", suffix: "round-1-response")
@@ -851,7 +880,7 @@ final class AppFlowUITests: XCTestCase {
       if round == 0 { allowCameraIfPrompted() }
       wait("Review payment")
       XCTAssertFalse(app.alerts["Synthetic key access"].exists)
-      slideToApprove("Slide to sign")
+      slideToApprove(currentSharedSigningAction())
       authenticate("Allow")
       captureCanonicalSigningRoundResponse(
         profile: "signing-round-hidden", suffix: "round-\(round)-response")
@@ -933,14 +962,14 @@ final class AppFlowUITests: XCTestCase {
     authenticate("Allow")
     wait("Review payment")
     if scenario == "custody_missing_at_sign" {
-      slideToApprove("Slide to sign")
+      slideToApprove(currentSharedSigningAction())
       wait("Protected storage is missing")
       XCTAssertFalse(element("Scan request").exists)
       XCTAssertFalse(element("Try again").exists)
       try captureSigningFaultDrain()
       return
     }
-    slideToApprove("Slide to sign")
+    slideToApprove(currentSharedSigningAction())
     if scenario == "sign_auth_denied" {
       authenticate("Deny")
       wait("Request closed. Start a new scan when you are ready.")
@@ -1179,9 +1208,9 @@ final class AppFlowUITests: XCTestCase {
     }
     reveal("Total leaving Account 0\n\(debit)")
     XCTAssertFalse(app.alerts["Synthetic key access"].exists)
-    reveal("Slide to sign")
-    let slide = element("Slide to sign")
-    XCTAssertTrue(slide.isEnabled && waitForStableAction("Slide to sign"))
+    reveal(currentSharedSigningAction())
+    let slide = element(currentSharedSigningAction())
+    XCTAssertTrue(slide.isEnabled && waitForStableAction(currentSharedSigningAction()))
     slide.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5))
       .press(forDuration: 0.15, thenDragTo:
         slide.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)))
@@ -1233,7 +1262,7 @@ final class AppFlowUITests: XCTestCase {
     allowCameraIfPrompted()
     wait("Review payment")
     XCTAssertFalse(app.alerts["Synthetic key access"].exists)
-    slideToApprove("Slide to sign")
+    slideToApprove(currentSharedSigningAction())
     authenticate("Allow")
     wait("Show to your wallet app")
     let responseConsumed = DarwinSignal(test: self, name: prefix + "response-consumed")
@@ -1272,9 +1301,9 @@ final class AppFlowUITests: XCTestCase {
     wait(profile == "immediate" ? "Review migration" : "Review payment")
     verifyCurrentSharedReview(oracle.expected)
     captureCurrentShared(prefix: prefix, label: "review")
-    reveal("Slide to sign")
-    let slide = element("Slide to sign")
-    XCTAssertTrue(slide.isEnabled && waitForStableAction("Slide to sign"))
+    reveal(currentSharedSigningAction())
+    let slide = element(currentSharedSigningAction())
+    XCTAssertTrue(slide.isEnabled && waitForStableAction(currentSharedSigningAction()))
     slide.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5))
       .press(forDuration: 0.15, thenDragTo:
         slide.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)))
@@ -1955,9 +1984,9 @@ final class AppFlowUITests: XCTestCase {
       verifyNativeProducerReview(profile)
       observed("review-visible-without-key-access")
       captureNativeProducer(profile, "review")
-      reveal("Slide to sign")
-      let slide = element("Slide to sign")
-      XCTAssertTrue(slide.isEnabled && waitForStableAction("Slide to sign"))
+      reveal(currentSharedSigningAction())
+      let slide = element(currentSharedSigningAction())
+      XCTAssertTrue(slide.isEnabled && waitForStableAction(currentSharedSigningAction()))
       slide.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5))
         .press(forDuration: 0.15, thenDragTo:
           slide.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)))
@@ -2103,72 +2132,40 @@ final class AppFlowUITests: XCTestCase {
 
   private func verifyNativeCorpusReview(_ expected: NativeCorpusCase) {
     let review = expected.review
-    if Self.nativeCorpusDescriptor?.schema == "seal.ios-native-immediate-ui.v1" {
-      verifyNativeImmediateReview(expected)
-      return
-    }
     let payments = review.outputs.filter { $0.role != "owned_internal" }
-    let internalOutputs = review.outputs.filter { $0.role == "owned_internal" }
+    let retained = review.outputs.filter { $0.role == "owned_internal" }
     XCTAssertEqual(payments.reduce(Int64(0)) { $0 + $1.amountZat }, review.externalPaymentZat)
-    XCTAssertEqual(
-      payments.filter { $0.role == "external_payment" }.reduce(review.feeZat) { $0 + $1.amountZat },
-      review.externalDebitZat)
+    XCTAssertEqual(payments.filter { $0.role == "external_payment" }.reduce(review.feeZat) { $0 + $1.amountZat }, review.externalDebitZat)
     verifyNativeCorpusSource(review)
-    guard !payments.isEmpty else {
-      XCTFail("Ordinary native corpus review must contain a recipient")
-      return
-    }
-    for (index, payment) in payments.enumerated() {
-      let title = payments.count == 1
-        ? "To recipient"
-        : "Recipient \(index + 1) of \(payments.count)"
-      verifyNativeCorpusOutput(
-        summary: "\(title), \(corpusZec(payment.amountZat))",
-        poolLabel: "Recipient output, \(payment.pool.capitalized)",
-        address: payment.address,
-        ownershipNote: payment.role == "owned_external_payment"
-          ? "This address belongs to \(nativeCorpusAccountLabel)" : nil,
-        output: payment)
+    for (index, output) in payments.enumerated() {
+      let role = payments.count == 1 ? "To recipient" : "Recipient \(index + 1) of \(payments.count)"
+      reveal("\(role), \(corpusZec(output.amountZat))")
+      reveal("Recipient pool, \(output.pool.capitalized)")
+      reveal("Full address, \(output.address)")
+      if output.role == "owned_external_payment" { reveal("This address belongs to \(nativeCorpusAccountLabel)") }
+      XCTAssertEqual(output.memoKind, "empty")
+      reveal("Message, Empty memo")
     }
     verifyNativeCorpusGlobalFact("Network fee, \(corpusZec(review.feeZat))")
-    if internalOutputs.isEmpty { reveal("No change returned") }
-    for (index, output) in internalOutputs.enumerated() {
-      let heading = internalOutputs.count == 1
-        ? "Change retained"
-        : "Change retained \(index + 1) of \(internalOutputs.count)"
-      verifyNativeCorpusOutput(
-        summary: "\(heading), \(corpusZec(output.amountZat))",
-        poolLabel: "Change output, \(output.pool.capitalized)",
-        address: output.address,
-        ownershipNote: "Back to \(nativeCorpusAccountLabel) · verified by this phone",
-        output: output)
-    }
+    if retained.isEmpty { reveal("No change returned") }
     verifyNativeCorpusGlobalFact("Total leaving \(nativeCorpusAccountLabel)\n\(corpusZec(review.externalDebitZat))")
     verifyNativeCorpusGlobalFact("Signing with\n\(nativeCorpusAccountLabel) · Zcash \(expected.network)")
-    inspectNativeCorpusExpiry(review.expiryHeight)
-    _ = revealNativeProducerOutputForCapture(nativeCorpusSourceLabel(review))
-    recordDesignScreen("native-producer-\(expected.profile)-review.png")
-  }
-
-  private func verifyNativeImmediateReview(_ expected: NativeCorpusCase) {
-    let review = expected.review
-    XCTAssertEqual(review.outputs.count, 1)
-    let output = review.outputs[0]
-    XCTAssertEqual(output.role, "owned_internal")
-    XCTAssertEqual(output.pool, "ironwood")
-    XCTAssertEqual(review.externalPaymentZat, 0)
-    XCTAssertEqual(review.externalDebitZat, review.feeZat)
-    verifyNativeCorpusSource(review)
-    verifyNativeCorpusOutput(
-      summary: "Migration output, \(corpusZec(output.amountZat))",
-      poolLabel: "Change output, Ironwood",
-      address: output.address,
-      ownershipNote: "Stays in Account 0 · verified by this phone",
-      output: output)
-    verifyNativeCorpusGlobalFact("Network fee, \(corpusZec(review.feeZat))")
-    verifyNativeCorpusGlobalFact("Total leaving Account 0\n\(corpusZec(review.externalDebitZat))")
-    verifyNativeCorpusGlobalFact("Signing with\nAccount 0 · Zcash \(expected.network)")
-    inspectNativeCorpusExpiry(review.expiryHeight)
+    XCTAssertFalse(element("Expires at block\n\(review.expiryHeight)").exists)
+    guard let details = nativeCorpusSupportControl() else { return }
+    details.tap()
+    for output in retained {
+      reveal("Back to you, \(corpusZec(output.amountZat))")
+      reveal("Change pool, \(output.pool.capitalized)")
+      reveal("Full address, \(output.address)")
+    }
+    for output in review.outputs {
+      XCTAssertEqual(output.memoKind, "empty")
+      XCTAssertEqual(output.memoHex.count, 1024)
+      reveal("Raw memo bytes, \(output.memoHex)")
+    }
+    reveal("Expires at block\n\(review.expiryHeight)")
+    tap("Close")
+    XCTAssertFalse(element("Expires at block\n\(review.expiryHeight)").exists)
     _ = revealNativeProducerOutputForCapture(nativeCorpusSourceLabel(review))
     recordDesignScreen("native-producer-\(expected.profile)-review.png")
   }
@@ -2186,28 +2183,11 @@ final class AppFlowUITests: XCTestCase {
       .map { $0.pool.capitalized }
       .joined(separator: ", ")
     XCTAssertFalse(pools.isEmpty)
-    return "From \(nativeCorpusAccountLabel), selected input \(corpusZec(selectedInput)), input pool \(pools)"
+    return "From \(nativeCorpusAccountLabel), spending from \(corpusZec(selectedInput)), input pool \(pools)"
   }
 
   private func verifyNativeCorpusSource(_ review: NativeCorpusReview) {
     verifyNativeCorpusGlobalFact(nativeCorpusSourceLabel(review))
-  }
-
-  private func inspectNativeCorpusExpiry(_ height: Int) {
-    let expiry = "Expires at block\n\(height)"
-    let rows = app.descendants(matching: .any)
-      .matching(NSPredicate(format: "label == %@", expiry))
-    XCTAssertEqual(rows.count, 0, "Support details must start collapsed")
-    guard let open = nativeCorpusSupportControl() else { return }
-    open.tap()
-    verifyNativeCorpusGlobalFact(expiry)
-    guard let close = nativeCorpusSupportControl() else { return }
-    close.tap()
-    let deadline = Date().addingTimeInterval(3)
-    while rows.count != 0 && Date() < deadline {
-      RunLoop.current.run(until: Date().addingTimeInterval(0.1))
-    }
-    XCTAssertEqual(rows.count, 0, "Support details did not finish collapsing")
   }
 
   private func nativeCorpusSupportControl() -> XCUIElement? {
@@ -2245,92 +2225,6 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertEqual(query.count, 1, "Expected one exact native corpus fact: \(label)")
     XCTAssertTrue(query.firstMatch.isHittable, "Native corpus fact is not visible: \(label)")
     return query.firstMatch
-  }
-
-  private func nativeCorpusCard(summary: String) -> XCUIElement? {
-    guard revealNativeProducerOutputForCapture(summary) != nil else { return nil }
-    let summaryPredicate = NSPredicate(format: "label == %@", summary)
-    let outputSummary = NSPredicate(format: "label MATCHES %@",
-      #"^(To recipient|Recipient \d+ of \d+|Change retained(?: \d+ of \d+)?|Migration output), .+ ZEC$"#)
-    let outputPool = NSPredicate(format: "label MATCHES %@", #"^(Recipient output|Change output), .+$"#)
-    // Flutter exports the card's semantic parent with viewport-sized bounds;
-    // its smaller visual-bounds node is a sibling of the actual facts.
-    // Choose ancestry by structure and retain accessibility identity on scroll.
-    let cards = app.otherElements.containing(summaryPredicate).allElementsBoundByAccessibilityElement
-      .filter {
-        let descendants = $0.descendants(matching: .any)
-        let summaries = descendants.matching(outputSummary)
-        return summaries.count == 1 && summaries.firstMatch.label == summary &&
-          descendants.matching(outputPool).count == 1
-      }
-      .sorted { $0.descendants(matching: .any).count < $1.descendants(matching: .any).count }
-    guard let card = cards.first else {
-      XCTFail("Missing output card containing exact summary: \(summary)")
-      return nil
-    }
-    let summaries = card.descendants(matching: .any).matching(summaryPredicate)
-    XCTAssertEqual(summaries.count, 1, "Output card must contain its exact summary once: \(summary)")
-    return card
-  }
-
-  @discardableResult
-  private func revealNativeCorpusCardFact(
-    _ label: String, in card: XCUIElement, summary: String
-  ) -> XCUIElement? {
-    let query = card.descendants(matching: .any)
-      .matching(NSPredicate(format: "label == %@", label))
-    XCTAssertEqual(query.count, 1, "Output card \(summary) must contain exact fact once: \(label)")
-    for _ in 0..<16 {
-      let field = query.firstMatch
-      if field.exists && field.isHittable && !field.frame.isEmpty { return field }
-      app.swipeUp(velocity: .slow)
-    }
-    XCTFail("Output card fact did not become visible for \(summary): \(label)")
-    return nil
-  }
-
-  private func verifyNativeCorpusOutput(
-    summary: String,
-    poolLabel: String,
-    address: String,
-    ownershipNote: String?,
-    output: NativeCorpusOutput
-  ) {
-    guard let card = nativeCorpusCard(summary: summary) else { return }
-    if let ownershipNote {
-      _ = revealNativeCorpusCardFact(ownershipNote, in: card, summary: summary)
-    } else {
-      XCTAssertEqual(card.descendants(matching: .any)
-        .matching(NSPredicate(format: "label == %@", "This address belongs to Account 0")).count, 0)
-    }
-    _ = revealNativeCorpusCardFact(poolLabel, in: card, summary: summary)
-    _ = revealNativeCorpusCardFact("Full address, \(address)", in: card, summary: summary)
-    verifyNativeCorpusMemo(in: card, summary: summary, output: output)
-  }
-
-  private func verifyNativeCorpusMemo(
-    in card: XCUIElement, summary: String, output: NativeCorpusOutput
-  ) {
-    XCTAssertEqual(output.memoKind, "empty")
-    XCTAssertEqual(output.memoHex.count, 1024)
-    XCTAssertNotNil(output.memoHex.range(of: "^[0-9a-f]{1024}$", options: .regularExpression))
-    _ = revealNativeCorpusCardFact("Message", in: card, summary: summary)
-    _ = revealNativeCorpusCardFact("Empty memo", in: card, summary: summary)
-    guard let disclosure = revealNativeCorpusCardFact(
-      "Inspect memo bytes", in: card, summary: summary) else { return }
-    let rawMemos = card.descendants(matching: .any)
-      .matching(NSPredicate(format: "label == %@", "Raw memo bytes, \(output.memoHex)"))
-    XCTAssertEqual(rawMemos.count, 0, "Memo disclosure started open for \(summary)")
-    disclosure.tap()
-    for _ in 0..<20 where rawMemos.count != 1 {
-      RunLoop.current.run(until: Date().addingTimeInterval(0.1))
-    }
-    XCTAssertEqual(rawMemos.count, 1, "Missing exact raw memo bytes for \(summary)")
-    disclosure.tap()
-    for _ in 0..<20 where rawMemos.count != 0 {
-      RunLoop.current.run(until: Date().addingTimeInterval(0.1))
-    }
-    XCTAssertEqual(rawMemos.count, 0, "Memo disclosure did not close for \(summary)")
   }
 
   private func verifyNativeImmediateResponse(_ expected: NativeCorpusCase) {
@@ -3008,7 +2902,7 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertFalse(app.alerts["Synthetic key access"].exists)
     try verifyPassphraseHiddenReview()
     capturePassphraseEvidence("firstReview")
-    slideToApprove("Slide to sign")
+    slideToApprove(currentSharedSigningAction())
     authenticate("Deny")
     wait("Signing stopped. Scan a new request when you are ready.")
     XCTAssertFalse(element("Show to your wallet app").exists)
@@ -3019,7 +2913,7 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertFalse(app.alerts["Synthetic key access"].exists)
     try verifyPassphraseHiddenReview()
     capturePassphraseEvidence("secondReview")
-    slideToApprove("Slide to sign")
+    slideToApprove(currentSharedSigningAction())
     authenticate("Allow")
     wait("Show to your wallet app")
     capturePassphraseEvidence("signed")

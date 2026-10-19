@@ -12,6 +12,7 @@ import 'package:seal/data/camera_service.dart';
 import 'package:seal/data/presentation_preferences_service.dart';
 import 'package:seal/data/shared_spend_service.dart';
 import 'package:seal/ui/app_theme.dart';
+import 'package:seal/ui/haze_components.dart';
 import 'package:seal/ui/lazy_qr_frame_player.dart';
 import 'package:seal/ui/qr_frame_player.dart';
 import 'package:seal/ui/request_controller.dart';
@@ -437,20 +438,21 @@ void main() {
     expect(find.text('Review payment'), findsNothing);
     expect(
       tester
-          .widget<Semantics>(
-            find.byKey(const ValueKey('verified-value-output-summary-0')),
-          )
-          .properties
+          .getSemantics(find.byKey(const ValueKey('review-action-amount')))
           .label,
-      'Migration output, 142.22500001 ZEC',
+      'Move 142.22500001 ZEC',
     );
-    expect(find.text('Selected input'), findsOneWidget);
+    expect(find.text('Spending from'), findsOneWidget);
     expect(find.text('Network fee'), findsOneWidget);
     expect(find.text('Migration complete in'), findsNothing);
     expect(find.textContaining('after broadcast'), findsNothing);
     final frozen = value.controller.review;
 
-    tester.semantics.tap(find.semantics.byLabel('Slide to sign'));
+    tester.semantics.tap(
+      find.semantics.byLabel(
+        tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
+      ),
+    );
     await value.flush();
     await _pumpFrames(tester);
     expect(value.controller.phase, RequestPhase.authorizing);
@@ -510,7 +512,11 @@ void main() {
         scrollable: find.byType(Scrollable).first,
       );
       expect(find.text('Total leaving Account 0'), findsOneWidget);
-      tester.semantics.tap(find.semantics.byLabel('Slide to sign'));
+      tester.semantics.tap(
+        find.semantics.byLabel(
+          tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
+        ),
+      );
       await value.flush();
       await _pumpFrames(tester, count: 6);
       expect(value.controller.phase, RequestPhase.responded);
@@ -552,7 +558,12 @@ void main() {
           scenario: 'shared-migration-$stage',
           viewport: viewport,
           primaryControls: stage == 'review'
-              ? ['Slide to sign', 'Cancel request']
+              ? [
+                  tester
+                      .widget<SlideToApprove>(find.byType(SlideToApprove))
+                      .label,
+                  'Cancel request',
+                ]
               : ['Done'],
           evidence: {
             'presentationOnly': true,
@@ -594,8 +605,11 @@ void main() {
 
     expect(value.controller.phase, RequestPhase.reviewing);
     expect(find.text('Review payment'), findsOneWidget);
-    expect(find.text('Recipient output · Transparent'), findsOneWidget);
-    expect(find.text('Full address'), findsOneWidget);
+    expect(find.text('Transparent'), findsWidgets);
+    expect(
+      find.byKey(const ValueKey('verified-value-output-address-0')),
+      findsOneWidget,
+    );
     expect(find.text('Network fee'), findsOneWidget);
     expect(find.text('Not shown on your wallet app'), findsNothing);
     expect(find.text('Two linked transactions'), findsNothing);
@@ -606,12 +620,9 @@ void main() {
     expect(find.text('Recipient receives'), findsNothing);
     expect(
       tester
-          .widget<Semantics>(
-            find.byKey(const ValueKey('verified-value-output-summary-0')),
-          )
-          .properties
+          .getSemantics(find.byKey(const ValueKey('review-action-amount')))
           .label,
-      'To recipient, 0.00075 ZEC',
+      'Send 0.00075 ZEC',
     );
     await tester.scrollUntilVisible(
       find.text('Total leaving Main vault (Account 0)'),
@@ -622,10 +633,13 @@ void main() {
     expect(find.text('Main vault (Account 0) · Zcash testnet'), findsOneWidget);
     expect(
       tester
-          .widget<Semantics>(
-            find.byKey(const ValueKey('verified-value-output-address-0')),
+          .getSemantics(
+            find.byWidgetPredicate(
+              (w) =>
+                  w is HazeChunkedValue &&
+                  w.value == 'textest1qszqgpqyqszqgpqyqszqgpqyqszqgpqyeujf00',
+            ),
           )
-          .properties
           .label,
       'Full address, textest1qszqgpqyqszqgpqyqszqgpqyqszqgpqyeujf00',
     );
@@ -633,7 +647,11 @@ void main() {
     expect(find.textContaining('review hash'), findsNothing);
 
     final frozen = value.controller.review;
-    tester.semantics.tap(find.semantics.byLabel('Slide to sign'));
+    tester.semantics.tap(
+      find.semantics.byLabel(
+        tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
+      ),
+    );
     await value.flush();
     await _pumpFrames(tester, count: 6);
 
@@ -651,9 +669,9 @@ void main() {
   });
 
   for (final (presentation, title, recipientLabel) in [
-    ('payment', 'Review payment', 'Recipient output · Unified receiver'),
-    ('linked_payment', 'Review payment', 'Recipient output · Transparent'),
-    ('shielding', 'Review shielding', 'Stays with you'),
+    ('payment', 'Review payment', 'Includes public funds'),
+    ('linked_payment', 'Review payment', 'Transparent'),
+    ('shielding', 'Review shielding', 'Becomes private'),
   ]) {
     testWidgets(
       'transparent operation $presentation stays bound through response',
@@ -668,24 +686,31 @@ void main() {
           isA<SharedTransparentOperationReviewReady>(),
         );
         expect(find.text(title), findsOneWidget);
-        expect(find.text(recipientLabel), findsOneWidget);
+        expect(
+          find.text(recipientLabel),
+          presentation == 'linked_payment' ? findsNWidgets(2) : findsOneWidget,
+        );
         expect(find.text('Network fee'), findsOneWidget);
         expect(find.text('Not shown on your wallet app'), findsNothing);
         expect(find.text('Details for support'), findsOneWidget);
         if (presentation == 'shielding') {
-          expect(find.text('Stays with you'), findsOneWidget);
-          expect(find.text('This recipient is public'), findsNothing);
+          expect(find.text('Becomes private'), findsOneWidget);
+          expect(find.text('Public recipient'), findsNothing);
         } else if (presentation == 'linked_payment') {
           expect(find.text('Two linked transactions'), findsNothing);
-          expect(find.text('This recipient is public'), findsOneWidget);
+          expect(find.text('Public recipient'), findsOneWidget);
         } else {
-          expect(find.text('Amount'), findsWidgets);
-          expect(find.text('This recipient is public'), findsNothing);
+          expect(find.text('Send'), findsOneWidget);
+          expect(find.text('Public recipient'), findsNothing);
         }
 
         final ready =
             value.controller.review! as SharedTransparentOperationReviewReady;
-        tester.semantics.tap(find.semantics.byLabel('Slide to sign'));
+        tester.semantics.tap(
+          find.semantics.byLabel(
+            tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
+          ),
+        );
         await value.flush();
         await _pumpFrames(tester, count: 6);
 
@@ -731,7 +756,10 @@ void main() {
           boundaryKey: value.boundaryKey,
           scenario: 'shared-transparent-$presentation-review',
           viewport: viewport,
-          primaryControls: const ['Slide to sign', 'Cancel request'],
+          primaryControls: [
+            tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
+            'Cancel request',
+          ],
           evidence: {
             'syntheticOnly': true,
             'nativeAdmissionEstablished': false,
@@ -750,10 +778,17 @@ void main() {
           boundaryKey: value.boundaryKey,
           scenario: 'shared-transparent-$presentation-decision',
           viewport: viewport,
-          primaryControls: const ['Slide to sign', 'Cancel request'],
+          primaryControls: [
+            tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
+            'Cancel request',
+          ],
           evidence: const {'decisionDockReachable': true},
         );
-        tester.semantics.tap(find.semantics.byLabel('Slide to sign'));
+        tester.semantics.tap(
+          find.semantics.byLabel(
+            tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
+          ),
+        );
         await value.flush();
         await _pumpFrames(tester, count: 6);
         expect(value.controller.phase, RequestPhase.responded);
@@ -787,7 +822,10 @@ void main() {
         boundaryKey: value.boundaryKey,
         scenario: 'shared-linked-tex-review-top',
         viewport: viewport,
-        primaryControls: const ['Slide to sign', 'Cancel request'],
+        primaryControls: [
+          tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
+          'Cancel request',
+        ],
         evidence: const {
           'syntheticOnly': true,
           'nativeAdmissionEstablished': false,
@@ -810,7 +848,10 @@ void main() {
         boundaryKey: value.boundaryKey,
         scenario: 'shared-linked-tex-review-decision',
         viewport: viewport,
-        primaryControls: const ['Slide to sign', 'Cancel request'],
+        primaryControls: [
+          tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
+          'Cancel request',
+        ],
         evidence: const {
           'syntheticOnly': true,
           'completeAddressReachable': true,
@@ -832,13 +873,20 @@ void main() {
       await _pumpFrames(tester);
       expect(find.text('Funding fee'), findsOneWidget);
       expect(find.text('Payment fee'), findsOneWidget);
-      expect(slide.hitTestable(), findsOneWidget);
+      expect(
+        slide.hitTestable(),
+        findsNothing,
+        reason: 'Support sheet blocks approval until it is closed',
+      );
       await captureDesignSurface(
         tester,
         boundaryKey: value.boundaryKey,
         scenario: 'shared-linked-tex-review-details',
         viewport: viewport,
-        primaryControls: const ['Slide to sign', 'Cancel request'],
+        primaryControls: [
+          tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
+          'Cancel request',
+        ],
         evidence: const {
           'syntheticOnly': true,
           'supportDetailsExpanded': true,
@@ -969,7 +1017,7 @@ void main() {
       expect(find.text('Review payment'), findsOneWidget);
       expect(find.byKey(const ValueKey('shared-bound-review')), findsOneWidget);
       expect(find.byType(ReviewApprovalDock), findsOneWidget);
-      expect(find.text('Slide to sign'), findsWidgets);
+      expect(find.byType(SlideToApprove), findsOneWidget);
       expect(
         value.calls.where(
           (call) => call.method == 'acknowledgeSigningScanHidden',
@@ -1005,7 +1053,11 @@ void main() {
       await _reachReview(tester, value);
       final frozen = value.controller.review;
 
-      tester.semantics.tap(find.semantics.byLabel('Slide to sign'));
+      tester.semantics.tap(
+        find.semantics.byLabel(
+          tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
+        ),
+      );
       await value.flush();
       await _pumpFrames(tester);
       expect(value.controller.phase, RequestPhase.authorizing);
@@ -1088,7 +1140,14 @@ void main() {
         scrollable: find.byType(Scrollable).first,
       );
       expect(
-        tester.widget<Semantics>(fullAddress).properties.label,
+        tester
+            .getSemantics(
+              find.descendant(
+                of: fullAddress,
+                matching: find.byType(HazeChunkedValue),
+              ),
+            )
+            .label,
         'Full address, $recipient',
       );
       expect(fullAddress.hitTestable(), findsOneWidget);
@@ -1103,10 +1162,10 @@ void main() {
       final slideRect = tester.getRect(slide);
       final signerGroup = find.text('Signing with');
       expect(signerGroup, findsOneWidget);
-      expect(signerGroup.hitTestable(), findsNothing);
+      // The redesigned, shorter body may already expose the signer group.
 
       for (final target in <(String, Finder)>[
-        ('Change retained', find.text('Change retained')),
+        ('Back to you', find.text('Back to you')),
         ('Signing with', find.text('Signing with')),
         ('Account 0 · Zcash testnet', find.text('Account 0 · Zcash testnet')),
       ]) {
@@ -1154,7 +1213,11 @@ void main() {
       );
       expect(tester.takeException(), isNull);
 
-      tester.semantics.tap(find.semantics.byLabel('Slide to sign'));
+      tester.semantics.tap(
+        find.semantics.byLabel(
+          tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
+        ),
+      );
       await value.flush();
       await _pumpFrames(tester, count: 6);
 

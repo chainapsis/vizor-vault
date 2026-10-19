@@ -13,16 +13,42 @@ const _id = 'abababababababababababababababababababababababababababababababab';
 // Exact second-round review emitted by the native C ABI transparent continuation
 // host test. The UTF-8 fixture is 3,122 bytes and has SHA-256
 // 7fa96f2e54d74899483bb9ca95ae97931eb8208672b95051cd3f09cac7f88779.
-final String _ownedTransparentReviewSource =
-    File(
-      'test/fixtures/signing_round_owned_transparent_review.json',
-    ).readAsStringSync();
+final String _ownedTransparentReviewSource = File(
+  'test/fixtures/signing_round_owned_transparent_review.json',
+).readAsStringSync();
 
 Map<String, dynamic> _ownedTransparentReview() =>
     jsonDecode(_ownedTransparentReviewSource) as Map<String, dynamic>;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test(
+    'retains already validated intermediate facts immutably for review details',
+    () {
+      final service = RecordingSharedSpendService(canonicalRound: true);
+      final source = service.roundReview(_id);
+      final content = Map<String, dynamic>.from(source['content'] as Map);
+      content['verified_intermediates'] = [
+        {
+          'parent_ordinal': 0,
+          'pool': 'ironwood',
+          'action_index': 2,
+          'value_zat': 990000,
+        },
+      ];
+      source['content'] = content;
+      final review = NativeSigningRoundReview.fromNative(
+        source,
+        expectedBinding: sharedSpendFixtureHandle,
+      );
+      expect(review.intermediates.single.parentOrdinal, 0);
+      expect(review.intermediates.single.pool, SpendPool.ironwood);
+      expect(review.intermediates.single.actionIndex, 2);
+      expect(review.intermediates.single.valueZat, 990000);
+      expect(() => review.intermediates.clear(), throwsUnsupportedError);
+    },
+  );
 
   test(
     'decodes the strict canonical round review and aggregate facts',
@@ -162,19 +188,20 @@ void main() {
     expect(review.voting?.members, hasLength(2));
 
     final content = Map<String, dynamic>.from(source['content'] as Map);
-    final independentlyQuantizedMembers =
-        (content['members'] as List).map((value) {
-          final envelope = Map<String, dynamic>.from(value as Map);
-          return {
-            ...envelope,
-            'review': {
-              ...Map<String, dynamic>.from(envelope['review'] as Map),
-              'raw_amount_zat': 24000000,
-              'delegated_amount_zat': 12500000,
-              'ballot_count': 1,
-            },
-          };
-        }).toList();
+    final independentlyQuantizedMembers = (content['members'] as List).map((
+      value,
+    ) {
+      final envelope = Map<String, dynamic>.from(value as Map);
+      return {
+        ...envelope,
+        'review': {
+          ...Map<String, dynamic>.from(envelope['review'] as Map),
+          'raw_amount_zat': 24000000,
+          'delegated_amount_zat': 12500000,
+          'ballot_count': 1,
+        },
+      };
+    }).toList();
     final independentlyQuantized = NativeSigningRoundReview.fromNative({
       ...source,
       'content': {
@@ -209,10 +236,9 @@ void main() {
       }, expectedBinding: sharedSpendFixtureHandle),
       throwsFormatException,
     );
-    final members =
-        (content['members'] as List)
-            .map((value) => Map<String, dynamic>.from(value as Map))
-            .toList();
+    final members = (content['members'] as List)
+        .map((value) => Map<String, dynamic>.from(value as Map))
+        .toList();
     final secondReview = Map<String, dynamic>.from(members[1]['review'] as Map)
       ..['hotkey_receiver'] = '46' * 43;
     members[1] = {...members[1], 'review': secondReview};
@@ -224,10 +250,9 @@ void main() {
       throwsFormatException,
     );
 
-    final branchMembers =
-        (content['members'] as List)
-            .map((value) => Map<String, dynamic>.from(value as Map))
-            .toList();
+    final branchMembers = (content['members'] as List)
+        .map((value) => Map<String, dynamic>.from(value as Map))
+        .toList();
     final secondBranchReview = Map<String, dynamic>.from(
       branchMembers[1]['review'] as Map,
     )..['consensus_branch_id'] = 0xc8e71056;
@@ -376,17 +401,16 @@ void main() {
     }
 
     Map<String, dynamic> withAddress(String address) {
-      final members =
-          (content['members'] as List).map((value) {
-            final envelope = Map<String, dynamic>.from(value as Map);
-            return {
-              ...envelope,
-              'review': {
-                ...Map<String, dynamic>.from(envelope['review'] as Map),
-                'hotkey_address': address,
-              },
-            };
-          }).toList();
+      final members = (content['members'] as List).map((value) {
+        final envelope = Map<String, dynamic>.from(value as Map);
+        return {
+          ...envelope,
+          'review': {
+            ...Map<String, dynamic>.from(envelope['review'] as Map),
+            'hotkey_address': address,
+          },
+        };
+      }).toList();
       return {
         ...source,
         'content': {...content, 'hotkey_address': address, 'members': members},

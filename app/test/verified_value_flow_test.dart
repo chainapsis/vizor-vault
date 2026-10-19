@@ -2,199 +2,201 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:seal/ui/app_theme.dart';
 import 'package:seal/ui/haze_components.dart';
+import 'package:seal/ui/review_route.dart';
 import 'package:seal/ui/verified_value_flow.dart';
 
 void main() {
-  const recipientAddress =
+  const address =
       'utest1recipientaddresswithenoughcharactersforseveralfourcharactergroups';
-  const ownedExternalAddress =
-      'tmOwnerControlledAddressThatMustRemainARecipientOutput123456789';
-  const retainedAddress =
-      'utest1verifiedchangeaddresswithenoughcharactersforseveralgroups';
-  final rawMemo = '00a1${List.filled(254, 'ef').join()}';
-
-  VerifiedValueFlowFacts facts({bool retainedAddressKnown = true}) =>
-      VerifiedValueFlowFacts(
-        source: const VerifiedValueSource(
-          accountLabel: 'Account 7',
-          selectedInputZat: 345678901,
-          poolLabel: 'Orchard',
-        ),
-        outputs: [
+  VerifiedValueFlowFacts facts({
+    String? pool = 'Ironwood',
+    String? source = 'Ironwood',
+    String action = 'Send',
+    bool crossPool = false,
+    List<VerifiedValueOutput>? outputs,
+  }) => VerifiedValueFlowFacts(
+    source: VerifiedValueSource(
+      accountLabel: 'Main',
+      selectedInputZat: 1000000,
+      poolLabel: source,
+    ),
+    outputs:
+        outputs ??
+        [
           VerifiedValueOutput(
             ownership: VerifiedOutputOwnership.recipient,
-            amountZat: 100000000,
-            poolLabel: 'Orchard',
-            address: recipientAddress,
-            memo: VerifiedMemoFacts(
+            amountZat: 200000,
+            poolLabel: pool,
+            address: address,
+            memo: const VerifiedMemoFacts(
               displayText: 'For the field guide',
-              rawHex: rawMemo,
+              rawHex: '00a1',
             ),
           ),
           const VerifiedValueOutput(
-            ownership: VerifiedOutputOwnership.recipient,
-            amountZat: 200000000,
-            poolLabel: 'Transparent',
-            address: ownedExternalAddress,
-          ),
-          VerifiedValueOutput(
             ownership: VerifiedOutputOwnership.retained,
-            amountZat: 45668901,
+            amountZat: 790000,
             poolLabel: 'Ironwood',
-            address: retainedAddressKnown ? retainedAddress : null,
+            address: 'utest1change',
           ),
         ],
-        networkFeeZat: 10000,
-      );
-
-  test('copies the supplied output list into immutable presentation facts', () {
+    networkFeeZat: 10000,
+    externalDebitZat: 210000,
+    action: action,
+    crossPoolAmountsPublic: crossPool,
+  );
+  test('facts snapshot supplied outputs without mutating authorization', () {
     final outputs = <VerifiedValueOutput>[];
-    final value = VerifiedValueFlowFacts(
-      source: const VerifiedValueSource(
-        accountLabel: 'Main',
-        selectedInputZat: 1,
-        poolLabel: 'Orchard',
-      ),
-      outputs: outputs,
-      networkFeeZat: 0,
-    );
+    final snapshot = facts(outputs: outputs);
     outputs.add(
       const VerifiedValueOutput(
         ownership: VerifiedOutputOwnership.recipient,
         amountZat: 1,
-        poolLabel: 'Orchard',
+        poolLabel: 'Ironwood',
       ),
     );
-
-    expect(value.outputs, isEmpty);
-    expect(
-      () => value.outputs.add(
-        const VerifiedValueOutput(
-          ownership: VerifiedOutputOwnership.retained,
-          amountZat: 1,
-          poolLabel: 'Orchard',
-        ),
-      ),
-      throwsUnsupportedError,
-    );
+    expect(snapshot.outputs, isEmpty);
+    expect(() => snapshot.outputs.clear(), throwsUnsupportedError);
   });
-
   testWidgets(
-    'shows supplied sources, recipients, retained outputs and one fee',
+    'exact recipient amount, route, fee, change and debit appear in order',
     (tester) async {
-      await _pump(tester, facts());
-
-      expect(find.text('From Account 7'), findsOneWidget);
-      expect(find.text('Selected input'), findsOneWidget);
-      expect(find.text('Input pool · Orchard'), findsOneWidget);
-      expect(find.text('Recipient 1 of 2'), findsOneWidget);
-      expect(find.text('Recipient 2 of 2'), findsOneWidget);
-      expect(find.text('Change retained'), findsOneWidget);
-      expect(find.text('Recipient output · Orchard'), findsOneWidget);
-      expect(find.text('Recipient output · Transparent'), findsOneWidget);
-      expect(find.text('Change output · Ironwood'), findsOneWidget);
+      await pump(tester, facts());
+      expect(
+        tester
+            .getSemantics(find.byKey(const ValueKey('review-action-amount')))
+            .label,
+        'Send 0.002 ZEC',
+      );
+      expect(find.text('Private payment'), findsOneWidget);
       expect(find.text('Network fee'), findsOneWidget);
-      expect(find.text('Total debit'), findsNothing);
-
-      expect(find.text(_chunked(recipientAddress)), findsOneWidget);
-      expect(find.text(_chunked(ownedExternalAddress)), findsOneWidget);
-      expect(find.text(_chunked(retainedAddress)), findsOneWidget);
+      expect(find.text('Back to you'), findsOneWidget);
+      expect(find.text('Total leaving Main'), findsOneWidget);
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is HazeChunkedValue && w.value == address,
+        ),
+        findsOneWidget,
+      );
       expect(find.text('For the field guide'), findsOneWidget);
-      expect(find.text(rawMemo), findsNothing);
-      await tester.tap(
-        find.byKey(const ValueKey('verified-value-output-memo-bytes-0')),
-      );
+      expect(find.text('Raw memo bytes'), findsNothing);
+      await tester.ensureVisible(find.text('Details for support'));
+      await tester.tap(find.text('Details for support'));
       await tester.pumpAndSettle();
-      expect(find.text(_chunked(rawMemo)), findsOneWidget);
-
+      expect(find.text('Raw memo bytes'), findsOneWidget);
+      expect(find.bySemanticsLabel('Recipient 1, 0.002 ZEC'), findsOneWidget);
       expect(
-        _semantics(tester, const ValueKey('verified-value-source')),
-        'From Account 7, selected input 3.45678901 ZEC, input pool Orchard',
+        find.descendant(
+          of: find.byType(BottomSheet),
+          matching: find.bySemanticsLabel('Back to you, 0.0079 ZEC'),
+        ),
+        findsOneWidget,
       );
       expect(
-        _semantics(tester, const ValueKey('verified-value-output-summary-1')),
-        'Recipient 2 of 2, 2 ZEC',
+        find.descendant(
+          of: find.byType(BottomSheet),
+          matching: find.bySemanticsLabel('Recipient pool, Ironwood'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.bySemanticsLabel('Change pool, Ironwood'), findsOneWidget);
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is HazeChunkedValue && w.value == '00a1',
+        ),
+        findsOneWidget,
       );
       expect(
-        _semantics(tester, const ValueKey('verified-value-output-pool-1')),
-        'Recipient output, Transparent',
+        find.byWidgetPredicate(
+          (w) => w is HazeChunkedValue && w.value == 'utest1change',
+        ),
+        findsOneWidget,
       );
-      expect(
-        _semantics(tester, const ValueKey('verified-value-output-address-1')),
-        'Full address, $ownedExternalAddress',
-      );
-      expect(
-        _semantics(tester, const ValueKey('verified-value-network-fee')),
-        'Network fee, 0.0001 ZEC',
-      );
+      expect(tester.takeException(), isNull);
     },
   );
-
-  testWidgets('does not invent an address missing from a verified projection', (
+  for (final (pool, source, cross, title) in [
+    ('Transparent', 'Ironwood', false, 'Public recipient'),
+    ('Ironwood', 'Transparent', false, 'Includes public funds'),
+    ('Ironwood', 'Orchard', true, 'Shielded recipient'),
+    (null, null, false, 'Checked payment'),
+  ]) {
+    testWidgets('privacy reflects only verified $pool from $source', (
+      tester,
+    ) async {
+      await pump(tester, facts(pool: pool, source: source, crossPool: cross));
+      expect(find.text(title), findsOneWidget);
+      expect(find.text('Private payment'), findsNothing);
+      if (cross) {
+        expect(
+          find.textContaining('Cross-pool amounts are public.'),
+          findsOneWidget,
+        );
+      }
+    });
+  }
+  testWidgets(
+    'missing pool and address remain absent; no fabricated route tag',
+    (tester) async {
+      await pump(tester, facts(source: null, pool: null));
+      final route = tester.widget<ReviewRoute>(find.byType(ReviewRoute));
+      expect(route.sourcePool, isNull);
+      expect(route.destinations.single.pool, isNull);
+      expect(find.text('Unified receiver'), findsNothing);
+    },
+  );
+  testWidgets('zero and multiple retained outputs remain distinct', (
     tester,
   ) async {
-    await _pump(tester, facts(retainedAddressKnown: false));
-
-    expect(
-      find.byKey(const ValueKey('verified-value-output-address-2')),
-      findsNothing,
-    );
-    expect(find.text('Change output · Ironwood'), findsOneWidget);
-    expect(find.text(_chunked(retainedAddress)), findsNothing);
-  });
-
-  testWidgets('supports zero or multiple retained outputs without inference', (
-    tester,
-  ) async {
-    final source = const VerifiedValueSource(
-      accountLabel: 'Main',
-      selectedInputZat: 300010000,
-      poolLabel: 'Orchard',
-    );
-    const recipient = VerifiedValueOutput(
-      ownership: VerifiedOutputOwnership.recipient,
-      amountZat: 300000000,
-      poolLabel: 'Transparent',
-      address: recipientAddress,
-    );
-
-    await _pump(
+    await pump(
       tester,
-      VerifiedValueFlowFacts(
-        source: source,
-        outputs: const [recipient],
-        networkFeeZat: 10000,
-      ),
-    );
-    expect(find.text('Change retained'), findsNothing);
-    expect(find.text('No change returned'), findsOneWidget);
-
-    await _pump(
-      tester,
-      VerifiedValueFlowFacts(
-        source: source,
+      facts(
         outputs: const [
-          recipient,
           VerifiedValueOutput(
-            ownership: VerifiedOutputOwnership.retained,
-            amountZat: 8000,
-            poolLabel: 'Orchard',
-          ),
-          VerifiedValueOutput(
-            ownership: VerifiedOutputOwnership.retained,
-            amountZat: 2000,
+            ownership: VerifiedOutputOwnership.recipient,
+            amountZat: 990000,
             poolLabel: 'Ironwood',
+            address: address,
           ),
         ],
-        networkFeeZat: 0,
       ),
     );
-    expect(find.text('Change retained 1 of 2'), findsOneWidget);
-    expect(find.text('Change retained 2 of 2'), findsOneWidget);
+    expect(find.text('No change returned'), findsOneWidget);
+    await pump(
+      tester,
+      facts(
+        outputs: const [
+          VerifiedValueOutput(
+            ownership: VerifiedOutputOwnership.recipient,
+            amountZat: 200000,
+            poolLabel: 'Ironwood',
+            address: address,
+          ),
+          VerifiedValueOutput(
+            ownership: VerifiedOutputOwnership.retained,
+            amountZat: 390000,
+            poolLabel: 'Ironwood',
+          ),
+          VerifiedValueOutput(
+            ownership: VerifiedOutputOwnership.retained,
+            amountZat: 400000,
+            poolLabel: 'Orchard',
+          ),
+        ],
+      ),
+    );
+    expect(find.text('Back to you 1 of 2'), findsOneWidget);
+    expect(find.text('Back to you 2 of 2'), findsOneWidget);
   });
-
-  for (final brightness in [Brightness.light, Brightness.dark]) {
-    testWidgets('reflows every fact at 320 pixels and 200% in $brightness', (
+  testWidgets('bar is omitted when the supplied amounts do not reconcile', (
+    tester,
+  ) async {
+    await pump(tester, facts(outputs: const []));
+    expect(find.byType(TweenAnimationBuilder<double>), findsNothing);
+    expect(find.text('Network fee'), findsOneWidget);
+  });
+  for (final brightness in Brightness.values) {
+    testWidgets('320 at 200% keeps complete values in $brightness', (
       tester,
     ) async {
       tester.view.physicalSize = const Size(320, 740);
@@ -203,33 +205,20 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-
-      await _pump(tester, facts(), brightness: brightness);
-
+      await pump(tester, facts(), brightness: brightness);
+      await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
-      final flow = tester.getRect(
-        find.byKey(const ValueKey('verified-value-flow')),
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is HazeChunkedValue && w.value == address,
+        ),
+        findsOneWidget,
       );
-      expect(flow.left, greaterThanOrEqualTo(0));
-      expect(flow.right, lessThanOrEqualTo(320));
-      for (var index = 0; index < 3; index++) {
-        expect(
-          find.byKey(ValueKey('verified-value-output-summary-$index')),
-          findsOneWidget,
-        );
-        expect(
-          find.byKey(ValueKey('verified-value-output-pool-$index')),
-          findsOneWidget,
-        );
-      }
-      expect(find.text(_chunked(recipientAddress)), findsOneWidget);
-      expect(find.text(_chunked(ownedExternalAddress)), findsOneWidget);
-      expect(find.text(_chunked(retainedAddress)), findsOneWidget);
     });
   }
 }
 
-Future<void> _pump(
+Future<void> pump(
   WidgetTester tester,
   VerifiedValueFlowFacts facts, {
   Brightness brightness = Brightness.light,
@@ -246,8 +235,3 @@ Future<void> _pump(
     ),
   ),
 );
-
-String _semantics(WidgetTester tester, ValueKey<String> key) =>
-    tester.getSemantics(find.byKey(key)).label;
-
-String _chunked(String value) => HazeChunkedValue.groups(value).join(' ');

@@ -6,78 +6,133 @@ import '../data/spend_review.dart';
 import 'design_tokens.dart';
 import 'haze_components.dart';
 import 'verified_value_flow.dart';
+import 'review_route.dart';
+import 'task_components.dart';
 
 class SigningRoundReviewBody extends StatelessWidget {
   const SigningRoundReviewBody({
     super.key,
     required this.review,
     this.accountName = AccountDisplayName.defaultAccount0,
-    this.showAggregate = true,
   });
-
   final NativeSigningRoundReview review;
   final AccountDisplayName accountName;
-  final bool showAggregate;
-
   @override
   Widget build(BuildContext context) {
     if (review.voting case final voting?) {
       return _VotingRoundReviewBody(review: voting, accountName: accountName);
     }
     if (review.members.length == 1) {
-      return SpendReviewBody(
-        review: review.members.single.review.review,
-        accountName: accountName,
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SpendReviewBody(
+            review: review.members.single.review.review,
+            accountName: accountName,
+          ),
+          if (review.intermediates.isNotEmpty)
+            _RoundDependencies(review: review),
+        ],
       );
     }
+    final payments = [
+      for (final member in review.members) ...member.review.review.payments,
+    ];
+    final publicRecipient = payments.any(
+      (output) => output.pool == SpendPool.transparent,
+    );
+    final publicFunds = review.members.any(
+      (m) =>
+          m.review.review.transparentInputs.isNotEmpty ||
+          m.review.review.internalOutputs.any(
+            (o) => o.pool == SpendPool.transparent,
+          ),
+    );
+    final crossPool = review.members.any(
+      (m) =>
+          m.review.review.poolBalances.where((p) => p.netZat != 0).length > 1,
+    );
+    // Dependent members can spend each other's outputs. Do not sum their inputs.
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (showAggregate) ...[
-          HazeSurface(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                HazeFactRow(
-                  label: 'Total leaving ${accountName.signingLabel}',
-                  valueChild: HazeAmountText(review.totalLeavingZat),
-                ),
-                HazeFactRow(
-                  label: 'External outgoing',
-                  valueChild: HazeAmountText(review.externalOutgoingZat),
-                ),
-                HazeFactRow(
-                  label: 'Network fees',
-                  valueChild: HazeAmountText(review.feeZat),
-                ),
-              ],
-            ),
+        for (final (index, member) in review.members.indexed) ...[
+          ReviewStepChips(count: review.members.length, ordinal: index),
+          const SizedBox(height: 8),
+          SpendReviewBody(
+            review: member.review.review,
+            accountName: accountName,
+            showResult: false,
+            showFee: false,
+            showDebit: false,
           ),
           const SizedBox(height: HazeSpacing.lg),
         ],
-        for (final member in review.members) ...[
-          _SigningRoundMemberIntent(
-            ordinal: member.globalOrdinal,
-            review: member.review.review,
-            accountName: accountName,
-          ),
-          ExpansionTile(
-            key: ValueKey('signing-round-member-${member.globalOrdinal}'),
-            tilePadding: EdgeInsets.zero,
-            title: Text('Transaction ${member.globalOrdinal + 1} details'),
-            children: [
-              SpendReviewBody(
-                review: member.review.review,
-                accountName: accountName,
-                showValueFlow: false,
-              ),
-            ],
-          ),
-          const SizedBox(height: HazeSpacing.md),
-        ],
+        if (review.intermediates.isNotEmpty) _RoundDependencies(review: review),
+        HazeFactRow(
+          label: 'Network fee',
+          valueChild: HazeAmountText(review.feeZat),
+        ),
+        HazeFactRow(
+          label: 'Total leaving ${accountName.signingLabel}',
+          valueChild: HazeAmountText(review.totalLeavingZat),
+        ),
+        HazeFactRow(
+          label: 'To recipients',
+          valueChild: HazeAmountText(review.externalOutgoingZat),
+        ),
+        const SizedBox(height: HazeSpacing.md),
+        ReviewResultBox(
+          title: publicRecipient
+              ? 'Includes a public recipient'
+              : publicFunds
+              ? 'Includes public funds'
+              : payments.isEmpty
+              ? 'Stays in your wallet'
+              : crossPool
+              ? 'Shielded recipients'
+              : 'Private payments',
+          message: publicRecipient
+              ? 'Public amounts and addresses will be visible on the blockchain.'
+              : publicFunds
+              ? 'Transparent addresses and their amounts are public on the blockchain.'
+              : payments.isEmpty
+              ? 'Nothing is sent outside this account. The network fee leaves your wallet.'
+              : crossPool
+              ? 'The recipients are shielded. Cross-pool amounts are public.'
+              : 'Amount, sender and recipients stay shielded.',
+          caution: publicRecipient || publicFunds,
+        ),
       ],
     );
   }
+}
+
+class _RoundDependencies extends StatelessWidget {
+  const _RoundDependencies({required this.review});
+  final NativeSigningRoundReview review;
+  @override
+  Widget build(BuildContext context) => HazeDetailsRow(
+    label: 'Linked transaction details',
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Text(
+          'These verified outputs are used by another transaction in this operation.',
+        ),
+        for (final item in review.intermediates) ...[
+          HazeFactRow(
+            label: 'From transaction ${item.parentOrdinal + 1}',
+            value: _poolLabel(item.pool),
+          ),
+          HazeFactRow(
+            label: 'Output ${item.actionIndex + 1}',
+            valueChild: HazeAmountText(item.valueZat),
+          ),
+        ],
+      ],
+    ),
+  );
 }
 
 class _VotingRoundReviewBody extends StatelessWidget {
@@ -85,149 +140,65 @@ class _VotingRoundReviewBody extends StatelessWidget {
     required this.review,
     required this.accountName,
   });
-
   final NativeVotingRoundContent review;
   final AccountDisplayName accountName;
-
   @override
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      HazeSurface(
+      ReviewActionAmount(
+        action: 'Delegate',
+        amountZat: review.delegatedAmountZat,
+      ),
+      const SizedBox(height: HazeSpacing.lg),
+      ReviewRoute(
+        source: accountName.signingLabel,
+        destinations: const [ReviewRouteNode(label: 'Voting authority')],
+        voting: true,
+      ),
+      const SizedBox(height: HazeSpacing.md),
+      const ReviewResultBox(
+        title: 'No funds are sent',
+        message: 'Your ZEC stays in this account. Only voting power is delegated for this round.',
+      ),
+      const SizedBox(height: HazeSpacing.md),
+      HazeFactRow(
+        label: 'Signing with',
+        value:
+            '${accountName.signingLabel} · ${_networkLabel(review.members.first.network)}',
+      ),
+      HazeFactRow(label: 'Round', value: review.roundName),
+      const Text('From your wallet app'),
+      const SizedBox(height: HazeSpacing.sm),
+      const Text('Delegation recipient'),
+      HazeChunkedValue(
+        review.hotkeyAddress,
+        semanticsLabel: 'Delegation recipient, ${review.hotkeyAddress}',
+      ),
+      HazeDetailsRow(
+        label: 'Details for support',
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             HazeFactRow(
-              label: 'Delegated voting power',
-              valueChild: HazeAmountText(review.delegatedAmountZat),
+              label: 'Amount before rounding',
+              valueChild: HazeAmountText(review.rawAmountZat),
             ),
-            HazeFactRow(label: 'Round', value: review.roundName),
-            const Text('From your wallet app'),
-            const SizedBox(height: HazeSpacing.sm),
-            const Text('No funds are sent'),
-            const SizedBox(height: HazeSpacing.sm),
             HazeFactRow(
-              label: 'Signing account',
-              value: accountName.signingLabel,
+              label: 'Snapshot height',
+              value: review.snapshotHeight.toString(),
             ),
+            const Text('Snapshot and round name are from your wallet app.'),
+            if (review.members.length > 1)
+              for (final (index, member) in review.members.indexed)
+                HazeFactRow(
+                  label: 'Part ${index + 1} of ${review.members.length}',
+                  valueChild: HazeAmountText(member.delegatedAmountZat),
+                ),
           ],
         ),
-      ),
-      const SizedBox(height: HazeSpacing.md),
-      ExpansionTile(
-        key: const ValueKey('voting-round-details'),
-        tilePadding: EdgeInsets.zero,
-        title: const Text('Voting details'),
-        children: [
-          HazeFactRow(
-            label: 'Amount before rounding',
-            valueChild: HazeAmountText(review.rawAmountZat),
-          ),
-          HazeFactRow(
-            label: 'Snapshot height',
-            value: review.snapshotHeight.toString(),
-          ),
-          const Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: Text('Snapshot and round name are from your wallet app.'),
-          ),
-          const SizedBox(height: HazeSpacing.md),
-          Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: Text(
-              'Delegation recipient',
-              style: Theme.of(context).textTheme.labelMedium,
-            ),
-          ),
-          const SizedBox(height: HazeSpacing.xxs),
-          HazeChunkedValue(
-            review.hotkeyAddress,
-            semanticsLabel: 'Delegation recipient, ${review.hotkeyAddress}',
-          ),
-          if (review.members.length > 1) ...[
-            const SizedBox(height: HazeSpacing.md),
-            for (final (index, member) in review.members.indexed)
-              HazeFactRow(
-                label: 'Part ${index + 1} of ${review.members.length}',
-                valueChild: HazeAmountText(member.delegatedAmountZat),
-              ),
-          ],
-        ],
       ),
     ],
-  );
-}
-
-class _SigningRoundMemberIntent extends StatelessWidget {
-  const _SigningRoundMemberIntent({
-    required this.ordinal,
-    required this.review,
-    required this.accountName,
-  });
-
-  final int ordinal;
-  final SpendReview review;
-  final AccountDisplayName accountName;
-
-  @override
-  Widget build(BuildContext context) => HazeSurface(
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Semantics(
-          header: true,
-          child: Text(
-            'Transaction ${ordinal + 1}',
-            style: Theme.of(context).textTheme.titleMedium,
-          ),
-        ),
-        const SizedBox(height: HazeSpacing.md),
-        for (final (index, payment) in review.payments.indexed) ...[
-          HazeFactRow(
-            label: review.payments.length == 1
-                ? 'To recipient'
-                : 'Recipient ${index + 1} of ${review.payments.length}',
-            valueChild: HazeAmountText(payment.amountZat),
-          ),
-          HazeFactRow(
-            label: 'Recipient output',
-            value: _poolLabel(payment.pool),
-          ),
-          if (payment.role == SpendOutputRole.ownedExternalPayment)
-            Text('This address belongs to ${accountName.signingLabel}'),
-          const SizedBox(height: HazeSpacing.sm),
-          Text('Full address', style: Theme.of(context).textTheme.labelMedium),
-          const SizedBox(height: HazeSpacing.xxs),
-          HazeChunkedValue(
-            payment.address,
-            semanticsLabel: 'Full address, ${payment.address}',
-          ),
-          if (payment.memo case final memo?) ...[
-            const SizedBox(height: HazeSpacing.sm),
-            Text('Message', style: Theme.of(context).textTheme.labelMedium),
-            const SizedBox(height: HazeSpacing.xxs),
-            Text(memo.displayText, textDirection: TextDirection.ltr),
-            ExpansionTile(
-              key: ValueKey('signing-round-member-$ordinal-memo-bytes-$index'),
-              tilePadding: EdgeInsets.zero,
-              title: const Text('Inspect memo bytes'),
-              children: [
-                Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: HazeChunkedValue(
-                    memo.hex,
-                    style: HazeType.value,
-                    semanticsLabel: 'Raw memo bytes, ${memo.hex}',
-                  ),
-                ),
-              ],
-            ),
-          ],
-          if (index != review.payments.length - 1)
-            const SizedBox(height: HazeSpacing.lg),
-        ],
-      ],
-    ),
   );
 }
 
@@ -238,11 +209,15 @@ class SpendReviewBody extends StatelessWidget {
     required this.review,
     this.accountName = AccountDisplayName.defaultAccount0,
     this.showValueFlow = true,
+    this.showResult = true,
+    this.showFee = true,
+    this.showDebit = true,
   });
 
   final SpendReview review;
   final AccountDisplayName accountName;
   final bool showValueFlow;
+  final bool showResult, showFee, showDebit;
 
   @override
   Widget build(BuildContext context) {
@@ -275,98 +250,18 @@ class SpendReviewBody extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (review.scope case final DependentSpendScope scope) ...[
-            _Section(
-              title: 'Dependent transaction',
-              children: [
-                Text(
-                  'Stage ${scope.stageIndex + 1} · Part ${scope.partIndex + 1}',
-                ),
-                const Text(
-                  'This response covers this transaction. Your wallet app coordinates the remaining steps.',
-                ),
-              ],
-            ),
+            Text('Stage ${scope.stageIndex + 1} · Part ${scope.partIndex + 1}'),
             const SizedBox(height: HazeSpacing.lg),
           ],
           if (showValueFlow) ...[
             VerifiedValueFlow(
-              facts: VerifiedValueFlowFacts(
-                source: VerifiedValueSource(
-                  accountLabel: accountName.signingLabel,
-                  selectedInputZat: selectedInputZat,
-                  poolLabel: sourcePools.isEmpty ? null : sourcePools,
-                ),
-                outputs: [
-                  for (final payment in review.payments)
-                    VerifiedValueOutput(
-                      ownership: VerifiedOutputOwnership.recipient,
-                      amountZat: payment.amountZat,
-                      poolLabel: _poolLabel(payment.pool),
-                      address: payment.address,
-                      memo: payment.memo == null
-                          ? null
-                          : VerifiedMemoFacts(
-                              displayText: payment.memo!.displayText,
-                              rawHex: payment.memo!.hex,
-                            ),
-                      ownershipNote:
-                          payment.role == SpendOutputRole.ownedExternalPayment
-                          ? 'This address belongs to ${accountName.signingLabel}'
-                          : null,
-                      visibilityNote: payment.pool == SpendPool.transparent
-                          ? 'This output is public on the blockchain.'
-                          : null,
-                    ),
-                  for (final output in review.internalOutputs)
-                    VerifiedValueOutput(
-                      ownership: VerifiedOutputOwnership.retained,
-                      amountZat: output.amountZat,
-                      poolLabel: _poolLabel(output.pool),
-                      address: output.address,
-                      memo: output.memo == null
-                          ? null
-                          : VerifiedMemoFacts(
-                              displayText: output.memo!.displayText,
-                              rawHex: output.memo!.hex,
-                            ),
-                      label: migrationOutput == output
-                          ? 'Migration output'
-                          : null,
-                      ownershipNote: migrationOutput == output
-                          ? 'Stays in ${accountName.signingLabel} · verified by this phone'
-                          : 'Back to ${accountName.signingLabel} · verified by this phone',
-                    ),
-                ],
-                networkFeeZat: review.feeZat,
-              ),
-            ),
-            const SizedBox(height: HazeSpacing.lg),
-          ],
-          HazeSurface(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                HazeFactRow(
-                  label: 'Signing with',
-                  value:
-                      '${accountName.signingLabel} · ${_networkLabel(review.network)}',
-                ),
-                if (showsCrossPoolAmounts) ...[
-                  const SizedBox(height: HazeSpacing.sm),
-                  const Text('Cross-pool amounts are public.'),
-                ],
-              ],
-            ),
-          ),
-          const SizedBox(height: HazeSpacing.lg),
-          ExpansionTile(
-            key: const ValueKey('spend-support-details'),
-            internalAddSemanticForOnTap: true,
-            tilePadding: EdgeInsets.zero,
-            title: const Text('Details for support'),
-            children: [
-              _Section(
+              supportDetails: _Section(
                 children: [
+                  if (!showFee)
+                    _SupportAmount(
+                      label: 'Transaction fee',
+                      amount: review.feeZat,
+                    ),
                   HazeFactRow(
                     label: 'Expires at block',
                     value: '${review.expiryHeight}',
@@ -375,6 +270,12 @@ class SpendReviewBody extends StatelessWidget {
                     'This offline signer cannot check the current chain height or whether inputs remain unspent.',
                   ),
                   if (review.scope case final DependentSpendScope scope) ...[
+                    for (final (index, parent)
+                        in scope.parentEffectHashes.indexed)
+                      _HashFact(
+                        label: 'Parent transaction ${index + 1} effect hash',
+                        value: _hex(parent),
+                      ),
                     HazeFactRow(
                       label: 'Scheduled at block',
                       value: '${scope.scheduledHeight}',
@@ -433,8 +334,76 @@ class SpendReviewBody extends StatelessWidget {
                   ),
                 ],
               ),
-            ],
+              facts: VerifiedValueFlowFacts(
+                source: VerifiedValueSource(
+                  accountLabel: accountName.signingLabel,
+                  selectedInputZat: selectedInputZat,
+                  poolLabel: sourcePools.isEmpty ? null : sourcePools,
+                ),
+                outputs: [
+                  for (final payment in review.payments)
+                    VerifiedValueOutput(
+                      ownership: VerifiedOutputOwnership.recipient,
+                      amountZat: payment.amountZat,
+                      poolLabel: _poolLabel(payment.pool),
+                      address: payment.address,
+                      memo: payment.memo == null
+                          ? null
+                          : VerifiedMemoFacts(
+                              displayText: payment.memo!.displayText,
+                              rawHex: payment.memo!.hex,
+                            ),
+                      ownershipNote:
+                          payment.role == SpendOutputRole.ownedExternalPayment
+                          ? 'This address belongs to ${accountName.signingLabel}'
+                          : null,
+                    ),
+                  for (final output in review.internalOutputs)
+                    VerifiedValueOutput(
+                      ownership: VerifiedOutputOwnership.retained,
+                      amountZat: output.amountZat,
+                      poolLabel: _poolLabel(output.pool),
+                      address: output.address,
+                      memo: output.memo == null
+                          ? null
+                          : VerifiedMemoFacts(
+                              displayText: output.memo!.displayText,
+                              rawHex: output.memo!.hex,
+                            ),
+                      ownershipNote: migrationOutput == output
+                          ? 'Stays in ${accountName.signingLabel} · verified by this phone'
+                          : 'Back to ${accountName.signingLabel} · verified by this phone',
+                    ),
+                ],
+                networkFeeZat: review.feeZat,
+                externalDebitZat: showDebit ? review.externalDebitZat : null,
+                showResult: showResult,
+                showFee: showFee,
+                crossPoolAmountsPublic: showsCrossPoolAmounts,
+                action: migrationOutput != null
+                    ? 'Move'
+                    : review.payments.isNotEmpty
+                    ? 'Send'
+                    : review.transparentInputs.isNotEmpty
+                    ? 'Shield'
+                    : 'Keep',
+              ),
+            ),
+            const SizedBox(height: HazeSpacing.lg),
+          ],
+          HazeSurface(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                HazeFactRow(
+                  label: 'Signing with',
+                  value:
+                      '${accountName.signingLabel} · ${_networkLabel(review.network)}',
+                ),
+              ],
+            ),
           ),
+          const SizedBox(height: HazeSpacing.lg),
         ],
       ),
     );
@@ -500,35 +469,26 @@ class _PoolNet extends StatelessWidget {
 }
 
 class _Section extends StatelessWidget {
-  const _Section({this.title, required this.children});
-  final String? title;
+  const _Section({required this.children});
   final List<Widget> children;
 
   @override
   Widget build(BuildContext context) => HazeSurface(
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (title case final heading?) ...[
-          Semantics(
-            header: true,
-            child: Text(
-              heading,
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-          ),
-          const SizedBox(height: HazeSpacing.md),
-        ],
-        ...children,
-      ],
+      children: [...children],
     ),
   );
 }
 
 String _requiredInputCount(SpendReview review) {
-  final count = review.inputs
-      .where((input) => input.authorization == SpendInputAuthorization.required)
-      .length;
+  final count =
+      review.inputs
+          .where(
+            (input) => input.authorization == SpendInputAuthorization.required,
+          )
+          .length +
+      review.transparentInputs.length;
   return '$count ${count == 1 ? 'input' : 'inputs'}';
 }
 

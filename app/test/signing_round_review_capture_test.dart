@@ -6,6 +6,7 @@ import 'package:seal/ui/app_theme.dart';
 import 'package:seal/ui/request_controller.dart';
 import 'package:seal/ui/shared_request_controller.dart';
 import 'package:seal/ui/shared_request_screen.dart';
+import 'package:seal/ui/slide_to_approve.dart';
 
 import 'support/design_capture.dart';
 import 'support/shared_spend_fixture_service.dart';
@@ -79,7 +80,10 @@ void main() {
             _ => 'signing-round-voting-delegation',
           },
           viewport: viewport,
-          primaryControls: const ['Slide to sign', 'Cancel request'],
+          primaryControls: [
+            tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
+            'Cancel request',
+          ],
           evidence: {
             'renderPath': 'SharedRequestScreen canonical round review',
             'fixture': 'test/fixtures/spend_v2_review.json',
@@ -88,6 +92,33 @@ void main() {
             'nativeAuthenticationExecuted': false,
             'physicalDeviceTested': false,
             'capturePosition': 'initial viewport',
+          },
+        );
+        final target = find.text(
+          scenario == 'voting'
+              ? 'Details for support'
+              : 'Total leaving Account 0',
+        );
+        await tester.scrollUntilVisible(
+          target,
+          280,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+        expect(find.byType(SlideToApprove).hitTestable(), findsOneWidget);
+        await captureDesignSurface(
+          tester,
+          boundaryKey: boundaryKey,
+          scenario: 'signing-round-$scenario-bottom',
+          viewport: viewport,
+          primaryControls: [
+            tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
+            'Cancel request',
+          ],
+          evidence: {
+            'renderPath': 'SharedRequestScreen canonical round review',
+            'capturePosition': 'decision facts',
+            'syntheticOnly': true,
           },
         );
         await tester.pumpWidget(const SizedBox.shrink());

@@ -1104,7 +1104,7 @@ fn parse_member_review_hashes(
     prepared: &PreparedSigningRound,
 ) -> Result<Vec<(u32, ReviewHash)>> {
     ensure!(
-        payload.starts_with(b"SRVW\x01") && payload.len() >= 9,
+        payload.starts_with(b"SRVW\x02") && payload.len() >= 9,
         "member review payload domain"
     );
     let count = u32::from_be_bytes(payload[5..9].try_into()?) as usize;
@@ -1119,6 +1119,11 @@ fn parse_member_review_hashes(
     for schema in schemas {
         let ordinal = u32::from_be_bytes(payload[offset..offset + 4].try_into()?);
         offset += 4;
+        ensure!(
+            payload.get(offset) == Some(&0),
+            "payment member review kind"
+        );
+        offset += 1;
         let len = u32::from_be_bytes(payload[offset..offset + 4].try_into()?) as usize;
         offset += 4;
         let bytes = payload

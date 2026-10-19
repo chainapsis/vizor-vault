@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:seal/data/native_signing_round_review.dart';
@@ -12,6 +15,49 @@ const _id = 'abababababababababababababababababababababababababababababababab';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  testWidgets(
+    'single-member continuation retains prior-round dependency details',
+    (tester) async {
+      final source = jsonDecode(
+        File('test/fixtures/signing_round_owned_transparent_review.json')
+            .readAsStringSync(),
+      ) as Map<String, dynamic>;
+      const paymentKeys = {
+        'fee_zat',
+        'total_leaving_zat',
+        'pools',
+        'verified_intermediates',
+        'members',
+      };
+      final current = {
+        ...source,
+        'schema_version': 2,
+        'purpose': 'payment',
+        'content': {for (final key in paymentKeys) key: source[key]},
+      }..removeWhere((key, value) => paymentKeys.contains(key));
+      final review = NativeSigningRoundReview.fromNative(
+        current,
+        expectedBinding: source['review_binding'] as String,
+      );
+      expect(review.members.length, 1);
+      expect(review.intermediates, isNotEmpty);
+      await tester.pumpWidget(_frame(review));
+      await tester.ensureVisible(find.text('Linked transaction details'));
+      await tester.tap(find.text('Linked transaction details'));
+      await tester.pumpAndSettle();
+      expect(find.text('From transaction 1'), findsOneWidget);
+      expect(
+        find.byWidgetPredicate(
+          (w) =>
+              w is HazeAmountText &&
+              w.amount == review.intermediates.single.valueZat,
+        ),
+        findsWidgets,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('single-member round mirrors the ordinary payment review', (
     tester,
   ) async {
@@ -25,20 +71,27 @@ void main() {
     await tester.pumpWidget(_frame(review));
 
     expect(find.byType(VerifiedValueFlow), findsOneWidget);
-    expect(find.text('Total leaving Account 0'), findsNothing);
+    expect(find.text('Total leaving Account 0'), findsOneWidget);
     expect(find.text('External outgoing'), findsNothing);
     expect(find.text('Network fees'), findsNothing);
     expect(find.textContaining('Transaction 1'), findsNothing);
-    expect(find.text('To recipient'), findsOneWidget);
+    expect(find.text('To recipient'), findsNWidgets(2));
     expect(find.text('Network fee'), findsOneWidget);
     expect(_chunkedValue(member.payments.single.address), findsOneWidget);
     expect(
       tester
           .getSemantics(find.byKey(const ValueKey('verified-value-source')))
           .label,
-      contains('selected input 0.01 ZEC'),
+      contains('spending from 0.01 ZEC'),
     );
     expect(find.text('Details for support'), findsOneWidget);
+    await tester.ensureVisible(find.text('Details for support'));
+    await tester.tap(find.text('Details for support'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('How this is funded'));
+    await tester.tap(find.text('How this is funded'));
+    await tester.pumpAndSettle();
+    expect(find.text('2 inputs'), findsOneWidget);
   });
 
   testWidgets('batch keeps aggregate facts once and recipient intent visible', (
@@ -89,23 +142,22 @@ void main() {
     await tester.pumpWidget(_frame(review));
 
     expect(find.text('Total leaving Account 0'), findsOneWidget);
-    expect(find.text('External outgoing'), findsOneWidget);
-    expect(find.text('Network fees'), findsOneWidget);
-    expect(find.text('Transaction 1'), findsOneWidget);
-    expect(find.text('Transaction 2'), findsOneWidget);
+    expect(find.text('To recipients'), findsOneWidget);
+    expect(find.text('Network fee'), findsOneWidget);
+    expect(find.text('1 of 2'), findsOneWidget);
+    expect(find.text('2 of 2'), findsOneWidget);
     expect(_chunkedValue(recipientAddress), findsNWidgets(2));
-    expect(find.text('Network fee'), findsNothing);
+    expect(find.text('Network fee'), findsOneWidget);
+    expect(find.text('Private payments'), findsOneWidget);
+    expect(find.textContaining('Cross-pool amounts are public.'), findsNothing);
     expect(find.text('Request digest'), findsNothing);
 
-    final details = find.text('Transaction 1 details');
-    await tester.ensureVisible(details);
-    await tester.tap(details);
-    await tester.pumpAndSettle();
-    expect(find.text('Details for support'), findsOneWidget);
-    await tester.tap(find.text('Details for support'));
+    expect(find.text('Details for support'), findsNWidgets(2));
+    await tester.ensureVisible(find.text('Details for support').first);
+    await tester.tap(find.text('Details for support').first);
     await tester.pumpAndSettle();
     expect(find.text('Request digest'), findsOneWidget);
-    expect(_chunkedValue(recipientAddress), findsNWidgets(2));
+    expect(find.text('Transaction fee'), findsOneWidget);
   });
 
   testWidgets(
@@ -119,7 +171,7 @@ void main() {
 
       await tester.pumpWidget(_frame(review));
 
-      expect(find.text('Delegated voting power'), findsOneWidget);
+      expect(find.text('Delegate'), findsOneWidget);
       expect(
         find.byWidgetPredicate(
           (widget) => widget is HazeAmountText && widget.amount == 25000000,
@@ -130,13 +182,14 @@ void main() {
       expect(find.text('Community grants round 9'), findsOneWidget);
       expect(find.text('From your wallet app'), findsOneWidget);
       expect(find.text('No funds are sent'), findsOneWidget);
-      expect(find.text('Signing account'), findsOneWidget);
+
       expect(find.text('Amount before rounding'), findsNothing);
       expect(find.text('Snapshot height'), findsNothing);
-      expect(find.textContaining('utest1'), findsNothing);
-      expect(_chunkedValue(review.voting!.hotkeyAddress), findsNothing);
 
-      await tester.tap(find.text('Voting details'));
+      expect(_chunkedValue(review.voting!.hotkeyAddress), findsOneWidget);
+
+      await tester.ensureVisible(find.text('Details for support'));
+      await tester.tap(find.text('Details for support'));
       await tester.pumpAndSettle();
       expect(find.text('Amount before rounding'), findsOneWidget);
       expect(
@@ -163,7 +216,8 @@ void main() {
     );
 
     await tester.pumpWidget(_frame(review));
-    await tester.tap(find.text('Voting details'));
+    await tester.ensureVisible(find.text('Details for support'));
+    await tester.tap(find.text('Details for support'));
     await tester.pumpAndSettle();
 
     expect(find.textContaining('Part '), findsNothing);
