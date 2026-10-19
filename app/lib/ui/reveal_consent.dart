@@ -1,0 +1,99 @@
+import 'package:flutter/material.dart';
+
+import 'haze_components.dart';
+import 'scroll_affordance.dart';
+import 'slide_to_approve.dart';
+import 'task_components.dart';
+
+/// Shares the deliberate reveal gesture without owning keys or authentication.
+class RevealConsent extends StatefulWidget {
+  const RevealConsent({
+    super.key,
+    required this.title,
+    required this.heading,
+    required this.description,
+    required this.warning,
+    required this.scopeLabels,
+    this.cautionLabels = const {},
+    required this.binding,
+    required this.label,
+    required this.cancelLabel,
+    required this.enabled,
+    required this.onApproved,
+    required this.onCancel,
+    required this.details,
+    this.status,
+    this.supportDetails,
+  });
+
+  final String title, heading, description, warning, binding;
+  final List<String> scopeLabels;
+  final Set<String> cautionLabels;
+  final String label, cancelLabel;
+  final bool enabled;
+  final Future<void> Function() onApproved;
+  final VoidCallback onCancel;
+  final Widget details;
+  final Widget? status, supportDetails;
+
+  @override
+  State<RevealConsent> createState() => _RevealConsentState();
+}
+
+class _RevealConsentState extends State<RevealConsent> {
+  int _attempt = 0;
+
+  Future<void> _approve() async {
+    if (!widget.enabled) return;
+    try {
+      await widget.onApproved();
+    } finally {
+      if (mounted) setState(() => _attempt++);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: hazeAppBar(context, title: Text(widget.title)),
+    body: SafeArea(
+      child: HazePage(
+        child: ScrollAffordance(
+          builder: (scroll) => ListView(
+            controller: scroll,
+            children: [
+              HazeScopeLine(
+                labels: widget.scopeLabels,
+                cautionLabels: widget.cautionLabels,
+              ),
+              const SizedBox(height: 20),
+              Text(
+                widget.heading,
+                style: Theme.of(context).textTheme.headlineMedium,
+              ),
+              const SizedBox(height: 12),
+              Text(widget.description),
+              const SizedBox(height: 20),
+              HazeNotice(tone: HazeNoticeTone.caution, title: widget.warning),
+              const SizedBox(height: 12),
+              HazeDetailsRow(label: 'Details', child: widget.details),
+              if (widget.status case final status?) ...[
+                const SizedBox(height: 12),
+                status,
+              ],
+              ?widget.supportDetails,
+            ],
+          ),
+        ),
+      ),
+    ),
+    bottomNavigationBar: ReviewApprovalDock(
+      binding: '${widget.binding}-$_attempt',
+      label: widget.label,
+      cancelLabel: widget.cancelLabel,
+      tone: ApprovalTone.neutral,
+      enabled: widget.enabled,
+      onCompleted: _approve,
+      onCancel: widget.onCancel,
+    ),
+  );
+}

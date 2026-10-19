@@ -1,0 +1,74 @@
+import 'dart:async';
+import 'dart:ui' show SemanticsAction;
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:seal/ui/reveal_consent.dart';
+
+Widget _host(Future<void> Function() approve) => MaterialApp(
+  home: RevealConsent(
+    title: 'Recovery words',
+    heading: 'View in private',
+    description: 'Read in private.',
+    warning: 'Keep your words secret.',
+    scopeLabels: const ['Account 0', 'Zcash testnet', 'Recovery backup'],
+    binding: 'public-fixture',
+    label: 'Slide to view words',
+    cancelLabel: 'Cancel',
+    enabled: true,
+    onApproved: approve,
+    onCancel: () {},
+    details: const Text('Public fixture guidance.'),
+  ),
+);
+
+void main() {
+  testWidgets('one reveal approval stays consumed until its native return', (
+    tester,
+  ) async {
+    final pending = Completer<void>();
+    var approvals = 0;
+    await tester.pumpWidget(
+      _host(() async {
+        approvals++;
+        if (approvals == 1) await pending.future;
+      }),
+    );
+    final slide = find.semantics.byLabel('Slide to view words');
+    tester.semantics.tap(slide);
+    await tester.pump();
+    // A repeated assistive action must remain inert while already consumed.
+    tester.semantics.performAction(
+      slide,
+      SemanticsAction.tap,
+      checkForAction: false,
+    );
+    await tester.pump();
+    expect(approvals, 1);
+    pending.complete();
+    await tester.pumpAndSettle();
+    tester.semantics.tap(slide);
+    await tester.pumpAndSettle();
+    expect(approvals, 2);
+  });
+
+  testWidgets('a late native return never updates a detached reveal route', (
+    tester,
+  ) async {
+    final pending = Completer<void>();
+    var approvals = 0;
+    await tester.pumpWidget(
+      _host(() {
+        approvals++;
+        return pending.future;
+      }),
+    );
+    tester.semantics.tap(find.semantics.byLabel('Slide to view words'));
+    await tester.pump();
+    await tester.pumpWidget(const SizedBox.shrink());
+    pending.complete();
+    await tester.pumpAndSettle();
+    expect(approvals, 1);
+    expect(tester.takeException(), isNull);
+  });
+}

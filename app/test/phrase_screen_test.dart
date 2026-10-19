@@ -12,6 +12,7 @@ import 'package:seal/ui/app_controller.dart';
 import 'package:seal/ui/app_theme.dart';
 import 'package:seal/ui/phrase_screen.dart';
 import 'package:seal/ui/seal_controller.dart';
+import 'package:seal/ui/slide_to_approve.dart';
 
 import 'support/address_fakes.dart';
 import 'support/custody_fakes.dart';
@@ -32,6 +33,44 @@ void main() {
     await geist.load();
     await icons.load();
   });
+  testWidgets(
+    'foreign-network recovery never claims viewing access or the app network',
+    (tester) async {
+      final signer = SealController(CustodyObservationNative());
+      final phrase = RecordingPhraseService();
+      final app = AppController(
+        signer,
+        passphraseService: PassphraseFake(),
+        phraseService: phrase,
+        vaultService: MemoryVaultService(
+          state: VaultState.networkMismatch,
+          profile: 'android-strongbox',
+          recoveryEligible: true,
+        ),
+      );
+      addTearDown(() {
+        app.dispose();
+        signer.dispose();
+      });
+      await app.refreshInventory();
+      expect(app.hasViewingContext, isFalse);
+      expect(app.canViewRecoveryWords, isTrue);
+      app.openPhraseView();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: PhraseScreen(controller: app),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Different network'), findsOneWidget);
+      expect(find.text('Recovery backup'), findsOneWidget);
+      expect(find.text('Viewing access'), findsNothing);
+      expect(find.text('Zcash testnet'), findsNothing);
+      expect(phrase.launches, isEmpty);
+    },
+  );
+
   for (final width in [390.0, 320.0]) {
     testWidgets(
       'phrase warning holds consent and has no secret widgets at $width',
@@ -102,28 +141,12 @@ void main() {
             image.dispose();
           });
         }
-        await tester.scrollUntilVisible(find.byType(CheckboxListTile), 250);
-        await tester.ensureVisible(find.byType(CheckboxListTile));
-        await tester.pumpAndSettle();
-        expect(find.byType(CheckboxListTile).hitTestable(), findsOneWidget);
-        await tester.tap(find.byType(CheckboxListTile));
-        await tester.pumpAndSettle();
-        expect(app.phraseAcknowledged, isTrue);
-        await tester.scrollUntilVisible(
-          find.text('Authenticate to view words'),
-          250,
-        );
-        await tester.ensureVisible(find.text('Authenticate to view words'));
-        await tester.pumpAndSettle();
-        expect(
-          find.text('Authenticate to view words').hitTestable(),
-          findsOneWidget,
-        );
-        expect(
-          tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
-          isNotNull,
-        );
-        await tester.tap(find.text('Authenticate to view words'));
+        expect(find.byType(CheckboxListTile), findsNothing);
+        expect(find.byTooltip('Close phrase viewing'), findsNothing);
+        final slide = find.byType(SlideToApprove);
+        expect(slide.hitTestable(), findsOneWidget);
+        expect(phrase.launches, isEmpty);
+        tester.semantics.tap(find.semantics.byLabel('Slide to view words'));
         await tester.pumpAndSettle();
         expect(phrase.launches, hasLength(1));
         expect(app.phraseMessage, 'Recovery words hidden.');

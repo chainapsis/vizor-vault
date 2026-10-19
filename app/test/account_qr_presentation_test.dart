@@ -14,6 +14,7 @@ import 'package:seal/ui/product_shell.dart';
 import 'package:seal/ui/qr_frame_player.dart';
 import 'package:seal/ui/qr_presentation_surface.dart';
 import 'package:seal/ui/seal_controller.dart';
+import 'package:seal/ui/task_components.dart';
 
 import 'account_service_test.dart' show fixture;
 import 'support/custody_fakes.dart';
@@ -129,16 +130,12 @@ void main() {
       rig.presentation.onBegin = (_) => begin.future;
       await tester.pumpWidget(_host(rig));
       expect(
-        find.text(
-          'Public viewing information lets your wallet app create and track public receiving and refund addresses, follow their payments and refunds, and link them to this account.',
-        ),
+        find.textContaining('public receiving addresses and refunds'),
         findsOneWidget,
       );
       expect(rig.app.accountDisplayId, isNull);
       expect(rig.presentation.begins, isEmpty);
-      await tester.tap(find.byType(CheckboxListTile));
-      await tester.pump();
-      await tester.tap(find.text('Show account QR'));
+      tester.semantics.tap(find.semantics.byLabel('Slide to show QR'));
       await _pump(tester);
       expect(rig.app.accountDisplayId, isNull);
       expect(rig.account.reveals, hasLength(1));
@@ -150,15 +147,20 @@ void main() {
       expect(rig.app.accountDisplayId, id);
       expect(rig.presentation.begins, [id]);
       expect(rig.presentation.brightness, [true]);
-      expect(find.byType(QrFramePlayer), findsNothing);
+      expect(find.text('Preparing QR…'), findsOneWidget);
       expect(
-        find.byKey(const ValueKey('qr-presentation-loading')),
-        findsOneWidget,
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is CustomPaint && widget.painter is QrMatrixPainter,
+        ),
+        findsNothing,
       );
+      final preparingRect = tester.getRect(find.byType(HazeQrPlate));
 
       begin.complete();
       await _pump(tester);
       expect(find.byType(QrFramePlayer), findsOneWidget);
+      expect(tester.getRect(find.byType(HazeQrPlate)), preparingRect);
       await tester.scrollUntilVisible(
         find.textContaining('created on this phone in 2026-10'),
         150,

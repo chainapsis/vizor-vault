@@ -267,10 +267,9 @@ class CreationModeInstrumentation : Instrumentation() {
     private fun captureAccountQr(owned: E2EMainActivity) {
         stage = "$phase account QR"
         clickFlutter("Connect a wallet app")
-        awaitFlutterFromTop("Your wallet app gets viewing access to this account’s activity, amounts and memos. Signing keys stay on this phone. Anyone who copies this viewing key keeps the same access.")
-        awaitFlutter("Show account QR")
-        clickFlutter(if (compactConsentLayout(owned)) "Share viewing access" else "I understand this shares viewing access")
-        clickFlutter("Show account QR")
+        awaitFlutterFromTop("Your wallet app can see payments, amounts and messages, and create and track public receiving addresses and refunds for this account. Signing keys stay on this phone.")
+        awaitFlutter("Slide to show QR")
+        clickFlutter("Slide to show QR")
         allow(owned)
         accountQrFrameCount = awaitAccountQrFrameCount()
         clickFlutter("Pause QR")

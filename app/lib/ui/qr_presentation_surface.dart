@@ -13,12 +13,14 @@ class QrPresentationSurface extends StatefulWidget {
     required this.id,
     required this.child,
     required this.onUnavailable,
+    this.preparing,
   });
 
   final QrPresentationService service;
   final String id;
   final Widget child;
   final VoidCallback onUnavailable;
+  final Widget? preparing;
 
   @override
   State<QrPresentationSurface> createState() => _QrPresentationSurfaceState();
@@ -214,13 +216,14 @@ class _QrPresentationSurfaceState extends State<QrPresentationSurface>
       return widget.child;
     }
     if (desired != null && !_failedIntents.contains(desired.serial)) {
-      return const Center(
-        child: SizedBox.square(
-          key: ValueKey('qr-presentation-loading'),
-          dimension: 24,
-          child: CircularProgressIndicator(strokeWidth: 2),
-        ),
-      );
+      return widget.preparing ??
+          const Center(
+            child: SizedBox.square(
+              key: ValueKey('qr-presentation-loading'),
+              dimension: 24,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+          );
     }
     return const SizedBox.shrink(key: ValueKey('qr-presentation-hidden'));
   }

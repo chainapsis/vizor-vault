@@ -2524,11 +2524,10 @@ class RecoveryInstrumentation : Instrumentation() {
         stage = "signing-round authenticated pairing identity"
         scrollFlutterToTop()
         clickFlutter("Connect a wallet app")
-        awaitFlutter("Check what your wallet app can see")
-        clickFlutter("I understand this shares viewing access")
-        clickFlutter("Show account QR")
+        awaitFlutter("Share viewing access")
+        activateFlutterAssistive("Slide to show QR")
         allow(activity)
-        awaitFlutter("Scan with your wallet app")
+        awaitFlutter("To your wallet app")
         val expected = targetContext.assets.open(
             "signing-round-v1/$case/account-pairing.cbor",
         ).use { it.readBytes() }
@@ -3581,11 +3580,10 @@ class RecoveryInstrumentation : Instrumentation() {
         activity.pairingContextExport?.fill(0)
         activity.pairingContextExport = null
         clickFlutter("Connect a wallet app")
-        awaitFlutter("Check what your wallet app can see")
-        clickFlutter("I understand this shares viewing access")
-        clickFlutter("Show account QR")
+        awaitFlutter("Share viewing access")
+        activateFlutterAssistive("Slide to show QR")
         allow(activity)
-        awaitFlutter("Scan with your wallet app")
+        awaitFlutter("To your wallet app")
         val account = checkNotNull(activity.pairingContextExport)
         check(account.isNotEmpty())
         val digest = sha256(account)
@@ -3631,11 +3629,10 @@ class RecoveryInstrumentation : Instrumentation() {
         stage = "canonical paired authenticated account display"
         scrollFlutterToTop()
         clickFlutter("Connect a wallet app")
-        awaitFlutter("Check what your wallet app can see")
-        clickFlutter("I understand this shares viewing access")
-        clickFlutter("Show account QR")
+        awaitFlutter("Share viewing access")
+        activateFlutterAssistive("Slide to show QR")
         allow(activity)
-        awaitFlutter("Scan with your wallet app")
+        awaitFlutter("To your wallet app")
         val pairing = activity.pairingContextExport?.copyOf()
             ?: error("Missing canonical paired account context")
         val pairingBytes = pairing.size
@@ -3797,11 +3794,10 @@ class RecoveryInstrumentation : Instrumentation() {
         stage = "current paired authenticated account display"
         scrollFlutterToTop()
         clickFlutter("Connect a wallet app")
-        awaitFlutter("Check what your wallet app can see")
-        clickFlutter("I understand this shares viewing access")
-        clickFlutter("Show account QR")
+        awaitFlutter("Share viewing access")
+        activateFlutterAssistive("Slide to show QR")
         allow(activity)
-        awaitFlutter("Scan with your wallet app")
+        awaitFlutter("To your wallet app")
         val pairing = activity.pairingContextExport?.copyOf()
             ?: error("Missing current paired account context")
         val pairingSha256 = CurrentPairedSigningContract.sha256(pairing)
@@ -4184,11 +4180,10 @@ class RecoveryInstrumentation : Instrumentation() {
         stage = "native producer authenticated pairing identity"
         scrollFlutterToTop()
         clickFlutter("Connect a wallet app")
-        awaitFlutter("Check what your wallet app can see")
-        clickFlutter("I understand this shares viewing access")
-        clickFlutter("Show account QR")
+        awaitFlutter("Share viewing access")
+        activateFlutterAssistive("Slide to show QR")
         allow(activity)
-        awaitFlutter("Scan with your wallet app")
+        awaitFlutter("To your wallet app")
         val expected = targetContext.assets.open(
             "native-vault-producer/$profile/account-pairing.cbor",
         ).use { it.readBytes() }
@@ -4206,11 +4201,10 @@ class RecoveryInstrumentation : Instrumentation() {
         stage = "native corpus authenticated pairing identity"
         scrollFlutterToTop()
         clickFlutter("Connect a wallet app")
-        awaitFlutter("Check what your wallet app can see")
-        clickFlutter("I understand this shares viewing access")
-        clickFlutter("Show account QR")
+        awaitFlutter("Share viewing access")
+        activateFlutterAssistive("Slide to show QR")
         allow(activity)
-        awaitFlutter("Scan with your wallet app")
+        awaitFlutter("To your wallet app")
         val expected = targetContext.assets.open(
             "native-producer-roundtrip/$case/account-pairing.cbor",
         ).use { it.readBytes() }
@@ -4249,11 +4243,10 @@ class RecoveryInstrumentation : Instrumentation() {
         stage = "native Immediate authenticated pairing identity"
         scrollFlutterToTop()
         clickFlutter("Connect a wallet app")
-        awaitFlutter("Check what your wallet app can see")
-        clickFlutter("I understand this shares viewing access")
-        clickFlutter("Show account QR")
+        awaitFlutter("Share viewing access")
+        activateFlutterAssistive("Slide to show QR")
         allow(activity)
-        awaitFlutter("Scan with your wallet app")
+        awaitFlutter("To your wallet app")
         val root = "native-immediate-producer/$case"
         val expected = targetContext.assets.open("$root/account-pairing.cbor").use { it.readBytes() }
         val request = targetContext.assets.open("$root/request.cbor").use { it.readBytes() }
@@ -5385,8 +5378,7 @@ class RecoveryInstrumentation : Instrumentation() {
         ciphertext[ciphertext.lastIndex] = (ciphertext.last().toInt() xor 1).toByte()
         Files.write(paths[0], ciphertext); ciphertext.fill(0)
         clickFlutter("View recovery words")
-        clickFlutter("I am in a private place and will keep these words secret")
-        clickFlutter("Authenticate to view words"); allow(activity)
+        activateFlutterAssistive("Slide to view words"); allow(activity)
         awaitFlutter("Vault data could not be validated")
         check(flutterNode("Inspect storage again") == null)
         openFinal(); remove()
@@ -5509,10 +5501,9 @@ class RecoveryInstrumentation : Instrumentation() {
         awaitLockedHome()
         clickFlutter("Connect a wallet app")
         awaitFlutter("Connect a wallet app")
-        clickFlutter(listOf("Share viewing access", "I understand this shares viewing access"))
-        clickFlutter("Show account QR")
+        activateFlutterAssistive("Slide to show QR")
         allow(activity)
-        awaitFlutter("Scan with your wallet app")
+        awaitFlutter("To your wallet app")
         val pairing = checkNotNull(activity.pairingContextExport)
         check(pairing.isNotEmpty())
         check(!pairing.containsSubsequence(publicPassphrase.encodeToByteArray()))
@@ -5668,18 +5659,16 @@ class RecoveryInstrumentation : Instrumentation() {
     private fun verifyAccountNavigation(activity: E2EMainActivity, report: Bundle) {
         stage = "Flutter viewing-key acknowledgement and denied authentication"
         clickFlutter("Connect a wallet app")
-        awaitFlutter("Check what your wallet app can see")
-        clickFlutter("I understand this shares viewing access")
-        clickFlutter("Show account QR")
+        awaitFlutter("Share viewing access")
+        activateFlutterAssistive("Slide to show QR")
         await { activity.testAuth.dialog?.isShowing == true }
         mainNow { activity.testAuth.dialog!!.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).performClick() }
         awaitFlutter("Authentication was cancelled. Reveal the account only when you are ready.")
-        check(flutterNode("Scan with your wallet app") == null)
+        check(flutterNode("To your wallet app") == null)
         stage = "Flutter protected account QR display"
-        clickFlutter("I understand this shares viewing access")
-        clickFlutter("Show account QR")
+        activateFlutterAssistive("Slide to show QR")
         allow(activity)
-        awaitFlutter("Scan with your wallet app")
+        awaitFlutter("To your wallet app")
         clickFlutter("Pause QR")
         awaitFlutter("Play QR")
         // Only this excluded test target, after restoring the fixed public
@@ -5726,10 +5715,9 @@ class RecoveryInstrumentation : Instrumentation() {
         // A second fresh protected reveal must succeed. A stale-id hide could
         // otherwise return absent while the first native display stays busy.
         clickFlutter("Connect a wallet app")
-        clickFlutter("I understand this shares viewing access")
-        clickFlutter("Show account QR")
+        activateFlutterAssistive("Slide to show QR")
         allow(activity)
-        awaitFlutter("Scan with your wallet app")
+        awaitFlutter("To your wallet app")
         clickFlutter("Hide account QR")
         awaitLockedHome()
         report.putBoolean("flutterAccountFlow", true)
@@ -6175,8 +6163,7 @@ class RecoveryInstrumentation : Instrumentation() {
             check(activity.testAuth.dialog == null)
         }
         fun launch() {
-            clickFlutter("I am in a private place and will keep these words secret")
-            clickFlutter("Authenticate to view words")
+            activateFlutterAssistive("Slide to view words")
         }
         launch()
         await { activity.testAuth.dialog?.isShowing == true }
@@ -6297,8 +6284,7 @@ class RecoveryInstrumentation : Instrumentation() {
         java.nio.channels.FileChannel.open(path, java.nio.file.StandardOpenOption.WRITE).use { it.force(true) }
         mainNow { check(activity.inspectNativeInventory().state == VaultInventoryState.LOCKED) }
         clickFlutter("View recovery words")
-        clickFlutter("I am in a private place and will keep these words secret")
-        clickFlutter("Authenticate to view words")
+        activateFlutterAssistive("Slide to view words")
         allow(activity)
         awaitFlutter("Vault data could not be validated")
         mainNow { check(!activity.nativeVault.isBusy && descendants(activity.window.decorView).none { it is AndroidPhraseOverlay }) }
@@ -6555,7 +6541,7 @@ class RecoveryInstrumentation : Instrumentation() {
             Thread.sleep(50)
         }
         // Only known public UI labels and structural test state enter diagnostics.
-        val visible = listOf("Vault locked", "Vault storage needs attention", "Device protection", "Check what Vizor can see", "Scan with your wallet app", "Create wallet", "Use a recovery phrase instead",
+        val visible = listOf("Vault locked", "Vault storage needs attention", "Device protection", "Check what Vizor can see", "To your wallet app", "Create wallet", "Use a recovery phrase instead",
             "View in private", "View recovery words", "Recovery words hidden.", "Phrase viewing cancelled.",
             "Phrase viewing did not complete. Try again while this app is active.",
             "The account could not be revealed. Keep your recovery backup and inspect this device before retrying.",

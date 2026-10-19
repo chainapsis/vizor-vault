@@ -837,13 +837,9 @@ final class AppFlowUITests: XCTestCase {
     tap("Back")
     waitForPassphraseHome()
     tap("Connect a wallet app")
-    tap(renderedConditionalLabel(
-      regular: "I understand this shares viewing access",
-      compact: "Share viewing access"
-    ))
-    tap("Show account QR")
+    slideToApprove("Slide to show QR")
     authenticate("Allow")
-    wait("Scan with your wallet app")
+    wait("To your wallet app")
     let accountFrames = captureAccountQrFrames(
       attachmentPrefix: "signing-round-hidden-account")
     XCTAssertTrue((1...6).contains(accountFrames))
@@ -1220,13 +1216,9 @@ final class AppFlowUITests: XCTestCase {
     prepareCanonicalSigningRoundWallet()
 
     tap("Connect a wallet app")
-    tap(renderedConditionalLabel(
-      regular: "I understand this shares viewing access",
-      compact: "Share viewing access"
-    ))
-    tap("Show account QR")
+    slideToApprove("Slide to show QR")
     authenticate("Allow")
-    wait("Scan with your wallet app")
+    wait("To your wallet app")
     let pairingVisible = DarwinSignal(test: self, name: prefix + "pairing-visible-written")
     let pairingConsumed = DarwinSignal(test: self, name: prefix + "pairing-consumed")
     _ = try captureCanonicalPairedQr(
@@ -1264,10 +1256,9 @@ final class AppFlowUITests: XCTestCase {
     restoreFixture()
 
     tap("Connect a wallet app")
-    tap("I understand this shares viewing access")
-    tap("Show account QR")
+    slideToApprove("Slide to show QR")
     authenticate("Allow")
-    wait("Scan with your wallet app")
+    wait("To your wallet app")
     let pairingFrames = captureCurrentSharedQr(
       namespace: namespace, label: "Account QR", suffix: "pairing")
     captureCurrentShared(prefix: prefix, label: "pairing")
@@ -1944,12 +1935,11 @@ final class AppFlowUITests: XCTestCase {
 
       // The native ACCOUNT scope belongs to this actual reveal flow.
       tap("Connect a wallet app")
-      tap("I understand this shares viewing access")
       observed("account-consent")
-      tap("Show account QR")
+      slideToApprove("Slide to show QR")
       authenticate("Allow")
       observed("account-authenticated")
-      wait("Scan with your wallet app")
+      wait("To your wallet app")
       let accountFrames = captureNativeProducerQr(profile: profile, label: "Account QR", suffix: "account")
       observed("account-qr-visible")
       captureNativeProducer(profile, "account")
@@ -2706,10 +2696,9 @@ final class AppFlowUITests: XCTestCase {
 
   private func revealAccountQr() {
     tap("Connect a wallet app")
-    tap("I understand this shares viewing access")
-    tap("Show account QR")
+    slideToApprove("Slide to show QR")
     authenticate("Allow")
-    wait("Scan with your wallet app")
+    wait("To your wallet app")
   }
 
   private func restorePublicFixtureForDesign() throws -> String {
@@ -2761,8 +2750,7 @@ final class AppFlowUITests: XCTestCase {
     tap("View recovery words")
     wait("View in private")
     recordDesignScreen("haze-recovery-consent.png")
-    tap("I am in a private place and will keep these words secret")
-    tap("Authenticate to view words")
+    slideToApprove("Slide to view words")
     authenticate("Allow")
     for page in 0..<4 {
       guard element("Your recovery words").waitForExistence(timeout: 10) else {
@@ -2854,11 +2842,7 @@ final class AppFlowUITests: XCTestCase {
   private func assertPhraseViewClosesToHome() {
     openSettings()
     tap("View recovery words")
-    tap(renderedConditionalLabel(
-      regular: "I am in a private place and will keep these words secret",
-      compact: "Keep these words private"
-    ))
-    tap("Authenticate to view words")
+    slideToApprove("Slide to view words")
     authenticate("Allow")
     wait("Your recovery words")
     tap("Hide recovery words")
@@ -2893,11 +2877,7 @@ final class AppFlowUITests: XCTestCase {
     restoreFixture()
     openSettings()
     tap("View recovery words")
-    tap(renderedConditionalLabel(
-      regular: "I am in a private place and will keep these words secret",
-      compact: "Keep these words private"
-    ))
-    tap("Authenticate to view words")
+    slideToApprove("Slide to view words")
     let held = DarwinSignal(test: self,
       name: "com.chainapsis.seal.phrase-lifecycle-e2e.held", oneShot: true)
     authenticate("Hold public read")
@@ -3038,13 +3018,9 @@ final class AppFlowUITests: XCTestCase {
     tap("Back")
     wait("Passphrase wallet (Account\u{00A0}0)")
     tap("Connect a wallet app")
-    tap(renderedConditionalLabel(
-      regular: "I understand this shares viewing access",
-      compact: "Share viewing access"
-    ))
-    tap("Show account QR")
+    slideToApprove("Slide to show QR")
     authenticate("Allow")
-    wait("Scan with your wallet app")
+    wait("To your wallet app")
     let accountQrFrames = captureAccountQrFrames(attachmentPrefix: "passphrase-account")
     XCTAssertTrue((1...6).contains(accountQrFrames))
     capturePassphraseEvidence("account")
@@ -3154,20 +3130,12 @@ final class AppFlowUITests: XCTestCase {
       waitForLockedHome()
     }
     tap("Connect a wallet app")
-    tap(renderedConditionalLabel(
-      regular: "I understand this shares viewing access",
-      compact: "Share viewing access"
-    ))
-    tap("Show account QR")
+    slideToApprove("Slide to show QR")
     authenticate("Deny")
     wait("Authentication was cancelled. Reveal the account only when you are ready.")
-    tap(renderedConditionalLabel(
-      regular: "I understand this shares viewing access",
-      compact: "Share viewing access"
-    ))
-    tap("Show account QR")
+    slideToApprove("Slide to show QR")
     authenticate("Allow")
-    wait("Scan with your wallet app")
+    wait("To your wallet app")
     if !includeExpandedSigning {
       captureAccountQrFrames(attachmentPrefix: "app-account")
     }
@@ -3260,14 +3228,10 @@ final class AppFlowUITests: XCTestCase {
     }
     openSettings()
     tap("View recovery words")
-    let consent = renderedConditionalLabel(
-      regular: "I am in a private place and will keep these words secret",
-      compact: "Keep these words private"
-    )
-    tap(consent); tap("Authenticate to view words"); authenticate("Deny")
+    slideToApprove("Slide to view words"); authenticate("Deny")
     wait("Phrase viewing cancelled.")
     var pageCounts: [Int] = []
-    tap(consent); tap("Authenticate to view words"); authenticate("Allow")
+    slideToApprove("Slide to view words"); authenticate("Allow")
     for page in 0..<4 {
       wait("Your recovery words")
       reveal("Words \(page * 6 + 1)–\(page * 6 + 6) of 24")
@@ -3294,10 +3258,10 @@ final class AppFlowUITests: XCTestCase {
     }
     wait("Recovery words hidden.")
     XCTAssertFalse(element("Your recovery words").exists)
-    tap(consent); tap("Authenticate to view words"); authenticate("Allow")
+    slideToApprove("Slide to view words"); authenticate("Allow")
     wait("Your recovery words"); tap("Hide recovery words")
     wait("Recovery words hidden.")
-    tap(consent); tap("Authenticate to view words"); authenticate("Allow")
+    slideToApprove("Slide to view words"); authenticate("Allow")
     wait("Your recovery words")
     XCUIDevice.shared.press(.home)
     XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) || app.state == .runningBackgroundSuspended)
@@ -3325,7 +3289,7 @@ final class AppFlowUITests: XCTestCase {
     app.activate()
     wait("Removal cancelled. Your wallet has not been removed by this attempt.")
     tap("Keep wallet"); reveal("View recovery words")
-    tap("View recovery words"); tap(consent); tap("Authenticate to view words")
+    tap("View recovery words"); slideToApprove("Slide to view words")
     authenticate("Return corrupt fixture")
     wait("Vault data could not be validated")
     XCTAssertFalse(element("Your recovery words").exists)
@@ -3531,11 +3495,7 @@ final class AppFlowUITests: XCTestCase {
     waitForLockedHome()
 
     tap("Connect a wallet app")
-    tap(renderedConditionalLabel(
-      regular: "I understand this shares viewing access",
-      compact: "Share viewing access"
-    ))
-    tap("Show account QR"); authenticate("Allow"); wait("Scan with your wallet app")
+    slideToApprove("Slide to show QR"); authenticate("Allow"); wait("To your wallet app")
     let frames = captureAccountQrFrames(attachmentPrefix: "dice-created-account")
     let createdGuidance = app.staticTexts.matching(NSPredicate(
       format: "label MATCHES %@",
@@ -3564,11 +3524,7 @@ final class AppFlowUITests: XCTestCase {
   @discardableResult
   private func captureCreationModeAccount(_ stage: String) -> Int {
     tap("Connect a wallet app")
-    tap(renderedConditionalLabel(
-      regular: "I understand this shares viewing access",
-      compact: "Share viewing access"
-    ))
-    tap("Show account QR"); authenticate("Allow"); wait("Scan with your wallet app")
+    slideToApprove("Slide to show QR"); authenticate("Allow"); wait("To your wallet app")
     let frames = captureAccountQrFrames(attachmentPrefix: "creation-\(stage)-account")
     tap("Hide account QR"); waitForLockedHome()
     return frames

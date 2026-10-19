@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../data/qr_frame.dart';
 import 'app_theme.dart';
 import 'design_tokens.dart';
+import 'task_components.dart';
 
 class QrFramePlayer extends StatefulWidget {
   const QrFramePlayer({
@@ -13,10 +14,14 @@ class QrFramePlayer extends StatefulWidget {
     required this.frames,
     required this.isClosed,
     required this.label,
+    this.maxSide = 360,
+    this.preparing = false,
   });
   final List<QrFrame> frames;
   final bool Function() isClosed;
   final String label;
+  final double maxSide;
+  final bool preparing;
   @override
   State<QrFramePlayer> createState() => _QrFramePlayerState();
 }
@@ -30,7 +35,7 @@ class _QrFramePlayerState extends State<QrFramePlayer> {
     super.initState();
     if (widget.frames.length > 1) {
       _timer = Timer.periodic(const Duration(milliseconds: 500), (_) {
-        if (_playing && mounted && !widget.isClosed()) {
+        if (_playing && !widget.preparing && mounted && !widget.isClosed()) {
           setState(() => _index = (_index + 1) % widget.frames.length);
         }
       });
@@ -55,22 +60,25 @@ class _QrFramePlayerState extends State<QrFramePlayer> {
     final count = widget.frames.length;
     return LayoutBuilder(
       builder: (context, constraints) {
-        final side = math.min(360.0, constraints.maxWidth);
+        final side = math.min(widget.maxSide, constraints.maxWidth);
         return Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             Semantics(
               container: true,
-              label:
-                  '${widget.label} frame ${_index + 1} of $count. Scan with your wallet app.',
-              image: true,
+              label: widget.preparing
+                  ? 'Preparing QR…'
+                  : '${widget.label} frame ${_index + 1} of $count. Scan with your wallet app.',
+              image: !widget.preparing,
               child: ExcludeSemantics(
                 child: Center(
-                  child: SizedBox.square(
-                    dimension: side,
-                    child: CustomPaint(
-                      painter: QrMatrixPainter(widget.frames[_index]),
-                    ),
+                  child: HazeQrPlate(
+                    size: side,
+                    child: widget.preparing
+                        ? null
+                        : CustomPaint(
+                            painter: QrMatrixPainter(widget.frames[_index]),
+                          ),
                   ),
                 ),
               ),
@@ -83,8 +91,8 @@ class _QrFramePlayerState extends State<QrFramePlayer> {
                   child: QrPlaybackControls(
                     part: 'Part ${_index + 1} of $count',
                     playing: _playing,
-                    onTogglePlaying: _togglePlaying,
-                    onNext: _showNext,
+                    onTogglePlaying: widget.preparing ? null : _togglePlaying,
+                    onNext: widget.preparing ? null : _showNext,
                   ),
                 ),
               ),
@@ -111,8 +119,8 @@ class QrPlaybackControls extends StatelessWidget {
 
   final String part;
   final bool playing;
-  final VoidCallback onTogglePlaying;
-  final VoidCallback onNext;
+  final VoidCallback? onTogglePlaying;
+  final VoidCallback? onNext;
 
   @override
   Widget build(BuildContext context) {

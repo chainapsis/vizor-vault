@@ -45,7 +45,12 @@ final _playPause = find.byKey(const ValueKey('qr-frame-play-pause'));
 final _next = find.byKey(const ValueKey('qr-frame-next'));
 
 void _expectBarUnderPlate(WidgetTester tester, {required double side}) {
-  final plate = tester.getRect(_plate);
+  final plate = tester.getRect(find.byKey(const ValueKey('qr-plate-square')));
+  final code = tester.getRect(_plate);
+  expect(code.width, side - 16);
+  expect(code.height, side - 16);
+  expect(code.left - plate.left, 8);
+  expect(code.top - plate.top, 8);
   final bar = tester.getRect(_bar);
   expect(plate.width, side);
   expect(plate.height, side);

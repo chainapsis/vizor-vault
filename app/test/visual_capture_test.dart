@@ -122,7 +122,7 @@ Widget _captureShell(
 Finder _text(String value) => find.text(value, skipOffstage: false);
 
 const _accountPublicAddressDisclosure =
-    'Public viewing information lets your wallet app create and track public receiving and refund addresses, follow their payments and refunds, and link them to this account.';
+    'Your wallet app can see payments, amounts and messages, and create and track public receiving addresses and refunds for this account. Signing keys stay on this phone.';
 
 Future<void> _renderStableFrame(WidgetTester tester) async {
   await tester.pump();
@@ -478,7 +478,7 @@ void main() {
     'create': ['Create wallet'],
     'restore': ['Use a recovery phrase instead'],
     'locked-home': ['Scan request'],
-    'account-consent': ['Show account QR'],
+    'account-consent': ['Slide to show QR'],
     'account-reveal': ['Hide account QR'],
     'receive-verified': ['Hide and return home'],
     'security': ['Protected by'],

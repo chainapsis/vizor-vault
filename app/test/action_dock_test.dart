@@ -38,8 +38,8 @@ void main() {
     ),
   ]) {
     for (final (scenario, label) in const [
-      ('account', 'Show account QR'),
-      ('phrase', 'Authenticate to view words'),
+      ('account', 'Slide to show QR'),
+      ('phrase', 'Slide to view words'),
       ('address', 'Scan address'),
       ('request', 'Close request'),
       ('preparation', 'Check device protection'),
@@ -131,44 +131,8 @@ void main() {
           await app.closeRequestReview();
           return;
         }
-        if ((scenario == 'account' || scenario == 'phrase') &&
-            viewport.textScale == 2) {
-          final warning = find.textContaining(
-            scenario == 'account'
-                ? 'Your wallet app gets viewing access'
-                : 'Your recovery words give full access',
-          );
-          expect(warning, findsOneWidget);
-          final body = tester.getRect(find.byType(Scrollable).first);
-          final warningContext = tester.element(warning);
-          final theme = Theme.of(warningContext);
-          final style = scenario == 'account'
-              ? theme.textTheme.bodyMedium!
-              : theme.textTheme.bodyLarge!;
-          final readableHeight =
-              MediaQuery.textScalerOf(warningContext).scale(style.fontSize!) *
-              style.height! *
-              3;
-          final fade = find.byKey(const ValueKey('scroll-bottom-fade'));
-          final readableBody = fade.evaluate().isEmpty
-              ? body
-              : Rect.fromLTRB(
-                  body.left,
-                  body.top,
-                  body.right,
-                  tester.getRect(fade).top,
-                );
-          final visibleWarning = readableBody.intersect(
-            tester.getRect(warning),
-          );
-          expect(
-            visibleWarning.height,
-            greaterThanOrEqualTo(readableHeight - 1),
-            reason:
-                'At least three warning lines remain visible above consent.',
-          );
-        }
-        final primary = scenario == 'removal'
+        final primary =
+            const {'account', 'phrase', 'removal'}.contains(scenario)
             ? find.byType(SlideToApprove)
             : find
                   .ancestor(
@@ -211,30 +175,9 @@ void main() {
         expect(tester.getRect(primary), before);
         expect(primary.hitTestable(), findsOneWidget);
         if (scenario == 'account' || scenario == 'phrase') {
-          expect(tester.widget<ButtonStyleButton>(primary).onPressed, isNull);
+          expect(find.byType(CheckboxListTile), findsNothing);
+          expect(tester.widget<SlideToApprove>(primary).enabled, isTrue);
           expect(accounts.reveals, isEmpty);
-          final consent = find.byType(CheckboxListTile);
-          expect(consent.hitTestable(), findsOneWidget);
-          expect(
-            find.ancestor(of: consent, matching: find.byType(HazeActionDock)),
-            findsOneWidget,
-          );
-          final consentRect = tester.getRect(consent);
-          expect(before.top - consentRect.bottom, closeTo(8, .1));
-          expect(consentRect.top, greaterThanOrEqualTo(24));
-          await tester.drag(scrollable, const Offset(0, 240));
-          await tester.pumpAndSettle();
-          expect(tester.getRect(consent), consentRect);
-          await tester.tap(consent);
-          await tester.pump();
-          expect(
-            tester.widget<ButtonStyleButton>(primary).onPressed,
-            isNotNull,
-          );
-          expect(accounts.reveals, isEmpty);
-          await tester.tap(consent);
-          await tester.pump();
-          expect(tester.widget<ButtonStyleButton>(primary).onPressed, isNull);
         }
         expect(tester.takeException(), isNull);
       });

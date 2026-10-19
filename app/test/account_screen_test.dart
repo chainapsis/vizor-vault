@@ -9,11 +9,11 @@ import 'package:seal/data/account_service.dart';
 import 'package:seal/data/recovery_service.dart';
 import 'package:seal/data/vault_service.dart';
 import 'package:seal/main.dart';
-import 'package:seal/ui/action_dock.dart';
 import 'package:seal/ui/app_controller.dart';
 import 'package:seal/ui/account_screen.dart';
 import 'package:seal/ui/haze_components.dart';
 import 'package:seal/ui/qr_frame_player.dart';
+import 'package:seal/ui/slide_to_approve.dart';
 import 'package:seal/ui/seal_controller.dart';
 
 import 'account_service_test.dart' show fixture;
@@ -205,40 +205,32 @@ void main() {
         await tester.tap(find.text('Connect a wallet app'));
         await tester.pumpAndSettle();
         await _captureScreen(tester, captureKey, 'account-warning-$suffix');
+        await tester.scrollUntilVisible(
+          find.textContaining('Anyone who copies this QR'),
+          150,
+        );
+        await tester.pump();
         expect(
           find.textContaining(
-            'Anyone who copies this viewing key keeps the same access',
+            'Anyone who copies this QR keeps the same viewing access',
           ),
           findsOneWidget,
         );
         expect(find.text('Unified full viewing key'), findsNothing);
-        final consent = find.byType(CheckboxListTile);
-        final reveal = find.widgetWithText(FilledButton, 'Show account QR');
-        expect(consent.hitTestable(), findsOneWidget);
-        expect(
-          find.ancestor(of: consent, matching: find.byType(HazeActionDock)),
-          findsOneWidget,
-        );
-        final consentRect = tester.getRect(consent);
-        expect(tester.getRect(reveal).top - consentRect.bottom, closeTo(8, .1));
-        await tester.drag(find.byType(ListView), const Offset(0, -240));
+        expect(find.byType(CheckboxListTile), findsNothing);
+        expect(find.byTooltip('Close account QR'), findsNothing);
+        final reveal = find.byType(SlideToApprove);
+        expect(reveal.hitTestable(), findsOneWidget);
+        expect(account.reveals, isEmpty);
+        final before = tester.getRect(reveal);
+        await tester.drag(find.byType(Scrollable).first, const Offset(0, -240));
         await tester.pumpAndSettle();
-        expect(tester.getRect(consent), consentRect);
-        expect(
-          tester
-              .widget<FilledButton>(
-                find.widgetWithText(FilledButton, 'Show account QR'),
-              )
-              .onPressed,
-          isNull,
-        );
-        await tester.tap(consent);
-        await tester.pump();
-        await tester.tap(find.text('Show account QR'));
+        expect(tester.getRect(reveal), before);
+        tester.semantics.tap(find.semantics.byLabel('Slide to show QR'));
         await tester.pumpAndSettle();
         expect(account.reveals, hasLength(1));
         expect(find.byType(QrFramePlayer), findsOneWidget);
-        await tester.drag(find.byType(ListView), const Offset(0, 1000));
+        await tester.drag(find.byType(Scrollable).first, const Offset(0, 1000));
         await tester.pumpAndSettle();
         final qrPlate = find.descendant(
           of: find.byType(QrFramePlayer),
@@ -247,7 +239,13 @@ void main() {
                 widget is CustomPaint && widget.painter is QrMatrixPainter,
           ),
         );
-        final qrRect = tester.getRect(qrPlate);
+        await tester.ensureVisible(
+          find.byKey(const ValueKey('qr-plate-square')),
+        );
+        await tester.pumpAndSettle();
+        final qrRect = tester.getRect(
+          find.byKey(const ValueKey('qr-plate-square')),
+        );
         final qrViewport = tester.getRect(
           find.ancestor(of: qrPlate, matching: find.byType(Scrollable)).first,
         );
@@ -257,7 +255,9 @@ void main() {
         final bar = find.byKey(const ValueKey('qr-frame-controls'));
         await tester.ensureVisible(bar);
         await tester.pumpAndSettle();
-        final plateRect = tester.getRect(qrPlate);
+        final plateRect = tester.getRect(
+          find.byKey(const ValueKey('qr-plate-square')),
+        );
         final barRect = tester.getRect(bar);
         expect(plateRect.size, qrRect.size);
         expect(barRect.width, closeTo(plateRect.width, 1));
@@ -276,10 +276,6 @@ void main() {
         // Rendered order below the plate: control bar, direction label,
         // heading. Off-viewport list children keep valid layout rects.
         final direction = find.byType(HazeDirectionLabel, skipOffstage: false);
-        final heading = find.text(
-          'Scan with your wallet app',
-          skipOffstage: false,
-        );
         expect(direction, findsOneWidget);
         expect(
           tester.widget<HazeDirectionLabel>(direction).direction,
@@ -288,21 +284,12 @@ void main() {
         final directionRect = tester.getRect(direction);
         expect(directionRect.overlaps(plateRect), isFalse);
         expect(directionRect.top, greaterThanOrEqualTo(barRect.bottom));
-        expect(
-          directionRect.bottom,
-          lessThanOrEqualTo(tester.getRect(heading).top),
-        );
         await tester.ensureVisible(direction);
         await tester.pumpAndSettle();
         expect(find.bySemanticsLabel('To your wallet app'), findsOneWidget);
-        await tester.drag(find.byType(ListView), const Offset(0, 1000));
+        await tester.drag(find.byType(Scrollable).first, const Offset(0, 1000));
         await tester.pumpAndSettle();
         await _captureScreen(tester, captureKey, 'account-display-$suffix');
-        await tester.scrollUntilVisible(
-          find.text('Scan with your wallet app'),
-          150,
-        );
-        expect(find.text('Scan with your wallet app'), findsOneWidget);
         await tester.scrollUntilVisible(
           find.textContaining(
             'does not know when this wallet was first created',

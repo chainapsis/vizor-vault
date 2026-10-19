@@ -13,6 +13,8 @@ import 'haze_components.dart';
 import 'qr_frame_player.dart';
 import 'qr_presentation_surface.dart';
 import 'scroll_affordance.dart';
+import 'reveal_consent.dart';
+import 'task_components.dart';
 
 class AccountScreen extends StatelessWidget {
   const AccountScreen({
@@ -29,7 +31,54 @@ class AccountScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final display = controller.accountDisplay;
     final displayId = controller.accountDisplayId;
-    final compactConsent = display == null && usesCompactConsentLayout(context);
+    if (display == null) {
+      return RevealConsent(
+        title: 'Connect a wallet app',
+        heading: 'Share viewing access',
+        description: 'Your wallet app can see payments, amounts and messages, and create and track public receiving addresses and refunds for this account. Signing keys stay on this phone.',
+        warning: 'Anyone who copies this QR keeps the same viewing access.',
+        scopeLabels: [
+          controller.accountDisplayName.signingLabel,
+          kSignerNetworkLabel,
+          'Viewing access',
+        ],
+        cautionLabels: {if (kSignerNetwork == 'testnet') kSignerNetworkLabel},
+        binding: 'account-reveal',
+        label: 'Slide to show QR',
+        cancelLabel: 'Close account QR',
+        enabled:
+            !controller.busy &&
+            controller.hasLockedVault &&
+            controller.hasViewingContext,
+        onApproved: () async {
+          controller.acknowledgeAccount(true);
+          await controller.revealAccount();
+        },
+        onCancel: controller.closeAccountReveal,
+        details: const Text(
+          'Viewing access reveals this account’s activity, amounts and memos. Public viewing information lets your wallet app create and track public receiving and refund addresses, follow their payments and refunds, and link them to this account. Show this QR only to your wallet app; hiding it cannot revoke a copied viewing key.',
+        ),
+        status: controller.accountMessage == null
+            ? null
+            : Semantics(
+                key: const ValueKey('account-reveal-status'),
+                container: true,
+                liveRegion: true,
+                child: Text(controller.accountMessage!),
+              ),
+      );
+    }
+    final qrFirst =
+        MediaQuery.textScalerOf(context).scale(14) >= 14 * 1.3 ||
+        MediaQuery.sizeOf(context).height < 640;
+    final scope = HazeScopeLine(
+      labels: [
+        controller.accountDisplayName.signingLabel,
+        kSignerNetworkLabel,
+        'Viewing access',
+      ],
+      cautionLabels: {if (kSignerNetwork == 'testnet') kSignerNetworkLabel},
+    );
     return Scaffold(
       appBar: hazeAppBar(
         context,
@@ -42,120 +91,80 @@ class AccountScreen extends StatelessWidget {
       ),
       body: SafeArea(
         child: HazePage(
-          verticalInset: compactConsent ? 8 : 16,
           child: LayoutBuilder(
             builder: (context, bodyBounds) => ScrollAffordance(
-              fadeEnabled: display == null,
-              builder: (scroll) => ListView(
+              fadeEnabled: true,
+              builder: (scroll) => SingleChildScrollView(
                 controller: scroll,
-                key: ValueKey(display != null),
-                padding: const EdgeInsets.only(bottom: 16),
-                children: [
-                  if (display == null) ...[
-                    if (!compactConsent) ...[
-                      Text(
-                        'Check what your wallet app can see',
-                        style: Theme.of(context).textTheme.headlineMedium,
-                      ),
-                      const SizedBox(height: 20),
-                    ],
-                    HazeNotice(
-                      tone: HazeNoticeTone.caution,
-                      icon: Icons.visibility_outlined,
-                      title: 'Your wallet app gets viewing access to this account’s activity, amounts and memos. Signing keys stay on this phone. Anyone who copies this viewing key keeps the same access.',
-                      titleStyle: Theme.of(context).textTheme.bodyMedium,
-                    ),
-                    const SizedBox(height: 12),
-                    const _AccountAside(
-                      icon: Icons.account_tree_outlined,
-                      text: 'Public viewing information lets your wallet app create and track public receiving and refund addresses, follow their payments and refunds, and link them to this account.',
-                    ),
-                    SizedBox(height: compactConsent ? 16 : 28),
-                    const _AccountFacts(
-                      rows: [
-                        ('Account', 'Account\u00A00'),
-                        ('Network', kSignerNetworkLabel),
-                      ],
-                    ),
-                    SizedBox(height: compactConsent ? 16 : 28),
-                    const _AccountAside(
-                      icon: Icons.info_outline,
-                      text: 'In your wallet app, choose to connect Vizor Vault, then scan this code.',
-                    ),
-                    const SizedBox(height: 12),
-                    const _AccountAside(
-                      icon: Icons.visibility_outlined,
-                      text: 'Show the code only to your wallet app, on a device where no one else can see or photograph it.',
-                    ),
-                    if (controller.accountMessage case final message?) ...[
-                      const SizedBox(height: 16),
-                      Semantics(
-                        key: const ValueKey('account-reveal-status'),
-                        container: true,
-                        liveRegion: true,
-                        child: Text(message),
-                      ),
-                    ],
-                  ] else ...[
-                    Center(
-                      child: ConstrainedBox(
-                        constraints: BoxConstraints(
-                          maxWidth: bodyBounds.maxHeight
-                              .clamp(0.0, 360.0)
-                              .toDouble(),
-                        ),
-                        child: displayId == null
-                            ? const SizedBox.shrink()
-                            : QrPresentationSurface(
-                                key: ObjectKey(display),
-                                service:
-                                    presentationService ??
-                                    _platformPresentation,
-                                id: displayId,
-                                onUnavailable: () {
-                                  if (controller.accountDisplayId ==
-                                          displayId &&
-                                      identical(
-                                        controller.accountDisplay,
-                                        display,
-                                      )) {
-                                    unawaited(controller.closeAccountReveal());
-                                  }
-                                },
-                                child: QrFramePlayer(
-                                  frames: display.frames,
-                                  isClosed: () => display.isClosed,
-                                  label: 'Account QR',
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(minHeight: bodyBounds.maxHeight),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (!qrFirst) ...[scope, const SizedBox(height: 12)],
+                      Center(
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxWidth: bodyBounds.maxHeight
+                                .clamp(0.0, 360.0)
+                                .toDouble(),
+                          ),
+                          child: displayId == null
+                              ? const SizedBox.shrink()
+                              : QrPresentationSurface(
+                                  key: ObjectKey(display),
+                                  service:
+                                      presentationService ??
+                                      _platformPresentation,
+                                  id: displayId,
+                                  preparing: QrFramePlayer(
+                                    key: const ValueKey('account-qr-preparing'),
+                                    frames: display.frames,
+                                    isClosed: () => display.isClosed,
+                                    label: 'Account QR',
+                                    preparing: true,
+                                    maxSide: 280,
+                                  ),
+                                  onUnavailable: () {
+                                    if (controller.accountDisplayId ==
+                                            displayId &&
+                                        identical(
+                                          controller.accountDisplay,
+                                          display,
+                                        )) {
+                                      unawaited(
+                                        controller.closeAccountReveal(),
+                                      );
+                                    }
+                                  },
+                                  child: QrFramePlayer(
+                                    frames: display.frames,
+                                    isClosed: () => display.isClosed,
+                                    label: 'Account QR',
+                                    maxSide: 280,
+                                  ),
                                 ),
-                              ),
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 20),
-                    const HazeDirectionLabel(HazeDirection.toWalletApp),
-                    const SizedBox(height: 8),
-                    Text(
-                      'Scan with your wallet app',
-                      style: Theme.of(context).textTheme.headlineMedium,
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      'Account\u00A00 · $kSignerNetworkLabel · Viewing access',
-                      style: Theme.of(context).textTheme.bodyMedium
-                          ?.copyWith(color: context.secondaryText),
-                    ),
-                    const SizedBox(height: 12),
-                    _AccountAside(
-                      icon: Icons.info_outline,
-                      text: _birthdayGuidance(controller.setupMetadata),
-                    ),
-                    const SizedBox(height: 24),
-                    Text(
-                      'Your wallet app should show Account found · Account\u00A00 · $kSignerNetworkLabel. Hiding this QR clears this screen but cannot revoke a copied viewing key.',
-                      style: Theme.of(context).textTheme.bodySmall
-                          ?.copyWith(color: context.secondaryText),
-                    ),
-                  ],
-                ],
+                      const SizedBox(height: 8),
+                      const HazeDirectionLabel(HazeDirection.toWalletApp),
+                      const SizedBox(height: 12),
+                      if (qrFirst) ...[scope, const SizedBox(height: 12)],
+                      _AccountAside(
+                        icon: Icons.info_outline,
+                        text: _birthdayGuidance(controller.setupMetadata),
+                      ),
+                      const SizedBox(height: 12),
+                      const HazeDetailsRow(
+                        label: 'Details',
+                        child: Text(
+                          'Hiding this QR clears this screen but cannot revoke a copied viewing key. Your wallet app should show Account found with the same account and network.',
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ),
           ),
@@ -163,53 +172,10 @@ class AccountScreen extends StatelessWidget {
       ),
       bottomNavigationBar: HazeActionDock(
         key: const ValueKey('account-primary-action-dock'),
-        child: display != null
-            ? FilledButton(
-                onPressed: controller.closeAccountReveal,
-                child: const Text('Hide account QR'),
-              )
-            : Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  CheckboxListTile(
-                    contentPadding: EdgeInsets.zero,
-                    controlAffinity: ListTileControlAffinity.leading,
-                    title: Text(
-                      compactConsent
-                          ? 'Share viewing access'
-                          : 'I understand this shares viewing access',
-                    ),
-                    value: controller.accountAcknowledged,
-                    onChanged: controller.busy
-                        ? null
-                        : (value) =>
-                              controller.acknowledgeAccount(value == true),
-                  ),
-                  const SizedBox(height: 8),
-                  FilledButton(
-                    onPressed:
-                        !controller.busy && controller.accountAcknowledged
-                        ? controller.revealAccount
-                        : null,
-                    child: controller.accountBusy
-                        ? const Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              SizedBox.square(
-                                dimension: 18,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              ),
-                              SizedBox(width: 12),
-                              Flexible(child: Text('Authenticating')),
-                            ],
-                          )
-                        : const Text('Show account QR'),
-                  ),
-                ],
-              ),
+        child: HazeButton(
+          onPressed: controller.closeAccountReveal,
+          label: 'Hide account QR',
+        ),
       ),
     );
   }
@@ -243,24 +209,6 @@ class _AccountAside extends StatelessWidget {
               ?.copyWith(color: context.secondaryText),
         ),
       ),
-    ],
-  );
-}
-
-class _AccountFacts extends StatelessWidget {
-  const _AccountFacts({required this.rows});
-  final List<(String, String)> rows;
-
-  @override
-  Widget build(BuildContext context) => Column(
-    children: [
-      for (var index = 0; index < rows.length; index++) ...[
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 12),
-          child: HazeFactRow(label: rows[index].$1, value: rows[index].$2),
-        ),
-        if (index != rows.length - 1) const Divider(height: 1),
-      ],
     ],
   );
 }

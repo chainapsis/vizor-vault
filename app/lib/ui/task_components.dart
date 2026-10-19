@@ -261,6 +261,7 @@ class HazeQrPlate extends StatelessWidget {
       final extent = math.min(size, available);
       return Center(
         child: SizedBox.square(
+          key: const ValueKey('qr-plate-square'),
           dimension: extent,
           child: ColoredBox(
             color: Colors.white,
