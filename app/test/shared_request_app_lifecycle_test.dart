@@ -99,6 +99,7 @@ void main() {
   for (final scenario in [
     (phase: RequestPhase.scanning, state: AppLifecycleState.hidden),
     (phase: RequestPhase.verifying, state: AppLifecycleState.hidden),
+    (phase: RequestPhase.reviewing, state: AppLifecycleState.inactive),
     (phase: RequestPhase.reviewing, state: AppLifecycleState.paused),
     (phase: RequestPhase.responded, state: AppLifecycleState.detached),
   ]) {
@@ -168,12 +169,16 @@ void main() {
   }
 
   test(
-    'inactive verification retires its owner and rejects a late review',
+    'inactive review cleanup rejects a late review and returns Home after drain',
     () async {
       await rig.openAt(RequestPhase.verifying);
       final id = rig.app.requests.operationId!;
+      final hiddenAcknowledgement = Completer<void>();
+      rig.request.onAcknowledge = (_, _) => hiddenAcknowledgement.future;
       rig.app.onLifecycle(AppLifecycleState.inactive);
-      await _settleUntil(() => !rig.app.requests.hasOwner);
+      await _settle();
+      expect(rig.app.stage, AppStage.requestReview);
+      expect(rig.app.requests.phase, RequestPhase.closing);
       rig.request.emitReview(id);
       rig.app.onLifecycle(AppLifecycleState.resumed);
       await _settle();
@@ -183,7 +188,10 @@ void main() {
       expect(rig.request.cancellations, [id]);
       expect(rig.request.acknowledgements, [(id: id, displayId: null)]);
       expect(rig.request.approvals, isEmpty);
-      await rig.app.closeRequestReview();
+      hiddenAcknowledgement.complete();
+      await _settleUntil(
+        () => rig.app.stage == AppStage.shell && !rig.app.requests.hasOwner,
+      );
       expect(rig.app.stage, AppStage.shell);
     },
   );

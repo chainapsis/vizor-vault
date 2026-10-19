@@ -1273,6 +1273,11 @@ class AppController extends ChangeNotifier {
   void onLifecycle(AppLifecycleState state) {
     requests.onLifecycle(state);
     addresses.onLifecycle(state);
+    final requestClosedWhileInactive =
+        state == AppLifecycleState.inactive &&
+        stage == AppStage.requestReview &&
+        requests.phase == RequestPhase.closing &&
+        !requests.hasCredentialHandoff;
     if (const {
       AppLifecycleState.hidden,
       AppLifecycleState.paused,
@@ -1295,11 +1300,12 @@ class AppController extends ChangeNotifier {
       }
     }
     setActive(state == AppLifecycleState.resumed);
-    if (const {
+    if ((const {
           AppLifecycleState.hidden,
           AppLifecycleState.paused,
           AppLifecycleState.detached,
-        }.contains(state) &&
+        }.contains(state) ||
+        requestClosedWhileInactive) &&
         stage == AppStage.requestReview &&
         !requests.hasCredentialHandoff) {
       unawaited(closeRequestReview());
