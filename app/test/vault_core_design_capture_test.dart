@@ -161,6 +161,23 @@ void main() {
         }
         if (scene == 'home' || scene == 'restored-home') {
           expect(find.text('Viewing access'), findsOneWidget);
+          expect(find.byType(HazeZcashSeal), findsOneWidget);
+          final mark = tester.widget<Image>(
+            find.descendant(
+              of: find.byType(HazeZcashSeal),
+              matching: find.byType(Image),
+            ),
+          );
+          expect(mark.width, 56);
+          expect(mark.height, 56);
+          expect(mark.excludeFromSemantics, isTrue);
+          expect(
+            mark.color,
+            Theme.of(tester.element(find.byType(HazeZcashSeal)))
+                .textTheme
+                .headlineSmall
+                ?.color,
+          );
         }
         if (scene == 'home' && viewport.textScale == 1) {
           expect(find.byType(HazeHorizonBand), findsOneWidget);

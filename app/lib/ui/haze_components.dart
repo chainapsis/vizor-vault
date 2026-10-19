@@ -552,6 +552,20 @@ class HazeChunkedValue extends StatelessWidget {
 
 enum HazeLockupSize { header, welcome }
 
+/// A decorative task mark; the task heading supplies its accessible name.
+class HazeZcashSeal extends StatelessWidget {
+  const HazeZcashSeal({super.key});
+
+  @override
+  Widget build(BuildContext context) => Image.asset(
+    'assets/marks/zcash-seal.webp',
+    width: 56,
+    height: 56,
+    color: Theme.of(context).textTheme.headlineSmall?.color,
+    excludeFromSemantics: true,
+  );
+}
+
 /// The external product lockup: ronin mark and Vizor Vault. A logo, so it
 /// keeps a fixed size and exposes its name through semantics.
 class HazeLockup extends StatelessWidget {

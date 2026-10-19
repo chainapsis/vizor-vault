@@ -636,25 +636,27 @@ class HomeScreen extends StatelessWidget {
       ] else
         HazeSurface(
           padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                controller.connectionIntroductionPending
-                    ? 'Connect your wallet app'
-                    : 'Ready to sign',
-                style: Theme.of(context).textTheme.headlineSmall,
-              ),
-              const SizedBox(height: 8),
-              Text(
-                controller.connectionIntroductionPending
-                    ? controller.setupMetadata?.origin ==
-                              VaultSetupOrigin.restored
-                          ? 'Connect Vizor Vault in your wallet app. If this account is already connected, scan a request right away.'
-                          : 'Choose to connect Vizor Vault in your wallet app, then scan this phone’s account QR.'
-                    : 'Start a payment in your wallet app, then scan its QR here.',
-              ),
-            ],
+          child: _HomeTaskMark(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  controller.connectionIntroductionPending
+                      ? 'Connect your wallet app'
+                      : 'Ready to sign',
+                  style: Theme.of(context).textTheme.headlineSmall,
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  controller.connectionIntroductionPending
+                      ? controller.setupMetadata?.origin ==
+                                VaultSetupOrigin.restored
+                            ? 'Connect Vizor Vault in your wallet app. If this account is already connected, scan a request right away.'
+                            : 'Choose to connect Vizor Vault in your wallet app, then scan this phone’s account QR.'
+                      : 'Start a payment in your wallet app, then scan its QR here.',
+                ),
+              ],
+            ),
           ),
         ),
       const SizedBox(height: 12),
@@ -694,6 +696,29 @@ class HomeScreen extends StatelessWidget {
       ),
     ],
   ];
+}
+
+class _HomeTaskMark extends StatelessWidget {
+  const _HomeTaskMark({required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (MediaQuery.textScalerOf(context).scale(16) >= 24) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [const HazeZcashSeal(), const SizedBox(height: 12), child],
+      );
+    }
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const HazeZcashSeal(),
+        const SizedBox(width: 12),
+        Expanded(child: child),
+      ],
+    );
+  }
 }
 
 /// Fills only the space Home's content leaves unused, so it never adds scroll
