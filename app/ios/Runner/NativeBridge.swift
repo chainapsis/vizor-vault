@@ -5,6 +5,19 @@ import LocalAuthentication
 import Security
 import UIKit
 
+enum IOSAppVersionMetadata {
+  static func payload(name: String?, build: String?) -> [String: Any] {
+    func valid(_ value: String?) -> Bool {
+      guard let value, !value.isEmpty, value.utf8.count <= 80 else { return false }
+      return value.utf8.allSatisfy { (32...126).contains($0) }
+    }
+    guard let name, let build, valid(name), valid(build) else {
+      return ["version": 1, "name": NSNull(), "build": NSNull()]
+    }
+    return ["version": 1, "name": name, "build": build]
+  }
+}
+
 final class IOSLifecycleGate {
   struct Ticket: Equatable {
     fileprivate let generation: UInt64
@@ -908,6 +921,13 @@ final class NativeBridge {
 
   private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     switch call.method {
+    case "appVersion":
+      guard call.arguments == nil else {
+        result(Self.flutterError(code: "invalid_argument", message: "App version takes no arguments.")); return
+      }
+      result(IOSAppVersionMetadata.payload(
+        name: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+        build: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String))
     case "launchVaultRetirement", "cancelVaultRetirement":
       guard let id = IOSAccountReveal.parse(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid wallet removal request.")); return

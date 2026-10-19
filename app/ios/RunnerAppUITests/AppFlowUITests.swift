@@ -682,7 +682,7 @@ final class AppFlowUITests: XCTestCase {
     allowCameraIfPrompted()
     wait("Review payment")
     XCTAssertFalse(app.alerts["Synthetic key access"].exists)
-    slideToSign()
+    slideToApprove("Slide to sign")
     authenticate("Deny")
     wait("Signing stopped. Scan a new request when you are ready.")
     tap("Try again")
@@ -691,7 +691,7 @@ final class AppFlowUITests: XCTestCase {
     // authorization is still pending. Its later success must be ignored.
     wait("Review payment")
     XCTAssertFalse(app.alerts["Synthetic key access"].exists)
-    slideToSign()
+    slideToApprove("Slide to sign")
     authenticate("Allow after delay")
     XCUIDevice.shared.press(.home)
     Thread.sleep(forTimeInterval: 2.2)
@@ -715,7 +715,7 @@ final class AppFlowUITests: XCTestCase {
       expiryHeight: 10_000_040
     ))
     recordDesignScreen("shared-spend-v2-review.png")
-    slideToSign()
+    slideToApprove("Slide to sign")
     authenticate("Allow")
     wait("Show to your wallet app")
     let response = app.images.matching(
@@ -737,7 +737,7 @@ final class AppFlowUITests: XCTestCase {
     allowCameraIfPrompted()
     wait("Review payment")
     XCTAssertFalse(app.alerts["Synthetic key access"].exists)
-    slideToSign()
+    slideToApprove("Slide to sign")
     authenticate("Allow")
     captureCanonicalSigningRoundResponse(
       profile: "signing-round-ordinary", suffix: "signed-response")
@@ -777,7 +777,7 @@ final class AppFlowUITests: XCTestCase {
     allowCameraIfPrompted()
     wait("Review payment")
     XCTAssertFalse(app.alerts["Synthetic key access"].exists)
-    slideToSign()
+    slideToApprove("Slide to sign")
     authenticate("Allow")
     captureCanonicalSigningRoundResponse(
       profile: "signing-round-ordinary", suffix: "lifecycle-signed-response")
@@ -799,7 +799,7 @@ final class AppFlowUITests: XCTestCase {
     allowCameraIfPrompted()
     wait("Review payment")
     XCTAssertFalse(app.alerts["Synthetic key access"].exists)
-    slideToSign()
+    slideToApprove("Slide to sign")
     authenticate("Allow")
     captureCanonicalSigningRoundResponse(
       profile: "signing-round-two-round", suffix: "round-0-response")
@@ -810,7 +810,7 @@ final class AppFlowUITests: XCTestCase {
     tap("Scan request")
     wait("Review payment")
     XCTAssertFalse(app.alerts["Synthetic key access"].exists)
-    slideToSign()
+    slideToApprove("Slide to sign")
     authenticate("Allow")
     captureCanonicalSigningRoundResponse(
       profile: "signing-round-two-round", suffix: "round-1-response")
@@ -855,7 +855,7 @@ final class AppFlowUITests: XCTestCase {
       if round == 0 { allowCameraIfPrompted() }
       wait("Review payment")
       XCTAssertFalse(app.alerts["Synthetic key access"].exists)
-      slideToSign()
+      slideToApprove("Slide to sign")
       authenticate("Allow")
       captureCanonicalSigningRoundResponse(
         profile: "signing-round-hidden", suffix: "round-\(round)-response")
@@ -937,14 +937,14 @@ final class AppFlowUITests: XCTestCase {
     authenticate("Allow")
     wait("Review payment")
     if scenario == "custody_missing_at_sign" {
-      slideToSign()
+      slideToApprove("Slide to sign")
       wait("Protected storage is missing")
       XCTAssertFalse(element("Scan request").exists)
       XCTAssertFalse(element("Try again").exists)
       try captureSigningFaultDrain()
       return
     }
-    slideToSign()
+    slideToApprove("Slide to sign")
     if scenario == "sign_auth_denied" {
       authenticate("Deny")
       wait("Request closed. Start a new scan when you are ready.")
@@ -1029,9 +1029,9 @@ final class AppFlowUITests: XCTestCase {
     restoreFixture()
   }
 
-  private func slideToSign() {
-    let slide = element("Slide to sign")
-    XCTAssertTrue(slide.isEnabled && waitForStableAction("Slide to sign"))
+  private func slideToApprove(_ label: String) {
+    let slide = element(label)
+    XCTAssertTrue(slide.isEnabled && waitForStableAction(label))
     slide.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5))
       .press(forDuration: 0.15, thenDragTo:
         slide.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)))
@@ -1241,7 +1241,7 @@ final class AppFlowUITests: XCTestCase {
     allowCameraIfPrompted()
     wait("Review payment")
     XCTAssertFalse(app.alerts["Synthetic key access"].exists)
-    slideToSign()
+    slideToApprove("Slide to sign")
     authenticate("Allow")
     wait("Show to your wallet app")
     let responseConsumed = DarwinSignal(test: self, name: prefix + "response-consumed")
@@ -2599,10 +2599,10 @@ final class AppFlowUITests: XCTestCase {
     tap("Settings")
     XCTAssertFalse(app.alerts["Synthetic key access"].exists)
     recordDesignScreen("basic-settings.png")
-    tap("Protection")
+    tap("Protected by")
     XCTAssertFalse(app.alerts["Synthetic key access"].exists)
-    recordDesignScreen("basic-security.png")
-    tap("Back")
+    recordDesignScreen("basic-protection-details.png")
+    tap("Close")
     wait("Settings")
     XCTAssertFalse(app.alerts["Synthetic key access"].exists)
     recordDesignScreen("basic-settings-after-back.png")
@@ -2618,7 +2618,7 @@ final class AppFlowUITests: XCTestCase {
     restoreFixture()
 
     tap("Settings")
-    tap("Account name")
+    tap("Name")
     let input = app.textFields.firstMatch
     XCTAssertTrue(input.waitForExistence(timeout: 10))
     input.tap()
@@ -2629,7 +2629,7 @@ final class AppFlowUITests: XCTestCase {
     wait("Settings")
     reveal("Account 0")
 
-    tap("Account name")
+    tap("Name")
     let validInput = app.textFields.firstMatch
     XCTAssertTrue(validInput.waitForExistence(timeout: 10))
     validInput.tap()
@@ -2867,9 +2867,6 @@ final class AppFlowUITests: XCTestCase {
     wait("View recovery words")
     XCTAssertTrue(element("View recovery words").isHittable)
     tap("Back")
-    wait("Account name")
-    XCTAssertTrue(element("Security").isHittable)
-    tap("Back")
     waitForLockedHome()
     XCTAssertFalse(element("Vault storage needs attention").exists)
     XCTAssertFalse(element("Inspect storage again").exists)
@@ -3060,7 +3057,7 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertFalse(app.alerts["Synthetic key access"].exists)
     try verifyPassphraseHiddenReview()
     capturePassphraseEvidence("firstReview")
-    slideToSign()
+    slideToApprove("Slide to sign")
     authenticate("Deny")
     wait("Signing stopped. Scan a new request when you are ready.")
     XCTAssertFalse(element("Show to your wallet app").exists)
@@ -3071,7 +3068,7 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertFalse(app.alerts["Synthetic key access"].exists)
     try verifyPassphraseHiddenReview()
     capturePassphraseEvidence("secondReview")
-    slideToSign()
+    slideToApprove("Slide to sign")
     authenticate("Allow")
     wait("Show to your wallet app")
     capturePassphraseEvidence("signed")
@@ -3241,13 +3238,13 @@ final class AppFlowUITests: XCTestCase {
       wait("Check a receiving address")
       tap("Scan address")
       allowCameraIfPrompted()
-      let title = name == "rotated_external" ? "This address belongs to Account\u{00A0}0" :
+      let title = name == "rotated_external" ? "Receive address verified" :
         name == "internal_change" ? "This is a change address" : "Not from this wallet"
       wait(title)
       reveal(cases.first { $0["name"] == name }!["address"]!)
-      for fact in ["Wallet account", "Account\u{00A0}0", "Wallet network", "Zcash testnet", "Shielded pool", "Orchard"] { reveal(fact) }
+      for fact in ["Account 0", "Zcash testnet", "Shielded address"] { reveal(fact) }
       if name != "rotated_external" {
-        XCTAssertFalse(element("This address belongs to Account\u{00A0}0").exists)
+        XCTAssertFalse(element("Receive address verified").exists)
       }
       // The public adapter intentionally repeats the external case. Capture
       // its second presentation so attachment names remain unique.
@@ -3367,7 +3364,6 @@ final class AppFlowUITests: XCTestCase {
 
   private func openSettings() {
     tap("Settings")
-    tap("Security")
   }
 
   /// Generated provenance, the native editor, backup challenge, commit,
@@ -3436,7 +3432,7 @@ final class AppFlowUITests: XCTestCase {
     let restoredQrFrames = captureCreationModeAccount("restored")
     tap("Check receive address"); tap("Scan address")
     allowCameraIfPrompted()
-    wait("This address belongs to Account\u{00A0}0")
+    wait("Receive address verified")
     let source = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "receive-addresses", withExtension: "json"))
     let fixture = try JSONSerialization.jsonObject(with: Data(contentsOf: source)) as! [String: Any]
     let cases = fixture["cases"] as! [[String: String]]
@@ -3661,7 +3657,7 @@ final class AppFlowUITests: XCTestCase {
   }
 
   private func openRemoval() {
-    tap("Remove wallet from this phone"); tap("Review removal on this phone")
+    tap("Remove wallet from this phone"); slideToApprove("Slide to remove")
     wait("This phone will stop signing for this wallet. Keep a recovery copy, or verify that your funds have moved to another wallet, before continuing.")
   }
   private func removeFixture() {

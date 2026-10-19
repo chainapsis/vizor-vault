@@ -87,7 +87,7 @@ Future<_ProductRig> _productRig(String scenario) async {
         },
       );
     case 'security':
-      app.selectSection(AppSection.security);
+      app.selectSection(AppSection.settings);
     case 'settings':
       app.selectSection(AppSection.settings);
     case 'removal':
@@ -481,10 +481,10 @@ void main() {
     'account-consent': ['Show account QR'],
     'account-reveal': ['Hide account QR'],
     'receive-verified': ['Hide and return home'],
-    'security': ['Protection details'],
-    'settings': ['Security'],
+    'security': ['Protected by'],
+    'settings': ['Name'],
     'storage-fault': ['Review recovery steps'],
-    'removal': ['Keep wallet'],
+    'removal': ['Slide to remove'],
   };
   for (final viewport in captureViewports) {
     for (final entry in productScenarios.entries) {

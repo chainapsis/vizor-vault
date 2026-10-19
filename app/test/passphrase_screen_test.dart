@@ -42,7 +42,7 @@ void main() {
           home: Scaffold(
             body: ListenableBuilder(
               listenable: app,
-              builder: (_, _) => SecurityScreen(controller: app),
+              builder: (_, _) => SettingsScreen(controller: app),
             ),
           ),
         ),
@@ -152,7 +152,7 @@ void main() {
               theme: buildAppTheme(viewport.brightness),
               home: RepaintBoundary(
                 key: boundary,
-                child: Scaffold(body: SecurityScreen(controller: app)),
+                child: Scaffold(body: SettingsScreen(controller: app)),
               ),
             ),
           );

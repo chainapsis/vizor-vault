@@ -31,290 +31,177 @@ final class EditorStore implements AccountDisplayNameStore {
   }
 }
 
-final class EditorHarness extends StatefulWidget {
-  const EditorHarness({super.key, required this.controller, this.mediaBuilder});
-
-  final AccountDisplayNameController controller;
-  final MediaQueryData Function(MediaQueryData current)? mediaBuilder;
-
-  @override
-  State<EditorHarness> createState() => _EditorHarnessState();
-}
-
-class _EditorHarnessState extends State<EditorHarness> {
-  bool? result;
-
-  @override
-  Widget build(BuildContext context) => MaterialApp(
-    theme: buildAppTheme(Brightness.light),
-    builder: (context, child) {
-      final transform = widget.mediaBuilder;
-      return transform == null
-          ? child!
-          : MediaQuery(data: transform(MediaQuery.of(context)), child: child!);
-    },
-    home: Scaffold(
-      body: Builder(
-        builder: (context) => Center(
-          child: FilledButton(
-            onPressed: () async {
-              result = await showAccountNameEditor(
-                context,
-                controller: widget.controller,
-              );
-              if (mounted) setState(() {});
-            },
-            child: const Text('Edit account name'),
-          ),
-        ),
-      ),
-    ),
-  );
-}
-
-Future<void> openEditor(WidgetTester tester) async {
-  await tester.tap(find.text('Edit account name'));
-  await tester.pump();
-  await tester.pump(const Duration(milliseconds: 300));
-}
-
-Future<void> startAsyncAction(WidgetTester tester) async {
+Future<void> flushEditor(WidgetTester tester) async {
   await tester.runAsync(() => Future<void>.delayed(Duration.zero));
-  await tester.pump();
-}
-
-Future<void> finishSuccessfulAction(WidgetTester tester) async {
+  await tester.pumpAndSettle();
   await tester.runAsync(() => Future<void>.delayed(Duration.zero));
-  await tester.pump();
-  await tester.runAsync(() => Future<void>.delayed(Duration.zero));
-  await tester.pump();
-  await tester.pump(const Duration(milliseconds: 400));
+  await tester.pumpAndSettle();
 }
 
 void main() {
   late EditorStore store;
   late AccountDisplayNameController controller;
-  late GlobalKey<_EditorHarnessState> harnessKey;
+  late List<bool> outcomes;
 
   setUp(() {
     store = EditorStore();
     controller = AccountDisplayNameController(store);
-    harnessKey = GlobalKey<_EditorHarnessState>();
+    outcomes = [];
+  });
+  tearDown(() => controller.dispose());
+
+  Future<void> host(WidgetTester tester) async {
+    var closed = false;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (context, setState) => ListView(
+              padding: const EdgeInsets.all(20),
+              children: [
+                if (closed)
+                  const Text('Editor closed')
+                else
+                  AccountNameEditor(
+                    controller: controller,
+                    onFinished: (saved) {
+                      outcomes.add(saved);
+                      setState(() => closed = true);
+                    },
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('inline name starts from the committed alias', (tester) async {
+    await tester.runAsync(() => controller.saveLocalInput('로완 금고'));
+    await host(tester);
+    final input = tester.widget<TextField>(
+      find.byKey(const ValueKey('account-name-input')),
+    );
+    expect(input.controller!.text, '로완 금고');
+    expect(find.text('Leave blank to use Account 0.'), findsOneWidget);
+    expect(find.text('Use Account 0'), findsOneWidget);
+    expect(find.byType(BottomSheet), findsNothing);
   });
 
-  tearDown(() {
-    controller.dispose();
-  });
-
-  Future<void> pumpHarness(
-    WidgetTester tester, {
-    MediaQueryData Function(MediaQueryData current)? mediaBuilder,
-  }) => tester.pumpWidget(
-    EditorHarness(
-      key: harnessKey,
-      controller: controller,
-      mediaBuilder: mediaBuilder,
-    ),
-  );
-
-  testWidgets('shows the committed alias and default-account guidance', (
+  testWidgets('pending inline save is exactly once and cannot be cancelled', (
     tester,
   ) async {
-    await tester.runAsync(() => controller.saveLocalInput('로완 금고'));
-    await pumpHarness(tester);
-    await openEditor(tester);
-
-    expect(find.text('Current: 로완 금고 (Account 0)'), findsOneWidget);
-    expect(find.text('Leave blank to use Account 0.'), findsOneWidget);
-    expect(
-      tester
-          .widget<TextField>(find.byKey(const ValueKey('account-name-input')))
-          .controller!
-          .text,
-      '로완 금고',
-    );
-    expect(find.text('Use Account 0'), findsOneWidget);
-  });
-
-  testWidgets('closes only after one successful save', (tester) async {
     final pending = Completer<void>();
     store.onSave = (_) => pending.future;
-    await pumpHarness(tester);
-    await openEditor(tester);
+    await host(tester);
     await tester.enterText(
       find.byKey(const ValueKey('account-name-input')),
       '여행용 금고',
     );
-
-    final save = find.byKey(const ValueKey('account-name-save'));
-    await tester.tap(save);
-    await tester.tap(save);
-    await startAsyncAction(tester);
-
-    expect(store.saves, 1);
-    expect(find.byType(AccountNameEditor), findsOneWidget);
-    expect(find.text('Saving'), findsOneWidget);
-    expect(
-      tester
-          .widget<IconButton>(find.byKey(const ValueKey('account-name-close')))
-          .onPressed,
-      isNull,
-    );
-    expect(controller.homeLabel, 'Account 0');
-
-    pending.complete();
-    await finishSuccessfulAction(tester);
-
-    expect(find.byType(AccountNameEditor), findsNothing);
-    expect(controller.homeLabel, '여행용 금고 (Account 0)');
-    expect(harnessKey.currentState!.result, isTrue);
-  });
-
-  testWidgets('failed save keeps input and reports a non-sensitive error', (
-    tester,
-  ) async {
-    store.onSave = (_) async => throw StateError('private storage detail');
-    await pumpHarness(tester);
-    await openEditor(tester);
-    const input = 'Keep this input';
-    await tester.enterText(
-      find.byKey(const ValueKey('account-name-input')),
-      input,
-    );
-    await tester.tap(find.byKey(const ValueKey('account-name-save')));
-    await startAsyncAction(tester);
-
-    expect(find.byType(AccountNameEditor), findsOneWidget);
-    expect(
-      find.text('Account name could not be saved. Try again.'),
-      findsOneWidget,
-    );
-    expect(find.textContaining('private storage detail'), findsNothing);
-    expect(
-      tester
-          .widget<TextField>(find.byKey(const ValueKey('account-name-input')))
-          .controller!
-          .text,
-      input,
-    );
-    expect(controller.homeLabel, 'Account 0');
-    expect(store.saves, 1);
-  });
-
-  testWidgets('rejects overlong and control-containing input locally', (
-    tester,
-  ) async {
-    await pumpHarness(tester);
-    await openEditor(tester);
-    final field = find.byKey(const ValueKey('account-name-input'));
-    final overlongName = List.filled(43, '한').join();
-
-    await tester.enterText(field, overlongName);
-    await tester.tap(find.byKey(const ValueKey('account-name-save')));
+    await tester.tap(find.text('Save'));
     await tester.pump();
+    await tester.tap(find.text('Saving'));
+    await flushEditor(tester);
+    expect(store.saves, 1);
+    expect(outcomes, isEmpty);
+    await tester.tap(find.text('Cancel'));
+    await tester.pump();
+    expect(outcomes, isEmpty);
+    expect(controller.homeLabel, 'Account 0');
+    pending.complete();
+    await flushEditor(tester);
+    expect(outcomes, [true]);
+    expect(controller.homeLabel, '여행용 금고 (Account 0)');
+  });
+
+  testWidgets(
+    'failed save retains uncommitted input without changing the alias',
+    (tester) async {
+      store.onSave = (_) async => throw StateError('synthetic failure');
+      await host(tester);
+      await tester.enterText(find.byType(TextField), 'Travel');
+      await tester.tap(find.text('Save'));
+      await flushEditor(tester);
+      expect(
+        find.text('Account name could not be saved. Try again.'),
+        findsOneWidget,
+      );
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        'Travel',
+      );
+      expect(controller.homeLabel, 'Account 0');
+      expect(outcomes, isEmpty);
+    },
+  );
+
+  testWidgets('invalid names are rejected before persistence', (tester) async {
+    await host(tester);
+    await tester.enterText(find.byType(TextField), 'x' * 49);
+    await tester.tap(find.text('Save'));
+    await flushEditor(tester);
     expect(
       find.text('This name is too long. Try a shorter name.'),
       findsOneWidget,
     );
-    expect(tester.widget<TextField>(field).controller!.text, overlongName);
     expect(store.saves, 0);
-
-    await tester.enterText(field, 'unsafe\u202ename');
-    await tester.tap(find.byKey(const ValueKey('account-name-save')));
-    await tester.pump();
-    expect(store.saves, 0);
-    expect(store.clears, 0);
+    expect(outcomes, isEmpty);
+    await tester.enterText(find.byType(TextField), 'wallet\u202e');
+    await tester.tap(find.text('Save'));
+    await flushEditor(tester);
     expect(
       find.text('Use a single line without control characters.'),
       findsOneWidget,
     );
-    expect(find.byType(AccountNameEditor), findsOneWidget);
+    expect(store.saves, 0);
   });
 
-  testWidgets('back is blocked while a save is pending', (tester) async {
-    final pending = Completer<void>();
-    store.onSave = (_) => pending.future;
-    await pumpHarness(tester);
-    await openEditor(tester);
-    await tester.enterText(
-      find.byKey(const ValueKey('account-name-input')),
-      'Pending',
-    );
-    await tester.tap(find.byKey(const ValueKey('account-name-save')));
-    await startAsyncAction(tester);
-
-    await tester.binding.handlePopRoute();
-    await tester.pump();
-    expect(find.byType(AccountNameEditor), findsOneWidget);
-    expect(store.saves, 1);
-
-    pending.complete();
-    await finishSuccessfulAction(tester);
-    expect(find.byType(AccountNameEditor), findsNothing);
-  });
-
-  testWidgets('reset clears the alias and waits for clear completion', (
-    tester,
-  ) async {
-    await tester.runAsync(() => controller.saveLocalInput('Existing'));
+  testWidgets('reset waits for native-bound metadata removal', (tester) async {
+    await tester.runAsync(() => controller.saveLocalInput('Travel'));
     final pending = Completer<void>();
     store.onClear = () => pending.future;
-    await pumpHarness(tester);
-    await openEditor(tester);
-
-    await tester.tap(find.byKey(const ValueKey('account-name-reset')));
-    await startAsyncAction(tester);
+    await host(tester);
+    await tester.tap(find.text('Use Account 0'));
+    await flushEditor(tester);
     expect(store.clears, 1);
-    expect(find.byType(AccountNameEditor), findsOneWidget);
-    expect(controller.homeLabel, 'Existing (Account 0)');
-
+    expect(controller.homeLabel, 'Travel (Account 0)');
+    expect(outcomes, isEmpty);
     pending.complete();
-    await finishSuccessfulAction(tester);
+    await flushEditor(tester);
     expect(controller.homeLabel, 'Account 0');
-    expect(store.stored, isNull);
-    expect(find.byType(AccountNameEditor), findsNothing);
+    expect(outcomes, [true]);
   });
 
-  testWidgets('idle cancel closes without mutating storage', (tester) async {
-    await pumpHarness(tester);
-    await openEditor(tester);
-
-    await tester.tap(find.byKey(const ValueKey('account-name-cancel')));
+  testWidgets('cancel discards input without persisting', (tester) async {
+    await host(tester);
+    await tester.enterText(find.byType(TextField), 'Draft');
+    await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
-
+    expect(outcomes, [false]);
     expect(store.saves, 0);
-    expect(store.clears, 0);
-    expect(harnessKey.currentState!.result, isFalse);
+    expect(controller.homeLabel, 'Account 0');
   });
 
-  testWidgets('fits 320 width, 200 percent text, and a keyboard inset', (
+  testWidgets('inline editing reflows at 320 and 200 percent with a keyboard', (
     tester,
   ) async {
-    tester.view.physicalSize = const Size(320, 568);
-    tester.view.devicePixelRatio = 1;
+    tester.view
+      ..physicalSize = const Size(320, 740)
+      ..devicePixelRatio = 1
+      ..viewInsets = const FakeViewPadding(bottom: 300);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    await pumpHarness(
-      tester,
-      mediaBuilder: (current) => current.copyWith(
-        textScaler: const TextScaler.linear(2),
-        viewInsets: const EdgeInsets.only(bottom: 220),
-      ),
-    );
-    await openEditor(tester);
-
-    final inset = tester.widget<AnimatedPadding>(
-      find.byKey(const ValueKey('account-name-keyboard-inset')),
-    );
-    expect(inset.padding, const EdgeInsets.only(bottom: 220));
-    expect(tester.takeException(), isNull);
-
-    await tester.ensureVisible(find.byKey(const ValueKey('account-name-save')));
-    await tester.pump();
-    expect(
-      find.byKey(const ValueKey('account-name-save')).hitTestable(),
-      findsOneWidget,
-    );
+    addTearDown(tester.view.resetViewInsets);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await host(tester);
+    await tester.enterText(find.byType(TextField), 'Travel');
+    await tester.ensureVisible(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(find.text('Save').hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../data/capability.dart';
+import '../data/app_version_service.dart';
 import '../data/recovery_service.dart';
 import '../data/signer_network.dart';
 import '../data/setup_metadata_service.dart';
@@ -24,7 +25,7 @@ import 'vault_problem_details.dart';
 import 'welcome_screen.dart';
 import 'design_tokens.dart';
 import 'haze_components.dart';
-import 'task_heading.dart';
+import 'task_components.dart';
 import 'vault_entry_transition.dart';
 
 class ProductShell extends StatefulWidget {
@@ -91,7 +92,9 @@ class _ProductShellState extends State<ProductShell> {
   Future<void> _goBack() async {
     if (controller.stage == AppStage.shell &&
         controller.section != AppSection.home) {
-      controller.selectSection(_parentSection(controller.section));
+      if (controller.accountNames.busy) return;
+      FocusManager.instance.primaryFocus?.unfocus();
+      controller.selectSection(AppSection.home);
       return;
     }
     await controller.goBack();
@@ -100,52 +103,51 @@ class _ProductShellState extends State<ProductShell> {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: controller,
-    builder:
-        (context, _) => PopScope(
-          canPop: controller.stage == AppStage.welcome,
-          onPopInvokedWithResult: (didPop, _) {
-            if (!didPop) unawaited(_goBack());
-          },
-          child: switch (controller.stage) {
-            AppStage.loading ||
-            AppStage.storageBlocked => StorageScreen(controller: controller),
-            AppStage.welcome => WelcomeScreen(
-              onCreate: () => _begin(RecoveryMode.create),
-              onRestore: () => _begin(RecoveryMode.restore),
-              notice: controller.retirementMessage,
-            ),
-            AppStage.checklist => PreparationScreen(controller: controller),
-            AppStage.protection => ProtectionScreen(
-              controller: controller,
-              setupMode: _setupMode,
-            ),
-            AppStage.accountReveal => AccountScreen(controller: controller),
-            AppStage.phraseView => PhraseScreen(controller: controller),
-            AppStage.recoveryGuide => RecoveryGuide(controller: controller),
-            AppStage.retirement => RetirementScreen(controller: controller),
-            AppStage.shell => VaultEntryTransition(
-              completionSerial: _entrySerial,
-              child: MainShell(controller: controller),
-            ),
-            AppStage.requestReview => SharedRequestScreen(
-              controller: controller.requests,
-              accountName: controller.accountDisplayName,
-              cameraBuilder: widget.cameraBuilder,
-              onExit: controller.closeRequestReview,
-              onResponseDone: controller.hideRequestResponse,
-            ),
-            AppStage.addressCheck => AddressScreen(
-              controller: controller.addresses,
-              cameraBuilder: widget.cameraBuilder,
-              onExit: controller.closeAddressCheck,
-            ),
-            AppStage.syntheticReview => SealScreen(
-              controller: controller.signer,
-              cameraBuilder: widget.cameraBuilder,
-              onExit: controller.closeSyntheticReview,
-            ),
-          },
+    builder: (context, _) => PopScope(
+      canPop: controller.stage == AppStage.welcome,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) unawaited(_goBack());
+      },
+      child: switch (controller.stage) {
+        AppStage.loading ||
+        AppStage.storageBlocked => StorageScreen(controller: controller),
+        AppStage.welcome => WelcomeScreen(
+          onCreate: () => _begin(RecoveryMode.create),
+          onRestore: () => _begin(RecoveryMode.restore),
+          notice: controller.retirementMessage,
         ),
+        AppStage.checklist => PreparationScreen(controller: controller),
+        AppStage.protection => ProtectionScreen(
+          controller: controller,
+          setupMode: _setupMode,
+        ),
+        AppStage.accountReveal => AccountScreen(controller: controller),
+        AppStage.phraseView => PhraseScreen(controller: controller),
+        AppStage.recoveryGuide => RecoveryGuide(controller: controller),
+        AppStage.retirement => RetirementScreen(controller: controller),
+        AppStage.shell => VaultEntryTransition(
+          completionSerial: _entrySerial,
+          child: MainShell(controller: controller),
+        ),
+        AppStage.requestReview => SharedRequestScreen(
+          controller: controller.requests,
+          accountName: controller.accountDisplayName,
+          cameraBuilder: widget.cameraBuilder,
+          onExit: controller.closeRequestReview,
+          onResponseDone: controller.hideRequestResponse,
+        ),
+        AppStage.addressCheck => AddressScreen(
+          controller: controller.addresses,
+          cameraBuilder: widget.cameraBuilder,
+          onExit: controller.closeAddressCheck,
+        ),
+        AppStage.syntheticReview => SealScreen(
+          controller: controller.signer,
+          cameraBuilder: widget.cameraBuilder,
+          onExit: controller.closeSyntheticReview,
+        ),
+      },
+    ),
   );
 }
 
@@ -189,10 +191,9 @@ class StorageScreen extends StatelessWidget {
                     ),
                     const SizedBox(height: 12),
                     OutlinedButton.icon(
-                      onPressed:
-                          controller.canViewRecoveryWords
-                              ? controller.openPhraseView
-                              : null,
+                      onPressed: controller.canViewRecoveryWords
+                          ? controller.openPhraseView
+                          : null,
                       icon: const Icon(Icons.key_outlined),
                       label: const Text('View recovery words'),
                     ),
@@ -210,15 +211,13 @@ class StorageScreen extends StatelessWidget {
                   else ...[
                     if (problem.canInspect)
                       OutlinedButton(
-                        onPressed:
-                            controller.canOpenRecoveryGuide
-                                ? () => controller.openRecoveryGuide(
-                                  topic:
-                                      locked
-                                          ? RecoveryTopic.unlockHelp
-                                          : RecoveryTopic.deviceFault,
-                                )
-                                : null,
+                        onPressed: controller.canOpenRecoveryGuide
+                            ? () => controller.openRecoveryGuide(
+                                topic: locked
+                                    ? RecoveryTopic.unlockHelp
+                                    : RecoveryTopic.deviceFault,
+                              )
+                            : null,
                         child: Text(
                           locked
                               ? 'Trouble unlocking?'
@@ -237,33 +236,28 @@ class StorageScreen extends StatelessWidget {
           ),
         ),
       ),
-      bottomNavigationBar:
-          loading
-              ? null
-              : HazeActionDock(
-                key: const ValueKey('storage-primary-action-dock'),
-                child:
-                    problem.canInspect
-                        ? FilledButton(
-                          onPressed:
-                              controller.busy
-                                  ? null
-                                  : controller.inspectStorage,
-                          child: Text(
-                            problem.kind ==
-                                    VaultProblemKind.authenticationRequired
-                                ? 'Unlock vault'
-                                : 'Inspect storage again',
-                          ),
-                        )
-                        : FilledButton(
-                          onPressed:
-                              controller.canOpenRecoveryGuide
-                                  ? controller.openRecoveryGuide
-                                  : null,
-                          child: const Text('Review recovery steps'),
-                        ),
-              ),
+      bottomNavigationBar: loading
+          ? null
+          : HazeActionDock(
+              key: const ValueKey('storage-primary-action-dock'),
+              child: problem.canInspect
+                  ? FilledButton(
+                      onPressed: controller.busy
+                          ? null
+                          : controller.inspectStorage,
+                      child: Text(
+                        problem.kind == VaultProblemKind.authenticationRequired
+                            ? 'Unlock vault'
+                            : 'Inspect storage again',
+                      ),
+                    )
+                  : FilledButton(
+                      onPressed: controller.canOpenRecoveryGuide
+                          ? controller.openRecoveryGuide
+                          : null,
+                      child: const Text('Review recovery steps'),
+                    ),
+            ),
     );
   }
 }
@@ -331,32 +325,29 @@ class _PreparationScreenState extends State<PreparationScreen> {
     body: SafeArea(
       child: HazePage(
         child: ScrollAffordance(
-          builder:
-              (scroll) => ListView(
-                controller: scroll,
-                padding: const EdgeInsets.only(bottom: 32),
-                children: [
-                  Text(
-                    'Complete these steps before this phone stores recovery words. They reduce exposure, but do not prove the phone is air-gapped.',
-                    style: Theme.of(context).textTheme.bodyLarge,
-                  ),
-                  const SizedBox(height: 24),
-                  for (var index = 0; index < items.length; index++)
-                    _ChecklistRow(
-                      title: items[index].$1,
-                      detail: items[index].$2,
-                      value: widget.controller.isPreparationChecked(index),
-                      focusNode: _focusNodes[index],
-                      showError:
-                          widget.controller.preparationErrorIndex == index,
-                      onChanged:
-                          (value) => widget.controller.setPreparationItem(
-                            index,
-                            checked: value ?? false,
-                          ),
-                    ),
-                ],
+          builder: (scroll) => ListView(
+            controller: scroll,
+            padding: const EdgeInsets.only(bottom: 32),
+            children: [
+              Text(
+                'Complete these steps before this phone stores recovery words. They reduce exposure, but do not prove the phone is air-gapped.',
+                style: Theme.of(context).textTheme.bodyLarge,
               ),
+              const SizedBox(height: 24),
+              for (var index = 0; index < items.length; index++)
+                _ChecklistRow(
+                  title: items[index].$1,
+                  detail: items[index].$2,
+                  value: widget.controller.isPreparationChecked(index),
+                  focusNode: _focusNodes[index],
+                  showError: widget.controller.preparationErrorIndex == index,
+                  onChanged: (value) => widget.controller.setPreparationItem(
+                    index,
+                    checked: value ?? false,
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     ),
@@ -397,87 +388,77 @@ class ProtectionScreen extends StatelessWidget {
       body: SafeArea(
         child: HazePage(
           child: ScrollAffordance(
-            builder:
-                (scroll) => ListView(
-                  controller: scroll,
-                  padding: const EdgeInsets.only(bottom: 32),
-                  children: [
-                    _StatusLead(
-                      icon:
-                          capability == null
-                              ? Icons.shield_outlined
-                              : Icons.gpp_maybe_outlined,
-                      eyebrow: 'Protection status',
-                      title:
-                          capability?.observationTitle ??
-                          'Check this phone before continuing',
-                      body:
-                          capability?.custodyMessage ??
-                          'Check whether this phone can protect your wallet with its screen lock.',
-                    ),
-                    const SizedBox(height: 28),
-                    if (capability case final result?) ...[
-                      if (controller.recoveryProfiles.isEmpty)
-                        const _UnavailableNotice(
-                          title: 'Required protection unavailable',
-                          body:
-                              'Check protection again. If it stays unavailable, use another phone.',
-                        )
-                      else
-                        _RecoveryControls(controller: controller),
-                      const SizedBox(height: 28),
-                      _ProtectionOptions(
-                        controller: controller,
-                        setupMode: setupMode,
-                        assessment: result,
-                      ),
-                    ],
-                  ],
+            builder: (scroll) => ListView(
+              controller: scroll,
+              padding: const EdgeInsets.only(bottom: 32),
+              children: [
+                _StatusLead(
+                  icon: capability == null
+                      ? Icons.shield_outlined
+                      : Icons.gpp_maybe_outlined,
+                  eyebrow: 'Protection status',
+                  title:
+                      capability?.observationTitle ??
+                      'Check this phone before continuing',
+                  body: capability?.custodyMessage ?? 'Check whether this phone can protect your wallet with its screen lock.',
                 ),
+                const SizedBox(height: 28),
+                if (capability case final result?) ...[
+                  if (controller.recoveryProfiles.isEmpty)
+                    const _UnavailableNotice(
+                      title: 'Required protection unavailable',
+                      body: 'Check protection again. If it stays unavailable, use another phone.',
+                    )
+                  else
+                    _RecoveryControls(controller: controller),
+                  const SizedBox(height: 28),
+                  _ProtectionOptions(
+                    controller: controller,
+                    setupMode: setupMode,
+                    assessment: result,
+                  ),
+                ],
+              ],
+            ),
           ),
         ),
       ),
       bottomNavigationBar: HazeActionDock(
         key: const ValueKey('protection-primary-action-dock'),
-        child:
-            capability == null
-                ? FilledButton(
-                  onPressed:
-                      controller.busy ? null : controller.runCapabilityProbe,
-                  child:
-                      controller.busy
-                          ? const Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              SizedBox.square(
-                                dimension: 18,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              ),
-                              SizedBox(width: 12),
-                              Flexible(child: Text('Inspect protection')),
-                            ],
-                          )
-                          : const Text('Inspect protection'),
-                )
-                : controller.recoveryProfiles.isNotEmpty
-                ? FilledButton(
-                  onPressed:
-                      controller.canAttemptRecovery
-                          ? () => controller.launchRecovery(setupMode)
-                          : null,
-                  child: Text(
-                    setupMode == RecoveryMode.create
-                        ? 'Create wallet'
-                        : 'Restore wallet',
-                  ),
-                )
-                : FilledButton(
-                  onPressed:
-                      controller.busy ? null : controller.openLimitedShell,
-                  child: const Text('Open limited preview'),
+        child: capability == null
+            ? FilledButton(
+                onPressed: controller.busy
+                    ? null
+                    : controller.runCapabilityProbe,
+                child: controller.busy
+                    ? const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SizedBox.square(
+                            dimension: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                          SizedBox(width: 12),
+                          Flexible(child: Text('Inspect protection')),
+                        ],
+                      )
+                    : const Text('Inspect protection'),
+              )
+            : controller.recoveryProfiles.isNotEmpty
+            ? FilledButton(
+                onPressed: controller.canAttemptRecovery
+                    ? () => controller.launchRecovery(setupMode)
+                    : null,
+                child: Text(
+                  setupMode == RecoveryMode.create
+                      ? 'Create wallet'
+                      : 'Restore wallet',
                 ),
+              )
+            : FilledButton(
+                onPressed: controller.busy ? null : controller.openLimitedShell,
+                child: const Text('Open limited preview'),
+              ),
       ),
     );
   }
@@ -497,9 +478,8 @@ class _RecoveryControls extends StatelessWidget {
       const SizedBox(height: 12),
       Text(
         'The app checks this phone’s protected storage again before saving the wallet.',
-        style: Theme.of(
-          context,
-        ).textTheme.bodySmall?.copyWith(color: context.secondaryText),
+        style: Theme.of(context).textTheme.bodySmall
+            ?.copyWith(color: context.secondaryText),
       ),
       if (controller.recoveryMessage case final message?) ...[
         const SizedBox(height: 16),
@@ -534,10 +514,9 @@ class _ProtectionOptions extends StatelessWidget {
           title: 'Use a recovery phrase instead',
           minTileHeight: 48,
           verticalPadding: 4,
-          onTap:
-              controller.canAttemptRecovery
-                  ? () => controller.launchRecovery(RecoveryMode.restore)
-                  : null,
+          onTap: controller.canAttemptRecovery
+              ? () => controller.launchRecovery(RecoveryMode.restore)
+              : null,
         ),
       if (hasProfiles && setupMode == RecoveryMode.create)
         _ActionRow(
@@ -546,10 +525,9 @@ class _ProtectionOptions extends StatelessWidget {
           detail: 'Add rolls from your own six-sided die.',
           minTileHeight: 48,
           verticalPadding: 4,
-          onTap:
-              controller.canAttemptRecovery
-                  ? () => controller.launchRecovery(RecoveryMode.createDice)
-                  : null,
+          onTap: controller.canAttemptRecovery
+              ? () => controller.launchRecovery(RecoveryMode.createDice)
+              : null,
         ),
       _ActionRow(
         title: 'Check protection again',
@@ -591,9 +569,8 @@ class _ProtectionOptions extends StatelessWidget {
           const SizedBox(height: 10),
           Text(
             _previewCaption,
-            style: Theme.of(
-              context,
-            ).textTheme.bodySmall?.copyWith(color: context.secondaryText),
+            style: Theme.of(context).textTheme.bodySmall
+                ?.copyWith(color: context.secondaryText),
           ),
         ],
       ],
@@ -632,9 +609,6 @@ class _ObservationRow extends StatelessWidget {
   }
 }
 
-AppSection _parentSection(AppSection section) =>
-    section == AppSection.security ? AppSection.settings : AppSection.home;
-
 class MainShell extends StatelessWidget {
   const MainShell({super.key, required this.controller});
 
@@ -644,31 +618,22 @@ class MainShell extends StatelessWidget {
   Widget build(BuildContext context) {
     final sections = <Widget>[
       HomeScreen(controller: controller),
-      SecurityScreen(controller: controller),
       SettingsScreen(controller: controller),
     ];
     return Scaffold(
-      appBar:
-          controller.section == AppSection.home
-              ? null
-              : hazeAppBar(
-                context,
-                leading: IconButton(
-                  tooltip: 'Back',
-                  onPressed:
-                      controller.busy
-                          ? null
-                          : () => controller.selectSection(
-                            _parentSection(controller.section),
-                          ),
-                  icon: const Icon(Icons.arrow_back),
-                ),
-                title: Text(
-                  controller.section == AppSection.security
-                      ? 'Protection'
-                      : 'Settings',
-                ),
+      appBar: controller.section == AppSection.home
+          ? null
+          : hazeAppBar(
+              context,
+              leading: IconButton(
+                tooltip: 'Back',
+                onPressed: controller.busy || controller.accountNames.busy
+                    ? null
+                    : () => controller.selectSection(AppSection.home),
+                icon: const Icon(Icons.arrow_back),
               ),
+              title: const Text('Settings'),
+            ),
       body: SafeArea(
         child: IndexedStack(
           index: controller.section.index,
@@ -686,276 +651,171 @@ class HomeScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, bounds) {
-      // The page inset lives inside the scroll view so the horizon band can
-      // reach both screen edges while content keeps HazePage geometry.
-      final contentWidth =
-          bounds.maxWidth.clamp(0, HazeSizing.contentWidth).toDouble();
-      final side =
-          (bounds.maxWidth - contentWidth) / 2 +
-          HazeSpacing.pageInset(contentWidth);
-      return Padding(
-        padding: const EdgeInsets.symmetric(vertical: HazeSpacing.md),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: EdgeInsets.symmetric(horizontal: side),
-              child: Row(
-                children: [
-                  // A logo keeps its size; it only scales down when the
-                  // viewport cannot hold it beside the settings control.
-                  const Expanded(
-                    child: Align(
-                      alignment: AlignmentDirectional.centerStart,
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: HazeLockup(),
-                      ),
+      final width = bounds.maxWidth
+          .clamp(0, HazeSizing.contentWidth)
+          .toDouble();
+      final side = (bounds.maxWidth - width) / 2 + HazeSpacing.pageInset(width);
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: EdgeInsets.fromLTRB(side, 12, side, 16),
+            child: Row(
+              children: [
+                const Expanded(
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: HazeLockup(),
                     ),
                   ),
-                  IconButton(
-                    tooltip: 'Settings',
-                    onPressed:
-                        controller.busy
-                            ? null
-                            : () =>
-                                controller.selectSection(AppSection.settings),
-                    icon: const Icon(Icons.settings_outlined),
+                ),
+                IconButton(
+                  tooltip: 'Settings',
+                  onPressed: controller.busy
+                      ? null
+                      : () => controller.selectSection(AppSection.settings),
+                  icon: const Icon(Icons.settings_outlined),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: ScrollAffordance(
+              builder: (scroll) => CustomScrollView(
+                controller: scroll,
+                slivers: [
+                  SliverPadding(
+                    padding: EdgeInsets.symmetric(horizontal: side),
+                    sliver: SliverList.list(children: _content(context)),
                   ),
+                  if (controller.hasLockedVault) const _HomeHorizon(),
                 ],
               ),
             ),
-            const SizedBox(height: 24),
-            Expanded(
-              child: ScrollAffordance(
-                builder:
-                    (scroll) => CustomScrollView(
-                      controller: scroll,
-                      slivers: [
-                        SliverPadding(
-                          padding: EdgeInsets.symmetric(horizontal: side),
-                          sliver: SliverList.list(children: _content(context)),
-                        ),
-                        if (controller.hasLockedVault) const _HomeHorizon(),
-                      ],
-                    ),
+          ),
+          if (controller.hasLockedVault)
+            HazeActionDock(
+              key: const ValueKey('home-primary-action-dock'),
+              child: HazeButton(
+                label: 'Scan request',
+                onPressed: controller.busy || !controller.hasViewingContext
+                    ? null
+                    : controller.openRequestReview,
               ),
             ),
-          ],
-        ),
+        ],
       );
     },
   );
 
   List<Widget> _content(BuildContext context) => [
-    _HomeAccountLine(
-      hasVault: controller.hasLockedVault,
-      accountLabel: controller.homeAccountLabel,
+    HazeScopeLine(
+      labels: [
+        controller.hasLockedVault
+            ? controller.homeAccountLabel.replaceAll(
+                'Account 0',
+                'Account\u00a00',
+              )
+            : 'No wallet',
+        kSignerNetworkLabel,
+        if (controller.hasLockedVault)
+          controller.hasViewingContext
+              ? 'Viewing access'
+              : 'Access unavailable',
+      ],
+      cautionLabels: {
+        if (kSignerNetwork == 'testnet') kSignerNetworkLabel,
+        if (controller.hasLockedVault && !controller.hasViewingContext)
+          'Access unavailable',
+      },
     ),
-    const SizedBox(height: 24),
+    const SizedBox(height: 16),
     if (controller.recoveryMessage case final message?) ...[
       Semantics(liveRegion: true, child: Text(message)),
-      const SizedBox(height: 24),
+      const SizedBox(height: 16),
     ],
     if (controller.requests.hasUnconfirmedResponse) ...[
       Semantics(
         liveRegion: true,
         child: Text(controller.requests.unconfirmedResponseMessageForCurrent),
       ),
-      const SizedBox(height: 24),
+      const SizedBox(height: 16),
     ],
     if (controller.hasLockedVault) ...[
       if (!controller.hasViewingContext) ...[
-        const Text(
-          'The wallet could not be checked. Check it again before continuing.',
+        const HazeStatusBlock(
+          icon: Icons.lock_outline,
+          title: 'Check this wallet',
+          body: 'Check this wallet before continuing.',
         ),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: TextButton(
-            onPressed: controller.busy ? null : controller.refreshInventory,
-            child: const Text('Check wallet'),
+        HazeButton(
+          label: 'Check wallet',
+          kind: HazeButtonKind.secondary,
+          onPressed: controller.busy ? null : controller.refreshInventory,
+        ),
+      ] else
+        HazeSurface(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                controller.connectionIntroductionPending
+                    ? 'Connect your wallet app'
+                    : 'Ready to sign',
+                style: Theme.of(context).textTheme.headlineSmall,
+              ),
+              const SizedBox(height: 8),
+              Text(
+                controller.connectionIntroductionPending
+                    ? controller.setupMetadata?.origin ==
+                              VaultSetupOrigin.restored
+                          ? 'Connect Vizor Vault in your wallet app. If this account is already connected, scan a request right away.'
+                          : 'Choose to connect Vizor Vault in your wallet app, then scan this phone’s account QR.'
+                    : 'Start a payment in your wallet app, then scan its QR here.',
+              ),
+            ],
           ),
         ),
-        const SizedBox(height: 16),
-      ],
-      _HomePrimaryTask(controller: controller),
-      const SizedBox(height: 16),
+      const SizedBox(height: 12),
       HazeSurface(
         padding: const EdgeInsets.symmetric(horizontal: 16),
         child: Column(
           children: [
-            _ActionRow(
-              icon:
-                  controller.connectionIntroductionPending
-                      ? Icons.qr_code_scanner
-                      : Icons.qr_code_2,
-              title:
-                  controller.connectionIntroductionPending
-                      ? 'Scan request'
-                      : 'Connect a wallet app',
-              detail:
-                  controller.connectionIntroductionPending
-                      ? 'Sign a payment from your wallet app'
-                      : 'Your wallet app scans this account’s QR',
-              onTap:
-                  controller.busy || !controller.hasViewingContext
-                      ? null
-                      : controller.connectionIntroductionPending
-                      ? controller.openRequestReview
-                      : controller.openAccountReveal,
+            HazeSettingsRow(
+              label: 'Connect a wallet app',
+              onTap: controller.busy || !controller.hasViewingContext
+                  ? null
+                  : controller.openAccountReveal,
             ),
             const Divider(height: 1),
-            _ActionRow(
-              icon: Icons.shield_outlined,
-              title: 'Check receive address',
-              detail: 'Verify it belongs to this wallet',
-              onTap:
-                  controller.busy || !controller.hasViewingContext
-                      ? null
-                      : controller.openAddressCheck,
+            HazeSettingsRow(
+              label: 'Check receive address',
+              onTap: controller.busy || !controller.hasViewingContext
+                  ? null
+                  : controller.openAddressCheck,
             ),
           ],
         ),
       ),
     ] else ...[
-      const TaskHeading(
-        icon: Icons.key_outlined,
-        title: 'Set up your signer.',
-        description:
-            'Create a new recovery phrase or restore your paper backup using protected native screens.',
+      Text(
+        'No wallet on this phone',
+        style: Theme.of(context).textTheme.headlineSmall,
       ),
-      const SizedBox(height: 24),
-      FilledButton(
+      const SizedBox(height: 12),
+      const Text(
+        'Create a wallet or restore your recovery words to start signing.',
+      ),
+      const SizedBox(height: 16),
+      HazeButton(
+        label: 'Set up a wallet',
         onPressed: controller.busy ? null : controller.goBack,
-        child: const Text('Set up a vault'),
       ),
     ],
   ];
-}
-
-class _HomePrimaryTask extends StatelessWidget {
-  const _HomePrimaryTask({required this.controller});
-
-  final AppController controller;
-
-  @override
-  Widget build(BuildContext context) {
-    final connecting = controller.connectionIntroductionPending;
-    final compact =
-        MediaQuery.sizeOf(context).height < 640 ||
-        MediaQuery.textScalerOf(context).scale(16) >= 21;
-    return HazeSurface(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (!compact) ...[const _ScanAperture(), const SizedBox(height: 24)],
-          Semantics(
-            header: true,
-            child: Text(
-              connecting ? 'Connect your wallet app' : 'Sign a payment',
-              style: HazeType.task.copyWith(
-                color: Theme.of(context).colorScheme.onSurface,
-              ),
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            connecting
-                ? controller.setupMetadata?.origin == VaultSetupOrigin.restored
-                    ? 'In your wallet app, choose to connect Vizor Vault and scan this phone’s account QR. If your wallet app already shows this account, scan a request right away.'
-                    : 'In your wallet app, choose to connect Vizor Vault and scan this phone’s account QR.'
-                : 'Scan a payment request from your wallet app.',
-            style: Theme.of(context).textTheme.bodyLarge,
-          ),
-          const SizedBox(height: 24),
-          FilledButton(
-            onPressed:
-                controller.busy || !controller.hasViewingContext
-                    ? null
-                    : connecting
-                    ? controller.openAccountReveal
-                    : controller.openRequestReview,
-            child: Text(connecting ? 'Connect a wallet app' : 'Scan request'),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ScanAperture extends StatelessWidget {
-  const _ScanAperture();
-
-  @override
-  Widget build(BuildContext context) => ExcludeSemantics(
-    child: SizedBox.square(
-      dimension: 56,
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          Positioned.fill(
-            child: CustomPaint(
-              painter: _ScanAperturePainter(
-                color: Theme.of(context).colorScheme.onSurface,
-              ),
-            ),
-          ),
-          Icon(Icons.qr_code_scanner, size: 22, color: context.secondaryText),
-        ],
-      ),
-    ),
-  );
-}
-
-class _ScanAperturePainter extends CustomPainter {
-  const _ScanAperturePainter({required this.color});
-
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint =
-        Paint()
-          ..color = color
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 2
-          ..strokeCap = StrokeCap.square;
-    final arm = size.width * .22;
-    final right = size.width;
-    final bottom = size.height;
-    canvas.drawPath(
-      Path()
-        ..moveTo(0, arm)
-        ..lineTo(0, 0)
-        ..lineTo(arm, 0),
-      paint,
-    );
-    canvas.drawPath(
-      Path()
-        ..moveTo(right - arm, 0)
-        ..lineTo(right, 0)
-        ..lineTo(right, arm),
-      paint,
-    );
-    canvas.drawPath(
-      Path()
-        ..moveTo(right, bottom - arm)
-        ..lineTo(right, bottom)
-        ..lineTo(right - arm, bottom),
-      paint,
-    );
-    canvas.drawPath(
-      Path()
-        ..moveTo(arm, bottom)
-        ..lineTo(0, bottom)
-        ..lineTo(0, bottom - arm),
-      paint,
-    );
-  }
-
-  @override
-  bool shouldRepaint(_ScanAperturePainter oldDelegate) =>
-      oldDelegate.color != color;
 }
 
 /// Fills only the space Home's content leaves unused, so it never adds scroll
@@ -974,10 +834,9 @@ class _HomeHorizon extends StatelessWidget {
       if (!HazeHorizonBand.allowed(context) || remaining < minimumHeight) {
         return const SliverToBoxAdapter(child: SizedBox.shrink());
       }
-      final height =
-          remaining < HazeHorizonBand.maxHeight(context)
-              ? remaining
-              : HazeHorizonBand.maxHeight(context);
+      final height = remaining < HazeHorizonBand.maxHeight(context)
+          ? remaining
+          : HazeHorizonBand.maxHeight(context);
       return SliverFillRemaining(
         hasScrollBody: false,
         child: Align(
@@ -987,218 +846,6 @@ class _HomeHorizon extends StatelessWidget {
       );
     },
   );
-}
-
-class _HomeAccountLine extends StatelessWidget {
-  const _HomeAccountLine({required this.hasVault, required this.accountLabel});
-
-  final bool hasVault;
-  final String accountLabel;
-
-  @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, constraints) {
-      final stacked =
-          MediaQuery.textScalerOf(context).scale(14) >= 21 ||
-          constraints.maxWidth < 280;
-      final text = Theme.of(context).textTheme;
-      final secondary = text.labelLarge?.copyWith(color: context.secondaryText);
-      final account = Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Icon(Icons.account_balance_wallet_outlined, size: 16),
-          const SizedBox(width: 7),
-          Flexible(
-            child: Text(
-              hasVault
-                  ? accountLabel.replaceAll('Account 0', 'Account\u00A00')
-                  : 'No\u00A0vault',
-              style: text.labelLarge?.copyWith(
-                color: Theme.of(context).colorScheme.onSurface,
-              ),
-            ),
-          ),
-        ],
-      );
-      final network = Text(
-        hasVault
-            ? kSignerNetworkLabel.replaceAll(' ', '\u00A0')
-            : 'Setup\u00A0required',
-        style: secondary,
-      );
-      return MergeSemantics(
-        child:
-            stacked
-                ? Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [account, const SizedBox(height: 4), network],
-                )
-                : Row(
-                  children: [
-                    Flexible(child: account),
-                    ExcludeSemantics(child: Text(' · ', style: secondary)),
-                    Flexible(child: network),
-                  ],
-                ),
-      );
-    },
-  );
-}
-
-class SecurityScreen extends StatelessWidget {
-  const SecurityScreen({super.key, required this.controller});
-
-  final AppController controller;
-
-  @override
-  Widget build(BuildContext context) {
-    final assessment = controller.signer.capability;
-    return HazePage(
-      child: ScrollAffordance(
-        builder:
-            (scroll) => ListView(
-              controller: scroll,
-              children: [
-                const SizedBox(height: 8),
-                HazeSurface(
-                  child: _SecurityLead(
-                    hasVault: controller.hasLockedVault,
-                    profile: controller.inventory?.profile,
-                  ),
-                ),
-                const SizedBox(height: 28),
-                const HazeNotice(
-                  tone: HazeNoticeTone.info,
-                  title: 'Keep this phone offline',
-                  body:
-                      'Keep Wi-Fi, Bluetooth and mobile data off in system settings. This app cannot check their state.',
-                ),
-                const SizedBox(height: 28),
-                ExpansionTile(
-                  tilePadding: EdgeInsets.zero,
-                  childrenPadding: const EdgeInsets.only(bottom: 12),
-                  title: const Text('Protection details'),
-                  children: [
-                    const _DeviceChecklist(),
-                    const SizedBox(height: 20),
-                    if (assessment != null)
-                      _CapabilityReport(assessment: assessment)
-                    else
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: Text(
-                          'Run a check to see the storage methods this phone offers. Your wallet’s current protection is shown above.',
-                          style: Theme.of(context).textTheme.bodyMedium
-                              ?.copyWith(color: context.secondaryText),
-                        ),
-                      ),
-                    const SizedBox(height: 8),
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: TextButton.icon(
-                        onPressed:
-                            controller.busy
-                                ? null
-                                : controller.runCapabilityProbe,
-                        icon: const Icon(Icons.refresh),
-                        label: const Text('Check device protection'),
-                      ),
-                    ),
-                  ],
-                ),
-                if (controller.hasLockedVault) ...[
-                  const SizedBox(height: 28),
-                  Text(
-                    'Passphrase wallet',
-                    style: Theme.of(context).textTheme.labelMedium,
-                  ),
-                  const SizedBox(height: 10),
-                  HazeSurface(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: _ActionRow(
-                      icon: Icons.key_outlined,
-                      title:
-                          controller.hasPassphraseWallet
-                              ? 'Close passphrase wallet'
-                              : 'Open a passphrase wallet',
-                      detail:
-                          controller.hasPassphraseWallet
-                              ? 'Return to your base wallet'
-                              : 'Uses your recovery words and a separate passphrase',
-                      onTap:
-                          controller.canManagePassphraseWallet
-                              ? () => unawaited(
-                                controller.hasPassphraseWallet
-                                    ? controller.closePassphraseWallet()
-                                    : controller.openPassphraseWallet(),
-                              )
-                              : null,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  Text(
-                    'The passphrase is never saved. The wallet closes when you lock, leave or close this app. To recover it, you need both your recovery words and the exact passphrase.',
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      color: context.secondaryText,
-                    ),
-                  ),
-                  if (controller.passphraseMessage case final message?) ...[
-                    const SizedBox(height: 10),
-                    Text(
-                      message,
-                      style: Theme.of(context).textTheme.bodyMedium,
-                    ),
-                  ],
-                  const SizedBox(height: 28),
-                  Text(
-                    'Recovery backup',
-                    style: Theme.of(context).textTheme.labelMedium,
-                  ),
-                  const SizedBox(height: 10),
-                  HazeSurface(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: Column(
-                      children: [
-                        _ActionRow(
-                          icon: Icons.key_outlined,
-                          title: 'View recovery words',
-                          detail: 'Compare with your paper backup',
-                          onTap:
-                              controller.canViewRecoveryWords
-                                  ? controller.openPhraseView
-                                  : null,
-                        ),
-                        const Divider(height: 1),
-                        _ActionRow(
-                          icon: Icons.warning_amber_outlined,
-                          title: 'My recovery words may be exposed',
-                          detail: 'Review the safe recovery path',
-                          onTap:
-                              controller.canOpenRecoveryGuide
-                                  ? () => controller.openRecoveryGuide(
-                                    topic: RecoveryTopic.phraseExposure,
-                                  )
-                                  : null,
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-                if (controller.canOpenRetirement) ...[
-                  const SizedBox(height: 32),
-                  _ActionRow(
-                    icon: Icons.delete_outline,
-                    title: 'Remove wallet from this phone',
-                    detail: 'Stops this phone from signing for Account 0',
-                    destructive: true,
-                    onTap: controller.openRetirement,
-                  ),
-                ],
-              ],
-            ),
-      ),
-    );
-  }
 }
 
 class _DeviceChecklist extends StatelessWidget {
@@ -1213,48 +860,8 @@ class _DeviceChecklist extends StatelessWidget {
       Expanded(
         child: Text(
           'Keep the OS current and confirm the phone stays offline in system settings. This app cannot verify either condition.',
-          style: Theme.of(
-            context,
-          ).textTheme.bodyMedium?.copyWith(color: context.secondaryText),
-        ),
-      ),
-    ],
-  );
-}
-
-class _SecurityLead extends StatelessWidget {
-  const _SecurityLead({required this.hasVault, required this.profile});
-
-  final bool hasVault;
-  final String? profile;
-
-  @override
-  Widget build(BuildContext context) => Row(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Icon(
-        hasVault ? Icons.shield_outlined : Icons.shield_moon_outlined,
-        size: 30,
-      ),
-      const SizedBox(width: 14),
-      Expanded(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              hasVault ? 'Vault protected' : 'Vault not set up',
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
-            const SizedBox(height: 5),
-            Text(
-              hasVault
-                  ? '${_profileLabel(profile)} · Authentication on access'
-                  : 'Create or restore a vault after checking this phone.',
-              style: Theme.of(
-                context,
-              ).textTheme.bodyMedium?.copyWith(color: context.secondaryText),
-            ),
-          ],
+          style: Theme.of(context).textTheme.bodyMedium
+              ?.copyWith(color: context.secondaryText),
         ),
       ),
     ],
@@ -1268,110 +875,212 @@ String _profileLabel(String? id) => switch (id) {
   _ => 'unverified protection',
 };
 
-class SettingsScreen extends StatelessWidget {
+class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key, required this.controller});
-
   final AppController controller;
+  @override
+  State<SettingsScreen> createState() => _SettingsScreenState();
+}
 
-  Future<void> _editAccountName(BuildContext context) async {
-    if (controller.hasPassphraseWallet) return;
+class _SettingsScreenState extends State<SettingsScreen> {
+  bool _editingName = false;
+  late final Future<AppVersionMetadata?> _version = AppVersionService().read();
+  AppController get controller => widget.controller;
+
+  Future<void> _editName() async {
     if (!controller.accountNameAvailable) {
       await controller.refreshAccountName();
     }
-    if (!context.mounted ||
-        !controller.accountNameAvailable ||
+    if (!mounted ||
         controller.busy ||
+        controller.accountNames.busy ||
+        !controller.accountNameAvailable ||
+        !controller.hasViewingContext ||
+        controller.hasPassphraseWallet ||
         controller.stage != AppStage.shell ||
         controller.section != AppSection.settings) {
       return;
     }
-    final saved = await showAccountNameEditor(
-      context,
-      controller: controller.accountNames,
-    );
-    if (saved == true && !controller.accountNameAvailable) {
+    setState(() => _editingName = true);
+  }
+
+  Future<void> _finishName(bool saved) async {
+    if (saved && !controller.accountNameAvailable) {
       await controller.refreshAccountName();
     }
+    if (!mounted) return;
+    FocusScope.of(context).unfocus();
+    setState(() => _editingName = false);
+  }
+
+  Widget _group(BuildContext context, String title, List<Widget> rows) =>
+      Padding(
+        padding: const EdgeInsets.only(bottom: 16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(title, style: Theme.of(context).textTheme.labelMedium),
+            const SizedBox(height: 4),
+            HazeSurface(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: rows,
+              ),
+            ),
+          ],
+        ),
+      );
+
+  void _showProtection(BuildContext context) {
+    unawaited(
+      showHazeDetailsSheet<void>(
+        context,
+        title: 'Protection details',
+        child: ListenableBuilder(
+          listenable: controller,
+          builder: (context, _) => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (controller.inventory?.profile case final profile?)
+                Text(
+                  'Protected by ${_profileLabel(profile)}. Every protected action uses this phone’s screen lock.',
+                ),
+              const SizedBox(height: 16),
+              const _DeviceChecklist(),
+              const SizedBox(height: 16),
+              const Text(
+                'This app exchanges wallet data through QR codes. Check Wi-Fi, Bluetooth and mobile data in system settings; this app cannot verify their state.',
+              ),
+              if (controller.signer.capability case final assessment?) ...[
+                const SizedBox(height: 16),
+                _CapabilityReport(assessment: assessment, framed: false),
+              ],
+              const SizedBox(height: 16),
+              const Text(
+                'A passphrase wallet is not saved. Leaving or locking the app closes it; recovery needs both your recovery words and the exact passphrase.',
+              ),
+              const SizedBox(height: 16),
+              HazeButton(
+                label: 'Check device protection',
+                kind: HazeButtonKind.secondary,
+                onPressed: controller.busy
+                    ? null
+                    : controller.runCapabilityProbe,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) => HazePage(
     child: ScrollAffordance(
-      builder:
-          (scroll) => ListView(
-            controller: scroll,
-            children: [
-              const SizedBox(height: 8),
-              HazeSurface(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: _ActionRow(
-                  icon: Icons.shield_outlined,
-                  title: 'Security',
-                  detail: 'Vault protection and recovery',
-                  onTap:
-                      controller.busy
-                          ? null
-                          : () => controller.selectSection(AppSection.security),
-                ),
+      builder: (scroll) => ListView(
+        controller: scroll,
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        children: [
+          _group(context, 'Account', [
+            if (_editingName &&
+                controller.hasLockedVault &&
+                controller.hasViewingContext &&
+                !controller.hasPassphraseWallet)
+              AccountNameEditor(
+                controller: controller.accountNames,
+                onFinished: _finishName,
+              )
+            else
+              HazeSettingsRow(
+                label: 'Name',
+                value: controller.hasPassphraseWallet
+                    ? controller.accountDisplayName.signingLabel
+                    : controller.accountNames.busy
+                    ? 'Loading…'
+                    : controller.accountNameAvailable
+                    ? controller.accountDisplayName.customLabel ?? 'Account 0'
+                    : controller.hasLockedVault
+                    ? 'Couldn’t load. Tap to retry.'
+                    : 'No wallet',
+                onTap:
+                    controller.busy ||
+                        controller.accountNames.busy ||
+                        controller.hasPassphraseWallet ||
+                        !controller.hasLockedVault
+                    ? null
+                    : _editName,
               ),
-              const SizedBox(height: 28),
-              Text(
-                'This wallet',
-                style: Theme.of(context).textTheme.labelMedium,
+          ]),
+          _group(context, 'Protection', [
+            HazeSettingsRow(
+              label: 'Protected by',
+              value: switch (controller.inventory?.profile) {
+                'android-strongbox' || 'android-tee' => 'Secure chip',
+                'ios-keychain-device-passcode' => 'Device passcode',
+                _ => 'Not set up',
+              },
+              onTap: () => _showProtection(context),
+            ),
+          ]),
+          if (controller.hasLockedVault) ...[
+            _group(context, 'Recovery backup', [
+              HazeSettingsRow(
+                label: 'View recovery words',
+                onTap:
+                    controller.canViewRecoveryWords &&
+                        !controller.accountNames.busy
+                    ? controller.openPhraseView
+                    : null,
               ),
-              const SizedBox(height: 10),
-              HazeSurface(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: _ActionRow(
-                  icon: Icons.edit_outlined,
-                  title: 'Account name',
-                  detail:
-                      controller.hasPassphraseWallet
-                          ? controller.accountDisplayName.signingLabel
-                          : controller.accountNames.busy
-                          ? 'Loading account name…'
-                          : controller.accountNameAvailable
-                          ? controller.accountDisplayName.customLabel ??
-                              'Account 0'
-                          : 'Tap to try again',
-                  onTap:
-                      controller.busy ||
-                              controller.accountNames.busy ||
-                              controller.hasPassphraseWallet ||
-                              !controller.hasLockedVault
-                          ? null
-                          : () => _editAccountName(context),
-                ),
+            ]),
+            _group(context, 'Passphrase wallet', [
+              HazeSettingsRow(
+                label: controller.hasPassphraseWallet
+                    ? 'Close passphrase wallet'
+                    : 'Open a passphrase wallet',
+                onTap:
+                    controller.canManagePassphraseWallet &&
+                        !controller.accountNames.busy
+                    ? () => unawaited(
+                        controller.hasPassphraseWallet
+                            ? controller.closePassphraseWallet()
+                            : controller.openPassphraseWallet(),
+                      )
+                    : null,
               ),
-              const SizedBox(height: 28),
-              Text(
-                'App information',
-                style: Theme.of(context).textTheme.labelMedium,
+            ]),
+            if (controller.passphraseMessage case final message?)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 16),
+                child: Text(message),
               ),
-              const SizedBox(height: 10),
-              for (final (index, (label, value))
-                  in const [
-                    ('Account', 'Account 0'),
-                    ('Network', kSignerNetworkLabel),
-                    ('Connection', 'QR only'),
-                  ].indexed) ...[
-                if (index > 0) const Divider(height: 1),
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  child: HazeFactRow(label: label, value: value),
-                ),
-              ],
-              const SizedBox(height: 28),
-              Text('Privacy', style: Theme.of(context).textTheme.labelMedium),
-              const SizedBox(height: 10),
-              Text(
-                'Use this phone’s screen lock to restrict access. Every protected operation requires device authentication, and leaving the app hides private screens.',
-                style: Theme.of(
-                  context,
-                ).textTheme.bodyMedium?.copyWith(color: context.secondaryText),
+          ],
+          _group(context, 'About', [
+            const HazeSettingsRow(label: 'Network', value: kSignerNetworkLabel),
+            FutureBuilder<AppVersionMetadata?>(
+              future: _version,
+              builder: (context, snapshot) => HazeSettingsRow(
+                label: 'Version',
+                value: snapshot.connectionState == ConnectionState.done
+                    ? snapshot.data?.label ?? 'Unavailable'
+                    : 'Loading…',
               ),
-            ],
-          ),
+            ),
+          ]),
+          if (controller.canOpenRetirement)
+            _group(context, 'Danger', [
+              HazeSettingsRow(
+                label: 'Remove wallet from this phone',
+                destructive: true,
+                onTap: controller.accountNames.busy
+                    ? null
+                    : controller.openRetirement,
+              ),
+            ]),
+        ],
+      ),
     ),
   );
 }
@@ -1415,9 +1124,8 @@ class _ChecklistRow extends StatelessWidget {
           padding: const EdgeInsets.only(left: 56, bottom: 8),
           child: Text(
             'Confirm this preparation step to continue.',
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: Theme.of(context).colorScheme.error,
-            ),
+            style: Theme.of(context).textTheme.bodySmall
+                ?.copyWith(color: Theme.of(context).colorScheme.error),
           ),
         ),
     ],
@@ -1511,17 +1219,15 @@ class _CapabilityReport extends StatelessWidget {
           const SizedBox(height: 4),
           Text(
             profile.reason,
-            style: Theme.of(
-              context,
-            ).textTheme.bodySmall?.copyWith(color: context.secondaryText),
+            style: Theme.of(context).textTheme.bodySmall
+                ?.copyWith(color: context.secondaryText),
           ),
           if (profile.securityLevel case final level?) ...[
             const SizedBox(height: 4),
             Text(
               'Reported level: ${level.replaceAll('_', ' ')} · hardware authentication: ${profile.hardwareAuthentication == true ? 'yes' : 'no'}',
-              style: Theme.of(
-                context,
-              ).textTheme.bodySmall?.copyWith(color: context.secondaryText),
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: context.secondaryText),
             ),
           ],
           const SizedBox(height: 14),
@@ -1569,7 +1275,6 @@ class _ActionRow extends StatelessWidget {
     this.trailingIcon = Icons.chevron_right,
     this.minTileHeight = 72,
     this.verticalPadding = 12,
-    this.destructive = false,
   });
 
   final IconData? icon;
@@ -1579,7 +1284,6 @@ class _ActionRow extends StatelessWidget {
   final double minTileHeight;
   final double verticalPadding;
   final VoidCallback? onTap;
-  final bool destructive;
 
   /// The large-text threshold shared with fact rows and the account line.
   static bool largeText(BuildContext context) =>
@@ -1607,29 +1311,14 @@ class _ActionRow extends StatelessWidget {
       contentPadding: EdgeInsets.symmetric(vertical: verticalPadding),
       minTileHeight: minTileHeight,
       titleAlignment: large ? ListTileTitleAlignment.top : null,
-      leading:
-          icon == null || large
-              ? null
-              : Icon(
-                icon,
-                color: destructive ? Theme.of(context).colorScheme.error : null,
-              ),
-      title: Text(
-        title,
-        style:
-            destructive
-                ? titleStyle.copyWith(
-                  color: Theme.of(context).colorScheme.error,
-                )
-                : titleStyle,
-      ),
-      subtitle:
-          detail == null
-              ? null
-              : Text(
-                detail!,
-                style: text.bodyMedium?.copyWith(color: context.secondaryText),
-              ),
+      leading: icon == null || large ? null : Icon(icon),
+      title: Text(title, style: titleStyle),
+      subtitle: detail == null
+          ? null
+          : Text(
+              detail!,
+              style: text.bodyMedium?.copyWith(color: context.secondaryText),
+            ),
       trailing: trailing,
       enabled: onTap != null,
       onTap: onTap,

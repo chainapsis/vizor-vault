@@ -604,6 +604,19 @@ open class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL_NAME)
             .also { accountChannel = it }
             .setMethodCallHandler { call, result ->
+                if (call.method == "appVersion") {
+                    if (call.arguments != null) result.error("invalid_argument", "App version takes no arguments.", null)
+                    else {
+                        val metadata = try {
+                            val info = if (Build.VERSION.SDK_INT >= 33)
+                                packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0))
+                            else packageManager.getPackageInfo(packageName, 0)
+                            appVersionMetadataPayload(info.versionName, info.longVersionCode)
+                        } catch (_: Exception) { appVersionMetadataPayload(null, null) }
+                        result.success(metadata)
+                    }
+                    return@setMethodCallHandler
+                }
                 if (handleRoundCall(call, result)) return@setMethodCallHandler
                 when (call.method) {
                     "launchVaultRetirement" -> {

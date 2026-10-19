@@ -13,6 +13,7 @@ import 'package:seal/ui/app_controller.dart';
 import 'package:seal/ui/app_theme.dart';
 import 'package:seal/ui/product_shell.dart';
 import 'package:seal/ui/seal_controller.dart';
+import 'package:seal/ui/task_components.dart';
 
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
@@ -106,7 +107,7 @@ void main() {
           name: 'established',
           pending: false,
           metadata: null,
-          heading: 'Sign a payment',
+          heading: 'Ready to sign',
         ),
       ];
 
@@ -157,14 +158,26 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text(homeState.heading), findsOneWidget);
         if (homeState.pending) {
+          if (variant.scale == 2) {
+            await tester.scrollUntilVisible(
+              find.text('Connect a wallet app'),
+              180,
+              scrollable: find
+                  .descendant(
+                    of: find.byType(HomeScreen),
+                    matching: find.byType(Scrollable),
+                  )
+                  .first,
+            );
+          }
           expect(
-            find.widgetWithText(FilledButton, 'Connect a wallet app'),
+            find.widgetWithText(HazeSettingsRow, 'Connect a wallet app'),
             findsOneWidget,
           );
-          expect(find.text('Sign a payment'), findsNothing);
+          expect(find.text('Ready to sign'), findsNothing);
           expect(
             find.textContaining('scan this phone’s account QR'),
-            findsOneWidget,
+            homeState.name == 'created' ? findsOneWidget : findsNothing,
           );
           expect(
             find.textContaining('scan a request right away'),
@@ -202,7 +215,7 @@ void main() {
         if (homeState.name == 'established') {
           controller.selectSection(AppSection.settings);
           await tester.pumpAndSettle();
-          expect(find.text('This wallet'), findsOneWidget);
+          expect(find.text('Account'), findsOneWidget);
           expect(tester.takeException(), isNull);
           await tester.runAsync(
             () => _capture(boundary, 'settings-${variant.name}'),

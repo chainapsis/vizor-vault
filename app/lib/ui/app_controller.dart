@@ -78,7 +78,7 @@ class _RetirementAttempt {
   Future<void>? task, cancellation;
 }
 
-enum AppSection { home, security, settings }
+enum AppSection { home, settings }
 
 enum _InventoryReadOutcome { completed, deferred, stale }
 
@@ -486,6 +486,7 @@ class AppController extends ChangeNotifier {
       !_privateWork &&
       (stage == AppStage.storageBlocked ||
           stage == AppStage.shell ||
+          (stage == AppStage.retirement && canLaunchRetirement) ||
           stage == AppStage.recoveryGuide);
   bool get guideFromStorage => _guideOrigin == AppStage.storageBlocked;
   VaultProblem get storageProblem {
@@ -2205,11 +2206,20 @@ class AppController extends ChangeNotifier {
     if (_disposed || stage != AppStage.recoveryGuide || !_active) return;
     ++_navigationEpoch;
     guideProblem = null;
-    if (_guideOrigin == AppStage.storageBlocked) {
+    if (_guideOrigin == AppStage.storageBlocked ||
+        (_guideOrigin == AppStage.retirement &&
+            (custodyFault != null ||
+                _setupCleanupFault ||
+                requests.hasCleanupFault ||
+                addresses.hasCleanupFault))) {
       _dispatch(AppEvent.storageFault);
       notifyListeners();
     } else {
-      _dispatch(AppEvent.closeRecoveryGuide);
+      _dispatch(
+        _guideOrigin == AppStage.retirement
+            ? AppEvent.closeRemovalGuide
+            : AppEvent.closeRecoveryGuide,
+      );
       _blockAfterCleanup();
       notifyListeners();
     }

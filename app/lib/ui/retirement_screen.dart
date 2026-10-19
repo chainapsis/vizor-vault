@@ -2,120 +2,112 @@ import 'package:flutter/material.dart';
 
 import 'app_controller.dart';
 import 'action_dock.dart';
-import 'design_tokens.dart';
-import 'scroll_affordance.dart';
 import 'haze_components.dart';
-import 'task_heading.dart';
+import 'slide_to_approve.dart';
+import 'task_components.dart';
+import 'vault_problem.dart' show RecoveryTopic;
 
-class RetirementScreen extends StatelessWidget {
+class RetirementScreen extends StatefulWidget {
   const RetirementScreen({super.key, required this.controller});
   final AppController controller;
+  @override
+  State<RetirementScreen> createState() => _RetirementScreenState();
+}
+
+class _RetirementScreenState extends State<RetirementScreen> {
+  int _attempt = 0;
+  AppController get controller => widget.controller;
+
+  Future<void> _approve() async {
+    await controller.launchRetirement();
+    if (mounted) setState(() => _attempt++);
+  }
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: hazeAppBar(
-      context,
-      trailing: IconButton(
-        tooltip: _closeLabel,
-        onPressed: controller.closeRetirement,
-        icon: const Icon(Icons.close),
-      ),
-      title: const Text('Remove wallet'),
-    ),
+    appBar: controller.canLaunchRetirement
+        ? null
+        : hazeAppBar(
+            context,
+            title: const Text('Remove wallet'),
+            trailing: controller.canLaunchRetirement
+                ? null
+                : IconButton(
+                    tooltip: 'Close',
+                    onPressed: controller.closeRetirement,
+                    icon: const Icon(Icons.close),
+                  ),
+          ),
     body: SafeArea(
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: HazeSizing.contentWidth),
-          child: LayoutBuilder(
-            builder: (context, bounds) => ScrollAffordance(
-              builder: (scroll) => ListView(
-                controller: scroll,
-                padding: EdgeInsets.fromLTRB(
-                  HazeSpacing.pageInset(bounds.maxWidth),
-                  24,
-                  HazeSpacing.pageInset(bounds.maxWidth),
-                  32,
+      child: HazePage(
+        child: SizedBox.expand(
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Remove this wallet?',
+                  style: Theme.of(context).textTheme.headlineMedium,
                 ),
-                children: [
-                  const TaskHeading(
-                    icon: Icons.phonelink_erase_outlined,
-                    title: 'Keep access before removal',
-                    description: 'Removing this wallet stops this phone from signing for it. Keep a recovery copy, or verify that your funds have moved to another wallet, before continuing.',
-                  ),
+                const SizedBox(height: 16),
+                const Text(
+                  'This phone will stop signing for Account 0; your recovery words can restore it later. You’ll confirm removal on the next screen.',
+                ),
+                const SizedBox(height: 20),
+                const HazeNotice(
+                  tone: HazeNoticeTone.caution,
+                  title: 'Make sure you have your recovery words first.',
+                ),
+                const SizedBox(height: 12),
+                HazeSettingsRow(
+                  label: 'Words may be exposed? Move your funds first',
+                  onTap: controller.canOpenRecoveryGuide
+                      ? () => controller.openRecoveryGuide(
+                          topic: RecoveryTopic.phraseExposure,
+                        )
+                      : null,
+                ),
+                if (controller.retirementBusy) ...[
                   const SizedBox(height: 16),
+                  const LinearProgressIndicator(),
+                  const SizedBox(height: 12),
                   const Text(
-                    'If your recovery words may be exposed, move funds to fresh recovery words first. Removing this phone’s copy does not make exposed words secret again.',
+                    'Finish on this phone. Closing waits for removal to finish.',
                   ),
-                  const SizedBox(height: 24),
-                  const HazeNotice(
-                    tone: HazeNoticeTone.info,
-                    title: 'The final confirmation appears in native controls on this phone',
-                    body: 'Only this phone’s copy is removed. Any other copies are unchanged.',
-                  ),
-
-                  const SizedBox(height: 16),
-                  if (controller.retirementBusy) ...[
-                    const LinearProgressIndicator(),
-                    const SizedBox(height: 16),
-                    const Text(
-                      'Finish on this phone. Once removal starts, closing the screen waits for it to finish.',
-                    ),
-                  ],
-                  if (controller.retirementMessage case final message?) ...[
-                    const SizedBox(height: 16),
-                    Semantics(liveRegion: true, child: Text(message)),
-                  ],
-
-                  if (controller.canCheckRetirement) ...[
-                    const SizedBox(height: 16),
-                    OutlinedButton(
-                      onPressed: controller.checkRetirementAgain,
-                      child: const Text('Check removal again'),
-                    ),
-                  ],
-                  if (_largeText(context) &&
-                      controller.canLaunchRetirement) ...[
-                    const SizedBox(height: 16),
-                    _keepWallet(),
-                  ],
                 ],
-              ),
+                if (controller.retirementMessage case final message?) ...[
+                  const SizedBox(height: 16),
+                  Semantics(liveRegion: true, child: Text(message)),
+                ],
+                if (controller.canCheckRetirement)
+                  HazeButton(
+                    label: 'Check removal again',
+                    kind: HazeButtonKind.secondary,
+                    onPressed: controller.checkRetirementAgain,
+                  ),
+              ],
             ),
           ),
         ),
       ),
     ),
-    bottomNavigationBar: HazeActionDock(
-      key: const ValueKey('retirement-primary-action-dock'),
-      child: _largeText(context) || !controller.canLaunchRetirement
-          ? _primary()
-          : Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [_primary(), const SizedBox(height: 8), _keepWallet()],
+    bottomNavigationBar: controller.canLaunchRetirement
+        ? ReviewApprovalDock(
+            key: const ValueKey('retirement-primary-action-dock'),
+            binding: 'wallet-removal-$_attempt',
+            label: 'Slide to remove',
+            cancelLabel: 'Keep wallet',
+            tone: ApprovalTone.destructive,
+            onCompleted: _approve,
+            onCancel: controller.closeRetirement,
+          )
+        : HazeActionDock(
+            key: const ValueKey('retirement-primary-action-dock'),
+            child: HazeButton(
+              label: 'Close',
+              kind: HazeButtonKind.secondary,
+              onPressed: controller.closeRetirement,
             ),
-    ),
-  );
-
-  /// At large text only the primary stays docked; the neutral close action scrolls.
-  static bool _largeText(BuildContext context) =>
-      MediaQuery.textScalerOf(context).scale(14) >= 21;
-
-  Widget _primary() => controller.canLaunchRetirement
-      ? FilledButton(
-          onPressed: controller.launchRetirement,
-          child: const Text('Review removal on this phone'),
-        )
-      : OutlinedButton(
-          onPressed: controller.closeRetirement,
-          child: const Text('Close'),
-        );
-
-  String get _closeLabel =>
-      controller.canLaunchRetirement ? 'Keep wallet' : 'Close';
-
-  Widget _keepWallet() => TextButton(
-    onPressed: controller.closeRetirement,
-    child: Text(_closeLabel),
+          ),
   );
 }

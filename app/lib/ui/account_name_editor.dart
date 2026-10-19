@@ -1,29 +1,17 @@
 import 'package:flutter/material.dart';
 
 import '../data/account_display_name.dart';
-import 'app_theme.dart';
-import 'design_tokens.dart';
+import 'task_components.dart';
 
-Future<bool?> showAccountNameEditor(
-  BuildContext context, {
-  required AccountDisplayNameController controller,
-}) => showModalBottomSheet<bool>(
-  context: context,
-  isScrollControlled: true,
-  useSafeArea: true,
-  isDismissible: false,
-  enableDrag: false,
-  showDragHandle: true,
-  builder: (_) => AccountNameEditor(controller: controller),
-);
-
-/// Edits the display-only alias for the current local vault.
-///
-/// This surface has no persistence adapter or production route of its own.
 final class AccountNameEditor extends StatefulWidget {
-  const AccountNameEditor({super.key, required this.controller});
+  const AccountNameEditor({
+    super.key,
+    required this.controller,
+    required this.onFinished,
+  });
 
   final AccountDisplayNameController controller;
+  final ValueChanged<bool> onFinished;
 
   @override
   State<AccountNameEditor> createState() => _AccountNameEditorState();
@@ -74,7 +62,7 @@ class _AccountNameEditorState extends State<AccountNameEditor> {
       if (!mounted) return;
       setState(() => _saving = false);
       await WidgetsBinding.instance.endOfFrame;
-      if (mounted) Navigator.of(context).pop(true);
+      if (mounted) widget.onFinished(true);
     } on FormatException catch (error) {
       if (!mounted) return;
       setState(() {
@@ -93,140 +81,51 @@ class _AccountNameEditorState extends State<AccountNameEditor> {
   }
 
   void _close() {
-    if (!_busy) Navigator.of(context).pop(false);
+    if (!_busy) widget.onFinished(false);
   }
 
   @override
-  Widget build(BuildContext context) {
-    final media = MediaQuery.of(context);
-    final current = widget.controller.homeLabel;
-    final count = _text.text.runes.length;
-    return PopScope(
-      canPop: !_busy,
-      child: AnimatedPadding(
-        key: const ValueKey('account-name-keyboard-inset'),
-        duration: HazeMotion.feedback,
-        curve: HazeMotion.enter,
-        padding: EdgeInsets.only(bottom: media.viewInsets.bottom),
-        child: SafeArea(
-          top: false,
-          child: Material(
-            color: Theme.of(context).colorScheme.surface,
-            child: SingleChildScrollView(
-              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(
-                    maxWidth: HazeSizing.contentWidth,
-                  ),
-                  child: Padding(
-                    padding: EdgeInsets.fromLTRB(
-                      HazeSpacing.pageInset(media.size.width),
-                      4,
-                      HazeSpacing.pageInset(media.size.width),
-                      24,
-                    ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    'Account name',
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .headlineMedium,
-                                  ),
-                                  const SizedBox(height: 8),
-                                  Text(
-                                    'Current: $current',
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .bodyMedium
-                                        ?.copyWith(
-                                          color: context.secondaryText,
-                                        ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            IconButton(
-                              key: const ValueKey('account-name-close'),
-                              tooltip: 'Close account name editor',
-                              onPressed: _busy ? null : _close,
-                              icon: const Icon(Icons.close),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 24),
-                        Semantics(
-                          liveRegion: _error != null,
-                          child: TextField(
-                            key: const ValueKey('account-name-input'),
-                            controller: _text,
-                            autofocus: true,
-                            enabled: !_busy,
-                            maxLines: 1,
-                            textInputAction: TextInputAction.done,
-                            onSubmitted: (_) => _save(),
-                            decoration: InputDecoration(
-                              labelText: 'Name',
-                              helperText: 'Leave blank to use Account 0.',
-                              errorText: _error,
-                              counterText:
-                                  '$count/${AccountDisplayName.maximumCodePoints}',
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 20),
-                        if (!widget.controller.value.isDefault) ...[
-                          OutlinedButton(
-                            key: const ValueKey('account-name-reset'),
-                            onPressed: _busy ? null : () => _save(value: ''),
-                            child: const Text('Use Account 0'),
-                          ),
-                          const SizedBox(height: 12),
-                        ],
-                        FilledButton(
-                          key: const ValueKey('account-name-save'),
-                          onPressed: _busy ? null : _save,
-                          child: _saving
-                              ? const Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    SizedBox.square(
-                                      dimension: 18,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                      ),
-                                    ),
-                                    SizedBox(width: 12),
-                                    Flexible(child: Text('Saving')),
-                                  ],
-                                )
-                              : const Text('Save'),
-                        ),
-                        const SizedBox(height: 8),
-                        TextButton(
-                          key: const ValueKey('account-name-cancel'),
-                          onPressed: _busy ? null : _close,
-                          child: const Text('Cancel'),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      TextField(
+        key: const ValueKey('account-name-input'),
+        controller: _text,
+        autofocus: true,
+        enabled: !_busy,
+        maxLines: 1,
+        textInputAction: TextInputAction.done,
+        onSubmitted: (_) => _save(),
+        decoration: InputDecoration(
+          labelText: 'Name',
+          helperText: 'Leave blank to use Account 0.',
+          helperMaxLines: 4,
+          errorText: _error,
+          errorMaxLines: 6,
+          counterText:
+              '${_text.text.runes.length}/${AccountDisplayName.maximumCodePoints}',
         ),
       ),
-    );
-  }
+      const SizedBox(height: 8),
+      if (!widget.controller.value.isDefault)
+        HazeButton(
+          key: const ValueKey('account-name-reset'),
+          label: 'Use Account 0',
+          kind: HazeButtonKind.secondary,
+          onPressed: _busy ? null : () => _save(value: ''),
+        ),
+      HazeButton(
+        key: const ValueKey('account-name-save'),
+        label: _saving ? 'Saving' : 'Save',
+        onPressed: _busy ? null : _save,
+      ),
+      HazeButton(
+        key: const ValueKey('account-name-cancel'),
+        label: 'Cancel',
+        kind: HazeButtonKind.secondary,
+        onPressed: _busy ? null : _close,
+      ),
+    ],
+  );
 }

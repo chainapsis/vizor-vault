@@ -24,7 +24,7 @@ import 'support/request_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/passphrase_fakes.dart';
 
-const _externalTitle = 'This address belongs to Account\u00A00';
+const _externalTitle = 'Receive address verified';
 
 Finder _chunkedAddress(String address) => find.byWidgetPredicate(
   (widget) => widget is HazeChunkedValue && widget.value == address,
@@ -313,7 +313,7 @@ void main() {
               .getTopLeft(
                 find
                     .ancestor(
-                      of: find.text('Checked address'),
+                      of: find.text('Shielded address'),
                       matching: find.byType(Container),
                     )
                     .first,
@@ -328,20 +328,11 @@ void main() {
               )
               .dx,
         };
-        await tester.scrollUntilVisible(
-          find.text('Wallet account'),
-          200,
-          scrollable: find.byType(Scrollable).first,
-        );
-        await tester.pumpAndSettle();
-        edges['first fact label'] = tester
-            .getTopLeft(find.text('Wallet account'))
-            .dx;
         for (final MapEntry(:key, :value) in edges.entries) {
           expect(value, closeTo(titleLeft, 1), reason: key);
         }
-        expect(find.text('Account\u00A00'), findsOneWidget);
-        expect(find.text('Account 0'), findsNothing);
+        expect(find.text('Account 0'), findsOneWidget);
+        expect(find.text('Orchard'), findsNothing);
         await controller.close();
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);

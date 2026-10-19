@@ -92,7 +92,7 @@ void main() {
           }
           if (surface.endsWith('guide')) {
             if (surface == 'security-guide') {
-              app.selectSection(AppSection.security);
+              app.selectSection(AppSection.settings);
             }
             app.openRecoveryGuide(
               topic: surface == 'device-guide'

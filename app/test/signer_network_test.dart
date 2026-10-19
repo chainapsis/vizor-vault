@@ -236,10 +236,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(
-        find.text(kSignerNetworkLabel.replaceAll(' ', '\u00A0')),
-        findsOneWidget,
-      );
+      expect(find.text(kSignerNetworkLabel), findsOneWidget);
 
       final service = RecordingReviewScanService();
       final requests = RequestController(

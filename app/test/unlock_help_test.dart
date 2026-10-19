@@ -108,7 +108,7 @@ void main() {
       expect(attempts, 3);
       expect(rig.vault.authenticatedInspections, 3);
       expect(rig.app.stage, AppStage.shell);
-      expect(find.text('Sign a payment'), findsOneWidget);
+      expect(find.text('Ready to sign'), findsOneWidget);
       expect(find.text('Trouble unlocking'), findsNothing);
       expect(find.text('Not unlocked. You can try again.'), findsNothing);
       expect(rig.native.calls, isEmpty);
@@ -174,7 +174,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(attempts, 2);
     expect(rig.app.stage, AppStage.shell);
-    expect(find.text('Sign a payment'), findsOneWidget);
+    expect(find.text('Ready to sign'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

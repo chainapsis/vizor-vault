@@ -1,0 +1,264 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:seal/data/account_display_name.dart';
+import 'package:seal/data/app_version_service.dart';
+import 'package:seal/data/setup_metadata_service.dart';
+import 'package:seal/data/vault_service.dart';
+import 'package:seal/data/retirement_service.dart';
+import 'package:seal/ui/app_controller.dart';
+import 'package:seal/ui/app_theme.dart';
+import 'package:seal/ui/haze_components.dart';
+import 'package:seal/ui/product_shell.dart';
+import 'package:seal/ui/seal_controller.dart';
+import 'package:seal/ui/vault_problem.dart';
+
+import 'support/address_fakes.dart';
+import 'support/custody_fakes.dart';
+import 'support/design_capture.dart';
+import 'support/passphrase_fakes.dart';
+import 'support/request_fakes.dart';
+import 'support/retirement_fakes.dart';
+
+class _Names implements AccountDisplayNameStore {
+  AccountDisplayName? value;
+  @override
+  Future<AccountDisplayName?> load() async => value;
+  @override
+  Future<void> save(AccountDisplayName name) async {
+    value = name;
+  }
+
+  @override
+  Future<void> clear() async {
+    value = null;
+  }
+}
+
+void main() {
+  setUpAll(loadCaptureFonts);
+  setUp(
+    () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(AppVersionService.channel, (call) async {
+          if (call.method == 'appVersion') {
+            return {'version': 1, 'name': '0.1.0', 'build': '2026101909'};
+          }
+          throw MissingPluginException();
+        }),
+  );
+  tearDown(
+    () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(AppVersionService.channel, null),
+  );
+  for (final viewport in captureViewports) {
+    for (final scene in [
+      'home',
+      'restored-home',
+      'settings',
+      'name',
+      'removal',
+      'address-ready',
+      'address-scanning',
+      'address-result',
+    ]) {
+      testWidgets('core $scene ${viewport.name}', (tester) async {
+        configureCaptureViewport(tester, viewport);
+        tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
+        addTearDown(tester.view.resetPadding);
+        final signer = SealController(CustodyObservationNative());
+        final addresses = RecordingAddressService();
+        final app = AppController(
+          signer,
+          vaultService: MemoryVaultService(
+            state: VaultState.locked,
+            profile: 'android-strongbox',
+          ),
+          passphraseService: PassphraseFake(),
+          addressService: addresses,
+          addressCameraService: RequestCamera(),
+          accountDisplayNameStore: _Names(),
+          retirementService: RecordingRetirementService(),
+        );
+        addTearDown(() async {
+          app.dispose();
+          signer.dispose();
+          await addresses.privacy.close();
+        });
+        await app.refreshInventory();
+        if (scene == 'restored-home') {
+          app.setupMetadata = const VaultSetupMetadata(
+            origin: VaultSetupOrigin.restored,
+            month: '2026-10',
+          );
+          app.connectionIntroductionPending = true;
+        } else if (scene == 'settings' || scene == 'name') {
+          app.selectSection(AppSection.settings);
+        } else if (scene == 'removal') {
+          app.openRetirement();
+        } else if (scene.startsWith('address-')) {
+          app.openAddressCheck();
+        }
+        final boundary = GlobalKey();
+        await tester.pumpWidget(
+          RepaintBoundary(
+            key: boundary,
+            child: MaterialApp(
+              debugShowCheckedModeBanner: false,
+              theme: buildAppTheme(viewport.brightness),
+              home: ProductShell(
+                controller: app,
+                cameraBuilder: (_, _) => const ColoredBox(color: Colors.black),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        if (scene == 'name') {
+          await tester.tap(find.text('Name'));
+          await tester.pumpAndSettle();
+          await tester.enterText(find.byType(TextField), 'Travel');
+          await tester.pumpAndSettle();
+          expect(
+            tester.widget<TextField>(find.byType(TextField)).controller!.text,
+            'Travel',
+          );
+          expect(find.text('6/48'), findsOneWidget);
+        }
+        if (scene == 'address-scanning' || scene == 'address-result') {
+          await app.addresses.start();
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 200));
+        }
+        if (scene == 'address-result') {
+          final handle = app.addresses.scanHandle!;
+          app.addresses.acceptCameraResult(app.addresses.operationId!, handle, {
+            'ok': true,
+            'handle': handle,
+            'status': 'addressAccepted',
+          });
+          await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+          await tester.pumpAndSettle();
+          expect(app.addresses.verification, isNotNull);
+          expect(find.text('Shielded address'), findsOneWidget);
+          expect(find.textContaining('Orchard'), findsNothing);
+        }
+        expect(tester.takeException(), isNull);
+        if (scene == 'name') {
+          expect(find.text('Save').hitTestable(), findsOneWidget);
+        }
+        if (viewport.textScale == 1 && scene != 'name') {
+          for (final element in find.byType(Scrollable).evaluate()) {
+            final state = (element as StatefulElement).state as ScrollableState;
+            expect(
+              state.position.maxScrollExtent,
+              lessThanOrEqualTo(1),
+              reason: '$scene fits without scrolling',
+            );
+          }
+        }
+        if (scene == 'home' || scene == 'restored-home') {
+          expect(find.text('Viewing access'), findsOneWidget);
+        }
+        if (scene == 'home' && viewport.textScale == 1) {
+          expect(find.byType(HazeHorizonBand), findsOneWidget);
+          final art = tester.getRect(find.byType(HazeHorizonBand));
+          final scan = tester.getRect(find.text('Scan request'));
+          expect(art.bottom, lessThanOrEqualTo(scan.top));
+        }
+        await captureDesignSurface(
+          tester,
+          boundaryKey: boundary,
+          scenario: 'core-$scene',
+          viewport: viewport,
+          primaryControls: [
+            if (scene.endsWith('home') || scene == 'home') 'Scan request',
+            if (scene == 'removal') 'Slide to remove',
+            if (scene == 'address-ready') 'Scan address',
+          ],
+          evidence: const {
+            'scope':
+                'production widgets; synthetic public custody and camera input',
+            'safeAreaTop': 47,
+            'safeAreaBottom': 34,
+            'versionMetadata': 'public synthetic package fields; candidate metadata is checked separately',
+          },
+        );
+        if (scene.startsWith('address-')) {
+          await app.closeAddressCheck();
+          await tester.pumpAndSettle();
+          expect(app.addresses.hasOwner, isFalse);
+          expect(app.stage, AppStage.shell);
+        }
+      });
+    }
+  }
+
+  testWidgets(
+    'exposure guidance returns to removal without native key access',
+    (tester) async {
+      final native = CustodyObservationNative();
+      final signer = SealController(native);
+      final retirement = RecordingRetirementService();
+      final vault = MemoryVaultService(
+        state: VaultState.locked,
+        profile: 'android-strongbox',
+      );
+      final app = AppController(
+        signer,
+        vaultService: vault,
+        retirementService: retirement,
+        passphraseService: PassphraseFake(),
+      );
+      addTearDown(() {
+        app.dispose();
+        signer.dispose();
+      });
+      await app.refreshInventory();
+      app.openRetirement();
+      final reads = vault.inspections;
+      app.openRecoveryGuide(topic: RecoveryTopic.phraseExposure);
+      expect(app.stage, AppStage.recoveryGuide);
+      await app.closeRecoveryGuide();
+      expect(app.stage, AppStage.retirement);
+      expect(retirement.launches, isEmpty);
+      expect(vault.inspections, reads);
+    },
+  );
+
+  testWidgets('pending removal cannot open public guidance', (tester) async {
+    final signer = SealController(CustodyObservationNative());
+    final retirement = RecordingRetirementService();
+    final pending = Completer<RetirementStatus>();
+    retirement.onLaunch = (_) => pending.future;
+    final vault = MemoryVaultService(
+      state: VaultState.locked,
+      profile: 'android-strongbox',
+    );
+    final app = AppController(
+      signer,
+      vaultService: vault,
+      retirementService: retirement,
+      passphraseService: PassphraseFake(),
+    );
+    addTearDown(() {
+      app.dispose();
+      signer.dispose();
+    });
+    await app.refreshInventory();
+    app.openRetirement();
+    final launch = app.launchRetirement();
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    expect(app.retirementBusy, isTrue);
+    app.openRecoveryGuide(topic: RecoveryTopic.phraseExposure);
+    expect(app.stage, AppStage.retirement);
+    pending.complete(RetirementStatus.cancelled);
+    await launch;
+    app.openRecoveryGuide(topic: RecoveryTopic.phraseExposure);
+    expect(app.stage, AppStage.recoveryGuide);
+    await app.closeRecoveryGuide();
+    expect(app.stage, AppStage.retirement);
+  });
+}

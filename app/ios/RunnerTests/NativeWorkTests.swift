@@ -3,6 +3,16 @@ import XCTest
 @testable import Runner
 
 final class NativeWorkTests: XCTestCase {
+  func testPublicPackageVersionMetadata() {
+    let value = IOSAppVersionMetadata.payload(name: "0.1.0", build: "2026101909")
+    XCTAssertEqual(value["version"] as? Int, 1)
+    XCTAssertEqual(value["name"] as? String, "0.1.0")
+    XCTAssertEqual(value["build"] as? String, "2026101909")
+    let unavailable = IOSAppVersionMetadata.payload(name: nil, build: nil)
+    XCTAssertTrue(unavailable["name"] is NSNull)
+    XCTAssertTrue(unavailable["build"] is NSNull)
+    XCTAssertTrue(IOSAppVersionMetadata.payload(name: "0.1.0\n", build: "2")["name"] is NSNull)
+  }
   private func onMain(_ body: () throws -> Void) {
     if Thread.isMainThread {
       do { try body() } catch { XCTFail("Unexpected admission failure: \(error)") }

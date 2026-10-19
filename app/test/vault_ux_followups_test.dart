@@ -15,6 +15,7 @@ import 'package:seal/ui/request_controller.dart';
 import 'package:seal/ui/seal_controller.dart';
 import 'package:seal/ui/shared_request_controller.dart';
 import 'package:seal/ui/vault_problem.dart';
+import 'package:seal/ui/task_components.dart';
 import 'package:seal/ui/vault_problem_details.dart';
 
 import 'support/custody_fakes.dart';
@@ -54,7 +55,9 @@ Map<String, dynamic> _migrationReview() {
             'receiver' => 'receiver_hex',
             'memo' => 'memo_hex',
             final key => key,
-          }: nativeValue(entry.value),
+          }: nativeValue(
+            entry.value,
+          ),
       };
     }
     return value;
@@ -147,7 +150,7 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(find.text('Sign a payment'), findsOneWidget);
+      expect(find.text('Ready to sign'), findsOneWidget);
       await tester.ensureVisible(find.text('Scan request'));
       await tester.pumpAndSettle();
       expect(find.text('Scan request').hitTestable(), findsOneWidget);
@@ -162,45 +165,37 @@ void main() {
 
       app.selectSection(AppSection.settings);
       await tester.pumpAndSettle();
-      await capture('settings', ['Security']);
-      await tester.scrollUntilVisible(find.text('App information'), 180);
-      expect(find.text('Version'), findsNothing);
+      await capture('settings', ['Name']);
+      await tester.scrollUntilVisible(find.text('Version'), 180);
+      expect(find.text('Version'), findsOneWidget);
       expect(find.text('0.1.0 (build 1)'), findsNothing);
-      await capture('settings-about', ['Connection']);
-      await tester.scrollUntilVisible(
-        find.text('Security').hitTestable(),
-        -180,
-      );
-      await tester.tap(find.text('Security').hitTestable());
-      await tester.pumpAndSettle();
-      await tester.scrollUntilVisible(find.text('Recovery backup'), 180);
-      expect(find.text('Recovery backup'), findsOneWidget);
-      await tester.scrollUntilVisible(find.text('View recovery words'), 180);
+      await capture('settings-about', ['Version']);
+      await tester.scrollUntilVisible(find.text('Recovery backup'), -180);
       expect(find.text('View recovery words'), findsOneWidget);
       await tester.scrollUntilVisible(
         find.text('Remove wallet from this phone'),
         180,
       );
       expect(find.text('Remove wallet from this phone'), findsOneWidget);
-      await tester.scrollUntilVisible(find.text('Protection details'), -180);
-      await tester.ensureVisible(find.text('Protection details'));
+      await tester.scrollUntilVisible(find.text('Protected by'), -180);
+      await tester.tap(find.text('Protected by'));
+      await tester.pumpAndSettle();
       await capture('protection', ['Protection details']);
+      await tester.tap(find.byTooltip('Close'));
+      await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Back'));
       await tester.pumpAndSettle();
       app.openRetirement();
       await tester.pumpAndSettle();
-      expect(find.byTooltip('Keep wallet'), findsOneWidget);
-      await capture('removal-idle', [
-        'Keep wallet',
-        'Review removal on this phone',
-      ]);
+      expect(find.bySemanticsLabel('Keep wallet'), findsOneWidget);
+      await capture('removal-idle', ['Slide to remove']);
       final receipt = Completer<RetirementStatus>();
       retirement.onLaunch = (_) => receipt.future;
       final attempt = app.launchRetirement();
       await tester.pump();
       expect(app.retirementBusy, isTrue);
       expect(find.byTooltip('Close'), findsOneWidget);
-      expect(find.widgetWithText(OutlinedButton, 'Close'), findsOneWidget);
+      expect(find.widgetWithText(HazeButton, 'Close'), findsOneWidget);
       expect(find.text('Keep wallet'), findsNothing);
       await capture('removal-busy', ['Close']);
       // Native reports removal, but a fresh inventory still sees custody.
@@ -209,15 +204,15 @@ void main() {
       await tester.pumpAndSettle();
       expect(app.canCheckRetirement, isTrue);
       expect(find.byTooltip('Close'), findsOneWidget);
-      final check = find.widgetWithText(OutlinedButton, 'Check removal again');
+      final check = find.widgetWithText(HazeButton, 'Check removal again');
       await tester.scrollUntilVisible(check, 180);
       await tester.ensureVisible(check);
-      final button = tester.widget<OutlinedButton>(check);
+      final button = tester.widget<HazeButton>(check);
       expect(button.onPressed, app.checkRetirementAgain);
       expect(
-        button.style,
-        isNull,
-        reason: 'Use the shared neutral outline style',
+        button.kind,
+        HazeButtonKind.secondary,
+        reason: 'Use the shared neutral secondary style',
       );
       await capture('removal-unconfirmed', ['Close', 'Check removal again']);
       await app.checkRetirementAgain();
@@ -226,8 +221,8 @@ void main() {
       expect(app.inventory?.state, VaultState.locked);
       expect(app.canLaunchRetirement, isFalse);
       expect(find.text('Keep wallet'), findsNothing);
-      vault.onInventory =
-          () => Future.error(const NativeFailure('vault_storage'));
+      vault.onInventory = () =>
+          Future.error(const NativeFailure('vault_storage'));
       await app.checkRetirementAgain();
       await tester.pumpAndSettle();
       expect(app.retirementBusy, isFalse);
@@ -242,15 +237,13 @@ void main() {
       configureCaptureViewport(tester, viewport);
       final boundary = GlobalKey();
       final signer = SealController(CustodyObservationNative());
-      final vault =
-          MemoryVaultService()
-            ..onInventory =
-                () async => VaultInventory.fromNative({
-                  'version': 1,
-                  'state': 'inconsistent',
-                  'recoveryEligible': false,
-                  'inspectionCode': 'IOS-A04',
-                });
+      final vault = MemoryVaultService()
+        ..onInventory = () async => VaultInventory.fromNative({
+          'version': 1,
+          'state': 'inconsistent',
+          'recoveryEligible': false,
+          'inspectionCode': 'IOS-A04',
+        });
       final app = AppController(
         signer,
         passphraseService: PassphraseFake(),
@@ -544,7 +537,9 @@ void main() {
     });
     await app.refreshInventory();
     await tester.pumpWidget(
-      MaterialApp(home: Scaffold(body: SettingsScreen(controller: app))),
+      MaterialApp(
+        home: Scaffold(body: SettingsScreen(controller: app)),
+      ),
     );
     await tester.pumpAndSettle();
     expect(app.hasLockedVault, isFalse);

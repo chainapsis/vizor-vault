@@ -8,7 +8,7 @@ import 'package:seal/data/signer_network.dart';
 import 'package:seal/data/vault_service.dart';
 import 'package:seal/main.dart';
 import 'package:seal/ui/action_dock.dart';
-import 'package:seal/ui/app_theme.dart';
+import 'package:seal/ui/task_components.dart';
 import 'package:seal/ui/haze_components.dart';
 import 'package:seal/ui/seal_controller.dart';
 import 'package:seal/ui/product_shell.dart';
@@ -264,11 +264,11 @@ void main() {
       await tester.tap(find.text('Open limited preview'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Set up your signer.'), findsOneWidget);
+      expect(find.text('No wallet on this phone'), findsOneWidget);
       expect(find.text('Scan request'), findsNothing);
       expect(find.text('Connect a wallet app'), findsNothing);
       expect(find.text('Open synthetic review'), findsNothing);
-      expect(find.text('Set up your signer.'), findsOneWidget);
+      expect(find.text('No wallet on this phone'), findsOneWidget);
       expect(controller.review, isNull);
       await controller.cancel();
     },
@@ -612,7 +612,7 @@ void main() {
         expect(find.byType(ProtectionScreen), findsNothing);
         expect(find.text('Connect your wallet app'), findsOneWidget);
         expect(find.text('Scan request'), findsOneWidget);
-        expect(find.text('Zcash\u00A0testnet'), findsOneWidget);
+        expect(find.text('Zcash testnet'), findsOneWidget);
         expect(find.textContaining('Zcash testnet ·'), findsNothing);
         expect(find.text('Create a wallet'), findsNothing);
       },
@@ -638,58 +638,44 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Sign a payment'), findsOneWidget);
-    expect(find.byType(HazeActionDock), findsNothing);
+    expect(find.text('Ready to sign'), findsOneWidget);
+    expect(find.byType(HazeActionDock), findsOneWidget);
     expect(
       find.ancestor(
         of: find.text('Scan request'),
-        matching: find.byType(HazeSurface),
+        matching: find.byType(HazeActionDock),
       ),
       findsOneWidget,
     );
     expect(
-      find.text('Scan a payment request from your wallet app.'),
+      find.text('Start a payment in your wallet app, then scan its QR here.'),
       findsOneWidget,
     );
-    expect(find.text('Scan request'), findsOneWidget);
-    expect(find.text('Keys stay on this phone'), findsNothing);
-    expect(
-      find.text(kSignerNetworkLabel.replaceAll(' ', '\u00A0')),
-      findsOneWidget,
-    );
-    expect(find.textContaining('$kSignerNetworkLabel ·'), findsNothing);
-    expect(find.text('Create wallet'), findsNothing);
+    expect(find.text(kSignerNetworkLabel), findsOneWidget);
+    expect(find.text('Create a wallet'), findsNothing);
     await tester.tap(find.byTooltip('Settings'));
     await tester.pumpAndSettle();
-    expect(find.text('Security'), findsOneWidget);
-    expect(find.text('This wallet'), findsOneWidget);
-    expect(find.text('Account name'), findsOneWidget);
-    expect(find.text('Recovery backup'), findsNothing);
-    expect(find.text('Vault status'), findsNothing);
-    await tester.scrollUntilVisible(find.text('App information'), 120);
-    await tester.scrollUntilVisible(find.text('Connection'), 120);
-    expect(find.text('Connection'), findsOneWidget);
-    expect(find.text('QR only'), findsOneWidget);
-    await tester.scrollUntilVisible(find.text('Security').hitTestable(), -160);
-    await tester.tap(find.text('Security').hitTestable());
+    expect(find.text('Security'), findsNothing);
+    expect(find.text('Account'), findsOneWidget);
+    expect(find.text('Name'), findsOneWidget);
+    expect(find.text('Recovery backup'), findsOneWidget);
+    expect(find.text('Connection'), findsNothing);
+    expect(find.text('Privacy'), findsNothing);
+    await tester.tap(find.text('Protected by'));
     await tester.pumpAndSettle();
-    expect(find.byType(SecurityScreen), findsOneWidget);
-    expect(find.text('Keep this phone offline'), findsOneWidget);
     expect(find.text('Protection details'), findsOneWidget);
-    await tester.tap(find.text('Protection details'));
-    await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
       find.text('Check device protection').hitTestable(),
       120,
+      scrollable: find.byType(Scrollable).last,
     );
     final probesBeforeRetry = native.probeCalls;
     await tester.tap(find.text('Check device protection').hitTestable());
     await tester.pumpAndSettle();
     expect(native.probeCalls, probesBeforeRetry + 1);
-    await tester.tap(find.byTooltip('Back'));
+    await tester.tap(find.byTooltip('Close'));
     await tester.pumpAndSettle();
     expect(find.byType(SettingsScreen), findsOneWidget);
-    expect(find.text('Offline updates are not configured'), findsNothing);
     vault.profile = null;
     vault.state = VaultState.inconsistent;
     await tester.pumpWidget(
@@ -917,7 +903,7 @@ void main() {
       await tester.tap(find.text('Unlock vault'));
       await tester.pumpAndSettle();
       expect(vault.authenticatedInspections, 1);
-      expect(find.text('Sign a payment'), findsOneWidget);
+      expect(find.text('Ready to sign'), findsOneWidget);
       expect(native.calls, isEmpty);
     },
   );
@@ -949,7 +935,7 @@ void main() {
       find.widgetWithIcon(FilledButton, Icons.qr_code_scanner),
       findsNothing,
     );
-    expect(find.text('Sign a payment'), findsOneWidget);
+    expect(find.text('Ready to sign'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('Scan request').hitTestable(),
       160,
@@ -959,17 +945,11 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.tap(find.byTooltip('Settings'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Security'));
-    await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(
-      find.text('Compare with your paper backup'),
-      180,
-    );
-    expect(find.text('Compare with your paper backup'), findsOneWidget);
-    await tester.tap(find.byTooltip('Back'));
-    await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(find.text('App information'), 180);
-    expect(find.text('App information'), findsOneWidget);
+    expect(find.text('Security'), findsNothing);
+    await tester.scrollUntilVisible(find.text('View recovery words'), 180);
+    expect(find.text('View recovery words'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('About'), 180);
+    expect(find.text('About'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -997,44 +977,24 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Settings'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Security'));
-    await tester.pumpAndSettle();
     final title = find.text('View recovery words');
     await tester.scrollUntilVisible(title.hitTestable(), 160);
-    await tester.pumpAndSettle();
-    // Rows are built lazily; check the icons once both rows are laid out.
-    await tester.ensureVisible(find.text('My recovery words may be exposed'));
-    await tester.pumpAndSettle();
-    final settings = find.byType(SecurityScreen);
-    for (final icon in [Icons.key_outlined, Icons.warning_amber_outlined]) {
-      expect(
-        find.descendant(of: settings, matching: find.byIcon(icon)),
-        findsNothing,
-      );
-    }
-    await tester.ensureVisible(title);
-    await tester.pumpAndSettle();
-    final titleRect = tester.getRect(title);
-    final firstLine = 16 * 2 * 1.3;
-    final chevron = tester.getRect(
-      find.descendant(
-        of: find.ancestor(of: title, matching: find.byType(ListTile)),
-        matching: find.byIcon(Icons.chevron_right),
-      ),
+    expect(find.text('My recovery words may be exposed'), findsNothing);
+    final row = find.ancestor(
+      of: title,
+      matching: find.byType(HazeSettingsRow),
     );
-    expect(chevron.top, greaterThanOrEqualTo(titleRect.top - 0.5));
-    expect(chevron.bottom, lessThanOrEqualTo(titleRect.top + firstLine + 0.5));
-    final card = find.ancestor(of: title, matching: find.byType(HazeSurface));
-    final contentLeft = tester
-        .getRect(find.descendant(of: card, matching: find.byType(Column)).first)
-        .left;
-    expect(titleRect.left, closeTo(contentLeft, 0.5));
-    final titleStyle = tester.widget<Text>(title).style!;
-    final detailStyle = tester
-        .widget<Text>(find.text('Compare with your paper backup'))
-        .style!;
-    expect(detailStyle.color, tester.element(title).secondaryText);
-    expect(detailStyle.fontSize, lessThan(titleStyle.fontSize!));
+    expect(
+      find.descendant(of: row, matching: find.byIcon(Icons.key_outlined)),
+      findsNothing,
+    );
+    expect(tester.getSize(row).height, greaterThanOrEqualTo(48));
+    final titleRect = tester.getRect(title);
+    final chevron = tester.getRect(
+      find.descendant(of: row, matching: find.byIcon(Icons.chevron_right)),
+    );
+    expect(chevron.top, greaterThanOrEqualTo(titleRect.top));
+    expect(chevron.bottom, lessThanOrEqualTo(titleRect.top + 42.5));
     expect(tester.takeException(), isNull);
   });
 
@@ -1088,22 +1048,18 @@ void main() {
       expect(find.bySemanticsLabel('Vizor Vault'), findsOneWidget);
       expect(find.byType(HazeLockup), findsOneWidget);
       expect(find.byTooltip('Settings'), findsOneWidget);
-      final account = tester.getRect(find.text('Account\u00A00'));
-      final network = tester.getRect(
-        find.text(kSignerNetworkLabel.replaceAll(' ', '\u00A0')),
-      );
+      final account = tester.getRect(find.text('Account\u00a00'));
+      final network = tester.getRect(find.text(kSignerNetworkLabel));
       expect(network.left, greaterThan(account.right));
       expect((network.center.dy - account.center.dy).abs(), lessThan(2));
-      expect(find.text(' · '), findsOneWidget);
+      expect(find.text(' · '), findsNothing);
       expect(tester.takeException(), isNull);
     });
 
     testWidgets('stacks the account line at large text', (tester) async {
       await pumpLockedHome(tester, size: const Size(320, 740), textScale: 2);
-      final account = tester.getRect(find.text('Account\u00A00'));
-      final network = tester.getRect(
-        find.text(kSignerNetworkLabel.replaceAll(' ', '\u00A0')),
-      );
+      final account = tester.getRect(find.text('Account\u00a00'));
+      final network = tester.getRect(find.text(kSignerNetworkLabel));
       expect(network.top, greaterThanOrEqualTo(account.bottom));
       expect(find.text(' · '), findsNothing);
       expect(tester.takeException(), isNull);
@@ -1125,7 +1081,8 @@ void main() {
         find.widgetWithText(FilledButton, 'Scan request'),
       );
       expect(scan.top, greaterThanOrEqualTo(viewport.top));
-      expect(scan.bottom, lessThanOrEqualTo(viewport.bottom - 32));
+      expect(scan.top, greaterThanOrEqualTo(viewport.bottom));
+      expect(scan.bottom, lessThanOrEqualTo(740));
       expect(find.text('Scan request').hitTestable(), findsOneWidget);
       expect(find.byType(HazeHorizonBand), findsNothing);
       expect(tester.takeException(), isNull);
@@ -1193,16 +1150,16 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Account'), findsOneWidget);
       expect(find.text('Network'), findsOneWidget);
-      expect(find.text('Security'), findsOneWidget);
+      expect(find.text('Security'), findsNothing);
       expect(find.text('Zcash testnet'), findsOneWidget);
-      await tester.tap(find.text('Security'));
-      await tester.pumpAndSettle();
       final remove = find.text('Remove wallet from this phone');
       await tester.scrollUntilVisible(remove.hitTestable(), 160);
       await tester.pumpAndSettle();
       expect(
         tester
-            .getSize(find.ancestor(of: remove, matching: find.byType(ListTile)))
+            .getSize(
+              find.ancestor(of: remove, matching: find.byType(HazeSettingsRow)),
+            )
             .height,
         greaterThanOrEqualTo(48),
       );

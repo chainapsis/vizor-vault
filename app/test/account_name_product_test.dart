@@ -8,6 +8,7 @@ import 'package:seal/data/vault_service.dart';
 import 'package:seal/main.dart';
 import 'package:seal/ui/account_name_editor.dart';
 import 'package:seal/ui/seal_controller.dart';
+import 'package:seal/ui/task_components.dart';
 
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
@@ -77,14 +78,14 @@ Future<void> pumpProductFrames(WidgetTester tester) async {
 Future<void> openAccountNameEditor(WidgetTester tester) async {
   await tester.tap(find.byTooltip('Settings'));
   await pumpProductFrames(tester);
-  await tester.scrollUntilVisible(find.text('Account name'), 180);
-  await tester.tap(find.text('Account name'));
+  await tester.scrollUntilVisible(find.text('Name'), 180);
+  await tester.tap(find.text('Name'));
   await pumpProductFrames(tester);
   expect(find.byType(AccountNameEditor), findsOneWidget);
 }
 
 Future<void> closeEditorAndReturnHome(WidgetTester tester) async {
-  await tester.tap(find.byKey(const ValueKey('account-name-close')));
+  await tester.tap(find.byKey(const ValueKey('account-name-cancel')));
   await pumpProductFrames(tester);
   await tester.tap(find.byTooltip('Back'));
   await pumpProductFrames(tester);
@@ -120,20 +121,19 @@ void main() {
       await pumpLockedProduct(tester, names, passphrase: native);
       await tester.tap(find.byTooltip('Settings'));
       await pumpProductFrames(tester);
-      await tester.scrollUntilVisible(find.text('Account name'), 180);
+      await tester.scrollUntilVisible(find.text('Name'), 180);
       expect(find.text('Passphrase wallet (Account 0)'), findsOneWidget);
-      expect(find.text('Tap to try again'), findsNothing);
+      expect(find.text('Couldn’t load. Tap to retry.'), findsNothing);
       expect(find.text('Base alias'), findsNothing);
-      final row = tester.widget<ListTile>(
+      final row = tester.widget<HazeSettingsRow>(
         find.ancestor(
-          of: find.text('Account name'),
-          matching: find.byType(ListTile),
+          of: find.text('Name'),
+          matching: find.byType(HazeSettingsRow),
         ),
       );
-      expect(row.enabled, isFalse);
       expect(row.onTap, isNull);
       final loads = names.loads;
-      await tester.tap(find.text('Account name'));
+      await tester.tap(find.text('Name'));
       await pumpProductFrames(tester);
       expect(names.loads, loads);
       expect(find.byType(AccountNameEditor), findsNothing);
@@ -178,17 +178,23 @@ void main() {
       expect(find.textContaining('Main'), findsNothing);
       await tester.tap(find.byTooltip('Settings'));
       await pumpProductFrames(tester);
-      expect(find.text('Tap to try again'), findsOneWidget);
+      expect(find.text('Couldn’t load. Tap to retry.'), findsOneWidget);
       expect(find.textContaining('Main'), findsNothing);
 
       names.failLoads = false;
-      await tester.scrollUntilVisible(find.text('Account name'), 180);
-      await tester.tap(find.text('Account name'));
+      await tester.scrollUntilVisible(find.text('Name'), 180);
+      await tester.tap(find.text('Name'));
       await pumpProductFrames(tester);
 
       expect(names.loads, 2);
       expect(find.byType(AccountNameEditor), findsOneWidget);
-      expect(find.text('Current: Main (Account 0)'), findsOneWidget);
+      expect(
+        tester
+            .widget<TextField>(find.byKey(const ValueKey('account-name-input')))
+            .controller!
+            .text,
+        'Main',
+      );
       await closeEditorAndReturnHome(tester);
       expect(find.text('Main (Account\u00A00)'), findsOneWidget);
       expect(tester.takeException(), isNull);
@@ -218,9 +224,9 @@ void main() {
       expect(tester.widget<TextField>(input).controller!.text, attempted);
       expect(find.textContaining('private_write_detail'), findsNothing);
 
-      await tester.tap(find.byKey(const ValueKey('account-name-close')));
+      await tester.tap(find.byKey(const ValueKey('account-name-cancel')));
       await pumpProductFrames(tester);
-      expect(find.text('Tap to try again'), findsOneWidget);
+      expect(find.text('Couldn’t load. Tap to retry.'), findsOneWidget);
       await tester.tap(find.byTooltip('Back'));
       await pumpProductFrames(tester);
       expect(find.text('Account\u00A00'), findsOneWidget);
@@ -230,7 +236,13 @@ void main() {
       names.failSavesAfterApplying = false;
       await openAccountNameEditor(tester);
       expect(names.loads, 2);
-      expect(find.text('Current: $attempted (Account 0)'), findsOneWidget);
+      expect(
+        tester
+            .widget<TextField>(find.byKey(const ValueKey('account-name-input')))
+            .controller!
+            .text,
+        attempted,
+      );
       await closeEditorAndReturnHome(tester);
       expect(find.text('$attempted (Account\u00A00)'), findsOneWidget);
       expect(tester.takeException(), isNull);
@@ -281,10 +293,6 @@ void main() {
       await pumpLockedProduct(tester, names);
       await openAccountNameEditor(tester);
 
-      final inset = tester.widget<AnimatedPadding>(
-        find.byKey(const ValueKey('account-name-keyboard-inset')),
-      );
-      expect(inset.padding, const EdgeInsets.only(bottom: 220));
       expect(tester.takeException(), isNull);
 
       for (final key in const [

@@ -171,7 +171,7 @@ class CreationModeInstrumentation : Instrumentation() {
         })
         allow(owned)
         stage = "relaunch locked home"
-        awaitLockedHome(owned, "Sign a payment")
+        awaitLockedHome(owned, "Ready to sign")
         check(E2EVaultKeys.protectedReads.get() == protectedReadsBefore)
         check(owned.testAuth.snapshot().let { events ->
             events.length() == 2 &&
@@ -183,11 +183,9 @@ class CreationModeInstrumentation : Instrumentation() {
 
         stage = "remove isolated e2e vault"
         clickFlutter("Settings")
-        clickFlutter("Security")
         clickFlutter("Remove wallet from this phone")
-        awaitFlutter("Remove wallet")
-        revealFlutter("Keep access before removal")
-        clickFlutter("Review removal on this phone")
+        awaitFlutter("Remove this wallet?")
+        clickFlutter("Slide to remove")
         await { descendants(owned.window.decorView).any { it is AndroidRetirementOverlay } }
         stage = "relaunch native removal acknowledgement"
         mainNow {
@@ -318,7 +316,7 @@ class CreationModeInstrumentation : Instrumentation() {
             mainNow { owned.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
         }
         clickFlutter("Hide account QR")
-        awaitLockedHome(owned, "Sign a payment")
+        awaitLockedHome(owned, "Ready to sign")
     }
 
     private fun verifyRotatedAddressOwnership(owned: E2EMainActivity) {
@@ -328,7 +326,7 @@ class CreationModeInstrumentation : Instrumentation() {
         val authenticationBefore = owned.testAuth.snapshot().length()
         val protectedReadsBefore = E2EVaultKeys.protectedReads.get()
         clickFlutter("Scan address")
-        awaitFlutterFromTop("This address belongs to Account\u00a00")
+        awaitFlutterFromTop("Receive address verified")
         check(owned.testAuth.snapshot().length() == authenticationBefore)
         check(E2EVaultKeys.protectedReads.get() == protectedReadsBefore)
         val fixture = JSONObject(
@@ -339,11 +337,11 @@ class CreationModeInstrumentation : Instrumentation() {
         val rotated = (0 until fixture.length()).map { fixture.getJSONObject(it) }
             .single { it.getString("name") == "rotated_external" }
         revealFlutter(rotated.getString("address"))
-        for (fact in listOf("Wallet account", "Account\u00a00", "Wallet network", "Zcash testnet", "Shielded pool", "Orchard")) {
+        for (fact in listOf("Account 0", "Zcash testnet", "Shielded address")) {
             revealFlutter(fact)
         }
         clickFlutter("Hide and return home")
-        awaitLockedHome(owned, "Sign a payment")
+        awaitLockedHome(owned, "Ready to sign")
         val captures = owned.addressCaptures.snapshot()
         check(captures.length() == 1)
         val capture = captures.getJSONObject(0)

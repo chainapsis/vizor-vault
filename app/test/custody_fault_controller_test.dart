@@ -488,13 +488,13 @@ void main() {
     expect(rig.app.guideProblem, isNull);
     await rig.app.refreshInventory();
     expect(rig.app.stage, AppStage.shell);
-    rig.app.selectSection(AppSection.security);
+    rig.app.selectSection(AppSection.settings);
     rig.app.openRecoveryGuide(topic: RecoveryTopic.phraseExposure);
     expect(rig.app.guideProblem, isNull);
     expect(rig.app.guideFromStorage, isFalse);
     await rig.app.closeRecoveryGuide();
     expect(rig.app.stage, AppStage.shell);
-    expect(rig.app.section, AppSection.security);
+    expect(rig.app.section, AppSection.settings);
   });
 
   test(
@@ -507,7 +507,7 @@ void main() {
       final viewing = rig.app.revealAccount();
       await settle();
       await rig.app.closeAccountReveal();
-      rig.app.selectSection(AppSection.security);
+      rig.app.selectSection(AppSection.settings);
       rig.app.openRecoveryGuide(topic: RecoveryTopic.phraseExposure);
       read.completeError(const CustodyFault.corrupt());
       await viewing;
@@ -515,6 +515,31 @@ void main() {
       await rig.app.closeRecoveryGuide();
       expect(rig.app.stage, AppStage.storageBlocked);
       expect(rig.app.custodyFault?.kind, CustodyFaultKind.corrupt);
+    },
+  );
+
+  test(
+    'a late custody fault wins over returning from removal guidance',
+    () async {
+      final read = Completer<AccountDisplay>();
+      rig.account.onReveal = () => read.future;
+      rig.app.openAccountReveal();
+      rig.app.acknowledgeAccount(true);
+      final viewing = rig.app.revealAccount();
+      await settle();
+      await rig.app.closeAccountReveal();
+      rig.app.openRetirement();
+      expect(rig.app.stage, AppStage.retirement);
+      rig.app.openRecoveryGuide(topic: RecoveryTopic.phraseExposure);
+      expect(rig.app.stage, AppStage.recoveryGuide);
+      read.completeError(const CustodyFault.corrupt());
+      await viewing;
+      expect(rig.app.custodyFault?.kind, CustodyFaultKind.corrupt);
+      await rig.app.closeRecoveryGuide();
+      expect(rig.app.stage, AppStage.storageBlocked);
+      expect(rig.app.canLaunchRetirement, isFalse);
+      await rig.app.closeRecoveryGuide();
+      expect(rig.app.stage, AppStage.storageBlocked);
     },
   );
 }

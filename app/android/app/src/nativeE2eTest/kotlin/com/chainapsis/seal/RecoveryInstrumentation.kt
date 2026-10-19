@@ -2605,7 +2605,6 @@ class RecoveryInstrumentation : Instrumentation() {
         val reads = E2EVaultKeys.protectedReads.get()
         val auth = activity.testAuth.snapshot().length()
         openFlutterSettings()
-        clickFlutter("Security")
         revealFlutter("Open a passphrase wallet")
         clickFlutter("Open a passphrase wallet")
         await { descendants(activity.window.decorView).any { it is AndroidPassphraseOverlay } }
@@ -3591,7 +3590,7 @@ class RecoveryInstrumentation : Instrumentation() {
         check(account.isNotEmpty())
         val digest = sha256(account)
         clickFlutter("Hide account QR")
-        awaitSharedSpendHome(expectedHeading = "Sign a payment")
+        awaitSharedSpendHome(expectedHeading = "Ready to sign")
         account.fill(0)
         activity.pairingContextExport = null
         return digest
@@ -5344,9 +5343,9 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         fun openFinal() {
             clickFlutter("Remove wallet from this phone")
-            awaitFlutter("Keep access before removal")
+            awaitFlutter("Remove this wallet?")
             mainNow { check(descendants(activity.window.decorView).none { it is AndroidRetirementOverlay }) }
-            clickFlutter("Review removal on this phone")
+            activateFlutterAssistive("Slide to remove")
             await { descendants(activity.window.decorView).any { it is AndroidRetirementOverlay } }
         }
         fun remove() {
@@ -5372,7 +5371,7 @@ class RecoveryInstrumentation : Instrumentation() {
         }
 
         restore()
-        openFlutterSettings(); clickFlutter("Security"); revealFlutter("View recovery words")
+        openFlutterSettings(); revealFlutter("View recovery words")
         stage = "Flutter healthy retirement cancellation"
         val original = paths.map { Files.readAllBytes(it) }
         openFinal(); click(activity, "Keep wallet")
@@ -5394,7 +5393,7 @@ class RecoveryInstrumentation : Instrumentation() {
 
         stage = "Flutter fresh restoration after exact removed receipt and empty proof"
         restore()
-        openFlutterSettings(); clickFlutter("Security"); revealFlutter("View recovery words")
+        openFlutterSettings(); revealFlutter("View recovery words")
         stage = "Flutter healthy-vault retirement and fresh empty proof"
         openFinal(); remove()
         check(protectedReadDelta == 0 && emptyInventories == 2)
@@ -5440,7 +5439,6 @@ class RecoveryInstrumentation : Instrumentation() {
 
         stage = "Flutter passphrase wallet native entry"
         openFlutterSettings()
-        clickFlutter("Security")
         revealFlutter("Open a passphrase wallet")
         clickFlutter("Open a passphrase wallet")
         await { descendants(activity.window.decorView).any { it is AndroidPassphraseOverlay } }
@@ -6003,7 +6001,7 @@ class RecoveryInstrumentation : Instrumentation() {
             clickFlutter("Scan address")
             stage = "Flutter keyless receive-address ownership $name"
             val title = when (name) {
-                "rotated_external" -> "This address belongs to Account\u00a00"
+                "rotated_external" -> "Receive address verified"
                 "internal_change" -> "This is a change address"
                 else -> "Not from this wallet"
             }
@@ -6016,8 +6014,8 @@ class RecoveryInstrumentation : Instrumentation() {
             }
             val item = (0 until cases.length()).map { cases.getJSONObject(it) }.single { it.getString("name") == name }
             revealFlutter(item.getString("address"))
-            for (fact in listOf("Wallet account", "Account\u00a00", "Wallet network", "Zcash testnet", "Shielded pool", "Orchard")) revealFlutter(fact)
-            if (name != "rotated_external") check(flutterNode("This address belongs to Account\u00a00") == null)
+            for (fact in listOf("Account 0", "Zcash testnet", "Shielded address")) revealFlutter(fact)
+            if (name != "rotated_external") check(flutterNode("Receive address verified") == null)
             if (index > 0) {
                 mainNow { activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
                 try {
@@ -6169,7 +6167,6 @@ class RecoveryInstrumentation : Instrumentation() {
     private fun verifyPhraseNavigation(activity: E2EMainActivity, report: Bundle) {
         stage = "Flutter phrase warning and denied authentication"
         openFlutterSettings()
-        clickFlutter("Security")
         revealFlutter("View recovery words")
         clickFlutter("View recovery words")
         awaitFlutter("View in private")

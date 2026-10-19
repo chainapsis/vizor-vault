@@ -7,6 +7,7 @@ import 'package:seal/ui/app_controller.dart';
 import 'package:seal/ui/app_theme.dart';
 import 'package:seal/ui/product_shell.dart';
 import 'package:seal/ui/seal_controller.dart';
+import 'package:seal/ui/slide_to_approve.dart';
 
 import 'support/custody_fakes.dart';
 import 'support/design_capture.dart';
@@ -43,7 +44,7 @@ void main() {
       ('request', 'Close request'),
       ('preparation', 'Check device protection'),
       ('protection', 'Create wallet'),
-      ('removal', 'Review removal on this phone'),
+      ('removal', 'Slide to remove'),
       ('storage', 'Inspect storage again'),
     ]) {
       testWidgets('$scenario keeps its primary reachable at ${viewport.name}', (
@@ -167,12 +168,14 @@ void main() {
                 'At least three warning lines remain visible above consent.',
           );
         }
-        final primary = find
-            .ancestor(
-              of: find.text(label),
-              matching: find.bySubtype<ButtonStyleButton>(),
-            )
-            .first;
+        final primary = scenario == 'removal'
+            ? find.byType(SlideToApprove)
+            : find
+                  .ancestor(
+                    of: find.text(label),
+                    matching: find.bySubtype<ButtonStyleButton>(),
+                  )
+                  .first;
         expect(primary.hitTestable(), findsOneWidget);
         expect(
           find.ancestor(of: primary, matching: find.byType(HazeActionDock)),

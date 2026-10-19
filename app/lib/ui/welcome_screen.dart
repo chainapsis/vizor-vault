@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'design_tokens.dart';
 import 'haze_components.dart';
 import 'scroll_affordance.dart';
+import 'task_components.dart';
 
 class WelcomeScreen extends StatelessWidget {
   const WelcomeScreen({
@@ -80,26 +81,20 @@ class WelcomeScreen extends StatelessWidget {
                               ],
                               SizedBox(
                                 width: double.infinity,
-                                child: FilledButton(
+                                child: HazeButton(
                                   key: const ValueKey('welcome-create'),
                                   onPressed: onCreate,
-                                  style: FilledButton.styleFrom(
-                                    shape: const StadiumBorder(),
-                                    textStyle: HazeType.action,
-                                  ),
-                                  child: const Text('Create a wallet'),
+                                  label: 'Create a wallet',
                                 ),
                               ),
                               const SizedBox(height: 4),
                               SizedBox(
                                 width: double.infinity,
-                                child: TextButton(
+                                child: HazeButton(
                                   key: const ValueKey('welcome-restore'),
                                   onPressed: onRestore,
-                                  style: TextButton.styleFrom(
-                                    textStyle: HazeType.action,
-                                  ),
-                                  child: const Text('Restore a wallet'),
+                                  kind: HazeButtonKind.secondary,
+                                  label: 'Restore a wallet',
                                 ),
                               ),
                             ],

@@ -36,6 +36,7 @@ enum AppEvent {
   closePhrase,
   openRecoveryGuide,
   closeRecoveryGuide,
+  closeRemovalGuide,
   closeBlockedGuide,
   openRetirement,
   closeRetirement,
@@ -113,12 +114,15 @@ final class AppState {
       AppEvent.closePhrase when _stage == AppStage.phraseView => AppStage.shell,
       AppEvent.openRecoveryGuide
           when const {
+            AppStage.retirement,
             AppStage.shell,
             AppStage.storageBlocked,
           }.contains(_stage) =>
         AppStage.recoveryGuide,
       AppEvent.closeRecoveryGuide when _stage == AppStage.recoveryGuide =>
         AppStage.shell,
+      AppEvent.closeRemovalGuide when _stage == AppStage.recoveryGuide =>
+        AppStage.retirement,
       AppEvent.closeBlockedGuide when _stage == AppStage.recoveryGuide =>
         AppStage.storageBlocked,
       AppEvent.openRetirement
