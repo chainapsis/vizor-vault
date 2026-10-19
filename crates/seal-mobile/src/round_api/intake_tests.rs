@@ -58,9 +58,14 @@ pub(crate) fn abi_begin_fragments_and_record() -> (RoundScanBegin, Vec<String>, 
 
 pub(crate) fn abi_begin_app_fragments_and_record() -> (RoundScanBegin, Vec<String>, Vec<u8>) {
     let selection = install_base_selection();
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join(
-        "../seal-core/tests/fixtures/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-request.cbor",
-    );
+    let network = match crate::SIGNER_NETWORK {
+        NetworkId::Mainnet => "mainnet",
+        NetworkId::Testnet => "testnet",
+    };
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../seal-core/tests/fixtures/signing-round-v1")
+        .join(network)
+        .join("base-ordinary-ironwood/rounds/000-request.cbor");
     let request = SigningRoundRequest::decode(&std::fs::read(fixture).unwrap()).unwrap();
     let begun = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
     (
