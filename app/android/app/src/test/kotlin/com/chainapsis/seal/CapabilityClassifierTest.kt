@@ -13,13 +13,16 @@ class CapabilityClassifierTest {
             combined = true,
         )
 
-    private fun matchingProbe(level: SecurityLevel) =
+    private fun matchingProbe(
+        level: SecurityLevel,
+        authenticationValiditySeconds: Int? = -1,
+    ) =
         RawKeyProbe(
             securityLevel = level,
             hardwareAuthentication = true,
             userAuthenticationRequired = true,
             authenticationTypesMatch = true,
-            authenticationValiditySeconds = -1,
+            authenticationValiditySeconds = authenticationValiditySeconds,
         )
 
     @Test
@@ -58,6 +61,59 @@ class CapabilityClassifierTest {
         assertEquals(SecurityLevel.STRONGBOX, profiles[0].securityLevel)
         assertEquals(SecurityLevel.TRUSTED_ENVIRONMENT, profiles[1].securityLevel)
         assertTrue(profiles.all { it.hardwareAuthentication })
+    }
+
+    @Test
+    fun `zero and negative one are both authentication per use`() {
+        listOf(-1, 0).forEach { validitySeconds ->
+            val (status, profiles) =
+                CapabilityClassifier.classify(
+                    apiLevel = 35,
+                    hasStrongBoxFeature = true,
+                    authentication = authentication,
+                    strongBoxProbe =
+                        matchingProbe(SecurityLevel.STRONGBOX, validitySeconds),
+                    teeProbe =
+                        matchingProbe(SecurityLevel.TRUSTED_ENVIRONMENT, validitySeconds),
+                )
+
+            assertEquals(ProbeStatus.AVAILABLE, status)
+            assertTrue(profiles.all { it.status == ProbeStatus.AVAILABLE })
+        }
+    }
+
+    @Test
+    fun `unknown and timed authentication validity are unsupported`() {
+        listOf<Int?>(null, -2, 1, 30).forEach { validitySeconds ->
+            val (status, profiles) =
+                CapabilityClassifier.classify(
+                    apiLevel = 35,
+                    hasStrongBoxFeature = true,
+                    authentication = authentication,
+                    strongBoxProbe =
+                        matchingProbe(SecurityLevel.STRONGBOX, validitySeconds),
+                    teeProbe =
+                        matchingProbe(SecurityLevel.TRUSTED_ENVIRONMENT, validitySeconds),
+                )
+
+            assertEquals(ProbeStatus.UNSUPPORTED, status)
+            assertTrue(profiles.all { it.status == ProbeStatus.UNSUPPORTED })
+        }
+    }
+
+    @Test
+    fun `observation details retain measured validity for rejected profiles`() {
+        val details =
+            capabilityObservationDetails(
+                apiLevel = 35,
+                authentication = authentication,
+                hasStrongBox = true,
+                strongBoxProbe = matchingProbe(SecurityLevel.STRONGBOX, 0),
+                teeProbe = matchingProbe(SecurityLevel.TRUSTED_ENVIRONMENT, 30),
+            )
+
+        assertTrue(details.contains("StrongBox measured authentication validity seconds: 0"))
+        assertTrue(details.contains("TEE measured authentication validity seconds: 30"))
     }
 
     @Test
@@ -107,6 +163,21 @@ class CapabilityClassifierTest {
         assertEquals(ProbeStatus.UNSUPPORTED, status)
         assertTrue(profiles.all { it.status == ProbeStatus.UNSUPPORTED })
         assertTrue(profiles.all { it.securityLevel == SecurityLevel.SOFTWARE })
+    }
+
+    @Test
+    fun `unknown security levels are unsupported for both profiles`() {
+        val (status, profiles) =
+            CapabilityClassifier.classify(
+                apiLevel = 35,
+                hasStrongBoxFeature = true,
+                authentication = authentication,
+                strongBoxProbe = matchingProbe(SecurityLevel.UNKNOWN),
+                teeProbe = matchingProbe(SecurityLevel.UNKNOWN_SECURE),
+            )
+
+        assertEquals(ProbeStatus.UNSUPPORTED, status)
+        assertTrue(profiles.all { it.status == ProbeStatus.UNSUPPORTED })
     }
 
     @Test

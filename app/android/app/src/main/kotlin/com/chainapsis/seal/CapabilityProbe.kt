@@ -60,13 +60,12 @@ internal class CapabilityProbe(private val context: Context) {
             "status" to status.wireValue,
             "physicalValidation" to false,
             "details" to
-                listOf(
-                    "Android API level: $apiLevel",
-                    "Strong biometric: ${availability(authentication.strongBiometric)}",
-                    "Device credential: ${availability(authentication.deviceCredential)}",
-                    "Device credential auth-per-use policy: ${availability(authentication.deviceCredential)}",
-                    "StrongBox feature: ${availability(hasStrongBox)}",
-                    "Capability probes do not establish supported custody.",
+                capabilityObservationDetails(
+                    apiLevel = apiLevel,
+                    authentication = authentication,
+                    hasStrongBox = hasStrongBox,
+                    strongBoxProbe = strongBoxProbe,
+                    teeProbe = teeProbe,
                 ),
             "profiles" to profiles.map(ProfileResult::toMap),
         )
@@ -143,10 +142,31 @@ internal class CapabilityProbe(private val context: Context) {
             else -> SecurityLevel.UNKNOWN
         }
 
-    private fun availability(value: Boolean) = if (value) "available" else "unavailable"
-
     private companion object {
         const val ANDROID_KEY_STORE = "AndroidKeyStore"
         const val REQUESTED_AUTHENTICATION_TYPES = KeyProperties.AUTH_DEVICE_CREDENTIAL
     }
 }
+
+internal fun capabilityObservationDetails(
+    apiLevel: Int,
+    authentication: AuthenticationAvailability,
+    hasStrongBox: Boolean,
+    strongBoxProbe: RawKeyProbe?,
+    teeProbe: RawKeyProbe?,
+): List<String> =
+    listOf(
+        "Android API level: $apiLevel",
+        "Strong biometric: ${availability(authentication.strongBiometric)}",
+        "Device credential: ${availability(authentication.deviceCredential)}",
+        "Device credential auth-per-use policy: ${availability(authentication.deviceCredential)}",
+        "StrongBox feature: ${availability(hasStrongBox)}",
+        "StrongBox measured authentication validity seconds: ${measuredValidity(strongBoxProbe)}",
+        "TEE measured authentication validity seconds: ${measuredValidity(teeProbe)}",
+        "Capability probes do not establish supported custody.",
+    )
+
+private fun measuredValidity(probe: RawKeyProbe?): String =
+    probe?.authenticationValiditySeconds?.toString() ?: "not measured"
+
+private fun availability(value: Boolean) = if (value) "available" else "unavailable"

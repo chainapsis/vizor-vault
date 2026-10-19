@@ -22,6 +22,7 @@ import org.json.JSONObject
 /// Separate actual Flutter recovery/account/review and native component lanes.
 /// Synthetic custody and a virtual scene do not establish OS authentication or physical camera behavior.
 class RecoveryInstrumentation : Instrumentation() {
+    private var realKeystoreProbe = false
     private var stage = "startup"
     private var currentActivity: E2EMainActivity? = null
     private var appFlow = false
@@ -69,6 +70,7 @@ class RecoveryInstrumentation : Instrumentation() {
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         val lane = arguments?.getString("lane")
+        realKeystoreProbe = lane == "real-keystore-probe"
         restoreEntryPath = lane == "restore-entry"
         appFlow = lane == "app" || restoreEntryPath
         cameraPath = lane == "camera"
@@ -228,6 +230,19 @@ class RecoveryInstrumentation : Instrumentation() {
     override fun onStart() {
         val report = Bundle()
         try {
+            if (realKeystoreProbe) {
+                check(targetContext.packageName == "com.chainapsis.seal.e2e")
+                val observation = JSONObject(CapabilityProbe(targetContext).probe())
+                    .put("syntheticAuthentication", false)
+                    .put("osAuthenticationExercised", false)
+                    .put("protectedVaultRoundTripEstablished", false)
+                    .put("source", "production disposable Android Keystore probe")
+                val destination = java.io.File(targetContext.filesDir, "real-keystore-observation.json")
+                destination.writeText(observation.toString(2), Charsets.UTF_8)
+                report.putString("realKeystoreObservation", observation.toString())
+                finish(Activity.RESULT_OK, report)
+                return
+            }
             if (diceDraftPath) {
                 runPublicDiceDraft(report)
                 return

@@ -731,13 +731,20 @@ class VaultStoreTest {
     @Test fun exactMeasuredProfileRejectsDowngradeAndAuthenticationReuse() {
         val good = SyntheticVaultKeys.observation()
         assertTrue(AndroidVaultPolicy.accepts(AndroidVaultProfile.STRONGBOX, good))
+        assertTrue(
+            AndroidVaultPolicy.accepts(
+                AndroidVaultProfile.STRONGBOX,
+                good.copy(authenticationValiditySeconds = 0),
+            ),
+        )
+        assertFalse(isPerUseAuthenticationValidity(null))
         val rejected = listOf(
             good.copy(apiLevel = 30), good.copy(securityLevel = 0), good.copy(securityLevel = -1),
             good.copy(securityLevel = 1), good.copy(keySize = 128), good.copy(purposes = 1),
             good.copy(blockModes = setOf("CBC")), good.copy(encryptionPaddings = setOf("PKCS7Padding")),
             good.copy(generated = false), good.copy(nonExportable = false),
             good.copy(authenticationRequired = false), good.copy(authenticationTypes = 2),
-            good.copy(authenticationValiditySeconds = 0), good.copy(authenticationValiditySeconds = 30),
+            good.copy(authenticationValiditySeconds = -2), good.copy(authenticationValiditySeconds = 30),
             good.copy(hardwareAuthentication = false), good.copy(onBodyReuse = true),
         )
         rejected.forEach { assertFalse(AndroidVaultPolicy.accepts(AndroidVaultProfile.STRONGBOX, it)) }

@@ -39,6 +39,15 @@ internal data class VaultKeyObservation(
     val onBodyReuse: Boolean,
 )
 
+private const val DOCUMENTED_AUTH_PER_USE_VALIDITY_SECONDS = -1
+private const val KEYSTORE2_AUTH_PER_USE_VALIDITY_SECONDS = 0
+
+// KeyInfo documents -1; Keystore2 reports 0 when no auth timeout is present.
+// Neither representation authorizes reuse for a positive duration.
+internal fun isPerUseAuthenticationValidity(seconds: Int?): Boolean =
+    seconds == DOCUMENTED_AUTH_PER_USE_VALIDITY_SECONDS ||
+        seconds == KEYSTORE2_AUTH_PER_USE_VALIDITY_SECONDS
+
 internal object AndroidVaultPolicy {
     // Constants match KeyProperties; keeping this predicate free of Android
     // calls lets JVM tests exercise the same production acceptance rules.
@@ -51,7 +60,8 @@ internal object AndroidVaultPolicy {
             key.blockModes == setOf("GCM") && key.encryptionPaddings == setOf("NoPadding") &&
             key.generated && key.nonExportable && key.authenticationRequired &&
             key.authenticationTypes == AUTHENTICATION_TYPES &&
-            key.authenticationValiditySeconds == -1 && key.hardwareAuthentication &&
+            isPerUseAuthenticationValidity(key.authenticationValiditySeconds) &&
+            key.hardwareAuthentication &&
             !key.onBodyReuse
 }
 

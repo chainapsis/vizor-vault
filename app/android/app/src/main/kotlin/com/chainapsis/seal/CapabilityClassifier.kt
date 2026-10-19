@@ -165,7 +165,7 @@ internal object CapabilityClassifier {
                 reason = "The generated key did not preserve the requested authentication types.",
             )
         }
-        if (probe.authenticationValiditySeconds != AUTH_PER_USE_VALIDITY_SECONDS) {
+        if (!isPerUseAuthenticationValidity(probe.authenticationValiditySeconds)) {
             return ProfileResult(
                 id = id,
                 status = ProbeStatus.UNSUPPORTED,
@@ -200,6 +200,4 @@ internal object CapabilityClassifier {
             hardwareAuthentication = false,
             reason = reason,
         )
-
-    private const val AUTH_PER_USE_VALIDITY_SECONDS = -1
 }
