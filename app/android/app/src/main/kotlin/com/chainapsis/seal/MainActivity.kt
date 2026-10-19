@@ -1170,13 +1170,15 @@ open class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 if (call.method != "permission") {
                     result.notImplemented()
-                } else if (call.arguments != null || !isForeground || custodyBusy) {
+                } else if (call.arguments != null || !isForeground) {
                     result.success(false)
                 } else if (
                     ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
                     PackageManager.PERMISSION_GRANTED
                 ) {
                     result.success(true)
+                } else if (custodyBusy) {
+                    result.success(false)
                 } else {
                     val ticket = try { cameraPermission.reserve { result.success(it) } }
                         catch (_: Exception) { result.success(false); return@setMethodCallHandler }
