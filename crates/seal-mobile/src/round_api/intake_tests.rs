@@ -10,6 +10,7 @@ use seal_protocol::{
     },
     signing_round::SigningRoundRequestChild,
 };
+use std::path::Path;
 
 struct IndependentRounds {
     first: SigningRoundRequest,
@@ -23,7 +24,12 @@ fn limits() -> NativeSigningRoundLimits {
 }
 
 fn fragments(request: &SigningRoundRequest) -> Vec<String> {
-    let mut encoder = UrFragmentEncoder::for_signing_round_request(request, 80).unwrap();
+    fragments_with_size(request, 80)
+}
+
+fn fragments_with_size(request: &SigningRoundRequest, fragment_data_bytes: usize) -> Vec<String> {
+    let mut encoder =
+        UrFragmentEncoder::for_signing_round_request(request, fragment_data_bytes).unwrap();
     (0..encoder.fragment_count())
         .map(|_| encoder.next_fragment().unwrap())
         .collect()
@@ -48,6 +54,20 @@ pub(crate) fn abi_begin_and_fragments() -> (RoundScanBegin, Vec<String>) {
 pub(crate) fn abi_begin_fragments_and_record() -> (RoundScanBegin, Vec<String>, Vec<u8>) {
     let (selection, request, begun) = begin_base();
     (begun, fragments(&request), selection.payload.to_vec())
+}
+
+pub(crate) fn abi_begin_app_fragments_and_record() -> (RoundScanBegin, Vec<String>, Vec<u8>) {
+    let selection = install_base_selection();
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join(
+        "../seal-core/tests/fixtures/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-request.cbor",
+    );
+    let request = SigningRoundRequest::decode(&std::fs::read(fixture).unwrap()).unwrap();
+    let begun = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    (
+        begun,
+        fragments_with_size(&request, 200),
+        selection.payload.to_vec(),
+    )
 }
 
 pub(crate) fn abi_begin_nonfinal_fragments_and_record() -> (RoundScanBegin, Vec<String>, Vec<u8>) {

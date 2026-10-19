@@ -1196,6 +1196,73 @@ mod tests {
     }
 
     #[test]
+    fn c_round_product_done_retains_the_exact_response_for_replay_intake() {
+        let _guard = crate::global_c_abi_test_guard();
+        let (begun, fragments, record) =
+            round_api::intake_tests::abi_begin_app_fragments_and_record();
+        assert_eq!(fragments.len(), 9);
+        let scan = token_from_scan(begun.scan);
+        feed_next_request(scan, &fragments);
+        let hidden = seal_round_camera_stopped(scan);
+        assert_eq!(hidden.status, SealNativeStatus::Ok);
+        let reviewed = seal_round_acknowledge_hidden(hidden.hidden);
+        assert_eq!(reviewed.status, SealNativeStatus::Ok);
+        assert_eq!(reviewed.outcome, 1);
+        let projected = seal_vault_round_review(reviewed.review);
+        assert_eq!(projected.status, SealNativeStatus::Ok);
+        // SAFETY: ownership of this exact Rust allocation is released once.
+        unsafe { crate::seal_mobile_free(projected.review_json) };
+        let approved =
+            unsafe { seal_round_approve(reviewed.review, projected.review_binding.as_ptr(), 32) };
+        assert_eq!(approved.status, SealNativeStatus::Ok);
+        let finished =
+            unsafe { seal_vault_round_finish(approved.lease, record.as_ptr(), record.len()) };
+        assert_eq!(finished.status, SealNativeStatus::Ok);
+        let displayed = seal_round_redisplay(finished.response);
+        assert_eq!(displayed.status, SealNativeStatus::Ok);
+        // Product Done hides its copied display bytes without changing native
+        // delivery state; the exact request must remain replayable.
+        unsafe { crate::seal_mobile_free(displayed.response_json) };
+
+        let replay = seal_vault_round_scan_begin();
+        assert_eq!(replay.status, SealNativeStatus::Ok);
+        let replay_scan = replay.scan;
+        for (index, fragment) in fragments.iter().enumerate() {
+            // SAFETY: each borrowed string remains readable for this call.
+            let result =
+                unsafe { seal_round_scan_frame(replay_scan, fragment.as_ptr(), fragment.len()) };
+            assert_eq!(
+                result.status,
+                if index + 1 == fragments.len() {
+                    SealNativeStatus::Ok
+                } else {
+                    SealNativeStatus::Pending
+                },
+                "replay fragment {} of {}",
+                index + 1,
+                fragments.len(),
+            );
+        }
+        let hidden = seal_round_camera_stopped(replay_scan);
+        assert_eq!(hidden.status, SealNativeStatus::Ok);
+        let replayed = seal_round_acknowledge_hidden(hidden.hidden);
+        assert_eq!(replayed.status, SealNativeStatus::Ok);
+        assert_eq!(replayed.outcome, 2);
+        assert_eq!(
+            replayed.response.display.bytes,
+            finished.response.display.bytes
+        );
+        assert_eq!(
+            replayed.response.acknowledgement.bytes,
+            finished.response.acknowledgement.bytes,
+        );
+        assert_eq!(
+            seal_round_terminal_cancel(reviewed.terminal_cancel),
+            SealNativeStatus::Ok,
+        );
+    }
+
+    #[test]
     fn c_round_redisplay_worker_blocks_loss_retirement_until_exact_drain() {
         let _guard = crate::global_c_abi_test_guard();
         let (begun, record) = c_begin_to_review(false);
