@@ -2009,8 +2009,16 @@ final class IOSSigningRoundCoordinator {
           switch displayed {
           case .failure(let failure): completion(.failure(failure)); self.terminateCurrent(failure)
           case .success(let (frames, displayRemaining)):
-            guard frames.operationId == review.operationId,
-                  frames.roundIndex == review.roundIndex else {
+            guard frames.operationId == review.operationId else {
+              #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+              IOSAppE2E.recordSigningRoundCoordinatorReject("operationMismatch")
+              #endif
+              frames.close(); completion(.failure(.native)); self.terminateCurrent(.native); return
+            }
+            guard frames.roundIndex == review.roundIndex else {
+              #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+              IOSAppE2E.recordSigningRoundCoordinatorReject("roundMismatch")
+              #endif
               frames.close(); completion(.failure(.native)); self.terminateCurrent(.native); return
             }
             guard let displayId = self.makeAlias() else {

@@ -169,10 +169,20 @@ final class NativeBridge {
       self.rustQueue.async {
         let native = self.rustAdmission.dispatch(ticket) { seal_round_acknowledge_hidden(hidden) }
         DispatchQueue.main.async {
-          if let native { completion(native) }
+          if let native {
+            #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+            IOSAppE2E.recordSigningRoundHiddenAcknowledgement(
+              status: native.status, outcome: native.outcome, remainingMs: native.remaining_ms)
+            #endif
+            completion(native)
+          }
           else {
             var failure = SealRoundHiddenAcknowledgeResult()
             failure.status = 6
+            #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+            IOSAppE2E.recordSigningRoundHiddenAcknowledgement(
+              status: failure.status, outcome: failure.outcome, remainingMs: failure.remaining_ms)
+            #endif
             completion(failure)
           }
         }

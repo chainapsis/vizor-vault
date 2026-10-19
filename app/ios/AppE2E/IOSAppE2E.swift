@@ -120,6 +120,8 @@ private enum IOSSigningRoundE2E {
   private static var approvals = 0
   private static var finishes = 0
   private static var redisplays = 0
+  private static var nativeResults: [[String: Any]] = []
+  private static var coordinatorRejects: [String] = []
 
   static let profile: Profile? = {
     let arguments = ProcessInfo.processInfo.arguments
@@ -174,7 +176,7 @@ private enum IOSSigningRoundE2E {
     return frames
   }
 
-  static func recordReview(protectedReads: Int) {
+  static func recordReview(protectedReads: Int, result: SealRoundReviewResult) {
     lock.lock()
     precondition(protectedReads == finishes)
     reviews += 1
@@ -182,29 +184,38 @@ private enum IOSSigningRoundE2E {
     if profile == .twoRound && reviews == 2 {
       precondition(scans == 2 && approvals == 1 && finishes == 1 && redisplays == 1)
     }
+    recordNativeResultLocked(
+      stage: "review", status: result.status, remainingMs: result.remaining_ms,
+      usable: nonzero(result.review))
     lock.unlock()
     DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
   }
 
-  static func recordApproval(protectedReads: Int) {
+  static func recordApproval(protectedReads: Int, result: SealRoundLeaseResult) {
     lock.lock()
     precondition(protectedReads == approvals)
     approvals += 1
     precondition(approvals <= (profile == .twoRound ? 2 : 1))
+    recordNativeResultLocked(
+      stage: "approve", status: result.status, remainingMs: result.remaining_ms,
+      usable: nonzero(result.lease))
     lock.unlock()
     DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
   }
 
-  static func recordFinish(protectedReads: Int) {
+  static func recordFinish(protectedReads: Int, result: SealRoundResponseResult) {
     lock.lock()
     precondition(protectedReads == finishes + 1 && approvals == finishes + 1)
     finishes += 1
     precondition(finishes <= (profile == .twoRound ? 2 : 1))
+    recordNativeResultLocked(
+      stage: "finish", status: result.status, remainingMs: result.remaining_ms,
+      usable: nonzero(result.response.display) && nonzero(result.response.acknowledgement))
     lock.unlock()
     DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
   }
 
-  static func recordRedisplay(protectedReads: Int) {
+  static func recordRedisplay(protectedReads: Int, result: SealRoundDisplayResult) {
     lock.lock()
     redisplays += 1
     precondition(redisplays <= 2)
@@ -214,8 +225,54 @@ private enum IOSSigningRoundE2E {
       precondition(approvals == expectedSignatures && finishes == expectedSignatures)
       precondition(protectedReads == expectedSignatures)
     }
+    recordNativeResultLocked(
+      stage: "redisplay", status: result.status, remainingMs: result.remaining_ms,
+      usable: result.response_json.data != nil && result.response_json.len > 0)
     lock.unlock()
     DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
+  }
+
+  static func recordHiddenAcknowledgement(
+    status: UInt32, outcome: UInt32, remainingMs: UInt32
+  ) {
+    guard enabled else { return }
+    lock.lock()
+    var entry: [String: Any] = [
+      "stage": "hiddenAck", "status": status, "remainingMs": remainingMs,
+      "usable": outcome == 1 || outcome == 2,
+    ]
+    entry["outcome"] = outcome
+    nativeResults.append(entry)
+    NSLog(
+      "SEAL_SIGNING_ROUND_E2E stage=hiddenAck status=%u remaining_ms=%u usable=%@ outcome=%u",
+      status, remainingMs, (outcome == 1 || outcome == 2) ? "true" : "false", outcome)
+    lock.unlock()
+    DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
+  }
+
+  static func recordCoordinatorReject(_ reason: String) {
+    guard enabled else { return }
+    precondition(["operationMismatch", "roundMismatch"].contains(reason))
+    lock.lock()
+    coordinatorRejects.append(reason)
+    NSLog("SEAL_SIGNING_ROUND_E2E coordinator_reject=%@", reason)
+    lock.unlock()
+    DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
+  }
+
+  private static func recordNativeResultLocked(
+    stage: String, status: UInt32, remainingMs: UInt32, usable: Bool
+  ) {
+    nativeResults.append([
+      "stage": stage, "status": status, "remainingMs": remainingMs, "usable": usable,
+    ])
+    NSLog(
+      "SEAL_SIGNING_ROUND_E2E stage=%@ status=%u remaining_ms=%u usable=%@",
+      stage, status, remainingMs, usable ? "true" : "false")
+  }
+
+  private static func nonzero(_ token: SealNativeToken) -> Bool {
+    withUnsafeBytes(of: token) { $0.contains { $0 != 0 } }
   }
 
   static func evidence() -> [String: Any] {
@@ -223,6 +280,7 @@ private enum IOSSigningRoundE2E {
     return [
       "profile": profile!.rawValue, "scanCount": scans, "reviewCalls": reviews,
       "approveCalls": approvals, "finishCalls": finishes, "redisplayCalls": redisplays,
+      "nativeResults": nativeResults, "coordinatorRejects": coordinatorRejects,
       "pairingSha256": "982c68febb5d84b3adc7dbb7dec768584c74b3102db76b00bebdcf254232ed9a",
     ]
   }
@@ -352,6 +410,17 @@ private final class IOSAppE2EFileProtection: IOSVaultExpectationTestProtection {
 }
 
 enum IOSAppE2E {
+  static func recordSigningRoundHiddenAcknowledgement(
+    status: UInt32, outcome: UInt32, remainingMs: UInt32
+  ) {
+    IOSSigningRoundE2E.recordHiddenAcknowledgement(
+      status: status, outcome: outcome, remainingMs: remainingMs)
+  }
+
+  static func recordSigningRoundCoordinatorReject(_ reason: String) {
+    IOSSigningRoundE2E.recordCoordinatorReject(reason)
+  }
+
   // The two-app lane is enabled only by the explicit simulator launch flag.
   // Its namespace directory accepts one fresh atomic request, publishes the
   // actual native response hash, and requires the companion receipt-bound
@@ -2976,32 +3045,40 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
     return status
   }
   func reviewRound(_ review: SealNativeToken) -> SealRoundReviewResult {
+    let result = seal_vault_round_review(review)
     if IOSSigningRoundE2E.enabled {
-      IOSSigningRoundE2E.recordReview(protectedReads: IOSAppE2E.keychain.reads)
+      IOSSigningRoundE2E.recordReview(
+        protectedReads: IOSAppE2E.keychain.reads, result: result)
     }
-    return seal_vault_round_review(review)
+    return result
   }
   func approveRound(
     _ review: SealNativeToken, _ binding: UnsafeBufferPointer<UInt8>
   ) -> SealRoundLeaseResult {
+    let result = seal_round_approve(review, binding.baseAddress, binding.count)
     if IOSSigningRoundE2E.enabled {
-      IOSSigningRoundE2E.recordApproval(protectedReads: IOSAppE2E.keychain.reads)
+      IOSSigningRoundE2E.recordApproval(
+        protectedReads: IOSAppE2E.keychain.reads, result: result)
     }
-    return seal_round_approve(review, binding.baseAddress, binding.count)
+    return result
   }
   func finishRound(
     _ lease: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>
   ) -> SealRoundResponseResult {
+    let result = seal_vault_round_finish(lease, protected.baseAddress, protected.count)
     if IOSSigningRoundE2E.enabled {
-      IOSSigningRoundE2E.recordFinish(protectedReads: IOSAppE2E.keychain.reads)
+      IOSSigningRoundE2E.recordFinish(
+        protectedReads: IOSAppE2E.keychain.reads, result: result)
     }
-    return seal_vault_round_finish(lease, protected.baseAddress, protected.count)
+    return result
   }
   func redisplayRound(_ response: SealRoundResponseHandle) -> SealRoundDisplayResult {
+    let result = seal_round_redisplay(response)
     if IOSSigningRoundE2E.enabled {
-      IOSSigningRoundE2E.recordRedisplay(protectedReads: IOSAppE2E.keychain.reads)
+      IOSSigningRoundE2E.recordRedisplay(
+        protectedReads: IOSAppE2E.keychain.reads, result: result)
     }
-    return seal_round_redisplay(response)
+    return result
   }
   func beginPhrase() -> SealPhraseBeginResult { seal_phrase_reveal_begin() }
   func beginReviewScan(_ profile: IOSVaultReviewProfile) -> SealVaultScanResult {
