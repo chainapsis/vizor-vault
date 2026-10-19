@@ -597,7 +597,9 @@ SpendOutput _output(Object? value, {bool allowOwnedTransparent = false}) {
     SpendPool.sapling => throw const FormatException(),
   };
   final addressKindMatchesPool = switch (pool) {
-    SpendPool.transparent => addressKind == SpendAddressKind.transparent,
+    SpendPool.transparent =>
+      addressKind == SpendAddressKind.transparent ||
+          (allowOwnedTransparent && addressKind == SpendAddressKind.tex),
     SpendPool.orchard ||
     SpendPool.ironwood => addressKind == SpendAddressKind.unified,
     SpendPool.sapling => throw const FormatException(),

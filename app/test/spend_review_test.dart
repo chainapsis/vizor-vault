@@ -214,6 +214,48 @@ void main() {
     expect(review.internalOutputs.single.amountZat, 500);
   });
 
+  test('keeps TEX outputs unavailable to schema-2 reviews', () {
+    final baseline = _review();
+    final payment = (baseline['outputs'] as List).first as Map<String, dynamic>;
+    payment
+      ..['pool'] = 'transparent'
+      ..['address_kind'] = 'transparent'
+      ..['receiver_kind'] = 'transparent'
+      ..['address'] = 'tmTestExternalTransparentAddress'
+      ..['receiver'] = _bytes(40, 25)
+      ..['memo'] = null
+      ..['memo_kind'] = 'none';
+    final orchardBalance =
+        (baseline['pool_balances'] as List).first as Map<String, dynamic>;
+    orchardBalance
+      ..['output_zat'] = 500
+      ..['net_zat'] = 500;
+    final transparentBalance =
+        (baseline['pool_balances'] as List).last as Map<String, dynamic>;
+    transparentBalance
+      ..['output_zat'] = 400
+      ..['net_zat'] = -400;
+    ((baseline['action_counts'] as List).first
+            as Map<String, dynamic>)['actions'] =
+        1;
+    (baseline['resource_usage'] as Map<String, dynamic>)['total_actions'] = 4;
+
+    final parsed = SpendReview.fromVerifiedFacts(baseline);
+    expect(parsed.payments.first.pool, SpendPool.transparent);
+    expect(parsed.payments.first.addressKind, SpendAddressKind.transparent);
+
+    final tex = _copy(baseline);
+    final texPayment = (tex['outputs'] as List).first as Map<String, dynamic>;
+    texPayment['address'] = 'textest1qszqgpqyqszqgpqyqszqgpqyqszqgpqyeujf00';
+    expect(
+      SpendReview.fromVerifiedFacts(tex).payments.first.addressKind,
+      SpendAddressKind.transparent,
+    );
+    texPayment['address_kind'] = 'tex';
+
+    expect(() => SpendReview.fromVerifiedFacts(tex), _invalidReview);
+  });
+
   test('rejects Sapling facts even when they are empty', () {
     final withBalance = _review();
     (withBalance['pool_balances'] as List).add({

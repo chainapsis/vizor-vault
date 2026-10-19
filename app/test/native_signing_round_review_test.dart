@@ -1,10 +1,24 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:seal/data/native_signing_round_review.dart';
 import 'package:seal/data/shared_spend_service.dart';
+import 'package:seal/data/spend_review.dart';
 
 import 'support/shared_spend_fixture_service.dart';
 
 const _id = 'abababababababababababababababababababababababababababababababab';
+
+// Exact second-round review emitted by the native C ABI transparent continuation
+// host test. The UTF-8 fixture is 3,122 bytes and has SHA-256
+// 7fa96f2e54d74899483bb9ca95ae97931eb8208672b95051cd3f09cac7f88779.
+final String _ownedTransparentReviewSource = File(
+  'test/fixtures/signing_round_owned_transparent_review.json',
+).readAsStringSync();
+
+Map<String, dynamic> _ownedTransparentReview() =>
+    jsonDecode(_ownedTransparentReviewSource) as Map<String, dynamic>;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -72,5 +86,26 @@ void main() {
       }, expectedBinding: sharedSpendFixtureHandle),
       throwsFormatException,
     );
+  });
+
+  test('decodes the canonical owned-transparent continuation review', () {
+    expect(utf8.encode(_ownedTransparentReviewSource), hasLength(3122));
+    final review = _ownedTransparentReview();
+
+    final parsed = NativeSigningRoundReview.fromNative(
+      review,
+      expectedBinding: review['review_binding'] as String,
+    );
+
+    expect(parsed.roundIndex, 1);
+    expect(parsed.members.single.review.review.transparentInputs, hasLength(1));
+    final payment = parsed.members.single.review.review.payments.single;
+    expect(payment.pool, SpendPool.transparent);
+    expect(payment.addressKind, SpendAddressKind.tex);
+    expect(payment.receiverKind, SpendReceiverKind.transparent);
+    expect(payment.amountZat, 75000);
+    expect(parsed.externalOutgoingZat, 75000);
+    expect(parsed.feeZat, 10000);
+    expect(parsed.totalLeavingZat, 85000);
   });
 }
