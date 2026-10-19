@@ -303,6 +303,10 @@ final class NativeBridge {
   }
 
   #if DEBUG
+  func testRegisterSigningRoundHiddenResult(_ value: [String: Any]) {
+    registerSigningRoundHiddenResult(value)
+  }
+
   private var testPresentationSafe: (() -> Bool)?
   private var testCameraAuthorized: (() -> Bool)?
   private var testInventory: (() -> IOSVaultInventory)?
@@ -1026,7 +1030,9 @@ final class NativeBridge {
       }
       signingRounds.acknowledgeHidden(id: request.id, handle: request.handle) { completion in
         switch completion {
-        case .success(let value): result(value)
+        case .success(let value):
+          self.registerSigningRoundHiddenResult(value)
+          result(value)
         case .failure(let failure):
           result(Self.sharedSpendError(id: request.id, failure: failure))
         }
@@ -1692,6 +1698,12 @@ final class NativeBridge {
 
     default:
       result(FlutterMethodNotImplemented)
+    }
+  }
+
+  private func registerSigningRoundHiddenResult(_ value: [String: Any]) {
+    if value["outcome"] as? String == "replay" {
+      responseDisplayId = value["displayId"] as? String
     }
   }
 

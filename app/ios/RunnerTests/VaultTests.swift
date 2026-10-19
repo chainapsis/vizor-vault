@@ -6391,6 +6391,49 @@ final class VaultTests: XCTestCase {
       "closed")
   }
 
+  func testNativeSigningRoundReplayRegistersFreshQrPresentationOwner() {
+    let admission = IOSRustAdmission()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
+      admission: admission)
+    let bridge = NativeBridge(testVault: coordinator, admission: admission)
+    let messenger = NativeBridgeTestMessenger()
+    let displayId = String(repeating: "d", count: 64)
+    let begin: [String: Any] = [
+      "version": 1, "id": displayId, "boostBrightness": false,
+    ]
+    var window: UIWindow!
+    var previous: UIWindow?
+    onMain {
+      let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        .first { $0.activationState == .foregroundActive }!
+      previous = scene.windows.first { $0.isKeyWindow }
+      let presenter = UIViewController()
+      window = UIWindow(windowScene: scene)
+      window.rootViewController = presenter
+      window.makeKeyAndVisible()
+      bridge.configure(messenger: messenger, presenter: { presenter })
+    }
+
+    XCTAssertEqual(
+      (bridgeCall(messenger, "beginQrPresentation", begin) as? FlutterError)?.code,
+      "vault_unavailable")
+    onMain {
+      bridge.testRegisterSigningRoundHiddenResult([
+        "outcome": "replay", "displayId": displayId,
+      ])
+    }
+    let active = bridgeCall(messenger, "beginQrPresentation", begin) as? [String: Any]
+    XCTAssertEqual(active?["id"] as? String, displayId)
+    XCTAssertEqual(active?["status"] as? String, "active")
+    XCTAssertEqual(
+      (bridgeCall(messenger, "endQrPresentation", ["version": 1, "id": displayId])
+        as? [String: Any])?["status"] as? String,
+      "ended")
+
+    onMain { window.isHidden = true; previous?.makeKey() }
+  }
+
   func testLinkedTexSharedSpendUsesFreshProtectedReviewAndSignThenExactResponseAck() {
     guard seal_signer_network() == 2 else { return }
     let keychain = SyntheticVaultKeychain()
