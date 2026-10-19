@@ -7,6 +7,7 @@ import '../data/qr_frame.dart';
 import '../data/qr_frame_source.dart';
 import 'design_tokens.dart';
 import 'qr_frame_player.dart';
+import 'task_components.dart';
 
 /// Displays one owner-backed QR frame at a time without caching the sequence.
 class LazyQrFramePlayer extends StatefulWidget {
@@ -15,11 +16,15 @@ class LazyQrFramePlayer extends StatefulWidget {
     required this.source,
     required this.label,
     required this.onUnavailable,
+    this.maxSide = 360,
+    this.preparing = false,
   });
 
   final QrFrameSource source;
   final String label;
   final VoidCallback onUnavailable;
+  final double maxSide;
+  final bool preparing;
 
   @override
   State<LazyQrFramePlayer> createState() => _LazyQrFramePlayerState();
@@ -158,6 +163,7 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
     final eligible =
         _attached &&
         _foreground &&
+        !widget.preparing &&
         _isCurrentRoute() &&
         TickerMode.valuesOf(context).enabled;
     _applyEligibility(eligible, rebuild: rebuild);
@@ -361,11 +367,11 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
     if (!_failed && _sourceClosed()) _fail(rebuild: false);
     return LayoutBuilder(
       builder: (context, constraints) {
-        final side = math.min(360.0, constraints.maxWidth);
+        final side = math.min(widget.maxSide, constraints.maxWidth);
         final frame = _frame;
         final visible =
             _eligible && !_failed && !_sourceClosed() && frame != null;
-        if (!visible) {
+        if (!visible && !widget.preparing && (!_eligible || _failed)) {
           return SizedBox.square(
             key: const ValueKey('lazy-qr-frame-hidden'),
             dimension: side,
@@ -376,14 +382,17 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
           children: [
             Semantics(
               container: true,
-              label:
-                  '${widget.label} frame ${_index + 1} of $_frameCount. Scan with your wallet app.',
-              image: true,
+              label: visible
+                  ? '${widget.label} frame ${_index + 1} of $_frameCount. Scan with your wallet app.'
+                  : 'Preparing QR…',
+              image: visible,
               child: ExcludeSemantics(
                 child: Center(
-                  child: SizedBox.square(
-                    dimension: side,
-                    child: CustomPaint(painter: QrMatrixPainter(frame)),
+                  child: HazeQrPlate(
+                    size: side,
+                    child: visible
+                        ? CustomPaint(painter: QrMatrixPainter(frame))
+                        : null,
                   ),
                 ),
               ),
@@ -396,8 +405,8 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
                   child: QrPlaybackControls(
                     part: 'Part ${_index + 1} of $_frameCount',
                     playing: _playing,
-                    onTogglePlaying: _togglePlaying,
-                    onNext: _showNext,
+                    onTogglePlaying: visible ? _togglePlaying : null,
+                    onNext: visible ? _showNext : null,
                   ),
                 ),
               ),

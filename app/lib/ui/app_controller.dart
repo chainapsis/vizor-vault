@@ -1610,11 +1610,11 @@ class AppController extends ChangeNotifier {
     await requests.start();
   }
 
-  Future<void> hideRequestResponse() async {
+  Future<void> hideRequestResponse({bool completedNormally = true}) async {
     if (_disposed || stage != AppStage.requestReview) return;
     final route = _state.stamp;
     final lease = _privateOwner.current;
-    await requests.hideResponse();
+    await requests.hideResponse(completedNormally: completedNormally);
     _settleOperation(
       lease,
       requests.hasCleanupFault
@@ -1625,6 +1625,23 @@ class AppController extends ChangeNotifier {
     _dispatch(AppEvent.closeRequest);
     notifyListeners();
     await _drainInventory();
+  }
+
+  Future<void> redisplayRequestResponse() async {
+    if (busy ||
+        !hasLockedVault ||
+        !hasViewingContext ||
+        stage != AppStage.shell ||
+        _setupCleanupFault ||
+        !requests.canRedisplayResponse) {
+      return;
+    }
+    final lease = _beginOperation(PrivateOperationKind.request);
+    if (lease == null) return;
+    _newPrivateRoute();
+    _dispatch(AppEvent.openRequest);
+    notifyListeners();
+    await requests.redisplayResponse();
   }
 
   void openAddressCheck() {
@@ -2352,7 +2369,7 @@ class AppController extends ChangeNotifier {
     if (stage == AppStage.requestReview) {
       if (requests.phase == RequestPhase.responded &&
           requests.response != null) {
-        await hideRequestResponse();
+        await hideRequestResponse(completedNormally: false);
       } else {
         await closeRequestReview();
       }

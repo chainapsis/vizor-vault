@@ -761,8 +761,8 @@ class RecoveryInstrumentation : Instrumentation() {
             }
 
             mainNow { activity.pauseAppFaultReplacementFrames() }
-            if (flutterNode("Close request", action = true) != null) {
-                clickFlutter("Close request")
+            if (flutterNode("Cancel", action = true) != null) {
+                clickFlutter("Cancel")
             }
             awaitSharedSpendHome()
             scrollFlutterToTop()
@@ -1327,7 +1327,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     await { activity.testAuth.dialog?.isShowing == true }
                     allow(activity)
                     awaitFlutter("Show to your wallet app")
-                    clickFlutter("My wallet scanned it")
+                    clickFlutter("Done")
                     stage = "signing-fault response acknowledged Home"
                     awaitSharedSpendHome(expectedHeading = "Connect your wallet app")
                     activity.signingFaultControl.record("firstResponseDisplayedAndClosed")
@@ -2578,7 +2578,7 @@ class RecoveryInstrumentation : Instrumentation() {
             replay,
             decodedFrames,
         )
-        clickFlutter("My wallet scanned it")
+        clickFlutter("Done")
         awaitSigningRoundHome()
         val readDelta = E2EVaultKeys.protectedReads.get() - reads
         val authDelta = activity.testAuth.snapshot().length() - auth
@@ -2939,7 +2939,7 @@ class RecoveryInstrumentation : Instrumentation() {
             clickFlutter("Scan request")
             awaitFlutter("Try again")
             check(E2EVaultKeys.protectedReads.get() == readsBeforeBadStage)
-            clickFlutter("Close request")
+            clickFlutter("Cancel")
             awaitSigningRoundHome()
 
             cases.put(presentSigningRound(activity, linked0, replay = false))
@@ -3255,14 +3255,14 @@ class RecoveryInstrumentation : Instrumentation() {
             revealFlutter("${formatZat(targetAmount)} ZEC")
             revealFlutter("To")
             revealFlutter("This account")
-            revealFlutter("Signed migration details")
+            revealFlutter("Details")
         }
         val response = activity.sharedSpendResponse ?: error("Missing native shared-spend response")
         check(response.size in 1..(if (nativeImmediateCase == null && sharedRouteCase == null) 1536 else 64 * 1024))
         var matrices: JSONObject? = null
         mainNow { matrices = activity.sharedSpendFrameSnapshot() }
         val responseMatrices = matrices ?: error("Missing shared-spend response matrices")
-        clickFlutter("My wallet scanned it")
+        clickFlutter("Done")
         awaitSharedSpendHome()
         val closedRuntime = activity.sharedSpendRuntimeDiagnostic()
         check(closedRuntime.getInt("ownerCount") == 0)
@@ -3716,7 +3716,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 mainNow { activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
             }
             val authenticationAfterSign = activity.testAuth.snapshot().toString()
-            clickFlutter("My wallet scanned it")
+            clickFlutter("Done")
             awaitSigningRoundHome()
             val retained = activity.signingRoundRuntimeDiagnostic()
             check(retained.getBoolean("ownerPresent"))
@@ -3903,7 +3903,7 @@ class RecoveryInstrumentation : Instrumentation() {
             } finally {
                 mainNow { activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
             }
-            clickFlutter("My wallet scanned it")
+            clickFlutter("Done")
             awaitSharedSpendHome()
             val closed = activity.sharedSpendRuntimeDiagnostic()
             check(closed.getInt("ownerCount") == 0 && !closed.getBoolean("cleanupFault"))

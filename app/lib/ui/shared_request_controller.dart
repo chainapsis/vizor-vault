@@ -103,6 +103,8 @@ final class SharedRequestController extends ChangeNotifier {
       'Check your wallet app before signing this transaction again.';
   static const unconfirmedVotingSignatureMessage =
       'Check your wallet app before requesting another voting signature.';
+  static const responseShownMessage =
+      'Response shown. Finish in your wallet app.';
 
   final SharedSpendService _service;
   final CameraService _camera;
@@ -131,6 +133,9 @@ final class SharedRequestController extends ChangeNotifier {
   bool _cleanupFault = false;
   bool _hasUnconfirmedResponse = false;
   bool _hasUnconfirmedVotingSignature = false;
+  bool _responseCompletedNormally = false;
+  Duration? _retainedResponseDeadline;
+  Timer? _retainedResponseTimer;
   CustodyFault? _custodyFault;
 
   RequestPhase phase = RequestPhase.idle;
@@ -145,8 +150,19 @@ final class SharedRequestController extends ChangeNotifier {
   bool get hasOwner => _operation != null;
   bool get hasCleanupFault => _cleanupFault;
   bool get hasUnconfirmedResponse => _hasUnconfirmedResponse;
-  String get unconfirmedResponseMessageForCurrent =>
-      _hasUnconfirmedVotingSignature
+  bool get responseCompletedNormally => _responseCompletedNormally;
+  bool get canRedisplayResponse =>
+      !_disposed &&
+      _active &&
+      phase == RequestPhase.idle &&
+      _operation?.canonicalRound == true &&
+      _operation?.retainedOwner == true &&
+      _operation?.cleanup == null &&
+      _retainedResponseDeadline != null &&
+      _now() < _retainedResponseDeadline!;
+  String get unconfirmedResponseMessageForCurrent => _responseCompletedNormally
+      ? responseShownMessage
+      : _hasUnconfirmedVotingSignature
       ? unconfirmedVotingSignatureMessage
       : unconfirmedResponseMessage;
   CustodyFault? get custodyFault => _custodyFault;
@@ -273,6 +289,7 @@ final class SharedRequestController extends ChangeNotifier {
     final generation = ++_generation;
     _hasUnconfirmedResponse = false;
     _hasUnconfirmedVotingSignature = false;
+    _responseCompletedNormally = false;
     phase = RequestPhase.permission;
     message = null;
     _notify();
@@ -502,6 +519,8 @@ final class SharedRequestController extends ChangeNotifier {
       return;
     }
     current.responseReview = null;
+    _retainedResponseDeadline = null;
+    _retainedResponseTimer?.cancel();
     _review = event;
     if (event is SharedRoundReviewReady) {
       current.roundBinding = event.binding;
@@ -521,6 +540,7 @@ final class SharedRequestController extends ChangeNotifier {
     SharedSpendResponse pending, {
     SharedReviewReady? review,
   }) {
+    _retainedResponseTimer?.cancel();
     final presentedReview = review ?? _review;
     current.responseReview = presentedReview;
     current.finishResult = pending;
@@ -538,6 +558,7 @@ final class SharedRequestController extends ChangeNotifier {
     );
     phase = RequestPhase.responded;
     _setPhaseBudget(pending.remainingMs, visibleCountdown: true);
+    _retainedResponseDeadline = _deadline;
     _notify();
   }
 
@@ -631,7 +652,7 @@ final class SharedRequestController extends ChangeNotifier {
   /// Hides the presented response without retiring the native logical owner.
   /// A later scan on this same controller may advance the next round or replay
   /// the retained response without another signing authorization.
-  Future<void> hideResponse() async {
+  Future<void> hideResponse({bool completedNormally = false}) async {
     final current = _operation;
     final shown = _response;
     if (_disposed ||
@@ -642,6 +663,7 @@ final class SharedRequestController extends ChangeNotifier {
       return;
     }
     _markUnconfirmedResponse(current);
+    _responseCompletedNormally = completedNormally;
     _clearBudget();
     _response = null;
     _review = null;
@@ -652,6 +674,10 @@ final class SharedRequestController extends ChangeNotifier {
     current.finishResult = null;
     current.displayId = null;
     phase = RequestPhase.idle;
+    final retainedDeadline = _retainedResponseDeadline;
+    if (retainedDeadline != null) {
+      _retainedResponseTimer = Timer(retainedDeadline - _now(), _notify);
+    }
     _notify();
     try {
       await _service.concealResponse(current.id, shown.displayId);
@@ -661,7 +687,45 @@ final class SharedRequestController extends ChangeNotifier {
     }
   }
 
+  /// Reopens the same native-retained response without signing or scanning.
+  /// Native returns its remaining lifetime; this cannot renew that deadline.
+  Future<void> redisplayResponse() async {
+    if (!canRedisplayResponse) return;
+    final current = _operation!;
+    final deadline = _retainedResponseDeadline!;
+    phase = RequestPhase.verifying;
+    _setPhaseBudget((deadline - _now()).inMilliseconds);
+    _notify();
+    try {
+      final pending = await _service.redisplayResponse(current.id);
+      if (_disposed ||
+          !identical(_operation, current) ||
+          current.cleanup != null ||
+          !_active) {
+        return;
+      }
+      if (_now() >= deadline) throw const NativeFailure('expired');
+      if (pending.id != current.id) {
+        throw const NativeFailure('invalid_shared_spend_response');
+      }
+      _publishResponse(current, pending, review: current.responseReview);
+      // Native and Dart clocks can sample the same deadline at different
+      // instants. Redisplay must not extend the original presentation budget.
+      if (_deadline! > deadline) {
+        _deadline = deadline;
+        _armBudget(remainingMs, visibleCountdown: true);
+      }
+      _retainedResponseDeadline = deadline;
+    } catch (failure) {
+      if (identical(_operation, current) && current.cleanup == null) {
+        _recordFailure(failure);
+        await close(message: _failureMessage(failure));
+      }
+    }
+  }
+
   Future<void> close({String? message, bool terminal = false}) {
+    if (terminal) _retainedResponseTimer?.cancel();
     _clearCredentialHandoff();
     final current = _operation;
     if (current?.cleanup case final pending?) {
@@ -805,6 +869,7 @@ final class SharedRequestController extends ChangeNotifier {
               ..responseIsVoting = current.responseIsVoting)
           : null;
     }
+    if (failed || !retainOwner) _retainedResponseTimer?.cancel();
     _custodyFault ??= current.terminalFault;
     phase = _cleanupFault || _custodyFault != null
         ? RequestPhase.blocked
@@ -847,6 +912,7 @@ final class SharedRequestController extends ChangeNotifier {
 
   void _markUnconfirmedResponse(_SharedRequestOperation? current) {
     _hasUnconfirmedResponse = true;
+    _responseCompletedNormally = false;
     if (current?.responseIsVoting == true) {
       _hasUnconfirmedVotingSignature = true;
     }
@@ -1026,6 +1092,7 @@ final class SharedRequestController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _retainedResponseTimer?.cancel();
     _disposed = true;
     _clearBudget();
     unawaited(_events.cancel());

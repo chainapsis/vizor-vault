@@ -169,17 +169,17 @@ void main() {
 
         expect(service.starts, hasLength(1));
         final firstId = service.starts.single;
-        expect(find.text('Step 1 of 2'), findsNothing);
+        expect(find.text('Scan request'), findsOneWidget);
         expect(
           find.byKey(const ValueKey('request-camera'), skipOffstage: false),
           findsOneWidget,
         );
         expect(find.text('Start scan'), findsNothing);
-        expect(find.byTooltip('Close request').hitTestable(), findsOneWidget);
+        expect(find.text('Cancel').hitTestable(), findsOneWidget);
 
         cameraResult!({'ok': true, 'review': 'untrusted preview result'});
         await _pumpSharedRoute(tester);
-        expect(find.text('Step 1 of 2'), findsNothing);
+        expect(find.text('Scan request'), findsOneWidget);
         expect(service.approvals, isEmpty);
 
         service.emitProgress(firstId, uniqueFragments: 4, expectedFragments: 4);
@@ -211,18 +211,18 @@ void main() {
         expect(service.approvals, [firstId]);
         expect(service.approvalBindings, hasLength(frozenBinding + 1));
         expect(find.text('Show to your wallet app'), findsOneWidget);
-        expect(find.text('My wallet scanned it'), findsOneWidget);
+        expect(find.text('Done'), findsOneWidget);
         expect(find.byType(LazyQrFramePlayer), findsOneWidget);
         expect(
           channelCalls.where((call) => call.method == 'beginQrPresentation'),
           hasLength(1),
         );
 
-        await tester.tap(find.text('My wallet scanned it'));
+        await tester.tap(find.text('Done'));
         await _pumpSharedRoute(tester);
         expect(find.text('Ready to sign'), findsOneWidget);
         expect(
-          find.text(SharedRequestController.unconfirmedResponseMessage),
+          find.text(SharedRequestController.responseShownMessage),
           findsOneWidget,
         );
         expect(service.cancellations, isEmpty);
@@ -240,13 +240,13 @@ void main() {
         await tester.tap(find.text('Scan request').hitTestable());
         await _pumpSharedRoute(tester);
         expect(service.starts, hasLength(2));
-        expect(find.text('Step 1 of 2'), findsNothing);
+        expect(find.text('Scan request'), findsOneWidget);
         expect(find.text('Start scan'), findsNothing);
         expect(
-          find.text(SharedRequestController.unconfirmedResponseMessage),
+          find.text(SharedRequestController.responseShownMessage),
           findsNothing,
         );
-        await tester.tap(find.byTooltip('Close request'));
+        await tester.tap(find.text('Cancel'));
         await _pumpSharedRoute(tester);
         expect(find.text('Ready to sign'), findsOneWidget);
         expect(tester.takeException(), isNull);

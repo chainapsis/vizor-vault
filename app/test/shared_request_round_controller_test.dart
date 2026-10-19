@@ -103,8 +103,8 @@ void main() {
     late final RecordingSharedSpendService service;
     service = RecordingSharedSpendService(
       canonicalRound: true,
-      roundReviewBuilder:
-          (id) => _shieldingRound(service.defaultRoundReview(id)),
+      roundReviewBuilder: (id) =>
+          _shieldingRound(service.defaultRoundReview(id)),
     )..installChannel();
     final controller = SharedRequestController(
       service,
@@ -250,7 +250,7 @@ void main() {
 
     expect(find.text('Show to your wallet app'), findsOneWidget);
     expect(find.byType(LazyQrFramePlayer), findsOneWidget);
-    await tester.tap(find.text('My wallet scanned it'));
+    await tester.tap(find.text('Done'));
     await tester.pump();
     expect(controller.phase, RequestPhase.idle);
 
@@ -484,10 +484,9 @@ Map<String, dynamic> _shieldingRound(Map<String, dynamic> source) {
     (content['members'] as List).single as Map,
   );
   final review = Map<String, dynamic>.from(member['review'] as Map);
-  final inputs =
-      (review['inputs'] as List)
-          .map((value) => Map<String, dynamic>.from(value as Map))
-          .toList();
+  final inputs = (review['inputs'] as List)
+      .map((value) => Map<String, dynamic>.from(value as Map))
+      .toList();
   inputs.first['value_zat'] = 900000;
   review
     ..['inputs'] = inputs
@@ -539,10 +538,9 @@ Map<String, dynamic> _shieldingRound(Map<String, dynamic> source) {
           return count;
         }(),
     ];
-  final resources =
-      Map<String, dynamic>.from(review['resource_usage'] as Map)
-        ..['total_actions'] = 3
-        ..['required_signatures'] = 2;
+  final resources = Map<String, dynamic>.from(review['resource_usage'] as Map)
+    ..['total_actions'] = 3
+    ..['required_signatures'] = 2;
   review['resource_usage'] = resources;
   member['review'] = review;
   content

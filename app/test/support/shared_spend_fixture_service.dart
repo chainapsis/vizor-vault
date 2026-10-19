@@ -68,6 +68,7 @@ final class RecordingSharedSpendService implements SharedSpendService {
   onResponseFrame;
   Future<void> Function(String id)? onCancel;
   Future<void> Function(String id, String? displayId)? onAcknowledge;
+  Future<SharedSpendResponse> Function(String id)? onRedisplay;
 
   @override
   Stream<SharedSpendEvent> get events => _events.stream;
@@ -155,7 +156,9 @@ final class RecordingSharedSpendService implements SharedSpendService {
   @override
   Future<SharedSpendResponse> redisplayResponse(String id) async {
     redisplays.add(id);
-    return _platform.redisplayResponse(id);
+    return onRedisplay == null
+        ? _platform.redisplayResponse(id)
+        : onRedisplay!(id);
   }
 
   @override

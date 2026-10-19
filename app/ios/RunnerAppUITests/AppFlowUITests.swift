@@ -726,7 +726,7 @@ final class AppFlowUITests: XCTestCase {
     screenshot.name = "shared-spend-v2-response.png"
     screenshot.lifetime = .keepAlways
     add(screenshot)
-    tap("My wallet scanned it")
+    tap("Done")
     waitForLockedHome()
   }
 
@@ -744,7 +744,7 @@ final class AppFlowUITests: XCTestCase {
 
     // Product Done conceals the visible QR while retaining the native logical
     // owner. Scanning the same request must replay without another sign/read.
-    tap("My wallet scanned it")
+    tap("Done")
     waitForLockedHome()
     tap("Scan request")
     captureCanonicalSigningRoundResponse(
@@ -781,7 +781,7 @@ final class AppFlowUITests: XCTestCase {
     authenticate("Allow")
     captureCanonicalSigningRoundResponse(
       profile: "signing-round-ordinary", suffix: "lifecycle-signed-response")
-    tap("My wallet scanned it")
+    tap("Done")
     waitForLockedHome()
 
     XCUIDevice.shared.press(.home)
@@ -805,7 +805,7 @@ final class AppFlowUITests: XCTestCase {
       profile: "signing-round-two-round", suffix: "round-0-response")
 
     // Conceal round 0, retain its accepted prefix, then admit the exact child.
-    tap("My wallet scanned it")
+    tap("Done")
     waitForLockedHome()
     tap("Scan request")
     wait("Review payment")
@@ -855,7 +855,7 @@ final class AppFlowUITests: XCTestCase {
       authenticate("Allow")
       captureCanonicalSigningRoundResponse(
         profile: "signing-round-hidden", suffix: "round-\(round)-response")
-      tap("My wallet scanned it")
+      tap("Done")
       waitForPassphraseHome()
     }
 
@@ -989,7 +989,7 @@ final class AppFlowUITests: XCTestCase {
       .matching(NSPredicate(format: "label BEGINSWITH %@", "Signed response QR frame ")).firstMatch
     XCTAssertTrue(responseQr.waitForExistence(timeout: 15))
     try captureSigningFaultObservation("response-visible")
-    tap("My wallet scanned it")
+    tap("Done")
     waitForLockedHome()
     try captureSigningFaultObservation("response-closed")
     try proveSigningFaultReplacement(fromHome: true)
@@ -997,8 +997,8 @@ final class AppFlowUITests: XCTestCase {
 
   private func proveSigningFaultReplacement(fromHome: Bool = false) throws {
     tap(fromHome ? "Scan request" : "Try again")
-    wait("Scanning… 20% estimated")
-    tap("Close request")
+    wait("Receiving request… 20% estimated")
+    tap("Cancel")
     waitForLockedHome()
     try captureSigningFaultDrain()
   }
@@ -1132,8 +1132,8 @@ final class AppFlowUITests: XCTestCase {
       tap("Try again")
     }
 
-    wait("Scanning… 20% estimated")
-    tap("Close request")
+    wait("Receiving request… 20% estimated")
+    tap("Cancel")
     waitForLockedHome()
   }
 
@@ -1195,7 +1195,7 @@ final class AppFlowUITests: XCTestCase {
     responseCapture.name = "shared-route-\(fixture)-response.png"
     responseCapture.lifetime = .keepAlways
     add(responseCapture)
-    tap("My wallet scanned it")
+    tap("Done")
     waitForLockedHome()
     XCTAssertFalse(element("Show to your wallet app").exists)
   }
@@ -1242,7 +1242,7 @@ final class AppFlowUITests: XCTestCase {
     DarwinSignal.post(prefix + "response-visible")
     wait(for: [responseConsumed.expectation], timeout: 125)
 
-    tap("My wallet scanned it")
+    tap("Done")
     waitForLockedHome()
     let completed = DarwinSignal(test: self, name: prefix + "complete-written")
     DarwinSignal.post(prefix + "complete")
@@ -1285,7 +1285,7 @@ final class AppFlowUITests: XCTestCase {
     let consumed = DarwinSignal(test: self, name: prefix + "response-consumed")
     captureCurrentShared(prefix: prefix, label: "response")
     wait(for: [consumed.expectation], timeout: 118)
-    tap("My wallet scanned it")
+    tap("Done")
     waitForLockedHome()
     captureCurrentShared(prefix: prefix, label: "complete")
     try recordPublicDesignReceipt([
@@ -1973,7 +1973,7 @@ final class AppFlowUITests: XCTestCase {
         profile: profile, label: "Signed response QR", suffix: "signed-response")
       observed("response-visible")
       captureNativeProducer(profile, "response")
-      tap("My wallet scanned it")
+      tap("Done")
       waitForLockedHome()
       XCTAssertFalse(element("Show to your wallet app").exists)
       observed("response-hidden-home")
@@ -2344,11 +2344,11 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertFalse(app.descendants(matching: .any)
       .matching(NSPredicate(format: "label == %@", "0 ZEC")).firstMatch.exists,
       "Immediate response must not present the zero external-payment amount")
-    reveal("Signed migration details")
-    XCTAssertTrue(element("Signed migration details").isHittable)
-    tap("Signed migration details")
+    reveal("Details")
+    XCTAssertTrue(element("Details").isHittable)
+    tap("Details")
     reveal("Fees")
-    tap("Signed migration details")
+    tap("Close")
 
     let qr = app.images
       .matching(NSPredicate(format: "label BEGINSWITH %@", "Signed response QR frame ")).firstMatch
@@ -3049,7 +3049,7 @@ final class AppFlowUITests: XCTestCase {
     wait("Show to your wallet app")
     capturePassphraseEvidence("signed")
     let responseQrFrames = captureExpandedResponse(profile: "passphrase-hidden")
-    tap("My wallet scanned it")
+    tap("Done")
     waitForPassphraseHome()
 
     openSettings()

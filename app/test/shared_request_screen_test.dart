@@ -57,10 +57,12 @@ final class _CameraPreview {
 final class _PresentationService implements QrPresentationService {
   final beginIds = <String>[];
   final endIds = <String>[];
+  Completer<void>? gate;
 
   @override
   Future<void> begin(String id, {bool boostBrightness = true}) async {
     beginIds.add(id);
+    await gate?.future;
   }
 
   @override
@@ -165,6 +167,8 @@ final class _ScreenRig {
   int hiddenFrames = 0;
   int exitCalls = 0;
   bool exitCompleted = false;
+  List<Map<String, dynamic>>? captureFrames;
+  int? responseLifetimeMs;
 
   Future<Object?> _handleCall(MethodCall call) async {
     calls.add(call);
@@ -188,19 +192,23 @@ final class _ScreenRig {
               'id': operationId,
               'phase': 'response',
               'displayId': _display,
-              'frameCount': 1,
-              'remainingMs': linkedTex || transparentPresentation != null
-                  ? 120000
-                  : 300000,
+              'frameCount': captureFrames?.length ?? 1,
+              'remainingMs':
+                  responseLifetimeMs ??
+                  (linkedTex || transparentPresentation != null
+                      ? 120000
+                      : 300000),
             },
       'sharedSpendResponseFrame' => {
         'version': 1,
         'id': operationId,
         'displayId': _display,
         'index': arguments['index'],
-        'count': 1,
-        'size': 21,
-        'modules': '1${List.filled(440, '0').join()}',
+        'count': captureFrames?.length ?? 1,
+        'size': captureFrames?[arguments['index'] as int]['size'] ?? 21,
+        'modules':
+            captureFrames?[arguments['index'] as int]['modules'] ??
+            '1${List.filled(440, '0').join()}',
       },
       'cancelSigningScan' => {
         'version': 1,
@@ -296,6 +304,7 @@ Future<void> _closeController(
 Future<void> _mountScreen(WidgetTester tester, _ScreenRig rig) async {
   await tester.pumpWidget(
     MaterialApp(
+      debugShowCheckedModeBanner: false,
       theme: buildAppTheme(Brightness.light),
       darkTheme: buildAppTheme(Brightness.dark),
       themeMode: ThemeMode.system,
@@ -478,7 +487,7 @@ void main() {
     await _pumpFrames(tester);
     expect(find.text('142.22500001 ZEC'), findsOneWidget);
     expect(find.text('0 ZEC'), findsNothing);
-    expect(find.text('Signed migration details'), findsOneWidget);
+    expect(find.text('Details'), findsOneWidget);
     expect(find.text('Signed payment details'), findsNothing);
     expect(find.textContaining('actual confirmation'), findsNothing);
     expect(tester.takeException(), isNull);
@@ -632,10 +641,10 @@ void main() {
     expect(value.controller.review, same(frozen));
     expect(find.text('Show to your wallet app'), findsOneWidget);
     expect(find.text('0.00075000 ZEC'), findsOneWidget);
-    expect(find.text('My wallet scanned it'), findsOneWidget);
-    await tester.drag(find.byType(ListView), const Offset(0, -800));
+    expect(find.text('Done'), findsOneWidget);
+    await tester.drag(find.byType(Scrollable).first, const Offset(0, -800));
     await _pumpFrames(tester);
-    expect(find.text('Signed TEX payment details'), findsOneWidget);
+    expect(find.text('Details'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await _closeController(tester, value.controller);
     semantics.dispose();
@@ -843,16 +852,20 @@ void main() {
   testWidgets(
     'scanner opens directly and estimated fragment counts never create review',
     (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
       final value = rig();
       await value.controller.start();
       await _mountScreen(tester, value);
 
-      expect(find.text('FROM YOUR WALLET APP'), findsOneWidget);
+      expect(find.text('Step 1 of 2'), findsOneWidget);
       expect(
-        find.text('Scan the request shown in your wallet app'),
+        find.text('Scan the request shown in your wallet app.'),
         findsOneWidget,
       );
-      expect(find.text('Cancel scan'), findsOneWidget);
+      expect(find.text('Cancel'), findsOneWidget);
       expect(
         find.byKey(const ValueKey('shared-camera-preview')),
         findsOneWidget,
@@ -937,7 +950,7 @@ void main() {
       await _pumpFrames(tester);
       expect(value.controller.phase, RequestPhase.verifying);
       expect(find.byKey(const ValueKey('shared-camera-preview')), findsNothing);
-      expect(find.text('Verifying request…'), findsOneWidget);
+      expect(find.text('Checking this request…'), findsOneWidget);
       expect(find.textContaining('system prompt'), findsNothing);
       expect(value.hiddenFrames, 1);
       expect(
@@ -998,7 +1011,7 @@ void main() {
       expect(value.controller.phase, RequestPhase.authorizing);
       expect(value.controller.review, same(frozen));
       expect(find.byKey(const ValueKey('shared-bound-review')), findsOneWidget);
-      expect(find.text('My wallet scanned it'), findsNothing);
+      expect(find.text('Done'), findsNothing);
 
       finish.complete({
         'version': 1,
@@ -1014,10 +1027,10 @@ void main() {
       expect(value.controller.phase, RequestPhase.responded);
       expect(value.controller.review, same(frozen));
       expect(find.text('Show to your wallet app'), findsOneWidget);
-      expect(find.text('My wallet scanned it'), findsOneWidget);
+      expect(find.text('Done'), findsOneWidget);
       expect(value.presentation.beginIds, [_display]);
 
-      await tester.tap(find.text('My wallet scanned it'));
+      await tester.tap(find.text('Done'));
       await value.flush();
       for (var frame = 0; frame < 20 && !value.exitCompleted; frame++) {
         await tester.pump(const Duration(milliseconds: 1));
@@ -1041,7 +1054,7 @@ void main() {
         hasLength(1),
       );
       expect(value.presentation.endIds, [_display]);
-      expect(find.text('My wallet scanned it'), findsNothing);
+      expect(find.text('Done'), findsNothing);
       expect(tester.takeException(), isNull);
       semantics.dispose();
     },
@@ -1081,7 +1094,9 @@ void main() {
       expect(fullAddress.hitTestable(), findsOneWidget);
 
       final scroll = find.byKey(const ValueKey('shared-request-scroll'));
-      final controller = tester.widget<ListView>(scroll).controller!;
+      final controller = tester
+          .widget<SingleChildScrollView>(scroll)
+          .controller!;
       final cancel = find.byKey(const ValueKey('review-cancel-request'));
       final slide = find.byKey(const ValueKey('slide-to-approve-control'));
       final cancelRect = tester.getRect(cancel);
@@ -1156,7 +1171,7 @@ void main() {
       expect(qrRect.width, closeTo(qrRect.height, 0.01));
       expect(qrRect.left, greaterThanOrEqualTo(0));
       expect(qrRect.right, lessThanOrEqualTo(320));
-      expect(find.text('My wallet scanned it').hitTestable(), findsOneWidget);
+      expect(find.text('Done').hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
 
       await tester.runAsync(() async {
@@ -1196,7 +1211,7 @@ void main() {
       name: 'shared-request-scanning',
       state: 'scanning',
       viewport: capture390,
-      controls: ['Close request'],
+      controls: ['Cancel'],
     ),
     (
       name: 'shared-request-review',
@@ -1285,7 +1300,7 @@ void main() {
         findsOneWidget,
       );
       expect(find.textContaining('unsupported_address'), findsNothing);
-      expect(find.byTooltip('Close request').hitTestable(), findsOneWidget);
+      expect(find.text('Cancel').hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
 
       await captureDesignSurface(
@@ -1293,7 +1308,7 @@ void main() {
         boundaryKey: value.boundaryKey,
         scenario: 'unsupported-address',
         viewport: viewport,
-        primaryControls: const ['Close request'],
+        primaryControls: const ['Try again', 'Cancel'],
         evidence: {
           'renderPath': 'SharedRequestScreen with real SharedRequestController and PlatformSharedSpendService',
           'nativeAuthenticationExecuted': false,
@@ -1305,5 +1320,139 @@ void main() {
       );
       await _closeController(tester, value.controller);
     });
+  }
+  for (final viewport in captureViewports) {
+    for (final scene in [
+      'scan',
+      'verifying',
+      'refusal',
+      'response',
+      'preparing',
+      'last-minute',
+    ]) {
+      testWidgets('request design $scene ${viewport.name}', (tester) async {
+        configureCaptureViewport(tester, viewport);
+        tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
+        tester.view.viewPadding = const FakeViewPadding(top: 47, bottom: 34);
+        addTearDown(tester.view.resetPadding);
+        addTearDown(tester.view.resetViewPadding);
+        final hidden = scene == 'verifying' ? Completer<void>() : null;
+        final value = rig(hiddenFrameGate: hidden);
+        final publicQr = jsonDecode(
+          File('../fixtures/native-vault/response-display.json')
+              .readAsStringSync(),
+        ) as Map<String, dynamic>;
+        final frame = Map<String, dynamic>.from(
+          (publicQr['frames'] as List).single as Map,
+        );
+        // Repeating one frozen public QR exercises two-part control geometry.
+        // It is not a generated multipart response or a current pairing claim.
+        value.captureFrames = [frame, frame];
+        if (scene == 'last-minute') value.responseLifetimeMs = 59000;
+        if (scene == 'preparing') value.presentation.gate = Completer<void>();
+        if (scene == 'scan' || scene == 'verifying' || scene == 'refusal') {
+          await value.controller.start();
+          await _mountScreen(tester, value);
+          if (scene == 'scan') {
+            await value.progress(unique: 5, expected: 20);
+          } else if (scene == 'verifying') {
+            await value.scanReady();
+          } else {
+            await value.emit(
+              _event(value.id!, 'error', {'code': 'unsupported_address'}),
+            );
+          }
+        } else {
+          await _reachReview(tester, value);
+          await value.controller.approve();
+        }
+        await value.flush();
+        await _pumpFrames(tester, count: 8);
+        if (scene == 'verifying') {
+          expect(
+            find.byKey(const ValueKey('shared-camera-preview')),
+            findsNothing,
+          );
+          expect(find.text('Checking this request…'), findsOneWidget);
+        }
+        if (scene == 'scan' || scene == 'verifying') {
+          final camera = tester.getRect(
+            find.byKey(const ValueKey('scan-viewport-square')),
+          );
+          final visible = tester.getRect(find.byType(Scrollable).first);
+          expect(camera.top, greaterThanOrEqualTo(visible.top));
+          expect(camera.bottom, lessThanOrEqualTo(visible.bottom));
+        }
+        if (scene == 'preparing') {
+          expect(find.text('Preparing QR…'), findsOneWidget);
+          expect(
+            find.byWidgetPredicate(
+              (w) => w is CustomPaint && w.painter is QrMatrixPainter,
+            ),
+            findsNothing,
+          );
+        }
+        if (scene == 'response') {
+          expect(find.textContaining('QR closes in'), findsNothing);
+        }
+        if (scene == 'last-minute') {
+          expect(find.textContaining('QR closes in'), findsOneWidget);
+        }
+        if (viewport.textScale == 1) {
+          for (final e in find.byType(Scrollable).evaluate()) {
+            final scroll = (e as StatefulElement).state as ScrollableState;
+            expect(
+              scroll.position.maxScrollExtent,
+              lessThanOrEqualTo(1),
+              reason: '$scene fits without scrolling',
+            );
+          }
+        }
+        if (scene == 'response' ||
+            scene == 'preparing' ||
+            scene == 'last-minute') {
+          final plate = tester.getRect(
+            find.byKey(const ValueKey('qr-plate-square')),
+          );
+          final scroll = tester.getRect(find.byType(Scrollable).first);
+          expect(plate.top, greaterThanOrEqualTo(scroll.top));
+          expect(plate.bottom, lessThanOrEqualTo(scroll.bottom));
+        }
+        await captureDesignSurface(
+          tester,
+          boundaryKey: value.boundaryKey,
+          scenario: 'request-design-$scene',
+          viewport: viewport,
+          primaryControls: [
+            scene == 'response' ||
+                    scene == 'preparing' ||
+                    scene == 'last-minute'
+                ? 'Done'
+                : 'Cancel',
+          ],
+          evidence: {
+            'safeAreaTop': 47,
+            'safeAreaBottom': 34,
+            'nativeAuthenticationExecuted': false,
+            'qrFixture': 'frozen public native-vault response-display; one static frame repeated for control geometry only',
+            'currentPairingOrMultipartAcceptance': false,
+          },
+        );
+        final preparingPlate = scene == 'preparing'
+            ? tester.getRect(find.byKey(const ValueKey('qr-plate-square')))
+            : null;
+        value.presentation.gate?.complete();
+        if (preparingPlate != null) {
+          await _pumpFrames(tester, count: 8);
+          expect(
+            tester.getRect(find.byKey(const ValueKey('qr-plate-square'))),
+            preparingPlate,
+          );
+        }
+        hidden?.complete();
+        await _pumpFrames(tester);
+        await _closeController(tester, value.controller);
+      });
+    }
   }
 }

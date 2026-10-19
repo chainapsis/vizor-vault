@@ -65,6 +65,7 @@ Widget _host(
   double textScale = 1,
   Brightness brightness = Brightness.light,
   bool reduceMotion = false,
+  bool preparing = false,
   GlobalKey? boundaryKey,
   GlobalKey<NavigatorState>? navigatorKey,
 }) => MaterialApp(
@@ -88,6 +89,7 @@ Widget _host(
                 source: source,
                 label: 'Signed response QR',
                 onUnavailable: onUnavailable,
+                preparing: preparing,
               ),
             ),
           ),
@@ -114,6 +116,30 @@ void main() {
 
   setUp(
     () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
+  );
+
+  testWidgets(
+    'preparing reserves the plate and controls without reading frames',
+    (tester) async {
+      final source = _FakeSource(2);
+      await tester.pumpWidget(
+        _host(source, preparing: true, onUnavailable: () {}),
+      );
+      final plate = find.byKey(const ValueKey('qr-plate-square'));
+      final before = tester.getRect(plate);
+      final controls = tester.getRect(_controls);
+      expect(source.calls, isEmpty);
+      expect(_plate, findsNothing);
+      expect(find.text('Preparing QR…'), findsOneWidget);
+      await tester.pumpWidget(_host(source, onUnavailable: () {}));
+      expect(source.calls, hasLength(1));
+      source.calls.single.completer.complete(_frame(0));
+      await tester.pump();
+      expect(tester.getRect(plate), before);
+      expect(tester.getRect(_controls), controls);
+      expect(_plate, findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
   );
 
   testWidgets('loads only the current frame and advances after each success', (
@@ -379,7 +405,9 @@ void main() {
         source.calls.single.completer.complete(_frame(0));
         await tester.pump();
 
-        final plate = tester.getRect(_plate);
+        final plate = tester.getRect(
+          find.byKey(const ValueKey('qr-plate-square')),
+        );
         final controls = tester.getRect(_controls);
         expect(plate.width, 280);
         expect(plate.height, 280);
@@ -406,8 +434,8 @@ void main() {
               bytes!.getUint8((y * image.width + x) * 4 + channel);
           expect(pixel(1, 1, 0), 255);
           expect(pixel(1, 1, 1), 255);
-          expect(pixel(44, 44, 0), 0);
-          expect(pixel(44, 44, 1), 0);
+          expect(pixel(49, 49, 0), 0);
+          expect(pixel(49, 49, 1), 0);
           image.dispose();
         });
 

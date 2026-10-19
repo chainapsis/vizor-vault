@@ -182,6 +182,7 @@ class HazeScanViewport extends StatelessWidget {
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       AspectRatio(
+        key: const ValueKey('scan-viewport-square'),
         aspectRatio: 1,
         child: ClipRRect(
           borderRadius: BorderRadius.circular(HazeRadii.surface),

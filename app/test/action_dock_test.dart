@@ -41,7 +41,7 @@ void main() {
       ('account', 'Slide to show QR'),
       ('phrase', 'Slide to view words'),
       ('address', 'Scan address'),
-      ('request', 'Close request'),
+      ('request', 'Cancel'),
       ('preparation', 'Check device protection'),
       ('protection', 'Create wallet'),
       ('removal', 'Slide to remove'),
@@ -115,22 +115,6 @@ void main() {
         } else {
           await tester.pumpAndSettle();
         }
-        if (scenario == 'request') {
-          final close = find.byTooltip(label);
-          expect(find.text('Scan request'), findsOneWidget);
-          expect(find.text('Start scan'), findsNothing);
-          expect(close.hitTestable(), findsOneWidget);
-          expect(
-            find.ancestor(of: close, matching: find.byType(HazeActionDock)),
-            findsNothing,
-          );
-          final closeRect = tester.getRect(close);
-          expect(closeRect.top, greaterThanOrEqualTo(24));
-          expect(closeRect.bottom, lessThan(viewport.size.height * .25));
-          expect(tester.takeException(), isNull);
-          await app.closeRequestReview();
-          return;
-        }
         final primary =
             const {'account', 'phrase', 'removal'}.contains(scenario)
             ? find.byType(SlideToApprove)
@@ -171,7 +155,11 @@ void main() {
         expect(viewport.size.height - lowest.bottom, lessThanOrEqualTo(72));
         final scrollable = find.byType(Scrollable).first;
         await tester.drag(scrollable, const Offset(0, -240));
-        await tester.pumpAndSettle();
+        if (scenario == 'request') {
+          await tester.pump(const Duration(milliseconds: 400));
+        } else {
+          await tester.pumpAndSettle();
+        }
         expect(tester.getRect(primary), before);
         expect(primary.hitTestable(), findsOneWidget);
         if (scenario == 'account' || scenario == 'phrase') {
@@ -180,6 +168,7 @@ void main() {
           expect(accounts.reveals, isEmpty);
         }
         expect(tester.takeException(), isNull);
+        if (scenario == 'request') await app.closeRequestReview();
       });
     }
   }

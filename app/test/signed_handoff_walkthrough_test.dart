@@ -32,7 +32,7 @@ void main() {
   );
   for (final viewport in captureViewports) {
     testWidgets(
-      'concealed shared handoff returns Home with warning at ${viewport.name}',
+      'normal shared handoff returns Home with a neutral completion at ${viewport.name}',
       (tester) async {
         configureCaptureViewport(tester, viewport);
         final calls = <MethodCall>[];
@@ -146,7 +146,7 @@ void main() {
         await _pumpSharedRoute(tester);
         expect(find.byKey(const ValueKey('request-camera')), findsOneWidget);
         expect(find.text('Start scan'), findsNothing);
-        expect(find.byTooltip('Close request').hitTestable(), findsOneWidget);
+        expect(find.text('Cancel').hitTestable(), findsOneWidget);
 
         final firstId = service.starts.single;
         service.emitScanReady(firstId);
@@ -168,13 +168,13 @@ void main() {
         );
         await _pumpSharedRoute(tester);
         expect(find.byType(LazyQrFramePlayer), findsOneWidget);
-        expect(find.text('My wallet scanned it').hitTestable(), findsOneWidget);
+        expect(find.text('Done').hitTestable(), findsOneWidget);
 
-        await tester.tap(find.text('My wallet scanned it'));
+        await tester.tap(find.text('Done'));
         await _pumpSharedRoute(tester);
         expect(find.text('Ready to sign'), findsOneWidget);
         expect(
-          find.text(SharedRequestController.unconfirmedResponseMessage),
+          find.text(SharedRequestController.responseShownMessage),
           findsOneWidget,
         );
         expect(service.cancellations, isEmpty);
@@ -189,7 +189,7 @@ void main() {
         await captureDesignSurface(
           tester,
           boundaryKey: boundary,
-          scenario: 'unconfirmed-handoff-home',
+          scenario: 'completed-handoff-home',
           viewport: viewport,
           primaryControls: ['Scan request'],
           evidence: const {
@@ -207,10 +207,10 @@ void main() {
         expect(find.byKey(const ValueKey('request-camera')), findsOneWidget);
         expect(find.text('Start scan'), findsNothing);
         expect(
-          find.text(SharedRequestController.unconfirmedResponseMessage),
+          find.text(SharedRequestController.responseShownMessage),
           findsNothing,
         );
-        await tester.tap(find.byTooltip('Close request'));
+        await tester.tap(find.text('Cancel'));
         await _pumpSharedRoute(tester);
         expect(find.text('Ready to sign'), findsOneWidget);
         expect(tester.takeException(), isNull);
@@ -325,7 +325,7 @@ void main() {
       expect(service.starts, hasLength(3));
       expect(find.byKey(const ValueKey('request-camera')), findsOneWidget);
       expect(find.text('Start scan'), findsNothing);
-      await tester.tap(find.byTooltip('Close request'));
+      await tester.tap(find.text('Cancel'));
       await _pumpSharedRoute(tester);
       expect(find.text('Ready to sign'), findsOneWidget);
       expect(tester.takeException(), isNull);

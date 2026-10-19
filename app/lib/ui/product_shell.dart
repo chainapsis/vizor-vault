@@ -614,6 +614,11 @@ class HomeScreen extends StatelessWidget {
         liveRegion: true,
         child: Text(controller.requests.unconfirmedResponseMessageForCurrent),
       ),
+      if (controller.requests.canRedisplayResponse)
+        HazeSettingsRow(
+          label: 'Show response again',
+          onTap: controller.busy ? null : controller.redisplayRequestResponse,
+        ),
       const SizedBox(height: 16),
     ],
     if (controller.hasLockedVault) ...[
