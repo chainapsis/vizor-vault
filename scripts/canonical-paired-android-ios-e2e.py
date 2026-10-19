@@ -563,7 +563,17 @@ def validate_request_export(
     native: dict,
     pairing_sha: str,
     pins: SourcePins,
+    *,
+    profile: str = "ordinary",
 ) -> list[str]:
+    if profile == "ordinary":
+        schema = "vizor.canonical-request-export.v1"
+        source = "companion-native-signing-round"
+    elif profile in ("voting-single", "voting-multi"):
+        schema = "vizor.canonical-voting-request-export.v1"
+        source = "companion-native-voting-signing-round"
+    else:
+        raise ContractError("unsupported canonical request profile")
     fields = {
         "source", "accountUuid", "ownerRequestId", "roundIndex",
         "nativeExportReceiptSha256", "companionRequestArtifactPath",
@@ -572,7 +582,7 @@ def validate_request_export(
     }
     require_closed(
         value,
-        pins.companion_header("vizor.canonical-request-export.v1"),
+        pins.companion_header(schema),
         fields,
         "request export",
     )
@@ -582,7 +592,7 @@ def validate_request_export(
     require_exact_int(value["fragmentDataBytes"], 200, "request fragment size")
     require_exact_int(value["requestFrameCount"], len(frames), "request frame count")
     if (
-        value["source"] != "companion-native-signing-round"
+        value["source"] != source
         or value["accountUuid"] != native["accountUuid"]
         or value["ownerRequestId"] != native["owner"]
         or value["nativeExportReceiptSha256"] != native["receiptSha"]

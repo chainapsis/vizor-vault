@@ -62,4 +62,20 @@ class CanonicalPairedSigningContractTest {
             CanonicalPairedSigningContract.frameCycleSha256(frames),
         )
     }
+
+    @Test
+    fun `request source matches the explicit closed profile`() {
+        val ordinary = "companion-native-signing-round"
+        val voting = "companion-native-voting-signing-round"
+        for (profile in CanonicalPairedProfile.entries) {
+            val expected = if (profile == CanonicalPairedProfile.ORDINARY) ordinary else voting
+            assertEquals(expected, profile.requestSource)
+            CanonicalPairedSigningContract.validateRequestSource(expected, profile)
+            for (foreign in listOf(if (expected == ordinary) voting else ordinary, "", "voting")) {
+                assertThrows(IllegalArgumentException::class.java) {
+                    CanonicalPairedSigningContract.validateRequestSource(foreign, profile)
+                }
+            }
+        }
+    }
 }

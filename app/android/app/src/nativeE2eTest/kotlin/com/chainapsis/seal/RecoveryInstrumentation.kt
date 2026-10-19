@@ -3695,6 +3695,7 @@ class RecoveryInstrumentation : Instrumentation() {
             targetContext.filesDir.toPath(),
             namespace,
             source,
+            canonicalPairedProfile,
         )
         contract.reset()
         val root = targetContext.noBackupFilesDir.toPath().resolve("e2e-recovery")
@@ -3841,7 +3842,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 .put("schema", "seal.android-canonical-paired-evidence.v1")
                 .put("namespace", namespace)
                 .put("network", source.network)
-                .put("source", CanonicalPairedSigningContract.SOURCE)
+                .put("source", canonicalPairedProfile.requestSource)
                 .put("pairingSha256", pairingSha256)
                 .put("runId", request.runId)
                 .put("ownerRequestId", request.ownerRequestId)

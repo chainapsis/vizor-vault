@@ -5,6 +5,12 @@ internal enum class CanonicalPairedProfile(val argument: String, val votingMembe
     VOTING_SINGLE("voting-single", 1),
     VOTING_MULTI("voting-multi", 2);
 
+    val requestSource: String
+        get() = when (this) {
+            ORDINARY -> "companion-native-signing-round"
+            VOTING_SINGLE, VOTING_MULTI -> "companion-native-voting-signing-round"
+        }
+
     companion object {
         fun parse(value: String?): CanonicalPairedProfile =
             if (value == null) ORDINARY else entries.singleOrNull { it.argument == value }

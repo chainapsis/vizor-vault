@@ -38,6 +38,7 @@ internal class CanonicalPairedSigningContract private constructor(
     internal val namespace: String,
     internal val source: CanonicalPairedSource,
     private val root: Path,
+    private val profile: CanonicalPairedProfile,
 ) {
     private data class Snapshot(
         val device: Long,
@@ -48,7 +49,6 @@ internal class CanonicalPairedSigningContract private constructor(
     )
 
     companion object {
-        const val SOURCE = "companion-native-signing-round"
         const val FRAGMENT_DATA_BYTES = 200
         private val namespacePattern = Regex("^[a-f0-9]{32}$")
         private val shaPattern = Regex("^[a-f0-9]{64}$")
@@ -61,6 +61,7 @@ internal class CanonicalPairedSigningContract private constructor(
             filesDirectory: Path,
             namespace: String,
             source: CanonicalPairedSource,
+            profile: CanonicalPairedProfile = CanonicalPairedProfile.ORDINARY,
         ): CanonicalPairedSigningContract {
             require(namespacePattern.matches(namespace)) { "invalid_namespace" }
             validateSource(source)
@@ -69,7 +70,7 @@ internal class CanonicalPairedSigningContract private constructor(
             createPrivateDirectory(parent)
             val root = parent.resolve(namespace)
             createPrivateDirectory(root)
-            return CanonicalPairedSigningContract(namespace, source, root)
+            return CanonicalPairedSigningContract(namespace, source, root, profile)
         }
 
         internal fun validateSource(source: CanonicalPairedSource) {
@@ -84,6 +85,10 @@ internal class CanonicalPairedSigningContract private constructor(
 
         internal fun validateSelectedNetwork(source: CanonicalPairedSource, selectedNetwork: String) {
             require(source.network == selectedNetwork) { "wrong_selected_network" }
+        }
+
+        internal fun validateRequestSource(source: String, profile: CanonicalPairedProfile) {
+            require(source == profile.requestSource) { "invalid_request_source" }
         }
 
         internal fun validatePrimaryCycle(frames: List<String>): List<String> {
@@ -194,7 +199,7 @@ internal class CanonicalPairedSigningContract private constructor(
             "frames",
         )) { "invalid_request_fields" }
         validateSourceJson(value, "seal.canonical-paired-android-request.v1")
-        require(value.getString("source") == SOURCE) { "invalid_request_source" }
+        validateRequestSource(value.getString("source"), profile)
         require(value.getString("pairingSha256") == pairingSha256) { "wrong_pairing" }
         require(value.getInt("fragmentDataBytes") == FRAGMENT_DATA_BYTES) {
             "wrong_fragment_size"

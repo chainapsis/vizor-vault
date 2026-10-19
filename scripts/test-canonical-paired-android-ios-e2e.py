@@ -377,6 +377,59 @@ class CanonicalContractTest(unittest.TestCase):
             with self.subTest(field=field), self.assertRaises(MODULE.ContractError):
                 MODULE.validate_request_export(changed, self.request, request_raw, native, pairing_sha, self.pins)
 
+    def test_voting_request_transport_keeps_the_agreed_closed_keyset(self):
+        _, export_raw, native = self.native_export()
+        frames = [frame(1, 2), frame(2, 2)]
+        pairing_sha = "44" * 32
+        value = {
+            **self.pins.companion_header("vizor.canonical-voting-request-export.v1"),
+            "source": "companion-native-voting-signing-round",
+            "accountUuid": self.account, "ownerRequestId": self.owner,
+            "roundIndex": 0, "nativeExportReceiptSha256": MODULE.sha256_bytes(export_raw),
+            "companionRequestArtifactPath": "/fixture/output/native-request-r0.cbor",
+            "requestSha256": MODULE.sha256_bytes(self.request),
+            "requestBytes": len(self.request), "pairingSha256": pairing_sha,
+            "fragmentDataBytes": 200, "requestFrameCount": len(frames), "frames": frames,
+            "frameSource": "actual-displayed-widget-cycle", "pixelVerificationOwner": "Advanced",
+        }
+        # This boundary validates transport/source bytes only, not a native vote or stored result.
+        def validate(changed, profile):
+            return MODULE.validate_request_export(
+                changed, self.request, MODULE.canonical_json(changed), native,
+                pairing_sha, self.pins, profile=profile,
+            )
+        for profile in ("voting-single", "voting-multi"):
+            with self.subTest(profile=profile):
+                self.assertEqual(validate(value, profile), frames)
+            for key, replacement in (
+                ("source", "companion-native-signing-round"),
+                ("schema", "vizor.canonical-request-export.v1"),
+                ("ownerRequestId", "foreign"), ("accountUuid", "foreign"),
+                ("nativeExportReceiptSha256", "77" * 32),
+                ("requestSha256", "88" * 32), ("pairingSha256", "99" * 32),
+                ("roundIndex", 1), ("roundIndex", False), ("requestBytes", True),
+                ("fragmentDataBytes", 800), ("requestFrameCount", 1),
+                ("frames", list(reversed(frames))), ("frameSource", "string-export"),
+                ("pixelVerificationOwner", "caller"), ("txid", "not-a-payment"),
+                ("roundId", "no-optional-voting-context"),
+            ):
+                with self.subTest(profile=profile, field=key), self.assertRaises(MODULE.ContractError):
+                    validate({**value, key: replacement}, profile)
+            for key in value:
+                changed = dict(value)
+                del changed[key]
+                with self.subTest(profile=profile, missing=key), self.assertRaises(MODULE.ContractError):
+                    validate(changed, profile)
+        for profile in ("ordinary", "voting", "voting-three", "", None):
+            with self.subTest(profile=profile), self.assertRaises(MODULE.ContractError):
+                validate(value, profile)
+        ordinary = {**value, "schema": "vizor.canonical-request-export.v1",
+                    "source": "companion-native-signing-round"}
+        self.assertEqual(validate(ordinary, "ordinary"), frames)
+        for profile in ("voting-single", "voting-multi"):
+            with self.subTest(profile=profile), self.assertRaises(MODULE.ContractError):
+                validate(ordinary, profile)
+
     def test_response_ready_requires_authorization_deltas_and_each_pixel_binding(self):
         _, _, native = self.native_export()
         request_frames = [frame(1, 2), frame(2, 2)]
