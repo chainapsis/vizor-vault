@@ -645,6 +645,19 @@ final class SharedRequestController extends ChangeNotifier {
       if (terminal) current!.terminalCleanup = true;
       return pending;
     }
+    if (!terminal &&
+        phase == RequestPhase.idle &&
+        current != null &&
+        current.canonicalRound &&
+        current.retainedOwner &&
+        current.session == null &&
+        current.roundBinding == null) {
+      // A failed successor stage has already retired its request while
+      // preserving the accepted prefix or response. Closing that failed
+      // request is presentation-only; lifecycle and context exits use the
+      // explicit terminal path below to retire the logical owner.
+      return Future<void>.value();
+    }
     if (phase == RequestPhase.responded ||
         _response != null ||
         current?.finishResult != null) {

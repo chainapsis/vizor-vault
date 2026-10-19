@@ -300,6 +300,44 @@ void main() {
     expect(controller.hasOwner, isFalse);
   });
 
+  test(
+    'closing a failed successor keeps its retained owner until terminal exit',
+    () async {
+      final service = RecordingSharedSpendService(canonicalRound: true)
+        ..installChannel();
+      final controller = SharedRequestController(
+        service,
+        waitForHiddenFrame: () async {},
+        camera: _AllowedCamera(),
+      );
+      addTearDown(() async {
+        if (controller.hasOwner) await controller.close(terminal: true);
+        controller.dispose();
+        await service.dispose();
+      });
+
+      await _startRetainedSuccessor(controller, service);
+      final id = controller.operationId!;
+      service.emitError(id, 'resource_limit');
+      await _flush();
+
+      expect(controller.phase, RequestPhase.idle);
+      expect(controller.hasOwner, isTrue);
+      expect(service.cancellations, [id]);
+      expect(service.terminated, isEmpty);
+
+      await controller.close();
+      expect(controller.phase, RequestPhase.idle);
+      expect(controller.hasOwner, isTrue);
+      expect(service.cancellations, [id]);
+      expect(service.terminated, isEmpty);
+
+      await controller.close(terminal: true);
+      expect(controller.hasOwner, isFalse);
+      expect(service.terminated, [id]);
+    },
+  );
+
   test('closing a round review cancels that exact review', () async {
     final service = RecordingSharedSpendService(canonicalRound: true)
       ..installChannel();
