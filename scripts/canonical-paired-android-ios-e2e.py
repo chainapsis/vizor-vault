@@ -1435,7 +1435,12 @@ class PixelVerifier:
                 }
                 attempts.append(attempt)
                 screenshots.append((screenshot, attempt))
-                time.sleep(0.03)
+                # simctl capture can itself take about 420 ms. A fixed 30 ms
+                # wait then samples a nine-part, 200 ms display at the same
+                # four phases forever. Spread capture phases deterministically
+                # across one frame interval without extending the deadline or
+                # synthesizing any missing displayed part.
+                time.sleep(((index * 0.6180339887498949) % 1.0) * 0.2)
             completed = False
             for screenshot, attempt in screenshots:
                 attempt_index = attempt["attempt"]

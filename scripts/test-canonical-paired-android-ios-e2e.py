@@ -6,6 +6,7 @@ import copy
 from dataclasses import replace
 import importlib.util
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -816,6 +817,56 @@ class CanonicalContractTest(unittest.TestCase):
         for invalid in (0, 129, True):
             with self.subTest(invalid=invalid), self.assertRaises(MODULE.ContractError):
                 MODULE.request_pixel_budget(invalid)
+
+    def _capture_timed_cycle(self, phase, *, missing=False, changed=False, fixed_cadence=False):
+        expected = [frame(index, 9) for index in range(1, 10)]
+        clock = [0.0]
+        displayed = {}
+
+        def capture(path):
+            # simctl takes about 420 ms, before the caller's post-capture wait.
+            clock[0] += 0.42
+            ordinal = math.floor((clock[0] + phase) / 0.2 + 1e-9) % 9 + 1
+            if missing and ordinal == 4:
+                ordinal = 3
+            displayed[path] = frame(ordinal, 9, "z" * 8) if changed else expected[ordinal - 1]
+
+        def sleep(seconds):
+            self.assertGreaterEqual(seconds, 0)
+            self.assertLessEqual(seconds, 0.2)
+            clock[0] += 0.03 if fixed_cadence else seconds
+
+        with tempfile.TemporaryDirectory() as directory:
+            verifier = MODULE.PixelVerifier(None, Path("unused-decoder"), Path(directory), self.pins)
+            verifier.decode = lambda path, stem: (displayed[path], {}, b"simulated decoder receipt")
+            with mock.patch.object(MODULE.time, "monotonic", lambda: clock[0]), \
+                    mock.patch.object(MODULE.time, "sleep", sleep), \
+                    mock.patch.object(MODULE, "stable_read", return_value=b"simulated screenshot"):
+                actual, raw = verifier.capture_cycle("request", capture, expected, timeout=20.0)
+            receipt = json.loads(raw)
+            self.assertEqual(actual, expected)
+            self.assertEqual(receipt["frameCount"], 9)
+            self.assertLessEqual(len(displayed), 43)
+            self.assertLess(clock[0], 20.7)
+
+    def test_pixel_capture_collects_real_display_ordinals_despite_periodic_capture_cost(self):
+        # Fixed 30 ms waits produce a 450 ms sampling period: only four of
+        # these nine displayed parts are observed, even across repeated cycles.
+        for phase_ms in range(0, 1800, 50):
+            with self.subTest(phase_ms=phase_ms):
+                self._capture_timed_cycle(phase_ms / 1000)
+
+    def test_pixel_capture_fixed_cadence_control_misses_required_parts(self):
+        with self.assertRaisesRegex(MODULE.ContractError, "complete displayed request"):
+            self._capture_timed_cycle(0.0, fixed_cadence=True)
+
+    def test_pixel_capture_still_rejects_a_missing_displayed_part(self):
+        with self.assertRaisesRegex(MODULE.ContractError, "complete displayed request"):
+            self._capture_timed_cycle(0.0, missing=True)
+
+    def test_pixel_capture_still_rejects_a_changed_displayed_part(self):
+        with self.assertRaisesRegex(MODULE.ContractError, "differs from the exported ordinal"):
+            self._capture_timed_cycle(0.0, changed=True)
 
     def test_cycle_validation_requires_one_ordered_primary_cycle(self):
         frames = [frame(1, 3), frame(2, 3), frame(3, 3)]
