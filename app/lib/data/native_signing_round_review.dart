@@ -10,6 +10,7 @@ const _maximumMoney = 2100000000000000;
 const _maximumRoundNameBytes = 384;
 const _maximumAddressBytes = 128;
 const _votingUnitZat = 12500000;
+const _maximumBallots = _maximumMoney ~/ _votingUnitZat;
 final _lowerHex = RegExp(r'^[0-9a-f]+$');
 
 enum NativeSigningRoundPurpose { payment, votingDelegation }
@@ -411,8 +412,10 @@ _ParsedContent _voting(
   final receiver = _hex(content['hotkey_receiver'], 43);
   final raw = _positiveMoney(content['raw_amount_zat']);
   final delegated = _positiveMoney(content['delegated_amount_zat']);
-  final ballots = _positiveUint(content['ballot_count'], _maximumMoney);
-  _quantized(raw, delegated, ballots);
+  final ballots = _positiveUint(content['ballot_count'], _maximumBallots);
+  if (delegated != ballots * _votingUnitZat || raw < delegated) {
+    throw const FormatException();
+  }
   final rawMembers = _list(content['members'], _maximumMembers);
   if (rawMembers.isEmpty || endOrdinal - firstOrdinal != rawMembers.length) {
     throw const FormatException();
@@ -461,7 +464,10 @@ _ParsedContent _voting(
     consensusBranchId ??= memberConsensusBranchId;
     final memberRaw = _positiveMoney(member['raw_amount_zat']);
     final memberDelegated = _positiveMoney(member['delegated_amount_zat']);
-    final memberBallots = _positiveUint(member['ballot_count'], _maximumMoney);
+    final memberBallots = _positiveUint(
+      member['ballot_count'],
+      _maximumBallots,
+    );
     _quantized(memberRaw, memberDelegated, memberBallots);
     final signatures = _list(member['required_signatures'], 1);
     if (signatures.length != 1) throw const FormatException();

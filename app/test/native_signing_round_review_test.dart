@@ -162,6 +162,46 @@ void main() {
     expect(review.voting?.members, hasLength(2));
 
     final content = Map<String, dynamic>.from(source['content'] as Map);
+    final independentlyQuantizedMembers =
+        (content['members'] as List).map((value) {
+          final envelope = Map<String, dynamic>.from(value as Map);
+          return {
+            ...envelope,
+            'review': {
+              ...Map<String, dynamic>.from(envelope['review'] as Map),
+              'raw_amount_zat': 24000000,
+              'delegated_amount_zat': 12500000,
+              'ballot_count': 1,
+            },
+          };
+        }).toList();
+    final independentlyQuantized = NativeSigningRoundReview.fromNative({
+      ...source,
+      'content': {
+        ...content,
+        'raw_amount_zat': 48000000,
+        'delegated_amount_zat': 25000000,
+        'ballot_count': 2,
+        'members': independentlyQuantizedMembers,
+      },
+    }, expectedBinding: sharedSpendFixtureHandle);
+    expect(independentlyQuantized.voting?.rawAmountZat, 48000000);
+    expect(independentlyQuantized.voting?.delegatedAmountZat, 25000000);
+    expect(independentlyQuantized.voting?.ballotCount, 2);
+    expect(
+      () => NativeSigningRoundReview.fromNative({
+        ...source,
+        'content': {
+          ...content,
+          'raw_amount_zat': 48000001,
+          'delegated_amount_zat': 25000000,
+          'ballot_count': 2,
+          'members': independentlyQuantizedMembers,
+        },
+      }, expectedBinding: sharedSpendFixtureHandle),
+      throwsFormatException,
+    );
+
     expect(
       () => NativeSigningRoundReview.fromNative({
         ...source,
@@ -222,10 +262,71 @@ void main() {
         ...source,
         'content': {
           ...content,
+          'raw_amount_zat': 25000000,
           'members': [
             {
               ...envelope,
-              'review': {...member, 'raw_amount_zat': 12500000},
+              'review': {...member, 'raw_amount_zat': 25000000},
+            },
+          ],
+        },
+      }, expectedBinding: sharedSpendFixtureHandle),
+      throwsFormatException,
+    );
+  });
+
+  test('voting review rejects ballot counts above the native bound', () {
+    final service = RecordingSharedSpendService();
+    final source = service.votingRoundReview(_id, memberCount: 1);
+    final content = Map<String, dynamic>.from(source['content'] as Map);
+    final envelope = Map<String, dynamic>.from(
+      (content['members'] as List).single as Map,
+    );
+    final member = Map<String, dynamic>.from(envelope['review'] as Map);
+    const maximumBallots = 168000000;
+    const maximumDelegated = 2100000000000000;
+    const overflowingBallots = 1475739525897;
+    const wrappedDelegated = 2948384;
+
+    final atLimit = NativeSigningRoundReview.fromNative({
+      ...source,
+      'content': {
+        ...content,
+        'raw_amount_zat': maximumDelegated,
+        'delegated_amount_zat': maximumDelegated,
+        'ballot_count': maximumBallots,
+        'members': [
+          {
+            ...envelope,
+            'review': {
+              ...member,
+              'raw_amount_zat': maximumDelegated,
+              'delegated_amount_zat': maximumDelegated,
+              'ballot_count': maximumBallots,
+            },
+          },
+        ],
+      },
+    }, expectedBinding: sharedSpendFixtureHandle);
+    expect(atLimit.voting?.ballotCount, maximumBallots);
+
+    expect(
+      () => NativeSigningRoundReview.fromNative({
+        ...source,
+        'content': {
+          ...content,
+          'raw_amount_zat': wrappedDelegated,
+          'delegated_amount_zat': wrappedDelegated,
+          'ballot_count': overflowingBallots,
+          'members': [
+            {
+              ...envelope,
+              'review': {
+                ...member,
+                'raw_amount_zat': wrappedDelegated,
+                'delegated_amount_zat': wrappedDelegated,
+                'ballot_count': overflowingBallots,
+              },
             },
           ],
         },
