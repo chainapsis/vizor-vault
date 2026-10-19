@@ -71,7 +71,7 @@ class RecoveryInstrumentation : Instrumentation() {
         signingRoundLifetimePath = lane == "signing-round-lifetime"
         signingRoundProfile = arguments?.getString("signingRoundProfile")
         check(signingRoundProfile == null ||
-            (signingRoundPath && signingRoundProfile == "continuation"))
+            (signingRoundPath && signingRoundProfile in setOf("continuation", "hidden")))
         coldEntryPath = lane == "cold-entry"
         passphrasePath = lane == "passphrase"
         passphraseUiOnly = arguments?.getString("passphraseUiOnly") == "true"
@@ -2407,7 +2407,11 @@ class RecoveryInstrumentation : Instrumentation() {
     )
 
     private fun signingRoundAsset(case: String, round: Int): SigningRoundAsset {
-        check(case in setOf("base-ordinary-ironwood", "base-owned-transparent-two-round"))
+        check(case in setOf(
+            "base-ordinary-ironwood",
+            "base-owned-transparent-two-round",
+            "nfkd-hidden-owned-transparent-two-round",
+        ))
         check(round in 0..1 && (case != "base-ordinary-ironwood" || round == 0))
         val root = "signing-round-v1/$case/rounds/${round.toString().padStart(3, '0')}"
         val frameBytes = targetContext.assets.open("$root-request-frames.json").use { it.readBytes() }
@@ -2420,6 +2424,7 @@ class RecoveryInstrumentation : Instrumentation() {
         check(frames.size == when (case to round) {
             "base-ordinary-ironwood" to 0 -> 9
             "base-owned-transparent-two-round" to 0 -> 10
+            "nfkd-hidden-owned-transparent-two-round" to 0 -> 10
             else -> 3
         })
         val request = targetContext.assets.open("$root-request.cbor").use { it.readBytes() }
@@ -2427,7 +2432,11 @@ class RecoveryInstrumentation : Instrumentation() {
         return SigningRoundAsset(case, round, frames, sha256(request), sha256(response))
     }
 
-    private fun verifySigningRoundPairing(activity: E2EMainActivity): String {
+    private fun verifySigningRoundPairing(
+        activity: E2EMainActivity,
+        case: String = "base-ordinary-ironwood",
+        equivalentCase: String? = "base-owned-transparent-two-round",
+    ): String {
         stage = "signing-round authenticated pairing identity"
         scrollFlutterToTop()
         clickFlutter("Connect a wallet app")
@@ -2436,26 +2445,29 @@ class RecoveryInstrumentation : Instrumentation() {
         clickFlutter("Show account QR")
         allow(activity)
         awaitFlutter("Scan with your wallet app")
-        val ordinary = targetContext.assets.open(
-            "signing-round-v1/base-ordinary-ironwood/account-pairing.cbor",
+        val expected = targetContext.assets.open(
+            "signing-round-v1/$case/account-pairing.cbor",
         ).use { it.readBytes() }
-        val linked = targetContext.assets.open(
-            "signing-round-v1/base-owned-transparent-two-round/account-pairing.cbor",
-        ).use { it.readBytes() }
-        check(ordinary.contentEquals(linked))
+        equivalentCase?.let {
+            val equivalent = targetContext.assets.open(
+                "signing-round-v1/$it/account-pairing.cbor",
+            ).use { bytes -> bytes.readBytes() }
+            check(expected.contentEquals(equivalent))
+        }
         val exported = activity.pairingContextExport ?: error("Missing signing-round pairing context")
-        check(exported.contentEquals(ordinary))
+        check(exported.contentEquals(expected))
         clickFlutter("Hide account QR")
         awaitSharedSpendHome()
         exported.fill(0)
         activity.pairingContextExport = null
-        return sha256(ordinary)
+        return sha256(expected)
     }
 
     private fun presentSigningRound(
         activity: E2EMainActivity,
         fixture: SigningRoundAsset,
         replay: Boolean,
+        assertReviewHasNoAuthorization: Boolean = false,
     ): JSONObject {
         stage = "signing-round ${fixture.case} round ${fixture.round}${if (replay) " replay" else ""}"
         val reads = E2EVaultKeys.protectedReads.get()
@@ -2465,6 +2477,10 @@ class RecoveryInstrumentation : Instrumentation() {
         clickFlutter("Scan request")
         if (!replay) {
             awaitFlutter("Review payment")
+            if (assertReviewHasNoAuthorization) {
+                check(E2EVaultKeys.protectedReads.get() == reads)
+                check(activity.testAuth.snapshot().length() == auth)
+            }
             activateFlutterAssistive("Slide to sign")
             allow(activity)
         }
@@ -2499,6 +2515,46 @@ class RecoveryInstrumentation : Instrumentation() {
             .put("displayedResponseFrames", uiFrames)
             .put("responsePixelEvidence", "ZXing native-matrix raster and displayed screenshot crop")
             .put("responseCryptographicVerification", "pending-independent-host-verifier")
+    }
+
+    private fun openSigningRoundHiddenContext(activity: E2EMainActivity): JSONObject {
+        val reads = E2EVaultKeys.protectedReads.get()
+        val auth = activity.testAuth.snapshot().length()
+        openFlutterSettings()
+        clickFlutter("Security")
+        revealFlutter("Open a passphrase wallet")
+        clickFlutter("Open a passphrase wallet")
+        await { descendants(activity.window.decorView).any { it is AndroidPassphraseOverlay } }
+        mainNow {
+            val overlay = descendants(activity.window.decorView)
+                .filterIsInstance<AndroidPassphraseOverlay>()
+                .single()
+            val inputs = descendants(overlay).filterIsInstance<android.widget.EditText>().toList()
+            check(inputs.map { it.hint.toString() } == listOf("Passphrase", "Confirm passphrase"))
+            inputs[0].setText("Café")
+            inputs[1].setText("Cafe\u0301")
+        }
+        check(flutterNode("Café") == null && flutterNode("Cafe\u0301") == null)
+        click(activity, "Continue")
+        await { activity.testAuth.dialog?.isShowing == true }
+        check(E2EVaultKeys.protectedReads.get() == reads + 1)
+        allow(activity)
+        awaitFlutter("Passphrase wallet opened.")
+        mainNow {
+            check(descendants(activity.window.decorView).none { it is AndroidPassphraseOverlay })
+            check(activity.nativeVault.passphraseContextKind() == AndroidPassphraseContextKind.PASSPHRASE)
+        }
+        val events = activity.testAuth.snapshot()
+        check(events.length() == auth + 2)
+        check(events.getJSONObject(auth).getString("event") == "presented")
+        check(events.getJSONObject(auth + 1).getString("event") == "resolved")
+        clickFlutter("Back")
+        clickFlutter("Back")
+        awaitLockedHome()
+        return JSONObject()
+            .put("protectedReads", 1)
+            .put("authenticationPresentations", 1)
+            .put("normalization", "NFKD-equivalent")
     }
 
     private fun captureSigningRoundResponseFrames(
@@ -2704,9 +2760,42 @@ class RecoveryInstrumentation : Instrumentation() {
         click(activity, "Protect vault")
         allow(activity)
         awaitSharedSpendHome()
-        val pairingSha256 = verifySigningRoundPairing(activity)
-        val expectedPairing = "982c68febb5d84b3adc7dbb7dec768584c74b3102db76b00bebdcf254232ed9a"
+        val hiddenOnly = signingRoundProfile == "hidden"
+        val hiddenOpenEvidence = if (hiddenOnly) {
+            E2EVaultKeys.protectedReads.set(0)
+            mainNow { activity.appFaultCounters.reset(); activity.testAuth.resetEvidence() }
+            openSigningRoundHiddenContext(activity)
+        } else null
+        val pairingReads = E2EVaultKeys.protectedReads.get()
+        val pairingAuth = activity.testAuth.snapshot().length()
+        val pairingSha256 = if (hiddenOnly) {
+            verifySigningRoundPairing(
+                activity,
+                case = "nfkd-hidden-owned-transparent-two-round",
+                equivalentCase = null,
+            )
+        } else {
+            verifySigningRoundPairing(activity)
+        }
+        val expectedPairing = if (hiddenOnly) {
+            "c6a5be508de2297b52f486f5da30700658e3f3a5b2b4d218c494f7c0818466d5"
+        } else {
+            "982c68febb5d84b3adc7dbb7dec768584c74b3102db76b00bebdcf254232ed9a"
+        }
         check(pairingSha256 == expectedPairing)
+        val hiddenPairingEvidence = if (hiddenOnly) {
+            check(E2EVaultKeys.protectedReads.get() == pairingReads + 1)
+            val events = activity.testAuth.snapshot()
+            check(events.length() == pairingAuth + 2)
+            check(events.getJSONObject(pairingAuth).getString("event") == "presented")
+            check(events.getJSONObject(pairingAuth + 1).getString("event") == "resolved")
+            mainNow {
+                check(activity.nativeVault.passphraseContextKind() == AndroidPassphraseContextKind.PASSPHRASE)
+            }
+            JSONObject()
+                .put("protectedReads", 1)
+                .put("authenticationPresentations", 1)
+        } else null
         E2EVaultKeys.protectedReads.set(0)
         mainNow { activity.appFaultCounters.reset(); activity.testAuth.resetEvidence() }
 
@@ -2715,7 +2804,33 @@ class RecoveryInstrumentation : Instrumentation() {
         val linked1 = signingRoundAsset("base-owned-transparent-two-round", 1)
         val cases = org.json.JSONArray().also { signingRoundCompletedCases = it }
         val continuationOnly = signingRoundProfile == "continuation"
-        if (continuationOnly) {
+        if (hiddenOnly) {
+            val hidden0 = signingRoundAsset("nfkd-hidden-owned-transparent-two-round", 0)
+            val hidden1 = signingRoundAsset("nfkd-hidden-owned-transparent-two-round", 1)
+            mainNow {
+                check(activity.nativeVault.passphraseContextKind() == AndroidPassphraseContextKind.PASSPHRASE)
+            }
+            cases.put(presentSigningRound(
+                activity,
+                hidden0,
+                replay = false,
+                assertReviewHasNoAuthorization = true,
+            ))
+            mainNow {
+                check(activity.nativeVault.passphraseContextKind() == AndroidPassphraseContextKind.PASSPHRASE)
+            }
+            cases.put(presentSigningRound(
+                activity,
+                hidden1,
+                replay = false,
+                assertReviewHasNoAuthorization = true,
+            ))
+            mainNow {
+                check(activity.nativeVault.passphraseContextKind() == AndroidPassphraseContextKind.PASSPHRASE)
+            }
+            check(E2EVaultKeys.protectedReads.get() == 2)
+            check(activity.appFaultCounters.finishCalls.get() == 2)
+        } else if (continuationOnly) {
             cases.put(presentSigningRound(activity, linked0, replay = false))
             cases.put(presentSigningRound(activity, linked1, replay = false))
             check(E2EVaultKeys.protectedReads.get() == 2)
@@ -2739,6 +2854,31 @@ class RecoveryInstrumentation : Instrumentation() {
             check(E2EVaultKeys.protectedReads.get() == 3)
             check(activity.appFaultCounters.finishCalls.get() == 3)
         }
+        var hiddenBackgroundEvidence: JSONObject? = null
+        if (hiddenOnly) {
+            val reads = E2EVaultKeys.protectedReads.get()
+            val authentication = activity.testAuth.snapshot().toString()
+            check(uiAutomation.performGlobalAction(
+                android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME,
+            ))
+            await {
+                !activity.hasWindowFocus() && !activity.nativeVault.isBusy &&
+                    activity.nativeVault.passphraseContextKind() == AndroidPassphraseContextKind.BASE &&
+                    !activity.signingRoundRuntimeDiagnostic().getBoolean("ownerPresent")
+            }
+            targetContext.startActivity(fixtureIntent().addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT,
+            ))
+            await { activity.hasWindowFocus() }
+            awaitSigningRoundHome(expectedOwners = 0)
+            check(E2EVaultKeys.protectedReads.get() == reads)
+            check(activity.testAuth.snapshot().toString() == authentication)
+            hiddenBackgroundEvidence = JSONObject()
+                .put("restoredBase", true)
+                .put("ownerAbsent", true)
+                .put("additionalProtectedReads", 0)
+                .put("additionalAuthenticationPresentations", 0)
+        }
         report.putString(
             "signingRoundEvidence",
             JSONObject()
@@ -2749,9 +2889,12 @@ class RecoveryInstrumentation : Instrumentation() {
                 .put("network", "testnet")
                 .put("profile", signingRoundProfile ?: "all")
                 .put("pairingSha256", pairingSha256)
+                .put("hiddenOpen", hiddenOpenEvidence)
+                .put("hiddenPairing", hiddenPairingEvidence)
+                .put("hiddenBackground", hiddenBackgroundEvidence)
                 .put("cases", cases)
-                .put("badStageRejectedBeforeProtectedRead", !continuationOnly)
-                .put("donePreservesNativeReplay", !continuationOnly)
+                .put("badStageRejectedBeforeProtectedRead", !continuationOnly && !hiddenOnly)
+                .put("donePreservesNativeReplay", !continuationOnly && !hiddenOnly)
                 .put("continuationUsesPrivateNativePrefix", true)
                 .toString(),
         )

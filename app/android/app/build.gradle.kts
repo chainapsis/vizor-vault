@@ -473,6 +473,7 @@ val generateE2eSigningRound by tasks.registering(Exec::class) {
     )
     inputs.dir(rootProject.file("../../crates/seal-core/tests/fixtures/signing-round-v1/testnet/base-ordinary-ironwood"))
     inputs.dir(rootProject.file("../../crates/seal-core/tests/fixtures/signing-round-v1/testnet/base-owned-transparent-two-round"))
+    inputs.dir(rootProject.file("../../crates/seal-core/tests/fixtures/signing-round-v1/testnet/nfkd-hidden-owned-transparent-two-round"))
     outputs.dir(e2eSigningRound)
     outputs.upToDateWhen { false }
 }

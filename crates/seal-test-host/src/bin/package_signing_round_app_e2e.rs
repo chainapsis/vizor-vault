@@ -18,6 +18,7 @@ use sha2::{Digest as _, Sha256};
 const CASES: &[(&str, usize)] = &[
     ("base-ordinary-ironwood", 1),
     ("base-owned-transparent-two-round", 2),
+    ("nfkd-hidden-owned-transparent-two-round", 2),
 ];
 const FRAGMENT_BYTES: usize = 200;
 
