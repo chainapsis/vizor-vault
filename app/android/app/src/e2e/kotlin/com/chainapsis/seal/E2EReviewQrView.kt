@@ -55,9 +55,9 @@ internal class E2EReviewCaptures {
                     result.put("ok", ok)
                     val field = if (ok) "status" else "error"
                     val value = parsed.opt(field)
-                    if (value is String && value.length in 1..64 &&
+                    val boundedCode = value is String && value.length in 1..64 &&
                         value.all { it == '_' || it in 'a'..'z' || it in 'A'..'Z' }
-                    ) result.put(field, value)
+                    if (boundedCode) result.put(field, value)
                     else result.put("shape", "invalid_$field")
                 }
                 else -> result.put("shape", "invalid_ok")
