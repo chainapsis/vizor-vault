@@ -20,7 +20,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal class E2EReviewCaptures {
     private val records = mutableListOf<JSONObject>()
     @Synchronized fun begin(handle: String): Int {
-        check(records.size < 4)
+        check(records.size < 5)
         records.add(JSONObject().put("handle", handle).put("responses", JSONArray()))
         return records.lastIndex
     }
