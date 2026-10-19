@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:seal/ui/app_theme.dart';
 import 'package:seal/ui/review_route.dart';
@@ -37,6 +38,73 @@ void main() {
       });
     }
   }
+  testWidgets('headline measurement matches inherited spacing and bold text', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(402, 874);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    for (final bold in [false, true]) {
+      for (final width in List.generate(40, (index) => 330.0 + index)) {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(boldText: bold),
+              child: child!,
+            ),
+            home: Scaffold(
+              body: Center(
+                child: SizedBox(
+                  width: width,
+                  child: DefaultTextStyle.merge(
+                    style: const TextStyle(letterSpacing: 0.25),
+                    child: const ReviewActionAmount(
+                      action: 'Delegate',
+                      amountZat: 12500000,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final text = find.descendant(
+          of: find.byType(ReviewActionAmount),
+          matching: find.byWidgetPredicate(
+            (widget) =>
+                widget is RichText &&
+                widget.text.toPlainText(includeSemanticsLabels: false) ==
+                    '0.12500000 ZEC',
+          ),
+        );
+        expect(
+          text,
+          findsOneWidget,
+          reason:
+              'width $width: ${find.descendant(of: find.byType(ReviewActionAmount), matching: find.byType(RichText)).evaluate().map((e) => (e.widget as RichText).text.toPlainText(includeSemanticsLabels: false)).toList()}',
+        );
+        final paragraph = tester.renderObject<RenderParagraph>(text);
+        final first = paragraph
+            .getBoxesForSelection(
+              const TextSelection(baseOffset: 0, extentOffset: 1),
+            )
+            .single;
+        final unit = paragraph
+            .getBoxesForSelection(
+              const TextSelection(baseOffset: 11, extentOffset: 14),
+            )
+            .single;
+        expect(
+          unit.top,
+          lessThan(first.bottom),
+          reason: 'The unit must stay with the amount at width $width',
+        );
+      }
+    }
+  });
   testWidgets('bar segments preserve exact proportions and visible height', (
     tester,
   ) async {

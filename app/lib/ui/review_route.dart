@@ -33,11 +33,24 @@ class ReviewActionAmount extends StatelessWidget {
     excludeSemantics: true,
     child: LayoutBuilder(
       builder: (context, bounds) {
-        final style = HazeType.amount.copyWith(
-          fontSize: MediaQuery.textScalerOf(context).scale(16) >= 24 ? 28 : 44,
-          color: Theme.of(context).colorScheme.onSurface,
+        TextStyle effectiveStyle(TextStyle style) {
+          final inherited = DefaultTextStyle.of(context).style.merge(style);
+          return MediaQuery.boldTextOf(context)
+              ? inherited.copyWith(fontWeight: FontWeight.bold)
+              : inherited;
+        }
+
+        final style = effectiveStyle(
+          HazeType.amount.copyWith(
+            fontSize: MediaQuery.textScalerOf(context).scale(16) >= 24
+                ? 28
+                : 44,
+            color: Theme.of(context).colorScheme.onSurface,
+          ),
         );
-        final actionStyle = Theme.of(context).textTheme.labelLarge!;
+        final actionStyle = effectiveStyle(
+          Theme.of(context).textTheme.labelLarge!,
+        );
         final scaler = MediaQuery.textScalerOf(context);
         final parts = splitZat(amountZat);
         final full = '${parts.significant}${parts.trailing}';
