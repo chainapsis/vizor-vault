@@ -8,6 +8,8 @@ import 'action_dock.dart';
 import 'app_theme.dart';
 import 'design_tokens.dart';
 
+enum ApprovalTone { signing, neutral, destructive }
+
 /// A one-use approval control bound to the review identified by [binding].
 ///
 /// Pointer approval must begin on the knob and finish at the far end of the
@@ -19,11 +21,15 @@ class SlideToApprove extends StatefulWidget {
     required this.binding,
     required this.onCompleted,
     this.enabled = true,
+    this.label = 'Slide to sign',
+    this.tone = ApprovalTone.signing,
   });
 
   final String binding;
   final VoidCallback onCompleted;
   final bool enabled;
+  final String label;
+  final ApprovalTone tone;
 
   @override
   State<SlideToApprove> createState() => _SlideToApproveState();
@@ -73,7 +79,9 @@ class _SlideToApproveState extends State<SlideToApprove>
       _position
         ..stop()
         ..value = 0;
-    } else if (oldWidget.enabled && !widget.enabled) {
+    } else if ((oldWidget.enabled && !widget.enabled) ||
+        oldWidget.label != widget.label ||
+        oldWidget.tone != widget.tone) {
       _cancelIntent(animate: false);
     }
   }
@@ -121,11 +129,10 @@ class _SlideToApproveState extends State<SlideToApprove>
         ? math.max(0.0, availableWidth - _knobDiameter - 20)
         : double.infinity;
     final label = TextPainter(
-      text: const TextSpan(text: 'Slide to sign', style: HazeType.action),
+      text: TextSpan(text: widget.label, style: HazeType.action),
       textDirection: Directionality.of(context),
       textAlign: TextAlign.center,
       textScaler: MediaQuery.textScalerOf(context),
-      maxLines: 2,
     )..layout(maxWidth: labelWidth);
     final height = math.max(compactExtent, label.height + 16);
     label.dispose();
@@ -277,9 +284,8 @@ class _SlideToApproveState extends State<SlideToApprove>
     padding: EdgeInsets.fromLTRB(knobDiameter + 8, 8, 12, 8),
     child: Center(
       child: Text(
-        'Slide to sign',
+        widget.label,
         key: key,
-        maxLines: 2,
         softWrap: true,
         textAlign: TextAlign.center,
         style: HazeType.action.copyWith(color: color),
@@ -290,10 +296,21 @@ class _SlideToApproveState extends State<SlideToApprove>
   @override
   Widget build(BuildContext context) {
     final interactive = widget.enabled && !_completed;
+    final scheme = Theme.of(context).colorScheme;
+    final fill = switch (widget.tone) {
+      ApprovalTone.signing => context.seal,
+      ApprovalTone.neutral => scheme.primary,
+      ApprovalTone.destructive => scheme.error,
+    };
+    final onFill = switch (widget.tone) {
+      ApprovalTone.signing => context.onSeal,
+      ApprovalTone.neutral => scheme.onPrimary,
+      ApprovalTone.destructive => scheme.onError,
+    };
     return Semantics(
       button: true,
       enabled: interactive,
-      label: 'Slide to sign',
+      label: widget.label,
       hint: 'Drag the arrow to the end. Assistive technology can activate directly.',
       onTap: interactive ? _activate : null,
       child: ExcludeSemantics(
@@ -376,9 +393,7 @@ class _SlideToApproveState extends State<SlideToApprove>
                                             'slide-to-approve-progress',
                                           ),
                                           width: fillWidth,
-                                          child: ColoredBox(
-                                            color: context.seal,
-                                          ),
+                                          child: ColoredBox(color: fill),
                                         ),
                                       ),
                                     ),
@@ -394,7 +409,7 @@ class _SlideToApproveState extends State<SlideToApprove>
                                       clipper: _LeadingClipper(fillWidth),
                                       child: _label(
                                         context,
-                                        context.onSeal,
+                                        onFill,
                                         _knobDiameter,
                                       ),
                                     ),
@@ -440,7 +455,7 @@ class _SlideToApproveState extends State<SlideToApprove>
   }
 }
 
-/// Bottom review controls with a compact cancel action and bound approval.
+/// Shared sensitive-decision dock; the owner supplies the immutable binding.
 class ReviewApprovalDock extends StatelessWidget {
   const ReviewApprovalDock({
     super.key,
@@ -449,6 +464,9 @@ class ReviewApprovalDock extends StatelessWidget {
     required this.onCancel,
     this.enabled = true,
     this.summary,
+    this.label = 'Slide to sign',
+    this.cancelLabel = 'Cancel request',
+    this.tone = ApprovalTone.signing,
   });
 
   final String binding;
@@ -456,13 +474,12 @@ class ReviewApprovalDock extends StatelessWidget {
   final VoidCallback onCancel;
   final bool enabled;
   final Widget? summary;
+  final String label;
+  final String cancelLabel;
+  final ApprovalTone tone;
 
   @override
   Widget build(BuildContext context) {
-    final scale = MediaQuery.textScalerOf(context).scale(16) / 16;
-    final height = (HazeSizing.action * scale)
-        .clamp(HazeSizing.action, 80)
-        .toDouble();
     return HazeActionDock(
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -476,7 +493,7 @@ class ReviewApprovalDock extends StatelessWidget {
             children: [
               Semantics(
                 button: true,
-                label: 'Cancel request',
+                label: cancelLabel,
                 onTap: onCancel,
                 child: ExcludeSemantics(
                   child: Material(
@@ -487,7 +504,7 @@ class ReviewApprovalDock extends StatelessWidget {
                       borderRadius: BorderRadius.circular(HazeRadii.control),
                       onTap: onCancel,
                       child: SizedBox.square(
-                        dimension: height,
+                        dimension: HazeSizing.iconTarget,
                         child: const Icon(Icons.close_rounded),
                       ),
                     ),
@@ -500,6 +517,8 @@ class ReviewApprovalDock extends StatelessWidget {
                   binding: binding,
                   onCompleted: onCompleted,
                   enabled: enabled,
+                  label: label,
+                  tone: tone,
                 ),
               ),
             ],

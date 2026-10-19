@@ -106,8 +106,7 @@ class _ScrollAffordanceState extends State<ScrollAffordance> {
           children: [
             Scrollbar(
               controller: _controller,
-              thickness: 2,
-              radius: const Radius.circular(2),
+              thumbVisibility: false,
               child: widget.builder(_controller),
             ),
             if (widget.fadeEnabled && _showFade)

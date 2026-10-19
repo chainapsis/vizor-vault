@@ -406,7 +406,7 @@ void main() {
 
     expect(
       tester.getSize(find.byKey(const ValueKey('review-cancel-request'))),
-      const Size.square(80),
+      const Size.square(48),
     );
     expect(
       tester
@@ -460,7 +460,7 @@ void main() {
         'labelTextScale': paragraph.textScaler.scale(16) / 16,
         'labelLines': 2,
         'trackHeight': track.height,
-        'cancelSize': 80,
+        'cancelSize': 48,
       },
     );
     semantics.dispose();

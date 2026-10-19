@@ -188,8 +188,13 @@ class _RoninPainter extends CustomPainter {
 
 /// Scope labels shown identically above a review and in its decision dock.
 class HazeScopeLine extends StatelessWidget {
-  const HazeScopeLine({required this.labels, super.key});
+  const HazeScopeLine({
+    required this.labels,
+    this.cautionLabels = const {},
+    super.key,
+  });
   final List<String> labels;
+  final Set<String> cautionLabels;
 
   @override
   Widget build(BuildContext context) => Wrap(
@@ -199,13 +204,22 @@ class HazeScopeLine extends StatelessWidget {
       for (final label in labels)
         DecoratedBox(
           decoration: BoxDecoration(
-            color: context.groupedSurface,
+            color: cautionLabels.contains(label)
+                ? context.warningMark.withValues(alpha: 0.12)
+                : context.groupedSurface,
             // A pill on one line; a rounded block when a label wraps.
             borderRadius: BorderRadius.circular(HazeRadii.control),
           ),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            child: Text(label, style: Theme.of(context).textTheme.labelMedium),
+            child: Text(
+              label,
+              style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                color: cautionLabels.contains(label)
+                    ? context.warningMark
+                    : null,
+              ),
+            ),
           ),
         ),
     ],

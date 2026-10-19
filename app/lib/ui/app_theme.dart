@@ -54,7 +54,7 @@ ThemeData buildAppTheme(Brightness brightness) {
     tertiary: dark ? AppColors.positive : AppColors.lightPositive,
     onTertiary: ground,
     error: dark ? AppColors.destructive : AppColors.lightDestructive,
-    onError: Colors.white,
+    onError: dark ? AppColors.darkGround : Colors.white,
     surface: base,
     onSurface: heading,
     outline: border,
@@ -108,6 +108,18 @@ ThemeData buildAppTheme(Brightness brightness) {
           fontSize: 14,
           height: 1.5,
           color: body,
+        ),
+        bodySmall: TextStyle(
+          fontFamily: 'Geist',
+          fontSize: 13,
+          height: 1.45,
+          color: secondary,
+        ),
+        labelSmall: TextStyle(
+          fontFamily: 'Geist',
+          fontSize: 13,
+          height: 1.45,
+          color: secondary,
         ),
         labelLarge: TextStyle(
           fontFamily: 'Geist',

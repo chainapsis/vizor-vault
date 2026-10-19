@@ -1,0 +1,246 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:seal/ui/app_theme.dart';
+import 'package:seal/ui/haze_components.dart';
+import 'package:seal/ui/qr_frame_player.dart';
+import 'package:seal/ui/slide_to_approve.dart';
+import 'package:seal/ui/task_components.dart';
+
+import 'support/design_capture.dart';
+
+void main() {
+  setUpAll(loadCaptureFonts);
+
+  for (final viewport in captureViewports) {
+    for (final scene in ['decision', 'status', 'scan', 'qr', 'settings']) {
+      testWidgets('shared $scene ${viewport.name}', (tester) async {
+        configureCaptureViewport(tester, viewport);
+        final boundary = GlobalKey();
+        var approved = 0;
+        var cancelled = 0;
+        final body = switch (scene) {
+          'decision' => const Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              HazeScopeLine(
+                labels: ['Account 0', 'Zcash testnet', 'Viewing access'],
+                cautionLabels: {'Zcash testnet'},
+              ),
+              SizedBox(height: 24),
+              Text('Share viewing access', style: TextStyle(fontSize: 22)),
+              SizedBox(height: 12),
+              Text(
+                'Your wallet app will see this account’s activity and balances. It can’t sign or spend.',
+              ),
+            ],
+          ),
+          'status' => HazeStatusPanel(
+            icon: Icons.lock_outline,
+            title: 'Your wallet could not be opened',
+            message: 'Unlock this phone and try again.',
+            primary: HazeButton(label: 'Unlock wallet', onPressed: () {}),
+            secondary: HazeButton(
+              label: 'Trouble unlocking?',
+              kind: HazeButtonKind.secondary,
+              onPressed: () {},
+            ),
+            supportDetails: const Text('Fixed public test diagnostic'),
+          ),
+          'scan' => const HazeScanViewport(
+            camera: ColoredBox(color: Colors.black),
+            message: 'Keep the QR in view until every part is received.',
+            progress: 0.5,
+          ),
+          'qr' => Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const SizedBox(height: 280, child: HazeQrPlate()),
+              const SizedBox(height: 12),
+              QrPlaybackControls(
+                part: 'Part 1 of 2',
+                playing: true,
+                onTogglePlaying: () {},
+                onNext: () {},
+              ),
+            ],
+          ),
+          _ => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const HazeScopeLine(
+                labels: ['Account 0', 'Zcash testnet'],
+                cautionLabels: {'Zcash testnet'},
+              ),
+              const SizedBox(height: 24),
+              HazeSettingsRow(label: 'Name', value: 'Account 0', onTap: () {}),
+              const HazeSettingsRow(label: 'Network', value: 'Zcash testnet'),
+              const HazeDetailsRow(
+                label: 'Protection details',
+                child: Text('Public protection observation'),
+              ),
+              HazeSettingsRow(
+                label: 'Remove wallet',
+                destructive: true,
+                onTap: () {},
+              ),
+            ],
+          ),
+        };
+        await tester.pumpWidget(
+          RepaintBoundary(
+            key: boundary,
+            child: MaterialApp(
+              debugShowCheckedModeBanner: false,
+              theme: buildAppTheme(viewport.brightness),
+              home: Scaffold(
+                appBar: AppBar(title: const Text('Shared components')),
+                body: SafeArea(
+                  child: HazePage(
+                    child: scene == 'decision'
+                        ? SizedBox.expand(
+                            child: SingleChildScrollView(child: body),
+                          )
+                        : body,
+                  ),
+                ),
+                bottomNavigationBar: scene == 'decision'
+                    ? ReviewApprovalDock(
+                        binding: 'public-fixture-decision',
+                        label: 'Slide to show QR',
+                        cancelLabel: 'Cancel',
+                        tone: ApprovalTone.neutral,
+                        onCompleted: () => approved++,
+                        onCancel: () => cancelled++,
+                      )
+                    : null,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(approved, 0);
+        expect(cancelled, 0);
+        if (scene == 'decision') {
+          final dock = find.byType(ReviewApprovalDock);
+          expect(
+            tester.getRect(dock).bottom,
+            lessThanOrEqualTo(viewport.size.height),
+          );
+          expect(
+            tester.getSize(find.byKey(const ValueKey('review-cancel-request'))),
+            const Size(48, 48),
+          );
+        }
+        await captureDesignSurface(
+          tester,
+          boundaryKey: boundary,
+          scenario: 'foundation-$scene',
+          viewport: viewport,
+          primaryControls: scene == 'decision' ? ['Slide to show QR'] : [],
+          evidence: const {
+            'scope': 'shared components only; not screen acceptance',
+          },
+        );
+      });
+    }
+  }
+
+  testWidgets('details stay off the body and open in a dismissible sheet', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: const Scaffold(
+          body: HazeDetailsRow(
+            label: 'Details for support',
+            child: Text('Public support code TEST-01'),
+          ),
+        ),
+      ),
+    );
+    expect(find.text('Public support code TEST-01'), findsNothing);
+    await tester.tap(find.text('Details for support'));
+    await tester.pumpAndSettle();
+    expect(find.text('Public support code TEST-01'), findsOneWidget);
+    await tester.tap(find.byTooltip('Close'));
+    await tester.pumpAndSettle();
+    expect(find.text('Public support code TEST-01'), findsNothing);
+  });
+
+  testWidgets('preparing and ready QR plates occupy the same square', (
+    tester,
+  ) async {
+    Widget subject(Widget? child) => MaterialApp(
+      home: Scaffold(
+        body: Center(
+          child: SizedBox(
+            width: 240,
+            height: 240,
+            child: HazeQrPlate(child: child),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpWidget(subject(null));
+    final preparing = tester.getRect(find.byType(HazeQrPlate));
+    await tester.pumpWidget(subject(const ColoredBox(color: Colors.black)));
+    final ready = tester.getRect(find.byType(HazeQrPlate));
+    expect(ready, preparing);
+    expect(ready.size, const Size(240, 240));
+    expect(find.text('Preparing QR…'), findsNothing);
+  });
+
+  for (final brightness in Brightness.values) {
+    test(
+      '$brightness small text and destructive text preserve readability',
+      () {
+        final theme = buildAppTheme(brightness);
+        expect(theme.textTheme.bodySmall!.fontSize, greaterThanOrEqualTo(13));
+        expect(theme.textTheme.labelSmall!.fontSize, greaterThanOrEqualTo(13));
+        final a = theme.colorScheme.onError.computeLuminance();
+        final b = theme.colorScheme.error.computeLuminance();
+        expect(
+          ((a > b ? a : b) + 0.05) / ((a > b ? b : a) + 0.05),
+          greaterThanOrEqualTo(4.5),
+        );
+      },
+    );
+  }
+
+  testWidgets('changing a decision label cancels an in-progress gesture', (
+    tester,
+  ) async {
+    var approvals = 0;
+    Widget subject(String label) => MaterialApp(
+      home: Scaffold(
+        body: SizedBox(
+          width: 300,
+          child: SlideToApprove(
+            binding: 'same-owner',
+            label: label,
+            tone: ApprovalTone.neutral,
+            onCompleted: () => approvals++,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpWidget(subject('Slide to show QR'));
+    final knob = find.byKey(const ValueKey('slide-to-approve-knob'));
+    final track = find.byKey(const ValueKey('slide-to-approve-control'));
+    final gesture = await tester.startGesture(tester.getCenter(knob));
+    await gesture.moveTo(
+      tester.getRect(track).centerRight - const Offset(28, 0),
+    );
+    await tester.pumpWidget(subject('Slide to view words'));
+    await gesture.up();
+    await tester.pump();
+    expect(approvals, 0);
+    final fresh = await tester.startGesture(tester.getCenter(knob));
+    await fresh.moveTo(tester.getRect(track).centerRight - const Offset(28, 0));
+    await fresh.up();
+    await tester.pump();
+    expect(approvals, 1);
+  });
+}

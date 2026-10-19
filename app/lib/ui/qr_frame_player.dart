@@ -96,7 +96,7 @@ class _QrFramePlayerState extends State<QrFramePlayer> {
   }
 }
 
-/// One bordered bar under a multi-part QR plate, exactly as wide as the plate.
+/// One rounded segmented row beneath a multi-part QR plate.
 ///
 /// It sits below the plate and never overlays it. At large text the buttons
 /// wrap under the part text instead of shrinking the plate.
@@ -141,7 +141,7 @@ class QrPlaybackControls extends StatelessWidget {
     return Container(
       key: const ValueKey('qr-frame-controls'),
       decoration: BoxDecoration(
-        border: Border.all(color: Theme.of(context).colorScheme.outline),
+        color: context.groupedSurface,
         borderRadius: BorderRadius.circular(HazeRadii.control),
       ),
       padding: const EdgeInsetsDirectional.fromSTEB(

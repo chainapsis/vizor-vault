@@ -1129,7 +1129,7 @@ void main() {
       await _reachReview(tester, value);
       expect(
         tester.getSize(find.byKey(const ValueKey('review-cancel-request'))),
-        const Size.square(80),
+        const Size.square(48),
       );
       expect(
         tester
