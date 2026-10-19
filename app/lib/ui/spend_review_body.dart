@@ -98,7 +98,7 @@ class _VotingRoundReviewBody extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             HazeFactRow(
-              label: 'Voting power',
+              label: 'Delegated voting power',
               valueChild: HazeAmountText(review.delegatedAmountZat),
             ),
             HazeFactRow(label: 'Round', value: review.roundName),
@@ -120,7 +120,7 @@ class _VotingRoundReviewBody extends StatelessWidget {
         title: const Text('Voting details'),
         children: [
           HazeFactRow(
-            label: 'Raw note amount',
+            label: 'Amount before rounding',
             valueChild: HazeAmountText(review.rawAmountZat),
           ),
           HazeFactRow(
@@ -135,21 +135,20 @@ class _VotingRoundReviewBody extends StatelessWidget {
           Align(
             alignment: AlignmentDirectional.centerStart,
             child: Text(
-              'Full voting key recipient',
+              'Delegation recipient',
               style: Theme.of(context).textTheme.labelMedium,
             ),
           ),
           const SizedBox(height: HazeSpacing.xxs),
           HazeChunkedValue(
             review.hotkeyAddress,
-            semanticsLabel:
-                'Full voting key recipient, ${review.hotkeyAddress}',
+            semanticsLabel: 'Delegation recipient, ${review.hotkeyAddress}',
           ),
           if (review.members.length > 1) ...[
             const SizedBox(height: HazeSpacing.md),
-            for (final member in review.members)
+            for (final (index, member) in review.members.indexed)
               HazeFactRow(
-                label: 'Bundle ${member.globalOrdinal + 1}',
+                label: 'Part ${index + 1} of ${review.members.length}',
                 valueChild: HazeAmountText(member.delegatedAmountZat),
               ),
           ],

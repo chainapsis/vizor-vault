@@ -119,7 +119,7 @@ void main() {
 
       await tester.pumpWidget(_frame(review));
 
-      expect(find.text('Voting power'), findsOneWidget);
+      expect(find.text('Delegated voting power'), findsOneWidget);
       expect(
         find.byWidgetPredicate(
           (widget) => widget is HazeAmountText && widget.amount == 25000000,
@@ -131,13 +131,14 @@ void main() {
       expect(find.text('From your wallet app'), findsOneWidget);
       expect(find.text('No funds are sent'), findsOneWidget);
       expect(find.text('Signing account'), findsOneWidget);
-      expect(find.text('Raw note amount'), findsNothing);
+      expect(find.text('Amount before rounding'), findsNothing);
       expect(find.text('Snapshot height'), findsNothing);
       expect(find.textContaining('utest1'), findsNothing);
+      expect(_chunkedValue(review.voting!.hotkeyAddress), findsNothing);
 
       await tester.tap(find.text('Voting details'));
       await tester.pumpAndSettle();
-      expect(find.text('Raw note amount'), findsOneWidget);
+      expect(find.text('Amount before rounding'), findsOneWidget);
       expect(
         find.byWidgetPredicate(
           (widget) => widget is HazeAmountText && widget.amount == 26000000,
@@ -146,11 +147,28 @@ void main() {
       );
       expect(find.text('Snapshot height'), findsOneWidget);
       expect(find.text('3000000'), findsOneWidget);
-      expect(find.text('Bundle 1'), findsOneWidget);
-      expect(find.text('Bundle 2'), findsOneWidget);
+      expect(find.text('Delegation recipient'), findsOneWidget);
+      expect(find.text('Part 1 of 2'), findsOneWidget);
+      expect(find.text('Part 2 of 2'), findsOneWidget);
+      expect(find.textContaining('Bundle'), findsNothing);
       expect(_chunkedValue(review.voting!.hotkeyAddress), findsOneWidget);
     },
   );
+
+  testWidgets('single voting part hides the part label', (tester) async {
+    final service = RecordingSharedSpendService(canonicalRound: true);
+    final review = NativeSigningRoundReview.fromNative(
+      service.votingRoundReview(_id, memberCount: 1),
+      expectedBinding: sharedSpendFixtureHandle,
+    );
+
+    await tester.pumpWidget(_frame(review));
+    await tester.tap(find.text('Voting details'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Part '), findsNothing);
+    expect(_chunkedValue(review.voting!.hotkeyAddress), findsOneWidget);
+  });
 }
 
 Widget _frame(NativeSigningRoundReview review) => MaterialApp(
