@@ -896,23 +896,25 @@ enum IOSCanonicalPairedE2E {
       self.authenticationEvents = authenticationEvents
       notificationPrefix = "com.chainapsis.seal.canonical-paired.\(namespace)."
       let environment = ProcessInfo.processInfo.environment
-      source = [
+      let selectedSource = [
         "network": environment["SEAL_CANONICAL_PAIRED_NETWORK"] ?? "",
         "vaultCommit": environment["SEAL_CANONICAL_PAIRED_VAULT_COMMIT"] ?? "",
         "vaultTree": environment["SEAL_CANONICAL_PAIRED_VAULT_TREE"] ?? "",
         "companionCommit": environment["SEAL_CANONICAL_PAIRED_COMPANION_COMMIT"] ?? "",
         "companionTree": environment["SEAL_CANONICAL_PAIRED_COMPANION_TREE"] ?? "",
       ]
-      expectedRunId = environment["SEAL_CANONICAL_PAIRED_RUN_ID"] ?? ""
-      precondition(source["network"] == IOSVaultNetwork.selected.label)
-      precondition(Self.isDigest(expectedRunId))
+      let selectedRunId = environment["SEAL_CANONICAL_PAIRED_RUN_ID"] ?? ""
+      precondition(selectedSource["network"] == IOSVaultNetwork.selected.label)
+      precondition(Self.isDigest(selectedRunId))
       precondition(["vaultCommit", "vaultTree", "companionCommit", "companionTree"]
-        .allSatisfy { Self.isGit(source[$0]) })
+        .allSatisfy { Self.isGit(selectedSource[$0]) })
       let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
       let expected = documents.appendingPathComponent("seal-canonical-paired", isDirectory: true)
         .appendingPathComponent(namespace, isDirectory: true)
       precondition(environment["SEAL_CANONICAL_PAIRED_ROOT"] == expected.path,
                    "Canonical paired root is not this app's private container")
+      source = selectedSource
+      expectedRunId = selectedRunId
       root = expected
       Self.createPrivateDirectory(root.deletingLastPathComponent())
       Self.createPrivateDirectory(root)
