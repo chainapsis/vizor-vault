@@ -106,7 +106,9 @@ void main() {
     app.openRecoveryGuide();
     await app.closeRecoveryGuide();
     expect(app.stage, AppStage.shell);
-    expect(vault.inspections, 6);
+    // Scan-only request and address cancellation already cross their exact
+    // native cleanup barriers. They do not need another storage observation.
+    expect(vault.inspections, 1);
     expect(vault.authenticatedInspections, 1);
     expect(account.reveals, isEmpty);
     expect(phrase.launches, isEmpty);
@@ -307,7 +309,7 @@ void main() {
       expect(app.phraseMessage, contains('denied'));
       await app.closePhraseView();
       expect(app.stage, AppStage.shell);
-      expect(vault.inspections, 4);
+      expect(vault.inspections, 3);
       expect(vault.authenticatedInspections, 1);
     },
   );
@@ -399,12 +401,12 @@ void main() {
     app.onLifecycle(AppLifecycleState.resumed);
     await Future<void>.delayed(Duration.zero);
     expect(app.stage, AppStage.shell);
-    expect(vault.inspections, 2);
+    expect(vault.inspections, 1);
     app.onLifecycle(AppLifecycleState.hidden);
     app.onLifecycle(AppLifecycleState.paused);
     app.onLifecycle(AppLifecycleState.resumed);
     await Future<void>.delayed(Duration.zero);
-    expect(vault.inspections, 3);
+    expect(vault.inspections, 2);
     expect(app.stage, AppStage.shell);
     expect(app.hasLockedVault, isTrue);
     expect(vault.authenticatedInspections, 1);
@@ -470,6 +472,7 @@ void main() {
       expect(app.stage, AppStage.requestReview);
       expect(app.requests.hasOwner, isTrue);
       expect(vault.inspections, 1);
+      vault.onInventory = () => Future.error(const NativeFailure('vault_busy'));
       drained.complete();
       await closing;
       expect(app.stage, AppStage.shell);
@@ -480,7 +483,7 @@ void main() {
         request.acknowledgements.map((entry) => entry.displayId),
         everyElement(isNull),
       );
-      expect(vault.inspections, 2);
+      expect(vault.inspections, 1);
       expect(vault.authenticatedInspections, 1);
     },
   );

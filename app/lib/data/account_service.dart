@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 
 import 'native_service.dart';
-import 'custody_fault.dart';
+import 'native_outcome.dart';
 import 'privacy_events.dart';
 import 'qr_frame.dart';
 import 'signer_network.dart';
@@ -119,7 +119,7 @@ class PlatformAccountService implements AccountService {
     } on NativeFailure {
       rethrow;
     } on PlatformException catch (error) {
-      throw _stable(error.code);
+      throw NativeFailureInfo.fromPlatform(error, NativeOperation.account);
     } catch (_) {
       throw const NativeFailure('account_unavailable');
     }
@@ -142,26 +142,9 @@ class PlatformAccountService implements AccountService {
     } on NativeFailure {
       rethrow;
     } on PlatformException catch (error) {
-      throw _stable(error.code);
+      throw NativeFailureInfo.fromPlatform(error, NativeOperation.account);
     } catch (_) {
       throw const NativeFailure('account_cleanup');
     }
   }
-
-  static NativeFailure _stable(String code) =>
-      CustodyFault.fromCode(code) ??
-      NativeFailure(
-        const {
-              'vault_inactive',
-              'vault_busy',
-              'vault_expired',
-              'vault_denied',
-              'vault_cancelled',
-              'vault_unavailable',
-              'vault_storage',
-              'vault_native',
-            }.contains(code)
-            ? code
-            : 'account_unavailable',
-      );
 }

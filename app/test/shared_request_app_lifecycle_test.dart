@@ -1,13 +1,16 @@
 import 'dart:async';
 
-import 'package:flutter/widgets.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:seal/data/native_service.dart';
 import 'package:seal/data/shared_spend_service.dart';
 import 'package:seal/data/vault_service.dart';
 import 'package:seal/ui/app_controller.dart';
 import 'package:seal/ui/request_controller.dart';
 import 'package:seal/ui/seal_controller.dart';
 import 'package:seal/ui/shared_request_controller.dart';
+import 'package:seal/ui/shared_request_screen.dart';
+import 'package:seal/ui/product_shell.dart';
 
 import 'support/address_fakes.dart';
 import 'support/custody_fakes.dart';
@@ -168,31 +171,57 @@ void main() {
     );
   }
 
-  test(
-    'inactive review cleanup rejects a late review and returns Home after drain',
-    () async {
-      await rig.openAt(RequestPhase.verifying);
-      final id = rig.app.requests.operationId!;
+  test('inactive review cleanup rejects a late review and returns Home after drain', () async {
+    await rig.openAt(RequestPhase.verifying);
+    final id = rig.app.requests.operationId!;
+    final hiddenAcknowledgement = Completer<void>();
+    rig.request.onAcknowledge = (_, _) => hiddenAcknowledgement.future;
+    rig.app.onLifecycle(AppLifecycleState.inactive);
+    await _settle();
+    expect(rig.app.stage, AppStage.requestReview);
+    expect(rig.app.requests.phase, RequestPhase.closing);
+    rig.request.emitReview(id);
+    rig.app.onLifecycle(AppLifecycleState.resumed);
+    await _settle();
+    expect(rig.app.stage, AppStage.requestReview);
+    expect(rig.app.requests.review, isNull);
+    expect(rig.app.requests.canApprove, isFalse);
+    expect(rig.request.cancellations, [id]);
+    expect(rig.request.acknowledgements, [(id: id, displayId: null)]);
+    expect(rig.request.approvals, isEmpty);
+    hiddenAcknowledgement.complete();
+    await _settleUntil(
+      () => rig.app.stage == AppStage.shell && !rig.app.requests.hasOwner,
+    );
+    expect(rig.app.stage, AppStage.shell);
+    expect(rig.vault.inspections, 1);
+  });
+
+  testWidgets(
+    'request close stays on its route through cleanup then shows Home without inventory',
+    (tester) async {
+      await rig.openAt(RequestPhase.scanning);
       final hiddenAcknowledgement = Completer<void>();
       rig.request.onAcknowledge = (_, _) => hiddenAcknowledgement.future;
-      rig.app.onLifecycle(AppLifecycleState.inactive);
-      await _settle();
-      expect(rig.app.stage, AppStage.requestReview);
-      expect(rig.app.requests.phase, RequestPhase.closing);
-      rig.request.emitReview(id);
-      rig.app.onLifecycle(AppLifecycleState.resumed);
-      await _settle();
-      expect(rig.app.stage, AppStage.requestReview);
-      expect(rig.app.requests.review, isNull);
-      expect(rig.app.requests.canApprove, isFalse);
-      expect(rig.request.cancellations, [id]);
-      expect(rig.request.acknowledgements, [(id: id, displayId: null)]);
-      expect(rig.request.approvals, isEmpty);
-      hiddenAcknowledgement.complete();
-      await _settleUntil(
-        () => rig.app.stage == AppStage.shell && !rig.app.requests.hasOwner,
+      rig.vault.onInventory = () =>
+          Future.error(const NativeFailure('vault_busy'));
+      await tester.pumpWidget(
+        MaterialApp(home: ProductShell(controller: rig.app)),
       );
+
+      final closing = rig.app.closeRequestReview();
+      await tester.pump();
+      expect(rig.app.stage, AppStage.requestReview);
+      expect(find.byType(SharedRequestScreen), findsOneWidget);
+      expect(find.byType(StorageScreen), findsNothing);
+
+      hiddenAcknowledgement.complete();
+      await closing;
+      await tester.pumpAndSettle();
       expect(rig.app.stage, AppStage.shell);
+      expect(find.byType(HomeScreen), findsOneWidget);
+      expect(find.byType(StorageScreen), findsNothing);
+      expect(rig.vault.inspections, 1);
     },
   );
 
@@ -244,6 +273,7 @@ void main() {
     expect(rig.app.requests.operationId, id);
     expect(rig.request.starts, [id]);
     expect(rig.request.cancellations, isEmpty);
+    expect(rig.vault.inspections, 1);
   });
 
   test('another custody route terminally retires a concealed round', () async {
@@ -260,11 +290,21 @@ void main() {
 
     expect(rig.app.stage, AppStage.shell);
     expect(rig.app.requests.hasOwner, isTrue);
+    expect(
+      rig.vault.inspections,
+      1,
+      reason: 'protected read verification waits for the retained native owner',
+    );
     rig.app.openAccountReveal();
     await _settleUntil(() => rig.app.stage == AppStage.accountReveal);
 
     expect(rig.request.terminated, [id]);
     expect(rig.app.requests.hasOwner, isFalse);
+    expect(
+      rig.vault.inspections,
+      2,
+      reason: 'the exact retirement drains one coalesced protected-read observation',
+    );
   });
 
   test('Back hides a canonical response without retiring its owner', () async {

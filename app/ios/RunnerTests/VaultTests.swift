@@ -1178,6 +1178,66 @@ final class VaultTests: XCTestCase {
     let removal = try gate.reserveRemoval(); removal.close()
   }
 
+  func testInventoryCleanupFaultWinsBeforeDispatchWithoutInspectingStorage() throws {
+    let admission = IOSRustAdmission(), gate = IOSVaultStorageGate()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
+      admission: admission, storageGate: gate)
+    var inspections = 0
+    let bridge = NativeBridge(testVault: coordinator, admission: admission, testInventory: {
+      inspections += 1
+      return .empty
+    })
+    let messenger = NativeBridgeTestMessenger()
+    onMain { bridge.configure(messenger: messenger, presenter: { nil }); bridge.didBecomeActive() }
+
+    let owner = try gate.reserveOwner()
+    owner.block()
+    owner.close()
+    let reply = bridgeCall(messenger, "vaultInventory", nil) as? FlutterError
+
+    XCTAssertEqual(reply?.code, "vault_storage")
+    XCTAssertEqual(reply?.message, "Custody cleanup was not confirmed.")
+    XCTAssertNil(reply?.details)
+    XCTAssertEqual(inspections, 0)
+  }
+
+  func testInventoryCleanupFaultWinsAtDeliveryAfterObservationAdmission() throws {
+    let admission = IOSRustAdmission(), gate = IOSVaultStorageGate()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
+      admission: admission, storageGate: gate)
+    let entered = expectation(description: "inventory observation admitted")
+    let replied = expectation(description: "cleanup fault delivered")
+    let release = DispatchSemaphore(value: 0)
+    let bridge = NativeBridge(testVault: coordinator, admission: admission, testInventory: {
+      entered.fulfill()
+      XCTAssertEqual(release.wait(timeout: .now() + 8), .success)
+      return .empty
+    })
+    let messenger = NativeBridgeTestMessenger()
+    let faultSource = try gate.acquireObservation()
+    onMain {
+      bridge.configure(messenger: messenger, presenter: { nil })
+      bridge.didBecomeActive()
+      messenger.call("vaultInventory", arguments: nil) { value in
+        let error = value as? FlutterError
+        XCTAssertEqual(error?.code, "vault_storage")
+        XCTAssertEqual(error?.message, "Custody cleanup was not confirmed.")
+        XCTAssertNil(error?.details)
+        XCTAssertFalse(value is [String: Any], "Cleanup fault published an inventory map")
+        replied.fulfill()
+      }
+    }
+
+    wait(for: [entered], timeout: 8)
+    faultSource.block()
+    faultSource.close()
+    release.signal()
+    wait(for: [replied], timeout: 8)
+    XCTAssertTrue(coordinator.hasCleanupFault)
+  }
+
   func testRecoveryPreflightRetainsRootThroughRefusedPresentationReply() throws {
     let admission = IOSRustAdmission(), gate = IOSVaultStorageGate(), keychain = SyntheticVaultKeychain()
     let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(),

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -349,7 +350,7 @@ void main() {
   }
 
   testWidgets(
-    'locked Home opens address camera result and returns only after hidden ACK plus fresh inventory',
+    'locked Home waits for address hidden ACK without a storage recheck',
     (tester) async {
       final native = CustodyObservationNative();
       final signer = SealController(native);
@@ -405,6 +406,9 @@ void main() {
       expect(find.text('Injected camera'), findsNothing);
       expect(find.text(_externalTitle), findsOneWidget);
       final result = app.addresses.verification!;
+      final hidden = Completer<void>();
+      service.onAcknowledge = (_) => hidden.future;
+      vault.onInventory = () => Future.error(const NativeFailure('vault_busy'));
       await tester.scrollUntilVisible(
         find.text('Hide and return home'),
         250,
@@ -412,11 +416,18 @@ void main() {
       );
       await tester.pumpAndSettle();
       await tester.tap(find.text('Hide and return home'));
+      await tester.pump();
+      expect(app.stage, AppStage.addressCheck);
+      expect(find.byType(AddressScreen), findsOneWidget);
+      expect(find.byType(StorageScreen), findsNothing);
+      hidden.complete();
       await tester.pumpAndSettle();
       expect(app.stage, AppStage.shell);
+      expect(find.byType(HomeScreen), findsOneWidget);
+      expect(find.byType(StorageScreen), findsNothing);
       expect(result.isClosed, isTrue);
       expect(service.acknowledgements, hasLength(1));
-      expect(vault.inspections, 2);
+      expect(vault.inspections, 1);
       expect(native.calls, isEmpty);
     },
   );

@@ -47,6 +47,7 @@ void main() {
     await app.refreshInventory();
     app.openPhraseView();
   }
+
   NativeSupportDiagnostic diagnostic(String phase, String reason) =>
       NativeSupportDiagnostic.fromNative({
         'version': 1,
@@ -60,7 +61,13 @@ void main() {
       vault.state = VaultState.empty;
       vault.profile = null;
       await app.refreshInventory();
-      app.stage = AppStage.shell;
+      app.begin();
+      for (var i = 0; i < 4; i++) {
+        app.setPreparationItem(i, checked: true);
+      }
+      app.inspectProtection();
+      await app.runCapabilityProbe();
+      app.openLimitedShell();
       app.openPhraseView();
       expect(app.stage, AppStage.shell);
       vault.state = VaultState.locked;
@@ -131,36 +138,39 @@ void main() {
     expect(app.stage, AppStage.storageBlocked);
   });
 
-  test('primary cancellation diagnostic survives a downstream inventory failure', () async {
-    await open();
-    app.acknowledgePhrase(true);
-    phrase.onLaunch = () => Future.error(
-      NativeFailure(
-        'vault_cancelled',
-        diagnostic: diagnostic('protected-postcheck', 'viewing-internal'),
-      ),
-    );
-    vault.onInventory = () => Future.error(
-      NativeFailure(
-        'vault_inventory_unavailable',
-        diagnostic: diagnostic('inventory', 'viewing-absent'),
-      ),
-    );
+  test(
+    'primary cancellation diagnostic survives a downstream inventory failure',
+    () async {
+      await open();
+      app.acknowledgePhrase(true);
+      phrase.onLaunch = () => Future.error(
+        NativeFailure(
+          'vault_cancelled',
+          diagnostic: diagnostic('protected-postcheck', 'viewing-internal'),
+        ),
+      );
+      vault.onInventory = () => Future.error(
+        NativeFailure(
+          'vault_inventory_unavailable',
+          diagnostic: diagnostic('inventory', 'viewing-absent'),
+        ),
+      );
 
-    await app.launchPhraseView();
+      await app.launchPhraseView();
 
-    expect(app.phraseMessage, 'Phrase viewing cancelled.');
-    expect(phrase.cancellations, isEmpty);
-    expect(app.stage, AppStage.storageBlocked);
-    final problem = app.storageProblem;
-    expect(problem.title, 'Storage could not be checked');
-    expect(problem.primaryPhraseCode, 'vault_cancelled');
-    expect(problem.primaryPhraseDiagnostic?.phase, 'protected-postcheck');
-    expect(problem.primaryPhraseDiagnostic?.reason, 'viewing-internal');
-    expect(problem.inspectionCode, VaultInspectionCode.channelUnavailable);
-    expect(problem.inventoryDiagnostic?.phase, 'inventory');
-    expect(problem.inventoryDiagnostic?.reason, 'viewing-absent');
-  });
+      expect(app.phraseMessage, 'Phrase viewing cancelled.');
+      expect(phrase.cancellations, isEmpty);
+      expect(app.stage, AppStage.storageBlocked);
+      final problem = app.storageProblem;
+      expect(problem.title, 'Storage could not be checked');
+      expect(problem.primaryPhraseCode, 'vault_cancelled');
+      expect(problem.primaryPhraseDiagnostic?.phase, 'protected-postcheck');
+      expect(problem.primaryPhraseDiagnostic?.reason, 'viewing-internal');
+      expect(problem.inspectionCode, VaultInspectionCode.channelUnavailable);
+      expect(problem.inventoryDiagnostic?.phase, 'inventory');
+      expect(problem.inventoryDiagnostic?.reason, 'viewing-absent');
+    },
+  );
 
   test('verified inventory clears primary context before a later unrelated failure', () async {
     await open();
@@ -225,39 +235,41 @@ void main() {
     },
   );
 
-  test('same-route retry clears retained support failure while pending', () async {
-    await open();
-    app.acknowledgePhrase(true);
-    phrase.onLaunch = () => Future.error(
-      NativeFailure(
-        'vault_cancelled',
-        diagnostic: diagnostic('phrase-presentation', 'view-detached'),
-      ),
-    );
-    vault.onInventory = () => Future.error(
-      const NativeFailure('vault_inventory_unavailable'),
-    );
-    await app.launchPhraseView();
-    expect(app.storageProblem.primaryPhraseCode, 'vault_cancelled');
+  test(
+    'same-route retry clears retained support failure while pending',
+    () async {
+      await open();
+      app.acknowledgePhrase(true);
+      phrase.onLaunch = () => Future.error(
+        NativeFailure(
+          'vault_cancelled',
+          diagnostic: diagnostic('phrase-presentation', 'view-detached'),
+        ),
+      );
+      vault.onInventory = () =>
+          Future.error(const NativeFailure('vault_inventory_unavailable'));
+      await app.launchPhraseView();
+      expect(app.storageProblem.primaryPhraseCode, 'vault_cancelled');
 
-    app.inventory = VaultInventory.fromNative({
-      'version': 1,
-      'state': 'locked',
-      'profile': 'android-strongbox',
-      'recoveryEligible': true,
-    });
-    app.stage = AppStage.phraseView;
-    vault.onInventory = null;
-    final replacement = Completer<PhraseOutcome>();
-    phrase.onLaunch = () => replacement.future;
-    app.acknowledgePhrase(true);
-    final pending = app.launchPhraseView();
-    await Future<void>.delayed(Duration.zero);
-    expect(app.storageProblem.primaryPhraseCode, isNull);
-    expect(app.storageProblem.primaryPhraseDiagnostic, isNull);
-    replacement.complete(PhraseOutcome.closed);
-    await pending;
-  });
+      app.inventory = VaultInventory.fromNative({
+        'version': 1,
+        'state': 'locked',
+        'profile': 'android-strongbox',
+        'recoveryEligible': true,
+      });
+      app.openPhraseView();
+      vault.onInventory = null;
+      final replacement = Completer<PhraseOutcome>();
+      phrase.onLaunch = () => replacement.future;
+      app.acknowledgePhrase(true);
+      final pending = app.launchPhraseView();
+      await Future<void>.delayed(Duration.zero);
+      expect(app.storageProblem.primaryPhraseCode, isNull);
+      expect(app.storageProblem.primaryPhraseDiagnostic, isNull);
+      replacement.complete(PhraseOutcome.closed);
+      await pending;
+    },
+  );
 
   test(
     'closing waits for exact native cleanup and discards a late launch reply',

@@ -261,6 +261,22 @@ final class NativeBridge {
       recoveryAdmission.unavailable || phraseAdmission.unavailable || passphraseAdmission.unavailable || hasAccountReveal ||
       reviewScans.hasOwner || reviewScans.hasCleanupFault || sharedSpends.hasOwner || sharedSpends.hasCleanupFault || signingRounds.hasOwner || signingRounds.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault
   }
+  private enum VaultObservationAvailability {
+    case fault
+    case busy
+    case inactive
+    case ready(IOSLifecycleGate.Ticket)
+  }
+  private var vaultObservationAvailability: VaultObservationAvailability {
+    if vault.hasCleanupFault || recoveryAdmission.hasFault || phraseAdmission.hasFault ||
+       passphraseAdmission.hasFault || reviewScans.hasCleanupFault || sharedSpends.hasCleanupFault ||
+       signingRounds.hasCleanupFault || addressScans.hasCleanupFault {
+      return .fault
+    }
+    if custodyUnavailable { return .busy }
+    guard let ticket = lifecycleGate.ticketIfActive() else { return .inactive }
+    return .ready(ticket)
+  }
   private var channel: FlutterMethodChannel?
   private var recoveryPresentationSource: () -> UIViewController? = { nil }
 
@@ -1614,8 +1630,13 @@ final class NativeBridge {
       guard call.arguments == nil else {
         result(Self.flutterError(code: "invalid_argument", message: "Vault inventory takes no arguments.")); return
       }
-      guard !custodyUnavailable, let ticket = lifecycleGate.ticketIfActive() else {
+      let ticket: IOSLifecycleGate.Ticket
+      switch vaultObservationAvailability {
+      case .fault:
+        result(Self.flutterError(code: "vault_storage", message: "Custody cleanup was not confirmed.")); return
+      case .busy, .inactive:
         result(Self.flutterError(code: "vault_busy", message: "Vault inventory is unavailable now.")); return
+      case .ready(let current): ticket = current
       }
       let observation: IOSVaultStorageGate.Observation
       do { observation = try storageGate.acquireObservation() }
@@ -1627,8 +1648,13 @@ final class NativeBridge {
           ? self.inspectVaultObservation() : IOSVaultInventoryObservation(.unavailable)
         DispatchQueue.main.async {
           defer { observation.close() }
+          let availability = self.vaultObservationAvailability
+          if case .fault = availability {
+            result(Self.flutterError(code: "vault_storage", message: "Custody cleanup was not confirmed.")); return
+          }
           guard observation.isCurrent, self.lifecycleGate.isCurrent(ticket),
-                self.rustAdmission.isCurrent(ownerTicket), !self.custodyUnavailable else {
+                self.rustAdmission.isCurrent(ownerTicket),
+                case .ready = availability else {
             result(Self.flutterError(code: "vault_inactive", message: "Vault inventory was interrupted.")); return
           }
           let diagnostics = IOSPhraseDiagnosticTrace()

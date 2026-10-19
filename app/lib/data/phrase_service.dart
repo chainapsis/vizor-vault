@@ -1,8 +1,7 @@
 import 'package:flutter/services.dart';
 
 import 'native_service.dart';
-import 'native_support_diagnostic.dart';
-import 'custody_fault.dart';
+import 'native_outcome.dart';
 import 'privacy_events.dart';
 
 enum PhraseOutcome { closed, cancelled }
@@ -16,19 +15,6 @@ abstract interface class PhraseService {
 /// native custody handles never enter Flutter or the companion protocol.
 class PlatformPhraseService implements PhraseService {
   static const _channel = MethodChannel('com.chainapsis.seal/native');
-  static const terminalFailures = {
-    'invalid_argument',
-    'vault_inactive',
-    'vault_busy',
-    'vault_cancelled',
-    'vault_expired',
-    'vault_denied',
-    'vault_unavailable',
-    'vault_custody_missing',
-    'vault_custody_corrupt',
-    'vault_storage',
-    'vault_native',
-  };
 
   Map<String, Object> _arguments(String id) {
     if (!isPrivateOperationId(id)) {
@@ -67,14 +53,7 @@ class PlatformPhraseService implements PhraseService {
       // An unimplemented handler did not admit a native viewing operation.
       throw const NativeFailure('phrase_not_supported');
     } on PlatformException catch (error) {
-      final diagnostic = NativeSupportDiagnostic.tryParse(error.details);
-      throw CustodyFault.fromCode(error.code, diagnostic: diagnostic) ??
-          NativeFailure(
-            terminalFailures.contains(error.code)
-                ? error.code
-                : 'phrase_unavailable',
-            diagnostic: diagnostic,
-          );
+      throw NativeFailureInfo.fromPlatform(error, NativeOperation.phrase);
     } catch (_) {
       throw const NativeFailure('phrase_unavailable');
     }

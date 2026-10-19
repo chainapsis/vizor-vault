@@ -22,6 +22,24 @@ The user also requires platform-specific security and privacy optimization. Keys
 
 Use an explicit single-request state machine rather than allowing widgets or providers to own spending secrets. G2.1 uses a small Flutter controller with `ChangeNotifier`; the Rust core remains the authority for validation and the immutable request. No UI state-management choice grants permission to export a seed into Dart.
 
+App presentation uses source- and generation-checked events rather than public
+stage assignment. A single presentation lease follows opening, native ownership,
+closing and the exact native cleanup barrier; it never grants native custody
+authority. Native results distinguish completion, temporary non-admission,
+user cancellation and scoped failures with fixed support diagnostics. Unknown
+cleanup remains a blocking fault. A retained signing response settles only its
+presentation; its native session still requires exact termination before a
+different private action.
+
+Storage observation is reason-bound to cold entry, a protected-storage operation
+return, actual foreground return or an explicit retry. Only cold entry mounts a
+loading screen. Later checks preserve the current surface and last verified
+public snapshot while pending, and actual faults block. Keyless scan cancellation
+and closing an unused consent page schedule no observation. Busy or inactive
+observations wait for a real owner-settled or lifecycle event, without timer
+polling or replaying an admitted protected action. Authentication-only inactivity
+does not count as background return or authorize another secret access.
+
 ## Responsibility Boundaries
 
 | Vizor / test host | Offline signer |

@@ -1,6 +1,6 @@
 import 'package:flutter/services.dart';
 
-import 'custody_fault.dart';
+import 'native_outcome.dart';
 import 'native_service.dart';
 import 'privacy_events.dart';
 
@@ -19,18 +19,6 @@ abstract interface class PassphraseService {
 /// context kind. Text entry, normalization, custody and tokens stay native.
 final class PlatformPassphraseService implements PassphraseService {
   static const _channel = MethodChannel('com.chainapsis.seal/native');
-  static const terminalFailures = {
-    'invalid_argument',
-    'vault_inactive',
-    'vault_busy',
-    'vault_expired',
-    'vault_denied',
-    'vault_unavailable',
-    'vault_custody_missing',
-    'vault_custody_corrupt',
-    'vault_storage',
-    'vault_native',
-  };
 
   Map<String, Object> _arguments(String id) {
     if (!isPrivateOperationId(id)) {
@@ -69,12 +57,7 @@ final class PlatformPassphraseService implements PassphraseService {
     } on MissingPluginException {
       throw const NativeFailure('passphrase_not_supported');
     } on PlatformException catch (error) {
-      throw CustodyFault.fromCode(error.code) ??
-          NativeFailure(
-            terminalFailures.contains(error.code)
-                ? error.code
-                : 'passphrase_unavailable',
-          );
+      throw NativeFailureInfo.fromPlatform(error, NativeOperation.passphrase);
     } catch (_) {
       throw const NativeFailure('passphrase_unavailable');
     }

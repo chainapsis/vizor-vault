@@ -876,14 +876,8 @@ final class AppFlowUITests: XCTestCase {
   }
 
   private func prepareCanonicalSigningRoundWallet() {
-    tap("Create a wallet")
-    for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] {
-      tap(label)
-    }
-    tap("Check device protection")
-    tap("Inspect protection")
-    // The 23-abandon + art public vector is the seed used by the accepted
-    // signing-round corpus and by the Android isolated lane.
+    // Restore through the current welcome action. The 23-abandon + art public
+    // vector is shared by the signing-round corpus and Android isolated lane.
     restoreFixture()
   }
 

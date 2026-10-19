@@ -1,0 +1,53 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:seal/ui/app_state.dart';
+import 'package:seal/ui/private_operation.dart';
+
+void main() {
+  test('only cold construction can enter loading', () {
+    for (final source in AppStage.values) {
+      for (final event in AppEvent.values) {
+        final state = AppState(source);
+        final changed = state.dispatch(event, from: state.stamp);
+        if (changed) expect(state.stage, isNot(AppStage.loading));
+      }
+    }
+  });
+
+  test('late close and successful read cannot escape a newer fault', () {
+    final state = AppState(AppStage.requestReview);
+    final request = state.stamp;
+    expect(state.dispatch(AppEvent.storageFault, from: request), isTrue);
+    expect(state.dispatch(AppEvent.closeRequest, from: request), isFalse);
+    expect(state.dispatch(AppEvent.inventoryReady, from: request), isFalse);
+    expect(state.stage, AppStage.storageBlocked);
+  });
+
+  test('every navigation event rejects a different source or generation', () {
+    final state = AppState(AppStage.shell);
+    final home = state.stamp;
+    expect(state.dispatch(AppEvent.closeAddress, from: home), isFalse);
+    expect(state.dispatch(AppEvent.openAddress, from: home), isTrue);
+    expect(state.dispatch(AppEvent.openAccount, from: home), isFalse);
+    expect(state.dispatch(AppEvent.closeAddress, from: state.stamp), isTrue);
+    // Returning to the same source does not revive an old callback.
+    expect(state.dispatch(AppEvent.openAccount, from: home), isFalse);
+    expect(state.stage, AppStage.shell);
+  });
+
+  test(
+    'presentation settles a retained response without granting native release',
+    () {
+      final owner = PrivateOperationOwner();
+      final first = owner.open(PrivateOperationKind.request)!;
+      expect(owner.enterNative(first), isTrue);
+      expect(owner.open(PrivateOperationKind.account), isNull);
+      expect(owner.close(first), isTrue);
+      expect(owner.settle(first, PrivateCloseOutcome.retainedResponse), isTrue);
+      expect(owner.isIdle, isTrue);
+      final next = owner.open(PrivateOperationKind.request)!;
+      expect(next.generation, greaterThan(first.generation));
+      expect(owner.settle(first, PrivateCloseOutcome.released), isFalse);
+      expect(owner.owns(next), isTrue);
+    },
+  );
+}

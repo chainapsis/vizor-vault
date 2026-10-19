@@ -144,7 +144,6 @@ def verify_basic_authentication_events(raw):
     )
     expected_sources = [
         "deny", "allow", "allow",
-        "deny", "allow", "allow", "allow",
         "deny", "allow", "allow", "allow", "allow",
     ]
     if len(captures) != 1 or len(captures[0].encode()) > 4096 or reads != [str(len(expected_sources))]:
@@ -219,7 +218,7 @@ def verify_native_address_captures(captures):
     names = ["rotated_external", "rotated_external", "internal_change", "other_account"]
     cases = {item["name"]: item for item in json.loads((ROOT / "fixtures/native-vault/receive-addresses.json").read_text())["cases"]}
     if not isinstance(captures, list) or len(captures) != len(names):
-        raise RuntimeError("Expected denial and all three receive-address ownership app flows")
+        raise RuntimeError("Expected repeated external and all three receive-address ownership app flows")
     handles = set()
     for capture, name in zip(captures, names):
         if not isinstance(capture, dict) or set(capture) != {"handle", "name", "address", "stopped"} or \
@@ -457,8 +456,8 @@ def main():
         report["verified"] += ["Flutter bootstrap and preparation", "Flutter exact-profile launch channel", "native creation cancellation returned to Flutter", "native restoration completion returned to locked Flutter Home", "fresh post-recovery inventory", "explicit viewing-key warning and acknowledgement", "denied account reveal", "actual Android Flutter QR pixels decoded to the strict protected pairing-context CBOR", "hide releases native display before a second protected reveal",
                                "no request review, signing operation or signing response in the basic app lane"]
         report["verified"] += ["plain-address inputs generated as QR pixels and independently decoded by macOS Vision",
-                               "native address scan purpose and stop acknowledgement before fresh protected read",
-                               "actual Flutter address authentication denial then distinct external, internal-change and not-owned operations",
+                               "native address scan purpose and stop acknowledgement before keyless viewing-context verification",
+                               "actual Flutter repeated external, internal-change and not-owned operations with no authentication or protected read",
                                "full canonical address and fixed profile shown before hidden ACK and locked Home"]
         report["addressCaptures"] = str((output / "address-captures.json").relative_to(ROOT))
         report["phraseCaptures"] = str((output / "phrase-cases.json").relative_to(ROOT))

@@ -61,11 +61,19 @@ void main() {
     'only locked storage plus explicit acknowledgement can reveal',
     () async {
       vault.state = VaultState.empty;
+      vault.profile = null;
       await app.refreshInventory();
-      app.stage = AppStage.shell;
+      app.begin();
+      for (var i = 0; i < 4; i++) {
+        app.setPreparationItem(i, checked: true);
+      }
+      app.inspectProtection();
+      await app.runCapabilityProbe();
+      app.openLimitedShell();
       app.openAccountReveal();
       expect(app.stage, AppStage.shell);
       vault.state = VaultState.locked;
+      vault.profile = RecoveryProfile.androidStrongBox.wireId;
       await app.refreshInventory();
       app.openAccountReveal();
       await app.revealAccount();

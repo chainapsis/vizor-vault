@@ -477,15 +477,63 @@ class RecoveryInstrumentation : Instrumentation() {
             verifyProtectedScanTransfer(activity, expected)
             report.putBoolean("nativeReviewScanTransfer", true)
 
-            val request = targetContext.assets.open("native-vault/request.cbor").use { it.readBytes() }
-            val signingDeadline = android.os.SystemClock.elapsedRealtime() + 120_000
-            lateinit var review: JSONObject
+            stage = "unbound public fixture review admission rejection"
             mainNow {
-                val command = JSONObject().put("op", "open").put("account", hex(expected)).put("request", hex(request))
-                val packet = NativeBridge.call(command.toString().encodeToByteArray())
-                try { review = JSONObject(packet.toString(Charsets.UTF_8)) } finally { packet.fill(0) }
-                check(review.getBoolean("ok"))
+                val request = targetContext.assets.open("native-vault/request.cbor").use { it.readBytes() }
+                val command = JSONObject().put("op", "open").put("account", hex(expected))
+                    .put("request", hex(request)).toString().encodeToByteArray()
+                val opened = NativeBridge.call(command)
+                val unboundReview = try { JSONObject(opened.toString(Charsets.UTF_8)) }
+                    finally { request.fill(0); command.fill(0); opened.fill(0) }
+                check(unboundReview.getBoolean("ok"))
+                val unboundBinding = listOf("handle", "requestDigest", "reviewHash", "effectHash")
+                    .flatMap { decodeHex(unboundReview.getString(it)).toList() }.toByteArray()
+                val packet = try { NativeBridge.beginNativeOperation(unboundBinding) }
+                    finally { unboundBinding.fill(0) }
+                try {
+                    val status = packet.takeIf { it.size >= 4 }?.let { ByteBuffer.wrap(it).int }
+                    val productionRejection = runCatching { consumeNativeBeginPacket(packet.copyOf()) }.exceptionOrNull()
+                    report.putString("unboundReviewBeginDiagnostic", JSONObject()
+                        .put("stage", "beginNativeOperation").put("packetSize", packet.size)
+                        .put("nativeStatus", status).put("productionKnownRejection", productionRejection is VaultBeginRejection)
+                        .toString())
+                    check(packet.size == 36 && status == 15)
+                    check((4 until packet.size).all { packet[it] == 0.toByte() })
+                    check(productionRejection is VaultBeginRejection)
+                } finally { packet.fill(0) }
             }
+            stage = "native viewing-bound review admission"
+            val readsBeforeReview = E2EVaultKeys.protectedReads.get()
+            val authenticationBeforeReview = activity.testAuth.snapshot().toString()
+            var scanResult: Result<ByteArray?>? = null
+            mainNow { activity.nativeVault.beginReviewScan { scanResult = it } }
+            await { scanResult != null }
+            val borrowedScan = checkNotNull(scanResult!!.getOrThrow())
+            val scanHandle = borrowedScan.copyOf()
+            var transferResult: Result<Unit>? = null
+            mainNow { activity.nativeVault.transferReviewScan(scanHandle) { transferResult = it } }
+            await { transferResult != null && !activity.nativeVault.isBusy }
+            transferResult!!.getOrThrow()
+            check(borrowedScan.all { it == 0.toByte() })
+            val requestFrames = targetContext.assets.open("native-vault/request-frames.json").use {
+                JSONObject(it.readBytes().toString(Charsets.UTF_8)).getJSONArray("frames")
+            }
+            check(requestFrames.length() in 1..128)
+            lateinit var review: JSONObject
+            try {
+                for (index in 0 until requestFrames.length()) mainNow {
+                    val command = JSONObject().put("op", "scanframe").put("handle", hex(scanHandle))
+                        .put("fragment", requestFrames.getString(index)).toString().encodeToByteArray()
+                    val packet = NativeBridge.call(command)
+                    try { review = JSONObject(packet.toString(Charsets.UTF_8)) }
+                    finally { command.fill(0); packet.fill(0) }
+                    check(review.getBoolean("ok"))
+                }
+                check(review.has("review") && review.getString("handle") == hex(scanHandle))
+            } finally { scanHandle.fill(0) }
+            check(activity.testAuth.snapshot().toString() == authenticationBeforeReview)
+            check(E2EVaultKeys.protectedReads.get() == readsBeforeReview)
+            val signingDeadline = android.os.SystemClock.elapsedRealtime() + 120_000
             val binding = listOf("handle", "requestDigest", "reviewHash", "effectHash")
                 .flatMap { decodeHex(review.getString(it)).toList() }.toByteArray()
             var response: ByteArray? = null
@@ -3772,7 +3820,7 @@ class RecoveryInstrumentation : Instrumentation() {
             activity.pairingContextExport?.fill(0)
             activity.pairingContextExport = null
         }
-        clickFlutter("Done")
+        clickFlutter("Hide account QR")
         awaitSharedSpendHome()
         E2EVaultKeys.protectedReads.set(0)
         mainNow {
@@ -4148,7 +4196,7 @@ class RecoveryInstrumentation : Instrumentation() {
         val exported = activity.pairingContextExport
             ?: error("Missing authenticated pairing context")
         check(exported.contentEquals(expected))
-        clickFlutter("Done")
+        clickFlutter("Hide account QR")
         awaitSharedSpendHome()
         exported.fill(0)
         check(exported.all { it == 0.toByte() })
@@ -4181,7 +4229,7 @@ class RecoveryInstrumentation : Instrumentation() {
         val exported = activity.pairingContextExport
             ?: error("Missing authenticated corpus pairing context")
         check(exported.contentEquals(expected))
-        clickFlutter("Done")
+        clickFlutter("Hide account QR")
         awaitSharedSpendHome()
         exported.fill(0)
         check(exported.all { it == 0.toByte() })
@@ -4238,7 +4286,7 @@ class RecoveryInstrumentation : Instrumentation() {
         val exported = activity.pairingContextExport
             ?: error("Missing authenticated Immediate pairing context")
         check(exported.contentEquals(expected))
-        clickFlutter("Done")
+        clickFlutter("Hide account QR")
         awaitSharedSpendHome()
         exported.fill(0)
         check(exported.all { it == 0.toByte() })
@@ -5074,10 +5122,14 @@ class RecoveryInstrumentation : Instrumentation() {
 
     private fun verifyProtectedScanTransfer(activity: E2EMainActivity, account: ByteArray) {
         fun adopted(): ByteArray {
+            val reads = E2EVaultKeys.protectedReads.get()
+            val authentication = activity.testAuth.snapshot().toString()
             var result: Result<ByteArray?>? = null
             mainNow { activity.nativeVault.beginReviewScan { result = it } }
-            allow(activity)
             await { result != null }
+            check(activity.testAuth.dialog?.isShowing != true)
+            check(activity.testAuth.snapshot().toString() == authentication)
+            check(E2EVaultKeys.protectedReads.get() == reads)
             val borrowed = result!!.getOrThrow()!!
             check(borrowed.size == 32 && borrowed.any { it != 0.toByte() })
             val handle = borrowed.copyOf()
@@ -5113,6 +5165,8 @@ class RecoveryInstrumentation : Instrumentation() {
     private fun verifyUndeliveredScanStarts(activity: E2EMainActivity, report: Bundle) {
         for (review in listOf(true, false)) {
             stage = "undelivered ${if (review) "review" else "address"} scan start"
+            val reads = E2EVaultKeys.protectedReads.get()
+            val authentication = activity.testAuth.snapshot().toString()
             val callbacks = java.util.concurrent.atomic.AtomicInteger()
             var handle: ByteArray? = null
             val result = object : io.flutter.plugin.common.MethodChannel.Result {
@@ -5127,8 +5181,10 @@ class RecoveryInstrumentation : Instrumentation() {
                 if (review) activity.startReviewScan("67".repeat(32), result)
                 else activity.startAddressScan("68".repeat(32), result)
             }
-            if (review) allow(activity)
             await { callbacks.get() == 1 && !activity.nativeVault.isBusy && !AndroidVaultStorageGate.process.hasForeignOwner(null) }
+            check(activity.testAuth.dialog?.isShowing != true)
+            check(activity.testAuth.snapshot().toString() == authentication)
+            check(E2EVaultKeys.protectedReads.get() == reads)
             mainNow {
                 check(!activity.nativeVault.hasCleanupFault)
                 check(NativeBridge.cancelNativeHandle(handle!!) in setOf(2, 5))
@@ -5290,7 +5346,7 @@ class RecoveryInstrumentation : Instrumentation() {
             clickFlutter("Remove wallet from this phone")
             awaitFlutter("Keep access before removal")
             mainNow { check(descendants(activity.window.decorView).none { it is AndroidRetirementOverlay }) }
-            clickFlutter("Remove from this phone")
+            clickFlutter("Review removal on this phone")
             await { descendants(activity.window.decorView).any { it is AndroidRetirementOverlay } }
         }
         fun remove() {
@@ -5316,7 +5372,7 @@ class RecoveryInstrumentation : Instrumentation() {
         }
 
         restore()
-        openFlutterSettings(); revealFlutter("View recovery words")
+        openFlutterSettings(); clickFlutter("Security"); revealFlutter("View recovery words")
         stage = "Flutter healthy retirement cancellation"
         val original = paths.map { Files.readAllBytes(it) }
         openFinal(); click(activity, "Keep wallet")
@@ -5338,7 +5394,7 @@ class RecoveryInstrumentation : Instrumentation() {
 
         stage = "Flutter fresh restoration after exact removed receipt and empty proof"
         restore()
-        openFlutterSettings(); revealFlutter("View recovery words")
+        openFlutterSettings(); clickFlutter("Security"); revealFlutter("View recovery words")
         stage = "Flutter healthy-vault retirement and fresh empty proof"
         openFinal(); remove()
         check(protectedReadDelta == 0 && emptyInventories == 2)
@@ -5364,8 +5420,12 @@ class RecoveryInstrumentation : Instrumentation() {
         await { descendants(activity.window.decorView).any { it is AndroidRecoveryOverlay } }
         click(activity, "Cancel")
         revealFlutter("Vault setup cancelled.")
+        // Cancellation copy can precede the post-modal storage barrier. Wait
+        // for the public setup action to be admitted before navigating back.
+        await { flutterNode("Create wallet", action = true) != null }
         stage = "Flutter restoration launch"
         clickFlutter("Back")
+        awaitFlutter("Prepare this phone")
         clickFlutter("Back")
         awaitFlutter("Restore a wallet")
         clickFlutter("Restore a wallet")
@@ -5663,7 +5723,7 @@ class RecoveryInstrumentation : Instrumentation() {
         } finally {
             mainNow { activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
         }
-        clickFlutter("Done")
+        clickFlutter("Hide account QR")
         awaitLockedHome()
         // A second fresh protected reveal must succeed. A stale-id hide could
         // otherwise return absent while the first native display stays busy.
@@ -5672,7 +5732,7 @@ class RecoveryInstrumentation : Instrumentation() {
         clickFlutter("Show account QR")
         allow(activity)
         awaitFlutter("Scan with your wallet app")
-        clickFlutter("Done")
+        clickFlutter("Hide account QR")
         awaitLockedHome()
         report.putBoolean("flutterAccountFlow", true)
     }
@@ -5935,36 +5995,30 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         val names = listOf("rotated_external", "rotated_external", "internal_change", "other_account")
         for ((index, name) in names.withIndex()) {
+            val reads = E2EVaultKeys.protectedReads.get()
+            val authentication = activity.testAuth.snapshot().toString()
             scrollFlutterToTop()
             clickFlutter("Check receive address")
             awaitFlutter("Check a receiving address")
             clickFlutter("Scan address")
-            if (index == 0) {
-                stage = "Flutter receive-address denied authentication"
-                await { activity.testAuth.dialog?.isShowing == true }
-                mainNow { activity.testAuth.dialog!!.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).performClick() }
-                awaitFlutter("Authentication was cancelled. Start a new scan when you are ready.")
-                check(flutterNode("This address belongs to Account\u00a00") == null)
-                clickFlutter("Close address check")
-            } else {
-                stage = "Flutter receive-address ownership $name"
-                allow(activity)
-                val title = when (name) {
-                    "rotated_external" -> "This address belongs to Account\u00a00"
-                    "internal_change" -> "This is a change address"
-                    else -> "Not from this wallet"
-                }
-                awaitFlutter(title)
-                mainNow {
-                    val dark = activity.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
-                        android.content.res.Configuration.UI_MODE_NIGHT_YES
-                    check(androidx.core.view.WindowInsetsControllerCompat(activity.window, activity.window.decorView)
-                        .isAppearanceLightStatusBars == !dark)
-                }
-                val item = (0 until cases.length()).map { cases.getJSONObject(it) }.single { it.getString("name") == name }
-                revealFlutter(item.getString("address"))
-                for (fact in listOf("Wallet account", "Account\u00a00", "Wallet network", "Zcash testnet", "Shielded pool", "Orchard")) revealFlutter(fact)
-                if (index != 1) check(flutterNode("This address belongs to Account\u00a00") == null)
+            stage = "Flutter keyless receive-address ownership $name"
+            val title = when (name) {
+                "rotated_external" -> "This address belongs to Account\u00a00"
+                "internal_change" -> "This is a change address"
+                else -> "Not from this wallet"
+            }
+            awaitFlutter(title)
+            mainNow {
+                val dark = activity.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
+                    android.content.res.Configuration.UI_MODE_NIGHT_YES
+                check(androidx.core.view.WindowInsetsControllerCompat(activity.window, activity.window.decorView)
+                    .isAppearanceLightStatusBars == !dark)
+            }
+            val item = (0 until cases.length()).map { cases.getJSONObject(it) }.single { it.getString("name") == name }
+            revealFlutter(item.getString("address"))
+            for (fact in listOf("Wallet account", "Account\u00a00", "Wallet network", "Zcash testnet", "Shielded pool", "Orchard")) revealFlutter(fact)
+            if (name != "rotated_external") check(flutterNode("This address belongs to Account\u00a00") == null)
+            if (index > 0) {
                 mainNow { activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
                 try {
                     // Wait for the excluded test window's public-fixture
@@ -5995,9 +6049,14 @@ class RecoveryInstrumentation : Instrumentation() {
                         }) }
                     } finally { screen.recycle() }
                 } finally { mainNow { activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) } }
-                clickFlutter("Hide and return home")
             }
+            check(activity.testAuth.dialog?.isShowing != true)
+            check(activity.testAuth.snapshot().toString() == authentication)
+            check(E2EVaultKeys.protectedReads.get() == reads)
+            clickFlutter("Hide and return home")
             awaitLockedHome()
+            check(activity.testAuth.snapshot().toString() == authentication)
+            check(E2EVaultKeys.protectedReads.get() == reads)
             check(flutterNode("Checked address") == null)
             mainNow { check(!activity.nativeVault.isBusy && !activity.nativeVault.hasCleanupFault) }
         }
@@ -6110,6 +6169,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private fun verifyPhraseNavigation(activity: E2EMainActivity, report: Bundle) {
         stage = "Flutter phrase warning and denied authentication"
         openFlutterSettings()
+        clickFlutter("Security")
         revealFlutter("View recovery words")
         clickFlutter("View recovery words")
         awaitFlutter("View in private")

@@ -61,7 +61,11 @@ void main() {
 
   Future<void> prepareSetup() async {
     await app.refreshInventory();
-    app.stage = AppStage.protection;
+    app.begin();
+    for (var i = 0; i < 4; i++) {
+      app.setPreparationItem(i, checked: true);
+    }
+    app.inspectProtection();
     await app.runCapabilityProbe();
     expect(app.selectedProfile, RecoveryProfile.androidStrongBox);
     expect(app.canAttemptRecovery, isTrue);

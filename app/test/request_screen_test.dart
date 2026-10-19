@@ -110,6 +110,11 @@ void main() {
               'id': id,
               'status': 'revoked',
             },
+            'concealSharedSpendResponse' => {
+              'version': 1,
+              'id': id,
+              'status': 'hidden',
+            },
             'acknowledgeSharedSpendHidden' => {
               'version': 1,
               'id': id,
@@ -191,7 +196,7 @@ void main() {
           find.byKey(const ValueKey('request-camera'), skipOffstage: false),
           findsNothing,
         );
-        expect(service.scanAcknowledgements, [firstId]);
+        expect(service.roundScanAcknowledgements, [firstId]);
         service.emitReview(firstId);
         await _pumpSharedRoute(tester);
 
@@ -220,8 +225,9 @@ void main() {
           find.text(SharedRequestController.unconfirmedResponseMessage),
           findsOneWidget,
         );
-        expect(service.cancellations, [firstId]);
-        expect(service.acknowledgements, [
+        expect(service.cancellations, isEmpty);
+        expect(service.acknowledgements, isEmpty);
+        expect(service.concealedResponses, [
           (id: firstId, displayId: sharedSpendFixtureDisplayId),
         ]);
         expect(

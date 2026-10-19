@@ -75,7 +75,8 @@ class VaultProblem {
     VaultProblemKind.authenticationRequired =>
       'Use your phone’s screen lock to open your vault.',
     VaultProblemKind.unavailable
-        when inspectionCode == VaultInspectionCode.channelStorage =>
+        when inspectionCode == VaultInspectionCode.channelStorage ||
+            entryInspectionCode == 'vault_storage' =>
       'Close this app completely, then reopen it to check storage again. This check does not access recovery words or sign a transaction.',
     VaultProblemKind.unavailable => 'Return to this app and inspect storage again. This check does not access recovery words or sign a transaction.',
     VaultProblemKind.missing => 'The protected vault needed by this app could not be found. Keep your recovery backup. Do not overwrite storage or reinstall the app to repair it.',

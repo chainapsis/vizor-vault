@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 
+import 'private_operation.dart';
+
 import '../data/address_service.dart';
 import '../data/camera_service.dart';
 import '../data/native_service.dart';
@@ -80,6 +82,8 @@ class AddressController extends ChangeNotifier {
   AddressPhase phase = AddressPhase.idle;
   AddressVerification? verification;
   String? message;
+  PrivateCloseOutcome? _settledOutcome;
+  PrivateCloseOutcome? get settledOutcome => _settledOutcome;
   bool get hasOwner => _operation != null;
   bool get hasCleanupFault => _cleanupFault;
   CustodyFault? get custodyFault => _custodyFault;
@@ -116,6 +120,7 @@ class AddressController extends ChangeNotifier {
 
   Future<void> start() async {
     if (!canStart) return;
+    _settledOutcome = null;
     final generation = ++_generation;
     phase = AddressPhase.permission;
     message = null;
@@ -301,6 +306,9 @@ class AddressController extends ChangeNotifier {
     current?.pending = null;
     this.message = message;
     if (current == null) {
+      _settledOutcome = _cleanupFault || _custodyFault != null
+          ? PrivateCloseOutcome.failed
+          : PrivateCloseOutcome.released;
       phase = _cleanupFault || _custodyFault != null
           ? AddressPhase.blocked
           : AddressPhase.idle;
@@ -314,6 +322,14 @@ class AddressController extends ChangeNotifier {
     _notify();
     unawaited(Future<void>.microtask(() => _cleanup(current, done)));
     return done.future;
+  }
+
+  Future<PrivateCloseOutcome> closePresentation() async {
+    await close();
+    final outcome = _settledOutcome;
+    if (outcome != null) return outcome;
+    _cleanupFault = true;
+    return PrivateCloseOutcome.failed;
   }
 
   Future<void> _cleanup(_AddressOperation current, Completer<void> done) async {
@@ -330,6 +346,9 @@ class AddressController extends ChangeNotifier {
         ? AddressPhase.blocked
         : AddressPhase.idle;
     if (_cleanupFault) message = cleanupMessage;
+    _settledOutcome = _cleanupFault || _custodyFault != null
+        ? PrivateCloseOutcome.failed
+        : PrivateCloseOutcome.released;
     _notify();
     done.complete();
   }

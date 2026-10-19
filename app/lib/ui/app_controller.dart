@@ -7,6 +7,7 @@ import '../data/account_display_name.dart';
 import '../data/address_service.dart';
 import '../data/camera_service.dart';
 import '../data/native_service.dart';
+import '../data/native_outcome.dart';
 import '../data/native_support_diagnostic.dart';
 import '../data/privacy_events.dart';
 import '../data/phrase_service.dart';
@@ -18,30 +19,20 @@ import '../data/setup_metadata_service.dart';
 import '../data/vault_service.dart';
 import '../data/custody_fault.dart';
 import 'vault_problem.dart';
+import 'app_state.dart';
+import 'private_operation.dart';
+
+export 'app_state.dart' show AppStage;
 import 'request_controller.dart' show RequestPhase;
 import 'seal_controller.dart';
 import 'shared_request_controller.dart';
 import 'address_controller.dart';
 
-enum AppStage {
-  loading,
-  storageBlocked,
-  welcome,
-  checklist,
-  protection,
-  shell,
-  syntheticReview,
-  accountReveal,
-  requestReview,
-  addressCheck,
-  phraseView,
-  recoveryGuide,
-  retirement,
-}
-
 class _PrivateRead {
-  _PrivateRead(this.id);
+  _PrivateRead(this.id, this.lease);
   final String id;
+  final PrivateOperationLease lease;
+  ProtectedReadReturn readReturn = ProtectedReadReturn.notAttempted;
   Future<void>? cleanup;
   int? cleanupEpoch;
   int? cleanupRoute;
@@ -69,21 +60,8 @@ final class _EntryInspectionFailure {
   }
 
   static String _supportCode(String code) =>
-      const {
-        'vault_busy',
-        'vault_inactive',
-        'vault_storage',
-        'vault_cancelled',
-        'vault_denied',
-        'vault_expired',
-        'vault_authentication_required',
-        'vault_network_mismatch',
-        'vault_custody_missing',
-        'vault_custody_corrupt',
-        'vault_inventory_unavailable',
-        'invalid_vault_inventory',
-        'invalid_argument',
-      }.contains(code)
+      NativeFailureInfo(NativeFailure(code)).terminal ||
+          code == 'vault_inventory_unavailable'
       ? code
       : 'vault_inventory_unavailable';
 
@@ -101,6 +79,17 @@ class _RetirementAttempt {
 }
 
 enum AppSection { home, security, settings }
+
+enum _InventoryReadOutcome { completed, deferred, stale }
+
+enum _InventoryReason {
+  coldEntry,
+  protectedReadReturn,
+  foreground,
+  manualRetry,
+}
+
+typedef _InventoryRequest = ({_InventoryReason reason, bool authenticate});
 
 final class _UnavailableAccountDisplayNameStore
     implements AccountDisplayNameStore {
@@ -193,7 +182,13 @@ class AppController extends ChangeNotifier {
          camera: addressCameraService,
          waitForHiddenFrame: waitForHiddenFrame ?? Future<void>.value,
        ),
-       stage = initialStage {
+       _state = AppState(initialStage) {
+    if (initialStage == AppStage.loading) {
+      _pendingInventory = (
+        reason: _InventoryReason.coldEntry,
+        authenticate: false,
+      );
+    }
     accountNames = AccountDisplayNameController(
       _ObservedAccountDisplayNameStore(
         accountDisplayNameStore ?? const _UnavailableAccountDisplayNameStore(),
@@ -223,7 +218,8 @@ class AppController extends ChangeNotifier {
   final PhraseService _phrase;
   final PassphraseService _passphrase;
   WalletContextKind _walletContext = WalletContextKind.unavailable;
-  bool passphraseBusy = false;
+  bool get passphraseBusy =>
+      _privateOwner.isKind(PrivateOperationKind.passphrase);
   String? passphraseMessage;
   WalletContextKind? _passphraseMessageContext;
   String? _passphraseId;
@@ -249,7 +245,25 @@ class AppController extends ChangeNotifier {
   int? _entryCredentialUsedEpoch;
   bool _entryCredentialCompleted = false;
   Timer? _entryCredentialTimer;
-  AppStage stage;
+  final AppState _state;
+  AppStage get stage => _state.stage;
+  bool _dispatch(AppEvent event, {AppRouteStamp? from}) =>
+      _state.dispatch(event, from: from ?? _state.stamp);
+  final _privateOwner = PrivateOperationOwner();
+
+  PrivateOperationLease? _beginOperation(PrivateOperationKind kind) {
+    final lease = _privateOwner.open(kind);
+    if (lease != null) _privateOwner.enterNative(lease);
+    return lease;
+  }
+
+  void _settleOperation(
+    PrivateOperationLease? lease,
+    PrivateCloseOutcome outcome,
+  ) {
+    if (lease != null) _privateOwner.settle(lease, outcome);
+  }
+
   AppSection section = AppSection.home;
   VaultInventory? inventory;
   VaultInspectionCode? _inventoryFailure;
@@ -353,20 +367,29 @@ class AppController extends ChangeNotifier {
   RecoveryProfile? selectedProfile;
   String? recoveryMessage;
   bool inventoryBusy = false;
-  bool recoveryBusy = false;
-  bool phraseBusy = false;
+  _InventoryRequest? _pendingInventory;
+  bool get recoveryBusy => _privateOwner.isKind(PrivateOperationKind.recovery);
+  bool get phraseBusy =>
+      _privateOwner.isKind(PrivateOperationKind.phrase) &&
+      _privateOwner.current!.phase != PrivateOperationPhase.opening;
   bool phraseAcknowledged = false;
   String? phraseMessage;
   NativeFailure? _phraseAttemptFailure;
-  bool retirementBusy = false;
+  bool get retirementBusy =>
+      _privateOwner.isKind(PrivateOperationKind.retirement) &&
+      _privateOwner.current!.phase != PrivateOperationPhase.opening;
   String? retirementMessage;
   _RetirementAttempt? _retirementAttempt;
   AppStage _retirementOrigin = AppStage.shell;
   AppStage _phraseOrigin = AppStage.shell;
   String? _phraseId;
   int _phraseEpoch = 0;
-  bool _phraseClosing = false;
-  bool accountBusy = false;
+  bool get _phraseClosing =>
+      _privateOwner.isKind(PrivateOperationKind.phrase) &&
+      _privateOwner.current!.phase == PrivateOperationPhase.closing;
+  bool get accountBusy =>
+      _privateOwner.isKind(PrivateOperationKind.account) &&
+      (_accountClosing || accountDisplay == null);
   bool accountAcknowledged = false;
   AccountDisplay? accountDisplay;
   AccountDisplay? _pendingAccountDisplay;
@@ -374,7 +397,9 @@ class AppController extends ChangeNotifier {
   String? _accountId;
   int _accountEpoch = 0;
   Timer? _accountTimeout;
-  bool _accountClosing = false;
+  bool get _accountClosing =>
+      _privateOwner.isKind(PrivateOperationKind.account) &&
+      _privateOwner.current!.phase == PrivateOperationPhase.closing;
   final Set<int> _checkedPreparationItems = <int>{};
   int? preparationErrorIndex;
   var _navigationEpoch = 0;
@@ -389,13 +414,14 @@ class AppController extends ChangeNotifier {
   bool connectionIntroductionPending = false;
   var _disposed = false;
   var _active = true;
+  bool _backgrounded = false;
+  int _seenSigningReadSerial = 0;
   Completer<void>? _resume;
   RecoveryProfile? _expectedCreatedProfile;
   int _setupCompletionSerial = 0;
   String? _establishedProfile;
   bool _establishedInventoryFault = false;
   bool _setupCleanupFault = false;
-  bool _returnToPreviewAfterInventory = false;
   CustodyFault? _ownCustodyFault;
   _PrivateRead? _accountRead, _phraseRead;
   Future<void>? _accountCleanup, _phraseCleanup;
@@ -447,18 +473,12 @@ class AppController extends ChangeNotifier {
   int get setupCompletionSerial => _setupCompletionSerial;
   bool get _privateWork =>
       _inventoryAuthenticating ||
-      recoveryBusy ||
-      phraseBusy ||
-      passphraseBusy ||
-      accountBusy ||
+      !_privateOwner.isIdle ||
       _retirementAttempt != null ||
-      _phraseId != null ||
-      _accountId != null ||
-      _accountClosing ||
-      _phraseClosing ||
       (requests.hasOwner && !requests.canStart) ||
       addresses.hasOwner ||
       signer.busy;
+
   bool get canOpenRecoveryGuide =>
       !_disposed &&
       _active &&
@@ -565,12 +585,12 @@ class AppController extends ChangeNotifier {
 
   static String? _phraseSupportCode(String? code) {
     if (code == null) return null;
-    return {
-          ...PlatformPhraseService.terminalFailures,
-          'phrase_not_supported',
-          'invalid_phrase_result',
-          'invalid_phrase_id',
-        }.contains(code)
+    return NativeFailureInfo(NativeFailure(code)).terminal ||
+            const {
+              'phrase_not_supported',
+              'invalid_phrase_result',
+              'invalid_phrase_id',
+            }.contains(code)
         ? code
         : 'phrase_unavailable';
   }
@@ -600,7 +620,7 @@ class AppController extends ChangeNotifier {
       inventoryBusy = false;
       phraseAcknowledged = false;
       accountAcknowledged = false;
-      stage = AppStage.storageBlocked;
+      _dispatch(AppEvent.storageFault);
     }
   }
 
@@ -754,13 +774,22 @@ class AppController extends ChangeNotifier {
           stage != AppStage.accountReveal &&
           stage != AppStage.recoveryGuide &&
           stage != AppStage.retirement) {
-        unawaited(_refreshSessionInventory());
+        if (_backgrounded) {
+          _backgrounded = false;
+          unawaited(_refreshSessionInventory());
+        } else {
+          unawaited(_drainInventory());
+        }
       }
     }
     notifyListeners();
   }
 
-  Future<void> refreshInventory() => _refreshInventory(authenticate: false);
+  Future<void> refreshInventory() => _requestInventory(
+    stage == AppStage.loading
+        ? _InventoryReason.coldEntry
+        : _InventoryReason.manualRetry,
+  );
 
   Future<void> refreshAccountName() async {
     if (_disposed || !_active || stage != AppStage.shell || !hasLockedVault) {
@@ -772,19 +801,30 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> _refreshSessionInventory() =>
-      _refreshInventory(authenticate: false);
+      _requestInventory(_InventoryReason.foreground);
 
-  Future<void> inspectStorage() => _refreshInventory(authenticate: true);
+  Future<void> inspectStorage() =>
+      _requestInventory(_InventoryReason.manualRetry, authenticate: true);
 
-  Future<void> _refreshInventory({required bool authenticate}) async {
-    if (_disposed ||
+  Future<void> _requestInventory(
+    _InventoryReason reason, {
+    bool authenticate = false,
+  }) async {
+    final pending = _pendingInventory;
+    _pendingInventory = (
+      reason: reason,
+      authenticate: authenticate || (pending?.authenticate ?? false),
+    );
+    await _drainInventory();
+  }
+
+  Future<void> _drainInventory() async {
+    if (_pendingInventory == null ||
+        _disposed ||
         !_active ||
         inventoryBusy ||
         _inventoryAuthenticating ||
-        recoveryBusy ||
-        phraseBusy ||
-        passphraseBusy ||
-        accountBusy ||
+        !_privateOwner.isIdle ||
         _retirementAttempt != null ||
         stage == AppStage.retirement ||
         stage == AppStage.requestReview ||
@@ -796,11 +836,21 @@ class AppController extends ChangeNotifier {
         addresses.hasCleanupFault) {
       return;
     }
-    await _readInventory(authenticate: authenticate);
+    final request = _pendingInventory!;
+    _pendingInventory = null;
+    final outcome = await _readInventory(authenticate: request.authenticate);
+    if (outcome == _InventoryReadOutcome.deferred) {
+      _pendingInventory ??= (reason: request.reason, authenticate: false);
+    } else if (_pendingInventory != null) {
+      // Another real trigger arrived while this observation was in flight.
+      await _drainInventory();
+    }
   }
 
-  Future<bool> _readInventory({bool authenticate = false}) async {
-    _invalidateAccountName();
+  Future<_InventoryReadOutcome> _readInventory({
+    bool authenticate = false,
+  }) async {
+    final route = _state.stamp;
     final epoch = ++_inventoryEpoch;
     final routeOnLoad =
         stage == AppStage.loading || stage == AppStage.storageBlocked;
@@ -873,9 +923,25 @@ class AppController extends ChangeNotifier {
       if (entryRequested && !_disposed && _active && !inventoryBusy) {
         unawaited(refreshInventory());
       }
-      return false;
+      return _InventoryReadOutcome.stale;
     }
     inventoryBusy = false;
+    if (caughtFailure != null && NativeFailureInfo(caughtFailure).deferred) {
+      if (entryRequested && route.stage == AppStage.loading) {
+        _pendingInventory = (
+          reason: _InventoryReason.coldEntry,
+          authenticate: true,
+        );
+      }
+      // Observation or proven non-admission only; never replay a protected
+      // action here. A real foreground/owner-settled event drains this request.
+      notifyListeners();
+      return _InventoryReadOutcome.deferred;
+    }
+    if (route != _state.stamp) {
+      notifyListeners();
+      return _InventoryReadOutcome.stale;
+    }
     inventory = observed;
     final protectedFailure = caughtFailure is CustodyFault;
     if (caughtFailure case final CustodyFault fault) {
@@ -920,7 +986,7 @@ class AppController extends ChangeNotifier {
       _inventoryRequiresAuthentication = false;
     }
     if (_setupCleanupFault || custodyFault != null) {
-      stage = AppStage.storageBlocked;
+      _dispatch(AppEvent.storageFault);
     } else if (_expectedCreatedProfile != null) {
       if (observed?.state == VaultState.locked &&
           observed?.profile == _expectedCreatedProfile!.wireId) {
@@ -928,17 +994,17 @@ class AppController extends ChangeNotifier {
         ++_setupCompletionSerial;
         connectionIntroductionPending = true;
         section = AppSection.home;
-        stage = AppStage.shell;
+        _dispatch(AppEvent.inventoryReady);
         recoveryMessage = _setupCompletedMessage;
       } else {
-        stage = AppStage.storageBlocked;
+        _dispatch(AppEvent.storageFault);
         recoveryMessage = _inventoryRequiresAuthentication ? null : 'Vault setup could not be verified. Keep your recovery backup. Inspect storage again before continuing.';
       }
     } else if (_establishedProfile != null &&
         (observed?.state != VaultState.locked ||
             observed?.profile != _establishedProfile)) {
       _establishedInventoryFault = true;
-      stage = AppStage.storageBlocked;
+      _dispatch(AppEvent.storageFault);
       recoveryMessage = switch (observed?.state) {
         VaultState.empty => 'This app previously observed a protected vault. Its storage is now absent. Keep your recovery backup before taking any recovery steps.',
         VaultState.locked => 'The vault protection profile has changed. Keep your recovery backup and inspect this device before continuing.',
@@ -946,19 +1012,19 @@ class AppController extends ChangeNotifier {
       };
     } else if (observed == null ||
         !const {VaultState.empty, VaultState.locked}.contains(observed.state)) {
-      stage = AppStage.storageBlocked;
+      _dispatch(AppEvent.storageFault);
     } else if (routeOnLoad) {
-      stage =
-          observed.state == VaultState.locked || _returnToPreviewAfterInventory
-          ? AppStage.shell
-          : AppStage.welcome;
-      _returnToPreviewAfterInventory = false;
+      _dispatch(
+        observed.state == VaultState.locked
+            ? AppEvent.inventoryReady
+            : AppEvent.inventoryEmpty,
+      );
     } else if (observed.state == VaultState.locked &&
         stage != AppStage.syntheticReview &&
         stage != AppStage.requestReview &&
         stage != AppStage.accountReveal &&
         stage != AppStage.phraseView) {
-      stage = AppStage.shell;
+      _dispatch(AppEvent.inventoryReady);
     }
     if (!_setupCleanupFault &&
         custodyFault == null &&
@@ -982,7 +1048,7 @@ class AppController extends ChangeNotifier {
       await _loadPresentationForVerifiedVault();
     }
     notifyListeners();
-    return true;
+    return _InventoryReadOutcome.completed;
   }
 
   Future<void> _loadPresentationForVerifiedVault() async {
@@ -1059,11 +1125,14 @@ class AppController extends ChangeNotifier {
       await requests.close(terminal: true);
       if (!canManagePassphraseWallet || close != hasPassphraseWallet) return;
     }
+    final lease = _beginOperation(PrivateOperationKind.passphrase);
+    if (lease == null) return;
     final epoch = ++_passphraseEpoch;
     ++_walletContextEpoch;
     final id = newPrivateOperationId();
     _passphraseId = id;
-    passphraseBusy = true;
+    var readReturn = ProtectedReadReturn.notAttempted;
+
     _walletContext = WalletContextKind.unavailable;
     passphraseMessage = null;
     _passphraseMessageContext = null;
@@ -1076,7 +1145,12 @@ class AppController extends ChangeNotifier {
       if (close) {
         await _passphrase.close(id);
       } else {
-        opened = await _passphrase.launch(id) == PassphraseOutcome.opened;
+        final result = await NativeOutcome.capture(
+          () => _passphrase.launch(id),
+          operation: NativeOperation.passphrase,
+        );
+        readReturn = result.protectedReadReturn;
+        opened = result.valueOrThrow == PassphraseOutcome.opened;
       }
       if (_disposed || epoch != _passphraseEpoch) return;
       final contextEpoch = ++_walletContextEpoch;
@@ -1104,7 +1178,7 @@ class AppController extends ChangeNotifier {
       if (_disposed || epoch != _passphraseEpoch) return;
       if (failure is CustodyFault) _ownCustodyFault ??= failure;
       if (failure.code == 'vault_storage') _setupCleanupFault = true;
-      if (!PlatformPassphraseService.terminalFailures.contains(failure.code) &&
+      if (!NativeFailureInfo(failure).terminalFor(NativeOperation.passphrase) &&
           failure.code != 'passphrase_not_supported') {
         _setupCleanupFault = true;
         if (close) {
@@ -1148,9 +1222,11 @@ class AppController extends ChangeNotifier {
           await _resume!.future;
         }
         if (!_disposed && epoch == _passphraseEpoch) {
-          passphraseBusy = false;
+          _settleOperation(lease, PrivateCloseOutcome.released);
           _blockAfterCleanup();
-          if (stage == AppStage.shell) await _refreshSessionInventory();
+          if (stage == AppStage.shell && readReturn.requiresObservation) {
+            await _requestInventory(_InventoryReason.protectedReadReturn);
+          }
           if (!_disposed) notifyListeners();
         }
       }
@@ -1184,11 +1260,13 @@ class AppController extends ChangeNotifier {
       _restoreEntryIntent = null;
       _restoreEntryRoute = false;
     }
+    final lease = _beginOperation(PrivateOperationKind.recovery);
+    if (lease == null) return;
     _newPrivateRoute();
     final attemptEpoch = _navigationEpoch;
     final returnsToWelcomeOnCancel = guardedRestoreEpoch != null;
     _invalidateAccountName();
-    recoveryBusy = true;
+
     recoveryMessage = null;
     notifyListeners();
     RecoveryOutcome? outcome;
@@ -1220,12 +1298,22 @@ class AppController extends ChangeNotifier {
         recoveryMessage = 'Vault setup did not complete. Inspect storage before trying again.';
       }
     } finally {
-      while (!_disposed) {
+      while (!_disposed && !_active) {
+        _resume ??= Completer<void>();
+        await _resume!.future;
+      }
+      _settleOperation(lease, PrivateCloseOutcome.released);
+      if (!_disposed) {
+        await _requestInventory(_InventoryReason.protectedReadReturn);
         if (!_active) {
+          final waiting = _beginOperation(PrivateOperationKind.recovery);
           _resume ??= Completer<void>();
           await _resume!.future;
+          _settleOperation(waiting, PrivateCloseOutcome.released);
+          if (!_disposed) {
+            await _requestInventory(_InventoryReason.protectedReadReturn);
+          }
         }
-        if (_disposed || await _readInventory()) break;
       }
       if (!_disposed) {
         if (returnsToWelcomeOnCancel &&
@@ -1237,12 +1325,12 @@ class AppController extends ChangeNotifier {
               inventory?.state == VaultState.empty) {
             selectedProfile = null;
             recoveryMessage = null;
-            stage = AppStage.welcome;
+            _dispatch(AppEvent.setupCancelled);
           } else {
-            stage = AppStage.storageBlocked;
+            _dispatch(AppEvent.storageFault);
           }
         }
-        recoveryBusy = false;
+
         notifyListeners();
       }
     }
@@ -1259,7 +1347,7 @@ class AppController extends ChangeNotifier {
     phraseAcknowledged = false;
     phraseMessage = null;
     _phraseAttemptFailure = null;
-    stage = AppStage.phraseView;
+    _dispatch(AppEvent.openPhrase);
     notifyListeners();
   }
 
@@ -1275,13 +1363,15 @@ class AppController extends ChangeNotifier {
         stage != AppStage.phraseView) {
       return;
     }
+    final lease = _beginOperation(PrivateOperationKind.phrase);
+    if (lease == null) return;
     final epoch = ++_phraseEpoch;
     final id = newPrivateOperationId();
     _phraseAttemptFailure = null;
-    final read = _PrivateRead(id);
+    final read = _PrivateRead(id, lease);
     _phraseRead = read;
     _phraseId = id;
-    phraseBusy = true;
+
     phraseAcknowledged = false;
     phraseMessage = null;
     _consumeSetupCompletedMessage();
@@ -1289,7 +1379,13 @@ class AppController extends ChangeNotifier {
     try {
       await signer.cancel();
       if (_disposed || !_active || epoch != _phraseEpoch) return;
-      final outcome = await _phrase.launch(id);
+      read.readReturn = ProtectedReadReturn.pending;
+      final result = await NativeOutcome.capture(
+        () => _phrase.launch(id),
+        operation: NativeOperation.phrase,
+      );
+      read.readReturn = result.protectedReadReturn;
+      final outcome = result.valueOrThrow;
       if (_disposed || epoch != _phraseEpoch) return;
       _phraseAttemptFailure = null;
       phraseMessage = outcome == PhraseOutcome.closed
@@ -1302,10 +1398,14 @@ class AppController extends ChangeNotifier {
         }
         return;
       }
+      if (NativeFailureInfo(failure).deferred) {
+        phraseMessage = null;
+        return;
+      }
       _phraseAttemptFailure = failure;
       if (failure is CustodyFault) _ownCustodyFault ??= failure;
       if (failure.code == 'vault_storage') _setupCleanupFault = true;
-      if (!PlatformPhraseService.terminalFailures.contains(failure.code) &&
+      if (!NativeFailureInfo(failure).terminalFor(NativeOperation.phrase) &&
           failure.code != 'phrase_not_supported') {
         var uncertain = false;
         try {
@@ -1342,18 +1442,16 @@ class AppController extends ChangeNotifier {
     } finally {
       if (!_disposed && epoch == _phraseEpoch) {
         _phraseId = null;
-        while (!_disposed && epoch == _phraseEpoch) {
-          if (!_active) {
-            _resume ??= Completer<void>();
-            await _resume!.future;
-          }
-          if (_disposed || epoch != _phraseEpoch || await _readInventory()) {
-            break;
-          }
+        while (!_disposed && epoch == _phraseEpoch && !_active) {
+          _resume ??= Completer<void>();
+          await _resume!.future;
         }
         if (!_disposed && epoch == _phraseEpoch) {
-          phraseBusy = false;
+          _settleOperation(lease, PrivateCloseOutcome.released);
           _blockAfterCleanup();
+          if (read.readReturn == ProtectedReadReturn.returned) {
+            await _requestInventory(_InventoryReason.protectedReadReturn);
+          }
           notifyListeners();
         }
       }
@@ -1363,11 +1461,15 @@ class AppController extends ChangeNotifier {
   Future<void> closePhraseView() {
     if (_phraseClosing) return _phraseCleanup ?? Future<void>.value();
     if (_disposed || stage != AppStage.phraseView) return Future<void>.value();
-    _phraseClosing = true;
+    final lease = _privateOwner.isKind(PrivateOperationKind.phrase)
+        ? _privateOwner.current
+        : null;
+    if (lease != null) _privateOwner.close(lease);
+    final route = _state.stamp;
     final done = Completer<void>();
     _phraseCleanup = done.future;
     final epoch = ++_phraseEpoch;
-    phraseBusy = true;
+
     phraseAcknowledged = false;
     final id = _phraseId;
     final read = _phraseRead?.id == id && id != null ? _phraseRead : null;
@@ -1386,16 +1488,26 @@ class AppController extends ChangeNotifier {
       }
       if (!_disposed && epoch == _phraseEpoch) {
         _phraseId = null;
-        phraseBusy = false;
-        _phraseClosing = false;
-        stage = _phraseOrigin;
+        _phraseAttemptFailure = null;
+        _settleOperation(lease, PrivateCloseOutcome.released);
+        _dispatch(
+          _phraseOrigin == AppStage.storageBlocked
+              ? AppEvent.storageFault
+              : AppEvent.closePhrase,
+          from: route,
+        );
         _blockAfterCleanup();
         if (_setupCleanupFault) {
           recoveryMessage = 'Custody cleanup could not be confirmed. Close and reopen the app before continuing.';
         }
         notifyListeners();
       }
-      if (!_disposed && epoch == _phraseEpoch) await _refreshSessionInventory();
+      if (!_disposed &&
+          epoch == _phraseEpoch &&
+          id != null &&
+          read?.readReturn.requiresObservation == true) {
+        await _requestInventory(_InventoryReason.protectedReadReturn);
+      }
       done.complete();
     }());
     return done.future;
@@ -1419,7 +1531,7 @@ class AppController extends ChangeNotifier {
     _newPrivateRoute();
     accountAcknowledged = false;
     accountMessage = null;
-    stage = AppStage.accountReveal;
+    _dispatch(AppEvent.openAccount);
     notifyListeners();
   }
 
@@ -1436,6 +1548,14 @@ class AppController extends ChangeNotifier {
       AppLifecycleState.paused,
       AppLifecycleState.detached,
     }.contains(state)) {
+      final credentialPause =
+          _ownsEntryCredentialHandoff ||
+          requests.hasCredentialHandoff ||
+          accountBusy ||
+          phraseBusy ||
+          passphraseBusy ||
+          recoveryBusy;
+      _backgrounded |= state == AppLifecycleState.detached || !credentialPause;
       _invalidateAccountName();
       if (!_inventoryAuthenticating &&
           !requests.hasCredentialHandoff &&
@@ -1451,6 +1571,13 @@ class AppController extends ChangeNotifier {
         ++_inventoryEpoch;
         inventoryBusy = false;
       }
+    }
+    if (state == AppLifecycleState.resumed && _backgrounded) {
+      _pendingInventory ??= (
+        reason: _InventoryReason.foreground,
+        authenticate: false,
+      );
+      _backgrounded = false;
     }
     setActive(state == AppLifecycleState.resumed);
     if ((const {
@@ -1474,18 +1601,29 @@ class AppController extends ChangeNotifier {
         !requests.canStart) {
       return;
     }
+    final lease = _beginOperation(PrivateOperationKind.request);
+    if (lease == null) return;
     _newPrivateRoute();
-    stage = AppStage.requestReview;
+    _dispatch(AppEvent.openRequest);
     notifyListeners();
     await requests.start();
   }
 
   Future<void> hideRequestResponse() async {
     if (_disposed || stage != AppStage.requestReview) return;
+    final route = _state.stamp;
+    final lease = _privateOwner.current;
     await requests.hideResponse();
-    if (_disposed || requests.hasCleanupFault) return;
-    stage = AppStage.shell;
+    _settleOperation(
+      lease,
+      requests.hasCleanupFault
+          ? PrivateCloseOutcome.failed
+          : PrivateCloseOutcome.retainedResponse,
+    );
+    if (_disposed || requests.hasCleanupFault || _state.stamp != route) return;
+    _dispatch(AppEvent.closeRequest);
     notifyListeners();
+    await _drainInventory();
   }
 
   void openAddressCheck() {
@@ -1501,46 +1639,51 @@ class AppController extends ChangeNotifier {
       unawaited(_retireSigningOwnerThen(openAddressCheck));
       return;
     }
+    final lease = _beginOperation(PrivateOperationKind.address);
+    if (lease == null) return;
     _newPrivateRoute();
-    stage = AppStage.addressCheck;
+    _dispatch(AppEvent.openAddress);
     notifyListeners();
   }
 
   Future<void> closeAddressCheck() async {
+    if (stage != AppStage.addressCheck) return;
+    final route = _state.stamp;
+    final lease = _privateOwner.current;
+    if (lease != null) _privateOwner.close(lease);
     final epoch = ++_navigationEpoch;
-    await addresses.close();
+    final outcome = await addresses.closePresentation();
+    _settleOperation(lease, outcome);
     if (_disposed || epoch != _navigationEpoch) return;
-    if (addresses.hasCleanupFault) {
-      _setupCleanupFault = true;
+    if (outcome == PrivateCloseOutcome.failed) {
+      _setupCleanupFault |= addresses.hasCleanupFault;
       recoveryMessage = AddressController.cleanupMessage;
-      stage = AppStage.storageBlocked;
-      notifyListeners();
-      return;
+      _dispatch(AppEvent.storageFault);
+    } else {
+      _dispatch(AppEvent.closeAddress, from: route);
     }
-    stage = AppStage.loading;
     notifyListeners();
-    await _refreshSessionInventory();
+    await _drainInventory();
   }
 
   Future<void> closeRequestReview() async {
+    if (stage != AppStage.requestReview) return;
+    final route = _state.stamp;
+    final lease = _privateOwner.current;
+    if (lease != null) _privateOwner.close(lease);
     final epoch = ++_navigationEpoch;
-    await requests.close();
+    final outcome = await requests.closePresentation();
+    _settleOperation(lease, outcome);
     if (_disposed || epoch != _navigationEpoch) return;
-    if (requests.hasCleanupFault) {
-      _setupCleanupFault = true;
+    if (outcome == PrivateCloseOutcome.failed) {
+      _setupCleanupFault |= requests.hasCleanupFault;
       recoveryMessage = SharedRequestController.cleanupMessage;
-      stage = AppStage.storageBlocked;
-      notifyListeners();
-      return;
+      _dispatch(AppEvent.storageFault);
+    } else {
+      _dispatch(AppEvent.closeRequest, from: route);
     }
-    if (requests.hasOwner) {
-      stage = AppStage.shell;
-      notifyListeners();
-      return;
-    }
-    stage = AppStage.loading;
     notifyListeners();
-    await _refreshSessionInventory();
+    await _drainInventory();
   }
 
   void acknowledgeAccount(bool value) {
@@ -1561,13 +1704,15 @@ class AppController extends ChangeNotifier {
         _setupCleanupFault) {
       return;
     }
+    final lease = _beginOperation(PrivateOperationKind.account);
+    if (lease == null) return;
     final epoch = ++_accountEpoch;
     final id = newPrivateOperationId();
     final deadline = _accountNow() + _accountLifetime;
-    final read = _PrivateRead(id);
+    final read = _PrivateRead(id, lease);
     _accountRead = read;
     _accountId = id;
-    accountBusy = true;
+
     accountMessage = null;
     _consumeSetupCompletedMessage();
     _accountTimeout = Timer(
@@ -1587,7 +1732,13 @@ class AppController extends ChangeNotifier {
         );
         return;
       }
-      final display = await _account.reveal(id);
+      read.readReturn = ProtectedReadReturn.pending;
+      final result = await NativeOutcome.capture(
+        () => _account.reveal(id),
+        operation: NativeOperation.account,
+      );
+      read.readReturn = result.protectedReadReturn;
+      final display = result.valueOrThrow;
       if (_disposed ||
           epoch != _accountEpoch ||
           stage != AppStage.accountReveal) {
@@ -1623,6 +1774,10 @@ class AppController extends ChangeNotifier {
       connectionIntroductionPending = false;
     } on NativeFailure catch (failure) {
       if (!_disposed && epoch == _accountEpoch) {
+        if (NativeFailureInfo(failure).deferred) {
+          accountMessage = null;
+          return;
+        }
         if (failure is CustodyFault) _ownCustodyFault ??= failure;
         if (failure.code == 'vault_storage') _setupCleanupFault = true;
         accountMessage = switch (failure.code) {
@@ -1643,7 +1798,6 @@ class AppController extends ChangeNotifier {
         if (accountDisplay == null) {
           await closeAccountReveal(returnHome: false, message: accountMessage);
         } else {
-          accountBusy = false;
           notifyListeners();
         }
       }
@@ -1659,7 +1813,11 @@ class AppController extends ChangeNotifier {
     if (stage != AppStage.accountReveal && _accountId == null) {
       return Future<void>.value();
     }
-    _accountClosing = true;
+    final lease = _privateOwner.isKind(PrivateOperationKind.account)
+        ? _privateOwner.current
+        : null;
+    if (lease != null) _privateOwner.close(lease);
+    final route = _state.stamp;
     _accountReturnHomeAfterCleanup = returnHome;
     final done = Completer<void>();
     _accountCleanup = done.future;
@@ -1685,8 +1843,7 @@ class AppController extends ChangeNotifier {
     _resume = null;
     accountAcknowledged = false;
     accountMessage = message;
-    accountBusy = id != null;
-    if (returnHome) stage = AppStage.loading;
+
     if (!_disposed) notifyListeners();
     unawaited(() async {
       try {
@@ -1697,10 +1854,11 @@ class AppController extends ChangeNotifier {
       } catch (_) {
         _setupCleanupFault = true;
       }
-      _accountClosing = false;
+      _settleOperation(lease, PrivateCloseOutcome.released);
       if (!_disposed && epoch == _accountEpoch) {
-        accountBusy = false;
-        if (_accountReturnHomeAfterCleanup) stage = AppStage.loading;
+        if (_accountReturnHomeAfterCleanup) {
+          _dispatch(AppEvent.closeAccount, from: route);
+        }
         _blockAfterCleanup();
         if (_setupCleanupFault) {
           recoveryMessage = 'Custody cleanup could not be confirmed. Close and reopen the app before continuing.';
@@ -1709,8 +1867,9 @@ class AppController extends ChangeNotifier {
       }
       if (!_disposed &&
           epoch == _accountEpoch &&
-          _accountReturnHomeAfterCleanup) {
-        await _refreshSessionInventory();
+          id != null &&
+          read?.readReturn.requiresObservation == true) {
+        await _requestInventory(_InventoryReason.protectedReadReturn);
       }
       done.complete();
     }());
@@ -1771,7 +1930,7 @@ class AppController extends ChangeNotifier {
     // Public intent and cancellation must preserve eligible late custody faults.
     // Their generations change only after verified removal and a fresh empty read.
     retirementMessage = null;
-    stage = AppStage.retirement;
+    _dispatch(AppEvent.openRetirement);
     notifyListeners();
   }
 
@@ -1780,6 +1939,8 @@ class AppController extends ChangeNotifier {
       return attempt.task ?? Future<void>.value();
     }
     if (!canLaunchRetirement) return Future<void>.value();
+    final lease = _beginOperation(PrivateOperationKind.retirement);
+    if (lease == null) return Future<void>.value();
     final attempt = _RetirementAttempt(newPrivateOperationId());
     _retirementAttempt = attempt;
     final task = _awaitRetirement(attempt);
@@ -1842,7 +2003,11 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> _awaitRetirement(_RetirementAttempt attempt) {
-    retirementBusy = true;
+    if (_privateOwner.isKind(PrivateOperationKind.retirement)) {
+      _privateOwner.enterNative(_privateOwner.current!);
+    } else {
+      _beginOperation(PrivateOperationKind.retirement);
+    }
     retirementMessage = null;
     attempt.pending = attempt.receipt == null
         ? Completer<RetirementStatus>()
@@ -1881,7 +2046,12 @@ class AppController extends ChangeNotifier {
       if (!_disposed &&
           (_retirementAttempt == null ||
               identical(_retirementAttempt, attempt))) {
-        retirementBusy = false;
+        _settleOperation(
+          _privateOwner.isKind(PrivateOperationKind.retirement)
+              ? _privateOwner.current
+              : null,
+          PrivateCloseOutcome.released,
+        );
         notifyListeners();
       }
     }
@@ -1931,12 +2101,11 @@ class AppController extends ChangeNotifier {
       accountMessage = null;
       phraseMessage = null;
       recoveryMessage = null;
-      _returnToPreviewAfterInventory = false;
       _retirementAttempt = null;
       retirementMessage =
           'Wallet removed from this phone. Any other copies are unchanged.';
       section = AppSection.home;
-      stage = AppStage.welcome;
+      _dispatch(AppEvent.retirementVerified);
       return;
     }
   }
@@ -1960,7 +2129,11 @@ class AppController extends ChangeNotifier {
         return;
       }
     }
-    stage = _retirementOrigin;
+    _dispatch(switch (_retirementOrigin) {
+      AppStage.storageBlocked => AppEvent.closeBlockedRetirement,
+      AppStage.recoveryGuide => AppEvent.closeGuideRetirement,
+      _ => AppEvent.closeRetirement,
+    });
     _blockAfterCleanup();
     notifyListeners();
     if (stage == AppStage.shell && hasLockedVault) {
@@ -1987,13 +2160,19 @@ class AppController extends ChangeNotifier {
     ++_inventoryEpoch;
     unlockHelpMessage = null;
     recoveryTopic = topic;
-    stage = AppStage.recoveryGuide;
+    _dispatch(AppEvent.openRecoveryGuide);
     notifyListeners();
   }
 
   Future<void> _retireSigningOwnerThen(VoidCallback continuation) async {
-    await requests.close(terminal: true);
-    if (_disposed || requests.hasOwner || requests.hasCleanupFault) return;
+    final route = _state.stamp;
+    final outcome = await requests.closePresentation(terminal: true);
+    if (_disposed ||
+        outcome != PrivateCloseOutcome.released ||
+        _state.stamp != route) {
+      return;
+    }
+    await _drainInventory();
     continuation();
   }
 
@@ -2027,13 +2206,12 @@ class AppController extends ChangeNotifier {
     ++_navigationEpoch;
     guideProblem = null;
     if (_guideOrigin == AppStage.storageBlocked) {
-      stage = AppStage.storageBlocked;
+      _dispatch(AppEvent.storageFault);
       notifyListeners();
     } else {
-      stage = AppStage.loading;
+      _dispatch(AppEvent.closeRecoveryGuide);
       _blockAfterCleanup();
       notifyListeners();
-      if (stage != AppStage.storageBlocked) await _refreshSessionInventory();
     }
   }
 
@@ -2044,7 +2222,7 @@ class AppController extends ChangeNotifier {
     _cancelRestoreEntry();
     _restoreEntryRoute = false;
     retirementMessage = null;
-    stage = AppStage.checklist;
+    _dispatch(AppEvent.beginSetup);
     notifyListeners();
   }
 
@@ -2056,7 +2234,7 @@ class AppController extends ChangeNotifier {
     final intent = ++_navigationEpoch;
     _restoreEntryIntent = intent;
     _restoreEntryRoute = true;
-    stage = AppStage.protection;
+    _dispatch(AppEvent.restoreEntry);
     notifyListeners();
 
     await signer.probe();
@@ -2094,7 +2272,7 @@ class AppController extends ChangeNotifier {
       return;
     }
     preparationErrorIndex = null;
-    stage = AppStage.protection;
+    _dispatch(AppEvent.inspectProtection);
     notifyListeners();
   }
 
@@ -2111,7 +2289,7 @@ class AppController extends ChangeNotifier {
       return;
     }
     section = AppSection.home;
-    stage = AppStage.shell;
+    _dispatch(AppEvent.openPreview);
     notifyListeners();
   }
 
@@ -2123,7 +2301,7 @@ class AppController extends ChangeNotifier {
 
   void openSyntheticReview() {
     if (busy || stage == AppStage.storageBlocked) return;
-    stage = AppStage.syntheticReview;
+    _dispatch(AppEvent.openSyntheticReview);
     notifyListeners();
   }
 
@@ -2132,10 +2310,8 @@ class AppController extends ChangeNotifier {
     final navigationEpoch = ++_navigationEpoch;
     await signer.cancel();
     if (_disposed || navigationEpoch != _navigationEpoch) return;
-    _returnToPreviewAfterInventory = true;
-    stage = AppStage.loading;
+    _dispatch(AppEvent.closeSyntheticReview);
     notifyListeners();
-    await _refreshSessionInventory();
   }
 
   Future<void> goBack() async {
@@ -2143,7 +2319,7 @@ class AppController extends ChangeNotifier {
       _cancelRestoreEntry();
       _restoreEntryRoute = false;
       selectedProfile = null;
-      stage = AppStage.welcome;
+      _dispatch(AppEvent.cancelRestore);
       notifyListeners();
       return;
     }
@@ -2185,11 +2361,11 @@ class AppController extends ChangeNotifier {
       case AppStage.welcome:
         return;
       case AppStage.checklist:
-        stage = AppStage.welcome;
+        _dispatch(AppEvent.backToWelcome);
       case AppStage.protection:
-        stage = AppStage.checklist;
+        _dispatch(AppEvent.backToChecklist);
       case AppStage.shell:
-        if (!hasLockedVault) stage = AppStage.protection;
+        if (!hasLockedVault) _dispatch(AppEvent.backToProtection);
       case AppStage.syntheticReview:
         await closeSyntheticReview();
         return;
@@ -2204,6 +2380,20 @@ class AppController extends ChangeNotifier {
 
   void _forwardSignerChange() {
     if (_disposed) return;
+    if (_seenSigningReadSerial != requests.protectedReadSerial) {
+      _seenSigningReadSerial = requests.protectedReadSerial;
+      _pendingInventory ??= (
+        reason: _InventoryReason.protectedReadReturn,
+        authenticate: false,
+      );
+    }
+    final lease = _privateOwner.current;
+    final outcome = switch (lease?.kind) {
+      PrivateOperationKind.request => requests.settledOutcome,
+      PrivateOperationKind.address => addresses.settledOutcome,
+      _ => null,
+    };
+    if (outcome != null) _settleOperation(lease, outcome);
     if (requests.hasOwner || addresses.hasOwner) {
       _consumeSetupCompletedMessage();
     }

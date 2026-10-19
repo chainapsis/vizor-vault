@@ -56,8 +56,7 @@ class ProductNative implements NativeService {
                 'status': 'available',
                 'securityLevel': 'strongbox',
                 'hardwareAuthentication': true,
-                'reason':
-                    'The disposable key matched the requested prototype profile.',
+                'reason': 'The disposable key matched the requested prototype profile.',
               },
             ],
           };
@@ -374,9 +373,7 @@ void main() {
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
         final controller = _controller(
-          ProductNative(
-            observation: tee ? _teeObservation() : null,
-          ),
+          ProductNative(observation: tee ? _teeObservation() : null),
         );
         addTearDown(() async {
           await controller.cancel();
@@ -571,7 +568,10 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  for (final profile in [RecoveryProfile.androidStrongBox, RecoveryProfile.androidTee]) {
+  for (final profile in [
+    RecoveryProfile.androidStrongBox,
+    RecoveryProfile.androidTee,
+  ]) {
     testWidgets(
       'automatic ${profile.name} restore routes to its freshly observed vault',
       (tester) async {
@@ -580,17 +580,18 @@ void main() {
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
         final native = ProductNative(
-          observation: profile == RecoveryProfile.androidTee ? _teeObservation() : null,
+          observation: profile == RecoveryProfile.androidTee
+              ? _teeObservation()
+              : null,
         );
         final signer = _controller(native);
         final vault = MemoryVaultService();
-        final recovery =
-            RecordingRecoveryService()
-              ..onLaunch = () async {
-                vault.state = VaultState.locked;
-                vault.profile = profile.wireId;
-                return RecoveryOutcome.completed;
-              };
+        final recovery = RecordingRecoveryService()
+          ..onLaunch = () async {
+            vault.state = VaultState.locked;
+            vault.profile = profile.wireId;
+            return RecoveryOutcome.completed;
+          };
         addTearDown(signer.dispose);
         await tester.pumpWidget(
           SealApp(
@@ -604,9 +605,7 @@ void main() {
         await tester.tap(find.text('Restore a wallet'));
         await tester.pumpAndSettle();
         expect(native.probeCalls, 1);
-        expect(recovery.calls, [
-          (RecoveryMode.restore, profile),
-        ]);
+        expect(recovery.calls, [(RecoveryMode.restore, profile)]);
         expect(find.text('Prepare this phone'), findsNothing);
         expect(find.text('Inspect protection'), findsNothing);
         expect(find.byType(ChoiceChip), findsNothing);
@@ -618,7 +617,6 @@ void main() {
         expect(find.text('Create a wallet'), findsNothing);
       },
     );
-
   }
 
   testWidgets('existing and failed bootstrap inventories bypass empty setup', (
@@ -731,15 +729,13 @@ void main() {
     final native = ProductNative();
     final signer = _controller(native);
     addTearDown(signer.dispose);
-    final vault =
-        MemoryVaultService()
-          ..onInventory =
-              () async => VaultInventory.fromNative({
-                'version': 1,
-                'state': 'inconsistent',
-                'recoveryEligible': false,
-                'inspectionCode': 'IOS-A04',
-              });
+    final vault = MemoryVaultService()
+      ..onInventory = () async => VaultInventory.fromNative({
+        'version': 1,
+        'state': 'inconsistent',
+        'recoveryEligible': false,
+        'inspectionCode': 'IOS-A04',
+      });
     await tester.pumpWidget(
       SealApp(
         passphraseService: PassphraseFake(),
@@ -764,10 +760,14 @@ void main() {
   group('automatic TEE protection presentation', () {
     setUpAll(loadCaptureFonts);
     for (final viewport in captureViewports) {
-      testWidgets('read-only method and enabled setup ${viewport.name}', (tester) async {
+      testWidgets('read-only method and enabled setup ${viewport.name}', (
+        tester,
+      ) async {
         configureCaptureViewport(tester, viewport);
         final boundary = GlobalKey();
-        final signer = _controller(ProductNative(observation: _teeObservation()));
+        final signer = _controller(
+          ProductNative(observation: _teeObservation()),
+        );
         addTearDown(signer.dispose);
         await tester.pumpWidget(
           RepaintBoundary(
@@ -824,10 +824,9 @@ void main() {
         final native = ProductNative();
         final signer = _controller(native);
         addTearDown(signer.dispose);
-        final vault =
-            MemoryVaultService()
-              ..onInventory =
-                  () async => throw const NativeFailure('vault_storage');
+        final vault = MemoryVaultService()
+          ..onInventory = () async =>
+              throw const NativeFailure('vault_storage');
         await tester.pumpWidget(
           RepaintBoundary(
             key: boundary,
@@ -865,9 +864,12 @@ void main() {
         await tester.scrollUntilVisible(find.text('Details for support'), 180);
         await tester.tap(find.text('Details for support'));
         await tester.pumpAndSettle();
-        expect(find.text('Storage inspection code: APP-I03'), findsOneWidget);
+        expect(
+          find.text('Vault inspection error: vault_storage'),
+          findsOneWidget,
+        );
         await tester.ensureVisible(
-          find.text('Storage inspection code: APP-I03'),
+          find.text('Vault inspection error: vault_storage'),
         );
         await tester.pumpAndSettle();
         await captureDesignSurface(
@@ -888,20 +890,18 @@ void main() {
       final signer = _controller(native);
       addTearDown(signer.dispose);
       final vault = MemoryVaultService();
-      vault.onInventory =
-          () async => VaultInventory.fromNative({
-            'version': 1,
-            'state': 'unavailable',
-            'recoveryEligible': false,
-            'inspectionCode': 'IOS-K03',
-          });
-      vault.onInspect =
-          () async => VaultInventory.fromNative({
-            'version': 1,
-            'state': 'locked',
-            'profile': 'ios-keychain-device-passcode',
-            'recoveryEligible': true,
-          });
+      vault.onInventory = () async => VaultInventory.fromNative({
+        'version': 1,
+        'state': 'unavailable',
+        'recoveryEligible': false,
+        'inspectionCode': 'IOS-K03',
+      });
+      vault.onInspect = () async => VaultInventory.fromNative({
+        'version': 1,
+        'state': 'locked',
+        'profile': 'ios-keychain-device-passcode',
+        'recoveryEligible': true,
+      });
       await tester.pumpWidget(
         SealApp(
           passphraseService: PassphraseFake(),
@@ -1025,16 +1025,14 @@ void main() {
     expect(chevron.top, greaterThanOrEqualTo(titleRect.top - 0.5));
     expect(chevron.bottom, lessThanOrEqualTo(titleRect.top + firstLine + 0.5));
     final card = find.ancestor(of: title, matching: find.byType(HazeSurface));
-    final contentLeft =
-        tester
-            .getRect(
-              find.descendant(of: card, matching: find.byType(Column)).first,
-            )
-            .left;
+    final contentLeft = tester
+        .getRect(find.descendant(of: card, matching: find.byType(Column)).first)
+        .left;
     expect(titleRect.left, closeTo(contentLeft, 0.5));
     final titleStyle = tester.widget<Text>(title).style!;
-    final detailStyle =
-        tester.widget<Text>(find.text('Compare with your paper backup')).style!;
+    final detailStyle = tester
+        .widget<Text>(find.text('Compare with your paper backup'))
+        .style!;
     expect(detailStyle.color, tester.element(title).secondaryText);
     expect(detailStyle.fontSize, lessThan(titleStyle.fontSize!));
     expect(tester.takeException(), isNull);
@@ -1073,15 +1071,14 @@ void main() {
       return signer;
     }
 
-    ScrollPosition homeScroll(WidgetTester tester) =>
-        tester
-            .state<ScrollableState>(
-              find.descendant(
-                of: find.byType(HomeScreen),
-                matching: find.byType(Scrollable),
-              ),
-            )
-            .position;
+    ScrollPosition homeScroll(WidgetTester tester) => tester
+        .state<ScrollableState>(
+          find.descendant(
+            of: find.byType(HomeScreen),
+            matching: find.byType(Scrollable),
+          ),
+        )
+        .position;
 
     testWidgets('presents the Vizor Vault lockup and one account line', (
       tester,

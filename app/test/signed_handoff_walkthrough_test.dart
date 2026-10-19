@@ -32,7 +32,7 @@ void main() {
   );
   for (final viewport in captureViewports) {
     testWidgets(
-      'discarded shared handoff returns Home with warning at ${viewport.name}',
+      'concealed shared handoff returns Home with warning at ${viewport.name}',
       (tester) async {
         configureCaptureViewport(tester, viewport);
         final calls = <MethodCall>[];
@@ -82,6 +82,11 @@ void main() {
               'version': 1,
               'id': id,
               'status': 'revoked',
+            },
+            'concealSharedSpendResponse' => {
+              'version': 1,
+              'id': id,
+              'status': 'hidden',
             },
             'acknowledgeSharedSpendHidden' => {
               'version': 1,
@@ -172,8 +177,9 @@ void main() {
           find.text(SharedRequestController.unconfirmedResponseMessage),
           findsOneWidget,
         );
-        expect(service.cancellations, [firstId]);
-        expect(service.acknowledgements, [
+        expect(service.cancellations, isEmpty);
+        expect(service.acknowledgements, isEmpty);
+        expect(service.concealedResponses, [
           (id: firstId, displayId: sharedSpendFixtureDisplayId),
         ]);
         expect(

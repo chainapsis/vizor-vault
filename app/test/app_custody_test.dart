@@ -42,7 +42,11 @@ void main() {
   });
   Future<void> ready() async {
     await app.refreshInventory();
-    app.stage = AppStage.protection;
+    app.begin();
+    for (var i = 0; i < 4; i++) {
+      app.setPreparationItem(i, checked: true);
+    }
+    app.inspectProtection();
     await app.runCapabilityProbe();
   }
 
@@ -71,10 +75,10 @@ void main() {
     },
   );
 
-  test('inspection failure cannot create an empty vault state', () async {
+  test('transient observation cannot create an empty vault state', () async {
     vault.onInventory = () => Future.error(const NativeFailure('vault_busy'));
     await app.refreshInventory();
-    expect(app.stage, AppStage.storageBlocked);
+    expect(app.stage, AppStage.loading);
     expect(app.inventory, isNull);
     await app.launchRecovery(RecoveryMode.create);
     expect(recovery.calls, isEmpty);
@@ -652,12 +656,7 @@ void main() {
   test(
     'a channel rejection is visible without weakening the storage gate',
     () async {
-      for (final failure in [
-        'vault_busy',
-        'vault_inactive',
-        'vault_storage',
-        'invalid_vault_inventory',
-      ]) {
+      for (final failure in ['vault_storage', 'invalid_vault_inventory']) {
         vault.onInventory = () => Future.error(NativeFailure(failure));
         await app.refreshInventory();
         expect(app.stage, AppStage.storageBlocked);
@@ -704,37 +703,31 @@ void main() {
     expect(app.recoveryMessage, contains('cleanup'));
   });
 
-  test(
-    'leaving a resumed review inspects storage after native cancellation',
-    () async {
-      await ready();
-      app.openSyntheticReview();
-      app.setActive(false);
-      vault.state = VaultState.inconsistent;
-      app.setActive(true);
-      expect(vault.inspections, 1);
-      await app.closeSyntheticReview();
-      expect(vault.inspections, 2);
-      expect(app.stage, AppStage.storageBlocked);
-      expect(app.canAttemptRecovery, isFalse);
-    },
-  );
+  test('leaving a keyless preview does not inspect storage', () async {
+    await ready();
+    app.openLimitedShell();
+    app.openSyntheticReview();
+    app.setActive(false);
+    app.setActive(true);
+    await app.closeSyntheticReview();
+    expect(vault.inspections, 1);
+    expect(app.stage, AppStage.shell);
+  });
 
   test(
-    'leaving a review while inactive waits for the resumed inventory',
+    'leaving a keyless preview while inactive keeps its return surface',
     () async {
       await ready();
+      app.openLimitedShell();
       app.openSyntheticReview();
       app.setActive(false);
       await app.closeSyntheticReview();
-      expect(app.stage, AppStage.loading);
+      expect(app.stage, AppStage.shell);
       expect(vault.inspections, 1);
-      vault.state = VaultState.locked;
-      vault.profile = RecoveryProfile.androidStrongBox.wireId;
       app.setActive(true);
       await Future<void>.delayed(Duration.zero);
       expect(app.stage, AppStage.shell);
-      expect(app.hasLockedVault, isTrue);
+      expect(vault.inspections, 1);
     },
   );
 }

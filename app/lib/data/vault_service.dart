@@ -1,8 +1,7 @@
 import 'package:flutter/services.dart';
 
-import 'custody_fault.dart';
+import 'native_outcome.dart';
 import 'native_service.dart';
-import 'native_support_diagnostic.dart';
 import 'signer_network.dart';
 
 enum VaultState {
@@ -56,18 +55,19 @@ enum VaultInspectionCode {
     throw const NativeFailure('invalid_vault_inventory');
   }
 
-  static VaultInspectionCode fromFailure(String code) => switch (code) {
-    'vault_busy' => channelBusy,
-    'vault_inactive' => channelInactive,
-    'vault_storage' => channelStorage,
-    'invalid_vault_inventory' => invalidInventory,
-    'vault_cancelled' => inspectionCancelled,
-    'vault_denied' => inspectionDenied,
-    'vault_expired' => inspectionExpired,
-    'vault_network_mismatch' => networkMismatch,
-    'vault_authentication_required' => entryAuthenticationRequired,
-    _ => channelUnavailable,
-  };
+  static VaultInspectionCode fromFailure(String code) =>
+      switch (NativeFailureInfo(NativeFailure(code)).kind) {
+        NativeFailureKind.busy => channelBusy,
+        NativeFailureKind.inactive => channelInactive,
+        NativeFailureKind.storage => channelStorage,
+        NativeFailureKind.invalidInventory => invalidInventory,
+        NativeFailureKind.cancelled => inspectionCancelled,
+        NativeFailureKind.denied => inspectionDenied,
+        NativeFailureKind.expired => inspectionExpired,
+        NativeFailureKind.networkMismatch => networkMismatch,
+        NativeFailureKind.authenticationRequired => entryAuthenticationRequired,
+        _ => channelUnavailable,
+      };
 }
 
 /// Public storage observations only. A locked inventory does not establish
@@ -177,25 +177,7 @@ class PlatformVaultService implements VaultService {
     } on NativeFailure {
       rethrow;
     } on PlatformException catch (error) {
-      final diagnostic = NativeSupportDiagnostic.tryParse(error.details);
-      throw CustodyFault.fromCode(error.code, diagnostic: diagnostic) ??
-          NativeFailure(
-            const {
-                  'vault_busy',
-                  'vault_inactive',
-                  'vault_storage',
-                  'vault_cancelled',
-                  'vault_denied',
-                  'vault_expired',
-                  'vault_authentication_required',
-                  'vault_network_mismatch',
-                  'invalid_vault_inventory',
-                  'invalid_argument',
-                }.contains(error.code)
-                ? error.code
-                : 'vault_inventory_unavailable',
-            diagnostic: diagnostic,
-          );
+      throw NativeFailureInfo.fromPlatform(error, NativeOperation.inventory);
     } catch (_) {
       throw const NativeFailure('vault_inventory_unavailable');
     }

@@ -521,19 +521,19 @@ void main() {
         String? focusEvidence;
         if (viewport.textScale == 2 &&
             const {'create', 'restore'}.contains(entry.key)) {
-          await _makeVisible(tester, 'StrongBox');
-          final choiceLabel = find.text('StrongBox');
-          expect(choiceLabel, findsOneWidget);
-          await tester.ensureVisible(choiceLabel);
-          final focusNode = Focus.of(tester.element(choiceLabel));
+          final actionLabel = entry.value.first;
+          await _makeVisible(tester, actionLabel);
+          final action = find.text(actionLabel).hitTestable();
+          expect(action, findsOneWidget);
+          final focusNode = Focus.of(tester.element(action));
           focusNode.requestFocus();
           await tester.pump();
           expect(focusNode.hasFocus, isTrue);
-          final labelRect = tester.getRect(choiceLabel);
+          final labelRect = tester.getRect(action);
           final viewportRect = Offset.zero & tester.view.physicalSize;
           expect(viewportRect.contains(labelRect.topLeft), isTrue);
           expect(viewportRect.contains(labelRect.bottomRight), isTrue);
-          focusEvidence = 'StrongBox choice label';
+          focusEvidence = 'Automatic protection: $actionLabel';
         }
         await captureDesignSurface(
           tester,
