@@ -52,6 +52,7 @@ mod tests {
 mod anchor_completion;
 pub mod byte_boundary_fixture;
 pub mod dynamic_independent_batch_response;
+pub mod dynamic_voting_response;
 pub mod finalization;
 pub mod fixture;
 pub mod governance_app_fixture;
