@@ -288,6 +288,14 @@ final class NativeBridge {
     return true
   }
 
+  func appE2EFillSigningRoundNfkdFixture() -> Bool {
+    precondition(Thread.isMainThread)
+    guard let passphrasePresenter, passphrasePresenter.viewIfLoaded?.window != nil else { return false }
+    passphrasePresenter.testFirstField.text = "Café"
+    passphrasePresenter.testConfirmationField.text = "Café"
+    return true
+  }
+
   func appE2EPassphrasePresentationSource() -> UIViewController? {
     precondition(Thread.isMainThread)
     guard let passphrasePresenter, passphrasePresenter.viewIfLoaded?.window != nil else { return nil }
@@ -747,10 +755,6 @@ final class NativeBridge {
     reviewScans.interrupt()
     sharedSpends.interrupt()
     signingRounds.interrupt()
-    #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
-    IOSAppE2E.recordSigningRoundBackgroundDrain(
-      ownerPresent: signingRounds.hasOwner, cleanupFault: signingRounds.hasCleanupFault)
-    #endif
     addressScans.interrupt()
     closeGenericCamera()
     revokeAccountDisplay(cancelPending: true)
@@ -760,6 +764,29 @@ final class NativeBridge {
     // Invalidate protected retrieval before waiting on Rust. Authentication runs
     // on its own worker, so this queue never waits on a Keychain prompt.
     vault.didEnterBackground(allowIdleReset: !externalOwner)
+    #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+    let recordSigningRoundBackgroundDrain = {
+      var passphraseContext = seal_passphrase_context_status()
+      let passphraseContextStatus = passphraseContext.status
+      let passphraseContextKind = passphraseContext.kind
+      withUnsafeMutableBytes(of: &passphraseContext) {
+        _ = memset_s($0.baseAddress, $0.count, 0, $0.count)
+      }
+      IOSAppE2E.recordSigningRoundBackgroundDrain(
+        ownerPresent: self.signingRounds.hasOwner,
+        cleanupFault: self.signingRounds.hasCleanupFault,
+        passphraseContextStatus: passphraseContextStatus,
+        passphraseContextKind: passphraseContextKind)
+    }
+    if IOSAppE2E.waitsForSigningRoundBackgroundDrain {
+      vault.cancel { _ in
+        recordSigningRoundBackgroundDrain()
+        IOSAppE2E.postSigningRoundBackgroundDrainComplete()
+      }
+    } else {
+      recordSigningRoundBackgroundDrain()
+    }
+    #endif
   }
 
   func willResignActive() {

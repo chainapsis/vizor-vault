@@ -100,12 +100,18 @@ final class AppFlowUITests: XCTestCase {
       return "ordinary"
     }
     if name.contains("testCanonicalSigningRoundTwoRoundContinuation") { return "two-round" }
+    if name.contains("testCanonicalSigningRoundHiddenContextLifecycle") {
+      return "hidden-context"
+    }
     return nil
   }
   private var signingRoundLifecycleCase: String? {
     if name.contains("testCanonicalSigningRoundReviewBackgroundDrain") { return "review" }
     if name.contains("testCanonicalSigningRoundRetainedResponseBackgroundDrain") {
       return "retained-response"
+    }
+    if name.contains("testCanonicalSigningRoundHiddenContextLifecycle") {
+      return "hidden-context"
     }
     return nil
   }
@@ -796,6 +802,63 @@ final class AppFlowUITests: XCTestCase {
       profile: "signing-round-two-round", suffix: "round-1-response")
     // Leave the final response visible. The wallet app has not acknowledged
     // round 1, so teardown remains the only cleanup action in this lane.
+  }
+
+  func testCanonicalSigningRoundHiddenContextLifecycle() throws {
+    prepareCanonicalSigningRoundWallet()
+
+    openSettings()
+    tap("Open a passphrase wallet")
+    wait("Open a passphrase wallet")
+    let fill = "com.chainapsis.seal.signing-round-e2e.fill-nfkd-passphrase"
+    let filled = DarwinSignal(test: self, name: fill + "-written")
+    DarwinSignal.post(fill)
+    wait(for: [filled.expectation], timeout: 10)
+    tap("Open wallet")
+    authenticate("Allow")
+    wait("Passphrase wallet opened.")
+    wait("Close passphrase wallet")
+
+    tap("Back")
+    tap("Back")
+    waitForPassphraseHome()
+    tap("Connect a wallet app")
+    tap(renderedConditionalLabel(
+      regular: "I understand this shares viewing access",
+      compact: "Share viewing access"
+    ))
+    tap("Show account QR")
+    authenticate("Allow")
+    wait("Scan with your wallet app")
+    let accountFrames = captureAccountQrFrames(
+      attachmentPrefix: "signing-round-hidden-account")
+    XCTAssertTrue((1...6).contains(accountFrames))
+    tap("Hide account QR")
+    waitForPassphraseHome()
+
+    for round in 0..<2 {
+      tap("Scan request")
+      if round == 0 { allowCameraIfPrompted() }
+      wait("Review payment")
+      XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+      slideToSign()
+      authenticate("Allow")
+      captureCanonicalSigningRoundResponse(
+        profile: "signing-round-hidden", suffix: "round-\(round)-response")
+      tap("My wallet scanned it")
+      waitForPassphraseHome()
+    }
+
+    let backgroundDrain = DarwinSignal(
+      test: self,
+      name: "com.chainapsis.seal.signing-round-e2e.background-drain-complete")
+    XCUIDevice.shared.press(.home)
+    XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) ||
+      app.state == .runningBackgroundSuspended)
+    wait(for: [backgroundDrain.expectation], timeout: 20)
+    app.activate()
+    waitForLockedHome()
+    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
   }
 
   private func prepareCanonicalSigningRoundWallet() {

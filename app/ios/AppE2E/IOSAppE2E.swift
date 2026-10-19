@@ -112,8 +112,12 @@ private enum IOSDiceCreationE2E {
 /// fixture corpus; custody and authentication remain the existing synthetic
 /// AppE2E substitutes.
 private enum IOSSigningRoundE2E {
-  enum Profile: String { case ordinary, twoRound = "two-round" }
-  enum LifecycleCase: String { case review, retainedResponse = "retained-response" }
+  enum Profile: String {
+    case ordinary, twoRound = "two-round", hiddenContext = "hidden-context"
+  }
+  enum LifecycleCase: String {
+    case review, retainedResponse = "retained-response", hiddenContext = "hidden-context"
+  }
 
   private static let lock = NSLock()
   private static var scans = 0
@@ -121,6 +125,7 @@ private enum IOSSigningRoundE2E {
   private static var approvals = 0
   private static var finishes = 0
   private static var redisplays = 0
+  private static var scanBaselines: [[String: Int]] = []
   private static var nativeResults: [[String: Any]] = []
   private static var coordinatorRejects: [String] = []
   private static var backgroundDrain: [String: Any]?
@@ -136,6 +141,7 @@ private enum IOSSigningRoundE2E {
     return profile
   }()
   static var enabled: Bool { profile != nil }
+  static var usesHiddenContext: Bool { profile == .hiddenContext }
   static let lifecycleCase: LifecycleCase? = {
     let arguments = ProcessInfo.processInfo.arguments
     guard let index = arguments.firstIndex(of: "--seal-signing-round-lifecycle-e2e") else {
@@ -152,16 +158,37 @@ private enum IOSSigningRoundE2E {
     precondition(enabled && Bundle.main.bundleIdentifier == "com.chainapsis.seal.e2e")
     precondition(!IOSCreationModeE2E.enabled && !IOSDiceCreationE2E.enabled)
     precondition(IOSVaultNetwork.selected == .testnet)
-    let ordinary = pairing(caseName: "base-ordinary-ironwood")
-    let linked = pairing(caseName: "base-owned-transparent-two-round")
-    precondition(ordinary == linked)
-    precondition(digest(ordinary) == "982c68febb5d84b3adc7dbb7dec768584c74b3102db76b00bebdcf254232ed9a")
-    if lifecycleCase != nil { precondition(profile == .ordinary) }
+    if usesHiddenContext {
+      precondition(digest(pairing(caseName: "nfkd-hidden-owned-transparent-two-round"))
+        == "c6a5be508de2297b52f486f5da30700658e3f3a5b2b4d218c494f7c0818466d5")
+      precondition(lifecycleCase == .hiddenContext)
+    } else {
+      let ordinary = pairing(caseName: "base-ordinary-ironwood")
+      let linked = pairing(caseName: "base-owned-transparent-two-round")
+      precondition(ordinary == linked)
+      precondition(digest(ordinary) == "982c68febb5d84b3adc7dbb7dec768584c74b3102db76b00bebdcf254232ed9a")
+      if lifecycleCase != nil { precondition(profile == .ordinary) }
+    }
+  }
+
+  static func recordScanStart(
+    protectedReads: Int, authenticationPresented: Int, authenticationResolved: Int
+  ) {
+    lock.lock(); defer { lock.unlock() }
+    let expected = scanBaselines.count + (usesHiddenContext ? 3 : 0)
+    precondition(protectedReads == expected)
+    precondition(authenticationPresented == expected && authenticationResolved == expected)
+    scanBaselines.append([
+      "protectedReads": protectedReads,
+      "authenticationPresented": authenticationPresented,
+      "authenticationResolved": authenticationResolved,
+    ])
   }
 
   static func recordBackgroundDrain(
     ownerPresent: Bool, cleanupFault: Bool, protectedReads: Int,
-    authenticationPresented: Int, authenticationResolved: Int
+    authenticationPresented: Int, authenticationResolved: Int,
+    passphraseContextStatus: UInt32, passphraseContextKind: UInt32
   ) {
     lock.lock(); defer { lock.unlock() }
     guard let lifecycleCase else { return }
@@ -178,6 +205,12 @@ private enum IOSSigningRoundE2E {
             redisplays == 1 else { return }
       expectedPhase = "retainedResponse"
       precondition(protectedReads == 1 && authenticationPresented == 1 && authenticationResolved == 1)
+    case .hiddenContext:
+      guard scans == 2, reviews == 2, approvals == 2, finishes == 2,
+            redisplays == 2 else { return }
+      expectedPhase = "hiddenContext"
+      precondition(protectedReads == 5 && authenticationPresented == 5 && authenticationResolved == 5)
+      precondition(passphraseContextStatus == 0 && passphraseContextKind == 1)
     }
     precondition(!ownerPresent && !cleanupFault)
     backgroundDrain = [
@@ -186,6 +219,8 @@ private enum IOSSigningRoundE2E {
       "protectedReads": protectedReads,
       "authenticationPresented": authenticationPresented,
       "authenticationResolved": authenticationResolved,
+      "passphraseContextStatusAfterDrain": Int(passphraseContextStatus),
+      "passphraseContextKindAfterDrain": Int(passphraseContextKind),
       "physicalAuthenticationClaimed": false,
     ]
     DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
@@ -200,6 +235,10 @@ private enum IOSSigningRoundE2E {
     precondition(receipt["case"] as? String == lifecycleCase.rawValue)
     precondition(receipt["ownerPresentAfterDrain"] as? Bool == false)
     precondition(receipt["cleanupFaultAfterDrain"] as? Bool == false)
+    if lifecycleCase == .hiddenContext {
+      precondition(receipt["passphraseContextStatusAfterDrain"] as? Int == 0)
+      precondition(receipt["passphraseContextKindAfterDrain"] as? Int == 1)
+    }
     backgroundCompletionVerified = true
     NSLog("SEAL_SIGNING_ROUND_E2E background_drain_verified case=%@", lifecycleCase.rawValue)
     DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
@@ -209,6 +248,7 @@ private enum IOSSigningRoundE2E {
     precondition(Thread.isMainThread)
     lock.lock()
     let index = scans
+    precondition(scanBaselines.count == index + 1)
     scans += 1
     lock.unlock()
     let selected: (caseName: String, round: Int)
@@ -219,6 +259,10 @@ private enum IOSSigningRoundE2E {
       selected = ("base-owned-transparent-two-round", 0)
     case (.twoRound, 1):
       selected = ("base-owned-transparent-two-round", 1)
+    case (.hiddenContext, 0):
+      selected = ("nfkd-hidden-owned-transparent-two-round", 0)
+    case (.hiddenContext, 1):
+      selected = ("nfkd-hidden-owned-transparent-two-round", 1)
     default:
       preconditionFailure("Unexpected signing-round AppE2E scan")
     }
@@ -240,10 +284,11 @@ private enum IOSSigningRoundE2E {
 
   static func recordReview(protectedReads: Int, result: SealRoundReviewResult) {
     lock.lock()
-    precondition(protectedReads == finishes)
+    precondition(scanBaselines.count > reviews)
+    precondition(protectedReads == scanBaselines[reviews]["protectedReads"]!)
     reviews += 1
-    precondition(reviews <= (profile == .twoRound ? 2 : 1))
-    if profile == .twoRound && reviews == 2 {
+    precondition(reviews <= (profile == .ordinary ? 1 : 2))
+    if profile != .ordinary && reviews == 2 {
       precondition(scans == 2 && approvals == 1 && finishes == 1 && redisplays == 1)
     }
     recordNativeResultLocked(
@@ -255,9 +300,10 @@ private enum IOSSigningRoundE2E {
 
   static func recordApproval(protectedReads: Int, result: SealRoundLeaseResult) {
     lock.lock()
-    precondition(protectedReads == approvals)
+    precondition(scanBaselines.count > approvals)
+    precondition(protectedReads == scanBaselines[approvals]["protectedReads"]!)
     approvals += 1
-    precondition(approvals <= (profile == .twoRound ? 2 : 1))
+    precondition(approvals <= (profile == .ordinary ? 1 : 2))
     recordNativeResultLocked(
       stage: "approve", status: result.status, remainingMs: result.remaining_ms,
       usable: nonzero(result.lease))
@@ -267,9 +313,11 @@ private enum IOSSigningRoundE2E {
 
   static func recordFinish(protectedReads: Int, result: SealRoundResponseResult) {
     lock.lock()
-    precondition(protectedReads == finishes + 1 && approvals == finishes + 1)
+    precondition(scanBaselines.count > finishes)
+    precondition(protectedReads == scanBaselines[finishes]["protectedReads"]! + 1
+      && approvals == finishes + 1)
     finishes += 1
-    precondition(finishes <= (profile == .twoRound ? 2 : 1))
+    precondition(finishes <= (profile == .ordinary ? 1 : 2))
     recordNativeResultLocked(
       stage: "finish", status: result.status, remainingMs: result.remaining_ms,
       usable: nonzero(result.response.display) && nonzero(result.response.acknowledgement))
@@ -282,10 +330,11 @@ private enum IOSSigningRoundE2E {
     redisplays += 1
     precondition(redisplays <= 2)
     if redisplays == 2 {
-      let expectedSignatures = profile == .twoRound ? 2 : 1
+      let expectedSignatures = profile == .ordinary ? 1 : 2
       precondition(scans == 2 && reviews == expectedSignatures)
       precondition(approvals == expectedSignatures && finishes == expectedSignatures)
-      precondition(protectedReads == expectedSignatures)
+      precondition(protectedReads
+        == scanBaselines[expectedSignatures - 1]["protectedReads"]! + 1)
     }
     recordNativeResultLocked(
       stage: "redisplay", status: result.status, remainingMs: result.remaining_ms,
@@ -342,10 +391,13 @@ private enum IOSSigningRoundE2E {
     return [
       "profile": profile!.rawValue, "scanCount": scans, "reviewCalls": reviews,
       "approveCalls": approvals, "finishCalls": finishes, "redisplayCalls": redisplays,
+      "scanBaselines": scanBaselines,
       "nativeResults": nativeResults, "coordinatorRejects": coordinatorRejects,
       "backgroundDrain": backgroundDrain.map { $0 as Any } ?? NSNull(),
       "backgroundCompletionVerified": backgroundCompletionVerified,
-      "pairingSha256": "982c68febb5d84b3adc7dbb7dec768584c74b3102db76b00bebdcf254232ed9a",
+      "pairingSha256": usesHiddenContext
+        ? "c6a5be508de2297b52f486f5da30700658e3f3a5b2b4d218c494f7c0818466d5"
+        : "982c68febb5d84b3adc7dbb7dec768584c74b3102db76b00bebdcf254232ed9a",
     ]
   }
 
@@ -474,6 +526,18 @@ private final class IOSAppE2EFileProtection: IOSVaultExpectationTestProtection {
 }
 
 enum IOSAppE2E {
+  static var waitsForSigningRoundBackgroundDrain: Bool {
+    IOSSigningRoundE2E.usesHiddenContext
+  }
+
+  static func postSigningRoundBackgroundDrainComplete() {
+    CFNotificationCenterPostNotification(
+      CFNotificationCenterGetDarwinNotifyCenter(),
+      CFNotificationName(
+        "com.chainapsis.seal.signing-round-e2e.background-drain-complete" as CFString),
+      nil, nil, true)
+  }
+
   static func recordSigningRoundHiddenAcknowledgement(
     status: UInt32, outcome: UInt32, remainingMs: UInt32
   ) {
@@ -485,7 +549,10 @@ enum IOSAppE2E {
     IOSSigningRoundE2E.recordCoordinatorReject(reason)
   }
 
-  static func recordSigningRoundBackgroundDrain(ownerPresent: Bool, cleanupFault: Bool) {
+  static func recordSigningRoundBackgroundDrain(
+    ownerPresent: Bool, cleanupFault: Bool,
+    passphraseContextStatus: UInt32, passphraseContextKind: UInt32
+  ) {
     guard IOSSigningRoundE2E.lifecycleCase != nil else { return }
     IOSSigningRoundE2E.recordBackgroundDrain(
       ownerPresent: ownerPresent, cleanupFault: cleanupFault,
@@ -495,7 +562,9 @@ enum IOSAppE2E {
       }.count,
       authenticationResolved: authenticationEvents.filter {
         $0["event"] as? String == "resolved"
-      }.count)
+      }.count,
+      passphraseContextStatus: passphraseContextStatus,
+      passphraseContextKind: passphraseContextKind)
   }
 
   static func verifySigningRoundBackgroundDrainOnForeground() {
@@ -2028,7 +2097,9 @@ enum IOSAppE2E {
       preparePresentationEvidence()
       installPresentationObservers()
     }
-    if passphraseE2E { installPassphraseObservers() }
+    if passphraseE2E || IOSSigningRoundE2E.usesHiddenContext {
+      installPassphraseObservers()
+    }
     if let twoApp {
       precondition(!FileManager.default.fileExists(atPath: twoApp.directory.path))
       try! FileManager.default.createDirectory(at: twoApp.directory, withIntermediateDirectories: true)
@@ -2095,6 +2166,16 @@ enum IOSAppE2E {
     if let intakeBudget { return intakeBudget.begin(handle: handle) }
     if let byteBoundary { return byteBoundary.begin(handle: handle) }
     precondition(Thread.isMainThread && captures.count < 4)
+    if IOSSigningRoundE2E.enabled {
+      IOSSigningRoundE2E.recordScanStart(
+        protectedReads: keychain.reads,
+        authenticationPresented: authenticationEvents.filter {
+          $0["event"] as? String == "presented"
+        }.count,
+        authenticationResolved: authenticationEvents.filter {
+          $0["event"] as? String == "resolved"
+        }.count)
+    }
     if viewingRouteE2E {
       let status = seal_viewing_status()
       precondition(status == 0)
@@ -2576,11 +2657,29 @@ enum IOSAppE2E {
       iosPassphraseE2ENotificationCallback,
       "com.chainapsis.seal.passphrase-e2e.fill-public-fixture" as CFString,
       nil, .deliverImmediately)
+    if IOSSigningRoundE2E.usesHiddenContext {
+      CFNotificationCenterAddObserver(
+        CFNotificationCenterGetDarwinNotifyCenter(), nil,
+        iosPassphraseE2ENotificationCallback,
+        "com.chainapsis.seal.signing-round-e2e.fill-nfkd-passphrase" as CFString,
+        nil, .deliverImmediately)
+    }
   }
 
   fileprivate static func handlePassphraseNotification(_ name: CFNotificationName?) {
-    guard passphraseE2E, let raw = name?.rawValue as String? else { return }
+    guard passphraseE2E || IOSSigningRoundE2E.usesHiddenContext,
+          let raw = name?.rawValue as String? else { return }
     let prefix = "com.chainapsis.seal.passphrase-e2e.capture-"
+    if raw == "com.chainapsis.seal.signing-round-e2e.fill-nfkd-passphrase" {
+      DispatchQueue.main.async {
+        precondition(IOSSigningRoundE2E.usesHiddenContext)
+        precondition(NativeBridge.shared.appE2EFillSigningRoundNfkdFixture())
+        CFNotificationCenterPostNotification(
+          CFNotificationCenterGetDarwinNotifyCenter(),
+          CFNotificationName("\(raw)-written" as CFString), nil, nil, true)
+      }
+      return
+    }
     if raw == "com.chainapsis.seal.passphrase-e2e.fill-public-fixture" {
       DispatchQueue.main.async {
         precondition(NativeBridge.shared.appE2EFillPassphrasePublicFixture())
@@ -2590,6 +2689,7 @@ enum IOSAppE2E {
       }
       return
     }
+    guard passphraseE2E else { return }
     guard raw.hasPrefix(prefix) else { return }
     let phase = String(raw.dropFirst(prefix.count))
     let allowed = passphraseCapturePhases
