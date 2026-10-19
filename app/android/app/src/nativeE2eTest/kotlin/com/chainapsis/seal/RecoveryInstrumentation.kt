@@ -5911,7 +5911,8 @@ class RecoveryInstrumentation : Instrumentation() {
             pureQrBounds == null ||
                 passphrasePath && diagnosticFrameOrdinal == null &&
                     qrPrefix?.matches(Regex("^ur:bytes/[1-6]-[1-6]/$")) == true ||
-                signingRoundPath && diagnosticFrameOrdinal == null &&
+                (signingRoundPath || signingRoundLifetimePath) &&
+                    diagnosticFrameOrdinal == null &&
                     qrPrefix == "ur:bytes/" ||
                 appFlow && !multipleRecipient && !independentBatch &&
                 diagnosticFrameOrdinal in 1..2 &&
