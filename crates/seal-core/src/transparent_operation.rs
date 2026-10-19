@@ -63,6 +63,10 @@ impl TransparentOperationContext {
         &self.paired
     }
 
+    pub(crate) fn account_context(&self) -> &AccountContext {
+        &self.account
+    }
+
     /// Validates one internal signing primitive against this authenticated
     /// O+T pairing. A native owner using this seam must source `self` from its
     /// selected process identity and apply its generation fence separately.

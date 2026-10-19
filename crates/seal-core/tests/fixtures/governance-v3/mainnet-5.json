@@ -2,6 +2,7 @@
   "bundles": [
     {
       "delegated_weight_zatoshi": 62500000,
+      "pczt_sighash_hex": "7d3f58b70baae1352ed7606656e160d0866dc6351c9f0e1c01f95ed181c3061d",
       "producer_binding": {
         "cmx_new_hex": "7415ad401508af837472e9b6c19e47bffe82b8f625f42a14ce878295cbc8ca16",
         "nf_signed_hex": "7353f99fdaca66ad17fde0d1474072d0049b344e8b11116aa90fbd2b506af92e",
@@ -65,12 +66,14 @@
         "van_blinding_hex": "075e334eaa3860539aee16ea09196ba8a4ec94c8e364e45c66cfb51bc37e1f31",
         "van_commitment_hex": "04bdca5f0b7662166235679dc307be940ab6bc5d3487c4b7f1e688b378a89f11"
       },
-      "raw_bundle_weight_zatoshi": 65000000
+      "raw_bundle_weight_zatoshi": 65000000,
+      "rk_hex": "4048a944794b338b1507f1a3ff12e7a3ebc7943943660fc19f97d1095a65f0b2"
     }
   ],
   "canonical_ufvk": "uview13yfva0tuceeyt95fgkxdlw650trqs6rnmfu53tkwzt2jx25kl0cchpxjdsm5j2rrhtelfgev99u3ujga8qmstvq4pma4w23e5ychscw39ghv49mghr85ppy4k3dvmzw5suv6xhl5q7jmwtcuhgxvwuh9jc75xmaf44kjvaae5f2qpdm8fu5ynnd932fhp4u67rfp09c8rglqhwxk3uurkd7x6m9wwzwh573p3gy8yshpf6t2narxkzy30kew7kx694xafqge8wgx8stpmvzehtfdp8w9fspvcym8hgu0",
   "hotkey_raw_address_hex": "87420ff98a6655ad1ad49b0c42f5a51cdaa29f8b3ffb8e7b404c46064312897b38ccae48f55feabafc1e01",
   "network": "mainnet",
+  "public_synthetic_seed_hex": "42424242424242424242424242424242424242424242424242424242424242424242424242424242424242424242424242424242424242424242424242424242",
   "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
   "round_name": "Vault governance producer fixture",
   "schema": "vizor.vault-governance-producer-fixture.v2",

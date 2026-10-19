@@ -129,7 +129,7 @@ impl SpendPolicyV2 {
         self
     }
 
-    fn validate(self) -> Result<(), SpendError> {
+    pub(crate) fn validate(self) -> Result<(), SpendError> {
         if self.max_signer_pczt_bytes == 0
             || self.max_signer_pczt_bytes > PROVISIONAL_MAX_SIGNER_PCZT_BYTES
         {

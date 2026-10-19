@@ -4,7 +4,11 @@
 //! Note openings stay inside the native boundary; they are not a UI projection.
 
 mod derivation;
+mod validation;
 pub use derivation::{BALLOT_DIVISOR, GovernanceBindings};
+pub use validation::{
+    GovernanceReview, GovernanceValidationError, ValidatedVotingDelegation, validate_delegation,
+};
 
 use minicbor::{Decoder, Encoder};
 use orchard::note::{RandomSeed, Rho};

@@ -2,6 +2,7 @@
   "bundles": [
     {
       "delegated_weight_zatoshi": 62500000,
+      "pczt_sighash_hex": "41945740be191350d8d3d63cf486cdc975a5083563dc2b125e76f0086b5e605f",
       "producer_binding": {
         "cmx_new_hex": "052fa8a27c50594f15eef39b1ccb847a06f0be11011571bf4fc5d189f069a609",
         "nf_signed_hex": "1d568fc46ca9ba34d1a6ee21f55f995f1461d821294fb8ce822c9f4182684028",
@@ -65,10 +66,12 @@
         "van_blinding_hex": "f05bc70b3e40b2d008ce03846517ba4d3e5ac15f21bfb1f2ef38ca59a0512239",
         "van_commitment_hex": "753cebbbeb88f9a1926dc34eba9b2b340db2f26d4d482c48464fc01ffac25811"
       },
-      "raw_bundle_weight_zatoshi": 65000000
+      "raw_bundle_weight_zatoshi": 65000000,
+      "rk_hex": "549e43faf7c093cb09a7613bb4c2824371321bb9016835d5ccd57f87437a548e"
     },
     {
       "delegated_weight_zatoshi": 62500000,
+      "pczt_sighash_hex": "bb7b4ac1d8a301b597e9eda85df899aba6407d451b03b204381abc8fc805555e",
       "producer_binding": {
         "cmx_new_hex": "bbc0ae3eba2e3265fb7d5a846fdbc2542126da7b881a4f845b6b2dacdbb89030",
         "nf_signed_hex": "ca86213e0a96749dd6ae2c9b265f533bc3e1df988ca3ee36dbfcf17cee56ee1b",
@@ -132,12 +135,14 @@
         "van_blinding_hex": "a070eb5e098fe55e930a2d380e8e4f9e99c618abcec8ec7052b2a089d224fd10",
         "van_commitment_hex": "fe1f142fa410ac9f1dac905b06e5247ac1dce823bbbf7b059665eaeb6bec1406"
       },
-      "raw_bundle_weight_zatoshi": 65000000
+      "raw_bundle_weight_zatoshi": 65000000,
+      "rk_hex": "de551c63eb0daabb5ac2f3ba3f216211dc410b491a316bd662654294bdd4d7af"
     }
   ],
   "canonical_ufvk": "uviewtest16p54jz7sqrr04twslw0xevu7pzajf2xw937mkj3g7gy4nhrwkdqdcw8vun8e006p7e2mweheraqr8t7v2vtfn64jr8axu9pv7l9ssm0u3gak93kel8ev6pp6r2kgdmwqgc87j7ynd8cn4ljvep5fu60lk4zny4zcqpmu7e2e8v0f8ncvwhhk7469d5khu8a770waqg9eu77ql342krrf6rjy7mzvy06ne6d27jlaf9j290rd2xhjqzddc0exgs2grye9p4dg39rak4xch9d7sgwf2axl8kh90q2d8xpf",
   "hotkey_raw_address_hex": "b85c621fb5137dd0acfc1bc5c8a88cc1a9b801761585d47f8bbfdda189beb0251e4904bbb0fd15db52ec39",
   "network": "testnet",
+  "public_synthetic_seed_hex": "42424242424242424242424242424242424242424242424242424242424242424242424242424242424242424242424242424242424242424242424242424242",
   "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
   "round_name": "Vault governance producer fixture",
   "schema": "vizor.vault-governance-producer-fixture.v2",

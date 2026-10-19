@@ -1,7 +1,9 @@
 # Voting delegation context
 
-Status: shared bounded codec and deterministic calculations only. These APIs
-do not admit a voting PCZT, waive payment fees or enable an app signing route.
+Status: shared bounded codec, deterministic calculations and a custody-free
+closed transaction predicate. These APIs grant no approval or signing authority,
+waive no payment fees and enable no app signing route. Purpose-aware native
+round retention, fresh signing and typed app review remain separate boundaries.
 
 ## Shared context
 
@@ -41,6 +43,35 @@ classifies the purpose only; it does not establish ownership or permission to
 sign. Existing payment-only admission rejects a recognized governance context.
 The purpose-aware validator and typed review must bind exact context bytes to
 the retained request before production voting admission can be enabled.
+
+## Closed transaction predicate
+
+`validate_delegation` accepts only the evidenced governance action: V6 on the
+snapshot's NU6.3 branch, one Ironwood V3 action, nominal owned input of one
+zatoshi, zero-valued hotkey output and positive bundle balance of one. Lock time
+and expiry are zero; modification, other pools, preauthorization, dummy signing
+keys and extra actions are rejected. The request digest, selected network,
+account-zero commitment, seed fingerprint and exact hardened account path must
+match. The input uses the account's external address at index zero.
+
+Local witness reconstruction constrains rho, nullifier, randomized verification
+key, value commitment and output commitment. The complete 43-byte output
+receiver must match its canonical Orchard-only unified address; matching only
+a point's x-coordinate is insufficient. Exposed memo plaintext must match the
+exact declared title and raw bundle amount. Encrypted memo bytes do not
+authenticate the host-provided election title.
+
+The frozen review records raw amount, per-bundle quantized delegated amount,
+snapshot, full hotkey receiver, exact context digest, request/effect/sighash and
+review bindings. Its canonical encoding is measured against the caller's review
+budget before reserving a buffer. Titles and changes of snapshot height within
+the same branch can leave the Zcash sighash and effect unchanged; the exact
+request digest and review hash change. Those metadata checks are distinct from
+signature verification and from the chain-eligibility limits below.
+
+The predicate has no approval or signing method. Existing payment validation
+continues to reject governance-marked requests; the context-free nominal SDK
+transaction remains underfee under the unchanged payment policy.
 
 ## Deterministic local calculations
 
@@ -110,6 +141,9 @@ producer manifests at Companion commit
 The original 52-file padding-complete index SHA-256 is
 `d7c911cb8cb95b5f7832288261b78a6044d4b614841f49f32c4ecb719acf25f7`.
 Every reduced fixture retains its source manifest hash. Mainnet and Testnet
-1/5/6/10-note shapes cover 12 bundles, 44 real notes and 16 padding notes. Seeds,
-hotkey spending secrets, signatures and PCZT files are not needed by this
-calculation test and are omitted from the projections.
+1/5/6/10-note shapes cover 12 bundles, 44 real notes and 16 padding notes. The
+closed-predicate tests additionally retain the original account pairing, PCZT
+and reference signature files, and each projection includes its explicitly
+public synthetic seed and expected randomized key/sighash. They contain no real
+funds or user data. Hotkey spending secrets are omitted. Decorating the original
+PCZT with the shared context preserves all twelve original reference signatures.

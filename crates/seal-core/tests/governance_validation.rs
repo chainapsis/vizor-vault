@@ -1,0 +1,447 @@
+use orchard::primitives::redpallas::{Signature, SpendAuth, VerificationKey};
+use pczt::{Pczt, roles::updater::Updater};
+use seal_core::{
+    AccountContext, RequestId, SigningRequest,
+    governance::{CONTEXT_KEY, validate_delegation},
+    spend_v2::{SpendError, SpendPolicyV2, SpendScopeV2, validate_spend_v2},
+    transparent_operation::TransparentOperationContext,
+};
+use seal_protocol::Message;
+use serde_json::Value;
+
+#[path = "support/governance.rs"]
+mod support;
+use support::{bytes, context};
+
+fn json_pczt(raw: &[u8]) -> Value {
+    serde_json::to_value(pczt::v2::Pczt::try_from(Pczt::parse(raw).unwrap()).unwrap()).unwrap()
+}
+fn raw_pczt(value: Value) -> Vec<u8> {
+    serde_json::from_value::<pczt::v2::Pczt>(value)
+        .unwrap()
+        .serialize()
+}
+
+struct Fixture {
+    manifest: &'static str,
+    pairing: &'static [u8],
+    pczts: &'static [&'static [u8]],
+    signatures: &'static [&'static [u8]],
+}
+
+macro_rules! fixture {
+    ($name:literal, $($index:literal),+) => { Fixture {
+        manifest: include_str!(concat!("fixtures/governance-v3/", $name, ".json")),
+        pairing: include_bytes!(concat!("fixtures/governance-v3/", $name, ".pairing.cbor")),
+        pczts: &[$(include_bytes!(concat!("fixtures/governance-v3/", $name, "-", $index, ".pczt"))),+],
+        signatures: &[$(include_bytes!(concat!("fixtures/governance-v3/", $name, "-", $index, ".signature.bin"))),+],
+    } };
+}
+
+const FIXTURES: [Fixture; 8] = [
+    fixture!("mainnet-1", "0"),
+    fixture!("mainnet-5", "0"),
+    fixture!("mainnet-6", "0", "1"),
+    fixture!("mainnet-10", "0", "1"),
+    fixture!("testnet-1", "0"),
+    fixture!("testnet-5", "0"),
+    fixture!("testnet-6", "0", "1"),
+    fixture!("testnet-10", "0", "1"),
+];
+
+fn paired(fixture: &Fixture) -> TransparentOperationContext {
+    let Message::AccountPairingEnvelopeV1(pairing) = Message::decode(fixture.pairing).unwrap()
+    else {
+        panic!("pinned fixture must be a canonical account envelope");
+    };
+    TransparentOperationContext::from_pairing(&pairing).unwrap()
+}
+
+fn request(context: &TransparentOperationContext, pczt: Vec<u8>) -> SigningRequest {
+    let account = &context.paired_account().base_account;
+    SigningRequest::new(
+        RequestId::new([0x51; 32]),
+        account.network,
+        account.account_commitment,
+        pczt,
+    )
+    .unwrap()
+}
+
+fn decorate(fixture: &Fixture, i: usize) -> Vec<u8> {
+    let manifest: Value = serde_json::from_str(fixture.manifest).unwrap();
+    let value = context(&manifest, &manifest["bundles"][i])
+        .encode()
+        .unwrap();
+    Updater::new(Pczt::parse(fixture.pczts[i]).unwrap())
+        .update_global_with(|mut global| {
+            global.set_proprietary(CONTEXT_KEY.into(), value);
+        })
+        .finish()
+        .serialize()
+        .unwrap()
+}
+
+#[test]
+fn governance_predicate_matches_all_sdk_pczts_and_original_reference_signatures() {
+    let mut count = 0;
+    for fixture in &FIXTURES {
+        let context = paired(fixture);
+        let policy = SpendPolicyV2::provisional(context.paired_account().base_account.network);
+        let manifest: Value = serde_json::from_str(fixture.manifest).unwrap();
+        for i in 0..fixture.pczts.len() {
+            let decorated = decorate(fixture, i);
+            let validated =
+                validate_delegation(&context, policy, &request(&context, decorated.clone()))
+                    .unwrap();
+            let review = validated.review();
+            assert_eq!(
+                review.raw_amount_zat,
+                manifest["bundles"][i]["raw_bundle_weight_zatoshi"]
+                    .as_u64()
+                    .unwrap()
+            );
+            assert_eq!(
+                review.delegated_amount_zat,
+                manifest["bundles"][i]["delegated_weight_zatoshi"]
+                    .as_u64()
+                    .unwrap()
+            );
+            assert_eq!(
+                review.shielded_sighash,
+                bytes(&manifest["bundles"][i]["pczt_sighash_hex"])
+            );
+            assert_eq!(validated.required_signatures().len(), 1);
+            assert_eq!(validated.required_signatures()[0].action_index, 0);
+            let pczt = Pczt::parse(&decorated).unwrap();
+            let rk = *pczt.ironwood().actions()[0].spend().rk();
+            assert_eq!(rk, bytes(&manifest["bundles"][i]["rk_hex"]));
+            let signature =
+                Signature::<SpendAuth>::from(<[u8; 64]>::try_from(fixture.signatures[i]).unwrap());
+            VerificationKey::<SpendAuth>::try_from(rk)
+                .unwrap()
+                .verify(&review.shielded_sighash, &signature)
+                .unwrap();
+            count += 1;
+        }
+    }
+    assert_eq!(count, 12);
+}
+
+#[test]
+fn governance_context_free_pczts_remain_underfee_payments() {
+    for fixture in &FIXTURES {
+        let context = paired(fixture);
+        let account = AccountContext::from_pairing_envelope(context.paired_account()).unwrap();
+        let policy = SpendPolicyV2::provisional(context.paired_account().base_account.network);
+        for pczt in fixture.pczts {
+            let original = request(&context, pczt.to_vec());
+            assert!(validate_delegation(&context, policy, &original).is_err());
+            let result = validate_spend_v2(policy, &original, &account, SpendScopeV2::Single);
+            assert!(matches!(result, Err(SpendError::Underfee { .. })));
+        }
+    }
+}
+
+#[test]
+fn governance_predicate_rejects_nominal_action_derivation_and_verification_mutations() {
+    let f = &FIXTURES[0];
+    let paired = paired(f);
+    let policy = SpendPolicyV2::provisional(paired.paired_account().base_account.network);
+    let original = json_pczt(&decorate(f, 0));
+    let mut cases: Vec<(&str, Value)> = Vec::new();
+    for (label, pointer, value) in [
+        ("expiry", "/global/expiry_height", serde_json::json!(1)),
+        ("modifiable", "/global/tx_modifiable", serde_json::json!(1)),
+        (
+            "input value",
+            "/ironwood/actions/0/spend/value",
+            serde_json::json!(2),
+        ),
+        (
+            "output value",
+            "/ironwood/actions/0/output/value",
+            serde_json::json!(1),
+        ),
+        ("missing rho", "/ironwood/actions/0/spend/rho", Value::Null),
+        (
+            "missing seed",
+            "/ironwood/actions/0/spend/rseed",
+            Value::Null,
+        ),
+        (
+            "missing alpha",
+            "/ironwood/actions/0/spend/alpha",
+            Value::Null,
+        ),
+        (
+            "missing output seed",
+            "/ironwood/actions/0/output/rseed",
+            Value::Null,
+        ),
+        (
+            "missing path",
+            "/ironwood/actions/0/spend/zip32_derivation",
+            Value::Null,
+        ),
+        (
+            "preauthorized",
+            "/ironwood/actions/0/spend/spend_auth_sig",
+            serde_json::json!(f.signatures[0]),
+        ),
+        (
+            "dummy key",
+            "/ironwood/actions/0/spend/dummy_sk",
+            serde_json::to_value([1u8; 32]).unwrap(),
+        ),
+    ] {
+        let mut changed = original.clone();
+        *changed
+            .pointer_mut(pointer)
+            .expect("pinned serde field exists") = value;
+        cases.push((label, changed));
+    }
+    let mut changed = original.clone();
+    let fingerprint = changed
+        .pointer_mut("/ironwood/actions/0/spend/zip32_derivation/seed_fingerprint/0")
+        .unwrap();
+    *fingerprint = serde_json::json!(fingerprint.as_u64().unwrap() ^ 1);
+    cases.push(("fingerprint", changed));
+    let mut changed = original.clone();
+    *changed
+        .pointer_mut("/ironwood/actions/0/spend/zip32_derivation/derivation_path/2")
+        .unwrap() = serde_json::json!((1u32 << 31) | 1);
+    cases.push(("account path", changed));
+    let mut changed = original.clone();
+    let actions = changed["ironwood"]["actions"].as_array_mut().unwrap();
+    actions.push(actions[0].clone());
+    cases.push(("extra action", changed));
+    for (label, value) in cases {
+        assert!(
+            validate_delegation(&paired, policy, &request(&paired, raw_pczt(value))).is_err(),
+            "{label}"
+        );
+    }
+}
+
+#[test]
+fn governance_predicate_binds_full_hotkey_receiver_not_only_its_x_coordinate() {
+    use orchard::Address;
+    use zcash_address::unified::{Address as RawAddress, Encoding, Receiver};
+    use zcash_protocol::consensus::NetworkType;
+    let f = &FIXTURES[0];
+    let paired = paired(f);
+    let policy = SpendPolicyV2::provisional(paired.paired_account().base_account.network);
+    let m: Value = serde_json::from_str(f.manifest).unwrap();
+    let mut receiver: [u8; 43] = bytes(&m["hotkey_raw_address_hex"]);
+    receiver[42] ^= 0x80;
+    assert!(bool::from(
+        Address::from_raw_address_bytes(&receiver).is_some()
+    ));
+    let other = RawAddress::try_from_items(vec![Receiver::Orchard(receiver)])
+        .unwrap()
+        .encode(&NetworkType::Main);
+    let mut changed = json_pczt(&decorate(f, 0));
+    changed["ironwood"]["actions"][0]["output"]["user_address"] = Value::String(other);
+    let result = validate_delegation(&paired, policy, &request(&paired, raw_pczt(changed)));
+    assert!(matches!(
+        result,
+        Err(seal_core::governance::GovernanceValidationError::Witness)
+    ));
+}
+
+#[test]
+fn governance_predicate_rejects_witness_mutations_and_keeps_snapshot_request_binding_separate() {
+    let f = &FIXTURES[0];
+    let paired = paired(f);
+    let policy = SpendPolicyV2::provisional(paired.paired_account().base_account.network);
+    let m: Value = serde_json::from_str(f.manifest).unwrap();
+    let original = validate_delegation(&paired, policy, &request(&paired, decorate(f, 0))).unwrap();
+    for changed_field in 0..4 {
+        let mut witness = context(&m, &m["bundles"][0]);
+        match changed_field {
+            0 => witness.round_id[0] ^= 1,
+            1 => witness.real_notes[0].value_zat += 1,
+            2 => witness.real_notes[0].scope = 1,
+            3 => witness.van_blinding[0] ^= 1,
+            _ => unreachable!(),
+        }
+        let raw = Updater::new(Pczt::parse(f.pczts[0]).unwrap())
+            .update_global_with(|mut g| {
+                g.set_proprietary(CONTEXT_KEY.into(), witness.encode().unwrap());
+            })
+            .finish()
+            .serialize()
+            .unwrap();
+        assert!(
+            validate_delegation(&paired, policy, &request(&paired, raw)).is_err(),
+            "field {changed_field}"
+        );
+    }
+    let mut witness = context(&m, &m["bundles"][0]);
+    witness.snapshot_height += 1;
+    let raw = Updater::new(Pczt::parse(f.pczts[0]).unwrap())
+        .update_global_with(|mut g| {
+            g.set_proprietary(CONTEXT_KEY.into(), witness.encode().unwrap());
+        })
+        .finish()
+        .serialize()
+        .unwrap();
+    let later = validate_delegation(&paired, policy, &request(&paired, raw)).unwrap();
+    assert_eq!(later.shielded_sighash(), original.shielded_sighash());
+    assert_eq!(later.effect_hash(), original.effect_hash());
+    assert_ne!(later.request_digest(), original.request_digest());
+    assert_ne!(later.review_hash(), original.review_hash());
+    let mut witness = context(&m, &m["bundles"][0]);
+    witness.round_name.push('!');
+    let raw = Updater::new(Pczt::parse(f.pczts[0]).unwrap())
+        .update_global_with(|mut g| {
+            g.set_proprietary(CONTEXT_KEY.into(), witness.encode().unwrap());
+        })
+        .finish()
+        .serialize()
+        .unwrap();
+    let renamed = validate_delegation(&paired, policy, &request(&paired, raw)).unwrap();
+    assert_eq!(renamed.shielded_sighash(), original.shielded_sighash());
+    assert_eq!(renamed.effect_hash(), original.effect_hash());
+    assert_ne!(renamed.request_digest(), original.request_digest());
+    assert_ne!(renamed.review_hash(), original.review_hash());
+}
+
+#[test]
+fn governance_predicate_checks_review_and_input_bounds_before_buffer_allocation() {
+    use seal_core::governance::GovernanceValidationError;
+    let f = &FIXTURES[0];
+    let paired = paired(f);
+    let mut policy = SpendPolicyV2::provisional(paired.paired_account().base_account.network);
+    let request = request(&paired, decorate(f, 0));
+    let valid = validate_delegation(&paired, policy, &request).unwrap();
+    let length = valid.canonical_review_bytes().unwrap().len();
+    policy.max_review_cbor_bytes = length;
+    assert!(validate_delegation(&paired, policy, &request).is_ok());
+    policy.max_review_cbor_bytes = length - 1;
+    assert!(matches!(
+        validate_delegation(&paired, policy, &request),
+        Err(GovernanceValidationError::Resource)
+    ));
+    policy.max_review_cbor_bytes = 64 * 1024;
+    policy.max_signer_pczt_bytes = request.pczt().len() - 1;
+    assert!(matches!(
+        validate_delegation(&paired, policy, &request),
+        Err(GovernanceValidationError::Resource)
+    ));
+}
+
+#[test]
+fn governance_predicate_rejects_stale_digest_wrong_account_network_and_snapshot_branch() {
+    use seal_core::governance::GovernanceValidationError as Error;
+    use seal_protocol::{AccountCommitment, NetworkId as Network};
+    let f = &FIXTURES[0];
+    let paired = paired(f);
+    let policy = SpendPolicyV2::provisional(Network::Mainnet);
+    let mut stale = request(&paired, decorate(f, 0));
+    stale.request_id = RequestId::new([0x52; 32]);
+    assert!(matches!(
+        validate_delegation(&paired, policy, &stale),
+        Err(Error::Request)
+    ));
+    for foreign in [
+        SigningRequest::new(
+            RequestId::new([0x51; 32]),
+            Network::Testnet,
+            paired.paired_account().base_account.account_commitment,
+            decorate(f, 0),
+        )
+        .unwrap(),
+        SigningRequest::new(
+            RequestId::new([0x51; 32]),
+            Network::Mainnet,
+            AccountCommitment::new([0x55; 32]),
+            decorate(f, 0),
+        )
+        .unwrap(),
+    ] {
+        assert!(matches!(
+            validate_delegation(&paired, policy, &foreign),
+            Err(Error::Account)
+        ));
+    }
+    let m: Value = serde_json::from_str(f.manifest).unwrap();
+    let mut witness = context(&m, &m["bundles"][0]);
+    witness.snapshot_height = 1;
+    let raw = Updater::new(Pczt::parse(f.pczts[0]).unwrap())
+        .update_global_with(|mut global| {
+            global.set_proprietary(CONTEXT_KEY.into(), witness.encode().unwrap());
+        })
+        .finish()
+        .serialize()
+        .unwrap();
+    assert!(matches!(
+        validate_delegation(&paired, policy, &request(&paired, raw)),
+        Err(Error::Snapshot)
+    ));
+}
+
+#[test]
+fn governance_predicate_binds_exposed_memo_to_exact_round_and_raw_amount() {
+    use seal_core::governance::GovernanceValidationError as Error;
+    let f = &FIXTURES[0];
+    let paired = paired(f);
+    let policy = SpendPolicyV2::provisional(paired.paired_account().base_account.network);
+    let m: Value = serde_json::from_str(f.manifest).unwrap();
+    let witness = context(&m, &m["bundles"][0]);
+    let raw_value = m["bundles"][0]["raw_bundle_weight_zatoshi"]
+        .as_u64()
+        .unwrap();
+    let memo = format!(
+        "I am authorizing this hotkey managed by my wallet to vote on {}.\nAmount: {}.{:08} ZEC.",
+        witness.round_name,
+        raw_value / 100_000_000,
+        raw_value % 100_000_000,
+    );
+    let mut matching = json_pczt(&decorate(f, 0));
+    matching["ironwood"]["actions"][0]["output"]["enc_ciphertext"] =
+        serde_json::json!({"MemoPlaintext": memo.as_bytes()});
+    assert!(
+        validate_delegation(
+            &paired,
+            policy,
+            &request(&paired, raw_pczt(matching.clone()))
+        )
+        .is_ok()
+    );
+    for changed in [
+        memo.replace(&witness.round_name, "Another round"),
+        memo.replace("Amount:", "Value:"),
+    ] {
+        let mut different = matching.clone();
+        different["ironwood"]["actions"][0]["output"]["enc_ciphertext"] =
+            serde_json::json!({"MemoPlaintext": changed.as_bytes()});
+        assert!(matches!(
+            validate_delegation(&paired, policy, &request(&paired, raw_pczt(different))),
+            Err(Error::Witness)
+        ));
+    }
+}
+
+#[test]
+fn governance_predicate_rejects_duplicate_local_note_facts_before_action_verification() {
+    use seal_core::governance::GovernanceValidationError as Error;
+    let f = &FIXTURES[1];
+    let paired = paired(f);
+    let policy = SpendPolicyV2::provisional(paired.paired_account().base_account.network);
+    let m: Value = serde_json::from_str(f.manifest).unwrap();
+    let mut witness = context(&m, &m["bundles"][0]);
+    witness.real_notes[1] = witness.real_notes[0].clone();
+    let raw = Updater::new(Pczt::parse(f.pczts[0]).unwrap())
+        .update_global_with(|mut global| {
+            global.set_proprietary(CONTEXT_KEY.into(), witness.encode().unwrap());
+        })
+        .finish()
+        .serialize()
+        .unwrap();
+    assert!(matches!(
+        validate_delegation(&paired, policy, &request(&paired, raw)),
+        Err(Error::Witness)
+    ));
+}
