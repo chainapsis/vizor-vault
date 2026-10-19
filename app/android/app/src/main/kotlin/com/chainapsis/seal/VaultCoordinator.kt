@@ -1126,7 +1126,7 @@ internal class AndroidVaultCoordinator(
                 )))
             return
         }
-        pendingReviewScan = handle.copyOf()
+        pendingReviewScan = handle
         completion(Result.success(handle))
     }
 

@@ -2404,6 +2404,7 @@ class VaultCoordinatorTest {
         var transferred: Result<Unit>? = null
         f.coordinator.transferReviewScan(owned) { transferred = it }
         assertTrue(transferred!!.isSuccess)
+        assertTrue(borrowed.all { it == 0.toByte() })
         assertFalse(f.coordinator.isBusy)
         assertArrayEquals(owned, f.native.activeScan)
         assertNotNull(f.cameras.reserve(1, hex))
