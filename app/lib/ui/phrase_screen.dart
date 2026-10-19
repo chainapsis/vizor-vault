@@ -45,6 +45,7 @@ class PhraseScreen extends StatelessWidget {
     body: controller.storageProblem.primaryPhraseCode == null
         ? null
         : HazeStatusPanel(
+            centerContent: true,
             icon: Icons.key_off_outlined,
             title: 'Viewing stopped',
             message:

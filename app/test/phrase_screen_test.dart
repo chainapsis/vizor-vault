@@ -13,6 +13,7 @@ import 'package:seal/ui/app_theme.dart';
 import 'package:seal/ui/phrase_screen.dart';
 import 'package:seal/ui/seal_controller.dart';
 import 'package:seal/ui/slide_to_approve.dart';
+import 'package:seal/ui/task_components.dart';
 
 import 'support/address_fakes.dart';
 import 'support/custody_fakes.dart';
@@ -118,6 +119,7 @@ void main() {
           await tester.pumpAndSettle();
           expect(tester.takeException(), isNull);
           expect(find.text('View in private'), findsOneWidget);
+          expect(find.byType(HazeShortStatusLayout), findsNothing);
           final inset = width < 360 ? 20.0 : 24.0;
           for (final edge in ['View in private', 'Recovery words']) {
             expect(

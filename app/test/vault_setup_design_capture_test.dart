@@ -7,6 +7,8 @@ import 'package:seal/ui/app_controller.dart';
 import 'package:seal/ui/app_theme.dart';
 import 'package:seal/ui/product_shell.dart';
 import 'package:seal/ui/seal_controller.dart';
+import 'package:seal/ui/slide_to_approve.dart';
+import 'package:seal/ui/task_components.dart';
 import 'package:seal/ui/vault_problem.dart';
 
 import 'support/custody_fakes.dart';
@@ -132,6 +134,29 @@ void main() {
           expect(find.text('Viewing stopped'), findsOneWidget);
           expect(phrase.launches, hasLength(1));
         }
+        final statusEvidence = <String, Object?>{};
+        if (scene == 'phrase-failure') {
+          final layoutFinder = find.byType(HazeShortStatusLayout);
+          expect(layoutFinder, findsOneWidget);
+          final layout = tester.widget<HazeShortStatusLayout>(layoutFinder);
+          final usable = tester.getRect(layoutFinder);
+          final content = tester.getRect(find.byWidget(layout.child));
+          final scroll = tester.state<ScrollableState>(find.byType(Scrollable));
+          if (content.height <= usable.height) {
+            expect(content.center.dy, closeTo(usable.center.dy, 0.1));
+            expect(scroll.position.maxScrollExtent, lessThanOrEqualTo(1));
+          } else {
+            expect(content.top, closeTo(usable.top, 0.1));
+            expect(scroll.position.maxScrollExtent, greaterThan(0));
+          }
+          statusEvidence.addAll({
+            'statusBodyHeight': usable.height,
+            'statusContentHeight': content.height,
+            'statusContentCenterY': content.center.dy,
+            'usableBodyCenterY': usable.center.dy,
+            'statusMaxScrollExtent': scroll.position.maxScrollExtent,
+          });
+        }
         if (scene == 'protection-ios') {
           expect(find.text('Device passcode'), findsOneWidget);
         }
@@ -166,13 +191,33 @@ void main() {
             if (scene == 'device-guide' || scene == 'exposure-guide') 'Back',
             if (scene.startsWith('phrase-')) 'Slide to view words',
           ],
-          evidence: const {
+          evidence: {
             'scope': 'production widgets; public synthetic custody outcomes',
             'safeAreaTop': 47,
             'safeAreaBottom': 34,
             'authenticationExecuted': false,
+            ...statusEvidence,
           },
         );
+        if (scene == 'phrase-failure' && viewport.textScale > 1) {
+          final dock = find.byType(ReviewApprovalDock);
+          final dockRect = tester.getRect(dock);
+          await tester.ensureVisible(find.text('Details for support'));
+          await tester.pumpAndSettle();
+          expect(
+            find.text('Details for support').hitTestable(),
+            findsOneWidget,
+          );
+          expect(tester.getRect(dock), dockRect);
+          await captureDesignSurface(
+            tester,
+            boundaryKey: boundary,
+            scenario: 'setup-phrase-failure-bottom',
+            viewport: viewport,
+            primaryControls: ['Slide to view words'],
+            evidence: {'fixedDockAfterScrolling': true, ...statusEvidence},
+          );
+        }
       });
     }
   }
