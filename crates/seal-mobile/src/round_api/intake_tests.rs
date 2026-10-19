@@ -35,6 +35,19 @@ fn fragments_with_size(request: &SigningRoundRequest, fragment_data_bytes: usize
         .collect()
 }
 
+fn app_fixture_request(case: &str, round: u32) -> SigningRoundRequest {
+    let network = match crate::SIGNER_NETWORK {
+        NetworkId::Mainnet => "mainnet",
+        NetworkId::Testnet => "testnet",
+    };
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../seal-core/tests/fixtures/signing-round-v1")
+        .join(network)
+        .join(case)
+        .join(format!("rounds/{round:03}-request.cbor"));
+    SigningRoundRequest::decode(&std::fs::read(fixture).unwrap()).unwrap()
+}
+
 fn begin_base() -> (
     fixture_tests::InstalledSelection,
     SigningRoundRequest,
@@ -58,19 +71,27 @@ pub(crate) fn abi_begin_fragments_and_record() -> (RoundScanBegin, Vec<String>, 
 
 pub(crate) fn abi_begin_app_fragments_and_record() -> (RoundScanBegin, Vec<String>, Vec<u8>) {
     let selection = install_base_selection();
-    let network = match crate::SIGNER_NETWORK {
-        NetworkId::Mainnet => "mainnet",
-        NetworkId::Testnet => "testnet",
-    };
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../seal-core/tests/fixtures/signing-round-v1")
-        .join(network)
-        .join("base-ordinary-ironwood/rounds/000-request.cbor");
-    let request = SigningRoundRequest::decode(&std::fs::read(fixture).unwrap()).unwrap();
+    let request = app_fixture_request("base-ordinary-ironwood", 0);
     let begun = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
     (
         begun,
         fragments_with_size(&request, 200),
+        selection.payload.to_vec(),
+    )
+}
+
+pub(crate) fn abi_begin_app_owned_transparent_rounds_and_record()
+-> (RoundScanBegin, [Vec<String>; 2], Vec<u8>) {
+    let selection = install_base_selection();
+    let first = app_fixture_request("base-owned-transparent-two-round", 0);
+    let second = app_fixture_request("base-owned-transparent-two-round", 1);
+    let begun = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    (
+        begun,
+        [
+            fragments_with_size(&first, 200),
+            fragments_with_size(&second, 200),
+        ],
         selection.payload.to_vec(),
     )
 }

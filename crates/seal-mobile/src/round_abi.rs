@@ -1263,6 +1263,72 @@ mod tests {
     }
 
     #[test]
+    fn c_round_owned_transparent_continuation_finishes_both_app_rounds() {
+        let _guard = crate::global_c_abi_test_guard();
+        let (begun, [first_fragments, second_fragments], record) =
+            round_api::intake_tests::abi_begin_app_owned_transparent_rounds_and_record();
+        assert_eq!((first_fragments.len(), second_fragments.len()), (10, 3));
+
+        let first_scan = token_from_scan(begun.scan);
+        feed_next_request(first_scan, &first_fragments);
+        let first_hidden = seal_round_camera_stopped(first_scan);
+        assert_eq!(first_hidden.status, SealNativeStatus::Ok);
+        let first = seal_round_acknowledge_hidden(first_hidden.hidden);
+        assert_eq!(first.status, SealNativeStatus::Ok);
+        assert_eq!(first.outcome, 1);
+        let first_review = seal_vault_round_review(first.review);
+        assert_eq!(first_review.status, SealNativeStatus::Ok);
+        assert!(!first_review.review_json.data.is_null());
+        assert!(first_review.review_json.len > 0);
+        // SAFETY: ownership of this exact Rust allocation is released once.
+        unsafe { crate::seal_mobile_free(first_review.review_json) };
+        let first_approved =
+            unsafe { seal_round_approve(first.review, first_review.review_binding.as_ptr(), 32) };
+        assert_eq!(first_approved.status, SealNativeStatus::Ok);
+        let first_finished =
+            unsafe { seal_vault_round_finish(first_approved.lease, record.as_ptr(), record.len()) };
+        assert_eq!(first_finished.status, SealNativeStatus::Ok);
+        let first_display = seal_round_redisplay(first_finished.response);
+        assert_eq!(first_display.status, SealNativeStatus::Ok);
+        // Product Done releases only the copied display bytes.
+        unsafe { crate::seal_mobile_free(first_display.response_json) };
+
+        let second_begin = seal_vault_round_scan_begin();
+        assert_eq!(second_begin.status, SealNativeStatus::Ok);
+        let second_scan = second_begin.scan;
+        feed_next_request(second_scan, &second_fragments);
+        let second_hidden = seal_round_camera_stopped(second_scan);
+        assert_eq!(second_hidden.status, SealNativeStatus::Ok);
+        let second = seal_round_acknowledge_hidden(second_hidden.hidden);
+        assert_eq!(second.status, SealNativeStatus::Ok);
+        assert_eq!(second.outcome, 1);
+        assert_eq!(second.terminal_cancel.bytes, first.terminal_cancel.bytes);
+        let second_review = seal_vault_round_review(second.review);
+        assert_eq!(second_review.status, SealNativeStatus::Ok);
+        assert!(!second_review.review_json.data.is_null());
+        assert!(second_review.review_json.len > 0);
+        // SAFETY: ownership of this exact Rust allocation is released once.
+        unsafe { crate::seal_mobile_free(second_review.review_json) };
+        let second_approved =
+            unsafe { seal_round_approve(second.review, second_review.review_binding.as_ptr(), 32) };
+        assert_eq!(second_approved.status, SealNativeStatus::Ok);
+        let second_finished = unsafe {
+            seal_vault_round_finish(second_approved.lease, record.as_ptr(), record.len())
+        };
+        assert_eq!(second_finished.status, SealNativeStatus::Ok);
+        let second_display = seal_round_redisplay(second_finished.response);
+        assert_eq!(second_display.status, SealNativeStatus::Ok);
+        assert!(!second_display.response_json.data.is_null());
+        assert!(second_display.response_json.len > 0);
+        // SAFETY: ownership of this exact Rust allocation is released once.
+        unsafe { crate::seal_mobile_free(second_display.response_json) };
+        assert_eq!(
+            seal_round_terminal_cancel(second.terminal_cancel),
+            SealNativeStatus::Ok,
+        );
+    }
+
+    #[test]
     fn c_round_redisplay_worker_blocks_loss_retirement_until_exact_drain() {
         let _guard = crate::global_c_abi_test_guard();
         let (begun, record) = c_begin_to_review(false);
