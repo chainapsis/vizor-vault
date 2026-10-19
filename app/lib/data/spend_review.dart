@@ -265,10 +265,14 @@ final class SpendReview {
               _maximumTotalActions,
             ).map(_transparentInput).toList(growable: false)
           : const <SpendTransparentInput>[];
-      final outputs = _boundedList(
-        value['outputs'],
-        _maximumTotalActions,
-      ).map(_output).toList(growable: false);
+      final outputs = _boundedList(value['outputs'], _maximumTotalActions)
+          .map(
+            (value) => _output(
+              value,
+              allowOwnedTransparent: schemaVersion == _roundMemberSchemaVersion,
+            ),
+          )
+          .toList(growable: false);
       final poolBalances = _boundedList(
         value['pool_balances'],
         _reviewPools.length,
@@ -555,7 +559,7 @@ SpendTransparentInput _transparentInput(Object? value) {
   );
 }
 
-SpendOutput _output(Object? value) {
+SpendOutput _output(Object? value, {bool allowOwnedTransparent = false}) {
   final map = _object(value);
   _requireKeys(map, const {
     'pool',
@@ -599,7 +603,11 @@ SpendOutput _output(Object? value) {
     SpendPool.sapling => throw const FormatException(),
   };
   final roleMatchesPool = switch (pool) {
-    SpendPool.transparent => role == SpendOutputRole.externalPayment,
+    SpendPool.transparent =>
+      role == SpendOutputRole.externalPayment ||
+          (allowOwnedTransparent &&
+              (role == SpendOutputRole.ownedExternalPayment ||
+                  role == SpendOutputRole.ownedInternal)),
     SpendPool.orchard || SpendPool.ironwood => true,
     SpendPool.sapling => throw const FormatException(),
   };

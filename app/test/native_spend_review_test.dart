@@ -36,6 +36,54 @@ NativeSpendReviewIdentity _identity(
 Map<String, dynamic> _copyFixture() =>
     jsonDecode(_fixtureSource) as Map<String, dynamic>;
 
+Map<String, dynamic> _ownedTransparentRoundMember() {
+  final value = _copyFixture();
+  value['schema_version'] = 3;
+  value['transparent_inputs'] = <Object>[];
+  final inputs = value['inputs'] as List;
+  (inputs.first as Map<String, dynamic>)['value_zat'] = 100000;
+  value['outputs'] = [
+    {
+      'pool': 'transparent',
+      'action_index': 0,
+      'role': 'owned_internal',
+      'address_kind': 'transparent',
+      'receiver_kind': 'transparent',
+      'address': 'tmTestOwnedEphemeralAddress',
+      'receiver_hex': '76a914${List.filled(20, '11').join()}88ac',
+      'amount_zat': 85000,
+      'memo_hex': null,
+      'memo_kind': 'none',
+    },
+  ];
+  value['pool_balances'] = [
+    {
+      'pool': 'transparent',
+      'input_zat': 0,
+      'output_zat': 85000,
+      'net_zat': -85000,
+    },
+    {'pool': 'orchard', 'input_zat': 0, 'output_zat': 0, 'net_zat': 0},
+    {
+      'pool': 'ironwood',
+      'input_zat': 100000,
+      'output_zat': 0,
+      'net_zat': 100000,
+    },
+  ];
+  value['fee_zat'] = 15000;
+  value['conventional_fee_zat'] = 15000;
+  value['external_payment_zat'] = 0;
+  value['external_debit_zat'] = 15000;
+  value['action_counts'] = [
+    {'pool': 'transparent', 'actions': 1},
+    {'pool': 'orchard', 'actions': 0},
+    {'pool': 'ironwood', 'actions': 2},
+  ];
+  (value['resource_usage'] as Map<String, dynamic>)['total_actions'] = 3;
+  return value;
+}
+
 Matcher get _invalidReview => throwsA(
   isA<FormatException>().having(
     (error) => error.message,
@@ -45,6 +93,56 @@ Matcher get _invalidReview => throwsA(
 );
 
 void main() {
+  test('schema-3 accepts a verified owned transparent output without downgrading it', () {
+    final member = _ownedTransparentRoundMember();
+    final decoded = NativeSpendReview.decodeRoundMemberJson(
+      jsonEncode(member),
+      identity: _identity(member),
+    );
+
+    expect(decoded.review.schemaVersion, 3);
+    expect(decoded.review.payments, isEmpty);
+    expect(decoded.review.internalOutputs, hasLength(1));
+    final output = decoded.review.internalOutputs.single;
+    expect(output.pool, SpendPool.transparent);
+    expect(output.role, SpendOutputRole.ownedInternal);
+    expect(output.addressKind, SpendAddressKind.transparent);
+    expect(output.receiverKind, SpendReceiverKind.transparent);
+    expect(output.amountZat, 85000);
+    expect(decoded.review.externalPaymentZat, 0);
+    expect(decoded.review.externalDebitZat, 15000);
+  });
+
+  test('owned transparent output remains schema-3-only and rejects receiver or pool downgrade', () {
+    final schema2 = _ownedTransparentRoundMember()
+      ..['schema_version'] = 2
+      ..remove('transparent_inputs');
+    expect(
+      () => NativeSpendReview.decodeJson(
+        jsonEncode(schema2),
+        identity: _identity(schema2),
+      ),
+      _invalidReview,
+    );
+
+    for (final mutate in <void Function(Map<String, dynamic>)>[
+      (output) => output['receiver_kind'] = 'orchard',
+      (output) => output['address_kind'] = 'unified',
+      (output) => output['pool'] = 'sapling',
+    ]) {
+      final member = _ownedTransparentRoundMember();
+      final output = (member['outputs'] as List).single as Map<String, dynamic>;
+      mutate(output);
+      expect(
+        () => NativeSpendReview.decodeRoundMemberJson(
+          jsonEncode(member),
+          identity: _identity(member),
+        ),
+        _invalidReview,
+      );
+    }
+  });
+
   test('decodes the actual native candidate vector into the shared model', () {
     final native = _fixture();
     final identity = _identity(native);
