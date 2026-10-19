@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+from dataclasses import replace
 import importlib.util
 import json
 import os
@@ -27,6 +28,99 @@ SPEC.loader.exec_module(MODULE)
 
 def frame(index: int, count: int, letter: str | None = None) -> str:
     return f"ur:bytes/{index}-{count}/{letter or chr(96 + index) * 8}"
+
+
+class VotingNativeContractTest(unittest.TestCase):
+    def setUp(self):
+        self.context = MODULE.VotingNativeContext(
+            "fresh-scanned-account", "test", "71" * 32, "fresh-stored-session", (3, 8),
+        )
+        self.value = {
+            "requestId": "native-voting-owner", "accountUuid": self.context.account_uuid,
+            "network": self.context.network, "roundId": self.context.round_id,
+            "bundleIndices": [3, 8], "messageIds": ["fresh-first", "fresh-second"],
+            "expectedSignatureCounts": [1, 1],
+        }
+        self.prepared = MODULE.validate_voting_preparation(self.value, self.context, "voting-multi")
+        self.completed = {"roundId": self.context.round_id, "persistedBundleIndices": [3, 8]}
+        self.response = b"actual displayed response bytes"
+
+    def persist(self, value=None, context=None, owner=None, response=None):
+        return MODULE.validate_voting_persistence(
+            self.completed if value is None else value, self.prepared,
+            self.context if context is None else context,
+            self.prepared.owner if owner is None else owner,
+            self.response if response is None else response, self.response,
+        )
+
+    def test_single_and_multi_use_exact_native_indices(self):
+        self.assertEqual(self.persist(), (3, 8))
+        context = replace(self.context, bundle_indices=(11,))
+        value = {**self.value, "bundleIndices": [11], "messageIds": ["fresh-only"],
+                 "expectedSignatureCounts": [1]}
+        prepared = MODULE.validate_voting_preparation(value, context, "voting-single")
+        self.assertEqual(prepared.message_ids, ("fresh-only",))
+
+    def test_profiles_are_closed_and_member_count_is_explicit(self):
+        for profile in ("ordinary", "voting", "voting-single", "", None):
+            with self.subTest(profile=profile), self.assertRaises(MODULE.ContractError):
+                MODULE.validate_voting_preparation(self.value, self.context, profile)
+
+    def test_context_rejects_duplicate_unordered_unbounded_or_boolean_indices(self):
+        for indices in ((), (3, 3), (8, 3), (-1,), (2**32,), (True,), [3, 8], (1, 2, 3)):
+            with self.subTest(indices=indices), self.assertRaises(MODULE.ContractError):
+                replace(self.context, bundle_indices=indices)
+
+    def test_preparation_rejects_changed_or_unclosed_native_results(self):
+        mutations = [
+            {**self.value, key: replacement}
+            for key, replacement in (
+                ("accountUuid", "foreign"), ("network", "main"), ("roundId", "72" * 32),
+                ("requestId", ""), ("bundleIndices", [8, 3]), ("bundleIndices", [3]),
+                ("bundleIndices", [True, 8]), ("messageIds", ["same", "same"]),
+                ("messageIds", ["only"]), ("expectedSignatureCounts", [1, 2]),
+                ("expectedSignatureCounts", [True, 1]), ("expectedSignatureCounts", [1]),
+                ("txid", "not-a-payment"),
+            )
+        ]
+        missing = dict(self.value)
+        del missing["roundId"]
+        for value in [*mutations, missing]:
+            with self.subTest(value=value), self.assertRaises(MODULE.ContractError):
+                MODULE.validate_voting_preparation(value, self.context, "voting-multi")
+
+    def test_each_native_call_rechecks_account_session_round_network_and_owner(self):
+        for field, value in (
+            ("account_uuid", "foreign"), ("signing_session_id", "other-session"),
+            ("round_id", "72" * 32), ("network", "main"), ("bundle_indices", (3, 9)),
+        ):
+            with self.subTest(field=field), self.assertRaises(MODULE.ContractError):
+                self.persist(context=replace(self.context, **{field: value}))
+        with self.assertRaises(MODULE.ContractError):
+            self.persist(owner="foreign-owner")
+
+    def test_completion_requires_every_ordered_member_and_exact_round(self):
+        for value in (
+            {**self.completed, "roundId": "72" * 32},
+            *({**self.completed, "persistedBundleIndices": indices}
+              for indices in ([], [3], [8, 3], [3, 3], [3, 8, 9], [True, 8])),
+        ):
+            with self.subTest(value=value), self.assertRaises(MODULE.ContractError):
+                self.persist(value=value)
+
+    def test_premature_dart_success_and_payment_receipts_cannot_replace_native_completion(self):
+        for value in (
+            {"success": True}, {"state": "signed_pending_broadcast", "txid": "payment"},
+            {**self.completed, "success": True}, {**self.completed, "outboxAbsentAfterAck": True},
+        ):
+            with self.subTest(value=value), self.assertRaises(MODULE.ContractError):
+                self.persist(value=value)
+
+    def test_acceptance_must_use_exact_displayed_response_and_replay_stays_identical(self):
+        for response in (b"", b"changed", bytearray(self.response), b"x" * (MODULE.MAX_CBOR + 1)):
+            with self.subTest(length=len(response)), self.assertRaises(MODULE.ContractError):
+                self.persist(response=response)
+        self.assertEqual(self.persist(), self.persist())
 
 
 class CanonicalContractTest(unittest.TestCase):

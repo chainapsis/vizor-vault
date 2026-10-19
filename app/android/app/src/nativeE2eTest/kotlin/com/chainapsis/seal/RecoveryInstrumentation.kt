@@ -18,6 +18,7 @@ import java.nio.file.Files
 import java.nio.ByteBuffer
 import java.io.ByteArrayOutputStream
 import org.json.JSONObject
+import org.json.JSONArray
 
 /// Separate actual Flutter recovery/account/review and native component lanes.
 /// Synthetic custody and a virtual scene do not establish OS authentication or physical camera behavior.
@@ -63,6 +64,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private var twoAppNamespace: String? = null
     private var canonicalPairedNamespace: String? = null
     private var canonicalPairedSource: CanonicalPairedSource? = null
+    private var canonicalPairedProfile = CanonicalPairedProfile.ORDINARY
     private var currentPairedNamespace: String? = null
     private var currentPairedProfile: String? = null
     private var currentPairedImmediateNoteCount: Int? = null
@@ -190,6 +192,7 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         if (canonicalPairedPath) {
             val canonicalArguments = checkNotNull(arguments)
+            canonicalPairedProfile = CanonicalPairedProfile.parse(canonicalArguments.getString("canonicalProfile"))
             canonicalPairedNamespace = canonicalArguments.getString("namespace")
                 ?: error("Canonical paired lane requires an explicit namespace")
             canonicalPairedSource = CanonicalPairedSource(
@@ -3643,6 +3646,41 @@ class RecoveryInstrumentation : Instrumentation() {
         return digest
     }
 
+    private fun requireCanonicalVotingAuthorization(activity: E2EMainActivity, approved: Boolean) {
+        val auth = activity.testAuth.snapshot()
+        CanonicalPairedVotingFacts.requireAuthorization(
+            E2EVaultKeys.protectedReads.get(),
+            List(auth.length()) { auth.getJSONObject(it).getString("event") },
+            approved,
+        )
+    }
+
+    private fun verifyCanonicalVotingReview(
+        activity: E2EMainActivity,
+        network: String,
+    ): CanonicalPairedVotingFacts {
+        val facts = mainNowResult {
+            CanonicalPairedVotingFacts.fromNative(
+                canonicalPairedProfile, activity.signingRoundReviewSnapshot(), network,
+            )
+        }
+        revealFlutter("Delegate ${formatZat(facts.delegatedAmountZat)} ZEC")
+        revealFlutter("No funds are sent")
+        revealFlutter("Signing with\nAccount 0 · Zcash $network")
+        revealFlutter("Round\n${facts.roundName}")
+        revealFlutter("Delegation recipient, ${facts.hotkeyAddress}")
+        clickFlutter("Details for support")
+        revealFlutter("Amount before rounding\n${formatZat(facts.rawAmountZat)} ZEC")
+        revealFlutter("Snapshot height\n${facts.snapshotHeight}")
+        if (facts.memberDelegatedAmountsZat.size > 1) {
+            facts.memberDelegatedAmountsZat.forEachIndexed { index, amount ->
+                revealFlutter("Part ${index + 1} of ${facts.memberDelegatedAmountsZat.size}\n${formatZat(amount)} ZEC")
+            }
+        }
+        clickFlutter("Close")
+        return facts
+    }
+
     private fun runCanonicalPaired(
         namespace: String,
         source: CanonicalPairedSource,
@@ -3715,12 +3753,15 @@ class RecoveryInstrumentation : Instrumentation() {
             activity.twoAppRequestFrames = request.frames
             scrollFlutterToTop()
             clickFlutter("Scan request")
-            awaitFlutter("Review payment")
+            val voting = canonicalPairedProfile.votingMembers != null
+            awaitFlutter(if (voting) "Delegate voting power" else "Review payment")
+            val votingFacts = if (voting) verifyCanonicalVotingReview(activity, source.network) else null
             val beforeSlide = activity.signingRoundRuntimeDiagnostic()
             check(beforeSlide.getBoolean("ownerPresent") && beforeSlide.getBoolean("reviewPresent"))
             check(!beforeSlide.getBoolean("responsePresent"))
             check(E2EVaultKeys.protectedReads.get() == 0)
             check(activity.testAuth.snapshot().length() == 0)
+            if (voting) requireCanonicalVotingAuthorization(activity, approved = false)
 
             stage = "canonical paired protected signing"
             activateFlutterAssistive(currentSharedSigningAction())
@@ -3741,6 +3782,7 @@ class RecoveryInstrumentation : Instrumentation() {
             val protectedReadDelta = E2EVaultKeys.protectedReads.get()
             val authenticationEventDelta = activity.testAuth.snapshot().length()
             check(protectedReadDelta == 1 && authenticationEventDelta == 2)
+            if (voting) requireCanonicalVotingAuthorization(activity, approved = true)
             val afterSign = activity.signingRoundRuntimeDiagnostic()
             check(afterSign.getBoolean("ownerPresent") && afterSign.getBoolean("responsePresent"))
             val responseFrames = List(decodedFrames.length()) { decodedFrames.getString(it) }
@@ -3776,6 +3818,24 @@ class RecoveryInstrumentation : Instrumentation() {
             check(E2EVaultKeys.protectedReads.get() == protectedReadDelta)
             check(activity.testAuth.snapshot().toString() == authenticationAfterSign)
             contract.publishComplete(request, responseSha256)
+            if (votingFacts != null) {
+                requireCanonicalVotingAuthorization(activity, approved = true)
+                check(activity.appFaultCounters.finishCalls.get() == 1)
+                report.putString("canonicalPairedVotingEvidence", JSONObject()
+                    .put("profile", canonicalPairedProfile.argument)
+                    .put("roundId", votingFacts.roundId)
+                    .put("roundName", votingFacts.roundName)
+                    .put("snapshotHeight", votingFacts.snapshotHeight)
+                    .put("hotkeyAddress", votingFacts.hotkeyAddress)
+                    .put("delegatedAmountZat", votingFacts.delegatedAmountZat)
+                    .put("rawAmountZat", votingFacts.rawAmountZat)
+                    .put("memberRequestDigests", JSONArray(votingFacts.memberRequestDigests))
+                    .put("memberDelegatedAmountsZat", JSONArray(votingFacts.memberDelegatedAmountsZat))
+                    .put("protectedReadDelta", protectedReadDelta)
+                    .put("authenticationEventDelta", authenticationEventDelta)
+                    .put("finishCalls", activity.appFaultCounters.finishCalls.get())
+                    .toString())
+            }
 
             report.putString("canonicalPairedEvidence", JSONObject()
                 .put("schema", "seal.android-canonical-paired-evidence.v1")

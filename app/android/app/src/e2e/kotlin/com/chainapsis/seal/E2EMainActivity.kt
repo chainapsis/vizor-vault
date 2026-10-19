@@ -818,6 +818,41 @@ class E2EMainActivity : MainActivity() {
         }))
     }
 
+    /** Read only the already admitted review's public facts in this excluded lane. */
+    internal fun signingRoundReviewSnapshot(): Map<String, Any?> {
+        val delegate = MainActivity::class.java.getDeclaredField("sharedSpends\$delegate").apply {
+            isAccessible = true
+        }.get(this) as Lazy<*>
+        val coordinator = delegate.value as AndroidSharedSpendCoordinator
+        fun field(owner: Any, name: String): Any = owner.javaClass.getDeclaredField(name).apply {
+            isAccessible = true
+        }.get(owner) ?: error("Missing admitted signing-round $name")
+        val rounds = field(coordinator, "rounds")
+        val review = field(field(rounds, "operation"), "review")
+        val handle = (field(review, "handle") as ByteArray).copyOf()
+        val binding = (field(review, "binding") as ByteArray).copyOf()
+        try {
+            val packet = NativeBridge.vaultRoundReview(handle)
+            try {
+                check(packet.size in 73..(256 * 1024 + 72))
+                val header = ByteBuffer.wrap(packet)
+                check(header.int == 0)
+                check(ByteArray(32).also(header::get).contentEquals(handle))
+                check(ByteArray(32).also(header::get).contentEquals(binding))
+                check(header.int > 0)
+                fun decoded(value: Any?): Any? = when (value) {
+                    org.json.JSONObject.NULL -> null
+                    is org.json.JSONObject -> value.keys().asSequence().associateWith { decoded(value.get(it)) }
+                    is org.json.JSONArray -> List(value.length()) { decoded(value.get(it)) }
+                    else -> value
+                }
+                val objectValue = org.json.JSONObject(packet.copyOfRange(72, packet.size).toString(Charsets.UTF_8))
+                @Suppress("UNCHECKED_CAST")
+                return decoded(objectValue) as Map<String, Any?>
+            } finally { packet.fill(0) }
+        } finally { handle.fill(0); binding.fill(0) }
+    }
+
     internal fun signingRoundRuntimeDiagnostic(): org.json.JSONObject {
         val delegate = MainActivity::class.java.getDeclaredField("sharedSpends\$delegate").apply {
             isAccessible = true

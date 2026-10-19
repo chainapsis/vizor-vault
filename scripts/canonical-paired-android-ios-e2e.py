@@ -409,6 +409,107 @@ def validate_transport_receipt(
         raise ContractError("transport decoder receipt does not bind its canonical bytes")
 
 
+@dataclass(frozen=True)
+class VotingNativeContext:
+    """Context supplied to the dedicated native voting calls, not a receipt schema."""
+
+    account_uuid: str
+    network: str
+    round_id: str
+    signing_session_id: str
+    bundle_indices: tuple[int, ...]
+
+    def __post_init__(self) -> None:
+        require_string(self.account_uuid, 256, "voting account")
+        require_string(self.signing_session_id, 256, "voting signing session")
+        if self.network not in ("main", "test") or not HEX_64.fullmatch(self.round_id):
+            raise ContractError("invalid native voting context")
+        if (
+            type(self.bundle_indices) is not tuple
+            or len(self.bundle_indices) not in (1, 2)
+            or any(type(index) is not int or not 0 <= index <= 0xFFFFFFFF
+                   for index in self.bundle_indices)
+            or tuple(sorted(set(self.bundle_indices))) != self.bundle_indices
+        ):
+            raise ContractError("invalid ordered voting bundle indices")
+
+
+@dataclass(frozen=True)
+class VotingPreparation:
+    context: VotingNativeContext
+    owner: str
+    message_ids: tuple[str, ...]
+
+
+def validate_voting_preparation(
+    value: dict, context: VotingNativeContext, profile: str,
+) -> VotingPreparation:
+    """Check the real VaultVotingPreparation API result before artifact adaptation."""
+    counts = {"voting-single": 1, "voting-multi": 2}
+    if profile not in counts or len(context.bundle_indices) != counts[profile]:
+        raise ContractError("voting profile does not match the native producer")
+    fields = {
+        "requestId", "accountUuid", "network", "roundId", "bundleIndices",
+        "messageIds", "expectedSignatureCounts",
+    }
+    if not isinstance(value, dict) or set(value) != fields:
+        raise ContractError("native voting preparation shape changed")
+    owner = require_string(value["requestId"], 256, "voting owner")
+    indices = value["bundleIndices"]
+    message_ids = value["messageIds"]
+    signatures = value["expectedSignatureCounts"]
+    count = counts[profile]
+    if (
+        value["accountUuid"] != context.account_uuid
+        or value["network"] != context.network
+        or value["roundId"] != context.round_id
+        or not isinstance(indices, list)
+        or any(type(index) is not int for index in indices)
+        or tuple(indices) != context.bundle_indices
+        or not isinstance(message_ids, list) or len(message_ids) != count
+        or any(not isinstance(item, str) or not 0 < len(item) <= 256 for item in message_ids)
+        or len(set(message_ids)) != count
+        or not isinstance(signatures, list) or len(signatures) != count
+        or any(type(item) is not int or item != 1 for item in signatures)
+    ):
+        raise ContractError("native voting preparation changed its account or ordered members")
+    return VotingPreparation(context, owner, tuple(message_ids))
+
+
+def validate_voting_call(
+    prepared: VotingPreparation, context: VotingNativeContext, owner: str,
+) -> None:
+    if context != prepared.context or owner != prepared.owner:
+        raise ContractError("voting native call changed its account, session, round or owner")
+
+
+def validate_voting_persistence(
+    value: dict, prepared: VotingPreparation,
+    context: VotingNativeContext, owner: str,
+    accepted_response: bytes, displayed_response: bytes,
+) -> tuple[int, ...]:
+    """Check actual native completion; pixel/source/PCZT verification stay caller gates."""
+    validate_voting_call(prepared, context, owner)
+    if (
+        type(accepted_response) is not bytes
+        or type(displayed_response) is not bytes
+        or not 0 < len(accepted_response) <= MAX_CBOR
+        or accepted_response != displayed_response
+    ):
+        raise ContractError("voting native acceptance differs from displayed response bytes")
+    if not isinstance(value, dict) or set(value) != {"roundId", "persistedBundleIndices"}:
+        raise ContractError("native voting completion is not the dedicated persisted result")
+    indices = value["persistedBundleIndices"]
+    if (
+        value["roundId"] != prepared.context.round_id
+        or not isinstance(indices, list)
+        or any(type(index) is not int for index in indices)
+        or tuple(indices) != prepared.context.bundle_indices
+    ):
+        raise ContractError("native voting completion did not persist every ordered member")
+    return tuple(indices)
+
+
 def validate_native_export(
     value: dict, raw_request: bytes, raw_receipt: bytes, pins: SourcePins
 ) -> dict:
