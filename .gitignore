@@ -29,10 +29,11 @@ local.properties
 local-secrets/
 artifacts/
 
-# Version only product and technical specifications under docs/.
+# Version product/technical specifications and linked agent guides under docs/.
 # Goals, execution plans, review reports, and research notes stay local.
 /docs/*
 !/docs/ARCHITECTURE.md
+!/docs/AGENT_WORKFLOWS.md
 !/docs/SECURITY.md
 !/docs/DEFERRED_CUSTODY.md
 !/docs/G1_REFERENCE.md
