@@ -123,6 +123,156 @@ class VotingNativeContractTest(unittest.TestCase):
         self.assertEqual(self.persist(), self.persist())
 
 
+class VotingObserverReceiptTest(unittest.TestCase):
+    """Consume the actual committed Companion format goldens; no crypto/provenance claim."""
+    def setUp(self):
+        self.pins = MODULE.SourcePins("1" * 32, "2" * 64, "testnet", "3" * 40,
+                                      "4" * 40, "5" * 40, "6" * 40)
+        self.request, self.response = bytes([9, 8, 7]), bytes([4, 5])
+        self.load(2)
+
+    @staticmethod
+    def compact(value):
+        # Dart jsonEncode preserves insertion order, without sort/newline/pretty whitespace.
+        return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()
+
+    def load(self, count):
+        root = SCRIPT.parent / "fixtures/canonical-voting-observer"
+        self.export, self.accept, self.completion = (
+            json.loads((root / f"{count}-{name}.json").read_text())
+            for name in ("native-voting-export-r0", "native-voting-accept-r0", "native-voting-completion")
+        )
+        self.context = MODULE.VotingNativeContext(
+            "account", "test", "01" * 32, "session", tuple(range(count)),
+        )
+        self.profile = "voting-single" if count == 1 else "voting-multi"
+        self.native = MODULE.validate_native_voting_export(
+            self.export, self.request, self.compact(self.export), self.pins,
+            self.context, self.profile,
+        )
+
+    def validate(self, accepted=None, completion=None, response=None, native=None):
+        accepted = self.accept if accepted is None else accepted
+        return MODULE.validate_native_voting_completion(
+            accepted, self.completion if completion is None else completion,
+            self.compact(accepted), self.native if native is None else native,
+            self.response if response is None else response, self.pins, self.profile,
+        )
+
+    def test_committed_one_and_two_member_goldens_match_actual_compact_receipt_hashes(self):
+        for count in (1, 2):
+            self.load(count)
+            self.assertEqual(self.native.receipt_sha, self.accept["nativeExportReceiptSha256"])
+            self.assertEqual(MODULE.sha256_bytes(self.compact(self.accept)),
+                             self.completion["nativeAcceptReceiptSha256"])
+            rows = self.validate()
+            self.assertEqual(tuple(row[0] for row in rows), tuple(range(count)))
+            self.assertEqual(self.native.transport_identity()["owner"], "native-owner")
+
+    def test_export_checks_exact_context_source_bytes_size_and_profile(self):
+        for key, value in (
+            ("source", "companion-native-signing-round"), ("ownerRequestId", ""),
+            ("accountUuid", "foreign"), ("nativeNetwork", "main"),
+            ("signingSessionId", "foreign"), ("roundId", "02" * 32),
+            ("roundIndex", False), ("bundleIndices", [1, 0]),
+            ("bundleIndices", [False, 1]), ("messageIds", ["same", "same"]),
+            ("expectedSignatureCounts", [1, 2]), ("requestBytes", True),
+            ("requestSha256", "7" * 64), ("requestArtifactPath", ""),
+            ("txid", "not-a-payment"),
+        ):
+            with self.subTest(key=key), self.assertRaises(MODULE.ContractError):
+                MODULE.validate_native_voting_export(
+                    {**self.export, key: value}, self.request, self.compact(self.export),
+                    self.pins, self.context, self.profile,
+                )
+        for request in (b"changed", b"", bytearray(self.request), b"a" * (MODULE.MAX_CBOR + 1)):
+            with self.subTest(request_type=type(request)), self.assertRaises(MODULE.ContractError):
+                MODULE.validate_native_voting_export(
+                    self.export, request, self.compact(self.export), self.pins, self.context, self.profile,
+                )
+        for profile in ("ordinary", "voting-single", "voting", None):
+            with self.subTest(profile=profile), self.assertRaises(MODULE.ContractError):
+                MODULE.validate_native_voting_export(
+                    self.export, self.request, self.compact(self.export), self.pins, self.context, profile,
+                )
+
+    def test_every_observer_wrapper_rejects_missing_fields(self):
+        for name in ("export", "accept", "completion"):
+            original = getattr(self, name)
+            for key in original:
+                value = dict(original)
+                del value[key]
+                with self.subTest(name=name, key=key), self.assertRaises(MODULE.ContractError):
+                    if name == "export":
+                        MODULE.validate_native_voting_export(
+                            value, self.request, self.compact(value), self.pins, self.context, self.profile,
+                        )
+                    else:
+                        self.validate(**{"accepted" if name == "accept" else "completion": value})
+
+    def test_accept_and_complete_bind_each_source_owner_context_and_byte_identity(self):
+        for name in ("accepted", "completion"):
+            original = self.accept if name == "accepted" else self.completion
+            for key, value in (
+                ("schema", "vizor.canonical-send-complete.v1"), ("source", "payment"),
+                ("companionCommit", "7" * 40), ("accountUuid", "foreign"),
+                ("nativeNetwork", "main"), ("signingSessionId", "foreign"),
+                ("ownerRequestId", "foreign"), ("roundId", "02" * 32),
+                ("roundIndex", False), ("bundleIndices", [1, 0]),
+                ("messageIds", ["changed", "native:1"]), ("expectedSignatureCounts", [True, 1]),
+                ("nativeExportReceiptSha256", "7" * 64), ("requestSha256", "7" * 64),
+                ("responseSha256", "7" * 64), ("txid", "not-a-payment"),
+            ):
+                with self.subTest(name=name, key=key), self.assertRaises(MODULE.ContractError):
+                    self.validate(**{name: {**original, key: value}})
+        for response in (b"changed", b"", bytearray(self.response), b"a" * (MODULE.MAX_CBOR + 1)):
+            with self.subTest(response_type=type(response)), self.assertRaises(MODULE.ContractError):
+                self.validate(response=response)
+        with self.assertRaises(MODULE.ContractError):
+            self.validate(accepted={**self.accept, "responseBytes": True})
+        with self.assertRaises(MODULE.ContractError):
+            self.validate(completion={**self.completion, "nativeAcceptReceiptSha256": "7" * 64})
+
+    def test_results_require_complete_ordered_indices_on_both_calls(self):
+        for key in ("result", "repeatedResult"):
+            for indices in ([0], [1, 0], [0, 0], [False, 1]):
+                value = copy.deepcopy(self.completion)
+                value[key]["persistedBundleIndices"] = indices
+                with self.subTest(key=key, indices=indices), self.assertRaises(MODULE.ContractError):
+                    self.validate(completion=value)
+        with self.assertRaises(MODULE.ContractError):
+            self.validate(completion={**self.completion, "result": {"success": True}})
+
+    def test_rows_require_exact_order_shape_lengths_and_identical_repeat(self):
+        rows = self.completion["storedSignatures"]
+        variants = [rows[:1], list(reversed(rows)), [rows[0], rows[0]],
+                    [{**rows[0], "bundleIndex": False}, rows[1]]]
+        for key, replacement in (("sig", "00"), ("sig", "G" * 128), ("sighash", "a" * 63),
+                                 ("rk", "A" * 64), ("extra", True)):
+            variants.append([{**rows[0], key: replacement}, rows[1]])
+        for changed in variants:
+            with self.subTest(changed=changed), self.assertRaises(MODULE.ContractError):
+                self.validate(completion={**self.completion, "storedSignatures": changed,
+                                          "repeatedStoredSignatures": copy.deepcopy(changed)})
+        changed = copy.deepcopy(rows)
+        changed[0]["sig"] = "11" * 64
+        with self.assertRaises(MODULE.ContractError):
+            self.validate(completion={**self.completion, "repeatedStoredSignatures": changed})
+        changed = copy.deepcopy(rows)
+        changed[1]["bundleIndex"] = True
+        with self.assertRaises(MODULE.ContractError):
+            self.validate(completion={**self.completion, "repeatedStoredSignatures": changed})
+
+    def test_receipt_binding_uses_exact_actual_bytes_without_json_reserialization(self):
+        pretty = json.dumps(self.export, indent=2).encode() + b"\n"
+        native = MODULE.validate_native_voting_export(
+            self.export, self.request, pretty, self.pins, self.context, self.profile,
+        )
+        self.assertNotEqual(native.receipt_sha, self.native.receipt_sha)
+        with self.assertRaises(MODULE.ContractError):
+            self.validate(native=native)
+
+
 class CanonicalContractTest(unittest.TestCase):
     def setUp(self) -> None:
         self.pins = MODULE.SourcePins(

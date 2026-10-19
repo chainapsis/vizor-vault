@@ -510,6 +510,118 @@ def validate_voting_persistence(
     return tuple(indices)
 
 
+_VOTING_CONTEXT_FIELDS = {
+    "source", "ownerRequestId", "accountUuid", "nativeNetwork", "signingSessionId",
+    "roundId", "roundIndex", "bundleIndices", "messageIds", "expectedSignatureCounts",
+}
+
+
+@dataclass(frozen=True)
+class VotingNativeExport:
+    prepared: VotingPreparation
+    request_sha: str
+    receipt_sha: str
+
+    def transport_identity(self) -> dict:
+        return {
+            "owner": self.prepared.owner, "accountUuid": self.prepared.context.account_uuid,
+            "requestSha": self.request_sha, "receiptSha": self.receipt_sha,
+        }
+
+
+def _voting_receipt_context(
+    value: dict, context: VotingNativeContext, profile: str,
+    schema: str, fields: set[str], pins: SourcePins,
+) -> VotingPreparation:
+    require_closed(value, pins.companion_header(schema), _VOTING_CONTEXT_FIELDS | fields, schema)
+    require_exact_int(value["roundIndex"], 0, "voting round index")
+    if (
+        value["source"] != "companion-native-voting-signing-round"
+        or value["signingSessionId"] != context.signing_session_id
+        or context.network != ("main" if pins.network == "mainnet" else "test")
+    ):
+        raise ContractError("voting receipt changed source or native session/network")
+    return validate_voting_preparation({
+        "requestId": value["ownerRequestId"], "accountUuid": value["accountUuid"],
+        "network": value["nativeNetwork"], "roundId": value["roundId"],
+        "bundleIndices": value["bundleIndices"], "messageIds": value["messageIds"],
+        "expectedSignatureCounts": value["expectedSignatureCounts"],
+    }, context, profile)
+
+
+def validate_native_voting_export(
+    value: dict, request: bytes, receipt: bytes, pins: SourcePins,
+    context: VotingNativeContext, profile: str,
+) -> VotingNativeExport:
+    """Check the committed observer shape; actual PCZT/source provenance stays a caller gate."""
+    prepared = _voting_receipt_context(
+        value, context, profile, "vizor.canonical-native-voting-export.v1",
+        {"requestArtifactPath", "requestSha256", "requestBytes"}, pins,
+    )
+    if type(request) is not bytes or not 0 < len(request) <= MAX_CBOR:
+        raise ContractError("native voting request exceeds this paired capture")
+    require_exact_int(value["requestBytes"], len(request), "native voting request size")
+    if value["requestSha256"] != sha256_bytes(request):
+        raise ContractError("native voting export changed request bytes")
+    require_string(value["requestArtifactPath"], 4096, "native voting artifact path")
+    return VotingNativeExport(prepared, sha256_bytes(request), sha256_bytes(receipt))
+
+
+def validate_native_voting_completion(
+    accepted: dict, completion: dict, accepted_raw: bytes,
+    native: VotingNativeExport, response: bytes, pins: SourcePins, profile: str,
+) -> tuple[tuple[int, str, str, str], ...]:
+    """Validate observer bindings/replay and row format, not cryptography or independent DB state."""
+    if type(response) is not bytes or not 0 < len(response) <= MAX_CBOR:
+        raise ContractError("accepted voting response exceeds this paired capture")
+    for value, schema, fields in (
+        (accepted, "vizor.canonical-native-voting-accept.v1", {
+            "nativeExportReceiptSha256", "requestSha256", "responseSha256", "responseBytes",
+        }),
+        (completion, "vizor.canonical-native-voting-completion.v1", {
+            "nativeExportReceiptSha256", "requestSha256", "responseSha256",
+            "nativeAcceptReceiptSha256", "result", "storedSignatures",
+            "repeatedResult", "repeatedStoredSignatures",
+        }),
+    ):
+        prepared = _voting_receipt_context(
+            value, native.prepared.context, profile, schema, fields, pins,
+        )
+        if prepared != native.prepared:
+            raise ContractError("native voting completion changed owner or ordered messages")
+        if (
+            value["nativeExportReceiptSha256"] != native.receipt_sha
+            or value["requestSha256"] != native.request_sha
+            or value["responseSha256"] != sha256_bytes(response)
+        ):
+            raise ContractError("native voting completion changed export/request/response bytes")
+    require_exact_int(accepted["responseBytes"], len(response), "accepted voting response size")
+    if completion["nativeAcceptReceiptSha256"] != sha256_bytes(accepted_raw):
+        raise ContractError("native voting completion changed the actual accept receipt")
+    for result in (completion["result"], completion["repeatedResult"]):
+        validate_voting_persistence(
+            result, native.prepared, native.prepared.context, native.prepared.owner,
+            response, response,
+        )
+    rows = completion["storedSignatures"]
+    if (
+        not isinstance(rows, list) or len(rows) != len(native.prepared.context.bundle_indices)
+        or canonical_json(rows) != canonical_json(completion["repeatedStoredSignatures"])
+    ):
+        raise ContractError("native voting stored rows are partial or changed on repeat")
+    records = []
+    for index, row in zip(native.prepared.context.bundle_indices, rows):
+        if not isinstance(row, dict) or set(row) != {"bundleIndex", "sig", "sighash", "rk"}:
+            raise ContractError("native voting stored row shape changed")
+        require_exact_int(row["bundleIndex"], index, "stored voting bundle index")
+        if not isinstance(row["sig"], str) or not re.fullmatch(r"[a-f0-9]{128}", row["sig"]):
+            raise ContractError("stored voting signature is not 64 bytes")
+        require_sha(row["sighash"], "stored voting sighash")
+        require_sha(row["rk"], "stored voting randomized key")
+        records.append((index, row["sig"], row["sighash"], row["rk"]))
+    return tuple(records)
+
+
 def validate_native_export(
     value: dict, raw_request: bytes, raw_receipt: bytes, pins: SourcePins
 ) -> dict:
