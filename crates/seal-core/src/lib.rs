@@ -5,6 +5,7 @@
 //! The crate has no database, network, proving, finalization, or broadcast dependency.
 
 mod bounded;
+pub mod governance;
 pub mod independent_batch;
 pub mod independent_spend_bundle;
 pub mod linked_tex;
