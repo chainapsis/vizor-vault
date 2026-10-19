@@ -460,6 +460,29 @@ enum IOSVaultInventory: String {
     identity: IOSVaultIdentity,
     requireData: Bool
   ) -> (failure: IOSVaultInspectionIssue?, data: CFData?) {
+    validateAttributes(
+      attributes, identity: identity, requireData: requireData,
+      expectedAccessibility: kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly)
+  }
+
+  #if DEBUG && targetEnvironment(simulator)
+  static func validateSimulatorMeasurementAttributes(
+    _ attributes: CFDictionary,
+    identity: IOSVaultIdentity,
+    requireData: Bool
+  ) -> (failure: IOSVaultInspectionIssue?, data: CFData?) {
+    validateAttributes(
+      attributes, identity: identity, requireData: requireData,
+      expectedAccessibility: kSecAttrAccessibleWhenUnlockedThisDeviceOnly)
+  }
+  #endif
+
+  private static func validateAttributes(
+    _ attributes: CFDictionary,
+    identity: IOSVaultIdentity,
+    requireData: Bool,
+    expectedAccessibility: CFString
+  ) -> (failure: IOSVaultInspectionIssue?, data: CFData?) {
     func value(_ key: CFString) -> CFTypeRef? {
       guard let raw = CFDictionaryGetValue(
         attributes, Unmanaged.passUnretained(key).toOpaque()
@@ -475,12 +498,23 @@ enum IOSVaultInventory: String {
     else { return (.serviceMismatch, nil) }
     guard equals(value(kSecAttrAccount), identity.account as CFString, type: CFStringGetTypeID())
     else { return (.accountMismatch, nil) }
-    guard let synchronizable = value(kSecAttrSynchronizable),
-          CFGetTypeID(synchronizable) == CFBooleanGetTypeID(),
-          !CFBooleanGetValue(unsafeBitCast(synchronizable, to: CFBoolean.self))
-    else { return (.synchronizationMismatch, nil) }
+    // Every app-owned query fixes synchronizable=false. Apple may omit that
+    // attribute or return the same false value as CFBoolean/CFNumber metadata.
+    if let synchronizable = value(kSecAttrSynchronizable) {
+      let type = CFGetTypeID(synchronizable)
+      if type == CFBooleanGetTypeID() {
+        guard !CFBooleanGetValue(unsafeBitCast(synchronizable, to: CFBoolean.self))
+        else { return (.synchronizationMismatch, nil) }
+      } else if type == CFNumberGetTypeID() {
+        var number = 0.0
+        guard CFNumberGetValue(
+          unsafeBitCast(synchronizable, to: CFNumber.self), .doubleType, &number),
+          number == 0
+        else { return (.synchronizationMismatch, nil) }
+      } else { return (.synchronizationMismatch, nil) }
+    }
     guard equals(
-      value(kSecAttrAccessible), kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly,
+      value(kSecAttrAccessible), expectedAccessibility,
       type: CFStringGetTypeID())
     else { return (.accessibilityMismatch, nil) }
     guard equals(value(kSecAttrGeneric), identity.marker as CFData, type: CFDataGetTypeID())

@@ -2781,73 +2781,104 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(sessions.resets, 0)
   }
 
-  func testSimulatorDevicePasscodeKeychainRoundTripValidatesScopedRecord() throws {
+  func testSimulatorKeychainReturnedAttributesValidateExactFalseSynchronization() throws {
 #if targetEnvironment(simulator)
     let suffix = UUID().uuidString.lowercased()
     let identity = IOSVaultIdentity(
       service: "com.chainapsis.seal.tests.vault.\(suffix)",
       account: "public-synthetic-\(suffix)",
-      marker: Data("seal-tests/device-passcode/\(suffix)".utf8))
+      marker: Data("seal-tests/attribute-measurement/\(suffix)".utf8))
     XCTAssertFalse(IOSVaultIdentity.known.contains(identity))
 
     let record = IOSVaultNetwork.selected == .mainnet
       ? CurrentCustodyFixture.mainnetRecord : CurrentCustodyFixture.testnetRecord
     XCTAssertEqual(record.count, IOSVaultQueries.payloadBytes)
-
-    let creationContext = LAContext()
-    creationContext.interactionNotAllowed = true
-    creationContext.touchIDAuthenticationAllowableReuseDuration = 0
-    let retrievalContext = LAContext()
-    retrievalContext.interactionNotAllowed = true
-    retrievalContext.touchIDAuthenticationAllowableReuseDuration = 0
-    retrievalContext.localizedReason = "Authenticate to validate the test-only vault record."
-    defer {
-      creationContext.invalidate()
-      retrievalContext.invalidate()
-    }
-
-    var policyError: NSError?
-    guard retrievalContext.canEvaluatePolicy(.deviceOwnerAuthentication, error: &policyError)
-    else {
-      throw XCTSkip("Simulator cannot enforce device-owner authentication.")
-    }
-    let addition = try XCTUnwrap(
-      IOSVaultQueries.addition(record as CFData, context: creationContext, identity: identity))
-    let addStatus = SecItemAdd(addition, nil)
-    if addStatus == errSecMissingEntitlement {
-      throw XCTSkip("Unsigned Simulator host has no required Keychain entitlement.")
-    }
-    if addStatus == errSecNotAvailable || addStatus == errSecInteractionNotAllowed {
-      throw XCTSkip("Simulator cannot create a device-passcode Keychain item (OSStatus \(addStatus)).")
-    }
+    let access = try XCTUnwrap(SecAccessControlCreateWithFlags(
+      nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, [], nil))
+    let addition: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: identity.service,
+      kSecAttrAccount as String: identity.account,
+      kSecAttrSynchronizable as String: false,
+      kSecUseDataProtectionKeychain as String: true,
+      kSecAttrAccessControl as String: access,
+      kSecAttrGeneric as String: identity.marker,
+      kSecValueData as String: record,
+    ]
+    XCTAssertEqual(addition[kSecAttrSynchronizable as String] as? Bool, false)
+    let addStatus = SecItemAdd(addition as CFDictionary, nil)
     XCTAssertEqual(addStatus, errSecSuccess)
     guard addStatus == errSecSuccess else { return }
 
+    let exactIdentity: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: identity.service,
+      kSecAttrAccount as String: identity.account,
+      kSecAttrSynchronizable as String: false,
+      kSecUseDataProtectionKeychain as String: true,
+    ]
     defer {
-      let status = SecItemDelete(
-        IOSVaultQueries.removal(context: retrievalContext, identity: identity))
-      XCTAssertEqual(status, errSecSuccess)
+      let deleted = SecItemDelete(exactIdentity as CFDictionary)
+      XCTAssertEqual(deleted, errSecSuccess)
+      let absent = SecItemCopyMatching(exactIdentity as CFDictionary, nil)
+      XCTAssertEqual(absent, errSecItemNotFound)
+      print("KEYCHAIN_ATTRIBUTE_MEASUREMENT cleanup_deleted=\(deleted == errSecSuccess) cleanup_absent=\(absent == errSecItemNotFound)")
     }
 
+    var retrieval = exactIdentity
+    retrieval[kSecMatchLimit as String] = kSecMatchLimitOne
+    retrieval[kSecReturnData as String] = true
+    retrieval[kSecReturnAttributes as String] = true
     var raw: CFTypeRef?
-    let copyStatus = SecItemCopyMatching(
-      IOSVaultQueries.retrieval(context: retrievalContext, identity: identity), &raw)
-    if copyStatus == errSecNotAvailable || copyStatus == errSecInteractionNotAllowed {
-      throw XCTSkip("Simulator cannot present device-owner authentication (OSStatus \(copyStatus)).")
-    }
+    let copyStatus = SecItemCopyMatching(retrieval as CFDictionary, &raw)
     XCTAssertEqual(copyStatus, errSecSuccess)
     guard copyStatus == errSecSuccess, let raw else { return }
     XCTAssertEqual(CFGetTypeID(raw), CFDictionaryGetTypeID())
     guard CFGetTypeID(raw) == CFDictionaryGetTypeID() else { return }
+    let attributes = unsafeBitCast(raw, to: CFDictionary.self)
+    func value(_ key: CFString) -> CFTypeRef? {
+      guard let pointer = CFDictionaryGetValue(
+        attributes, Unmanaged.passUnretained(key).toOpaque())
+      else { return nil }
+      return unsafeBitCast(pointer, to: CFTypeRef.self)
+    }
+    if let synchronizable = value(kSecAttrSynchronizable) {
+      XCTAssertTrue([
+        CFBooleanGetTypeID(), CFNumberGetTypeID(),
+      ].contains(CFGetTypeID(synchronizable)))
+    }
+    XCTAssertEqual(value(kSecAttrAccessible).map { CFGetTypeID($0) }, CFStringGetTypeID())
+    XCTAssertEqual(value(kSecAttrGeneric).map { CFGetTypeID($0) }, CFDataGetTypeID())
+    XCTAssertEqual(value(kSecAttrAccessControl).map { CFGetTypeID($0) }, SecAccessControlGetTypeID())
+    XCTAssertEqual(IOSVaultInventory.validateAttributes(
+      attributes, identity: identity, requireData: true).failure, .accessibilityMismatch)
 
-    let validated = IOSVaultInventory.validateAttributes(
-      unsafeBitCast(raw, to: CFDictionary.self), identity: identity, requireData: true)
+    let validated = IOSVaultInventory.validateSimulatorMeasurementAttributes(
+      attributes, identity: identity, requireData: true)
     XCTAssertNil(validated.failure)
     let returned = try XCTUnwrap(validated.data)
     XCTAssertEqual(CFDataGetLength(returned), IOSVaultQueries.payloadBytes)
     XCTAssertTrue(CFEqual(returned, record as CFData))
+    func typeName(_ value: CFTypeRef?) -> String {
+      guard let value else { return "absent" }
+      switch CFGetTypeID(value) {
+      case CFBooleanGetTypeID(): return "CFBoolean"
+      case CFNumberGetTypeID(): return "CFNumber"
+      case CFStringGetTypeID(): return "CFString"
+      case CFDataGetTypeID(): return "CFData"
+      case SecAccessControlGetTypeID(): return "SecAccessControl"
+      default: return "unexpected"
+      }
+    }
+    let accessibilityMatches = value(kSecAttrAccessible).map {
+      CFEqual($0, kSecAttrAccessibleWhenUnlockedThisDeviceOnly)
+    } ?? false
+    let markerMatches = value(kSecAttrGeneric).map {
+      CFEqual($0, identity.marker as CFData)
+    } ?? false
+    print("KEYCHAIN_ATTRIBUTE_MEASUREMENT sync=\(typeName(value(kSecAttrSynchronizable))) false_or_zero=\(validated.failure == nil) pdmn=\(typeName(value(kSecAttrAccessible))) class=WhenUnlockedThisDeviceOnly class_match=\(accessibilityMatches) gena=\(typeName(value(kSecAttrGeneric))) marker_match=\(markerMatches) accc=\(typeName(value(kSecAttrAccessControl))) payload_bytes=\(CFDataGetLength(returned)) product_policy_rejected=A04")
 #else
-    throw XCTSkip("The real-Keychain measurement is Simulator-only.")
+    XCTFail("The real-Keychain measurement must run on Simulator.")
 #endif
   }
 
@@ -3930,7 +3961,7 @@ final class VaultTests: XCTestCase {
       XCTAssertFalse(observed.recoveryEligible)
       XCTAssertEqual(Set(observed.wire.keys), ["version", "state", "inspectionCode", "recoveryEligible"])
     }
-    for key in attributes.keys {
+    for key in attributes.keys where key != kSecAttrSynchronizable as String {
       var altered = attributes; altered.removeValue(forKey: key)
       keychain.result = altered as CFDictionary
       XCTAssertEqual(IOSVaultInventory.inspect(keychain: keychain, expectations: expectations), .inconsistent)
@@ -3939,12 +3970,56 @@ final class VaultTests: XCTestCase {
     let invalid = IOSVaultInventory.observe(keychain: keychain, expectations: expectations)
     XCTAssertEqual(invalid.state, .inconsistent)
     XCTAssertEqual(invalid.issue, .attributesInvalid)
-    XCTAssertEqual(keychain.copies, 47)
+    XCTAssertEqual(keychain.copies, 44)
     for context in keychain.contexts {
       var error: NSError?
       XCTAssertFalse(context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error))
       XCTAssertEqual(error?.code, LAError.invalidContext.rawValue)
     }
+  }
+
+  func testSynchronizationAttributeAcceptsOnlyAbsentOrExactFalseRepresentations() {
+    let access = SecAccessControlCreateWithFlags(
+      nil, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, .devicePasscode, nil)!
+    let identity = IOSVaultIdentity.bound(.selected)
+    let base: [String: Any] = [
+      kSecAttrService as String: identity.service,
+      kSecAttrAccount as String: identity.account,
+      kSecAttrAccessible as String: kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly,
+      kSecAttrAccessControl as String: access,
+      kSecAttrGeneric as String: identity.marker,
+    ]
+
+    for representation: Any? in [nil, false, NSNumber(value: Int64(0)), NSNumber(value: 0.0)] {
+      var attributes = base
+      if let representation { attributes[kSecAttrSynchronizable as String] = representation }
+      XCTAssertNil(IOSVaultInventory.validateAttributes(
+        attributes as CFDictionary, identity: identity, requireData: false).failure)
+    }
+    for representation: Any in [
+      true, NSNumber(value: Int64(1)), NSNumber(value: Int64(-1)), NSNumber(value: 0.5),
+      "0", Data(),
+    ] {
+      var attributes = base
+      attributes[kSecAttrSynchronizable as String] = representation
+      XCTAssertEqual(IOSVaultInventory.validateAttributes(
+        attributes as CFDictionary, identity: identity, requireData: false).failure,
+        .synchronizationMismatch)
+    }
+
+    var altered = base
+    altered[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+    XCTAssertEqual(IOSVaultInventory.validateAttributes(
+      altered as CFDictionary, identity: identity, requireData: false).failure,
+      .accessibilityMismatch)
+    altered = base; altered[kSecAttrGeneric as String] = Data()
+    XCTAssertEqual(IOSVaultInventory.validateAttributes(
+      altered as CFDictionary, identity: identity, requireData: false).failure,
+      .policyMismatch)
+    altered = base; altered[kSecAttrAccessControl as String] = "invalid"
+    XCTAssertEqual(IOSVaultInventory.validateAttributes(
+      altered as CFDictionary, identity: identity, requireData: false).failure,
+      .accessControlMismatch)
   }
 
   func testOnlyCurrentIdentityIsQueriedWhenObsoleteCustodyCoexists() throws {
@@ -4137,7 +4212,7 @@ final class VaultTests: XCTestCase {
 
   func testEveryMalformedCombinedProtectedFieldFailsBeforePurposeSpecificNativeUse() {
     let required = [
-      kSecAttrService as String, kSecAttrAccount as String, kSecAttrSynchronizable as String,
+      kSecAttrService as String, kSecAttrAccount as String,
       kSecAttrAccessible as String, kSecAttrGeneric as String, kSecAttrAccessControl as String,
     ]
     let cases = [
