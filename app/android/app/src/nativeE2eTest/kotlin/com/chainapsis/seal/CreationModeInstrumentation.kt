@@ -197,12 +197,6 @@ class CreationModeInstrumentation : Instrumentation() {
     }
 
     private fun completePreparation() {
-        for (title in listOf(
-            "Set a screen lock",
-            "Install current OS updates",
-            "Turn off radios",
-            "Prepare a private space",
-        )) clickFlutter(title)
         clickFlutter("Check device protection")
     }
 

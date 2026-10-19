@@ -67,9 +67,6 @@ void main() {
         if (isSetup) {
           app.begin();
           if (scene != 'preparation') {
-            for (var index = 0; index < 4; index++) {
-              app.setPreparationItem(index, checked: true);
-            }
             app.inspectProtection();
             if (scene != 'protection-pending') await app.runCapabilityProbe();
           }
@@ -123,6 +120,12 @@ void main() {
           await tester.tap(find.text(label));
           await tester.pumpAndSettle();
           expect(find.byType(BottomSheet), findsOneWidget);
+          if (scene == 'protection-details') {
+            expect(find.text('Checked by the app'), findsOneWidget);
+            expect(find.text('Available'), findsWidgets);
+            expect(find.text('Software observation'), findsNothing);
+            expect(find.text('Primitive observed'), findsNothing);
+          }
         }
         if (scene.startsWith('phrase-')) {
           expect(app.stage, AppStage.phraseView);

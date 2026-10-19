@@ -90,9 +90,11 @@ class VerifiedValueFlow extends StatelessWidget {
     super.key,
     required this.facts,
     this.supportDetails,
+    this.compact = false,
   });
   final VerifiedValueFlowFacts facts;
   final Widget? supportDetails;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -174,13 +176,14 @@ class VerifiedValueFlow extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           ReviewActionAmount(action: facts.action, amountZat: amount),
-          const SizedBox(height: HazeSpacing.lg),
+          SizedBox(height: compact ? HazeSpacing.sm : HazeSpacing.lg),
           Semantics(
             key: const ValueKey('verified-value-source'),
             container: true,
             label:
                 'From ${facts.source.accountLabel}, ${facts.source.amountLabel.toLowerCase()} ${formatZat(facts.source.selectedInputZat)}${facts.source.poolLabel == null ? '' : ', input pool ${facts.source.poolLabel}'}',
             child: ReviewRoute(
+              compact: compact,
               source: facts.source.accountLabel,
               sourcePool: facts.source.poolLabel,
               sourceCaution: publicSource,
@@ -197,7 +200,7 @@ class VerifiedValueFlow extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(height: HazeSpacing.md),
+          SizedBox(height: compact ? HazeSpacing.xs : HazeSpacing.md),
           ReviewValueBar(
             total: facts.source.selectedInputZat,
             segments: [
@@ -233,80 +236,83 @@ class VerifiedValueFlow extends StatelessWidget {
                 key: ValueKey('verified-value-no-change'),
               ),
             ),
-          const SizedBox(height: HazeSpacing.md),
+          SizedBox(height: compact ? HazeSpacing.xs : HazeSpacing.md),
           if (facts.showResult) ...[
             ReviewResultBox(
+              compact: compact,
               title: resultTitle,
               message: resultBody,
               caution: publicRecipient || publicSource || publicRetained,
             ),
-            const SizedBox(height: HazeSpacing.md),
+            SizedBox(height: compact ? HazeSpacing.xs : HazeSpacing.md),
           ],
           for (final (i, output) in recipients.indexed) ...[
-            _Recipient(output: output, index: i, count: recipients.length),
-            const SizedBox(height: HazeSpacing.sm),
+            _Recipient(
+              output: output,
+              index: i,
+              count: recipients.length,
+              compact: compact,
+            ),
+            SizedBox(height: compact ? HazeSpacing.xs : HazeSpacing.sm),
           ],
-          HazeFactRow(
-            label: facts.source.amountLabel,
-            valueChild: HazeAmountText(facts.source.selectedInputZat),
-          ),
           if (facts.externalDebitZat case final debit?)
             HazeFactRow(
               label: 'Total leaving ${facts.source.accountLabel}',
               valueChild: HazeAmountText(debit),
             ),
-          if (supportDetails != null ||
-              facts.outputs.any((o) => o.memo != null) ||
-              retained.isNotEmpty)
-            HazeDetailsRow(
-              label: 'Details for support',
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  for (final (i, output) in facts.outputs.indexed) ...[
+          HazeDetailsRow(
+            label: 'Details for support',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                HazeFactRow(
+                  label: facts.source.amountLabel,
+                  valueChild: HazeAmountText(facts.source.selectedInputZat),
+                ),
+                const SizedBox(height: HazeSpacing.md),
+                for (final (i, output) in facts.outputs.indexed) ...[
+                  Semantics(
+                    label:
+                        '${output.ownership == VerifiedOutputOwnership.retained ? 'Back to you' : 'Recipient ${recipients.indexOf(output) + 1}'}, ${formatZat(output.amountZat)}',
+                    excludeSemantics: true,
+                    child: Text(
+                      output.ownership == VerifiedOutputOwnership.retained
+                          ? (retained.length == 1
+                                ? 'Back to you'
+                                : 'Back to you ${retained.indexOf(output) + 1} of ${retained.length}')
+                          : 'Recipient ${recipients.indexOf(output) + 1}',
+                      style: Theme.of(context).textTheme.titleSmall,
+                    ),
+                  ),
+                  if (output.poolLabel case final pool?)
                     Semantics(
                       label:
-                          '${output.ownership == VerifiedOutputOwnership.retained ? 'Back to you' : 'Recipient ${recipients.indexOf(output) + 1}'}, ${formatZat(output.amountZat)}',
+                          '${output.ownership == VerifiedOutputOwnership.retained ? 'Change pool' : 'Recipient pool'}, $pool',
                       excludeSemantics: true,
-                      child: Text(
-                        output.ownership == VerifiedOutputOwnership.retained
-                            ? (retained.length == 1
-                                  ? 'Back to you'
-                                  : 'Back to you ${retained.indexOf(output) + 1} of ${retained.length}')
-                            : 'Recipient ${recipients.indexOf(output) + 1}',
-                        style: Theme.of(context).textTheme.titleSmall,
-                      ),
+                      child: Text(pool),
                     ),
-                    if (output.poolLabel case final pool?)
-                      Semantics(
-                        label:
-                            '${output.ownership == VerifiedOutputOwnership.retained ? 'Change pool' : 'Recipient pool'}, $pool',
-                        excludeSemantics: true,
-                        child: Text(pool),
-                      ),
-                    HazeAmountText(output.amountZat),
-                    if (output.ownershipNote case final note?) Text(note),
-                    if (output.address case final address?
-                        when output.ownership ==
-                            VerifiedOutputOwnership.retained)
-                      HazeChunkedValue(
-                        address,
-                        semanticsLabel: 'Full address, $address',
-                      ),
-                    if (output.memo case final memo?) ...[
-                      const Text('Raw memo bytes'),
-                      HazeChunkedValue(
-                        memo.rawHex,
-                        key: ValueKey('verified-value-output-memo-bytes-$i'),
-                        semanticsLabel: 'Raw memo bytes, ${memo.rawHex}',
-                      ),
-                    ],
-                    const SizedBox(height: HazeSpacing.md),
+                  HazeAmountText(output.amountZat),
+                  if (output.ownershipNote case final note?) Text(note),
+                  if (output.address case final address?
+                      when output.ownership == VerifiedOutputOwnership.retained)
+                    HazeChunkedValue(
+                      address,
+                      semanticsLabel: 'Full address, $address',
+                    ),
+                  if (output.memo case final memo?) ...[
+                    const Text('Raw memo bytes'),
+                    HazeChunkedValue(
+                      memo.rawHex,
+                      key: ValueKey('verified-value-output-memo-bytes-$i'),
+                      semanticsLabel: 'Raw memo bytes, ${memo.rawHex}',
+                    ),
                   ],
-                  ?supportDetails,
+                  const SizedBox(height: HazeSpacing.md),
                 ],
-              ),
+                ?supportDetails,
+              ],
             ),
+          ),
         ],
       ),
     );
@@ -318,9 +324,11 @@ class _Recipient extends StatelessWidget {
     required this.output,
     required this.index,
     required this.count,
+    required this.compact,
   });
   final VerifiedValueOutput output;
   final int index, count;
+  final bool compact;
   @override
   Widget build(BuildContext context) => Semantics(
     container: true,
@@ -329,29 +337,60 @@ class _Recipient extends StatelessWidget {
       key: ValueKey('verified-value-output-$index'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Semantics(
-          key: ValueKey('verified-value-output-summary-$index'),
-          label:
-              '${count == 1 ? 'To recipient' : 'Recipient ${index + 1} of $count'}, ${formatZat(output.amountZat)}',
-          excludeSemantics: true,
-          child: Text(
-            count == 1 ? 'To recipient' : 'Recipient ${index + 1} of $count',
-            style: Theme.of(context).textTheme.labelMedium,
-          ),
-        ),
-        if (output.ownershipNote case final note?) Text(note),
-        if (output.poolLabel case final pool?)
+        if (compact)
+          Wrap(
+            spacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Semantics(
+                key: ValueKey('verified-value-output-summary-$index'),
+                label:
+                    '${count == 1 ? 'To recipient' : 'Recipient ${index + 1} of $count'}, ${formatZat(output.amountZat)}',
+                excludeSemantics: true,
+                child: Text(
+                  count == 1
+                      ? 'To recipient'
+                      : 'Recipient ${index + 1} of $count',
+                  style: Theme.of(context).textTheme.labelMedium,
+                ),
+              ),
+              if (output.poolLabel case final pool?)
+                Semantics(
+                  key: ValueKey('verified-value-output-pool-$index'),
+                  label: 'Recipient pool, $pool',
+                  excludeSemantics: true,
+                  child: Text(
+                    pool,
+                    style: Theme.of(context).textTheme.labelSmall,
+                  ),
+                ),
+            ],
+          )
+        else ...[
           Semantics(
-            key: ValueKey('verified-value-output-pool-$index'),
-            label: 'Recipient pool, $pool',
+            key: ValueKey('verified-value-output-summary-$index'),
+            label:
+                '${count == 1 ? 'To recipient' : 'Recipient ${index + 1} of $count'}, ${formatZat(output.amountZat)}',
             excludeSemantics: true,
-            child: Text(pool, style: Theme.of(context).textTheme.labelSmall),
+            child: Text(
+              count == 1 ? 'To recipient' : 'Recipient ${index + 1} of $count',
+              style: Theme.of(context).textTheme.labelMedium,
+            ),
           ),
+          if (output.poolLabel case final pool?)
+            Semantics(
+              key: ValueKey('verified-value-output-pool-$index'),
+              label: 'Recipient pool, $pool',
+              excludeSemantics: true,
+              child: Text(pool, style: Theme.of(context).textTheme.labelSmall),
+            ),
+        ],
+        if (output.ownershipNote case final note?) Text(note),
         if (output.address case final address?)
           Container(
             key: ValueKey('verified-value-output-address-$index'),
             margin: const EdgeInsets.only(top: 6),
-            padding: const EdgeInsets.all(12),
+            padding: EdgeInsets.all(compact ? 8 : 12),
             decoration: BoxDecoration(
               color: context.groupedSurface,
               borderRadius: BorderRadius.circular(12),
@@ -367,7 +406,10 @@ class _Recipient extends StatelessWidget {
             excludeSemantics: true,
             child: Container(
               margin: const EdgeInsets.only(top: 8),
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              padding: EdgeInsets.symmetric(
+                horizontal: 12,
+                vertical: compact ? 6 : 8,
+              ),
               decoration: BoxDecoration(
                 color: context.groupedSurface,
                 borderRadius: BorderRadius.circular(14),

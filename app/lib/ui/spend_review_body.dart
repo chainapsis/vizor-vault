@@ -14,9 +14,11 @@ class SigningRoundReviewBody extends StatelessWidget {
     super.key,
     required this.review,
     this.accountName = AccountDisplayName.defaultAccount0,
+    this.showSigningAccount = true,
   });
   final NativeSigningRoundReview review;
   final AccountDisplayName accountName;
+  final bool showSigningAccount;
   @override
   Widget build(BuildContext context) {
     if (review.voting case final voting?) {
@@ -29,6 +31,7 @@ class SigningRoundReviewBody extends StatelessWidget {
           SpendReviewBody(
             review: review.members.single.review.review,
             accountName: accountName,
+            showSigningAccount: showSigningAccount,
           ),
           if (review.intermediates.isNotEmpty)
             _RoundDependencies(review: review),
@@ -62,6 +65,7 @@ class SigningRoundReviewBody extends StatelessWidget {
           SpendReviewBody(
             review: member.review.review,
             accountName: accountName,
+            showSigningAccount: showSigningAccount,
             showResult: false,
             showFee: false,
             showDebit: false,
@@ -212,12 +216,13 @@ class SpendReviewBody extends StatelessWidget {
     this.showResult = true,
     this.showFee = true,
     this.showDebit = true,
+    this.showSigningAccount = true,
   });
 
   final SpendReview review;
   final AccountDisplayName accountName;
   final bool showValueFlow;
-  final bool showResult, showFee, showDebit;
+  final bool showResult, showFee, showDebit, showSigningAccount;
 
   @override
   Widget build(BuildContext context) {
@@ -255,6 +260,7 @@ class SpendReviewBody extends StatelessWidget {
           ],
           if (showValueFlow) ...[
             VerifiedValueFlow(
+              compact: !showSigningAccount,
               supportDetails: _Section(
                 children: [
                   if (!showFee)
@@ -389,21 +395,23 @@ class SpendReviewBody extends StatelessWidget {
                     : 'Keep',
               ),
             ),
+          ],
+          if (showSigningAccount) ...[
+            const SizedBox(height: HazeSpacing.lg),
+            HazeSurface(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  HazeFactRow(
+                    label: 'Signing with',
+                    value:
+                        '${accountName.signingLabel} · ${_networkLabel(review.network)}',
+                  ),
+                ],
+              ),
+            ),
             const SizedBox(height: HazeSpacing.lg),
           ],
-          HazeSurface(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                HazeFactRow(
-                  label: 'Signing with',
-                  value:
-                      '${accountName.signingLabel} · ${_networkLabel(review.network)}',
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: HazeSpacing.lg),
         ],
       ),
     );

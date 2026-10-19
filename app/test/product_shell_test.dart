@@ -118,32 +118,14 @@ Future<void> _reachProtection(
         .onPressed,
     isNotNull,
   );
-  await tester.tap(find.text('Check device protection'));
-  await tester.pump();
-  expect(
-    find.text('Confirm this preparation step to continue.'),
-    findsOneWidget,
-  );
-  expect(
-    tester
-        .widget<CheckboxListTile>(find.byType(CheckboxListTile).first)
-        .focusNode!
-        .hasFocus,
-    isTrue,
-  );
-  for (final title in [
-    'Set a screen lock',
-    'Install current OS updates',
-    'Turn off radios',
-    'Prepare a private space',
-  ]) {
-    await tester.scrollUntilVisible(find.text(title).hitTestable(), 160);
-    await tester.tap(find.text(title).hitTestable());
-    await tester.pump();
-  }
-  await tester.scrollUntilVisible(find.text('Check device protection'), 200);
+  expect(find.byType(CheckboxListTile), findsNothing);
+  expect(find.text('Set a screen lock'), findsOneWidget);
+  expect(find.text('Keep this phone offline'), findsOneWidget);
+  expect(find.text('Install current OS updates'), findsNothing);
+  expect(find.text('Prepare a private space'), findsNothing);
   await tester.tap(find.text('Check device protection'));
   await tester.pumpAndSettle();
+  expect(find.text('Device protection'), findsOneWidget);
 }
 
 void main() {
@@ -184,21 +166,10 @@ void main() {
       findsOneWidget,
     );
     expect(find.byKey(const ValueKey('scroll-bottom-fade')), findsOneWidget);
-    for (final title in [
-      'Set a screen lock',
-      'Install current OS updates',
-      'Turn off radios',
-      'Prepare a private space',
-    ]) {
-      await tester.scrollUntilVisible(find.text(title).hitTestable(), 160);
-      await tester.pumpAndSettle();
-      await tester.tap(
-        find.ancestor(
-          of: find.text(title),
-          matching: find.byType(CheckboxListTile),
-        ),
-      );
-      await tester.pump();
+    expect(find.byType(CheckboxListTile), findsNothing);
+    for (final task in ['Set a screen lock', 'Keep this phone offline']) {
+      await tester.scrollUntilVisible(find.text(task), 160);
+      expect(find.text(task), findsOneWidget);
     }
     await tester.scrollUntilVisible(
       find.text('Check device protection').hitTestable(),
@@ -247,6 +218,7 @@ void main() {
       await tester.tap(find.text('Check device protection'));
       await tester.pumpAndSettle();
 
+      expect(native.probeCalls, 1);
       expect(find.text('This phone can protect your wallet'), findsOneWidget);
       expect(find.text('Secure chip'), findsOneWidget);
       expect(

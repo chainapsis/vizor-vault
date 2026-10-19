@@ -173,12 +173,14 @@ class ReviewRoute extends StatelessWidget {
     this.sourcePool,
     this.sourceCaution = false,
     this.voting = false,
+    this.compact = false,
   });
   final String source;
   final String? sourcePool;
   final bool sourceCaution;
   final List<ReviewRouteNode> destinations;
   final bool voting;
+  final bool compact;
   @override
   Widget build(BuildContext context) {
     final progress = ReviewMotion.of(context);
@@ -199,6 +201,7 @@ class ReviewRoute extends StatelessWidget {
       children: [
         Expanded(
           child: _Node(
+            compact: compact,
             label: source,
             pool: sourcePool,
             caution: sourceCaution,
@@ -222,6 +225,7 @@ class ReviewRoute extends StatelessWidget {
                 Padding(
                   padding: const EdgeInsets.only(bottom: 8),
                   child: _Node(
+                    compact: compact,
                     label: node.label,
                     pool: node.pool,
                     icon: voting
@@ -243,50 +247,67 @@ class _Node extends StatelessWidget {
     required this.pool,
     required this.icon,
     this.caution = false,
+    this.compact = false,
   });
   final String label;
   final String? pool;
   final IconData icon;
   final bool caution;
+  final bool compact;
   @override
   Widget build(BuildContext context) {
     final caution = this.caution || pool?.contains('Transparent') == true;
     final color = caution
         ? context.warningMark
         : Theme.of(context).colorScheme.onSurface;
-    return Column(
+    final marker = Container(
+      width: 36,
+      height: 36,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: context.groupedSurface,
+        border: Border.all(
+          color: caution ? color : Theme.of(context).dividerColor,
+        ),
+      ),
+      child: Icon(icon, size: 18, color: color),
+    );
+    final labels = <Widget>[
+      Text(label, style: Theme.of(context).textTheme.labelLarge),
+      if (pool case final tag?)
+        Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            decoration: BoxDecoration(
+              color: context.groupedSurface,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Text(
+              tag,
+              style: Theme.of(context).textTheme.labelSmall
+                  ?.copyWith(color: color),
+            ),
+          ),
+        ),
+    ];
+    if (!compact) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [marker, const SizedBox(height: 6), ...labels],
+      );
+    }
+    return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Container(
-          width: 36,
-          height: 36,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: context.groupedSurface,
-            border: Border.all(
-              color: caution ? color : Theme.of(context).dividerColor,
-            ),
+        marker,
+        const SizedBox(width: 8),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: labels,
           ),
-          child: Icon(icon, size: 18, color: color),
         ),
-        const SizedBox(height: 6),
-        Text(label, style: Theme.of(context).textTheme.labelLarge),
-        if (pool case final tag?)
-          Padding(
-            padding: const EdgeInsets.only(top: 4),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-              decoration: BoxDecoration(
-                color: context.groupedSurface,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Text(
-                tag,
-                style: Theme.of(context).textTheme.labelSmall
-                    ?.copyWith(color: color),
-              ),
-            ),
-          ),
       ],
     );
   }
@@ -357,7 +378,7 @@ class ReviewValueBar extends StatelessWidget {
     Color color(ReviewSegmentKind kind) => switch (kind) {
       ReviewSegmentKind.recipient => Theme.of(context).colorScheme.onSurface,
       ReviewSegmentKind.fee => context.warningMark,
-      ReviewSegmentKind.retained => context.raisedSurface,
+      ReviewSegmentKind.retained => context.secondaryText,
     };
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -404,6 +425,25 @@ class ReviewValueBar extends StatelessWidget {
               excludeSemantics: true,
               child: HazeFactRow(
                 label: s.label,
+                labelChild: Row(
+                  children: [
+                    ExcludeSemantics(
+                      child: SizedBox(
+                        key: ValueKey('review-legend-swatch-${s.label}'),
+                        width: 8,
+                        height: 8,
+                        child: ColoredBox(color: color(s.kind)),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        s.label,
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ),
+                  ],
+                ),
                 labelStyle: Theme.of(context).textTheme.bodySmall,
                 valueChild: HazeAmountText(s.amount, style: HazeType.value),
               ),
@@ -419,12 +459,14 @@ class ReviewResultBox extends StatelessWidget {
     required this.title,
     required this.message,
     this.caution = false,
+    this.compact = false,
   });
   final String title, message;
   final bool caution;
+  final bool compact;
   @override
   Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.all(12),
+    padding: EdgeInsets.all(compact ? 8 : 12),
     decoration: BoxDecoration(
       color: context.groupedSurface,
       borderRadius: BorderRadius.circular(12),

@@ -64,9 +64,6 @@ void main() {
       vault.profile = null;
       await app.refreshInventory();
       app.begin();
-      for (var i = 0; i < 4; i++) {
-        app.setPreparationItem(i, checked: true);
-      }
       app.inspectProtection();
       await app.runCapabilityProbe();
       app.openLimitedShell();

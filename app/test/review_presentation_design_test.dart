@@ -146,6 +146,72 @@ void main() {
     expect(rects.every((r) => r.height == 8), isTrue);
     expect(rects[0].width / rects[2].width, closeTo(200 / 790, .001));
   });
+  for (final brightness in Brightness.values) {
+    testWidgets('retained bar and legend stay distinct in ${brightness.name}', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(brightness),
+          home: const Scaffold(
+            body: ReviewValueBar(
+              total: 100,
+              segments: [
+                ReviewValueSegment(
+                  label: 'To recipient',
+                  amount: 60,
+                  kind: ReviewSegmentKind.recipient,
+                ),
+                ReviewValueSegment(
+                  label: 'Network fee',
+                  amount: 1,
+                  kind: ReviewSegmentKind.fee,
+                ),
+                ReviewValueSegment(
+                  label: 'Back to you',
+                  amount: 39,
+                  kind: ReviewSegmentKind.retained,
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final context = tester.element(find.byType(ReviewValueBar));
+      final swatch = tester.widget<ColoredBox>(
+        find.descendant(
+          of: find.byKey(const ValueKey('review-legend-swatch-Back to you')),
+          matching: find.byType(ColoredBox),
+        ),
+      );
+      expect(
+        swatch.color,
+        isNot(Theme.of(context).colorScheme.surfaceContainerHighest),
+      );
+      final barColors = tester
+          .widgetList<ColoredBox>(
+            find.descendant(
+              of: find.byType(TweenAnimationBuilder<double>),
+              matching: find.byType(ColoredBox),
+            ),
+          )
+          .map((box) => box.color);
+      expect(barColors, contains(swatch.color));
+      expect(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is SizedBox &&
+              widget.key is ValueKey<String> &&
+              (widget.key! as ValueKey<String>).value.startsWith(
+                'review-legend-swatch-',
+              ),
+        ),
+        findsNWidgets(3),
+      );
+    });
+  }
+
   for (final reduced in [false, true]) {
     testWidgets(
       'decorative route follows and cancels intent, reduced=$reduced',

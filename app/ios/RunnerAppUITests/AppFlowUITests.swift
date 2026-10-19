@@ -3245,9 +3245,6 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertFalse(multipleRecipient || independentBatch)
     wait("Your own path.")
     tap("Create a wallet")
-    for label in ["Set a screen lock", "Install current OS updates", "Turn off radios", "Prepare a private space"] {
-      tap(label)
-    }
     tap("Check device protection"); tap("Check device protection")
     wait("Create wallet"); tap("Create wallet")
     var pages: [Int] = []
@@ -3313,9 +3310,6 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertFalse(multipleRecipient || independentBatch)
     wait("Your own path.")
     tap("Create a wallet")
-    for label in ["Set a screen lock", "Install current OS updates", "Turn off radios", "Prepare a private space"] {
-      tap(label)
-    }
     tap("Check device protection"); tap("Check device protection")
     tap("Other options"); reveal("Create with physical dice"); tap("Create with physical dice")
 

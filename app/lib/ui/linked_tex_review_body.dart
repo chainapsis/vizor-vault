@@ -14,10 +14,12 @@ class LinkedTexReviewBody extends StatelessWidget {
     super.key,
     required this.review,
     this.accountName = AccountDisplayName.defaultAccount0,
+    this.showSigningAccount = true,
   });
 
   final LinkedTexReview review;
   final AccountDisplayName accountName;
+  final bool showSigningAccount;
 
   @override
   Widget build(BuildContext context) => Semantics(
@@ -29,6 +31,7 @@ class LinkedTexReviewBody extends StatelessWidget {
         const ReviewStepChips(count: 2),
         const SizedBox(height: 12),
         VerifiedValueFlow(
+          compact: !showSigningAccount,
           supportDetails: _Section(
             title: 'Two linked transactions',
             children: [
@@ -105,15 +108,17 @@ class LinkedTexReviewBody extends StatelessWidget {
             externalDebitZat: review.totalDebitZat,
           ),
         ),
-        const SizedBox(height: HazeSpacing.lg),
-        HazeSurface(
-          child: HazeFactRow(
-            label: 'Signing with',
-            value:
-                '${accountName.signingLabel} · ${_networkLabel(review.network)}',
+        if (showSigningAccount) ...[
+          const SizedBox(height: HazeSpacing.lg),
+          HazeSurface(
+            child: HazeFactRow(
+              label: 'Signing with',
+              value:
+                  '${accountName.signingLabel} · ${_networkLabel(review.network)}',
+            ),
           ),
-        ),
-        const SizedBox(height: HazeSpacing.lg),
+          const SizedBox(height: HazeSpacing.lg),
+        ],
       ],
     ),
   );

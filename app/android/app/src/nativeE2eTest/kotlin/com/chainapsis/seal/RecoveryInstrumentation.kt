@@ -5316,9 +5316,6 @@ class RecoveryInstrumentation : Instrumentation() {
     private fun verifyAppNavigation(activity: E2EMainActivity) {
         stage = "Flutter bootstrap and preparation"
         clickFlutter("Create a wallet")
-        for (title in listOf("Set a screen lock", "Install current OS updates", "Turn off radios", "Prepare a private space")) {
-            clickFlutter(title)
-        }
         clickFlutter("Check device protection")
         clickFlutter(listOf("Check device protection", "Check protection again"))
         stage = "Flutter creation launch and native cancellation"

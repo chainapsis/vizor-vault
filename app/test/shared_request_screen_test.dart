@@ -442,7 +442,13 @@ void main() {
           .label,
       'Move 142.22500001 ZEC',
     );
+    expect(find.text('Spending from'), findsNothing);
+    await tester.ensureVisible(find.text('Details for support'));
+    await tester.tap(find.text('Details for support'));
+    await tester.pumpAndSettle();
     expect(find.text('Spending from'), findsOneWidget);
+    await tester.tap(find.byTooltip('Close'));
+    await tester.pumpAndSettle();
     expect(find.text('Network fee'), findsOneWidget);
     expect(find.text('Migration complete in'), findsNothing);
     expect(find.textContaining('after broadcast'), findsNothing);
@@ -630,7 +636,11 @@ void main() {
       scrollable: find.byType(Scrollable).first,
     );
     expect(find.text('Total leaving Main vault (Account 0)'), findsOneWidget);
-    expect(find.text('Main vault (Account 0) · Zcash testnet'), findsOneWidget);
+    expect(
+      tester.widget<HazeScopeLine>(find.byType(HazeScopeLine).first).labels,
+      containsAll(['Main vault (Account 0)', 'Zcash testnet']),
+    );
+    expect(find.text('Signing with'), findsNothing);
     expect(
       tester
           .getSemantics(
@@ -1115,7 +1125,7 @@ void main() {
   testWidgets(
     'short review gutter drags reveal signer facts without moving the dock',
     (tester) async {
-      tester.view.physicalSize = const Size(390, 844);
+      tester.view.physicalSize = const Size(390, 640);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
@@ -1160,14 +1170,12 @@ void main() {
       final slide = find.byKey(const ValueKey('slide-to-approve-control'));
       final cancelRect = tester.getRect(cancel);
       final slideRect = tester.getRect(slide);
-      final signerGroup = find.text('Signing with');
-      expect(signerGroup, findsOneWidget);
-      // The redesigned, shorter body may already expose the signer group.
+      expect(find.text('Signing with'), findsNothing);
 
       for (final target in <(String, Finder)>[
         ('Back to you', find.text('Back to you')),
-        ('Signing with', find.text('Signing with')),
-        ('Account 0 · Zcash testnet', find.text('Account 0 · Zcash testnet')),
+        ('Total leaving Account 0', find.text('Total leaving Account 0')),
+        ('Details for support', find.text('Details for support')),
       ]) {
         await _dragReviewGutterUntilVisible(
           tester,
@@ -1256,6 +1264,93 @@ void main() {
       semantics.dispose();
     },
   );
+
+  for (final viewport in captureViewports) {
+    for (final transparent in [false, true]) {
+      testWidgets(
+        'compact payment review ${transparent ? 'transparent' : 'ordinary'} ${viewport.name}',
+        (tester) async {
+          configureCaptureViewport(tester, viewport);
+          tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
+          addTearDown(tester.view.resetPadding);
+          final value = rig(
+            transparentPresentation: transparent ? 'payment' : null,
+          );
+          await _reachReview(tester, value);
+          final native = value.controller.review!;
+          final address = switch (native) {
+            SharedSpendReviewReady() =>
+              native.review.review.payments.single.address,
+            SharedRoundReviewReady() =>
+              native
+                  .review
+                  .members
+                  .single
+                  .review
+                  .review
+                  .payments
+                  .single
+                  .address,
+            SharedTransparentOperationReviewReady() =>
+              native.review.recipient!.address,
+            _ => throw StateError('Expected a single payment'),
+          };
+          final recipient = find.byKey(
+            const ValueKey('verified-value-output-address-0'),
+          );
+          final chunked = tester.widget<HazeChunkedValue>(
+            find.descendant(
+              of: recipient,
+              matching: find.byType(HazeChunkedValue),
+            ),
+          );
+          expect(chunked.value, address);
+          expect(chunked.semanticsLabel, 'Full address, $address');
+          expect(find.text('Signing with'), findsNothing);
+          expect(find.text('Network fee'), findsOneWidget);
+          expect(find.text('Total leaving Account 0'), findsOneWidget);
+          expect(find.text('Spending from'), findsNothing);
+          expect(find.text('Spending from (checked total)'), findsNothing);
+          final scope = tester.widget<HazeScopeLine>(
+            find.byType(HazeScopeLine).first,
+          );
+          expect(scope.labels, containsAll(['Account 0', 'Zcash testnet']));
+          final scroll = tester.state<ScrollableState>(
+            find
+                .descendant(
+                  of: find.byKey(const ValueKey('shared-request-scroll')),
+                  matching: find.byType(Scrollable),
+                )
+                .first,
+          );
+          if (viewport.textScale == 1) {
+            expect(
+              scroll.position.maxScrollExtent,
+              lessThanOrEqualTo(1),
+              reason: 'Single payment fits at 390x844',
+            );
+            expect(recipient.hitTestable(), findsOneWidget);
+          }
+          expect(tester.takeException(), isNull);
+          await captureDesignSurface(
+            tester,
+            boundaryKey: value.boundaryKey,
+            scenario:
+                'compact-${transparent ? 'transparent' : 'ordinary'}-review',
+            viewport: viewport,
+            primaryControls: ['Cancel request', 'Slide to sign'],
+            evidence: {
+              'bodyMaxScrollExtent': scroll.position.maxScrollExtent,
+              'safeAreaTop': 47,
+              'safeAreaBottom': 34,
+              'fullAddressMatchesNativeReview': true,
+            },
+          );
+          await _closeController(tester, value.controller);
+        },
+      );
+    }
+  }
 
   const capture390 = (
     name: '390-light',

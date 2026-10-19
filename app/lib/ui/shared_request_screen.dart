@@ -365,7 +365,12 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                         builder: (scroll) => SingleChildScrollView(
                           key: const ValueKey('shared-request-scroll'),
                           controller: scroll,
-                          padding: EdgeInsets.fromLTRB(inset, 12, inset, 20),
+                          padding: EdgeInsets.fromLTRB(
+                            inset,
+                            showingReview && votingRound == null ? 8 : 12,
+                            inset,
+                            showingReview && votingRound == null ? 4 : 20,
+                          ),
                           child: ConstrainedBox(
                             constraints: BoxConstraints(
                               minHeight: (bounds.maxHeight - 32).clamp(
@@ -517,20 +522,24 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                         ? SigningRoundReviewBody(
                                             review: roundReview,
                                             accountName: widget.accountName,
+                                            showSigningAccount: false,
                                           )
                                         : linkedReview != null
                                         ? LinkedTexReviewBody(
                                             review: linkedReview,
                                             accountName: widget.accountName,
+                                            showSigningAccount: false,
                                           )
                                         : operationReview != null
                                         ? TransparentOperationReviewBody(
                                             review: operationReview,
                                             accountName: widget.accountName,
+                                            showSigningAccount: false,
                                           )
                                         : SpendReviewBody(
                                             review: review!,
                                             accountName: widget.accountName,
+                                            showSigningAccount: false,
                                           ),
                                   ),
                                   if (authorizing) ...[

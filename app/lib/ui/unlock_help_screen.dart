@@ -57,6 +57,7 @@ class UnlockHelpScreen extends StatelessWidget {
       body: SafeArea(
         child: HazePage(
           child: HazeStatusPanel(
+            centerContent: true,
             icon: Icons.lock_outline,
             title: 'Try your screen lock again',
             message: android

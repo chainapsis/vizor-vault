@@ -183,6 +183,63 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets(
+    'opt-in status centers in its usable body and long text scrolls',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPadding);
+      const bodyKey = ValueKey('usable-status-body');
+      const contentKey = ValueKey('short-status-content');
+      Future<void> pump(double height) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: Scaffold(
+              appBar: AppBar(title: const Text('Status')),
+              body: SafeArea(
+                child: SizedBox.expand(
+                  key: bodyKey,
+                  child: HazeShortStatusLayout(
+                    child: SizedBox(key: contentKey, height: height),
+                  ),
+                ),
+              ),
+              bottomNavigationBar: const SafeArea(
+                child: SizedBox(height: 72, child: Text('Fixed dock')),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await pump(200);
+      final usable = tester.getRect(find.byKey(bodyKey));
+      final dock = tester.getRect(find.text('Fixed dock'));
+      expect(
+        tester.getRect(find.byKey(contentKey)).center.dy,
+        usable.center.dy,
+      );
+      final scroll = tester.state<ScrollableState>(find.byType(Scrollable));
+      expect(scroll.position.maxScrollExtent, 0);
+      await pump(1200);
+      expect(scroll.position.maxScrollExtent, greaterThan(0));
+      expect(tester.getRect(find.byKey(contentKey)).top, usable.top);
+      await tester.drag(
+        find.byType(SingleChildScrollView),
+        const Offset(0, -900),
+      );
+      await tester.pumpAndSettle();
+      expect(scroll.position.pixels, greaterThan(0));
+      expect(tester.getRect(find.text('Fixed dock')), dock);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('details stay off the body and open in a dismissible sheet', (
     tester,
   ) async {

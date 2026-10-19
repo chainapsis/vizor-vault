@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'app_theme.dart';
 import 'design_tokens.dart';
 import 'haze_components.dart';
+import 'scroll_affordance.dart';
 
 enum HazeButtonKind { primary, secondary, destructive }
 
@@ -54,6 +55,7 @@ class HazeStatusPanel extends StatelessWidget {
     required this.primary,
     this.secondary,
     this.supportDetails,
+    this.centerContent = false,
   });
 
   final IconData icon;
@@ -62,36 +64,76 @@ class HazeStatusPanel extends StatelessWidget {
   final Widget primary;
   final Widget? secondary;
   final Widget? supportDetails;
+  final bool centerContent;
 
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, bounds) => SingleChildScrollView(
-      child: ConstrainedBox(
-        constraints: BoxConstraints(minHeight: bounds.maxHeight),
+  Widget build(BuildContext context) {
+    final content = <Widget>[
+      HazeStatusBlock(
+        icon: icon,
+        title: title,
+        body: message,
+        liveRegion: true,
+      ),
+      const SizedBox(height: HazeSpacing.lg),
+      primary,
+      if (secondary case final secondary?) ...[
+        const SizedBox(height: HazeSpacing.xs),
+        secondary,
+      ],
+      if (supportDetails case final details?)
+        HazeDetailsRow(label: 'Details for support', child: details),
+    ];
+    if (centerContent) {
+      return HazeShortStatusLayout(
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: HazeSpacing.md),
           child: Column(
             mainAxisSize: MainAxisSize.min,
-            mainAxisAlignment: MediaQuery.sizeOf(context).height < 640
-                ? MainAxisAlignment.center
-                : MainAxisAlignment.start,
             crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              HazeStatusBlock(
-                icon: icon,
-                title: title,
-                body: message,
-                liveRegion: true,
-              ),
-              const SizedBox(height: HazeSpacing.lg),
-              primary,
-              if (secondary case final secondary?) ...[
-                const SizedBox(height: HazeSpacing.xs),
-                secondary,
-              ],
-              if (supportDetails case final details?)
-                HazeDetailsRow(label: 'Details for support', child: details),
-            ],
+            children: content,
+          ),
+        ),
+      );
+    }
+    return LayoutBuilder(
+      builder: (context, bounds) => SingleChildScrollView(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: bounds.maxHeight),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: HazeSpacing.md),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MediaQuery.sizeOf(context).height < 640
+                  ? MainAxisAlignment.center
+                  : MainAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: content,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Centers short public status content inside its usable body; long content scrolls.
+class HazeShortStatusLayout extends StatelessWidget {
+  const HazeShortStatusLayout({super.key, required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, bounds) => ScrollAffordance(
+      builder: (scroll) => SingleChildScrollView(
+        controller: scroll,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: bounds.maxHeight),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [child],
           ),
         ),
       ),

@@ -14,10 +14,12 @@ class TransparentOperationReviewBody extends StatelessWidget {
     super.key,
     required this.review,
     this.accountName = AccountDisplayName.defaultAccount0,
+    this.showSigningAccount = true,
   });
 
   final TransparentOperationReview review;
   final AccountDisplayName accountName;
+  final bool showSigningAccount;
 
   @override
   Widget build(BuildContext context) {
@@ -42,6 +44,7 @@ class TransparentOperationReviewBody extends StatelessWidget {
             const SizedBox(height: 12),
           ],
           VerifiedValueFlow(
+            compact: !showSigningAccount,
             supportDetails: _SupportDetails(review: review),
             facts: VerifiedValueFlowFacts(
               source: VerifiedValueSource(
@@ -81,15 +84,17 @@ class TransparentOperationReviewBody extends StatelessWidget {
               action: shielding ? 'Shield' : 'Send',
             ),
           ),
-          const SizedBox(height: HazeSpacing.lg),
-          HazeSurface(
-            child: HazeFactRow(
-              label: 'Signing with',
-              value:
-                  '${accountName.signingLabel} · ${_networkLabel(review.network)}',
+          if (showSigningAccount) ...[
+            const SizedBox(height: HazeSpacing.lg),
+            HazeSurface(
+              child: HazeFactRow(
+                label: 'Signing with',
+                value:
+                    '${accountName.signingLabel} · ${_networkLabel(review.network)}',
+              ),
             ),
-          ),
-          const SizedBox(height: HazeSpacing.lg),
+            const SizedBox(height: HazeSpacing.lg),
+          ],
         ],
       ),
     );

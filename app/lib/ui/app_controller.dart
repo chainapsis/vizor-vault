@@ -400,8 +400,6 @@ class AppController extends ChangeNotifier {
   bool get _accountClosing =>
       _privateOwner.isKind(PrivateOperationKind.account) &&
       _privateOwner.current!.phase == PrivateOperationPhase.closing;
-  final Set<int> _checkedPreparationItems = <int>{};
-  int? preparationErrorIndex;
   var _navigationEpoch = 0;
   int? _restoreEntryIntent;
   bool _restoreEntryRoute = false;
@@ -1514,9 +1512,6 @@ class AppController extends ChangeNotifier {
     return done.future;
   }
 
-  bool isPreparationChecked(int index) =>
-      _checkedPreparationItems.contains(index);
-
   void openAccountReveal() {
     if (busy ||
         !hasLockedVault ||
@@ -2112,8 +2107,6 @@ class AppController extends ChangeNotifier {
       guideProblem = null;
       inventory = observed;
       selectedProfile = null;
-      _checkedPreparationItems.clear();
-      preparationErrorIndex = null;
       accountAcknowledged = false;
       phraseAcknowledged = false;
       accountMessage = null;
@@ -2242,8 +2235,6 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  bool get preparationComplete => _checkedPreparationItems.length == 4;
-
   void begin() {
     if (busy || stage == AppStage.storageBlocked) return;
     _cancelRestoreEntry();
@@ -2277,28 +2268,8 @@ class AppController extends ChangeNotifier {
     await _launchRecovery(RecoveryMode.restore, restoreEntryIntent: intent);
   }
 
-  void setPreparationItem(int index, {required bool checked}) {
-    if (busy || index < 0 || index >= 4) return;
-    if (checked) {
-      _checkedPreparationItems.add(index);
-      if (preparationErrorIndex == index) preparationErrorIndex = null;
-    } else {
-      _checkedPreparationItems.remove(index);
-    }
-    notifyListeners();
-  }
-
   void inspectProtection() {
     if (busy || stage == AppStage.storageBlocked) return;
-    if (!preparationComplete) {
-      preparationErrorIndex = List.generate(
-        4,
-        (index) => index,
-      ).firstWhere((index) => !_checkedPreparationItems.contains(index));
-      notifyListeners();
-      return;
-    }
-    preparationErrorIndex = null;
     _dispatch(AppEvent.inspectProtection);
     notifyListeners();
   }

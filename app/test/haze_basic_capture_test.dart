@@ -81,9 +81,6 @@ void main() {
           await tester.tap(find.text('Restore a wallet'));
           await tester.pumpAndSettle();
           if (scenario != 'gallery-preparation') {
-            for (var i = 0; i < 4; i++) {
-              app.setPreparationItem(i, checked: true);
-            }
             await tester.pumpAndSettle();
           }
           if (scenario == 'gallery-restore-selection') {

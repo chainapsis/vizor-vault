@@ -7,7 +7,7 @@ Ordinary single-transaction signing and basic wallet tasks are primary. [CORE_TR
 ## Experience principles
 
 - The signer shows only what it derives locally: parsed requests, vault-derived ownership and its own state. It never shows a balance, fiat price, history, chain tip, confirmation, sync state or "latest" claim.
-- "Offline mode" names how the phone is operated. It is not evidence that every radio is off. Creation uses a user preparation checklist plus a measured native key profile; restore performs one noninteractive profile probe before native entry. Neither is a hardware guarantee.
+- "Offline mode" names how the phone is operated. It is not evidence that every radio is off. Creation shows screen-lock and offline preparation guidance plus a measured native key profile; restore performs one noninteractive profile probe before native entry. Neither is a hardware guarantee.
 - Approval is a deliberate action on the exact, immutable review. The OS authentication that follows controls key access; it does not approve content. Displaying a review never opens the prompt.
 - Cancel, backgrounding and timeout end an in-progress authorization. Errors never trigger automatic retry or re-signing.
 - The signer ends at Signed. Vizor verifies, proves, finalizes, submits, reconciles partial submission and shows confirmation.
@@ -29,7 +29,7 @@ Reviewer controls, capability labels and simulated native events sit outside the
 
 | Area | Function | Status | Routes |
 | --- | --- | --- | --- |
-| Onboarding | Creation checklist, one measured protection probe, unsupported block | Implemented runtime setup gate; physical validation pending | ONB-01, ONB-02, ONB-03 |
+| Onboarding | Creation guidance, one measured protection probe, unsupported block | Implemented runtime setup gate; physical validation pending | ONB-01, ONB-02, ONB-03 |
 | Vault | Create, restore, backup confirmation, phrase viewing on native screens | Native create/restore/confirmation connected to Flutter; both platforms use a separate protected read and native phrase pages; app custody/authentication evidence is synthetic | VLT-01, VLT-02, VLT-03 |
 | Vault faults | Invalidated, unreadable, missing key; possible phrase exposure | Typed protected missing/corrupt faults block custody after exact cleanup; public observation retry and separate device-fault/exposure guidance are connected. Deliberate native deletion and exact-receipt/fresh-empty state clearing are connected on both platforms; full invalidation and physical recovery acceptance remain outstanding | VLT-04 |
 | App entry | Phone-credential cold entry and lifecycle concealment | Actual cold protected read installs only native process viewing identity; resume has no entry prompt. Signing, account reveal and phrase viewing retain separate fresh protected intents. No custom PIN or biometrics | LCK-01 |
@@ -61,7 +61,7 @@ The historical reference profile accepts one bounded Ironwood-only testnet trans
 - Onboarding and backup confirmation gate Home. A vault fault (`VLT-04`) replaces Home until resolved.
 - Native states have no wireframe route: OS camera permission (NAT-PERM), OS authentication prompt (NAT-AUTH, placeholder in SGN-01), recovery-word create/restore/view/confirm screens (NAT-SEED, placeholders in VLT-02/VLT-03), app-switcher snapshot cover (NAT-SNAP) and OS settings pages. Vizor's partial-submission handling (COMP-TEX) is an annotation only.
 
-The current Flutter presentation follows the Haze system in [DESIGN.md](../DESIGN.md). The earlier wireframe remains a historical reference for screen IDs. Welcome offers create and restore separately. Creation retains the preparation checklist, explicit protection screen and native recovery gate. Restore skips the checklist and performs exactly one noninteractive capability probe: an explicitly available StrongBox profile, otherwise a separately measured available TEE profile, or the current iOS device-passcode profile proceeds directly to native restore. Unsupported, malformed or unverified results remain on the existing protection guidance for retry. Creation and restoration choose protection automatically; there is no profile picker. A locked Home does not create a reusable unlocked session.
+The current Flutter presentation follows the Haze system in [DESIGN.md](../DESIGN.md). The earlier wireframe remains a historical reference for screen IDs. Welcome offers create and restore separately. Creation shows two plain preparation tasks (screen lock and staying offline), with OS updates and private-space guidance in Details, then the explicit protection screen and native recovery gate. There is no checkbox acknowledgement gate. Restore skips preparation and performs exactly one noninteractive capability probe: an explicitly available StrongBox profile, otherwise a separately measured available TEE profile, or the current iOS device-passcode profile proceeds directly to native restore. Unsupported, malformed or unverified results remain on the existing protection guidance for retry. Creation and restoration choose protection automatically; there is no profile picker. A locked Home does not create a reusable unlocked session.
 
 ## Cold entry and protected intents
 
@@ -74,7 +74,7 @@ Scan request opens the camera directly. After capture stops, Verifying request c
 | ID | Purpose and content | Actions | Back / cancel | States |
 | --- | --- | --- | --- | --- |
 | ONB-01 | Vizor Vault mark, Your own path., ronin artwork; no subtitle | Create a wallet / Restore a wallet | None | Light, dark, large text, removal notice |
-| ONB-02 | Creation-only user checklist: OS updated, radios off, dedicated phone, private screen | Continue (validates) | ONB-01 | Error on submit |
+| ONB-02 | Creation-only guidance: screen lock and staying offline; OS updates and private space in Details | Continue to device protection | ONB-01 | Native protection inspection may block setup |
 | ONB-03 | Measured key profile result; restore lands here only when its single probe cannot safely continue | Continue / Open screen lock settings, Check again | ONB-02 for creation, ONB-01 for restore fallback | StrongBox, TEE, iOS Keychain, unsupported |
 | VLT-01 | Selected setup intent and exact observed protection profile | Create wallet or Restore wallet; deliberate alternate intent | ONB-03 | Available profile, native busy, cancelled, failed |
 | VLT-02 | Native secure screen handoff; no words in wireframe | Finish (simulated) | Cancel to origin | Create, restore, view |

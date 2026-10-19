@@ -27,7 +27,7 @@ class CapabilityProfile {
   };
 
   String get statusLabel => switch (status) {
-    CapabilityStatus.available => 'Primitive observed',
+    CapabilityStatus.available => 'Available',
     CapabilityStatus.unsupported => 'Unavailable',
     CapabilityStatus.unverified => 'Unverified',
     CapabilityStatus.malformed => 'Invalid observation',

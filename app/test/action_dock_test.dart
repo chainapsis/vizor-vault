@@ -96,9 +96,6 @@ void main() {
             app.begin();
           case 'protection':
             app.begin();
-            for (var index = 0; index < 4; index++) {
-              app.setPreparationItem(index, checked: true);
-            }
             app.inspectProtection();
             await app.runCapabilityProbe();
           case 'removal':

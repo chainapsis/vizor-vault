@@ -164,6 +164,7 @@ class StorageScreen extends StatelessWidget {
       body: SafeArea(
         child: HazePage(
           child: HazeStatusPanel(
+            centerContent: true,
             icon: loading || locked
                 ? Icons.lock_outline
                 : Icons.gpp_maybe_outlined,
@@ -235,54 +236,9 @@ class StorageScreen extends StatelessWidget {
   }
 }
 
-class PreparationScreen extends StatefulWidget {
+class PreparationScreen extends StatelessWidget {
   const PreparationScreen({super.key, required this.controller});
-
   final AppController controller;
-
-  @override
-  State<PreparationScreen> createState() => _PreparationScreenState();
-}
-
-class _PreparationScreenState extends State<PreparationScreen> {
-  final _focusNodes = List.generate(4, (_) => FocusNode());
-
-  static const items = <(String, String)>[
-    (
-      'Set a screen lock',
-      'Use this phone’s passcode, PIN, pattern or password.',
-    ),
-    (
-      'Install current OS updates',
-      'Update before creating a vault, then return the phone offline.',
-    ),
-    (
-      'Turn off radios',
-      'Disable Wi-Fi, Bluetooth, cellular service, and NFC in system settings.',
-    ),
-    (
-      'Prepare a private space',
-      'Recovery words require a private room and a durable paper backup.',
-    ),
-  ];
-
-  void _submit() {
-    widget.controller.inspectProtection();
-    final errorIndex = widget.controller.preparationErrorIndex;
-    if (errorIndex != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _focusNodes[errorIndex].requestFocus();
-      });
-    }
-  }
-
-  @override
-  void dispose() {
-    for (final node in _focusNodes) {
-      node.dispose();
-    }
-    super.dispose();
-  }
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -290,7 +246,7 @@ class _PreparationScreenState extends State<PreparationScreen> {
       context,
       leading: IconButton(
         tooltip: 'Back',
-        onPressed: widget.controller.goBack,
+        onPressed: controller.goBack,
         icon: const Icon(Icons.arrow_back),
       ),
       title: const Text('Prepare this phone'),
@@ -306,19 +262,41 @@ class _PreparationScreenState extends State<PreparationScreen> {
                 'Set a screen lock and keep this phone offline before saving recovery words.',
                 style: Theme.of(context).textTheme.bodyLarge,
               ),
-              const SizedBox(height: 12),
-              for (var index = 0; index < items.length; index++)
-                _ChecklistRow(
-                  title: items[index].$1,
-                  detail: items[index].$2,
-                  value: widget.controller.isPreparationChecked(index),
-                  focusNode: _focusNodes[index],
-                  showError: widget.controller.preparationErrorIndex == index,
-                  onChanged: (value) => widget.controller.setPreparationItem(
-                    index,
-                    checked: value ?? false,
-                  ),
+              const SizedBox(height: 24),
+              for (final (title, detail) in const [
+                (
+                  'Set a screen lock',
+                  'Use this phone’s passcode, PIN, pattern or password.',
                 ),
+                (
+                  'Keep this phone offline',
+                  'Disable Wi-Fi, Bluetooth, cellular service, and NFC in system settings.',
+                ),
+              ]) ...[
+                Text(title, style: Theme.of(context).textTheme.titleMedium),
+                const SizedBox(height: 8),
+                Text(detail),
+                const SizedBox(height: 24),
+              ],
+              const HazeDetailsRow(
+                label: 'Details',
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text('Install current OS updates'),
+                    SizedBox(height: 8),
+                    Text(
+                      'Update before creating a vault, then return the phone offline.',
+                    ),
+                    SizedBox(height: 24),
+                    Text('Prepare a private space'),
+                    SizedBox(height: 8),
+                    Text(
+                      'Recovery words require a private room and a durable paper backup.',
+                    ),
+                  ],
+                ),
+              ),
             ],
           ),
         ),
@@ -326,7 +304,10 @@ class _PreparationScreenState extends State<PreparationScreen> {
     ),
     bottomNavigationBar: HazeActionDock(
       key: const ValueKey('preparation-primary-action-dock'),
-      child: HazeButton(label: 'Check device protection', onPressed: _submit),
+      child: HazeButton(
+        label: 'Check device protection',
+        onPressed: controller.inspectProtection,
+      ),
     ),
   );
 }
@@ -412,9 +393,10 @@ class ProtectionScreen extends StatelessWidget {
       ),
       body: SafeArea(
         child: HazePage(
-          child: ScrollAffordance(
-            builder: (scroll) => ListView(
-              controller: scroll,
+          child: HazeShortStatusLayout(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 HazeStatusBlock(
                   icon: available
@@ -988,53 +970,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
   );
 }
 
-class _ChecklistRow extends StatelessWidget {
-  const _ChecklistRow({
-    required this.title,
-    required this.detail,
-    required this.value,
-    required this.focusNode,
-    required this.showError,
-    required this.onChanged,
-  });
-
-  final String title;
-  final String detail;
-  final bool value;
-  final FocusNode focusNode;
-  final bool showError;
-  final ValueChanged<bool?> onChanged;
-
-  @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      CheckboxListTile(
-        value: value,
-        onChanged: onChanged,
-        focusNode: focusNode,
-        isError: showError,
-        contentPadding: EdgeInsets.zero,
-        controlAffinity: ListTileControlAffinity.leading,
-        title: Text(title, style: Theme.of(context).textTheme.titleMedium),
-        subtitle: Padding(
-          padding: const EdgeInsets.only(top: 5),
-          child: Text(detail),
-        ),
-      ),
-      if (showError)
-        Padding(
-          padding: const EdgeInsets.only(left: 56, bottom: 8),
-          child: Text(
-            'Confirm this preparation step to continue.',
-            style: Theme.of(context).textTheme.bodySmall
-                ?.copyWith(color: Theme.of(context).colorScheme.error),
-          ),
-        ),
-    ],
-  );
-}
-
 class _CapabilityReport extends StatelessWidget {
   const _CapabilityReport({required this.assessment, this.framed = true});
 
@@ -1068,7 +1003,7 @@ class _CapabilityReport extends StatelessWidget {
       Text(
         assessment.physicalValidation
             ? 'Physically checked'
-            : 'Software observation',
+            : 'Checked by the app',
         style: Theme.of(context).textTheme.labelMedium,
       ),
       if (assessment.profiles.isNotEmpty) ...[

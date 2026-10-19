@@ -37,9 +37,6 @@ void main() {
     addTearDown(signer.dispose);
     await app.refreshInventory();
     app.begin();
-    for (var i = 0; i < 4; i++) {
-      app.setPreparationItem(i, checked: true);
-    }
     app.inspectProtection();
     await app.runCapabilityProbe();
     expect(app.canAttemptRecovery, isTrue);
