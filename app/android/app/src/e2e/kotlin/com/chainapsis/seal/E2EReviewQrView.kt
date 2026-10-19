@@ -34,6 +34,37 @@ internal class E2EReviewCaptures {
         responses.put(parsed)
         if (final) record.put("final", parsed)
     }
+    @Synchronized fun frameResult(index: Int, ordinal: Int, bytes: ByteArray) {
+        check(bytes.size in 1..128 * 1024 && ordinal in 1..128)
+        val record = records[index]
+        val results = record.optJSONArray("frameResults") ?: JSONArray().also {
+            record.put("frameResults", it)
+        }
+        check(results.length() < 128)
+        val result = JSONObject().put("ordinal", ordinal)
+        val parsed = runCatching { JSONObject(bytes.toString(Charsets.UTF_8)) }.getOrNull()
+        if (parsed == null) {
+            result.put("shape", "invalid_json")
+        } else {
+            result.put(
+                "handleMatches",
+                parsed.opt("handle") is String && parsed.optString("handle") == record.getString("handle"),
+            )
+            when (val ok = parsed.opt("ok")) {
+                is Boolean -> {
+                    result.put("ok", ok)
+                    val field = if (ok) "status" else "error"
+                    val value = parsed.opt(field)
+                    if (value is String && value.length in 1..64 &&
+                        value.all { it == '_' || it in 'a'..'z' || it in 'A'..'Z' }
+                    ) result.put(field, value)
+                    else result.put("shape", "invalid_$field")
+                }
+                else -> result.put("shape", "invalid_ok")
+            }
+        }
+        results.put(result)
+    }
     @Synchronized fun snapshot() = JSONArray(records.map { JSONObject(it.toString()) })
 }
 
@@ -240,6 +271,7 @@ internal class E2EReviewQrView(
             }
             val response = try { activity.dispatchCameraFrame(admission, payload) }
                 finally { payload.fill(0) }
+            response?.let { recordFrameResult(index + 1, it) }
             activity.intakeBudgetCapture?.response(checkNotNull(response))
             activity.byteBoundaryCapture?.response(checkNotNull(response))
             val boundaryErrorCaptured = response?.let { bytes ->
@@ -336,6 +368,12 @@ internal class E2EReviewQrView(
 
     private fun recordResponse(bytes: ByteArray, final: Boolean) {
         if (activity.intakeBudgetInput == null && activity.byteBoundaryInput == null) captures.response(capture, bytes, final)
+    }
+
+    private fun recordFrameResult(ordinal: Int, bytes: ByteArray) {
+        if (activity.intakeBudgetInput == null && activity.byteBoundaryInput == null) {
+            captures.frameResult(capture, ordinal, bytes)
+        }
     }
 
     fun closeForLifecycle() {
