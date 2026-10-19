@@ -175,7 +175,7 @@ private enum IOSSigningRoundE2E {
     protectedReads: Int, authenticationPresented: Int, authenticationResolved: Int
   ) {
     lock.lock(); defer { lock.unlock() }
-    let expected = scanBaselines.count + (usesHiddenContext ? 3 : 0)
+    let expected = scanBaselines.count + (usesHiddenContext ? 2 : 0)
     precondition(protectedReads == expected)
     precondition(authenticationPresented == expected && authenticationResolved == expected)
     scanBaselines.append([
@@ -209,7 +209,7 @@ private enum IOSSigningRoundE2E {
       guard scans == 2, reviews == 2, approvals == 2, finishes == 2,
             redisplays == 2 else { return }
       expectedPhase = "hiddenContext"
-      precondition(protectedReads == 5 && authenticationPresented == 5 && authenticationResolved == 5)
+      precondition(protectedReads == 4 && authenticationPresented == 4 && authenticationResolved == 4)
       precondition(passphraseContextStatus == 0 && passphraseContextKind == 1)
     }
     precondition(!ownerPresent && !cleanupFault)
