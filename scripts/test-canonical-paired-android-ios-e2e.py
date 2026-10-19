@@ -14,6 +14,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest import mock
 
 
 SCRIPT = Path(__file__).with_name("canonical-paired-android-ios-e2e.py")
@@ -442,6 +443,62 @@ class CanonicalContractTest(unittest.TestCase):
         self.assertIn("test ! -L files/seal-canonical-paired/", unquoted)
         self.assertIn("request.cbor.pending", unquoted)
         self.assertEqual(kwargs["input_bytes"], b"bytes")
+
+    def test_android_private_read_uses_shell_v2_and_preserves_bytes(self):
+        runner = SimpleNamespace()
+        exchange = MODULE.AndroidExchange(
+            runner, Path("/sdk/adb"), "emulator-5600", self.pins.namespace,
+        )
+        remote = "/data/user/0/com.chainapsis.seal.e2e/files/name with $ shell"
+        payload = b"\x00binary\r\nbytes\xff"
+        completed = SimpleNamespace(returncode=0, stdout=payload, stderr=b"")
+        with mock.patch.object(MODULE.subprocess, "run", return_value=completed) as run:
+            self.assertEqual(exchange._read_once(remote, 1024, False), payload)
+
+        command = run.call_args.args[0]
+        self.assertEqual(command[:5], [
+            "/sdk/adb", "-s", "emulator-5600", "shell", "-T",
+        ])
+        self.assertEqual(
+            command[5:],
+            ["run-as", MODULE.VAULT_PACKAGE, "cat", "--", shlex.quote(remote)],
+        )
+
+    def test_android_private_read_returns_none_only_for_explicit_missing_path(self):
+        exchange = MODULE.AndroidExchange(
+            SimpleNamespace(), Path("/sdk/adb"), "emulator-5600", self.pins.namespace,
+        )
+        remote = "files/missing"
+        missing = SimpleNamespace(returncode=1, stdout=b"", stderr=(
+            f"cat: {remote}: No such file or directory\n".encode()
+        ))
+        with mock.patch.object(MODULE.subprocess, "run", return_value=missing):
+            self.assertIsNone(exchange._read_once(remote, 1024, True))
+
+        with mock.patch.object(MODULE.subprocess, "run", return_value=missing):
+            with self.assertRaisesRegex(MODULE.ContractError, "failed \\(1\\)"):
+                exchange._read_once(remote, 1024, False)
+
+        empty = SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+        with mock.patch.object(MODULE.subprocess, "run", return_value=empty):
+            with self.assertRaisesRegex(MODULE.ContractError, "artifact is invalid"):
+                exchange._read_once("files/empty", 1024, True)
+
+    def test_android_private_read_does_not_hide_other_failures(self):
+        exchange = MODULE.AndroidExchange(
+            SimpleNamespace(), Path("/sdk/adb"), "emulator-5600", self.pins.namespace,
+        )
+        for stderr in (
+            b"cat: files/inaccessible/receipt.json: Permission denied\n",
+            b"run-as: package not debuggable: com.chainapsis.seal.e2e\n",
+            b"cat: files/receipt.json: No such file or directory\nextra diagnostic\n",
+            b"cat: other/path: No such file or directory\n",
+        ):
+            failed = SimpleNamespace(returncode=1, stdout=b"", stderr=stderr)
+            with self.subTest(stderr=stderr), mock.patch.object(
+                MODULE.subprocess, "run", return_value=failed,
+            ), self.assertRaisesRegex(MODULE.ContractError, stderr.decode().strip()):
+                exchange._read_once("files/receipt.json", 1024, True)
 
     def instrumentation_output(self, code: int = -1) -> tuple[bytes, dict, bytes, list[str], list[str]]:
         _, _, native = self.native_export()

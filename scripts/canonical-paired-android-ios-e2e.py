@@ -817,13 +817,22 @@ class AndroidExchange:
     def _read_once(self, remote: str, maximum: int, missing_ok: bool) -> bytes | None:
         result = subprocess.run(
             [str(item) for item in self.target]
-            + ["exec-out", "run-as", VAULT_PACKAGE, "cat", remote],
+            + ["shell", "-T", "run-as", VAULT_PACKAGE, "cat", "--", shlex.quote(remote)],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10,
         )
         if result.returncode:
-            if missing_ok and not result.stdout:
+            missing_stderr = f"cat: {remote}: No such file or directory\n".encode()
+            if (
+                missing_ok
+                and result.returncode == 1
+                and not result.stdout
+                and result.stderr == missing_stderr
+            ):
                 return None
-            raise ContractError(f"Android private read failed: {remote}")
+            detail = result.stderr[:2048].decode(errors="replace").strip()
+            raise ContractError(
+                f"Android private read failed ({result.returncode}): {remote}; stderr={detail}"
+            )
         if result.stderr or not 0 < len(result.stdout) <= maximum:
             raise ContractError(f"Android private artifact is invalid: {remote}")
         return result.stdout
