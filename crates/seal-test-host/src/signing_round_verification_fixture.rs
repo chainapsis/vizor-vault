@@ -1222,7 +1222,9 @@ pub fn verify_captured_signing_round_response(
         .find(|case| case.network == NetworkId::Testnet && case.directory == case_name)
         .context("unsupported captured signing-round case")?;
     ensure!(
-        case_name == "base-ordinary-ironwood" || case_name == "base-owned-transparent-two-round",
+        case_name == "base-ordinary-ironwood"
+            || case_name == "base-owned-transparent-two-round"
+            || case_name == "nfkd-hidden-owned-transparent-two-round",
         "case is not approved for application E2E"
     );
     let count = if case.shape == CaseShape::Ordinary {
@@ -1246,7 +1248,13 @@ pub fn verify_captured_signing_round_response(
         "pairing canonical replay"
     );
     let material = public_material(case.network)?;
-    let (identity, expected_pairing, _) = selected_identity(&material, None)?;
+    let hidden = match case.identity {
+        IdentityProfile::Base => None,
+        IdentityProfile::NfkdHidden => Some(
+            NativePassphrase::from_utf8("Café".as_bytes().to_vec().into()).map_err(debug_error)?,
+        ),
+    };
+    let (identity, expected_pairing, _) = selected_identity(&material, hidden.as_ref())?;
     ensure!(*pairing == expected_pairing, "selected pairing replay");
     ensure!(
         manifest.network() == case.network
@@ -1350,9 +1358,19 @@ pub fn verify_captured_signing_round_response(
         let lease = *operation.lease_bytes();
         let fresh = VaultMaterial::from_protected_payload_for_network(&protected[..], case.network)
             .map_err(debug_error)?;
-        let completed = fresh
-            .finish_signing_round(operation, &lease)
-            .map_err(debug_error)?;
+        let completed = match hidden.as_ref() {
+            None => fresh
+                .finish_signing_round(operation, &lease)
+                .map_err(debug_error)?,
+            Some(_) => {
+                let equivalent =
+                    NativePassphrase::from_utf8("Cafe\u{301}".as_bytes().to_vec().into())
+                        .map_err(debug_error)?;
+                fresh
+                    .finish_signing_round_with_passphrase(operation, &lease, &equivalent)
+                    .map_err(debug_error)?
+            }
+        };
         ensure!(
             completed.candidate().digest() == expectations.prefix,
             "captured response continuation projection"
@@ -2126,5 +2144,53 @@ mod tests {
             verify_captured_signing_round_response("base-ordinary-ironwood", 0, &request).is_err()
         );
         assert!(verify_captured_signing_round_response("unknown", 0, &ordinary).is_err());
+
+        for round_index in 0..2 {
+            let hidden = fs::read(root.join(format!(
+                "testnet/nfkd-hidden-owned-transparent-two-round/rounds/{round_index:03}-response.cbor"
+            )))
+            .unwrap();
+            let receipt = verify_captured_signing_round_response(
+                "nfkd-hidden-owned-transparent-two-round",
+                round_index,
+                &hidden,
+            )
+            .unwrap();
+            assert_eq!(receipt.round_index, round_index);
+            assert_eq!(receipt.child_count, 1);
+            assert_eq!(receipt.signature_count, 1);
+
+            let mut corrupt = hidden.clone();
+            let last = corrupt.len() - 1;
+            corrupt[last] ^= 1;
+            assert!(
+                verify_captured_signing_round_response(
+                    "nfkd-hidden-owned-transparent-two-round",
+                    round_index,
+                    &corrupt,
+                )
+                .is_err()
+            );
+            assert!(
+                verify_captured_signing_round_response(
+                    "base-owned-transparent-two-round",
+                    round_index,
+                    &hidden,
+                )
+                .is_err()
+            );
+            let base_response = fs::read(root.join(format!(
+                "testnet/base-owned-transparent-two-round/rounds/{round_index:03}-response.cbor"
+            )))
+            .unwrap();
+            assert!(
+                verify_captured_signing_round_response(
+                    "nfkd-hidden-owned-transparent-two-round",
+                    round_index,
+                    &base_response,
+                )
+                .is_err()
+            );
+        }
     }
 }
