@@ -202,6 +202,10 @@ void main() {
     );
     await controller.start();
     final id = controller.operationId!;
+    service.emitProgress(id, uniqueFragments: 8, expectedFragments: 9);
+    await tester.pump();
+    expect(controller.uniqueFragments, 8);
+    expect(controller.expectedFragments, 9);
     service.emitScanReady(id);
     await tester.pump();
     await tester.pump();
@@ -215,6 +219,13 @@ void main() {
     expect(controller.phase, RequestPhase.idle);
 
     await controller.start();
+    expect(controller.uniqueFragments, 0);
+    expect(controller.expectedFragments, 0);
+    service.emitProgress(id, uniqueFragments: 1, expectedFragments: 10);
+    await tester.pump();
+    expect(controller.phase, RequestPhase.scanning);
+    expect(controller.uniqueFragments, 1);
+    expect(controller.expectedFragments, 10);
     service.emitScanReady(id);
     await _pumpWidgetFrames(tester);
 

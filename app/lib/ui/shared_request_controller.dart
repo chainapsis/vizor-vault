@@ -304,6 +304,12 @@ final class SharedRequestController extends ChangeNotifier {
         throw const NativeFailure('invalid_shared_spend_session');
       }
       current.session = session;
+      // Progress belongs to the physical scan session, not the retained
+      // logical owner. A successor scan can replay the existing response or
+      // advertise a different fragment count, so it starts from zero even
+      // when the owner id is unchanged.
+      uniqueFragments = 0;
+      expectedFragments = 0;
       phase = RequestPhase.scanning;
       _setPhaseBudget(session.remainingMs);
       _notify();
