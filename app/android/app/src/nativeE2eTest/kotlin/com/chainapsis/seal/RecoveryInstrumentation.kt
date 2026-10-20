@@ -54,6 +54,8 @@ class RecoveryInstrumentation : Instrumentation() {
     private var signingRoundCompletedCases: org.json.JSONArray? = null
     private var signingRoundFrameCaptureProgress: JSONObject? = null
     private var canonicalPairedMatrixEvidence: JSONObject? = null
+    private var qrCropDecodeFailure: JSONObject? = null
+    private var failedQrRaster: JSONObject? = null
     private var linkedTexNativePath = false
     private var transparentOperationNativePath = false
     private var transparentOperationCase: String? = null
@@ -627,6 +629,8 @@ class RecoveryInstrumentation : Instrumentation() {
                         .put("stage", stage)
                         .put("currentRound", currentActivity?.signingRoundRuntimeDiagnostic())
                         .put("frameCaptureProgress", signingRoundFrameCaptureProgress)
+                        .put("qrCropDecodeFailure", qrCropDecodeFailure ?: JSONObject.NULL)
+                        .put("failedQrRaster", failedQrRaster ?: JSONObject.NULL)
                         .toString())
                 }.onFailure { diagnosticFailure ->
                     report.putString("signingRoundDiagnosticError", diagnosticFailure.javaClass.simpleName)
@@ -641,6 +645,8 @@ class RecoveryInstrumentation : Instrumentation() {
                         .put("exceptionClass", error.javaClass.name)
                         .put("nativeMatrix", canonicalPairedMatrixEvidence ?: JSONObject.NULL)
                         .put("frameCaptureProgress", signingRoundFrameCaptureProgress ?: JSONObject.NULL)
+                        .put("qrCropDecodeFailure", qrCropDecodeFailure ?: JSONObject.NULL)
+                        .put("failedQrRaster", failedQrRaster ?: JSONObject.NULL)
                         .put("runtime", canonicalPairedResponseDiagnostic(activity))
                     val file = preserveCanonicalDiagnostic(
                         activity, checkNotNull(canonicalPairedNamespace),
@@ -6334,6 +6340,8 @@ class RecoveryInstrumentation : Instrumentation() {
                 qrPrefix == "ur:bytes/$diagnosticFrameOrdinal-2/",
         )
         val qrCropBounds = pureQrBounds?.let { android.graphics.Rect(it) }
+        qrCropDecodeFailure = null
+        failedQrRaster = null
         var lastFailedImage: Bitmap? = null
         var lastDecodeSucceeded = false
         repeat(30) {
@@ -6401,10 +6409,18 @@ class RecoveryInstrumentation : Instrumentation() {
             val file = checkNotNull(currentActivity).filesDir.resolve("signing-round-qr-raster-failure.png")
             val output = ByteArrayOutputStream()
             check(lastFailedImage.compress(Bitmap.CompressFormat.PNG, 100, output))
-            file.writeBytes(output.toByteArray())
-            sendStatus(2, Bundle().apply { putString("signingRoundQrRasterFailure", JSONObject()
+            val bytes = output.toByteArray()
+            file.writeBytes(bytes)
+            val evidence = JSONObject()
                 .put("path", file.absolutePath).put("bounds", qrCropBounds.toShortString())
-                .put("decodeSucceeded", lastDecodeSucceeded).toString()) })
+                .put("bytes", bytes.size).put("sha256", sha256(bytes))
+                .put("width", lastFailedImage.width).put("height", lastFailedImage.height)
+                .put("decodeSucceeded", lastDecodeSucceeded)
+                .put("decodeFailure", qrCropDecodeFailure ?: JSONObject.NULL)
+            failedQrRaster = evidence
+            sendStatus(2, Bundle().apply {
+                putString("signingRoundQrRasterFailure", evidence.toString())
+            })
         }
         if (diagnosticFrameOrdinal != null) {
             check(appFlow && !multipleRecipient && !independentBatch)
@@ -6429,42 +6445,49 @@ class RecoveryInstrumentation : Instrumentation() {
         bounds: android.graphics.Rect,
         qrPrefix: String,
     ): Pair<Boolean, Boolean> {
+        val attempt = observedQrCrop(image, bounds)
+        return runCatching {
+            val decoded = attempt.valueOrThrow()
+            true to (decoded.length in 1..4096 && decoded.startsWith(qrPrefix))
+        }.onFailure {
+            retainQrCropFailure(it, attempt.operation, bounds)
+        }.getOrDefault(false to false)
+    }
+
+    private fun retainQrCropFailure(
+        failure: Throwable,
+        operation: String,
+        bounds: android.graphics.Rect,
+    ) {
+        qrCropDecodeFailure = JSONObject()
+            .put("exceptionClass", failure.javaClass.name)
+            .put("causeClass", failure.cause?.javaClass?.name ?: JSONObject.NULL)
+            .put("operation", operation)
+            .put("bounds", bounds.toShortString())
+    }
+
+    private fun observedQrCrop(
+        image: Bitmap,
+        bounds: android.graphics.Rect,
+    ): ScreenshotQrDecoder.Attempt {
+        qrCropDecodeFailure = null
         check(
             !bounds.isEmpty && bounds.left >= 0 && bounds.top >= 0 &&
                 bounds.right <= image.width && bounds.bottom <= image.height &&
                 bounds.width() in 1..4096 && bounds.height() in 1..4096,
         )
-        val crop = Bitmap.createBitmap(
-            image,
-            bounds.left,
-            bounds.top,
-            bounds.width(),
-            bounds.height(),
-        )
+        val crop = Bitmap.createBitmap(image, bounds.left, bounds.top, bounds.width(), bounds.height())
         val pixels = IntArray(crop.width * crop.height)
+        var operation = "Bitmap.getPixels"
         return try {
             crop.getPixels(pixels, 0, crop.width, 0, 0, crop.width, crop.height)
-            runCatching {
-                val source = com.google.zxing.RGBLuminanceSource(crop.width, crop.height, pixels)
-                val reader = com.google.zxing.qrcode.QRCodeReader()
-                try {
-                    // Accessibility rounds semantic bounds independently of the
-                    // compositor. Detect the paused public QR inside that crop;
-                    // PURE_BARCODE assumes a perfectly white raster perimeter.
-                    // This excluded screenshot lane is not CameraX evidence.
-                    val decoded = reader.decode(
-                        com.google.zxing.BinaryBitmap(
-                            com.google.zxing.common.HybridBinarizer(source),
-                        ),
-                    )
-                    true to (
-                        decoded.text.length in 1..4096 &&
-                            decoded.text.startsWith(qrPrefix)
-                    )
-                } finally {
-                    reader.reset()
-                }
-            }.getOrDefault(false to false)
+            operation = "ScreenshotQrDecoder.decode"
+            ScreenshotQrDecoder.decode(pixels, crop.width, crop.height).also { attempt ->
+                attempt.failure?.let { retainQrCropFailure(it, attempt.operation, bounds) }
+            }
+        } catch (failure: Throwable) {
+            retainQrCropFailure(failure, operation, bounds)
+            throw failure
         } finally {
             pixels.fill(0)
             if (crop !== image) crop.recycle()
@@ -6474,38 +6497,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private fun decodeQrCropText(
         image: Bitmap,
         bounds: android.graphics.Rect,
-    ): String {
-        check(
-            !bounds.isEmpty && bounds.left >= 0 && bounds.top >= 0 &&
-                bounds.right <= image.width && bounds.bottom <= image.height &&
-                bounds.width() in 1..4096 && bounds.height() in 1..4096,
-        )
-        val crop = Bitmap.createBitmap(
-            image,
-            bounds.left,
-            bounds.top,
-            bounds.width(),
-            bounds.height(),
-        )
-        val pixels = IntArray(crop.width * crop.height)
-        return try {
-            crop.getPixels(pixels, 0, crop.width, 0, 0, crop.width, crop.height)
-            val source = com.google.zxing.RGBLuminanceSource(crop.width, crop.height, pixels)
-            val reader = com.google.zxing.qrcode.QRCodeReader()
-            try {
-                reader.decode(
-                    com.google.zxing.BinaryBitmap(
-                        com.google.zxing.common.HybridBinarizer(source),
-                    ),
-                ).text
-            } finally {
-                reader.reset()
-            }
-        } finally {
-            pixels.fill(0)
-            if (crop !== image) crop.recycle()
-        }
-    }
+    ): String = observedQrCrop(image, bounds).valueOrThrow()
 
     private fun sendAccountQrFailureDiagnostic(
         image: Bitmap?,
