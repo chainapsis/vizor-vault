@@ -1332,7 +1332,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 SigningFaultScenario.CUSTODY_CORRUPT_AT_SIGN -> {
                     await { activity.testAuth.dialog?.isShowing == true }
                     allow(activity)
-                    val message = "Vault data could not be validated"
+                    val message = "Your wallet data didn't pass its check"
                     awaitFlutter(message)
                     awaitSigningFaultRetired(activity)
                     activity.signingFaultControl.record("corruptCustodyRejected")
@@ -3584,8 +3584,8 @@ class RecoveryInstrumentation : Instrumentation() {
         waitForIdleSync()
 
         stage = "cancel clears actual system recovery input"
-        awaitFlutter("Restore a wallet")
-        clickFlutter("Restore a wallet")
+        awaitFlutter("Restore wallet")
+        clickFlutter("Restore wallet")
         await { descendants(activity.window.decorView).any { it is AndroidRecoveryOverlay } }
         lateinit var cancelledInput: EditText
         mainNow {
@@ -3596,10 +3596,10 @@ class RecoveryInstrumentation : Instrumentation() {
         click(activity, "Cancel")
         await { descendants(activity.window.decorView).none { it is AndroidRecoveryOverlay } }
         mainNow { check(cancelledInput.text.isEmpty()) }
-        awaitFlutter("Restore a wallet")
+        awaitFlutter("Restore wallet")
 
         stage = "background clears accepted and partially typed recovery input"
-        clickFlutter("Restore a wallet")
+        clickFlutter("Restore wallet")
         await { descendants(activity.window.decorView).any { it is AndroidRecoveryOverlay } }
         enterWord(activity, "abandon")
         lateinit var backgroundInput: EditText
@@ -3616,12 +3616,12 @@ class RecoveryInstrumentation : Instrumentation() {
             Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT,
         ))
         await { activity.hasWindowFocus() }
-        awaitFlutter("Restore a wallet")
+        awaitFlutter("Restore wallet")
         check(!Files.exists(root.resolve("vault/vault.bin")))
         check(!Files.exists(root.resolve("vault/vault.expected")))
 
         stage = "actual welcome restore entry"
-        clickFlutter("Restore a wallet")
+        clickFlutter("Restore wallet")
         await { descendants(activity.window.decorView).any { it is AndroidRecoveryOverlay } }
 
         stage = "system keyboard restore words and protected completion"
@@ -5350,7 +5350,7 @@ class RecoveryInstrumentation : Instrumentation() {
         } finally { removeMonitor(monitor) }
         currentActivity = activity
         await { activity.hasWindowFocus() }
-        awaitFlutter("Create a wallet")
+        awaitFlutter("Create wallet")
         val paths = listOf(activity.testRoot.resolve("vault/vault.bin"),
             activity.testRoot.resolve("vault/vault.expected"), activity.testRoot.resolve("key-marker"))
         val removals = E2EVaultKeys.removals.get()
@@ -5380,7 +5380,7 @@ class RecoveryInstrumentation : Instrumentation() {
             }
             click(activity, "Remove wallet")
             awaitFlutter("Wallet removed from this phone. Any other copies are unchanged.")
-            awaitFlutter("Create a wallet")
+            awaitFlutter("Create wallet")
             mainNow {
                 check(activity.lastInventoryState == VaultInventoryState.EMPTY)
                 check(!AndroidVaultStorageGate.process.removalPending)
@@ -5408,7 +5408,7 @@ class RecoveryInstrumentation : Instrumentation() {
         Files.write(paths[0], ciphertext); ciphertext.fill(0)
         clickFlutter("View recovery words")
         activateFlutterAssistive("Slide to view words"); allow(activity)
-        awaitFlutter("Vault data could not be validated")
+        awaitFlutter("Your wallet data didn't pass its check")
         check(flutterNode("Inspect storage again") == null)
         openFinal(); remove()
 
@@ -5429,7 +5429,7 @@ class RecoveryInstrumentation : Instrumentation() {
 
     private fun verifyAppNavigation(activity: E2EMainActivity) {
         stage = "Flutter bootstrap and preparation"
-        clickFlutter("Create a wallet")
+        clickFlutter("Create wallet")
         clickFlutter("Check device protection")
         clickFlutter(listOf("Check device protection", "Check protection again"))
         stage = "Flutter creation launch and native cancellation"
@@ -5444,8 +5444,8 @@ class RecoveryInstrumentation : Instrumentation() {
         clickFlutter("Back")
         awaitFlutter("Prepare this phone")
         clickFlutter("Back")
-        awaitFlutter("Restore a wallet")
-        clickFlutter("Restore a wallet")
+        awaitFlutter("Restore wallet")
+        clickFlutter("Restore wallet")
         await { descendants(activity.window.decorView).any { it is AndroidRecoveryOverlay } }
     }
 
@@ -6280,7 +6280,7 @@ class RecoveryInstrumentation : Instrumentation() {
         clickFlutter("View recovery words")
         activateFlutterAssistive("Slide to view words")
         allow(activity)
-        awaitFlutter("Vault data could not be validated")
+        awaitFlutter("Your wallet data didn't pass its check")
         mainNow { check(!activity.nativeVault.isBusy && descendants(activity.window.decorView).none { it is AndroidPhraseOverlay }) }
         check(flutterNode("Inspect storage again") == null)
         check(flutterNode("Create wallet") == null)
@@ -6295,7 +6295,7 @@ class RecoveryInstrumentation : Instrumentation() {
         await { activity.hasWindowFocus() }
         awaitFlutter("Protect a fresh wallet")
         clickFlutter("Back to wallet check")
-        awaitFlutter("Vault data could not be validated")
+        awaitFlutter("Your wallet data didn't pass its check")
         check(flutterNode("Inspect storage again") == null)
         check(Files.readAllBytes(path).contentEquals(corrupted))
         check(Files.exists(path.parent.resolve("vault.expected")) && activity.testKeys.contains())

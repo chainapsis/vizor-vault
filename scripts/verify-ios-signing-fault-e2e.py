@@ -67,7 +67,7 @@ EXPECTED_UI = {
     "background_held_sign_completion": ["Review send"],
     "expired_held_sign_completion": ["Review send", "Request expired. Scan it again to start a new review."],
     "custody_missing_at_sign": ["Review send", "Protected storage is missing"],
-    "custody_corrupt_at_sign": ["Review send", "Vault data could not be validated"],
+    "custody_corrupt_at_sign": ["Review send", "Your wallet data didn't pass its check"],
     "response_render_rejected": ["Review send", "Signed response unavailable. Check Vizor before signing again."],
     "consumed_lease_replay": ["Review send", "Show to Vizor"],
 }

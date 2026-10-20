@@ -89,7 +89,7 @@ EXPECTED_UI = {
     ],
     "custody_corrupt_at_sign": [
         "Review send",
-        "Vault data could not be validated",
+        "Your wallet data didn't pass its check",
     ],
     "response_render_rejected": [
         "Review send", "Signed response unavailable. Check Vizor before signing again.",

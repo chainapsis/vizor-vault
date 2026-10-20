@@ -109,8 +109,8 @@ class CreationModeInstrumentation : Instrumentation() {
 
     private fun runCreate(owned: E2EMainActivity) {
         stage = "create preparation"
-        revealFlutter("Create a wallet")
-        clickFlutter("Create a wallet")
+        revealFlutter("Create wallet")
+        clickFlutter("Create wallet")
         completePreparation()
         clickFlutter(listOf("Check device protection", "Check protection again"))
         clickFlutter("Create wallet")
@@ -168,7 +168,7 @@ class CreationModeInstrumentation : Instrumentation() {
         }
         click(owned, "Remove wallet")
         revealFlutter("Wallet removed from this phone. Any other copies are unchanged.")
-        revealFlutter("Create a wallet")
+        revealFlutter("Create wallet")
         mainNow {
             check(owned.lastInventoryState == VaultInventoryState.EMPTY)
             check(!owned.nativeVault.isBusy)
@@ -177,10 +177,7 @@ class CreationModeInstrumentation : Instrumentation() {
 
     private fun runRestore(owned: E2EMainActivity) {
         stage = "restore preparation"
-        awaitFlutter("Restore a wallet")
-        clickFlutter("Restore a wallet")
-        completePreparation()
-        clickFlutter(listOf("Check device protection", "Check protection again"))
+        awaitFlutter("Restore wallet")
         clickFlutter("Restore wallet")
         awaitOverlay(owned)
         repeat(23) { enterWord(owned, "abandon") }

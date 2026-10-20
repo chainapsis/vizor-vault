@@ -333,7 +333,7 @@ enum IOSSigningFaultE2E {
         record("missingCustodyRejected")
       } else if selected == "custody_corrupt_at_sign" {
         terminal = "custody_corrupt"
-        exactUiStrings = ["Review send", "Vault data could not be validated"]
+        exactUiStrings = ["Review send", "Your wallet data didn't pass its check"]
         record("corruptCustodyRejected")
       } else if selected == "response_render_rejected" {
         terminal = "response_render_rejected"

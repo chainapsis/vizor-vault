@@ -1057,7 +1057,7 @@ final class AppFlowUITests: XCTestCase {
       return
     }
     if scenario == "custody_corrupt_at_sign" {
-      wait("Vault data could not be validated")
+      wait("Your wallet data didn't pass its check")
       XCTAssertFalse(element("Scan request").exists)
       XCTAssertFalse(element("Try again").exists)
       try captureSigningFaultDrain()
@@ -3199,7 +3199,7 @@ final class AppFlowUITests: XCTestCase {
     tap("Keep wallet"); reveal("View recovery words")
     tap("View recovery words"); slideToApprove("Slide to view words")
     authenticate("Return corrupt fixture")
-    wait("Vault data could not be validated")
+    wait("Your wallet data didn't pass its check")
     XCTAssertFalse(element("Your recovery words").exists)
     XCTAssertFalse(element("Inspect storage again").exists)
     XCTAssertFalse(element("Create wallet").exists)
@@ -3210,22 +3210,22 @@ final class AppFlowUITests: XCTestCase {
     XCUIDevice.shared.press(.home)
     XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) || app.state == .runningBackgroundSuspended)
     app.activate(); wait("Protect a fresh wallet")
-    tap("Back to wallet check"); wait("Vault data could not be validated")
+    tap("Back to wallet check"); wait("Your wallet data didn't pass its check")
     XCTAssertFalse(element("Inspect storage again").exists)
     XCUIDevice.shared.press(.home)
     XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) || app.state == .runningBackgroundSuspended)
-    app.activate(); wait("Vault data could not be validated")
+    app.activate(); wait("Your wallet data didn't pass its check")
     let faultCases = try JSONSerialization.data(withJSONObject: ["schema": "seal.custody-fault-ui.v1",
       "syntheticOnly": true, "fault": "corrupt", "custodyRetained": true,
       "cases": ["protectedRead", "blocked", "noPublicRetry", "deviceFaultGuide", "exposureGuide", "background", "back"]], options: [.sortedKeys])
     let faultRecord = XCTAttachment(data: faultCases, uniformTypeIdentifier: "public.json")
     faultRecord.name = "app-custody-fault-cases.json"; faultRecord.lifetime = .keepAlways; add(faultRecord)
     removeFixture()
-    XCTAssertFalse(element("Vault data could not be validated").exists)
+    XCTAssertFalse(element("Your wallet data didn't pass its check").exists)
     restoreFixture()
     openSettings(); reveal("View recovery words")
     removeFixture()
-    XCTAssertFalse(element("Vault data could not be validated").exists)
+    XCTAssertFalse(element("Your wallet data didn't pass its check").exists)
     XCTAssertFalse(app.alerts["Synthetic key access"].exists)
     let retirementCases = try JSONSerialization.data(withJSONObject: ["schema": "seal.ios-retirement-app.v1", "syntheticOnly": true,
       "cases": ["nativeCheckbox", "cancelledHealthy", "preconfirmBackground", "corruptVault", "freshEmptyAfterRemoval",
@@ -3244,7 +3244,7 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertNil(twoAppNamespace)
     XCTAssertFalse(multipleRecipient || independentBatch)
     wait("Your own path.")
-    tap("Create a wallet")
+    tap("Create wallet")
     tap("Check device protection"); tap("Check device protection")
     wait("Create wallet"); tap("Create wallet")
     var pages: [Int] = []
@@ -3309,7 +3309,7 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertNil(twoAppNamespace)
     XCTAssertFalse(multipleRecipient || independentBatch)
     wait("Your own path.")
-    tap("Create a wallet")
+    tap("Create wallet")
     tap("Check device protection"); tap("Check device protection")
     tap("Other options"); reveal("Create with physical dice"); tap("Create with physical dice")
 
@@ -3449,7 +3449,7 @@ final class AppFlowUITests: XCTestCase {
     captureDesign: Bool = false,
     exerciseEditReturn: Bool = false
   ) {
-    tap("Restore a wallet")
+    tap("Restore wallet")
     wait("Restore wallet")
     if captureDesign { recordDesignScreen("haze-native-restore.png") }
     XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "Restore must show the actual system keyboard")
@@ -3489,7 +3489,7 @@ final class AppFlowUITests: XCTestCase {
   private func removeFixture() {
     openRemoval(); tap("I have a recovery copy or have verified that my funds moved"); tap("Remove wallet")
     wait("Wallet removed from this phone. Any other copies are unchanged.")
-    wait("Create a wallet")
+    wait("Create wallet")
     XCTAssertFalse(element("Remove wallet").exists)
   }
 
