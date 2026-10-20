@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:seal/ui/app_theme.dart';
+import 'package:seal/ui/design_tokens.dart';
 import 'package:seal/ui/review_route.dart';
 import 'package:seal/ui/slide_to_approve.dart';
 import 'package:seal/data/transparent_operation_review.dart';
@@ -84,6 +85,13 @@ void main() {
       expect(accounts, findsNWidgets(2));
       final from = tester.getRect(accounts.first);
       final to = tester.getRect(accounts.last);
+      final sourceTag = tester.getRect(find.text('Transparent'));
+      final destinationTag = tester.getRect(find.text('Ironwood'));
+      expect(
+        sourceTag.top - from.bottom,
+        destinationTag.top - to.bottom,
+        reason: 'Both route captions use the same grouping when one tag needs another line',
+      );
       if (viewport.textScale == 1) {
         expect(from.top, to.top);
         expect(from.right, lessThan(to.left));
@@ -133,67 +141,198 @@ void main() {
       (100000000, '1', '1.00000000'),
       (100000001, '1.00000001', '1.00000001'),
       (14222500001, '142.22500001', '142.22500001'),
+      (2099999999999999, '20999999.99999999', '20999999.99999999'),
       (2100000000000000, '21000000', '21000000.00000000'),
     ]) {
-      testWidgets('exact headline $amount at ${viewport.name}', (tester) async {
-        configureCaptureViewport(tester, viewport);
-        await tester.pumpWidget(
-          MaterialApp(
-            theme: buildAppTheme(viewport.brightness),
-            home: Scaffold(
-              body: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Column(
-                  children: [
-                    ReviewActionAmount(action: 'Send', amountZat: amount),
-                    ReviewValueBar(
-                      total: amount,
-                      segments: [
-                        ReviewValueSegment(
-                          label: 'Recipients receive',
-                          amount: amount,
-                          kind: ReviewSegmentKind.recipient,
+      for (final bold in [false, true]) {
+        for (final inset
+            in viewport.textScale > 1
+                ? [HazeSpacing.pageInset(viewport.size.width), 24.0]
+                : [HazeSpacing.pageInset(viewport.size.width)]) {
+          testWidgets(
+            'exact headline $amount bold=$bold inset=$inset at ${viewport.name}',
+            (tester) async {
+              configureCaptureViewport(tester, viewport, safeArea: true);
+              final boundaryKey = GlobalKey();
+              await tester.pumpWidget(
+                MaterialApp(
+                  theme: buildAppTheme(viewport.brightness),
+                  builder: (context, child) => MediaQuery(
+                    data: MediaQuery.of(context).copyWith(boldText: bold),
+                    child: child!,
+                  ),
+                  home: RepaintBoundary(
+                    key: boundaryKey,
+                    child: Scaffold(
+                      bottomNavigationBar: ReviewApprovalDock(
+                        binding: 'public-numeric-layout-control',
+                        label: 'Slide to send $expected ZEC',
+                        onCompleted: () {},
+                        onCancel: () {},
+                      ),
+                      body: SafeArea(
+                        child: SingleChildScrollView(
+                          child: Padding(
+                            padding: EdgeInsets.all(inset),
+                            child: Column(
+                              children: [
+                                ReviewActionAmount(
+                                  action: 'Send',
+                                  amountZat: amount,
+                                ),
+                                ReviewValueBar(
+                                  total: amount,
+                                  segments: [
+                                    ReviewValueSegment(
+                                      label: 'Recipients receive',
+                                      amount: amount,
+                                      kind: ReviewSegmentKind.recipient,
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
-                      ],
+                      ),
                     ),
-                  ],
+                  ),
                 ),
-              ),
-            ),
-          ),
-        );
-        await tester.pumpAndSettle();
-        expect(tester.takeException(), isNull);
-        expect(
-          find.byKey(const ValueKey('review-action-amount')),
-          findsOneWidget,
-        );
-        final rect = tester.getRect(
-          find.byKey(const ValueKey('review-action-amount')),
-        );
-        expect(rect.right, lessThanOrEqualTo(viewport.size.width));
-        String visibleText(Finder within) => find
-            .descendant(of: within, matching: find.byType(RichText))
-            .evaluate()
-            .map(
-              (e) => (e.widget as RichText).text.toPlainText(
-                includeSemanticsLabels: false,
-              ),
-            )
-            .join();
-        final number = find.byKey(const ValueKey('review-headline-number'));
-        expect(visibleText(number), '$expected ZEC');
-        expect(
-          visibleText(find.byType(ReviewValueBar)),
-          contains('$fixed ZEC'),
-        );
-        expect(
-          tester.getRect(find.text('Send')).bottom,
-          lessThanOrEqualTo(tester.getRect(number).top),
-        );
-        expect(find.bySemanticsLabel('Send $expected ZEC'), findsOneWidget);
-        expect(find.byType(EditableText), findsNothing);
-      });
+              );
+              await tester.pumpAndSettle();
+              expect(tester.takeException(), isNull);
+              expect(
+                find.byKey(const ValueKey('review-action-amount')),
+                findsOneWidget,
+              );
+              final rect = tester.getRect(
+                find.byKey(const ValueKey('review-action-amount')),
+              );
+              expect(rect.right, lessThanOrEqualTo(viewport.size.width));
+              String visibleText(Finder within) => find
+                  .descendant(of: within, matching: find.byType(RichText))
+                  .evaluate()
+                  .map(
+                    (e) => (e.widget as RichText).text.toPlainText(
+                      includeSemanticsLabels: false,
+                    ),
+                  )
+                  .join(' ');
+              final number = find.byKey(
+                const ValueKey('review-headline-number'),
+              );
+              expect(visibleText(number), '$expected ZEC');
+              expect(
+                visibleText(find.byType(ReviewValueBar)),
+                contains('$fixed ZEC'),
+              );
+              expect(
+                tester.getRect(find.text('Send')).bottom,
+                lessThanOrEqualTo(tester.getRect(number).top),
+              );
+              expect(
+                find.bySemanticsLabel('Send $expected ZEC'),
+                findsOneWidget,
+              );
+              expect(find.byType(EditableText), findsNothing);
+              final digits = find.descendant(
+                of: number,
+                matching: find.byWidgetPredicate(
+                  (widget) =>
+                      widget is RichText &&
+                      widget.text
+                          .toPlainText(includeSemanticsLabels: false)
+                          .startsWith(expected),
+                ),
+              );
+              expect(digits, findsOneWidget);
+              final paragraph = tester.renderObject<RenderParagraph>(digits);
+              final boxes = paragraph.getBoxesForSelection(
+                TextSelection(baseOffset: 0, extentOffset: expected.length),
+              );
+              expect(
+                boxes,
+                hasLength(1),
+                reason: 'The complete numeric value is one visual line',
+              );
+              expect(boxes.single.left, greaterThanOrEqualTo(0));
+              expect(
+                paragraph.localToGlobal(Offset(boxes.single.right, 0)).dx,
+                lessThanOrEqualTo(rect.right),
+                reason: 'Every numeric glyph stays inside the available headline width',
+              );
+              expect(
+                paragraph.localToGlobal(Offset(boxes.single.left, 0)).dx,
+                greaterThanOrEqualTo(rect.left),
+              );
+              final rich = tester.widget<RichText>(digits);
+              TextStyle? numericStyle;
+              TextStyle? actualUnitStyle;
+              void inspectSpan(InlineSpan span, TextStyle inherited) {
+                if (span is! TextSpan) return;
+                final effective = inherited.merge(span.style);
+                if (span.text == expected) numericStyle = effective;
+                if (span.text == ' ZEC') actualUnitStyle = effective;
+                for (final child in span.children ?? const <InlineSpan>[]) {
+                  inspectSpan(child, effective);
+                }
+              }
+
+              inspectSpan(rich.text, const TextStyle());
+              final fontSize = numericStyle!.fontSize!;
+              final renderedSize = rich.textScaler.scale(fontSize);
+              final unitSize = rich.textScaler.scale(
+                actualUnitStyle?.fontSize ??
+                    tester.widget<Text>(find.text('ZEC')).style!.fontSize!,
+              );
+              expect(
+                unitSize,
+                lessThan(renderedSize),
+                reason: 'The medium unit remains subordinate to the headline',
+              );
+              final unitInline = rich.text
+                  .toPlainText(includeSemanticsLabels: false)
+                  .endsWith(' ZEC');
+              final dock = tester.getRect(find.byType(ReviewApprovalDock));
+              expect(find.byType(SlideToApprove).hitTestable(), findsOneWidget);
+              expect(dock.bottom, lessThanOrEqualTo(viewport.size.height));
+              expect(
+                tester.getRect(number).bottom,
+                lessThanOrEqualTo(dock.top),
+              );
+              await captureDesignSurface(
+                tester,
+                boundaryKey: boundaryKey,
+                scenario:
+                    'numeric-headline-$amount${bold ? '-bold' : ''}${viewport.textScale > 1 && inset == 24 ? '-conservative' : ''}',
+                viewport: viewport,
+                primaryControls: [
+                  'Cancel request',
+                  'Slide to send $expected ZEC',
+                ],
+                evidence: {
+                  'componentControlOnly': true,
+                  'nativeAdmissionEstablished': false,
+                  'exactAmount': expected,
+                  'boldPreference': bold,
+                  'pageInset': inset,
+                  'conservativeWidthControl':
+                      viewport.textScale > 1 && inset == 24,
+                  'logicalHeadlineSize': fontSize,
+                  'renderedHeadlineSize': renderedSize,
+                  'renderedUnitSize': unitSize,
+                  'numericLineCount': boxes.length,
+                  'numericWidth': boxes.single.right - boxes.single.left,
+                  'availableWidth': rect.width,
+                  'paragraphWidth': paragraph.size.width,
+                  'unitInline': unitInline,
+                  'dockVisible': true,
+                },
+              );
+            },
+          );
+        }
+      }
     }
   }
   testWidgets('headline measurement matches inherited spacing and bold text', (

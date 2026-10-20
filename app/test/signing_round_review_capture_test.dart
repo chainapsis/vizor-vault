@@ -12,6 +12,7 @@ import 'package:seal/ui/qr_frame_player.dart';
 import 'package:seal/ui/shared_request_controller.dart';
 import 'package:seal/ui/shared_request_screen.dart';
 import 'package:seal/ui/slide_to_approve.dart';
+import 'package:seal/ui/haze_components.dart';
 
 import 'support/design_capture.dart';
 import 'support/shared_spend_fixture_service.dart';
@@ -93,6 +94,13 @@ void main() {
           ),
         );
         await tester.pump();
+        if (scenario == 'voting') {
+          expect(find.text('Signing with'), findsNothing);
+          final scope = tester.widget<HazeScopeLine>(
+            find.byType(HazeScopeLine).first,
+          );
+          expect(scope.labels, containsAll(['Account 0', 'Zcash testnet']));
+        }
 
         await captureDesignSurface(
           tester,

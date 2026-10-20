@@ -22,7 +22,11 @@ class SigningRoundReviewBody extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (review.voting case final voting?) {
-      return _VotingRoundReviewBody(review: voting, accountName: accountName);
+      return _VotingRoundReviewBody(
+        review: voting,
+        accountName: accountName,
+        showSigningAccount: showSigningAccount,
+      );
     }
     if (review.members.length == 1) {
       return Column(
@@ -143,9 +147,11 @@ class _VotingRoundReviewBody extends StatelessWidget {
   const _VotingRoundReviewBody({
     required this.review,
     required this.accountName,
+    required this.showSigningAccount,
   });
   final NativeVotingRoundContent review;
   final AccountDisplayName accountName;
+  final bool showSigningAccount;
   @override
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -166,11 +172,12 @@ class _VotingRoundReviewBody extends StatelessWidget {
         message: 'Your ZEC stays in this account. Only voting power is delegated for this round.',
       ),
       const SizedBox(height: HazeSpacing.md),
-      HazeFactRow(
-        label: 'Signing with',
-        value:
-            '${accountName.signingLabel} · ${_networkLabel(review.members.first.network)}',
-      ),
+      if (showSigningAccount)
+        HazeFactRow(
+          label: 'Signing with',
+          value:
+              '${accountName.signingLabel} · ${_networkLabel(review.members.first.network)}',
+        ),
       HazeFactRow(label: 'Round', value: review.roundName),
       const Text('From your wallet app'),
       const SizedBox(height: HazeSpacing.sm),

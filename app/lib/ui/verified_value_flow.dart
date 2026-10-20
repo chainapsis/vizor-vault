@@ -176,7 +176,7 @@ class VerifiedValueFlow extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           ReviewActionAmount(action: facts.action, amountZat: amount),
-          SizedBox(height: compact ? HazeSpacing.xs : HazeSpacing.lg),
+          SizedBox(height: compact ? HazeSpacing.xxs : HazeSpacing.lg),
           Semantics(
             key: const ValueKey('verified-value-source'),
             container: true,
@@ -203,7 +203,7 @@ class VerifiedValueFlow extends StatelessWidget {
               ],
             ),
           ),
-          SizedBox(height: compact ? HazeSpacing.xxs : HazeSpacing.md),
+          SizedBox(height: compact ? HazeSpacing.xs : HazeSpacing.md),
           ReviewValueBar(
             total: facts.source.selectedInputZat,
             segments: [

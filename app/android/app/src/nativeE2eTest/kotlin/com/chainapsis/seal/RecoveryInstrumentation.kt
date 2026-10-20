@@ -2650,9 +2650,10 @@ class RecoveryInstrumentation : Instrumentation() {
         check(expected.getString("sourceIndexSha256") ==
             "816947df798180deeeecfba1d959d5cc8fd77ce7756a126b38957c97d52d0560")
         check(expected.getLong("feeZat") == 0L && expected.getLong("totalLeavingZat") == 0L)
+        revealFlutter("Account 0")
+        revealFlutter("Zcash testnet")
         revealFlutter("Delegate ${formatZat(expected.getLong("delegatedAmountZat"))} ZEC")
         revealFlutter("No funds are sent")
-        revealFlutter("Signing with\nAccount 0 · Zcash testnet")
         revealFlutter("Round\n${expected.getString("roundName")}")
         revealFlutter("Delegation recipient, ${expected.getString("hotkeyAddress")}")
         clickFlutter("Details for support")
@@ -3714,9 +3715,10 @@ class RecoveryInstrumentation : Instrumentation() {
                 canonicalPairedProfile, activity.signingRoundReviewSnapshot(), network,
             )
         }
+        revealFlutter("Account 0")
+        revealFlutter("Zcash $network")
         revealFlutter("Delegate ${formatZat(facts.delegatedAmountZat)} ZEC")
         revealFlutter("No funds are sent")
-        revealFlutter("Signing with\nAccount 0 · Zcash $network")
         revealFlutter("Round\n${facts.roundName}")
         revealFlutter("Delegation recipient, ${facts.hotkeyAddress}")
         clickFlutter("Details for support")

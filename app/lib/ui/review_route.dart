@@ -43,9 +43,6 @@ class ReviewActionAmount extends StatelessWidget {
 
         final style = effectiveStyle(
           HazeType.amount.copyWith(
-            fontSize: MediaQuery.textScalerOf(context).scale(16) >= 24
-                ? 28
-                : 44,
             color: Theme.of(context).colorScheme.onSurface,
           ),
         );
@@ -57,34 +54,88 @@ class ReviewActionAmount extends StatelessWidget {
         final unitStyle = effectiveStyle(
           Theme.of(context).textTheme.titleMedium!,
         );
-        InlineSpan amountSpan(String value, {bool unit = true}) => TextSpan(
-          style: style,
+        final preferredSize = style.fontSize!;
+        final preferredRendered = scaler.scale(preferredSize);
+        final minimumRendered = math.min(25.5, preferredRendered);
+        double logicalSize(double rendered) {
+          var low = 0.0;
+          var high = preferredSize;
+          for (var step = 0; step < 24; step++) {
+            final middle = (low + high) / 2;
+            if (scaler.scale(middle) < rendered) {
+              low = middle;
+            } else {
+              high = middle;
+            }
+          }
+          return high;
+        }
+
+        TextStyle fittedUnitStyle(double size) => unitStyle.copyWith(
+          fontSize: logicalSize(
+            math.min(
+              scaler.scale(unitStyle.fontSize!),
+              scaler.scale(size) * .6,
+            ),
+          ),
+        );
+        InlineSpan amountSpan(double size, {required bool unit}) => TextSpan(
+          style: style.copyWith(fontSize: size),
           children: [
-            TextSpan(text: value),
-            if (unit) TextSpan(text: ' ZEC', style: unitStyle),
+            TextSpan(text: full),
+            if (unit) TextSpan(text: ' ZEC', style: fittedUnitStyle(size)),
           ],
         );
-        final measurement = TextPainter(
-          text: amountSpan(full),
-          textDirection: TextDirection.ltr,
-          textScaler: scaler,
-        )..layout();
-        final fits = measurement.width <= bounds.maxWidth;
-        measurement.dispose();
-        final dot = full.indexOf('.');
-        final amount = fits || dot < 0
-            ? Text.rich(amountSpan(full))
-            : Wrap(
-                crossAxisAlignment: WrapCrossAlignment.end,
+        double width(double size, {required bool unit}) {
+          final painter = TextPainter(
+            text: amountSpan(size, unit: unit),
+            textDirection: TextDirection.ltr,
+            textScaler: scaler,
+          )..layout();
+          final result = painter.width;
+          painter.dispose();
+          return result;
+        }
+
+        double? fittingSize({required bool unit}) {
+          for (
+            var rendered = preferredRendered;
+            rendered > minimumRendered;
+            rendered -= 2
+          ) {
+            final size = logicalSize(rendered);
+            if (width(size, unit: unit) <= bounds.maxWidth) return size;
+          }
+          final size = logicalSize(minimumRendered);
+          return width(size, unit: unit) <= bounds.maxWidth ? size : null;
+        }
+
+        final inlineSize = fittingSize(unit: true);
+        final size =
+            inlineSize ??
+            fittingSize(unit: false) ??
+            logicalSize(minimumRendered);
+        final amount = inlineSize != null
+            ? Text.rich(
+                amountSpan(size, unit: true),
+                softWrap: false,
+                maxLines: 1,
+                overflow: TextOverflow.visible,
+              )
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text.rich(
-                    amountSpan(full.substring(0, dot + 1), unit: false),
+                    amountSpan(size, unit: false),
+                    softWrap: false,
+                    maxLines: 1,
+                    overflow: TextOverflow.visible,
                   ),
-                  Text.rich(amountSpan(full.substring(dot + 1))),
+                  Text('ZEC', style: fittedUnitStyle(size)),
                 ],
               );
         return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(action, style: actionStyle),
             const SizedBox(height: HazeSpacing.xxs),
@@ -168,6 +219,17 @@ class ReviewRoute extends StatelessWidget {
               (node.pool != null &&
                   textWidth(node.pool!, theme.labelSmall) + 16 > labelWidth),
         );
+        final verticalLabels =
+            stacked ||
+            [fromNode, ...destinations].any(
+              (node) =>
+                  node.pool != null &&
+                  textWidth(node.label, theme.labelLarge) +
+                          HazeSpacing.xs +
+                          textWidth(node.pool!, theme.labelSmall) +
+                          16 >
+                      labelWidth,
+            );
         Widget marker(
           ReviewRouteNode node,
           IconData icon,
@@ -207,7 +269,9 @@ class ReviewRoute extends StatelessWidget {
             ),
             if (node.pool case final tag?)
               Container(
-                margin: EdgeInsets.only(top: stacked ? HazeSpacing.xxs : 0),
+                margin: EdgeInsets.only(
+                  top: verticalLabels ? HazeSpacing.xxs : 0,
+                ),
                 padding: EdgeInsets.symmetric(
                   horizontal: 8,
                   vertical: compact ? 2 : 3,
@@ -228,7 +292,7 @@ class ReviewRoute extends StatelessWidget {
                 ),
               ),
           ];
-          if (!stacked) {
+          if (!verticalLabels) {
             return Wrap(
               alignment: trailing ? WrapAlignment.end : WrapAlignment.start,
               crossAxisAlignment: WrapCrossAlignment.start,
