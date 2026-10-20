@@ -3845,7 +3845,12 @@ class RecoveryInstrumentation : Instrumentation() {
             scrollFlutterToTop()
             clickFlutter("Scan request")
             val voting = canonicalPairedProfile.votingMembers != null
-            awaitFlutter(if (voting) "Delegate voting power" else "Review payment")
+            val reviewHeading = when {
+                voting -> "Delegate voting power"
+                contract.linkedPhase == "original-send" -> "Review transactions"
+                else -> "Review payment"
+            }
+            awaitFlutter(reviewHeading)
             val votingFacts = if (voting) verifyCanonicalVotingReview(activity, source.network) else null
             val beforeSlide = activity.signingRoundRuntimeDiagnostic()
             check(beforeSlide.getBoolean("ownerPresent") && beforeSlide.getBoolean("reviewPresent"))
@@ -6545,6 +6550,8 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         // Only known public UI labels and structural test state enter diagnostics.
         val visible = listOf("Vault locked", "Vault storage needs attention", "Device protection", "Check what Vizor can see", "To your wallet app", "Create wallet", "Other options",
+            "Review payment", "Review transactions", "Review shielding", "Review migration",
+            "Delegate voting power", "Show to your wallet app",
             "View in private", "View recovery words", "Recovery words hidden.", "Phrase viewing cancelled.",
             "Phrase viewing did not complete. Try again while this app is active.",
             "The account could not be revealed. Keep your recovery backup and inspect this device before retrying.",
