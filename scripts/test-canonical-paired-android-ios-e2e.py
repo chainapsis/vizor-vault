@@ -1374,18 +1374,26 @@ class LinkedTexContractTest(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(MODULE.ContractError):
                 self.check_pending({**self.pending(), "savedOperation": {**self.operation(), key: replacement}})
 
-    def prepared_context(self):
-        pending = self.check_pending(self.pending())
+    def prepared_context(self, *, original_expiry=123, prepared_expiry=123):
+        pending_value = self.pending()
+        pending_value["savedOperation"]["expiryHeight"] = original_expiry
+        original_export = {**self.export(self.original), "expiryHeight": original_expiry}
+        pending = MODULE.validate_linked_tex_pending(
+            pending_value, MODULE.canonical_json(pending_value), self.original,
+            b"response", b"accepted", b"checkpoint", self.pins,
+            native=self.validate_export(original_export, self.original, self.request))
         recovery_value = self.recovery()
         recovery_value["recovery"]["originalPendingReceiptSha256"] = pending["receiptSha"]
+        recovery_value["recovery"]["preparedExpiryHeight"] = prepared_expiry
         facts = self.facts(recovery_value, self.replacement, original=self.original)
-        native = self.validate_export(self.export(facts), facts, self.replacement)
+        native = self.validate_export({**self.export(facts), "expiryHeight": prepared_expiry},
+                                      facts, self.replacement)
         value = {**self.pins.companion_header("vizor.canonical-linked-prepared.v1"),
                  "case": self.case, "phase": "recovery-prepared", "accountUuid": "account",
                  "ownerRequestId": "operation", "nativeExportReceiptSha256": native["receiptSha"],
                  "requestSha256": facts["requestSha"], "requestBytes": len(self.replacement),
-                 "expiryHeight": 123, "nativeCloseState": "closed", "returnedHome": True,
-                 "savedOperation": self.operation(), "acceptCount": 0, "broadcastCount": 0,
+                 "expiryHeight": prepared_expiry, "nativeCloseState": "closed", "returnedHome": True,
+                 "savedOperation": dict(pending["operation"]), "acceptCount": 0, "broadcastCount": 0,
                  "adoptionCount": 0, "ackCount": 0}
         return pending, facts, native, value
 
@@ -1410,14 +1418,36 @@ class LinkedTexContractTest(unittest.TestCase):
                 MODULE.validate_linked_tex_prepared(changed, MODULE.canonical_json(changed),
                                                    facts, native, pending, self.pins)
 
+    def test_prepared_distinguishes_original_and_new_request_expiry(self):
+        pending, facts, native, value = self.prepared_context(
+            original_expiry=4134051, prepared_expiry=4134094)
+        def check(v=value, f=facts, n=native):
+            return MODULE.validate_linked_tex_prepared(
+                v, MODULE.canonical_json(v), f, n, pending, self.pins)
+        prepared = check()
+        self.assertEqual(prepared["operation"]["expiryHeight"], 4134051)
+        self.assertEqual(prepared["expiryHeight"], 4134094)
+        for expiry in (4134094, 4134052):
+            with self.subTest(saved_expiry=expiry), self.assertRaises(MODULE.ContractError):
+                check(v={**value, "savedOperation": {**value["savedOperation"], "expiryHeight": expiry}})
+        with self.assertRaises(MODULE.ContractError): check(v={**value, "expiryHeight": 4134051})
+        with self.assertRaises(MODULE.ContractError): check(n={**native, "expiryHeight": 4134051})
+        with self.assertRaises(MODULE.ContractError):
+            check(f={**facts, "recovery": {**facts["recovery"], "preparedExpiryHeight": 4134051}})
+        with self.assertRaises(MODULE.ContractError):
+            check(v={**value, "expiryHeight": 4134095}, n={**native, "expiryHeight": 4134095})
+
     def test_resumed_requires_exact_persisted_prepared_bytes_context_members_and_expiry(self):
-        pending, prepared_facts, prepared_native, value = self.prepared_context()
+        pending, prepared_facts, prepared_native, value = self.prepared_context(
+            original_expiry=4134051, prepared_expiry=4134094)
         prepared = MODULE.validate_linked_tex_prepared(value, MODULE.canonical_json(value),
                                                        prepared_facts, prepared_native, pending, self.pins)
         resumed_value = self.recovery("recovery-resumed")
         resumed_value["recovery"]["originalPendingReceiptSha256"] = pending["receiptSha"]
+        resumed_value["recovery"]["preparedExpiryHeight"] = 4134094
         facts = self.facts(resumed_value, self.replacement, original=self.original)
-        native = self.validate_export(self.export(facts), facts, self.replacement)
+        native = self.validate_export({**self.export(facts), "expiryHeight": 4134094},
+                                      facts, self.replacement)
         def check(facts=facts, native=native, request=self.replacement, saved=prepared):
             MODULE.validate_linked_tex_resume(facts, native, request, prepared_facts,
                                               prepared_native, self.replacement, saved, pending)
@@ -1429,8 +1459,15 @@ class LinkedTexContractTest(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(MODULE.ContractError):
                 check(facts={**facts, key: replacement})
         with self.assertRaises(MODULE.ContractError): check(request=b"different")
-        with self.assertRaises(MODULE.ContractError): check(native={**native, "expiryHeight": 124})
-        with self.assertRaises(MODULE.ContractError): check(saved={**prepared, "expiryHeight": 124})
+        with self.assertRaises(MODULE.ContractError): check(native={**native, "expiryHeight": 4134051})
+        with self.assertRaises(MODULE.ContractError): check(saved={**prepared, "expiryHeight": 4134051})
+        with self.assertRaises(MODULE.ContractError):
+            check(facts={**facts, "requestSha": "f"*64})
+        with self.assertRaises(MODULE.ContractError):
+            check(facts={**facts, "recovery": {**facts["recovery"], "preparedExpiryHeight": 4134095}})
+        with self.assertRaises(MODULE.ContractError):
+            MODULE.validate_linked_tex_resume(facts, native, self.replacement, prepared_facts,
+                {**prepared_native, "expiryHeight": 4134051}, self.replacement, prepared, pending)
 
     def test_recovery_accept_complete_camera_and_transport_use_distinct_raw_hashes(self):
         facts = self.facts(self.recovery("recovery-resumed"), self.replacement, original=self.original)
@@ -1483,20 +1520,62 @@ class LinkedTexContractTest(unittest.TestCase):
                 "completionEvents": ["submit", "adopt", "ack"], "ack": "acknowledged",
                 "outboxAbsentAfterAck": True, "nativeHistoryObserved": True, "doneClearedSendStack": True}
 
-    def check_result(self, value, facts):
+    def check_result(self, value, facts, *, prepared=None):
         return MODULE.validate_linked_tex_result(value, facts, b"response", b"accepted",
-                                                b"native-complete", self.pins, native={"expiryHeight":123})
+                                                b"native-complete", self.pins,
+                                                native={"expiryHeight":123}, prepared=prepared)
 
     def test_final_result_identifies_the_checked_child_not_parent_or_last_history(self):
         facts = self.facts(self.recovery("recovery-resumed"), self.replacement, original=self.original)
         value = self.result(facts)
-        self.check_result(value, facts)
+        pending, pfacts, native, pvalue = self.prepared_context()
+        prepared = MODULE.validate_linked_tex_prepared(
+            pvalue, MODULE.canonical_json(pvalue), pfacts, native, pending, self.pins)
+        self.check_result(value, facts, prepared=prepared)
         for txid in (self.parent, self.child, "f"*64, None):
             with self.subTest(txid=txid), self.assertRaises(MODULE.ContractError):
-                self.check_result({**value, "result": {**value["result"], "txid": txid}}, facts)
+                self.check_result({**value, "result": {**value["result"], "txid": txid}}, facts, prepared=prepared)
         for key, replacement in (("requiresAck", False), ("status", None), ("operationId", "foreign"), ("expiryHeight", 999)):
             with self.subTest(key=key), self.assertRaises(MODULE.ContractError):
-                self.check_result({**value, "result": {**value["result"], key: replacement}}, facts)
+                self.check_result({**value, "result": {**value["result"], key: replacement}}, facts, prepared=prepared)
+
+    def test_recovery_result_distinguishes_original_and_prepared_expiry(self):
+        pending, pfacts, native, pvalue = self.prepared_context(
+            original_expiry=4134051, prepared_expiry=4134094)
+        # Isolate terminal validation from Prepared validation, so each expiry
+        # regression fails independently on the original host implementation.
+        prepared = {"pins": self.pins, "owner": "operation", "accountUuid": "account",
+                    "requestSha": pfacts["requestSha"], "expiryHeight": 4134094,
+                    "operation": dict(pvalue["savedOperation"])}
+        resumed = self.recovery("recovery-resumed")
+        resumed["recovery"] = dict(pfacts["recovery"])
+        facts = self.facts(resumed, self.replacement, original=self.original)
+        value = self.result(facts)
+        value["result"]["expiryHeight"] = 4134051
+        def check(v=value, n=native, p=prepared):
+            MODULE.validate_linked_tex_result(v, facts, b"response", b"accepted",
+                b"native-complete", self.pins, native=n, prepared=p)
+        check()
+        for expiry in (4134094, 4134052):
+            with self.subTest(result_expiry=expiry), self.assertRaises(MODULE.ContractError):
+                check(v={**value, "result": {**value["result"], "expiryHeight": expiry}})
+        with self.assertRaises(MODULE.ContractError): check(n={**native, "expiryHeight": 4134051})
+        with self.assertRaises(MODULE.ContractError): check(p={**prepared, "expiryHeight": 4134051})
+        with self.assertRaises(MODULE.ContractError):
+            check(p={**prepared, "operation": {**prepared["operation"], "expiryHeight": 4134094}})
+        with self.assertRaises(MODULE.ContractError): check(p=None)
+
+    def test_ordinary_terminal_expiry_matches_original_native_export(self):
+        facts = self.facts({**self.value, "case": "linked-tex"}, case="linked-tex")
+        value = self.result(facts)
+        value["result"]["expiryHeight"] = 4134051
+        def check(v=value, expiry=4134051):
+            MODULE.validate_linked_tex_result(v, facts, b"response", b"accepted",
+                b"native-complete", self.pins, native={"expiryHeight": expiry})
+        check()
+        with self.assertRaises(MODULE.ContractError): check(expiry=4134094)
+        with self.assertRaises(MODULE.ContractError):
+            check(v={**value, "result": {**value["result"], "expiryHeight": 4134094}})
 
     def test_adoption_precedes_one_ack_and_accept_or_consumed_is_not_delivery(self):
         normal = {**self.value, "case": "linked-tex"}
@@ -1648,17 +1727,19 @@ class LinkedTexContractTest(unittest.TestCase):
                 path.unlink()
 
     def test_recovery_terminal_keeps_prepared_operation_creation_and_expiry(self):
-        pending,facts,native,value=self.prepared_context()
+        pending,facts,native,value=self.prepared_context(original_expiry=4134051,prepared_expiry=4134094)
         prepared=MODULE.validate_linked_tex_prepared(value,MODULE.canonical_json(value),facts,native,pending,self.pins)
         recovered=self.recovery("recovery-resumed")
         recovered["recovery"]["originalPendingReceiptSha256"]=pending["receiptSha"]
+        recovered["recovery"]["preparedExpiryHeight"]=4134094
         facts=self.facts(recovered,self.replacement,original=self.original)
         value=self.result(facts)
-        MODULE.validate_linked_tex_result(value,facts,b"response",b"accepted",b"native-complete",self.pins,native={"expiryHeight":123},prepared=prepared)
-        for key,replacement in (("createdAtMs",2),("updatedAtMs",1),("expiryHeight",124)):
+        value["result"]["expiryHeight"]=4134051
+        MODULE.validate_linked_tex_result(value,facts,b"response",b"accepted",b"native-complete",self.pins,native={"expiryHeight":4134094},prepared=prepared)
+        for key,replacement in (("createdAtMs",2),("updatedAtMs",1),("expiryHeight",4134094)):
             changed={**value,"result":{**value["result"],key:replacement}}
             with self.subTest(key=key),self.assertRaises(MODULE.ContractError):
-                MODULE.validate_linked_tex_result(changed,facts,b"response",b"accepted",b"native-complete",self.pins,native={"expiryHeight":123},prepared=prepared)
+                MODULE.validate_linked_tex_result(changed,facts,b"response",b"accepted",b"native-complete",self.pins,native={"expiryHeight":4134094},prepared=prepared)
 
     def test_native_request_is_staged_before_independent_facts_are_waited(self):
         with tempfile.TemporaryDirectory() as directory:

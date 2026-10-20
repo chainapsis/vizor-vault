@@ -1141,7 +1141,9 @@ def validate_linked_tex_prepared(
         raise ContractError("Prepared evidence changed the saved request or signed it")
     _linked_operation(value["savedOperation"], facts, final=False)
     operation = value["savedOperation"]
-    if (operation["expiryHeight"] != value["expiryHeight"]
+    # Historical operation metadata and its newly prepared child have distinct
+    # expiries; each stays bound to its own native authority.
+    if (operation["expiryHeight"] != pending["operation"]["expiryHeight"]
             or value["expiryHeight"] != facts["recovery"]["preparedExpiryHeight"]
             or operation["createdAtMs"] != pending["operation"]["createdAtMs"]
             or operation["updatedAtMs"] < pending["operation"]["updatedAtMs"]):
@@ -1254,13 +1256,16 @@ def validate_linked_tex_result(
                    ("outboxAbsentAfterAck", "nativeHistoryObserved", "doneClearedSendStack"))):
         raise ContractError("linked completion changed native facts or adoption-before-ACK")
     _linked_operation(value["result"], facts, final=True)
-    if value["result"]["expiryHeight"] != native["expiryHeight"]:
+    if facts["case"] == "linked-tex-recovery" and prepared is None:
+        raise ContractError("final recovery omitted the persisted Prepared context")
+    if facts["case"] != "linked-tex-recovery" and value["result"]["expiryHeight"] != native["expiryHeight"]:
         raise ContractError("terminal operation changed the native request expiry")
     if prepared is not None:
         operation = value["result"]
         if (prepared["pins"] != pins or prepared["owner"] != facts["owner"]
                 or prepared["requestSha"] != facts["requestSha"]
-                or operation["expiryHeight"] != prepared["expiryHeight"]
+                or operation["expiryHeight"] != prepared["operation"]["expiryHeight"]
+                or native["expiryHeight"] != prepared["expiryHeight"]
                 or operation["createdAtMs"] != prepared["operation"]["createdAtMs"]
                 or operation["updatedAtMs"] < prepared["operation"]["updatedAtMs"]):
             raise ContractError("final recovery replaced the persisted operation")
