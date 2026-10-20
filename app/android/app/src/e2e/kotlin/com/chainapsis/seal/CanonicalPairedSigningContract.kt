@@ -39,7 +39,18 @@ internal class CanonicalPairedSigningContract private constructor(
     internal val source: CanonicalPairedSource,
     private val root: Path,
     private val profile: CanonicalPairedProfile,
+    private val linkedCase: String? = null,
+    private val linkedPhaseIndex: Int? = null,
 ) {
+    private var linkedRunId: String? = null
+    private var linkedOpen: JSONObject? = null
+    private val completedLinkedPhases = mutableListOf<String>()
+    private var activeLinkedPhase: Int? = null
+    private var linkedPhasePublished = false
+
+    val linkedPhase: String?
+        get() = linkedPhaseIndex?.let { linkedPhases(checkNotNull(linkedCase))[it] }
+
     private data class Snapshot(
         val device: Long,
         val inode: Long,
@@ -62,15 +73,40 @@ internal class CanonicalPairedSigningContract private constructor(
             namespace: String,
             source: CanonicalPairedSource,
             profile: CanonicalPairedProfile = CanonicalPairedProfile.ORDINARY,
+            linkedCase: String? = null,
         ): CanonicalPairedSigningContract {
             require(namespacePattern.matches(namespace)) { "invalid_namespace" }
             validateSource(source)
+            validateLinkedSelection(linkedCase, profile, source.network)
             requirePrivateDirectory(filesDirectory)
             val parent = filesDirectory.resolve("seal-canonical-paired")
             createPrivateDirectory(parent)
             val root = parent.resolve(namespace)
             createPrivateDirectory(root)
-            return CanonicalPairedSigningContract(namespace, source, root, profile)
+            return CanonicalPairedSigningContract(namespace, source, root, profile, linkedCase)
+                .also { it.bindLinkedRun() }
+        }
+
+        internal fun linkedPhases(case: String): List<String> = when (case) {
+            "linked-tex" -> listOf("original-send")
+            "linked-tex-recovery" -> listOf("original-send", "recovery-resumed")
+            else -> throw IllegalArgumentException("invalid_linked_case")
+        }
+
+        internal fun validateLinkedSelection(case: String?, profile: CanonicalPairedProfile, network: String) {
+            if (case != null) {
+                linkedPhases(case)
+                require(profile == CanonicalPairedProfile.ORDINARY && network == "testnet") {
+                    "conflicting_linked_case"
+                }
+            }
+        }
+
+        private fun exactInt(value: JSONObject, name: String, expected: Int) {
+            val number = value.get(name)
+            require((number is Int || number is Long) && (number as Number).toLong() == expected.toLong()) {
+                "invalid_linked_$name"
+            }
         }
 
         internal fun validateSource(source: CanonicalPairedSource) {
@@ -129,6 +165,12 @@ internal class CanonicalPairedSigningContract private constructor(
     }
 
     fun reset() {
+        if (linkedCase != null) {
+            require(linkedPhaseIndex == null && !exists("complete.json") &&
+                !exists("linked-phase-complete.json") && !exists("recovery-resumed")) {
+                "stale_linked_exchange"
+            }
+        }
         listOf(
             "pairing.cbor",
             "pairing-ready.json",
@@ -139,6 +181,105 @@ internal class CanonicalPairedSigningContract private constructor(
             "response-consumed.json",
             "complete.json",
         ).forEach { Files.deleteIfExists(root.resolve(it)) }
+    }
+
+    private fun linkedHeaderKeys() = sourceKeys() + setOf("schema", "syntheticOnly", "namespace", "runId")
+
+    private fun requireLinkedHeader(value: JSONObject, schema: String, fields: Set<String>) {
+        require(value.keys().asSequence().toSet() == linkedHeaderKeys() + fields) { "invalid_linked_fields" }
+        validateSourceJson(value, schema)
+        require(value.get("syntheticOnly") == true && value.get("runId") is String &&
+            shaPattern.matches(value.getString("runId"))) { "invalid_linked_run" }
+        linkedRunId?.let { require(value.getString("runId") == it) { "foreign_linked_run" } }
+    }
+
+    private fun bindLinkedRun() {
+        require(exists("linked-run.json") == (linkedCase != null)) { "missing_or_unexpected_linked_case" }
+        if (linkedCase == null) return
+        val marker = stableJson("linked-run.json", 0)
+        requireLinkedHeader(marker, "seal.canonical-paired-android-linked-run.v1", setOf("case", "signedPhases"))
+        require(marker.get("case") == linkedCase) { "conflicting_linked_case" }
+        val phases = marker.get("signedPhases") as? JSONArray ?: error("invalid_linked_phases")
+        require(List(phases.length()) { phases.get(it) } == linkedPhases(linkedCase)) { "invalid_linked_phases" }
+        linkedRunId = marker.getString("runId")
+    }
+
+    fun linkedPhaseOpenExists(index: Int): Boolean {
+        val phases = linkedPhases(checkNotNull(linkedCase))
+        require(index in phases.indices) { "invalid_linked_phase_index" }
+        return Files.exists((if (index == 0) root else root.resolve("recovery-resumed"))
+            .resolve("linked-phase-open.json"), java.nio.file.LinkOption.NOFOLLOW_LINKS)
+    }
+
+    fun openLinkedPhase(index: Int, pairingSha256: String): CanonicalPairedSigningContract {
+        val case = checkNotNull(linkedCase)
+        val phases = linkedPhases(case)
+        require(linkedPhaseIndex == null && activeLinkedPhase == null &&
+            index == completedLinkedPhases.size && index in phases.indices) { "reordered_linked_phase" }
+        val directory = if (index == 0) root else root.resolve("recovery-resumed").also(::createPrivateDirectory)
+        val child = CanonicalPairedSigningContract(namespace, source, directory, profile, case, index)
+        child.linkedRunId = checkNotNull(linkedRunId)
+        val value = child.stableJson("linked-phase-open.json", 0)
+        child.requireLinkedHeader(value, "seal.canonical-paired-android-linked-phase.v1", setOf(
+            "case", "phase", "phaseIndex", "priorPhaseCompleteSha256", "pairingSha256",
+            "ownerRequestId", "requestSha256", "nativeExportReceiptSha256",
+        ))
+        exactInt(value, "phaseIndex", index)
+        require(value.get("case") == case && value.get("phase") == phases[index] &&
+            value.get("pairingSha256") == pairingSha256) { "wrong_linked_phase" }
+        for (name in listOf("requestSha256", "nativeExportReceiptSha256")) {
+            require(value.get(name) is String && shaPattern.matches(value.getString(name))) { "invalid_linked_hash" }
+        }
+        require(value.get("ownerRequestId") is String && value.getString("ownerRequestId").length in 1..256) {
+            "invalid_linked_owner"
+        }
+        if (index == 0) {
+            require(value.get("priorPhaseCompleteSha256") === JSONObject.NULL) { "foreign_linked_prior" }
+        } else {
+            require(value.get("priorPhaseCompleteSha256") == completedLinkedPhases.last()) { "foreign_linked_prior" }
+            val previous = stableJson("linked-phase-complete.json", 0)
+            require(value.getString("ownerRequestId") == previous.getString("ownerRequestId")) { "foreign_linked_owner" }
+        }
+        child.linkedOpen = value
+        activeLinkedPhase = index
+        return child
+    }
+
+    fun finishLinkedPhase(child: CanonicalPairedSigningContract) {
+        val index = checkNotNull(child.linkedPhaseIndex)
+        val expectedRoot = if (index == 0) root else root.resolve("recovery-resumed")
+        require(child.root == expectedRoot && child.namespace == namespace && child.source == source && child.linkedCase == linkedCase && child.linkedRunId == linkedRunId &&
+            activeLinkedPhase == index && index == completedLinkedPhases.size && child.linkedPhasePublished) {
+            "incomplete_linked_phase"
+        }
+        completedLinkedPhases += sha256(child.stableRead("linked-phase-complete.json", MAX_CONTROL_BYTES, 0))
+        activeLinkedPhase = null
+    }
+
+    fun publishLinkedComplete(): String {
+        val phases = linkedPhases(checkNotNull(linkedCase))
+        require(linkedPhaseIndex == null && activeLinkedPhase == null && completedLinkedPhases.size == phases.size) {
+            "incomplete_linked_exchange"
+        }
+        atomicJson("complete.json", sourceJson("seal.canonical-paired-android-linked-complete.v1")
+            .put("runId", checkNotNull(linkedRunId)).put("case", linkedCase)
+            .put("signedPhases", JSONArray(phases)).put("phaseCompleteReceiptSha256", JSONArray(completedLinkedPhases)))
+        return sha256(stableRead("complete.json", MAX_CONTROL_BYTES, 0))
+    }
+
+    fun publishLinkedDiagnostic(name: String, value: JSONObject): JSONObject {
+        require(linkedPhaseIndex != null && name in setOf(
+            "response-native-matrices.json", "response-pre-decode-diagnostic.json",
+        )) { "invalid_linked_diagnostic" }
+        val bytes = value.toString().encodeToByteArray()
+        try {
+            require(bytes.size in 1..MAX_CONTROL_BYTES.toInt()) { "oversized_linked_diagnostic" }
+            atomicBytes(name, bytes, replace = false)
+            return JSONObject().put("path", root.resolve(name).toString())
+                .put("bytes", bytes.size).put("sha256", sha256(bytes))
+        } finally {
+            bytes.fill(0)
+        }
     }
 
     fun publishPairing(bytes: ByteArray): Long {
@@ -210,6 +351,11 @@ internal class CanonicalPairedSigningContract private constructor(
         val nativeExportReceiptSha256 = value.getString("nativeExportReceiptSha256")
         val companionRequestArtifactPath = value.getString("companionRequestArtifactPath")
         val expectedSha256 = value.getString("requestSha256")
+        linkedOpen?.let { phase ->
+            require(runId == linkedRunId && roundIndex == 0 && ownerRequestId == phase.getString("ownerRequestId") &&
+                expectedSha256 == phase.getString("requestSha256") &&
+                nativeExportReceiptSha256 == phase.getString("nativeExportReceiptSha256")) { "cross_phase_request" }
+        }
         require(shaPattern.matches(runId) && shaPattern.matches(expectedSha256) &&
             shaPattern.matches(nativeExportReceiptSha256) &&
             shaPattern.matches(value.getString("requestTransportReceiptSha256")) &&
@@ -280,6 +426,31 @@ internal class CanonicalPairedSigningContract private constructor(
         responseFrameCount: Int,
     ): String {
         val value = stableJson("response-consumed.json", notBeforeSeconds)
+        if (linkedPhase == "recovery-resumed") {
+            requireLinkedHeader(value, "seal.canonical-paired-android-recovery-response-consumed.v1", setOf(
+                "case", "phase", "ownerRequestId", "roundIndex", "requestSha256", "nativeExportReceiptSha256",
+                "responseFramesSha256", "responseFrameCount", "responseSha256", "responseBytes",
+                "responseTransportReceiptSha256", "companionNativeAccepted", "nativeAcceptedReceiptSha256",
+                "nativeReceiptSha256", "transportReadyReceiptSha256",
+            ))
+            exactInt(value, "roundIndex", 0)
+            exactInt(value, "responseFrameCount", responseFrameCount)
+            val size = value.get("responseBytes")
+            require((size is Int || size is Long) && (size as Number).toLong() in 1..MAX_REQUEST_BYTES) {
+                "invalid_recovery_response_size"
+            }
+            require(value.get("case") == linkedCase && value.get("phase") == linkedPhase &&
+                value.get("ownerRequestId") == request.ownerRequestId && value.get("requestSha256") == request.requestSha256 &&
+                value.get("nativeExportReceiptSha256") == request.nativeExportReceiptSha256 &&
+                value.get("responseFramesSha256") == responseFramesSha256 && value.get("companionNativeAccepted") == true) {
+                "wrong_recovery_response_binding"
+            }
+            for (name in listOf("responseSha256", "responseTransportReceiptSha256", "nativeAcceptedReceiptSha256",
+                "nativeReceiptSha256", "transportReadyReceiptSha256")) {
+                require(value.get(name) is String && shaPattern.matches(value.getString(name))) { "invalid_recovery_receipt_hash" }
+            }
+            return value.getString("responseSha256")
+        }
         require(value.keys().asSequence().toSet() == sourceKeys() + setOf(
             "schema",
             "syntheticOnly",
@@ -323,6 +494,7 @@ internal class CanonicalPairedSigningContract private constructor(
     }
 
     fun publishComplete(request: CanonicalPairedRequest, responseSha256: String) {
+        require(linkedPhaseIndex == null) { "linked_phase_requires_exact_completion" }
         require(shaPattern.matches(responseSha256)) { "invalid_response_hash" }
         atomicJson(
             "complete.json",
@@ -334,6 +506,24 @@ internal class CanonicalPairedSigningContract private constructor(
                 .put("responseSha256", responseSha256)
                 .put("returnedHome", true),
         )
+    }
+
+    fun publishLinkedPhaseComplete(request: CanonicalPairedRequest, responseSha256: String,
+                                   retainedOwnerPhase: String, retainedResponsePresent: Boolean) {
+        val index = checkNotNull(linkedPhaseIndex)
+        val phase = checkNotNull(linkedOpen)
+        require(!linkedPhasePublished && retainedOwnerPhase == "IDLE" && retainedResponsePresent &&
+            shaPattern.matches(responseSha256) && request.runId == linkedRunId && request.roundIndex == 0 &&
+            request.ownerRequestId == phase.getString("ownerRequestId") &&
+            request.requestSha256 == phase.getString("requestSha256") &&
+            request.nativeExportReceiptSha256 == phase.getString("nativeExportReceiptSha256")) { "linked_phase_not_home" }
+        atomicJson("linked-phase-complete.json", sourceJson("seal.canonical-paired-android-linked-phase-complete.v1")
+            .put("runId", request.runId).put("case", linkedCase).put("phase", checkNotNull(linkedPhase))
+            .put("phaseIndex", index).put("ownerRequestId", request.ownerRequestId).put("roundIndex", request.roundIndex)
+            .put("requestSha256", request.requestSha256).put("nativeExportReceiptSha256", request.nativeExportReceiptSha256)
+            .put("responseSha256", responseSha256).put("returnedHome", true)
+            .put("retainedOwnerPhase", retainedOwnerPhase).put("retainedResponsePresent", retainedResponsePresent))
+        linkedPhasePublished = true
     }
 
     private fun sourceKeys() = setOf(

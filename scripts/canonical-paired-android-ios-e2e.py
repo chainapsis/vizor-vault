@@ -893,6 +893,379 @@ def validate_voting_ui_evidence(raw: bytes, verified: dict, profile: str) -> dic
     return value
 
 
+LINKED_TEX_CASES = ("linked-tex", "linked-tex-recovery")
+LINKED_TEX_PHASES = ("original-send", "recovery-prepared", "recovery-resumed")
+
+
+def linked_signed_phases(case: str) -> tuple[str, ...]:
+    if case not in LINKED_TEX_CASES:
+        raise ContractError("unsupported linked TEX case")
+    return ("original-send",) if case == "linked-tex" else ("original-send", "recovery-resumed")
+
+
+def linked_phase_root(root: Path, phase: str) -> Path:
+    if phase not in LINKED_TEX_PHASES:
+        raise ContractError("unsupported linked TEX phase path")
+    return root if phase == "original-send" else root / phase
+
+
+def _linked_identity(value: dict, pins: SourcePins, case: str, phase: str,
+                     schema: str, fields: set[str]) -> None:
+    if (case not in LINKED_TEX_CASES or pins.network != "testnet"
+            or phase not in LINKED_TEX_PHASES
+            or (case == "linked-tex" and phase != "original-send")):
+        raise ContractError("unsupported linked TEX case, phase or network")
+    require_closed(value, pins.companion_header(schema), fields | {"case", "phase"}, schema)
+    if value["case"] != case or value["phase"] != phase:
+        raise ContractError("linked TEX case or phase changed")
+
+
+def validate_linked_tex_facts(
+    value: dict, raw_receipt: bytes, request: bytes, pins: SourcePins,
+    case: str, phase: str, *, original: dict | None = None,
+) -> dict:
+    """Check compact-child observations, not full-original bytes or cryptography."""
+    fields = {"accountUuid", "ownerRequestId", "requestSha256", "requestBytes",
+              "requestPrimaryParts", "members", "dependency", "recovery"}
+    _linked_identity(value, pins, case, phase, "vizor.canonical-linked-tex-facts.v1", fields)
+    owner = require_string(value["ownerRequestId"], 256, "linked owner")
+    account = require_string(value["accountUuid"], 256, "linked account")
+    if type(request) is not bytes or not 1 <= len(request) <= MAX_CBOR:
+        raise ContractError("linked request is not bounded native bytes")
+    require_exact_int(value["requestBytes"], len(request), "linked request bytes")
+    if value["requestSha256"] != sha256_bytes(request):
+        raise ContractError("linked facts do not bind the native request")
+    parts = require_int(value["requestPrimaryParts"], 1, 128, "linked primary parts")
+    members = value["members"]
+    count = 2 if phase == "original-send" else 1
+    if not isinstance(members, list) or len(members) != count:
+        raise ContractError("linked member count changed")
+    rows = []
+    for member in members:
+        if not isinstance(member, dict) or set(member) != {
+            "ordinal", "messageId", "transactionId", "pcztSha256", "pcztBytes",
+            "requiredSignatures", "actions",
+        }:
+            raise ContractError("linked member fields changed")
+        ordinal = require_int(member["ordinal"], 0, 0xFFFFFFFF, "linked ordinal")
+        message = require_string(member["messageId"], 256, "linked message")
+        txid = require_sha(member["transactionId"], "linked effect ID")
+        require_sha(member["pcztSha256"], "compact linked PCZT digest")
+        require_int(member["pcztBytes"], 1, MAX_ORIGINAL, "compact linked PCZT bytes")
+        signatures = require_int(member["requiredSignatures"], 0, 64, "linked signatures")
+        actions = member["actions"]
+        if not isinstance(actions, dict) or set(actions) != {
+            "orchard", "ironwood", "sapling", "transparentInputs", "transparentOutputs",
+        }:
+            raise ContractError("linked action fields changed")
+        for name, amount in actions.items():
+            require_int(amount, 0, 64, "linked " + name)
+        require_exact_int(actions["sapling"], 0, "linked Sapling actions")
+        rows.append((ordinal, message, txid, signatures))
+    if (len({row[0] for row in rows}) != count
+            or [row[0] for row in rows] != sorted(row[0] for row in rows)
+            or len({row[1] for row in rows}) != count
+            or len({row[2] for row in rows}) != count
+            or sum(row[3] for row in rows) > 64):
+        raise ContractError("linked member order or identity changed")
+    dependency = value["dependency"]
+    if not isinstance(dependency, dict) or set(dependency) != {
+        "parentTransactionId", "parentOutputIndex", "childTransactionId", "childInputIndex",
+    }:
+        raise ContractError("linked dependency fields changed")
+    parent = require_sha(dependency["parentTransactionId"], "linked parent")
+    child = require_sha(dependency["childTransactionId"], "linked child")
+    output_index = require_int(dependency["parentOutputIndex"], 0, 0xFFFFFFFF, "linked parent output")
+    input_index = require_int(dependency["childInputIndex"], 0, 0xFFFFFFFF, "linked child input")
+    member_by_id = {row[2]: member for row, member in zip(rows, members)}
+    if parent == child or child not in member_by_id:
+        raise ContractError("linked payment child is not a distinct current member")
+    if input_index >= member_by_id[child]["actions"]["transparentInputs"]:
+        raise ContractError("linked child input is outside observed inputs")
+    recovery = value["recovery"]
+    if phase == "original-send":
+        if original is not None or recovery is not None or parent not in member_by_id:
+            raise ContractError("original linked facts carry recovery or omit their parent")
+        if output_index >= member_by_id[parent]["actions"]["transparentOutputs"]:
+            raise ContractError("linked parent output is outside observed outputs")
+        if member_by_id[parent]["ordinal"] >= member_by_id[child]["ordinal"]:
+            raise ContractError("linked parent must precede its child")
+    else:
+        if (original is None or original.get("pins") != pins or original["case"] != case
+                or original["phase"] != "original-send"
+                or owner != original["owner"] or account != original["accountUuid"]
+                or parent != original["dependency"]["parentTransactionId"]
+                or output_index != original["dependency"]["parentOutputIndex"]):
+            raise ContractError("saved linked facts changed their original operation")
+        if not isinstance(recovery, dict) or set(recovery) != {
+            "originalOwnerRequestId", "originalPendingReceiptSha256", "originalChildTransactionId",
+            "preparedRequestSha256", "preparedExpiryHeight",
+        }:
+            raise ContractError("linked recovery fields changed")
+        require_sha(recovery["originalPendingReceiptSha256"], "linked pending receipt")
+        require_int(recovery["preparedExpiryHeight"], 1, 0xFFFFFFFF, "Prepared expiry")
+        if (recovery["originalOwnerRequestId"] != owner
+                or recovery["originalChildTransactionId"] != original["dependency"]["childTransactionId"]
+                or child == original["dependency"]["childTransactionId"]
+                or recovery["preparedRequestSha256"] != sha256_bytes(request)):
+            raise ContractError("linked recovery request or original child changed")
+    return {"pins": pins, "case": case, "phase": phase, "owner": owner, "accountUuid": account,
+            "requestSha": sha256_bytes(request), "requestBytes": len(request),
+            "receiptSha": sha256_bytes(raw_receipt), "requestPrimaryParts": parts,
+            "members": tuple(rows), "dependency": dict(dependency),
+            "recovery": dict(recovery) if recovery is not None else None}
+
+
+def validate_linked_tex_export(
+    value: dict, raw_request: bytes, raw_receipt: bytes, facts: dict, pins: SourcePins,
+) -> dict:
+    if facts["pins"] != pins:
+        raise ContractError("linked export source changed")
+    recovery = facts["phase"] != "original-send"
+    fields = {"ownerRequestId", "roundIndex", "requestSha256", "source", "accountUuid",
+              "nativeNetwork", "messageIds", "expectedSignatureCounts", "transactionIds",
+              "expiryHeight", "requestArtifactPath", "requestBytes"}
+    if recovery:
+        _linked_identity(value, pins, facts["case"], facts["phase"],
+                         "vizor.canonical-recovery-native-export.v1", fields)
+    else:
+        require_closed(value, pins.companion_header("vizor.canonical-native-export.v1"),
+                       fields | {"proposalId"}, "linked original export")
+        require_int(value["proposalId"], 0, (1 << 63) - 1, "linked proposal ID")
+    require_exact_int(value["roundIndex"], 0, "linked round index")
+    require_exact_int(value["requestBytes"], len(raw_request), "linked exported request bytes")
+    expiry = require_int(value["expiryHeight"], 1, 0xFFFFFFFF, "linked expiry")
+    expected_source = ("saved-signing-round" if recovery
+                       else "companion-native-signing-round")
+    path = require_string(value["requestArtifactPath"], 4096, "linked request path")
+    if (type(raw_request) is not bytes or not 1 <= len(raw_request) <= MAX_CBOR
+            or value["source"] != expected_source or value["nativeNetwork"] != "test"
+            or value["ownerRequestId"] != facts["owner"]
+            or value["accountUuid"] != facts["accountUuid"]
+            or value["requestSha256"] != facts["requestSha"]
+            or sha256_bytes(raw_request) != facts["requestSha"]
+            or len(raw_request) != facts["requestBytes"] or not Path(path).is_absolute()):
+        raise ContractError("linked native export changed its context or request")
+    for key, expected in (
+        ("messageIds", [row[1] for row in facts["members"]]),
+        ("transactionIds", [row[2] for row in facts["members"]]),
+        ("expectedSignatureCounts", [row[3] for row in facts["members"]]),
+    ):
+        if (type(value[key]) is not list or value[key] != expected
+                or (key == "expectedSignatureCounts" and any(type(n) is not int for n in value[key]))):
+            raise ContractError("linked exported ordered members changed")
+    if recovery and expiry != facts["recovery"]["preparedExpiryHeight"]:
+        raise ContractError("linked native export renewed the Prepared request")
+    return {"owner": facts["owner"], "accountUuid": facts["accountUuid"],
+            "requestSha": facts["requestSha"], "receiptSha": sha256_bytes(raw_receipt),
+            "expiryHeight": expiry}
+
+
+def _linked_operation(value: object, facts: dict, *, final: bool) -> None:
+    if not isinstance(value, dict) or set(value) != {
+        "operationId", "accountUuid", "state", "status", "txid", "message",
+        "expiryHeight", "createdAtMs", "updatedAtMs", "requiresAck",
+    }:
+        raise ContractError("linked native operation fields changed")
+    require_string(value["state"], 64, "linked native state")
+    for name in ("status", "message"):
+        if value[name] is not None:
+            require_string(value[name], 4096, "linked native " + name)
+    require_int(value["expiryHeight"], 0, 0xFFFFFFFF, "linked native expiry")
+    for name in ("createdAtMs", "updatedAtMs"):
+        require_int(value[name], 0, (1 << 63) - 1, "linked native " + name)
+    if (value["operationId"] != facts["owner"] or value["accountUuid"] != facts["accountUuid"]
+            or type(value["requiresAck"]) is not bool
+            or value["updatedAtMs"] < value["createdAtMs"]):
+        raise ContractError("linked native operation context changed")
+    if final:
+        if (value["status"] != "broadcasted" or value["requiresAck"] is not True
+                or value["txid"] != facts["dependency"]["childTransactionId"]):
+            raise ContractError("linked result is not the checked payment child")
+    elif value["requiresAck"] or value["txid"] is not None or value["status"] == "broadcasted":
+        raise ContractError("unpaid linked operation cannot supply a final result")
+
+
+def validate_linked_tex_pending(
+    value: dict, raw_receipt: bytes, facts: dict, response: bytes,
+    accepted_raw: bytes, checkpoint_raw: bytes, pins: SourcePins, *, native: dict,
+) -> dict:
+    fields = {"accountUuid", "ownerRequestId", "requestSha256", "responseSha256",
+              "nativeAcceptedReceiptSha256", "nativeCheckpointReceiptSha256", "savedOperation",
+              "completionEvents", "custodyRetained", "sentShown", "adoptionCount", "ackCount"}
+    _linked_identity(value, pins, "linked-tex-recovery", "original-send",
+                     "vizor.canonical-linked-pending.v1", fields)
+    if (facts["pins"] != pins or facts["case"] != "linked-tex-recovery"
+            or facts["phase"] != "original-send"):
+        raise ContractError("pending result is not an original recovery case")
+    for key in ("adoptionCount", "ackCount"):
+        require_exact_int(value[key], 0, "pending " + key)
+    events = value["completionEvents"]
+    if (not isinstance(events, list) or not 1 <= len(events) <= 64
+            or any(event not in ("submit", "reconcile") for event in events)
+            or value["ownerRequestId"] != facts["owner"]
+            or value["accountUuid"] != facts["accountUuid"]
+            or value["requestSha256"] != facts["requestSha"]
+            or value["responseSha256"] != sha256_bytes(response)
+            or value["nativeAcceptedReceiptSha256"] != sha256_bytes(accepted_raw)
+            or value["nativeCheckpointReceiptSha256"] != sha256_bytes(checkpoint_raw)
+            or value["custodyRetained"] is not True or value["sentShown"] is not False):
+        raise ContractError("pending linked facts manufacture success or change their owner")
+    _linked_operation(value["savedOperation"], facts, final=False)
+    if value["savedOperation"]["expiryHeight"] != native["expiryHeight"]:
+        raise ContractError("pending operation changed the native request expiry")
+    return {"pins": pins, "owner": facts["owner"], "accountUuid": facts["accountUuid"],
+            "receiptSha": sha256_bytes(raw_receipt), "operation": dict(value["savedOperation"])}
+
+
+def validate_linked_tex_prepared(
+    value: dict, raw_receipt: bytes, facts: dict, native: dict, pending: dict, pins: SourcePins,
+) -> dict:
+    fields = {"accountUuid", "ownerRequestId", "nativeExportReceiptSha256", "requestSha256",
+              "requestBytes", "expiryHeight", "nativeCloseState", "returnedHome", "savedOperation",
+              "acceptCount", "broadcastCount", "adoptionCount", "ackCount"}
+    _linked_identity(value, pins, "linked-tex-recovery", "recovery-prepared",
+                     "vizor.canonical-linked-prepared.v1", fields)
+    if facts["pins"] != pins or facts["phase"] != "recovery-prepared" or pending["pins"] != pins:
+        raise ContractError("Prepared evidence changed source or phase")
+    for key in ("acceptCount", "broadcastCount", "adoptionCount", "ackCount"):
+        require_exact_int(value[key], 0, "Prepared " + key)
+    require_exact_int(value["requestBytes"], facts["requestBytes"], "Prepared request bytes")
+    require_exact_int(value["expiryHeight"], native["expiryHeight"], "Prepared expiry")
+    if (value["ownerRequestId"] != facts["owner"] or value["ownerRequestId"] != pending["owner"]
+            or value["accountUuid"] != facts["accountUuid"] or value["accountUuid"] != pending["accountUuid"]
+            or value["nativeExportReceiptSha256"] != native["receiptSha"]
+            or value["requestSha256"] != facts["requestSha"]
+            or facts["recovery"]["originalPendingReceiptSha256"] != pending["receiptSha"]
+            or value["nativeCloseState"] != "closed" or value["returnedHome"] is not True):
+        raise ContractError("Prepared evidence changed the saved request or signed it")
+    _linked_operation(value["savedOperation"], facts, final=False)
+    operation = value["savedOperation"]
+    if (operation["expiryHeight"] != value["expiryHeight"]
+            or value["expiryHeight"] != facts["recovery"]["preparedExpiryHeight"]
+            or operation["createdAtMs"] != pending["operation"]["createdAtMs"]
+            or operation["updatedAtMs"] < pending["operation"]["updatedAtMs"]):
+        raise ContractError("Prepared native operation changed persisted identity or expiry")
+    return {"pins": pins, "owner": facts["owner"], "accountUuid": facts["accountUuid"],
+            "requestSha": facts["requestSha"], "expiryHeight": native["expiryHeight"],
+            "receiptSha": sha256_bytes(raw_receipt), "operation": dict(operation)}
+
+
+def validate_linked_tex_resume(
+    facts: dict, native: dict, request: bytes, prepared_facts: dict,
+    prepared_native: dict, prepared_request: bytes, prepared: dict, pending: dict,
+) -> None:
+    if (facts["case"] != "linked-tex-recovery" or facts["phase"] != "recovery-resumed"
+            or prepared_facts["phase"] != "recovery-prepared"
+            or any(item["pins"] != facts["pins"] for item in (prepared_facts, prepared, pending))
+            or facts["owner"] != prepared["owner"] or facts["owner"] != pending["owner"]
+            or facts["accountUuid"] != prepared["accountUuid"]
+            or facts["accountUuid"] != pending["accountUuid"]
+            or request != prepared_request or facts["requestSha"] != prepared["requestSha"]
+            or facts["members"] != prepared_facts["members"]
+            or facts["dependency"] != prepared_facts["dependency"]
+            or facts["recovery"] != prepared_facts["recovery"]
+            or facts["recovery"]["originalPendingReceiptSha256"] != pending["receiptSha"]
+            or native["expiryHeight"] != prepared["expiryHeight"]
+            or prepared_native["expiryHeight"] != prepared["expiryHeight"]):
+        raise ContractError("resumed request changed persisted Prepared identity, bytes or expiry")
+
+
+def _linked_camera(camera: object) -> None:
+    if not isinstance(camera, dict) or set(camera) != {
+        "source", "startCalls", "stopCalls", "disposeCalls", "deliveredFrames", "running",
+    }:
+        raise ContractError("linked recovery camera fields changed")
+    require_exact_int(camera["startCalls"], 1, "recovery camera start")
+    require_exact_int(camera["disposeCalls"], 1, "recovery camera disposal")
+    require_int(camera["stopCalls"], 1, 0xFFFFFFFF, "recovery camera stop")
+    require_int(camera["deliveredFrames"], 1, 0xFFFFFFFF, "recovery delivered frames")
+    if camera["source"] != "test-owned-current-shared-feed" or camera["running"] is not False:
+        raise ContractError("linked recovery camera was not retired")
+
+
+def validate_linked_tex_recovery_complete(
+    accepted: dict, completed: dict, transport: dict, accepted_raw: bytes,
+    completed_raw: bytes, facts: dict, native: dict, response: bytes, pins: SourcePins,
+) -> None:
+    if facts["pins"] != pins or facts["phase"] != "recovery-resumed":
+        raise ContractError("native recovery completion changed phase or source")
+    accepted_fields = {"ownerRequestId", "roundIndex", "requestSha256", "nativeExportReceiptSha256",
+                       "responseSha256", "responseBytes", "companionNativeAccepted"}
+    _linked_identity(accepted, pins, facts["case"], "recovery-resumed",
+                     "vizor.canonical-recovery-native-accepted.v1", accepted_fields)
+    require_exact_int(accepted["responseBytes"], len(response), "recovery accepted bytes")
+    if not 1 <= len(response) <= MAX_CBOR or accepted["companionNativeAccepted"] is not True:
+        raise ContractError("recovery response was not actually accepted")
+    completed_fields = {"accountUuid", "ownerRequestId", "roundIndex", "requestSha256",
+                        "responseSha256", "nativeExportReceiptSha256", "nativeAcceptedReceiptSha256",
+                        "nativeCloseState", "camera"}
+    _linked_identity(completed, pins, facts["case"], "recovery-resumed",
+                     "vizor.canonical-recovery-native-complete.v1", completed_fields)
+    transport_fields = {"ownerRequestId", "roundIndex", "requestSha256", "responseSha256",
+                        "nativeReceiptSha256", "companionNativeAccepted", "camera"}
+    _linked_identity(transport, pins, facts["case"], "recovery-resumed",
+                     "vizor.canonical-recovery-transport-ready.v1", transport_fields)
+    for record in (accepted, completed, transport):
+        require_exact_int(record["roundIndex"], 0, "recovery complete round")
+        if (record["ownerRequestId"] != facts["owner"]
+                or record["requestSha256"] != facts["requestSha"]
+                or record["responseSha256"] != sha256_bytes(response)):
+            raise ContractError("recovery complete changed its native request or response")
+    if (accepted["nativeExportReceiptSha256"] != native["receiptSha"]
+            or completed["nativeExportReceiptSha256"] != native["receiptSha"]
+            or completed["accountUuid"] != facts["accountUuid"]
+            or completed["nativeAcceptedReceiptSha256"] != sha256_bytes(accepted_raw)
+            or completed["nativeCloseState"] != "closed"
+            or transport["nativeReceiptSha256"] != sha256_bytes(completed_raw)
+            or transport["companionNativeAccepted"] is not True
+            or transport["camera"] != completed["camera"]):
+        raise ContractError("recovery complete substituted a checkpoint or omitted cleanup")
+    _linked_camera(completed["camera"])
+    _linked_camera(transport["camera"])
+
+
+def validate_linked_tex_result(
+    value: dict, facts: dict, response: bytes, accepted_raw: bytes, native_receipt_raw: bytes,
+    pins: SourcePins, *, native: dict, prepared: dict | None = None,
+) -> None:
+    fields = {"accountUuid", "ownerRequestId", "requestSha256", "responseSha256",
+              "nativeAcceptedReceiptSha256", "nativeReceiptSha256", "result", "adoptedOperationId",
+              "completionEvents", "ack", "outboxAbsentAfterAck", "nativeHistoryObserved",
+              "doneClearedSendStack"}
+    phase = facts["phase"]
+    if (facts["pins"] != pins or phase not in ("original-send", "recovery-resumed")
+            or (facts["case"] == "linked-tex-recovery" and phase != "recovery-resumed")):
+        raise ContractError("request-only Prepared phase cannot finish a payment")
+    _linked_identity(value, pins, facts["case"], phase, "vizor.canonical-linked-tex-complete.v1", fields)
+    events = value["completionEvents"]
+    if (not isinstance(events, list) or not 2 <= len(events) <= 64
+            or events[-2:] != ["adopt", "ack"]
+            or any(event not in ("submit", "reconcile") for event in events[:-2])
+            or value["accountUuid"] != facts["accountUuid"]
+            or value["ownerRequestId"] != facts["owner"]
+            or value["adoptedOperationId"] != facts["owner"]
+            or value["requestSha256"] != facts["requestSha"]
+            or value["responseSha256"] != sha256_bytes(response)
+            or value["nativeAcceptedReceiptSha256"] != sha256_bytes(accepted_raw)
+            or value["nativeReceiptSha256"] != sha256_bytes(native_receipt_raw)
+            or value["ack"] != "acknowledged"
+            or any(value[name] is not True for name in
+                   ("outboxAbsentAfterAck", "nativeHistoryObserved", "doneClearedSendStack"))):
+        raise ContractError("linked completion changed native facts or adoption-before-ACK")
+    _linked_operation(value["result"], facts, final=True)
+    if value["result"]["expiryHeight"] != native["expiryHeight"]:
+        raise ContractError("terminal operation changed the native request expiry")
+    if prepared is not None:
+        operation = value["result"]
+        if (prepared["pins"] != pins or prepared["owner"] != facts["owner"]
+                or prepared["requestSha"] != facts["requestSha"]
+                or operation["expiryHeight"] != prepared["expiryHeight"]
+                or operation["createdAtMs"] != prepared["operation"]["createdAtMs"]
+                or operation["updatedAtMs"] < prepared["operation"]["updatedAtMs"]):
+            raise ContractError("final recovery replaced the persisted operation")
+
+
 def validate_native_export(
     value: dict, raw_request: bytes, raw_receipt: bytes, pins: SourcePins
 ) -> dict:
@@ -1213,6 +1586,17 @@ def validate_android_instrumentation(
         value = json.loads(matches[0])
     except json.JSONDecodeError as error:
         raise ContractError("Android canonical paired evidence is invalid JSON") from error
+    return _validate_android_evidence_value(
+        value, pins, native, pairing_sha, request_bytes, request_frames, response_frames,
+        response_sha, profile=profile,
+    )
+
+
+def _validate_android_evidence_value(
+    value: dict, pins: SourcePins, native: dict, pairing_sha: str, request_bytes: int,
+    request_frames: list[str], response_frames: list[str], response_sha: str,
+    *, profile: str,
+) -> dict:
     fields = {
         "schema", "namespace", "network", "source", "pairingSha256", "runId",
         "ownerRequestId", "roundIndex", "nativeExportReceiptSha256", "requestSha256",
@@ -1257,6 +1641,88 @@ def validate_android_instrumentation(
     require_exact_int(matrices.get("version"), 1, "response matrix version")
     if not isinstance(matrices.get("frames"), list) or len(matrices["frames"]) != len(response_frames):
         raise ContractError("Android instrumentation response matrix count changed")
+    return value
+
+
+def validate_linked_loopback(value: dict, pins: SourcePins, case: str, paid_child: str) -> None:
+    linked_signed_phases(case)
+    require_closed(value, pins.fixture_header("vizor.current-paired-loopback-complete.v1", case),
+                   {"txid", "rawSha256", "broadcasts", "requests"}, "linked actual loopback completion")
+    require_exact_int(value["broadcasts"], 3 if case == "linked-tex-recovery" else 2, "linked loopback submission attempt count")
+    require_sha(value["rawSha256"], "linked paid child bytes")
+    if (pins.network != "testnet" or value["txid"] != paid_child
+            or not isinstance(value["requests"], list) or not 1 <= len(value["requests"]) <= 16_384
+            or any(not isinstance(v, str) or not 1 <= len(v) <= 4096 for v in value["requests"])):
+        raise ContractError("linked actual loopback changed case, payment or submission witness")
+
+
+def validate_linked_phase_complete(
+    value: dict, pins: SourcePins, case: str, phase: str, index: int,
+    native: dict, response_sha: str,
+) -> None:
+    _linked_identity(value, pins, case, phase,
+                     "seal.canonical-paired-android-linked-phase-complete.v1", {
+                         "phaseIndex", "ownerRequestId", "roundIndex", "requestSha256",
+                         "nativeExportReceiptSha256", "responseSha256", "returnedHome",
+                         "retainedOwnerPhase", "retainedResponsePresent",
+                     })
+    if index not in range(len(linked_signed_phases(case))) or linked_signed_phases(case)[index] != phase:
+        raise ContractError("linked completion phase is out of order")
+    require_exact_int(value["phaseIndex"], index, "linked completion index")
+    require_exact_int(value["roundIndex"], 0, "linked completion round")
+    if (value["ownerRequestId"] != native["owner"]
+            or value["requestSha256"] != native["requestSha"]
+            or value["nativeExportReceiptSha256"] != native["receiptSha"]
+            or value["responseSha256"] != response_sha or value["returnedHome"] is not True
+            or value["retainedOwnerPhase"] != "IDLE" or value["retainedResponsePresent"] is not True):
+        raise ContractError("linked phase has not returned Home with the exact response")
+
+
+def validate_linked_global_complete(value: dict, pins: SourcePins, case: str, completed_raw: list[bytes]) -> None:
+    phases = linked_signed_phases(case)
+    require_closed(value, pins.vault_header("seal.canonical-paired-android-linked-complete.v1", include_run=True),
+                   {"case", "signedPhases", "phaseCompleteReceiptSha256"}, "linked global completion")
+    if (pins.network != "testnet" or value["case"] != case or value["signedPhases"] != list(phases)
+            or len(completed_raw) != len(phases)
+            or value["phaseCompleteReceiptSha256"] != [sha256_bytes(raw) for raw in completed_raw]):
+        raise ContractError("linked global completion omitted, repeated or changed a phase")
+
+
+def validate_linked_android_instrumentation(
+    raw: bytes, pins: SourcePins, case: str, pairing_sha: str, exchanges: list[dict],
+    complete_raw: bytes,
+) -> dict:
+    phases = linked_signed_phases(case)
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise ContractError("linked instrumentation is not UTF-8") from error
+    if re.findall(r"^INSTRUMENTATION_CODE:\s*(-?[0-9]+)\s*$", text, re.MULTILINE) != ["-1"]:
+        raise ContractError("linked instrumentation did not finish successfully")
+    prefix = "INSTRUMENTATION_RESULT: canonicalPairedLinkedEvidence="
+    records = [line[len(prefix):] for line in text.splitlines() if line.startswith(prefix)]
+    if len(records) != 1:
+        raise ContractError("linked instrumentation omitted unique aggregate evidence")
+    try:
+        value = json.loads(records[0])
+    except json.JSONDecodeError as error:
+        raise ContractError("linked instrumentation JSON changed") from error
+    require_closed(value, pins.vault_header("seal.android-canonical-linked-tex-evidence.v1", include_run=True),
+                   {"case", "signedPhases", "phases", "globalCompleteSha256"}, "linked instrumentation")
+    if (pins.network != "testnet" or value["case"] != case or value["signedPhases"] != list(phases)
+            or value["globalCompleteSha256"] != sha256_bytes(complete_raw)
+            or len(exchanges) != len(phases) or not isinstance(value["phases"], list)
+            or len(value["phases"]) != len(phases)):
+        raise ContractError("linked instrumentation omitted or changed a signed phase")
+    for phase, row, exchange in zip(phases, value["phases"], exchanges):
+        if not isinstance(row, dict) or set(row) != {"phase", "evidence"} or row["phase"] != phase:
+            raise ContractError("linked instrumentation phase is duplicated or reordered")
+        if exchange["phase"] != phase:
+            raise ContractError("linked exchange evidence changed phase")
+        _validate_android_evidence_value(
+            row["evidence"], pins, exchange["native"], pairing_sha, len(exchange["request"]),
+            exchange["requestFrames"], exchange["responseFrames"], exchange["responseSha"], profile="ordinary",
+        )
     return value
 
 
@@ -1311,6 +1777,36 @@ class AndroidExchange:
         self.runner, self.adb, self.serial = runner, adb, serial
         self.target = [adb, "-s", serial]
         self.root = f"files/seal-canonical-paired/{namespace}"
+
+    def prepare_linked(self, case: str, pins: SourcePins) -> None:
+        if pins.network != "testnet":
+            raise ContractError("linked TEX is Testnet only")
+        phases = linked_signed_phases(case)
+        script = ("umask 077; "
+                  f"test ! -e {shlex.quote(self.root)} && test ! -L {shlex.quote(self.root)} && "
+                  f"mkdir -p -- {shlex.quote(self.root)}")
+        self.runner.run(self.target + ["shell", "-T", "run-as", VAULT_PACKAGE, "sh", "-c", shlex.quote(script)],
+                        timeout=15)
+        self.write_json("linked-run.json", {
+            **pins.vault_header("seal.canonical-paired-android-linked-run.v1", include_run=True),
+            "case": case, "signedPhases": list(phases),
+        })
+
+    def linked_phase(self, phase: str) -> "AndroidExchange":
+        if phase not in ("original-send", "recovery-resumed"):
+            raise ContractError("Android has no request-only Prepared signing phase")
+        if phase == "original-send":
+            return self
+        child = object.__new__(AndroidExchange)
+        child.runner, child.adb, child.serial = self.runner, self.adb, self.serial
+        child.target = list(self.target)
+        child.root = self.root + "/recovery-resumed"
+        script = ("umask 077; "
+                  f"test ! -e {shlex.quote(child.root)} && test ! -L {shlex.quote(child.root)} && "
+                  f"mkdir -- {shlex.quote(child.root)}")
+        self.runner.run(self.target + ["shell", "-T", "run-as", VAULT_PACKAGE, "sh", "-c", shlex.quote(script)],
+                        timeout=15)
+        return child
 
     def _read_once(self, remote: str, maximum: int, missing_ok: bool) -> bytes | None:
         result = subprocess.run(
@@ -1936,6 +2432,12 @@ class CanonicalRun:
             args.vault_commit, args.vault_tree,
             args.companion_commit, args.companion_tree,
         )
+        if self.profile not in ("ordinary", "voting-single", "voting-multi", *LINKED_TEX_CASES):
+            raise ContractError("unsupported canonical profile")
+        if self.profile in LINKED_TEX_CASES:
+            linked_signed_phases(self.profile)
+            if self.pins.network != "testnet" or args.fixture_root is None:
+                raise ContractError("linked TEX requires Testnet and the actual native fixture root")
         self.output = args.output.absolute()
         self.output.mkdir(parents=True, exist_ok=False)
         self.runner = ProcessRunner(self.output)
@@ -1957,12 +2459,16 @@ class CanonicalRun:
             "externalFixtureBroadcastVerification": "required-caller-gate-not-consumed",
             "producerProofVerification": "required-caller-gate-not-consumed",
         }
-        if self.profile != "ordinary":
+        if self.profile in ("voting-single", "voting-multi"):
             self.report["schema"] = "vizor.canonical-paired-voting-host-run.v1"
             self.report["profile"] = self.profile
             self.report["acceptanceScope"] = "actual-voting-app-pixels-original-signatures-native-persistence-Stored"
             del self.report["externalFixtureBroadcastVerification"]
             del self.report["producerProofVerification"]
+        elif self.profile in LINKED_TEX_CASES:
+            self.report["schema"] = "vizor.canonical-paired-linked-tex-host-run.v1"
+            self.report["profile"] = self.profile
+            self.report["acceptanceScope"] = "compact-request-pixels-native-original-verification-boundary-persisted-child-adoption-ack"
 
     def command(self, values: Sequence[object], **kwargs) -> subprocess.CompletedProcess:
         return self.runner.run(values, **kwargs)
@@ -2093,11 +2599,19 @@ class CanonicalRun:
             "preparedPairingSha256": sha256_bytes(pairing),
             "fundedDbStagedSha256": sha256_path(self.input / "funded-db-staged.json"),
         }
-        if self.profile != "ordinary":
+        if self.profile in ("voting-single", "voting-multi"):
             self._voting_preflight(pairing)
+        elif self.profile in LINKED_TEX_CASES:
+            fixture = self.args.fixture_root
+            if not fixture.is_absolute() or fixture.is_symlink() or not fixture.is_dir():
+                raise ContractError("linked fixture root must be the actual owned directory")
+            self.fixture_root = fixture.resolve()
+            self._linked_preflight(pairing)
         return pairing
 
     def start_apps(self) -> None:
+        if self.profile in LINKED_TEX_CASES:
+            self.android.prepare_linked(self.profile, self.pins)
         self.started_ns = time.time_ns()
         launch = self.runner.run([
             "xcrun", "simctl", "launch", self.args.ios_simulator, COMPANION_BUNDLE,
@@ -2111,10 +2625,12 @@ class CanonicalRun:
             "consoleAttached": False,
             "leftResidentForEvidenceReview": True,
         })
+        selection = (["-e", "canonicalLinkedCase", self.profile] if self.profile in LINKED_TEX_CASES else [])
         self.runner.start("vault-instrumentation", [
             self.args.adb, "-s", self.args.android_serial, "shell", "am", "instrument", "-w", "-r",
             "-e", "lane", "canonical-paired",
-            "-e", "canonicalProfile", self.profile,
+            "-e", "canonicalProfile", "ordinary" if self.profile in LINKED_TEX_CASES else self.profile,
+            *selection,
             "-e", "namespace", self.pins.namespace,
             "-e", "network", self.pins.network,
             "-e", "vaultCommit", self.pins.vault_commit,
@@ -2155,6 +2671,9 @@ class CanonicalRun:
 
     def run(self) -> None:
         pairing, pairing_ready_raw, account_pixels_raw = self._exchange_pairing()
+        if self.profile in LINKED_TEX_CASES:
+            self._run_linked(pairing, pairing_ready_raw, account_pixels_raw)
+            return
         if self.profile != "ordinary":
             self._run_voting(pairing, pairing_ready_raw, account_pixels_raw)
             return
@@ -2356,6 +2875,311 @@ class CanonicalRun:
             "vaultCompleteSha256": sha256_bytes(complete_raw),
             "sendCompleteSha256": sha256_bytes(send_raw),
         }
+
+    def _linked_preflight(self, pairing: bytes) -> None:
+        root = self.fixture_root
+        info = root.lstat()
+        if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid()
+                or stat.S_IMODE(info.st_mode) != 0o700):
+            raise ContractError("linked fixture root is not one owned private directory")
+        plan, plan_raw = stable_json(root / "plan.json")
+        require_closed(plan, self.pins.fixture_header("vizor.current-paired-fixture-plan.v1", self.profile),
+                       {"birthdayHeight", "chainTipHeight", "expectedPairingSha256", "endpoint",
+                        "recipientAddress", "amountZatoshi", "funding"}, "linked native plan")
+        require_exact_int(plan["amountZatoshi"], 10_000, "linked public payment amount")
+        require_int(plan["birthdayHeight"], 1, 0xFFFFFFFF, "linked birthday")
+        require_int(plan["chainTipHeight"], plan["birthdayHeight"], 0xFFFFFFFF, "linked chain tip")
+        if (plan["expectedPairingSha256"] != sha256_bytes(pairing)
+                or plan["funding"] != {"orchardNoteValues": [], "ironwoodNoteValues": [300_000]}
+                or type(plan["funding"]["ironwoodNoteValues"][0]) is not int
+                or not isinstance(plan["endpoint"], str)
+                or not re.fullmatch(r"http://127\.0\.0\.1:[0-9]+", plan["endpoint"])
+                or not isinstance(plan["recipientAddress"], str)
+                or not plan["recipientAddress"].startswith("textest1")):
+            raise ContractError("linked native producer plan changed its closed case")
+        if stable_read(self.input / "plan.json", MAX_JSON) != plan_raw:
+            raise ContractError("linked app plan differs from the actual native fixture")
+        connect, _ = stable_json(self.companion_output / "connect-import.json")
+        require_closed(connect, self.pins.fixture_header("vizor.current-shared-connect-import.v1", self.profile),
+                       {"accountUuid", "dbFileName", "birthdayHeight", "name", "address", "accountCommitment",
+                        "pairingSha256", "captureReceiptSha256", "nativeAdmitted", "bundle", "storageNamespace", "pid"},
+                       "linked actual Connect import")
+        self.linked_account = require_string(connect["accountUuid"], 256, "linked Connect account")
+        if (connect["nativeAdmitted"] is not True or connect["pairingSha256"] != sha256_bytes(pairing)
+                or connect["bundle"] != COMPANION_BUNDLE
+                or connect["storageNamespace"] != self.pins.namespace[:16]):
+            raise ContractError("linked actual Connect identity changed")
+        self.report["artifacts"]["fixturePlanSha256"] = sha256_bytes(plan_raw)
+
+    def _run_linked(self, pairing: bytes, pairing_ready_raw: bytes, account_pixels_raw: bytes) -> None:
+        original = self._linked_inputs("original-send")
+        first = self._exchange_linked_phase(original, pairing, 0, None)
+        exchanges = [first]
+        pending = prepared = None
+        if self.profile == "linked-tex-recovery":
+            pending_value, pending_raw = self._linked_wait(self.companion_output, "original-pending.json")
+            pending = validate_linked_tex_pending(pending_value, pending_raw, first["facts"], first["response"],
+                first["acceptedRaw"], first["nativeReceiptRaw"], self.pins, native=first["native"])
+            atomic_write(self.fixture_root / "original-pending.json", pending_raw)
+            atomic_write(first["local"] / "original-pending.json", pending_raw)
+            if (self.companion_output / "send-complete.json").exists():
+                raise ContractError("unpaid original recovery operation claimed Sent")
+            prepared_context = self._linked_inputs("recovery-prepared", first["facts"])
+            value, prepared_raw = self._linked_wait(prepared_context["app"] / "output", "recovery-prepared-complete.json")
+            prepared = validate_linked_tex_prepared(value, prepared_raw, prepared_context["facts"],
+                prepared_context["native"], pending, self.pins)
+            self._linked_prepared_absence(prepared_context["app"])
+            atomic_write(prepared_context["fixture"] / "recovery-prepared-complete.json", prepared_raw)
+            atomic_write(prepared_context["local"] / "recovery-prepared-complete.json", prepared_raw)
+            resumed = self._linked_inputs("recovery-resumed", first["facts"])
+            validate_linked_tex_resume(resumed["facts"], resumed["native"], resumed["request"],
+                prepared_context["facts"], prepared_context["native"], prepared_context["request"], prepared, pending)
+            exchanges.append(self._exchange_linked_phase(resumed, pairing, 1, first["completeRaw"]))
+        final = exchanges[-1]
+        value, result_raw = self._linked_wait(final["app"] / "output", "send-complete.json")
+        validate_linked_tex_result(value, final["facts"], final["response"], final["acceptedRaw"],
+                                  final["nativeReceiptRaw"], self.pins, native=final["native"], prepared=prepared)
+        atomic_write(final["fixture"] / "send-complete.json", result_raw)
+        atomic_write(final["local"] / "send-complete.json", result_raw)
+        complete, complete_raw = self._android_wait("complete.json")
+        validate_linked_global_complete(complete, self.pins, self.profile, [e["completeRaw"] for e in exchanges])
+        atomic_write(self.output / "vault-global-complete.json", complete_raw)
+        # A successful app result cannot replace the fixture's actual signature,
+        # submitted-payload/dependency and paid-member validation.
+        loopback, loopback_raw = self._linked_wait(self.fixture_root, "loopback-complete.json")
+        validate_linked_loopback(loopback, self.pins, self.profile, value["result"]["txid"])
+        final_tx = stable_read(self.fixture_root / "captured-final.tx", MAX_CBOR, minimum_mtime_ns=self.started_ns)
+        if sha256_bytes(final_tx) != loopback["rawSha256"]:
+            raise ContractError("linked actual paid child bytes changed after fixture validation")
+        atomic_write(self.output / "loopback-complete.json", loopback_raw)
+        atomic_write(self.output / "captured-final.tx", final_tx)
+        capture_names = ["captured-parent.tx", "captured-original-child.tx"]
+        if self.profile == "linked-tex-recovery": capture_names.append("captured-replacement-child.tx")
+        captures = []
+        for name in capture_names:
+            raw = stable_read(self.fixture_root / name, MAX_CBOR, minimum_mtime_ns=self.started_ns)
+            atomic_write(self.output / name, raw)
+            captures.append({"file": name, "bytes": len(raw), "sha256": sha256_bytes(raw),
+                "disposition": "refused" if name == "captured-original-child.tx" and pending else "accepted"})
+        if final_tx != stable_read(self.fixture_root / capture_names[-1], MAX_CBOR):
+            raise ContractError("paid payload differs from the fixture's checked child")
+        fixture_exit, fixture_exit_raw = self._linked_wait(self.fixture_root.parent, "fixture-exit.json")
+        require_closed(fixture_exit, self.pins.companion_header("vizor.canonical-linked-fixture-exit.v1"),
+                       {"case", "pid", "exitCode", "executableSha256"}, "actual linked fixture exit")
+        fixture_process, _ = stable_json(self.fixture_root.parent / "fixture-process.json")
+        require_exact_int(fixture_exit["exitCode"], 0, "linked native fixture exit")
+        require_int(fixture_exit["pid"], 2, (1 << 31)-1, "linked native fixture PID")
+        if (fixture_exit["case"] != self.profile or fixture_process.get("pid") != fixture_exit["pid"]
+                or fixture_process.get("source") != self.pins.companion_commit
+                or fixture_process.get("executableSha256") != fixture_exit["executableSha256"]):
+            raise ContractError("linked fixture did not exit from its actual source/executable")
+        require_sha(fixture_exit["executableSha256"], "actual linked fixture executable")
+        atomic_write(self.output / "fixture-exit.json", fixture_exit_raw)
+        process_outputs = self.runner.finish()
+        validate_linked_android_instrumentation(process_outputs["vault-instrumentation"], self.pins,
+            self.profile, sha256_bytes(pairing), exchanges, complete_raw)
+        if pending is not None:
+            self._linked_prepared_absence(prepared_context["app"])
+            if stable_read(prepared_context["app"] / "output/native-recovery-request-r0.cbor", MAX_CBOR) != prepared_context["request"]:
+                raise ContractError("Prepared bytes changed after resumed signing")
+        self.report.update(status="passed", ownerRequestId=final["native"]["owner"],
+            accountUuid=final["native"]["accountUuid"], txid=value["result"]["txid"],
+            signedPhases=list(linked_signed_phases(self.profile)), loopbackAttempts=captures,
+            externalFixtureBroadcastVerification="actual-source-bound-loopback-receipt-consumed",
+            producerProofVerification="actual-native-accept-and-checkpoint-or-recovery-completion-observed",
+            lifecycle={"companionLeftResidentAfterTerminalReceipt": True, "vaultInstrumentationFinished": True,
+                       "vaultInstrumentationCode": -1, "vaultRetainedOwnerPhase": "IDLE"})
+        self.report["receipts"] = {
+            "pairingReadySha256": sha256_bytes(pairing_ready_raw), "accountPixelSha256": sha256_bytes(account_pixels_raw),
+            "phases": [{"phase": e["phase"], **e["receipts"]} for e in exchanges],
+            "vaultGlobalCompleteSha256": sha256_bytes(complete_raw), "sendCompleteSha256": sha256_bytes(result_raw),
+            "loopbackCompleteSha256": sha256_bytes(loopback_raw), "fixtureExitSha256": sha256_bytes(fixture_exit_raw)}
+
+    @staticmethod
+    def _linked_prepared_absence(app: Path) -> None:
+        forbidden = ("request-export.json", "native-accepted-r0.json", "native-checkpoint.json",
+                     "native-recovery-accepted-r0.json", "native-recovery-complete.json", "transport-ready.json",
+                     "response-ready.json", "send-complete.json")
+        if any(os.path.lexists(app / "output" / name) for name in forbidden) or any(
+            os.path.lexists(app / "input" / name) for name in ("request-confirmed.json", "request-reassembled.cbor",
+                "response-input.json", "response.cbor", "android-response-consumed.json", "response-consumed-staged.json")):
+            raise ContractError("request-only Prepared phase acquired a signing or delivery artifact")
+
+    def _linked_wait(self, root: Path, name: str, *, android=None) -> tuple[dict, bytes]:
+        if android is not None:
+            predicate = lambda: android.json(name, missing_ok=True)
+        else:
+            path = root / name
+            predicate = lambda: stable_json(path, minimum_mtime_ns=self.started_ns) if path.exists() else None
+        return wait_for(predicate, f"linked {root.name}/{name}", 300,
+                        lambda: self.runner.require_alive("vault-instrumentation"))
+
+    def _linked_inputs(self, phase: str, original: dict | None = None) -> dict:
+        app = linked_phase_root(self.companion, phase)
+        fixture = linked_phase_root(self.fixture_root, phase)
+        out = app / "output"
+        saved = phase != "original-send"
+        request_name = "native-recovery-request-r0.cbor" if saved else "native-request-r0.cbor"
+        export_name = "native-recovery-export-r0.json" if saved else "native-export-r0.json"
+        exported, exported_raw = self._linked_wait(out, export_name)
+        # The existing outer caller/helper owns cold-phase directory creation.
+        # Creating it while waiting would race snapshot_linked_phase's mkdir.
+        if fixture.is_symlink() or not fixture.is_dir():
+            raise ContractError("linked fixture phase was not staged by its owner")
+        if phase != "original-send" and (stable_read(fixture / "plan.json", MAX_JSON) !=
+                stable_read(self.fixture_root / "plan.json", MAX_JSON) or
+                stable_read(app / "input/plan.json", MAX_JSON) != stable_read(fixture / "plan.json", MAX_JSON)):
+            raise ContractError("linked cold phase changed the actual unchanged plan")
+        request = stable_read(out / request_name, MAX_CBOR, minimum_mtime_ns=self.started_ns)
+        # Actual native bytes trigger independent fixture validation. Facts must
+        # not be awaited before this create-once handoff (a circular wait).
+        staged = {export_name: exported_raw, request_name: request}
+        transport = transport_raw = None
+        if phase != "recovery-prepared":
+            transport, transport_raw = self._linked_wait(out, "request-export.json")
+            staged["request-export.json"] = transport_raw
+        if phase == "original-send":
+            _, producer_raw = self._linked_wait(out, "producer-plan-evidence.json")
+            staged["producer-plan-evidence.json"] = producer_raw
+        for name, raw in staged.items():
+            atomic_write(fixture / name, raw)
+        value, facts_raw = self._linked_wait(fixture, "linked-tex-facts.json")
+        facts = validate_linked_tex_facts(value, facts_raw, request, self.pins,
+                                          self.profile, phase, original=original)
+        native = validate_linked_tex_export(exported, request, exported_raw, facts, self.pins)
+        if facts["accountUuid"] != self.linked_account:
+            raise ContractError("linked request is not the actual Connect account")
+        expected = str((out / request_name).absolute())
+        if exported["requestArtifactPath"] != expected:
+            raise ContractError("linked native request escaped the exact phase")
+        local = self.output / phase
+        local.mkdir(mode=0o700)
+        for name, raw in {**staged, "linked-tex-facts.json": facts_raw}.items():
+            atomic_write(local / name, raw)
+        return {"phase": phase, "app": app, "fixture": fixture, "local": local,
+                "facts": facts, "factsRaw": facts_raw, "native": native,
+                "request": request, "exportRaw": exported_raw, "expectedPath": expected,
+                "transport": transport, "transportRaw": transport_raw}
+
+    def _exchange_linked_phase(
+        self, context: dict, pairing: bytes, index: int, previous_complete_raw: bytes | None,
+    ) -> dict:
+        phase, facts, native = context["phase"], context["facts"], context["native"]
+        app, fixture, local = context["app"], context["fixture"], context["local"]
+        request = context["request"]
+        export, export_raw = context["transport"], context["transportRaw"]
+        frames = validate_request_export(export, request, export_raw, native,
+                                         sha256_bytes(pairing), self.pins)
+        if (export["companionRequestArtifactPath"] != context["expectedPath"]
+                or len(frames) != facts["requestPrimaryParts"]):
+            raise ContractError("linked displayed request changed artifact or primary count")
+        pixel = PixelVerifier(self.runner, self.args.pixel_decoder, local, self.pins)
+        pixel_frames, request_pixels_raw = pixel.capture_cycle(
+            "request", self._capture_ios, frames, timeout=request_pixel_budget(len(frames)))
+        reconstructed, request_transport_raw = transport_decode(
+            self.runner, self.args.transport_decoder, local, "request", pixel_frames, request)
+        confirmed = {**self.pins.companion_header("vizor.canonical-request-confirmed.v1"),
+            "ownerRequestId": native["owner"], "roundIndex": 0, "requestSha256": native["requestSha"],
+            "requestBytes": len(request), "nativeExportReceiptSha256": native["receiptSha"],
+            "requestExportSha256": sha256_bytes(export_raw),
+            "requestTransportReceiptSha256": sha256_bytes(request_transport_raw)}
+        atomic_write(app / "input/request-reassembled.cbor", reconstructed)
+        confirmed_raw = atomic_json(app / "input/request-confirmed.json", confirmed)
+        atomic_write(fixture / "request-reassembled.cbor", reconstructed)
+        atomic_write(fixture / "request-confirmed.json", confirmed_raw)
+        android = self.android.linked_phase(phase)
+        android.write_json("linked-phase-open.json", {
+            **self.pins.vault_header("seal.canonical-paired-android-linked-phase.v1", include_run=True),
+            "case": self.profile, "phase": phase, "phaseIndex": index,
+            "priorPhaseCompleteSha256": sha256_bytes(previous_complete_raw) if previous_complete_raw else None,
+            "pairingSha256": sha256_bytes(pairing), "ownerRequestId": native["owner"],
+            "requestSha256": native["requestSha"], "nativeExportReceiptSha256": native["receiptSha"]})
+        android.write("request.cbor", request)
+        android.write_json("request.json", {
+            **self.pins.vault_header("seal.canonical-paired-android-request.v1", include_run=True),
+            "source": "companion-native-signing-round", "ownerRequestId": native["owner"],
+            "roundIndex": 0, "nativeExportReceiptSha256": native["receiptSha"],
+            "companionRequestArtifactPath": context["expectedPath"], "pairingSha256": sha256_bytes(pairing),
+            "requestSha256": native["requestSha"], "requestBytes": len(request),
+            "requestFrameCount": len(frames), "fragmentDataBytes": 200,
+            "requestTransportReceiptSha256": sha256_bytes(request_transport_raw), "frames": frames})
+        ready, ready_raw = self._linked_wait(app, "response-ready.json", android=android)
+        response_frames = validate_response_ready(ready, native, frames, self.pins)
+        crops = validate_android_pixel_evidence(ready["pixelEvidence"], response_frames)
+        displayed, response_pixels_raw = pixel.verify_android_crops(android, crops, response_frames)
+        receipts = persist_response_receipts(local, ready_raw, response_pixels_raw)
+        response, response_transport_raw = transport_decode(
+            self.runner, self.args.transport_decoder, local, "response", displayed)
+        atomic_write(app / "input/response.cbor", response)
+        response_input_raw = atomic_json(app / "input/response-input.json", {
+            **self.pins.companion_header("vizor.canonical-response-input.v1"),
+            "ownerRequestId": native["owner"], "roundIndex": 0, "requestSha256": native["requestSha"],
+            "nativeExportReceiptSha256": native["receiptSha"], "responseSha256": sha256_bytes(response),
+            "responseBytes": len(response), "responseFrameCount": len(response_frames), "frames": response_frames,
+            "source": "vault-app-pixel-frames", "captureReceiptSha256": receipts["captureReceiptSha256"],
+            "responseTransportReceiptSha256": sha256_bytes(response_transport_raw)})
+        atomic_write(fixture / "response-input.json", response_input_raw)
+        saved = phase == "recovery-resumed"
+        accepted_name = "native-recovery-accepted-r0.json" if saved else "native-accepted-r0.json"
+        native_name = "native-recovery-complete.json" if saved else "native-checkpoint.json"
+        accepted, accepted_raw = self._linked_wait(app / "output", accepted_name)
+        completed, completed_raw = self._linked_wait(app / "output", native_name)
+        transport, transport_raw = self._linked_wait(app / "output", "transport-ready.json")
+        if saved:
+            validate_linked_tex_recovery_complete(accepted, completed, transport, accepted_raw,
+                                                  completed_raw, facts, native, response, self.pins)
+        else:
+            validate_native_completion(accepted, completed, transport, native, response,
+                                        accepted_raw, completed_raw, self.pins)
+        # These are observations of actual native verification. The fixture
+        # independently verifies the compact response and actual submitted effects.
+        for name, raw in ((accepted_name, accepted_raw), (native_name, completed_raw),
+                          ("transport-ready.json", transport_raw), ("response.cbor", response)):
+            atomic_write(fixture / name, raw)
+            if name != "response.cbor": atomic_write(local / name, raw)
+        consumed = {
+            **self.pins.vault_header("seal.canonical-paired-android-recovery-response-consumed.v1" if saved
+                                     else "seal.canonical-paired-android-response-consumed.v1", include_run=True),
+            "ownerRequestId": native["owner"], "roundIndex": 0, "requestSha256": native["requestSha"],
+            "responseFramesSha256": frame_cycle_sha(response_frames), "responseFrameCount": len(response_frames),
+            "responseSha256": sha256_bytes(response), "responseBytes": len(response),
+            "responseTransportReceiptSha256": sha256_bytes(response_transport_raw),
+            "companionNativeAccepted": True, "nativeReceiptSha256": sha256_bytes(completed_raw)}
+        if saved:
+            consumed.update(case=self.profile, phase=phase, nativeExportReceiptSha256=native["receiptSha"],
+                            nativeAcceptedReceiptSha256=sha256_bytes(accepted_raw),
+                            transportReadyReceiptSha256=sha256_bytes(transport_raw))
+        else:
+            consumed.update(preparedOperationId=native["owner"], checkpointOperationId=native["owner"])
+        consumed_raw = android.write_json("response-consumed.json", consumed)
+        atomic_write(app / "input/android-response-consumed.json", consumed_raw)
+        staged = {**self.pins.companion_header("vizor.canonical-recovery-response-consumed-staged.v1" if saved
+                                              else "vizor.canonical-response-consumed-staged.v1"),
+                  "ownerRequestId": native["owner"], "roundIndex": 0, "requestSha256": native["requestSha"],
+                  "responseSha256": sha256_bytes(response), "nativeReceiptSha256": sha256_bytes(completed_raw),
+                  "consumedReceiptSha256": sha256_bytes(consumed_raw)}
+        if saved: staged.update(case=self.profile, phase=phase)
+        staged_raw = atomic_json(app / "input/response-consumed-staged.json", staged)
+        complete, complete_raw = self._linked_wait(app, "linked-phase-complete.json", android=android)
+        validate_linked_phase_complete(complete, self.pins, self.profile, phase, index,
+                                       native, sha256_bytes(response))
+        for name, raw in (("linked-phase-complete.json", complete_raw),
+                          ("android-response-consumed.json", consumed_raw),
+                          ("response-consumed-staged.json", staged_raw)):
+            atomic_write(local / name, raw)
+            atomic_write(fixture / name, raw)
+        return {**context, "requestFrames": frames, "responseFrames": response_frames,
+                "response": response, "responseSha": sha256_bytes(response),
+                "acceptedRaw": accepted_raw, "nativeReceiptRaw": completed_raw,
+                "completeRaw": complete_raw, "receipts": {
+                    "factsSha256": sha256_bytes(context["factsRaw"]),
+                    "nativeExportSha256": native["receiptSha"], "requestExportSha256": sha256_bytes(export_raw),
+                    "requestPixelSha256": sha256_bytes(request_pixels_raw),
+                    "responsePixelSha256": sha256_bytes(response_pixels_raw),
+                    "nativeAcceptedSha256": sha256_bytes(accepted_raw),
+                    "nativeReceiptSha256": sha256_bytes(completed_raw),
+                    "transportReadySha256": sha256_bytes(transport_raw),
+                    "vaultPhaseCompleteSha256": sha256_bytes(complete_raw)}}
 
     def _fixture_wait(self, name: str) -> tuple[dict, bytes]:
         return wait_for(
@@ -2724,7 +3548,7 @@ def parser() -> argparse.ArgumentParser:
     value.add_argument("--namespace", required=True)
     value.add_argument("--run-id", required=True)
     value.add_argument("--network", required=True, choices=("mainnet", "testnet"))
-    value.add_argument("--profile", choices=("ordinary", "voting-single", "voting-multi"), default="ordinary")
+    value.add_argument("--profile", choices=("ordinary", "voting-single", "voting-multi", *LINKED_TEX_CASES), default="ordinary")
     value.add_argument("--fixture-root", type=Path)
     value.add_argument("--voting-verifier", type=Path)
     value.add_argument("--vault-commit", required=True)

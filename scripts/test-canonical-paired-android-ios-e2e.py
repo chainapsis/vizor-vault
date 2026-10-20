@@ -1179,6 +1179,661 @@ class VotingBurstContractTest(unittest.TestCase):
             os.close(descriptor)
 
 
+class LinkedTexContractTest(unittest.TestCase):
+    """Closed receipt/type controls, not cryptographic or producer evidence."""
+    def setUp(self):
+        self.pins = MODULE.SourcePins("1" * 32, "2" * 64, "testnet", "3" * 40,
+                                      "4" * 40, "5" * 40, "6" * 40)
+        self.case = "linked-tex-recovery"
+        self.request = b"public native original request"
+        self.replacement = b"public native replacement request"
+        self.parent, self.child, self.fresh_child = (n * 64 for n in ("a", "b", "c"))
+        self.value = {
+            **self.pins.companion_header("vizor.canonical-linked-tex-facts.v1"),
+            "case": self.case, "phase": "original-send", "accountUuid": "account",
+            "ownerRequestId": "operation", "requestSha256": MODULE.sha256_bytes(self.request),
+            "requestBytes": len(self.request), "requestPrimaryParts": 2,
+            "members": [self.member(0, self.parent, 0, 1), self.member(1, self.child, 1, 1)],
+            "dependency": {"parentTransactionId": self.parent, "parentOutputIndex": 0,
+                           "childTransactionId": self.child, "childInputIndex": 0},
+            "recovery": None,
+        }
+        self.original = self.facts(self.value)
+
+    @staticmethod
+    def member(ordinal, txid, inputs, outputs):
+        return {"ordinal": ordinal, "messageId": f"message-{ordinal}", "transactionId": txid,
+                "pcztSha256": str(ordinal + 1) * 64, "pcztBytes": 512, "requiredSignatures": 1,
+                "actions": {"orchard": 0, "ironwood": 1 if not inputs else 0, "sapling": 0,
+                            "transparentInputs": inputs, "transparentOutputs": outputs}}
+
+    def facts(self, value, request=None, *, original=None, pins=None, case=None, phase=None):
+        return MODULE.validate_linked_tex_facts(
+            value, MODULE.canonical_json(value), self.request if request is None else request,
+            self.pins if pins is None else pins, self.case if case is None else case,
+            value["phase"] if phase is None else phase, original=original,
+        )
+
+    def recovery(self, phase="recovery-prepared"):
+        return {**self.value, "phase": phase,
+                "requestSha256": MODULE.sha256_bytes(self.replacement),
+                "requestBytes": len(self.replacement),
+                "members": [self.member(0, self.fresh_child, 1, 1)],
+                "dependency": {**self.value["dependency"], "childTransactionId": self.fresh_child},
+                "recovery": {"originalOwnerRequestId": "operation",
+                             "originalPendingReceiptSha256": "d" * 64,
+                             "originalChildTransactionId": self.child,
+                             "preparedRequestSha256": MODULE.sha256_bytes(self.replacement),
+                             "preparedExpiryHeight": 123}}
+
+    def export(self, facts):
+        recovery = facts["phase"] != "original-send"
+        value = {
+            **self.pins.companion_header("vizor.canonical-recovery-native-export.v1" if recovery
+                                         else "vizor.canonical-native-export.v1"),
+            "ownerRequestId": "operation", "roundIndex": 0, "requestSha256": facts["requestSha"],
+            "source": "saved-signing-round" if recovery else "companion-native-signing-round",
+            "accountUuid": "account", "nativeNetwork": "test",
+            "messageIds": [m[1] for m in facts["members"]],
+            "expectedSignatureCounts": [m[3] for m in facts["members"]],
+            "transactionIds": [m[2] for m in facts["members"]],
+            "expiryHeight": 123, "requestArtifactPath": "/owned/native-request.cbor",
+            "requestBytes": facts["requestBytes"],
+        }
+        value.update({"case": self.case, "phase": facts["phase"]} if recovery else {"proposalId": 7})
+        return value
+
+    def validate_export(self, value, facts, request):
+        return MODULE.validate_linked_tex_export(value, request, MODULE.canonical_json(value),
+                                                  facts, self.pins)
+
+    def test_two_original_members_and_one_saved_member_bind_actual_bytes_and_link(self):
+        self.assertEqual(self.original["members"][1][2], self.child)
+        for phase in ("recovery-prepared", "recovery-resumed"):
+            facts = self.facts(self.recovery(phase), self.replacement, original=self.original)
+            self.assertEqual(facts["members"][0][2], self.fresh_child)
+            self.assertEqual(facts["dependency"]["parentTransactionId"], self.parent)
+            native = self.validate_export(self.export(facts), facts, self.replacement)
+            self.assertEqual(native["expiryHeight"], 123)
+        self.assertEqual(self.validate_export(self.export(self.original), self.original,
+                                             self.request)["owner"], "operation")
+
+    def test_cases_phases_and_network_are_closed(self):
+        for case, phase, pins in (
+            ("ordinary", "original-send", self.pins),
+            (self.case, "recovery", self.pins),
+            ("linked-tex", "recovery-resumed", self.pins),
+            (self.case, "original-send", replace(self.pins, network="mainnet")),
+        ):
+            with self.subTest(case=case, phase=phase), self.assertRaises(MODULE.ContractError):
+                self.facts(self.value, case=case, phase=phase, pins=pins)
+        normal = {**self.value, "case": "linked-tex"}
+        self.assertEqual(self.facts(normal, case="linked-tex")["case"], "linked-tex")
+
+    def test_facts_reject_missing_extra_foreign_source_context_and_request(self):
+        for key, replacement in (("ownerRequestId", ""), ("accountUuid", ""),
+                                 ("requestSha256", "e" * 64), ("requestBytes", True),
+                                 ("requestPrimaryParts", False), ("requestPrimaryParts", 129),
+                                 ("namespace", "8" * 32), ("phase", "recovery-resumed"),
+                                 ("case", "linked-tex"), ("success", True)):
+            value = {**self.value, key: replacement}
+            with self.subTest(key=key), self.assertRaises(MODULE.ContractError):
+                self.facts(value, phase="original-send")
+        for key in self.value:
+            value = dict(self.value); del value[key]
+            with self.subTest(missing=key), self.assertRaises(MODULE.ContractError):
+                self.facts(value, phase="original-send")
+        for request in (b"", b"foreign", bytearray(self.request), b"x" * (MODULE.MAX_CBOR+1)):
+            with self.subTest(request=type(request)), self.assertRaises(MODULE.ContractError):
+                self.facts(self.value, request)
+
+    def test_member_count_order_uniqueness_types_and_action_floor_are_preserved(self):
+        changes = [[], self.value["members"][:1], list(reversed(self.value["members"])),
+                   [self.value["members"][0]]*2]
+        for key, replacement in (("ordinal", True), ("requiredSignatures", True),
+                                 ("pcztBytes", 0), ("pcztSha256", "not-a-hash"),
+                                 ("transactionId", "not-a-txid"), ("messageId", "")):
+            members = copy.deepcopy(self.value["members"])
+            members[0][key] = replacement; changes.append(members)
+        for key, replacement in (("sapling", 1), ("ironwood", -1),
+                                 ("transparentOutputs", False), ("extra", 0)):
+            members = copy.deepcopy(self.value["members"])
+            members[0]["actions"][key] = replacement; changes.append(members)
+        for members in changes:
+            with self.subTest(members=members), self.assertRaises(MODULE.ContractError):
+                self.facts({**self.value, "members": members})
+
+    def test_dependency_cannot_be_reversed_external_or_outside_member_inputs(self):
+        for key, replacement in (("parentTransactionId", self.child),
+                                 ("childTransactionId", self.parent),
+                                 ("childTransactionId", "f"*64),
+                                 ("parentOutputIndex", 1), ("childInputIndex", 1),
+                                 ("childInputIndex", False), ("extra", 0)):
+            dependency = {**self.value["dependency"], key: replacement}
+            with self.subTest(key=key), self.assertRaises(MODULE.ContractError):
+                self.facts({**self.value, "dependency": dependency})
+
+    def test_saved_facts_require_the_same_source_operation_parent_and_original_child(self):
+        value = self.recovery()
+        for original in (None, {**self.original, "owner": "foreign"},
+                         {**self.original, "accountUuid": "foreign"},
+                         {**self.original, "pins": replace(self.pins, run_id="e"*64)}):
+            with self.subTest(original=original), self.assertRaises(MODULE.ContractError):
+                self.facts(value, self.replacement, original=original)
+        for key, replacement in (("originalOwnerRequestId", "foreign"),
+                                 ("originalPendingReceiptSha256", "bad"),
+                                 ("originalChildTransactionId", self.parent),
+                                 ("preparedRequestSha256", "f"*64),
+                                 ("preparedExpiryHeight", True), ("extra", "x")):
+            recovery = {**value["recovery"], key: replacement}
+            with self.subTest(key=key), self.assertRaises(MODULE.ContractError):
+                self.facts({**value, "recovery": recovery}, self.replacement, original=self.original)
+
+    def test_recovery_cannot_relabel_the_expired_original_child_as_replacement(self):
+        for phase in ("recovery-prepared", "recovery-resumed"):
+            value = self.recovery(phase)
+            value["members"][0]["transactionId"] = self.child
+            value["dependency"]["childTransactionId"] = self.child
+            with self.subTest(phase=phase), self.assertRaises(MODULE.ContractError):
+                self.facts(value, self.replacement, original=self.original)
+
+    def operation(self, *, final=False):
+        return {"operationId": "operation", "accountUuid": "account", "state": "result" if final else "signed_pending_broadcast",
+                "status": "broadcasted" if final else None, "txid": self.child if final else None,
+                "message": None, "expiryHeight": 123, "createdAtMs": 1, "updatedAtMs": 2,
+                "requiresAck": final}
+
+    def pending(self):
+        return {**self.pins.companion_header("vizor.canonical-linked-pending.v1"),
+                "case": self.case, "phase": "original-send", "accountUuid": "account",
+                "ownerRequestId": "operation", "requestSha256": self.original["requestSha"],
+                "responseSha256": MODULE.sha256_bytes(b"response"),
+                "nativeAcceptedReceiptSha256": MODULE.sha256_bytes(b"accepted"),
+                "nativeCheckpointReceiptSha256": MODULE.sha256_bytes(b"checkpoint"),
+                "savedOperation": self.operation(), "completionEvents": ["submit", "reconcile"],
+                "custodyRetained": True, "sentShown": False, "adoptionCount": 0, "ackCount": 0}
+
+    def check_pending(self, value):
+        return MODULE.validate_linked_tex_pending(value, MODULE.canonical_json(value), self.original,
+                                                 b"response", b"accepted", b"checkpoint", self.pins,
+                                                 native=self.validate_export(self.export(self.original),self.original,self.request))
+
+    def test_pending_requires_unpaid_custody_and_zero_adoption_or_ack(self):
+        self.assertEqual(self.check_pending(self.pending())["owner"], "operation")
+        for key, replacement in (("ackCount", True), ("ackCount", 1), ("adoptionCount", 1),
+                                 ("sentShown", True), ("custodyRetained", False),
+                                 ("completionEvents", ["submit", "ack"]),
+                                 ("nativeAcceptedReceiptSha256", "e"*64),
+                                 ("nativeCheckpointReceiptSha256", "f"*64)):
+            with self.subTest(key=key), self.assertRaises(MODULE.ContractError):
+                self.check_pending({**self.pending(), key: replacement})
+        for key, replacement in (("requiresAck", True), ("requiresAck", 0),
+                                 ("txid", self.parent), ("status", "broadcasted"),
+                                 ("expiryHeight", True), ("expiryHeight", 999), ("createdAtMs", float('nan')),
+                                 ("accountUuid", "foreign"), ("operationId", "foreign")):
+            with self.subTest(key=key), self.assertRaises(MODULE.ContractError):
+                self.check_pending({**self.pending(), "savedOperation": {**self.operation(), key: replacement}})
+
+    def prepared_context(self):
+        pending = self.check_pending(self.pending())
+        recovery_value = self.recovery()
+        recovery_value["recovery"]["originalPendingReceiptSha256"] = pending["receiptSha"]
+        facts = self.facts(recovery_value, self.replacement, original=self.original)
+        native = self.validate_export(self.export(facts), facts, self.replacement)
+        value = {**self.pins.companion_header("vizor.canonical-linked-prepared.v1"),
+                 "case": self.case, "phase": "recovery-prepared", "accountUuid": "account",
+                 "ownerRequestId": "operation", "nativeExportReceiptSha256": native["receiptSha"],
+                 "requestSha256": facts["requestSha"], "requestBytes": len(self.replacement),
+                 "expiryHeight": 123, "nativeCloseState": "closed", "returnedHome": True,
+                 "savedOperation": self.operation(), "acceptCount": 0, "broadcastCount": 0,
+                 "adoptionCount": 0, "ackCount": 0}
+        return pending, facts, native, value
+
+    def test_prepared_is_request_only_and_bound_to_pending_and_native_export(self):
+        pending, facts, native, value = self.prepared_context()
+        def check(v):
+            return MODULE.validate_linked_tex_prepared(v, MODULE.canonical_json(v), facts,
+                                                       native, pending, self.pins)
+        self.assertEqual(check(value)["expiryHeight"], 123)
+        for key, replacement in (("acceptCount", 1), ("broadcastCount", 1), ("ackCount", True),
+                                 ("adoptionCount", 1), ("expiryHeight", 124),
+                                 ("nativeCloseState", "busy"), ("returnedHome", False),
+                                 ("nativeExportReceiptSha256", "e"*64), ("phase", "recovery-resumed")):
+            with self.subTest(key=key), self.assertRaises(MODULE.ContractError):
+                check({**value, key: replacement})
+
+    def test_prepared_preserves_native_saved_expiry_and_operation_timestamps(self):
+        pending, facts, native, value = self.prepared_context()
+        for key, replacement in (("expiryHeight", 999), ("createdAtMs", 2), ("updatedAtMs", 1)):
+            changed = {**value, "savedOperation": {**value["savedOperation"], key: replacement}}
+            with self.subTest(key=key), self.assertRaises(MODULE.ContractError):
+                MODULE.validate_linked_tex_prepared(changed, MODULE.canonical_json(changed),
+                                                   facts, native, pending, self.pins)
+
+    def test_resumed_requires_exact_persisted_prepared_bytes_context_members_and_expiry(self):
+        pending, prepared_facts, prepared_native, value = self.prepared_context()
+        prepared = MODULE.validate_linked_tex_prepared(value, MODULE.canonical_json(value),
+                                                       prepared_facts, prepared_native, pending, self.pins)
+        resumed_value = self.recovery("recovery-resumed")
+        resumed_value["recovery"]["originalPendingReceiptSha256"] = pending["receiptSha"]
+        facts = self.facts(resumed_value, self.replacement, original=self.original)
+        native = self.validate_export(self.export(facts), facts, self.replacement)
+        def check(facts=facts, native=native, request=self.replacement, saved=prepared):
+            MODULE.validate_linked_tex_resume(facts, native, request, prepared_facts,
+                                              prepared_native, self.replacement, saved, pending)
+        check()
+        for key, replacement in (("owner", "foreign"), ("accountUuid", "foreign"),
+                                 ("phase", "recovery-prepared"),
+                                 ("pins", replace(self.pins, run_id="e"*64)),
+                                 ("members", tuple(reversed(self.original["members"])))):
+            with self.subTest(key=key), self.assertRaises(MODULE.ContractError):
+                check(facts={**facts, key: replacement})
+        with self.assertRaises(MODULE.ContractError): check(request=b"different")
+        with self.assertRaises(MODULE.ContractError): check(native={**native, "expiryHeight": 124})
+        with self.assertRaises(MODULE.ContractError): check(saved={**prepared, "expiryHeight": 124})
+
+    def test_recovery_accept_complete_camera_and_transport_use_distinct_raw_hashes(self):
+        facts = self.facts(self.recovery("recovery-resumed"), self.replacement, original=self.original)
+        native = self.validate_export(self.export(facts), facts, self.replacement)
+        common = {"case": self.case, "phase": "recovery-resumed", "ownerRequestId": "operation",
+                  "roundIndex": 0, "requestSha256": facts["requestSha"],
+                  "responseSha256": MODULE.sha256_bytes(b"response")}
+        accepted = {**self.pins.companion_header("vizor.canonical-recovery-native-accepted.v1"),
+                    **common, "nativeExportReceiptSha256": native["receiptSha"],
+                    "responseBytes": len(b"response"), "companionNativeAccepted": True}
+        accepted_raw = MODULE.canonical_json(accepted)
+        camera = {"source": "test-owned-current-shared-feed", "startCalls": 1,
+                  "stopCalls": 1, "disposeCalls": 1, "deliveredFrames": 2, "running": False}
+        completed = {**self.pins.companion_header("vizor.canonical-recovery-native-complete.v1"),
+                     **common, "accountUuid": "account", "nativeExportReceiptSha256": native["receiptSha"],
+                     "nativeAcceptedReceiptSha256": MODULE.sha256_bytes(accepted_raw),
+                     "nativeCloseState": "closed", "camera": camera}
+        completed_raw = MODULE.canonical_json(completed)
+        transport = {**self.pins.companion_header("vizor.canonical-recovery-transport-ready.v1"),
+                     **common, "nativeReceiptSha256": MODULE.sha256_bytes(completed_raw),
+                     "companionNativeAccepted": True, "camera": camera}
+        def check(a=accepted, c=completed, t=transport):
+            MODULE.validate_linked_tex_recovery_complete(a, c, t, accepted_raw, completed_raw,
+                                                          facts, native, b"response", self.pins)
+        check()
+        for name, record in (("a", accepted), ("c", completed), ("t", transport)):
+            for key, replacement in (("ownerRequestId", "foreign"), ("phase", "recovery-prepared"),
+                                     ("roundIndex", False), ("requestSha256", "f"*64),
+                                     ("responseSha256", "e"*64), ("checkpointOperationId", "operation")):
+                with self.subTest(record=name, key=key), self.assertRaises(MODULE.ContractError):
+                    check(**{name: {**record, key: replacement}})
+        with self.assertRaises(MODULE.ContractError): check(c={**completed, "nativeCloseState": "busy"})
+        with self.assertRaises(MODULE.ContractError):
+            check(t={**transport, "nativeReceiptSha256": MODULE.sha256_bytes(accepted_raw)})
+        for key, replacement in (("startCalls", True), ("disposeCalls", 0),
+                                 ("stopCalls", 0), ("deliveredFrames", False), ("running", True)):
+            for name, record in (("c", completed), ("t", transport)):
+                with self.subTest(camera=key, record=name), self.assertRaises(MODULE.ContractError):
+                    check(**{name: {**record, "camera": {**camera, key: replacement}}})
+
+    def result(self, facts):
+        result = {**self.operation(final=True), "txid": facts["dependency"]["childTransactionId"]}
+        return {**self.pins.companion_header("vizor.canonical-linked-tex-complete.v1"),
+                "case": facts["case"], "phase": facts["phase"], "accountUuid": "account",
+                "ownerRequestId": "operation", "requestSha256": facts["requestSha"],
+                "responseSha256": MODULE.sha256_bytes(b"response"),
+                "nativeAcceptedReceiptSha256": MODULE.sha256_bytes(b"accepted"),
+                "nativeReceiptSha256": MODULE.sha256_bytes(b"native-complete"),
+                "result": result, "adoptedOperationId": "operation",
+                "completionEvents": ["submit", "adopt", "ack"], "ack": "acknowledged",
+                "outboxAbsentAfterAck": True, "nativeHistoryObserved": True, "doneClearedSendStack": True}
+
+    def check_result(self, value, facts):
+        return MODULE.validate_linked_tex_result(value, facts, b"response", b"accepted",
+                                                b"native-complete", self.pins, native={"expiryHeight":123})
+
+    def test_final_result_identifies_the_checked_child_not_parent_or_last_history(self):
+        facts = self.facts(self.recovery("recovery-resumed"), self.replacement, original=self.original)
+        value = self.result(facts)
+        self.check_result(value, facts)
+        for txid in (self.parent, self.child, "f"*64, None):
+            with self.subTest(txid=txid), self.assertRaises(MODULE.ContractError):
+                self.check_result({**value, "result": {**value["result"], "txid": txid}}, facts)
+        for key, replacement in (("requiresAck", False), ("status", None), ("operationId", "foreign"), ("expiryHeight", 999)):
+            with self.subTest(key=key), self.assertRaises(MODULE.ContractError):
+                self.check_result({**value, "result": {**value["result"], key: replacement}}, facts)
+
+    def test_adoption_precedes_one_ack_and_accept_or_consumed_is_not_delivery(self):
+        normal = {**self.value, "case": "linked-tex"}
+        facts = self.facts(normal, case="linked-tex")
+        value = self.result(facts)
+        self.check_result(value, facts)
+        for key, replacement in (("completionEvents", ["submit", "ack", "adopt"]),
+                                 ("completionEvents", ["submit", "adopt", "ack", "ack"]),
+                                 ("adoptedOperationId", "foreign"), ("ack", "absent"),
+                                 ("nativeReceiptSha256", "e"*64), ("nativeHistoryObserved", False),
+                                 ("outboxAbsentAfterAck", False), ("companionNativeAccepted", True)):
+            with self.subTest(key=key), self.assertRaises(MODULE.ContractError):
+                self.check_result({**value, key: replacement}, facts)
+        with self.assertRaises(MODULE.ContractError):
+            self.check_result(self.result(self.original), self.original)
+        prepared = self.facts(self.recovery(), self.replacement, original=self.original)
+        with self.assertRaises(MODULE.ContractError):
+            self.check_result(self.result(prepared), prepared)
+
+    def phase_complete(self, phase, index, native, response_sha):
+        return {**self.pins.vault_header("seal.canonical-paired-android-linked-phase-complete.v1", include_run=True),
+                "case": self.case, "phase": phase, "phaseIndex": index, "ownerRequestId": native["owner"],
+                "roundIndex": 0, "requestSha256": native["requestSha"],
+                "nativeExportReceiptSha256": native["receiptSha"], "responseSha256": response_sha,
+                "returnedHome": True, "retainedOwnerPhase": "IDLE", "retainedResponsePresent": True}
+
+    def test_phase_completion_requires_exact_order_owner_raw_export_and_home(self):
+        native = self.validate_export(self.export(self.original), self.original, self.request)
+        response_sha = MODULE.sha256_bytes(b"response")
+        value = self.phase_complete("original-send", 0, native, response_sha)
+        def check(v):
+            MODULE.validate_linked_phase_complete(v, self.pins, self.case, "original-send", 0, native, response_sha)
+        check(value)
+        for key, replacement in (("phase", "recovery-resumed"), ("phaseIndex", True),
+                                 ("phaseIndex", 1), ("ownerRequestId", "foreign"),
+                                 ("nativeExportReceiptSha256", "e"*64), ("responseSha256", "f"*64),
+                                 ("returnedHome", False), ("retainedOwnerPhase", "REVIEWING"),
+                                 ("retainedResponsePresent", False), ("extra", True)):
+            with self.subTest(key=key), self.assertRaises(MODULE.ContractError):
+                check({**value, key: replacement})
+
+    def test_global_completion_cannot_finish_after_original_or_duplicate_reorder_phase(self):
+        raws = [b"exact raw original complete", b"exact raw recovery complete"]
+        value = {**self.pins.vault_header("seal.canonical-paired-android-linked-complete.v1", include_run=True),
+                 "case": self.case, "signedPhases": ["original-send", "recovery-resumed"],
+                 "phaseCompleteReceiptSha256": [MODULE.sha256_bytes(r) for r in raws]}
+        MODULE.validate_linked_global_complete(value, self.pins, self.case, raws)
+        for key, replacement in (("signedPhases", ["original-send"]),
+                                 ("signedPhases", ["recovery-resumed", "original-send"]),
+                                 ("signedPhases", ["original-send", "original-send"]),
+                                 ("phaseCompleteReceiptSha256", [MODULE.sha256_bytes(raws[0])]*2),
+                                 ("phaseCompleteReceiptSha256", list(reversed(value["phaseCompleteReceiptSha256"]))),
+                                 ("case", "linked-tex"), ("extra", True)):
+            with self.subTest(key=key), self.assertRaises(MODULE.ContractError):
+                MODULE.validate_linked_global_complete({**value, key: replacement}, self.pins, self.case, raws)
+        with self.assertRaises(MODULE.ContractError):
+            MODULE.validate_linked_global_complete(value, self.pins, self.case, raws[:1])
+
+    def test_signed_phase_and_path_selection_has_no_prepared_android_exchange(self):
+        self.assertEqual(MODULE.linked_signed_phases("linked-tex"), ("original-send",))
+        self.assertEqual(MODULE.linked_signed_phases(self.case), ("original-send", "recovery-resumed"))
+        root = Path('/owned/namespace')
+        self.assertEqual(MODULE.linked_phase_root(root, 'original-send'), root)
+        self.assertEqual(MODULE.linked_phase_root(root, 'recovery-prepared'), root/'recovery-prepared')
+        for phase in ('../foreign', 'original', 'recovery', '/tmp/foreign'):
+            with self.subTest(phase=phase), self.assertRaises(MODULE.ContractError):
+                MODULE.linked_phase_root(root, phase)
+        android = MODULE.AndroidExchange(None, Path('/not-used/adb'), 'emulator-5600', self.pins.namespace)
+        with self.assertRaises(MODULE.ContractError): android.linked_phase('recovery-prepared')
+
+    def test_linked_selection_refuses_wrong_network_or_missing_fixture_before_output(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)/'must-not-exist'
+            args = SimpleNamespace(profile=self.case, namespace=self.pins.namespace, run_id=self.pins.run_id,
+                                   network='mainnet', vault_commit=self.pins.vault_commit,
+                                   vault_tree=self.pins.vault_tree, companion_commit=self.pins.companion_commit,
+                                   companion_tree=self.pins.companion_tree, fixture_root=None, output=output)
+            with self.assertRaises(MODULE.ContractError): MODULE.CanonicalRun(args)
+            args.network='testnet'
+            with self.assertRaises(MODULE.ContractError): MODULE.CanonicalRun(args)
+            args.profile='linked'
+            with self.assertRaises(MODULE.ContractError): MODULE.CanonicalRun(args)
+            self.assertFalse(output.exists())
+
+    def test_linked_launch_binds_marker_and_separate_case_without_changing_ordinary_enum(self):
+        class Runner:
+            def __init__(self): self.started=[]
+            def run(self, command, **kwargs): return SimpleNamespace(stdout=b'fixture: 1\n', stderr=b'')
+            def start(self, name, command): self.started.append(command)
+        class Android:
+            def __init__(self): self.markers=[]
+            def prepare_linked(self, case, pins): self.markers.append((case,pins))
+        with tempfile.TemporaryDirectory() as directory:
+            run=MODULE.CanonicalRun.__new__(MODULE.CanonicalRun)
+            run.profile=self.case; run.pins=self.pins; run.output=Path(directory)
+            run.runner=Runner(); run.android=Android()
+            run.args=SimpleNamespace(ios_simulator='AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE',
+                                     adb=Path('/not-used/adb'),android_serial='emulator-5600')
+            run.start_apps()
+            self.assertEqual(run.android.markers,[(self.case,self.pins)])
+            command=run.runner.started[0]
+            self.assertEqual(command[command.index('canonicalProfile')+1], 'ordinary')
+            self.assertEqual(command[command.index('canonicalLinkedCase')+1], self.case)
+
+    def test_aggregate_instrumentation_uses_one_real_success_and_all_phase_evidence(self):
+        base = CanonicalContractTest(); base.setUp()
+        raw, native, response, request_frames, response_frames = base.instrumentation_output()
+        evidence = json.loads(raw.splitlines()[0].split(b"=", 1)[1])
+        evidence.update(namespace=self.pins.namespace, network="testnet", runId=self.pins.run_id)
+        exchanges = [{"phase": phase, "native": native, "request": base.request,
+                      "requestFrames": request_frames, "responseFrames": response_frames,
+                      "responseSha": MODULE.sha256_bytes(response)}
+                     for phase in ("original-send", "recovery-resumed")]
+        value = {**self.pins.vault_header("seal.android-canonical-linked-tex-evidence.v1", include_run=True),
+                 "case": self.case, "signedPhases": [e["phase"] for e in exchanges],
+                 "phases": [{"phase": e["phase"], "evidence": copy.deepcopy(evidence)} for e in exchanges],
+                 "globalCompleteSha256": MODULE.sha256_bytes(b"global complete")}
+        def check(v=value, trailer=b"\nINSTRUMENTATION_CODE: -1\n"):
+            output = b"INSTRUMENTATION_RESULT: canonicalPairedLinkedEvidence="+MODULE.canonical_json(v)+trailer
+            return MODULE.validate_linked_android_instrumentation(output,self.pins,self.case,"77"*32,
+                                                                   exchanges,b"global complete")
+        check()
+        for key,replacement in (("signedPhases",["original-send"]),("phases",value["phases"][:1]),
+                                ("globalCompleteSha256","e"*64),("case","linked-tex")):
+            with self.subTest(key=key),self.assertRaises(MODULE.ContractError):check({**value,key:replacement})
+        changed=copy.deepcopy(value);changed["phases"][1]["evidence"]["protectedReadDelta"]=0
+        with self.assertRaises(MODULE.ContractError):check(changed)
+        for trailer in (b"\nINSTRUMENTATION_CODE: 0\n",b"\nINSTRUMENTATION_CODE: -1\nINSTRUMENTATION_CODE: -1\n"):
+            with self.assertRaises(MODULE.ContractError):check(trailer=trailer)
+
+    def test_loopback_receipt_is_required_for_both_submissions_and_actual_paid_child(self):
+        value = {**self.pins.fixture_header("vizor.current-paired-loopback-complete.v1",self.case),
+                 "txid":self.fresh_child,"rawSha256":"e"*64,"broadcasts":3,"requests":["SendTransaction"]}
+        MODULE.validate_linked_loopback(value,self.pins,self.case,self.fresh_child)
+        for key,replacement in (("txid",self.parent),("broadcasts",2),("broadcasts",True),
+                                ("rawSha256","bad"),("requests",[]),("profile","linked-tex"),("extra",True)):
+            with self.subTest(key=key),self.assertRaises(MODULE.ContractError):
+                MODULE.validate_linked_loopback({**value,key:replacement},self.pins,self.case,self.fresh_child)
+
+    def test_prepared_rejects_any_transport_signature_or_delivery_artifact(self):
+        with tempfile.TemporaryDirectory() as directory:
+            app=Path(directory);(app/'input').mkdir();(app/'output').mkdir()
+            MODULE.CanonicalRun._linked_prepared_absence(app)
+            for root,name in (("input","response.cbor"),("output","native-recovery-accepted-r0.json"),
+                              ("output","request-export.json"),("output","send-complete.json")):
+                path=app/root/name;path.write_bytes(b'public forbidden artifact')
+                with self.subTest(name=name),self.assertRaises(MODULE.ContractError):
+                    MODULE.CanonicalRun._linked_prepared_absence(app)
+                path.unlink()
+
+    def test_recovery_terminal_keeps_prepared_operation_creation_and_expiry(self):
+        pending,facts,native,value=self.prepared_context()
+        prepared=MODULE.validate_linked_tex_prepared(value,MODULE.canonical_json(value),facts,native,pending,self.pins)
+        recovered=self.recovery("recovery-resumed")
+        recovered["recovery"]["originalPendingReceiptSha256"]=pending["receiptSha"]
+        facts=self.facts(recovered,self.replacement,original=self.original)
+        value=self.result(facts)
+        MODULE.validate_linked_tex_result(value,facts,b"response",b"accepted",b"native-complete",self.pins,native={"expiryHeight":123},prepared=prepared)
+        for key,replacement in (("createdAtMs",2),("updatedAtMs",1),("expiryHeight",124)):
+            changed={**value,"result":{**value["result"],key:replacement}}
+            with self.subTest(key=key),self.assertRaises(MODULE.ContractError):
+                MODULE.validate_linked_tex_result(changed,facts,b"response",b"accepted",b"native-complete",self.pins,native={"expiryHeight":123},prepared=prepared)
+
+    def test_native_request_is_staged_before_independent_facts_are_waited(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);app=root/'app';fixture=root/'fixture';local=root/'host'
+            for path in (app/'input',app/'output',fixture,local):path.mkdir(parents=True,exist_ok=True)
+            run=MODULE.CanonicalRun.__new__(MODULE.CanonicalRun)
+            run.profile=self.case;run.pins=self.pins;run.companion=app;run.fixture_root=fixture
+            run.output=local;run.started_ns=0;run.linked_account='account'
+            native=self.export(self.original)
+            native['requestArtifactPath']=str(app/'output/native-request-r0.cbor')
+            (app/'output/native-request-r0.cbor').write_bytes(self.request)
+            def wait(path,name,**kwargs):
+                if name=='native-export-r0.json':return native,MODULE.canonical_json(native)
+                if name=='request-export.json':return {},b'actual transport'
+                if name=='producer-plan-evidence.json':return {},b'actual producer'
+                self.assertEqual(name,'linked-tex-facts.json')
+                self.assertEqual((fixture/'native-request-r0.cbor').read_bytes(),self.request)
+                self.assertEqual((fixture/'native-export-r0.json').read_bytes(),MODULE.canonical_json(native))
+                self.assertTrue((fixture/'request-export.json').is_file())
+                self.assertTrue((fixture/'producer-plan-evidence.json').is_file())
+                return self.value,MODULE.canonical_json(self.value)
+            run._linked_wait=wait
+            context=run._linked_inputs('original-send')
+            self.assertEqual(context['facts']['owner'],'operation')
+            self.assertEqual(context['request'],self.request)
+            with self.assertRaises(MODULE.ContractError):run._linked_inputs('original-send')
+
+    def test_runner_does_not_create_cold_fixture_directory_before_owner_snapshot(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);run=MODULE.CanonicalRun.__new__(MODULE.CanonicalRun)
+            run.companion=root/'app';run.fixture_root=root/'fixture'
+            run._linked_wait=mock.Mock(side_effect=MODULE.ContractError('waiting for actual cold export'))
+            with self.assertRaisesRegex(MODULE.ContractError,'actual cold export'):
+                run._linked_inputs('recovery-prepared',self.original)
+            self.assertFalse((run.fixture_root/'recovery-prepared').exists())
+
+    def test_exchange_uses_separate_recovery_receipt_and_current_pixel_budget(self):
+        for phase,index in (("original-send",0),("recovery-resumed",1)):
+            with self.subTest(phase=phase),tempfile.TemporaryDirectory() as directory:
+                root=Path(directory);app=root/'app';fixture=root/'fixture';local=root/'host'
+                for path in (app/'input',app/'output',fixture,local):path.mkdir(parents=True,exist_ok=True)
+                facts=self.original if index==0 else self.facts(self.recovery(phase),self.replacement,original=self.original)
+                request=self.request if index==0 else self.replacement
+                native=self.validate_export(self.export(facts),facts,request)
+                request_frames=[frame(n,128,chr(97+(n%26))*8) for n in range(1,129)]
+                response_frames=[frame(1,2),frame(2,2)]
+                class Android:
+                    def __init__(self):self.files={}
+                    def linked_phase(self,selected):self.phase=selected;return self
+                    def write(self,name,data):
+                        if name in self.files:raise AssertionError('overwrite')
+                        self.files[name]=data;return data
+                    def write_json(self,name,value):return self.write(name,MODULE.canonical_json(value))
+                android=Android();pixel=mock.Mock()
+                pixel.capture_cycle.return_value=(request_frames,b'actual request pixels')
+                pixel.verify_android_crops.return_value=(response_frames,b'actual response pixels')
+                run=MODULE.CanonicalRun.__new__(MODULE.CanonicalRun)
+                run.profile=self.case;run.pins=self.pins;run.android=android;run.runner=mock.Mock()
+                run.args=SimpleNamespace(pixel_decoder=Path('/never-run'),transport_decoder=Path('/never-run'))
+                run._capture_ios=mock.Mock(side_effect=AssertionError('runtime'))
+                def wait(path,name,**kwargs):
+                    if name=='response-ready.json':return {'pixelEvidence':{}},b'actual response ready'
+                    if name=='linked-phase-complete.json':
+                        self.assertIn('response-consumed.json',android.files)
+                        return self.phase_complete(phase,index,native,MODULE.sha256_bytes(b'response')),b'actual Home complete'
+                    return {},b'actual '+name.encode()
+                run._linked_wait=wait
+                context={'phase':phase,'facts':{**facts,'requestPrimaryParts':128},'factsRaw':b'facts',
+                         'native':native,'app':app,'fixture':fixture,'local':local,'request':request,
+                         'transport':{'companionRequestArtifactPath':'/owned/native-request.cbor'},
+                         'transportRaw':b'transport','expectedPath':'/owned/native-request.cbor'}
+                def decode(*args):return (request if args[3]=='request' else b'response'),b'transport receipt'
+                with mock.patch.object(MODULE,'PixelVerifier',return_value=pixel),                      mock.patch.object(MODULE,'validate_request_export',return_value=request_frames),                      mock.patch.object(MODULE,'transport_decode',side_effect=decode),                      mock.patch.object(MODULE,'validate_response_ready',return_value=response_frames),                      mock.patch.object(MODULE,'validate_android_pixel_evidence',return_value=[]),                      mock.patch.object(MODULE,'validate_native_completion') as ordinary,                      mock.patch.object(MODULE,'validate_linked_tex_recovery_complete') as recovery:
+                    result=run._exchange_linked_phase(context,b'public pairing',index,b'prior complete' if index else None)
+                self.assertEqual(pixel.capture_cycle.call_args.kwargs['timeout'],MODULE.request_pixel_budget(128))
+                consumed=json.loads(android.files['response-consumed.json'])
+                self.assertEqual(result['phase'],phase)
+                if index:
+                    recovery.assert_called_once();ordinary.assert_not_called()
+                    self.assertEqual(consumed['schema'],'seal.canonical-paired-android-recovery-response-consumed.v1')
+                    self.assertNotIn('checkpointOperationId',consumed)
+                    self.assertNotIn('preparedOperationId',consumed)
+                else:
+                    ordinary.assert_called_once();recovery.assert_not_called()
+                    self.assertEqual(consumed['checkpointOperationId'],'operation')
+                self.assertEqual((app/'input/android-response-consumed.json').read_bytes(),android.files['response-consumed.json'])
+                self.assertTrue((fixture/'response.cbor').is_file())
+
+    def test_recovery_orchestration_has_two_signed_phases_and_needs_loopback_before_pass(self):
+        for missing_loopback in (False,True):
+            with self.subTest(missing_loopback=missing_loopback),tempfile.TemporaryDirectory() as directory:
+                root=Path(directory);app=root/'app';fixture=root/'fixture';out=root/'host'
+                contexts={}
+                pending,pfacts,pnative,pvalue=self.prepared_context()
+                prepared=MODULE.validate_linked_tex_prepared(pvalue,MODULE.canonical_json(pvalue),pfacts,pnative,pending,self.pins)
+                resumed_value=self.recovery('recovery-resumed')
+                resumed_value['recovery']['originalPendingReceiptSha256']=pending['receiptSha']
+                rfacts=self.facts(resumed_value,self.replacement,original=self.original)
+                for phase,facts,request in (('original-send',self.original,self.request),
+                        ('recovery-prepared',pfacts,self.replacement),('recovery-resumed',rfacts,self.replacement)):
+                    a=MODULE.linked_phase_root(app,phase);f=MODULE.linked_phase_root(fixture,phase);l=out/phase
+                    for path in (a/'input',a/'output',f,l):path.mkdir(parents=True,exist_ok=True)
+                    native=self.validate_export(self.export(facts),facts,request)
+                    contexts[phase]={'phase':phase,'facts':facts,'native':native,'request':request,
+                        'app':a,'fixture':f,'local':l,'acceptedRaw':b'accepted',
+                        'nativeReceiptRaw':b'checkpoint' if phase=='original-send' else b'native-complete',
+                        'response':b'response','responseSha':MODULE.sha256_bytes(b'response'),
+                        'completeRaw':phase.encode(),'receipts':{'public':'receipt'}}
+                prepared_file=contexts['recovery-prepared']['app']/'output/native-recovery-request-r0.cbor'
+                prepared_file.write_bytes(self.replacement)
+                final=contexts['recovery-resumed'];result=self.result(rfacts)
+                global_value={**self.pins.vault_header('seal.canonical-paired-android-linked-complete.v1',include_run=True),
+                    'case':self.case,'signedPhases':['original-send','recovery-resumed'],
+                    'phaseCompleteReceiptSha256':[MODULE.sha256_bytes(contexts[p]['completeRaw']) for p in ('original-send','recovery-resumed')]}
+                tx=b'actual public transaction payload';(fixture/'captured-final.tx').write_bytes(tx)
+                for name in ('captured-parent.tx','captured-original-child.tx','captured-replacement-child.tx'):
+                    (fixture/name).write_bytes(tx if name=='captured-replacement-child.tx' else name.encode())
+                (root/'fixture-process.json').write_bytes(MODULE.canonical_json({'pid':101,'source':self.pins.companion_commit,'executableSha256':'e'*64}))
+                loopback={**self.pins.fixture_header('vizor.current-paired-loopback-complete.v1',self.case),
+                    'txid':self.fresh_child,'rawSha256':MODULE.sha256_bytes(tx),'broadcasts':3,'requests':['SendTransaction']}
+                run=MODULE.CanonicalRun.__new__(MODULE.CanonicalRun)
+                run.profile=self.case;run.pins=self.pins;run.companion=app;run.companion_output=app/'output'
+                run.fixture_root=fixture;run.output=out;run.started_ns=0;run.report={'status':'incomplete'}
+                run.runner=SimpleNamespace(finish=mock.Mock(return_value={'vault-instrumentation':b'actual aggregate'}))
+                run._linked_inputs=mock.Mock(side_effect=lambda phase,*args:contexts[phase])
+                run._exchange_linked_phase=mock.Mock(side_effect=lambda context,*args:context)
+                run._android_wait=lambda name:(global_value,MODULE.canonical_json(global_value))
+                def wait(path,name,**kwargs):
+                    if name=='original-pending.json':value=self.pending()
+                    elif name=='recovery-prepared-complete.json':value=pvalue
+                    elif name=='send-complete.json':value=result
+                    elif name=='loopback-complete.json':
+                        if missing_loopback:raise MODULE.ContractError('no actual fixture proof')
+                        value=loopback
+                    elif name=='fixture-exit.json':
+                        value={**self.pins.companion_header('vizor.canonical-linked-fixture-exit.v1'),
+                               'case':self.case,'pid':101,'exitCode':0,'executableSha256':'e'*64}
+                    else:raise AssertionError(name)
+                    return value,MODULE.canonical_json(value)
+                run._linked_wait=wait
+                with mock.patch.object(MODULE,'validate_linked_android_instrumentation') as instrumentation:
+                    if missing_loopback:
+                        with self.assertRaisesRegex(MODULE.ContractError,'no actual fixture proof'):
+                            run._run_linked(b'pairing',b'pairing ready',b'account pixels')
+                        self.assertEqual(run.report['status'],'incomplete')
+                        run.runner.finish.assert_not_called();instrumentation.assert_not_called()
+                    else:
+                        run._run_linked(b'pairing',b'pairing ready',b'account pixels')
+                        self.assertEqual(run.report['status'],'passed')
+                        self.assertEqual(run.report['txid'],self.fresh_child)
+                        self.assertEqual(run.report['signedPhases'],['original-send','recovery-resumed'])
+                        instrumentation.assert_called_once()
+                self.assertEqual([c.args[0]['phase'] for c in run._exchange_linked_phase.call_args_list],
+                                 ['original-send','recovery-resumed'])
+                self.assertFalse((out/'recovery-prepared/response.cbor').exists())
+
+    def test_exports_cannot_reorder_members_change_native_context_or_renew_prepared(self):
+        facts = self.facts(self.recovery(), self.replacement, original=self.original)
+        for current, request in ((self.original, self.request), (facts, self.replacement)):
+            value = self.export(current)
+            for key, replacement in (("ownerRequestId", "foreign"), ("accountUuid", "foreign"),
+                                     ("nativeNetwork", "main"), ("source", "fake"),
+                                     ("messageIds", ["foreign"]), ("transactionIds", [self.parent]),
+                                     ("expectedSignatureCounts", [True]*len(current["members"])),
+                                     ("roundIndex", False), ("requestArtifactPath", "relative"),
+                                     ("extra", True)):
+                with self.subTest(key=key), self.assertRaises(MODULE.ContractError):
+                    self.validate_export({**value, key: replacement}, current, request)
+        value = self.export(facts)
+        for key, replacement in (("proposalId", None), ("proposalId", 0),
+                                 ("expiryHeight", 124), ("phase", "recovery-resumed")):
+            with self.subTest(key=key), self.assertRaises(MODULE.ContractError):
+                self.validate_export({**value, key: replacement}, facts, self.replacement)
+
+
 class CanonicalContractTest(unittest.TestCase):
     def setUp(self) -> None:
         self.pins = MODULE.SourcePins(

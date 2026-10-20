@@ -66,6 +66,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private var canonicalPairedNamespace: String? = null
     private var canonicalPairedSource: CanonicalPairedSource? = null
     private var canonicalPairedProfile = CanonicalPairedProfile.ORDINARY
+    private var canonicalLinkedCase: String? = null
     private var currentPairedNamespace: String? = null
     private var currentPairedProfile: String? = null
     private var currentPairedImmediateNoteCount: Int? = null
@@ -194,6 +195,7 @@ class RecoveryInstrumentation : Instrumentation() {
         if (canonicalPairedPath) {
             val canonicalArguments = checkNotNull(arguments)
             canonicalPairedProfile = CanonicalPairedProfile.parse(canonicalArguments.getString("canonicalProfile"))
+            canonicalLinkedCase = canonicalArguments.getString("canonicalLinkedCase")
             canonicalPairedNamespace = canonicalArguments.getString("namespace")
                 ?: error("Canonical paired lane requires an explicit namespace")
             canonicalPairedSource = CanonicalPairedSource(
@@ -208,6 +210,9 @@ class RecoveryInstrumentation : Instrumentation() {
                 companionTree = canonicalArguments.getString("companionTree")
                     ?: error("Canonical paired lane requires the Companion tree"),
             ).also { CanonicalPairedSigningContract.validateSource(it) }
+            CanonicalPairedSigningContract.validateLinkedSelection(
+                canonicalLinkedCase, canonicalPairedProfile, checkNotNull(canonicalPairedSource).network,
+            )
         } else {
             check(canonicalPairedNamespace == null && canonicalPairedSource == null)
         }
@@ -3741,6 +3746,7 @@ class RecoveryInstrumentation : Instrumentation() {
             namespace,
             source,
             canonicalPairedProfile,
+            canonicalLinkedCase,
         )
         contract.reset()
         val root = targetContext.noBackupFilesDir.toPath().resolve("e2e-recovery")
@@ -3792,6 +3798,45 @@ class RecoveryInstrumentation : Instrumentation() {
             activity.testAuth.resetEvidence()
         }
 
+        val linked = canonicalLinkedCase
+        if (linked == null) {
+            val evidence = runCanonicalPairedExchange(activity, contract, namespace, source, report,
+                pairingReady, pairingSha256)
+            report.putString("canonicalPairedEvidence", evidence.toString())
+        } else {
+            val phases = CanonicalPairedSigningContract.linkedPhases(linked)
+            val evidence = JSONArray()
+            for ((index, phase) in phases.withIndex()) {
+                awaitTwoAppFile(120_000) { contract.linkedPhaseOpenExists(index) }
+                val phaseContract = contract.openLinkedPhase(index, pairingSha256)
+                E2EVaultKeys.protectedReads.set(0)
+                mainNow { activity.testAuth.resetEvidence() }
+                val actual = runCanonicalPairedExchange(activity, phaseContract, namespace, source, report,
+                    pairingReady, pairingSha256)
+                contract.finishLinkedPhase(phaseContract)
+                evidence.put(JSONObject().put("phase", phase).put("evidence", actual))
+            }
+            val completeSha256 = contract.publishLinkedComplete()
+            report.putString("canonicalPairedLinkedEvidence", JSONObject()
+                .put("schema", "seal.android-canonical-linked-tex-evidence.v1").put("syntheticOnly", true)
+                .put("namespace", namespace).put("runId", evidence.getJSONObject(0).getJSONObject("evidence").getString("runId"))
+                .put("network", source.network).put("vaultCommit", source.vaultCommit).put("vaultTree", source.vaultTree)
+                .put("companionCommit", source.companionCommit).put("companionTree", source.companionTree)
+                .put("case", linked).put("signedPhases", JSONArray(phases)).put("phases", evidence)
+                .put("globalCompleteSha256", completeSha256).toString())
+        }
+        finish(Activity.RESULT_OK, report)
+    }
+
+    private fun runCanonicalPairedExchange(
+        activity: E2EMainActivity,
+        contract: CanonicalPairedSigningContract,
+        namespace: String,
+        source: CanonicalPairedSource,
+        report: Bundle,
+        pairingReady: Long,
+        pairingSha256: String,
+    ): JSONObject {
         stage = "canonical paired dynamic signing-round request"
         awaitTwoAppFile(120_000, contract::requestExists)
         val request = contract.readRequest(pairingReady, pairingSha256)
@@ -3818,11 +3863,12 @@ class RecoveryInstrumentation : Instrumentation() {
             stage = "canonical paired native matrix snapshot"
             val frameEvidence = mainNowResult { activity.signingRoundFrameSnapshot() }
                 ?: error("Missing canonical signing-round response matrices")
-            canonicalPairedMatrixEvidence = preserveCanonicalDiagnostic(
-                activity, namespace, "response-native-matrices.json", frameEvidence,
-            )
-            preserveCanonicalDiagnostic(
-                activity, namespace, "response-pre-decode-diagnostic.json",
+            fun diagnostic(name: String, value: JSONObject): JSONObject =
+                if (contract.linkedPhase != null) contract.publishLinkedDiagnostic(name, value)
+                else preserveCanonicalDiagnostic(activity, namespace, name, value)
+            canonicalPairedMatrixEvidence = diagnostic("response-native-matrices.json", frameEvidence)
+            diagnostic(
+                "response-pre-decode-diagnostic.json",
                 JSONObject().put("syntheticOnly", true).put("stage", stage)
                     .put("requestSha256", request.requestSha256)
                     .put("nativeMatrix", canonicalPairedMatrixEvidence)
@@ -3834,7 +3880,8 @@ class RecoveryInstrumentation : Instrumentation() {
             val pixelEvidence = captureSigningRoundResponseFrames(
                 activity = activity,
                 expected = decodedFrames,
-                filePrefix = "canonical-paired-$namespace",
+                filePrefix = if (contract.linkedPhase == null) "canonical-paired-$namespace"
+                    else "canonical-paired-$namespace-${contract.linkedPhase}",
                 progress = JSONObject()
                     .put("lane", "canonical-paired")
                     .put("namespace", namespace)
@@ -3880,7 +3927,12 @@ class RecoveryInstrumentation : Instrumentation() {
             check(retained.getBoolean("responsePresent"))
             check(E2EVaultKeys.protectedReads.get() == protectedReadDelta)
             check(activity.testAuth.snapshot().toString() == authenticationAfterSign)
-            contract.publishComplete(request, responseSha256)
+            if (contract.linkedPhase != null) {
+                contract.publishLinkedPhaseComplete(request, responseSha256,
+                    retained.getString("ownerPhase"), retained.getBoolean("responsePresent"))
+            } else {
+                contract.publishComplete(request, responseSha256)
+            }
             if (votingFacts != null) {
                 requireCanonicalVotingAuthorization(activity, approved = true)
                 check(activity.appFaultCounters.finishCalls.get() == 1)
@@ -3900,7 +3952,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     .toString())
             }
 
-            report.putString("canonicalPairedEvidence", JSONObject()
+            val evidence = JSONObject()
                 .put("schema", "seal.android-canonical-paired-evidence.v1")
                 .put("namespace", namespace)
                 .put("network", source.network)
@@ -3924,8 +3976,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 .put("retainedOwnerPhase", retained.getString("ownerPhase"))
                 .put("retainedResponsePresent", retained.getBoolean("responsePresent"))
                 .put("returnedHome", true)
-                .toString())
-            finish(Activity.RESULT_OK, report)
+            return evidence
         } finally {
             activity.twoAppRequestFrames = null
         }
