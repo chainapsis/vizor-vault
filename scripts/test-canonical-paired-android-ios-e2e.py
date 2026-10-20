@@ -1748,8 +1748,8 @@ class LinkedTexContractTest(unittest.TestCase):
                 self.assertTrue((fixture/'response.cbor').is_file())
 
     def test_recovery_orchestration_has_two_signed_phases_and_needs_loopback_before_pass(self):
-        for missing_loopback in (False,True):
-            with self.subTest(missing_loopback=missing_loopback),tempfile.TemporaryDirectory() as directory:
+        for missing_loopback, delayed in ((False,True),(False,False),(True,False)):
+            with self.subTest(missing_loopback=missing_loopback,delayed=delayed),tempfile.TemporaryDirectory() as directory:
                 root=Path(directory);app=root/'app';fixture=root/'fixture';out=root/'host'
                 contexts={}
                 pending,pfacts,pnative,pvalue=self.prepared_context()
@@ -1782,13 +1782,23 @@ class LinkedTexContractTest(unittest.TestCase):
                 run=MODULE.CanonicalRun.__new__(MODULE.CanonicalRun)
                 run.profile=self.case;run.pins=self.pins;run.companion=app;run.companion_output=app/'output'
                 run.fixture_root=fixture;run.output=out;run.started_ns=0;run.report={'status':'incomplete'}
-                run.runner=SimpleNamespace(finish=mock.Mock(return_value={'vault-instrumentation':b'actual aggregate'}))
+                run.runner=MODULE.ProcessRunner(out)
+                stdout_path=out/'vault-instrumentation.stdout.log'
+                stdout_path.write_bytes(b'actual aggregate')
+                stdout=stdout_path.open('ab');stderr=(out/'vault-instrumentation.stderr.log').open('wb')
+                self.addCleanup(stdout.close);self.addCleanup(stderr.close)
+                process=SimpleNamespace(poll=mock.Mock(return_value=0),wait=mock.Mock(return_value=0))
+                run.runner.children.append(('vault-instrumentation',process,stdout,stderr))
+                run.runner.finish=mock.Mock(wraps=run.runner.finish)
                 run._linked_inputs=mock.Mock(side_effect=lambda phase,*args:contexts[phase])
                 run._exchange_linked_phase=mock.Mock(side_effect=lambda context,*args:context)
                 run._android_wait=lambda name:(global_value,MODULE.canonical_json(global_value))
+                waiting=[]
                 def wait(path,name,**kwargs):
-                    if name=='original-pending.json':value=self.pending()
-                    elif name=='recovery-prepared-complete.json':value=pvalue
+                    if name=='original-pending.json':
+                        run.runner.finish.assert_not_called();value=self.pending()
+                    elif name=='recovery-prepared-complete.json':
+                        run.runner.finish.assert_not_called();value=pvalue
                     elif name=='send-complete.json':value=result
                     elif name=='loopback-complete.json':
                         if missing_loopback:raise MODULE.ContractError('no actual fixture proof')
@@ -1797,20 +1807,26 @@ class LinkedTexContractTest(unittest.TestCase):
                         value={**self.pins.companion_header('vizor.canonical-linked-fixture-exit.v1'),
                                'case':self.case,'pid':101,'exitCode':0,'executableSha256':'e'*64}
                     else:raise AssertionError(name)
+                    if delayed and name in ('send-complete.json','loopback-complete.json','fixture-exit.json'):
+                        waiting.append((path/name,value))
+                        return MODULE.CanonicalRun._linked_wait(run,path,name,**kwargs)
                     return value,MODULE.canonical_json(value)
                 run._linked_wait=wait
-                with mock.patch.object(MODULE,'validate_linked_android_instrumentation') as instrumentation:
+                def publish_delayed(_):
+                    path,value=waiting.pop(0)
+                    path.write_bytes(MODULE.canonical_json(value))
+                with mock.patch.object(MODULE,'validate_linked_android_instrumentation') as instrumentation, \
+                     mock.patch.object(MODULE.time,'sleep',side_effect=publish_delayed):
                     if missing_loopback:
                         with self.assertRaisesRegex(MODULE.ContractError,'no actual fixture proof'):
                             run._run_linked(b'pairing',b'pairing ready',b'account pixels')
                         self.assertEqual(run.report['status'],'incomplete')
-                        run.runner.finish.assert_not_called();instrumentation.assert_not_called()
                     else:
                         run._run_linked(b'pairing',b'pairing ready',b'account pixels')
                         self.assertEqual(run.report['status'],'passed')
                         self.assertEqual(run.report['txid'],self.fresh_child)
                         self.assertEqual(run.report['signedPhases'],['original-send','recovery-resumed'])
-                        instrumentation.assert_called_once()
+                    run.runner.finish.assert_called_once();instrumentation.assert_called_once()
                 self.assertEqual([c.args[0]['phase'] for c in run._exchange_linked_phase.call_args_list],
                                  ['original-send','recovery-resumed'])
                 self.assertFalse((out/'recovery-prepared/response.cbor').exists())
@@ -2651,6 +2667,150 @@ class CanonicalContractTest(unittest.TestCase):
             other.mkdir()
             with self.assertRaisesRegex(MODULE.ContractError, "native bytes"):
                 MODULE.transport_decode(runner, decoder, other, "request", frames, b"changed")
+
+
+class LinkedAndroidCompletionTest(unittest.TestCase):
+    """Final-process contract controls; no child program or application runs."""
+
+    def completion_run(self, case="linked-tex"):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        output, android = root / "host", root / "android"
+        output.mkdir(); android.mkdir()
+        base = CanonicalContractTest(); base.setUp()
+        raw, native, response, request_frames, response_frames = base.instrumentation_output()
+        pins = replace(base.pins, network="testnet")
+        evidence = json.loads(raw.splitlines()[0].split(b"=", 1)[1])
+        evidence.update(network=pins.network, pairingSha256=MODULE.sha256_bytes(b"pairing"))
+        exchanges, phases = [], []
+        for index, phase in enumerate(MODULE.linked_signed_phases(case)):
+            complete = {
+                **pins.vault_header("seal.canonical-paired-android-linked-phase-complete.v1", include_run=True),
+                "case": case, "phase": phase, "phaseIndex": index,
+                "ownerRequestId": native["owner"], "roundIndex": 0,
+                "requestSha256": native["requestSha"], "nativeExportReceiptSha256": native["receiptSha"],
+                "responseSha256": MODULE.sha256_bytes(response), "returnedHome": True,
+                "retainedOwnerPhase": "IDLE", "retainedResponsePresent": True,
+            }
+            exchanges.append({"phase": phase, "native": native, "request": base.request,
+                              "requestFrames": request_frames, "responseFrames": response_frames,
+                              "responseSha": MODULE.sha256_bytes(response),
+                              "completeRaw": MODULE.canonical_json(complete)})
+            phases.append({"phase": phase, "evidence": copy.deepcopy(evidence)})
+        complete = {
+            **pins.vault_header("seal.canonical-paired-android-linked-complete.v1", include_run=True),
+            "case": case, "signedPhases": [row["phase"] for row in exchanges],
+            "phaseCompleteReceiptSha256": [MODULE.sha256_bytes(row["completeRaw"]) for row in exchanges],
+        }
+        complete_raw = MODULE.canonical_json(complete)
+        complete_path = android / "complete.json"
+        complete_path.write_bytes(complete_raw)
+        aggregate = {
+            **pins.vault_header("seal.android-canonical-linked-tex-evidence.v1", include_run=True),
+            "case": case, "signedPhases": complete["signedPhases"], "phases": phases,
+            "globalCompleteSha256": MODULE.sha256_bytes(complete_raw),
+        }
+        aggregate_line = b"INSTRUMENTATION_RESULT: canonicalPairedLinkedEvidence=" + MODULE.canonical_json(aggregate)
+        stdout_path = output / "vault-instrumentation.stdout.log"
+        stdout_path.write_bytes(aggregate_line + b"INSTRUMENTATION_CODE: -1\n")
+        stdout = stdout_path.open("ab")
+        stderr = (output / "vault-instrumentation.stderr.log").open("wb")
+        self.addCleanup(stdout.close); self.addCleanup(stderr.close)
+        process = SimpleNamespace(poll=mock.Mock(return_value=0), wait=mock.Mock(return_value=0))
+        run = MODULE.CanonicalRun.__new__(MODULE.CanonicalRun)
+        run.profile, run.pins, run.output, run.started_ns = case, pins, output, 0
+        run.runner = MODULE.ProcessRunner(output)
+        run.runner.children.append(("vault-instrumentation", process, stdout, stderr))
+        run.android = SimpleNamespace(json=lambda name, **_: MODULE.stable_json(android/name)
+                                      if (android/name).exists() else None)
+        return run, exchanges, process, complete_path, stdout_path, aggregate_line
+
+    def test_terminal_requires_global_successful_exit_and_unique_bound_aggregate(self):
+        for case in MODULE.LINKED_TEX_CASES:
+            with self.subTest(case=case):
+                run, exchanges, process, complete, _, _ = self.completion_run(case)
+                expected = complete.read_bytes()
+                self.assertEqual(run._complete_linked_android(b"pairing", exchanges), expected)
+                process.wait.assert_called_once_with(timeout=30)
+                self.assertEqual((run.output/"vault-global-complete.json").read_bytes(), expected)
+
+    def test_missing_global_after_process_exit_is_still_premature(self):
+        run, exchanges, process, complete, _, _ = self.completion_run()
+        complete.unlink()
+        with self.assertRaisesRegex(MODULE.ContractError, "exited before publishing"):
+            run._complete_linked_android(b"pairing", exchanges)
+        process.wait.assert_not_called()
+        self.assertFalse((run.output/"vault-global-complete.json").exists())
+
+    def test_nonzero_process_exit_cannot_be_made_successful_by_valid_receipts(self):
+        run, exchanges, process, _, _, _ = self.completion_run()
+        process.poll.return_value = process.wait.return_value = 1
+        with self.assertRaisesRegex(MODULE.ContractError, "exited with status 1"):
+            run._complete_linked_android(b"pairing", exchanges)
+        self.assertFalse((run.output/"vault-global-complete.json").exists())
+
+    def test_foreign_mismatched_or_incomplete_global_cannot_establish_terminal(self):
+        for key, value in (("runId", "e"*64), ("phaseCompleteReceiptSha256", ["e"*64]*2),
+                           ("signedPhases", ["original-send"]),
+                           ("signedPhases", ["recovery-resumed", "original-send"])):
+            with self.subTest(key=key, value=value):
+                run, exchanges, process, path, _, _ = self.completion_run("linked-tex-recovery")
+                complete = json.loads(path.read_bytes()); complete[key] = value
+                path.write_bytes(MODULE.canonical_json(complete))
+                with self.assertRaises(MODULE.ContractError):
+                    run._complete_linked_android(b"pairing", exchanges)
+                process.wait.assert_not_called()
+                self.assertFalse((run.output/"vault-global-complete.json").exists())
+
+    def test_missing_malformed_duplicate_foreign_aggregate_or_bad_trailer_is_rejected(self):
+        for failure in ("missing", "malformed", "duplicate", "foreign", "bad-trailer", "duplicate-trailer"):
+            with self.subTest(failure=failure):
+                run, exchanges, _, _, path, line = self.completion_run()
+                trailer = b"INSTRUMENTATION_CODE: -1\n"
+                if failure == "missing": raw = trailer
+                elif failure == "malformed": raw = b"INSTRUMENTATION_RESULT: canonicalPairedLinkedEvidence={bad\n"+trailer
+                elif failure == "duplicate": raw = line+line+trailer
+                elif failure == "foreign": raw = line.replace(run.pins.run_id.encode(), b"e"*64)+trailer
+                elif failure == "bad-trailer": raw = line+b"INSTRUMENTATION_CODE: 0\n"
+                else: raw = line+trailer+trailer
+                path.write_bytes(raw)
+                with self.assertRaises(MODULE.ContractError):
+                    run._complete_linked_android(b"pairing", exchanges)
+                self.assertFalse((run.output/"vault-global-complete.json").exists())
+
+    def test_original_recovery_phase_is_not_terminal(self):
+        run, exchanges, process, _, _, _ = self.completion_run("linked-tex-recovery")
+        with self.assertRaises(MODULE.ContractError):
+            run._complete_linked_android(b"pairing", exchanges[:1])
+        process.wait.assert_not_called()
+        self.assertFalse((run.output/"vault-global-complete.json").exists())
+
+    def test_early_linked_wait_still_requires_android_alive(self):
+        run, _, _, _, _, _ = self.completion_run()
+        with self.assertRaisesRegex(MODULE.ContractError, "exited before publishing"):
+            run._linked_wait(run.output, "original-pending.json")
+
+    def test_delayed_companion_fixture_and_caller_records_can_follow_verified_terminal(self):
+        for name in ("send-complete.json", "loopback-complete.json", "fixture-exit.json"):
+            with self.subTest(name=name):
+                run, exchanges, _, _, _, _ = self.completion_run()
+                run._complete_linked_android(b"pairing", exchanges)
+                path = run.output/name
+                with mock.patch.object(MODULE.time, "sleep", side_effect=lambda _: path.write_bytes(b'{"actual":"later"}')):
+                    value, raw = run._linked_wait(run.output, name, android_terminal_verified=True)
+                self.assertEqual(value, {"actual": "later"})
+                self.assertEqual(raw, b'{"actual":"later"}')
+
+    def test_missing_downstream_record_still_times_out_after_verified_terminal(self):
+        for name in ("send-complete.json", "loopback-complete.json", "fixture-exit.json"):
+            with self.subTest(name=name):
+                run, exchanges, _, _, _, _ = self.completion_run()
+                run._complete_linked_android(b"pairing", exchanges)
+                with mock.patch.object(MODULE.time, "monotonic", side_effect=[0.0, 0.0, 301.0]), \
+                     mock.patch.object(MODULE.time, "sleep"):
+                    with self.assertRaisesRegex(MODULE.ContractError, "timed out waiting"):
+                        run._linked_wait(run.output, name, android_terminal_verified=True)
 
 
 if __name__ == "__main__":

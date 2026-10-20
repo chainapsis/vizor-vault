@@ -2936,17 +2936,17 @@ class CanonicalRun:
                 prepared_context["facts"], prepared_context["native"], prepared_context["request"], prepared, pending)
             exchanges.append(self._exchange_linked_phase(resumed, pairing, 1, first["completeRaw"]))
         final = exchanges[-1]
-        value, result_raw = self._linked_wait(final["app"] / "output", "send-complete.json")
+        complete_raw = self._complete_linked_android(pairing, exchanges)
+        value, result_raw = self._linked_wait(
+            final["app"] / "output", "send-complete.json", android_terminal_verified=True)
         validate_linked_tex_result(value, final["facts"], final["response"], final["acceptedRaw"],
                                   final["nativeReceiptRaw"], self.pins, native=final["native"], prepared=prepared)
         atomic_write(final["fixture"] / "send-complete.json", result_raw)
         atomic_write(final["local"] / "send-complete.json", result_raw)
-        complete, complete_raw = self._android_wait("complete.json")
-        validate_linked_global_complete(complete, self.pins, self.profile, [e["completeRaw"] for e in exchanges])
-        atomic_write(self.output / "vault-global-complete.json", complete_raw)
         # A successful app result cannot replace the fixture's actual signature,
         # submitted-payload/dependency and paid-member validation.
-        loopback, loopback_raw = self._linked_wait(self.fixture_root, "loopback-complete.json")
+        loopback, loopback_raw = self._linked_wait(
+            self.fixture_root, "loopback-complete.json", android_terminal_verified=True)
         validate_linked_loopback(loopback, self.pins, self.profile, value["result"]["txid"])
         final_tx = stable_read(self.fixture_root / "captured-final.tx", MAX_CBOR, minimum_mtime_ns=self.started_ns)
         if sha256_bytes(final_tx) != loopback["rawSha256"]:
@@ -2963,7 +2963,8 @@ class CanonicalRun:
                 "disposition": "refused" if name == "captured-original-child.tx" and pending else "accepted"})
         if final_tx != stable_read(self.fixture_root / capture_names[-1], MAX_CBOR):
             raise ContractError("paid payload differs from the fixture's checked child")
-        fixture_exit, fixture_exit_raw = self._linked_wait(self.fixture_root.parent, "fixture-exit.json")
+        fixture_exit, fixture_exit_raw = self._linked_wait(
+            self.fixture_root.parent, "fixture-exit.json", android_terminal_verified=True)
         require_closed(fixture_exit, self.pins.companion_header("vizor.canonical-linked-fixture-exit.v1"),
                        {"case", "pid", "exitCode", "executableSha256"}, "actual linked fixture exit")
         fixture_process, _ = stable_json(self.fixture_root.parent / "fixture-process.json")
@@ -2975,9 +2976,6 @@ class CanonicalRun:
             raise ContractError("linked fixture did not exit from its actual source/executable")
         require_sha(fixture_exit["executableSha256"], "actual linked fixture executable")
         atomic_write(self.output / "fixture-exit.json", fixture_exit_raw)
-        process_outputs = self.runner.finish()
-        validate_linked_android_instrumentation(process_outputs["vault-instrumentation"], self.pins,
-            self.profile, sha256_bytes(pairing), exchanges, complete_raw)
         if pending is not None:
             self._linked_prepared_absence(prepared_context["app"])
             if stable_read(prepared_context["app"] / "output/native-recovery-request-r0.cbor", MAX_CBOR) != prepared_context["request"]:
@@ -2995,6 +2993,19 @@ class CanonicalRun:
             "vaultGlobalCompleteSha256": sha256_bytes(complete_raw), "sendCompleteSha256": sha256_bytes(result_raw),
             "loopbackCompleteSha256": sha256_bytes(loopback_raw), "fixtureExitSha256": sha256_bytes(fixture_exit_raw)}
 
+    def _complete_linked_android(self, pairing: bytes, exchanges: list[dict]) -> bytes:
+        # Android may exit after its final Home; prove that terminal before
+        # waiting for independent Companion, fixture and caller completion.
+        complete, complete_raw = self._android_wait("complete.json")
+        validate_linked_global_complete(
+            complete, self.pins, self.profile, [e["completeRaw"] for e in exchanges])
+        process_outputs = self.runner.finish()
+        validate_linked_android_instrumentation(
+            process_outputs["vault-instrumentation"], self.pins, self.profile,
+            sha256_bytes(pairing), exchanges, complete_raw)
+        atomic_write(self.output / "vault-global-complete.json", complete_raw)
+        return complete_raw
+
     @staticmethod
     def _linked_prepared_absence(app: Path) -> None:
         forbidden = ("request-export.json", "native-accepted-r0.json", "native-checkpoint.json",
@@ -3005,14 +3016,17 @@ class CanonicalRun:
                 "response-input.json", "response.cbor", "android-response-consumed.json", "response-consumed-staged.json")):
             raise ContractError("request-only Prepared phase acquired a signing or delivery artifact")
 
-    def _linked_wait(self, root: Path, name: str, *, android=None) -> tuple[dict, bytes]:
+    def _linked_wait(
+        self, root: Path, name: str, *, android=None, android_terminal_verified: bool = False,
+    ) -> tuple[dict, bytes]:
         if android is not None:
             predicate = lambda: android.json(name, missing_ok=True)
         else:
             path = root / name
             predicate = lambda: stable_json(path, minimum_mtime_ns=self.started_ns) if path.exists() else None
         return wait_for(predicate, f"linked {root.name}/{name}", 300,
-                        lambda: self.runner.require_alive("vault-instrumentation"))
+                        None if android_terminal_verified
+                        else lambda: self.runner.require_alive("vault-instrumentation"))
 
     def _linked_inputs(self, phase: str, original: dict | None = None) -> dict:
         app = linked_phase_root(self.companion, phase)
