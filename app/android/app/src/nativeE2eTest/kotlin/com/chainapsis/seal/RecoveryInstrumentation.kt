@@ -6394,7 +6394,7 @@ class RecoveryInstrumentation : Instrumentation() {
             lastDecodeSucceeded = decodeSucceeded
             Thread.sleep(100)
         }
-        if (signingRoundPath && qrCropBounds != null && lastFailedImage != null) {
+        if ((signingRoundPath || canonicalPairedPath) && qrCropBounds != null && lastFailedImage != null) {
             check(targetContext.packageName == "com.chainapsis.seal.e2e")
             val file = checkNotNull(currentActivity).filesDir.resolve("signing-round-qr-raster-failure.png")
             val output = ByteArrayOutputStream()
