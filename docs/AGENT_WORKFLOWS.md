@@ -54,3 +54,59 @@ bash scripts/verify-qr.sh host
 On macOS, `bash scripts/verify-g1.sh` combines formatting, tests, Clippy, the independently selected signer dependency graph, dependency-pin inspection, a measured real proof, and a source-only rebuild with a fresh target directory. Local execution logs and measurement records are ignored artifacts; the fixture manifest and tests preserve the expected reference behavior. A successful software run does not establish mobile custody or chain acceptance.
 
 The host CLI uses only synthetic fixtures; `generate` writes or overwrites its generated artifacts and manifest without removing unrelated destination files, while `reprove` measures proving without altering the frozen input.
+
+## Native public entry and recovery observations
+
+Two separate opt-in cases use the normal isolated `com.chainapsis.seal.e2e`
+app. Both require an exact 40-character
+`SEAL_EXPECTED_SOURCE_REVISION`, a fresh Root-owned public-fixture installation,
+the ordinary profile and no two-app namespace. The normal signing verifier
+still selects its original case; neither walkthrough replaces that lane.
+
+```sh
+-only-testing:RunnerAppUITests/AppFlowUITests/testPublicPersistedEntryDesign
+-only-testing:RunnerAppUITests/AppFlowUITests/testPublicRecoveryDesign
+```
+
+Run them separately with distinct capture policies and fresh installations.
+Both select setup intent and restore the known public mnemonic through native
+backup/protection and the production persistence/inventory path. Neither
+invokes native random phrase generation. Their source-revision attachment is
+an expected identity, not an independent compiled-source attestation.
+
+**Entry case.** `testPublicPersistedEntryDesign` observes locked Home after
+restore, Settings/Back and actual background/resume. It never opens the native
+phrase viewer. For normal-speed entry review, retain this selected case's
+execution video with the Xcode test plan's automatic video capture set to
+**On, and keep all**. [Apple's UI automation guide](https://developer.apple.com/videos/play/wwdc2025/344/)
+documents retention and downloading the resulting video. Use only the fresh
+synthetic target, preserve the compiled-source/result-bundle receipt and
+confirm a video actually exists before claiming motion evidence. Review at
+original speed; endpoint assertions do not establish continuous no-replay.
+Native capture/privacy guards remain active: if recording conceals or cancels
+setup, preserve that result and leave the visual capture unverified.
+
+**Recovery case.** `testPublicRecoveryDesign` captures consent and all four
+native public word pages, with separate entry and reachable-action views.
+Disable automatic video for this selected case before execution. In its
+separate `.xctestrun`, set `SystemAttachmentLifetime` to `keepNever` and
+`UserAttachmentLifetime` to `keepAlways`, preserving only explicit attachments.
+The installed `xcodebuild.xctestrun` manual documents that `keepNever` discards
+automatic UI screenshots regardless of success or failure; it is an artifact
+retention control, not a screen-capture prevention guarantee. If that capture
+policy cannot be confirmed, leave this case unexecuted. It is
+not a recordable continuation of the entry case. Every page's count and values
+are checked against the public fixture before explicit screenshots are saved.
+Unexpected values are not printed. On mismatch, the test backgrounds the app
+to trigger concealment, verifies cancelled viewing after return where possible,
+and only then reports a generic failure. If cleanup or the first background
+attempt cannot be confirmed, it tries Home again and reports whether background
+was observed. It does not save an explicit page image in either failure path.
+The XCTest code cannot enforce the external runner's automatic capture policy.
+
+At separate native boundaries, use light/ordinary text and dark/representative
+accessibility text with actual OS readbacks. Review actual page contents and
+scroll behavior: the screenshots do not prove every word fits simultaneously
+at large text. Synthetic authorization does not establish actual OS authentication,
+physical custody, camera behavior or physical release performance. No native
+privacy guard is bypassed to obtain footage.

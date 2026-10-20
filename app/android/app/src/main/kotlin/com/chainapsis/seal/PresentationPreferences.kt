@@ -16,7 +16,6 @@ import java.time.YearMonth
 
 internal data class VaultPresentationIdentity(val network: VaultNetwork, val generation: ByteArray) {
     init { require(generation.size == GENERATION_BYTES) }
-    fun copyGeneration() = generation.copyOf()
 
     companion object { const val GENERATION_BYTES = 32 }
 }

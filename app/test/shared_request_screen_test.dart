@@ -1215,6 +1215,14 @@ void main() {
       await value.progress(unique: 3, expected: 2);
       await _pumpFrames(tester);
       expect(find.text('Receiving request… 95% estimated'), findsOneWidget);
+      expect(
+        tester
+            .widget<LinearProgressIndicator>(
+              find.byType(LinearProgressIndicator),
+            )
+            .value,
+        .95,
+      );
       expect(value.controller.phase, RequestPhase.scanning);
       expect(find.byType(ReviewApprovalDock), findsNothing);
 
@@ -1523,6 +1531,15 @@ void main() {
       expect(qrRect.width, closeTo(qrRect.height, 0.01));
       expect(qrRect.left, greaterThanOrEqualTo(0));
       expect(qrRect.right, lessThanOrEqualTo(320));
+      final direction = find.text('Scan this response with your wallet app.');
+      expect(direction, findsOneWidget);
+      expect(
+        tester.getRect(direction).top,
+        greaterThanOrEqualTo(qrRect.bottom),
+      );
+      expect(tester.getRect(direction).overlaps(qrRect), isFalse);
+      expect(tester.getRect(find.text('Done')).overlaps(qrRect), isFalse);
+
       expect(find.text('Done').hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
 

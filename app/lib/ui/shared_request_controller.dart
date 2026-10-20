@@ -150,7 +150,6 @@ final class SharedRequestController extends ChangeNotifier {
   bool get hasOwner => _operation != null;
   bool get hasCleanupFault => _cleanupFault;
   bool get hasUnconfirmedResponse => _hasUnconfirmedResponse;
-  bool get responseCompletedNormally => _responseCompletedNormally;
   bool get canRedisplayResponse =>
       !_disposed &&
       _active &&

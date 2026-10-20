@@ -58,7 +58,7 @@ class CapturePacketsTest(unittest.TestCase):
         source = lane["source_identity"]()
         head = lane["run"](["git", "rev-parse", "HEAD"]).strip()
         lane["verify_sources"](source, head)
-        changed = {**source, "app/lib/ui/request_screen.dart": "0" * 64}
+        changed = {**source, "app/lib/ui/shared_request_screen.dart": "0" * 64}
         for snapshot, revision in ((changed, head), (source, "0" * 40)):
             with self.subTest(revision=revision), self.assertRaises(RuntimeError):
                 lane["verify_sources"](snapshot, revision)

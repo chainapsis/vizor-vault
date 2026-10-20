@@ -780,19 +780,6 @@ internal object NativeRecoveryAccessibility {
 // Draw bounded dictionary glyph ranges without retaining a word layout or
 // creating a text-input/selection/state-restoration surface.
 internal object NativeRecoveryWordLayout {
-    fun prefixLines(paint: Paint, chars: CharArray, count: Int, width: Float): Int {
-        var start = 0
-        var lines = 0
-        while (start < count) {
-            start += paint.breakText(chars, start, count - start, maxOf(1f, width), null).coerceAtLeast(1)
-            lines++
-        }
-        return maxOf(1, lines)
-    }
-
-    fun wordOrigin(paint: Paint, inset: Float, minimumColumn: Float): Float =
-        inset + maxOf(minimumColumn, paint.measureText("24") + inset)
-
     fun lineCount(paint: Paint, word: String, width: Float): Int {
         var start = 0
         var lines = 0

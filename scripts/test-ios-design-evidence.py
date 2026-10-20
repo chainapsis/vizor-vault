@@ -79,7 +79,7 @@ class NativeDesignEvidenceTests(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(RuntimeError):
                 LANE["require_policy"](altered, "persisted-entry")
 
-    def test_manifest_scrubs_other_profiles_and_isolates_os_controller(self):
+    def test_manifest_scrubs_other_profiles_for_live_case(self):
         with tempfile.TemporaryDirectory() as temporary:
             folder = Path(temporary)
             original = folder / "original.xctestrun"
@@ -90,41 +90,15 @@ class NativeDesignEvidenceTests(unittest.TestCase):
                 "UITargetAppCommandLineArguments": ["--seal-two-app-e2e", "stale"],
             }}))
             target = LANE["inject_manifest"](original, folder / "selected.xctestrun",
-                                             "reduced-motion", REVISION, "owned-run")
+                                             "recovery", REVISION)
             for key in ("EnvironmentVariables", "TestingEnvironmentVariables"):
                 env = target[key]
                 self.assertEqual(env["SEAL_EXPECTED_SOURCE_REVISION"], REVISION)
-                self.assertEqual(env["SEAL_MOTION_OS_SETTING"], "on")
-                self.assertEqual(env["SEAL_MOTION_RUN_ID"], "owned-run")
-                self.assertNotIn("SEAL_MOTION_RESTORE_ONLY", env)
                 self.assertNotIn("SEAL_SIGNING_PROFILE", env)
                 self.assertNotIn("SEAL_TWO_APP_NAMESPACE", env)
             self.assertEqual(target["UITargetAppCommandLineArguments"], [])
             self.assertTrue(set(LANE["SCRUB"]).isdisjoint(target["UITargetAppEnvironmentVariables"]))
 
-    def os_observations(self):
-        common = {"schema": "haze.system-reduce-motion.v1", "sourceRevision": REVISION,
-                  "original": False, "switchLabel": "Reduce Motion"}
-        return ({**common, "phase": "configured", "nativeBefore": False,
-                 "nativeAfter": True, "requested": True},
-                {**common, "phase": "restored", "nativeBefore": True,
-                 "nativeAfter": False, "requested": False})
-
-    def test_expected_setting_without_actual_native_readback_is_rejected(self):
-        configured, restored = self.os_observations()
-        LANE["require_os_observation"](configured, restored, "reduced-motion", REVISION)
-        for value in (False, 1, "true", None):
-            altered = {**configured, "nativeAfter": value}
-            with self.subTest(value=value), self.assertRaises(RuntimeError):
-                LANE["require_os_observation"](altered, restored, "reduced-motion", REVISION)
-
-    def test_unrestored_or_other_source_os_observation_is_rejected(self):
-        configured, restored = self.os_observations()
-        for key, value in (("nativeAfter", True), ("sourceRevision", "2" * 40),
-                           ("original", True), ("phase", "configured")):
-            with self.subTest(key=key), self.assertRaises(RuntimeError):
-                LANE["require_os_observation"](configured, {**restored, key: value},
-                                               "reduced-motion", REVISION)
 
 
 if __name__ == "__main__":

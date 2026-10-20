@@ -7,7 +7,6 @@ video is disabled and automatic screenshots are discarded even on failure.
 """
 
 import argparse
-import base64
 import hashlib
 import json
 import os
@@ -15,20 +14,15 @@ from pathlib import Path
 import plistlib
 import re
 import subprocess
-import sys
 
 
 ROOT = Path(__file__).resolve().parents[1]
 OWNER = "01a12dcd-51a3-7272-ae10-76b0e3f9cfe6"
 CASES = {
-    "interruption": "MotionProbeUITests/testScheduledNativeInterruption()",
-    "reduced-motion": "MotionProbeUITests/testNativeOSReducedMotion()",
     "persisted-entry": "AppFlowUITests/testPublicPersistedEntryDesign()",
     "recovery": "AppFlowUITests/testPublicRecoveryDesign()",
-    "restore-motion": "MotionProbeUITests/testRestoreSystemReduceMotion()",
 }
-SCRUB = ("SEAL_TWO_APP_NAMESPACE", "SEAL_SIGNING_PROFILE", "SEAL_MOTION_OS_SETTING",
-         "SEAL_MOTION_RESTORE_ONLY", "SEAL_MOTION_RUN_ID")
+SCRUB = ("SEAL_TWO_APP_NAMESPACE", "SEAL_SIGNING_PROFILE")
 
 
 def run(args, timeout=60):
@@ -63,7 +57,7 @@ def policy(case):
     }
 
 
-def inject_manifest(original, destination, case, revision, operation, restore_original=None):
+def inject_manifest(original, destination, case, revision):
     value = plistlib.loads(original.read_bytes())
     if [k for k in value if not k.startswith("__")] != ["RunnerAppUITests"]:
         raise RuntimeError("Unexpected test targets")
@@ -73,14 +67,6 @@ def inject_manifest(original, destination, case, revision, operation, restore_or
         for name in SCRUB:
             env.pop(name, None)
         env["SEAL_EXPECTED_SOURCE_REVISION"] = revision
-        env["SEAL_MOTION_RUN_ID"] = operation
-        if case in ("interruption", "reduced-motion"):
-            env["SEAL_MOTION_OS_SETTING"] = "on" if case == "reduced-motion" else "off"
-        elif case == "restore-motion":
-            if restore_original not in ("on", "off"):
-                raise RuntimeError("Cleanup needs the recorded original setting")
-            env["SEAL_MOTION_OS_SETTING"] = restore_original
-            env["SEAL_MOTION_RESTORE_ONLY"] = "1"
         target[key] = env
     app_env = dict(target.get("UITargetAppEnvironmentVariables", {}))
     for name in SCRUB:
@@ -127,22 +113,6 @@ def verify_result(summary, tests, simulator, case):
         raise RuntimeError("The passing case is not the selected observation")
 
 
-def require_os_observation(configured, restored, case, revision):
-    enabled = case == "reduced-motion"
-    for row, phase in ((configured, "configured"), (restored, "restored")):
-        if row.get("schema") != "haze.system-reduce-motion.v1" or row.get("sourceRevision") != revision or row.get("phase") != phase:
-            raise RuntimeError("OS observation is not bound to this execution")
-        for key in ("nativeBefore", "nativeAfter", "requested", "original"):
-            if type(row.get(key)) is not bool:
-                raise RuntimeError("OS readback must be an observed boolean")
-        if row.get("switchLabel") != "Reduce Motion":
-            raise RuntimeError("The observed Settings switch is not Reduce Motion")
-    if configured["nativeAfter"] != enabled or configured["requested"] != enabled:
-        raise RuntimeError("Actual OS setting does not match the selected observation")
-    if configured["nativeBefore"] != configured["original"] or restored["original"] != configured["original"] or restored["requested"] != configured["original"] or restored["nativeAfter"] != configured["original"]:
-        raise RuntimeError("Original OS setting was not restored")
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--case", choices=CASES, required=True)
@@ -150,7 +120,6 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--appearance", choices=("light", "dark"), default="light")
     parser.add_argument("--content-size", choices=("large", "accessibility-medium"), default="large")
-    parser.add_argument("--restore-original", choices=("on", "off"), help="recorded OS state; cleanup case only")
     args = parser.parse_args()
     resources = json.loads((ROOT / "artifacts/platform-test-resources.json").read_text())
     if resources.get("owner") != OWNER or resources.get("ios_simulator", {}).get("id") != args.simulator:
@@ -166,11 +135,8 @@ def main():
     output = args.output.resolve()
     output.relative_to(ROOT / "artifacts")
     output.mkdir(parents=True, exist_ok=False)
-    if (args.case == "restore-motion") != (args.restore_original is not None):
-        raise RuntimeError("Original-setting input belongs only to the cleanup case")
-    probe = args.case in ("interruption", "reduced-motion", "restore-motion")
-    package = "com.chainapsis.seal.motionprobe" if probe else "com.chainapsis.seal.e2e"
-    build = ROOT / "artifacts/native-design-builds" / ("probe" if probe else "app")
+    package = "com.chainapsis.seal.e2e"
+    build = ROOT / "artifacts/native-design-builds/app"
     result = output / "NativeDesign.xcresult"
     before = {key: run(["xcrun", "simctl", "ui", args.simulator, key]) for key in ("appearance", "content_size")}
     receipt = {"schema": "haze.native-design-execution.v1", "status": "running", "head": head,
@@ -182,31 +148,6 @@ def main():
     def unchanged():
         if source_identity() != source or run(["git", "rev-parse", "HEAD"]) != head:
             raise RuntimeError("Source changed during native execution")
-    runner_identifier = None
-    def motion_journal():
-        if not probe or runner_identifier is None:
-            return None
-        found = subprocess.run(["xcrun", "simctl", "get_app_container", args.simulator, runner_identifier, "data"],
-                               capture_output=True, text=True, timeout=30)
-        if found.returncode:
-            return None
-        path = Path(found.stdout.strip()) / "Documents/haze-motion-os-journal.json"
-        if not path.exists():
-            return None
-        if path.is_symlink() or not 0 < path.stat().st_size < 4096:
-            raise RuntimeError("Unsafe OS restoration journal")
-        value = json.loads(path.read_text())
-        if value.get("schema") != "haze.system-motion-journal.v1" or type(value.get("original")) is not bool or value.get("phase") not in ("pending", "restored"):
-            raise RuntimeError("Invalid OS restoration journal")
-        return value
-    def recover_motion(value, label):
-        (output / (label + "-journal.json")).write_text(json.dumps(value, indent=2) + "\n")
-        subprocess.run([sys.executable, __file__, "--case", "restore-motion", "--simulator", args.simulator,
-                        "--restore-original", "on" if value["original"] else "off",
-                        "--output", str(output / label)], cwd=ROOT, check=True, timeout=900)
-        after = motion_journal()
-        if after is None or after["phase"] != "restored" or after["original"] != value["original"]:
-            raise RuntimeError("External OS cleanup was not observed")
     save()
     try:
         for key, requested in (("appearance", args.appearance), ("content_size", args.content_size)):
@@ -218,32 +159,25 @@ def main():
         command = ["xcodebuild", "-workspace", "app/ios/Runner.xcworkspace", "-scheme", "RunnerAppE2E",
                    "-configuration", "Debug", "-sdk", "iphonesimulator", "-destination", f"platform=iOS Simulator,id={args.simulator}",
                    "-derivedDataPath", str(build), "CODE_SIGNING_ALLOWED=NO", f"SEAL_APP_BUNDLE_IDENTIFIER={package}",
-                   "SEAL_APP_TEST_CONDITIONS=" + ("" if probe else "SEAL_APP_E2E"), "-parallel-testing-enabled", "NO"]
-        if probe:
-            define = base64.b64encode(f"SEAL_CAPTURE_SOURCE_REVISION={head}".encode()).decode()
-            command += ["FLUTTER_TARGET=lib/probes/motion_probe.dart", f"DART_DEFINES={define}"]
+                   "SEAL_APP_TEST_CONDITIONS=SEAL_APP_E2E", "-parallel-testing-enabled", "NO"]
         with (output / "build.log").open("w") as log:
             subprocess.run(command + ["build-for-testing"], cwd=ROOT, stdout=log,
                            stderr=subprocess.STDOUT, check=True, timeout=600)
         unchanged()
         runner = build / "Build/Products/Debug-iphonesimulator/RunnerAppUITests-Runner.app"
-        runner_identifier = plistlib.loads((runner / "Info.plist").read_bytes())["CFBundleIdentifier"]
-        pending = motion_journal()
-        if pending is not None and pending["phase"] == "pending" and args.case != "restore-motion":
-            recover_motion(pending, "prior-os-cleanup")
         originals = [p for p in (build / "Build/Products").glob("RunnerAppE2E_*.xctestrun") if "-design-" not in p.name]
         if len(originals) != 1:
             raise RuntimeError("Expected exactly one original test manifest")
         original = originals[0]
         injected = original.with_name(original.stem + "-design-" + output.name + ".xctestrun")
-        effective = inject_manifest(original, injected, args.case, head, output.name, args.restore_original)
+        effective = inject_manifest(original, injected, args.case, head)
         (output / "effective-capture-policy.json").write_text(json.dumps({k: effective[k] for k in policy(args.case)}, indent=2) + "\n")
         manifests = {str(p): sha(p) for p in (original, injected)}
         app = build / "Build/Products/Debug-iphonesimulator/Runner.app"
         if plistlib.loads((app / "Info.plist").read_bytes()).get("CFBundleIdentifier") != package:
             raise RuntimeError("Built app is outside the selected isolated bundle")
         app_hashes, runner_hashes = tree(app), tree(runner)
-        if not app_hashes or not runner_hashes or (probe and any("seal-app-e2e" in name for name in app_hashes)):
+        if not app_hashes or not runner_hashes:
             raise RuntimeError("Missing artifacts or unexpected app fixtures in inert probe")
         installed = subprocess.run(["xcrun", "simctl", "get_app_container", args.simulator, package, "app"], capture_output=True, timeout=30)
         if installed.returncode == 0:
@@ -292,17 +226,10 @@ def main():
             if len(rows) != 1:
                 raise RuntimeError("Missing or duplicated selected JSON attachment")
             return json.loads((exported / rows[0]["exportedFileName"]).read_text())
-        if args.case == "restore-motion":
-            observed = json_attachment("motion-os-restored.json")
-            if observed.get("sourceRevision") != head or type(observed.get("nativeAfter")) is not bool or observed["nativeAfter"] != (args.restore_original == "on"):
-                raise RuntimeError("Cleanup lacks the actual native OS readback")
-        elif probe:
-            require_os_observation(json_attachment("motion-os-configured.json"), json_attachment("motion-os-restored.json"), args.case, head)
-        else:
-            name = "haze-public-persisted-entry.json" if args.case == "persisted-entry" else "haze-public-recovery-design.json"
-            observed = json_attachment(name)
-            if observed.get("sourceRevision") != head or observed.get("syntheticOnly") is not True or observed.get("nativeGenerationInvoked") is not False:
-                raise RuntimeError("App observation is not the source-bound public fixture")
+        name = "haze-public-persisted-entry.json" if args.case == "persisted-entry" else "haze-public-recovery-design.json"
+        observed = json_attachment(name)
+        if observed.get("sourceRevision") != head or observed.get("syntheticOnly") is not True or observed.get("nativeGenerationInvoked") is not False:
+            raise RuntimeError("App observation is not the source-bound public fixture")
         unchanged()
         installed_path = Path(run(["xcrun", "simctl", "get_app_container", args.simulator, package, "app"]))
         if tree(app) != app_hashes or tree(installed_path) != app_hashes or tree(runner) != runner_hashes or any(sha(Path(p)) != digest for p, digest in manifests.items()):
@@ -315,12 +242,6 @@ def main():
         raise
     finally:
         restore_errors = []
-        try:
-            pending = motion_journal()
-            if pending is not None and pending["phase"] == "pending" and args.case != "restore-motion":
-                recover_motion(pending, "failed-test-os-cleanup")
-        except Exception as error:
-            restore_errors.append(f"reduce_motion: {type(error).__name__}")
         for key, raw in before.items():
             try:
                 run(["xcrun", "simctl", "ui", args.simulator, key, raw])

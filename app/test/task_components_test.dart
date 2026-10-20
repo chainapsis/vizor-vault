@@ -106,7 +106,6 @@ void main() {
                 message: 'Scan request',
                 progress: .5,
               ),
-              HazeProgressBar(value: .5, label: 'Receiving request'),
               HazeDirectionLabel(HazeDirection.toWalletApp),
             ],
           ),
@@ -118,19 +117,8 @@ void main() {
     );
     expect(linear.minHeight, 6);
     expect(linear.borderRadius, BorderRadius.circular(3));
-    final fill = find.descendant(
-      of: find.byType(HazeProgressBar),
-      matching: find.byType(FractionallySizedBox),
-    );
-    expect(tester.getSize(fill).height, 6);
-    expect(
-      tester
-          .widget<ClipRRect>(
-            find.descendant(of: fill, matching: find.byType(ClipRRect)),
-          )
-          .borderRadius,
-      BorderRadius.circular(3),
-    );
+    expect(tester.getSize(find.byType(LinearProgressIndicator)).height, 6);
+    expect(linear.value, .5);
     final direction = tester.widget<Text>(find.text('TO YOUR WALLET APP'));
     expect(direction.style!.fontSize, 13);
     expect(tester.takeException(), isNull);

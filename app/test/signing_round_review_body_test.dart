@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:seal/data/native_signing_round_review.dart';
+import 'package:seal/data/review.dart';
 import 'package:seal/ui/haze_components.dart';
 import 'package:seal/ui/spend_review_body.dart';
 import 'package:seal/ui/verified_value_flow.dart';
@@ -159,6 +160,117 @@ void main() {
     expect(find.text('Request digest'), findsOneWidget);
     expect(find.text('Transaction fee'), findsOneWidget);
   });
+
+  testWidgets(
+    'canonical batch keeps each address amount and memo with its member',
+    (tester) async {
+      final canonical = jsonDecode(
+        File(
+          '../crates/seal-mobile/test-fixtures/independent-batch-native-vault/review.json',
+        ).readAsStringSync(),
+      ) as Map<String, dynamic>;
+      final items = (canonical['items'] as List).cast<Map<String, dynamic>>();
+      final source = RecordingSharedSpendService(canonicalRound: true)
+          .roundReview(_id);
+      final content = source['content'] as Map<String, dynamic>;
+      final template = (content['members'] as List).single['review'];
+      final members = <Map<String, dynamic>>[];
+      var recipients = 0;
+      for (final (index, item) in items.indexed) {
+        final native = item['review'] as Map<String, dynamic>;
+        final payment = native['external'] as Map<String, dynamic>;
+        final review = jsonDecode(jsonEncode(template)) as Map<String, dynamic>;
+        final amount = payment['amount_zat'] as int;
+        recipients += amount;
+        final output = (review['outputs'] as List).first;
+        output['amount_zat'] = amount;
+        output['address'] = payment['address'];
+        output['memo_hex'] = (payment['memo'] as List)
+            .cast<int>()
+            .map((b) => b.toRadixString(16).padLeft(2, '0'))
+            .join();
+        output['memo_kind'] = payment['memo_kind'];
+        (review['inputs'] as List).first['value_zat'] = amount + 800000;
+        review['external_payment_zat'] = amount;
+        review['external_debit_zat'] = amount + 10000;
+        final balance = (review['pool_balances'] as List).singleWhere(
+          (p) => p['pool'] == 'ironwood',
+        );
+        balance['input_zat'] = amount + 800000;
+        balance['output_zat'] = amount + 790000;
+        for (final key in [
+          'request_id',
+          'request_digest',
+          'review_hash',
+          'effect_hash',
+          'shielded_sighash',
+        ]) {
+          review[key] = (index + 20).toRadixString(16).padLeft(2, '0') * 32;
+        }
+        members.add({'global_ordinal': index, 'review': review});
+      }
+      source['end_ordinal'] = members.length;
+      content['members'] = members;
+      content['fee_zat'] = members.length * 10000;
+      content['total_leaving_zat'] = recipients + members.length * 10000;
+      final pool = (content['pools'] as List).singleWhere(
+        (p) => p['pool'] == 'ironwood',
+      );
+      pool['input_zat'] = recipients + members.length * 800000;
+      pool['owned_output_zat'] = members.length * 790000;
+      pool['external_output_zat'] = recipients;
+      pool['net_zat'] = (content['total_leaving_zat'] as int).toString();
+      final review = NativeSigningRoundReview.fromNative(
+        source,
+        expectedBinding: sharedSpendFixtureHandle,
+      );
+      await tester.pumpWidget(_frame(review));
+      for (final (index, member) in review.members.indexed) {
+        final body = find.byType(SpendReviewBody).at(index);
+        final payment = member.review.review.payments.single;
+        expect(
+          find.descendant(of: body, matching: _chunkedValue(payment.address)),
+          findsOneWidget,
+        );
+        final summary = tester.widget<Semantics>(
+          find.descendant(
+            of: body,
+            matching: find.byKey(
+              const ValueKey('verified-value-output-summary-0'),
+            ),
+          ),
+        );
+        expect(
+          summary.properties.label,
+          contains(formatZat(payment.amountZat)),
+        );
+        expect(
+          find.descendant(
+            of: body,
+            matching: find.text(payment.memo!.displayText),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          payment.memo!.bytes,
+          (items[index]['review'] as Map)['external']['memo'],
+        );
+        final details = find.descendant(
+          of: body,
+          matching: find.text('Details for support'),
+        );
+        await tester.ensureVisible(details);
+        await tester.tap(details);
+        await tester.pumpAndSettle();
+        expect(_chunkedValue(payment.memo!.hex), findsOneWidget);
+        await tester.tap(find.byTooltip('Close'));
+        await tester.pumpAndSettle();
+      }
+      expect(find.text('Network fee'), findsOneWidget);
+      expect(find.text('Total leaving Account 0'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets(
     'voting shows quantized authority and keeps raw facts collapsed',

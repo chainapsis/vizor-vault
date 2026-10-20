@@ -1,8 +1,12 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:seal/data/account_display_name.dart';
 import 'package:seal/data/spend_review.dart';
 import 'package:seal/ui/app_theme.dart';
+import 'package:seal/data/review.dart';
 import 'package:seal/ui/haze_components.dart';
 import 'package:seal/ui/slide_to_approve.dart';
 import 'package:seal/ui/spend_review_body.dart';
@@ -56,6 +60,7 @@ void main() {
     'multiple-change',
     'many-recipients',
     'binary-memo',
+    'empty-memo',
     'mixed-pools',
     'dependent',
   ]) {
@@ -66,6 +71,10 @@ void main() {
       await tester.pumpWidget(frame(review));
       await tester.pumpAndSettle();
       expect(find.byType(VerifiedValueFlow), findsOneWidget);
+      expect(find.byType(EditableText), findsNothing);
+      if (scenario == 'empty-memo') {
+        expect(find.text('Empty memo'), findsOneWidget);
+      }
       expect(find.text('Total leaving Account 0'), findsOneWidget);
       expect(find.text('Network fee'), findsOneWidget);
       for (final payment in review.payments) {
@@ -118,6 +127,110 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('canonical recipients keep their exact amount address and memo', (
+    tester,
+  ) async {
+    // Preserve public canonical samples on the live renderer. These adapted
+    // presentation facts do not claim native PCZT admission.
+    final canonical = jsonDecode(
+      File(
+        '../crates/seal-mobile/test-fixtures/multiple-recipient-native-vault/review.json',
+      ).readAsStringSync(),
+    ) as Map<String, dynamic>;
+    final recipients = (canonical['recipients'] as List)
+        .cast<Map<String, dynamic>>();
+    final fields = spendReviewFields('many-recipients');
+    final outputs = (fields['outputs'] as List).cast<Map<String, dynamic>>();
+    for (final (index, recipient) in recipients.indexed) {
+      outputs[index]
+        ..['address'] = recipient['address']
+        ..['amount_zat'] = recipient['amount_zat']
+        ..['memo'] = recipient['memo']
+        ..['memo_kind'] = recipient['memo_kind'];
+    }
+    final amount = outputs
+        .where((o) => o['role'] == 'external_payment')
+        .fold<int>(0, (sum, o) => sum + (o['amount_zat'] as int));
+    final owned =
+        outputs.singleWhere((o) => o['role'] == 'owned_internal')['amount_zat']
+            as int;
+    final fee = fields['fee_zat'] as int;
+    (fields['inputs'] as List).first['value_zat'] = amount + owned + fee;
+    fields['external_payment_zat'] = amount;
+    fields['external_debit_zat'] = amount + fee;
+    final balance = (fields['pool_balances'] as List).singleWhere(
+      (p) => p['pool'] == 'ironwood',
+    ) as Map;
+    balance['input_zat'] = amount + owned + fee;
+    balance['output_zat'] = amount + owned;
+    final review = SpendReview.fromVerifiedFacts(fields);
+    await tester.pumpWidget(frame(review));
+    await tester.pumpAndSettle();
+    for (final (index, recipient) in recipients.indexed) {
+      final card = find.byKey(ValueKey('verified-value-output-$index'));
+      final summary = tester.widget<Semantics>(
+        find.byKey(ValueKey('verified-value-output-summary-$index')),
+      );
+      expect(
+        summary.properties.label,
+        contains(formatZat(recipient['amount_zat'] as int)),
+      );
+      expect(
+        find.descendant(
+          of: card,
+          matching: find.byWidgetPredicate(
+            (w) => w is HazeChunkedValue && w.value == recipient['address'],
+          ),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: card,
+          matching: find.text(review.payments[index].memo!.displayText),
+        ),
+        findsOneWidget,
+      );
+      expect(review.payments[index].memo!.bytes, recipient['memo']);
+    }
+    await _openSupport(tester);
+    for (final (index, _) in recipients.indexed) {
+      final bytes = tester.widget<HazeChunkedValue>(
+        find.byKey(ValueKey('verified-value-output-memo-bytes-$index')),
+      );
+      expect(bytes.value, review.payments[index].memo!.hex);
+    }
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('no-change payment keeps exact fee and debit without an address', (
+    tester,
+  ) async {
+    // Current verified facts omit zero-valued outputs. Preserve the no-change
+    // presentation on that supported shape rather than inventing a zero output.
+    final review = spendReviewFixture('max-no-change');
+    await tester.pumpWidget(frame(review));
+    await tester.pumpAndSettle();
+    expect(review.internalOutputs, isEmpty);
+    expect(find.text('No change returned'), findsOneWidget);
+    expect(review.externalDebitZat, review.externalPaymentZat + review.feeZat);
+    await _openSupport(tester);
+    expect(
+      find.byWidgetPredicate(
+        (w) => w is HazeAmountText && w.amount == review.feeZat,
+      ),
+      findsWidgets,
+    );
+    expect(
+      find.byWidgetPredicate(
+        (w) =>
+            w is HazeChunkedValue && w.value == review.payments.single.address,
+      ),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
 
   for (final scenario in [
     'ordinary',

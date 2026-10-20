@@ -154,17 +154,6 @@ class CapabilityAssessment {
     CapabilityPlatform.unknown => 'Unknown platform',
   };
 
-  String get observationTitle => switch (status) {
-    CapabilityStatus.available => 'Protected storage available',
-    CapabilityStatus.unsupported => 'Required protection unavailable',
-    CapabilityStatus.unverified => 'Protection could not be verified',
-    CapabilityStatus.malformed => 'Protection result could not be verified',
-  };
-
-  String get custodyMessage => primitivesObserved
-      ? 'Use your screen lock to open this wallet. Signing, account sharing and recovery words each ask for it again.'
-      : 'This phone could not confirm the protection needed to create or restore a wallet.';
-
   static CapabilityPlatform _platform(Object? value) => switch (value) {
     'android' => CapabilityPlatform.android,
     'ios' => CapabilityPlatform.ios,

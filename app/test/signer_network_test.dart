@@ -14,7 +14,6 @@ import 'package:seal/data/vault_service.dart';
 import 'package:seal/main.dart';
 import 'package:seal/ui/request_controller.dart';
 import 'package:seal/ui/app_controller.dart';
-import 'package:seal/ui/request_screen.dart';
 import 'package:seal/ui/seal_controller.dart';
 
 import 'support/custody_fakes.dart';
@@ -220,41 +219,20 @@ void main() {
     await controller.close();
   });
 
-  testWidgets(
-    'Home displays the selected network and offers every signing profile',
-    (tester) async {
-      final signer = SealController(CustodyObservationNative());
-      addTearDown(signer.dispose);
-      await tester.pumpWidget(
-        SealApp(
-          passphraseService: PassphraseFake(),
-          controller: signer,
-          vaultService: MemoryVaultService(
-            state: VaultState.locked,
-            profile: 'ios-keychain-device-passcode',
-          ),
+  testWidgets('Home displays the selected network', (tester) async {
+    final signer = SealController(CustodyObservationNative());
+    addTearDown(signer.dispose);
+    await tester.pumpWidget(
+      SealApp(
+        passphraseService: PassphraseFake(),
+        controller: signer,
+        vaultService: MemoryVaultService(
+          state: VaultState.locked,
+          profile: 'ios-keychain-device-passcode',
         ),
-      );
-      await tester.pumpAndSettle();
-      expect(find.text(kSignerNetworkLabel), findsOneWidget);
-
-      final service = RecordingReviewScanService();
-      final requests = RequestController(
-        service,
-        camera: RequestCamera(),
-        waitForHiddenFrame: () async {},
-      );
-      addTearDown(requests.dispose);
-      addTearDown(service.privacy.close);
-      await tester.pumpWidget(
-        MaterialApp(
-          home: RequestScreen(controller: requests, onExit: () async {}),
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(find.text('One recipient'), findsOneWidget);
-      expect(find.text('Multiple recipients'), findsOneWidget);
-      expect(find.text('Multiple transactions'), findsOneWidget);
-    },
-  );
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(kSignerNetworkLabel), findsOneWidget);
+  });
 }

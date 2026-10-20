@@ -638,12 +638,6 @@ internal class AndroidVaultCoordinator(
     fun viewingInventoryFailure(): VaultFailureCode? =
         AndroidViewingBootstrapState.classify(nativeAccess.viewingStatus())
 
-    fun invalidateViewingAfterRemoval(): Boolean = admission.transition {
-        val released = nativeAccess.viewingInvalidate() == 0
-        if (released) AndroidViewingBootstrapState.removed() else AndroidViewingBootstrapState.invalidated()
-        released
-    }
-
     private fun beginViewingInstall(): AndroidViewingInstallOwner {
         val token = consumeNativeBeginPacket(nativeAccess.viewingInstallBegin())
         return AndroidViewingInstallOwner(token, nativeAccess)
