@@ -135,7 +135,7 @@ void main() {
   ]) {
     for (final viewport in captureViewports) {
       testWidgets('reflows $scenario at ${viewport.name}', (tester) async {
-        configureCaptureViewport(tester, viewport);
+        configureCaptureViewport(tester, viewport, safeArea: true);
         final review = spendReviewFixture(scenario);
         await tester.pumpWidget(frame(review, brightness: viewport.brightness));
         await tester.pumpAndSettle();
@@ -162,7 +162,7 @@ void main() {
     testWidgets('captures ordinary verified flow at ${viewport.name}', (
       tester,
     ) async {
-      configureCaptureViewport(tester, viewport);
+      configureCaptureViewport(tester, viewport, safeArea: true);
       final boundary = GlobalKey();
       await tester.pumpWidget(
         frame(

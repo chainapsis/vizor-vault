@@ -256,7 +256,7 @@ void main() {
       testWidgets('capture actual ${entry.key} at ${viewport.name}', (
         tester,
       ) async {
-        configureCaptureViewport(tester, viewport);
+        configureCaptureViewport(tester, viewport, safeArea: true);
         final service = RecordingReviewScanService();
         final controller = RequestController(
           service,
@@ -491,7 +491,7 @@ void main() {
       testWidgets('capture actual ${entry.key} at ${viewport.name}', (
         tester,
       ) async {
-        configureCaptureViewport(tester, viewport);
+        configureCaptureViewport(tester, viewport, safeArea: true);
         final rig = await _productRig(entry.key);
         var rigDisposed = false;
         addTearDown(() {

@@ -67,7 +67,7 @@ void main() {
       'address-result',
     ]) {
       testWidgets('core $scene ${viewport.name}', (tester) async {
-        configureCaptureViewport(tester, viewport);
+        configureCaptureViewport(tester, viewport, safeArea: true);
         tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
         addTearDown(tester.view.resetPadding);
         final signer = SealController(CustodyObservationNative());

@@ -176,7 +176,7 @@ class VerifiedValueFlow extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           ReviewActionAmount(action: facts.action, amountZat: amount),
-          SizedBox(height: compact ? HazeSpacing.sm : HazeSpacing.lg),
+          SizedBox(height: compact ? HazeSpacing.xs : HazeSpacing.lg),
           Semantics(
             key: const ValueKey('verified-value-source'),
             container: true,
@@ -196,11 +196,14 @@ class VerifiedValueFlow extends StatelessWidget {
                         ? 'Recipient'
                         : 'Recipient ${i + 1}',
                     pool: output.poolLabel,
+                    poolSemanticsLabel: output.poolLabel == null
+                        ? null
+                        : '${recipients.isEmpty ? 'Change pool' : 'Recipient pool'}, ${output.poolLabel}',
                   ),
               ],
             ),
           ),
-          SizedBox(height: compact ? HazeSpacing.xs : HazeSpacing.md),
+          SizedBox(height: compact ? HazeSpacing.xxs : HazeSpacing.md),
           ReviewValueBar(
             total: facts.source.selectedInputZat,
             segments: [
@@ -236,7 +239,7 @@ class VerifiedValueFlow extends StatelessWidget {
                 key: ValueKey('verified-value-no-change'),
               ),
             ),
-          SizedBox(height: compact ? HazeSpacing.xs : HazeSpacing.md),
+          SizedBox(height: compact ? HazeSpacing.xxs : HazeSpacing.md),
           if (facts.showResult) ...[
             ReviewResultBox(
               compact: compact,
@@ -244,7 +247,7 @@ class VerifiedValueFlow extends StatelessWidget {
               message: resultBody,
               caution: publicRecipient || publicSource || publicRetained,
             ),
-            SizedBox(height: compact ? HazeSpacing.xs : HazeSpacing.md),
+            SizedBox(height: compact ? HazeSpacing.xxs : HazeSpacing.md),
           ],
           for (final (i, output) in recipients.indexed) ...[
             _Recipient(
@@ -253,7 +256,7 @@ class VerifiedValueFlow extends StatelessWidget {
               count: recipients.length,
               compact: compact,
             ),
-            SizedBox(height: compact ? HazeSpacing.xs : HazeSpacing.sm),
+            SizedBox(height: compact ? HazeSpacing.xxs : HazeSpacing.sm),
           ],
           if (facts.externalDebitZat case final debit?)
             HazeFactRow(
@@ -337,54 +340,16 @@ class _Recipient extends StatelessWidget {
       key: ValueKey('verified-value-output-$index'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (compact)
-          Wrap(
-            spacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Semantics(
-                key: ValueKey('verified-value-output-summary-$index'),
-                label:
-                    '${count == 1 ? 'To recipient' : 'Recipient ${index + 1} of $count'}, ${formatZat(output.amountZat)}',
-                excludeSemantics: true,
-                child: Text(
-                  count == 1
-                      ? 'To recipient'
-                      : 'Recipient ${index + 1} of $count',
-                  style: Theme.of(context).textTheme.labelMedium,
-                ),
-              ),
-              if (output.poolLabel case final pool?)
-                Semantics(
-                  key: ValueKey('verified-value-output-pool-$index'),
-                  label: 'Recipient pool, $pool',
-                  excludeSemantics: true,
-                  child: Text(
-                    pool,
-                    style: Theme.of(context).textTheme.labelSmall,
-                  ),
-                ),
-            ],
-          )
-        else ...[
-          Semantics(
-            key: ValueKey('verified-value-output-summary-$index'),
-            label:
-                '${count == 1 ? 'To recipient' : 'Recipient ${index + 1} of $count'}, ${formatZat(output.amountZat)}',
-            excludeSemantics: true,
-            child: Text(
-              count == 1 ? 'To recipient' : 'Recipient ${index + 1} of $count',
-              style: Theme.of(context).textTheme.labelMedium,
-            ),
+        Semantics(
+          key: ValueKey('verified-value-output-summary-$index'),
+          label:
+              '${count == 1 ? 'To recipient' : 'Recipient ${index + 1} of $count'}, ${formatZat(output.amountZat)}',
+          excludeSemantics: true,
+          child: Text(
+            count == 1 ? 'To recipient' : 'Recipient ${index + 1} of $count',
+            style: Theme.of(context).textTheme.labelMedium,
           ),
-          if (output.poolLabel case final pool?)
-            Semantics(
-              key: ValueKey('verified-value-output-pool-$index'),
-              label: 'Recipient pool, $pool',
-              excludeSemantics: true,
-              child: Text(pool, style: Theme.of(context).textTheme.labelSmall),
-            ),
-        ],
+        ),
         if (output.ownershipNote case final note?) Text(note),
         if (output.address case final address?)
           Container(

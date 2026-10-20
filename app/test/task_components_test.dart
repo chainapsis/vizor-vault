@@ -11,6 +11,86 @@ import 'support/design_capture.dart';
 void main() {
   setUpAll(loadCaptureFonts);
 
+  for (final viewport in captureViewports) {
+    for (final long in [false, true]) {
+      testWidgets(
+        'settings values share a trailing edge ${viewport.name} long=$long',
+        (tester) async {
+          configureCaptureViewport(tester, viewport, safeArea: true);
+          final boundary = GlobalKey();
+          final name = long
+              ? 'My offline wallet kept at home for the whole family'
+              : 'Account 0';
+          var taps = 0;
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: buildAppTheme(viewport.brightness),
+              home: RepaintBoundary(
+                key: boundary,
+                child: Scaffold(
+                  appBar: AppBar(title: const Text('Settings')),
+                  body: SafeArea(
+                    child: HazePage(
+                      child: ListView(
+                        children: [
+                          HazeSettingsRow(
+                            key: const ValueKey('name-row'),
+                            label: 'Name',
+                            value: name,
+                            onTap: () => taps++,
+                          ),
+                          HazeSettingsRow(
+                            key: const ValueKey('protection-row'),
+                            label: 'Protection',
+                            value: 'Secure chip',
+                            onTap: () {},
+                          ),
+                          const HazeSettingsRow(
+                            label: 'Network',
+                            value: 'Zcash testnet',
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          final edges = [
+            name,
+            'Secure chip',
+            'Zcash testnet',
+          ].map((s) => tester.getRect(find.text(s)).right).toList();
+          expect(edges[0], closeTo(edges[1], .1));
+          expect(edges[1], closeTo(edges[2], .1));
+          final chevrons = find.byIcon(Icons.chevron_right);
+          expect(
+            tester.getRect(chevrons.first).right,
+            tester.getRect(chevrons.last).right,
+          );
+          expect(tester.getRect(chevrons.first).left, greaterThan(edges[0]));
+          expect(find.text(name), findsOneWidget);
+          await tester.tap(find.byKey(const ValueKey('name-row')));
+          expect(taps, 1);
+          expect(tester.takeException(), isNull);
+          await captureDesignSurface(
+            tester,
+            boundaryKey: boundary,
+            scenario: long ? 'settings-long-values' : 'settings-short-values',
+            viewport: viewport,
+            primaryControls: const ['Name', 'Protection'],
+            evidence: const {
+              'valueEdgesAligned': true,
+              'chevronEdgesAligned': true,
+            },
+          );
+        },
+      );
+    }
+  }
+
   testWidgets('scan progress uses six-point rounded track and fill ends', (
     tester,
   ) async {
@@ -59,7 +139,7 @@ void main() {
   for (final viewport in captureViewports) {
     for (final scene in ['decision', 'status', 'scan', 'qr', 'settings']) {
       testWidgets('shared $scene ${viewport.name}', (tester) async {
-        configureCaptureViewport(tester, viewport);
+        configureCaptureViewport(tester, viewport, safeArea: true);
         final boundary = GlobalKey();
         var approved = 0;
         var cancelled = 0;

@@ -364,7 +364,6 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Spending from (checked total)'), findsOneWidget);
     expect(find.text('To recipient'), findsNWidgets(2));
     expect(find.text('Transparent'), findsWidgets);
     expect(
@@ -386,6 +385,7 @@ void main() {
     );
     await tester.tap(find.text('Details for support'));
     await tester.pumpAndSettle();
+    expect(find.text('Spending from (checked total)'), findsOneWidget);
     expect(find.text('Payment transaction'), findsOneWidget);
     expect(find.text('Transparent inputs'), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -474,7 +474,6 @@ void main() {
     await tester.pumpWidget(_frame(review));
     await tester.pumpAndSettle();
 
-    expect(find.text('Spending from (checked total)'), findsOneWidget);
     expect(find.text('Public recipient'), findsNothing);
     expect(find.text('Becomes private'), findsOneWidget);
     expect(find.text('Network fee'), findsOneWidget);
@@ -486,6 +485,10 @@ void main() {
       ),
       findsWidgets,
     );
+    await tester.ensureVisible(find.text('Details for support'));
+    await tester.tap(find.text('Details for support'));
+    await tester.pumpAndSettle();
+    expect(find.text('Spending from (checked total)'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -517,7 +520,7 @@ void main() {
     testWidgets('captures transparent linked flow at ${viewport.name}', (
       tester,
     ) async {
-      configureCaptureViewport(tester, viewport);
+      configureCaptureViewport(tester, viewport, safeArea: true);
       final boundary = GlobalKey();
       await tester.pumpWidget(
         _frame(

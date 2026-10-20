@@ -56,6 +56,9 @@ final class RecordingSharedSpendService implements SharedSpendService {
   final terminated = <String>[];
   final channelCalls = <MethodCall>[];
 
+  /// An existing public raster for layout captures, not a wire-response claim.
+  Map<String, dynamic>? presentationFrame;
+
   Future<SharedSpendScanSession> Function(String id)? onStart;
   Future<void> Function(String id)? onScanAcknowledge;
   Future<SharedSpendResponse> Function(String id, SharedRequestBinding binding)?
@@ -315,8 +318,8 @@ final class RecordingSharedSpendService implements SharedSpendService {
         'displayId': arguments['displayId'],
         'index': arguments['index'],
         'count': 2,
-        'size': 21,
-        'modules': '0' * (21 * 21),
+        'size': presentationFrame?['size'] ?? 21,
+        'modules': presentationFrame?['modules'] ?? '0' * (21 * 21),
       },
       'cancelSigningScan' => {'version': 1, 'id': id, 'status': 'revoked'},
       'acknowledgeSharedSpendHidden' => {

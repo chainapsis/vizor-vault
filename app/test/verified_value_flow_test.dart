@@ -73,6 +73,13 @@ void main() {
       expect(find.text('Back to you'), findsOneWidget);
       expect(find.text('Total leaving Main'), findsOneWidget);
       expect(
+        find.descendant(
+          of: find.byType(ReviewRoute),
+          matching: find.bySemanticsLabel('Recipient pool, Ironwood'),
+        ),
+        findsOneWidget,
+      );
+      expect(
         find.byWidgetPredicate(
           (w) => w is HazeChunkedValue && w.value == address,
         ),

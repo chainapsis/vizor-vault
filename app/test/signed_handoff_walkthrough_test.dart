@@ -34,7 +34,7 @@ void main() {
     testWidgets(
       'normal shared handoff returns Home with a neutral completion at ${viewport.name}',
       (tester) async {
-        configureCaptureViewport(tester, viewport);
+        configureCaptureViewport(tester, viewport, safeArea: true);
         final calls = <MethodCall>[];
         final messenger =
             TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -156,7 +156,7 @@ void main() {
         expect(find.text('Review payment'), findsOneWidget);
 
         final semantics = tester.ensureSemantics();
-        tester.semantics.tap(find.semantics.byLabel('Slide to sign'));
+        tester.semantics.tap(find.semantics.byLabel('Slide to send 0.002 ZEC'));
         semantics.dispose();
         await _pumpSharedRoute(tester);
         expect(service.approvals, [firstId]);
@@ -292,7 +292,7 @@ void main() {
       await _pumpSharedRoute(tester);
       expect(find.text('Review payment'), findsOneWidget);
       final semantics = tester.ensureSemantics();
-      tester.semantics.tap(find.semantics.byLabel('Slide to sign'));
+      tester.semantics.tap(find.semantics.byLabel('Slide to send 0.002 ZEC'));
       semantics.dispose();
       await _pumpSharedRoute(tester);
       await _pumpSharedRoute(tester);

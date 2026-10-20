@@ -381,14 +381,17 @@ class HazeSettingsRow extends StatelessWidget {
                             children: [
                               labelText,
                               const SizedBox(height: HazeSpacing.xxs),
-                              Text(value!),
+                              Align(
+                                alignment: AlignmentDirectional.centerEnd,
+                                child: Text(value!, textAlign: TextAlign.end),
+                              ),
                             ],
                           )
                         : labelText,
                   ),
                   if (!stacked && value != null) ...[
                     const SizedBox(width: HazeSpacing.sm),
-                    Flexible(
+                    Expanded(
                       child: Text(
                         value!,
                         textAlign: TextAlign.end,
@@ -396,29 +399,33 @@ class HazeSettingsRow extends StatelessWidget {
                       ),
                     ),
                   ],
-                  if (onTap != null) ...[
-                    const SizedBox(width: HazeSpacing.xs),
-                    Padding(
-                      padding: EdgeInsets.only(
-                        top: stacked
-                            ? math.max(
-                                0.0,
-                                (MediaQuery.textScalerOf(context).scale(14) *
-                                            1.5 -
-                                        HazeSizing.icon) /
-                                    2,
-                              )
-                            : 0,
-                      ),
-                      child: Icon(
-                        Icons.chevron_right,
-                        size: HazeSizing.icon,
-                        color: destructive
-                            ? Theme.of(context).colorScheme.error
-                            : context.secondaryText,
-                      ),
-                    ),
-                  ],
+                  const SizedBox(width: HazeSpacing.xs),
+                  SizedBox(
+                    width: HazeSizing.icon,
+                    child: onTap == null
+                        ? null
+                        : Padding(
+                            padding: EdgeInsets.only(
+                              top: stacked
+                                  ? math.max(
+                                      0.0,
+                                      (MediaQuery.textScalerOf(context)
+                                                      .scale(14) *
+                                                  1.5 -
+                                              HazeSizing.icon) /
+                                          2,
+                                    )
+                                  : 0,
+                            ),
+                            child: Icon(
+                              Icons.chevron_right,
+                              size: HazeSizing.icon,
+                              color: destructive
+                                  ? Theme.of(context).colorScheme.error
+                                  : context.secondaryText,
+                            ),
+                          ),
+                  ),
                 ],
               );
             },

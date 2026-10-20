@@ -470,6 +470,136 @@ void main() {
     return value;
   }
 
+  for (final (amount, expected) in const [
+    (1, '0.00000001'),
+    (200000, '0.002'),
+    (100000000, '1'),
+    (100000001, '1.00000001'),
+  ]) {
+    testWidgets(
+      'payment headline and approval agree exactly at $amount zatoshis',
+      (tester) async {
+        // Public presentation facts only; this does not claim native PCZT admission.
+        final source = jsonDecode(jsonEncode(_review)) as Map<String, dynamic>;
+        source['external_payment_zat'] = amount;
+        source['external_debit_zat'] = amount + 10000;
+        (source['inputs'] as List).first['value_zat'] = amount + 800000;
+        (source['outputs'] as List).first['amount_zat'] = amount;
+        final pool = (source['pool_balances'] as List)[1] as Map;
+        pool['input_zat'] = amount + 800000;
+        pool['output_zat'] = amount + 790000;
+        final value = rig(nativeReview: source);
+        await _reachReview(tester, value);
+        final number = find.descendant(
+          of: find.byKey(const ValueKey('review-headline-number')),
+          matching: find.byType(RichText),
+        );
+        final visible = number
+            .evaluate()
+            .map(
+              (e) => (e.widget as RichText).text.toPlainText(
+                includeSemanticsLabels: false,
+              ),
+            )
+            .join();
+        expect(visible, '$expected ZEC');
+        expect(
+          tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
+          'Slide to send $expected ZEC',
+        );
+        expect(find.bySemanticsLabel('Send $expected ZEC'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        await _closeController(tester, value.controller);
+      },
+    );
+  }
+
+  for (final viewport in captureViewports) {
+    testWidgets(
+      'multiple recipients retain every address and fixed dock ${viewport.name}',
+      (tester) async {
+        configureCaptureViewport(tester, viewport, safeArea: true);
+        final value = rig(
+          nativeReview: _nativeMigrationReview('many-recipients'),
+        );
+        final publicQr = jsonDecode(
+          File('../fixtures/native-vault/response-display.json')
+              .readAsStringSync(),
+        ) as Map<String, dynamic>;
+        value.captureFrames = [
+          Map<String, dynamic>.from((publicQr['frames'] as List).single as Map),
+        ];
+        await _reachReview(tester, value);
+        final dock = tester.getRect(find.byType(SlideToApprove));
+        final approval = tester
+            .widget<SlideToApprove>(find.byType(SlideToApprove))
+            .label;
+        await captureDesignSurface(
+          tester,
+          boundaryKey: value.boundaryKey,
+          scenario: 'shared-multiple-recipient-review',
+          viewport: viewport,
+          primaryControls: ['Cancel request', approval],
+          evidence: const {
+            'presentationOnly': true,
+            'nativeAdmissionEstablished': false,
+            'recipientCount': 8,
+          },
+        );
+        for (var index = 0; index < 8; index++) {
+          final address = find.byKey(
+            ValueKey('verified-value-output-address-$index'),
+          );
+          await tester.ensureVisible(address);
+          await _pumpFrames(tester);
+          expect(address.hitTestable(), findsOneWidget);
+          final full = tester.widget<HazeChunkedValue>(
+            find.descendant(
+              of: address,
+              matching: find.byType(HazeChunkedValue),
+            ),
+          );
+          expect(full.semanticsLabel, 'Full address, ${full.value}');
+          expect(tester.getRect(find.byType(SlideToApprove)), dock);
+          expect(find.byType(SlideToApprove).hitTestable(), findsOneWidget);
+          await captureDesignSurface(
+            tester,
+            boundaryKey: value.boundaryKey,
+            scenario: 'shared-multiple-recipient-address-${index + 1}',
+            viewport: viewport,
+            primaryControls: ['Cancel request', approval],
+            evidence: {
+              'recipientOrdinal': index + 1,
+              'recipientCount': 8,
+              'fullAddressVisible': true,
+              'presentationOnly': true,
+            },
+          );
+        }
+        final semantics = tester.ensureSemantics();
+        tester.semantics.tap(find.semantics.byLabel(approval));
+        await value.flush();
+        await _pumpFrames(tester, count: 6);
+        expect(value.controller.phase, RequestPhase.responded);
+        await captureDesignSurface(
+          tester,
+          boundaryKey: value.boundaryKey,
+          scenario: 'shared-multiple-recipient-response',
+          viewport: viewport,
+          primaryControls: const ['Done'],
+          evidence: const {
+            'presentationOnly': true,
+            'nativeAdmissionEstablished': false,
+            'recipientCount': 8,
+            'qrIllustration': 'frozen public ordinary response raster; not a generated multi-recipient response',
+          },
+        );
+        await _closeController(tester, value.controller);
+        semantics.dispose();
+      },
+    );
+  }
+
   testWidgets(
     'review countdown appears at 60 seconds and keeps the original expiry',
     (tester) async {
@@ -631,7 +761,7 @@ void main() {
       testWidgets('capture shared migration $stage at ${viewport.name}', (
         tester,
       ) async {
-        configureCaptureViewport(tester, viewport);
+        configureCaptureViewport(tester, viewport, safeArea: true);
         final value = rig(nativeReview: _nativeMigrationReview());
         await _reachReview(tester, value);
         expect(
@@ -782,10 +912,7 @@ void main() {
           isA<SharedTransparentOperationReviewReady>(),
         );
         expect(find.text(title), findsOneWidget);
-        expect(
-          find.text(recipientLabel),
-          presentation == 'linked_payment' ? findsNWidgets(2) : findsOneWidget,
-        );
+        expect(find.text(recipientLabel), findsOneWidget);
         expect(find.text('Network fee'), findsOneWidget);
         expect(find.text('Not shown on your wallet app'), findsNothing);
         expect(find.text('Details for support'), findsOneWidget);
@@ -844,12 +971,14 @@ void main() {
       testWidgets('capture transparent $presentation at ${viewport.name}', (
         tester,
       ) async {
-        configureCaptureViewport(tester, viewport);
+        configureCaptureViewport(tester, viewport, safeArea: true);
         final value = rig(transparentPresentation: presentation);
         final semantics = tester.ensureSemantics();
         await _reachReview(tester, value);
         if (presentation == 'shielding') {
           final tag = find.text('Transparent');
+          await tester.ensureVisible(tag);
+          await _pumpFrames(tester);
           final paragraph = tester.renderObject<RenderParagraph>(tag);
           expect(
             paragraph.getBoxesForSelection(
@@ -928,10 +1057,48 @@ void main() {
         semantics.dispose();
       });
     }
+    testWidgets('capture linked TEX response at ${viewport.name}', (
+      tester,
+    ) async {
+      configureCaptureViewport(tester, viewport, safeArea: true);
+      final value = rig(linkedTex: true);
+      final publicQr = jsonDecode(
+        File('../fixtures/native-vault/response-display.json')
+            .readAsStringSync(),
+      ) as Map<String, dynamic>;
+      value.captureFrames = [
+        Map<String, dynamic>.from((publicQr['frames'] as List).single as Map),
+      ];
+      await _reachReview(tester, value);
+      final semantics = tester.ensureSemantics();
+      tester.semantics.tap(
+        find.semantics.byLabel(
+          tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
+        ),
+      );
+      await value.flush();
+      await _pumpFrames(tester, count: 6);
+      expect(value.controller.phase, RequestPhase.responded);
+      await captureDesignSurface(
+        tester,
+        boundaryKey: value.boundaryKey,
+        scenario: 'shared-linked-tex-response',
+        viewport: viewport,
+        primaryControls: const ['Done'],
+        evidence: const {
+          'presentationOnly': true,
+          'nativeAdmissionEstablished': false,
+          'twoTransactionsBound': true,
+          'qrIllustration': 'frozen public ordinary response raster; not a generated linked response',
+        },
+      );
+      await _closeController(tester, value.controller);
+      semantics.dispose();
+    });
     testWidgets('capture linked TEX review at ${viewport.name}', (
       tester,
     ) async {
-      configureCaptureViewport(tester, viewport);
+      configureCaptureViewport(tester, viewport, safeArea: true);
       final value = rig(linkedTex: true);
       await _reachReview(tester, value);
 
@@ -1384,7 +1551,7 @@ void main() {
       testWidgets(
         'compact payment review ${transparent ? 'transparent' : 'ordinary'} ${viewport.name}',
         (tester) async {
-          configureCaptureViewport(tester, viewport);
+          configureCaptureViewport(tester, viewport, safeArea: true);
           tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
           addTearDown(tester.view.resetPadding);
           final value = rig(
@@ -1452,7 +1619,10 @@ void main() {
             scenario:
                 'compact-${transparent ? 'transparent' : 'ordinary'}-review',
             viewport: viewport,
-            primaryControls: ['Cancel request', 'Slide to sign'],
+            primaryControls: [
+              'Cancel request',
+              tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
+            ],
             evidence: {
               'bodyMaxScrollExtent': scroll.position.maxScrollExtent,
               'safeAreaTop': 47,
@@ -1515,7 +1685,7 @@ void main() {
     testWidgets('capture ${scenario.name} at ${scenario.viewport.name}', (
       tester,
     ) async {
-      configureCaptureViewport(tester, scenario.viewport);
+      configureCaptureViewport(tester, scenario.viewport, safeArea: true);
       final value = rig();
       if (scenario.state == 'scanning') {
         await value.controller.start();
@@ -1545,7 +1715,14 @@ void main() {
         boundaryKey: value.boundaryKey,
         scenario: scenario.name,
         viewport: scenario.viewport,
-        primaryControls: scenario.controls,
+        primaryControls: scenario.state == 'review'
+            ? [
+                'Cancel request',
+                tester
+                    .widget<SlideToApprove>(find.byType(SlideToApprove))
+                    .label,
+              ]
+            : scenario.controls,
         evidence: {
           'renderPath': 'SharedRequestScreen with real SharedRequestController and PlatformSharedSpendService',
           'fixture': 'test/fixtures/spend_v2_review.json',
@@ -1565,7 +1742,7 @@ void main() {
     testWidgets('capture unsupported address at ${viewport.name}', (
       tester,
     ) async {
-      configureCaptureViewport(tester, viewport);
+      configureCaptureViewport(tester, viewport, safeArea: true);
       final value = rig();
       await value.controller.start();
       await _mountScreen(tester, value);
@@ -1613,7 +1790,7 @@ void main() {
       'review-last-minute',
     ]) {
       testWidgets('request design $scene ${viewport.name}', (tester) async {
-        configureCaptureViewport(tester, viewport);
+        configureCaptureViewport(tester, viewport, safeArea: true);
         tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
         tester.view.viewPadding = const FakeViewPadding(top: 47, bottom: 34);
         addTearDown(tester.view.resetPadding);

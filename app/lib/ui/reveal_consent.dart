@@ -65,14 +65,14 @@ class _RevealConsentState extends State<RevealConsent> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  HazeScopeLine(
-                    labels: widget.scopeLabels,
-                    cautionLabels: widget.cautionLabels,
-                  ),
-                  const SizedBox(height: 20),
                   Text(
                     widget.heading,
                     style: Theme.of(context).textTheme.headlineMedium,
+                  ),
+                  const SizedBox(height: 12),
+                  HazeScopeLine(
+                    labels: widget.scopeLabels,
+                    cautionLabels: widget.cautionLabels,
                   ),
                   const SizedBox(height: 12),
                   Text(widget.description),

@@ -255,7 +255,7 @@ void main() {
       testWidgets(
         'response Home ${completed ? "done" : "hidden"} ${viewport.name}',
         (tester) async {
-          configureCaptureViewport(tester, viewport);
+          configureCaptureViewport(tester, viewport, safeArea: true);
           tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
           tester.view.viewPadding = const FakeViewPadding(top: 47, bottom: 34);
           addTearDown(tester.view.resetPadding);

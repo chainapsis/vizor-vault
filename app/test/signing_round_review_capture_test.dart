@@ -1,9 +1,14 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:seal/data/account_display_name.dart';
 import 'package:seal/data/camera_service.dart';
+import 'package:seal/data/presentation_preferences_service.dart';
 import 'package:seal/ui/app_theme.dart';
 import 'package:seal/ui/request_controller.dart';
+import 'package:seal/ui/qr_frame_player.dart';
 import 'package:seal/ui/shared_request_controller.dart';
 import 'package:seal/ui/shared_request_screen.dart';
 import 'package:seal/ui/slide_to_approve.dart';
@@ -16,9 +21,19 @@ final class _AllowedCamera implements CameraService {
   Future<bool> requestPermission() async => true;
 }
 
+final class _PresentationEffects implements QrPresentationService {
+  @override
+  Future<void> begin(String id, {bool boostBrightness = true}) async {}
+  @override
+  Future<void> end(String id) async {}
+}
+
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
+  final binding = TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadCaptureFonts);
+  setUp(
+    () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
+  );
 
   for (final viewport in captureViewports) {
     for (final scenario in const [
@@ -41,13 +56,20 @@ void main() {
             _ => throw StateError('unknown capture scenario'),
           },
         )..installChannel();
+        final publicQr = jsonDecode(
+          File('../fixtures/native-vault/response-display.json')
+              .readAsStringSync(),
+        ) as Map<String, dynamic>;
+        service.presentationFrame = Map<String, dynamic>.from(
+          (publicQr['frames'] as List).single as Map,
+        );
         final controller = SharedRequestController(
           service,
           waitForHiddenFrame: () async {},
           camera: _AllowedCamera(),
         );
         final boundaryKey = GlobalKey();
-        configureCaptureViewport(tester, viewport);
+        configureCaptureViewport(tester, viewport, safeArea: true);
 
         await controller.start();
         service.emitScanReady(controller.operationId!);
@@ -64,6 +86,7 @@ void main() {
               child: SharedRequestScreen(
                 controller: controller,
                 accountName: AccountDisplayName.defaultAccount0,
+                presentationService: _PresentationEffects(),
                 onExit: () async {},
               ),
             ),
@@ -121,8 +144,42 @@ void main() {
             'syntheticOnly': true,
           },
         );
+        final approval = tester
+            .widget<SlideToApprove>(find.byType(SlideToApprove))
+            .label;
+        final semantics = tester.ensureSemantics();
+        tester.semantics.tap(find.semantics.byLabel(approval));
+        await tester.pumpAndSettle();
+        expect(controller.phase, RequestPhase.responded);
+        expect(service.approvalBindings, hasLength(1));
+        expect(
+          find.byWidgetPredicate(
+            (widget) =>
+                widget is CustomPaint && widget.painter is QrMatrixPainter,
+          ),
+          findsOneWidget,
+        );
+        await captureDesignSurface(
+          tester,
+          boundaryKey: boundaryKey,
+          scenario: 'signing-round-$scenario-response',
+          viewport: viewport,
+          primaryControls: const ['Done'],
+          evidence: const {
+            'renderPath': 'SharedRequestScreen canonical round response',
+            'qrIllustration': 'repeated frozen public ordinary QR; not a generated round response',
+            'nativeAuthenticationExecuted': false,
+          },
+        );
+        semantics.dispose();
         await tester.pumpWidget(const SizedBox.shrink());
-        await controller.close();
+        var closed = false;
+        final closing = controller.close().whenComplete(() => closed = true);
+        for (var frame = 0; frame < 20 && !closed; frame++) {
+          await tester.pump(const Duration(milliseconds: 1));
+        }
+        expect(closed, isTrue);
+        await closing;
         controller.dispose();
         await service.dispose();
       });

@@ -64,6 +64,22 @@ void main() {
         expect(rect.left, greaterThanOrEqualTo(20));
         expect(rect.right, lessThanOrEqualTo(viewport.size.width - 20));
       }
+      final routeRect = tester.getRect(find.byType(ReviewRoute));
+      final source = tester.getRect(
+        find.byKey(const ValueKey('review-route-source-icon')),
+      );
+      final destination = tester.getRect(
+        find.byKey(const ValueKey('review-route-destination-icon-0')),
+      );
+      final connector = tester.getRect(
+        find.byKey(const ValueKey('review-route-path')),
+      );
+      expect(source.left, routeRect.left);
+      expect(destination.right, routeRect.right);
+      expect(source.center.dy, destination.center.dy);
+      expect(connector.left, greaterThan(source.right));
+      expect(connector.right, lessThan(destination.left));
+      expect(connector.width, greaterThan(routeRect.width / 2));
       final accounts = find.text('Account 0');
       expect(accounts, findsNWidgets(2));
       final from = tester.getRect(accounts.first);
@@ -110,7 +126,15 @@ void main() {
     }
   });
   for (final viewport in captureViewports) {
-    for (final amount in [0, 1, 100000000, 14222500001, 2100000000000000]) {
+    for (final (amount, expected, fixed) in const [
+      (0, '0', '0.00000000'),
+      (1, '0.00000001', '0.00000001'),
+      (200000, '0.002', '0.00200000'),
+      (100000000, '1', '1.00000000'),
+      (100000001, '1.00000001', '1.00000001'),
+      (14222500001, '142.22500001', '142.22500001'),
+      (2100000000000000, '21000000', '21000000.00000000'),
+    ]) {
       testWidgets('exact headline $amount at ${viewport.name}', (tester) async {
         configureCaptureViewport(tester, viewport);
         await tester.pumpWidget(
@@ -119,7 +143,21 @@ void main() {
             home: Scaffold(
               body: Padding(
                 padding: const EdgeInsets.all(24),
-                child: ReviewActionAmount(action: 'Send', amountZat: amount),
+                child: Column(
+                  children: [
+                    ReviewActionAmount(action: 'Send', amountZat: amount),
+                    ReviewValueBar(
+                      total: amount,
+                      segments: [
+                        ReviewValueSegment(
+                          label: 'Recipients receive',
+                          amount: amount,
+                          kind: ReviewSegmentKind.recipient,
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -134,6 +172,26 @@ void main() {
           find.byKey(const ValueKey('review-action-amount')),
         );
         expect(rect.right, lessThanOrEqualTo(viewport.size.width));
+        String visibleText(Finder within) => find
+            .descendant(of: within, matching: find.byType(RichText))
+            .evaluate()
+            .map(
+              (e) => (e.widget as RichText).text.toPlainText(
+                includeSemanticsLabels: false,
+              ),
+            )
+            .join();
+        final number = find.byKey(const ValueKey('review-headline-number'));
+        expect(visibleText(number), '$expected ZEC');
+        expect(
+          visibleText(find.byType(ReviewValueBar)),
+          contains('$fixed ZEC'),
+        );
+        expect(
+          tester.getRect(find.text('Send')).bottom,
+          lessThanOrEqualTo(tester.getRect(number).top),
+        );
+        expect(find.bySemanticsLabel('Send $expected ZEC'), findsOneWidget);
         expect(find.byType(EditableText), findsNothing);
       });
     }
@@ -177,7 +235,7 @@ void main() {
             (widget) =>
                 widget is RichText &&
                 widget.text.toPlainText(includeSemanticsLabels: false) ==
-                    '0.12500000 ZEC',
+                    '0.125 ZEC',
           ),
         );
         expect(
@@ -194,7 +252,7 @@ void main() {
             .single;
         final unit = paragraph
             .getBoxesForSelection(
-              const TextSelection(baseOffset: 11, extentOffset: 14),
+              const TextSelection(baseOffset: 6, extentOffset: 9),
             )
             .single;
         expect(

@@ -172,11 +172,17 @@ void main() {
       await tester.pumpWidget(_frame(review));
 
       expect(find.text('Delegate'), findsOneWidget);
+      expect(find.bySemanticsLabel('Delegate 0.25 ZEC'), findsOneWidget);
+      final headline = find.descendant(
+        of: find.byKey(const ValueKey('review-headline-number')),
+        matching: find.byType(RichText),
+      );
       expect(
-        find.byWidgetPredicate(
-          (widget) => widget is HazeAmountText && widget.amount == 25000000,
-        ),
-        findsOneWidget,
+        tester
+            .widget<RichText>(headline)
+            .text
+            .toPlainText(includeSemanticsLabels: false),
+        '0.25 ZEC',
       );
       expect(find.text('Round'), findsOneWidget);
       expect(find.text('Community grants round 9'), findsOneWidget);

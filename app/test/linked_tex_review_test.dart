@@ -154,7 +154,7 @@ void main() {
     testWidgets('captures linked TEX value flow at ${viewport.name}', (
       tester,
     ) async {
-      configureCaptureViewport(tester, viewport);
+      configureCaptureViewport(tester, viewport, safeArea: true);
       final boundary = GlobalKey();
       final review = LinkedTexReview.fromNative(
         linkedTexReviewFields()..addAll({

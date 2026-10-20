@@ -55,7 +55,7 @@ void main() {
       testWidgets('$scenario review and response ${viewport.name}', (
         tester,
       ) async {
-        configureCaptureViewport(tester, viewport);
+        configureCaptureViewport(tester, viewport, safeArea: true);
         final service = RecordingReviewScanService();
         final controller = RequestController(
           service,

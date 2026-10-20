@@ -61,10 +61,18 @@ Future<void> loadCaptureFonts() async {
   ]);
 }
 
-void configureCaptureViewport(WidgetTester tester, CaptureViewport viewport) {
+void configureCaptureViewport(
+  WidgetTester tester,
+  CaptureViewport viewport, {
+  bool safeArea = false,
+}) {
   tester.view
     ..physicalSize = viewport.size
     ..devicePixelRatio = 1;
+  if (safeArea) {
+    tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
+    tester.view.viewPadding = const FakeViewPadding(top: 47, bottom: 34);
+  }
   tester.platformDispatcher
     ..platformBrightnessTestValue = viewport.brightness
     ..textScaleFactorTestValue = viewport.textScale
@@ -73,6 +81,8 @@ void configureCaptureViewport(WidgetTester tester, CaptureViewport viewport) {
     );
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
+  addTearDown(tester.view.resetPadding);
+  addTearDown(tester.view.resetViewPadding);
   addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
   addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
   addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
@@ -89,6 +99,17 @@ Future<void> captureDesignSurface(
 }) async {
   expect(tester.takeException(), isNull);
   await precacheVisibleImages(tester);
+  final media = MediaQuery.of(tester.element(find.byType(Scaffold).first));
+  expect(media.size, viewport.size);
+  expect(media.devicePixelRatio, 1);
+  expect(
+    media.padding,
+    EdgeInsets.fromViewPadding(tester.view.padding, media.devicePixelRatio),
+  );
+  expect(
+    media.viewPadding,
+    EdgeInsets.fromViewPadding(tester.view.viewPadding, media.devicePixelRatio),
+  );
   final boundary =
       boundaryKey.currentContext!.findRenderObject()! as RenderRepaintBoundary;
   await tester.runAsync(() async {
@@ -119,6 +140,20 @@ Future<void> captureDesignSurface(
         'devicePixelRatio': 1,
         'textScale': viewport.textScale,
         'brightness': viewport.brightness.name,
+        'safeArea': {
+          'top': media.padding.top,
+          'bottom': media.padding.bottom,
+          'left': media.padding.left,
+          'right': media.padding.right,
+        },
+        'viewPadding': {
+          'top': media.viewPadding.top,
+          'bottom': media.viewPadding.bottom,
+          'left': media.viewPadding.left,
+          'right': media.viewPadding.right,
+        },
+        'safeAreaObservation':
+            'rendered Scaffold MediaQuery; asserted before capture',
       },
       'imageBytes': bytes.length,
       'layoutExceptions': 0,

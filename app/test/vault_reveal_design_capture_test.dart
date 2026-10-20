@@ -9,10 +9,12 @@ import 'package:seal/ui/account_screen.dart';
 import 'package:seal/ui/app_controller.dart';
 import 'package:seal/ui/app_theme.dart';
 import 'package:seal/ui/phrase_screen.dart';
+import 'package:seal/ui/reveal_consent.dart';
 import 'package:seal/ui/qr_frame_player.dart';
 import 'package:seal/ui/seal_controller.dart';
 import 'package:seal/ui/slide_to_approve.dart';
 import 'package:seal/ui/task_components.dart';
+import 'package:seal/ui/haze_components.dart';
 
 import 'account_service_test.dart' show fixture;
 import 'support/custody_fakes.dart';
@@ -45,7 +47,7 @@ void main() {
       'phrase-consent',
     ]) {
       testWidgets('reveal $scene ${viewport.name}', (tester) async {
-        configureCaptureViewport(tester, viewport);
+        configureCaptureViewport(tester, viewport, safeArea: true);
         tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
         tester.view.viewPadding = const FakeViewPadding(top: 47, bottom: 34);
         addTearDown(tester.view.resetPadding);
@@ -99,6 +101,31 @@ void main() {
         expect(tester.takeException(), isNull);
         expect(find.byType(CheckboxListTile), findsNothing);
         if (scene.endsWith('consent')) {
+          final heading = find.text(
+            scene == 'phrase-consent'
+                ? 'View in private'
+                : 'Share viewing access',
+          );
+          final scopes = find.byType(HazeScopeLine);
+          expect(
+            tester.getRect(heading).bottom,
+            lessThan(tester.getRect(scopes).top),
+          );
+          final consent = tester.widget<RevealConsent>(
+            find.byType(RevealConsent),
+          );
+          expect(
+            tester.getRect(scopes).bottom,
+            lessThan(tester.getRect(find.text(consent.description)).top),
+          );
+          expect(
+            tester.getRect(find.text(consent.description)).bottom,
+            lessThan(tester.getRect(find.text(consent.warning)).top),
+          );
+          expect(
+            tester.getRect(find.text(consent.warning)).bottom,
+            lessThan(tester.getRect(find.text('Details')).top),
+          );
           final usable = tester.getRect(find.byType(HazeShortStatusLayout));
           final content = tester.getRect(
             find.byKey(const ValueKey('reveal-consent-content')),
