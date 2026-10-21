@@ -2117,6 +2117,7 @@ final class IOSVaultCoordinator {
 
   #if DEBUG
   private var beforeCreateCommit: (() -> Void)?
+  private var beforeReviewScanAdoption: (() -> Void)?
   private var beforeReviewDelivery: (() -> Void)?
   private var beforeAddressDelivery: (() -> Void)?
   private var beforeScanTransferDrain: (() -> Void)?
@@ -2127,6 +2128,7 @@ final class IOSVaultCoordinator {
        storageGate: IOSVaultStorageGate = IOSVaultStorageGate(),
        now: @escaping () -> TimeInterval = IOSMonotonicClock.now,
        sessions: IOSVaultNativeSessions? = nil, beforeCreateCommit: (() -> Void)? = nil,
+       beforeReviewScanAdoption: (() -> Void)? = nil,
        beforeReviewDelivery: (() -> Void)? = nil, beforeScanTransferDrain: (() -> Void)? = nil,
        beforeAddressDelivery: (() -> Void)? = nil) {
     self.admission = admission
@@ -2136,6 +2138,7 @@ final class IOSVaultCoordinator {
     let nativeSessions = sessions ?? IOSDirectVaultSessions()
     self.sessions = nativeSessions
     self.beforeCreateCommit = beforeCreateCommit
+    self.beforeReviewScanAdoption = beforeReviewScanAdoption
     self.beforeReviewDelivery = beforeReviewDelivery
     self.beforeAddressDelivery = beforeAddressDelivery
     self.beforeScanTransferDrain = beforeScanTransferDrain
@@ -3461,6 +3464,12 @@ final class IOSVaultCoordinator {
       }
       start(operation)
       worker.async {
+        #if DEBUG
+        if let hook = self.beforeReviewScanAdoption {
+          _ = self.admission.isCurrent(admissionTicket)
+          hook()
+        }
+        #endif
         let result = self.store.beginReviewScan(
           owner: owner, profile: profile, admission: self.admission, admissionTicket: admissionTicket,
           isCurrent: { self.lifetime.isCurrent(ticket) && custody.isCurrent })

@@ -358,6 +358,8 @@ private final class FaultVaultSessions: IOSVaultNativeSessions {
   var resets = 0
   var cancelStatus: UInt32?
   var cancellations = 0
+  var cancellationResults: [UInt32] = []
+  var beginResults: [UInt32] = []
   var beginStatus: UInt32?
   var beginHasToken = false
   var begins = 0
@@ -501,7 +503,9 @@ private final class FaultVaultSessions: IOSVaultNativeSessions {
       if beginHasToken { withUnsafeMutableBytes(of: &token.bytes) { $0[0] = 1 } }
       return SealNativeLeaseResult(status: beginStatus, lease: token)
     }
-    return seal_native_begin(binding)
+    let result = seal_native_begin(binding)
+    beginResults.append(result.status)
+    return result
   }
   func beginIndependentBatch(_ binding: SealNativeBatchBinding) -> SealNativeLeaseResult {
     begins += 1
@@ -542,7 +546,9 @@ private final class FaultVaultSessions: IOSVaultNativeSessions {
   func cancelHandle(_ handle: SealNativeToken) -> UInt32 {
     cancellations += 1
     onCancel?()
-    return cancelStatus ?? seal_native_cancel_handle(handle)
+    let result = cancelStatus ?? seal_native_cancel_handle(handle)
+    cancellationResults.append(result)
+    return result
   }
   func reset() -> Bool { resets += 1; return resetSucceeds && IOSNativeOwner.reset() }
 }
@@ -5735,67 +5741,88 @@ final class VaultTests: XCTestCase {
 
   func testProtectedReadHandoffWithholdsResultUntilActive() {
     let keychain = SyntheticVaultKeychain()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations())
+    let sessions = FaultVaultSessions()
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
     onMain { coordinator.didBecomeActive() }
     create(coordinator)
-    let reading = expectation(description: "OS copy pending")
-    let readReturned = expectation(description: "OS copy returned")
+    let reviewed = reviewedSigningOperation(viewingContext: true)
+    XCTAssertTrue(keychain.readPolicies.isEmpty)
+    let reading = expectation(description: "approval protected copy pending")
+    let readReturned = expectation(description: "approval protected copy returned")
     let resume = DispatchSemaphore(value: 0)
+    defer { resume.signal(); awaitCleanup(coordinator) }
     keychain.onCopy = {
       reading.fulfill()
       _ = resume.wait(timeout: .now() + 8)
       DispatchQueue.main.async { readReturned.fulfill() }
     }
-    var exports = 0
-    let done = expectation(description: "delivered when active")
+    var approvals = 0
+    let done = expectation(description: "approval delivered only when active")
     onMain {
-      coordinator.exportAccount(id: Self.accountRevealId) { result in
-        XCTAssertEqual((try? result.get())?.0?.withBytes { Data(buffer: $0) }, self.currentAccountPairingDisplayFixture())
-        exports += 1
+      coordinator.finishSigning(binding: reviewed.binding, deadline: reviewed.deadline) { result in
+        XCTAssertNil(result.failure)
+        approvals += 1
         done.fulfill()
       }
     }
     wait(for: [reading], timeout: 8)
-    onMain { XCTAssertTrue(coordinator.willResignActive()) }
+    onMain { XCTAssertTrue(coordinator.willResignActive(allowIdleReset: false)) }
     resume.signal()
     wait(for: [readReturned], timeout: 8)
-    XCTAssertEqual(exports, 0)
+    XCTAssertEqual(approvals, 0)
+    XCTAssertTrue(sessions.renderedResponses.isEmpty)
     onMain { coordinator.didBecomeActive() }
     wait(for: [done], timeout: 8)
-    XCTAssertEqual(exports, 1)
+    XCTAssertEqual(approvals, 1)
+    XCTAssertEqual(keychain.readPolicies.count, 1)
+    XCTAssertEqual(sessions.beginResults, [0])
     XCTAssertTrue(coordinator.isBusy)
     discard(coordinator)
     XCTAssertFalse(coordinator.isBusy)
+    XCTAssertEqual(sessions.resets, 0)
   }
 
   func testBackgroundCancelsCopyAndLateCallbackPreservesReplacement() {
     let keychain = SyntheticVaultKeychain()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations())
+    let sessions = FaultVaultSessions()
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
     onMain { coordinator.didBecomeActive() }
     create(coordinator)
-    let reading = expectation(description: "first copy pending")
+    let reviewed = reviewedSigningOperation(viewingContext: true)
+    XCTAssertTrue(keychain.readPolicies.isEmpty)
+    let reading = expectation(description: "approval copy pending before background")
     let resume = DispatchSemaphore(value: 0)
+    defer { resume.signal(); awaitCleanup(coordinator) }
     keychain.onCopy = {
       reading.fulfill()
       _ = resume.wait(timeout: .now() + 8)
     }
     var cancelled = 0
     onMain {
-      coordinator.exportAccount(id: Self.accountRevealId) { result in
+      coordinator.finishSigning(binding: reviewed.binding, deadline: reviewed.deadline) { result in
         XCTAssertEqual(result.failure, .cancelled)
         cancelled += 1
       }
     }
     wait(for: [reading], timeout: 8)
     onMain {
-      coordinator.didEnterBackground()
+      coordinator.didEnterBackground(allowIdleReset: false)
       coordinator.didBecomeActive()
+      XCTAssertTrue(coordinator.isBusy)
+      coordinator.exportAccount(id: Self.accountRevealId) { XCTAssertEqual($0.failure, .busy) }
     }
+    XCTAssertEqual(cancelled, 0)
+    XCTAssertEqual(sessions.resets, 0)
     keychain.onCopy = nil
     resume.signal()
     awaitCleanup(coordinator)
+    XCTAssertEqual(cancelled, 1)
+    XCTAssertTrue(sessions.renderedResponses.isEmpty)
+    XCTAssertEqual(sessions.beginResults, [0])
     XCTAssertEqual(export(coordinator), currentAccountPairingDisplayFixture())
     XCTAssertEqual(cancelled, 1)
+    XCTAssertEqual(keychain.readPolicies.count, 1)
+    XCTAssertEqual(sessions.resets, 0)
   }
 
   func testActualNativeSigningRetainsResponseUntilExplicitDiscard() {
@@ -6014,6 +6041,7 @@ final class VaultTests: XCTestCase {
     onMain { coordinator.didBecomeActive() }
     create(coordinator)
     let fields = completedReview(owner, registry: registry)
+    XCTAssertTrue(keychain.readPolicies.isEmpty)
     let ready = expectation(description: "approved exact native request becomes QR display")
     var display: IOSVaultDisplayBuffer?
     var callbacks = 0
@@ -6026,7 +6054,8 @@ final class VaultTests: XCTestCase {
       owner.approve(IOSVaultReviewApproval.parse(fields)!) { XCTAssertEqual($0.failure, .busy) }
     }
     wait(for: [ready], timeout: 8)
-    XCTAssertEqual(keychain.readPolicies.count, 2)
+    XCTAssertEqual(keychain.readPolicies.count, 1)
+    XCTAssertEqual(sessions.beginResults, [0])
     XCTAssertEqual(sessions.begins, 1)
     XCTAssertEqual(sessions.renderedResponses.count, 1)
     onMain {
@@ -6148,6 +6177,7 @@ final class VaultTests: XCTestCase {
       onMain { coordinator.didBecomeActive() }
       create(coordinator)
       signReady(coordinator)
+      XCTAssertEqual(sessions.beginResults, [0])
       sessions.renderOverride = {
         let buffer = nonemptyFailure ? seal_vault_dictionary().response : SealMobileBuffer(data: nil, len: 0)
         return SealNativeDisplayResult(
@@ -6172,8 +6202,10 @@ final class VaultTests: XCTestCase {
       onMain { coordinator.didBecomeActive() }
       create(coordinator)
       signReady(coordinator)
+      XCTAssertEqual(sessions.beginResults, [0])
       let entered = expectation(description: "response conversion worker paused")
       let resume = DispatchSemaphore(value: 0)
+      defer { resume.signal(); awaitCleanup(coordinator) }
       let barrier = { entered.fulfill(); _ = resume.wait(timeout: .now() + 8) }
       if afterCommit { sessions.afterRender = barrier } else { sessions.beforeRender = barrier }
       let terminal = expectation(description: "late display cannot publish")
@@ -6636,29 +6668,41 @@ final class VaultTests: XCTestCase {
   }
 
   func testViewingScanReturnsOnlyNativeHandleAndPreservesOriginalLifetime() {
-    let keychain = SyntheticVaultKeychain()
-    let sessions = FaultVaultSessions()
-    let clock = VaultTestClock()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), now: clock.now, sessions: sessions)
-    onMain { coordinator.didBecomeActive() }
-    create(coordinator, deadline: 400)
-    let owner = scan(coordinator)!
-    guard case .timed? = owner.lifetime else {
-      XCTFail("Native review scan must publish a timed lifetime")
-      return
+    let original = seal_qr_lifetime_policy()
+    XCTAssertEqual(original.status, 0)
+    defer { XCTAssertEqual(seal_qr_lifetime_policy_set(original.lifetime_kind).status, 0) }
+    for kind in [IOSQrLifetime.untimedTag, IOSQrLifetime.timedTag] {
+      XCTAssertEqual(seal_qr_lifetime_policy_set(kind).status, 0)
+      let keychain = SyntheticVaultKeychain()
+      let sessions = FaultVaultSessions()
+      let clock = VaultTestClock()
+      let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), now: clock.now, sessions: sessions)
+      onMain { coordinator.didBecomeActive() }
+      create(coordinator, deadline: 400)
+      let owner = scan(coordinator)!
+      defer { awaitCleanup(coordinator) }
+      switch (kind, owner.lifetime) {
+      case (IOSQrLifetime.untimedTag, .untimed?): break
+      case (IOSQrLifetime.timedTag, .timed(let deadline)?): XCTAssertGreaterThan(deadline, clock.now())
+      default: XCTFail("Native review scan must preserve its captured QR policy")
+      }
+      let captured = owner.lifetime
+      XCTAssertEqual(seal_qr_lifetime_policy_set(kind == IOSQrLifetime.untimedTag ? IOSQrLifetime.timedTag : IOSQrLifetime.untimedTag).status, 0)
+      XCTAssertEqual(owner.lifetime, captured)
+      let handle = owner.copyHandle()!
+      XCTAssertEqual(withUnsafeBytes(of: handle.bytes) { $0.count }, 32)
+      XCTAssertEqual(seal_native_status(handle), 6)
+      XCTAssertTrue(keychain.readPolicies.isEmpty)
+      XCTAssertEqual(nativeJSON(["op": "scanbegin", "account": fixture("account-export", "cbor").hex])["error"] as? String, "session_pending")
+      XCTAssertEqual(seal_vault_create().status, 4)
+      XCTAssertTrue(coordinator.isBusy)
+      awaitCleanup(coordinator)
+      XCTAssertNil(owner.copyHandle())
+      XCTAssertEqual(sessions.cancellations, 1)
+      XCTAssertEqual(sessions.cancellationResults, [0])
+      XCTAssertEqual(sessions.resets, 0)
+      XCTAssertFalse(coordinator.hasCleanupFault)
     }
-    let handle = owner.copyHandle()!
-    XCTAssertEqual(withUnsafeBytes(of: handle.bytes) { $0.count }, 32)
-    XCTAssertEqual(seal_native_status(handle), 6)
-    XCTAssertTrue(keychain.readPolicies.isEmpty)
-    XCTAssertEqual(nativeJSON(["op": "scanbegin", "account": fixture("account-export", "cbor").hex])["error"] as? String, "session_pending")
-    XCTAssertEqual(seal_vault_create().status, 4)
-    XCTAssertTrue(coordinator.isBusy)
-    awaitCleanup(coordinator)
-    XCTAssertNil(owner.copyHandle())
-    XCTAssertEqual(sessions.cancellations, 1)
-    XCTAssertEqual(sessions.resets, 0)
-    XCTAssertFalse(coordinator.hasCleanupFault)
   }
 
   func testProtectedScanTransfersExactOwnershipWithoutGlobalReset() {
@@ -6729,31 +6773,47 @@ final class VaultTests: XCTestCase {
   func testBackgroundBeforeScanAdoptionRejectsLateViewingResultUntilDrain() {
     let keychain = SyntheticVaultKeychain()
     let sessions = FaultVaultSessions()
-    let reading = expectation(description: "viewing scan pending")
+    let reading = expectation(description: "worker paused before native scan adoption")
     let resume = DispatchSemaphore(value: 0)
+    var first = true
     let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions,
-      beforeReviewDelivery: { reading.fulfill(); _ = resume.wait(timeout: .now() + 8) })
+      beforeReviewScanAdoption: {
+        if first { first = false; reading.fulfill(); _ = resume.wait(timeout: .now() + 8) }
+      })
+    defer { resume.signal(); awaitCleanup(coordinator) }
     onMain { coordinator.didBecomeActive() }
     create(coordinator)
-    let cancelled = expectation(description: "late read rejected after drain")
+    let cancelled = expectation(description: "late viewing result rejected after drain")
+    var callbacks = 0
     onMain { coordinator.beginReviewScan() { result in
       XCTAssertEqual(result.failure, .cancelled)
+      callbacks += 1
       cancelled.fulfill()
     } }
     wait(for: [reading], timeout: 8)
+    XCTAssertTrue(sessions.reviewProfiles.isEmpty)
     onMain {
-      coordinator.didEnterBackground()
+      // The review route owns the exchange, as in NativeBridge's external-owner path.
+      coordinator.didEnterBackground(allowIdleReset: false)
       coordinator.didBecomeActive()
+      XCTAssertTrue(coordinator.isBusy)
       coordinator.beginReviewScan() { XCTAssertEqual($0.failure, .busy) }
     }
+    XCTAssertEqual(callbacks, 0)
+    XCTAssertEqual(sessions.cancellations, 0)
+    XCTAssertEqual(sessions.resets, 0)
     resume.signal()
     wait(for: [cancelled], timeout: 8)
     XCTAssertFalse(coordinator.isBusy)
+    XCTAssertTrue(sessions.reviewProfiles.isEmpty)
     XCTAssertEqual(sessions.cancellations, 0)
     XCTAssertEqual(sessions.resets, 0)
     let replacement = scan(coordinator)!
     XCTAssertNotNil(replacement.copyHandle())
+    XCTAssertEqual(callbacks, 1)
     awaitCleanup(coordinator)
+    XCTAssertEqual(sessions.cancellationResults, [0])
+    XCTAssertEqual(sessions.resets, 0)
   }
 
   func testBackgroundAfterNativeScanAdoptionCancelsExactHandleBeforeReplacement() {
@@ -6765,27 +6825,47 @@ final class VaultTests: XCTestCase {
       beforeReviewDelivery: {
         if first { first = false; derived.fulfill(); _ = resume.wait(timeout: .now() + 8) }
       })
+    defer { resume.signal(); awaitCleanup(coordinator) }
     onMain { coordinator.didBecomeActive() }
     create(coordinator)
     let cancelled = expectation(description: "exact late scan cleanup acknowledged")
+    var callbacks = 0
     onMain { coordinator.beginReviewScan() { result in
       XCTAssertEqual(result.failure, .cancelled)
+      callbacks += 1
       cancelled.fulfill()
     } }
     wait(for: [derived], timeout: 8)
+    XCTAssertEqual(sessions.reviewProfiles.count, 1)
     XCTAssertEqual(seal_vault_create().status, 4)
     onMain {
-      coordinator.didEnterBackground()
+      coordinator.didEnterBackground(allowIdleReset: false)
       coordinator.didBecomeActive()
+      XCTAssertTrue(coordinator.isBusy)
       coordinator.beginReviewScan() { XCTAssertEqual($0.failure, .busy) }
     }
+    XCTAssertEqual(callbacks, 0)
+    XCTAssertEqual(sessions.cancellations, 0)
+    XCTAssertEqual(sessions.resets, 0)
     resume.signal()
     wait(for: [cancelled], timeout: 8)
+    XCTAssertEqual(callbacks, 1)
     XCTAssertEqual(sessions.cancellations, 1)
+    XCTAssertEqual(sessions.cancellationResults, [0])
     XCTAssertEqual(sessions.resets, 0)
     let replacement = scan(coordinator)!
     XCTAssertNotNil(replacement.copyHandle())
+    XCTAssertEqual(callbacks, 1)
     awaitCleanup(coordinator)
+    XCTAssertEqual(sessions.cancellationResults, [0, 0])
+    XCTAssertEqual(sessions.resets, 0)
+    // With no external owner left, the separate idle background policy may reset.
+    onMain {
+      XCTAssertFalse(coordinator.isBusy)
+      coordinator.didEnterBackground()
+      XCTAssertEqual(sessions.resets, 1)
+      coordinator.didBecomeActive()
+    }
   }
 
   func testScanLifetimeBeforeOrAfterNativeAdoptionDoesNotWaitForTimer() {
@@ -6793,13 +6873,16 @@ final class VaultTests: XCTestCase {
       let keychain = SyntheticVaultKeychain()
       let sessions = FaultVaultSessions()
       let clock = VaultTestClock()
+      // Acquisition remains bounded even when the eventual QR is Untimed.
       let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), now: clock.now, sessions: sessions,
+        beforeReviewScanAdoption: { if !afterAdoption { clock.set(220) } },
         beforeReviewDelivery: { if afterAdoption { clock.set(220) } })
       onMain { coordinator.didBecomeActive() }
       create(coordinator, deadline: 400)
-      if !afterAdoption { keychain.onCopy = { clock.set(220) } }
       XCTAssertNil(scan(coordinator, expected: .expired))
+      XCTAssertEqual(sessions.reviewProfiles.count, afterAdoption ? 1 : 0)
       XCTAssertEqual(sessions.cancellations, afterAdoption ? 1 : 0)
+      XCTAssertEqual(sessions.cancellationResults, afterAdoption ? [0] : [])
       XCTAssertEqual(sessions.resets, 0)
       XCTAssertFalse(coordinator.isBusy)
       let draft = seal_vault_create()
@@ -7005,8 +7088,12 @@ final class VaultTests: XCTestCase {
     let clock = VaultTestClock()
     let reading = expectation(description: "viewing scan paused before delivery")
     let resume = DispatchSemaphore(value: 0)
+    var first = true
     let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), now: clock.now, sessions: sessions,
-      beforeReviewDelivery: { reading.fulfill(); _ = resume.wait(timeout: .now() + 8) })
+      beforeReviewDelivery: {
+        if first { first = false; reading.fulfill(); _ = resume.wait(timeout: .now() + 8) }
+      })
+    defer { resume.signal(); awaitCleanup(coordinator) }
     let registry = IOSCameraAdmissionRegistry()
     var foreground = true
     let owner = reviewOwner(coordinator, registry: registry, sessions: sessions, now: clock.now, foreground: { foreground })
@@ -7023,15 +7110,24 @@ final class VaultTests: XCTestCase {
       let handoff = coordinator.willResignActive(allowIdleReset: false)
       XCTAssertFalse(handoff)
       owner.interrupt(protectedReadHandoff: handoff)
-      XCTAssertTrue(owner.hasOwner)
-      XCTAssertTrue(owner.requiresPrivacyCover)
+      // The outer review owner is not published until coordinator delivery.
+      XCTAssertFalse(owner.hasOwner)
+      XCTAssertFalse(owner.requiresPrivacyCover)
+      XCTAssertTrue(coordinator.isBusy)
     }
+    XCTAssertTrue(keychain.readPolicies.isEmpty)
+    XCTAssertEqual(sessions.cancellations, 0)
+    XCTAssertEqual(sessions.resets, 0)
     resume.signal()
     wait(for: [published], timeout: 8)
     XCTAssertNil(handle)
     onMain { foreground = true; coordinator.didBecomeActive() }
     acknowledgeReview(owner, id: "current")
+    XCTAssertFalse(coordinator.isBusy)
+    XCTAssertFalse(owner.hasOwner)
+    XCTAssertFalse(owner.hasCleanupFault)
     XCTAssertEqual(sessions.cancellations, 1)
+    XCTAssertEqual(sessions.cancellationResults, [0])
     XCTAssertEqual(sessions.resets, 0)
   }
 
@@ -7787,7 +7883,7 @@ final class VaultTests: XCTestCase {
   }
 
   private func signReady(_ coordinator: IOSVaultCoordinator, deadline: TimeInterval? = nil) {
-    let reviewed = reviewedSigningOperation()
+    let reviewed = reviewedSigningOperation(viewingContext: true)
     let ready = expectation(description: "native signing readiness exposes no raw response")
     onMain { coordinator.finishSigning(binding: reviewed.binding, deadline: deadline ?? reviewed.deadline) {
       XCTAssertNil($0.failure)
@@ -7824,9 +7920,9 @@ final class VaultTests: XCTestCase {
     return (draft.lease, answers)
   }
 
-  private func reviewedSigningOperation() -> (binding: SealNativeBinding, deadline: TimeInterval) {
+  private func reviewedSigningOperation(viewingContext: Bool = false) -> (binding: SealNativeBinding, deadline: TimeInterval) {
     let deadline = IOSMonotonicClock.now() + 120
-    return (reviewedBinding(), deadline)
+    return (reviewedBinding(viewingContext: viewingContext), deadline)
   }
 
   private func reviewBinding(_ handle: String) -> IOSVaultReviewBinding {
@@ -7835,9 +7931,26 @@ final class VaultTests: XCTestCase {
       "effectHash": String(repeating: "03", count: 32)], handle: handle)!
   }
 
-  private func reviewedBinding() -> SealNativeBinding {
-    let review = nativeJSON(["op": "open", "account": fixture("account-export", "cbor").hex,
-                             "request": fixture("request", "cbor").hex])
+  private func reviewedBinding(viewingContext: Bool = false) -> SealNativeBinding {
+    let review: [String: Any]
+    if viewingContext {
+      // The linked native archive rejects the generation-zero JSON open path.
+      // Use the same current viewing identity and request frames as the app.
+      let scan = seal_vault_begin_review_scan()
+      XCTAssertEqual(scan.status, 0)
+      let handle = withUnsafeBytes(of: scan.handle.bytes) { Data($0).hex }
+      let document = try! JSONSerialization.jsonObject(with: fixture("request-frames", "json")) as! [String: Any]
+      var completed: [String: Any] = [:]
+      for fragment in document["frames"] as! [String] {
+        completed = nativeJSON(["op": "scanframe", "handle": handle, "fragment": fragment])
+        XCTAssertEqual(completed["ok"] as? Bool, true)
+      }
+      XCTAssertEqual(completed["handle"] as? String, handle)
+      review = completed
+    } else {
+      review = nativeJSON(["op": "open", "account": fixture("account-export", "cbor").hex,
+                           "request": fixture("request", "cbor").hex])
+    }
     XCTAssertEqual(review["ok"] as? Bool, true)
     var binding = SealNativeBinding()
     func copy<T>(_ key: String, _ value: inout T) -> Bool {
