@@ -2652,6 +2652,12 @@ final class AppFlowUITests: XCTestCase {
     wait("To your wallet app")
   }
 
+  func testWelcomeEntryCopy() {
+    wait("Privacy by default")
+    XCTAssertTrue(element("Create wallet").exists)
+    XCTAssertTrue(element("Restore wallet").exists)
+  }
+
   private func restorePublicFixtureForDesign() throws -> String {
     XCTAssertNil(twoAppNamespace)
     XCTAssertFalse(multipleRecipient || independentBatch)
@@ -2659,7 +2665,7 @@ final class AppFlowUITests: XCTestCase {
       ProcessInfo.processInfo.environment["SEAL_EXPECTED_SOURCE_REVISION"]
     )
     XCTAssertNotNil(revision.range(of: "^[0-9a-f]{40}$", options: .regularExpression))
-    wait("Your own path.")
+    wait("Privacy by default")
     // Restore the known public mnemonic without entering create preparation.
     restoreFixture(captureDesign: true)
     return revision
@@ -3043,7 +3049,7 @@ final class AppFlowUITests: XCTestCase {
   private func runNativeRecoveryAccountAddressPhraseAndRetirement(
     includeExpandedSigning: Bool
   ) throws {
-    wait("Your own path.")
+    wait("Privacy by default")
     recordDesignScreen("haze-welcome.png")
     restoreFixture(captureDesign: true, exerciseEditReturn: true)
     if !includeExpandedSigning {
@@ -3244,7 +3250,7 @@ final class AppFlowUITests: XCTestCase {
   func testSuccessfulCreationModeRestartAndRestore() throws {
     XCTAssertNil(twoAppNamespace)
     XCTAssertFalse(multipleRecipient || independentBatch)
-    wait("Your own path.")
+    wait("Privacy by default")
     tap("Create wallet")
     tap("Check device protection"); tap("Check device protection")
     wait("Create wallet"); tap("Create wallet")
@@ -3275,7 +3281,7 @@ final class AppFlowUITests: XCTestCase {
     app.launch()
     authenticate("Allow")
     waitForLockedHome()
-    XCTAssertFalse(element("Your own path.").exists)
+    XCTAssertFalse(element("Privacy by default").exists)
     let restartedQrFrames = captureCreationModeAccount("restarted")
 
     // Remove the generated fixture, then restore the accepted public account
@@ -3309,7 +3315,7 @@ final class AppFlowUITests: XCTestCase {
   func testSuccessfulDiceCreationWithPublicUIAdapter() throws {
     XCTAssertNil(twoAppNamespace)
     XCTAssertFalse(multipleRecipient || independentBatch)
-    wait("Your own path.")
+    wait("Privacy by default")
     tap("Create wallet")
     tap("Check device protection"); tap("Check device protection")
     tap("Other options"); reveal("Create with physical dice"); tap("Create with physical dice")
@@ -3436,7 +3442,7 @@ final class AppFlowUITests: XCTestCase {
   }
 
   private func restorePublicFixtureForPassphraseTest() {
-    wait("Your own path.")
+    wait("Privacy by default")
     restoreFixture()
   }
 

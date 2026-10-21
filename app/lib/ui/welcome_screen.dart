@@ -56,10 +56,10 @@ class WelcomeScreen extends StatelessWidget {
                               const SizedBox(height: 32),
                               Semantics(
                                 header: true,
-                                label: 'Your own path.',
+                                label: 'Privacy by default',
                                 excludeSemantics: true,
                                 child: Text(
-                                  'Your own\npath.',
+                                  'Privacy\nby default',
                                   textAlign: TextAlign.center,
                                   style: HazeType.brand.copyWith(
                                     color: Theme.of(context)

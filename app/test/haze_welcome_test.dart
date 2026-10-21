@@ -49,10 +49,10 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
-      expect(find.bySemanticsLabel('Your own path.'), findsOneWidget);
+      expect(find.bySemanticsLabel('Privacy by default'), findsOneWidget);
       expect(find.bySemanticsLabel('Vizor Vault'), findsOneWidget);
       expect(find.text('Haze'), findsNothing);
-      expect(find.text('Your own\npath.'), findsOneWidget);
+      expect(find.text('Privacy\nby default'), findsOneWidget);
       expect(find.byType(Image), findsOneWidget);
       expect(find.text('Get started'), findsNothing);
       final create = find.byKey(const ValueKey('welcome-create'));

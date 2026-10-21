@@ -73,7 +73,7 @@ Scan request opens the camera directly. After capture stops, Verifying request c
 
 | ID | Purpose and content | Actions | Back / cancel | States |
 | --- | --- | --- | --- | --- |
-| ONB-01 | Vizor Vault mark, Your own path., ronin artwork; no subtitle | Create wallet / Restore wallet | None | Light, dark, large text, removal notice |
+| ONB-01 | Vizor Vault mark, Privacy / by default on two lines without a final period, ronin artwork; no subtitle | Create wallet / Restore wallet | None | Light, dark, large text, removal notice |
 | ONB-02 | Creation-only guidance: screen lock and staying offline; OS updates and private space in Details | Continue to device protection | ONB-01 | Native protection inspection may block setup |
 | ONB-03 | Measured key profile result; restore lands here only when its single probe cannot safely continue | Continue / Open screen lock settings, Check again | ONB-02 for creation, ONB-01 for restore fallback | StrongBox, TEE, iOS Keychain, unsupported |
 | VLT-01 | Selected setup intent and exact observed protection profile | Create wallet or Restore wallet; deliberate alternate intent | ONB-03 | Available profile, native busy, cancelled, failed |
