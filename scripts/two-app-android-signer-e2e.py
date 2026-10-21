@@ -120,7 +120,7 @@ class Run:
         self.fixture_cache = None
         self.environment = dict(
             os.environ,
-            RUSTUP_TOOLCHAIN="1.95.0",
+            RUSTUP_TOOLCHAIN="1.97.1",
             CARGO_NET_OFFLINE="true",
             CARGO_TARGET_DIR=str(ROOT / "target"),
         )
@@ -952,7 +952,7 @@ class SharedSpendRun:
         self.adb_target = [self.adb, "-s", self.serial]
         self.environment = dict(
             os.environ,
-            RUSTUP_TOOLCHAIN="1.95.0",
+            RUSTUP_TOOLCHAIN="1.97.1",
             CARGO_NET_OFFLINE="true",
             CARGO_TARGET_DIR=str(ROOT / "target"),
         )

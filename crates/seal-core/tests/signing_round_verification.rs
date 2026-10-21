@@ -25,7 +25,7 @@ use seal_protocol::{
         AcceptedPrefixDigest, SigningRoundRequest, SigningRoundResponse, SigningRoundResponseItem,
     },
 };
-use secp256k1::{Message as SecpMessage, PublicKey, Secp256k1, SecretKey};
+use secp256k1::{Message as SecpMessage, PublicKey, SecretKey};
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 
@@ -553,16 +553,14 @@ fn response_mutations_reach_the_intended_verification_layer() {
         .flat_map(|(_, review)| review.transparent_inputs.iter())
         .next()
         .unwrap();
-    let secp = Secp256k1::new();
-    let foreign_secret = SecretKey::from_slice(&[0x42; 32]).unwrap();
-    let foreign_pubkey = PublicKey::from_secret_key(&secp, &foreign_secret).serialize();
+    let foreign_secret = SecretKey::from_secret_bytes([0x42; 32]).unwrap();
+    let foreign_pubkey = PublicKey::from_secret_key(&foreign_secret).serialize();
     assert_ne!(foreign_pubkey, transparent_fact.pubkey);
-    let foreign_signature = secp
-        .sign_ecdsa(
-            &SecpMessage::from_digest(transparent_fact.sighash),
-            &foreign_secret,
-        )
-        .serialize_compact();
+    let foreign_signature = secp256k1::ecdsa::sign(
+        SecpMessage::from_digest(transparent_fact.sighash),
+        &foreign_secret,
+    )
+    .serialize_compact();
     let mut items = clone_response_items(&stored);
     let transparent_signature = items[0]
         .response_mut()

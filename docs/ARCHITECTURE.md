@@ -68,7 +68,7 @@ seal/
 
 G1 provides the core/protocol/host reference; G2.1 adds `seal-mobile` and `app/`. The host harness's proving dependencies must not flow into either mobile app. Neither stage modifies Vizor or connects the two repositories with path dependencies. They use upstream APIs directly and record the license, source, and revision of reused code.
 
-The exact upstream baseline is the version pinned by the current local Vizor: `zakura-pczt 0.1.0-rc4` and `zakura-orchard 2.0.0`. A newer cached crate, including `zakura-orchard 2.2.0`, is not evidence for this baseline.
+The current canonical dependency family is `zakura-pczt 0.1.0-rc8` with Common4, including `zakura-orchard 4.0.0`, pinned by the workspace manifests and Cargo.lock. Frozen producer vectors retain their original provenance. The dependency port does not authorize NU7 signing; supported-policy guards remain closed to NU6.3.
 
 Building an entire Cargo workspace together can unify features of shared dependencies. Check the signer-only build and the host/prover build separately. Separating crates or assigning feature names does not by itself prove that the signer excludes prover and network functionality.
 
@@ -152,7 +152,7 @@ Review data must be derived from the PCZT's actual receiver and pool. If the ori
 
 The native core creates an immutable `ValidatedRequest` that owns the exact request bytes and digest, plus a review snapshot derived from that object. G1 consumes it into a single-use `AuthorizedRequest` through an explicitly test-only authorization capability; it cannot prove that a person reviewed or authenticated anything. The default core exposes no production authorization constructor. G2 must add a native adapter that binds authorization to the same session's OS-enforced key-access result. The sign API consumes the one-use state and provides no escape hatch accepting a raw or mutable PCZT again. After retrieving/decrypting the seed, the core rechecks the account, policy, digest, review, effects, and required signature set. Cancellation, backgrounding, process death, or a new scan session must invalidate prior approval in the mobile session owner. G2 and G3 verify the real callback, screen, custody, and camera composition.
 
-In the current local Vizor baseline, `sign_orchard` and `sign_ironwood` from `zakura-pczt 0.1.0-rc4` leave semantic validation to the caller. Some paths also skip their internal nullifier check when note fields are absent, so signing API success is not a validity decision. Against the exact selected revision, G1 performs each check below explicitly and links every check to a fixture with one field missing or modified and to the exact rejection stage.
+The current `zakura-pczt 0.1.0-rc8` signing API leaves semantic validation to the caller. Its `sign_orchard` and `sign_ironwood` paths also skip their internal nullifier check when note fields are absent, so signing API success is not a validity decision. The core performs each check below explicitly and links it to a fixture with one field missing or modified and to the exact rejection stage.
 
 | Verification boundary | Required checks |
 | --- | --- |

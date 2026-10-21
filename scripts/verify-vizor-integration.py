@@ -134,7 +134,7 @@ def execution_environment(target: Path) -> dict:
             "RUSTFLAGS", "RUSTC", "RUSTDOC", "RUSTC_BOOTSTRAP", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER",
         }:
             environment.pop(key, None)
-    environment.update({"CARGO_NET_OFFLINE": "true", "RUSTUP_TOOLCHAIN": "1.95.0"})
+    environment.update({"CARGO_NET_OFFLINE": "true", "RUSTUP_TOOLCHAIN": "1.97.1"})
     return pin_cache_environment(environment, target)
 
 
@@ -150,9 +150,9 @@ def toolchain_provenance(checkouts: list[Path], target: Path) -> dict:
     rustup = shutil.which("rustup")
     if rustup is None:
         raise VerificationError("Pinned Rust toolchain resolver is unavailable")
-    receipt = {"toolchain": "1.95.0", "cargo_home": str(cargo_home), "cargo_configuration": "none", "tools": {}}
+    receipt = {"toolchain": "1.97.1", "cargo_home": str(cargo_home), "cargo_configuration": "none", "tools": {}}
     for name, flags in [("cargo", ["--version"]), ("rustc", ["--version", "--verbose"])]:
-        selected = subprocess.run([rustup, "which", "--toolchain", "1.95.0", name], env=environment, capture_output=True, text=True, check=True)
+        selected = subprocess.run([rustup, "which", "--toolchain", "1.97.1", name], env=environment, capture_output=True, text=True, check=True)
         executable = Path(selected.stdout.strip()).resolve(strict=True)
         version = subprocess.run([str(executable), *flags], env=environment, capture_output=True, text=True, check=True)
         receipt["tools"][name] = {"path": str(executable), "sha256": SOURCE["sha256"](executable), "version": version.stdout.strip()}
@@ -359,7 +359,7 @@ def run_check(
         if rustup is None:
             raise VerificationError("Pinned Rust toolchain resolver is unavailable")
         selected = subprocess.run(
-            [rustup, "which", "--toolchain", "1.95.0", "cargo"],
+            [rustup, "which", "--toolchain", "1.97.1", "cargo"],
             env=environment, capture_output=True, text=True, check=True,
         )
         cargo_path = selected.stdout.strip()

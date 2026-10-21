@@ -12,8 +12,8 @@ minicbor = { version = "=0.19.1", features = ["alloc"] }
 sha2 = "=0.10.9"
 crc = "=3.4.0"
 zeroize = "1"
-zcash_address = { package = "zakura-address", version = "=2.0.0", default-features = false }
-zcash_protocol = { package = "zakura-protocol", version = "=2.0.0", default-features = false }
+zcash_address = { package = "zakura-address", version = "=4.0.0", default-features = false }
+zcash_protocol = { package = "zakura-protocol", version = "=4.0.0", default-features = false }
 
 [lints.rust]
 unsafe_code = "forbid"

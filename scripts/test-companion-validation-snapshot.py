@@ -60,6 +60,11 @@ class SnapshotTests(unittest.TestCase):
         (self.companion / "rust/Cargo.toml").write_text(
             '[workspace]\nresolver = "2"\n\n[package]\nname = "rust_lib_zcash_wallet"\n'
         )
+        (self.companion / "rust/Cargo.lock").write_text(
+            'version = 4\n\n[[package]]\nname = "zakura-pczt"\n'
+            + f'version = "{API["PCZT_VERSION"]}"\nsource = "{API["PCZT_SOURCE"]}"\n'
+            + f'checksum = "{API["PCZT_CHECKSUM"]}"\n'
+        )
 
     def verify(self):
         return API["verify_sources"](self.poc, self.companion, self.revision)
@@ -79,9 +84,8 @@ class SnapshotTests(unittest.TestCase):
                 "source": None, "uses_default_features": False, "features": [],
                 "path": str(self.snapshot / "crates" / name),
             })
-        revision = API["PCZT_REVISION"]
-        packages.append({"name": "zakura-pczt", "id": "pczt", "version": "0.1.0-rc4",
-                         "source": f"git+https://github.com/zakura-core/wallet-libraries?rev={revision}#{revision}"})
+        packages.append({"name": "zakura-pczt", "id": "pczt", "version": API["PCZT_VERSION"],
+                         "source": API["PCZT_SOURCE"]})
         nodes.append({"id": "pczt", "features": ["signer", "prover"], "deps": []})
         return {"packages": packages, "resolve": {"root": "root", "nodes": nodes},
                 "workspace_root": str(self.companion / "rust"),
@@ -90,6 +94,7 @@ class SnapshotTests(unittest.TestCase):
     def test_exact_source_and_standalone_manifest_pass(self):
         result = self.verify()
         self.assertEqual(result["file_count"], 7)
+        self.assertEqual(self.provenance["schema"], "vizor.offline-validation-snapshot.v2")
         self.assertEqual(
             {
                 "fixtures/ordinary-send/signer-view.pczt",
@@ -99,7 +104,7 @@ class SnapshotTests(unittest.TestCase):
             {name for name in result["source_files"] if name.startswith("fixtures/")},
         )
         manifest = (self.snapshot / "crates/seal-core/Cargo.toml").read_text()
-        self.assertIn('rust-version = "1.95"', manifest)
+        self.assertIn('rust-version = "1.97"', manifest)
         self.assertNotIn(".workspace", manifest)
         self.assertEqual(API["verify_graph"](self.graph(), self.companion)["validation_features"],
                          {"seal-core": [], "seal-protocol": []})
@@ -342,7 +347,7 @@ class SnapshotTests(unittest.TestCase):
         duplicate["packages"].append(copy.deepcopy(duplicate["packages"][-1]))
         variants.append(duplicate)
         wrong_source = copy.deepcopy(base)
-        wrong_source["packages"][-1]["source"] = "registry+https://github.com/rust-lang/crates.io-index"
+        wrong_source["packages"][-1]["source"] = "git+https://example.invalid/pczt#" + "0" * 40
         variants.append(wrong_source)
         fixture = copy.deepcopy(base)
         fixture["packages"].append({"name": "seal-test-host", "id": "fixture"})
@@ -350,6 +355,34 @@ class SnapshotTests(unittest.TestCase):
         for index, metadata in enumerate(variants):
             with self.subTest(variant=index), self.assertRaises(ERROR):
                 API["verify_graph"](metadata, self.companion)
+
+
+    def test_pczt_lock_requires_exact_version_registry_checksum_and_single_package(self):
+        path = self.companion / "rust/Cargo.lock"
+        original = path.read_text()
+        variants = [
+            original.replace(API["PCZT_VERSION"], "0.1.0-rc4"),
+            original.replace(API["PCZT_SOURCE"], "registry+https://example.invalid/index"),
+            original.replace(API["PCZT_CHECKSUM"], "0" * 64),
+            original + original[original.index("[[package]]"):],
+            original + 'checksum = "' + API["PCZT_CHECKSUM"] + '"\n',
+            'version = 4\n',
+        ]
+        for index, text in enumerate(variants):
+            path.write_text(text)
+            with self.subTest(variant=index), self.assertRaises(ERROR):
+                API["verify_graph"](self.graph(), self.companion)
+        path.unlink()
+        with self.assertRaises(ERROR):
+            API["verify_graph"](self.graph(), self.companion)
+
+    def test_previous_snapshot_schema_is_not_a_current_format(self):
+        path = self.snapshot / "PROVENANCE.json"
+        old = json.loads(path.read_text())
+        old["schema"] = "vizor.offline-validation-snapshot.v1"
+        path.write_text(json.dumps(old))
+        with self.assertRaises(ERROR):
+            self.verify()
 
 
 if __name__ == "__main__":

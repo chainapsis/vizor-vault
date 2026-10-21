@@ -26,8 +26,8 @@ use crate::{
     finalization::{FinalizedTransaction, verify_and_finalize},
     fixture::{
         FEE_VALUE, FixtureBuild, INDEPENDENT_BATCH_EXTERNAL_VALUES, SYNTHETIC_SENDER_SEED,
-        TARGET_HEIGHT, build_fixture, build_independent_batch_item_for_seed_and_network,
-        mutate_expiry_height, resign_dummy_action, sha256,
+        build_fixture, build_independent_batch_item_for_seed_and_network, mutate_expiry_height,
+        resign_dummy_action, sha256,
     },
 };
 
@@ -273,7 +273,7 @@ pub fn build_conflicting_batch_request() -> Result<(AccountExport, IndependentBa
         .find(|index| *index != real_action_index)
         .context("conflicting fixture dummy action")?;
     let conflicting_pczt = resign_dummy_action(
-        &mutate_expiry_height(&fixture.signer_pczt, TARGET_HEIGHT + 1)?,
+        &mutate_expiry_height(&fixture.signer_pczt, fixture.target_height + 1)?,
         dummy_action_index,
         fixture.dummy_spending_key,
     )?;

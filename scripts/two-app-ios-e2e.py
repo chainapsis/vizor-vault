@@ -71,7 +71,7 @@ class Run:
         self.children = []
         self.fixture_stop = None
         self.fixture_cache = None
-        self.environment = dict(os.environ, RUSTUP_TOOLCHAIN="1.95.0", CARGO_NET_OFFLINE="true",
+        self.environment = dict(os.environ, RUSTUP_TOOLCHAIN="1.97.1", CARGO_NET_OFFLINE="true",
                                 CARGO_TARGET_DIR=str(ROOT / "target"))
         self.report = {"schema": "vizor.two-app-ios-e2e.v1", "status": "incomplete",
                        "syntheticOnly": True, "namespace": self.namespace,

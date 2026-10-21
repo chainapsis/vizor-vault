@@ -17,7 +17,7 @@ use pczt::{
     Pczt,
     roles::signer::{Signer, SpendAuthSignature, extract_orchard_spend_auth_signatures},
 };
-use secp256k1::{Message as SecpMessage, PublicKey, Secp256k1, ecdsa::Signature};
+use secp256k1::{Message as SecpMessage, PublicKey, ecdsa::Signature};
 use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -1483,7 +1483,7 @@ fn verify_transparent_signatures(
         let pubkey = PublicKey::from_slice(&fact.pubkey)?;
         let message = SecpMessage::from_digest(fact.sighash);
         let signature = Signature::from_compact(&actual.signature)?;
-        Secp256k1::verification_only().verify_ecdsa(&message, &signature, &pubkey)?;
+        secp256k1::ecdsa::verify(&signature, message, &pubkey)?;
     }
     Ok(())
 }

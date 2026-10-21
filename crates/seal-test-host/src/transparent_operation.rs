@@ -123,9 +123,9 @@ pub fn verify_original_operation(
                         .find(|input| input.action_index == signature.action_index)
                         .context("unreviewed input")?;
                     let compact = secp256k1::ecdsa::Signature::from_compact(&signature.signature)?;
-                    secp256k1::Secp256k1::verification_only().verify_ecdsa(
-                        &secp256k1::Message::from_digest(input.sighash),
+                    secp256k1::ecdsa::verify(
                         &compact,
+                        secp256k1::Message::from_digest(input.sighash),
                         &secp256k1::PublicKey::from_slice(&input.pubkey)?,
                     )?;
                     signer

@@ -667,6 +667,7 @@ pub(crate) fn post_nu6_3_proving_key() -> &'static orchard::circuit::ProvingKey 
     static KEY: OnceLock<orchard::circuit::ProvingKey> = OnceLock::new();
     KEY.get_or_init(|| {
         orchard::circuit::ProvingKey::build(orchard::circuit::OrchardCircuitVersion::PostNu6_3)
+            .expect("PostNu6_3 is the supported proving circuit")
     })
 }
 

@@ -401,3 +401,44 @@ fn governance_predicate_rejects_duplicate_local_note_facts_before_action_verific
         Err(Error::Witness)
     ));
 }
+
+#[test]
+fn governance_snapshot_remains_nu6_3_only_at_the_common4_activation_boundaries() {
+    use seal_core::governance::GovernanceValidationError;
+    use seal_protocol::NetworkId;
+    use zcash_protocol::consensus::BranchId;
+
+    for (fixture, network, activation) in [
+        (&FIXTURES[0], NetworkId::Mainnet, 3_543_405u32),
+        (&FIXTURES[4], NetworkId::Testnet, 4_465_026u32),
+    ] {
+        let account = paired(fixture);
+        let manifest: Value = serde_json::from_str(fixture.manifest).unwrap();
+        for height in [activation - 1, activation, activation + 1] {
+            let mut witness = context(&manifest, &manifest["bundles"][0]);
+            witness.snapshot_height = height;
+            let original = Pczt::parse(fixture.pczts[0]).unwrap();
+            assert_eq!(
+                *original.global().consensus_branch_id(),
+                u32::from(BranchId::Nu6_3)
+            );
+            let raw = Updater::new(original)
+                .update_global_with(|mut global| {
+                    global.set_proprietary(CONTEXT_KEY.into(), witness.encode().unwrap());
+                })
+                .finish()
+                .serialize()
+                .unwrap();
+            let result = validate_delegation(
+                &account,
+                SpendPolicyV2::provisional(network),
+                &request(&account, raw),
+            );
+            if height < activation {
+                assert!(result.is_ok());
+            } else {
+                assert!(matches!(result, Err(GovernanceValidationError::Snapshot)));
+            }
+        }
+    }
+}

@@ -85,9 +85,41 @@ slots. The private adapter hashes the absolute little-endian slot index under
 `shielded-vote/padding-v1` and multiplies that point by the external IVK. These
 are synthetic points, not ordinary diversified addresses. Orchard's public
 raw IVK format (`dk || ivk`) supplies the already-derived external IVK; the
-adapter does not duplicate CommitIvk or seed PRFs. Orchard also supplies psi,
-V3 rcm and nk. Padding commitments retain the exact compressed-point bit order,
+adapter does not reimplement CommitIvk or wallet seed/key derivation. It reads
+nk from the validated public raw FVK encoding, uses public `zcash_spec` PSI
+expansion, and represents the exact V3 note-randomness BLAKE2 preimage locally. Padding commitments retain the exact compressed-point bit order,
 64 zero value bits and 255-bit rho/psi fields of the pinned producer.
+
+
+The Common4 adapter reuses existing Pallas/hash-to-curve, Blake2, Sinsemilla and
+Poseidon implementations; it is not another signing or proof engine. Standard
+address diversification uses `z.cash:Orchard-gd` with the identity replacement
+specified by Orchard. This is distinct from the synthetic padding domain.
+Canonical address/FVK/Rho decoding remains strict; only wide PRF outputs use
+uniform field reduction. V3 rcm is BLAKE2b-512 personalized with
+`Zcash_ExpandSeed` over `rseed || 0x0b || compressed_gd || compressed_pkd ||
+value_u64_le || rho || psi`, then uniform Scalar reduction. The value is zero
+for padding. No ordinary Address/Note constructor substitutes for its synthetic
+base point.
+
+The mapping provenance is published `zakura-orchard 4.0.0`, archive SHA256
+`ded68d0841754e5cd9c6a976e3c1bf64275fbfa4cfca0e5b4ee5ee44d5bb7e74`:
+`src/backend/halo2/spec.rs:174-189,219-227` (uniform maps/diversification),
+`src/keys.rs:431-448` (FVK), and `src/note.rs:128-132,163-213`
+(PSI/[ZIP 2005](https://zips.z.cash/zip-2005) V3 randomness).
+The note source SHA256 is
+`14c36691d06e67fbd7f29bfeb43c27fb69dca80502b9298f18313e43fa5347d7`.
+Public PSI ownership is `zcash_spec 0.2.1`, with its exact registry checksum in
+Cargo.lock. These narrow protocol mappings are local adapter responsibility.
+
+`seal-test-host` can compare intermediate point/PSI/rcm outputs with the
+published composition witness APIs using deterministic public component
+vectors. Composition remains host-only. Its owner call path shares the
+arithmetic implementation; it is not an independent primitive implementation.
+The separate frozen producer bindings and original reference signatures cover
+the final relation. Never regenerate those expected results to fit a port.
+Independently selected production core/mobile graphs must remain free of
+prover/circuit features and proof/gadget packages.
 
 Per bundle, `ballots = raw_value_zat / 12_500_000`, rounded down; at least one
 ballot is required. Delegated value is the checked product of that count and
@@ -159,14 +191,17 @@ Registry archive SHA-256:
 The upstream is MIT OR Apache-2.0; this adaptation uses its MIT grant reproduced
 in `crates/seal-core/src/governance/VOTING-CIRCUITS-LICENSE-MIT`.
 
-Seed-derived components and real notes use `zakura-orchard 2.0.0`, registry
+The frozen producer vectors originally used `zakura-orchard 2.0.0`, registry
 archive SHA-256
 `5eab764ffab91190fc0e90fb6f5973819b0ed66c577684e2d60d92295ddad93c`:
 `src/keys.rs:648-653` (raw IVK), `src/note.rs:145-147,203-231` (psi/V3 rcm),
 `src/note/commitment.rs:61-80` (commitment bit ordering) and
-`src/note/nullifier.rs:72-80` (nullifier). Exact `2.0.0` primitive imports and
-Orchard's `unstable-voting-circuits` visibility feature keep defaults disabled.
-The signer excludes the full voting SDK/circuit facade, proving and chain work.
+`src/note/nullifier.rs:72-80` (nullifier). Those are historical vector sources,
+not the current production imports or features. The current adapter and real
+notes use the pinned Common4 packages and public mappings documented above;
+Orchard uses `backend-halo2` and `zip32-addresses` with defaults disabled.
+`unstable-voting-circuits` is not enabled. The signer still excludes the full
+voting SDK/circuit facade, proving and chain work.
 
 The checked-in differential vectors are reduced projections of genuine SDK
 producer manifests at Companion commit

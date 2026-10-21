@@ -27,10 +27,12 @@ PREFIXES = (
     "crates/seal-mobile/test-fixtures/linked-tex-native-vault",
 )
 PACKAGE_FIELDS = {
-    "version": "0.1.0", "edition": "2024", "rust-version": "1.95",
+    "version": "0.1.0", "edition": "2024", "rust-version": "1.97",
     "publish": False, "license": "MIT OR Apache-2.0",
 }
-PCZT_REVISION = "ad963341be56f5e72ad98d3d042067ab03c08153"
+PCZT_VERSION = "0.1.0-rc8"
+PCZT_SOURCE = "registry+https://github.com/rust-lang/crates.io-index"
+PCZT_CHECKSUM = "480e62ba83ec84a5dc11866efa8d63d104d4ba81a44c02cb61024823b1487156"
 README = """# Pinned offline transaction validation
 
 This repository-local snapshot comes from the private PoC revision and source
@@ -119,7 +121,7 @@ def expected_snapshot(poc: Path, revision: str) -> tuple[dict, dict[str, bytes]]
             "transform": "standalone-package-fields" if output != source else "identity",
         }
     provenance = {
-        "schema": "vizor.offline-validation-snapshot.v1",
+        "schema": "vizor.offline-validation-snapshot.v2",
         "source_repository": "chainapsis/vizor-offline-wallet-poc",
         "source_revision": revision, "source_tree": tree,
         "declared_license": "MIT OR Apache-2.0", "package_fields": PACKAGE_FIELDS, "files": records,
@@ -218,12 +220,36 @@ def verify_graph(metadata: dict, companion: Path) -> dict:
     if set(metadata["workspace_members"]) != members or metadata["workspace_default_members"] != [root_id]:
         raise SnapshotError("The companion workspace member contract differs from the paired wallet.")
     pczt = [package for package in packages if package["name"] == "zakura-pczt"]
-    if len(pczt) != 1 or pczt[0]["version"] != "0.1.0-rc4" or pczt[0]["source"] != (
-        "git+https://github.com/zakura-core/wallet-libraries?rev=" + PCZT_REVISION + "#" + PCZT_REVISION
-    ):
-        raise SnapshotError("PCZT does not resolve exclusively to the paired companion Git source.")
+    if len(pczt) != 1 or pczt[0]["version"] != PCZT_VERSION or pczt[0]["source"] != PCZT_SOURCE:
+        raise SnapshotError("PCZT does not resolve exclusively to the pinned crates.io release.")
+    verify_pczt_lock(workspace / "Cargo.lock")
     return {"validation_features": features, "pczt_source": pczt[0]["source"],
-            "pczt_features": nodes[pczt[0]["id"]]["features"]}
+            "pczt_checksum": PCZT_CHECKSUM, "pczt_features": nodes[pczt[0]["id"]]["features"]}
+
+
+def verify_pczt_lock(path: Path) -> None:
+    # Inspect the exact quoted identity fields emitted by Cargo, without requiring
+    # a TOML package on macOS Python 3.9. Cargo's locked resolution parses the file.
+    try:
+        text = path.read_text()
+    except (OSError, UnicodeError) as error:
+        raise SnapshotError("The pinned PCZT lockfile is unavailable.") from error
+    matches = []
+    for block in re.split(r"(?m)^\[\[package\]\]\s*$", text)[1:]:
+        fields = {}
+        for key, raw in re.findall(r'^(name|version|source|checksum) = (".*")$', block, re.MULTILINE):
+            if key in fields:
+                raise SnapshotError("A lockfile package repeats an identity field.")
+            try:
+                fields[key] = json.loads(raw)
+            except ValueError as error:
+                raise SnapshotError("A lockfile package has an invalid identity field.") from error
+        if fields.get("name") == "zakura-pczt":
+            matches.append(fields)
+    expected = {"name": "zakura-pczt", "version": PCZT_VERSION,
+                "source": PCZT_SOURCE, "checksum": PCZT_CHECKSUM}
+    if matches != [expected]:
+        raise SnapshotError("The PCZT lockfile source, version or checksum differs from the pinned release.")
 
 
 def main() -> None:

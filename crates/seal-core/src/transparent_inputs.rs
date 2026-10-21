@@ -522,8 +522,7 @@ pub(crate) fn verify_transparent_input_signature(
     let pubkey = secp256k1::PublicKey::from_slice(&reviewed.pubkey)
         .map_err(|_| TransparentInputError::InvalidSignature(reviewed.action_index))?;
     let message = secp256k1::Message::from_digest(reviewed.sighash);
-    secp256k1::Secp256k1::verification_only()
-        .verify_ecdsa(&message, &signature, &pubkey)
+    secp256k1::ecdsa::verify(&signature, message, &pubkey)
         .map_err(|_| TransparentInputError::InvalidSignature(reviewed.action_index))
 }
 
@@ -920,8 +919,6 @@ mod tests {
             secp256k1::ecdsa::Signature::from_compact(&signatures[0].signature).unwrap();
         let message = secp256k1::Message::from_digest(reviewed[0].sighash);
         let pubkey = secp256k1::PublicKey::from_slice(&reviewed[0].pubkey).unwrap();
-        secp256k1::Secp256k1::verification_only()
-            .verify_ecdsa(&message, &signature, &pubkey)
-            .unwrap();
+        secp256k1::ecdsa::verify(&signature, message, &pubkey).unwrap();
     }
 }

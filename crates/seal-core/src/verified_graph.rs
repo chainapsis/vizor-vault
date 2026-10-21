@@ -1126,8 +1126,7 @@ pub(crate) mod tests {
         use zcash_script::script::Evaluable;
 
         let pubkey = secp256k1::PublicKey::from_secret_key(
-            &secp256k1::Secp256k1::new(),
-            &secp256k1::SecretKey::from_slice(&[3; 32]).unwrap(),
+            &secp256k1::SecretKey::from_secret_bytes([3; 32]).unwrap(),
         )
         .serialize();
         let script = transparent::address::TransparentAddress::from_pubkey(

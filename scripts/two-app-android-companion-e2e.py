@@ -450,7 +450,7 @@ class Run:
         self.children = []
         self.fixture_stop = None
         self.fixture_cache = None
-        self.environment = dict(os.environ, RUSTUP_TOOLCHAIN="1.95.0", CARGO_NET_OFFLINE="true",
+        self.environment = dict(os.environ, RUSTUP_TOOLCHAIN="1.97.1", CARGO_NET_OFFLINE="true",
                                 CARGO_TARGET_DIR=str(ROOT / "target"))
         inspection = runpy.run_path(str(ROOT / "scripts/inspect-android-artifact.py"))
         self.android_sdk, _, self.aapt, _ = inspection["find_build_tools"]()

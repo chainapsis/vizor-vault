@@ -11,11 +11,10 @@ use seal_test_host::{
     finalization::verify_and_finalize,
     fixture::{
         CHANGE_VALUE, EXTERNAL_MEMO_TEXT, EXTERNAL_VALUE, FEE_VALUE, INPUT_VALUE,
-        SYNTHETIC_SENDER_SEED, TARGET_HEIGHT, add_unknown_proprietary_metadata,
-        add_unsupported_orchard_pool, build_fixture, build_nonowned_change_fixture,
-        build_nonowned_input_fixture, effect_hash, inject_dummy_spending_key,
-        inject_incorrect_note_commitment, mutate_consensus_branch, mutate_expiry_height,
-        mutate_ironwood_value_sum, mutate_transaction_version, prove_pczt,
+        SYNTHETIC_SENDER_SEED, add_unknown_proprietary_metadata, add_unsupported_orchard_pool,
+        build_fixture, build_nonowned_change_fixture, build_nonowned_input_fixture, effect_hash,
+        inject_dummy_spending_key, inject_incorrect_note_commitment, mutate_consensus_branch,
+        mutate_expiry_height, mutate_ironwood_value_sum, mutate_transaction_version, prove_pczt,
         replace_action_randomized_key, replace_action_spend_rho, resign_dummy_action,
         set_reserved_tx_modifiable_bit, sha256,
     },
@@ -945,7 +944,7 @@ fn generate(destination: PathBuf) -> Result<()> {
         .context("padded dummy action exists")?;
 
     let foreign_pczt = resign_dummy_action(
-        &mutate_expiry_height(&fixture.signer_pczt, TARGET_HEIGHT + 1)?,
+        &mutate_expiry_height(&fixture.signer_pczt, fixture.target_height + 1)?,
         dummy_action_index,
         fixture.dummy_spending_key,
     )
@@ -1356,7 +1355,8 @@ fn generate(destination: PathBuf) -> Result<()> {
         "schema": "seal-g1-ordinary-send-fixture-v2",
         "synthetic_only": true,
         "network": "testnet",
-        "target_height": TARGET_HEIGHT,
+        "synthetic_scenario": "standard-nu6.3-activation-plus-20",
+        "target_height": fixture.target_height,
         "consensus_branch": "Nu6_3",
         "transaction_version": 6,
         "shielded_pool": "ironwood_v3",

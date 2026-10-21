@@ -88,7 +88,7 @@ class VerifierTest(unittest.TestCase):
         self.assertEqual(report["source_model"], "full-private-repository")
         self.assertEqual(report["companion_revision"], self.fixture.record["companion_revision"])
         self.assertFalse((self.output / "vizor-source").exists())
-        self.assertEqual(report["toolchain"]["toolchain"], "1.95.0")
+        self.assertEqual(report["toolchain"]["toolchain"], "1.97.1")
         self.assertEqual(report["toolchain"]["cargo_configuration"], "none")
         poc = self.output / "poc-source"
         vizor = self.source

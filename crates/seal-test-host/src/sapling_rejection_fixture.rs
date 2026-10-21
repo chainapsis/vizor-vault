@@ -32,7 +32,6 @@ use zcash_protocol::{
     value::Zatoshis,
 };
 
-const TARGET_HEIGHT: u32 = 10_000_000;
 const NONZERO_NOTE_VALUE: u64 = 1_000_000;
 // One Sapling spend and one Ironwood output each contribute a padded two-action
 // bundle under ZIP 317, for four logical actions total.
@@ -69,6 +68,8 @@ fn build_sapling_spend(
     spend_value_zat: u64,
     include_balancing_orchard_output: bool,
 ) -> Result<SaplingSpendFixture> {
+    let target_height =
+        crate::fixture::synthetic_nu6_3_target_height(seal_protocol::NetworkId::Testnet)?;
     let mut rng = StdRng::from_seed(RNG_SEED);
     let sapling_extsk = ExtendedSpendingKey::master(&SAPLING_SEED);
     let sapling_dfvk = sapling_extsk.to_diversifiable_full_viewing_key();
@@ -116,7 +117,7 @@ fn build_sapling_spend(
         let mut tree = ShardTree::<_, 32, 16>::new(MemoryShardStore::<Node, u32>::empty(), 100);
         tree.append(leaf, Retention::Marked)
             .context("append Sapling note commitment")?;
-        tree.checkpoint(9_999_999)
+        tree.checkpoint(target_height - 1)
             .context("checkpoint Sapling note tree")?;
         let path = tree
             .witness_at_checkpoint_depth(0.into(), 0)
@@ -128,7 +129,7 @@ fn build_sapling_spend(
     let network = Network::TestNetwork;
     let mut builder = Builder::new(
         network,
-        TARGET_HEIGHT.into(),
+        target_height.into(),
         BuildConfig::Standard {
             sapling_anchor: Some(anchor),
             orchard_anchor: None,

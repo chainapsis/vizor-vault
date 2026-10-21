@@ -1597,8 +1597,8 @@ mod tests {
         match selected_network() {
             NetworkId::Testnet => assert_eq!(review["review"], expected),
             NetworkId::Mainnet => {
-                // Keys, receivers, nullifiers and encodings are network-derived;
-                // the transaction policy and values match the frozen pair.
+                // Policy and values match the frozen pair. The dynamic Mainnet
+                // scenario has its own supported height and shuffled action order.
                 let actual = &review["review"];
                 assert_eq!(actual["network"], "mainnet");
                 let account = VaultMaterial::from_protected_payload(payload.as_slice())
@@ -1613,17 +1613,13 @@ mod tests {
                     "/transaction_version",
                     "/consensus_branch_id",
                     "/pool",
-                    "/inputs/0/action_index",
                     "/inputs/0/value_zat",
-                    "/external/action_index",
                     "/external/amount_zat",
                     "/external/memo",
                     "/external/memo_kind",
-                    "/change/action_index",
                     "/change/amount_zat",
                     "/change/memo_kind",
                     "/fee_zat",
-                    "/expiry_height",
                     "/action_count",
                 ] {
                     assert_eq!(
@@ -1632,6 +1628,40 @@ mod tests {
                         "{pointer}"
                     );
                 }
+                let Message::SigningRequest(request) = &request else {
+                    panic!("ordinary request");
+                };
+                let original = pczt::Pczt::parse(request.pczt()).unwrap();
+                let spend_index = original
+                    .ironwood()
+                    .actions()
+                    .iter()
+                    .position(|action| action.spend().spend_auth_sig().is_none())
+                    .unwrap();
+                assert_eq!(actual["inputs"][0]["action_index"], spend_index);
+                for (pointer, value) in [
+                    (
+                        "/external/action_index",
+                        seal_test_host::fixture::EXTERNAL_VALUE,
+                    ),
+                    (
+                        "/change/action_index",
+                        seal_test_host::fixture::CHANGE_VALUE,
+                    ),
+                ] {
+                    let index = original
+                        .ironwood()
+                        .actions()
+                        .iter()
+                        .position(|action| *action.output().value() == Some(value))
+                        .unwrap();
+                    assert_eq!(
+                        actual.pointer(pointer),
+                        Some(&serde_json::json!(index)),
+                        "{pointer}"
+                    );
+                }
+                assert_eq!(actual["expiry_height"], *original.global().expiry_height());
                 for pointer in ["/external/address", "/change/address"] {
                     assert!(
                         actual

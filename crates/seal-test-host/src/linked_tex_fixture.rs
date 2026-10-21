@@ -40,7 +40,9 @@ use zcash_primitives::{
     block::BlockHash,
     transaction::{
         TxVersion,
-        builder::{BuildConfig, Builder, BundlePadding, DEFAULT_TX_EXPIRY_DELTA, PcztResult},
+        builder::{
+            BuildConfig, Builder, BundlePadding, PRE_NU7_DEFAULT_TX_EXPIRY_DELTA, PcztResult,
+        },
         fees::zip317,
         txid::{TxIdDigester, to_txid},
     },
@@ -342,14 +344,23 @@ fn build_linked_tex_fixture_inner(
     let expiry = BlockHeight::from(proposal.min_target_height()) + 40;
     let first_step = proposal.steps().first().clone();
     let first_proposal = singleton_proposal(&proposal, first_step.clone())?;
-    let first_pczt = state
-        .create_pczt_from_proposal::<Infallible, _, Infallible>(
-            account_id,
-            OvkPolicy::Sender,
-            &first_proposal,
-            Some(expiry),
-        )
-        .map_err(|error| anyhow::anyhow!("create funding PCZT: {error:?}"))?;
+    let first_pczt = zcash_client_backend::data_api::wallet::create_pczt_from_proposal::<
+        _,
+        _,
+        Infallible,
+        _,
+        Infallible,
+        _,
+    >(
+        state.wallet_mut(),
+        &network,
+        account_id,
+        OvkPolicy::Sender,
+        &first_proposal,
+        Some(expiry),
+        BundlePadding::DEFAULT,
+    )
+    .map_err(|error| anyhow::anyhow!("create funding PCZT: {error:?}"))?;
 
     let second_source = proposal.steps().last();
     ensure!(
@@ -438,14 +449,23 @@ fn build_linked_tex_fixture_inner(
     )
     .context("construct exact payment step")?;
     let second_proposal = singleton_proposal(&proposal, second_step)?;
-    let second_pczt = state
-        .create_pczt_from_proposal::<Infallible, _, Infallible>(
-            account_id,
-            OvkPolicy::Sender,
-            &second_proposal,
-            Some(expiry),
-        )
-        .map_err(|error| anyhow::anyhow!("create payment PCZT: {error:?}"))?;
+    let second_pczt = zcash_client_backend::data_api::wallet::create_pczt_from_proposal::<
+        _,
+        _,
+        Infallible,
+        _,
+        Infallible,
+        _,
+    >(
+        state.wallet_mut(),
+        &network,
+        account_id,
+        OvkPolicy::Sender,
+        &second_proposal,
+        Some(expiry),
+        BundlePadding::DEFAULT,
+    )
+    .map_err(|error| anyhow::anyhow!("create payment PCZT: {error:?}"))?;
     // The wallet test harness uses a regtest consensus wrapper. Update only the
     // recipient's presentation metadata for the selected signing profile; its
     // script and effects remain the original proposal's exact values.
@@ -1067,7 +1087,7 @@ pub fn build_negative_shielded_funding_pczt(seed: &[u8], expiry_height: u32) -> 
     let expiry = BlockHeight::from_u32(expiry_height);
     let mut builder = Builder::new(
         network,
-        expiry - DEFAULT_TX_EXPIRY_DELTA,
+        expiry - PRE_NU7_DEFAULT_TX_EXPIRY_DELTA,
         BuildConfig::Standard {
             sapling_anchor: None,
             orchard_anchor: None,
@@ -1077,10 +1097,9 @@ pub fn build_negative_shielded_funding_pczt(seed: &[u8], expiry_height: u32) -> 
         },
     )
     .with_expiry_height(expiry);
-    let secp = secp256k1::Secp256k1::signing_only();
     let pubkey = secp256k1::PublicKey::from_secret_key(
-        &secp,
-        &secp256k1::SecretKey::from_slice(&[0x5a; 32]).context("synthetic transparent key")?,
+        &secp256k1::SecretKey::from_secret_bytes([0x5a; 32])
+            .context("synthetic transparent key")?,
     );
     builder
         .add_transparent_p2pkh_input(
