@@ -183,11 +183,12 @@ pub(super) fn retained_round_fixture(case: RetainedRoundCase) -> RetainedRoundFi
                 pool(PoolId::Ironwood, 0, 235_000, 0, -235_000),
             ],
         ),
-        RetainedRoundCase::LinkedTransparentParent => {
-            retained_linked("linked-ordinary-transparent-parent", crate::SIGNER_NETWORK)
-        }
+        RetainedRoundCase::LinkedTransparentParent => retained_linked(
+            "linked-ordinary-transparent-parent",
+            crate::selected_network(),
+        ),
         RetainedRoundCase::LinkedShieldedParent => {
-            assert_eq!(crate::SIGNER_NETWORK, NetworkId::Testnet);
+            assert_eq!(crate::selected_network(), NetworkId::Testnet);
             retained_linked("linked-ordinary-shielded-parent", NetworkId::Testnet)
         }
     }
@@ -199,7 +200,7 @@ fn retained_transparent_single(
     total_leaving_zat: u64,
     pools: [ExpectedPool; 3],
 ) -> RetainedRoundFixture {
-    let label = match (prefix, crate::SIGNER_NETWORK) {
+    let label = match (prefix, crate::selected_network()) {
         ("ordinary-transparent-external", NetworkId::Testnet) => {
             "ordinary-transparent-external-testnet"
         }
@@ -235,7 +236,7 @@ fn retained_transparent_single(
     else {
         panic!("{label} transparent operation shape")
     };
-    assert_eq!(operation.network, crate::SIGNER_NETWORK);
+    assert_eq!(operation.network, crate::selected_network());
     assert_eq!(
         operation.account_commitment,
         pairing.base_account.account_commitment
@@ -254,7 +255,7 @@ fn retained_transparent_single(
     .unwrap();
     RetainedRoundFixture {
         label,
-        network: crate::SIGNER_NETWORK,
+        network: crate::selected_network(),
         pairing: *pairing,
         request: final_one_child_round(request),
         fee_zat,
@@ -298,7 +299,7 @@ fn retained_single(case: RetainedRoundCase) -> RetainedRoundFixture {
         ),
         _ => unreachable!("linked fixture requested through single loader"),
     };
-    let label = match (crate::SIGNER_NETWORK, suffix) {
+    let label = match (crate::selected_network(), suffix) {
         (NetworkId::Testnet, "ordinary") => "testnet-ordinary",
         (NetworkId::Testnet, "self-payment") => "testnet-self-payment",
         (NetworkId::Testnet, "maximum-no-change") => "testnet-maximum-no-change",
@@ -325,14 +326,14 @@ fn retained_single(case: RetainedRoundCase) -> RetainedRoundFixture {
     else {
         panic!("{label} request shape")
     };
-    assert_eq!(request.network, crate::SIGNER_NETWORK);
+    assert_eq!(request.network, crate::selected_network());
     assert_eq!(
         request.account_commitment,
         pairing.base_account.account_commitment
     );
     RetainedRoundFixture {
         label,
-        network: crate::SIGNER_NETWORK,
+        network: crate::selected_network(),
         pairing: *pairing,
         request: final_one_child_round(request),
         fee_zat,
@@ -471,7 +472,7 @@ fn pool(
 /// reset owner. This uses the real two-phase viewing install and returns the
 /// actual nonzero selected generation.
 pub(super) fn install_base_selection() -> InstalledSelection {
-    let material = public_bip39_vault(crate::SIGNER_NETWORK);
+    let material = public_bip39_vault(crate::selected_network());
     let payload = Zeroizing::new(material.protected_payload().unwrap().to_vec());
     crate::install_viewing_for_test(payload.as_slice());
     let selected = crate::viewing_api::snapshot().unwrap();
@@ -494,7 +495,7 @@ pub(super) fn install_nfkd_hidden_selection() -> InstalledSelection {
 }
 
 fn install_hidden_selection(first: &[u8], confirmation: &[u8]) -> InstalledSelection {
-    let material = public_bip39_vault(crate::SIGNER_NETWORK);
+    let material = public_bip39_vault(crate::selected_network());
     let payload = Zeroizing::new(material.protected_payload().unwrap().to_vec());
     crate::install_viewing_for_test(payload.as_slice());
     let base_generation = crate::viewing_api::snapshot().unwrap().generation;
@@ -571,13 +572,13 @@ pub(super) fn nfkd_hidden_request(selection: &InstalledSelection) -> SigningRequ
         &seed,
         0,
         true,
-        crate::SIGNER_NETWORK,
+        crate::selected_network(),
     )
     .unwrap();
     assert_ne!(fixture.account_ufvk, account.canonical_ufvk);
     SigningRequest::new(
         RequestId::new([0xc8; 32]),
-        crate::SIGNER_NETWORK,
+        crate::selected_network(),
         account.account_commitment,
         fixture.signer_pczt,
     )

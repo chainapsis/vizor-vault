@@ -20,7 +20,7 @@ OWNED_SIMULATOR = "53B16394-4442-496F-9589-E6FF31BACCA8"
 REQUIRED_BASE = "0f0050b388ee3709aca62aad9d065f40283d68dd"
 FROZEN_COMMIT = "af2a2bd67c3a3190e5e8fd2e286904316e3749a6"
 MANIFEST_SHA256 = "b5aeb9c19dea810ce6625380d51f04fb9d6af62ff97608464473c8220eb80629"
-TESTNET_DEFINE = base64.b64encode(b"SEAL_SIGNER_NETWORK=testnet").decode("ascii")
+TESTNET_FIXTURE_NETWORK = "testnet"
 
 CASE_ORDER = ("wrong-account", "wrong-network", "malformed", "valid-review-cancel")
 REVIEW_BINDING_FIELDS = {
@@ -243,7 +243,7 @@ def source_identity():
         "app/ios/Runner.xcodeproj/xcshareddata/xcschemes/RunnerAppE2E.xcscheme",
         "scripts/verify-ios-app.py", "scripts/prepare-ios-app-e2e.py", "scripts/verify-android-recovery.py",
         "scripts/verify-ios-native-vault.py", "scripts/decode-qr-raster.swift",
-        "scripts/receive-address-qr.swift", "scripts/build-mobile-native.sh", "scripts/read-signer-network.py",
+        "scripts/receive-address-qr.swift", "scripts/build-mobile-native.sh", "scripts/read-fixture-network.py",
         "scripts/verify-ios-intake-fault-e2e.py", "scripts/test-ios-intake-fault-e2e.py",
     ) if (ROOT / name).is_file()]
     return hashes(files, ROOT)
@@ -269,19 +269,19 @@ def build_command(simulator, build, fixture_root):
         "-configuration", "Debug", "-sdk", "iphonesimulator",
         "-destination", f"platform=iOS Simulator,id={simulator}", "-derivedDataPath", str(build),
         "CODE_SIGNING_ALLOWED=NO", "SEAL_APP_TEST_CONDITIONS=SEAL_APP_E2E",
-        f"SEAL_APP_BUNDLE_IDENTIFIER={PACKAGE}", f"DART_DEFINES={TESTNET_DEFINE}",
+        f"SEAL_APP_BUNDLE_IDENTIFIER={PACKAGE}", f"SEAL_E2E_FIXTURE_NETWORK={TESTNET_FIXTURE_NETWORK}",
         f"SEAL_IOS_INTAKE_FAULT_FIXTURE_ROOT={Path(fixture_root).resolve()}",
         "-parallel-testing-enabled", "NO",
     ]
 
 
 def verify_build_command(command):
-    definitions = [part.removeprefix("DART_DEFINES=") for part in command if part.startswith("DART_DEFINES=")]
-    if definitions != [TESTNET_DEFINE]:
-        raise RuntimeError("Intake lane requires one exact Testnet Flutter build input")
-    parser = runpy.run_path(str(ROOT / "scripts/read-signer-network.py"))["signer_network"]
+    definitions = [part.removeprefix("SEAL_E2E_FIXTURE_NETWORK=") for part in command if part.startswith("SEAL_E2E_FIXTURE_NETWORK=")]
+    if definitions != [TESTNET_FIXTURE_NETWORK]:
+        raise RuntimeError("Intake lane requires one exact Testnet public-fixture input")
+    parser = runpy.run_path(str(ROOT / "scripts/read-fixture-network.py"))["fixture_network"]
     if parser(definitions[0], require_explicit=True) != "testnet":
-        raise RuntimeError("Intake lane did not select explicit Testnet native features")
+        raise RuntimeError("Intake lane did not select Testnet fixture data")
     return sha256(definitions[0].encode())
 
 
@@ -567,7 +567,7 @@ def main():
     command = build_command(args.simulator, build, args.fixture_root)
     define_sha256 = verify_build_command(command)
     build_environment = os.environ.copy()
-    build_environment["DART_DEFINES"] = TESTNET_DEFINE
+    build_environment["SEAL_E2E_FIXTURE_NETWORK"] = TESTNET_FIXTURE_NETWORK
     with (current / "build.log").open("x") as log:
         subprocess.run(command + ["build-for-testing"], cwd=ROOT, env=build_environment,
                        stdout=log, stderr=subprocess.STDOUT, check=True, timeout=900)

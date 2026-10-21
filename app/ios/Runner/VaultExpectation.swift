@@ -55,7 +55,7 @@ enum IOSVaultExpectationForm: Equatable {
 
 /// Public installation state only: no key, address or account identity.
 protocol IOSVaultExpectations {
-  /// True only for custody bound to this build's network. Foreign current
+  /// True only for custody bound to this namespace’s network. Foreign current
   /// custody throws a network failure and is never reported as absent.
   func read() throws -> Bool
   /// The exact recognised form, or nil when the marker is absent.
@@ -77,7 +77,7 @@ extension IOSVaultExpectations {
   func recoverCreationJournal() throws -> IOSVaultPendingCreation? { try readPendingCreation() }
 }
 
-/// Maps a marker form to presence for one build network.
+/// Maps a marker form to presence for one namespace network.
 enum IOSVaultExpectationBinding {
   static func present(_ form: IOSVaultExpectationForm?, network: IOSVaultNetwork) throws -> Bool {
     switch form {
@@ -140,6 +140,14 @@ enum IOSVaultExpectationCodec {
   static func validate(_ value: Data) throws { _ = try decode(value) }
 }
 
+/// Canonical current namespaces. Mainnet retains its existing paths.
+enum IOSVaultNamespace {
+  static func directory(_ root: URL, name: String, network: IOSVaultNetwork) -> URL {
+    let base = network == .mainnet ? root : root.appendingPathComponent("testnet", isDirectory: true)
+    return base.appendingPathComponent(name, isDirectory: true)
+  }
+}
+
 /// Fixed-target, no-replace publication. Inspection never prepares directories
 /// or repairs metadata. Callers serialize mutations through IOSVaultStorage.
 final class IOSFileVaultExpectations: IOSVaultExpectations {
@@ -161,10 +169,11 @@ final class IOSFileVaultExpectations: IOSVaultExpectations {
   #endif
 
   /// The directory name is historical; the marker inside records the form.
-  static func forApp() -> IOSFileVaultExpectations {
+  static func forApp(network: IOSVaultNetwork = .selected) -> IOSFileVaultExpectations {
     let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-    return IOSFileVaultExpectations(directory: support.appendingPathComponent("vault-v1", isDirectory: true),
-                                    network: .selected)
+    return IOSFileVaultExpectations(
+      directory: IOSVaultNamespace.directory(support, name: "vault-v1", network: network),
+      network: network)
   }
 
   private func openRead(_ url: URL) throws -> Int32? {

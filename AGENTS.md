@@ -47,6 +47,8 @@
 
 ## Key custody and release
 
+- Build one production `com.chainapsis.seal` app without a network build flag. Each cold process starts Mainnet; Settings selects a separately owned Testnet wallet. Preserve current Mainnet custody paths and identities, keep Testnet in its canonical namespace, and never add older-Testnet-build compatibility. Native selection and activation epochs are authoritative; QR input never changes them. Public fixture selectors belong only to isolated test data. Follow [the runtime network contract](docs/G2_MOBILE.md#runtime-signing-network).
+
 - Follow the common protection floor and prioritized platform choices in `docs/SECURITY.md`. Android automatically prefers measured StrongBox, otherwise separately measured TEE, with no user profile choice; keep the selected profile and exact persistent-key checks. Software, unverifiable protection and Android 11 or earlier are unsupported. iOS prefers device-only Keychain with authentication on item access; additional Secure Enclave wrapping needs evidence of a concrete benefit. These are design proposals pending device tests, not interchangeable assurances or hardware Zcash signing.
 - Seed/key material may exist in native memory during authorized signing. Minimize copies and lifetime; zeroize owned buffers. Do not promise perfect deletion against a compromised OS.
 - Keep secrets out of Dart state, logs, exceptions, analytics, crash reports, clipboard, snapshots, fixtures, cloud backups, and device transfer. Validate Android backup exclusions and iOS Keychain/backup/migration behavior separately. Dedicated recovery-word UI must be included in the secret-handling review.
@@ -62,6 +64,6 @@
 ## Verification and commands
 
 Follow [agent build and verification workflows](docs/AGENT_WORKFLOWS.md) for
-explicit Release network selection, pinned tools, reference commands, platform
+runtime network selection, pinned tools, reference commands, platform
 acceptance limits and commit checks. Read the relevant workflow before changing
 its boundary; a documented command is not evidence of a successful run.

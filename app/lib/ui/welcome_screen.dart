@@ -1,3 +1,5 @@
+import '../data/signer_network.dart';
+
 import 'package:flutter/material.dart';
 
 import 'design_tokens.dart';
@@ -10,12 +12,14 @@ class WelcomeScreen extends StatelessWidget {
     required this.onCreate,
     required this.onRestore,
     this.notice,
+    this.onSettings,
     super.key,
   });
 
   final VoidCallback onCreate;
   final VoidCallback onRestore;
   final String? notice;
+  final VoidCallback? onSettings;
 
   @override
   Widget build(BuildContext context) {
@@ -53,6 +57,13 @@ class WelcomeScreen extends StatelessWidget {
                           child: Column(
                             children: [
                               const _HazeSignature(),
+                              if (kSignerNetwork == 'testnet') ...[
+                                const SizedBox(height: 12),
+                                HazeScopeLine(
+                                  labels: [kSignerNetworkLabel],
+                                  cautionLabels: {kSignerNetworkLabel},
+                                ),
+                              ],
                               const SizedBox(height: 32),
                               Semantics(
                                 header: true,
@@ -107,6 +118,19 @@ class WelcomeScreen extends StatelessWidget {
               ),
             ),
           ),
+          if (onSettings != null)
+            Positioned(
+              top: MediaQuery.paddingOf(context).top + 4,
+              right: 12,
+              width: 48,
+              height: 48,
+              child: IconButton(
+                key: const ValueKey('welcome-settings'),
+                tooltip: 'Settings',
+                onPressed: onSettings,
+                icon: const Icon(Icons.settings_outlined),
+              ),
+            ),
         ],
       ),
     );

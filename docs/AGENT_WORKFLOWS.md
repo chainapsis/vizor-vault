@@ -4,21 +4,20 @@ These operating instructions complement [AGENTS.md](../AGENTS.md). Command
 availability does not authorize execution outside the active task or establish
 a passing result.
 
-## Build-selected signing network
+## Runtime signing network
 
-Physical Release builds explicitly select the network with
-`--dart-define=SEAL_SIGNER_NETWORK=mainnet` (or `testnet`). Dart and native
-bootstrap must agree before setup or unlock; an omitted Release selection
-fails packaging. Protected custody is network-bound. A mismatched stored record
-does not silently become a signing key for the build's network. Current
-version-3 custody for another network remains blocked by the network-mismatch
-guard; earlier protected-item formats have no compatibility or migration path.
-Bounded multiple-recipient and independent-batch policies admit the selected
-public network without converting protected records. Shared-spend Mainnet/Testnet software
-evidence is recorded separately from historical ordinary-profile results. See
-the [mobile network contract](G2_MOBILE.md#build-selected-signing-network).
-These checks do not establish a physical protected-store transition, camera
-exchange or live-chain confirmation.
+Build one production app without a network define or Cargo network feature.
+Every cold process starts Mainnet. Exercise Testnet through the actual Settings
+switch, including entry to an empty wallet. Keep Mainnet paths and identities
+unchanged and Testnet storage under its canonical namespace. Never add migration
+or old-Testnet-build fallback. See the [mobile network contract](G2_MOBILE.md#runtime-signing-network).
+
+Isolated harnesses may select public fixture files with
+`SEAL_E2E_FIXTURE_NETWORK=mainnet|testnet`; this input must not select production
+Dart/native policy or a package identity. A fixture selection is not evidence
+that the app selected its network. Verify Settings activation in each app lane.
+Physical namespace isolation, protected reads, update continuity and optical
+exchange remain separate acceptance gates.
 
 ## Verification boundaries
 

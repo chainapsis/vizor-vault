@@ -16,7 +16,8 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = "com.chainapsis.seal.e2e"
-SIGNER_NETWORK = "testnet"
+verify_runtime_network_entry = runpy.run_path(str(ROOT / "scripts/read-fixture-network.py"))["verify_runtime_network_entry"]
+FIXTURE_NETWORK = "testnet"
 CASE_ORDER = [
     "wrong_account_request",
     "wrong_network_request",
@@ -66,7 +67,7 @@ def source_identity():
         "fixtures/native-vault-producer", "fixtures/native-vault-producer-proofs",
         ".fvmrc", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml",
         "app/pubspec.yaml", "app/pubspec.lock", "scripts/verify-android-app-faults.py",
-        "scripts/build-mobile-native.sh", "scripts/inspect-android-artifact.py",
+        "scripts/read-fixture-network.py", "scripts/build-mobile-native.sh", "scripts/inspect-android-artifact.py",
     ])
     return {
         name: hashlib.sha256((ROOT / name).read_bytes()).hexdigest()
@@ -252,21 +253,17 @@ def main():
         reference = generate_reference_fixtures(Path(temporary) / "fixtures")
         verify_sources(source, head)
         with (output / "build.log").open("w") as log:
-            network_define = base64.b64encode(
-                f"SEAL_SIGNER_NETWORK={SIGNER_NETWORK}".encode()
-            ).decode("ascii")
             subprocess.run(
                 [
                     "./gradlew", "-PsealNativeE2e=true",
-                    f"-Pdart-defines={network_define}",
                     "assembleE2e", "assembleE2eAndroidTest",
                 ],
                 cwd=ROOT / "app/android", stdout=log, stderr=subprocess.STDOUT,
                 check=True, timeout=600,
             )
-        if "Built testnet native session library for aarch64-linux-android." not in \
+        if "Built runtime-network native session library for aarch64-linux-android." not in \
                 (output / "build.log").read_text(errors="replace"):
-            raise RuntimeError("Build log does not prove the exact Testnet native input")
+            raise RuntimeError("Build log does not prove the runtime-network native input")
         verify_sources(source, head)
         apks = [
             ROOT / "app/build/app/outputs/apk/e2e/app-e2e.apk",
@@ -299,6 +296,7 @@ def main():
     run(target + ["shell", "pm", "grant", PACKAGE, "android.permission.CAMERA"])
     raw = run(target + [
         "shell", "am", "instrument", "-r", "-w", "-e", "lane", "app-faults",
+        "-e", "fixtureNetwork", "testnet",
         PACKAGE + ".test/com.chainapsis.seal.RecoveryInstrumentation",
     ], timeout=240)
     (output / "instrumentation.txt").write_text(raw)
@@ -309,6 +307,7 @@ def main():
     )
     if len(matches) != 1:
         raise RuntimeError("Missing or ambiguous Android app-fault evidence")
+    runtime_network_entry = verify_runtime_network_entry(raw, "testnet")
     evidence = verify_evidence(json.loads(matches[0]))
     for item in installed:
         paths = run(target + ["shell", "pm", "path", item["package"]]).splitlines()
@@ -326,7 +325,8 @@ def main():
         "emulator": {"serial": args.serial, "avd": args.avd, "airplaneMode": True},
         "apks": installed,
         "fixtureManifestSha256": fixture_manifest_sha256,
-        "compiledSignerNetwork": SIGNER_NETWORK,
+        "fixtureNetwork": FIXTURE_NETWORK,
+        "runtimeNetworkEntry": runtime_network_entry,
         "evidence": str((output / "evidence.json").relative_to(ROOT)),
         "syntheticCustodyOnly": True,
         "notEstablished": [

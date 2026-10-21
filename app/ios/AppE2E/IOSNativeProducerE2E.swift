@@ -85,7 +85,6 @@ enum IOSNativeProducerE2E {
   static func awaitRuntimeVerification(protectedReads: @escaping () -> Int, nativeCreations: @escaping () -> Int) {
     precondition(Thread.isMainThread && current == nil)
     guard let profile else { preconditionFailure("Missing native-producer profile") }
-    precondition(profile.network == IOSVaultNetwork.selected, "Fixture differs from the compiled native network")
     let context = Context(profile: profile, protectedReads: protectedReads, nativeCreations: nativeCreations)
     current = context
     context.awaitRuntimeVerification()
@@ -96,7 +95,12 @@ enum IOSNativeProducerE2E {
     current.prepare()
   }
 
-  static func recordScanStarted(handle: String) { current?.recordScanStarted(handle: handle) }
+  static func recordScanStarted(handle: String) {
+    guard let profile else { return }
+    precondition(profile.network == IOSVaultNetwork.selected,
+      "Select the fixture network in Settings before scanning")
+    current?.recordScanStarted(handle: handle)
+  }
   static func recordCameraResponse(_ data: Data) { current?.recordCameraResponse(data) }
   static func recordSharedSpendEvent(_ event: [String: Any]) { current?.recordRuntimeEvent(event) }
   static func recordCameraStop(handle: String, wasRunning: Bool, confirmed: Bool) {
@@ -248,7 +252,7 @@ enum IOSNativeProducerE2E {
           : source["account_pairing"] as? [String: Any]
       let sourceCase = profile.isImmediate ? source["case"] as? String : source["fixture"] as? String
       precondition(sourceCase == profile.rawValue
-        && source["network"] as? String == IOSVaultNetwork.selected.label
+        && source["network"] as? String == profile.network.label
         && source["synthetic_only"] as? Bool == true
         && expectedPairing.count == pairingRecord?["bytes"] as? Int
         && frames.count <= 96 * 1024)

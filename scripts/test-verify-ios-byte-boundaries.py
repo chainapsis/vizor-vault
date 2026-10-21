@@ -169,10 +169,10 @@ class IOSByteBoundaryVerifierTests(unittest.TestCase):
             self.assertIn("seal-app-e2e/byte-boundaries/manifest.json", identity)
 
     def test_build_command_ignores_inherited_mainnet(self):
-        with patch.dict(os.environ, {"DART_DEFINES": "U0VBTF9TSUdORVJfTkVUV09SSz1tYWlubmV0"}):
+        with patch.dict(os.environ, {"SEAL_E2E_FIXTURE_NETWORK": "U0VBTF9TSUdORVJfTkVUV09SSz1tYWlubmV0"}):
             command = LANE["build_command"](LANE["OWNED_SIMULATOR"], Path("fresh-build"))
-        self.assertEqual([part for part in command if part.startswith("DART_DEFINES=")],
-                         ["DART_DEFINES=" + LANE["TESTNET_DEFINE"]])
+        self.assertEqual([part for part in command if part.startswith("SEAL_E2E_FIXTURE_NETWORK=")],
+                         ["SEAL_E2E_FIXTURE_NETWORK=" + LANE["TESTNET_FIXTURE_NETWORK"]])
         self.assertEqual(len(LANE["verify_build_command"](command)), 64)
 
     def test_result_requires_the_byte_boundary_selector(self):

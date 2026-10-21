@@ -92,8 +92,8 @@ class IOSPassphraseVerifierTests(unittest.TestCase):
 
     def test_build_command_pins_testnet_as_an_xcode_setting(self):
         command = MODULE["build_command"]("simulator", Path("build"))
-        expected = base64.b64encode(b"SEAL_SIGNER_NETWORK=testnet").decode("ascii")
-        self.assertIn("DART_DEFINES=" + expected, command)
+        expected = "testnet"
+        self.assertIn("SEAL_E2E_FIXTURE_NETWORK=" + expected, command)
         self.assertIn("CODE_SIGNING_ALLOWED=NO", command)
         self.assertIn("SEAL_APP_BUNDLE_IDENTIFIER=com.chainapsis.seal.e2e", command)
 

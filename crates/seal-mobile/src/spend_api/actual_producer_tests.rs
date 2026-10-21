@@ -117,7 +117,7 @@ fn run_flow(profile: NativeProducerProfile) -> CompletedFlow {
 #[test]
 fn actual_native_vault_producer_requests_complete_protected_signing_and_cleanup() {
     let _process_owner = lock_process_owner_for_test();
-    if SIGNER_NETWORK != NetworkId::Testnet {
+    if selected_network() != NetworkId::Testnet {
         reset_process_owner_for_test();
         for profile in NativeProducerProfile::ALL {
             let message = Message::decode(profile.request_bytes()).unwrap();
@@ -161,7 +161,7 @@ fn actual_native_vault_producer_requests_complete_protected_signing_and_cleanup(
 #[test]
 fn actual_native_flow_rejects_binding_payload_and_response_substitution() {
     let _process_owner = lock_process_owner_for_test();
-    if SIGNER_NETWORK != NetworkId::Testnet {
+    if selected_network() != NetworkId::Testnet {
         return;
     }
 
@@ -219,7 +219,8 @@ fn corpus_material() -> seal_core::native_vault::VaultMaterial {
     let mut words = [0_u16; seal_core::native_vault::WORD_COUNT];
     words[23] = 102;
     let draft =
-        seal_core::native_vault::VaultDraft::restore_for_network(&words, SIGNER_NETWORK).unwrap();
+        seal_core::native_vault::VaultDraft::restore_for_network(&words, selected_network())
+            .unwrap();
     let answers = draft
         .confirmation_positions()
         .map(|position| words[position as usize]);
@@ -229,7 +230,7 @@ fn corpus_material() -> seal_core::native_vault::VaultMaterial {
 fn current_corpus_cases() -> impl Iterator<Item = NativeCorpusCase> {
     NativeCorpusCase::ALL
         .into_iter()
-        .filter(|case| case.network() == SIGNER_NETWORK)
+        .filter(|case| case.network() == selected_network())
 }
 
 fn scan_corpus_to_review(
@@ -424,7 +425,7 @@ fn opposite_network_corpus_never_reaches_protected_review() {
     let _process_owner = lock_process_owner_for_test();
     for case in NativeCorpusCase::ALL
         .into_iter()
-        .filter(|case| case.network() != SIGNER_NETWORK)
+        .filter(|case| case.network() != selected_network())
     {
         reset_process_owner_for_test();
         let message = Message::decode(case.request_bytes()).unwrap();

@@ -5,7 +5,7 @@ use crate::android::{fixed_bytes, native_packet, native_token};
 use jni::{
     JNIEnv,
     objects::{JByteArray, JByteBuffer, JObject},
-    sys::{jbyteArray, jint},
+    sys::{jboolean, jbyteArray, jint},
 };
 use seal_core::native_vault::PAYLOAD_BYTES;
 use std::{
@@ -1931,4 +1931,148 @@ fn publish_vault_file(
         Some(libc::ENOSYS | libc::EOPNOTSUPP | libc::EINVAL) => 2,
         _ => 3,
     })
+}
+
+// Runtime network control carries only opaque tokens and public namespace metadata.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_networkState(
+    env: JNIEnv<'_>,
+    _object: JObject<'_>,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        let value = seal_network_state();
+        let mut bytes = [0u8; 12];
+        bytes[..4].copy_from_slice(&value.network.to_be_bytes());
+        bytes[4..].copy_from_slice(&value.epoch.to_be_bytes());
+        native_packet(&env, value.status, &bytes).unwrap_or(ptr::null_mut())
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_networkBindCurrent(
+    env: JNIEnv<'_>,
+    _object: JObject<'_>,
+    generation: JByteArray<'_>,
+) -> jint {
+    catch_unwind(AssertUnwindSafe(|| {
+        match fixed_bytes::<32>(&env, &generation) {
+            Ok(bytes) => {
+                (unsafe { seal_network_bind_current(bytes.as_ptr(), bytes.len()) }) as jint
+            }
+            Err(status) => status as jint,
+        }
+    }))
+    .unwrap_or(SealNativeStatus::Internal as jint)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_networkSwitchBegin(
+    env: JNIEnv<'_>,
+    _object: JObject<'_>,
+    target: jint,
+    generation: JByteArray<'_>,
+    empty: jboolean,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        let result = (|| {
+            let length = env
+                .get_array_length(&generation)
+                .map_err(|_| SealNativeStatus::InvalidInput)?;
+            if empty > 1 || target < 0 || (empty == 1 && length != 0) {
+                return Err(SealNativeStatus::InvalidInput);
+            }
+            let bytes = if empty == 0 {
+                Some(fixed_bytes::<32>(&env, &generation)?)
+            } else {
+                None
+            };
+            Ok(unsafe {
+                seal_network_switch_begin(
+                    target as u32,
+                    bytes.as_ref().map_or(ptr::null(), |value| value.as_ptr()),
+                    bytes.as_ref().map_or(0, |value| value.len()),
+                    u32::from(empty),
+                )
+            })
+        })();
+        let (status, token, requires_read) = match result {
+            Ok(value) => (value.status, value.token, value.requires_read),
+            Err(status) => (status, SealNativeToken { bytes: [0; 32] }, 0),
+        };
+        let mut bytes = [0u8; 36];
+        bytes[..32].copy_from_slice(&token.bytes);
+        bytes[32..].copy_from_slice(&requires_read.to_be_bytes());
+        native_packet(&env, status, &bytes).unwrap_or_else(|_| {
+            if status == SealNativeStatus::Ok {
+                let _ = seal_network_switch_cancel(token);
+            }
+            ptr::null_mut()
+        })
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_networkSwitchPrepare(
+    env: JNIEnv<'_>,
+    _object: JObject<'_>,
+    token: JByteArray<'_>,
+    payload: JByteArray<'_>,
+) -> jint {
+    catch_unwind(AssertUnwindSafe(|| {
+        let token = match native_token(&env, &token) {
+            Ok(value) => value,
+            Err(status) => return status as jint,
+        };
+        match fixed_bytes::<PAYLOAD_BYTES>(&env, &payload) {
+            Ok(bytes) => {
+                (unsafe { seal_network_switch_prepare(token, bytes.as_ptr(), bytes.len()) }) as jint
+            }
+            Err(status) => status as jint,
+        }
+    }))
+    .unwrap_or(SealNativeStatus::Internal as jint)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_networkSwitchCommit(
+    env: JNIEnv<'_>,
+    _object: JObject<'_>,
+    token: JByteArray<'_>,
+) -> jint {
+    catch_unwind(AssertUnwindSafe(|| match native_token(&env, &token) {
+        Ok(value) => seal_network_switch_commit(value) as jint,
+        Err(status) => status as jint,
+    }))
+    .unwrap_or(SealNativeStatus::Internal as jint)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_networkSwitchCancel(
+    env: JNIEnv<'_>,
+    _object: JObject<'_>,
+    token: JByteArray<'_>,
+) -> jint {
+    catch_unwind(AssertUnwindSafe(|| match native_token(&env, &token) {
+        Ok(value) => seal_network_switch_cancel(value) as jint,
+        Err(status) => status as jint,
+    }))
+    .unwrap_or(SealNativeStatus::Internal as jint)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_networkForgetCached(
+    _env: JNIEnv<'_>,
+    _object: JObject<'_>,
+    target: jint,
+) -> jint {
+    catch_unwind(AssertUnwindSafe(|| {
+        if target < 0 {
+            SealNativeStatus::InvalidInput as jint
+        } else {
+            seal_network_forget_cached(target as u32) as jint
+        }
+    }))
+    .unwrap_or(SealNativeStatus::Internal as jint)
 }

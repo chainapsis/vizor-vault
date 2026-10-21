@@ -11,8 +11,8 @@ import java.nio.file.StandardOpenOption.CREATE_NEW
 import java.nio.file.StandardOpenOption.WRITE
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 
-/// The build-selected protocol network (wire values from `seal_signer_network`).
-/// Storage is bound to it; callers never choose it from Flutter or QR data.
+/// The native-selected protocol network (wire values from `seal_signer_network`).
+/// Only explicit Settings activation changes it; QR data never selects it.
 internal enum class VaultNetwork(val wire: Byte, val label: String) {
     MAINNET(1, "mainnet"),
     TESTNET(2, "testnet"),
@@ -24,6 +24,23 @@ internal enum class VaultNetwork(val wire: Byte, val label: String) {
 
         fun selected(): VaultNetwork = fromWire(NativeBridge.signerNetwork())
     }
+}
+
+/// Mainnet's current files stay in place; Testnet has a separate canonical root.
+internal object VaultNamespace {
+    /** Prepare the one fixed intermediate directory before the vault writer.
+     * Inventory stays read-only and never calls this method. */
+    fun prepareContainer(root: Path, network: VaultNetwork) {
+        if (network == VaultNetwork.MAINNET) return
+        val container = root.resolve("testnet")
+        try {
+            if (!java.nio.file.Files.exists(container, NOFOLLOW_LINKS)) java.nio.file.Files.createDirectory(container)
+            if (!java.nio.file.Files.isDirectory(container, NOFOLLOW_LINKS)) throw VaultFailure(VaultFailureCode.STORAGE)
+            FileChannel.open(root, java.nio.file.StandardOpenOption.READ).use { it.force(true) }
+        } catch (_: Exception) { throw VaultFailure(VaultFailureCode.STORAGE) }
+    }
+    fun directory(root: Path, name: String, network: VaultNetwork): Path =
+        (if (network == VaultNetwork.MAINNET) root else root.resolve("testnet")).resolve(name)
 }
 
 /// The current fixed network-bound storage contract; public metadata only.
@@ -48,7 +65,7 @@ internal data class AndroidVaultStorageForm(
 internal interface VaultExpectations {
     /// Foreign current-network custody is `NETWORK_MISMATCH`, never absence.
     fun read(): AndroidVaultProfile?
-    /// Any recognised fixed form, independent of the running build network.
+    /// Any recognised fixed form, independent of the selected namespace network.
     /// Only the phrase path may consume a foreign current form.
     fun readForm(): AndroidVaultStorageForm?
     fun commitNew(profile: AndroidVaultProfile)

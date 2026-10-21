@@ -20,19 +20,19 @@ LANE = runpy.run_path(str(ROOT / "scripts/verify-ios-native-corpus-e2e.py"))
 BASE = LANE["base"]
 SHAPES = runpy.run_path(str(ROOT / "scripts/test-ios-native-corpus.py"))
 SUPPORT = runpy.run_path(str(ROOT / "scripts/test-verify-ios-native-producer-e2e.py"))
-NETWORK = runpy.run_path(str(ROOT / "scripts/read-signer-network.py"))["signer_network"]
+NETWORK = runpy.run_path(str(ROOT / "scripts/read-fixture-network.py"))["fixture_network"]
 
 
 def prepare_shape_app(root, network):
     """Run the real packaging script with bounded, non-cryptographic CLI fakes."""
     defines = next(value.split("=", 1)[1] for value in BASE.build_command(
         root / "build", "generic/platform=iOS Simulator", network=network)
-        if isinstance(value, str) and value.startswith("DART_DEFINES="))
+        if isinstance(value, str) and value.startswith("SEAL_E2E_FIXTURE_NETWORK="))
     environment = {"TARGET_BUILD_DIR": str(root), "UNLOCALIZED_RESOURCES_FOLDER_PATH": "Runner.app",
                    "DERIVED_FILE_DIR": str(root / "generated"), "SEAL_APP_TEST_CONDITIONS": "SEAL_APP_E2E",
                    "CONFIGURATION": "Debug", "PLATFORM_NAME": "iphonesimulator",
                    "PRODUCT_BUNDLE_IDENTIFIER": BASE.PACKAGE, "SEAL_NATIVE_PRODUCER_CORPUS": "native-roundtrip",
-                   "DART_DEFINES": defines}
+                   "SEAL_E2E_FIXTURE_NETWORK": defines}
     generated_cases = []
     def fake_command(arguments, **_):
         arguments = [str(item) for item in arguments]
@@ -43,9 +43,9 @@ def prepare_shape_app(root, network):
                 (generated / name).write_text("shape only")
         elif "--show-sdk-path" in arguments:
             return subprocess.CompletedProcess(arguments, 0, stdout="/shape-only-sdk\n")
-        elif "read-signer-network.py" == Path(arguments[1]).name:
+        elif "read-fixture-network.py" == Path(arguments[1]).name:
             return subprocess.CompletedProcess(arguments, 0, stdout=NETWORK(
-                os.environ["DART_DEFINES"], require_explicit=True) + "\n")
+                os.environ["SEAL_E2E_FIXTURE_NETWORK"], require_explicit=True) + "\n")
         elif "native-corpus-request-qr-fixture" in arguments:
             case = next(case for case in corpus.select_cases(network) if case.identifier == arguments[-2])
             destination = Path(arguments[-1])
@@ -153,12 +153,12 @@ class NativeCorpusAppLaneTests(unittest.TestCase):
         for network in ("mainnet", "testnet"):
             command = BASE.build_command(Path("build"), "destination", network=network)
             defines = next(item.split("=", 1)[1] for item in command
-                           if isinstance(item, str) and item.startswith("DART_DEFINES="))
+                           if isinstance(item, str) and item.startswith("SEAL_E2E_FIXTURE_NETWORK="))
             self.assertEqual(NETWORK(defines, require_explicit=True), network)
             self.assertIn("SEAL_NATIVE_PRODUCER_CORPUS=native-roundtrip", command)
         default = BASE.build_command(Path("build"), "destination")
         default_define = next(item.split("=", 1)[1] for item in default
-                              if isinstance(item, str) and item.startswith("DART_DEFINES="))
+                              if isinstance(item, str) and item.startswith("SEAL_E2E_FIXTURE_NETWORK="))
         self.assertEqual(NETWORK(default_define, require_explicit=True), "testnet")
         with self.assertRaises(RuntimeError):
             BASE.build_command(Path("build"), "destination", network="regtest")

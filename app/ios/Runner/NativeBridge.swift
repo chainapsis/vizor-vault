@@ -99,7 +99,7 @@ final class NativeBridge {
   private var accountRevealId: String?
   private var accountDisplayId: String?
   private var responseDisplayId: String?
-  private let presentationStore = IOSVaultPresentationStore.forApp()
+  private var presentationStore: IOSVaultPresentationStore { IOSVaultPresentationStore.forApp() }
   private var presentationIdentity: IOSVaultPresentationIdentity?
   private var qrPresentation: IOSQrPresentationController<IOSSceneQrPresentationEffects>?
   private var accountStorageOwner: IOSVaultStorageGate.Owner?
@@ -1615,11 +1615,34 @@ final class NativeBridge {
       }
       let ended = qrPresentation?.end(id: id) == true
       result(["version": 1, "id": id, "status": ended ? "ended" : "absent"])
-    case "signerNetwork":
+    case "networkState":
       guard call.arguments == nil else {
         result(Self.flutterError(code: "invalid_argument", message: "Network inspection takes no arguments.")); return
       }
-      result(Int(seal_signer_network()))
+      result(networkStateResponse())
+    case "networkSwitch":
+      guard let args = call.arguments as? [String: Any], args.count == 2,
+            args["version"] as? Int == 1, let value = args["target"] as? UInt32,
+            let target = IOSVaultNetwork(rawValue: value), target != .selected else {
+        result(Self.flutterError(code: "invalid_argument", message: "Invalid network selection.")); return
+      }
+      guard lifecycleGate.ticketIfActive() != nil else {
+        result(Self.flutterError(code: "vault_inactive", message: "Return to this app to switch networks.")); return
+      }
+      guard !custodyUnavailable, !cameraAdmissions.hasOwner, !genericWork.hasOwner,
+            self.responseDisplayId == nil else {
+        result(Self.flutterError(code: "vault_busy", message: "Finish the current step before switching networks.")); return
+      }
+      let diagnostics = IOSPhraseDiagnosticTrace()
+      vault.switchNetwork(target, diagnostics: diagnostics) { outcome in
+        switch outcome {
+        case .success:
+          self.presentationIdentity = nil
+          result(self.networkStateResponse())
+        case .failure(let failure):
+          result(Self.flutterError(code: failure.channelCode, message: "The other wallet could not be opened.", diagnostic: diagnostics.wire))
+        }
+      }
     case "vaultInspect":
       let diagnostics = IOSPhraseDiagnosticTrace()
       diagnostics.mark("inventory")
@@ -1816,6 +1839,11 @@ final class NativeBridge {
         result(["version": 1, "id": id, "display": FlutterStandardTypedData(bytes: display)])
       }
     } }
+  }
+
+  private func networkStateResponse() -> [String: Any] {
+    let value = seal_network_state()
+    return ["version": 1, "network": Int(value.network), "epoch": value.epoch]
   }
 
   private func currentPresentationIdentity() throws -> IOSVaultPresentationIdentity {

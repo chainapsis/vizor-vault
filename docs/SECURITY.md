@@ -141,6 +141,29 @@ Android inspects the existing fixed blob through a no-follow, nonblocking descri
 
 Passive inventory reads metadata only and never establishes seed integrity or signing authority. Android checks the exact stored key policy and bounded ciphertext/expectation metadata; iOS uses a noninteractive attributes query and validates its device-passcode policy marker, fixed identity, public access-control type and accessibility. Public APIs do not attest the internal ACL flags. The marker records the creation contract, not hardware or ACL attestation. An interaction-required result is not authority to show Home. The process viewing owner must also be Ready for the same custody generation. A supported stored vault with no cold attempt returns the fixed `vault_authentication_required` error. Initial Dart loading may dispatch `vaultInspect` once. Cancellation, denial or expiry requires an explicit Unlock vault retry; resume and host recreation do not schedule another automatic protected read. A stale context after a custody fault is not a fresh-cold fallback. Missing or mismatched current metadata fails closed. Earlier protected-item versions have no bootstrap, inspection, warning, migration or removal route.
 
+## Runtime network isolation
+
+One app starts Mainnet on every cold process. Explicit Settings activation can
+open its separate Testnet namespace. Mainnet key identities and file paths stay
+unchanged; Testnet owns distinct key identities and `testnet/` storage roots.
+Presence checks, pending creation, reconciliation, removal and non-secret local
+presentation metadata inspect only that namespace. No older build is queried,
+adopted or migrated.
+
+Native activation stages the target while the source remains selected. It
+binds a native-read vault generation, protects any required entry read, erases
+seed copies after deriving viewing data and rechecks target state before commit.
+Only exact drained owners may publish the new network, epoch and viewing context.
+A failed target never invalidates a healthy source. Retained response deadlines
+are not extended; an owner that cannot safely lend custody returns busy.
+
+Two bounded base viewing-only cache slots may remain in native process memory,
+never Dart or disk. Same-process return reuses only a matching namespace and
+generation. Removal, replacement or custody invalidation drops the affected
+slot. Hidden passphrase credentials are not cached across network activation and
+still end on actual background or lock. Signing and phrase authentication are
+unchanged. Simulator tests do not establish physical namespace or update safety.
+
 ## Process viewing identity and fresh signing
 
 Cold entry uses one actual protected read, not an attributes-only authentication or a preliminary login. Native `begin -> prepare -> erase/release -> commit` installs a viewing-only identity after native-owned seeds, entropy buffers, protected plaintext and temporary private derivation keys have been cleared and any borrowed OS-managed CFData released. This does not promise that the OS zeroizes its internal CFData copies. Creation and restoration use their already-owned final material through the same sequence and do not prompt again. The native process owner holds no storage root and exposes no generic getter, serializer or QR export to Dart.

@@ -1,3 +1,5 @@
+import 'signer_network.dart';
+
 import 'package:flutter/services.dart';
 
 import 'account_display_name.dart';
@@ -18,10 +20,15 @@ enum PresentationNetwork {
 /// Native storage is authoritative. This adapter intentionally keeps no cache
 /// and sends no vault identity or generation supplied by Flutter.
 final class PlatformAccountDisplayNameStore implements AccountDisplayNameStore {
-  PlatformAccountDisplayNameStore({required this.expectedNetwork});
+  PlatformAccountDisplayNameStore({this.expectedNetwork});
 
   static const _channel = MethodChannel('com.chainapsis.seal/native');
-  final PresentationNetwork expectedNetwork;
+  final PresentationNetwork? expectedNetwork;
+  PresentationNetwork get _currentNetwork =>
+      expectedNetwork ??
+      (kSignerNetwork == 'mainnet'
+          ? PresentationNetwork.mainnet
+          : PresentationNetwork.testnet);
 
   @override
   Future<AccountDisplayName?> load() async {
@@ -94,7 +101,7 @@ final class PlatformAccountDisplayNameStore implements AccountDisplayNameStore {
     if (network == null) {
       throw const NativeFailure('invalid_presentation_response');
     }
-    if (network != expectedNetwork) {
+    if (network != _currentNetwork) {
       throw const NativeFailure('vault_network_mismatch');
     }
     final name = value['accountName'];

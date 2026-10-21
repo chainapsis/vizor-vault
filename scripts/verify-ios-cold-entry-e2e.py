@@ -15,7 +15,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = "com.chainapsis.seal.e2e"
-TESTNET_DEFINE = base64.b64encode(b"SEAL_SIGNER_NETWORK=testnet").decode("ascii")
+TESTNET_FIXTURE_NETWORK = "testnet"
 REQUIRED_TEST = "AppFlowUITests/testColdLaunchViewingLifetime()"
 TEST_SELECTOR = "RunnerAppUITests/" + REQUIRED_TEST.removesuffix("()")
 
@@ -56,7 +56,7 @@ def source_identity():
         ROOT / "scripts/prepare-ios-app-e2e.py",
         ROOT / "scripts/verify-ios-cold-entry-e2e.py",
         ROOT / "scripts/test-verify-ios-cold-entry-e2e.py",
-        ROOT / "scripts/read-signer-network.py",
+        ROOT / "scripts/read-fixture-network.py",
     ]
     return {
         str(path.relative_to(ROOT)): hashlib.sha256(path.read_bytes()).hexdigest()
@@ -71,20 +71,20 @@ def build_command(simulator, build):
         "-destination", f"platform=iOS Simulator,id={simulator}",
         "-derivedDataPath", str(build), "CODE_SIGNING_ALLOWED=NO",
         "SEAL_APP_TEST_CONDITIONS=SEAL_APP_E2E", "SEAL_APP_BUNDLE_IDENTIFIER=" + PACKAGE,
-        f"DART_DEFINES={TESTNET_DEFINE}", "-parallel-testing-enabled", "NO",
+        f"SEAL_E2E_FIXTURE_NETWORK={TESTNET_FIXTURE_NETWORK}", "-parallel-testing-enabled", "NO",
     ]
 
 
 def verify_build_command(command):
     definitions = [
-        str(part).removeprefix("DART_DEFINES=")
-        for part in command if str(part).startswith("DART_DEFINES=")
+        str(part).removeprefix("SEAL_E2E_FIXTURE_NETWORK=")
+        for part in command if str(part).startswith("SEAL_E2E_FIXTURE_NETWORK=")
     ]
-    if definitions != [TESTNET_DEFINE]:
-        raise RuntimeError("Cold-entry lane requires one exact Testnet Flutter build input")
-    parser = runpy.run_path(str(ROOT / "scripts/read-signer-network.py"))["signer_network"]
+    if definitions != [TESTNET_FIXTURE_NETWORK]:
+        raise RuntimeError("Cold-entry lane requires one exact Testnet public-fixture input")
+    parser = runpy.run_path(str(ROOT / "scripts/read-fixture-network.py"))["fixture_network"]
     if parser(definitions[0], require_explicit=True) != "testnet":
-        raise RuntimeError("Cold-entry lane did not select explicit Testnet native features")
+        raise RuntimeError("Cold-entry lane did not select Testnet fixture data")
     return hashlib.sha256(definitions[0].encode()).hexdigest()
 
 
@@ -231,7 +231,7 @@ def main():
         "app/ios/AppE2E/IOSAppE2E.swift", "app/ios/Runner/VaultStore.swift",
         "app/ios/RunnerTests/VaultTests.swift", "app/ios/RunnerAppUITests/AppFlowUITests.swift",
         "scripts/verify-ios-cold-entry-e2e.py", "scripts/test-verify-ios-cold-entry-e2e.py",
-        "scripts/read-signer-network.py",
+        "scripts/read-fixture-network.py",
     ]
     for relative in packet_files:
         destination = source_packet / relative

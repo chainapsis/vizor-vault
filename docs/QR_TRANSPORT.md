@@ -28,7 +28,7 @@ The existing process-wide Rust owner and C ABI/JNI are reused; there is no secon
 {"op":"scanframe","handle":"<64 lowercase hex characters>","fragment":"ur:bytes/..."}
 ```
 
-`scanbegin` verifies an AccountExport and local account context for the build-selected network, captures the monotonic start time, and returns `ok`, a random opaque `handle`, and `status:"scanning"`. The app supplies its frozen local account; an incoming QR cannot replace it. The native API is a review prototype and is not proof that a user controls that account's spending key.
+`scanbegin` verifies an AccountExport and local account context for the native-selected network, captures the monotonic start time, and returns `ok`, a random opaque `handle`, and `status:"scanning"`. The app supplies its frozen local account; an incoming QR cannot replace it. The native API is a review prototype and is not proof that a user controls that account's spending key.
 
 `scanframe` returns native `status:"incomplete"` or `"duplicate"`, `uniqueFragments`, and `expectedFragments` with the same handle. These counts describe transport progress, not a guaranteed completion percentage. Completion accepts only a canonical SigningRequest, validates its account/network/policy/PCZT, and returns the existing review and three bindings. It retains **the same handle and original deadline**. No request or PCZT is returned to Dart.
 
@@ -72,7 +72,7 @@ The isolated iOS app lane exercises the same Flutter review/discard/replacement 
 
 ## Plain receive-address scan
 
-Receive checking uses the same native preview type with a purpose bound by the native registry, separate from UR signing-request accumulation. It accepts one plain canonical single-Orchard Unified Address for the build-selected network, currently bounded to 1–128 ASCII bytes, with no URI, UR envelope, case conversion or whitespace repair. This is the fixed account-zero profile, not a general Unified Address size limit. Invalid addresses do not retrieve a key.
+Receive checking uses the same native preview type with a purpose bound by the native registry, separate from UR signing-request accumulation. It accepts one plain canonical single-Orchard Unified Address for the native-selected network, currently bounded to 1–128 ASCII bytes, with no URI, UR envelope, case conversion or whitespace repair. This is the fixed account-zero profile, not a general Unified Address size limit. Invalid addresses do not retrieve a key.
 
 The owner freezes the candidate natively, releases the source frame and waits for acknowledged capture shutdown before accepting the version/id-only viewing-context verification call. Android observes `CLOSED` after an actual `OPEN` observation; iOS completes its stop callback after serial `stopRunning`. Only a bounded handle/status event crosses the camera channel. The full canonical address appears in Dart only as the deliberately verified result. Internal/change and not-owned results remain distinct from an external receive address, and ownership does not authenticate the peer.
 
@@ -253,9 +253,9 @@ No telemetry or ML Kit package is included. Google's [ML Kit data disclosure](ht
 
 ## Account QR display
 
-Protected **Show account** uses the native reveal channel described in [G2_MOBILE.md](G2_MOBILE.md#protected-account-reveal). Rust's non-authorizing JSON operation `{"op":"displayaccount","account":"<canonical AccountExport CBOR hex>"}` verifies the build-selected account-0 export, supported capability bits, key and derived account commitment before encoding primary `ur:bytes` frames. This operation creates presentation only; it cannot export a seed, approve a transaction or advance the signing owner. The protected export itself is a separate direct-native operation.
+Protected **Show account** uses the native reveal channel described in [G2_MOBILE.md](G2_MOBILE.md#protected-account-reveal). Rust's non-authorizing JSON operation `{"op":"displayaccount","account":"<canonical AccountExport CBOR hex>"}` verifies the native-selected account-0 export, supported capability bits, key and derived account commitment before encoding primary `ur:bytes` frames. This operation creates presentation only; it cannot export a seed, approve a transaction or advance the signing owner. The protected export itself is a separate direct-native operation.
 
-The exact presentation object has eight keys: `ok:true`, `kind:"account"`, `protocolVersion:1`, the build-selected `network`, `accountIndex:0`, lowercase 64-character `accountCommitment` and `seedFingerprint`, and `frames`. Each frame has exactly `size` and a row-major binary `modules` string. Flutter receives private viewing data as matrices rather than plaintext keys/fragments, but matrices are recoverable account data and have the same privacy requirements. No matrices or identifiers enter production diagnostics.
+The exact presentation object has eight keys: `ok:true`, `kind:"account"`, `protocolVersion:1`, the native-selected `network`, `accountIndex:0`, lowercase 64-character `accountCommitment` and `seedFingerprint`, and `frames`. Each frame has exactly `size` and a row-major binary `modules` string. Flutter receives private viewing data as matrices rather than plaintext keys/fragments, but matrices are recoverable account data and have the same privacy requirements. No matrices or identifiers enter production diagnostics.
 
 | Account display limit | Software cap |
 | --- | ---: |

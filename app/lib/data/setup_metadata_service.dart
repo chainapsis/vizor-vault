@@ -1,3 +1,5 @@
+import 'signer_network.dart';
+
 import 'package:flutter/services.dart';
 
 import 'native_service.dart';
@@ -17,10 +19,15 @@ abstract interface class SetupMetadataService {
 }
 
 final class PlatformSetupMetadataService implements SetupMetadataService {
-  PlatformSetupMetadataService({required this.expectedNetwork});
+  PlatformSetupMetadataService({this.expectedNetwork});
 
   static const _channel = MethodChannel('com.chainapsis.seal/native');
-  final PresentationNetwork expectedNetwork;
+  final PresentationNetwork? expectedNetwork;
+  PresentationNetwork get _currentNetwork =>
+      expectedNetwork ??
+      (kSignerNetwork == 'mainnet'
+          ? PresentationNetwork.mainnet
+          : PresentationNetwork.testnet);
 
   @override
   Future<VaultSetupMetadata?> load() async {
@@ -44,7 +51,7 @@ final class PlatformSetupMetadataService implements SetupMetadataService {
         1 => PresentationNetwork.testnet,
         _ => null,
       };
-      if (network != expectedNetwork) {
+      if (network != _currentNetwork) {
         throw const NativeFailure('vault_network_mismatch');
       }
       final origin = value['origin'];

@@ -281,6 +281,7 @@ pub(super) fn phase_snapshot(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn seal_spend_phase(token: SealNativeToken) -> SealSpendPhaseResult {
+    let _network_entry = crate::network_api::entry();
     catch_unwind(AssertUnwindSafe(|| {
         native_api::with_owner(|owner| {
             let now = Instant::now();
@@ -601,7 +602,7 @@ fn is_lower_hex(value: &str, exact_bytes: Option<usize>) -> bool {
 fn strict_review_json(bytes: &[u8]) -> Result<StrictReviewJson, ()> {
     let value: StrictReviewJson = serde_json::from_slice(bytes).map_err(|_| ())?;
     let network_matches = matches!(
-        (SIGNER_NETWORK, value.network),
+        (selected_network(), value.network),
         (NetworkId::Mainnet, JsonNetwork::Mainnet) | (NetworkId::Testnet, JsonNetwork::Testnet)
     );
     let action_total = value.action_counts.iter().try_fold(0u32, |total, item| {
@@ -1904,6 +1905,7 @@ fn abort_authorizing_lease(owner: &mut SessionOwner, lease: SealNativeToken) -> 
 
 #[unsafe(no_mangle)]
 pub extern "C" fn seal_spend_scan_begin() -> SealSpendScanResult {
+    let _network_entry = crate::network_api::entry();
     let result = catch_unwind(AssertUnwindSafe(|| {
         native_api::with_owner(|owner| {
             owner.clear_expired(Instant::now());
@@ -2011,6 +2013,7 @@ pub unsafe extern "C" fn seal_spend_scan_frame(
     fragment: *const u8,
     len: usize,
 ) -> SealSpendScanResult {
+    let _network_entry = crate::network_api::entry();
     let result = catch_unwind(AssertUnwindSafe(|| {
         native_api::with_owner(|owner| {
             let now = Instant::now();
@@ -2057,7 +2060,7 @@ pub unsafe extern "C" fn seal_spend_scan_frame(
                 }
                 Ok(ReceiveStatus::Complete(Message::SigningRequest(request))) => {
                     let request =
-                        preflight_spend_v2(SpendPolicyV2::provisional(SIGNER_NETWORK), request)
+                        preflight_spend_v2(SpendPolicyV2::provisional(selected_network()), request)
                             .map_err(scan_preflight_failure)?;
                     owner.state = SessionState::SpendAwaitingCameraStop(SpendPreflightSession {
                         handle: handle.bytes,
@@ -2068,7 +2071,7 @@ pub unsafe extern "C" fn seal_spend_scan_frame(
                 }
                 Ok(ReceiveStatus::Complete(Message::LinkedTexRequest(request))) => {
                     let request = seal_core::linked_tex::preflight_linked_tex_request(
-                        Policy::nu6_3(SIGNER_NETWORK),
+                        Policy::nu6_3(selected_network()),
                         *request,
                     )
                     .map_err(|error| linked_tex_preflight_failure(&error))?;
@@ -2082,7 +2085,7 @@ pub unsafe extern "C" fn seal_spend_scan_frame(
                 Ok(ReceiveStatus::Complete(Message::TransparentOperationRequest(request))) => {
                     let request =
                         seal_core::transparent_operation::preflight_transparent_operation(
-                            SpendPolicyV2::provisional(SIGNER_NETWORK),
+                            SpendPolicyV2::provisional(selected_network()),
                             *request,
                         )
                         .map_err(|error| {
@@ -2115,6 +2118,7 @@ pub unsafe extern "C" fn seal_spend_scan_frame(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn seal_spend_camera_stopped(handle: SealNativeToken) -> SealNativeStatus {
+    let _network_entry = crate::network_api::entry();
     catch_unwind(AssertUnwindSafe(|| {
         native_api::with_owner(|owner| {
             let now = Instant::now();
@@ -2244,6 +2248,7 @@ fn validate_review(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn seal_vault_spend_review(handle: SealNativeToken) -> SealSpendReviewResult {
+    let _network_entry = crate::network_api::entry();
     let result = catch_unwind(AssertUnwindSafe(|| validate_review(handle))).unwrap_or_else(|_| {
         let _ = native_api::with_owner(|owner| clear_exact_claim(owner, handle.bytes));
         Err(SealNativeStatus::Internal)
@@ -2260,6 +2265,7 @@ pub extern "C" fn seal_vault_spend_review(handle: SealNativeToken) -> SealSpendR
 
 #[unsafe(no_mangle)]
 pub extern "C" fn seal_spend_begin(binding: SealSpendBinding) -> SealNativeLeaseResult {
+    let _network_entry = crate::network_api::entry();
     let result = catch_unwind(AssertUnwindSafe(|| {
         let generation = native_api::with_owner(|owner| match &owner.state {
             SessionState::SpendReviewing(value) if value.handle == binding.handle.bytes => {
@@ -2461,6 +2467,7 @@ pub unsafe extern "C" fn seal_vault_spend_finish(
     payload: *const u8,
     len: usize,
 ) -> SealNativeFinishResult {
+    let _network_entry = crate::network_api::entry();
     let result = catch_unwind(AssertUnwindSafe(|| {
         if payload.is_null() || len != seal_core::native_vault::PAYLOAD_BYTES {
             return Err(SealNativeStatus::InvalidInput);
@@ -2488,6 +2495,7 @@ pub unsafe extern "C" fn seal_vault_spend_finish(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn seal_spend_status(lease: SealNativeToken) -> SealNativeStatus {
+    let _network_entry = crate::network_api::entry();
     catch_unwind(AssertUnwindSafe(|| {
         native_api::with_owner(|owner| {
             let now = Instant::now();
@@ -2517,6 +2525,7 @@ pub extern "C" fn seal_spend_status(lease: SealNativeToken) -> SealNativeStatus 
 
 #[unsafe(no_mangle)]
 pub extern "C" fn seal_spend_abort(lease: SealNativeToken) -> SealNativeStatus {
+    let _network_entry = crate::network_api::entry();
     catch_unwind(AssertUnwindSafe(|| {
         native_api::with_owner(|owner| {
             let matches = match &owner.state {
@@ -2550,6 +2559,7 @@ pub unsafe extern "C" fn seal_spend_render_response(
     input: *const u8,
     len: usize,
 ) -> SealNativeDisplayResult {
+    let _network_entry = crate::network_api::entry();
     let result = catch_unwind(AssertUnwindSafe(|| {
         if input.is_null() || len == 0 || len > MAX_SPEND_RESPONSE_DISPLAY_INPUT {
             return Err(SealNativeStatus::InvalidInput);
@@ -2659,7 +2669,7 @@ mod tests {
     fn vault_material() -> seal_core::native_vault::VaultMaterial {
         let mut words = [0; WORD_COUNT];
         words[23] = 102;
-        let draft = VaultDraft::restore_for_network(&words, SIGNER_NETWORK).unwrap();
+        let draft = VaultDraft::restore_for_network(&words, selected_network()).unwrap();
         let answers = Zeroizing::new(
             draft
                 .confirmation_positions()
@@ -2669,7 +2679,7 @@ mod tests {
     }
 
     fn other_vault_payload() -> Zeroizing<Vec<u8>> {
-        let draft = VaultDraft::generate_for_network(SIGNER_NETWORK).unwrap();
+        let draft = VaultDraft::generate_for_network(selected_network()).unwrap();
         let words = draft.word_indices().unwrap();
         let answers = Zeroizing::new(
             draft
@@ -2687,7 +2697,7 @@ mod tests {
     }
 
     fn request() -> seal_protocol::SigningRequest {
-        let bytes = match SIGNER_NETWORK {
+        let bytes = match selected_network() {
             NetworkId::Testnet => {
                 include_bytes!("../../../fixtures/native-vault/request.cbor").as_slice()
             }
@@ -2832,12 +2842,12 @@ mod tests {
             &seed,
             0,
             true,
-            SIGNER_NETWORK,
+            selected_network(),
         )
         .unwrap();
         let request = SigningRequest::new(
             RequestId::new([0x64; 32]),
-            SIGNER_NETWORK,
+            selected_network(),
             account.account_commitment,
             fixture.signer_pczt.clone(),
         )
@@ -3179,7 +3189,7 @@ mod tests {
         let material = vault_material();
         let payload = material.protected_payload().unwrap();
         let preflight =
-            preflight_spend_v2(SpendPolicyV2::provisional(SIGNER_NETWORK), request()).unwrap();
+            preflight_spend_v2(SpendPolicyV2::provisional(selected_network()), request()).unwrap();
         let context = vault_api::selected_material(payload.as_slice())
             .unwrap()
             .into_review_context()
@@ -3189,7 +3199,7 @@ mod tests {
         let binding = binding(handle, &validated);
         let review_json = encode_review_json(validated.review(), &binding.review_hash).unwrap();
         let review: Value = serde_json::from_slice(&review_json).unwrap();
-        if SIGNER_NETWORK == NetworkId::Testnet {
+        if selected_network() == NetworkId::Testnet {
             let golden: Value =
                 serde_json::from_slice(include_bytes!("../test-fixtures/spend-v2-review.json"))
                     .unwrap();
@@ -3270,8 +3280,11 @@ mod tests {
                         handle,
                         opened_at: now,
                         request: SpendPreflightRequest::Legacy(
-                            preflight_spend_v2(SpendPolicyV2::provisional(SIGNER_NETWORK), request)
-                                .unwrap(),
+                            preflight_spend_v2(
+                                SpendPolicyV2::provisional(selected_network()),
+                                request,
+                            )
+                            .unwrap(),
                         ),
                     });
                 }
@@ -3518,10 +3531,11 @@ mod tests {
             .unwrap()
             .into_review_context()
             .unwrap();
-        let validated = preflight_spend_v2(SpendPolicyV2::provisional(SIGNER_NETWORK), request())
-            .unwrap()
-            .validate(&context)
-            .unwrap();
+        let validated =
+            preflight_spend_v2(SpendPolicyV2::provisional(selected_network()), request())
+                .unwrap()
+                .validate(&context)
+                .unwrap();
         let first_binding = binding([0x38; 32], &validated);
         let operation = NativeSpendOperation::begin(validated, observed(first_binding)).unwrap();
         assert!(
@@ -3535,14 +3549,15 @@ mod tests {
             .unwrap()
             .into_review_context()
             .unwrap();
-        let validated = preflight_spend_v2(SpendPolicyV2::provisional(SIGNER_NETWORK), request())
-            .unwrap()
-            .validate(&context)
-            .unwrap();
+        let validated =
+            preflight_spend_v2(SpendPolicyV2::provisional(selected_network()), request())
+                .unwrap()
+                .validate(&context)
+                .unwrap();
         let binding = binding([0x39; 32], &validated);
         let operation = NativeSpendOperation::begin(validated, observed(binding)).unwrap();
         let lease = *operation.lease_bytes();
-        let other = VaultDraft::generate_for_network(SIGNER_NETWORK).unwrap();
+        let other = VaultDraft::generate_for_network(selected_network()).unwrap();
         let other_words = other.word_indices().unwrap();
         let other_answers = Zeroizing::new(
             other
@@ -3552,7 +3567,7 @@ mod tests {
         let other = other.confirm(other_answers.as_slice()).unwrap();
         assert!(other.finish_spend(operation, &lease).is_err());
 
-        let foreign_network = match SIGNER_NETWORK {
+        let foreign_network = match selected_network() {
             NetworkId::Testnet => NetworkId::Mainnet,
             NetworkId::Mainnet => NetworkId::Testnet,
         };
@@ -3565,7 +3580,7 @@ mod tests {
                 .map(|position| words[position as usize]),
         );
         let foreign = draft.confirm(answers.as_slice()).unwrap();
-        let expected = match SIGNER_NETWORK {
+        let expected = match selected_network() {
             NetworkId::Testnet => SealNativeStatus::NetworkMismatch,
             NetworkId::Mainnet => SealNativeStatus::NetworkMismatch,
         };
@@ -3595,7 +3610,7 @@ mod tests {
     #[test]
     fn adapter_reviews_the_delivered_single_transaction_shapes() {
         let _global = crate::global_c_abi_test_guard();
-        if SIGNER_NETWORK == NetworkId::Mainnet {
+        if selected_network() == NetworkId::Mainnet {
             // The frozen producer-contract corpus is explicitly testnet; the
             // native-vault tests above exercise the separately built mainnet path.
             return;
@@ -3642,7 +3657,7 @@ mod tests {
         let material = vault_material();
         let context = material.into_review_context().unwrap();
         let request = request();
-        let validated = preflight_spend_v2(SpendPolicyV2::provisional(SIGNER_NETWORK), request)
+        let validated = preflight_spend_v2(SpendPolicyV2::provisional(selected_network()), request)
             .unwrap()
             .validate(&context)
             .unwrap();
@@ -4011,7 +4026,7 @@ mod tests {
     #[test]
     fn sapling_outputs_are_rejected_during_keyless_preflight() {
         let _global = crate::global_c_abi_test_guard();
-        if SIGNER_NETWORK == NetworkId::Mainnet {
+        if selected_network() == NetworkId::Mainnet {
             return;
         }
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -4045,7 +4060,7 @@ mod tests {
     #[test]
     fn genuine_sapling_spend_is_rejected_at_the_mobile_scan_boundary() {
         let _global = crate::global_c_abi_test_guard();
-        if SIGNER_NETWORK == NetworkId::Mainnet {
+        if selected_network() == NetworkId::Mainnet {
             return;
         }
         native_api::with_owner(|owner| owner.state = SessionState::Idle).unwrap();

@@ -9,11 +9,6 @@ license.workspace = true
 [lib]
 crate-type = ["cdylib", "staticlib", "rlib"]
 
-[features]
-default = ["testnet"]
-testnet = []
-mainnet = []
-
 [dependencies]
 getrandom = "0.3"
 hex = "0.4"

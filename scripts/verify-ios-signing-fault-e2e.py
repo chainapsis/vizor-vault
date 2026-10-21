@@ -18,7 +18,7 @@ import re
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = "com.chainapsis.seal.e2e"
-TESTNET_DEFINE = base64.b64encode(b"SEAL_SIGNER_NETWORK=testnet").decode()
+TESTNET_FIXTURE_NETWORK = "testnet"
 FROZEN_MANIFEST_SHA256 = "b5aeb9c19dea810ce6625380d51f04fb9d6af62ff97608464473c8220eb80629"
 VALID_FRAMES_SHA256 = "0a5d8c85701879714ac77c122c5fff048827a8e896c50d8f800e853dbf4f0be8"
 VALID_PAYLOAD_SHA256 = "644f880578e405c6299207236939a4987a2c8642ab8ebe3869ce1572dcef20c3"
@@ -530,7 +530,7 @@ def build_command(simulator, build, fixture_root):
             "-configuration", "Debug", "-sdk", "iphonesimulator",
             "-destination", f"platform=iOS Simulator,id={simulator}", "-derivedDataPath", str(build),
             "CODE_SIGNING_ALLOWED=NO", "SEAL_APP_TEST_CONDITIONS=SEAL_APP_E2E",
-            f"SEAL_APP_BUNDLE_IDENTIFIER={PACKAGE}", f"DART_DEFINES={TESTNET_DEFINE}",
+            f"SEAL_APP_BUNDLE_IDENTIFIER={PACKAGE}", f"SEAL_E2E_FIXTURE_NETWORK={TESTNET_FIXTURE_NETWORK}",
             f"SEAL_IOS_INTAKE_FAULT_FIXTURE_ROOT={fixture_root}", "-parallel-testing-enabled", "NO"]
 
 

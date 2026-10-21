@@ -57,7 +57,7 @@ class AddressScreen extends StatelessWidget {
                     children: [
                       if (result != null) ...[
                         HazeScopeLine(
-                          labels: const ['Account 0', kSignerNetworkLabel],
+                          labels: ['Account 0', kSignerNetworkLabel],
                           cautionLabels: kSignerNetwork == 'testnet'
                               ? {kSignerNetworkLabel}
                               : const {},

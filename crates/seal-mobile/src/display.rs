@@ -1,9 +1,9 @@
 //! Bounded QR presentation, with no spending authorization or key access.
 
 use crate::{
-    SIGNER_NETWORK, SigningProfile, StableError, decode_hex,
+    SigningProfile, StableError, decode_hex,
     native_api::{NativeDisplayBinding, ResponseAuthority},
-    serialize_json,
+    selected_network, serialize_json,
 };
 use qrcode::{Color, EcLevel, QrCode};
 use seal_core::{
@@ -192,7 +192,7 @@ fn account_message_display(
     account: &seal_protocol::AccountExport,
     bytes: &[u8],
 ) -> Result<Vec<u8>, StableError> {
-    if account.network != SIGNER_NETWORK {
+    if account.network != selected_network() {
         return Err(StableError::WrongNetwork);
     }
     if account.account_index != 0
@@ -208,7 +208,7 @@ fn account_message_display(
         ok: true,
         kind: "account",
         protocol_version: PROTOCOL_VERSION,
-        network: match SIGNER_NETWORK {
+        network: match selected_network() {
             NetworkId::Mainnet => "mainnet",
             NetworkId::Testnet => "testnet",
         },
@@ -223,7 +223,7 @@ pub(crate) fn tex_account_extension_display(bytes: &[u8]) -> Result<Vec<u8>, Sta
     let Message::TexAccountExtension(extension) = &message else {
         return Err(StableError::InvalidAccount);
     };
-    if extension.network != SIGNER_NETWORK
+    if extension.network != selected_network()
         || extension.account_index != 0
         || extension.capabilities.0 != seal_protocol::TexCapabilities::SIGN_LINKED_TEX
         || Zeroizing::new(message.encode().map_err(|_| StableError::InvalidAccount)?).as_slice()
@@ -659,7 +659,7 @@ mod tests {
     fn selected_network_display_accepts_and_labels_derived_export() {
         let mut words = [0; WORD_COUNT];
         words[23] = 102;
-        let draft = VaultDraft::restore_for_network(&words, SIGNER_NETWORK).unwrap();
+        let draft = VaultDraft::restore_for_network(&words, selected_network()).unwrap();
         let answers = Zeroizing::new(
             draft
                 .confirmation_positions()
@@ -675,7 +675,7 @@ mod tests {
         let value: serde_json::Value = serde_json::from_slice(&display).unwrap();
         assert_eq!(
             value["network"],
-            match SIGNER_NETWORK {
+            match selected_network() {
                 NetworkId::Mainnet => "mainnet",
                 NetworkId::Testnet => "testnet",
             }
@@ -684,7 +684,7 @@ mod tests {
 
     #[test]
     fn account_display_is_bounded_and_contains_exact_encoded_qr_modules() {
-        let encoded = match SIGNER_NETWORK {
+        let encoded = match selected_network() {
             NetworkId::Testnet => ACCOUNT.to_vec(),
             NetworkId::Mainnet => {
                 assert!(matches!(
@@ -716,12 +716,12 @@ mod tests {
         assert_eq!(value["kind"], "account");
         assert_eq!(
             value["network"],
-            match SIGNER_NETWORK {
+            match selected_network() {
                 NetworkId::Mainnet => "mainnet",
                 NetworkId::Testnet => "testnet",
             },
         );
-        if SIGNER_NETWORK == NetworkId::Testnet {
+        if selected_network() == NetworkId::Testnet {
             let frozen: serde_json::Value = serde_json::from_str(include_str!(
                 "../../../app/test/fixtures/account-display.json"
             ))
@@ -935,7 +935,7 @@ mod tests {
                 .collect();
             IndependentSpendBundleResponse::new(
                 IndependentSpendBundleId([0x31; 32]),
-                SIGNER_NETWORK,
+                selected_network(),
                 account,
                 IndependentSpendBundleDigest([0x33; 32]),
                 items,

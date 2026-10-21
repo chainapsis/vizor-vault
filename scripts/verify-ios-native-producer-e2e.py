@@ -183,15 +183,15 @@ def inject_test_manifest(base: Path, destination: Path, *, corpus_descriptor: st
 def build_command(build: Path, destination: str, *, network: str = "testnet",
                   native_immediate: bool = False) -> list[str | Path]:
     if network not in {"mainnet", "testnet"}:
-        raise RuntimeError("Invalid compiled signer network")
-    define = base64.b64encode(f"SEAL_SIGNER_NETWORK={network}".encode()).decode("ascii")
+        raise RuntimeError("Invalid public fixture network")
+    define = network
     corpus_mode = "native-immediate" if native_immediate else "native-roundtrip"
     return [
         "xcodebuild", "-workspace", "app/ios/Runner.xcworkspace", "-scheme", "RunnerAppE2E",
         "-configuration", "Debug", "-sdk", "iphonesimulator", "-destination", destination,
         "-derivedDataPath", build, "CODE_SIGNING_ALLOWED=NO",
         "SEAL_APP_TEST_CONDITIONS=SEAL_APP_E2E", f"SEAL_APP_BUNDLE_IDENTIFIER={PACKAGE}",
-        f"DART_DEFINES={define}", f"SEAL_NATIVE_PRODUCER_CORPUS={corpus_mode}",
+        f"SEAL_E2E_FIXTURE_NETWORK={define}", f"SEAL_NATIVE_PRODUCER_CORPUS={corpus_mode}",
         "-parallel-testing-enabled", "NO", "build-for-testing",
     ]
 

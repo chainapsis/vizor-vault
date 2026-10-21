@@ -179,9 +179,9 @@ class VaultInventoryTest {
     @Test fun wrappingKeyAliasesContainOnlyCurrentNetworkBoundAliases() {
         assertEquals("vizor_offline_vault_mainnet_v2", VaultKeyAliases.bound(VaultNetwork.MAINNET))
         assertEquals("vizor_offline_vault_testnet_v2", VaultKeyAliases.bound(VaultNetwork.TESTNET))
-        assertEquals(listOf("vizor_offline_vault_mainnet_v2", "vizor_offline_vault_testnet_v2"),
-            VaultKeyAliases.known)
-        assertFalse(VaultKeyAliases.known.contains("vizor_offline_vault_v1"))
+        assertEquals(listOf("vizor_offline_vault_mainnet_v2"), VaultKeyAliases.known(VaultNetwork.MAINNET))
+        assertEquals(listOf("vizor_offline_vault_testnet_v2"), VaultKeyAliases.known(VaultNetwork.TESTNET))
+        assertFalse(VaultKeyAliases.known(VaultNetwork.MAINNET).contains("vizor_offline_vault_v1"))
         assertEquals(VaultNetwork.MAINNET, VaultNetwork.fromWire(1))
         assertEquals(VaultNetwork.TESTNET, VaultNetwork.fromWire(2))
         for (wire in listOf(0, 3, -1)) {

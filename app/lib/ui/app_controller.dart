@@ -1,3 +1,5 @@
+import '../data/signer_network.dart';
+
 import 'dart:async';
 
 import 'package:flutter/widgets.dart';
@@ -148,6 +150,7 @@ class AppController extends ChangeNotifier {
   AppController(
     this.signer, {
     VaultService? vaultService,
+    NetworkService? networkService,
     RecoveryService? recoveryService,
     PhraseService? phraseService,
     PassphraseService? passphraseService,
@@ -164,6 +167,7 @@ class AppController extends ChangeNotifier {
     Duration Function()? accountNow,
     AppStage initialStage = AppStage.loading,
   }) : _vault = vaultService ?? PlatformVaultService(),
+       _network = networkService ?? PlatformNetworkService(),
        _recovery = recoveryService ?? PlatformRecoveryService(),
        _phrase = phraseService ?? PlatformPhraseService(),
        _passphrase = passphraseService ?? PlatformPassphraseService(),
@@ -214,6 +218,7 @@ class AppController extends ChangeNotifier {
   final SharedRequestController requests;
   final AddressController addresses;
   final VaultService _vault;
+  final NetworkService _network;
   final RecoveryService _recovery;
   final PhraseService _phrase;
   final PassphraseService _passphrase;
@@ -307,6 +312,26 @@ class AppController extends ChangeNotifier {
   void _acceptCredentialHandoff(CredentialHandoffEvent event) {
     if (_disposed) return;
     if (event.begin && !_active) return;
+    if (networkBusy && event.purpose == CredentialHandoffPurpose.entry) {
+      if (event.begin) {
+        if (_networkCredentialUsed || _networkCredentialToken != null) return;
+        _networkCredentialUsed = true;
+        _networkCredentialToken = event.token;
+        _networkCredentialTimer = Timer(
+          Duration(milliseconds: event.remainingMs!),
+          () {
+            if (_networkCredentialToken == event.token) {
+              _networkCredentialToken = null;
+            }
+          },
+        );
+        event.accept();
+      } else if (_networkCredentialToken == event.token) {
+        if (event.revoked) _networkCredentialToken = null;
+        event.accept();
+      }
+      return;
+    }
     if (event.purpose == CredentialHandoffPurpose.signing) {
       if (stage != AppStage.requestReview) return;
       final id = event.id!;
@@ -360,6 +385,140 @@ class AppController extends ChangeNotifier {
         _entryCredentialCompleted = true;
       }
       event.accept();
+    }
+  }
+
+  bool get networkBusy => _privateOwner.isKind(PrivateOperationKind.network);
+  String? networkMessage;
+  NativeFailure? networkFailure;
+  String? networkTargetLabel;
+  String? _networkOperationId;
+  String? _networkCredentialToken;
+  Timer? _networkCredentialTimer;
+  bool _networkCredentialUsed = false;
+
+  bool get canSwitchNetwork =>
+      _networkVerified &&
+      !busy &&
+      !accountNames.busy &&
+      !requests.hasOwner &&
+      !addresses.hasOwner &&
+      const {
+        AppStage.shell,
+        AppStage.welcome,
+        AppStage.storageBlocked,
+      }.contains(stage);
+
+  Future<void> switchNetwork(bool testnet) async {
+    final target = testnet ? 2 : 1;
+    if (!canSwitchNetwork || target == signerNetworkState.network) return;
+    final lease = _beginOperation(PrivateOperationKind.network);
+    if (lease == null) return;
+    final route = _state.stamp;
+    final operation = newPrivateOperationId();
+    _networkOperationId = operation;
+    _networkCredentialUsed = false;
+    networkMessage = null;
+    networkFailure = null;
+    networkTargetLabel = target == 2 ? 'Testnet' : 'Mainnet';
+    ++_inventoryEpoch;
+    inventoryBusy = false;
+    ++_walletContextEpoch;
+    notifyListeners();
+    var committed = false;
+    try {
+      final selected = await _network.switchTo(target);
+      committed = true;
+      if (!_active && !_disposed) await (_resume ??= Completer<void>()).future;
+      if (_disposed ||
+          !_privateOwner.owns(lease) ||
+          _networkOperationId != operation) {
+        return;
+      }
+      if (selected.network != target || route != _state.stamp) {
+        throw const NativeFailure('vault_network_mismatch');
+      }
+      // Native publication is complete. Old presentation state can now retire.
+      _invalidateAccountName();
+      _ownCustodyFault = null;
+      _entryInspectionFailure = null;
+      _inventoryFailure = null;
+      _inventoryDiagnostic = null;
+      _establishedProfile = null;
+      _establishedInventoryFault = false;
+      _inventoryRequiresAuthentication = false;
+      _expectedCreatedProfile = null;
+      _walletContext = WalletContextKind.unavailable;
+      _setupCleanupFault = false;
+      inventory = null;
+      recoveryMessage = null;
+      phraseMessage = null;
+      passphraseMessage = null;
+      _coldEntryAttempted = false;
+      _networkVerified = true;
+      final observed = await _vault.inventory();
+      if (_disposed || !_privateOwner.owns(lease) || route != _state.stamp) {
+        return;
+      }
+      inventory = observed;
+      if (observed.state == VaultState.empty) {
+        section = AppSection.home;
+        _dispatch(AppEvent.networkEmpty);
+      } else if (observed.state == VaultState.locked) {
+        _establishedProfile = observed.profile;
+        await _refreshWalletContext();
+        if (_disposed || !_privateOwner.owns(lease) || route != _state.stamp) {
+          return;
+        }
+        if (_walletContext != WalletContextKind.base) {
+          throw const NativeFailure('vault_unavailable');
+        }
+        section = AppSection.home;
+        _dispatch(AppEvent.inventoryReady);
+      } else {
+        _dispatch(AppEvent.storageFault);
+      }
+    } on NativeFailure catch (failure) {
+      if (!_disposed &&
+          _privateOwner.owns(lease) &&
+          (committed || failure is NetworkActivationUncertain)) {
+        if (failure is NetworkActivationUncertain) {
+          _networkVerified = false;
+          inventory = null;
+          _walletContext = WalletContextKind.unavailable;
+          _invalidateAccountName();
+        }
+        _entryInspectionFailure = _EntryInspectionFailure.fromNative(failure);
+        _dispatch(AppEvent.storageFault);
+      } else if (!_disposed && _privateOwner.owns(lease)) {
+        if (!const {
+          NativeFailureKind.cancelled,
+          NativeFailureKind.denied,
+          NativeFailureKind.busy,
+          NativeFailureKind.inactive,
+        }.contains(NativeFailureInfo(failure).kind)) {
+          networkFailure = failure;
+        }
+        networkMessage = switch (NativeFailureInfo(failure).kind) {
+          NativeFailureKind.cancelled || NativeFailureKind.denied => null,
+          NativeFailureKind.busy || NativeFailureKind.inactive =>
+            'Finish the current step, then switch networks again.',
+          _ => 'The other wallet could not be opened. You can keep using this wallet.',
+        };
+      }
+    } finally {
+      if (_networkOperationId == operation) {
+        _networkOperationId = null;
+        _networkCredentialToken = null;
+        _networkCredentialTimer?.cancel();
+        _networkCredentialTimer = null;
+      }
+      _settleOperation(lease, PrivateCloseOutcome.released);
+      notifyListeners();
+    }
+    if (!_disposed && hasLockedVault) {
+      await _refreshWalletContext();
+      await _loadPresentationForVerifiedVault();
     }
   }
 
@@ -643,6 +802,7 @@ class AppController extends ChangeNotifier {
   }
 
   bool get busy =>
+      networkBusy ||
       signer.busy ||
       inventoryBusy ||
       _inventoryAuthenticating ||
@@ -760,7 +920,8 @@ class AppController extends ChangeNotifier {
       if (_retirementAttempt case final attempt? when attempt.receipt == null) {
         unawaited(_queryRetirement(attempt));
       }
-      if (!recoveryBusy &&
+      if (!networkBusy &&
+          !recoveryBusy &&
           !_inventoryAuthenticating &&
           !phraseBusy &&
           !passphraseBusy &&
@@ -1546,6 +1707,7 @@ class AppController extends ChangeNotifier {
     }.contains(state)) {
       final credentialPause =
           _ownsEntryCredentialHandoff ||
+          (networkBusy && _networkCredentialToken != null) ||
           requests.hasCredentialHandoff ||
           accountBusy ||
           phraseBusy ||
@@ -1553,7 +1715,8 @@ class AppController extends ChangeNotifier {
           recoveryBusy;
       _backgrounded |= state == AppLifecycleState.detached || !credentialPause;
       _invalidateAccountName();
-      if (!_inventoryAuthenticating &&
+      if (!networkBusy &&
+          !_inventoryAuthenticating &&
           !requests.hasCredentialHandoff &&
           !accountBusy &&
           !phraseBusy &&

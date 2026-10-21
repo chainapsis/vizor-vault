@@ -7,6 +7,8 @@ use seal_core::{
 };
 use std::sync::Arc;
 
+pub(super) mod network;
+
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(120);
 static VIEWING: OnceLock<Mutex<ViewingOwner>> = OnceLock::new();
 
@@ -128,6 +130,7 @@ enum ClosingKind {
 
 #[derive(Default)]
 pub(super) struct ViewingOwner {
+    network: network::ViewingNetworkState,
     pub(super) generation: u64,
     pending: Option<PendingInstall>,
     base_ready: Option<Arc<VaultProcessViewingIdentity>>,
@@ -251,6 +254,9 @@ impl SelectedAuthorizationClaim {
     }
 
     pub(super) fn is_current(&self, owner: &ViewingOwner) -> bool {
+        if network::mutation_pending(owner) {
+            return false;
+        }
         match self {
             Self::Base {
                 generation,
@@ -349,11 +355,17 @@ pub(super) fn selected_identity(owner: &ViewingOwner) -> Option<Arc<VaultProcess
 }
 
 pub(super) fn selection_mutation_pending(owner: &ViewingOwner) -> bool {
-    owner.pending.is_some() || owner.pending_hidden.is_some() || owner.closing_hidden.is_some()
+    owner.pending.is_some()
+        || owner.pending_hidden.is_some()
+        || owner.closing_hidden.is_some()
+        || network::mutation_pending(owner)
 }
 
 pub(super) fn snapshot() -> Result<ViewingSnapshot, SealNativeStatus> {
     let owner = owner().lock().map_err(|_| SealNativeStatus::Internal)?;
+    if network::mutation_pending(&owner) {
+        return Err(SealNativeStatus::Pending);
+    }
     Ok(ViewingSnapshot {
         generation: owner.generation,
         identity: selected_identity(&owner).ok_or(SealNativeStatus::ViewingUnavailable)?,
@@ -364,6 +376,9 @@ pub(super) fn selected_authorization_claim(
     owner: &ViewingOwner,
     generation: u64,
 ) -> Result<SelectedAuthorizationClaim, SealNativeStatus> {
+    if network::mutation_pending(owner) {
+        return Err(SealNativeStatus::Pending);
+    }
     #[cfg(test)]
     if generation == 0 {
         return Ok(SelectedAuthorizationClaim::LegacyTest);
@@ -567,6 +582,7 @@ fn stage_base_identity(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn seal_viewing_install_begin() -> SealViewingInstallResult {
+    let _network_entry = crate::network_api::entry();
     let result = catch_unwind(|| {
         let now = Instant::now();
         let mut owner = owner().lock().map_err(|_| SealNativeStatus::Internal)?;
@@ -576,6 +592,7 @@ pub extern "C" fn seal_viewing_install_begin() -> SealViewingInstallResult {
             || owner.pending_hidden.is_some()
             || owner.active_hidden.is_some()
             || owner.closing_hidden.is_some()
+            || network::mutation_pending(&owner)
         {
             return Err(SealNativeStatus::Pending);
         }
@@ -607,6 +624,7 @@ pub unsafe extern "C" fn seal_vault_viewing_install_prepare(
     payload: *const u8,
     len: usize,
 ) -> SealNativeStatus {
+    let _network_entry = crate::network_api::entry();
     catch_unwind(AssertUnwindSafe(|| {
         if payload.is_null() || len != PAYLOAD_BYTES {
             return SealNativeStatus::InvalidInput;
@@ -647,6 +665,7 @@ pub unsafe extern "C" fn seal_vault_viewing_install_prepare(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn seal_viewing_install_commit(install: SealNativeToken) -> SealNativeStatus {
+    let _network_entry = crate::network_api::entry();
     catch_unwind(|| {
         let now = Instant::now();
         let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
@@ -677,6 +696,7 @@ pub extern "C" fn seal_viewing_install_commit(install: SealNativeToken) -> SealN
         let pending = owner.pending.take().ok_or(SealNativeStatus::ViewingStale)?;
         owner.generation = pending.target_generation;
         owner.base_ready = pending.staged;
+        network::cache_installed(&mut owner);
         Ok(SealNativeStatus::Ok)
     })
     .unwrap_or(Err(SealNativeStatus::Internal))
@@ -685,6 +705,7 @@ pub extern "C" fn seal_viewing_install_commit(install: SealNativeToken) -> SealN
 
 #[unsafe(no_mangle)]
 pub extern "C" fn seal_viewing_install_cancel(install: SealNativeToken) -> SealNativeStatus {
+    let _network_entry = crate::network_api::entry();
     catch_unwind(|| {
         let now = Instant::now();
         let mut owner = owner().lock().map_err(|_| SealNativeStatus::Internal)?;
@@ -706,6 +727,7 @@ pub extern "C" fn seal_viewing_install_cancel(install: SealNativeToken) -> SealN
 
 #[unsafe(no_mangle)]
 pub extern "C" fn seal_passphrase_context_begin() -> SealPassphraseContextBeginResult {
+    let _network_entry = crate::network_api::entry();
     let result = catch_unwind(|| {
         let now = Instant::now();
         let token = random_handle().map_err(|_| SealNativeStatus::Unavailable)?;
@@ -768,6 +790,7 @@ pub unsafe extern "C" fn seal_passphrase_context_submit(
     confirmation: *const u8,
     confirmation_len: usize,
 ) -> SealNativeStatus {
+    let _network_entry = crate::network_api::entry();
     catch_unwind(AssertUnwindSafe(|| {
         if first_len > MAX_RAW_PASSPHRASE_BYTES || confirmation_len > MAX_RAW_PASSPHRASE_BYTES {
             return SealNativeStatus::ResourceLimit;
@@ -852,6 +875,7 @@ pub unsafe extern "C" fn seal_vault_passphrase_context_prepare(
     payload: *const u8,
     len: usize,
 ) -> SealNativeStatus {
+    let _network_entry = crate::network_api::entry();
     catch_unwind(AssertUnwindSafe(|| {
         if payload.is_null() || len != PAYLOAD_BYTES {
             return SealNativeStatus::InvalidInput;
@@ -950,6 +974,7 @@ pub unsafe extern "C" fn seal_vault_passphrase_context_prepare(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn seal_passphrase_context_commit(context: SealNativeToken) -> SealNativeStatus {
+    let _network_entry = crate::network_api::entry();
     catch_unwind(|| {
         let now = Instant::now();
         let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
@@ -1011,6 +1036,7 @@ pub extern "C" fn seal_passphrase_context_commit(context: SealNativeToken) -> Se
 
 #[unsafe(no_mangle)]
 pub extern "C" fn seal_passphrase_context_cancel(context: SealNativeToken) -> SealNativeStatus {
+    let _network_entry = crate::network_api::entry();
     catch_unwind(|| {
         let now = Instant::now();
         let mut owner = owner().lock().map_err(|_| SealNativeStatus::Internal)?;
@@ -1060,6 +1086,7 @@ pub extern "C" fn seal_passphrase_context_cancel(context: SealNativeToken) -> Se
 
 #[unsafe(no_mangle)]
 pub extern "C" fn seal_passphrase_context_close_begin() -> SealPassphraseContextCloseResult {
+    let _network_entry = crate::network_api::entry();
     let result = catch_unwind(|| {
         let now = Instant::now();
         let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
@@ -1142,6 +1169,7 @@ pub extern "C" fn seal_passphrase_context_close_begin() -> SealPassphraseContext
 
 #[unsafe(no_mangle)]
 pub extern "C" fn seal_passphrase_context_close_commit(close: SealNativeToken) -> SealNativeStatus {
+    let _network_entry = crate::network_api::entry();
     catch_unwind(|| {
         let mut owner = owner().lock().map_err(|_| SealNativeStatus::Internal)?;
         let Some(closing) = owner.closing_hidden.as_ref() else {
@@ -1169,11 +1197,13 @@ pub extern "C" fn seal_passphrase_context_close_commit(close: SealNativeToken) -
 
 #[unsafe(no_mangle)]
 pub extern "C" fn seal_viewing_invalidate() -> SealNativeStatus {
+    let _network_entry = crate::network_api::entry();
     catch_unwind(|| {
         let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
         let mut owner = owner().lock().map_err(|_| SealNativeStatus::Internal)?;
         let mut session = session.lock().map_err(|_| SealNativeStatus::Internal)?;
         round_api::preflight_lifecycle_retirement(&owner, &session)?;
+        network::invalidate_active(&mut owner);
         let changed = owner.pending.is_some()
             || owner.base_ready.is_some()
             || owner.pending_hidden.is_some()
@@ -1252,6 +1282,7 @@ pub extern "C" fn seal_viewing_invalidate() -> SealNativeStatus {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn seal_viewing_status() -> SealNativeStatus {
+    let _network_entry = crate::network_api::entry();
     catch_unwind(|| match owner().lock() {
         Ok(mut owner) => {
             expire_base(&mut owner, Instant::now());
@@ -1271,6 +1302,7 @@ pub extern "C" fn seal_viewing_status() -> SealNativeStatus {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn seal_passphrase_context_status() -> SealPassphraseContextStateResult {
+    let _network_entry = crate::network_api::entry();
     catch_unwind(|| match owner().lock() {
         Ok(mut owner) => {
             expire_hidden(&mut owner, Instant::now());
@@ -1300,6 +1332,7 @@ pub extern "C" fn seal_passphrase_context_status() -> SealPassphraseContextState
 
 #[cfg(test)]
 pub(super) fn reset_for_test() {
+    network::reset_network_for_test();
     if let Ok(mut owner) = owner().lock() {
         *owner = ViewingOwner::default();
     }
@@ -1313,7 +1346,7 @@ mod tests {
     fn payload() -> Zeroizing<Vec<u8>> {
         let mut words = Zeroizing::new([0u16; WORD_COUNT]);
         words[23] = 102;
-        let draft = VaultDraft::restore_for_network(words.as_slice(), SIGNER_NETWORK).unwrap();
+        let draft = VaultDraft::restore_for_network(words.as_slice(), selected_network()).unwrap();
         let answers = Zeroizing::new(draft.confirmation_positions().map(|i| words[i as usize]));
         Zeroizing::new(
             draft
@@ -1326,7 +1359,7 @@ mod tests {
     }
 
     fn random_payload() -> Zeroizing<Vec<u8>> {
-        let draft = VaultDraft::generate_for_network(SIGNER_NETWORK).unwrap();
+        let draft = VaultDraft::generate_for_network(selected_network()).unwrap();
         let words = draft.word_indices().unwrap();
         let answers = Zeroizing::new(
             draft

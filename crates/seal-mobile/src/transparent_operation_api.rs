@@ -142,6 +142,7 @@ fn protected_review(handle: SealNativeToken) -> Result<Zeroizing<Vec<u8>>, SealN
 pub extern "C" fn seal_vault_transparent_operation_review(
     handle: SealNativeToken,
 ) -> SealNativeFinishResult {
+    let _network_entry = crate::network_api::entry();
     let result = catch_unwind(AssertUnwindSafe(|| protected_review(handle))).unwrap_or_else(|_| {
         retire_claim(handle.bytes);
         Err(SealNativeStatus::Internal)
@@ -155,7 +156,7 @@ pub extern "C" fn seal_vault_transparent_operation_review(
     }
 }
 
-#[cfg(all(test, feature = "testnet"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use seal_core::{
@@ -275,6 +276,14 @@ mod tests {
     #[test]
     fn general_operation_owner_is_terminal_on_failure_and_replay() {
         let _global = crate::global_c_abi_test_guard();
+        // This published PCZT fixture is Testnet; activate through the real
+        // runtime boundary rather than compiling a different signer library.
+        let switch = unsafe { crate::seal_network_switch_begin(2, ptr::null(), 0, 1) };
+        assert_eq!(switch.status, SealNativeStatus::Ok);
+        assert_eq!(
+            crate::seal_network_switch_commit(switch.token),
+            SealNativeStatus::Ok
+        );
         reset();
         let material = material();
         let payload = Zeroizing::new(material.protected_payload().unwrap().to_vec());

@@ -36,6 +36,13 @@ private var iosColdEntryE2E: Bool {
   ProcessInfo.processInfo.arguments.contains("--seal-cold-entry-e2e")
 }
 
+private var iosRuntimeNetworkE2E: Bool {
+  ProcessInfo.processInfo.arguments.contains("--seal-runtime-network-e2e")
+}
+private var iosRuntimeNetworkResuming: Bool {
+  ProcessInfo.processInfo.arguments.contains("--seal-runtime-network-resume")
+}
+
 // This lane exercises a genuinely generated create draft, then restores the
 // accepted public fixture after restart and removal. Custody remains synthetic.
 private enum IOSCreationModeE2E {
@@ -161,7 +168,6 @@ private enum IOSSigningRoundE2E {
   static func validateLaunch() {
     precondition(enabled && Bundle.main.bundleIdentifier == "com.chainapsis.seal.e2e")
     precondition(!IOSCreationModeE2E.enabled && !IOSDiceCreationE2E.enabled)
-    precondition(IOSVaultNetwork.selected == .testnet)
     if usesHiddenContext {
       precondition(digest(pairing(caseName: "nfkd-hidden-owned-transparent-two-round"))
         == "c6a5be508de2297b52f486f5da30700658e3f3a5b2b4d218c494f7c0818466d5")
@@ -1991,8 +1997,6 @@ enum IOSAppE2E {
     guard index + 1 < arguments.count, allowed.contains(arguments[index + 1]) else {
       preconditionFailure("Missing or invalid shared-route fixture")
     }
-    precondition(IOSVaultNetwork.selected == .testnet,
-      "Shared-route fixture differs from the compiled native network")
     return arguments[index + 1]
   }()
   private static let ordinaryViewingE2E = ProcessInfo.processInfo.arguments.contains(
@@ -2019,6 +2023,7 @@ enum IOSAppE2E {
   static func makeBridge() -> NativeBridge {
     precondition(Bundle.main.bundleIdentifier == "com.chainapsis.seal.e2e")
     precondition(ProcessInfo.processInfo.arguments.contains("--seal-app-e2e"))
+    precondition(IOSVaultNetwork.selected == .mainnet, "A cold process must start Mainnet")
     IOSPhraseLifecycleE2E.install()
     if IOSCreationModeE2E.enabled { IOSCreationModeE2E.validateLaunch() }
     if IOSDiceCreationE2E.enabled { IOSDiceCreationE2E.validateLaunch() }
@@ -2054,19 +2059,22 @@ enum IOSAppE2E {
     }
     // This excluded test package stores only a public fixture in memory. Reset
     // its matching installation marker together with that synthetic custody.
-    let directory = IOSFileVaultExpectations.forApp().directory
     let preservePresentationFixture = (iosPresentationE2EEnabled && iosPresentationE2EResuming)
       || (IOSCreationModeE2E.enabled && IOSCreationModeE2E.resuming)
-    if !preservePresentationFixture && FileManager.default.fileExists(atPath: directory.path) {
-      try! FileManager.default.removeItem(at: directory)
+      || (iosRuntimeNetworkE2E && iosRuntimeNetworkResuming)
+    var expectationsByNetwork: [IOSVaultNetwork: IOSFileVaultExpectations] = [:]
+    for network in [IOSVaultNetwork.mainnet, .testnet] {
+      let directory = IOSFileVaultExpectations.forApp(network: network).directory
+      if !preservePresentationFixture && FileManager.default.fileExists(atPath: directory.path) {
+        try! FileManager.default.removeItem(at: directory)
+      }
+      let existing = preservePresentationFixture ? [directory, directory.appendingPathComponent("vault.expected")] : []
+      expectationsByNetwork[network] = IOSFileVaultExpectations(testDirectory: directory,
+        testProtection: IOSAppE2EFileProtection(existing: existing), network: network)
     }
-    let existingProtection = preservePresentationFixture
-      ? [directory, directory.appendingPathComponent("vault.expected")]
-      : []
-    let expectations = IOSFileVaultExpectations(testDirectory: directory,
-      testProtection: IOSAppE2EFileProtection(existing: existingProtection))
+    func activeExpectations() -> IOSFileVaultExpectations { expectationsByNetwork[.selected]! }
     IOSSigningFaultE2E.prepare {
-      let marker = directory.appendingPathComponent("vault.expected")
+      let marker = IOSFileVaultExpectations.forApp().directory.appendingPathComponent("vault.expected")
       guard FileManager.default.fileExists(atPath: marker.path) else { return false }
       do { try FileManager.default.removeItem(at: marker); return true }
       catch { return false }
@@ -2127,15 +2135,16 @@ enum IOSAppE2E {
         guard keychain.corruptReads == 1, keychain.removals == 0 else { return }
         // Reinspect actual fixture storage after each post-fault app return.
         // The UI test returns once in guidance and again after Back to storage.
-        let inventory = IOSVaultInventory.inspect(keychain: keychain, expectations: expectations)
+        let inventory = IOSVaultInventory.inspect(keychain: keychain, expectations: activeExpectations())
         postFaultObservations += 1
         postFaultCustody = ["inspections": postFaultObservations, "inventory": inventory.rawValue,
-          "expectationPresent": (try? expectations.read()) == true,
+          "expectationPresent": (try? activeExpectations().read()) == true,
           "recordIsCorruptFixture": keychain.hasCorruptFixture]
         writeEvidence()
       }
     let admission = IOSRustAdmission()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: expectations, admission: admission, sessions: IOSAppE2ESessions())
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: activeExpectations(), admission: admission,
+      sessions: IOSAppE2ESessions(), networkExpectations: expectationsByNetwork)
     let bridge = NativeBridge(testVault: coordinator, admission: admission,
       testCapabilities: {
         ["platform": "ios", "status": "available", "physicalValidation": false,
@@ -2143,7 +2152,7 @@ enum IOSAppE2E {
          "profiles": [["id": "ios-keychain-device-passcode", "status": "available",
                        "reason": "Excluded Simulator test adapter."]]]
       }, testInventoryObservation: {
-        let observation = IOSVaultInventory.observe(keychain: keychain, expectations: expectations)
+        let observation = IOSVaultInventory.observe(keychain: keychain, expectations: activeExpectations())
         let inventory = observation.state
         let removals = keychain.removals
         if inventory == .empty, removals > 0 {
@@ -3306,8 +3315,17 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
 
 final class IOSAppE2EKeychain: IOSVaultKeychain {
   private let lock = NSLock()
-  private var record: Data?
-  private var metadata: [String: Any]?
+  private var records: [String: Data] = [:]
+  private var attributesByAccount: [String: [String: Any]] = [:]
+  private var selectedAccount: String { IOSVaultIdentity.bound(.selected).account }
+  private var record: Data? {
+    get { records[selectedAccount] }
+    set { records[selectedAccount] = newValue }
+  }
+  private var metadata: [String: Any]? {
+    get { attributesByAccount[selectedAccount] }
+    set { attributesByAccount[selectedAccount] = newValue }
+  }
   private var creationCount = 0
   private var readCount = 0
   private var corruptReadCount = 0
@@ -3315,6 +3333,25 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
   private let persistedFixture: URL?
 
   init() {
+    if iosRuntimeNetworkE2E {
+      persistedFixture = nil
+      for network in [IOSVaultNetwork.mainnet, .testnet] {
+        let url = Self.networkFixture(network)
+        if !iosRuntimeNetworkResuming {
+          if FileManager.default.fileExists(atPath: url.path) { try! FileManager.default.removeItem(at: url) }
+          continue
+        }
+        guard let bytes = try? Data(contentsOf: url), bytes.count == IOSVaultQueries.payloadBytes else {
+          preconditionFailure("Missing public runtime-network fixture")
+        }
+        let account = IOSVaultIdentity.bound(network).account
+        records[account] = bytes
+        attributesByAccount[account] = Self.fixtureMetadata(network: network)
+        creationCount += 1
+      }
+      return
+    }
+
     if IOSCreationModeE2E.enabled {
       let url = IOSCreationModeE2E.fixture
       persistedFixture = url
@@ -3322,8 +3359,7 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
       guard let bytes = try? Data(contentsOf: url), bytes.count == IOSVaultQueries.payloadBytes else {
         preconditionFailure("Missing durable public creation-mode fixture")
       }
-      record = bytes
-      metadata = Self.fixtureMetadata()
+      installPersistedPublicRecord(bytes)
       return
     }
     guard iosPresentationE2EEnabled else { persistedFixture = nil; return }
@@ -3338,16 +3374,27 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
           let bytes = try? Data(contentsOf: url), bytes.count == IOSVaultQueries.payloadBytes else {
       preconditionFailure("Missing durable public presentation fixture")
     }
-    record = bytes
-    metadata = Self.fixtureMetadata()
+    installPersistedPublicRecord(bytes)
     creationCount = 1
   }
 
-  private static func fixtureMetadata() -> [String: Any] {
+  private func installPersistedPublicRecord(_ bytes: Data) {
+    // Current public fixture payloads include their own network byte. This is
+    // synthetic custody only; production never reads a seed to choose a network.
+    precondition(bytes.count == IOSVaultQueries.payloadBytes)
+    guard let network = IOSVaultNetwork(rawValue: UInt32(bytes[10])) else {
+      preconditionFailure("Invalid public fixture network")
+    }
+    let account = IOSVaultIdentity.bound(network).account
+    records[account] = bytes
+    attributesByAccount[account] = Self.fixtureMetadata(network: network)
+  }
+
+  private static func fixtureMetadata(network: IOSVaultNetwork = .selected) -> [String: Any] {
     guard let access = SecAccessControlCreateWithFlags(
       nil, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, .devicePasscode, nil
     ) else { preconditionFailure("Could not reconstruct public fixture metadata") }
-    let identity = IOSVaultIdentity.bound(.selected)
+    let identity = IOSVaultIdentity.bound(network)
     var values = IOSVaultQueries.identity(identity)
     values[kSecAttrAccessControl as String] = access
     values[kSecAttrGeneric as String] = identity.marker
@@ -3355,7 +3402,18 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
     return values
   }
 
+  private static func networkFixture(_ network: IOSVaultNetwork) -> URL {
+    FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+      .appendingPathComponent("seal-runtime-network-public-\(network.label).bin")
+  }
+
   private func persist(_ value: Data?) {
+    if iosRuntimeNetworkE2E {
+      let url = Self.networkFixture(.selected)
+      if let value { try! value.write(to: url, options: [.atomic]) }
+      else if FileManager.default.fileExists(atPath: url.path) { try! FileManager.default.removeItem(at: url) }
+      return
+    }
     guard let persistedFixture else { return }
     if let value { try! value.write(to: persistedFixture, options: [.atomic]) }
     else { try? FileManager.default.removeItem(at: persistedFixture) }
@@ -3372,16 +3430,17 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
 
   func add(_ query: CFDictionary) -> OSStatus {
     lock.lock(); defer { lock.unlock() }
-    guard record == nil else { return errSecDuplicateItem }
     var values = query as! [String: Any]
+    guard let account = values[kSecAttrAccount as String] as? String else { return errSecParam }
+    guard records[account] == nil else { return errSecDuplicateItem }
     guard let value = values.removeValue(forKey: kSecValueData as String),
           CFGetTypeID(value as CFTypeRef) == CFDataGetTypeID() else { return errSecParam }
     let bytes = value as! CFData
     guard CFDataGetLength(bytes) == 80, let pointer = CFDataGetBytePtr(bytes) else { return errSecParam }
-    record = Data(bytes: pointer, count: 80)
+    records[account] = Data(bytes: pointer, count: 80)
     values.removeValue(forKey: kSecUseAuthenticationContext as String)
     values[kSecAttrAccessible as String] = kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly
-    metadata = values
+    attributesByAccount[account] = values
     creationCount += 1
     persist(record)
     return errSecSuccess
@@ -3391,8 +3450,9 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
     let values = query as! [String: Any]
     let context = values[kSecUseAuthenticationContext as String] as! LAContext
     lock.lock()
-    let data = record
-    let attributes = metadata
+    let account = values[kSecAttrAccount as String] as? String ?? ""
+    let data = records[account]
+    let attributes = attributesByAccount[account]
     let attributesRequested = values[kSecReturnAttributes as String] as? Bool == true
     let dataRequested = values[kSecReturnData as String] as? Bool == true
     let inventory = attributesRequested && !dataRequested
@@ -3415,7 +3475,7 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
     IOSPhraseLifecycleE2E.protectedReadReturned()
     if status == errSecSuccess && IOSSigningFaultE2E.shouldCorruptProtectedRead() {
       let invalid = Data(repeating: 255, count: 80)
-      lock.lock(); record = invalid; corruptReadCount += 1; lock.unlock()
+      lock.lock(); records[account] = invalid; corruptReadCount += 1; lock.unlock()
       DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
       var result = attributes
       result[kSecValueData as String] = invalid as CFData
@@ -3425,7 +3485,7 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
       // Persistent semantic corruption of this excluded public fixture only.
       // Metadata remains valid so public inventory cannot validate the record.
       let invalid = Data(repeating: 255, count: 80)
-      lock.lock(); record = invalid; corruptReadCount += 1; lock.unlock()
+      lock.lock(); records[account] = invalid; corruptReadCount += 1; lock.unlock()
       DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
       var result = attributes
       result[kSecValueData as String] = invalid as CFData
@@ -3446,8 +3506,9 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
     precondition(context.interactionNotAllowed && context.touchIDAuthenticationAllowableReuseDuration == 0)
     lock.lock(); defer { lock.unlock() }
     removalCount += 1
-    guard record != nil else { return errSecItemNotFound }
-    record = nil; metadata = nil
+    let account = values[kSecAttrAccount as String] as? String ?? ""
+    guard records[account] != nil else { return errSecItemNotFound }
+    records[account] = nil; attributesByAccount[account] = nil
     persist(nil)
     return errSecSuccess
   }

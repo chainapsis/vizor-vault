@@ -25,7 +25,7 @@ REPORT_SCHEMA = "seal.ios-native-immediate-e2e.report.v1"
 TEST_ID = base.IMMEDIATE_TEST_ID
 EXTRA_SOURCES = (
     "fixtures/native-immediate-producer", "scripts/ios_native_immediate_corpus.py",
-    "scripts/test-ios-native-immediate-corpus.py", "scripts/read-signer-network.py",
+    "scripts/test-ios-native-immediate-corpus.py", "scripts/read-fixture-network.py",
     "scripts/verify-ios-native-immediate-e2e.py", "scripts/test-verify-ios-native-immediate-e2e.py",
 )
 

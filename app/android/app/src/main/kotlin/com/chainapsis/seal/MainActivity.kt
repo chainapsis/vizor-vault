@@ -66,7 +66,7 @@ internal fun publishAccountDisplayAfterRetirement(
 }
 
 open class MainActivity : FlutterActivity() {
-    private enum class ScopeKind { RECOVERY, PHRASE, PASSPHRASE, ACCOUNT, REVIEW, SHARED_SPEND, ADDRESS, GENERIC }
+    private enum class ScopeKind { NETWORK, RECOVERY, PHRASE, PASSPHRASE, ACCOUNT, REVIEW, SHARED_SPEND, ADDRESS, GENERIC }
     private class NativeScope(val kind: ScopeKind, var id: String, val owner: AndroidVaultStorageGate.Owner) {
         var committed = false
     }
@@ -92,9 +92,8 @@ open class MainActivity : FlutterActivity() {
         "phase" to "error", "result" to mapOf("code" to code),
     )
     private val probeExecutor = Executors.newSingleThreadExecutor()
-    private val presentationStore by lazy {
-        AndroidVaultPresentationStore(applicationContext.noBackupFilesDir.toPath().resolve("vault-presentation-v1"))
-    }
+    private val presentationStore get() = AndroidVaultPresentationStore(VaultNamespace.directory(
+        applicationContext.noBackupFilesDir.toPath(), "vault-presentation-v1", VaultNetwork.selected()))
     private var presentationIdentity: VaultPresentationIdentity? = null
     private val qrPresentation by lazy { QrPresentationController(AndroidWindowQrPresentationEffects(window)) }
     private val cameraAdmissions = CameraAdmissionRegistry()
@@ -210,6 +209,108 @@ open class MainActivity : FlutterActivity() {
         addressScans.hasOwner || addressScans.hasCleanupFault || addressPrivacyId != null
     @Volatile private var isForeground = false
     private val cameraPermission = AndroidCameraPermissionGate(AndroidVaultStorageGate.process)
+
+    private fun runtimeNetworkState(): Map<String, Any> {
+        val bytes = NativeBridge.networkState()
+        require(bytes.size == 16)
+        val packet = java.nio.ByteBuffer.wrap(bytes)
+        require(packet.int == 0)
+        val network = packet.int
+        val epoch = packet.long
+        require(network in setOf(1, 2) && epoch > 0)
+        return mapOf("version" to 1, "network" to network, "epoch" to epoch)
+    }
+
+    private fun networkPresentation(network: VaultNetwork) = AndroidVaultPresentationStore(
+        VaultNamespace.directory(applicationContext.noBackupFilesDir.toPath(), "vault-presentation-v1", network))
+
+    private fun switchNetwork(target: VaultNetwork, result: MethodChannel.Result) {
+        if (!isForeground || custodyBusy || nativeScope != null || cameraAdmissions.hasOwner || responseDisplayId != null) {
+            result.error(if (isForeground) "vault_busy" else "vault_inactive", "Finish the current step before switching networks.", null)
+            return
+        }
+        val scope = try { reserveScope(ScopeKind.NETWORK, randomPrivateId()) }
+            catch (_: Exception) { result.error("vault_busy", "Finish the current step before switching networks.", null); return }
+        val source = VaultNetwork.selected()
+        val epoch = runtimeNetworkState()["epoch"] as Long
+        val deadline = android.os.SystemClock.elapsedRealtime() + 120_000
+        var token: ByteArray? = null
+        var generation: ByteArray? = null
+        fun current() = nativeScope === scope && scope.owner.isCurrent && isForeground &&
+            android.os.SystemClock.elapsedRealtime() < deadline && runtimeNetworkState()["epoch"] == epoch
+        fun finish(failure: Throwable?) {
+            var terminal = failure
+            if (terminal == null) try {
+                if (!current()) throw VaultFailure(VaultFailureCode.CANCELLED)
+                val observed = AndroidVaultStore.inventoryForOwner(applicationContext, scope.owner, target)
+                val expected = generation
+                if (expected == null) {
+                    if (observed.state != VaultInventoryState.EMPTY) throw VaultFailure(VaultFailureCode.CUSTODY_CORRUPT)
+                } else if (observed.state != VaultInventoryState.LOCKED ||
+                    !networkPresentation(target).bootstrapExisting(target).generation.contentEquals(expected)) {
+                    throw VaultFailure(VaultFailureCode.CUSTODY_CORRUPT)
+                }
+                val status = rustAdmission.transition { NativeBridge.networkSwitchCommit(checkNotNull(token)) }
+                if (status != 0) throw VaultFailure(if (status == 4) VaultFailureCode.BUSY else VaultFailureCode.NATIVE)
+                token?.fill(0); token = null
+                presentationIdentity = null
+                AndroidViewingBootstrapState.activate(target)
+                if (generation == null) AndroidViewingBootstrapState.removed() else AndroidViewingBootstrapState.ready()
+            } catch (error: Exception) { terminal = error }
+            var released = true
+            token?.let { owned ->
+                released = rustAdmission.transition { NativeBridge.networkSwitchCancel(owned) } in setOf(0, 2, 6)
+                owned.fill(0); token = null
+            }
+            generation?.fill(0)
+            if (!released) terminal = VaultFailure(VaultFailureCode.STORAGE)
+            val error = terminal
+            if (error != null) {
+                val code = AndroidVaultStore.failureCode(error as? Exception ?: Exception())
+                if (code in setOf(VaultFailureCode.CUSTODY_CORRUPT, VaultFailureCode.CUSTODY_MISSING,
+                        VaultFailureCode.STORAGE, VaultFailureCode.NETWORK_MISMATCH)) NativeBridge.networkForgetCached(target.wire.toInt())
+            }
+            finishScope(scope, released) {
+                if (error == null) result.success(runtimeNetworkState())
+                else result.error("vault_${AndroidVaultStore.failureCode(error as? Exception ?: Exception()).name.lowercase(java.util.Locale.ROOT)}",
+                    "The other wallet could not be opened.", null)
+            }
+        }
+        probeExecutor.execute {
+            val staged = runCatching {
+                if (!scope.owner.isCurrent) throw VaultFailure(VaultFailureCode.CANCELLED)
+                val sourceInventory = AndroidVaultStore.inventoryForOwner(applicationContext, scope.owner, source)
+                if (sourceInventory.state == VaultInventoryState.LOCKED && NativeBridge.viewingStatus() == 0) {
+                    val current = networkPresentation(source).bootstrapExisting(source)
+                    if (NativeBridge.networkBindCurrent(current.generation) != 0) throw VaultFailure(VaultFailureCode.UNAVAILABLE)
+                }
+                // Construction reconciles only this target namespace under the root.
+                AndroidVaultStore.forApp(applicationContext, scope.owner, target)
+                val observed = AndroidVaultStore.inventoryForOwner(applicationContext, scope.owner, target)
+                if (observed.state !in setOf(VaultInventoryState.EMPTY, VaultInventoryState.LOCKED)) {
+                    throw VaultFailure(VaultFailureCode.CUSTODY_CORRUPT)
+                }
+                if (observed.state == VaultInventoryState.LOCKED) networkPresentation(target).bootstrapExisting(target).generation else null
+            }
+            runOnUiThread {
+                if (staged.isFailure) { finish(staged.exceptionOrNull()); return@runOnUiThread }
+                if (!current()) { finish(VaultFailure(VaultFailureCode.CANCELLED)); return@runOnUiThread }
+                generation = staged.getOrNull()
+                val packet = NativeBridge.networkSwitchBegin(target.wire.toInt(), generation ?: ByteArray(0), generation == null)
+                if (packet.size != 40 || java.nio.ByteBuffer.wrap(packet).int != 0) {
+                    finish(VaultFailure(if (packet.size >= 4 && java.nio.ByteBuffer.wrap(packet).int == 4)
+                        VaultFailureCode.BUSY else VaultFailureCode.NATIVE)); return@runOnUiThread
+                }
+                token = packet.copyOfRange(4, 36)
+                val needsRead = java.nio.ByteBuffer.wrap(packet, 36, 4).int
+                packet.fill(0)
+                if (needsRead == 0) finish(null)
+                else if (needsRead == 1) nativeVault.prepareNetworkEntry(target, checkNotNull(token)) {
+                    finish(it.exceptionOrNull())
+                } else finish(VaultFailure(VaultFailureCode.NATIVE))
+            }
+        }
+    }
 
     private fun startOwnedScan(kind: ScopeKind, id: String, result: MethodChannel.Result,
         responseProfile: String? = null,
@@ -1098,9 +1199,17 @@ open class MainActivity : FlutterActivity() {
                             }
                         }
                     }
-                    "signerNetwork" -> {
+                    "networkState" -> {
                         if (call.arguments != null) result.error("invalid_argument", "Network inspection takes no arguments.", null)
-                        else result.success(NativeBridge.signerNetwork())
+                        else try { result.success(runtimeNetworkState()) }
+                        catch (_: Exception) { result.error("vault_native", "Network could not be checked.", null) }
+                    }
+                    "networkSwitch" -> {
+                        val args = call.arguments as? Map<*, *>
+                        val target = (args?.get("target") as? Int)?.let { runCatching { VaultNetwork.fromWire(it) }.getOrNull() }
+                        if (args == null || args.size != 2 || args["version"] != 1 || target == null || target == VaultNetwork.selected()) {
+                            result.error("invalid_argument", "Invalid network selection.", null)
+                        } else switchNetwork(target, result)
                     }
                     "vaultPresentationRead" -> {
                         if (!PresentationRequest.read(call.arguments)) result.error("invalid_argument", "Invalid presentation read.", null)

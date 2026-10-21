@@ -17,11 +17,12 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = "com.chainapsis.seal.e2e"
+verify_runtime_network_entry = runpy.run_path(str(ROOT / "scripts/read-fixture-network.py"))["verify_runtime_network_entry"]
 TEST_PACKAGE = PACKAGE + ".test"
 INSTRUMENTATION = TEST_PACKAGE + "/com.chainapsis.seal.RecoveryInstrumentation"
 OWNED_SERIAL = "emulator-5582"
 OWNED_AVD = "vizor_offline_basic_01a12dcd_20261017"
-SIGNER_NETWORK = "testnet"
+FIXTURE_NETWORK = "testnet"
 CAMERA_PERMISSION = "android.permission.CAMERA"
 RESTORABLE_CAMERA_FLAGS = ("user-set", "user-fixed")
 SYSTEM_DERIVED_CAMERA_FLAGS = (
@@ -340,7 +341,7 @@ def verify_evidence(value):
             not isinstance(device["model"], str) or not device["model"] or \
             type(device["api"]) is not int or device["api"] < 21:
         raise RuntimeError("Signing-fault evidence has an unowned or invalid device")
-    if value["signerNetwork"] != SIGNER_NETWORK or \
+    if value["signerNetwork"] != FIXTURE_NETWORK or \
             not isinstance(value["fixtureManifestSha256"], str) or \
             re.fullmatch(r"[0-9a-f]{64}", value["fixtureManifestSha256"]) is None:
         raise RuntimeError("Signing-fault evidence has invalid build or fixture identity")
@@ -366,7 +367,7 @@ def source_identity():
         "app/pubspec.yaml", "app/pubspec.lock",
         "scripts/verify-android-signing-faults.py",
         "scripts/test-verify-android-signing-faults.py",
-        "scripts/verify-android-app-faults.py", "scripts/build-mobile-native.sh",
+        "scripts/verify-android-app-faults.py", "scripts/read-fixture-network.py", "scripts/build-mobile-native.sh",
         "scripts/inspect-android-artifact.py",
     ])
     return {
@@ -410,6 +411,7 @@ def parse_instrumentation(raw, key, maximum=65536):
 def run_instrumentation(target, lane, raw_path, *, timeout):
     command = target + [
         "shell", "am", "instrument", "-r", "-w", "-e", "lane", lane,
+        "-e", "fixtureNetwork", FIXTURE_NETWORK,
         INSTRUMENTATION,
     ]
     try:
@@ -754,21 +756,17 @@ def main():
         with tempfile.TemporaryDirectory(prefix="seal-signing-fault-reference-") as temporary:
             reference = app_fault["generate_reference_fixtures"](Path(temporary) / "fixtures")
             with (output / "build.log").open("w") as log:
-                network_define = base64.b64encode(
-                    f"SEAL_SIGNER_NETWORK={SIGNER_NETWORK}".encode()
-                ).decode("ascii")
                 subprocess.run(
                     [
                         "./gradlew", "-PsealNativeE2e=true",
-                        f"-Pdart-defines={network_define}",
                         "assembleE2e", "assembleE2eAndroidTest",
                     ],
                     cwd=ROOT / "app/android", stdout=log, stderr=subprocess.STDOUT,
                     check=True, timeout=600,
                 )
-            if "Built testnet native session library for aarch64-linux-android." not in \
+            if "Built runtime-network native session library for aarch64-linux-android." not in \
                     (output / "build.log").read_text(errors="replace"):
-                raise RuntimeError("Build log does not prove the exact Testnet native input")
+                raise RuntimeError("Build log does not prove the runtime-network native input")
             verify_sources(source, head)
             apks = [
                 ROOT / "app/build/app/outputs/apk/e2e/app-e2e.apk",
@@ -810,6 +808,7 @@ def main():
             output / "permission-instrumentation.txt",
             timeout=120,
         )
+        permission_network = verify_runtime_network_entry(permission_raw, FIXTURE_NETWORK)
         permission_value = parse_instrumentation(
             permission_raw, "signingFaultPermissionEvidence", maximum=16384,
         )
@@ -831,6 +830,7 @@ def main():
             output / "signing-instrumentation.txt",
             timeout=360,
         )
+        batch_network = verify_runtime_network_entry(batch_raw, FIXTURE_NETWORK)
         batch_value = parse_instrumentation(batch_raw, "signingFaultEvidence")
         if not isinstance(batch_value, dict) or set(batch_value) != {
             "schema", "syntheticCustodyOnly", "fixtureSchema", "cases",
@@ -864,7 +864,7 @@ def main():
             "head": head,
             "apkSha256": {"app": installed[0]["sha256"], "test": installed[1]["sha256"]},
             "device": {key: device[key] for key in ("serial", "avd", "model", "api")},
-            "signerNetwork": SIGNER_NETWORK,
+            "signerNetwork": FIXTURE_NETWORK,
             "fixtureManifestSha256": fixture_manifest_sha256,
             "runStartedMonotonicMs": run_started_ms,
             "runFinishedMonotonicMs": run_finished_ms,
@@ -880,7 +880,8 @@ def main():
             "device": device,
             "apks": installed,
             "fixtureManifestSha256": fixture_manifest_sha256,
-            "compiledSignerNetwork": SIGNER_NETWORK,
+            "fixtureNetwork": FIXTURE_NETWORK,
+            "runtimeNetworkEntry": {"permission": permission_network, "signing": batch_network},
             "runStartedMonotonicMs": run_started_ms,
             "runFinishedMonotonicMs": run_finished_ms,
             "evidence": str((output / "evidence.json").relative_to(ROOT)),

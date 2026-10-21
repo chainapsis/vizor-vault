@@ -75,7 +75,7 @@ def valid_evidence():
             "model": "BASIC test emulator",
             "api": 35,
         },
-        "signerNetwork": MODULE.SIGNER_NETWORK,
+        "signerNetwork": MODULE.FIXTURE_NETWORK,
         "fixtureManifestSha256": "3" * 64,
         "runStartedMonotonicMs": 100,
         "runFinishedMonotonicMs": 121_000,
@@ -281,7 +281,7 @@ class AndroidSigningFaultVerifierTest(unittest.TestCase):
         self.assertIn("NativeBridge.spendPhase(lease)", activity)
         self.assertIn("SystemClock.elapsedRealtime()", instrumentation)
         self.assertIn("heldAt + 120_250L", instrumentation)
-        self.assertIn('activateFlutterAssistive("Slide to sign")', instrumentation)
+        self.assertIn("activateFlutterAssistive(currentSharedSigningAction())", instrumentation)
         self.assertIn("permissioncontroller", instrumentation)
         self.assertNotIn("Thread.sleep(120_000)", activity)
 

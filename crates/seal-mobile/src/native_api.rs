@@ -793,6 +793,7 @@ pub unsafe extern "C" fn seal_native_render_response(
     input: *const u8,
     len: usize,
 ) -> SealNativeDisplayResult {
+    let _network_entry = crate::network_api::entry();
     let result = catch_unwind(AssertUnwindSafe(|| {
         if input.is_null() || len == 0 {
             return Err(SealNativeStatus::InvalidInput);
@@ -850,6 +851,7 @@ fn begin_with_viewing_generation(
 /// Exact request-handle cancellation; it never resets a replacement owner.
 #[unsafe(no_mangle)]
 pub extern "C" fn seal_native_cancel_handle(handle: SealNativeToken) -> SealNativeStatus {
+    let _network_entry = crate::network_api::entry();
     catch_unwind(|| {
         with_owner(
             |owner| match owner.cancel_handle(handle.bytes, Instant::now()) {
@@ -1003,6 +1005,7 @@ pub(super) fn finish_guarded(
 /// Native callers capture these bindings from the authoritative Rust review.
 #[unsafe(no_mangle)]
 pub extern "C" fn seal_native_begin(binding: SealNativeBinding) -> SealNativeLeaseResult {
+    let _network_entry = crate::network_api::entry();
     let result = catch_unwind(AssertUnwindSafe(|| {
         begin_with_viewing_generation(binding.handle, |owner| {
             owner.begin_native(binding, Instant::now())
@@ -1024,6 +1027,7 @@ pub extern "C" fn seal_native_begin(binding: SealNativeBinding) -> SealNativeLea
 pub extern "C" fn seal_native_begin_independent_batch(
     binding: SealNativeBatchBinding,
 ) -> SealNativeLeaseResult {
+    let _network_entry = crate::network_api::entry();
     let result = catch_unwind(AssertUnwindSafe(|| {
         begin_with_viewing_generation(binding.handle, |owner| {
             owner.begin_native_independent_batch(binding, Instant::now())
@@ -1044,6 +1048,7 @@ pub extern "C" fn seal_native_begin_independent_batch(
 pub extern "C" fn seal_native_begin_linked_tex(
     binding: SealNativeLinkedTexBinding,
 ) -> SealNativeLeaseResult {
+    let _network_entry = crate::network_api::entry();
     let result = catch_unwind(AssertUnwindSafe(|| {
         begin_with_viewing_generation(binding.handle, |owner| {
             owner.begin_native_linked_tex(binding, Instant::now())
@@ -1064,6 +1069,7 @@ pub extern "C" fn seal_native_begin_linked_tex(
 pub extern "C" fn seal_native_begin_transparent_operation(
     binding: SealNativeTransparentOperationBinding,
 ) -> SealNativeLeaseResult {
+    let _network_entry = crate::network_api::entry();
     let result = catch_unwind(AssertUnwindSafe(|| {
         begin_with_viewing_generation(binding.handle, |owner| {
             owner.begin_native_transparent_operation(binding, Instant::now())
@@ -1081,6 +1087,7 @@ pub extern "C" fn seal_native_begin_transparent_operation(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn seal_native_status(lease: SealNativeToken) -> SealNativeStatus {
+    let _network_entry = crate::network_api::entry();
     catch_unwind(AssertUnwindSafe(|| {
         with_owner(|owner| owner.native_status(lease, Instant::now()))
             .unwrap_or(SealNativeStatus::Internal)
@@ -1093,6 +1100,7 @@ pub extern "C" fn seal_native_status(lease: SealNativeToken) -> SealNativeStatus
 /// Also discards the exact completed response lease without granting reuse.
 #[unsafe(no_mangle)]
 pub extern "C" fn seal_native_abort(lease: SealNativeToken, reason: u32) -> SealNativeStatus {
+    let _network_entry = crate::network_api::entry();
     if !(1..=3).contains(&reason) {
         return SealNativeStatus::InvalidInput;
     }
@@ -1115,6 +1123,7 @@ pub unsafe extern "C" fn seal_native_finish(
     input: *const u8,
     len: usize,
 ) -> SealNativeFinishResult {
+    let _network_entry = crate::network_api::entry();
     let result = catch_unwind(AssertUnwindSafe(|| {
         if input.is_null() || len != AUTHENTICATED_BYTES {
             let _ = with_owner(|owner| owner.abort_native(lease, Instant::now()));
@@ -1151,7 +1160,7 @@ mod tests {
     /// The public synthetic vault encoded for this build's network, the form
     /// fresh custody records take on the device.
     fn synthetic_vault(correct: bool) -> seal_core::native_vault::VaultMaterial {
-        synthetic_vault_for(correct, SIGNER_NETWORK)
+        synthetic_vault_for(correct, selected_network())
     }
 
     fn synthetic_vault_for(
@@ -1375,7 +1384,7 @@ mod tests {
             panic!("linked TEX fixture request")
         };
         seal_core::linked_tex::validate_linked_tex_request(
-            Policy::nu6_3(SIGNER_NETWORK),
+            Policy::nu6_3(selected_network()),
             linked,
             &extension,
             &account,
@@ -1494,13 +1503,13 @@ mod tests {
             seal_test_host::fixture::build_multiple_recipient_vault_fixture_for_seed_and_network(
                 &seed,
                 4,
-                SIGNER_NETWORK,
+                selected_network(),
             )
             .unwrap();
         assert_eq!(fixture.account_ufvk, account.canonical_ufvk);
         let request = SigningRequest::new(
             RequestId::new([0x65; 32]),
-            SIGNER_NETWORK,
+            selected_network(),
             account.account_commitment,
             fixture.signer_pczt.clone(),
         )
@@ -1582,7 +1591,7 @@ mod tests {
         let fixture = seal_test_host::independent_batch_fixture::sign_independent_batch_fixture_for_seed_and_network(
             &seed,
             true,
-            SIGNER_NETWORK,
+            selected_network(),
         )
         .unwrap();
         let account_context = AccountContext::from_ufvk(
@@ -1751,7 +1760,7 @@ mod tests {
             Some(request.original_tex_address.as_str())
         );
         signed.verify_binding(&request).unwrap();
-        if SIGNER_NETWORK == NetworkId::Testnet {
+        if selected_network() == NetworkId::Testnet {
             let (funding, payment) =
                 seal_test_host::linked_tex_fixture::verify_and_finalize_linked_tex(
                     include_bytes!("../test-fixtures/linked-tex-native-vault/funding-proven.pczt"),
@@ -1764,7 +1773,7 @@ mod tests {
             assert!(!funding.bytes.is_empty());
             assert!(!payment.bytes.is_empty());
         }
-        if SIGNER_NETWORK == NetworkId::Testnet {
+        if selected_network() == NetworkId::Testnet {
             let mut invalid_signature = signed.clone();
             let mut payment_signature = invalid_signature.payment.signature.as_bytes().to_vec();
             *payment_signature.last_mut().unwrap() ^= 1;
@@ -2053,13 +2062,17 @@ mod tests {
         (owner, binding, lease, response)
     }
 
-    #[cfg(feature = "testnet")]
     #[test]
-    fn testnet_signing_rejects_a_mainnet_record_and_ends_only_its_lease() {
+    fn selected_network_signing_rejects_a_foreign_record_and_ends_only_its_lease() {
         use seal_core::native_vault::{VaultDraft, WORD_COUNT};
         let mut words = Zeroizing::new([0; WORD_COUNT]);
         words[23] = 102;
-        let draft = VaultDraft::restore_for_network(words.as_slice(), NetworkId::Mainnet).unwrap();
+        let foreign_network = if selected_network() == NetworkId::Mainnet {
+            NetworkId::Testnet
+        } else {
+            NetworkId::Mainnet
+        };
+        let draft = VaultDraft::restore_for_network(words.as_slice(), foreign_network).unwrap();
         let answers = Zeroizing::new(
             draft
                 .confirmation_positions()
@@ -2100,7 +2113,7 @@ mod tests {
             owner.lock().unwrap().native_status(current, now),
             SealNativeStatus::Ok
         );
-        // The same entropy as a testnet record still signs on testnet.
+        // The same entropy bound to the selected network can still sign.
         assert!(finish_authenticated(&owner, current, synthetic_payload(true)).is_ok());
     }
 
@@ -2112,7 +2125,7 @@ mod tests {
     }
 
     fn selected_multiple_recipient_request() -> Message {
-        if SIGNER_NETWORK == NetworkId::Testnet {
+        if selected_network() == NetworkId::Testnet {
             return Message::decode(include_bytes!(
                 "../test-fixtures/multiple-recipient-native-vault/request.cbor"
             ))
@@ -2123,14 +2136,14 @@ mod tests {
             seal_test_host::fixture::build_multiple_recipient_vault_fixture_for_seed_and_network(
                 &seal_test_host::fixture::SYNTHETIC_VAULT_SEED,
                 4,
-                SIGNER_NETWORK,
+                selected_network(),
             )
             .unwrap();
         assert_eq!(fixture.account_ufvk, account.canonical_ufvk);
         Message::SigningRequest(
             SigningRequest::new(
                 RequestId::new([0x61; 32]),
-                SIGNER_NETWORK,
+                selected_network(),
                 account.account_commitment,
                 fixture.signer_pczt,
             )
@@ -2139,7 +2152,7 @@ mod tests {
     }
 
     fn selected_independent_batch_request() -> Message {
-        if SIGNER_NETWORK == NetworkId::Testnet {
+        if selected_network() == NetworkId::Testnet {
             return Message::decode(include_bytes!(
                 "../test-fixtures/independent-batch-native-vault/request.cbor"
             ))
@@ -2152,7 +2165,7 @@ mod tests {
                     seal_test_host::independent_batch_fixture::sign_independent_batch_fixture_for_seed_and_network(
                         &seal_test_host::fixture::SYNTHETIC_VAULT_SEED,
                         true,
-                        SIGNER_NETWORK,
+                        selected_network(),
                     )
                     .unwrap();
                 assert_eq!(
@@ -2191,7 +2204,7 @@ mod tests {
         assert_eq!(review["ok"], true);
         assert_eq!(
             review["review"]["network"],
-            if SIGNER_NETWORK == NetworkId::Mainnet {
+            if selected_network() == NetworkId::Mainnet {
                 "mainnet"
             } else {
                 "testnet"
@@ -2214,13 +2227,13 @@ mod tests {
             seal_test_host::fixture::build_multiple_recipient_vault_fixture_for_seed_and_network(
                 &seal_test_host::fixture::SYNTHETIC_VAULT_SEED,
                 4,
-                SIGNER_NETWORK,
+                selected_network(),
             )
             .unwrap();
         assert_eq!(fixture.account_ufvk, account.canonical_ufvk);
         let request = SigningRequest::new(
             RequestId::new([0x61; 32]),
-            SIGNER_NETWORK,
+            selected_network(),
             account.account_commitment,
             fixture.signer_pczt.clone(),
         )
@@ -2272,7 +2285,7 @@ mod tests {
         };
         let account = selected_account();
         let context = AccountContext::from_ufvk(
-            SIGNER_NETWORK,
+            selected_network(),
             &account.canonical_ufvk,
             account.account_commitment,
         )
@@ -2285,18 +2298,18 @@ mod tests {
                     &seal_test_host::fixture::SYNTHETIC_VAULT_SEED,
                     index,
                     true,
-                    SIGNER_NETWORK,
+                    selected_network(),
                 )
                 .unwrap();
             let request = SigningRequest::new(
                 RequestId::new([0x70 + index as u8; 32]),
-                SIGNER_NETWORK,
+                selected_network(),
                 account.account_commitment,
                 fixture.signer_pczt.clone(),
             )
             .unwrap();
             let validated = seal_core::validate_signing_request(
-                Policy::nu6_3(SIGNER_NETWORK),
+                Policy::nu6_3(selected_network()),
                 &request,
                 &context,
             )
@@ -2307,7 +2320,7 @@ mod tests {
                 IndependentBatchRequestItem::new(
                     index as u32,
                     request.request_id,
-                    SIGNER_NETWORK,
+                    selected_network(),
                     account.account_commitment,
                     request.pczt().to_vec(),
                     review_hash,
@@ -2322,7 +2335,7 @@ mod tests {
         }
         let request = IndependentBatchRequest::new(
             BatchId::new([0x62; 32]),
-            SIGNER_NETWORK,
+            selected_network(),
             account.account_commitment,
             items,
         )
@@ -2459,7 +2472,7 @@ mod tests {
         let mut current = SessionOwner::default();
         let (binding, review) = reviewed_multiple(&mut current, now);
         assert_eq!(review["profile"], "multiple_recipient_v1");
-        if SIGNER_NETWORK == NetworkId::Testnet {
+        if selected_network() == NetworkId::Testnet {
             let expected_review: Value = serde_json::from_slice(include_bytes!(
                 "../test-fixtures/multiple-recipient-native-vault/review.json"
             ))

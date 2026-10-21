@@ -19,7 +19,7 @@ PACKAGE = "com.chainapsis.seal.e2e"
 OWNED_SIMULATOR = "53B16394-4442-496F-9589-E6FF31BACCA8"
 TEST = "AppFlowUITests/testIOSSourcePartBoundaryRecovery()"
 SELECTOR = "RunnerAppUITests/AppFlowUITests/testIOSSourcePartBoundaryRecovery"
-TESTNET_DEFINE = base64.b64encode(b"SEAL_SIGNER_NETWORK=testnet").decode("ascii")
+TESTNET_FIXTURE_NETWORK = "testnet"
 MANIFEST_SHA256 = "c8ce39881b40c5c313bd3c794af2a2a0eba0939d39eb4c0fad8cdaa1943be919"
 EXPECTED_REVIEW_SHA256 = "b98d08ce8b22623cd9ad618b80af28541699fd1f59c19e886773232e121cd773"
 CASES = (
@@ -196,15 +196,15 @@ def build_command(simulator, build):
         "-configuration", "Debug", "-sdk", "iphonesimulator",
         "-destination", f"platform=iOS Simulator,id={simulator}", "-derivedDataPath", str(build),
         "CODE_SIGNING_ALLOWED=NO", "SEAL_APP_TEST_CONDITIONS=SEAL_APP_E2E",
-        f"SEAL_APP_BUNDLE_IDENTIFIER={PACKAGE}", f"DART_DEFINES={TESTNET_DEFINE}",
+        f"SEAL_APP_BUNDLE_IDENTIFIER={PACKAGE}", f"SEAL_E2E_FIXTURE_NETWORK={TESTNET_FIXTURE_NETWORK}",
         "-parallel-testing-enabled", "NO",
     ]
 
 
 def verify_build_command(command):
-    definitions = [part.removeprefix("DART_DEFINES=") for part in command if part.startswith("DART_DEFINES=")]
-    if definitions != [TESTNET_DEFINE]:
-        raise RuntimeError("Source-part lane requires one exact Testnet Flutter build input")
+    definitions = [part.removeprefix("SEAL_E2E_FIXTURE_NETWORK=") for part in command if part.startswith("SEAL_E2E_FIXTURE_NETWORK=")]
+    if definitions != [TESTNET_FIXTURE_NETWORK]:
+        raise RuntimeError("Source-part lane requires one exact Testnet public-fixture input")
     return sha256(definitions[0].encode())
 
 
@@ -431,7 +431,7 @@ def main():
     command = build_command(args.simulator, build)
     define_sha256 = verify_build_command(command)
     environment = os.environ.copy()
-    environment["DART_DEFINES"] = TESTNET_DEFINE
+    environment["SEAL_E2E_FIXTURE_NETWORK"] = TESTNET_FIXTURE_NETWORK
     with (output / "build.log").open("x") as log:
         subprocess.run(command + ["build-for-testing"], cwd=ROOT, env=environment,
                        stdout=log, stderr=subprocess.STDOUT, check=True, timeout=900)

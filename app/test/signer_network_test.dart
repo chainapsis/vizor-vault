@@ -38,16 +38,24 @@ void main() {
       const channel = MethodChannel('com.chainapsis.seal/native');
       final messenger = binding.defaultBinaryMessenger;
       final expected = kSignerNetwork == 'mainnet' ? 1 : 2;
-      Object? nativeNetwork = expected;
+      Object? nativeNetwork = {
+        'version': 1,
+        'network': expected,
+        'epoch': signerNetworkState.epoch,
+      };
       messenger.setMockMethodCallHandler(channel, (call) async {
-        expect(call.method, 'signerNetwork');
+        expect(call.method, 'networkState');
         expect(call.arguments, isNull);
         return nativeNetwork;
       });
       addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
       await PlatformVaultService().verifyNetwork();
       for (final invalid in [
-        expected == 1 ? 2 : 1,
+        {
+          'version': 1,
+          'network': expected == 1 ? 2 : 1,
+          'epoch': signerNetworkState.epoch,
+        },
         expected.toDouble(),
         3,
         null,
@@ -63,7 +71,7 @@ void main() {
   );
 
   test(
-    'a mismatched native build cannot inspect, set up or open a vault',
+    'invalid native network state cannot inspect, set up or open a vault',
     () async {
       final signer = SealController(CustodyObservationNative());
       final vault = MemoryVaultService(
@@ -91,7 +99,7 @@ void main() {
     },
   );
 
-  test('account presentation accepts only the build-selected network', () {
+  test('account presentation accepts only the native-selected network', () {
     // Structural presentation checks only; actual QR account bytes are verified
     // independently in the native original-PCZT lane.
     final source = jsonFixture('test/fixtures/account-display.json');
@@ -125,7 +133,7 @@ void main() {
   });
 
   test(
-    'expanded review presentation accepts only the build-selected network',
+    'expanded review presentation accepts only the native-selected network',
     () {
       final multiple = multipleRecipientReview();
       expect(

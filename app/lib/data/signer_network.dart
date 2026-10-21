@@ -1,35 +1,104 @@
 import 'package:flutter/services.dart';
 
 import 'native_service.dart';
+import 'native_outcome.dart';
+import 'native_support_diagnostic.dart';
 
-/// One build input selects UI validation and the native signing network.
-/// Incoming QR data cannot change this selection.
-const kSignerNetwork = String.fromEnvironment(
-  'SEAL_SIGNER_NETWORK',
-  defaultValue: 'testnet',
-);
+/// A process-only display/validation mirror. Native code owns policy.
+final class RuntimeNetworkState {
+  const RuntimeNetworkState({required this.network, required this.epoch});
+  final int network;
+  final int epoch;
+  String get name => network == 1 ? 'mainnet' : 'testnet';
+  static RuntimeNetworkState parse(Object? value) {
+    if (value is! Map ||
+        value.length != 3 ||
+        !value.keys.every(const {'version', 'network', 'epoch'}.contains) ||
+        value['version'] is! int ||
+        value['version'] != 1 ||
+        value['network'] is! int ||
+        !const {1, 2}.contains(value['network']) ||
+        value['epoch'] is! int ||
+        (value['epoch'] as int) < 1) {
+      throw const NativeFailure('vault_network_mismatch');
+    }
+    return RuntimeNetworkState(
+      network: value['network'] as int,
+      epoch: value['epoch'] as int,
+    );
+  }
+}
 
-const kSignerNetworkLabel = kSignerNetwork == 'mainnet'
-    ? 'Zcash mainnet'
-    : kSignerNetwork == 'testnet'
-    ? 'Zcash testnet'
-    : 'Unsupported network';
+RuntimeNetworkState _selected = const RuntimeNetworkState(network: 1, epoch: 1);
+RuntimeNetworkState get signerNetworkState => _selected;
+String get kSignerNetwork => _selected.name;
+String get kSignerNetworkLabel =>
+    _selected.network == 1 ? 'Zcash mainnet' : 'Zcash testnet';
 
-void validateSignerNetwork() {
-  if (kSignerNetwork != 'mainnet' && kSignerNetwork != 'testnet') {
-    throw StateError('Unsupported signing network build input');
+/// A successful activation reply could not be verified. The old namespace
+/// must not be presented as usable when native publication may have occurred.
+final class NetworkActivationUncertain extends NativeFailure {
+  const NetworkActivationUncertain() : super('vault_network_mismatch');
+}
+
+abstract interface class NetworkService {
+  Future<RuntimeNetworkState> switchTo(int target);
+}
+
+final class PlatformNetworkService implements NetworkService {
+  static const _channel = MethodChannel('com.chainapsis.seal/native');
+  @override
+  Future<RuntimeNetworkState> switchTo(int target) async {
+    final source = _selected;
+    if (!const {1, 2}.contains(target) || target == source.network) {
+      throw const NativeFailure('vault_network_mismatch');
+    }
+    try {
+      final reply = await _channel.invokeMethod<Object?>('networkSwitch', {
+        'version': 1,
+        'target': target,
+      });
+      RuntimeNetworkState result;
+      try {
+        result = RuntimeNetworkState.parse(reply);
+      } catch (_) {
+        throw const NetworkActivationUncertain();
+      }
+      if (result.network != target ||
+          result.epoch <= source.epoch ||
+          !identical(source, _selected)) {
+        throw const NetworkActivationUncertain();
+      }
+      _selected = result;
+      return result;
+    } on PlatformException catch (error) {
+      final failure = NativeFailure(
+        error.code,
+        diagnostic: NativeSupportDiagnostic.tryParse(error.details),
+      );
+      if (NativeFailureInfo(failure).kind == NativeFailureKind.unknown) {
+        throw const NetworkActivationUncertain();
+      }
+      throw failure;
+    } on NativeFailure {
+      rethrow;
+    } catch (_) {
+      throw const NetworkActivationUncertain();
+    }
   }
 }
 
 Future<void> verifyNativeSignerNetwork() async {
-  validateSignerNetwork();
   try {
-    final value = await const MethodChannel('com.chainapsis.seal/native')
-        .invokeMethod<Object?>('signerNetwork');
-    final expected = kSignerNetwork == 'mainnet' ? 1 : 2;
-    if (value is! int || value != expected) {
+    final state = RuntimeNetworkState.parse(
+      await const MethodChannel('com.chainapsis.seal/native')
+          .invokeMethod<Object?>('networkState'),
+    );
+    if (state.epoch < _selected.epoch ||
+        state.epoch == _selected.epoch && state.network != _selected.network) {
       throw const NativeFailure('vault_network_mismatch');
     }
+    _selected = state;
   } on NativeFailure {
     rethrow;
   } catch (_) {

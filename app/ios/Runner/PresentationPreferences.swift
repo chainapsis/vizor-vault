@@ -80,9 +80,10 @@ final class IOSVaultPresentationStore {
     self.directory = directory; self.random = random; self.removeItem = removeItem
   }
 
-  static func forApp() -> IOSVaultPresentationStore {
+  static func forApp(network: IOSVaultNetwork = .selected) -> IOSVaultPresentationStore {
     let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-    return IOSVaultPresentationStore(directory: support.appendingPathComponent("vault-presentation-v1", isDirectory: true))
+    return IOSVaultPresentationStore(directory: IOSVaultNamespace.directory(
+      support, name: "vault-presentation-v1", network: network))
   }
 
   func bindFresh(network: IOSVaultNetwork, setup: IOSVaultSetupMetadata? = nil) throws -> IOSVaultPresentationIdentity {

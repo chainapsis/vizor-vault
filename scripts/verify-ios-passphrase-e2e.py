@@ -72,7 +72,7 @@ def uninstall_isolated_app(simulator):
 
 
 def testnet_define():
-    return base64.b64encode(b"SEAL_SIGNER_NETWORK=testnet").decode("ascii")
+    return "testnet"
 
 
 def build_command(simulator, build):
@@ -83,7 +83,7 @@ def build_command(simulator, build):
         "-derivedDataPath", str(build), "CODE_SIGNING_ALLOWED=NO",
         "SEAL_APP_TEST_CONDITIONS=SEAL_APP_E2E",
         "SEAL_APP_BUNDLE_IDENTIFIER=" + PACKAGE,
-        "DART_DEFINES=" + testnet_define(), "-parallel-testing-enabled", "NO",
+        "SEAL_E2E_FIXTURE_NETWORK=" + testnet_define(), "-parallel-testing-enabled", "NO",
     ]
 
 
@@ -122,7 +122,7 @@ def source_paths():
         "app/ios/Runner.xcodeproj/xcshareddata/xcschemes/RunnerAppE2E.xcscheme",
         "scripts/verify-ios-passphrase-e2e.py", "scripts/test-verify-ios-passphrase-e2e.py",
         "scripts/prepare-ios-app-e2e.py", "scripts/verify-ios-native-vault.py",
-        "scripts/decode-qr-raster.swift", "scripts/read-signer-network.py",
+        "scripts/decode-qr-raster.swift", "scripts/read-fixture-network.py",
     ))
     return sorted(set(files))
 

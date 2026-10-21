@@ -8,7 +8,7 @@ The Android/iOS app provides storage-aware bootstrap, profile selection, native 
 | --- | --- |
 | `app/lib/ui/` | Flutter screen, controller, visible review, lifecycle discard and late-result rejection |
 | `app/lib/data/` | Bounded non-secret native service and immutable presentation model |
-| `crates/seal-mobile/` | Build-selected network validation, immutable native request ownership, separate JSON and privileged direct-native C/JNI operations |
+| `crates/seal-mobile/` | Runtime network validation, immutable native request ownership, separate JSON and privileged direct-native C/JNI operations |
 | `app/android/` | Kotlin bridge, disposable Keystore probe, foreground gate and screen/backup configuration |
 | `app/ios/` | Swift bridge, disposable Keychain probe, foreground gate and native snapshot cover |
 
@@ -89,89 +89,51 @@ distribution, current Apple trust or revocation, offline launch lifetime,
 installation, key custody, backup or update continuity. Those remain separate
 platform acceptance requirements.
 
-## Build-selected signing network
+## Runtime signing network
 
-`--dart-define=SEAL_SIGNER_NETWORK=mainnet|testnet` selects the signer network
-for Dart admission/presentation and the Rust native library. The default
-remains testnet for the frozen synthetic software lane. Production Release
-packaging requires an explicit network; omission fails the build. Xcode supplies `DART_DEFINES`; Gradle
-forwards Flutter's `dart-defines` property to the same strict decoder. Unknown,
-duplicate or malformed values fail the native build. Cargo selects exactly
-one `seal-mobile` feature using `--no-default-features --features mainnet`
-or `testnet`. C/JNI `seal_signer_network` returns the unchanged protocol wire
-values: mainnet 1, testnet 2. Incoming QR data never chooses the network.
+One production app (`com.chainapsis.seal`) supports both networks. Every cold
+process starts Mainnet; selection is not persisted. Welcome exposes Settings
+before wallet creation. The Testnet switch selects a separate wallet, and
+Testnet keeps its caution label. There is no Dart define, Cargo network feature
+or network-specific production package. Public fixture selection in isolated
+software harnesses selects test data only, never app or ABI policy.
 
-Before inventory, setup or unlock, Flutter checks the no-argument public
-`signerNetwork` method against its selected network. It accepts only the exact
-integer wire value and blocks custody routes when the build layers disagree
-or the constant cannot be checked. This bootstrap query reserves no custody,
-requests no authentication and returns no private wallet data.
+Native `networkState` returns exactly `version:1`, protocol `network` (Mainnet 1,
+Testnet 2) and a positive activation `epoch`. Flutter validates this public
+snapshot before custody and mirrors committed native selection for presentation.
+`networkSwitch(version:1,target)` is an explicit Settings operation; QR bytes
+never select a network. Rust admission holds the selected network stable across
+each complete ABI operation and publishes a new epoch only at activation.
 
-The current shared account-zero path follows
-[CORE_TRANSACTION_CONTRACT.md](CORE_TRANSACTION_CONTRACT.md), including the
-verified V5 Orchard and V6 Orchard/Ironwood spending shapes and supported
-outputs. Multiple recipients in that single transaction do not require the
-historical multiple-recipient profile. Pairing and address verification retain
-their own scoped admission. The parsed account, request and native context
-must all match the selected network.
+Mainnet retains its current key identities and `vault-v1` and
+`vault-presentation-v1` paths. Testnet uses its own fixed key identity and the
+canonical `testnet/vault-v1` and `testnet/vault-presentation-v1` directories.
+Expectation, creation journal, removal, name and setup metadata belong to that
+namespace. Queries and removal examine only its exact identity. Coexistence is
+valid. There is no adoption, rewriting or fallback for an older Testnet build.
 
-The protected ordinary, multiple-recipient and independent-batch entry points
-admit their bounded account-zero policies on the build-selected public network.
-The protected record remains network-bound: changing a build does not rederive
-or convert stored custody. These profiles do not expand the separate shared
-single-transaction capability or imply application acceptance on either network.
-Network selection is not chain acceptance evidence.
+A switch stages target inventory and a native-read generation while the source
+remains selected. Empty targets need no credential. An existing target needs one
+entry read unless its generation-bound base viewing identity is already cached
+in this process. At most two base-only native memory slots exist; no seed,
+spending key or UFVK disk cache is added. Returning to a matching cached base
+requires no additional entry prompt. Signing, phrase viewing, account reveal and
+passphrase opening retain their separate authorization boundaries in this unit.
 
-### Shared request phases
+Publication follows target readiness, a repeated generation check and exact
+camera/render/worker/owner barriers. Only then are old hidden credentials and
+round ownership retired and target network/epoch/view installed together.
+Successful activation opens the selected wallet’s Home or empty Welcome.
+Cancellation or target failure leaves the source Settings and its original deadlines
+intact; a target fault evicts only its cache. Active or undrained private owners
+return typed busy, without dismissal, loading screen, ACK or expiry extension.
+Retained responses are preserved; adapters that cannot lend their owner safely
+refuse switching until that owner is settled. Actual background still closes
+hidden credentials; an exact credential handoff may bridge temporary inactivity.
 
-The keyless shared scan has a compiled 120-second native limit. Complete
-reassembly starts the 300-second preflight/review window; stopped capture and
-hidden-camera acknowledgement precede viewing-only review. Authentication and
-signing phases each have their own 120-second bound, and the native response
-display has a 120-second bound. `seal_spend_phase` exposes the current remaining
-time; UI activity, duplicate frames and retries do not renew it. These phase
-limits differ from the historical ordinary entry point's original session
-deadline. A measured cycle-derived scan allowance remains separate work.
-
-Shared scan admission returns fixed native status `13` for a request that
-exceeds a transport or preflight resource bound. Its failure packet has a zero
-handle and zero fragment counts. Existing status numbers and packet layouts do
-not change. Malformed input remains invalid input; an upstream custom PCZT
-deserialization error alone is not evidence of a collection-budget breach.
-Only a matched current scan is discarded. A foreign or stale handle cannot
-retire another scan.
-
-Both platform coordinators publish the bounded `resource_limit` error after
-exact-owner retirement. The camera's decoded ASCII fragment limit uses
-`camera_resource_limit`; empty or non-ASCII frames remain invalid frames.
-Native camera admission retires the matched scanning owner with the resource
-reason before camera release can report ordinary cancellation. No additional
-Flutter command, protected read or signing authority is introduced. Flutter
-asks the user to return to Vizor and prepare a new request after cleanup. An
-error during signing retains the existing possible-handoff warning instead
-of suggesting a safe signing retry.
-
-Once Vizor has completely received the signed response, the user acknowledges
-the scan on the Vault to conceal it. That acknowledgement must not depend on
-Vizor's proof generation, submission or confirmation, and is not an authenticated
-receipt. Vizor's preparation/proof/checkpoint lifetime is a separate online-owner
-contract.
-
-Vault storage is an unreleased current-only contract. Creation and restoration
-write only the current platform identity bound to the selected network: Android
-bound-storage envelope version 2 or iOS device-passcode identity version 3.
-Both protect the unchanged canonical plaintext payload version 1. Normal
-protected operations require the exact platform identity, network and account
-commitment. A current identity for another network remains a real
-`networkMismatch` guard and is never re-derived or rewritten for the build
-network. On iOS, the historical `vault-v1` directory and expectation format
-byte `2` remain the filename and bytes for current identity metadata; they are
-not legacy protected-item versions and must not be renamed or re-encoded.
-Noncurrent protected items are outside this product contract: the app does not
-query, move, delete, migrate or warn about them, and no backward-compatibility
-or adoption path exists. Phrase viewing and deliberate removal apply only to
-recognized current records. No entropy or seed crosses Dart. Physical update
-and custody continuity remain separate acceptance requirements.
+All parsed accounts, requests, protected records and derived addresses remain
+network-bound. Runtime selection is not chain, physical custody, optical scan
+or update acceptance evidence. Those gates remain separate.
 
 ## Native boundary
 
@@ -418,7 +380,7 @@ Existing native and whole-app receipts retain their exact source and authenticat
 
 ### Native receive-address verification primitive
 
-The direct C/JNI address path reserves the shared Rust owner without retrieving a key. `seal_address_scan_begin` returns an opaque address handle, distinct in purpose from a request-review handle or spending lease. `seal_address_validate_candidate` checks a plain canonical Orchard-only UA for the build-selected network before ownership verification. It rejects UR envelopes, payment URIs, whitespace, uppercase encodings, the other network, unsupported receiver sets and inputs outside 1–128 bytes. This bound belongs to the current account-zero profile, not the general maximum size of a Unified Address.
+The direct C/JNI address path reserves the shared Rust owner without retrieving a key. `seal_address_scan_begin` returns an opaque address handle, distinct in purpose from a request-review handle or spending lease. `seal_address_validate_candidate` checks a plain canonical Orchard-only UA for the native-selected network before ownership verification. It rejects UR envelopes, payment URIs, whitespace, uppercase encodings, the other network, unsupported receiver sets and inputs outside 1–128 bytes. This bound belongs to the current account-zero profile, not the general maximum size of a Unified Address.
 
 After a platform freezes its camera candidate, `seal_vault_verify_address` accepts the bounded canonical address and uses the current native process viewing identity. It accepts no protected bytes and performs no authentication. It claims the address handle once, verifies outside the owner mutex and rechecks the same handle, viewing generation and original 120-second deadline before publication. External ownership, internal/change ownership and not-owned are distinct results. Internal and not-owned results must never be presented as verified receive addresses. The fixed 140-byte result returns the full canonical address, with zero failure fields and unused tail. It exports neither a UFVK nor a diversifier index and cannot enter signing authorization. Owned result copies must be cleared by their native owners; the shared process viewing identity remains separate from the address owner.
 
@@ -435,7 +397,7 @@ Both platforms connect this primitive through a separate native address owner. T
 | `cancelVaultAddressScan` | `version:1`, matching `id` | `version:1`, `status:"revoked"` or `"absent"` |
 | `acknowledgeVaultAddressScanHidden` | `version:1`, matching `id` | `version:1`, `status:"closed"` or `"absent"` |
 
-`verification` has exactly `handle`, the build-selected `network`, `accountIndex:0`, `ownership` and the complete canonical `address`. Ownership is `external`, `internal` or `notOwned`. Native copies are validated against the frozen candidate, and the exact address owner is retired before publication. The outer presentation owner remains until revoke, a rendered hidden Flutter frame and matching hidden ACK complete. Unknown cleanup blocks inventory, recovery and replacement custody. The original 120-second deadline includes scan, verification and presentation; native and Dart checks do not rely on UI timers alone.
+`verification` has exactly `handle`, the native-selected `network`, `accountIndex:0`, `ownership` and the complete canonical `address`. Ownership is `external`, `internal` or `notOwned`. Native copies are validated against the frozen candidate, and the exact address owner is retired before publication. The outer presentation owner remains until revoke, a rendered hidden Flutter frame and matching hidden ACK complete. Unknown cleanup blocks inventory, recovery and replacement custody. The original 120-second deadline includes scan, verification and presentation; native and Dart checks do not rely on UI timers alone.
 
 Camera events contain only `ok:true`, the exact `handle` and `status:"addressAccepted"` or `"addressInvalid"`. The candidate stays native until ownership verification returns its deliberate private presentation. Privacy events identify `kind:"addressScan"` and the exact id. Background, capture, cancellation, expiry and disposal erase owned address/result buffers and suppress late delivery. Viewing-only verification has no protected-read inactivity exemption. Flutter removes the platform view and renders before verification; inactive verification retires its exact owner and rejects late results. A specific native failure delivered after cover/revocation may update the last operation's explanation only after cleanup; it cannot alter a replacement scan.
 
@@ -445,7 +407,7 @@ Native tests cover all six actual Rust vectors, denial, deadlines before/after d
 
 Locked-vault Home opens a separate `RequestController` and request route. Camera permission precedes the version/id viewing-only native start. Permission results remain hidden during their exact native handoff; verification has no authentication exemption and true background cancels the originating intent. The controller owns only an opaque handle, immutable review, bounded progress and presentation state. It never loads synthetic accounts, supplies protected vault bytes or calls generic reset/open/scanbegin. Its conservative monotonic 120-second deadline starts at request admission; direct deadline checks supplement its timer and cannot extend the native owner's window.
 
-Camera callbacks must match the exact operation and source handle. Completion freezes the native review, ignores later frames and checks the selected profile on the build-selected network. Ordinary reviews require integer V6/NU6.3, two distinct output actions, one real input, canonical empty change memo, bounded values/bytes/addresses and a recomputed input/output/fee balance; expanded reviews add their exact recipient or independent-item bounds and aggregate bindings. Memo-kind consistency follows the pinned protocol implementation; text is decoded before rendering and control characters are escaped. These are presentation checks, not a substitute for Rust's PCZT validation, ownership verification or review-hash binding.
+Camera callbacks must match the exact operation and source handle. Completion freezes the native review, ignores later frames and checks the selected profile on the native-selected network. Ordinary reviews require integer V6/NU6.3, two distinct output actions, one real input, canonical empty change memo, bounded values/bytes/addresses and a recomputed input/output/fee balance; expanded reviews add their exact recipient or independent-item bounds and aggregate bindings. Memo-kind consistency follows the pinned protocol implementation; text is decoded before rendering and control characters are escaped. These are presentation checks, not a substitute for Rust's PCZT validation, ownership verification or review-hash binding.
 
 The review presents full recipient and amount, fee, total debit, verified change, full change address, memo bytes, network/pool, expiry and offline limitations. A separate deliberate approval action starts fresh native protected retrieval and one-use signing of this immutable review. Inventory refresh cannot route away from an owned request or its cleanup. Leaving the route first removes camera/review data, revokes the exact native id, waits for a rendered hidden frame and acknowledges that same id; only then can Home inspect storage again. Duplicate events join the same cleanup, late start replies cannot touch a replacement, and unconfirmed cleanup blocks another operation.
 
@@ -477,7 +439,7 @@ After discarding the first request, the iOS app case explicitly approves the sec
 
 Owned entropy, seed and temporary canonical UFVK strings are zeroized when deriving the context. The dependency's `FullViewingKey` and the temporary decoded UFVK types do not provide a complete overwrite guarantee; the context retains private viewing material through scan/review and ordinarily drops it when the owner ends. This limitation does not permit persistence, diagnostics or an unbounded lifetime for the context.
 
-Open runs the profile-specific validator against the decoded account and request under the build-selected NU6.3 policy. Host-provided summaries are not accepted. The Rust owner stores one immutable validated operation, a CSPRNG-generated 32-byte handle, and a monotonic opening time. Duplicate opens fail. Cancel/reset discard it; expired and stale handles fail. Native operations expire at 120 seconds without extending on review. An expired owner is discarded on the next native operation; Flutter also schedules discard before awaiting open so bridge/validation latency does not extend visible lifetime.
+Open runs the profile-specific validator against the decoded account and request under the native-selected NU6.3 policy. Host-provided summaries are not accepted. The Rust owner stores one immutable validated operation, a CSPRNG-generated 32-byte handle, and a monotonic opening time. Duplicate opens fail. Cancel/reset discard it; expired and stale handles fail. Native operations expire at 120 seconds without extending on review. An expired owner is discarded on the next native operation; Flutter also schedules discard before awaiting open so bridge/validation latency does not extend visible lifetime.
 
 The controller rejects late async results using a generation counter and cancels the exact stale handle, which cannot discard a newer request. Platform lifecycle gates close before native reset and reject background calls. iOS additionally rejects callbacks from an older active generation. Background/inactive transitions immediately hide and discard the Flutter review. Process restart starts with an empty owner and no persisted request.
 

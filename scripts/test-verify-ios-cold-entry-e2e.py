@@ -39,21 +39,21 @@ def actual_evidence():
 
 class ColdEntryEvidenceTests(unittest.TestCase):
     def test_build_command_pins_one_explicit_testnet_network(self):
-        with patch.dict(os.environ, {"DART_DEFINES": "U0VBTF9TSUdORVJfTkVUV09SSz1tYWlubmV0"}):
+        with patch.dict(os.environ, {"SEAL_E2E_FIXTURE_NETWORK": "U0VBTF9TSUdORVJfTkVUV09SSz1tYWlubmV0"}):
             command = cold.build_command("simulator", Path("build"))
         self.assertEqual(
-            [str(value) for value in command if str(value).startswith("DART_DEFINES=")],
-            ["DART_DEFINES=" + cold.TESTNET_DEFINE],
+            [str(value) for value in command if str(value).startswith("SEAL_E2E_FIXTURE_NETWORK=")],
+            ["SEAL_E2E_FIXTURE_NETWORK=" + cold.TESTNET_FIXTURE_NETWORK],
         )
         self.assertEqual(len(cold.verify_build_command(command)), 64)
 
     def test_build_command_rejects_missing_or_inherited_network(self):
         command = cold.build_command("simulator", Path("build"))
-        without_network = [value for value in command if not str(value).startswith("DART_DEFINES=")]
+        without_network = [value for value in command if not str(value).startswith("SEAL_E2E_FIXTURE_NETWORK=")]
         with self.assertRaisesRegex(RuntimeError, "one exact Testnet"):
             cold.verify_build_command(without_network)
         inherited_mainnet = without_network + [
-            "DART_DEFINES=U0VBTF9TSUdORVJfTkVUV09SSz1tYWlubmV0"
+            "SEAL_E2E_FIXTURE_NETWORK=U0VBTF9TSUdORVJfTkVUV09SSz1tYWlubmV0"
         ]
         with self.assertRaisesRegex(RuntimeError, "one exact Testnet"):
             cold.verify_build_command(inherited_mainnet)
@@ -61,7 +61,7 @@ class ColdEntryEvidenceTests(unittest.TestCase):
     def test_source_identity_covers_native_crates_and_network_parser(self):
         identity = cold.source_identity()
         self.assertIn("crates/seal-mobile/src/lib.rs", identity)
-        self.assertIn("scripts/read-signer-network.py", identity)
+        self.assertIn("scripts/read-fixture-network.py", identity)
 
     def test_accepts_one_cold_read_and_no_resume_read(self):
         cold.verify_native_evidence(actual_evidence())

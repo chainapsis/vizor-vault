@@ -83,10 +83,10 @@ if enabled:
     if corpus_mode == "native-roundtrip":
         from ios_native_corpus import lane_descriptor, select_cases, verify_generated_request
 
-        network = subprocess.run(
-            [sys.executable, str(ROOT / "scripts/read-signer-network.py"), "--require-explicit"],
-            cwd=ROOT, check=True, capture_output=True, text=True,
-        ).stdout.strip()
+        # Fixture selection is test data only; the app always starts Mainnet.
+        network = os.environ.get("SEAL_E2E_FIXTURE_NETWORK", "testnet")
+        if network not in {"mainnet", "testnet"}:
+            raise ValueError("Unsupported test fixture network")
         reviews = {}
         for case in select_cases(network):
             generated_case = generated / "native-corpus" / case.identifier
@@ -114,10 +114,10 @@ if enabled:
     if corpus_mode == "native-immediate":
         from ios_native_immediate_corpus import lane_descriptor, select_cases, verify_generated_request
 
-        network = subprocess.run(
-            [sys.executable, str(ROOT / "scripts/read-signer-network.py"), "--require-explicit"],
-            cwd=ROOT, check=True, capture_output=True, text=True,
-        ).stdout.strip()
+        # Fixture selection is test data only; the app always starts Mainnet.
+        network = os.environ.get("SEAL_E2E_FIXTURE_NETWORK", "testnet")
+        if network not in {"mainnet", "testnet"}:
+            raise ValueError("Unsupported test fixture network")
         reviews, manifests = {}, {}
         for case in select_cases(network):
             generated_case = generated / "native-immediate" / case.identifier

@@ -5268,21 +5268,21 @@ mod tests {
     ) -> OwnedDependentRounds {
         let funding = SigningRequest::new(
             RequestId::new([operation_tag; 32]),
-            crate::SIGNER_NETWORK,
+            crate::selected_network(),
             account,
             fixture.funding_pczt.clone(),
         )
         .unwrap();
         let child = SigningRequest::new(
             RequestId::new([operation_tag.wrapping_add(1); 32]),
-            crate::SIGNER_NETWORK,
+            crate::selected_network(),
             account,
             committed_child.to_vec(),
         )
         .unwrap();
         let manifest = LogicalSigningManifest::new(
             LogicalOperationId::new([operation_tag; 32]),
-            crate::SIGNER_NETWORK,
+            crate::selected_network(),
             account,
             vec![
                 LogicalManifestChild::new(0, funding.request_id, funding.request_digest),
@@ -5376,12 +5376,12 @@ mod tests {
                     &seal_test_host::fixture::SYNTHETIC_VAULT_SEED,
                     ordinal,
                     true,
-                    crate::SIGNER_NETWORK,
+                    crate::selected_network(),
                 )
                 .unwrap();
             SigningRequest::new(
                 RequestId::new([0xe0 + u8::try_from(ordinal).unwrap(); 32]),
-                crate::SIGNER_NETWORK,
+                crate::selected_network(),
                 account,
                 fixture.signer_pczt,
             )
@@ -5402,12 +5402,12 @@ mod tests {
                     &seal_test_host::fixture::SYNTHETIC_VAULT_SEED,
                     ordinal,
                     true,
-                    crate::SIGNER_NETWORK,
+                    crate::selected_network(),
                 )
                 .unwrap();
             SigningRequest::new(
                 RequestId::new([0xd0 + u8::try_from(ordinal).unwrap(); 32]),
-                crate::SIGNER_NETWORK,
+                crate::selected_network(),
                 account,
                 fixture.signer_pczt,
             )
@@ -5519,12 +5519,12 @@ mod tests {
             &seed,
             1,
             true,
-            crate::SIGNER_NETWORK,
+            crate::selected_network(),
         )
         .unwrap();
         let second = SigningRequest::new(
             RequestId::new([0xc9; 32]),
-            crate::SIGNER_NETWORK,
+            crate::selected_network(),
             selection.account_commitment,
             fixture.signer_pczt,
         )
@@ -5691,7 +5691,8 @@ mod tests {
         operation_tag: u8,
     ) {
         let generated =
-            build_owned_linked_fixture_for_seed_and_network(seed, crate::SIGNER_NETWORK).unwrap();
+            build_owned_linked_fixture_for_seed_and_network(seed, crate::selected_network())
+                .unwrap();
         let committed_child = generated.payment_pczt.clone();
         let requests = owned_dependent_rounds(
             generated,
@@ -5702,7 +5703,7 @@ mod tests {
         let first_request = requests.round_zero.clone();
         let first = prepare_round_zero(
             first_request.clone(),
-            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            SpendPolicyV2::provisional(crate::selected_network()),
             limits(),
         )
         .unwrap();
@@ -5801,7 +5802,11 @@ mod tests {
     }
 
     fn prepare_next_request_through_intake(request: &SigningRoundRequest) -> RoundBegin {
-        let scan = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+        let scan = scan_begin(
+            SpendPolicyV2::provisional(crate::selected_network()),
+            limits(),
+        )
+        .unwrap();
         intake_tests::complete_intake(scan.scan, request)
     }
 
@@ -5886,7 +5891,11 @@ mod tests {
     fn try_next_request_through_intake(
         request: &SigningRoundRequest,
     ) -> Result<RoundHiddenOutcome, SealNativeStatus> {
-        let scan = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+        let scan = scan_begin(
+            SpendPolicyV2::provisional(crate::selected_network()),
+            limits(),
+        )
+        .unwrap();
         intake_tests::feed(scan.scan, request);
         let hidden = camera_stopped(scan.scan).unwrap().hidden;
         acknowledge_hidden(hidden)
@@ -5898,7 +5907,7 @@ mod tests {
     ) -> (RoundBegin, RoundResponseHandle) {
         let begun = prepare_round_zero(
             request,
-            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            SpendPolicyV2::provisional(crate::selected_network()),
             limits(),
         )
         .unwrap();
@@ -6000,7 +6009,7 @@ mod tests {
         };
         let begun = prepare_round_zero(
             request,
-            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            SpendPolicyV2::provisional(crate::selected_network()),
             limits(),
         )
         .unwrap();
@@ -6033,7 +6042,7 @@ mod tests {
         let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
         let begun = prepare_round_zero(
             fixture.request,
-            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            SpendPolicyV2::provisional(crate::selected_network()),
             limits(),
         )
         .unwrap();
@@ -6143,7 +6152,7 @@ mod tests {
         .unwrap();
         let begun = prepare_round_zero(
             nonfinal_first_round(child, &future),
-            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            SpendPolicyV2::provisional(crate::selected_network()),
             limits(),
         )
         .unwrap();
@@ -6171,7 +6180,7 @@ mod tests {
         let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
         let begun = prepare_round_zero(
             fixture.request,
-            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            SpendPolicyV2::provisional(crate::selected_network()),
             limits(),
         )
         .unwrap();
@@ -6202,7 +6211,7 @@ mod tests {
         let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
         let begun = prepare_round_zero(
             fixture.request,
-            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            SpendPolicyV2::provisional(crate::selected_network()),
             limits(),
         )
         .unwrap();
@@ -6251,7 +6260,7 @@ mod tests {
         .unwrap();
         let begun = prepare_round_zero(
             nonfinal_first_round(child, &future),
-            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            SpendPolicyV2::provisional(crate::selected_network()),
             limits(),
         )
         .unwrap();
@@ -6307,7 +6316,7 @@ mod tests {
         let retry = retained_round_fixture(RetainedRoundCase::Ordinary);
         let retry = prepare_round_zero(
             retry.request,
-            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            SpendPolicyV2::provisional(crate::selected_network()),
             limits(),
         )
         .unwrap();
@@ -6346,7 +6355,7 @@ mod tests {
         assert!(matches!(
             prepare_round_zero(
                 fixture.request,
-                SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+                SpendPolicyV2::provisional(crate::selected_network()),
                 limits(),
             ),
             Err(SealNativeStatus::Pending)
@@ -6376,7 +6385,7 @@ mod tests {
         assert!(matches!(
             prepare_round_zero(
                 fixture.request,
-                SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+                SpendPolicyV2::provisional(crate::selected_network()),
                 tiny_review,
             ),
             Err(SealNativeStatus::ResourceLimit)
@@ -6394,7 +6403,7 @@ mod tests {
         let retry = retained_round_fixture(RetainedRoundCase::Ordinary);
         let begun = prepare_round_zero(
             retry.request,
-            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            SpendPolicyV2::provisional(crate::selected_network()),
             limits(),
         )
         .unwrap();
@@ -6409,7 +6418,7 @@ mod tests {
         let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
         let begun = prepare_round_zero(
             fixture.request,
-            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            SpendPolicyV2::provisional(crate::selected_network()),
             limits(),
         )
         .unwrap();
@@ -6431,7 +6440,7 @@ mod tests {
         let fixture = retained_round_fixture(RetainedRoundCase::MaximumNoChange);
         let begun = prepare_round_zero(
             fixture.request,
-            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            SpendPolicyV2::provisional(crate::selected_network()),
             limits(),
         )
         .unwrap();
@@ -6464,7 +6473,7 @@ mod tests {
             RetainedRoundCase::EphemeralRefundShielding,
             RetainedRoundCase::LinkedTransparentParent,
         ];
-        if crate::SIGNER_NETWORK == NetworkId::Testnet {
+        if crate::selected_network() == NetworkId::Testnet {
             cases.push(RetainedRoundCase::LinkedShieldedParent);
         }
         for case in cases {
@@ -6472,7 +6481,7 @@ mod tests {
             let selection = install_base_selection();
             let fixture = retained_round_fixture(case);
             assert!(!fixture.label.is_empty());
-            assert_eq!(fixture.network, crate::SIGNER_NETWORK);
+            assert_eq!(fixture.network, crate::selected_network());
             assert_eq!(
                 fixture.pairing.base_account.account_commitment,
                 selection.account_commitment
@@ -6483,7 +6492,7 @@ mod tests {
             );
             let begun = prepare_round_zero(
                 fixture.request,
-                SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+                SpendPolicyV2::provisional(crate::selected_network()),
                 limits(),
             )
             .unwrap();
@@ -6536,7 +6545,7 @@ mod tests {
                 .clone();
             let begun = prepare_round_zero(
                 final_one_child_round(child),
-                SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+                SpendPolicyV2::provisional(crate::selected_network()),
                 limits(),
             )
             .unwrap();
@@ -6559,7 +6568,7 @@ mod tests {
             let request = final_one_child_round(nfkd_hidden_request(&selection));
             let begun = prepare_round_zero(
                 request,
-                SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+                SpendPolicyV2::provisional(crate::selected_network()),
                 limits(),
             )
             .unwrap();
@@ -6584,7 +6593,7 @@ mod tests {
         let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
         let begun = prepare_round_zero(
             fixture.request,
-            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            SpendPolicyV2::provisional(crate::selected_network()),
             limits(),
         )
         .unwrap();
@@ -6612,7 +6621,7 @@ mod tests {
         let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
         let begun = prepare_round_zero(
             fixture.request,
-            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            SpendPolicyV2::provisional(crate::selected_network()),
             limits(),
         )
         .unwrap();
@@ -6636,7 +6645,7 @@ mod tests {
         let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
         let begun = prepare_round_zero(
             fixture.request,
-            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            SpendPolicyV2::provisional(crate::selected_network()),
             limits(),
         )
         .unwrap();
@@ -6659,7 +6668,7 @@ mod tests {
         let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
         let begun = prepare_round_zero(
             fixture.request,
-            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            SpendPolicyV2::provisional(crate::selected_network()),
             limits(),
         )
         .unwrap();
@@ -6681,7 +6690,7 @@ mod tests {
         let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
         let old = prepare_round_zero(
             fixture.request,
-            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            SpendPolicyV2::provisional(crate::selected_network()),
             limits(),
         )
         .unwrap();
@@ -6695,7 +6704,7 @@ mod tests {
         let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
         let replacement = prepare_round_zero(
             fixture.request,
-            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            SpendPolicyV2::provisional(crate::selected_network()),
             limits(),
         )
         .unwrap();
@@ -6722,7 +6731,7 @@ mod tests {
         let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
         let begun = prepare_round_zero(
             fixture.request,
-            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            SpendPolicyV2::provisional(crate::selected_network()),
             limits(),
         )
         .unwrap();
@@ -6740,7 +6749,7 @@ mod tests {
         let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
         let retry = prepare_round_zero(
             fixture.request,
-            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            SpendPolicyV2::provisional(crate::selected_network()),
             limits(),
         )
         .unwrap();
@@ -6755,7 +6764,7 @@ mod tests {
             let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
             let begun = prepare_round_zero(
                 fixture.request,
-                SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+                SpendPolicyV2::provisional(crate::selected_network()),
                 limits(),
             )
             .unwrap();
@@ -6781,7 +6790,7 @@ mod tests {
             .unwrap();
             let begun = prepare_round_zero(
                 nonfinal_first_round(child, &future),
-                SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+                SpendPolicyV2::provisional(crate::selected_network()),
                 limits(),
             )
             .unwrap();
@@ -6815,7 +6824,7 @@ mod tests {
         let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
         let begun = prepare_round_zero(
             fixture.request,
-            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            SpendPolicyV2::provisional(crate::selected_network()),
             limits(),
         )
         .unwrap();
@@ -6851,7 +6860,7 @@ mod tests {
             let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
             let begun = prepare_round_zero(
                 fixture.request,
-                SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+                SpendPolicyV2::provisional(crate::selected_network()),
                 limits(),
             )
             .unwrap();
@@ -6920,7 +6929,7 @@ mod tests {
         .unwrap();
         let begun = prepare_round_zero(
             nonfinal_first_round(child, &future),
-            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            SpendPolicyV2::provisional(crate::selected_network()),
             limits(),
         )
         .unwrap();
@@ -6979,7 +6988,7 @@ mod tests {
         let requests = independent_two_round_requests();
         let first = prepare_round_zero(
             requests.round_zero.clone(),
-            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            SpendPolicyV2::provisional(crate::selected_network()),
             limits(),
         )
         .unwrap();
@@ -7042,7 +7051,7 @@ mod tests {
         .unwrap();
         let begun = prepare_round_zero(
             nonfinal_first_round(child, &future),
-            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            SpendPolicyV2::provisional(crate::selected_network()),
             limits(),
         )
         .unwrap();
@@ -7176,7 +7185,7 @@ mod tests {
         assert_eq!(
             prepare_round_zero(
                 linked_transparent_parent_split(),
-                SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+                SpendPolicyV2::provisional(crate::selected_network()),
                 limits(),
             )
             .err(),
@@ -7217,7 +7226,7 @@ mod tests {
         let base_seed = seal_test_host::fixture::SYNTHETIC_VAULT_SEED;
 
         let foreign_fixture =
-            build_owned_linked_fixture_for_seed_and_network(&base_seed, crate::SIGNER_NETWORK)
+            build_owned_linked_fixture_for_seed_and_network(&base_seed, crate::selected_network())
                 .unwrap();
         let foreign_child = foreign_fixture.payment_pczt.clone();
         let foreign = owned_dependent_rounds(
@@ -7229,7 +7238,7 @@ mod tests {
         assert_eq!(
             prepare_round_zero(
                 foreign.round_zero,
-                SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+                SpendPolicyV2::provisional(crate::selected_network()),
                 limits(),
             )
             .err(),
@@ -7241,9 +7250,11 @@ mod tests {
             assert!(viewing.closing_round.is_none());
         }
 
-        let mut stripped_parent =
-            build_owned_linked_fixture_for_seed_and_network(&nfkd_seed(), crate::SIGNER_NETWORK)
-                .unwrap();
+        let mut stripped_parent = build_owned_linked_fixture_for_seed_and_network(
+            &nfkd_seed(),
+            crate::selected_network(),
+        )
+        .unwrap();
         stripped_parent.funding_pczt = stripped_parent.stripped_parent_pczt.clone();
         let child = stripped_parent.payment_pczt.clone();
         let stripped =
@@ -7251,7 +7262,7 @@ mod tests {
         assert_eq!(
             prepare_round_zero(
                 stripped.round_zero,
-                SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+                SpendPolicyV2::provisional(crate::selected_network()),
                 limits(),
             )
             .err(),
@@ -7269,7 +7280,7 @@ mod tests {
             let selection = install_base_selection();
             let fixture = build_owned_linked_fixture_for_seed_and_network(
                 &seal_test_host::fixture::SYNTHETIC_VAULT_SEED,
-                crate::SIGNER_NETWORK,
+                crate::selected_network(),
             )
             .unwrap();
             let stripped_child = fixture.stripped_child_pczt.clone();
@@ -7293,7 +7304,7 @@ mod tests {
 
             let substituted = SigningRequest::new(
                 requests.child.request_id,
-                crate::SIGNER_NETWORK,
+                crate::selected_network(),
                 selection.account_commitment,
                 correct_child,
             )
@@ -7317,7 +7328,7 @@ mod tests {
             let selection = install_base_selection();
             let fixture = build_owned_linked_fixture_for_seed_and_network(
                 &seal_test_host::fixture::SYNTHETIC_VAULT_SEED,
-                crate::SIGNER_NETWORK,
+                crate::selected_network(),
             )
             .unwrap();
             let correct_child = fixture.payment_pczt.clone();
@@ -7330,7 +7341,7 @@ mod tests {
             let digest = AcceptedPrefixDigest::new(prior.accepted.prefix.digest());
             let alternate = SigningRequest::new(
                 requests.child.request_id,
-                crate::SIGNER_NETWORK,
+                crate::selected_network(),
                 selection.account_commitment,
                 alternate_child,
             )
@@ -7408,8 +7419,11 @@ mod tests {
                     Arc::downgrade(&responded.value.response),
                 )
             };
-            let scan =
-                scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+            let scan = scan_begin(
+                SpendPolicyV2::provisional(crate::selected_network()),
+                limits(),
+            )
+            .unwrap();
             let (request_retire, replacement, identity, generation, origin, terminal, delivery) = {
                 let mut viewing = viewing_api::owner().lock().unwrap();
                 let session = crate::OWNER.get().unwrap().lock().unwrap();
@@ -7445,8 +7459,11 @@ mod tests {
                     assert!(old_response.upgrade().is_some());
                     assert!(viewing_api::owner().lock().unwrap().round_worker_claims > 0);
                     assert_eq!(
-                        scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits(),)
-                            .err(),
+                        scan_begin(
+                            SpendPolicyV2::provisional(crate::selected_network()),
+                            limits(),
+                        )
+                        .err(),
                         Some(SealNativeStatus::ViewingStale)
                     );
                     release_cleanup_pause(&STAGE_DETACHED_PAYLOAD_DROP_PAUSE);
@@ -7557,8 +7574,11 @@ mod tests {
             let request = requests.later(AcceptedPrefixDigest::new(
                 old_wrapper.upgrade().unwrap().prefix.digest(),
             ));
-            let scan =
-                scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+            let scan = scan_begin(
+                SpendPolicyV2::provisional(crate::selected_network()),
+                limits(),
+            )
+            .unwrap();
             let (worker, pause, request_retire) = if preparing {
                 intake_tests::feed(scan.scan, &request);
                 let hidden = camera_stopped(scan.scan).unwrap().hidden;
@@ -7683,8 +7703,11 @@ mod tests {
                 )
             };
             let request = requests.later(digest);
-            let scan =
-                scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+            let scan = scan_begin(
+                SpendPolicyV2::provisional(crate::selected_network()),
+                limits(),
+            )
+            .unwrap();
             intake_tests::feed(scan.scan, &request);
             let hidden = camera_stopped(scan.scan).unwrap().hidden;
             arm_cleanup_pause(&PREPARE_FINAL_FENCE_PAUSE);
@@ -7733,7 +7756,7 @@ mod tests {
             let selection = install_base_selection();
             let fixture = build_owned_linked_fixture_for_seed_and_network(
                 &seal_test_host::fixture::SYNTHETIC_VAULT_SEED,
-                crate::SIGNER_NETWORK,
+                crate::selected_network(),
             )
             .unwrap();
             let stripped_child = fixture.stripped_child_pczt.clone();
@@ -7762,8 +7785,11 @@ mod tests {
                 )
             };
             let request = requests.later(digest);
-            let scan =
-                scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+            let scan = scan_begin(
+                SpendPolicyV2::provisional(crate::selected_network()),
+                limits(),
+            )
+            .unwrap();
             intake_tests::feed(scan.scan, &request);
             let hidden = camera_stopped(scan.scan).unwrap().hidden;
             arm_cleanup_pause(&STAGE_ROLLBACK_DRAIN_PAUSE);
@@ -8016,7 +8042,7 @@ mod tests {
         let requests = independent_two_round_requests();
         let first = prepare_round_zero(
             requests.round_zero.clone(),
-            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            SpendPolicyV2::provisional(crate::selected_network()),
             limits(),
         )
         .unwrap();
@@ -8086,7 +8112,7 @@ mod tests {
             let begun = if round_index == 0 {
                 prepare_round_zero(
                     request.clone(),
-                    SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+                    SpendPolicyV2::provisional(crate::selected_network()),
                     limits(),
                 )
             } else {
@@ -8131,7 +8157,7 @@ mod tests {
         let requests = nfkd_hidden_two_round_requests(&selection);
         let first = prepare_round_zero(
             requests.round_zero.clone(),
-            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            SpendPolicyV2::provisional(crate::selected_network()),
             limits(),
         )
         .unwrap();
@@ -8182,7 +8208,7 @@ mod tests {
         let requests = independent_two_round_requests();
         let begun = prepare_round_zero(
             requests.round_zero.clone(),
-            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            SpendPolicyV2::provisional(crate::selected_network()),
             limits(),
         )
         .unwrap();
@@ -8217,7 +8243,7 @@ mod tests {
         let requests = independent_two_round_requests();
         let first = prepare_round_zero(
             requests.round_zero.clone(),
-            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            SpendPolicyV2::provisional(crate::selected_network()),
             limits(),
         )
         .unwrap();
@@ -8269,7 +8295,7 @@ mod tests {
         let requests = independent_two_round_requests();
         let begun = prepare_round_zero(
             requests.round_zero,
-            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            SpendPolicyV2::provisional(crate::selected_network()),
             limits(),
         )
         .unwrap();
@@ -8312,7 +8338,7 @@ mod tests {
         let requests = independent_two_round_requests();
         let first = prepare_round_zero(
             requests.round_zero.clone(),
-            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            SpendPolicyV2::provisional(crate::selected_network()),
             limits(),
         )
         .unwrap();
@@ -8386,7 +8412,7 @@ mod tests {
         let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
         let begun = prepare_round_zero(
             fixture.request,
-            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            SpendPolicyV2::provisional(crate::selected_network()),
             limits(),
         )
         .unwrap();
@@ -8469,7 +8495,7 @@ mod tests {
             let requests = independent_two_round_requests();
             let begun = prepare_round_zero(
                 requests.round_zero,
-                SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+                SpendPolicyV2::provisional(crate::selected_network()),
                 limits(),
             )
             .unwrap();
@@ -8524,7 +8550,7 @@ mod tests {
         let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
         let begun = prepare_round_zero(
             fixture.request,
-            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            SpendPolicyV2::provisional(crate::selected_network()),
             limits(),
         )
         .unwrap();
@@ -8633,7 +8659,7 @@ mod tests {
         let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
         let begun = prepare_round_zero(
             fixture.request,
-            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            SpendPolicyV2::provisional(crate::selected_network()),
             limits(),
         )
         .unwrap();
@@ -8703,7 +8729,7 @@ mod tests {
         let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
         let begun = prepare_round_zero(
             fixture.request,
-            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            SpendPolicyV2::provisional(crate::selected_network()),
             limits(),
         )
         .unwrap();
@@ -8774,7 +8800,7 @@ mod tests {
         let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
         let begun = prepare_round_zero(
             fixture.request,
-            SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+            SpendPolicyV2::provisional(crate::selected_network()),
             limits(),
         )
         .unwrap();

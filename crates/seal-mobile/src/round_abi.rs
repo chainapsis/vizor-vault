@@ -277,17 +277,21 @@ fn catch_result<T>(f: impl FnOnce() -> T, internal: impl FnOnce() -> T) -> T {
     catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|_| internal())
 }
 
-/// Starts the product signing-round scanner with the compiled network and
+/// Starts the product signing-round scanner with the native-selected network and
 /// closed native policy. No caller controls policy or resource limits.
 #[unsafe(no_mangle)]
 pub extern "C" fn seal_vault_round_scan_begin() -> SealRoundScanResult {
+    let _network_entry = crate::network_api::entry();
     catch_result(
         || {
             let limits = match closed_round_limits() {
                 Ok(limits) => limits,
                 Err(status) => return SealRoundScanResult::error(status),
             };
-            match round_api::scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits) {
+            match round_api::scan_begin(
+                SpendPolicyV2::provisional(crate::selected_network()),
+                limits,
+            ) {
                 Ok(value) => SealRoundScanResult {
                     status: SealNativeStatus::Ok,
                     scan: token(value.scan.bytes()),
@@ -311,6 +315,7 @@ pub unsafe extern "C" fn seal_round_scan_frame(
     fragment: *const u8,
     len: usize,
 ) -> SealRoundScanResult {
+    let _network_entry = crate::network_api::entry();
     catch_result(
         || {
             if fragment.is_null() || len == 0 || len > MAX_UR_FRAGMENT_BYTES {
@@ -372,6 +377,7 @@ pub unsafe extern "C" fn seal_round_scan_frame(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn seal_round_scan_status(scan: SealNativeToken) -> SealRoundScanStatusResult {
+    let _network_entry = crate::network_api::entry();
     catch_result(
         || match round_api::scan_status(RoundScanHandle::from_bytes(scan.bytes)) {
             Ok(value) => SealRoundScanStatusResult {
@@ -395,6 +401,7 @@ pub extern "C" fn seal_round_scan_status(scan: SealNativeToken) -> SealRoundScan
 
 #[unsafe(no_mangle)]
 pub extern "C" fn seal_round_camera_stopped(scan: SealNativeToken) -> SealRoundHiddenResult {
+    let _network_entry = crate::network_api::entry();
     catch_result(
         || match round_api::camera_stopped(RoundScanHandle::from_bytes(scan.bytes)) {
             Ok(value) => SealRoundHiddenResult {
@@ -412,6 +419,7 @@ pub extern "C" fn seal_round_camera_stopped(scan: SealNativeToken) -> SealRoundH
 pub extern "C" fn seal_round_acknowledge_hidden(
     hidden: SealNativeToken,
 ) -> SealRoundHiddenAcknowledgeResult {
+    let _network_entry = crate::network_api::entry();
     catch_result(
         || match round_api::acknowledge_hidden(RoundHiddenHandle::from_bytes(hidden.bytes)) {
             Ok(RoundHiddenOutcome::Reviewed(value)) => SealRoundHiddenAcknowledgeResult {
@@ -446,6 +454,7 @@ pub extern "C" fn seal_round_acknowledge_hidden(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn seal_round_cancel_intake(scan: SealNativeToken) -> SealNativeStatus {
+    let _network_entry = crate::network_api::entry();
     catch_result(
         || {
             round_api::cancel_intake(RoundScanHandle::from_bytes(scan.bytes))
@@ -457,6 +466,7 @@ pub extern "C" fn seal_round_cancel_intake(scan: SealNativeToken) -> SealNativeS
 
 #[unsafe(no_mangle)]
 pub extern "C" fn seal_round_conceal_request(token_value: SealNativeToken) -> SealNativeStatus {
+    let _network_entry = crate::network_api::entry();
     catch_result(
         || {
             round_api::conceal_request(RoundRequestRetireToken::from_bytes(token_value.bytes))
@@ -468,6 +478,7 @@ pub extern "C" fn seal_round_conceal_request(token_value: SealNativeToken) -> Se
 
 #[unsafe(no_mangle)]
 pub extern "C" fn seal_round_terminal_cancel(token_value: SealNativeToken) -> SealNativeStatus {
+    let _network_entry = crate::network_api::entry();
     catch_result(
         || {
             round_api::terminal_cancel(RoundTerminalCancelToken::from_bytes(token_value.bytes))
@@ -479,6 +490,7 @@ pub extern "C" fn seal_round_terminal_cancel(token_value: SealNativeToken) -> Se
 
 #[unsafe(no_mangle)]
 pub extern "C" fn seal_vault_round_review(review: SealNativeToken) -> SealRoundReviewResult {
+    let _network_entry = crate::network_api::entry();
     catch_result(
         || {
             let snapshot = match round_api::review(RoundReviewHandle::from_bytes(review.bytes)) {
@@ -521,6 +533,7 @@ pub unsafe extern "C" fn seal_round_approve(
     observed_binding: *const u8,
     observed_len: usize,
 ) -> SealRoundLeaseResult {
+    let _network_entry = crate::network_api::entry();
     catch_result(
         || {
             if observed_binding.is_null() || observed_len != 32 {
@@ -553,6 +566,7 @@ pub unsafe extern "C" fn seal_vault_round_finish(
     protected_record: *const u8,
     len: usize,
 ) -> SealRoundResponseResult {
+    let _network_entry = crate::network_api::entry();
     catch_result(
         || {
             if protected_record.is_null() || len != seal_core::native_vault::PAYLOAD_BYTES {
@@ -583,6 +597,7 @@ pub unsafe extern "C" fn seal_vault_round_finish(
 pub extern "C" fn seal_round_redisplay(
     response: SealRoundResponseHandle,
 ) -> SealRoundDisplayResult {
+    let _network_entry = crate::network_api::entry();
     catch_result(
         || {
             let snapshot = match round_api::redisplay(response.into_typed()) {
@@ -627,6 +642,7 @@ fn delivery_state(value: RoundDeliveryState) -> u32 {
 pub extern "C" fn seal_round_mark_delivery_lost(
     response: SealRoundResponseHandle,
 ) -> SealRoundDeliveryResult {
+    let _network_entry = crate::network_api::entry();
     catch_result(
         || match round_api::mark_delivery_lost(response.into_typed()) {
             Ok(value) => SealRoundDeliveryResult {

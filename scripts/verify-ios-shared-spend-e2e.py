@@ -14,7 +14,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = "com.chainapsis.seal.e2e"
-TESTNET_DEFINE = base64.b64encode(b"SEAL_SIGNER_NETWORK=testnet").decode("ascii")
+TESTNET_FIXTURE_NETWORK = "testnet"
 REQUIRED_TEST = "AppFlowUITests/testSharedSpendV2SigningFlow()"
 TEST_SELECTOR = "RunnerAppUITests/" + REQUIRED_TEST.removesuffix("()")
 HEX_FIELDS = {
@@ -65,20 +65,20 @@ def build_command(simulator, build):
         "-destination", f"platform=iOS Simulator,id={simulator}",
         "-derivedDataPath", build, "CODE_SIGNING_ALLOWED=NO",
         "SEAL_APP_TEST_CONDITIONS=SEAL_APP_E2E", f"SEAL_APP_BUNDLE_IDENTIFIER={PACKAGE}",
-        f"DART_DEFINES={TESTNET_DEFINE}", "-parallel-testing-enabled", "NO",
+        f"SEAL_E2E_FIXTURE_NETWORK={TESTNET_FIXTURE_NETWORK}", "-parallel-testing-enabled", "NO",
     ]
 
 
 def verify_build_command(command):
     definitions = [
-        str(part).removeprefix("DART_DEFINES=")
-        for part in command if str(part).startswith("DART_DEFINES=")
+        str(part).removeprefix("SEAL_E2E_FIXTURE_NETWORK=")
+        for part in command if str(part).startswith("SEAL_E2E_FIXTURE_NETWORK=")
     ]
-    if definitions != [TESTNET_DEFINE]:
-        raise RuntimeError("Shared-spend lane requires one exact Testnet Flutter build input")
-    parser = runpy.run_path(str(ROOT / "scripts/read-signer-network.py"))["signer_network"]
+    if definitions != [TESTNET_FIXTURE_NETWORK]:
+        raise RuntimeError("Shared-spend lane requires one exact Testnet public-fixture input")
+    parser = runpy.run_path(str(ROOT / "scripts/read-fixture-network.py"))["fixture_network"]
     if parser(definitions[0], require_explicit=True) != "testnet":
-        raise RuntimeError("Shared-spend lane did not select explicit Testnet native features")
+        raise RuntimeError("Shared-spend lane did not select Testnet fixture data")
     return hashlib.sha256(definitions[0].encode()).hexdigest()
 
 

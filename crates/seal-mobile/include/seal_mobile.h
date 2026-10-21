@@ -16,12 +16,33 @@ typedef struct SealMobileBuffer {
 SealMobileBuffer seal_mobile_call(const uint8_t *input, size_t len);
 void seal_mobile_free(SealMobileBuffer buffer);
 
-/* Fixed build-selected protocol network: mainnet = 1, testnet = 2. */
+/* Current native-selected protocol network: mainnet = 1, testnet = 2. */
 uint32_t seal_signer_network(void);
 /* Direct native custody only. These values never cross a Flutter channel. */
 typedef struct SealNativeToken {
   uint8_t bytes[32];
 } SealNativeToken;
+
+/* One process defaults to Mainnet. Switching never changes QR NetworkId bytes. */
+typedef struct SealNetworkStateResult {
+  uint32_t status;
+  uint32_t network;
+  uint64_t epoch;
+} SealNetworkStateResult;
+typedef struct SealNetworkSwitchResult {
+  uint32_t status;
+  SealNativeToken token;
+  uint32_t requires_read;
+} SealNetworkSwitchResult;
+SealNetworkStateResult seal_network_state(void);
+uint32_t seal_network_bind_current(const uint8_t *generation, size_t len);
+SealNetworkSwitchResult seal_network_switch_begin(
+    uint32_t target, const uint8_t *generation, size_t len, uint32_t empty);
+uint32_t seal_network_switch_prepare(
+    SealNativeToken token, const uint8_t *payload, size_t len);
+uint32_t seal_network_switch_commit(SealNativeToken token);
+uint32_t seal_network_switch_cancel(SealNativeToken token);
+uint32_t seal_network_forget_cached(uint32_t target);
 /* Exact native route after keyless preflight: 0 unknown, 1 shared spend,
  * 2 linked TEX, 3 general transparent operation.
  * The token is an owned handle/lease, never inferred by byte size. */

@@ -19,11 +19,11 @@ TEST_SELECTOR = "RunnerAppUITests/" + REQUIRED_TEST.removesuffix("()")
 
 
 def build_command(simulator, build):
-    define = base64.b64encode(b"SEAL_SIGNER_NETWORK=testnet").decode("ascii")
+    define = "testnet"
     return ["xcodebuild", "-workspace", "app/ios/Runner.xcworkspace", "-scheme", "RunnerAppE2E",
             "-configuration", "Debug", "-sdk", "iphonesimulator", "-destination", f"platform=iOS Simulator,id={simulator}",
             "-derivedDataPath", str(build), "CODE_SIGNING_ALLOWED=NO", "SEAL_APP_TEST_CONDITIONS=SEAL_APP_E2E",
-            "SEAL_APP_BUNDLE_IDENTIFIER=" + PACKAGE, f"DART_DEFINES={define}", "-parallel-testing-enabled", "NO"]
+            "SEAL_APP_BUNDLE_IDENTIFIER=" + PACKAGE, f"SEAL_E2E_FIXTURE_NETWORK={define}", "-parallel-testing-enabled", "NO"]
 
 
 def run(command, timeout=60, optional=False):

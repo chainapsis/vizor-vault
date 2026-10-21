@@ -132,7 +132,7 @@ class NativeCompilerTests(unittest.TestCase):
                 project = base / "source with spaces"
                 scripts = project / "scripts"
                 scripts.mkdir(parents=True)
-                for name in ("build-mobile-native.sh", "native-build-rustc.py", "read-signer-network.py"):
+                for name in ("build-mobile-native.sh", "native-build-rustc.py", "read-fixture-network.py"):
                     shutil.copy2(ROOT / "scripts" / name, scripts / name)
                 tool_dir = base / "tools"
                 tool_dir.mkdir()
@@ -158,7 +158,7 @@ class NativeCompilerTests(unittest.TestCase):
                 env.update(PATH=str(tool_dir) + os.pathsep + env["PATH"], CAPTURE=str(capture),
                            RUSTC_WRAPPER="/caller/wrapper", ANDROID_NDK_HOME=str(base / "ndk"),
                            CONFIGURATION="Release", PLATFORM_NAME="iphoneos",
-                           DART_DEFINES=base64.b64encode(b"SEAL_SIGNER_NETWORK=mainnet").decode())
+                           SEAL_E2E_FIXTURE_NETWORK="mainnet")
                 subprocess.run(["bash", str(scripts / "build-mobile-native.sh"), lane, "clippy"],
                                cwd=project, env=env, check=True, capture_output=True, text=True)
                 actual = json.loads(capture.read_text())
@@ -167,8 +167,7 @@ class NativeCompilerTests(unittest.TestCase):
                 self.assertEqual(actual["env"]["SEAL_NATIVE_INHERITED_RUSTC_WRAPPER"], "/caller/wrapper")
                 self.assertEqual(actual["env"]["RUSTC_WRAPPER"], str(scripts / "native-build-rustc.py"))
                 self.assertIn("--release", actual["args"])
-                self.assertIn("--no-default-features", actual["args"])
-                self.assertEqual(actual["args"][actual["args"].index("--features") + 1], "mainnet")
+                self.assertNotIn("--features", actual["args"])
 
 
 if __name__ == "__main__":

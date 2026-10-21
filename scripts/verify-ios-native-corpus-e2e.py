@@ -21,7 +21,7 @@ REPORT_SCHEMA = "seal.ios-native-corpus-e2e.report.v1"
 TEST_ID = base.CORPUS_TEST_ID
 EXTRA_SOURCES = (
     "fixtures/native-producer-roundtrip", "scripts/ios_native_corpus.py",
-    "scripts/test-ios-native-corpus.py", "scripts/read-signer-network.py",
+    "scripts/test-ios-native-corpus.py", "scripts/read-fixture-network.py",
     "scripts/verify-ios-native-corpus-e2e.py", "scripts/test-verify-ios-native-corpus-e2e.py",
 )
 
@@ -74,7 +74,7 @@ def collect_packaged(app: Path, network: str) -> tuple[dict, dict, bytes]:
         }
     descriptor = corpus.lane_descriptor(network, reviews)
     if corpus.read_file(app / "seal-app-e2e/native-producer-cases.json", 96 * 1024) != descriptor:
-        raise RuntimeError("Packaged corpus UI descriptor differs from the exact compiled-network cases")
+        raise RuntimeError("Packaged corpus UI descriptor differs from the exact public-fixture network cases")
     return packaged, reviews, descriptor
 
 

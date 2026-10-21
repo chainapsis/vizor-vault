@@ -1,10 +1,5 @@
 //! Shared mobile request owner and separate JSON/direct-native boundaries.
 
-#[cfg(all(feature = "mainnet", feature = "testnet"))]
-compile_error!("seal-mobile supports exactly one signing network");
-#[cfg(not(any(feature = "mainnet", feature = "testnet")))]
-compile_error!("seal-mobile requires either the mainnet or testnet feature");
-
 mod address_api;
 mod display;
 mod export_api;
@@ -103,15 +98,19 @@ pub(crate) const MAX_OUTPUT_BYTES: usize = 256 * 1024;
 const HANDLE_BYTES: usize = 32;
 const SESSION_TIMEOUT: Duration = Duration::from_secs(120);
 
-#[cfg(feature = "mainnet")]
-pub(crate) const SIGNER_NETWORK: NetworkId = NetworkId::Mainnet;
-#[cfg(feature = "testnet")]
-pub(crate) const SIGNER_NETWORK: NetworkId = NetworkId::Testnet;
+use network_api::selected_network;
+pub use network_api::{
+    SealNetworkStateResult, SealNetworkSwitchResult, seal_network_bind_current,
+    seal_network_forget_cached, seal_network_state, seal_network_switch_begin,
+    seal_network_switch_cancel, seal_network_switch_commit, seal_network_switch_prepare,
+};
+use viewing_api::network as network_api;
 
 /// Returns the selected protocol `NetworkId` wire value (mainnet 1, testnet 2).
 #[unsafe(no_mangle)]
 pub extern "C" fn seal_signer_network() -> u32 {
-    SIGNER_NETWORK as u32
+    let _network_entry = crate::network_api::entry();
+    selected_network() as u32
 }
 
 static OWNER: OnceLock<Mutex<SessionOwner>> = OnceLock::new();
@@ -552,7 +551,9 @@ impl SessionOwner {
         else {
             return Err(StableError::InvalidRequest);
         };
-        if account_export.network != SIGNER_NETWORK || signing_request.network != SIGNER_NETWORK {
+        if account_export.network != selected_network()
+            || signing_request.network != selected_network()
+        {
             return Err(StableError::WrongNetwork);
         }
         let account = AccountContext::from_ufvk(
@@ -561,9 +562,12 @@ impl SessionOwner {
             account_export.account_commitment,
         )
         .map_err(|_| StableError::InvalidAccount)?;
-        let validated =
-            validate_signing_request(Policy::nu6_3(SIGNER_NETWORK), &signing_request, &account)
-                .map_err(|_| StableError::ValidationFailed)?;
+        let validated = validate_signing_request(
+            Policy::nu6_3(selected_network()),
+            &signing_request,
+            &account,
+        )
+        .map_err(|_| StableError::ValidationFailed)?;
         let handle = random_handle()?;
         self.state = SessionState::Reviewing(PendingSession {
             handle,
@@ -586,7 +590,7 @@ impl SessionOwner {
         else {
             return Err(StableError::InvalidAccount);
         };
-        if account_export.network != SIGNER_NETWORK {
+        if account_export.network != selected_network() {
             return Err(StableError::WrongNetwork);
         }
         let account = AccountContext::from_ufvk(
@@ -662,7 +666,7 @@ impl SessionOwner {
         if !matches!(self.state, SessionState::Idle) || vault_api::has_draft(now) {
             return Err(StableError::SessionPending);
         }
-        if authority.account().network() != SIGNER_NETWORK {
+        if authority.account().network() != selected_network() {
             return Err(StableError::WrongNetwork);
         }
         let handle = random_handle()?;
@@ -729,13 +733,13 @@ impl SessionOwner {
                 })
             }
             Ok(ReceiveStatus::Complete(Message::SigningRequest(signing_request))) => {
-                if signing_request.network != SIGNER_NETWORK {
+                if signing_request.network != selected_network() {
                     return Err(StableError::WrongNetwork);
                 }
                 let request = match scanning.profile {
                     SigningProfile::Ordinary => PendingRequest::Ordinary(
                         validate_signing_request(
-                            Policy::nu6_3(SIGNER_NETWORK),
+                            Policy::nu6_3(selected_network()),
                             &signing_request,
                             scanning.authority.account(),
                         )
@@ -743,7 +747,7 @@ impl SessionOwner {
                     ),
                     SigningProfile::MultipleRecipientV1 => PendingRequest::MultipleRecipient(
                         validate_multiple_recipient_signing_request(
-                            MultipleRecipientPolicy::bounded(SIGNER_NETWORK),
+                            MultipleRecipientPolicy::bounded(selected_network()),
                             &signing_request,
                             scanning.authority.account(),
                         )
@@ -765,12 +769,12 @@ impl SessionOwner {
             }
             Ok(ReceiveStatus::Complete(Message::IndependentBatchRequest(request))) => {
                 if scanning.profile != SigningProfile::IndependentTransactionBatchV1
-                    || request.network != SIGNER_NETWORK
+                    || request.network != selected_network()
                 {
                     return Err(StableError::InvalidRequest);
                 }
                 let request = validate_independent_batch_request(
-                    IndependentBatchPolicy::bounded(SIGNER_NETWORK),
+                    IndependentBatchPolicy::bounded(selected_network()),
                     &request,
                     scanning.authority.account(),
                 )
@@ -788,14 +792,14 @@ impl SessionOwner {
                 if scanning.profile != SigningProfile::LinkedTexV1 {
                     return Err(StableError::InvalidRequest);
                 }
-                if request.network != SIGNER_NETWORK {
+                if request.network != selected_network() {
                     return Err(StableError::WrongNetwork);
                 }
                 let ScanAuthority::LinkedTex { account, extension } = &scanning.authority else {
                     return Err(StableError::InvalidRequest);
                 };
                 let request = validate_linked_tex_request(
-                    Policy::nu6_3(SIGNER_NETWORK),
+                    Policy::nu6_3(selected_network()),
                     &request,
                     extension,
                     account,
@@ -1083,6 +1087,7 @@ pub(crate) fn into_buffer(bytes: Vec<u8>) -> SealMobileBuffer {
 /// The caller must provide a readable `input` region of exactly `len` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn seal_mobile_call(input: *const u8, len: usize) -> SealMobileBuffer {
+    let _network_entry = crate::network_api::entry();
     let result = catch_unwind(AssertUnwindSafe(|| {
         if len > MAX_INPUT_BYTES {
             return error_json(StableError::InputTooLarge);
@@ -1105,6 +1110,7 @@ pub unsafe extern "C" fn seal_mobile_call(input: *const u8, len: usize) -> SealM
 /// previously been freed or modified.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn seal_mobile_free(buffer: SealMobileBuffer) {
+    let _network_entry = crate::network_api::entry();
     let _ = catch_unwind(AssertUnwindSafe(|| {
         if buffer.data.is_null() || buffer.len == 0 || buffer.len > MAX_OUTPUT_BYTES {
             return;
@@ -1490,6 +1496,12 @@ mod tests {
     );
     const OVERSIZED_LINKED_TEX_SIGNATURE_COUNT_UR: &str = "ur:bytes/hkadbzloadayhdcxbybybybybybybybybybybybybybybybybybybybybybybybybybybybybybybybybybybybyhdcxcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcphdcxeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeohdcxfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfylphdcxgogogogogogogogogogogogogogogogogogogogogogogogogogogogogogogogohdcxiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyhdcxktktktktktktktktktktktktktktktktktktktktktktktktktktktktktktktkthdcxlolololololololololololololololololololololololololololololololomegwlsgwft";
 
+    #[test]
+    fn runtime_network_defaults_to_mainnet() {
+        let _guard = global_c_abi_test_guard();
+        assert_eq!(seal_signer_network(), NetworkId::Mainnet as u32);
+    }
+
     fn account_for(network: NetworkId) -> AccountExport {
         let mut words = [0; WORD_COUNT];
         words[23] = 102;
@@ -1508,7 +1520,7 @@ mod tests {
 
     #[test]
     fn all_profile_admission_keeps_the_build_selected_account_network() {
-        let foreign = match SIGNER_NETWORK {
+        let foreign = match selected_network() {
             NetworkId::Mainnet => NetworkId::Testnet,
             NetworkId::Testnet => NetworkId::Mainnet,
         };
@@ -1517,7 +1529,7 @@ mod tests {
             SigningProfile::MultipleRecipientV1,
             SigningProfile::IndependentTransactionBatchV1,
         ] {
-            let export = account_for(SIGNER_NETWORK);
+            let export = account_for(selected_network());
             let context = AccountContext::from_ufvk(
                 export.network,
                 &export.canonical_ufvk,
@@ -1569,11 +1581,11 @@ mod tests {
 
     #[test]
     fn selected_network_abi_and_ordinary_admission_are_bound_together() {
-        assert_eq!(seal_signer_network(), SIGNER_NETWORK as u32);
-        let account = account_for(SIGNER_NETWORK);
+        assert_eq!(seal_signer_network(), selected_network() as u32);
+        let account = account_for(selected_network());
         let selected_request = SigningRequest::new(
             RequestId::new([0x21; 32]),
-            SIGNER_NETWORK,
+            selected_network(),
             account.account_commitment,
             vec![1],
         )
@@ -1588,7 +1600,7 @@ mod tests {
             Err(StableError::ValidationFailed)
         ));
 
-        let foreign = match SIGNER_NETWORK {
+        let foreign = match selected_network() {
             NetworkId::Mainnet => NetworkId::Testnet,
             NetworkId::Testnet => NetworkId::Mainnet,
         };
@@ -1640,7 +1652,7 @@ mod tests {
     /// above. Module tests use it wherever the network is not under test.
     pub(crate) fn selected_vault_wires() -> &'static (Vec<u8>, Vec<u8>) {
         static WIRES: OnceLock<(Vec<u8>, Vec<u8>)> = OnceLock::new();
-        WIRES.get_or_init(|| match SIGNER_NETWORK {
+        WIRES.get_or_init(|| match selected_network() {
             NetworkId::Testnet => (
                 include_bytes!("../../../fixtures/native-vault/account-export.cbor").to_vec(),
                 include_bytes!("../../../fixtures/native-vault/request.cbor").to_vec(),
@@ -1651,7 +1663,7 @@ mod tests {
 
     pub(crate) fn selected_linked_tex_wires() -> &'static (Vec<u8>, Vec<u8>) {
         static WIRES: OnceLock<(Vec<u8>, Vec<u8>)> = OnceLock::new();
-        WIRES.get_or_init(|| match SIGNER_NETWORK {
+        WIRES.get_or_init(|| match selected_network() {
             NetworkId::Testnet => (
                 include_bytes!("../test-fixtures/linked-tex-native-vault/request.cbor").to_vec(),
                 include_bytes!(
@@ -1662,7 +1674,7 @@ mod tests {
             NetworkId::Mainnet => {
                 let fixture =
                     seal_test_host::linked_tex_fixture::build_linked_tex_request_for_network(
-                        SIGNER_NETWORK,
+                        selected_network(),
                     )
                     .unwrap();
                 assert_eq!(fixture.seed, seal_test_host::fixture::SYNTHETIC_VAULT_SEED);
@@ -1681,14 +1693,14 @@ mod tests {
     /// Ordinary account/request used by the scan and owner lifecycle tests:
     /// the frozen raw-seed testnet pair, or the mainnet pair above.
     fn account() -> &'static [u8] {
-        match SIGNER_NETWORK {
+        match selected_network() {
             NetworkId::Testnet => ACCOUNT,
             NetworkId::Mainnet => &mainnet_vault_wires().0,
         }
     }
 
     fn request() -> &'static [u8] {
-        match SIGNER_NETWORK {
+        match selected_network() {
             NetworkId::Testnet => REQUEST,
             NetworkId::Mainnet => &mainnet_vault_wires().1,
         }
@@ -1764,7 +1776,7 @@ mod tests {
         assert_eq!(opened["ok"], true);
         assert_eq!(
             opened["review"]["network"],
-            match SIGNER_NETWORK {
+            match selected_network() {
                 NetworkId::Mainnet => "mainnet",
                 NetworkId::Testnet => "testnet",
             },
@@ -1994,7 +2006,7 @@ mod tests {
             );
         }
 
-        for (bytes, expected_error) in match SIGNER_NETWORK {
+        for (bytes, expected_error) in match selected_network() {
             NetworkId::Testnet => [
                 (WRONG_NETWORK_REQUEST, "wrong_network"),
                 (WRONG_ACCOUNT_REQUEST, "validation_failed"),
@@ -2350,7 +2362,7 @@ mod tests {
         let Message::SigningRequest(request) = Message::decode(REQUEST).unwrap() else {
             panic!("wrong request fixture kind")
         };
-        let foreign_network = match SIGNER_NETWORK {
+        let foreign_network = match selected_network() {
             NetworkId::Mainnet => NetworkId::Testnet,
             NetworkId::Testnet => NetworkId::Mainnet,
         };

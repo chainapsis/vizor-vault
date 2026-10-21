@@ -7,6 +7,7 @@ use crate::spend_api::{SpendClaimSession, SpendPreflightRequest};
 /// Zero means unknown; no profile can be inferred from a token's byte size.
 #[unsafe(no_mangle)]
 pub extern "C" fn seal_request_profile(token: SealNativeToken) -> u32 {
+    let _network_entry = crate::network_api::entry();
     catch_unwind(AssertUnwindSafe(|| {
         native_api::with_owner(|owner| {
             let now = Instant::now();
@@ -140,6 +141,7 @@ fn protected_review(handle: SealNativeToken) -> Result<Zeroizing<Vec<u8>>, SealN
 /// the process viewing identity. Returns verified review JSON, never a key or PCZT.
 #[unsafe(no_mangle)]
 pub extern "C" fn seal_vault_linked_tex_review(handle: SealNativeToken) -> SealNativeFinishResult {
+    let _network_entry = crate::network_api::entry();
     let result = catch_unwind(AssertUnwindSafe(|| protected_review(handle))).unwrap_or_else(|_| {
         retire_claim(handle.bytes);
         Err(SealNativeStatus::Internal)
@@ -166,7 +168,7 @@ mod tests {
     fn payload() -> Zeroizing<Vec<u8>> {
         let mut words = Zeroizing::new([0; WORD_COUNT]);
         words[23] = 102;
-        let draft = VaultDraft::restore_for_network(words.as_slice(), SIGNER_NETWORK).unwrap();
+        let draft = VaultDraft::restore_for_network(words.as_slice(), selected_network()).unwrap();
         let answers = Zeroizing::new(
             draft
                 .confirmation_positions()
@@ -285,7 +287,7 @@ mod tests {
             panic!("linked TEX request")
         };
         response.verify_binding(&request).unwrap();
-        if SIGNER_NETWORK == NetworkId::Testnet {
+        if selected_network() == NetworkId::Testnet {
             let (funding, payment) =
                 seal_test_host::linked_tex_fixture::verify_and_finalize_linked_tex(
                     include_bytes!("../test-fixtures/linked-tex-native-vault/funding-proven.pczt"),

@@ -104,7 +104,11 @@ Future<void> _reachProtection(
   bool restoring = false,
 }) async {
   await tester.pumpAndSettle();
-  await tester.tap(find.text(restoring ? 'Restore wallet' : 'Create wallet'));
+  final action = find.text(restoring ? 'Restore wallet' : 'Create wallet');
+  await tester.ensureVisible(action);
+  await tester.pumpAndSettle();
+  expect(action.hitTestable(), findsOneWidget);
+  await tester.tap(action);
   await tester.pumpAndSettle();
   expect(find.text('Prepare this phone'), findsOneWidget);
   await tester.scrollUntilVisible(find.text('Check device protection'), 200);
@@ -1028,9 +1032,16 @@ void main() {
       await tester.tap(find.byTooltip('Settings'));
       await tester.pumpAndSettle();
       expect(find.text('Account'), findsOneWidget);
-      expect(find.text('Network'), findsOneWidget);
+      expect(find.byKey(const ValueKey('testnet-switch')), findsOneWidget);
       expect(find.text('Security'), findsNothing);
-      expect(find.text('Zcash testnet'), findsOneWidget);
+      expect(
+        tester
+            .widget<SwitchListTile>(
+              find.byKey(const ValueKey('testnet-switch')),
+            )
+            .value,
+        isTrue,
+      );
       final remove = find.text('Remove wallet from this phone');
       await tester.scrollUntilVisible(remove.hitTestable(), 160);
       await tester.pumpAndSettle();

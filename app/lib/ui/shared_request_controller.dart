@@ -79,11 +79,7 @@ final class SharedRequestController extends ChangeNotifier {
   }) : _hiddenFrame = waitForHiddenFrame,
        _camera = camera ?? PlatformCameraService(),
        _now = now ?? _sharedRequestClock(),
-       _expectedNetwork =
-           expectedNetwork ??
-           (kSignerNetwork == 'mainnet'
-               ? SpendNetwork.mainnet
-               : SpendNetwork.testnet) {
+       _networkOverride = expectedNetwork {
     _events = _service.events.listen(_acceptEvent, onError: _acceptEventError);
   }
 
@@ -93,8 +89,8 @@ final class SharedRequestController extends ChangeNotifier {
       'Vizor Vault could not finish closing this step. Close and reopen the app.';
   static const walletAccessMessage =
       'Could not open your wallet on this phone. Review recovery steps before trying again.';
-  static const wrongNetworkMessage =
-      'This request uses a different network. Check the network in your wallet app, then scan a matching request.';
+  static String get wrongNetworkMessage =>
+      'This request uses a different network. Switch to ${kSignerNetwork == 'mainnet' ? 'Testnet' : 'Mainnet'} in Settings, then scan it again.';
   static const resourceLimitMessage =
       'This request exceeds the supported limits. Return to your wallet app to prepare a new request.';
   static const unsupportedAddressMessage =
@@ -110,7 +106,12 @@ final class SharedRequestController extends ChangeNotifier {
   final CameraService _camera;
   final Future<void> Function() _hiddenFrame;
   final Duration Function() _now;
-  final SpendNetwork _expectedNetwork;
+  final SpendNetwork? _networkOverride;
+  SpendNetwork get _expectedNetwork =>
+      _networkOverride ??
+      (kSignerNetwork == 'mainnet'
+          ? SpendNetwork.mainnet
+          : SpendNetwork.testnet);
   late final StreamSubscription<SharedSpendEvent> _events;
 
   _SharedRequestOperation? _operation;

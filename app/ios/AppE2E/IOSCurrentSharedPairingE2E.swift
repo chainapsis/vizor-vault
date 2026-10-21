@@ -157,7 +157,7 @@ enum IOSCurrentSharedPairingE2E {
         && launch["syntheticOnly"] as? Bool == true
         && launch["namespace"] as? String == namespace
         && launch["runId"] as? String == runId
-        && launch["network"] as? String == IOSVaultNetwork.selected.label
+        && ["mainnet", "testnet"].contains(launch["network"] as? String ?? "")
         && launch["profile"] as? String == profile
         && Self.isGitIdentity(launch["pocCommit"])
         && Self.isGitIdentity(launch["pocTree"])
@@ -904,7 +904,7 @@ enum IOSCanonicalPairedE2E {
         "companionTree": environment["SEAL_CANONICAL_PAIRED_COMPANION_TREE"] ?? "",
       ]
       let selectedRunId = environment["SEAL_CANONICAL_PAIRED_RUN_ID"] ?? ""
-      precondition(selectedSource["network"] == IOSVaultNetwork.selected.label)
+      precondition(["mainnet", "testnet"].contains(selectedSource["network"] ?? ""))
       precondition(Self.isDigest(selectedRunId))
       precondition(["vaultCommit", "vaultTree", "companionCommit", "companionTree"]
         .allSatisfy { Self.isGit(selectedSource[$0]) })

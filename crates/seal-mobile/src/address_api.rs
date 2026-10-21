@@ -157,7 +157,7 @@ fn candidate(input: &[u8]) -> Result<&str, SealNativeStatus> {
         return Err(SealNativeStatus::InvalidInput);
     }
     let address = std::str::from_utf8(input).map_err(|_| SealNativeStatus::InvalidInput)?;
-    seal_core::validate_orchard_only_address_format(SIGNER_NETWORK, address)
+    seal_core::validate_orchard_only_address_format(selected_network(), address)
         .map_err(|_| SealNativeStatus::InvalidInput)?;
     Ok(address)
 }
@@ -188,6 +188,7 @@ fn compute(
 /// Reserves the shared owner before camera capture, without retrieving a key.
 #[unsafe(no_mangle)]
 pub extern "C" fn seal_address_scan_begin() -> SealVaultScanResult {
+    let _network_entry = crate::network_api::entry();
     let result =
         catch_unwind(|| native_api::with_owner(|owner| owner.address_begin(Instant::now()))?)
             .unwrap_or(Err(SealNativeStatus::Internal));
@@ -213,6 +214,7 @@ pub unsafe extern "C" fn seal_address_validate_candidate(
     input: *const u8,
     len: usize,
 ) -> SealNativeStatus {
+    let _network_entry = crate::network_api::entry();
     catch_unwind(AssertUnwindSafe(|| {
         if input.is_null() || len == 0 || len > MAX_RECEIVE_ADDRESS_BYTES {
             return SealNativeStatus::InvalidInput;
@@ -236,6 +238,7 @@ pub unsafe extern "C" fn seal_vault_verify_address(
     address: *const u8,
     address_len: usize,
 ) -> SealAddressVerificationResult {
+    let _network_entry = crate::network_api::entry();
     let mut admitted = false;
     let result = catch_unwind(AssertUnwindSafe(|| {
         if address.is_null() || address_len == 0 || address_len > MAX_RECEIVE_ADDRESS_BYTES {
@@ -285,7 +288,7 @@ mod tests {
     fn payload() -> Zeroizing<[u8; PAYLOAD_BYTES]> {
         let mut words = Zeroizing::new([0u16; WORD_COUNT]);
         words[23] = 102;
-        let draft = VaultDraft::restore_for_network(words.as_slice(), SIGNER_NETWORK).unwrap();
+        let draft = VaultDraft::restore_for_network(words.as_slice(), selected_network()).unwrap();
         let answers = Zeroizing::new(draft.confirmation_positions().map(|i| words[i as usize]));
         draft
             .confirm(answers.as_slice())
@@ -311,7 +314,7 @@ mod tests {
     #[test]
     fn actual_protected_vault_distinguishes_rotation_internal_and_other_account() {
         let payload = payload();
-        if SIGNER_NETWORK == NetworkId::Mainnet {
+        if selected_network() == NetworkId::Mainnet {
             for case in vectors()["cases"].as_array().unwrap() {
                 assert_eq!(
                     candidate(case["address"].as_str().unwrap().as_bytes()),
@@ -402,13 +405,13 @@ mod tests {
             0xaf, 0xb2, 0x90, 0xd3, 0x99, 0x48, 0x08, 0x40,
         ];
         let address =
-            seal_core::derive_orchard_only_address(SIGNER_NETWORK, &seed, [0; 11]).unwrap();
+            seal_core::derive_orchard_only_address(selected_network(), &seed, [0; 11]).unwrap();
         candidate(address.as_bytes()).unwrap();
-        let own = network_payload(SIGNER_NETWORK);
+        let own = network_payload(selected_network());
         let result = compute_payload(own.as_slice(), &address).unwrap();
         assert_eq!(result.ownership, 1);
 
-        let (foreign, expected) = match SIGNER_NETWORK {
+        let (foreign, expected) = match selected_network() {
             NetworkId::Mainnet => (NetworkId::Testnet, SealNativeStatus::NetworkMismatch),
             NetworkId::Testnet => (NetworkId::Mainnet, SealNativeStatus::NetworkMismatch),
         };
@@ -451,12 +454,12 @@ mod tests {
             // another network's address only for a testnet build.
             let other_network = case["expected_error"] == "invalid_address";
             if case["expected_error"] != "address_not_owned"
-                && !(other_network && SIGNER_NETWORK == NetworkId::Mainnet)
+                && !(other_network && selected_network() == NetworkId::Mainnet)
             {
                 inputs.push(case["address"].as_str().unwrap().as_bytes().to_vec());
             }
         }
-        if SIGNER_NETWORK == NetworkId::Mainnet {
+        if selected_network() == NetworkId::Mainnet {
             // The equivalent other-network input: the vault's own testnet address.
             inputs.push(address.as_bytes().to_vec());
         }

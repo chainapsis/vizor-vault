@@ -15,6 +15,7 @@ enum AppStage {
 }
 
 enum AppEvent {
+  networkEmpty,
   inventoryEmpty,
   inventoryReady,
   storageFault,
@@ -64,6 +65,13 @@ final class AppState {
   bool dispatch(AppEvent event, {required AppRouteStamp from}) {
     if (from != stamp) return false;
     final target = switch (event) {
+      AppEvent.networkEmpty
+          when const {
+            AppStage.welcome,
+            AppStage.shell,
+            AppStage.storageBlocked,
+          }.contains(_stage) =>
+        AppStage.welcome,
       AppEvent.inventoryEmpty
           when const {
             AppStage.loading,

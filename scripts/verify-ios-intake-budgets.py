@@ -20,7 +20,7 @@ PACKAGE = "com.chainapsis.seal.e2e"
 OWNED_SIMULATOR = "53B16394-4442-496F-9589-E6FF31BACCA8"
 TEST = "AppFlowUITests/testIOSIntakeBudgetRecovery()"
 SELECTOR = "RunnerAppUITests/AppFlowUITests/testIOSIntakeBudgetRecovery"
-TESTNET_DEFINE = base64.b64encode(b"SEAL_SIGNER_NETWORK=testnet").decode("ascii")
+TESTNET_FIXTURE_NETWORK = "testnet"
 MANIFEST_SHA256 = "1f924b28cc172a0b7b85a27585f06f71a9e90c732dcae0284cfba331baeef48c"
 EXPECTED_REVIEW_SHA256 = "b98d08ce8b22623cd9ad618b80af28541699fd1f59c19e886773232e121cd773"
 BINDING_FIELDS = COMMON["BINDING_FIELDS"]
@@ -377,7 +377,7 @@ def main():
     command = build_command(args.simulator, build)
     define_sha256 = verify_build_command(command)
     environment = os.environ.copy()
-    environment["DART_DEFINES"] = TESTNET_DEFINE
+    environment["SEAL_E2E_FIXTURE_NETWORK"] = TESTNET_FIXTURE_NETWORK
     with (output / "build.log").open("x") as log:
         subprocess.run(command + ["build-for-testing"], cwd=ROOT, env=environment,
                        stdout=log, stderr=subprocess.STDOUT, check=True, timeout=900)

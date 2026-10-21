@@ -9,6 +9,13 @@ internal object NativeBridge {
 
     external fun call(payload: ByteArray): ByteArray
     external fun signerNetwork(): Int
+    external fun networkState(): ByteArray
+    external fun networkBindCurrent(generation: ByteArray): Int
+    external fun networkSwitchBegin(target: Int, generation: ByteArray, empty: Boolean): ByteArray
+    external fun networkSwitchPrepare(token: ByteArray, authenticated: ByteArray): Int
+    external fun networkSwitchCommit(token: ByteArray): Int
+    external fun networkSwitchCancel(token: ByteArray): Int
+    external fun networkForgetCached(target: Int): Int
 
     fun signerNetworkName(): String = when (signerNetwork()) {
         1 -> "mainnet"
@@ -96,7 +103,7 @@ internal object NativeBridge {
     external fun verifyVaultAddress(handle: ByteArray, address: ByteArray): ByteArray
     external fun cancelNativeHandle(handle: ByteArray): Int
     external fun vaultValidate(authenticated: ByteArray): Int
-    // 0 build network, 1 invalid, 11 another network.
+    // 0 selected network, 1 invalid, 11 another network.
     external fun vaultNetworkStatus(authenticated: ByteArray): Int
     external fun publishVaultFile(directory: ByteArray, temporaryName: ByteArray, target: Int): Int
     external fun beginVaultRemovalFiles(directory: ByteArray): ByteArray

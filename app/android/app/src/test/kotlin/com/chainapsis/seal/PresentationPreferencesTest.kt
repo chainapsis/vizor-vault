@@ -13,6 +13,44 @@ import org.junit.rules.TemporaryFolder
 class PresentationPreferencesTest {
     @get:Rule val temporary = TemporaryFolder()
 
+    @Test fun testnetContainerPrecedesItsVaultDirectoryAndRejectsSymlinks() {
+        val root = temporary.newFolder("network-container").toPath()
+        VaultNamespace.prepareContainer(root, VaultNetwork.MAINNET)
+        assertFalse(Files.exists(root.resolve("testnet")))
+        VaultNamespace.prepareContainer(root, VaultNetwork.TESTNET)
+        VaultNamespace.prepareContainer(root, VaultNetwork.TESTNET)
+        val child = VaultNamespace.directory(root, "vault-v1", VaultNetwork.TESTNET)
+        Files.createDirectory(child)
+        assertTrue(Files.isDirectory(child))
+        val other = temporary.newFolder("network-symlink").toPath()
+        val outside = temporary.newFolder("outside").toPath()
+        Files.createSymbolicLink(other.resolve("testnet"), outside)
+        try {
+            VaultNamespace.prepareContainer(other, VaultNetwork.TESTNET)
+            fail("A symlink cannot become the namespace container")
+        } catch (failure: VaultFailure) { assertEquals(VaultFailureCode.STORAGE, failure.code) }
+        assertFalse(Files.exists(outside.resolve("vault-v1")))
+    }
+
+    @Test fun networkNamespacesKeepMainnetPathsAndIsolateMetadataRemoval() {
+        val root = temporary.newFolder("network-presentation").toPath()
+        val mainPath = VaultNamespace.directory(root, "vault-presentation-v1", VaultNetwork.MAINNET)
+        val testPath = VaultNamespace.directory(root, "vault-presentation-v1", VaultNetwork.TESTNET)
+        assertEquals(root.resolve("vault-presentation-v1"), mainPath)
+        assertEquals(root.resolve("testnet/vault-presentation-v1"), testPath)
+        val main = AndroidVaultPresentationStore(mainPath)
+        val test = AndroidVaultPresentationStore(testPath)
+        val mainIdentity = main.bindFresh(VaultNetwork.MAINNET, VaultSetupMetadata(VaultSetupOrigin.CREATED, "2026-10"))
+        val testIdentity = test.bindFresh(VaultNetwork.TESTNET, VaultSetupMetadata(VaultSetupOrigin.RESTORED, "2026-09"))
+        main.writeName(mainIdentity, "Main wallet")
+        test.writeName(testIdentity, "Test wallet")
+        test.clear()
+        assertEquals("Main wallet", main.readName(mainIdentity))
+        assertEquals("2026-10", main.readSetup(mainIdentity)?.month)
+        assertNull(test.openExisting(VaultNetwork.TESTNET))
+    }
+
+
     @Test fun accountNameAcceptsBoundedVisibleNfcAndEmptyClear() {
         assertEquals("Vault One", VaultAccountName.canonical("Vault One"))
         assertEquals("", VaultAccountName.canonical(""))

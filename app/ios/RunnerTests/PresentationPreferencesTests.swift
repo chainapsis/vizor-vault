@@ -3,6 +3,25 @@ import XCTest
 @testable import Runner
 
 final class PresentationPreferencesTests: XCTestCase {
+  func testNetworkNamespacesPreserveMainnetPathsAndIsolateMetadataRemoval() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let mainDirectory = IOSVaultNamespace.directory(root, name: "vault-presentation-v1", network: .mainnet)
+    let testDirectory = IOSVaultNamespace.directory(root, name: "vault-presentation-v1", network: .testnet)
+    XCTAssertEqual(mainDirectory, root.appendingPathComponent("vault-presentation-v1", isDirectory: true))
+    XCTAssertEqual(testDirectory, root.appendingPathComponent("testnet/vault-presentation-v1", isDirectory: true))
+    let main = IOSVaultPresentationStore(directory: mainDirectory, random: { Data(repeating: 1, count: 32) })
+    let test = IOSVaultPresentationStore(directory: testDirectory, random: { Data(repeating: 2, count: 32) })
+    let mainIdentity = try main.bindFresh(network: .mainnet, setup: try IOSVaultSetupMetadata(origin: .created, month: "2026-10"))
+    let testIdentity = try test.bindFresh(network: .testnet, setup: try IOSVaultSetupMetadata(origin: .restored, month: "2026-09"))
+    _ = try main.writeName(identity: mainIdentity, value: "Main wallet")
+    _ = try test.writeName(identity: testIdentity, value: "Test wallet")
+    try test.clear()
+    XCTAssertEqual(try main.readName(identity: mainIdentity), "Main wallet")
+    XCTAssertEqual(try main.readSetup(identity: mainIdentity)?.month, "2026-10")
+    XCTAssertNil(try test.openExisting(network: .testnet))
+  }
+
   func testAccountNameRejectsControlsBidiNonNFCAndBounds() {
     XCTAssertEqual(IOSVaultAccountName.canonical("Vault One"), "Vault One")
     XCTAssertEqual(IOSVaultAccountName.canonical(""), "")

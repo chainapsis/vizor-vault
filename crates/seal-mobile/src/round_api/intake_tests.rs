@@ -36,7 +36,7 @@ fn fragments_with_size(request: &SigningRoundRequest, fragment_data_bytes: usize
 }
 
 fn app_fixture_request(case: &str, round: u32) -> SigningRoundRequest {
-    let network = match crate::SIGNER_NETWORK {
+    let network = match crate::selected_network() {
         NetworkId::Mainnet => "mainnet",
         NetworkId::Testnet => "testnet",
     };
@@ -55,7 +55,11 @@ fn begin_base() -> (
 ) {
     let selection = install_base_selection();
     let request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
-    let begun = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let begun = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     (selection, request, begun)
 }
 
@@ -72,7 +76,11 @@ pub(crate) fn abi_begin_fragments_and_record() -> (RoundScanBegin, Vec<String>, 
 pub(crate) fn abi_begin_app_fragments_and_record() -> (RoundScanBegin, Vec<String>, Vec<u8>) {
     let selection = install_base_selection();
     let request = app_fixture_request("base-ordinary-ironwood", 0);
-    let begun = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let begun = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     (
         begun,
         fragments_with_size(&request, 200),
@@ -85,7 +93,11 @@ pub(crate) fn abi_begin_app_owned_transparent_rounds_and_record()
     let selection = install_base_selection();
     let first = app_fixture_request("base-owned-transparent-two-round", 0);
     let second = app_fixture_request("base-owned-transparent-two-round", 1);
-    let begun = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let begun = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     (
         begun,
         [
@@ -99,7 +111,11 @@ pub(crate) fn abi_begin_app_owned_transparent_rounds_and_record()
 pub(crate) fn abi_begin_nonfinal_fragments_and_record() -> (RoundScanBegin, Vec<String>, Vec<u8>) {
     let selection = install_base_selection();
     let request = independent_rounds().first;
-    let begun = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let begun = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     (begun, fragments(&request), selection.payload.to_vec())
 }
 
@@ -164,12 +180,12 @@ fn independent_rounds() -> IndependentRounds {
             &seal_test_host::fixture::SYNTHETIC_VAULT_SEED,
             ordinal,
             true,
-            crate::SIGNER_NETWORK,
+            crate::selected_network(),
         )
         .unwrap();
         SigningRequest::new(
             RequestId::new([0xa0 + u8::try_from(ordinal).unwrap(); 32]),
-            crate::SIGNER_NETWORK,
+            crate::selected_network(),
             account,
             fixture.signer_pczt,
         )
@@ -178,7 +194,7 @@ fn independent_rounds() -> IndependentRounds {
     let [first, second] = requests;
     let manifest = LogicalSigningManifest::new(
         LogicalOperationId::new([0xa0; 32]),
-        crate::SIGNER_NETWORK,
+        crate::selected_network(),
         account,
         vec![
             LogicalManifestChild::new(0, first.request_id, first.request_digest),
@@ -215,19 +231,19 @@ fn nfkd_hidden_rounds(selection: &fixture_tests::InstalledSelection) -> Independ
         &seed,
         1,
         true,
-        crate::SIGNER_NETWORK,
+        crate::selected_network(),
     )
     .unwrap();
     let second = SigningRequest::new(
         RequestId::new([0xc9; 32]),
-        crate::SIGNER_NETWORK,
+        crate::selected_network(),
         selection.account_commitment,
         fixture.signer_pczt,
     )
     .unwrap();
     let manifest = LogicalSigningManifest::new(
         LogicalOperationId::new([0xc8; 32]),
-        crate::SIGNER_NETWORK,
+        crate::selected_network(),
         selection.account_commitment,
         vec![
             LogicalManifestChild::new(0, first.request_id, first.request_digest),
@@ -286,7 +302,7 @@ fn later_request(rounds: &IndependentRounds) -> SigningRoundRequest {
     let accepted = viewing.accepted_round.as_ref().unwrap();
     SigningRoundRequest::later(
         rounds.operation,
-        crate::SIGNER_NETWORK,
+        crate::selected_network(),
         accepted.accepted.binding.request.account_commitment,
         rounds.manifest,
         1,
@@ -559,7 +575,11 @@ fn hidden_selection_uses_the_selected_identity_only_after_ack() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_nfkd_hidden_selection();
     let request = final_one_child_round(nfkd_hidden_request(&selection));
-    let begun = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let begun = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     feed(begun.scan, &request);
     let hidden = camera_stopped(begun.scan).unwrap().hidden;
     let round = reviewed(acknowledge_hidden(hidden).unwrap());
@@ -572,8 +592,11 @@ fn nfkd_hidden_continuation_keeps_exact_origin_identity_and_prefix() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_nfkd_hidden_selection();
     let rounds = nfkd_hidden_rounds(&selection);
-    let first_scan =
-        scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let first_scan = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     let first = complete_intake(first_scan.scan, &rounds.first);
     let first_terminal = first.terminal_cancel();
     let first_response = sign_response(first, &selection);
@@ -591,7 +614,7 @@ fn nfkd_hidden_continuation_keeps_exact_origin_identity_and_prefix() {
     assert_eq!(generation, selection.generation);
     let second_request = SigningRoundRequest::later(
         rounds.operation,
-        crate::SIGNER_NETWORK,
+        crate::selected_network(),
         selection.account_commitment,
         rounds.manifest,
         1,
@@ -599,8 +622,11 @@ fn nfkd_hidden_continuation_keeps_exact_origin_identity_and_prefix() {
         vec![SigningRoundRequestChild::new(1, rounds.second)],
     )
     .unwrap();
-    let second_scan =
-        scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let second_scan = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     {
         let viewing = viewing_api::owner().lock().unwrap();
         let accepted = viewing.accepted_round.as_ref().unwrap();
@@ -621,8 +647,11 @@ fn accepted_prefix_continuation_stays_native_owned_across_intakes() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let rounds = independent_rounds();
-    let first_scan =
-        scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let first_scan = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     let first = complete_intake(first_scan.scan, &rounds.first);
     let first_terminal = first.terminal_cancel();
     let first_response = sign_response(first, &selection);
@@ -636,7 +665,7 @@ fn accepted_prefix_continuation_stays_native_owned_across_intakes() {
     };
     let second_request = SigningRoundRequest::later(
         rounds.operation,
-        crate::SIGNER_NETWORK,
+        crate::selected_network(),
         selection.account_commitment,
         rounds.manifest,
         1,
@@ -644,8 +673,11 @@ fn accepted_prefix_continuation_stays_native_owned_across_intakes() {
         vec![SigningRoundRequestChild::new(1, rounds.second)],
     )
     .unwrap();
-    let second_scan =
-        scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let second_scan = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     {
         let viewing = viewing_api::owner().lock().unwrap();
         assert!(Arc::ptr_eq(
@@ -675,7 +707,7 @@ fn typed_resource_failure_retires_only_the_linked_intake() {
     let request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
     let constrained = NativeSigningRoundLimits::new(1, 1, 1, 1, 1, 1).unwrap();
     let begun = scan_begin(
-        SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+        SpendPolicyV2::provisional(crate::selected_network()),
         constrained,
     )
     .unwrap();
@@ -761,8 +793,11 @@ fn frame_entry_expiry_retires_partial_transport_and_allows_a_fresh_scan() {
         scan_status(begun.scan),
         Err(SealNativeStatus::InvalidHandle)
     ));
-    let replacement =
-        scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let replacement = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     assert_eq!(cancel_intake(replacement.scan), Ok(()));
 }
 
@@ -788,7 +823,11 @@ fn expiry_retires_decoded_and_counted_preparing_boundaries() {
         scan_status(decoded.scan),
         Err(SealNativeStatus::Expired)
     ));
-    let next = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let next = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     assert_eq!(cancel_intake(next.scan), Ok(()));
 
     let (_selection, request, preparing) = begin_base();
@@ -825,8 +864,11 @@ fn expiry_retires_decoded_and_counted_preparing_boundaries() {
         Err(SealNativeStatus::ViewingStale)
     ));
     assert_eq!(cancel_intake(preparing.scan), Ok(()));
-    let replacement =
-        scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let replacement = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     assert_eq!(cancel_intake(replacement.scan), Ok(()));
 }
 
@@ -864,8 +906,11 @@ fn expiry_retires_receiving_and_hidden_acknowledgement_boundaries() {
     assert!(matches!(result, Err(SealNativeStatus::ViewingStale)));
     assert_eq!(violations, 0);
     assert_eq!(cancel_intake(scan), Ok(()));
-    let replacement =
-        scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let replacement = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     assert_eq!(cancel_intake(replacement.scan), Ok(()));
 
     let (_selection, request, awaiting_hidden_ack) = begin_base();
@@ -888,8 +933,11 @@ fn expiry_retires_receiving_and_hidden_acknowledgement_boundaries() {
         scan_status(awaiting_hidden_ack.scan),
         Err(SealNativeStatus::Expired)
     ));
-    let replacement =
-        scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let replacement = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     assert_eq!(cancel_intake(replacement.scan), Ok(()));
 }
 
@@ -937,7 +985,11 @@ fn actual_same_round_transparent_graph_reaches_native_review() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_base_selection();
     let fixture = retained_round_fixture(RetainedRoundCase::LinkedTransparentParent);
-    let begun = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let begun = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     let round = complete_intake(begun.scan, &fixture.request);
     let snapshot = review(round.review()).unwrap();
     assert_eq!(snapshot.fee_zat(), fixture.fee_zat);
@@ -952,8 +1004,11 @@ fn continuation_request_loss_preserves_the_exact_eligible_prior() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let rounds = independent_rounds();
-    let first_scan =
-        scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let first_scan = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     let first = complete_intake(first_scan.scan, &rounds.first);
     let first_terminal = first.terminal_cancel();
     let first_response = sign_response(first, &selection);
@@ -968,7 +1023,7 @@ fn continuation_request_loss_preserves_the_exact_eligible_prior() {
     };
     let later = SigningRoundRequest::later(
         rounds.operation,
-        crate::SIGNER_NETWORK,
+        crate::selected_network(),
         selection.account_commitment,
         rounds.manifest,
         1,
@@ -976,7 +1031,11 @@ fn continuation_request_loss_preserves_the_exact_eligible_prior() {
         vec![SigningRoundRequestChild::new(1, rounds.second)],
     )
     .unwrap();
-    let next = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let next = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     let first_fragment = fragments(&later).into_iter().next().unwrap();
     assert!(matches!(
         scan_frame(next.scan, &first_fragment).unwrap().status,
@@ -1002,7 +1061,7 @@ fn continuation_request_loss_preserves_the_exact_eligible_prior() {
 fn scan_reservation_keeps_explicit_policy_and_all_six_limits() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_base_selection();
-    let mut policy = SpendPolicyV2::provisional(crate::SIGNER_NETWORK);
+    let mut policy = SpendPolicyV2::provisional(crate::selected_network());
     policy.max_review_cbor_bytes -= 1;
     let explicit_limits = NativeSigningRoundLimits::new(7, 701, 31, 900_001, 700_003, 29).unwrap();
     let begun = scan_begin(policy, explicit_limits).unwrap();
@@ -1028,7 +1087,7 @@ fn nondefault_policy_reaches_core_preparation_as_a_typed_failure() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_base_selection();
     let request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
-    let mut policy = SpendPolicyV2::provisional(crate::SIGNER_NETWORK);
+    let mut policy = SpendPolicyV2::provisional(crate::selected_network());
     policy.max_review_cbor_bytes = 1;
     let begun = scan_begin(policy, limits()).unwrap();
     feed(begun.scan, &request);
@@ -1069,7 +1128,7 @@ fn direct_preparation_has_no_scan_capability_link() {
     let request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
     let round = prepare_round_zero(
         request,
-        SpendPolicyV2::provisional(crate::SIGNER_NETWORK),
+        SpendPolicyV2::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -1091,8 +1150,11 @@ fn next_request_nonfinal_k_plus_one_promotes_only_after_hidden_ack() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let rounds = independent_rounds();
-    let first_scan =
-        scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let first_scan = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     let first = complete_intake(first_scan.scan, &rounds.first);
     let terminal = first.terminal_cancel();
     let old_retire = first.request_retire();
@@ -1109,7 +1171,11 @@ fn next_request_nonfinal_k_plus_one_promotes_only_after_hidden_ack() {
     };
     let next = later_request(&rounds);
 
-    let staged = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let staged = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     assert!(redisplay(old_response).is_ok());
     feed(staged.scan, &next);
     assert!(redisplay(old_response).is_ok());
@@ -1143,13 +1209,20 @@ fn next_request_exact_replay_returns_same_pair_without_resigning() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let rounds = independent_rounds();
-    let first_scan =
-        scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let first_scan = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     let first = complete_intake(first_scan.scan, &rounds.first);
     let terminal = first.terminal_cancel();
     let response = sign_response(first, &selection);
 
-    let staged = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let staged = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     {
         let mut owner = OWNER.get().unwrap().lock().unwrap();
         let SessionState::Round(round) = &mut owner.state else {
@@ -1184,12 +1257,19 @@ fn next_request_replay_expiry_retires_the_composite_before_detach() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let rounds = independent_rounds();
-    let first_scan =
-        scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let first_scan = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     let first = complete_intake(first_scan.scan, &rounds.first);
     let terminal = first.terminal_cancel();
     let response = sign_response(first, &selection);
-    let staged = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let staged = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     feed(staged.scan, &rounds.first);
     let hidden = camera_stopped(staged.scan).unwrap().hidden;
     arm_pause(&REPLAY_FINAL_FENCE_PAUSE);
@@ -1229,12 +1309,19 @@ fn next_request_replay_budget_fence_retires_after_the_outer_expiry_check() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let rounds = independent_rounds();
-    let first_scan =
-        scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let first_scan = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     let first = complete_intake(first_scan.scan, &rounds.first);
     let terminal = first.terminal_cancel();
     let response = sign_response(first, &selection);
-    let staged = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let staged = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     feed(staged.scan, &rounds.first);
     let hidden = camera_stopped(staged.scan).unwrap().hidden;
     {
@@ -1277,8 +1364,11 @@ fn next_request_replay_budget_fence_restores_predecessor_after_stage_only_expiry
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let rounds = independent_rounds();
-    let first_scan =
-        scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let first_scan = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     let first = complete_intake(first_scan.scan, &rounds.first);
     let terminal = first.terminal_cancel();
     let response = sign_response(first, &selection);
@@ -1292,7 +1382,11 @@ fn next_request_replay_budget_fence_restores_predecessor_after_stage_only_expiry
         };
         responded.value.deadline
     };
-    let staged = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let staged = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     feed(staged.scan, &rounds.first);
     let hidden = camera_stopped(staged.scan).unwrap().hidden;
     {
@@ -1340,8 +1434,11 @@ fn next_request_cancel_restores_exact_predecessor() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let rounds = independent_rounds();
-    let first_scan =
-        scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let first_scan = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     let first = complete_intake(first_scan.scan, &rounds.first);
     let terminal = first.terminal_cancel();
     let request_retire = first.request_retire();
@@ -1365,9 +1462,16 @@ fn next_request_cancel_restores_exact_predecessor() {
         )
     };
 
-    let staged = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let staged = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     assert!(matches!(
-        scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()),
+        scan_begin(
+            SpendPolicyV2::provisional(crate::selected_network()),
+            limits()
+        ),
         Err(SealNativeStatus::Pending)
     ));
     assert_eq!(mark_delivery_lost(response), Err(SealNativeStatus::Pending));
@@ -1402,12 +1506,19 @@ fn next_request_receiving_cancel_revokes_publication_until_payload_drain() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let rounds = independent_rounds();
-    let first_scan =
-        scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let first_scan = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     let first = complete_intake(first_scan.scan, &rounds.first);
     let terminal = first.terminal_cancel();
     let response = sign_response(first, &selection);
-    let staged = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let staged = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     let fragment = fragments(&later_request(&rounds)).remove(0);
     arm_pause(&INTAKE_RECEIVE_PAUSE);
     let scan = staged.scan;
@@ -1430,7 +1541,10 @@ fn next_request_receiving_cancel_revokes_publication_until_payload_drain() {
         assert_eq!(viewing_api::owner().lock().unwrap().round_worker_claims, 1);
     }
     assert!(matches!(
-        scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()),
+        scan_begin(
+            SpendPolicyV2::provisional(crate::selected_network()),
+            limits()
+        ),
         Err(SealNativeStatus::Pending)
     ));
     release_pause(&STAGE_ROLLBACK_DRAIN_PAUSE);
@@ -1447,12 +1561,19 @@ fn next_request_detached_cancel_payload_blocks_terminal_escalation_until_drop() 
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let rounds = independent_rounds();
-    let first_scan =
-        scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let first_scan = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     let first = complete_intake(first_scan.scan, &rounds.first);
     let terminal = first.terminal_cancel();
     let response = sign_response(first, &selection);
-    let staged = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let staged = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
 
     arm_pause(&STAGE_DETACHED_PAYLOAD_DROP_PAUSE);
     let scan = staged.scan;
@@ -1461,7 +1582,10 @@ fn next_request_detached_cancel_payload_blocks_terminal_escalation_until_drop() 
     assert_eq!(viewing_api::owner().lock().unwrap().round_worker_claims, 1);
     assert_eq!(terminal_cancel(terminal), Err(SealNativeStatus::Pending));
     assert!(matches!(
-        scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()),
+        scan_begin(
+            SpendPolicyV2::provisional(crate::selected_network()),
+            limits()
+        ),
         Err(SealNativeStatus::Pending)
     ));
 
@@ -1470,7 +1594,11 @@ fn next_request_detached_cancel_payload_blocks_terminal_escalation_until_drop() 
     wait_for_pause(&STAGE_ROLLBACK_DRAIN_PAUSE);
     assert_eq!(viewing_api::owner().lock().unwrap().round_worker_claims, 0);
     assert_eq!(terminal_cancel(terminal), Ok(()));
-    let fresh = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let fresh = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     release_pause(&STAGE_ROLLBACK_DRAIN_PAUSE);
     assert_eq!(cancel.join().unwrap(), Err(SealNativeStatus::Pending));
     assert_eq!(
@@ -1486,11 +1614,18 @@ fn next_request_detached_conceal_payload_blocks_global_invalidation_until_drop()
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let rounds = independent_rounds();
-    let first_scan =
-        scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let first_scan = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     let first = complete_intake(first_scan.scan, &rounds.first);
     let response = sign_response(first, &selection);
-    let _staged = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let _staged = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     let retire = {
         let owner = OWNER.get().unwrap().lock().unwrap();
         let SessionState::Round(round) = &owner.state else {
@@ -1514,7 +1649,10 @@ fn next_request_detached_conceal_payload_blocks_global_invalidation_until_drop()
     assert_eq!(viewing_api::owner().lock().unwrap().round_worker_claims, 1);
     assert_eq!(crate::seal_viewing_invalidate(), SealNativeStatus::Pending);
     assert!(matches!(
-        scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()),
+        scan_begin(
+            SpendPolicyV2::provisional(crate::selected_network()),
+            limits()
+        ),
         Err(SealNativeStatus::Pending)
     ));
 
@@ -1526,7 +1664,10 @@ fn next_request_detached_conceal_payload_blocks_global_invalidation_until_drop()
     release_pause(&STAGE_ROLLBACK_DRAIN_PAUSE);
     assert_eq!(conceal.join().unwrap(), Err(SealNativeStatus::Pending));
     assert!(matches!(
-        scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()),
+        scan_begin(
+            SpendPolicyV2::provisional(crate::selected_network()),
+            limits()
+        ),
         Err(SealNativeStatus::ViewingUnavailable)
     ));
     assert!(redisplay(response).is_err());
@@ -1537,12 +1678,19 @@ fn next_request_preparing_conceal_revokes_publication_and_restores_live_prior() 
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let rounds = independent_rounds();
-    let first_scan =
-        scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let first_scan = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     let first = complete_intake(first_scan.scan, &rounds.first);
     let terminal = first.terminal_cancel();
     let response = sign_response(first, &selection);
-    let staged = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let staged = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     feed(staged.scan, &later_request(&rounds));
     let hidden = camera_stopped(staged.scan).unwrap().hidden;
     arm_pause(&PREPARE_FINAL_FENCE_PAUSE);
@@ -1566,7 +1714,10 @@ fn next_request_preparing_conceal_revokes_publication_and_restores_live_prior() 
     release_pause(&PREPARE_FINAL_FENCE_PAUSE);
     wait_for_pause(&STAGE_ROLLBACK_DRAIN_PAUSE);
     assert!(matches!(
-        scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()),
+        scan_begin(
+            SpendPolicyV2::provisional(crate::selected_network()),
+            limits()
+        ),
         Err(SealNativeStatus::Pending)
     ));
     release_pause(&STAGE_ROLLBACK_DRAIN_PAUSE);
@@ -1583,12 +1734,19 @@ fn next_request_cancel_after_frame_publication_finalizes_closing_on_normal_worke
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let rounds = independent_rounds();
-    let first_scan =
-        scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let first_scan = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     let first = complete_intake(first_scan.scan, &rounds.first);
     let terminal = first.terminal_cancel();
     let response = sign_response(first, &selection);
-    let staged = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let staged = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     let fragment = fragments(&later_request(&rounds)).remove(0);
 
     arm_pause(&INTAKE_FRAME_REPLY_PAUSE);
@@ -1601,7 +1759,11 @@ fn next_request_cancel_after_frame_publication_finalizes_closing_on_normal_worke
         worker.join().unwrap(),
         Err(SealNativeStatus::ViewingStale)
     ));
-    let fresh = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let fresh = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     assert_eq!(
         scan_status(fresh.scan).unwrap().phase,
         RoundScanPhase::Collecting
@@ -1616,11 +1778,18 @@ fn next_request_frame_reply_fence_retires_predecessor_expiry_without_positive_bu
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let rounds = independent_rounds();
-    let first_scan =
-        scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let first_scan = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     let first = complete_intake(first_scan.scan, &rounds.first);
     let response = sign_response(first, &selection);
-    let staged = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let staged = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     let fragment = fragments(&later_request(&rounds)).remove(0);
     {
         let mut owner = OWNER.get().unwrap().lock().unwrap();
@@ -1645,7 +1814,11 @@ fn next_request_frame_reply_fence_retires_predecessor_expiry_without_positive_bu
         Err(SealNativeStatus::Expired)
     ));
     assert!(redisplay(response).is_err());
-    let fresh = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let fresh = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     cancel_intake(fresh.scan).unwrap();
 }
 
@@ -1654,8 +1827,11 @@ fn next_request_frame_reply_stage_expiry_restores_the_exact_live_predecessor() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let rounds = independent_rounds();
-    let first_scan =
-        scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let first_scan = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     let first = complete_intake(first_scan.scan, &rounds.first);
     let terminal = first.terminal_cancel();
     let response = sign_response(first, &selection);
@@ -1669,7 +1845,11 @@ fn next_request_frame_reply_stage_expiry_restores_the_exact_live_predecessor() {
         };
         responded.value.deadline
     };
-    let staged = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let staged = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     let fragment = fragments(&later_request(&rounds)).remove(0);
     {
         let mut owner = OWNER.get().unwrap().lock().unwrap();
@@ -1717,12 +1897,19 @@ fn next_request_stale_frame_reply_cannot_retire_a_later_stage() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let rounds = independent_rounds();
-    let first_scan =
-        scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let first_scan = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     let first = complete_intake(first_scan.scan, &rounds.first);
     let terminal = first.terminal_cancel();
     let response = sign_response(first, &selection);
-    let staged = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let staged = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     let fragment = fragments(&later_request(&rounds)).remove(0);
     {
         let mut owner = OWNER.get().unwrap().lock().unwrap();
@@ -1750,7 +1937,11 @@ fn next_request_stale_frame_reply_cannot_retire_a_later_stage() {
     assert_eq!(cancel_intake(scan), Err(SealNativeStatus::Pending));
     release_pause(&INTAKE_FRAME_REPLY_PAUSE);
     wait_for_pause(&INTAKE_FRAME_FINAL_FENCE_PAUSE);
-    let later = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let later = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     std::thread::sleep(std::time::Duration::from_millis(150));
     release_pause(&INTAKE_FRAME_FINAL_FENCE_PAUSE);
     assert!(matches!(
@@ -1771,12 +1962,19 @@ fn next_request_predecessor_expiry_escalates_a_live_closing_composite() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let rounds = independent_rounds();
-    let first_scan =
-        scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let first_scan = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     let first = complete_intake(first_scan.scan, &rounds.first);
     let terminal = first.terminal_cancel();
     let response = sign_response(first, &selection);
-    let staged = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let staged = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
 
     arm_pause(&STAGE_DETACHED_PAYLOAD_DROP_PAUSE);
     let scan = staged.scan;
@@ -1797,7 +1995,10 @@ fn next_request_predecessor_expiry_escalates_a_live_closing_composite() {
         Err(SealNativeStatus::Expired)
     ));
     assert!(matches!(
-        scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()),
+        scan_begin(
+            SpendPolicyV2::provisional(crate::selected_network()),
+            limits()
+        ),
         Err(SealNativeStatus::Pending)
     ));
     release_pause(&STAGE_DETACHED_PAYLOAD_DROP_PAUSE);
@@ -1805,7 +2006,11 @@ fn next_request_predecessor_expiry_escalates_a_live_closing_composite() {
     assert_eq!(viewing_api::owner().lock().unwrap().round_worker_claims, 0);
     assert!(redisplay(response).is_err());
     assert_eq!(terminal_cancel(terminal), Ok(()));
-    let fresh = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let fresh = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     cancel_intake(fresh.scan).unwrap();
 }
 
@@ -1814,8 +2019,11 @@ fn next_request_stage_expiry_restores_live_predecessor_with_original_deadline() 
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let rounds = independent_rounds();
-    let first_scan =
-        scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let first_scan = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     let first = complete_intake(first_scan.scan, &rounds.first);
     let terminal = first.terminal_cancel();
     let response = sign_response(first, &selection);
@@ -1829,7 +2037,11 @@ fn next_request_stage_expiry_restores_live_predecessor_with_original_deadline() 
         };
         value.value.deadline
     };
-    let staged = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let staged = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     {
         let mut owner = OWNER.get().unwrap().lock().unwrap();
         let SessionState::Round(round) = &mut owner.state else {
@@ -1868,8 +2080,11 @@ fn next_request_preparing_expiry_restores_only_the_exact_live_predecessor() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let rounds = independent_rounds();
-    let first_scan =
-        scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let first_scan = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     let first = complete_intake(first_scan.scan, &rounds.first);
     let terminal = first.terminal_cancel();
     let response = sign_response(first, &selection);
@@ -1889,7 +2104,11 @@ fn next_request_preparing_expiry_restores_only_the_exact_live_predecessor() {
             responded.value.deadline,
         )
     };
-    let staged = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let staged = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     feed(staged.scan, &later_request(&rounds));
     let hidden = camera_stopped(staged.scan).unwrap().hidden;
     {
@@ -1945,12 +2164,19 @@ fn next_request_predecessor_expiry_drains_stage_and_response_once() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let rounds = independent_rounds();
-    let first_scan =
-        scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let first_scan = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     let first = complete_intake(first_scan.scan, &rounds.first);
     let terminal = first.terminal_cancel();
     let response = sign_response(first, &selection);
-    let staged = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let staged = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     {
         let mut owner = OWNER.get().unwrap().lock().unwrap();
         let SessionState::Round(round) = &mut owner.state else {
@@ -1982,13 +2208,19 @@ fn next_request_precommit_fences_prefer_predecessor_expiry() {
     for boundary in 0..3 {
         let selection = install_base_selection();
         let rounds = independent_rounds();
-        let first_scan =
-            scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+        let first_scan = scan_begin(
+            SpendPolicyV2::provisional(crate::selected_network()),
+            limits(),
+        )
+        .unwrap();
         let first = complete_intake(first_scan.scan, &rounds.first);
         let terminal = first.terminal_cancel();
         let response = sign_response(first, &selection);
-        let staged =
-            scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+        let staged = scan_begin(
+            SpendPolicyV2::provisional(crate::selected_network()),
+            limits(),
+        )
+        .unwrap();
         if boundary == 2 {
             feed(staged.scan, &later_request(&rounds));
         }
@@ -2021,14 +2253,21 @@ fn next_request_final_distinct_round_zero_replaces_only_after_full_preparation()
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let first_request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
-    let first_scan =
-        scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let first_scan = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     let first = complete_intake(first_scan.scan, &first_request);
     let old_terminal = first.terminal_cancel();
     let old_retire = first.request_retire();
     let old_response = sign_response(first, &selection);
     let replacement = retained_round_fixture(RetainedRoundCase::SelfPayment).request;
-    let staged = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let staged = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     feed(staged.scan, &replacement);
     assert!(redisplay(old_response).is_ok());
     let hidden = camera_stopped(staged.scan).unwrap().hidden;
@@ -2052,8 +2291,11 @@ fn next_request_nonfinal_promotion_counts_predecessor_until_off_lock_drop() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let rounds = independent_rounds();
-    let first_scan =
-        scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let first_scan = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     let first = complete_intake(first_scan.scan, &rounds.first);
     let terminal = first.terminal_cancel();
     let response = sign_response(first, &selection);
@@ -2068,7 +2310,11 @@ fn next_request_nonfinal_promotion_counts_predecessor_until_off_lock_drop() {
         Arc::downgrade(&responded.value.response)
     };
     let next = later_request(&rounds);
-    let staged = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let staged = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     feed(staged.scan, &next);
     let hidden = camera_stopped(staged.scan).unwrap().hidden;
     arm_pause(&PUBLICATION_RETIREMENT_DROP_PAUSE);
@@ -2089,8 +2335,11 @@ fn next_request_final_replacement_counts_old_response_and_prefix_until_drop() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let first_request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
-    let first_scan =
-        scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let first_scan = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     let first = complete_intake(first_scan.scan, &first_request);
     let old_terminal = first.terminal_cancel();
     let old_response = sign_response(first, &selection);
@@ -2110,7 +2359,11 @@ fn next_request_final_replacement_counts_old_response_and_prefix_until_drop() {
         )
     };
     let replacement = retained_round_fixture(RetainedRoundCase::SelfPayment).request;
-    let staged = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let staged = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     feed(staged.scan, &replacement);
     let hidden = camera_stopped(staged.scan).unwrap().hidden;
     arm_pause(&PUBLICATION_RETIREMENT_DROP_PAUSE);
@@ -2133,13 +2386,20 @@ fn next_request_predecessor_expiry_at_promotion_fence_publishes_nothing() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let rounds = independent_rounds();
-    let first_scan =
-        scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let first_scan = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     let first = complete_intake(first_scan.scan, &rounds.first);
     let terminal = first.terminal_cancel();
     let response = sign_response(first, &selection);
     let next = later_request(&rounds);
-    let staged = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let staged = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     feed(staged.scan, &next);
     let hidden = camera_stopped(staged.scan).unwrap().hidden;
     arm_pause(&PREPARE_FINAL_FENCE_PAUSE);
@@ -2170,8 +2430,11 @@ fn next_request_full_identity_classification_rejects_every_partial_match() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let rounds = independent_rounds();
-    let first_scan =
-        scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let first_scan = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     let first = complete_intake(first_scan.scan, &rounds.first);
     let terminal = first.terminal_cancel();
     let _response = sign_response(first, &selection);
@@ -2252,8 +2515,11 @@ fn next_request_effect_equivalent_replacement_is_reviewed_instead_of_replayed() 
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let original = retained_round_fixture(RetainedRoundCase::Ordinary).request;
-    let first_scan =
-        scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let first_scan = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     let first = complete_intake(first_scan.scan, &original);
     let terminal = first.terminal_cancel();
     let old_response = sign_response(first, &selection);
@@ -2267,7 +2533,7 @@ fn next_request_effect_equivalent_replacement_is_reviewed_instead_of_replayed() 
     .unwrap();
     let same_operation_manifest = LogicalSigningManifest::new(
         original.operation_id(),
-        crate::SIGNER_NETWORK,
+        crate::selected_network(),
         selection.account_commitment,
         vec![LogicalManifestChild::new(
             0,
@@ -2283,7 +2549,11 @@ fn next_request_effect_equivalent_replacement_is_reviewed_instead_of_replayed() 
         vec![SigningRoundRequestChild::new(0, alternate.clone())],
     )
     .unwrap();
-    let rejected = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let rejected = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     let rejected_fragments = fragments(&same_operation);
     for fragment in &rejected_fragments[..rejected_fragments.len() - 1] {
         scan_frame(rejected.scan, fragment).unwrap();
@@ -2295,7 +2565,7 @@ fn next_request_effect_equivalent_replacement_is_reviewed_instead_of_replayed() 
     assert!(redisplay(old_response).is_ok());
     let manifest = LogicalSigningManifest::new(
         LogicalOperationId::new([0xee; 32]),
-        crate::SIGNER_NETWORK,
+        crate::selected_network(),
         selection.account_commitment,
         vec![LogicalManifestChild::new(
             0,
@@ -2311,7 +2581,11 @@ fn next_request_effect_equivalent_replacement_is_reviewed_instead_of_replayed() 
         vec![SigningRoundRequestChild::new(0, alternate)],
     )
     .unwrap();
-    let staged = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let staged = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     feed(staged.scan, &request);
     let hidden = camera_stopped(staged.scan).unwrap().hidden;
     let RoundHiddenOutcome::Reviewed(reviewed) = acknowledge_hidden(hidden).unwrap() else {
@@ -2327,8 +2601,11 @@ fn next_request_delivery_loss_is_pending_while_staged_and_exact_after_rollback()
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let rounds = independent_rounds();
-    let first_scan =
-        scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let first_scan = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     let first = complete_intake(first_scan.scan, &rounds.first);
     let terminal = first.terminal_cancel();
     let response = sign_response(first, &selection);
@@ -2336,7 +2613,11 @@ fn next_request_delivery_loss_is_pending_while_staged_and_exact_after_rollback()
         handle: response.acknowledgement,
         acknowledgement: response.handle,
     };
-    let staged = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let staged = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     assert_eq!(
         mark_delivery_lost(wrong),
         Err(SealNativeStatus::InvalidHandle)
@@ -2356,8 +2637,11 @@ fn next_request_promotion_makes_old_and_wrong_delivery_pairs_stale() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let rounds = independent_rounds();
-    let first_scan =
-        scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let first_scan = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     let first = complete_intake(first_scan.scan, &rounds.first);
     let terminal = first.terminal_cancel();
     let old = sign_response(first, &selection);
@@ -2365,7 +2649,11 @@ fn next_request_promotion_makes_old_and_wrong_delivery_pairs_stale() {
         handle: old.acknowledgement,
         acknowledgement: old.handle,
     };
-    let staged = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let staged = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     feed(staged.scan, &later_request(&rounds));
     let hidden = camera_stopped(staged.scan).unwrap().hidden;
     let reviewed = reviewed(acknowledge_hidden(hidden).unwrap());
@@ -2387,8 +2675,11 @@ fn next_request_lifecycle_invalidation_drains_staged_predecessor_and_payload() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let rounds = independent_rounds();
-    let first_scan =
-        scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let first_scan = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     let first = complete_intake(first_scan.scan, &rounds.first);
     let response = sign_response(first, &selection);
     let (response_payload, prefix) = {
@@ -2406,7 +2697,11 @@ fn next_request_lifecycle_invalidation_drains_staged_predecessor_and_payload() {
             Arc::downgrade(&accepted.accepted),
         )
     };
-    let staged = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let staged = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     let fragment = fragments(&later_request(&rounds)).remove(0);
     scan_frame(staged.scan, &fragment).unwrap();
     arm_pause(&LIFECYCLE_RETIREMENT_DROP_PAUSE);
@@ -2428,8 +2723,11 @@ fn next_request_projection_failure_restores_the_exact_live_predecessor() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let rounds = independent_rounds();
-    let first_scan =
-        scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let first_scan = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     let first = complete_intake(first_scan.scan, &rounds.first);
     let terminal = first.terminal_cancel();
     let retire = first.request_retire();
@@ -2452,7 +2750,11 @@ fn next_request_projection_failure_restores_the_exact_live_predecessor() {
             responded.value.deadline,
         )
     };
-    let staged = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let staged = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     feed(staged.scan, &later_request(&rounds));
     let hidden = camera_stopped(staged.scan).unwrap().hidden;
     crate::spend_api::fail_next_round_projection(
@@ -2497,13 +2799,20 @@ pub(crate) fn abi_next_request_successor() -> (
 ) {
     let selection = install_base_selection();
     let rounds = independent_rounds();
-    let first_scan =
-        scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let first_scan = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     let first = complete_intake(first_scan.scan, &rounds.first);
     let terminal = first.terminal_cancel();
     let response = sign_response(first, &selection);
     let next = later_request(&rounds);
-    let staged = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let staged = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     (staged, fragments(&next), response, terminal)
 }
 
@@ -2515,12 +2824,19 @@ pub(crate) fn abi_next_request_replay() -> (
 ) {
     let selection = install_base_selection();
     let rounds = independent_rounds();
-    let first_scan =
-        scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let first_scan = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     let first = complete_intake(first_scan.scan, &rounds.first);
     let terminal = first.terminal_cancel();
     let response = sign_response(first, &selection);
-    let staged = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let staged = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     (staged, fragments(&rounds.first), response, terminal)
 }
 
@@ -2532,13 +2848,20 @@ pub(crate) fn abi_next_request_replacement() -> (
 ) {
     let selection = install_base_selection();
     let first_request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
-    let first_scan =
-        scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let first_scan = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     let first = complete_intake(first_scan.scan, &first_request);
     let terminal = first.terminal_cancel();
     let response = sign_response(first, &selection);
     let replacement = retained_round_fixture(RetainedRoundCase::SelfPayment).request;
-    let staged = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let staged = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     (staged, fragments(&replacement), response, terminal)
 }
 
@@ -2546,9 +2869,16 @@ pub(crate) fn abi_next_request_replacement() -> (
 fn malformed_transport_and_concurrent_begin_retire_only_the_exact_scan() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_base_selection();
-    let begun = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let begun = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     assert!(matches!(
-        scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()),
+        scan_begin(
+            SpendPolicyV2::provisional(crate::selected_network()),
+            limits()
+        ),
         Err(SealNativeStatus::Pending)
     ));
     assert!(matches!(
@@ -2586,7 +2916,11 @@ fn full_invalidation_waits_for_a_receiving_worker_payload() {
 fn hidden_context_close_terminally_retires_active_intake() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_nfkd_hidden_selection();
-    let begun = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let begun = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     let close = crate::seal_passphrase_context_close_begin();
     assert_eq!(close.status, SealNativeStatus::Ok);
     assert_eq!(
@@ -2611,13 +2945,19 @@ fn exact_cancel_covers_both_hidden_presentation_boundaries() {
     let _selection = install_base_selection();
     let request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
 
-    let before_stop =
-        scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let before_stop = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     feed(before_stop.scan, &request);
     assert_eq!(cancel_intake(before_stop.scan), Ok(()));
 
-    let before_hidden_ack =
-        scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let before_hidden_ack = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     feed(before_hidden_ack.scan, &request);
     camera_stopped(before_hidden_ack.scan).unwrap();
     assert_eq!(cancel_intake(before_hidden_ack.scan), Ok(()));
@@ -2629,7 +2969,11 @@ fn mixed_request_fragments_fail_closed_without_review_publication() {
     let _selection = install_base_selection();
     let ordinary = retained_round_fixture(RetainedRoundCase::Ordinary).request;
     let transparent = retained_round_fixture(RetainedRoundCase::LinkedTransparentParent).request;
-    let begun = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let begun = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     let ordinary_fragments = fragments(&ordinary);
     let transparent_fragments = fragments(&transparent);
     assert!(ordinary_fragments.len() > 1);
@@ -2694,7 +3038,11 @@ fn projection_schema3_owned_transparent_member_contains_all_validated_fields() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let request = retained_round_fixture(RetainedRoundCase::OrdinaryTransparentInput).request;
-    let begun = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let begun = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     let round = complete_intake(begun.scan, &request);
     let snapshot = review(round.review()).unwrap();
     let projection: serde_json::Value = serde_json::from_slice(snapshot.review_json()).unwrap();
@@ -2763,8 +3111,11 @@ fn projection_failures_publish_no_review_and_drain_before_fresh_intake() {
             SealNativeStatus::ResponseLimit,
         ),
     ] {
-        let begun =
-            scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+        let begun = scan_begin(
+            SpendPolicyV2::provisional(crate::selected_network()),
+            limits(),
+        )
+        .unwrap();
         feed(begun.scan, &request);
         let hidden = camera_stopped(begun.scan).unwrap().hidden;
         crate::spend_api::fail_next_round_projection(fault);
@@ -2774,8 +3125,11 @@ fn projection_failures_publish_no_review_and_drain_before_fresh_intake() {
             Err(SealNativeStatus::InvalidHandle)
         ));
 
-        let replacement =
-            scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+        let replacement = scan_begin(
+            SpendPolicyV2::provisional(crate::selected_network()),
+            limits(),
+        )
+        .unwrap();
         assert_eq!(cancel_intake(replacement.scan), Ok(()));
     }
 }
@@ -2785,7 +3139,11 @@ fn projection_worker_cannot_publish_after_exact_cancel() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_base_selection();
     let request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
-    let begun = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let begun = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     feed(begun.scan, &request);
     let hidden = camera_stopped(begun.scan).unwrap().hidden;
 
@@ -2800,8 +3158,11 @@ fn projection_worker_cannot_publish_after_exact_cancel() {
     ));
     assert_eq!(cancel_intake(begun.scan), Ok(()));
 
-    let replacement =
-        scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let replacement = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     assert_eq!(cancel_intake(replacement.scan), Ok(()));
 }
 
@@ -2810,7 +3171,11 @@ fn projection_worker_cannot_publish_after_deadline_retirement() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_base_selection();
     let request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
-    let begun = scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let begun = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     feed(begun.scan, &request);
     let hidden = camera_stopped(begun.scan).unwrap().hidden;
 
@@ -2841,7 +3206,112 @@ fn projection_worker_cannot_publish_after_deadline_retirement() {
     ));
     assert_eq!(cancel_intake(begun.scan), Ok(()));
 
-    let replacement =
-        scan_begin(SpendPolicyV2::provisional(crate::SIGNER_NETWORK), limits()).unwrap();
+    let replacement = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
     assert_eq!(cancel_intake(replacement.scan), Ok(()));
+}
+
+#[test]
+fn network_target_cancel_and_fault_preserve_the_exact_retained_response() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (selection, request, scan) = begin_base();
+    let begun = complete_intake(scan.scan, &request);
+    let response = sign_response(begun, &selection);
+    let (deadline, prefix) = {
+        let viewing = viewing_api::owner().lock().unwrap();
+        let session = OWNER.get().unwrap().lock().unwrap();
+        let SessionState::Round(round) = &session.state else {
+            panic!()
+        };
+        (
+            round.deadline(),
+            viewing
+                .accepted_round
+                .as_ref()
+                .unwrap()
+                .accepted
+                .prefix
+                .digest(),
+        )
+    };
+    let original = redisplay(response).unwrap().display().to_vec();
+    let namespace = [0x41; 32];
+    let staged =
+        unsafe { crate::seal_network_switch_begin(2, namespace.as_ptr(), namespace.len(), 0) };
+    assert_eq!(staged.status, SealNativeStatus::Ok);
+    // A valid record for the source is a wrong target, never a replacement.
+    assert_eq!(
+        unsafe {
+            crate::seal_network_switch_prepare(
+                staged.token,
+                selection.payload.as_ptr(),
+                selection.payload.len(),
+            )
+        },
+        SealNativeStatus::NetworkMismatch
+    );
+    assert_eq!(
+        crate::seal_network_switch_cancel(staged.token),
+        SealNativeStatus::Ok
+    );
+    assert_eq!(crate::seal_network_state().network, 1);
+    assert_eq!(redisplay(response).unwrap().display(), original);
+    let viewing = viewing_api::owner().lock().unwrap();
+    let session = OWNER.get().unwrap().lock().unwrap();
+    let SessionState::Round(round) = &session.state else {
+        panic!()
+    };
+    assert_eq!(round.deadline(), deadline);
+    assert_eq!(
+        viewing
+            .accepted_round
+            .as_ref()
+            .unwrap()
+            .accepted
+            .prefix
+            .digest(),
+        prefix
+    );
+}
+
+#[test]
+fn network_activation_waits_for_response_workers_then_retires_the_old_round() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (selection, request, scan) = begin_base();
+    let begun = complete_intake(scan.scan, &request);
+    let response = sign_response(begun, &selection);
+    let namespace = [0x42; 32];
+    let staged =
+        unsafe { crate::seal_network_switch_begin(2, namespace.as_ptr(), namespace.len(), 0) };
+    assert_eq!(staged.status, SealNativeStatus::Ok);
+    let target = fixture_tests::public_bip39_vault(NetworkId::Testnet)
+        .protected_payload()
+        .unwrap();
+    assert_eq!(
+        unsafe { crate::seal_network_switch_prepare(staged.token, target.as_ptr(), target.len()) },
+        SealNativeStatus::Ok
+    );
+    let borrowed = redisplay(response).unwrap();
+    assert_eq!(
+        crate::seal_network_switch_commit(staged.token),
+        SealNativeStatus::Pending
+    );
+    assert_eq!(crate::seal_network_state().network, 1);
+    drop(borrowed);
+    assert_eq!(
+        crate::seal_network_switch_commit(staged.token),
+        SealNativeStatus::Ok
+    );
+    assert_eq!(crate::seal_network_state().network, 2);
+    assert!(redisplay(response).is_err());
+    assert!(
+        viewing_api::owner()
+            .lock()
+            .unwrap()
+            .accepted_round
+            .is_none()
+    );
 }

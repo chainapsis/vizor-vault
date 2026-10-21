@@ -45,7 +45,7 @@ def source_identity():
         "app/ios/Runner.xcodeproj/xcshareddata/xcschemes/RunnerAppE2E.xcscheme",
         "scripts/verify-ios-app.py", "scripts/prepare-ios-app-e2e.py",
         "scripts/verify-ios-native-vault.py", "scripts/decode-qr-raster.swift",
-        "scripts/read-signer-network.py", "scripts/verify-ios-dice-creation.py",
+        "scripts/read-fixture-network.py", "scripts/verify-ios-dice-creation.py",
         "scripts/test-verify-ios-dice-creation.py"))
     return {str(path.relative_to(ROOT)): sha(path) for path in sorted(set(files))}
 

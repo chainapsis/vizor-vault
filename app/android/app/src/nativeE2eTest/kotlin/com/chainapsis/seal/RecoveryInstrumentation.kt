@@ -23,6 +23,7 @@ import org.json.JSONArray
 /// Separate actual Flutter recovery/account/review and native component lanes.
 /// Synthetic custody and a virtual scene do not establish OS authentication or physical camera behavior.
 class RecoveryInstrumentation : Instrumentation() {
+    private var requestedFixtureNetwork: String? = null
     private var realKeystoreProbe = false
     private var stage = "startup"
     private var currentActivity: E2EMainActivity? = null
@@ -76,6 +77,8 @@ class RecoveryInstrumentation : Instrumentation() {
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         val lane = arguments?.getString("lane")
+        requestedFixtureNetwork = arguments?.getString("fixtureNetwork")
+        check(requestedFixtureNetwork == null || requestedFixtureNetwork in setOf("mainnet", "testnet"))
         realKeystoreProbe = lane == "real-keystore-probe"
         restoreEntryPath = lane == "restore-entry"
         appFlow = lane == "app" || restoreEntryPath
@@ -254,6 +257,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 finish(Activity.RESULT_OK, report)
                 return
             }
+            selectFixtureNetworkThroughSettings(report)
             if (diceDraftPath) {
                 runPublicDiceDraft(report)
                 return
@@ -683,6 +687,39 @@ class RecoveryInstrumentation : Instrumentation() {
             activity.signingFaultControl.record("backgroundActivityStopped")
             signingFaultStoppedActivity.set(activity)
         }
+    }
+
+    private fun selectFixtureNetworkThroughSettings(report: Bundle) {
+        check(targetContext.packageName == "com.chainapsis.seal.e2e")
+        val coldNetwork = NativeBridge.signerNetwork()
+        check(coldNetwork == 1) { "A cold process must start Mainnet" }
+        val fixtureNetwork = canonicalPairedSource?.network ?: when {
+            nativeCorpusCase?.startsWith("mainnet-") == true -> "mainnet"
+            nativeImmediateCase?.startsWith("main-") == true -> "mainnet"
+            else -> "testnet"
+        }
+        check(requestedFixtureNetwork == null || requestedFixtureNetwork == fixtureNetwork)
+        val expected = if (fixtureNetwork == "mainnet") 1 else 2
+        check(fixtureNetwork in setOf("mainnet", "testnet"))
+        if (expected != coldNetwork) {
+            // This ordinary public app surface is the only selector. The
+            // fixture name never changes native policy or startup defaults.
+            val activity = startActivitySync(Intent(targetContext, E2EMainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as E2EMainActivity
+            waitForIdleSync()
+            openFlutterSettings()
+            revealFlutter("Testnet")
+            clickFlutter("Testnet")
+            await { NativeBridge.signerNetwork() == expected }
+            awaitFlutter("Zcash testnet")
+            mainNow { activity.finish() }
+            waitForIdleSync()
+        }
+        check(NativeBridge.signerNetwork() == expected)
+        report.putString("runtimeNetworkEntry", JSONObject()
+            .put("coldNetwork", "mainnet").put("fixtureNetwork", fixtureNetwork)
+            .put("observedRuntimeNetwork", if (expected == 1) "mainnet" else "testnet")
+            .put("selectedThroughSettings", expected != coldNetwork).toString())
     }
 
     private fun fixtureIntent(
@@ -1962,7 +1999,7 @@ class RecoveryInstrumentation : Instrumentation() {
             "shield-ephemeral-testnet",
         ))
         check(NativeBridge.signerNetwork() == 2) {
-            "The $fixtureCase fixture requires a testnet native library"
+            "The $fixtureCase fixture requires Testnet to be selected in Settings"
         }
         check(NativeBridge.resetOwner())
         val fixtureRoot = "transparent-operations/$fixtureCase"
@@ -2299,44 +2336,6 @@ class RecoveryInstrumentation : Instrumentation() {
             return handle
         }
 
-        fun mainnetRejectsBeforeProtectedRead() {
-            val begin = NativeBridge.spendScanBegin()
-            val handle = try {
-                check(begin.size == 44 && ByteBuffer.wrap(begin).int == 0)
-                begin.copyOfRange(4, 36)
-            } finally { begin.fill(0) }
-            try {
-                repeat(frames.length()) { index ->
-                    val fragment = frames.getString(index).encodeToByteArray()
-                    val packet = try { NativeBridge.spendScanFrame(handle, fragment) }
-                        finally { fragment.fill(0) }
-                    try {
-                        check(packet.size == 44)
-                        val status = ByteBuffer.wrap(packet).int
-                        if (index + 1 == frames.length()) check(status == 1) else check(status == 4)
-                    } finally { packet.fill(0) }
-                }
-                check(NativeBridge.spendRequestProfile(handle) == 0)
-                check(NativeBridge.spendCameraStopped(handle) == 2)
-            } finally {
-                handle.fill(0)
-                check(NativeBridge.resetOwner())
-            }
-        }
-
-        if (NativeBridge.signerNetwork() == 1) {
-            stage = "linked TEX mainnet rejection"
-            mainnetRejectsBeforeProtectedRead()
-            report.putString("linkedTexNativeEvidence", JSONObject()
-                .put("schema", "seal.android-linked-tex-native.v1")
-                .put("syntheticOnly", true)
-                .put("network", "mainnet")
-                .put("rejectedBeforeProtectedRead", true)
-                .put("ownerRetired", true)
-                .toString())
-            finish(Activity.RESULT_OK, report)
-            return
-        }
         check(NativeBridge.signerNetwork() == 2)
         // Derive the fixed public record before claiming the global signing
         // owner. Review and signing still receive separate fresh copies, just

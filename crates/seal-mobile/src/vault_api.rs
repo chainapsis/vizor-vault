@@ -140,12 +140,12 @@ impl DraftOwner {
         }
         let (draft, provenance) = match words {
             Some(words) => (
-                VaultDraft::restore_for_network(words, SIGNER_NETWORK)
+                VaultDraft::restore_for_network(words, selected_network())
                     .map_err(|_| SealNativeStatus::InvalidInput)?,
                 BackupProvenance::Restored,
             ),
             None => (
-                VaultDraft::generate_for_network(SIGNER_NETWORK)
+                VaultDraft::generate_for_network(selected_network())
                     .map_err(|_| SealNativeStatus::Unavailable)?,
                 BackupProvenance::Generated,
             ),
@@ -164,7 +164,7 @@ impl DraftOwner {
         if self.pending.is_some() || self.confirming.is_some() {
             return Err(SealNativeStatus::Pending);
         }
-        let dice = DiceEntropyDraft::generate_for_network(SIGNER_NETWORK)
+        let dice = DiceEntropyDraft::generate_for_network(selected_network())
             .map_err(|_| SealNativeStatus::Unavailable)?;
         let token = random_handle().map_err(|_| SealNativeStatus::Unavailable)?;
         self.pending = Some(PendingDraft {
@@ -505,6 +505,7 @@ fn buffer_result(result: Result<Zeroizing<Vec<u8>>, SealNativeStatus>) -> SealNa
 /// Public English dictionary only; individual words are static public data.
 #[unsafe(no_mangle)]
 pub extern "C" fn seal_vault_dictionary() -> SealNativeFinishResult {
+    let _network_entry = crate::network_api::entry();
     buffer_result(
         catch_unwind(|| {
             let mut bytes = Zeroizing::new(Vec::with_capacity(16 * 1024));
@@ -524,6 +525,7 @@ pub extern "C" fn seal_vault_dictionary() -> SealNativeFinishResult {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn seal_vault_create() -> SealNativeLeaseResult {
+    let _network_entry = crate::network_api::entry();
     lease_result(catch_unwind(|| begin(None)).unwrap_or(Err(SealNativeStatus::Internal)))
 }
 
@@ -531,6 +533,7 @@ pub extern "C" fn seal_vault_create() -> SealNativeLeaseResult {
 /// original 300-second lifetime continue through the ordinary backup flow.
 #[unsafe(no_mangle)]
 pub extern "C" fn seal_vault_create_dice() -> SealNativeLeaseResult {
+    let _network_entry = crate::network_api::entry();
     lease_result(catch_unwind(begin_dice).unwrap_or(Err(SealNativeStatus::Internal)))
 }
 
@@ -538,6 +541,7 @@ pub extern "C" fn seal_vault_create_dice() -> SealNativeLeaseResult {
 /// representation. These are pre-mix recomputation words, not the final backup.
 #[unsafe(no_mangle)]
 pub extern "C" fn seal_vault_dice_base_words(token: SealNativeToken) -> SealNativeFinishResult {
+    let _network_entry = crate::network_api::entry();
     buffer_result(
         catch_unwind(|| with_draft(|draft| draft.dice_base_words(token, Instant::now()))?)
             .unwrap_or(Err(SealNativeStatus::Internal)),
@@ -549,6 +553,7 @@ pub extern "C" fn seal_vault_dice_append(
     token: SealNativeToken,
     face: u32,
 ) -> SealDiceMutationResult {
+    let _network_entry = crate::network_api::entry();
     let result =
         catch_unwind(|| with_draft(|draft| draft.dice_append(token, face, Instant::now()))?)
             .unwrap_or(Err(SealNativeStatus::Internal));
@@ -560,6 +565,7 @@ pub extern "C" fn seal_vault_dice_append(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn seal_vault_dice_undo(token: SealNativeToken) -> SealDiceMutationResult {
+    let _network_entry = crate::network_api::entry();
     let result = catch_unwind(|| with_draft(|draft| draft.dice_undo(token, Instant::now()))?)
         .unwrap_or(Err(SealNativeStatus::Internal));
     match result {
@@ -572,6 +578,7 @@ pub extern "C" fn seal_vault_dice_undo(token: SealNativeToken) -> SealDiceMutati
 /// token and deadline. Short or biased input remains editable.
 #[unsafe(no_mangle)]
 pub extern "C" fn seal_vault_dice_finish(token: SealNativeToken) -> SealNativeStatus {
+    let _network_entry = crate::network_api::entry();
     match catch_unwind(|| with_draft(|draft| draft.dice_finish(token, Instant::now()))?) {
         Ok(Ok(())) => SealNativeStatus::Ok,
         Ok(Err(status)) => status,
@@ -598,6 +605,7 @@ fn decode_words(bytes: &[u8], count: usize) -> Result<Zeroizing<Vec<u16>>, SealN
 /// `input` must be readable for `len` bytes. Native caller clears it afterwards.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn seal_vault_restore(input: *const u8, len: usize) -> SealNativeLeaseResult {
+    let _network_entry = crate::network_api::entry();
     lease_result(
         catch_unwind(AssertUnwindSafe(|| {
             if input.is_null() || len != WORD_COUNT * 2 {
@@ -618,6 +626,7 @@ pub unsafe extern "C" fn seal_vault_restore(input: *const u8, len: usize) -> Sea
 /// dice-created drafts remain in the ordinary backup-confirmation flow.
 #[unsafe(no_mangle)]
 pub extern "C" fn seal_vault_complete_restore(token: SealNativeToken) -> SealNativeFinishResult {
+    let _network_entry = crate::network_api::entry();
     let result = catch_unwind(AssertUnwindSafe(|| {
         let draft = with_draft(|owner| owner.take_restore_completion(token, Instant::now()))??;
         // Derivation holds no mutex, so background/reset can invalidate it.
@@ -633,6 +642,7 @@ pub extern "C" fn seal_vault_complete_restore(token: SealNativeToken) -> SealNat
 
 #[unsafe(no_mangle)]
 pub extern "C" fn seal_vault_words(token: SealNativeToken) -> SealNativeFinishResult {
+    let _network_entry = crate::network_api::entry();
     buffer_result(
         catch_unwind(|| with_draft(|draft| draft.words(token, Instant::now()))?)
             .unwrap_or(Err(SealNativeStatus::Internal)),
@@ -641,6 +651,7 @@ pub extern "C" fn seal_vault_words(token: SealNativeToken) -> SealNativeFinishRe
 
 #[unsafe(no_mangle)]
 pub extern "C" fn seal_vault_challenge(token: SealNativeToken) -> SealNativeFinishResult {
+    let _network_entry = crate::network_api::entry();
     buffer_result(
         catch_unwind(|| with_draft(|draft| draft.challenge(token, Instant::now()))?)
             .unwrap_or(Err(SealNativeStatus::Internal)),
@@ -657,6 +668,7 @@ pub unsafe extern "C" fn seal_vault_confirm(
     input: *const u8,
     len: usize,
 ) -> SealNativeFinishResult {
+    let _network_entry = crate::network_api::entry();
     let result = catch_unwind(AssertUnwindSafe(|| {
         if input.is_null() || len != CONFIRMATION_COUNT * 2 {
             let _ = with_draft(|draft| draft.abort(token, Instant::now()));
@@ -687,6 +699,7 @@ pub unsafe extern "C" fn seal_vault_confirm(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn seal_vault_abort(token: SealNativeToken) -> SealNativeStatus {
+    let _network_entry = crate::network_api::entry();
     catch_unwind(|| {
         with_draft(|draft| draft.abort(token, Instant::now())).unwrap_or(SealNativeStatus::Internal)
     })
@@ -701,6 +714,7 @@ pub unsafe extern "C" fn seal_vault_render_tex_account_extension(
     input: *const u8,
     len: usize,
 ) -> SealNativeDisplayResult {
+    let _network_entry = crate::network_api::entry();
     let result = catch_unwind(AssertUnwindSafe(|| {
         if input.is_null() || len == 0 || len > 1536 {
             return Err(SealNativeStatus::InvalidInput);
@@ -737,6 +751,7 @@ pub unsafe extern "C" fn seal_vault_render_pairing_context(
     input: *const u8,
     len: usize,
 ) -> SealNativeDisplayResult {
+    let _network_entry = crate::network_api::entry();
     let result = catch_unwind(AssertUnwindSafe(|| {
         if input.is_null() || len == 0 || len > seal_protocol::MAX_ENVELOPE_BYTES {
             return Err(SealNativeStatus::InvalidInput);
@@ -768,12 +783,12 @@ pub unsafe extern "C" fn seal_vault_render_pairing_context(
 /// the record's own network first, so corruption stays `InvalidInput`; a valid
 /// record for another network is never converted for this build.
 pub(super) fn selected_material(payload: &[u8]) -> Result<VaultMaterial, SealNativeStatus> {
-    VaultMaterial::from_protected_payload_for_network(payload, SIGNER_NETWORK).map_err(|error| {
-        match error {
+    VaultMaterial::from_protected_payload_for_network(payload, selected_network()).map_err(
+        |error| match error {
             VaultError::NetworkMismatch => network_mismatch_status(),
             _ => SealNativeStatus::InvalidInput,
-        }
-    })
+        },
+    )
 }
 
 const fn network_mismatch_status() -> SealNativeStatus {
@@ -913,6 +928,7 @@ fn begin_linked_tex_review_scan_with_context(
 /// account context. This native-only entry does not enable a product route.
 #[unsafe(no_mangle)]
 pub extern "C" fn seal_vault_begin_linked_tex_review_scan() -> SealVaultScanResult {
+    let _network_entry = crate::network_api::entry();
     let result = catch_unwind(AssertUnwindSafe(|| {
         let snapshot = viewing_api::snapshot()?;
         viewing_api::with_publication_fence(snapshot.generation, |owner, current| {
@@ -943,6 +959,7 @@ pub extern "C" fn seal_vault_begin_linked_tex_review_scan() -> SealVaultScanResu
 /// protected retrieval and exact-owner transfer/cleanup before exposing a handle.
 #[unsafe(no_mangle)]
 pub extern "C" fn seal_vault_begin_review_scan() -> SealVaultScanResult {
+    let _network_entry = crate::network_api::entry();
     let result = catch_unwind(AssertUnwindSafe(|| {
         let snapshot = viewing_api::snapshot()?;
         viewing_api::with_publication_fence(snapshot.generation, |owner, current| {
@@ -972,6 +989,7 @@ pub extern "C" fn seal_vault_begin_review_scan() -> SealVaultScanResult {
 /// profile. This entry point is native-only and is not dispatched by Flutter.
 #[unsafe(no_mangle)]
 pub extern "C" fn seal_vault_begin_multiple_recipient_review_scan() -> SealVaultScanResult {
+    let _network_entry = crate::network_api::entry();
     let result = catch_unwind(AssertUnwindSafe(|| {
         let snapshot = viewing_api::snapshot()?;
         viewing_api::with_publication_fence(snapshot.generation, |owner, current| {
@@ -1001,6 +1019,7 @@ pub extern "C" fn seal_vault_begin_multiple_recipient_review_scan() -> SealVault
 /// batch profile. It performs no approval, signing, or response publication.
 #[unsafe(no_mangle)]
 pub extern "C" fn seal_vault_begin_independent_batch_review_scan() -> SealVaultScanResult {
+    let _network_entry = crate::network_api::entry();
     let result = catch_unwind(AssertUnwindSafe(|| {
         let snapshot = viewing_api::snapshot()?;
         viewing_api::with_publication_fence(snapshot.generation, |owner, current| {
@@ -1071,6 +1090,7 @@ pub unsafe extern "C" fn seal_vault_network_status(
     input: *const u8,
     len: usize,
 ) -> SealNativeStatus {
+    let _network_entry = crate::network_api::entry();
     catch_unwind(AssertUnwindSafe(|| {
         if input.is_null() || len != PAYLOAD_BYTES {
             return SealNativeStatus::InvalidInput;
@@ -1088,6 +1108,7 @@ pub unsafe extern "C" fn seal_vault_network_status(
 /// `input` must be readable for `len` bytes and cleared by the native caller.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn seal_vault_validate(input: *const u8, len: usize) -> SealNativeStatus {
+    let _network_entry = crate::network_api::entry();
     catch_unwind(AssertUnwindSafe(|| {
         if input.is_null() || len != PAYLOAD_BYTES {
             return SealNativeStatus::InvalidInput;
@@ -1201,7 +1222,7 @@ mod tests {
     }
 
     fn review_payload() -> Zeroizing<[u8; PAYLOAD_BYTES]> {
-        network_payload(SIGNER_NETWORK)
+        network_payload(selected_network())
     }
 
     fn network_payload(network: NetworkId) -> Zeroizing<[u8; PAYLOAD_BYTES]> {
@@ -1222,14 +1243,14 @@ mod tests {
     }
 
     fn foreign_network() -> NetworkId {
-        match SIGNER_NETWORK {
+        match selected_network() {
             NetworkId::Mainnet => NetworkId::Testnet,
             NetworkId::Testnet => NetworkId::Mainnet,
         }
     }
 
     fn expected_mismatch() -> SealNativeStatus {
-        match SIGNER_NETWORK {
+        match selected_network() {
             NetworkId::Mainnet => SealNativeStatus::NetworkMismatch,
             NetworkId::Testnet => SealNativeStatus::NetworkMismatch,
         }
@@ -1238,7 +1259,7 @@ mod tests {
     #[test]
     fn selected_network_record_exports_and_opens_its_own_review() {
         let _global = crate::global_c_abi_test_guard();
-        let payload = network_payload(SIGNER_NETWORK);
+        let payload = network_payload(selected_network());
         let stored = payload.to_vec();
         let historical = selected_material(payload.as_slice())
             .unwrap()
@@ -1252,7 +1273,7 @@ mod tests {
         let Message::AccountExport(export) = Message::decode(encoded.as_slice()).unwrap() else {
             panic!("expected account export")
         };
-        assert_eq!(export.network, SIGNER_NETWORK);
+        assert_eq!(export.network, selected_network());
         assert_eq!(
             export.capabilities.0,
             AccountCapabilities::LEGACY_ORDINARY_MASK | AccountCapabilities::SIGN_SHARED_SPEND_V2
@@ -1278,7 +1299,7 @@ mod tests {
         let SessionState::Scanning(scanning) = &owner.state else {
             panic!("expected scanning owner")
         };
-        assert_eq!(scanning.authority.account().network(), SIGNER_NETWORK);
+        assert_eq!(scanning.authority.account().network(), selected_network());
     }
 
     #[test]
@@ -1290,7 +1311,7 @@ mod tests {
             export_account(payload.as_slice()).err(),
             Some(expected_mismatch())
         );
-        let selected = network_payload(SIGNER_NETWORK);
+        let selected = network_payload(selected_network());
         crate::install_viewing_for_test(selected.as_slice());
         // SAFETY: Exact readable payload regions for every direct ABI call.
         unsafe {
@@ -1349,7 +1370,7 @@ mod tests {
                 panic!("expected a scanning owner");
             };
             assert_eq!(scanning.profile, profile);
-            assert_eq!(scanning.authority.account().network(), SIGNER_NETWORK);
+            assert_eq!(scanning.authority.account().network(), selected_network());
             assert!(owner.cancel_handle(token.bytes, now).is_ok());
         }
     }
@@ -1424,7 +1445,7 @@ mod tests {
         assert_eq!(value["profile"], "linked_tex_v1");
         assert_eq!(
             value["network"],
-            if SIGNER_NETWORK == NetworkId::Mainnet {
+            if selected_network() == NetworkId::Mainnet {
                 "mainnet"
             } else {
                 "testnet"
@@ -1476,7 +1497,7 @@ mod tests {
         let Message::AccountPairingEnvelopeV1(account) = &message else {
             panic!("account pairing envelope")
         };
-        assert_eq!(account.base_account.network, SIGNER_NETWORK);
+        assert_eq!(account.base_account.network, selected_network());
         assert_eq!(account.base_account.account_index, 0);
         assert_eq!(
             account.base_account.capabilities.0,
@@ -1498,7 +1519,7 @@ mod tests {
         assert_eq!(value["kind"], "account");
         assert_eq!(
             value["network"],
-            if SIGNER_NETWORK == NetworkId::Mainnet {
+            if selected_network() == NetworkId::Mainnet {
                 "mainnet"
             } else {
                 "testnet"
@@ -1557,7 +1578,7 @@ mod tests {
         let expected: serde_json::Value =
             serde_json::from_str(include_str!("../../../fixtures/native-vault/review.json"))
                 .unwrap();
-        match SIGNER_NETWORK {
+        match selected_network() {
             NetworkId::Testnet => assert_eq!(review["review"], expected),
             NetworkId::Mainnet => {
                 // Keys, receivers, nullifiers and encodings are network-derived;
@@ -1623,7 +1644,7 @@ mod tests {
             now,
         )
         .unwrap();
-        let request = if SIGNER_NETWORK == NetworkId::Testnet {
+        let request = if selected_network() == NetworkId::Testnet {
             Message::decode(include_bytes!(
                 "../test-fixtures/multiple-recipient-native-vault/request.cbor"
             ))
@@ -1634,14 +1655,14 @@ mod tests {
             let fixture = seal_test_host::fixture::build_multiple_recipient_vault_fixture_for_seed_and_network(
                 &seal_test_host::fixture::SYNTHETIC_VAULT_SEED,
                 4,
-                SIGNER_NETWORK,
+                selected_network(),
             )
             .unwrap();
             assert_eq!(fixture.account_ufvk, account.canonical_ufvk);
             Message::SigningRequest(
                 seal_protocol::SigningRequest::new(
                     seal_protocol::RequestId::new([0x61; 32]),
-                    SIGNER_NETWORK,
+                    selected_network(),
                     account.account_commitment,
                     fixture.signer_pczt,
                 )
@@ -1656,7 +1677,7 @@ mod tests {
         let review: serde_json::Value =
             serde_json::from_slice(&owner.review(&hex::encode(token.bytes), now).unwrap()).unwrap();
         assert_eq!(review["profile"], "multiple_recipient_v1");
-        if SIGNER_NETWORK == NetworkId::Testnet {
+        if selected_network() == NetworkId::Testnet {
             let expected: serde_json::Value = serde_json::from_slice(include_bytes!(
                 "../test-fixtures/multiple-recipient-native-vault/review.json"
             ))

@@ -343,6 +343,7 @@ pub unsafe extern "C" fn seal_vault_export_begin(
     intent: *const u8,
     intent_len: usize,
 ) -> SealNativeLeaseResult {
+    let _network_entry = crate::network_api::entry();
     let result = catch_unwind(AssertUnwindSafe(|| {
         if intent.is_null() || intent_len != EXPORT_INTENT_BYTES {
             return Err(SealNativeStatus::InvalidInput);
@@ -373,6 +374,7 @@ pub unsafe extern "C" fn seal_vault_export_finish(
     payload: *const u8,
     len: usize,
 ) -> SealNativeFinishResult {
+    let _network_entry = crate::network_api::entry();
     if payload.is_null() || len != PAYLOAD_BYTES {
         clear_exact(lease);
         return SealNativeFinishResult::failure(SealNativeStatus::InvalidInput);
@@ -390,6 +392,7 @@ pub unsafe extern "C" fn seal_vault_export_finish(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn seal_vault_export_cancel(lease: SealNativeToken) -> SealNativeStatus {
+    let _network_entry = crate::network_api::entry();
     catch_unwind(|| {
         native_api::with_owner(|owner| {
             if is_expired(&owner.state, Instant::now()) {
@@ -427,7 +430,7 @@ mod tests {
     fn material(last_word: u16) -> VaultMaterial {
         let mut words = Zeroizing::new(vec![0; seal_core::native_vault::WORD_COUNT]);
         words[23] = last_word;
-        let draft = VaultDraft::restore_for_network(&words, SIGNER_NETWORK).unwrap();
+        let draft = VaultDraft::restore_for_network(&words, selected_network()).unwrap();
         let answers = Zeroizing::new(
             draft
                 .confirmation_positions()
@@ -439,7 +442,7 @@ mod tests {
     }
 
     fn generated_material() -> VaultMaterial {
-        let draft = VaultDraft::generate_for_network(SIGNER_NETWORK).unwrap();
+        let draft = VaultDraft::generate_for_network(selected_network()).unwrap();
         let words = draft.word_indices().unwrap();
         let answers = Zeroizing::new(
             draft

@@ -113,6 +113,7 @@ fn compute(payload: &[u8]) -> Result<Zeroizing<[u8; WORD_BYTES]>, SealNativeStat
 /// Reserves an exclusive native viewing owner without retrieving a key.
 #[unsafe(no_mangle)]
 pub extern "C" fn seal_phrase_reveal_begin() -> SealPhraseBeginResult {
+    let _network_entry = crate::network_api::entry();
     let result =
         catch_unwind(|| native_api::with_owner(|owner| owner.phrase_begin(Instant::now()))?)
             .unwrap_or(Err(SealNativeStatus::Internal));
@@ -147,6 +148,7 @@ pub unsafe extern "C" fn seal_vault_reveal_phrase(
     output: *mut u8,
     output_len: usize,
 ) -> SealNativeStatus {
+    let _network_entry = crate::network_api::entry();
     if output.is_null() || output_len != WORD_BYTES {
         return SealNativeStatus::InvalidInput;
     }

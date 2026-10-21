@@ -90,7 +90,11 @@ class _ProductShellState extends State<ProductShell> {
   }
 
   Future<void> _goBack() async {
-    if (controller.stage == AppStage.shell &&
+    if (const {
+          AppStage.shell,
+          AppStage.welcome,
+          AppStage.storageBlocked,
+        }.contains(controller.stage) &&
         controller.section != AppSection.home) {
       if (controller.accountNames.busy) return;
       FocusManager.instance.primaryFocus?.unfocus();
@@ -109,12 +113,28 @@ class _ProductShellState extends State<ProductShell> {
         if (!didPop) unawaited(_goBack());
       },
       child: switch (controller.stage) {
+        AppStage.welcome || AppStage.storageBlocked
+            when controller.section == AppSection.settings =>
+          Scaffold(
+            appBar: AppBar(
+              title: const Text('Settings'),
+              leading: IconButton(
+                tooltip: 'Back',
+                onPressed: controller.busy
+                    ? null
+                    : () => controller.selectSection(AppSection.home),
+                icon: const Icon(Icons.arrow_back),
+              ),
+            ),
+            body: SettingsScreen(controller: controller),
+          ),
         AppStage.loading ||
         AppStage.storageBlocked => StorageScreen(controller: controller),
         AppStage.welcome => WelcomeScreen(
           onCreate: () => _begin(RecoveryMode.create),
           onRestore: () => _begin(RecoveryMode.restore),
           notice: controller.retirementMessage,
+          onSettings: () => controller.selectSection(AppSection.settings),
         ),
         AppStage.checklist => PreparationScreen(controller: controller),
         AppStage.protection => ProtectionScreen(
@@ -179,6 +199,13 @@ class StorageScreen extends StatelessWidget {
                 ? null
                 : Column(
                     children: [
+                      HazeSettingsRow(
+                        label: 'Settings',
+                        onTap: controller.busy
+                            ? null
+                            : () =>
+                                  controller.selectSection(AppSection.settings),
+                      ),
                       if (controller.inventory?.recoveryEligible == true)
                         HazeSettingsRow(
                           label: 'View recovery words',
@@ -943,7 +970,44 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
           ],
           _group(context, 'About', [
-            const HazeSettingsRow(label: 'Network', value: kSignerNetworkLabel),
+            SwitchListTile.adaptive(
+              key: const ValueKey('testnet-switch'),
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Testnet'),
+              subtitle: const Text('Use a separate wallet with test funds.'),
+              value: kSignerNetwork == 'testnet',
+              onChanged: controller.canSwitchNetwork
+                  ? (value) => unawaited(controller.switchNetwork(value))
+                  : null,
+            ),
+            if (controller.networkMessage case final message?)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Text(message),
+              ),
+            if (controller.networkFailure case final failure?)
+              HazeSettingsRow(
+                label: 'Details for support',
+                onTap: () => unawaited(
+                  showHazeDetailsSheet<void>(
+                    context,
+                    title: 'Network switch',
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text('${controller.networkTargetLabel} wallet'),
+                        const SizedBox(height: 12),
+                        Text('Vault error: ${failure.code}'),
+                        if (failure.diagnostic case final diagnostic?)
+                          Text(
+                            'Diagnostic: ${diagnostic.phase} / ${diagnostic.reason}',
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
             FutureBuilder<AppVersionMetadata?>(
               future: _version,
               builder: (context, snapshot) => HazeSettingsRow(

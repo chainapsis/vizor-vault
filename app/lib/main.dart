@@ -21,21 +21,12 @@ import 'ui/qr_camera.dart';
 import 'ui/seal_controller.dart';
 
 void main() {
-  validateSignerNetwork();
   WidgetsFlutterBinding.ensureInitialized();
   runApp(
     SealApp(
       controller: SealController(PlatformNativeService()),
-      accountDisplayNameStore: PlatformAccountDisplayNameStore(
-        expectedNetwork: kSignerNetwork == 'mainnet'
-            ? PresentationNetwork.mainnet
-            : PresentationNetwork.testnet,
-      ),
-      setupMetadataService: PlatformSetupMetadataService(
-        expectedNetwork: kSignerNetwork == 'mainnet'
-            ? PresentationNetwork.mainnet
-            : PresentationNetwork.testnet,
-      ),
+      accountDisplayNameStore: PlatformAccountDisplayNameStore(),
+      setupMetadataService: PlatformSetupMetadataService(),
     ),
   );
 }
@@ -47,6 +38,7 @@ class SealApp extends StatefulWidget {
     this.cameraBuilder,
     this.startInSyntheticReview = false,
     this.vaultService,
+    this.networkService,
     this.recoveryService,
     this.phraseService,
     this.passphraseService,
@@ -64,6 +56,7 @@ class SealApp extends StatefulWidget {
   final CameraBuilder? cameraBuilder;
   final bool startInSyntheticReview;
   final VaultService? vaultService;
+  final NetworkService? networkService;
   final RecoveryService? recoveryService;
   final PhraseService? phraseService;
   final PassphraseService? passphraseService;
@@ -84,6 +77,7 @@ class _SealAppState extends State<SealApp> with WidgetsBindingObserver {
   late final AppController _appController = AppController(
     widget.controller,
     vaultService: widget.vaultService,
+    networkService: widget.networkService,
     recoveryService: widget.recoveryService,
     phraseService: widget.phraseService,
     passphraseService: widget.passphraseService,

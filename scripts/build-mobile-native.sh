@@ -6,12 +6,6 @@ cd "$task_root"
 lane="${1:?Usage: build-mobile-native.sh android|ios [build|clippy]}"
 task_action="${2:-build}"
 case "$task_action" in build|clippy) ;; *) echo "Unknown native action: $task_action" >&2; exit 1 ;; esac
-task_network_command=(python3 "$task_root/scripts/read-signer-network.py")
-if [[ "${CONFIGURATION:-}" == Release || "${SEAL_REQUIRE_EXPLICIT_NETWORK:-false}" == true ]]; then
-  task_network_command+=(--require-explicit)
-fi
-task_network="$("${task_network_command[@]}")"
-task_features=(--no-default-features --features "$task_network")
 
 case "$lane" in
   android)
@@ -52,13 +46,13 @@ export SEAL_NATIVE_INHERITED_RUSTC_WRAPPER="${RUSTC_WRAPPER:-${CARGO_BUILD_RUSTC
 export RUSTC_WRAPPER="$task_root/scripts/native-build-rustc.py"
 
 if [[ "$task_action" == clippy ]]; then
-  cargo clippy --locked --release -p seal-mobile "${task_features[@]}" --lib --target "$task_target" --target-dir "$task_root/target" -- -D warnings
+  cargo clippy --locked --release -p seal-mobile --lib --target "$task_target" --target-dir "$task_root/target" -- -D warnings
   exit 0
 fi
-cargo build --locked --release -p seal-mobile "${task_features[@]}" --target "$task_target" --target-dir "$task_root/target"
+cargo build --locked --release -p seal-mobile --target "$task_target" --target-dir "$task_root/target"
 python3 "$task_root/scripts/check-rng-backend.py" \
   --library "$lane=$task_root/target/$task_target/release/$task_library" \
   --output "$task_root/artifacts/rng-backend-$task_target.json"
 mkdir -p "$task_output"
 cp "$task_root/target/$task_target/release/$task_library" "$task_output/$task_library"
-echo "Built $task_network native session library for $task_target."
+echo "Built runtime-network native session library for $task_target."

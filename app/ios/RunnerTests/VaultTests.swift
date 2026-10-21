@@ -253,9 +253,9 @@ private final class InventoryKeychain: IOSVaultKeychain {
             let account = $0[kSecAttrAccount as String] as? String else { return nil }
       return "\(service)|\(account)"
     }
-    let known = Set(IOSVaultIdentity.known.map(NetworkVaultKeychain.key))
+    let known = Set(IOSVaultIdentity.known(.selected).map(NetworkVaultKeychain.key))
     let item = represented.flatMap { known.contains($0) ? $0 : nil } ?? selected
-    guard let identity = IOSVaultIdentity.known.first(where: { NetworkVaultKeychain.key($0) == requested }) else {
+    guard let identity = IOSVaultIdentity.known(.selected).first(where: { NetworkVaultKeychain.key($0) == requested }) else {
       XCTFail("Inventory requested an unknown identity")
       return (errSecParam, nil)
     }
@@ -312,7 +312,7 @@ private final class RemovalKeychain: IOSVaultKeychain {
   func add(_ query: CFDictionary) -> OSStatus { XCTFail("Removal cannot create custody"); return errSecParam }
   private func check(_ query: CFDictionary, observing: Bool) -> IOSVaultIdentity {
     let values = query as! [String: Any]
-    let identity = IOSVaultIdentity.known.first {
+    let identity = IOSVaultIdentity.known(.selected).first {
       values[kSecAttrService as String] as? String == $0.service &&
         values[kSecAttrAccount as String] as? String == $0.account
     }!
@@ -1712,7 +1712,7 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(keychain.events, ["key-delete", "key-absence", "key-absence", "marker-delete", "key-absence"])
     XCTAssertEqual(keychain.contexts.count, 11)
     XCTAssertEqual(keychain.metadataQueries,
-                   IOSVaultIdentity.known + [.bound(.selected)] + IOSVaultIdentity.known + IOSVaultIdentity.known)
+                   IOSVaultIdentity.known(.selected) + [.bound(.selected)] + IOSVaultIdentity.known(.selected) + IOSVaultIdentity.known(.selected))
     XCTAssertFalse(marker.present)
     XCTAssertEqual(keychain.neighbor, Data("public-neighbor-fixture".utf8))
     keychain.events.removeAll()
@@ -2848,7 +2848,7 @@ final class VaultTests: XCTestCase {
       service: "com.chainapsis.seal.tests.vault.\(suffix)",
       account: "public-synthetic-\(suffix)",
       marker: Data("seal-tests/attribute-measurement/\(suffix)".utf8))
-    XCTAssertFalse(IOSVaultIdentity.known.contains(identity))
+    XCTAssertFalse(IOSVaultIdentity.known(.selected).contains(identity))
 
     let record = IOSVaultNetwork.selected == .mainnet
       ? CurrentCustodyFixture.mainnetRecord : CurrentCustodyFixture.testnetRecord
@@ -4317,7 +4317,7 @@ final class VaultTests: XCTestCase {
     XCTAssertNotNil(export(coordinator))
     XCTAssertEqual(keychain.data(obsolete), previous)
     XCTAssertTrue(keychain.queriedIdentities.allSatisfy {
-      IOSVaultIdentity.known.map(NetworkVaultKeychain.key).contains($0)
+      IOSVaultIdentity.known(.selected).map(NetworkVaultKeychain.key).contains($0)
     })
   }
 
@@ -4357,19 +4357,22 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(keychain.identities, [NetworkVaultKeychain.key(current), NetworkVaultKeychain.key(obsolete)])
   }
 
-  func testExtraCurrentNetworkIdentityIsBlockedWithoutRecoveryOrProtectedRead() {
+  func testCurrentNetworkWalletsCoexistWithoutCrossNamespaceInspection() {
     let keychain = NetworkVaultKeychain()
     keychain.seed(.bound(.mainnet), CurrentCustodyFixture.mainnetRecord)
     keychain.seed(.bound(.testnet), CurrentCustodyFixture.testnetRecord)
-    let marker = SyntheticVaultExpectations(present: true)
-    let observed = IOSVaultInventory.observe(keychain: keychain, expectations: marker)
-    XCTAssertEqual(observed.state, .networkMismatch)
-    XCTAssertEqual(observed.issue, .foreignNetwork)
-    XCTAssertFalse(observed.recoveryEligible)
-    XCTAssertEqual(observed.wire["state"] as? String, "networkMismatch")
-    XCTAssertEqual(observed.wire["inspectionCode"] as? String, "IOS-N04")
-    XCTAssertEqual(observed.wire["recoveryEligible"] as? Bool, false)
-    XCTAssertNil(observed.wire["profile"])
+    for network in [IOSVaultNetwork.mainnet, .testnet] {
+      let marker = SyntheticVaultExpectations(present: true)
+      marker.explicitForm = .bound(network)
+      let before = keychain.queriedIdentities.count
+      let observed = IOSVaultInventory.observe(keychain: keychain, expectations: marker, network: network)
+      XCTAssertEqual(observed.state, .locked)
+      XCTAssertNil(observed.issue)
+      XCTAssertTrue(observed.recoveryEligible)
+      XCTAssertTrue(keychain.queriedIdentities.dropFirst(before).allSatisfy {
+        $0 == NetworkVaultKeychain.key(.bound(network))
+      })
+    }
     XCTAssertTrue(keychain.reads.isEmpty)
     XCTAssertTrue(keychain.events.isEmpty)
   }
@@ -4617,11 +4620,11 @@ final class VaultTests: XCTestCase {
       XCTAssertEqual(observed.issue, issue)
       let trace = Array(keychain.copyTrace.dropFirst(before))
       let selected = IOSVaultIdentity.bound(.selected)
-      let selectedIndex = IOSVaultIdentity.known.firstIndex(of: selected)!
+      let selectedIndex = IOSVaultIdentity.known(.selected).firstIndex(of: selected)!
       let scansEveryIdentity = status == errSecItemNotFound || status == errSecInteractionNotAllowed
       let expectedIdentities = scansEveryIdentity
-        ? IOSVaultIdentity.known
-        : Array(IOSVaultIdentity.known.prefix(selectedIndex + 1))
+        ? IOSVaultIdentity.known(.selected)
+        : Array(IOSVaultIdentity.known(.selected).prefix(selectedIndex + 1))
       XCTAssertEqual(trace.map(\.identity), expectedIdentities)
       XCTAssertEqual(trace[selectedIndex].status, status)
       for (index, entry) in trace.enumerated() where index != selectedIndex {
@@ -4717,7 +4720,7 @@ final class VaultTests: XCTestCase {
       }
     }
     wait(for: [finished], timeout: 8)
-    XCTAssertEqual(keychain.copies, IOSVaultIdentity.known.count + 1)
+    XCTAssertEqual(keychain.copies, IOSVaultIdentity.known(.selected).count + 1)
   }
 
   func testAuthenticatedInventoryPreservesExactCancellationAndDenialAfterCleanup() {
@@ -4744,8 +4747,8 @@ final class VaultTests: XCTestCase {
       }
       wait(for: [finished], timeout: 8)
       let selected = IOSVaultIdentity.bound(.selected)
-      let selectedIndex = IOSVaultIdentity.known.firstIndex(of: selected)!
-      let expectedIdentities = Array(IOSVaultIdentity.known.prefix(selectedIndex + 1))
+      let selectedIndex = IOSVaultIdentity.known(.selected).firstIndex(of: selected)!
+      let expectedIdentities = Array(IOSVaultIdentity.known(.selected).prefix(selectedIndex + 1))
       XCTAssertEqual(keychain.copyTrace.map(\.identity), expectedIdentities)
       XCTAssertEqual(keychain.copyTrace.map(\.status),
                      Array(repeating: errSecItemNotFound, count: selectedIndex) + [status])
@@ -7972,7 +7975,7 @@ private final class NetworkVaultKeychain: IOSVaultKeychain {
   private(set) var queriedIdentities: [String] = []
   private func requireCurrent(_ key: String) -> Bool {
     lock.lock(); queriedIdentities.append(key); lock.unlock()
-    let current = IOSVaultIdentity.known.map(Self.key).contains(key)
+    let current = (IOSVaultIdentity.known(.mainnet) + IOSVaultIdentity.known(.testnet)).map(Self.key).contains(key)
     XCTAssertTrue(current, "Obsolete custody must never be queried, read or deleted")
     return current
   }

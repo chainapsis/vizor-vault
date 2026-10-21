@@ -14,6 +14,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = "com.chainapsis.seal.e2e"
+verify_runtime_network_entry = runpy.run_path(str(ROOT / "scripts/read-fixture-network.py"))["verify_runtime_network_entry"]
 BASE = runpy.run_path(str(ROOT / "scripts/verify-android-source-parts.py"))
 run = BASE["run"]
 digest = BASE["digest"]
@@ -185,16 +186,15 @@ def main():
         global FIXTURE_MANIFEST
         FIXTURE_MANIFEST = manifest
         verify_sources(source, head)
-        network_define = base64.b64encode(b"SEAL_SIGNER_NETWORK=testnet").decode("ascii")
         with (output / "build.log").open("w") as log:
             subprocess.run([
                 "./gradlew", "-PsealNativeE2e=true", "-PsealByteBoundaryE2e=true",
-                f"-Pdart-defines={network_define}", "assembleE2e", "assembleE2eAndroidTest",
+                "assembleE2e", "assembleE2eAndroidTest",
             ], cwd=ROOT / "app/android", stdout=log, stderr=subprocess.STDOUT,
                 check=True, timeout=600)
-        if "Built testnet native session library for aarch64-linux-android." not in \
+        if "Built runtime-network native session library for aarch64-linux-android." not in \
                 (output / "build.log").read_text(errors="replace"):
-            raise RuntimeError("Build log does not prove the exact Testnet native input")
+            raise RuntimeError("Build log does not prove the runtime-network native input")
         verify_sources(source, head)
         apks = [
             ROOT / "app/build/app/outputs/apk/e2e/app-e2e.apk",
@@ -228,6 +228,7 @@ def main():
     run(target + ["shell", "pm", "grant", PACKAGE, "android.permission.CAMERA"])
     raw = run(target + [
         "shell", "am", "instrument", "-r", "-w", "-e", "lane", "byte-boundaries",
+        "-e", "fixtureNetwork", "testnet",
         PACKAGE + ".test/com.chainapsis.seal.RecoveryInstrumentation",
     ], timeout=240)
     (output / "instrumentation.txt").write_text(raw)
@@ -239,6 +240,7 @@ def main():
     )
     if len(matches) != 1:
         raise RuntimeError("Missing or ambiguous Android byte-boundary evidence")
+    runtime_network_entry = verify_runtime_network_entry(raw, "testnet")
     evidence = verify_evidence(json.loads(matches[0]))
     for item in installed:
         paths = run(target + ["shell", "pm", "path", item["package"]]).splitlines()
@@ -255,7 +257,8 @@ def main():
         "apks": installed, "fixtureManifestSha256": fixture_manifest_sha256,
         "sourceRequestSha256": REQUEST_SHA256,
         "expectedBoundaryReviewSha256": manifest["cases"][0]["expectedReviewSha256"],
-        "compiledSignerNetwork": "testnet",
+        "fixtureNetwork": "testnet",
+        "runtimeNetworkEntry": runtime_network_entry,
         "evidence": str((output / "evidence.json").relative_to(ROOT)),
         "syntheticCustodyOnly": True, "decodedFramesInjected": True,
         "notEstablished": [

@@ -518,6 +518,9 @@ final class AppFlowUITests: XCTestCase {
       app.launchEnvironment["SEAL_IOS_SIGNING_FAULT_RUN_ID"] = runId
       app.launchEnvironment["SEAL_IOS_SIGNING_FAULT_NONCE"] = nonce
     }
+    if name.contains("testRuntimeNetworkWalletSwitching") {
+      app.launchArguments += ["--seal-runtime-network-e2e"]
+    }
     if name.contains("testBasicRecoveryAccountAddressPhraseAndRetirementWithoutSigning") ||
        name.contains("testAccountNameAndQrPresentationLifetime") ||
        name.contains("testColdLaunchViewingLifetime") ||
@@ -586,12 +589,35 @@ final class AppFlowUITests: XCTestCase {
     }
     if isIOSSigningFaultBatch { return }
     allowOwnedCameraPromptIfPresent()
-    app.launch()
+    launchOnFixtureNetwork()
     if isCurrentSharedPairingTest {
       let runId = try XCTUnwrap(ProcessInfo.processInfo.environment["SEAL_CURRENT_SHARED_RUN_ID"])
       try awaitNativeProducerHostVerification(
         currentSharedSha256(Data(("current-shared-runtime:" + runId).utf8)))
     }
+  }
+
+  private func launchOnFixtureNetwork() {
+    app.launch()
+    if name.contains("testRuntimeNetworkWalletSwitching") || name.contains("testSlideApprovalTouchTolerance") { return }
+    let selected = Self.nativeCorpusDescriptor?.network
+      ?? ProcessInfo.processInfo.environment["SEAL_CANONICAL_PAIRED_NETWORK"]
+      ?? ProcessInfo.processInfo.environment["SEAL_CURRENT_SHARED_NETWORK"] ?? "testnet"
+    guard selected == "testnet" else { return }
+    // A fresh process is Mainnet. This UI action is the only selector; the
+    // packaged fixture-network input merely chooses public request files.
+    let settings = app.buttons["Settings"].firstMatch
+    XCTAssertTrue(settings.waitForExistence(timeout: 10))
+    settings.tap()
+    let toggle = app.switches.matching(NSPredicate(format: "label CONTAINS %@", "Testnet")).firstMatch
+    XCTAssertTrue(toggle.waitForExistence(timeout: 10))
+    XCTAssertEqual(toggle.value as? String, "0")
+    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate:
+      NSPredicate(format: "enabled == true"), object: toggle)], timeout: 10), .completed)
+    toggle.tap()
+    // Publication is asynchronous. Do not admit a fixture or release the host
+    // handshake until the normal product UI observes the committed selection.
+    wait("Zcash testnet")
   }
 
   private func runTwoAppDynamicOrdinarySigningRoundTrip(namespace: String) throws {
@@ -1007,7 +1033,7 @@ final class AppFlowUITests: XCTestCase {
     app.launchArguments = ["--seal-app-e2e", "--seal-ios-signing-fault-e2e", scenario]
     app.launchEnvironment["SEAL_IOS_SIGNING_FAULT_RUN_ID"] = runId
     app.launchEnvironment["SEAL_IOS_SIGNING_FAULT_NONCE"] = signingFaultNonce(baseNonce, scenario)
-    app.launch()
+    launchOnFixtureNetwork()
     prepareSigningFaultWallet()
     tap("Scan request")
     allowCameraIfPrompted()
@@ -2011,7 +2037,7 @@ final class AppFlowUITests: XCTestCase {
       if index > 0 {
         app.terminate()
         app.launchArguments = ["--seal-app-e2e", "--seal-native-producer-profile", profile]
-        app.launch()
+        launchOnFixtureNetwork()
       }
       var actions: [[String: Any]] = []
       func observed(_ label: String) {
@@ -2585,7 +2611,7 @@ final class AppFlowUITests: XCTestCase {
     app.launchArguments = [
       "--seal-app-e2e", "--seal-presentation-preferences-e2e", "--seal-presentation-resume",
     ]
-    app.launch()
+    launchOnFixtureNetwork()
     wait("Field signer (Account\u{00A0}0)")
 
     revealAccountQr()
@@ -2617,7 +2643,7 @@ final class AppFlowUITests: XCTestCase {
       "--seal-app-e2e", "--seal-presentation-preferences-e2e",
       "--seal-presentation-resume", "--seal-cold-entry-e2e",
     ]
-    app.launch()
+    launchOnFixtureNetwork()
     XCTAssertTrue(app.alerts["Synthetic key access"].waitForExistence(timeout: 15))
     captureColdEntrySnapshot("cold-pending")
     authenticate("Allow")
@@ -2659,6 +2685,62 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertTrue(element("Restore wallet").exists)
   }
 
+  func testRuntimeNetworkWalletSwitching() throws {
+    wait("Privacy by default")
+    tap("Settings")
+    let toggle = app.switches.matching(NSPredicate(format: "label CONTAINS %@", "Testnet")).firstMatch
+    func switchWallet() {
+      XCTAssertTrue(toggle.waitForExistence(timeout: 10))
+      XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate:
+        NSPredicate(format: "enabled == true"), object: toggle)], timeout: 10), .completed)
+      toggle.tap()
+    }
+    XCTAssertEqual(toggle.value as? String, "0")
+    switchWallet()
+    wait("Privacy by default")
+    XCTAssertTrue(element("Zcash testnet").exists)
+    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    restoreFixture()
+    waitForLockedHome()
+    XCTAssertTrue(element("Zcash testnet").exists)
+
+    openSettings()
+    switchWallet()
+    wait("Privacy by default")
+    restoreFixture()
+    waitForLockedHome()
+    XCTAssertTrue(element("Zcash mainnet").exists)
+    openSettings()
+    switchWallet()
+    waitForLockedHome()
+    XCTAssertTrue(element("Zcash testnet").exists)
+    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+
+    // Both public current-format records persist. A new process still starts
+    // Mainnet and reads that namespace; target cancellation cannot change it.
+    app.terminate()
+    app.launchArguments = ["--seal-app-e2e", "--seal-runtime-network-e2e", "--seal-runtime-network-resume"]
+    app.launch()
+    authenticate("Allow")
+    waitForLockedHome()
+    XCTAssertTrue(element("Zcash mainnet").exists)
+    openSettings()
+    switchWallet()
+    authenticate("Deny")
+    XCTAssertTrue(toggle.waitForExistence(timeout: 10))
+    XCTAssertEqual(toggle.value as? String, "0")
+    XCTAssertFalse(element("Storage could not be checked").exists)
+    switchWallet()
+    authenticate("Allow")
+    waitForLockedHome()
+    XCTAssertTrue(element("Zcash testnet").exists)
+    openSettings()
+    switchWallet()
+    waitForLockedHome()
+    XCTAssertTrue(element("Zcash mainnet").exists)
+    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+  }
+
   func testSlideApprovalTouchTolerance() throws {
     XCTAssertNil(twoAppNamespace)
     XCTAssertFalse(multipleRecipient || independentBatch)
@@ -2671,7 +2753,7 @@ final class AppFlowUITests: XCTestCase {
       "--seal-app-e2e", "--seal-presentation-preferences-e2e",
       "--seal-presentation-resume", "--seal-cold-entry-e2e",
     ]
-    app.launch()
+    launchOnFixtureNetwork()
     authenticate("Allow")
     waitForLockedHome()
     verifyRevealSlideOvershoot()
@@ -3107,7 +3189,7 @@ final class AppFlowUITests: XCTestCase {
       app.launchArguments = [
         "--seal-app-e2e", "--seal-presentation-preferences-e2e", "--seal-presentation-resume",
       ]
-      app.launch()
+      launchOnFixtureNetwork()
       authenticate("Allow")
       waitForLockedHome()
     }
@@ -3328,7 +3410,7 @@ final class AppFlowUITests: XCTestCase {
 
     app.terminate()
     app.launchArguments = ["--seal-app-e2e", "--seal-create-mode-e2e", "--seal-create-mode-resume"]
-    app.launch()
+    launchOnFixtureNetwork()
     authenticate("Allow")
     waitForLockedHome()
     XCTAssertFalse(element("Privacy by default").exists)

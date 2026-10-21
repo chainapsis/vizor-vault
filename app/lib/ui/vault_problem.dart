@@ -70,7 +70,7 @@ class VaultProblem {
   };
 
   String get description => switch (kind) {
-    VaultProblemKind.networkMismatch => 'This app and its native signing library use different networks. Install a matching build before continuing.',
+    VaultProblemKind.networkMismatch => 'The selected network could not be verified. Close and reopen the app, then choose your network in Settings.',
     VaultProblemKind.storedNetworkMismatch => 'This protected vault belongs to another network. Signing stays blocked, but you can authenticate to view the original recovery words or remove the wallet.',
     VaultProblemKind.authenticationRequired =>
       'Use your phone’s screen lock to open your vault.',

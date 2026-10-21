@@ -1,4 +1,5 @@
 enum PrivateOperationKind {
+  network,
   recovery,
   phrase,
   passphrase,
