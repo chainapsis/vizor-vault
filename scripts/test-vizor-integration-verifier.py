@@ -45,21 +45,49 @@ class VerifierTest(unittest.TestCase):
 
     def synthetic_check(self, arguments, cwd, target, log_path, **_keywords):
         self.calls.append((arguments, cwd))
-        log_path.write_text("Synthetic orchestration check; Cargo not executed.\n")
+        log_path.write_text("{}\n" if arguments[1] == "metadata" else "Synthetic orchestration check; Cargo not executed.\n")
         if "companion-account-vectors" in arguments:
             Path(arguments[-1]).write_bytes((cwd / RUNNER["VECTOR_PATH"]).read_bytes())
-        provenance = RUNNER["toolchain_provenance"]([cwd], target)["tools"]["cargo"]
+        provenance = self.synthetic_provenance([cwd], target)["tools"]["cargo"]
         return {"arguments": arguments, "executable": provenance["path"], "executable_sha256": provenance["sha256"], "source": str(cwd), "log": str(log_path), "exit_code": 0}
 
-    def run_verify(self, check=None, boundary=None):
+    def synthetic_provenance(self, checkouts, target):
+        cargo_home = Path(os.environ.get("CARGO_HOME", str(Path.home() / ".cargo"))).absolute()
+        try:
+            for checkout in checkouts:
+                RUNNER["SNAPSHOT"]["verify_no_cargo_configuration"](checkout, cargo_home)
+        except RUNNER["SNAPSHOT"]["SnapshotError"] as error:
+            raise VerificationError(str(error)) from error
+        tool = {"path": str(Path(sys.executable).resolve()),
+                "sha256": RUNNER["SOURCE"]["sha256"](Path(sys.executable).resolve()),
+                "version": "synthetic toolchain; no compiler invoked"}
+        return {"toolchain": "1.97.1", "cargo_home": str(cargo_home),
+                "cargo_configuration": "none", "tools": {"cargo": tool, "rustc": tool}}
+
+    def run_verify(self, check=None, boundary=None, preflight=None):
         selected_check = check or self.synthetic_check
         def adapted_check(*args, **_keywords):
             return selected_check(*args)
-        with patch.dict(RUNNER["verify"].__globals__, {
+        def synthetic_context(companion, target, output, **keywords):
+            output.mkdir()
+            path = output / "context.json"
+            path.write_text('{"synthetic_orchestration":true}\n')
+            checks = {"metadata": keywords["metadata_receipt"]}
+            for name in ("tree", "compiler"):
+                checks[name] = adapted_check(RUNNER["SNAPSHOT"]["production_commands"]()[name],
+                                             companion, target, output / (name + ".log"))
+            return {"path": str(path), "sha256": RUNNER["SOURCE"]["sha256"](path), "checks": checks}
+        with patch.dict(RUNNER["SNAPSHOT"], {
+            "production_inputs": lambda *args: {"synthetic_orchestration": True},
+            "verify_sources": lambda *args: {}, "verify_graph_structure": preflight or (lambda *args: {}),
+        }), patch.dict(RUNNER["verify"].__globals__, {
             "run_check": adapted_check,
+            "toolchain_provenance": self.synthetic_provenance,
+            "execution_environment": lambda target: {"CARGO_TARGET_DIR": str(target)},
+            "collect_production_context": synthetic_context,
             "require_bundle_manifest": lambda path: None,
-            # Source/graph tampering has its own real temporary-source suite.
-            # These cases exercise only assembly and orchestration failure gates.
+            # Source/context tampering and the real collector have their own
+            # temporary-source suites; this fixture covers orchestration only.
             "verify_validation_boundary": boundary or (lambda *args: {"synthetic_orchestration": True}),
             "verify_resources": lambda *args: {"synthetic_resources": True},
         }):
@@ -75,7 +103,7 @@ class VerifierTest(unittest.TestCase):
         self.assertEqual(report["scope"], RUNNER["SCOPE"])
         self.assertTrue(report["source_snapshots_preserved"])
         self.assertEqual(before, RUNNER["source_snapshot"](self.source))
-        self.assertEqual(len(self.calls), len(RUNNER["POC_CHECKS"]) + len(RUNNER["VIZOR_CHECKS"]) + 2)
+        self.assertEqual(len(self.calls), len(RUNNER["POC_CHECKS"]) + len(RUNNER["VIZOR_CHECKS"]) + 4)
         self.assertFalse(report["cache_reused"])
         self.assertEqual(report["observed_poc_revision"], self.fixture.poc_revision)
         self.assertEqual(report["poc_tree"], self.fixture.poc_tree)
@@ -275,8 +303,8 @@ class VerifierTest(unittest.TestCase):
             with self.subTest(selector=selector), self.assertRaises(REJECTED):
                 validate(command, output + "\ntest unrelated::case ... ok")
 
-    def test_snapshot_failure_prevents_checks_and_a_pass_receipt(self):
-        def rejected(poc, vizor, manifest, metadata):
+    def test_compilation_context_rejection_prevents_catalog_and_pass_receipt(self):
+        def rejected(poc, vizor, manifest, metadata, production_context):
             self.assertEqual(poc.name, "poc-source")
             self.assertEqual(vizor, self.source)
             self.assertEqual(manifest["poc_revision"], self.fixture.poc_revision)
@@ -286,8 +314,15 @@ class VerifierTest(unittest.TestCase):
         with self.assertRaises(REJECTED):
             self.run_verify(boundary=rejected)
         self.assertEqual(self.report()["status"], "fail")
-        self.assertEqual(len(self.calls), 1)
-        self.assertEqual(self.calls[0][0][1], "metadata")
+        self.assertEqual([command[1] for command, _ in self.calls], ["metadata", "tree", "check"])
+
+    def test_structural_preflight_rejection_prevents_the_normal_compile(self):
+        def rejected(*args):
+            raise VerificationError("synthetic invalid production declaration")
+        with self.assertRaisesRegex(VerificationError, "invalid production declaration"):
+            self.run_verify(preflight=rejected)
+        self.assertEqual([command[1] for command, _ in self.calls], ["metadata"])
+        self.assertEqual(self.report()["status"], "fail")
 
     def test_validation_snapshot_requires_schema_three_tree_and_provenance(self):
         metadata = self.fixture.root / "metadata.json"
@@ -306,6 +341,7 @@ class VerifierTest(unittest.TestCase):
                 self.source,
                 manifest,
                 metadata,
+                self.fixture.root / "synthetic-context.json",
             )
             self.assertEqual(result["tree"], manifest["poc_tree"])
             self.assertEqual(result["graph"], "verified")
@@ -317,6 +353,7 @@ class VerifierTest(unittest.TestCase):
                         self.source,
                         changed,
                         metadata,
+                        self.fixture.root / "synthetic-context.json",
                     )
 
     def test_metadata_stderr_cannot_corrupt_json_and_is_hashed(self):
@@ -331,6 +368,12 @@ class VerifierTest(unittest.TestCase):
             return subprocess.CompletedProcess(arguments, 0)
         with patch.object(subprocess, "run", side_effect=synthetic_process):
             receipt = RUNNER["run_check"](["cargo", "metadata"], self.source, self.output / "target", metadata)
+            compiler = self.output / "compiler.jsonl"
+            compiler_receipt = RUNNER["run_check"](
+                ["cargo", "check", "--lib", "--message-format=json-render-diagnostics"],
+                self.source, self.output / "target", compiler)
+        self.assertEqual(compiler_receipt["tests"], {})
+        self.assertEqual(json.loads(compiler.read_text()), {"synthetic_metadata": True})
         self.assertEqual(json.loads(metadata.read_text()), {"synthetic_metadata": True})
         self.assertEqual(Path(receipt["stderr_log"]).read_text(), "Synthetic Cargo warning\n")
         self.assertEqual(receipt["stderr_sha256"], hashlib.sha256(b"Synthetic Cargo warning\n").hexdigest())
@@ -521,6 +564,150 @@ class VerifierTest(unittest.TestCase):
         result = subprocess.run(["cargo", "metadata", "--offline", "--no-deps", "--format-version", "1", "--manifest-path", str(rust / "Cargo.toml")], cwd=rust, env=RUNNER["execution_environment"](self.output / "metadata-target"), text=True, capture_output=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(Path(json.loads(result.stdout)["workspace_root"]), rust)
+
+
+class CollectorTest(unittest.TestCase):
+    def setUp(self):
+        fixtures = runpy.run_path(str(ROOT / "scripts/test-companion-validation-snapshot.py"))
+        self.fixture = fixtures["SnapshotTests"]()
+        self.fixture.setUp()
+        self.addCleanup(self.fixture.tearDown)
+        self.metadata = self.fixture.dev_graph()
+        source = self.fixture.context(self.metadata)
+        self.context = json.loads(source.read_text())
+        self.output = self.fixture.root / "collected"
+        self.target = Path(self.context["target"]["directory"])
+        self.environment = {**self.context["environment"], "RUST_LOG": "warn"}
+        self.calls = []
+
+    def fake_check(self, command, cwd, target, log_path, **keywords):
+        before = json.loads((self.output / "report.json").read_text())
+        self.assertEqual(before["before"], self.context["before"])
+        self.assertEqual(before["status"], "collecting")
+        self.assertEqual(before["pending_command"]["arguments"], command)
+        phase = next(key for key, value in RUNNER["SNAPSHOT"]["production_commands"]().items() if value == command)
+        self.calls.append(phase)
+        record = dict(self.context["checks"][phase])
+        stderr = log_path.with_suffix(".stderr.log")
+        log_path.write_bytes(Path(record["log"]).read_bytes())
+        stderr.write_bytes(Path(record["stderr_log"]).read_bytes())
+        record.update(log=str(log_path), stderr_log=str(stderr))
+        return record
+
+    def collect(self, check=None):
+        with patch.dict(RUNNER["collect_production_context"].__globals__, {"run_check": check or self.fake_check}):
+            return RUNNER["collect_production_context"](
+                self.fixture.companion, self.target, self.output,
+                toolchain=self.context["toolchain"], environment=self.environment)
+
+    def test_hardlinked_outputs_and_non_build_logging_environment_are_collected_once(self):
+        for name in self.context["artifact_files"]:
+            path = Path(name)
+            os.link(path, path.with_suffix(".hardlink"))
+        result = self.collect()
+        self.assertEqual(self.calls, ["metadata", "tree", "compiler"])
+        context = json.loads(Path(result["path"]).read_text())
+        self.assertNotIn("RUST_LOG", context["environment"])
+        self.assertTrue(all(record["observation"]["nlink"] == 2 for record in context["artifact_snapshots"].values()))
+        RUNNER["SNAPSHOT"]["verify_graph"](self.metadata, self.fixture.companion, Path(result["path"]))
+        with self.assertRaises(VerificationError):
+            self.collect()
+
+    def test_postprocessing_failure_retains_before_after_and_all_raw_command_outputs(self):
+        with patch.dict(RUNNER["SNAPSHOT"], {"compiler_outputs": lambda *args: (_ for _ in ()).throw(ValueError("synthetic output failure"))}):
+            with self.assertRaisesRegex(ValueError, "synthetic output failure"):
+                self.collect()
+        report = json.loads((self.output / "report.json").read_text())
+        self.assertEqual(report["status"], "failed")
+        self.assertEqual(report["before"], report["after"])
+        self.assertEqual(set(report["checks"]), {"metadata", "tree", "compiler"})
+        self.assertFalse((self.output / "context.json").exists())
+        for check in report["checks"].values():
+            self.assertTrue(Path(check["log"]).exists())
+            self.assertTrue(Path(check["stderr_log"]).exists())
+
+    def test_failed_child_retains_its_exit_receipt_and_available_after_context(self):
+        def failed(command, *args, **keywords):
+            receipt = self.fake_check(command, *args, **keywords)
+            if command[1] == "check":
+                receipt["exit_code"] = 101
+                error = VerificationError("synthetic compiler failure")
+                error.receipt = receipt
+                raise error
+            return receipt
+        with self.assertRaisesRegex(VerificationError, "synthetic compiler failure"):
+            self.collect(failed)
+        report = json.loads((self.output / "report.json").read_text())
+        self.assertEqual(report["status"], "failed")
+        self.assertEqual(report["failed_command"]["exit_code"], 101)
+        self.assertEqual(report["before"], report["after"])
+        self.assertFalse((self.output / "context.json").exists())
+
+    def test_final_report_publication_failure_never_leaves_an_acceptable_context(self):
+        original = Path.replace
+        def failed(path, target):
+            if path.name == "report.pending.json" and (self.output / "context.json").exists():
+                raise OSError("synthetic terminal publication failure")
+            return original(path, target)
+        with patch.object(Path, "replace", failed), self.assertRaisesRegex(OSError, "terminal publication failure"):
+            self.collect()
+        self.assertEqual(json.loads((self.output / "failure.json").read_text())["status"], "failed")
+        self.assertTrue((self.output / "failed-context.json").exists())
+        self.assertTrue((self.output / "report.pending.json").exists())
+        self.assertFalse((self.output / "context.json").exists())
+        for name in ("failed-context.json", "report.pending.json"):
+            with self.assertRaises(RUNNER["SNAPSHOT"]["SnapshotError"]):
+                RUNNER["SNAPSHOT"]["verify_graph"](self.metadata, self.fixture.companion, self.output / name)
+
+    def test_default_and_strict_callers_clean_ambient_sdk_and_pin_missing_rustc(self):
+        ambient = {"PATH": "/synthetic", "SDKROOT": "/ambient-sdk", "CC": "/ambient-cc",
+                   "RUSTFLAGS": "--cfg ambient", "CARGO_TARGET_DIR": "/ambient-target", "RUST_LOG": "warn"}
+        self.assertNotIn("RUSTC", ambient)
+        def pinned(environment, target):
+            self.assertNotIn("SDKROOT", environment)
+            self.assertNotIn("CC", environment)
+            self.assertNotIn("RUSTFLAGS", environment)
+            self.assertEqual(environment["RUSTUP_TOOLCHAIN"], "1.97.1")
+            return {**environment, "RUSTC": self.context["toolchain"]["tools"]["rustc"]["path"],
+                    "CARGO_TARGET_DIR": str(target)}
+        for strict in (False, True):
+            self.output = self.fixture.root / ("strict-context" if strict else "default-context")
+            with self.subTest(strict=strict), patch.dict(RUNNER["SOURCE"], {"clean_git_environment": lambda: dict(ambient)}), patch.dict(RUNNER["collect_production_context"].__globals__, {
+                "run_check": self.fake_check, "pin_cache_environment": pinned,
+                "toolchain_provenance": lambda *args: self.context["toolchain"],
+            }):
+                keywords = {}
+                if strict:
+                    keywords = {"toolchain": self.context["toolchain"],
+                                "environment": RUNNER["execution_environment"](self.target),
+                                "cargo_path": self.context["toolchain"]["tools"]["cargo"]["path"]}
+                result = RUNNER["collect_production_context"](self.fixture.companion, self.target, self.output, **keywords)
+                context = json.loads(Path(result["path"]).read_text())
+                self.assertEqual(context["environment"]["RUSTC"], self.context["toolchain"]["tools"]["rustc"]["path"])
+                self.assertNotIn("SDKROOT", context["environment"])
+                self.assertEqual(context["status"], "complete")
+
+    def test_foreign_cargo_path_is_rejected_before_any_command(self):
+        foreign = self.fixture.root / "foreign-cargo"
+        foreign.write_bytes(b"synthetic foreign tool; never executed")
+        with patch.dict(RUNNER["collect_production_context"].__globals__, {"run_check": self.fake_check}):
+            with self.assertRaisesRegex(VerificationError, "Cargo executable differs"):
+                RUNNER["collect_production_context"](
+                    self.fixture.companion, self.target, self.output,
+                    toolchain=self.context["toolchain"], environment=self.environment, cargo_path=str(foreign))
+        self.assertEqual(self.calls, [])
+        self.assertEqual(json.loads((self.output / "failure.json").read_text())["checks"], {})
+
+    def test_compiler_override_is_rejected_before_launch(self):
+        self.environment["RUSTC_WRAPPER"] = "/synthetic-wrapper"
+        with self.assertRaises(RUNNER["SNAPSHOT"]["SnapshotError"]):
+            self.collect()
+        self.assertEqual(self.calls, [])
+        report = json.loads((self.output / "report.json").read_text())
+        self.assertEqual(report["status"], "failed")
+        self.assertEqual(report["checks"], {})
+        self.assertEqual(report["before"], report["after"])
+        self.assertEqual(json.loads((self.output / "failure.json").read_text())["status"], "failed")
 
 
 if __name__ == "__main__":

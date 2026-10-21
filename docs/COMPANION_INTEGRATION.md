@@ -179,9 +179,43 @@ matrix and physical acceptance remain open. Historical ordinary execution at Vau
 Companion `2318d7a0e` retain only their recorded revisions, synthetic
 substitutions and case scope.
 
-The companion vendors canonical validation/protocol sources and public ordinary, multiple-recipient and independent-batch vectors required by those sources at the paired PoC revision. `PROVENANCE.json` records every original/output hash and the only permitted transform: expanding five workspace package fields in two manifests. Immutable Git objects, exact inventory/bytes, regular filesystem entries and the actual production Cargo graph are checked before and after execution. The graph retains the wallet root/workspace/resolver, root-only default member, unconditional local validation dependencies, no privileged active/dormant features and one pinned PCZT Git source. Production cannot enable `native-vault` or `test-authorization` or include the fixture-only host/mobile packages. Existing online proof/finalization features remain separate from the validation boundary; release attribution and distribution acceptance remain outstanding.
+The companion vendors canonical validation/protocol sources and public vectors
+required by those sources at the paired PoC revision. `PROVENANCE.json` records
+every original/output hash and the only permitted transform: expanding five
+workspace package fields in two manifests. Immutable Git objects and exact
+inventory/bytes remain checked before and after execution. The wallet
+root/workspace/resolver, root-only default member, unconditional local SDK
+production dependencies and pinned crates.io PCZT version/checksum remain
+required. Production declarations disable default features and request no SDK
+features. Root feature forwarding cannot enable privileged SDK behavior.
 
-Atomic receipts record the full-source model, exact companion/PoC revisions and trees, manifest/verifier/compiler hashes, commands, actual required test names and hashed logs, independently regenerated vectors, source preservation and guards. Cargo metadata stdout and diagnostic stderr have separate files and hashes. Compiler/configuration drift and source or manifest mutation fail the run. Records remain in ignored `artifacts/`; ignored goal/review notes are never verification inputs.
+Raw Cargo metadata is preserved without filtering. It may merge the existing
+same-path `seal-core` dev dependency with `native-vault`, used by the test-only
+native responder. That declaration does not authorize privileged production
+features. The verifier crosschecks raw normal/build tree output against raw
+compiler-artifact JSON from one successful normal host `cargo check --lib`.
+The root and both SDK libraries must have the exact metadata package, manifest
+and library target identities, non-test profiles and matching feature lists;
+production SDK artifacts cannot enable `native-vault` or `test-authorization`.
+The fixture-only host/mobile packages remain excluded. Normal/build tree lines
+may show different feature sets for the same transitive package in separate
+resolver contexts. Preserve those observations rather than unifying them; root
+and SDK observations must still match their exact attested compiler features.
+The tree supports the check; it is not by itself proof of the exact compilation. Existing online
+proof/finalization features remain separate from this SDK boundary.
+
+The production context binds source/manifest/lock/provenance before and after
+the check, exact commands, exit results, executable hashes, pinned compiler,
+host target, configuration and relevant build environment. Missing, stale,
+malformed, test-profile or contradictory evidence fails. Cargo-generated
+hardlinked artifacts are read stably inside the selected target and copied
+into the evidence directory, with hashes and file observations. Later target
+reuse does not alter those preserved bytes. Source and raw evidence inputs
+retain their single-link, non-symlink rules. This context establishes only the
+recorded successful normal host compilation, not tests, linked-library runtime,
+Flutter/app acceptance, attribution or distribution acceptance.
+
+Atomic receipts record the full-source model, exact companion/PoC revisions and trees, manifest/verifier/compiler hashes, commands, actual required test names and hashed logs, independently regenerated vectors, source preservation and guards. Cargo metadata, normal/build tree and compiler JSON stdout each have separate diagnostic stderr files and hashes. The strict caller collects the production prelude in its own pinned context without changing the frozen native test catalog; its receipts include the additional tree and normal-library check commands. Compiler/configuration drift and source or manifest mutation fail the run. Records remain in ignored `artifacts/`; ignored goal/review notes are never verification inputs.
 
 Default runs use new build targets. Explicit `--reuse-cache` records use of private ignored caches and is not a source-only rebuild claim. Cargo offline dependency resolution is not an OS process network sandbox. Flutter/app lanes run separately. A native pass establishes bounded owner/review/QR/proof/checkpoint/submission/reconciliation/ACK behavior. Application lifecycle wiring has focused tests and all three ordinary two-app lanes pass separately. TEX application acceptance, audit closure, release and physical acceptance require additional evidence. Synthetic RPC and stored scan observations do not establish named-chain submission or confirmation.
 

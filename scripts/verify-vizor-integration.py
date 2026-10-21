@@ -24,7 +24,7 @@ import sys
 import time
 
 from cargo_native_cache import (
-    COMPANION_SOURCE, POC_SOURCE, CacheLease, collect_identity,
+    COMPANION_SOURCE, POC_SOURCE, CacheLease, collect_identity, compiler_environment,
     filesystem_source_inventory, git_source_inventory, local_workspace_packages,
     helper_sha256, marker_value, pin_cache_environment, require_identity_unchanged,
 )
@@ -129,12 +129,14 @@ def require_bundle_manifest(path: Path) -> None:
 
 def execution_environment(target: Path) -> dict:
     environment = SOURCE["clean_git_environment"]()
+    for key in compiler_environment(environment):
+        environment.pop(key, None)
     for key in list(environment):
         if (key.startswith("CARGO_") and key != "CARGO_HOME") or key in {
             "RUSTFLAGS", "RUSTC", "RUSTDOC", "RUSTC_BOOTSTRAP", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER",
         }:
             environment.pop(key, None)
-    environment.update({"CARGO_NET_OFFLINE": "true", "RUSTUP_TOOLCHAIN": "1.97.1"})
+    environment.update({"CARGO_NET_OFFLINE": "true", "CARGO_BUILD_JOBS": "2", "RUSTUP_TOOLCHAIN": "1.97.1"})
     return pin_cache_environment(environment, target)
 
 
@@ -365,8 +367,9 @@ def run_check(
         cargo_path = selected.stdout.strip()
     executable = Path(cargo_path).resolve(strict=True)
     started = time.monotonic()
-    metadata = arguments[1] == "metadata"
-    stderr_path = log_path.with_suffix(".stderr.log") if metadata else None
+    machine_output = arguments[1] in {"metadata", "tree"} or any(
+        value.startswith("--message-format") for value in arguments)
+    stderr_path = log_path.with_suffix(".stderr.log") if machine_output else None
     with log_path.open("x", encoding="utf-8") as log:
         if stderr_path is not None:
             with stderr_path.open("x", encoding="utf-8") as stderr:
@@ -381,9 +384,106 @@ def run_check(
     if stderr_path is not None:
         receipt.update(stderr_log=str(stderr_path), stderr_sha256=SOURCE["sha256"](stderr_path))
     if result.returncode:
-        raise VerificationError(f"Verification command failed; inspect {log_path}")
+        failure = VerificationError(f"Verification command failed; inspect {log_path}")
+        failure.receipt = receipt
+        raise failure
     receipt["tests"] = verify_test_output(arguments, log_path.read_text(encoding="utf-8"))
     return receipt
+
+
+def collect_production_context(
+    companion: Path, target: Path, output: Path, *, toolchain: dict | None = None,
+    environment: dict | None = None, cargo_path: str | None = None,
+    metadata_receipt: dict | None = None, before_inputs: dict | None = None,
+) -> dict:
+    """Collect one normal library check; callers never supply a safety assertion."""
+    companion, target, output = companion.absolute(), target.absolute(), output.absolute()
+    if output.exists():
+        raise VerificationError("Production evidence output must be a fresh directory")
+    SOURCE["reject_symlink_components"](output, allow_missing_leaf=True)
+    output.mkdir()
+    receipt = {
+        "schema": "vizor.production-validation-context.v1", "status": "preflight", "cwd": str(companion),
+        "target": {"kind": "host", "directory": str(target)}, "checks": {},
+    }
+    try:
+        publish_report(output, receipt)
+        receipt["before"] = before_inputs if before_inputs is not None else SNAPSHOT["production_inputs"](companion)
+        publish_report(output, receipt)
+        tools = toolchain or toolchain_provenance([companion], target)
+        environment = environment or execution_environment(target)
+        cargo_path = cargo_path or tools["tools"]["cargo"]["path"]
+        selected_environment = compiler_environment(environment)
+        selected_environment.update({key: environment[key] for key in
+                                     ("CARGO_NET_OFFLINE", "CARGO_BUILD_JOBS", "CARGO_HOME") if key in environment})
+        receipt.update(toolchain=tools, environment=selected_environment)
+        SNAPSHOT["verify_production_environment"](selected_environment, tools, target)
+        if str(Path(cargo_path).resolve(strict=True)) != tools["tools"]["cargo"]["path"]:
+            raise VerificationError("The production Cargo executable differs from the pinned toolchain")
+        receipt["status"] = "collecting"
+        # Before/pending state precedes every child. Default callers receive the
+        # internally pinned toolchain; inherited SDK/compiler overrides cannot
+        # leak into the controlled host check.
+        publish_report(output, receipt)
+        for name, command in SNAPSHOT["production_commands"]().items():
+            receipt["pending_command"] = {"phase": name, "arguments": command}
+            publish_report(output, receipt)
+            if name == "metadata" and metadata_receipt is not None:
+                receipt["checks"][name] = metadata_receipt
+            else:
+                receipt["checks"][name] = run_check(
+                    command, companion, target, output / (name + ".log"),
+                    environment=environment, cargo_path=cargo_path)
+            publish_report(output, receipt)
+            if name == "metadata":
+                SNAPSHOT["verify_graph_structure"](
+                    json.loads(Path(receipt["checks"][name]["log"]).read_text()), companion)
+        receipt["after"] = SNAPSHOT["production_inputs"](companion)
+        publish_report(output, receipt)
+        checks = receipt["checks"]
+        metadata = json.loads(Path(checks["metadata"]["log"]).read_text())
+        captured_outputs = output / "outputs"
+        captured_outputs.mkdir()
+        receipt["artifact_snapshots"] = SNAPSHOT["compiler_outputs"](
+            metadata, SNAPSHOT["compiler_messages"](Path(checks["compiler"]["log"])), target, captured_outputs)
+        receipt["artifact_files"] = {name: record["sha256"] for name, record in receipt["artifact_snapshots"].items()}
+        if receipt["before"] != receipt["after"]:
+            raise VerificationError("Production source changed during the normal check")
+        receipt.pop("pending_command", None)
+        receipt["status"] = "complete"
+        path = output / "context.json"
+        pending = output / "context.pending.json"
+        with pending.open("x") as handle:
+            json.dump(receipt, handle, indent=2)
+            handle.write("\n")
+        SNAPSHOT["_verify_production_context"](metadata, companion, pending)
+        pending.replace(path)
+        publish_report(output, receipt)
+        return {"path": str(path), "sha256": SOURCE["sha256"](path), "checks": checks}
+    except Exception as error:
+        receipt["status"] = "failed"
+        receipt["error"] = str(error)
+        if "after" not in receipt:
+            try:
+                receipt["after"] = SNAPSHOT["production_inputs"](companion)
+            except Exception as observation_error:
+                receipt["after_error"] = str(observation_error)
+        if hasattr(error, "receipt"):
+            receipt["failed_command"] = error.receipt
+        # A failed final publication must not leave an acceptable context.
+        # Keep the candidate and raw output for diagnosis, with a durable failure
+        # tombstone that the public verifier always rejects.
+        with (output / "failure.json").open("x") as handle:
+            json.dump(receipt, handle, indent=2)
+            handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        completed = output / "context.json"
+        if completed.exists():
+            completed.replace(output / "failed-context.json")
+        if not (output / "report.pending.json").exists():
+            publish_report(output, receipt)
+        raise
 
 
 def verify_validation_boundary(
@@ -391,10 +491,11 @@ def verify_validation_boundary(
     vizor: Path,
     manifest: dict,
     metadata: Path,
+    production_context: Path,
 ) -> dict:
     try:
         receipt = SNAPSHOT["verify_sources"](poc, vizor, manifest["poc_revision"])
-        receipt.update(SNAPSHOT["verify_graph"](json.loads(metadata.read_text()), vizor))
+        receipt.update(SNAPSHOT["verify_graph"](json.loads(metadata.read_text()), vizor, production_context))
     except (SNAPSHOT["SnapshotError"], ValueError, KeyError) as error:
         raise VerificationError("The pinned companion validation source or graph is invalid") from error
     if receipt["tree"] != manifest["poc_tree"]:
@@ -470,7 +571,7 @@ def verify(arguments: argparse.Namespace) -> dict:
         "companion_revision": manifest["companion_revision"], "companion": companion,
         "expected_tree": manifest["expected_tree"], "native_inventory": INVENTORY_PROVENANCE, "resources": resources, "checks": [],
         "cache_reused": arguments.reuse_cache,
-        "limitations": ["The exact native catalog is frozen from immutable listings; this receipt exists only after executing every required command and resource-gated case", "Flutter and app checks run separately", "No physical camera acceptance", "Native proposal owner, atomic checkpoint, owned submission/reconciliation/ACK and synthetic SQLite/QR/proof/restart checks; no application lifecycle wiring or complete transaction app E2E", "Synthetic RPC and stored scan observations do not establish named-chain submission or confirmation", "Temporary ordinary-heap copies of non-secret request/QR metadata remain", "No physical device acceptance", "Cargo offline dependency mode; no process network sandbox", "Existing online PCZT features are unified; validation crates have no privileged features"],
+        "limitations": ["The exact native catalog is frozen from immutable listings; this receipt exists only after executing every required command and resource-gated case", "Flutter and app checks run separately", "No physical camera acceptance", "Native proposal owner, atomic checkpoint, owned submission/reconciliation/ACK and synthetic SQLite/QR/proof/restart checks; no application lifecycle wiring or complete transaction app E2E", "Synthetic RPC and stored scan observations do not establish named-chain submission or confirmation", "Temporary ordinary-heap copies of non-secret request/QR metadata remain", "No physical device acceptance", "Cargo offline dependency mode; no process network sandbox", "Raw Cargo metadata may merge the same-path native-vault dev dependency; only the bound normal host --lib compiler artifacts attest feature-free production SDKs, not tests or linked runtime"],
     }
     poc_target = ROOT / "artifacts/canonical-poc-integration-target" if arguments.reuse_cache else output / "poc-target"
     vizor_target = ROOT / "artifacts/vizor-integration-target" if arguments.reuse_cache else output / "vizor-target"
@@ -510,6 +611,10 @@ def verify(arguments: argparse.Namespace) -> dict:
                 COMPANION_SOURCE, git_source_inventory(vizor, COMPANION_SOURCE),
             )
         metadata = output / "companion-metadata.json"
+        production_before = SNAPSHOT["production_inputs"](vizor)
+        receipt["production_before"] = production_before
+        receipt["pending_command"] = {"phase": "production-metadata", "arguments": SNAPSHOT["production_commands"]()["metadata"]}
+        publish_report(output, receipt)
         receipt["checks"].append(run_check(
             ["cargo", "metadata", "--locked", "--offline", "--manifest-path", "rust/Cargo.toml", "--format-version", "1"],
             vizor, vizor_target, metadata,
@@ -538,7 +643,19 @@ def verify(arguments: argparse.Namespace) -> dict:
                         command, cwd, lease.target, output / f"{lane}-cache-clean.log",
                         cache_environments[lane], cache_identities[lane].cargo_path,
                     ))
-        receipt["validation_snapshot"] = verify_validation_boundary(poc, vizor, manifest, metadata)
+        SNAPSHOT["verify_sources"](poc, vizor, manifest["poc_revision"])
+        SNAPSHOT["verify_graph_structure"](json.loads(metadata.read_text()), vizor)
+        production_context = collect_production_context(
+            vizor, vizor_target, output / "production-context", toolchain=receipt["toolchain"],
+            environment=cache_environments["vizor"] if arguments.reuse_cache else execution_environment(vizor_target),
+            cargo_path=receipt["toolchain"]["tools"]["cargo"]["path"],
+            metadata_receipt=receipt["checks"][0], before_inputs=production_before,
+        )
+        receipt["checks"].extend(production_context["checks"][name] for name in ("tree", "compiler"))
+        receipt["production_context"] = {key: value for key, value in production_context.items() if key != "checks"}
+        receipt.pop("pending_command", None)
+        receipt["validation_snapshot"] = verify_validation_boundary(
+            poc, vizor, manifest, metadata, Path(production_context["path"]))
         for lane, commands, cwd, target in [
             ("poc", poc_commands, poc, poc_target),
             ("vizor", vizor_commands, vizor, vizor_target),
@@ -561,7 +678,7 @@ def verify(arguments: argparse.Namespace) -> dict:
                 "cargo_path": cache_identities["poc"].cargo_path}
                if arguments.reuse_cache else {})))
         receipt["vectors_sha256"] = verify_vectors(poc, vizor, generated)
-        if verify_validation_boundary(poc, vizor, manifest, metadata) != receipt["validation_snapshot"]:
+        if verify_validation_boundary(poc, vizor, manifest, metadata, Path(production_context["path"])) != receipt["validation_snapshot"]:
             raise VerificationError("The validation snapshot or dependency evidence changed during checks")
         if toolchain_provenance([poc, vizor], poc_target) != receipt["toolchain"]:
             raise VerificationError("The pinned toolchain or Cargo configuration changed during checks")

@@ -34,6 +34,25 @@ exchange remain separate acceptance gates.
 - Report validation by layer: core, transport, Android build/device/distribution, iOS build/device/distribution, and Vizor integration. A pass in one layer or platform must not become an overall readiness claim.
 - Before committing, inspect `git status --short` and staged diff. PR titles must not include `[codex]`, `[desktop]`, or `[mobile]`. Set an assignee to the user's account only when an issue/PR workflow is requested and the identity is known.
 
+### Companion production compilation evidence
+
+The snapshot verifier requires `--production-context` from
+`collect_production_context` in `scripts/verify-vizor-integration.py`. Reuse one
+already-needed normal host check capture where possible:
+
+```bash
+cargo check --locked --offline --manifest-path rust/Cargo.toml --lib --message-format=json-render-diagnostics
+```
+
+Do not launch a second compile solely to duplicate evidence. The strict
+integration caller owns its prelude and records the additional normal/build
+tree and check receipts before the unchanged native catalog. Preserve raw
+merged metadata, compiler JSON, separate stderr, stable output copies,
+before/pending state and terminal failures; never reconstruct missing
+before-context after execution. A working-tree capture does not replace strict
+verification of the independent frozen assembly. See
+[the production/test boundary](COMPANION_INTEGRATION.md).
+
 ## Reference command list
 
 Select the signer independently from the host prover to avoid Cargo feature
