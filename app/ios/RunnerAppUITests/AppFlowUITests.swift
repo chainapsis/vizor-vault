@@ -523,6 +523,7 @@ final class AppFlowUITests: XCTestCase {
     }
     if name.contains("testBasicRecoveryAccountAddressPhraseAndRetirementWithoutSigning") ||
        name.contains("testAccountNameAndQrPresentationLifetime") ||
+       name.contains("testQrAutoCloseSettingsKeepsOnAfterUncompletedCredential") ||
        name.contains("testColdLaunchViewingLifetime") ||
        name.contains("testSlideApprovalTouchTolerance") {
       app.launchArguments += ["--seal-presentation-preferences-e2e", "--seal-presentation-fresh"]
@@ -603,6 +604,7 @@ final class AppFlowUITests: XCTestCase {
     app.launch()
     fixtureNetworkActivationPending = !name.contains("testRuntimeNetworkWalletSwitching")
       && !name.contains("testSlideApprovalTouchTolerance")
+      && !name.contains("testQrAutoCloseSettingsKeepsOnAfterUncompletedCredential")
   }
 
   private func selectFixtureNetworkAfterWalletReady() {
@@ -2583,6 +2585,127 @@ final class AppFlowUITests: XCTestCase {
     waitForLockedHome()
     XCTAssertFalse(app.alerts["Synthetic key access"].exists)
     recordDesignScreen("basic-home-after-back.png")
+  }
+
+  func testQrAutoCloseSettingsKeepsOnAfterUncompletedCredential() throws {
+    XCTAssertNil(twoAppNamespace)
+    XCTAssertFalse(multipleRecipient || independentBatch)
+    restoreFixture()
+    openSettings()
+
+    let title = "Close QR screens automatically"
+    let rejection = "Unlock your phone to turn automatic closing off."
+    let reason = "Confirm your device passcode to keep QR screens open"
+    let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    func toggle() -> XCUIElement {
+      app.switches.matching(NSPredicate(format: "label CONTAINS %@", title)).firstMatch
+    }
+    func assertNoGlobalTransition() {
+      for label in ["Opening your wallet…", "Storage could not be checked",
+                    "Your wallet data didn't pass its check", "Trouble unlocking?"] {
+        XCTAssertFalse(element(label).exists, "Settings must not enter a global storage/lock surface")
+      }
+      XCTAssertFalse(app.alerts["Synthetic key access"].exists,
+                     "Preference authentication must not use synthetic wallet key access")
+    }
+    func waitForReadyValue(_ value: String) {
+      let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+        assertNoGlobalTransition()
+        let control = toggle()
+        return control.exists && control.isEnabled && control.value as? String == value
+      }, object: nil)
+      wait(for: [settled], timeout: 15)
+    }
+    func ownedCredentialPrompt() -> XCUIElement? {
+      for application in [springboard, app!] {
+        let alert = application.alerts.firstMatch
+        guard alert.exists else { continue }
+        let containsReason = alert.label.contains(reason) || alert.descendants(matching: .any)
+          .matching(NSPredicate(format: "label CONTAINS %@", reason)).firstMatch.exists
+        if containsReason { return alert }
+      }
+      return nil
+    }
+
+    // An existing ON preference is not reset: this one-shot lane requires an
+    // observed OFF setting in the separately authorized isolated app sandbox.
+    waitForReadyValue("0")
+    XCTAssertFalse(springboard.alerts.firstMatch.exists)
+    XCTAssertFalse(app.alerts.firstMatch.exists)
+    recordDesignScreen("qr-auto-close-settings-read-off.png")
+    toggle().tap()
+    waitForReadyValue("1")
+    XCTAssertFalse(springboard.alerts.firstMatch.exists,
+                   "Enabling automatic closing must not request credentials")
+    XCTAssertFalse(app.alerts.firstMatch.exists)
+    recordDesignScreen("qr-auto-close-settings-enabled.png")
+
+    toggle().tap()
+    var actualPromptObserved = false
+    var cancelledActualPrompt = false
+    var observedFailureMessage = false
+    let terminal = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      assertNoGlobalTransition()
+      if let alert = ownedCredentialPrompt() {
+        actualPromptObserved = true
+        let cancel = alert.buttons.matching(NSPredicate(
+          format: "label == %@ OR label == %@", "Cancel", "취소")).firstMatch
+        guard !cancelledActualPrompt, cancel.exists, cancel.isHittable else { return false }
+        cancel.tap()
+        cancelledActualPrompt = true
+        return false
+      }
+      observedFailureMessage = element(rejection).exists
+      let control = toggle()
+      return (cancelledActualPrompt || observedFailureMessage) && control.exists &&
+        control.isEnabled && control.value as? String == "1"
+    }, object: nil)
+    wait(for: [terminal], timeout: 15)
+    XCTAssertFalse(springboard.alerts.firstMatch.exists)
+    XCTAssertFalse(app.alerts.firstMatch.exists)
+    assertNoGlobalTransition()
+    recordDesignScreen("qr-auto-close-settings-off-not-completed.png")
+
+    tap("Back")
+    waitForLockedHome()
+    assertNoGlobalTransition()
+    // A new controller has no cached preference. Reuse the existing durable
+    // public fixture path without deleting or resetting the app-wide setting.
+    app.terminate()
+    app.launchArguments = [
+      "--seal-app-e2e", "--seal-presentation-preferences-e2e", "--seal-presentation-resume",
+    ]
+    launchOnFixtureNetwork()
+    waitForLockedHome()
+    assertNoGlobalTransition()
+    openSettings()
+    waitForReadyValue("1")
+    XCTAssertFalse(element("Check setting again").exists)
+    XCTAssertFalse(element(rejection).exists, "Reopening Settings must perform a fresh authoritative read")
+    tap("Back")
+    waitForLockedHome()
+
+    // The product intentionally shares one message for denied/unavailable.
+    // Record the observed UI class without inventing an exact native result.
+    let evidence = try JSONSerialization.data(withJSONObject: [
+      "schema": "seal.ios-qr-auto-close-settings-ui.v1",
+      "syntheticCustodyOnly": true,
+      "preferenceAuthenticator": "real-device-passcode-access-control",
+      "initialValue": "off", "enabledWithoutPrompt": true, "finalValue": "on",
+      "authoritativeReadAfterColdRelaunch": true,
+      "actualCredentialPromptObserved": actualPromptObserved,
+      "actualCredentialPromptCancelled": cancelledActualPrompt,
+      "failureMessageObserved": observedFailureMessage,
+      "exactPublicMessage": observedFailureMessage ? rejection : "",
+      "outcomeObservation": cancelledActualPrompt
+        ? "actual-prompt-cancelled-on-preserved" : "visible-refusal-native-subtype-unknown",
+      "exactNativeFailureClassification": "not-observable-from-product-copy",
+      "physicalPasscodeSuccess": "open",
+    ], options: [.sortedKeys])
+    let attachment = XCTAttachment(data: evidence, uniformTypeIdentifier: "public.json")
+    attachment.name = "qr-auto-close-settings-ui.json"
+    attachment.lifetime = .keepAlways
+    add(attachment)
   }
 
   func testAccountNameAndQrPresentationLifetime() throws {
