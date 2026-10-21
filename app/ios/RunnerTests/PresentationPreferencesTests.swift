@@ -3,23 +3,25 @@ import XCTest
 @testable import Runner
 
 final class PresentationPreferencesTests: XCTestCase {
-  func testNetworkNamespacesPreserveMainnetPathsAndIsolateMetadataRemoval() throws {
+  func testOneCustodyPresentationPreservesNameBackupAndUnownedDirectories() throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
-    let mainDirectory = IOSVaultNamespace.directory(root, name: "vault-presentation-v1", network: .mainnet)
-    let testDirectory = IOSVaultNamespace.directory(root, name: "vault-presentation-v1", network: .testnet)
-    XCTAssertEqual(mainDirectory, root.appendingPathComponent("vault-presentation-v1", isDirectory: true))
-    XCTAssertEqual(testDirectory, root.appendingPathComponent("testnet/vault-presentation-v1", isDirectory: true))
-    let main = IOSVaultPresentationStore(directory: mainDirectory, random: { Data(repeating: 1, count: 32) })
-    let test = IOSVaultPresentationStore(directory: testDirectory, random: { Data(repeating: 2, count: 32) })
-    let mainIdentity = try main.bindFresh(network: .mainnet, setup: try IOSVaultSetupMetadata(origin: .created, month: "2026-10"))
-    let testIdentity = try test.bindFresh(network: .testnet, setup: try IOSVaultSetupMetadata(origin: .restored, month: "2026-09"))
-    _ = try main.writeName(identity: mainIdentity, value: "Main wallet")
-    _ = try test.writeName(identity: testIdentity, value: "Test wallet")
-    try test.clear()
-    XCTAssertEqual(try main.readName(identity: mainIdentity), "Main wallet")
-    XCTAssertEqual(try main.readSetup(identity: mainIdentity)?.month, "2026-10")
-    XCTAssertNil(try test.openExisting(network: .testnet))
+    let directory = IOSVaultNamespace.directory(root, name: "vault-presentation-v1")
+    XCTAssertEqual(directory, root.appendingPathComponent("vault-presentation-v1", isDirectory: true))
+    let unowned = root.appendingPathComponent("testnet", isDirectory: true)
+    try FileManager.default.createDirectory(at: unowned, withIntermediateDirectories: true)
+    let sentinel = unowned.appendingPathComponent("unowned")
+    try Data([7]).write(to: sentinel)
+    let first = IOSVaultPresentationStore(directory: directory, random: { Data(repeating: 1, count: 32) })
+    let identity = try first.bindFresh(setup: try IOSVaultSetupMetadata(origin: .created, month: "2026-10"))
+    _ = try first.writeName(identity: identity, value: "My wallet")
+    let reopened = IOSVaultPresentationStore(directory: directory)
+    XCTAssertEqual(try reopened.bootstrapExisting(), identity)
+    XCTAssertEqual(try reopened.readName(identity: identity), "My wallet")
+    XCTAssertEqual(try reopened.readSetup(identity: identity)?.month, "2026-10")
+    try reopened.clear()
+    XCTAssertNil(try first.openExisting())
+    XCTAssertEqual(try Data(contentsOf: sentinel), Data([7]))
   }
 
   func testAccountNameRejectsControlsBidiNonNFCAndBounds() {
@@ -39,12 +41,12 @@ final class PresentationPreferencesTests: XCTestCase {
     let store = IOSVaultPresentationStore(directory: root) {
       defer { counter &+= 1 }; return Data(repeating: counter, count: 32)
     }
-    let first = try store.bindFresh(network: .testnet, setup: try IOSVaultSetupMetadata(
+    let first = try store.bindFresh(setup: try IOSVaultSetupMetadata(
       origin: .created, month: "2026-10"))
     XCTAssertEqual(try store.writeName(identity: first, value: "First"), "First")
     XCTAssertEqual(try store.readSetup(identity: first), try IOSVaultSetupMetadata(
       origin: .created, month: "2026-10"))
-    let second = try store.bindFresh(network: .testnet)
+    let second = try store.bindFresh()
     XCTAssertNil(try store.readName(identity: second))
     XCTAssertNil(try store.readSetup(identity: second))
     XCTAssertThrowsError(try store.readName(identity: first))
@@ -57,16 +59,16 @@ final class PresentationPreferencesTests: XCTestCase {
     defer { try? FileManager.default.removeItem(at: root) }
     let generation = Data(repeating: 7, count: 32)
     let store = IOSVaultPresentationStore(directory: root, random: { generation })
-    let testnet = try store.bindFresh(network: .testnet, setup: try IOSVaultSetupMetadata(
+    let identity = try store.bindFresh(setup: try IOSVaultSetupMetadata(
       origin: .restored, month: "2026-09"))
     let reopened = IOSVaultPresentationStore(directory: root, random: { Data(repeating: 8, count: 32) })
-    let existing = try XCTUnwrap(reopened.openExisting(network: .testnet))
-    XCTAssertEqual(existing, testnet)
+    let existing = try XCTUnwrap(reopened.openExisting())
+    XCTAssertEqual(existing, identity)
     XCTAssertEqual(try reopened.readSetup(identity: existing), try IOSVaultSetupMetadata(
       origin: .restored, month: "2026-09"))
-    XCTAssertNil(try reopened.openExisting(network: .mainnet))
+    XCTAssertEqual(try reopened.openExisting()?.network, .mainnet)
     try reopened.clear()
-    XCTAssertNil(try reopened.openExisting(network: .testnet))
+    XCTAssertNil(try reopened.openExisting())
     XCTAssertTrue((try FileManager.default.contentsOfDirectory(atPath: root.path)).isEmpty)
   }
 
@@ -76,7 +78,7 @@ final class PresentationPreferencesTests: XCTestCase {
     var counter: UInt8 = 21
     let random = { () throws -> Data in defer { counter &+= 1 }; return Data(repeating: counter, count: 32) }
     let initial = IOSVaultPresentationStore(directory: root, random: random)
-    let previous = try initial.bindFresh(network: .testnet, setup: try IOSVaultSetupMetadata(
+    let previous = try initial.bindFresh(setup: try IOSVaultSetupMetadata(
       origin: .restored, month: "2026-09"))
     XCTAssertEqual(try initial.writeName(identity: previous, value: "Previous"), "Previous")
     let setup = root.appendingPathComponent("setup-metadata.v1")
@@ -87,14 +89,14 @@ final class PresentationPreferencesTests: XCTestCase {
     }, random: random)
 
     XCTAssertNoThrow(try failing.clear())
-    XCTAssertNil(try failing.openExisting(network: .testnet))
+    XCTAssertNil(try failing.openExisting())
     XCTAssertFalse(FileManager.default.fileExists(atPath: alias.path))
     XCTAssertTrue(FileManager.default.fileExists(atPath: setup.path))
 
-    let current = try failing.bindFresh(network: .testnet)
+    let current = try failing.bindFresh()
     XCTAssertThrowsError(try failing.readSetup(identity: current))
     XCTAssertThrowsError(try failing.readSetup(identity: previous))
-    let replacement = try failing.bindFresh(network: .testnet, setup: try IOSVaultSetupMetadata(
+    let replacement = try failing.bindFresh(setup: try IOSVaultSetupMetadata(
       origin: .created, month: "2026-10"))
     XCTAssertEqual(try failing.readSetup(identity: replacement), try IOSVaultSetupMetadata(
       origin: .created, month: "2026-10"))
@@ -105,7 +107,7 @@ final class PresentationPreferencesTests: XCTestCase {
       let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
       defer { try? FileManager.default.removeItem(at: root) }
       let initial = IOSVaultPresentationStore(directory: root) { Data(repeating: 31, count: 32) }
-      let identity = try initial.bindFresh(network: .testnet, setup: try IOSVaultSetupMetadata(
+      let identity = try initial.bindFresh(setup: try IOSVaultSetupMetadata(
         origin: .created, month: "2026-10"))
       XCTAssertEqual(try initial.writeName(identity: identity, value: "Bound"), "Bound")
       let failing = IOSVaultPresentationStore(directory: root, removeItem: { url in
@@ -115,11 +117,11 @@ final class PresentationPreferencesTests: XCTestCase {
 
       XCTAssertThrowsError(try failing.clear(), "Expected required \(blocked) failure")
       if blocked == "identity.v1" {
-        XCTAssertEqual(try failing.openExisting(network: .testnet), identity)
+        XCTAssertEqual(try failing.openExisting(), identity)
         XCTAssertEqual(try failing.readSetup(identity: identity), try IOSVaultSetupMetadata(
           origin: .created, month: "2026-10"))
       } else {
-        XCTAssertNil(try failing.openExisting(network: .testnet))
+        XCTAssertNil(try failing.openExisting())
         XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent(blocked).path))
       }
     }
@@ -139,7 +141,7 @@ final class PresentationPreferencesTests: XCTestCase {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
     let store = IOSVaultPresentationStore(directory: root) { Data(repeating: 4, count: 32) }
-    let identity = try store.bindFresh(network: .testnet, setup: try IOSVaultSetupMetadata(
+    let identity = try store.bindFresh(setup: try IOSVaultSetupMetadata(
       origin: .created, month: "2026-10"))
     let setup = root.appendingPathComponent("setup-metadata.v1")
     var bytes = try Data(contentsOf: setup)
@@ -157,11 +159,11 @@ final class PresentationPreferencesTests: XCTestCase {
     let store = IOSVaultPresentationStore(directory: root) {
       defer { counter &+= 1 }; return Data(repeating: counter, count: 32)
     }
-    let previous = try store.bindFresh(network: .testnet, setup: try IOSVaultSetupMetadata(
+    let previous = try store.bindFresh(setup: try IOSVaultSetupMetadata(
       origin: .restored, month: "2026-09"))
     let setup = root.appendingPathComponent("setup-metadata.v1")
     let replay = try Data(contentsOf: setup)
-    let current = try store.bindFresh(network: .testnet, setup: try IOSVaultSetupMetadata(
+    let current = try store.bindFresh(setup: try IOSVaultSetupMetadata(
       origin: .created, month: "2026-10"))
     XCTAssertNotEqual(previous, current)
     try replay.write(to: setup, options: .atomic)

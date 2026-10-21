@@ -8,7 +8,7 @@ struct IOSVaultPresentationIdentity: Equatable {
   let network: IOSVaultNetwork
   let generation: Data
   init(network: IOSVaultNetwork, generation: Data) throws {
-    guard generation.count == 32 else { throw IOSPresentationFailure.storage }
+    guard network == .mainnet, generation.count == 32 else { throw IOSPresentationFailure.storage }
     self.network = network; self.generation = generation
   }
 }
@@ -80,14 +80,14 @@ final class IOSVaultPresentationStore {
     self.directory = directory; self.random = random; self.removeItem = removeItem
   }
 
-  static func forApp(network: IOSVaultNetwork = .selected) -> IOSVaultPresentationStore {
+  static func forApp() -> IOSVaultPresentationStore {
     let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
     return IOSVaultPresentationStore(directory: IOSVaultNamespace.directory(
-      support, name: "vault-presentation-v1", network: network))
+      support, name: "vault-presentation-v1"))
   }
 
-  func bindFresh(network: IOSVaultNetwork, setup: IOSVaultSetupMetadata? = nil) throws -> IOSVaultPresentationIdentity {
-    let identity = try IOSVaultPresentationIdentity(network: network, generation: random())
+  func bindFresh(setup: IOSVaultSetupMetadata? = nil) throws -> IOSVaultPresentationIdentity {
+    let identity = try IOSVaultPresentationIdentity(network: .mainnet, generation: random())
     try write(identityURL, bytes: IdentityCodec.encode(identity))
     try? removeItem(aliasURL)
     try? removeItem(setupURL)
@@ -96,14 +96,14 @@ final class IOSVaultPresentationStore {
     return identity
   }
 
-  func openExisting(network: IOSVaultNetwork) throws -> IOSVaultPresentationIdentity? {
+  func openExisting() throws -> IOSVaultPresentationIdentity? {
     guard let bytes = try read(identityURL, maximum: IdentityCodec.bytes) else { return nil }
     let identity = try IdentityCodec.decode(bytes)
-    return identity.network == network ? identity : nil
+    return identity.network == .mainnet ? identity : nil
   }
 
-  func bootstrapExisting(network: IOSVaultNetwork) throws -> IOSVaultPresentationIdentity {
-    try openExisting(network: network) ?? bindFresh(network: network)
+  func bootstrapExisting() throws -> IOSVaultPresentationIdentity {
+    try openExisting() ?? bindFresh()
   }
 
   func readName(identity: IOSVaultPresentationIdentity) throws -> String? {
@@ -139,7 +139,7 @@ final class IOSVaultPresentationStore {
   }
 
   private func requireCurrent(_ identity: IOSVaultPresentationIdentity) throws {
-    guard try openExisting(network: identity.network) == identity else { throw IOSPresentationFailure.storage }
+    guard try openExisting() == identity else { throw IOSPresentationFailure.storage }
   }
 
   private func prepareDirectory() throws {

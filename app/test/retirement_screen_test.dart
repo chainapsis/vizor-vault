@@ -45,6 +45,7 @@ void main() {
             signer,
             passphraseService: PassphraseFake(),
             retirementService: service,
+            networkService: RemovalNetworkService(),
             vaultService: MemoryVaultService(
               state: VaultState.locked,
               profile: 'android-strongbox',

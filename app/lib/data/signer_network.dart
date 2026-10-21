@@ -35,7 +35,7 @@ String get kSignerNetwork => _selected.name;
 String get kSignerNetworkLabel =>
     _selected.network == 1 ? 'Zcash mainnet' : 'Zcash testnet';
 
-/// A successful activation reply could not be verified. The old namespace
+/// A successful activation reply could not be verified. The previous selection
 /// must not be presented as usable when native publication may have occurred.
 final class NetworkActivationUncertain extends NativeFailure {
   const NetworkActivationUncertain() : super('vault_network_mismatch');
@@ -43,10 +43,17 @@ final class NetworkActivationUncertain extends NativeFailure {
 
 abstract interface class NetworkService {
   Future<RuntimeNetworkState> switchTo(int target);
+  Future<RuntimeNetworkState> refresh();
 }
 
 final class PlatformNetworkService implements NetworkService {
   static const _channel = MethodChannel('com.chainapsis.seal/native');
+  @override
+  Future<RuntimeNetworkState> refresh() async {
+    await verifyNativeSignerNetwork();
+    return signerNetworkState;
+  }
+
   @override
   Future<RuntimeNetworkState> switchTo(int target) async {
     final source = _selected;

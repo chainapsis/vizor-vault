@@ -31,7 +31,7 @@ TEST_SELECTOR = "RunnerAppUITests/" + TEST_ID.removesuffix("()")
 REPORT_SCHEMA = "seal.ios-native-producer-e2e.report.v1"
 UI_SCHEMA = "seal.ios-native-producer-ui.v1"
 EXPECTED_ACTIONS = [
-    "restored-public-vault", "account-consent", "account-authenticated",
+    "restored-public-vault", "account-consent", "account-viewing-ready",
     "account-qr-visible", "account-hidden-home", "request-scanned",
     "review-visible-without-key-access", "slide-approved",
     "finish-authenticated", "response-visible", "response-hidden-home",
@@ -400,11 +400,13 @@ def verify_native_evidence(value: object, profile: str, packaged: dict,
     matrix_hashes(response["matrices"], canonical_matrices)
 
     authentication = _exact(evidence["authentication"], {"presented", "resolved", "events"}, "authentication")
+    entry_reads = int(expected_network == "testnet")
+    auth_total = entry_reads + 1
     expected_auth = []
-    for sequence in range(1, 3):
+    for sequence in range(1, auth_total + 1):
         expected_auth += [{"sequence": sequence, "event": "presented"},
                           {"sequence": sequence, "event": "resolved", "source": "allow"}]
-    if authentication != {"presented": 2, "resolved": 2, "events": expected_auth}:
+    if authentication != {"presented": auth_total, "resolved": auth_total, "events": expected_auth}:
         raise RuntimeError("Native-producer authentication count or ordering changed")
 
     snapshots = evidence["snapshots"]
@@ -414,9 +416,11 @@ def verify_native_evidence(value: object, profile: str, packaged: dict,
     snapshot_keys = {"label", "protectedReads", "nativeCreations", "authPresented", "authResolved",
                      "scanCaptureCount", "cameraStopCount", "runtimeEventCount", "renderCount"}
     request_count = packaged["requestFrameCount"]
-    expected_fixed = [(1, 1, 0, 0, 0, 0), (1, 1, request_count, 1, request_count + 1, 0),
-                      (2, 2, request_count, 1, request_count + 1, 1),
-                      (2, 2, request_count, 1, request_count + 2, 1)]
+    expected_fixed = [(0, 0, 0, 0, 0, 0), (0, 0, request_count, 1, request_count + 1, 0),
+                      (1, 1, request_count, 1, request_count + 1, 1),
+                      (1, 1, request_count, 1, request_count + 2, 1)]
+    expected_fixed = [(reads + entry_reads, auths + entry_reads, scans, stops, runtime_count, renders)
+                      for reads, auths, scans, stops, runtime_count, renders in expected_fixed]
     for snapshot, (reads, auths, scans, stops, runtime_count, renders) in zip(snapshots, expected_fixed):
         _exact(snapshot, snapshot_keys, "snapshot")
         observed = (snapshot["protectedReads"], snapshot["authPresented"], snapshot["scanCaptureCount"],

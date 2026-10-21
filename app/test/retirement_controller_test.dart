@@ -73,6 +73,7 @@ class RetirementRig {
       phraseService: phrase,
       accountService: account,
       retirementService: retirement,
+      networkService: RemovalNetworkService(),
       sharedSpendService: request,
       requestCameraService: RequestCamera(),
       addressService: address,

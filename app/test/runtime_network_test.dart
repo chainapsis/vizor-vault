@@ -1,9 +1,8 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:seal/data/native_service.dart';
+import 'package:seal/data/retirement_service.dart';
 import 'package:seal/data/signer_network.dart';
 import 'package:seal/data/vault_service.dart';
 import 'package:seal/main.dart';
@@ -12,6 +11,7 @@ import 'package:seal/ui/seal_controller.dart';
 
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
+import 'support/retirement_fakes.dart';
 
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
@@ -48,11 +48,15 @@ void main() {
         binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null),
   );
 
-  AppController controller(MemoryVaultService vault) {
+  AppController controller(
+    MemoryVaultService vault, {
+    RetirementService? retirement,
+  }) {
     final signer = SealController(CustodyObservationNative());
     final result = AppController(
       signer,
       vaultService: vault,
+      retirementService: retirement,
       passphraseService: PassphraseFake(),
     );
     addTearDown(result.dispose);
@@ -79,30 +83,18 @@ void main() {
     },
   );
 
-  test(
-    'empty target commits without creating a vault or showing loading',
-    () async {
-      final vault = MemoryVaultService();
-      final app = controller(vault);
-      await app.refreshInventory();
-      app.selectSection(AppSection.settings);
-      final pending = Completer<Object?>();
-      switchReply = (_) => pending.future;
-      final operation = app.switchNetwork(true);
-      await Future<void>.delayed(Duration.zero);
-      expect(app.networkBusy && app.busy, isTrue);
-      expect(kSignerNetwork, 'mainnet');
-      expect(app.stage, AppStage.welcome);
-      expect(app.canSwitchNetwork, isFalse);
-      pending.complete({'version': 1, 'network': 2, 'epoch': ++epoch});
-      await operation;
-      expect(app.stage, AppStage.welcome);
-      expect(kSignerNetwork, 'testnet');
-      expect(vault.authenticatedInspections, 0);
-      expect(calls.single.method, 'networkSwitch');
-      expect(calls.single.arguments, {'version': 1, 'target': 2});
-    },
-  );
+  test('empty wallet cannot switch networks or begin a second setup', () async {
+    final vault = MemoryVaultService();
+    final app = controller(vault);
+    await app.refreshInventory();
+    app.selectSection(AppSection.settings);
+    expect(app.canSwitchNetwork, isFalse);
+    await app.switchNetwork(true);
+    expect(app.stage, AppStage.welcome);
+    expect(kSignerNetwork, 'mainnet');
+    expect(vault.authenticatedInspections, 0);
+    expect(calls, isEmpty);
+  });
 
   test('cancelled target preserves the original Home and inventory', () async {
     final vault = MemoryVaultService(
@@ -123,34 +115,39 @@ void main() {
     expect(app.networkMessage, isNull);
   });
 
-  test('target fault and busy never become a source storage fault', () async {
-    final app = controller(
-      MemoryVaultService(
-        state: VaultState.locked,
-        profile: 'ios-keychain-device-passcode',
-      ),
-    );
-    await app.refreshInventory();
-    for (final code in ['vault_busy', 'vault_custody_corrupt']) {
-      switchReply = (_) => throw PlatformException(
-        code: code,
-        details: {
-          'version': 1,
-          'phase': 'protected-attributes',
-          'reason': 'IOS-A03',
-        },
+  test(
+    'busy preserves selection but a shared custody fault blocks the wallet',
+    () async {
+      final app = controller(
+        MemoryVaultService(
+          state: VaultState.locked,
+          profile: 'ios-keychain-device-passcode',
+        ),
       );
-      await app.switchNetwork(true);
-      expect(app.stage, AppStage.shell);
-      expect(app.hasLockedVault, isTrue);
-      expect(kSignerNetwork, 'mainnet');
-      expect(app.networkMessage, isNotNull);
-      if (code == 'vault_custody_corrupt') {
-        expect(app.networkFailure?.diagnostic?.reason, 'IOS-A03');
-        expect(app.custodyFault, isNull);
+      await app.refreshInventory();
+      for (final code in ['vault_busy', 'vault_custody_corrupt']) {
+        switchReply = (_) => throw PlatformException(
+          code: code,
+          details: {
+            'version': 1,
+            'phase': 'protected-attributes',
+            'reason': 'IOS-A03',
+          },
+        );
+        await app.switchNetwork(true);
+        expect(kSignerNetwork, 'mainnet');
+        if (code == 'vault_custody_corrupt') {
+          expect(app.stage, AppStage.storageBlocked);
+          expect(app.hasLockedVault, isFalse);
+          expect(app.custodyFault?.diagnostic?.reason, 'IOS-A03');
+        } else {
+          expect(app.stage, AppStage.shell);
+          expect(app.hasLockedVault, isTrue);
+          expect(app.networkMessage, isNotNull);
+        }
       }
-    }
-  });
+    },
+  );
 
   test('an unverifiable activation reply blocks the wallet until native state is checked', () async {
     final app = controller(
@@ -184,27 +181,79 @@ void main() {
     },
   );
 
-  testWidgets('Welcome Settings can switch networks before creating a wallet', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      SealApp(
-        controller: SealController(CustodyObservationNative()),
-        vaultService: MemoryVaultService(),
-        passphraseService: PassphraseFake(),
-      ),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('welcome-settings')));
-    await tester.pumpAndSettle();
-    expect(find.text('Settings'), findsOneWidget);
-    await tester.ensureVisible(find.byKey(const ValueKey('testnet-switch')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('testnet-switch')));
-    await tester.pumpAndSettle();
-    expect(kSignerNetwork, 'testnet');
-    expect(find.text('Storage could not be checked'), findsNothing);
-    expect(find.text('Privacy\nby default'), findsOneWidget);
-    await tester.pumpWidget(const SizedBox.shrink());
-  });
+  test(
+    'confirmed removal reads back empty Mainnet before allowing one new setup',
+    () async {
+      final vault = MemoryVaultService(
+        state: VaultState.locked,
+        profile: 'ios-keychain-device-passcode',
+      );
+      final retirement = RecordingRetirementService();
+      final app = controller(vault, retirement: retirement);
+      await app.refreshInventory();
+      await app.switchNetwork(true);
+      expect(kSignerNetwork, 'testnet');
+      retirement.onLaunch = (_) async {
+        vault.state = VaultState.empty;
+        vault.profile = null;
+        vault.recoveryEligible = false;
+        network = 1;
+        epoch++;
+        return RetirementStatus.removed;
+      };
+      app.openRetirement();
+      await app.launchRetirement();
+      expect(app.stage, AppStage.welcome);
+      expect(kSignerNetwork, 'mainnet');
+      expect(app.canSwitchNetwork, isFalse);
+      expect(
+        calls.where((call) => call.method == 'networkState'),
+        hasLength(1),
+      );
+    },
+  );
+
+  test(
+    'cancelled removal preserves Testnet and never reads a reset selection',
+    () async {
+      final vault = MemoryVaultService(
+        state: VaultState.locked,
+        profile: 'ios-keychain-device-passcode',
+      );
+      final retirement = RecordingRetirementService();
+      final app = controller(vault, retirement: retirement);
+      await app.refreshInventory();
+      await app.switchNetwork(true);
+      app.openRetirement();
+      await app.launchRetirement();
+      expect(kSignerNetwork, 'testnet');
+      expect(calls.where((call) => call.method == 'networkState'), isEmpty);
+    },
+  );
+
+  testWidgets(
+    'Welcome Settings explains why Testnet needs the existing wallet',
+    (tester) async {
+      await tester.pumpWidget(
+        SealApp(
+          controller: SealController(CustodyObservationNative()),
+          vaultService: MemoryVaultService(),
+          passphraseService: PassphraseFake(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('welcome-settings')));
+      await tester.pumpAndSettle();
+      expect(find.text('Settings'), findsOneWidget);
+      await tester.ensureVisible(find.byKey(const ValueKey('testnet-switch')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('testnet-switch')));
+      await tester.pumpAndSettle();
+      expect(kSignerNetwork, 'mainnet');
+      expect(find.text('Create or restore your wallet first.'), findsOneWidget);
+      expect(find.text('Storage could not be checked'), findsNothing);
+      expect(find.text('Settings'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 }

@@ -72,13 +72,15 @@ class IOSPassphraseVerifierTests(unittest.TestCase):
             ("mismatch", 0, [], 4, 1),
             ("denied", 1, ["deny"], 4, 1),
             ("opened", 2, ["deny", "allow"], 0, 2),
-            ("account", 3, ["deny", "allow", "allow"], 0, 2),
-            ("firstReview", 3, ["deny", "allow", "allow"], 0, 2),
-            ("signingDenied", 4, ["deny", "allow", "allow", "deny"], 0, 2),
-            ("secondReview", 4, ["deny", "allow", "allow", "deny"], 0, 2),
-            ("signed", 5, ["deny", "allow", "allow", "deny", "allow"], 0, 2),
-            ("closed", 5, ["deny", "allow", "allow", "deny", "allow"], 0, 1),
+            ("account", 2, ["deny", "allow"], 0, 2),
+            ("firstReview", 2, ["deny", "allow"], 0, 2),
+            ("signingDenied", 3, ["deny", "allow", "deny"], 0, 2),
+            ("secondReview", 3, ["deny", "allow", "deny"], 0, 2),
+            ("signed", 4, ["deny", "allow", "deny", "allow"], 0, 2),
+            ("closed", 4, ["deny", "allow", "deny", "allow"], 0, 1),
         ]
+        rows = [(phase, count + 1, ["allow", *sources], status, kind)
+                for phase, count, sources, status, kind in rows]
         return {
             "schema": "seal.ios-passphrase-app-e2e.v1",
             "syntheticCustodyOnly": True,
@@ -134,7 +136,7 @@ class IOSPassphraseVerifierTests(unittest.TestCase):
 
     def test_pre_authentication_read_is_rejected(self):
         value = self.evidence()
-        value["phases"][1]["protectedReads"] = 1
+        value["phases"][1]["protectedReads"] = 2
         with self.assertRaisesRegex(RuntimeError, "counter mismatch"):
             MODULE["verify_evidence"](value)
 

@@ -25,6 +25,7 @@ final class IOSVaultRetirementFlow {
   private var presentationCurrent: (() -> Bool)?
   private var prepare: ((IOSVaultStorageGate.Removal) throws -> IOSPreparedVaultExpectationRemoval)?
   private var perform: ((IOSVaultStorageGate.Removal, IOSPreparedVaultExpectationRemoval) throws -> Void)?
+  private var finalize: ((IOSVaultStorageGate.Removal) throws -> Void)?
   private var present: ((@escaping () -> Void, @escaping () -> Void) throws -> Void)?
   private var disable: (() -> Void)?
   private var dismiss: ((@escaping (Result<Void, IOSVaultFailure>) -> Void) -> Void)?
@@ -44,12 +45,13 @@ final class IOSVaultRetirementFlow {
        foreground: @escaping () -> Bool, presentationCurrent: @escaping () -> Bool,
        prepare: @escaping (IOSVaultStorageGate.Removal) throws -> IOSPreparedVaultExpectationRemoval,
        perform: @escaping (IOSVaultStorageGate.Removal, IOSPreparedVaultExpectationRemoval) throws -> Void,
+       finalize: @escaping (IOSVaultStorageGate.Removal) throws -> Void,
        present: @escaping (@escaping () -> Void, @escaping () -> Void) throws -> Void,
        disable: @escaping () -> Void,
        dismiss: @escaping (@escaping (Result<Void, IOSVaultFailure>) -> Void) -> Void) {
     self.id = id; self.gate = gate; self.scheduler = scheduler
     self.foreground = foreground; self.presentationCurrent = presentationCurrent
-    self.prepare = prepare; self.perform = perform; self.present = present
+    self.prepare = prepare; self.perform = perform; self.finalize = finalize; self.present = present
     self.disable = disable; self.dismiss = dismiss
   }
 
@@ -92,6 +94,12 @@ final class IOSVaultRetirementFlow {
       catch { result = .failure(.storage) }
       let closed = Result { try owned.close() }
       if case .failure = closed { result = .failure(.storage) }
+      if case .success(.removed) = result {
+        do {
+          guard let finalize = self.finalize else { throw IOSVaultFailure.storage }
+          try finalize(reservation)
+        } catch { reservation.block(); result = .failure(.storage) }
+      }
       let delivered = result
       self.scheduler.main {
         if case .success = closed { self.prepared = nil }
@@ -150,7 +158,7 @@ final class IOSVaultRetirementFlow {
       let callbacks = self.waiters; self.waiters.removeAll()
       // Cache only the immutable status and any unverified file resource.
       // Never retain an old UIKit controller, bridge or Flutter result closure.
-      self.foreground = nil; self.presentationCurrent = nil; self.prepare = nil; self.perform = nil
+      self.foreground = nil; self.presentationCurrent = nil; self.prepare = nil; self.perform = nil; self.finalize = nil
       self.present = nil; self.disable = nil; self.dismiss = nil
       launch?(result)
       callbacks.forEach { $0(result) }

@@ -7,16 +7,19 @@ a passing result.
 ## Runtime signing network
 
 Build one production app without a network define or Cargo network feature.
-Every cold process starts Mainnet. Exercise Testnet through the actual Settings
-switch, including entry to an empty wallet. Keep Mainnet paths and identities
-unchanged and Testnet storage under its canonical namespace. Never add migration
-or old-Testnet-build fallback. See the [mobile network contract](G2_MOBILE.md#runtime-signing-network).
+Every cold process starts Mainnet and installs Mainnet viewing only. Exercise
+Testnet through the actual Settings switch after the one wallet is ready. The
+first Testnet entry authenticates once, cached switches never prompt, and setup
+never prewarms Testnet. Keep the existing Mainnet custody identity/paths as the
+sole record domain for both derived networks. No Testnet storage namespace,
+second setup/removal, migration or fallback exists. See the
+[mobile network contract](G2_MOBILE.md#runtime-signing-network).
 
 Isolated harnesses may select public fixture files with
 `SEAL_E2E_FIXTURE_NETWORK=mainnet|testnet`; this input must not select production
 Dart/native policy or a package identity. A fixture selection is not evidence
 that the app selected its network. Verify Settings activation in each app lane.
-Physical namespace isolation, protected reads, update continuity and optical
+Physical custody, protected reads, update continuity and optical
 exchange remain separate acceptance gates.
 
 ## Verification boundaries

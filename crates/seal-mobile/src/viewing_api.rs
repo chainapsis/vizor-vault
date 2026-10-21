@@ -93,11 +93,13 @@ struct PendingHiddenContext {
     target_generation: u64,
     authorization: Option<Arc<HiddenAuthorization>>,
     staged: Option<Arc<VaultProcessViewingIdentity>>,
+    other_staged: Option<Arc<VaultProcessViewingIdentity>>,
 }
 
 struct ActiveHiddenContext {
     token: Zeroizing<[u8; HANDLE_BYTES]>,
     identity: Arc<VaultProcessViewingIdentity>,
+    other_identity: Option<Arc<VaultProcessViewingIdentity>>,
     authorization: Arc<HiddenAuthorization>,
 }
 
@@ -173,13 +175,38 @@ pub(super) enum SelectedOrigin {
     LegacyTest,
 }
 
+/// A disclosure holds viewing data only, including for a hidden context.
+/// It cannot keep a passphrase or acquire spending authorization.
+pub(super) struct SelectedDisclosureClaim {
+    snapshot: ViewingSnapshot,
+    network: NetworkId,
+    activation_epoch: u64,
+}
+
+impl SelectedDisclosureClaim {
+    pub(super) fn generation(&self) -> u64 {
+        self.snapshot.generation
+    }
+    pub(super) fn identity(&self) -> &VaultProcessViewingIdentity {
+        &self.snapshot.identity
+    }
+    fn is_current(&self, owner: &ViewingOwner) -> bool {
+        !selection_mutation_pending(owner)
+            && owner.generation == self.snapshot.generation
+            && crate::selected_network() == self.network
+            && network::activation_epoch() == self.activation_epoch
+            && selected_identity(owner)
+                .is_some_and(|identity| Arc::ptr_eq(&identity, &self.snapshot.identity))
+    }
+}
+
 pub(super) struct SelectedExportClaim {
-    authorization: Option<SelectedAuthorizationClaim>,
+    viewing: Option<SelectedDisclosureClaim>,
 }
 
 impl Drop for SelectedExportClaim {
     fn drop(&mut self) {
-        drop(self.authorization.take());
+        drop(self.viewing.take());
         if let Ok(mut owner) = owner().lock() {
             owner.export_worker_claims = owner.export_worker_claims.saturating_sub(1);
         }
@@ -187,8 +214,8 @@ impl Drop for SelectedExportClaim {
 }
 
 impl SelectedExportClaim {
-    pub(super) fn authorization(&self) -> &SelectedAuthorizationClaim {
-        self.authorization
+    pub(super) fn viewing(&self) -> &SelectedDisclosureClaim {
+        self.viewing
             .as_ref()
             .expect("selected export claim is live until drop")
     }
@@ -223,25 +250,6 @@ impl SelectedAuthorizationClaim {
             } => selected.matches(identity),
             #[cfg(test)]
             Self::LegacyTest => true,
-        }
-    }
-
-    pub(super) fn matches_base_identity(&self, identity: &VaultProcessViewingIdentity) -> bool {
-        match self {
-            Self::Base {
-                identity: selected, ..
-            } => selected.matches(identity),
-            Self::Passphrase { base_identity, .. } => base_identity.matches(identity),
-            #[cfg(test)]
-            Self::LegacyTest => true,
-        }
-    }
-
-    pub(super) fn generation(&self) -> u64 {
-        match self {
-            Self::Base { generation, .. } | Self::Passphrase { generation, .. } => *generation,
-            #[cfg(test)]
-            Self::LegacyTest => 0,
         }
     }
 
@@ -408,32 +416,38 @@ pub(super) fn selected_authorization_claim(
     })
 }
 
-/// Begins a selected operation while atomically moving its authorization into
-/// the single shared session owner. The caller's closure must remain small and
-/// perform no derivation or encoding while either owner lock is held.
-pub(super) fn begin_selected_authorization<T>(
-    begin: impl FnOnce(&mut SessionOwner, SelectedAuthorizationClaim) -> T,
-) -> Result<T, SealNativeStatus> {
-    let viewing = owner().lock().map_err(|_| SealNativeStatus::Internal)?;
-    if selected_identity(&viewing).is_none() {
-        return Err(SealNativeStatus::ViewingUnavailable);
-    }
-    let claim = selected_authorization_claim(&viewing, viewing.generation)?;
-    let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
-    let mut session = session.lock().map_err(|_| SealNativeStatus::Internal)?;
-    Ok(begin(&mut session, claim))
-}
-
 #[cfg(test)]
 fn authorization_claim(generation: u64) -> Result<SelectedAuthorizationClaim, SealNativeStatus> {
     let owner = owner().lock().map_err(|_| SealNativeStatus::Internal)?;
     selected_authorization_claim(&owner, generation)
 }
 
-/// Moves one export authorization out of the shared session while atomically
-/// registering the worker drain checked by full viewing invalidation.
-pub(super) fn take_selected_export_authorization<T>(
-    take: impl FnOnce(&mut SessionOwner) -> Result<(SelectedAuthorizationClaim, T), SealNativeStatus>,
+/// Captures the selected public identity without borrowing hidden credentials.
+pub(super) fn begin_selected_disclosure<T>(
+    begin: impl FnOnce(&mut SessionOwner, SelectedDisclosureClaim) -> T,
+) -> Result<T, SealNativeStatus> {
+    let viewing = owner().lock().map_err(|_| SealNativeStatus::Internal)?;
+    if selection_mutation_pending(&viewing) {
+        return Err(SealNativeStatus::Pending);
+    }
+    let identity = selected_identity(&viewing).ok_or(SealNativeStatus::ViewingUnavailable)?;
+    let claim = SelectedDisclosureClaim {
+        snapshot: ViewingSnapshot {
+            generation: viewing.generation,
+            identity,
+        },
+        network: crate::selected_network(),
+        activation_epoch: network::activation_epoch(),
+    };
+    let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
+    let mut session = session.lock().map_err(|_| SealNativeStatus::Internal)?;
+    Ok(begin(&mut session, claim))
+}
+
+/// Atomically transfers the disclosure into a counted worker. Full invalidation
+/// and hidden closure wait until its public viewing data has drained.
+pub(super) fn take_selected_export_viewing<T>(
+    take: impl FnOnce(&mut SessionOwner) -> Result<(SelectedDisclosureClaim, T), SealNativeStatus>,
 ) -> Result<(SelectedExportClaim, T), SealNativeStatus> {
     let mut viewing = owner().lock().map_err(|_| SealNativeStatus::Internal)?;
     let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
@@ -441,18 +455,29 @@ pub(super) fn take_selected_export_authorization<T>(
     if viewing.export_worker_claims == usize::MAX {
         return Err(SealNativeStatus::ResourceLimit);
     }
-    let (authorization, value) = take(&mut session)?;
-    if !authorization.is_current(&viewing) {
+    let (claim, value) = take(&mut session)?;
+    if !claim.is_current(&viewing) {
         session.state = SessionState::Idle;
         return Err(SealNativeStatus::ViewingStale);
     }
     viewing.export_worker_claims += 1;
     Ok((
         SelectedExportClaim {
-            authorization: Some(authorization),
+            viewing: Some(claim),
         },
         value,
     ))
+}
+
+pub(super) fn publish_selected_disclosure<T>(
+    claim: &SelectedDisclosureClaim,
+    publish: impl FnOnce(&mut SessionOwner, bool) -> T,
+) -> Result<T, SealNativeStatus> {
+    let viewing = owner().lock().map_err(|_| SealNativeStatus::Internal)?;
+    let current = claim.is_current(&viewing);
+    let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
+    let mut session = session.lock().map_err(|_| SealNativeStatus::Internal)?;
+    Ok(publish(&mut session, current))
 }
 
 /// The only nested lock order is ViewingOwner then SessionOwner. Validation
@@ -758,6 +783,7 @@ pub extern "C" fn seal_passphrase_context_begin() -> SealPassphraseContextBeginR
             target_generation,
             authorization: None,
             staged: None,
+            other_staged: None,
         });
         Ok(SealNativeToken { bytes: token })
     })
@@ -880,7 +906,7 @@ pub unsafe extern "C" fn seal_vault_passphrase_context_prepare(
         if payload.is_null() || len != PAYLOAD_BYTES {
             return SealNativeStatus::InvalidInput;
         }
-        let (authorization, retained_base, target_generation) = {
+        let (authorization, retained_base, target_generation, other_base) = {
             let now = Instant::now();
             let mut owner = match owner().lock() {
                 Ok(value) => value,
@@ -908,9 +934,10 @@ pub unsafe extern "C" fn seal_vault_passphrase_context_prepare(
                 Arc::clone(authorization),
                 Arc::clone(base),
                 pending.target_generation,
+                network::other_cached_base(&owner),
             )
         };
-        let identity = {
+        let identities = {
             let material = match vault_api::selected_material(unsafe {
                 std::slice::from_raw_parts(payload, len)
             }) {
@@ -924,11 +951,37 @@ pub unsafe extern "C" fn seal_vault_passphrase_context_prepare(
             if !fresh_base.matches(&retained_base) {
                 return SealNativeStatus::BindingMismatch;
             }
-            match material.into_process_viewing_identity_with_passphrase(&authorization.passphrase)
+            let identity = match material
+                .into_process_viewing_identity_with_passphrase(&authorization.passphrase)
             {
                 Ok(value) => Arc::new(value),
                 Err(_) => return SealNativeStatus::Internal,
-            }
+            };
+            let other = if let Some((network, retained)) = other_base {
+                let material = match vault_api::material_for_network(
+                    unsafe { std::slice::from_raw_parts(payload, len) },
+                    network,
+                ) {
+                    Ok(value) => value,
+                    Err(status) => return status,
+                };
+                let base = match material.process_viewing_identity() {
+                    Ok(value) => value,
+                    Err(_) => return SealNativeStatus::Internal,
+                };
+                if !base.matches(&retained) {
+                    return SealNativeStatus::BindingMismatch;
+                }
+                match material
+                    .into_process_viewing_identity_with_passphrase(&authorization.passphrase)
+                {
+                    Ok(value) => Some(Arc::new(value)),
+                    Err(_) => return SealNativeStatus::Internal,
+                }
+            } else {
+                None
+            };
+            (identity, other)
         };
         let now = Instant::now();
         let mut owner = match owner().lock() {
@@ -962,11 +1015,9 @@ pub unsafe extern "C" fn seal_vault_passphrase_context_prepare(
         if pending.staged.is_some() {
             return SealNativeStatus::Pending;
         }
-        owner
-            .pending_hidden
-            .as_mut()
-            .expect("validated above")
-            .staged = Some(identity);
+        let pending = owner.pending_hidden.as_mut().expect("validated above");
+        pending.staged = Some(identities.0);
+        pending.other_staged = identities.1;
         SealNativeStatus::Ok
     }))
     .unwrap_or(SealNativeStatus::Internal)
@@ -1026,6 +1077,7 @@ pub extern "C" fn seal_passphrase_context_commit(context: SealNativeToken) -> Se
         owner.active_hidden = Some(ActiveHiddenContext {
             token: pending.token,
             identity: pending.staged.ok_or(SealNativeStatus::Pending)?,
+            other_identity: pending.other_staged,
             authorization: pending.authorization.ok_or(SealNativeStatus::Pending)?,
         });
         Ok(SealNativeStatus::Ok)
@@ -1346,7 +1398,7 @@ mod tests {
     fn payload() -> Zeroizing<Vec<u8>> {
         let mut words = Zeroizing::new([0u16; WORD_COUNT]);
         words[23] = 102;
-        let draft = VaultDraft::restore_for_network(words.as_slice(), selected_network()).unwrap();
+        let draft = VaultDraft::restore_for_network(words.as_slice(), NetworkId::Mainnet).unwrap();
         let answers = Zeroizing::new(draft.confirmation_positions().map(|i| words[i as usize]));
         Zeroizing::new(
             draft
@@ -1359,7 +1411,7 @@ mod tests {
     }
 
     fn random_payload() -> Zeroizing<Vec<u8>> {
-        let draft = VaultDraft::generate_for_network(selected_network()).unwrap();
+        let draft = VaultDraft::generate_for_network(NetworkId::Mainnet).unwrap();
         let words = draft.word_indices().unwrap();
         let answers = Zeroizing::new(
             draft
@@ -1486,6 +1538,27 @@ mod tests {
             seal_viewing_install_commit(replacement.install),
             SealNativeStatus::Ok
         );
+    }
+
+    #[test]
+    fn account_disclosure_does_not_borrow_hidden_spending_authorization() {
+        let _guard = crate::global_c_abi_test_guard();
+        let payload = payload();
+        crate::install_viewing_for_test(&payload);
+        open_hidden(&payload, b"hidden", b"hidden");
+        let owners = || {
+            let viewing = owner().lock().unwrap();
+            Arc::strong_count(&viewing.active_hidden.as_ref().unwrap().authorization)
+        };
+        assert_eq!(owners(), 1);
+        let intent = [0x79; 32];
+        let begun = unsafe { crate::seal_vault_export_begin(9, intent.as_ptr(), intent.len()) };
+        assert_eq!(begun.status, SealNativeStatus::Ok);
+        assert_eq!(owners(), 1);
+        let result = crate::seal_vault_export_finish(begun.lease);
+        assert_eq!(result.status, SealNativeStatus::Ok);
+        unsafe { crate::seal_mobile_free(result.response) };
+        assert_eq!(owners(), 1);
     }
 
     #[test]

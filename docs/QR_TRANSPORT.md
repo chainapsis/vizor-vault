@@ -44,7 +44,7 @@ stopped-capture/rendered-hidden acknowledgements, Android/iOS use the coherent
 process viewing identity to validate the account and complete funding/payment
 pair without a protected read. A typed native profile selects the linked review
 and approval APIs; the ordinary wire format and seven-field binding do not change.
-Mainnet and Testnet validate against the exact stored custody network before viewing-only review; a foreign-network request fails closed.
+Mainnet and Testnet validate against the native-selected derived transaction network after validating the sole canonical Mainnet custody record before viewing-only review; a foreign-network request fails closed.
 
 The linked review mirrors Amount, To and Tx fee from the normal send review,
 with the full canonical TEX address, a plain public-output disclosure and one
@@ -264,7 +264,7 @@ The exact presentation object has eight keys: `ok:true`, `kind:"account"`, `prot
 | Primary frames | 6 |
 | QR side | 117 modules |
 | Typed presentation JSON | 96 KiB |
-| Original reveal lifetime, including authentication | 120 seconds |
+| Original reveal lifetime, including native preparation and publication | 120 seconds |
 
 The display uses error-correction level M, black square modules on white and an explicit four-module quiet zone. It cycles every 500 ms and offers pause/play, next frame and hide. There is no decorative QR styling, clipboard or share action. It shows full account commitment and seed fingerprint; it does not add a hardware identity or birthday. Hiding cannot revoke a copied viewing key. Native expiry/privacy cover, hidden-frame acknowledgement and owned-buffer cleanup remain mandatory even when animation is paused.
 

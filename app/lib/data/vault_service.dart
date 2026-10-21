@@ -4,15 +4,7 @@ import 'native_outcome.dart';
 import 'native_service.dart';
 import 'signer_network.dart';
 
-enum VaultState {
-  empty,
-  locked,
-  missing,
-  inconsistent,
-  corrupt,
-  unavailable,
-  networkMismatch,
-}
+enum VaultState { empty, locked, missing, inconsistent, corrupt, unavailable }
 
 enum VaultInspectionCode {
   iosMarkerCorrupt('IOS-M01', VaultState.corrupt),
@@ -31,7 +23,6 @@ enum VaultInspectionCode {
   iosPolicyMismatch('IOS-A05', VaultState.inconsistent),
   iosUnexpectedData('IOS-A06', VaultState.inconsistent),
   iosAccessControlMismatch('IOS-A07', VaultState.inconsistent),
-  iosForeignNetwork('IOS-N04', VaultState.networkMismatch),
   channelBusy('APP-I01', VaultState.unavailable),
   channelInactive('APP-I02', VaultState.unavailable),
   channelStorage('APP-I03', VaultState.unavailable),
@@ -101,13 +92,11 @@ class VaultInventory {
       'inconsistent' => VaultState.inconsistent,
       'corrupt' => VaultState.corrupt,
       'unavailable' => VaultState.unavailable,
-      'networkMismatch' => VaultState.networkMismatch,
       _ => throw const NativeFailure('invalid_vault_inventory'),
     };
     final recoveryEligible = source['recoveryEligible'] as bool;
     final profile = source['profile'];
-    if (state == VaultState.locked ||
-        state == VaultState.networkMismatch && recoveryEligible) {
+    if (state == VaultState.locked) {
       if (!const {
         'android-strongbox',
         'android-tee',
@@ -118,11 +107,7 @@ class VaultInventory {
     } else if (source.containsKey('profile')) {
       throw const NativeFailure('invalid_vault_inventory');
     }
-    if (recoveryEligible &&
-            !const {
-              VaultState.locked,
-              VaultState.networkMismatch,
-            }.contains(state) ||
+    if (recoveryEligible && state != VaultState.locked ||
         state == VaultState.locked && !recoveryEligible) {
       throw const NativeFailure('invalid_vault_inventory');
     }

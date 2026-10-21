@@ -974,7 +974,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
               key: const ValueKey('testnet-switch'),
               contentPadding: EdgeInsets.zero,
               title: const Text('Testnet'),
-              subtitle: const Text('Use a separate wallet with test funds.'),
+              subtitle: Text(
+                controller.hasLockedVault
+                    ? 'Use this wallet with test funds.'
+                    : 'Create or restore your wallet first.',
+              ),
               value: kSignerNetwork == 'testnet',
               onChanged: controller.canSwitchNetwork
                   ? (value) => unawaited(controller.switchNetwork(value))
@@ -996,7 +1000,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text('${controller.networkTargetLabel} wallet'),
+                        Text('${controller.networkTargetLabel} network'),
                         const SizedBox(height: 12),
                         Text('Vault error: ${failure.code}'),
                         if (failure.diagnostic case final diagnostic?)

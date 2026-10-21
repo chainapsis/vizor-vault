@@ -35,44 +35,6 @@ void main() {
     await geist.load();
     await icons.load();
   });
-  testWidgets(
-    'foreign-network recovery never claims viewing access or the app network',
-    (tester) async {
-      final signer = SealController(CustodyObservationNative());
-      final phrase = RecordingPhraseService();
-      final app = AppController(
-        signer,
-        passphraseService: PassphraseFake(),
-        phraseService: phrase,
-        vaultService: MemoryVaultService(
-          state: VaultState.networkMismatch,
-          profile: 'android-strongbox',
-          recoveryEligible: true,
-        ),
-      );
-      addTearDown(() {
-        app.dispose();
-        signer.dispose();
-      });
-      await app.refreshInventory();
-      expect(app.hasViewingContext, isFalse);
-      expect(app.canViewRecoveryWords, isTrue);
-      app.openPhraseView();
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(Brightness.light),
-          home: PhraseScreen(controller: app),
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(find.text('Different network'), findsOneWidget);
-      expect(find.text('Recovery backup'), findsOneWidget);
-      expect(find.text('Viewing access'), findsNothing);
-      expect(find.text('Zcash testnet'), findsNothing);
-      expect(phrase.launches, isEmpty);
-    },
-  );
-
   for (final width in [390.0, 320.0]) {
     testWidgets(
       'phrase warning holds consent and has no secret widgets at $width',

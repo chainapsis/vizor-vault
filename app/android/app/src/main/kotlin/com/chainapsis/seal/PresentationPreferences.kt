@@ -15,7 +15,7 @@ import java.time.Clock
 import java.time.YearMonth
 
 internal data class VaultPresentationIdentity(val network: VaultNetwork, val generation: ByteArray) {
-    init { require(generation.size == GENERATION_BYTES) }
+    init { require(network == VaultNetwork.MAINNET && generation.size == GENERATION_BYTES) }
 
     companion object { const val GENERATION_BYTES = 32 }
 }
@@ -98,9 +98,9 @@ internal class AndroidVaultPresentationStore(
     private val setupPath = directory.resolve("setup-metadata.v1")
 
     @Synchronized
-    fun bindFresh(network: VaultNetwork, setup: VaultSetupMetadata? = null): VaultPresentationIdentity {
+    fun bindFresh(setup: VaultSetupMetadata? = null): VaultPresentationIdentity {
         val generation = ByteArray(VaultPresentationIdentity.GENERATION_BYTES).also(random::nextBytes)
-        val identity = VaultPresentationIdentity(network, generation)
+        val identity = VaultPresentationIdentity(VaultNetwork.MAINNET, generation)
         writeAtomically(identityPath, IdentityCodec.encode(identity))
         // Once the new identity is durable, an old alias is already unusable.
         deleteIfExists(aliasPath)
@@ -111,15 +111,15 @@ internal class AndroidVaultPresentationStore(
     }
 
     @Synchronized
-    fun openExisting(network: VaultNetwork): VaultPresentationIdentity? {
+    fun openExisting(): VaultPresentationIdentity? {
         val bytes = readBounded(identityPath, IdentityCodec.BYTES) ?: return null
-        return try { IdentityCodec.decode(bytes).takeIf { it.network == network } }
+        return try { IdentityCodec.decode(bytes).takeIf { it.network == VaultNetwork.MAINNET } }
         finally { bytes.fill(0) }
     }
 
     @Synchronized
-    fun bootstrapExisting(network: VaultNetwork): VaultPresentationIdentity =
-        openExisting(network) ?: bindFresh(network)
+    fun bootstrapExisting(): VaultPresentationIdentity =
+        openExisting() ?: bindFresh()
 
     @Synchronized
     fun readName(identity: VaultPresentationIdentity): String? {
@@ -166,7 +166,7 @@ internal class AndroidVaultPresentationStore(
     }
 
     private fun requireCurrent(identity: VaultPresentationIdentity) {
-        val current = openExisting(identity.network) ?: throw VaultPresentationStorageException()
+        val current = openExisting() ?: throw VaultPresentationStorageException()
         if (!current.generation.contentEquals(identity.generation)) throw VaultPresentationStorageException()
     }
 

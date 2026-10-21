@@ -26,21 +26,9 @@ internal enum class VaultNetwork(val wire: Byte, val label: String) {
     }
 }
 
-/// Mainnet's current files stay in place; Testnet has a separate canonical root.
+/// One custody directory, independent of the selected signing network.
 internal object VaultNamespace {
-    /** Prepare the one fixed intermediate directory before the vault writer.
-     * Inventory stays read-only and never calls this method. */
-    fun prepareContainer(root: Path, network: VaultNetwork) {
-        if (network == VaultNetwork.MAINNET) return
-        val container = root.resolve("testnet")
-        try {
-            if (!java.nio.file.Files.exists(container, NOFOLLOW_LINKS)) java.nio.file.Files.createDirectory(container)
-            if (!java.nio.file.Files.isDirectory(container, NOFOLLOW_LINKS)) throw VaultFailure(VaultFailureCode.STORAGE)
-            FileChannel.open(root, java.nio.file.StandardOpenOption.READ).use { it.force(true) }
-        } catch (_: Exception) { throw VaultFailure(VaultFailureCode.STORAGE) }
-    }
-    fun directory(root: Path, name: String, network: VaultNetwork): Path =
-        (if (network == VaultNetwork.MAINNET) root else root.resolve("testnet")).resolve(name)
+    fun directory(root: Path, name: String): Path = root.resolve(name)
 }
 
 /// The current fixed network-bound storage contract; public metadata only.
@@ -63,10 +51,10 @@ internal data class AndroidVaultStorageForm(
 /// Public installation state only. It carries no key, address or account id.
 /// Absence is meaningful only when the protected vault is also absent.
 internal interface VaultExpectations {
-    /// Foreign current-network custody is `NETWORK_MISMATCH`, never absence.
+    /// Reads only the canonical Mainnet custody form; invalid forms are not absence.
     fun read(): AndroidVaultProfile?
-    /// Any recognised fixed form, independent of the selected namespace network.
-    /// Only the phrase path may consume a foreign current form.
+    /// The fixed canonical custody form, independent of transaction selection.
+    /// No foreign-record phrase or conversion path exists.
     fun readForm(): AndroidVaultStorageForm?
     fun commitNew(profile: AndroidVaultProfile)
     fun commitOwned(profile: AndroidVaultProfile, transactionId: ByteArray, expected: ByteArray) {
@@ -116,7 +104,6 @@ internal object VaultExpectationCodec {
 /// never creates it. The fixed marker is published atomically without replace.
 internal class FileVaultExpectations(
     private val directory: Path,
-    private val network: VaultNetwork,
     private val publish: (Path, Path) -> Unit = ::publishAndroidVaultFile,
     private val syncDirectory: (Path) -> Unit = ::syncVaultDirectory,
     private val inspectTemporary: (Path, Int) -> VaultTemporaryInspection = ::inspectAndroidVaultTemporary,
@@ -124,6 +111,7 @@ internal class FileVaultExpectations(
     private val restrictTemporary: (Path) -> Unit = ::restrictAndroidVaultTemporary,
     private val inspectIncompleteTemporary: (Path, Int) -> VaultTemporaryInspection = ::inspectIncompleteAndroidVaultTemporary,
 ) : VaultExpectations {
+    private val network = VaultNetwork.MAINNET
     private val path = directory.resolve("vault.expected")
     private fun directoryPresent(): Boolean {
         val descriptor = try { Os.open(directory.toString(), OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW or OsConstants.O_NONBLOCK, 0) }

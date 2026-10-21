@@ -15,7 +15,7 @@ struct IOSVaultPendingCreation: Equatable {
   let transactionId: Data
 
   init(state: IOSVaultPendingCreationState, network: IOSVaultNetwork, transactionId: Data) throws {
-    guard transactionId.count == Self.transactionBytes,
+    guard network == .mainnet, transactionId.count == Self.transactionBytes,
           transactionId.contains(where: { $0 != 0 }) else { throw IOSVaultFailure.corrupt }
     self.state = state; self.network = network; self.transactionId = transactionId
   }
@@ -72,7 +72,7 @@ protocol IOSVaultExpectations {
 
 extension IOSVaultExpectations {
   func readForm() throws -> IOSVaultExpectationForm? {
-    try read() ? .bound(IOSVaultNetwork.selected) : nil
+    try read() ? .bound(.mainnet) : nil
   }
   func recoverCreationJournal() throws -> IOSVaultPendingCreation? { try readPendingCreation() }
 }
@@ -100,7 +100,7 @@ protocol IOSPreparedVaultExpectationRemoval: AnyObject {
 }
 
 extension IOSPreparedVaultExpectationRemoval {
-  var form: IOSVaultExpectationForm { .bound(.selected) }
+  var form: IOSVaultExpectationForm { .bound(.mainnet) }
 }
 
 #if DEBUG
@@ -131,10 +131,8 @@ enum IOSVaultExpectationCodec {
     Data([83, 69, 65, 76, 69, 88, 80, 0, 0, 2, 3, UInt8(network.rawValue), 0, 0, 0, 0])
   }
   static func decode(_ value: Data) throws -> IOSVaultExpectationForm {
-    for network in [IOSVaultNetwork.mainnet, .testnet] where value == encode(network) {
-      return .bound(network)
-    }
-    throw IOSVaultFailure.corrupt
+    guard value == encode(.mainnet) else { throw IOSVaultFailure.corrupt }
+    return .bound(.mainnet)
   }
   /// Only the current network-bound marker is recognized.
   static func validate(_ value: Data) throws { _ = try decode(value) }
@@ -142,9 +140,8 @@ enum IOSVaultExpectationCodec {
 
 /// Canonical current namespaces. Mainnet retains its existing paths.
 enum IOSVaultNamespace {
-  static func directory(_ root: URL, name: String, network: IOSVaultNetwork) -> URL {
-    let base = network == .mainnet ? root : root.appendingPathComponent("testnet", isDirectory: true)
-    return base.appendingPathComponent(name, isDirectory: true)
+  static func directory(_ root: URL, name: String) -> URL {
+    root.appendingPathComponent(name, isDirectory: true)
   }
 }
 
@@ -152,28 +149,26 @@ enum IOSVaultNamespace {
 /// or repairs metadata. Callers serialize mutations through IOSVaultStorage.
 final class IOSFileVaultExpectations: IOSVaultExpectations {
   let directory: URL
-  let network: IOSVaultNetwork
+  let network: IOSVaultNetwork = .mainnet
   private var path: URL { directory.appendingPathComponent("vault.expected") }
   private var pendingPath: URL { directory.appendingPathComponent("vault.creation.pending") }
 
-  init(directory: URL, network: IOSVaultNetwork) { self.directory = directory; self.network = network }
+  init(directory: URL) { self.directory = directory }
 
   #if DEBUG
   private var testProtection: IOSVaultExpectationTestProtection?
   var testBeforeRemoval: ((String) throws -> Void)?
-  convenience init(testDirectory: URL, testProtection: IOSVaultExpectationTestProtection,
-                   network: IOSVaultNetwork = .selected) {
-    self.init(directory: testDirectory, network: network)
+  convenience init(testDirectory: URL, testProtection: IOSVaultExpectationTestProtection) {
+    self.init(directory: testDirectory)
     self.testProtection = testProtection
   }
   #endif
 
   /// The directory name is historical; the marker inside records the form.
-  static func forApp(network: IOSVaultNetwork = .selected) -> IOSFileVaultExpectations {
+  static func forApp() -> IOSFileVaultExpectations {
     let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
     return IOSFileVaultExpectations(
-      directory: IOSVaultNamespace.directory(support, name: "vault-v1", network: network),
-      network: network)
+      directory: IOSVaultNamespace.directory(support, name: "vault-v1"))
   }
 
   private func openRead(_ url: URL) throws -> Int32? {

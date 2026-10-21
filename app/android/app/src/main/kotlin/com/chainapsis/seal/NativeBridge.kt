@@ -10,12 +10,12 @@ internal object NativeBridge {
     external fun call(payload: ByteArray): ByteArray
     external fun signerNetwork(): Int
     external fun networkState(): ByteArray
+    external fun networkWalletRemoved(): Int
     external fun networkBindCurrent(generation: ByteArray): Int
-    external fun networkSwitchBegin(target: Int, generation: ByteArray, empty: Boolean): ByteArray
+    external fun networkSwitchBegin(target: Int, generation: ByteArray): ByteArray
     external fun networkSwitchPrepare(token: ByteArray, authenticated: ByteArray): Int
     external fun networkSwitchCommit(token: ByteArray): Int
     external fun networkSwitchCancel(token: ByteArray): Int
-    external fun networkForgetCached(target: Int): Int
 
     fun signerNetworkName(): String = when (signerNetwork()) {
         1 -> "mainnet"
@@ -89,7 +89,7 @@ internal object NativeBridge {
     external fun vaultConfirm(token: ByteArray, answers: ByteArray): ByteArray
     external fun vaultAbort(token: ByteArray): Int
     external fun vaultExportBegin(kind: Int, intent: ByteArray): ByteArray
-    external fun vaultExportFinish(token: ByteArray, authenticated: ByteBuffer): ByteArray
+    external fun vaultExportFinish(token: ByteArray): ByteArray
     external fun vaultExportCancel(token: ByteArray): Int
     external fun vaultRenderPairingContext(pairing: ByteArray): ByteArray
     external fun vaultBeginReviewScan(): ByteArray

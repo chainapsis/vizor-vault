@@ -1,3 +1,5 @@
+import 'support/retirement_fakes.dart';
+
 import 'dart:async';
 
 import 'package:flutter/widgets.dart';
@@ -86,6 +88,7 @@ void main() {
       passphraseService: PassphraseFake(),
       vaultService: vault,
       retirementService: retirement,
+      networkService: RemovalNetworkService(),
       accountService: RecordingAccountService(),
       accountDisplayNameStore: names,
       addressService: RecordingAddressService(),

@@ -597,27 +597,32 @@ final class AppFlowUITests: XCTestCase {
     }
   }
 
+  private var fixtureNetworkActivationPending = false
+
   private func launchOnFixtureNetwork() {
     app.launch()
-    if name.contains("testRuntimeNetworkWalletSwitching") || name.contains("testSlideApprovalTouchTolerance") { return }
+    fixtureNetworkActivationPending = !name.contains("testRuntimeNetworkWalletSwitching")
+      && !name.contains("testSlideApprovalTouchTolerance")
+  }
+
+  private func selectFixtureNetworkAfterWalletReady() {
+    guard fixtureNetworkActivationPending else { return }
+    fixtureNetworkActivationPending = false
     let selected = Self.nativeCorpusDescriptor?.network
       ?? ProcessInfo.processInfo.environment["SEAL_CANONICAL_PAIRED_NETWORK"]
       ?? ProcessInfo.processInfo.environment["SEAL_CURRENT_SHARED_NETWORK"] ?? "testnet"
     guard selected == "testnet" else { return }
-    // A fresh process is Mainnet. This UI action is the only selector; the
-    // packaged fixture-network input merely chooses public request files.
-    let settings = app.buttons["Settings"].firstMatch
-    XCTAssertTrue(settings.waitForExistence(timeout: 10))
-    settings.tap()
+    guard !element("Zcash testnet").exists else { return }
+    // The one wallet is ready on Mainnet. Its first Testnet derivation uses
+    // the real Settings action and one synthetic device-credential read.
+    openSettings()
     let toggle = app.switches.matching(NSPredicate(format: "label CONTAINS %@", "Testnet")).firstMatch
     XCTAssertTrue(toggle.waitForExistence(timeout: 10))
-    XCTAssertEqual(toggle.value as? String, "0")
-    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate:
-      NSPredicate(format: "enabled == true"), object: toggle)], timeout: 10), .completed)
+    XCTAssertTrue(toggle.isEnabled)
     toggle.tap()
-    // Publication is asynchronous. Do not admit a fixture or release the host
-    // handshake until the normal product UI observes the committed selection.
+    authenticate("Allow")
     wait("Zcash testnet")
+    waitForLockedHome()
   }
 
   private func runTwoAppDynamicOrdinarySigningRoundTrip(namespace: String) throws {
@@ -951,7 +956,7 @@ final class AppFlowUITests: XCTestCase {
     waitForPassphraseHome()
     tap("Connect a wallet app")
     slideToApprove("Slide to show QR")
-    authenticate("Allow")
+    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
     wait("To your wallet app")
     let accountFrames = captureAccountQrFrames(
       attachmentPrefix: "signing-round-hidden-account")
@@ -1330,7 +1335,7 @@ final class AppFlowUITests: XCTestCase {
 
     tap("Connect a wallet app")
     slideToApprove("Slide to show QR")
-    authenticate("Allow")
+    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
     wait("To your wallet app")
     let pairingVisible = DarwinSignal(test: self, name: prefix + "pairing-visible-written")
     let pairingConsumed = DarwinSignal(test: self, name: prefix + "pairing-consumed")
@@ -1370,7 +1375,7 @@ final class AppFlowUITests: XCTestCase {
 
     tap("Connect a wallet app")
     slideToApprove("Slide to show QR")
-    authenticate("Allow")
+    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
     wait("To your wallet app")
     let pairingFrames = captureCurrentSharedQr(
       namespace: namespace, label: "Account QR", suffix: "pairing")
@@ -2050,8 +2055,8 @@ final class AppFlowUITests: XCTestCase {
       tap("Connect a wallet app")
       observed("account-consent")
       slideToApprove("Slide to show QR")
-      authenticate("Allow")
-      observed("account-authenticated")
+      XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+      observed("account-viewing-ready")
       wait("To your wallet app")
       let accountFrames = captureNativeProducerQr(profile: profile, label: "Account QR", suffix: "account")
       observed("account-qr-visible")
@@ -2675,7 +2680,7 @@ final class AppFlowUITests: XCTestCase {
   private func revealAccountQr() {
     tap("Connect a wallet app")
     slideToApprove("Slide to show QR")
-    authenticate("Allow")
+    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
     wait("To your wallet app")
   }
 
@@ -2689,56 +2694,55 @@ final class AppFlowUITests: XCTestCase {
     wait("Privacy by default")
     tap("Settings")
     let toggle = app.switches.matching(NSPredicate(format: "label CONTAINS %@", "Testnet")).firstMatch
-    func switchWallet() {
-      XCTAssertTrue(toggle.waitForExistence(timeout: 10))
-      XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate:
-        NSPredicate(format: "enabled == true"), object: toggle)], timeout: 10), .completed)
-      toggle.tap()
-    }
-    XCTAssertEqual(toggle.value as? String, "0")
-    switchWallet()
-    wait("Privacy by default")
-    XCTAssertTrue(element("Zcash testnet").exists)
-    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
-    restoreFixture()
-    waitForLockedHome()
-    XCTAssertTrue(element("Zcash testnet").exists)
-
-    openSettings()
-    switchWallet()
-    wait("Privacy by default")
+    XCTAssertTrue(toggle.waitForExistence(timeout: 10))
+    XCTAssertFalse(toggle.isEnabled)
+    XCTAssertTrue(element("Create or restore your wallet first.").exists)
+    tap("Back")
     restoreFixture()
     waitForLockedHome()
     XCTAssertTrue(element("Zcash mainnet").exists)
-    openSettings()
-    switchWallet()
+    func switchNetwork() {
+      openSettings()
+      XCTAssertTrue(toggle.waitForExistence(timeout: 10))
+      XCTAssertTrue(toggle.isEnabled)
+      toggle.tap()
+    }
+    switchNetwork()
+    authenticate("Deny")
+    XCTAssertEqual(toggle.value as? String, "0")
+    XCTAssertFalse(element("Storage could not be checked").exists)
+    toggle.tap()
+    authenticate("Allow")
+    waitForLockedHome()
+    XCTAssertTrue(element("Zcash testnet").exists)
+    switchNetwork()
+    waitForLockedHome()
+    XCTAssertTrue(element("Zcash mainnet").exists)
+    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    switchNetwork()
     waitForLockedHome()
     XCTAssertTrue(element("Zcash testnet").exists)
     XCTAssertFalse(app.alerts["Synthetic key access"].exists)
 
-    // Both public current-format records persist. A new process still starts
-    // Mainnet and reads that namespace; target cancellation cannot change it.
+    // A new process reads the same canonical record on Mainnet. Testnet is
+    // uncached again and cancellation cannot change selection or that wallet.
     app.terminate()
     app.launchArguments = ["--seal-app-e2e", "--seal-runtime-network-e2e", "--seal-runtime-network-resume"]
     app.launch()
     authenticate("Allow")
     waitForLockedHome()
     XCTAssertTrue(element("Zcash mainnet").exists)
-    openSettings()
-    switchWallet()
+    switchNetwork()
     authenticate("Deny")
-    XCTAssertTrue(toggle.waitForExistence(timeout: 10))
     XCTAssertEqual(toggle.value as? String, "0")
-    XCTAssertFalse(element("Storage could not be checked").exists)
-    switchWallet()
+    toggle.tap()
     authenticate("Allow")
     waitForLockedHome()
     XCTAssertTrue(element("Zcash testnet").exists)
-    openSettings()
-    switchWallet()
+    switchNetwork()
     waitForLockedHome()
-    XCTAssertTrue(element("Zcash mainnet").exists)
     XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    XCTAssertTrue(element("Zcash mainnet").exists)
   }
 
   func testSlideApprovalTouchTolerance() throws {
@@ -2762,10 +2766,9 @@ final class AppFlowUITests: XCTestCase {
   private func verifyRevealSlideOvershoot() {
     tap("Connect a wallet app")
     dragRevealSlidePastTrack("Slide to show QR")
-    authenticate("Deny")
-    wait("Authentication was cancelled. Reveal the account only when you are ready.")
-    XCTAssertFalse(element("To your wallet app").exists)
-    tap("Close account QR")
+    wait("To your wallet app")
+    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    tap("Hide account QR")
     waitForLockedHome()
 
     openSettings()
@@ -3038,6 +3041,55 @@ final class AppFlowUITests: XCTestCase {
     try runNativeRecoveryAccountAddressPhraseAndRetirement(includeExpandedSigning: false)
   }
 
+  func testPassphraseWalletNativeFlowAccountViewingOnly() throws {
+    XCTAssertNil(twoAppNamespace)
+    XCTAssertFalse(multipleRecipient || independentBatch)
+    restorePublicFixtureForPassphraseTest()
+    waitForLockedHome()
+
+    tap("Connect a wallet app")
+    slideToApprove("Slide to show QR")
+    wait("To your wallet app")
+    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    XCTAssertTrue((1...6).contains(captureAccountQrFrames(attachmentPrefix: "viewing-only-base")))
+    tap("Hide account QR")
+    waitForLockedHome()
+
+    openSettings()
+    tap("Open a passphrase wallet")
+    wait("Open a passphrase wallet")
+    let filled = DarwinSignal(test: self, name: "com.chainapsis.seal.passphrase-e2e.fill-public-fixture-written")
+    DarwinSignal.post("com.chainapsis.seal.passphrase-e2e.fill-public-fixture")
+    wait(for: [filled.expectation], timeout: 10)
+    tap("Open wallet")
+    authenticate("Allow")
+    wait("Passphrase wallet opened.")
+    wait("Close passphrase wallet")
+    tap("Back")
+    waitForPassphraseHome()
+
+    tap("Connect a wallet app")
+    slideToApprove("Slide to show QR")
+    wait("To your wallet app")
+    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    XCTAssertTrue((1...6).contains(captureAccountQrFrames(attachmentPrefix: "viewing-only-hidden")))
+    XCUIDevice.shared.press(.home)
+    app.activate()
+    waitForLockedHome()
+    XCTAssertFalse(element("To your wallet app").exists)
+    XCTAssertFalse(element("Passphrase wallet (Account\u{00A0}0)").exists)
+    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+
+    tap("Connect a wallet app")
+    wait("Share viewing access")
+    XCTAssertFalse(element("To your wallet app").exists)
+    slideToApprove("Slide to show QR")
+    wait("To your wallet app")
+    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    tap("Hide account QR")
+    waitForLockedHome()
+  }
+
   func testPassphraseWalletNativeFlow() throws {
     XCTAssertNil(twoAppNamespace)
     XCTAssertFalse(multipleRecipient || independentBatch)
@@ -3083,7 +3135,7 @@ final class AppFlowUITests: XCTestCase {
     wait("Passphrase wallet (Account\u{00A0}0)")
     tap("Connect a wallet app")
     slideToApprove("Slide to show QR")
-    authenticate("Allow")
+    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
     wait("To your wallet app")
     let accountQrFrames = captureAccountQrFrames(attachmentPrefix: "passphrase-account")
     XCTAssertTrue((1...6).contains(accountQrFrames))
@@ -3195,10 +3247,7 @@ final class AppFlowUITests: XCTestCase {
     }
     tap("Connect a wallet app")
     slideToApprove("Slide to show QR")
-    authenticate("Deny")
-    wait("Authentication was cancelled. Reveal the account only when you are ready.")
-    slideToApprove("Slide to show QR")
-    authenticate("Allow")
+    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
     wait("To your wallet app")
     if !includeExpandedSigning {
       captureAccountQrFrames(attachmentPrefix: "app-account")
@@ -3491,7 +3540,7 @@ final class AppFlowUITests: XCTestCase {
     waitForLockedHome()
 
     tap("Connect a wallet app")
-    slideToApprove("Slide to show QR"); authenticate("Allow"); wait("To your wallet app")
+    slideToApprove("Slide to show QR"); wait("To your wallet app"); XCTAssertFalse(app.alerts["Synthetic key access"].exists)
     let frames = captureAccountQrFrames(attachmentPrefix: "dice-created-account")
     let createdGuidance = app.staticTexts.matching(NSPredicate(
       format: "label MATCHES %@",
@@ -3520,7 +3569,7 @@ final class AppFlowUITests: XCTestCase {
   @discardableResult
   private func captureCreationModeAccount(_ stage: String) -> Int {
     tap("Connect a wallet app")
-    slideToApprove("Slide to show QR"); authenticate("Allow"); wait("To your wallet app")
+    slideToApprove("Slide to show QR"); wait("To your wallet app"); XCTAssertFalse(app.alerts["Synthetic key access"].exists)
     let frames = captureAccountQrFrames(attachmentPrefix: "creation-\(stage)-account")
     tap("Hide account QR"); waitForLockedHome()
     return frames
@@ -3852,6 +3901,7 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertTrue(element("Account\u{00A0}0").isHittable)
     reveal("Scan request")
     XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    selectFixtureNetworkAfterWalletReady()
   }
 
   private func holdApproval(capture name: String? = nil) {

@@ -240,7 +240,7 @@ class AppController extends ChangeNotifier {
   final Duration Function() _accountNow;
   static const _accountLifetime = Duration(seconds: 120);
   static const _accountExpiredMessage =
-      'Account reveal expired. Authenticate again to show a new QR.';
+      'Account QR expired. Slide again to show a new QR.';
   static const _setupCompletedMessage =
       'Vault setup completed. Keep your recovery backup safe.';
   StreamSubscription<String>? _privacySubscription;
@@ -399,15 +399,12 @@ class AppController extends ChangeNotifier {
 
   bool get canSwitchNetwork =>
       _networkVerified &&
+      hasLockedVault &&
       !busy &&
       !accountNames.busy &&
       !requests.hasOwner &&
       !addresses.hasOwner &&
-      const {
-        AppStage.shell,
-        AppStage.welcome,
-        AppStage.storageBlocked,
-      }.contains(stage);
+      stage == AppStage.shell;
 
   Future<void> switchNetwork(bool testnet) async {
     final target = testnet ? 2 : 1;
@@ -470,7 +467,8 @@ class AppController extends ChangeNotifier {
         if (_disposed || !_privateOwner.owns(lease) || route != _state.stamp) {
           return;
         }
-        if (_walletContext != WalletContextKind.base) {
+        if (_walletContext != WalletContextKind.base &&
+            _walletContext != WalletContextKind.passphrase) {
           throw const NativeFailure('vault_unavailable');
         }
         section = AppSection.home;
@@ -481,13 +479,24 @@ class AppController extends ChangeNotifier {
     } on NativeFailure catch (failure) {
       if (!_disposed &&
           _privateOwner.owns(lease) &&
-          (committed || failure is NetworkActivationUncertain)) {
+          (committed ||
+              failure is NetworkActivationUncertain ||
+              const {
+                NativeFailureKind.custodyMissing,
+                NativeFailureKind.custodyCorrupt,
+                NativeFailureKind.storage,
+                NativeFailureKind.networkMismatch,
+              }.contains(NativeFailureInfo(failure).kind))) {
         if (failure is NetworkActivationUncertain) {
           _networkVerified = false;
           inventory = null;
           _walletContext = WalletContextKind.unavailable;
           _invalidateAccountName();
         }
+        _ownCustodyFault = CustodyFault.fromCode(
+          failure.code,
+          diagnostic: failure.diagnostic,
+        );
         _entryInspectionFailure = _EntryInspectionFailure.fromNative(failure);
         _dispatch(AppEvent.storageFault);
       } else if (!_disposed && _privateOwner.owns(lease)) {
@@ -503,7 +512,7 @@ class AppController extends ChangeNotifier {
           NativeFailureKind.cancelled || NativeFailureKind.denied => null,
           NativeFailureKind.busy || NativeFailureKind.inactive =>
             'Finish the current step, then switch networks again.',
-          _ => 'The other wallet could not be opened. You can keep using this wallet.',
+          _ => 'The network could not be changed. Try again.',
         };
       }
     } finally {
@@ -720,7 +729,6 @@ class AppController extends ChangeNotifier {
     }
     return VaultProblem.observation(
       switch (inventory?.state) {
-        VaultState.networkMismatch => VaultProblemKind.storedNetworkMismatch,
         VaultState.empty when _establishedProfile != null =>
           VaultProblemKind.missing,
         VaultState.locked
@@ -1908,12 +1916,10 @@ class AppController extends ChangeNotifier {
         );
         return;
       }
-      read.readReturn = ProtectedReadReturn.pending;
       final result = await NativeOutcome.capture(
         () => _account.reveal(id),
         operation: NativeOperation.account,
       );
-      read.readReturn = result.protectedReadReturn;
       final display = result.valueOrThrow;
       if (_disposed ||
           epoch != _accountEpoch ||
@@ -1922,8 +1928,8 @@ class AppController extends ChangeNotifier {
         return;
       }
       _pendingAccountDisplay = display;
-      // A protected read may finish before Flutter receives the resumed event
-      // from the OS prompt. Keep presentation hidden within the original window.
+      // Keep a completed viewing disclosure hidden while the scene is inactive,
+      // without extending the original account presentation window.
       while (!_disposed && epoch == _accountEpoch && !_active) {
         _resume ??= Completer<void>();
         await _resume!.future;
@@ -1958,7 +1964,8 @@ class AppController extends ChangeNotifier {
         if (failure.code == 'vault_storage') _setupCleanupFault = true;
         accountMessage = switch (failure.code) {
           'vault_expired' => _accountExpiredMessage,
-          'vault_denied' || 'vault_cancelled' => 'Authentication was cancelled. Reveal the account only when you are ready.',
+          'vault_denied' || 'vault_cancelled' =>
+            'Account QR was cancelled. Slide again when you are ready.',
           'vault_storage' => 'Custody cleanup could not be confirmed. Close and reopen the app before continuing.',
           _ => 'The account could not be revealed. Keep your recovery backup and inspect this device before retrying.',
         };
@@ -2040,12 +2047,6 @@ class AppController extends ChangeNotifier {
           recoveryMessage = 'Custody cleanup could not be confirmed. Close and reopen the app before continuing.';
         }
         notifyListeners();
-      }
-      if (!_disposed &&
-          epoch == _accountEpoch &&
-          id != null &&
-          read?.readReturn.requiresObservation == true) {
-        await _requestInventory(_InventoryReason.protectedReadReturn);
       }
       done.complete();
     }());
@@ -2252,6 +2253,12 @@ class AppController extends ChangeNotifier {
       }
       if (observed.state != VaultState.empty) {
         throw const NativeFailure('retirement_unconfirmed');
+      }
+      final selected = await _network.refresh();
+      if (_disposed || !identical(_retirementAttempt, attempt)) return;
+      if (!_active || epoch != _inventoryEpoch) continue;
+      if (selected.network != 1) {
+        throw const NativeFailure('vault_network_mismatch');
       }
       ++_inventoryEpoch;
       ++_navigationEpoch;

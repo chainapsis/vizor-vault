@@ -205,22 +205,19 @@ void main() {
     expect(app.recoveryMessage, contains('cancelled'));
   });
 
-  test(
-    'restore entry does not probe current custody from another network',
-    () async {
-      vault
-        ..state = VaultState.networkMismatch
-        ..profile = RecoveryProfile.androidStrongBox.wireId
-        ..recoveryEligible = true;
-      await app.refreshInventory();
+  test('restore entry does not probe noncanonical current custody', () async {
+    vault
+      ..state = VaultState.corrupt
+      ..profile = null
+      ..recoveryEligible = false;
+    await app.refreshInventory();
 
-      await app.beginRestore();
+    await app.beginRestore();
 
-      expect(app.stage, AppStage.storageBlocked);
-      expect(native.probeCalls, 0);
-      expect(recovery.calls, isEmpty);
-    },
-  );
+    expect(app.stage, AppStage.storageBlocked);
+    expect(native.probeCalls, 0);
+    expect(recovery.calls, isEmpty);
+  });
 
   test(
     'back invalidates a delayed restore probe before native launch',

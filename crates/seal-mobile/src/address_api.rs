@@ -407,13 +407,13 @@ mod tests {
         let address =
             seal_core::derive_orchard_only_address(selected_network(), &seed, [0; 11]).unwrap();
         candidate(address.as_bytes()).unwrap();
-        let own = network_payload(selected_network());
+        let own = network_payload(NetworkId::Mainnet);
         let result = compute_payload(own.as_slice(), &address).unwrap();
         assert_eq!(result.ownership, 1);
 
         let (foreign, expected) = match selected_network() {
-            NetworkId::Mainnet => (NetworkId::Testnet, SealNativeStatus::NetworkMismatch),
-            NetworkId::Testnet => (NetworkId::Mainnet, SealNativeStatus::NetworkMismatch),
+            NetworkId::Mainnet => (NetworkId::Testnet, SealNativeStatus::InvalidInput),
+            NetworkId::Testnet => (NetworkId::Mainnet, SealNativeStatus::InvalidInput),
         };
         let foreign = network_payload(foreign);
         assert_eq!(

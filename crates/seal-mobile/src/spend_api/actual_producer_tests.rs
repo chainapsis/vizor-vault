@@ -29,7 +29,7 @@ fn assert_pairing_matches_current_schema(exported: &[u8], expected: &[u8]) {
 
 fn assert_pairing_export(profile: NativeProducerProfile, payload: &[u8]) {
     crate::install_viewing_for_test(payload);
-    let exported = crate::export_api::export_for_test(9, payload);
+    let exported = crate::export_api::export_for_test(9);
     assert_eq!(exported.status, SealNativeStatus::Ok);
     let bytes = copied_buffer(exported.response);
     assert_pairing_matches_current_schema(&bytes, profile.pairing_bytes());
@@ -268,7 +268,7 @@ fn run_corpus_flow(case: NativeCorpusCase) {
     let payload = material.protected_payload().unwrap();
 
     crate::install_viewing_for_test(payload.as_slice());
-    let exported = crate::export_api::export_for_test(9, payload.as_slice());
+    let exported = crate::export_api::export_for_test(9);
     assert_eq!(exported.status, SealNativeStatus::Ok, "{}", case.label());
     let pairing = copied_buffer(exported.response);
     assert_pairing_matches_current_schema(&pairing, case.pairing_bytes());

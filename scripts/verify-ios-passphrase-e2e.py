@@ -188,13 +188,15 @@ def verify_evidence(value):
         ("mismatch", 0, 0, 0, [], 4, 1),
         ("denied", 1, 1, 1, ["deny"], 4, 1),
         ("opened", 2, 2, 2, ["deny", "allow"], 0, 2),
-        ("account", 3, 3, 3, ["deny", "allow", "allow"], 0, 2),
-        ("firstReview", 3, 3, 3, ["deny", "allow", "allow"], 0, 2),
-        ("signingDenied", 4, 4, 4, ["deny", "allow", "allow", "deny"], 0, 2),
-        ("secondReview", 4, 4, 4, ["deny", "allow", "allow", "deny"], 0, 2),
-        ("signed", 5, 5, 5, ["deny", "allow", "allow", "deny", "allow"], 0, 2),
-        ("closed", 5, 5, 5, ["deny", "allow", "allow", "deny", "allow"], 0, 1),
+        ("account", 2, 2, 2, ["deny", "allow"], 0, 2),
+        ("firstReview", 2, 2, 2, ["deny", "allow"], 0, 2),
+        ("signingDenied", 3, 3, 3, ["deny", "allow", "deny"], 0, 2),
+        ("secondReview", 3, 3, 3, ["deny", "allow", "deny"], 0, 2),
+        ("signed", 4, 4, 4, ["deny", "allow", "deny", "allow"], 0, 2),
+        ("closed", 4, 4, 4, ["deny", "allow", "deny", "allow"], 0, 1),
     ]
+    expected = [(phase, reads + 1, presented + 1, resolved + 1, ["allow", *sources], status, kind)
+                for phase, reads, presented, resolved, sources, status, kind in expected]
     phases = value["phases"]
     if not isinstance(phases, list) or len(phases) != len(expected):
         raise RuntimeError("Missing exact passphrase phases")

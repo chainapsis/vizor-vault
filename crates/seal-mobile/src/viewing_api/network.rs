@@ -1,7 +1,6 @@
-//! Process-only network activation and bounded base viewing caches.
+//! Process-only network activation and bounded wallet viewing caches.
 
 use super::*;
-use seal_core::native_vault::VaultMaterial;
 use std::{
     cell::Cell,
     sync::{
@@ -49,6 +48,10 @@ pub(crate) fn selected_network() -> NetworkId {
     }
 }
 
+pub(crate) fn activation_epoch() -> u64 {
+    ACTIVATION_EPOCH.load(Ordering::Acquire)
+}
+
 fn index(network: NetworkId) -> usize {
     match network {
         NetworkId::Mainnet => 0,
@@ -65,7 +68,7 @@ fn decode_network(value: u32) -> Result<NetworkId, SealNativeStatus> {
 }
 
 struct CachedBase {
-    namespace: [u8; 32],
+    custody_generation: [u8; 32],
     identity: Arc<VaultProcessViewingIdentity>,
 }
 
@@ -75,26 +78,27 @@ struct PendingSwitch {
     source_epoch: u64,
     source_generation: u64,
     target: NetworkId,
-    namespace: Option<[u8; 32]>,
+    custody_generation: [u8; 32],
     identity: Option<Arc<VaultProcessViewingIdentity>>,
-    empty: bool,
+    hidden_identity: Option<Arc<VaultProcessViewingIdentity>>,
     preparing: bool,
     cancelled: bool,
 }
 
 #[derive(Default)]
 pub(super) struct ViewingNetworkState {
-    active_namespace: Option<[u8; 32]>,
+    active_custody_generation: Option<[u8; 32]>,
     caches: [Option<CachedBase>; 2],
     pending: Option<PendingSwitch>,
 }
 
 pub(super) fn cache_installed(owner: &mut ViewingOwner) {
-    if let (Some(namespace), Some(identity)) =
-        (owner.network.active_namespace, owner.base_ready.as_ref())
-    {
+    if let (Some(custody_generation), Some(identity)) = (
+        owner.network.active_custody_generation,
+        owner.base_ready.as_ref(),
+    ) {
         owner.network.caches[index(selected_network())] = Some(CachedBase {
-            namespace,
+            custody_generation,
             identity: Arc::clone(identity),
         });
     }
@@ -105,8 +109,8 @@ pub(super) fn mutation_pending(owner: &ViewingOwner) -> bool {
 }
 
 pub(super) fn invalidate_active(owner: &mut ViewingOwner) {
-    owner.network.caches[index(selected_network())] = None;
-    owner.network.active_namespace = None;
+    owner.network.caches = [None, None];
+    owner.network.active_custody_generation = None;
     if let Some(pending) = owner.network.pending.as_mut() {
         pending.cancelled = true;
         if !pending.preparing {
@@ -176,13 +180,13 @@ pub unsafe extern "C" fn seal_network_bind_current(
             .expect("validated generation length");
         if owner
             .network
-            .active_namespace
+            .active_custody_generation
             .is_some_and(|old| old != bytes)
             && owner.base_ready.is_some()
         {
             return SealNativeStatus::ViewingStale;
         }
-        owner.network.active_namespace = Some(bytes);
+        owner.network.active_custody_generation = Some(bytes);
         cache_installed(&mut owner);
         SealNativeStatus::Ok
     })
@@ -214,40 +218,26 @@ fn quiescent(owner: &ViewingOwner, session: &SessionOwner) -> Result<(), SealNat
     }
 }
 
-/// Begins target staging without retiring any prior context or response.
-/// `empty` is the native target-namespace observation, not a host QR field.
+/// Stages a derived network of the same verified custody generation.
+/// No empty-wallet or target-storage namespace exists.
 ///
 /// # Safety
-/// Nonempty namespaces require exactly 32 readable generation bytes; empty
-/// namespaces require a null pointer and zero length.
+/// `generation` must remain readable for exactly 32 bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn seal_network_switch_begin(
     target: u32,
     generation: *const u8,
     len: usize,
-    empty: u32,
 ) -> SealNetworkSwitchResult {
     let _entry = entry();
     let result = catch_unwind(|| {
         let target = decode_network(target)?;
-        if target == selected_network() || empty > 1 {
+        if target == selected_network() || generation.is_null() || len != 32 {
             return Err(SealNativeStatus::InvalidInput);
         }
-        let namespace = if empty == 1 {
-            if !generation.is_null() || len != 0 {
-                return Err(SealNativeStatus::InvalidInput);
-            }
-            None
-        } else {
-            if generation.is_null() || len != 32 {
-                return Err(SealNativeStatus::InvalidInput);
-            }
-            Some(
-                unsafe { std::slice::from_raw_parts(generation, len) }
-                    .try_into()
-                    .expect("validated namespace generation length"),
-            )
-        };
+        let generation: [u8; 32] = unsafe { std::slice::from_raw_parts(generation, len) }
+            .try_into()
+            .expect("validated custody generation length");
         let mut owner = owner().lock().map_err(|_| SealNativeStatus::Internal)?;
         let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
         let session = session.lock().map_err(|_| SealNativeStatus::Internal)?;
@@ -255,12 +245,26 @@ pub unsafe extern "C" fn seal_network_switch_begin(
         if mutation_pending(&owner) {
             return Err(SealNativeStatus::Pending);
         }
+        if owner.base_ready.is_none() {
+            return Err(SealNativeStatus::ViewingUnavailable);
+        }
+        if owner.network.active_custody_generation != Some(generation) {
+            return Err(SealNativeStatus::BindingMismatch);
+        }
         let identity = owner.network.caches[index(target)]
             .as_ref()
             .and_then(|cache| {
-                (Some(cache.namespace) == namespace).then(|| Arc::clone(&cache.identity))
+                (cache.custody_generation == generation).then(|| Arc::clone(&cache.identity))
             });
-        let requires_read = empty == 0 && identity.is_none();
+        let hidden_identity = owner.active_hidden.as_ref().and_then(|hidden| {
+            hidden
+                .other_identity
+                .as_ref()
+                .filter(|view| view.paired_account().network() == target)
+                .map(Arc::clone)
+        });
+        let requires_read =
+            identity.is_none() || (owner.active_hidden.is_some() && hidden_identity.is_none());
         let token = random_handle().map_err(|_| SealNativeStatus::Unavailable)?;
         owner.network.pending = Some(PendingSwitch {
             token: Zeroizing::new(token),
@@ -268,9 +272,9 @@ pub unsafe extern "C" fn seal_network_switch_begin(
             source_epoch: ACTIVATION_EPOCH.load(Ordering::Acquire),
             source_generation: owner.generation,
             target,
-            namespace,
+            custody_generation: generation,
             identity,
-            empty: empty == 1,
+            hidden_identity,
             preparing: false,
             cancelled: false,
         });
@@ -282,6 +286,20 @@ pub unsafe extern "C" fn seal_network_switch_begin(
     })
     .unwrap_or(Err(SealNativeStatus::Internal));
     result.unwrap_or_else(SealNetworkSwitchResult::failure)
+}
+
+/// An already-authorized other base view, used during the single passphrase-opening read.
+pub(super) fn other_cached_base(
+    owner: &ViewingOwner,
+) -> Option<(NetworkId, Arc<VaultProcessViewingIdentity>)> {
+    let network = match selected_network() {
+        NetworkId::Mainnet => NetworkId::Testnet,
+        NetworkId::Testnet => NetworkId::Mainnet,
+    };
+    owner.network.caches[index(network)]
+        .as_ref()
+        .filter(|cache| Some(cache.custody_generation) == owner.network.active_custody_generation)
+        .map(|cache| (network, Arc::clone(&cache.identity)))
 }
 
 fn check_pending(
@@ -348,38 +366,65 @@ pub unsafe extern "C" fn seal_network_switch_prepare(
         if payload.is_null() || len != PAYLOAD_BYTES {
             return Err(SealNativeStatus::InvalidInput);
         }
-        let target = {
+        let (target, source_base, authorization) = {
             let mut owner = owner().lock().map_err(|_| SealNativeStatus::Internal)?;
             let pending = check_pending(&owner, token)?;
-            if pending.preparing || pending.empty || pending.identity.is_some() {
+            if pending.preparing
+                || (pending.identity.is_some()
+                    && (owner.active_hidden.is_none() || pending.hidden_identity.is_some()))
+            {
                 return Err(SealNativeStatus::Pending);
             }
-            let pending = owner
+            let target = pending.target;
+            let base = owner
+                .base_ready
+                .as_ref()
+                .map(Arc::clone)
+                .ok_or(SealNativeStatus::ViewingUnavailable)?;
+            let auth = owner
+                .active_hidden
+                .as_ref()
+                .map(|value| Arc::clone(&value.authorization));
+            owner
                 .network
                 .pending
                 .as_mut()
-                .expect("checked exact switch");
-            pending.preparing = true;
-            pending.target
+                .expect("checked exact switch")
+                .preparing = true;
+            (target, base, auth)
         };
         let mut guard = PreparationGuard {
             token,
             completed: false,
         };
-        let identity = {
+        let identities = (|| {
             let bytes = unsafe { std::slice::from_raw_parts(payload, len) };
-            VaultMaterial::from_protected_payload_for_network(bytes, target)
-                .map_err(|error| match error {
-                    VaultError::NetworkMismatch => SealNativeStatus::NetworkMismatch,
-                    _ => SealNativeStatus::InvalidInput,
-                })
-                .and_then(|material| {
+            let source = vault_api::selected_material(bytes)?;
+            let verified_source = source
+                .process_viewing_identity()
+                .map_err(|_| SealNativeStatus::Internal)?;
+            if !verified_source.matches(&source_base) {
+                return Err(SealNativeStatus::BindingMismatch);
+            }
+            drop(source);
+            let material = vault_api::material_for_network(bytes, target)?;
+            let base = Arc::new(
+                material
+                    .process_viewing_identity()
+                    .map_err(|_| SealNativeStatus::Internal)?,
+            );
+            let hidden = authorization
+                .as_ref()
+                .map(|auth| {
                     material
-                        .into_process_viewing_identity()
+                        .process_viewing_identity_with_passphrase(&auth.passphrase)
                         .map(Arc::new)
                         .map_err(|_| SealNativeStatus::Internal)
                 })
-        };
+                .transpose()?;
+            drop(material);
+            Ok((base, hidden))
+        })();
         let mut owner = owner().lock().map_err(|_| SealNativeStatus::Internal)?;
         let pending = owner
             .network
@@ -395,20 +440,10 @@ pub unsafe extern "C" fn seal_network_switch_prepare(
             owner.network.pending = None;
             return Err(status);
         }
-        match identity {
-            Ok(identity) => {
-                owner
-                    .network
-                    .pending
-                    .as_mut()
-                    .expect("checked switch")
-                    .identity = Some(identity)
-            }
-            Err(status) => {
-                owner.network.caches[index(target)] = None;
-                return Err(status);
-            }
-        }
+        let (identity, hidden_identity) = identities?;
+        let pending = owner.network.pending.as_mut().expect("checked switch");
+        pending.identity = Some(identity);
+        pending.hidden_identity = hidden_identity;
         Ok(SealNativeStatus::Ok)
     })
     .unwrap_or(Err(SealNativeStatus::Internal))
@@ -439,29 +474,6 @@ pub extern "C" fn seal_network_switch_cancel(token: SealNativeToken) -> SealNati
     .unwrap_or_else(|status| status)
 }
 
-/// Drops only an inactive namespace's viewing cache after a native storage
-/// fault. A failed target never invalidates the healthy selected namespace.
-#[unsafe(no_mangle)]
-pub extern "C" fn seal_network_forget_cached(target: u32) -> SealNativeStatus {
-    let _entry = entry();
-    catch_unwind(|| {
-        let target = decode_network(target)?;
-        if target == selected_network() {
-            return Err(SealNativeStatus::InvalidInput);
-        }
-        let mut owner = owner().lock().map_err(|_| SealNativeStatus::Internal)?;
-        owner.network.caches[index(target)] = None;
-        if let Some(pending) = owner.network.pending.as_mut()
-            && pending.target == target
-        {
-            pending.cancelled = true;
-        }
-        Ok(SealNativeStatus::Ok)
-    })
-    .unwrap_or(Err(SealNativeStatus::Internal))
-    .unwrap_or_else(|status| status)
-}
-
 /// Publishes only a ready target. Platform render/camera/credential lifetime
 /// barriers must already be satisfied under the same native admission lease.
 #[unsafe(no_mangle)]
@@ -475,7 +487,10 @@ pub extern "C" fn seal_network_switch_commit(token: SealNativeToken) -> SealNati
     catch_unwind(|| {
         let mut owner = owner().lock().map_err(|_| SealNativeStatus::Internal)?;
         let pending = check_pending(&owner, token)?;
-        if pending.preparing || (!pending.empty && pending.identity.is_none()) {
+        if pending.preparing
+            || pending.identity.is_none()
+            || (owner.active_hidden.is_some() && pending.hidden_identity.is_none())
+        {
             return Err(SealNativeStatus::Pending);
         }
         let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
@@ -506,16 +521,62 @@ pub extern "C" fn seal_network_switch_commit(token: SealNativeToken) -> SealNati
             .pending
             .take()
             .ok_or(SealNativeStatus::InvalidLease)?;
-        owner.active_hidden = None;
-        owner.base_ready = pending.identity;
-        owner.network.active_namespace = pending.namespace;
-        if pending.empty {
-            owner.network.caches[index(pending.target)] = None;
+        if let Some(hidden) = owner.active_hidden.as_mut() {
+            let target = pending
+                .hidden_identity
+                .ok_or(SealNativeStatus::ViewingUnavailable)?;
+            let old = std::mem::replace(&mut hidden.identity, target);
+            hidden.other_identity = Some(old);
         }
+        owner.base_ready = pending.identity;
+        owner.network.active_custody_generation = Some(pending.custody_generation);
         ACTIVE_NETWORK.store(pending.target as u8, Ordering::Release);
         ACTIVATION_EPOCH.store(next_epoch, Ordering::Release);
         owner.generation = next_generation;
         cache_installed(&mut owner);
+        Ok(SealNativeStatus::Ok)
+    })
+    .unwrap_or(Err(SealNativeStatus::Internal))
+    .unwrap_or_else(|status| status)
+}
+
+/// Completes native-confirmed whole-wallet removal after platform storage is
+/// absent and every public/private owner has drained. Never call on cancellation
+/// or uncertain cleanup. This operation carries no wire or signing authority.
+#[unsafe(no_mangle)]
+pub extern "C" fn seal_network_wallet_removed() -> SealNativeStatus {
+    if ENTRY_DEPTH.with(|depth| depth.get() != 0) {
+        return SealNativeStatus::Pending;
+    }
+    let _exclusive = NETWORK_GATE
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    catch_unwind(|| {
+        let mut owner = owner().lock().map_err(|_| SealNativeStatus::Internal)?;
+        let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
+        let session = session.lock().map_err(|_| SealNativeStatus::Internal)?;
+        quiescent(&owner, &session)?;
+        if owner.base_ready.is_some()
+            || owner.active_hidden.is_some()
+            || owner.network.pending.is_some()
+            || owner.network.caches.iter().any(Option::is_some)
+            || owner.network.active_custody_generation.is_some()
+            || !matches!(session.state, SessionState::Idle)
+            || owner.accepted_round.is_some()
+            || owner.closing_round.is_some()
+        {
+            return Err(SealNativeStatus::Pending);
+        }
+        let epoch = ACTIVATION_EPOCH
+            .load(Ordering::Acquire)
+            .checked_add(1)
+            .ok_or(SealNativeStatus::ResourceLimit)?;
+        owner.generation = owner
+            .generation
+            .checked_add(1)
+            .ok_or(SealNativeStatus::ResourceLimit)?;
+        ACTIVE_NETWORK.store(NetworkId::Mainnet as u8, Ordering::Release);
+        ACTIVATION_EPOCH.store(epoch, Ordering::Release);
         Ok(SealNativeStatus::Ok)
     })
     .unwrap_or(Err(SealNativeStatus::Internal))
@@ -561,9 +622,7 @@ mod tests {
 
     fn begin(target: NetworkId, generation: &[u8; 32]) -> SealNetworkSwitchResult {
         // SAFETY: The test generation remains readable for the exact call.
-        unsafe {
-            seal_network_switch_begin(target as u32, generation.as_ptr(), generation.len(), 0)
-        }
+        unsafe { seal_network_switch_begin(target as u32, generation.as_ptr(), generation.len()) }
     }
 
     fn prepare(token: SealNativeToken, payload: &[u8]) -> SealNativeStatus {
@@ -572,26 +631,15 @@ mod tests {
     }
 
     #[test]
-    fn network_empty_target_needs_no_read_and_advances_only_on_commit() {
+    fn network_empty_wallet_cannot_activate_or_prewarm_testnet() {
         let _guard = crate::global_c_abi_test_guard();
         let before = seal_network_state();
-        // SAFETY: Empty namespaces take no generation buffer.
-        let begin = unsafe { seal_network_switch_begin(2, ptr::null(), 0, 1) };
-        assert_eq!(begin.status, SealNativeStatus::Ok);
-        assert_eq!(begin.requires_read, 0);
+        assert_eq!(
+            begin(NetworkId::Testnet, &[1; 32]).status,
+            SealNativeStatus::ViewingUnavailable
+        );
         assert_eq!(seal_network_state().network, before.network);
         assert_eq!(seal_network_state().epoch, before.epoch);
-        assert_eq!(
-            seal_network_switch_commit(begin.token),
-            SealNativeStatus::Ok
-        );
-        assert_eq!(seal_network_state().network, 2);
-        assert!(seal_network_state().epoch > before.epoch);
-        assert_eq!(seal_viewing_status(), SealNativeStatus::ViewingUnavailable);
-        assert_eq!(
-            seal_network_switch_commit(begin.token),
-            SealNativeStatus::InvalidLease
-        );
     }
 
     #[test]
@@ -599,7 +647,7 @@ mod tests {
         let _guard = crate::global_c_abi_test_guard();
         let _mainnet = install_mainnet();
         let old = snapshot().unwrap();
-        let begin = begin(NetworkId::Testnet, &[2; 32]);
+        let begin = begin(NetworkId::Testnet, &[1; 32]);
         assert_eq!(begin.status, SealNativeStatus::Ok);
         assert_eq!(begin.requires_read, 1);
         assert_eq!(
@@ -608,7 +656,7 @@ mod tests {
         );
         assert_eq!(seal_network_state().network, 1);
         assert_eq!(snapshot().err(), Some(SealNativeStatus::Pending));
-        let testnet = payload(NetworkId::Testnet);
+        let testnet = payload(NetworkId::Mainnet);
         assert_eq!(
             prepare(begin.token, testnet.as_slice()),
             SealNativeStatus::Ok
@@ -627,12 +675,12 @@ mod tests {
     }
 
     #[test]
-    fn network_return_uses_only_the_matching_base_namespace_cache() {
+    fn network_return_uses_the_same_wallet_cache_without_another_read() {
         let _guard = crate::global_c_abi_test_guard();
         let _mainnet = install_mainnet();
         let original = snapshot().unwrap();
-        let testnet = payload(NetworkId::Testnet);
-        let first = begin(NetworkId::Testnet, &[2; 32]);
+        let testnet = payload(NetworkId::Mainnet);
+        let first = begin(NetworkId::Testnet, &[1; 32]);
         assert_eq!(
             prepare(first.token, testnet.as_slice()),
             SealNativeStatus::Ok
@@ -649,18 +697,14 @@ mod tests {
             &snapshot().unwrap().identity,
             &original.identity
         ));
-        let cached = begin(NetworkId::Testnet, &[2; 32]);
+        let cached = begin(NetworkId::Testnet, &[1; 32]);
         assert_eq!(cached.requires_read, 0);
         assert_eq!(
             seal_network_switch_cancel(cached.token),
             SealNativeStatus::Ok
         );
         let replaced = begin(NetworkId::Testnet, &[3; 32]);
-        assert_eq!(replaced.requires_read, 1);
-        assert_eq!(
-            seal_network_switch_cancel(replaced.token),
-            SealNativeStatus::Ok
-        );
+        assert_eq!(replaced.status, SealNativeStatus::BindingMismatch);
     }
 
     #[test]
@@ -669,8 +713,8 @@ mod tests {
         let _mainnet = install_mainnet();
         let original = snapshot().unwrap();
         let epoch = seal_network_state().epoch;
-        let target = begin(NetworkId::Testnet, &[2; 32]);
-        let bytes = payload(NetworkId::Testnet);
+        let target = begin(NetworkId::Testnet, &[1; 32]);
+        let bytes = payload(NetworkId::Mainnet);
         assert_eq!(
             prepare(target.token, bytes.as_slice()),
             SealNativeStatus::Ok
@@ -694,14 +738,15 @@ mod tests {
     fn network_target_failure_never_invalidates_the_selected_context() {
         let _guard = crate::global_c_abi_test_guard();
         let mainnet = install_mainnet();
+        let mut corrupt = Zeroizing::new(*mainnet);
+        corrupt[48] ^= 1;
         let original = snapshot().unwrap();
         let epoch = seal_network_state().epoch;
-        let target = begin(NetworkId::Testnet, &[2; 32]);
+        let target = begin(NetworkId::Testnet, &[1; 32]);
         assert_eq!(
-            prepare(target.token, mainnet.as_slice()),
-            SealNativeStatus::NetworkMismatch
+            prepare(target.token, corrupt.as_slice()),
+            SealNativeStatus::InvalidInput
         );
-        assert_eq!(seal_network_forget_cached(2), SealNativeStatus::Ok);
         assert_eq!(
             seal_network_switch_cancel(target.token),
             SealNativeStatus::Ok
@@ -711,10 +756,6 @@ mod tests {
             &snapshot().unwrap().identity,
             &original.identity
         ));
-        assert_eq!(
-            seal_network_forget_cached(1),
-            SealNativeStatus::InvalidInput
-        );
     }
 
     #[test]
@@ -722,7 +763,7 @@ mod tests {
         let _guard = crate::global_c_abi_test_guard();
         let _mainnet = install_mainnet();
         let epoch = seal_network_state().epoch;
-        let target = begin(NetworkId::Testnet, &[2; 32]);
+        let target = begin(NetworkId::Testnet, &[1; 32]);
         owner()
             .lock()
             .unwrap()
@@ -744,7 +785,7 @@ mod tests {
     }
 
     #[test]
-    fn network_cancel_preserves_hidden_context_but_success_caches_only_base() {
+    fn network_cancel_and_success_keep_the_same_hidden_wallet_across_networks() {
         let _guard = crate::global_c_abi_test_guard();
         let bytes = install_mainnet();
         let base = snapshot().unwrap().identity;
@@ -774,31 +815,61 @@ mod tests {
             SealNativeStatus::Ok
         );
         assert_eq!(seal_passphrase_context_status().kind, 2);
-        let cancelled = unsafe { seal_network_switch_begin(2, ptr::null(), 0, 1) };
+        let cancelled = begin(NetworkId::Testnet, &[1; 32]);
         assert_eq!(cancelled.status, SealNativeStatus::Ok);
         assert_eq!(
             seal_network_switch_cancel(cancelled.token),
             SealNativeStatus::Ok
         );
         assert_eq!(seal_passphrase_context_status().kind, 2);
-        let accepted = unsafe { seal_network_switch_begin(2, ptr::null(), 0, 1) };
+        let accepted = begin(NetworkId::Testnet, &[1; 32]);
+        assert_eq!(accepted.requires_read, 1);
+        assert_eq!(
+            prepare(accepted.token, bytes.as_slice()),
+            SealNativeStatus::Ok
+        );
         assert_eq!(
             seal_network_switch_commit(accepted.token),
             SealNativeStatus::Ok
         );
-        assert_eq!(seal_passphrase_context_status().kind, 0);
+        assert_eq!(seal_passphrase_context_status().kind, 2);
         let back = begin(NetworkId::Mainnet, &[1; 32]);
         assert_eq!(back.requires_read, 0);
         assert_eq!(seal_network_switch_commit(back.token), SealNativeStatus::Ok);
+        assert_eq!(seal_passphrase_context_status().kind, 2);
+        assert!(!Arc::ptr_eq(&snapshot().unwrap().identity, &base));
+        let again = begin(NetworkId::Testnet, &[1; 32]);
+        assert_eq!(again.requires_read, 0);
+        assert_eq!(
+            seal_network_switch_commit(again.token),
+            SealNativeStatus::Ok
+        );
+        let close = seal_passphrase_context_close_begin();
+        assert_eq!(close.status, SealNativeStatus::Ok);
+        assert_eq!(
+            seal_passphrase_context_close_commit(close.close),
+            SealNativeStatus::Ok
+        );
         assert_eq!(seal_passphrase_context_status().kind, 1);
+        let base_back = begin(NetworkId::Mainnet, &[1; 32]);
+        assert_eq!(base_back.requires_read, 0);
+        assert_eq!(
+            seal_network_switch_commit(base_back.token),
+            SealNativeStatus::Ok
+        );
         assert!(Arc::ptr_eq(&snapshot().unwrap().identity, &base));
     }
 
     #[test]
     fn network_activation_waits_for_the_complete_abi_read_lease() {
         let _guard = crate::global_c_abi_test_guard();
-        let pending = unsafe { seal_network_switch_begin(2, ptr::null(), 0, 1) };
+        let bytes = install_mainnet();
+        let pending = begin(NetworkId::Testnet, &[1; 32]);
         assert_eq!(pending.status, SealNativeStatus::Ok);
+        assert_eq!(
+            prepare(pending.token, bytes.as_slice()),
+            SealNativeStatus::Ok
+        );
         let lease = entry();
         assert_eq!(
             seal_network_switch_commit(pending.token),
@@ -827,17 +898,148 @@ mod tests {
     }
 
     #[test]
+    fn confirmed_removal_resets_only_a_drained_empty_wallet_and_next_setup_does_not_prewarm_testnet()
+     {
+        let _guard = crate::global_c_abi_test_guard();
+        let bytes = install_mainnet();
+        let target = begin(NetworkId::Testnet, &[1; 32]);
+        assert_eq!(target.requires_read, 1);
+        assert_eq!(
+            prepare(target.token, bytes.as_slice()),
+            SealNativeStatus::Ok
+        );
+        assert_eq!(
+            seal_network_switch_commit(target.token),
+            SealNativeStatus::Ok
+        );
+        let epoch = seal_network_state().epoch;
+        assert_eq!(seal_network_wallet_removed(), SealNativeStatus::Pending);
+        assert_eq!(seal_network_state().network, 2);
+        assert_eq!(seal_network_state().epoch, epoch);
+        let cancelled = begin(NetworkId::Mainnet, &[1; 32]);
+        assert_eq!(
+            seal_network_switch_cancel(cancelled.token),
+            SealNativeStatus::Ok
+        );
+        assert_eq!(seal_network_state().network, 2);
+        assert_eq!(seal_viewing_invalidate(), SealNativeStatus::Ok);
+        assert!(
+            owner()
+                .lock()
+                .unwrap()
+                .network
+                .caches
+                .iter()
+                .all(Option::is_none)
+        );
+        assert_eq!(seal_network_wallet_removed(), SealNativeStatus::Ok);
+        assert_eq!(seal_network_state().network, 1);
+        assert!(seal_network_state().epoch > epoch);
+        assert_eq!(seal_viewing_status(), SealNativeStatus::ViewingUnavailable);
+        assert_eq!(
+            seal_network_switch_commit(target.token),
+            SealNativeStatus::InvalidLease
+        );
+        crate::install_viewing_for_test(bytes.as_slice());
+        let first = begin(NetworkId::Testnet, &[1; 32]);
+        assert_eq!(first.requires_read, 1);
+        assert_eq!(prepare(first.token, bytes.as_slice()), SealNativeStatus::Ok);
+        assert_eq!(
+            seal_network_switch_commit(first.token),
+            SealNativeStatus::Ok
+        );
+        let back = begin(NetworkId::Mainnet, &[1; 32]);
+        assert_eq!(back.requires_read, 0);
+        assert_eq!(seal_network_switch_commit(back.token), SealNativeStatus::Ok);
+        let cached = begin(NetworkId::Testnet, &[1; 32]);
+        assert_eq!(cached.requires_read, 0);
+        assert_eq!(
+            seal_network_switch_cancel(cached.token),
+            SealNativeStatus::Ok
+        );
+    }
+
+    #[test]
+    fn hidden_open_derives_both_authorized_views_and_close_drops_both() {
+        let _guard = crate::global_c_abi_test_guard();
+        let bytes = install_mainnet();
+        let target = begin(NetworkId::Testnet, &[1; 32]);
+        assert_eq!(
+            prepare(target.token, bytes.as_slice()),
+            SealNativeStatus::Ok
+        );
+        assert_eq!(
+            seal_network_switch_commit(target.token),
+            SealNativeStatus::Ok
+        );
+        let back = begin(NetworkId::Mainnet, &[1; 32]);
+        assert_eq!(seal_network_switch_commit(back.token), SealNativeStatus::Ok);
+        let hidden = seal_passphrase_context_begin();
+        assert_eq!(hidden.status, SealNativeStatus::Ok);
+        let passphrase = b"public hidden fixture";
+        assert_eq!(
+            unsafe {
+                seal_passphrase_context_submit(
+                    hidden.context,
+                    passphrase.as_ptr(),
+                    passphrase.len(),
+                    passphrase.as_ptr(),
+                    passphrase.len(),
+                )
+            },
+            SealNativeStatus::Ok
+        );
+        assert_eq!(
+            unsafe {
+                seal_vault_passphrase_context_prepare(hidden.context, bytes.as_ptr(), bytes.len())
+            },
+            SealNativeStatus::Ok
+        );
+        assert_eq!(
+            seal_passphrase_context_commit(hidden.context),
+            SealNativeStatus::Ok
+        );
+        let (authorization, other) = {
+            let guard = owner().lock().unwrap();
+            let hidden = guard.active_hidden.as_ref().unwrap();
+            (
+                Arc::downgrade(&hidden.authorization),
+                Arc::downgrade(hidden.other_identity.as_ref().unwrap()),
+            )
+        };
+        let target = begin(NetworkId::Testnet, &[1; 32]);
+        assert_eq!(target.requires_read, 0);
+        assert_eq!(
+            seal_network_switch_commit(target.token),
+            SealNativeStatus::Ok
+        );
+        assert_eq!(seal_passphrase_context_status().kind, 2);
+        let close = seal_passphrase_context_close_begin();
+        assert_eq!(close.status, SealNativeStatus::Ok);
+        assert_eq!(
+            seal_passphrase_context_close_commit(close.close),
+            SealNativeStatus::Ok
+        );
+        assert!(authorization.upgrade().is_none());
+        assert!(other.upgrade().is_none());
+        assert_eq!(seal_passphrase_context_status().kind, 1);
+        let back = begin(NetworkId::Mainnet, &[1; 32]);
+        assert_eq!(back.requires_read, 0);
+        assert_eq!(seal_network_switch_commit(back.token), SealNativeStatus::Ok);
+    }
+
+    #[test]
     fn network_bad_targets_and_generation_shapes_never_reserve_a_switch() {
         let _guard = crate::global_c_abi_test_guard();
         for target in [0, 1, 3, u32::MAX] {
-            // SAFETY: This empty namespace supplies no buffer.
-            let result = unsafe { seal_network_switch_begin(target, ptr::null(), 0, 1) };
+            // SAFETY: This empty custody_generation supplies no buffer.
+            let result = unsafe { seal_network_switch_begin(target, ptr::null(), 0) };
             assert_eq!(result.status, SealNativeStatus::InvalidInput);
             assert_eq!(result.token.bytes, [0; HANDLE_BYTES]);
         }
-        // SAFETY: A missing nonempty namespace is deliberately rejected.
+        // SAFETY: A missing nonempty custody_generation is deliberately rejected.
         assert_eq!(
-            unsafe { seal_network_switch_begin(2, ptr::null(), 0, 0) }.status,
+            unsafe { seal_network_switch_begin(2, ptr::null(), 0) }.status,
             SealNativeStatus::InvalidInput
         );
         assert!(!mutation_pending(&owner().lock().unwrap()));

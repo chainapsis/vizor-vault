@@ -12,7 +12,7 @@ use seal_protocol::{
 use sha2::{Digest as _, Sha256};
 use zcash_address::unified::{Encoding, Fvk, Ufvk};
 use zcash_protocol::consensus::Parameters as _;
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
     FullViewingKey, NetworkId,
@@ -49,8 +49,8 @@ pub enum VaultError {
     InvalidPayload,
     DerivationFailed,
     SigningFailed,
-    /// A structurally valid record whose own encoded network and commitment
-    /// differ from the network required by the caller. It is not corrupt.
+    /// A protected record declares a domain outside the required custody domain.
+    /// It is never retagged or adopted into another network.
     NetworkMismatch,
 }
 
@@ -87,8 +87,48 @@ pub struct VaultMaterial {
     network: NetworkId,
 }
 
+/// Authenticated custody in the single canonical record domain. The record's
+/// Mainnet commitment validates storage; transaction network selection is a
+/// separate explicit derivation step and never changes protected bytes.
+pub struct VerifiedVaultCustody {
+    entropy: Zeroizing<[u8; 32]>,
+}
+
+impl VerifiedVaultCustody {
+    pub fn from_protected_payload(payload: &[u8]) -> Result<Self, VaultError> {
+        if payload.len() != PAYLOAD_BYTES
+            || &payload[..8] != MAGIC
+            || payload[8..10] != VERSION.to_be_bytes()
+            || payload[11..15] != [0; 4]
+            || payload[15] != CONFIRMED
+        {
+            return Err(VaultError::InvalidPayload);
+        }
+        // Reject other domains before the decoder can derive any key from its
+        // encoded network field. Only the fixed Mainnet record reaches it.
+        if payload[10] != NetworkId::Mainnet as u8 {
+            return Err(VaultError::InvalidPayload);
+        }
+        let material =
+            VaultMaterial::from_protected_payload_for_network(payload, NetworkId::Mainnet)?;
+        Ok(Self {
+            entropy: material.entropy,
+        })
+    }
+
+    /// Consumes verified entropy into short-lived network derivation material.
+    /// The caller selects a native policy network, never an untrusted request.
+    pub fn derive_network_material(self, network: NetworkId) -> VaultMaterial {
+        VaultMaterial {
+            entropy: self.entropy,
+            network,
+        }
+    }
+}
+
 /// Process-lived public identity derived coherently from one authenticated
-/// vault record. It contains viewing data only and has no serialization API.
+/// vault record. It contains viewing data only, has no serialization traits,
+/// and reconstructs public account data only for an explicit native disclosure.
 pub struct VaultProcessViewingIdentity {
     legacy_account: crate::AccountContext,
     paired_account: crate::AccountContext,
@@ -126,6 +166,57 @@ impl VaultProcessViewingIdentity {
 
     pub fn transparent_operation(&self) -> &TransparentOperationContext {
         &self.transparent_operation
+    }
+
+    /// Reconstructs an explicitly requested disclosure from viewing data only.
+    /// No seed or passphrase is retained or re-derived for account connection.
+    fn viewing_export(&self, paired: bool) -> Result<AccountExport, VaultError> {
+        let binding = &self.binding;
+        let mut receivers = vec![Fvk::Orchard(binding.orchard_fvk)];
+        if paired {
+            receivers.push(Fvk::P2pkh(binding.transparent_account_pubkey));
+        }
+        let canonical = Ufvk::try_from_items(receivers)
+            .map_err(|_| VaultError::DerivationFailed)?
+            .encode(&crate::network_params(binding.network).network_type());
+        let capabilities = AccountCapabilities::new(if paired {
+            binding.base_account_capabilities
+        } else {
+            AccountCapabilities::LEGACY_ORDINARY_MASK
+        })
+        .map_err(|_| VaultError::DerivationFailed)?;
+        let mut export = AccountExport::new(
+            binding.network,
+            binding.account_index,
+            SeedFingerprint::new(binding.seed_fingerprint),
+            canonical,
+            capabilities,
+        )
+        .map_err(|_| VaultError::DerivationFailed)?;
+        let (bound, context) = if paired {
+            (binding.paired_account_commitment, &self.paired_account)
+        } else {
+            (binding.legacy_account_commitment, &self.legacy_account)
+        };
+        if export.account_commitment != bound
+            || bound != context.account_commitment()
+            || export.network != context.network()
+        {
+            export.canonical_ufvk.zeroize();
+            return Err(VaultError::DerivationFailed);
+        }
+        Ok(export)
+    }
+
+    pub fn account_export(&self) -> Result<AccountExport, VaultError> {
+        self.viewing_export(false)
+    }
+
+    /// The canonical Orchard + transparent kind-9 envelope. Disclosure policy
+    /// and lifetime belong to the caller's selected native viewing lease.
+    pub fn account_pairing_envelope(&self) -> Result<AccountPairingEnvelopeV1, VaultError> {
+        AccountPairingEnvelopeV1::new(self.viewing_export(true)?)
+            .map_err(|_| VaultError::DerivationFailed)
     }
 
     /// Compares every public identity component needed by supported profiles.
@@ -662,7 +753,8 @@ impl VaultMaterial {
         Ok(material)
     }
 
-    /// The only constructor for normal custody use. The record is first
+    /// Low-level network-bound material decoder for core/fixture consumers. Native
+    /// product custody uses `VerifiedVaultCustody` instead. The record is first
     /// validated under its own encoded network and commitment, so a corrupt
     /// record is `InvalidPayload`; a valid record for another network is
     /// `NetworkMismatch` and is never re-derived for `network`.
@@ -1084,6 +1176,59 @@ mod tests {
     }
 
     #[test]
+    fn viewing_only_exports_match_seed_exports_after_custody_is_dropped() {
+        for network in [NetworkId::Mainnet, NetworkId::Testnet] {
+            for text in [None, Some(""), Some("hidden"), Some("é")] {
+                let vault = confirmed_for_network(&synthetic_words(), network);
+                let passphrase = text.map(native_passphrase);
+                let (ordinary, paired, tex, view) = match passphrase.as_ref() {
+                    Some(secret) => (
+                        vault.account_export_with_passphrase(secret).unwrap(),
+                        vault.paired_account_export_with_passphrase(secret).unwrap(),
+                        vault.tex_account_extension_with_passphrase(secret).unwrap(),
+                        vault
+                            .into_process_viewing_identity_with_passphrase(secret)
+                            .unwrap(),
+                    ),
+                    None => (
+                        vault.account_export().unwrap(),
+                        vault.paired_account_export().unwrap(),
+                        vault.tex_account_extension().unwrap(),
+                        vault.into_process_viewing_identity().unwrap(),
+                    ),
+                };
+                drop(passphrase);
+                assert_eq!(view.account_export().unwrap(), ordinary);
+                let envelope = view.account_pairing_envelope().unwrap();
+                assert_eq!(envelope.base_account, paired);
+                assert_eq!(view.tex_extension(), &tex);
+                let expected = seal_protocol::Message::AccountPairingEnvelopeV1(Box::new(
+                    AccountPairingEnvelopeV1::new(paired).unwrap(),
+                ))
+                .encode()
+                .unwrap();
+                assert_eq!(
+                    seal_protocol::Message::AccountPairingEnvelopeV1(Box::new(envelope))
+                        .encode()
+                        .unwrap(),
+                    expected
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn viewing_export_rechecks_the_bound_commitment_before_disclosure() {
+        let mut view = confirmed(&synthetic_words())
+            .into_process_viewing_identity()
+            .unwrap();
+        view.binding.paired_account_commitment = view.binding.legacy_account_commitment;
+        assert!(view.account_pairing_envelope().is_err());
+        view.binding.legacy_account_commitment = view.paired_account.account_commitment();
+        assert!(view.account_export().is_err());
+    }
+
+    #[test]
     fn process_viewing_identity_binds_every_view_beyond_account_commitment() {
         for network in [NetworkId::Mainnet, NetworkId::Testnet] {
             let first = confirmed_for_network(&synthetic_words(), network)
@@ -1357,6 +1502,58 @@ mod tests {
                 draft.confirm(answers.as_slice()),
                 Err(VaultError::InvalidConfirmation)
             ));
+        }
+    }
+
+    #[test]
+    fn one_verified_custody_record_derives_both_networks_without_changing_mainnet() {
+        let words = synthetic_words();
+        let mainnet = confirmed_for_network(&words, NetworkId::Mainnet);
+        let original = mainnet.protected_payload().unwrap();
+        for network in [NetworkId::Mainnet, NetworkId::Testnet] {
+            let expected = confirmed_for_network(&words, network)
+                .paired_account_export()
+                .unwrap();
+            let custody =
+                VerifiedVaultCustody::from_protected_payload(original.as_slice()).unwrap();
+            let derived = custody.derive_network_material(network);
+            assert_eq!(derived.paired_account_export().unwrap(), expected);
+            assert_eq!(
+                mainnet.protected_payload().unwrap().as_slice(),
+                original.as_slice()
+            );
+        }
+        assert_ne!(
+            mainnet.paired_account_export().unwrap().canonical_ufvk,
+            VerifiedVaultCustody::from_protected_payload(original.as_slice())
+                .unwrap()
+                .derive_network_material(NetworkId::Testnet)
+                .paired_account_export()
+                .unwrap()
+                .canonical_ufvk,
+        );
+    }
+
+    #[test]
+    fn custody_record_validation_has_one_fixed_domain_before_network_derivation() {
+        let words = synthetic_words();
+        let foreign = confirmed_for_network(&words, NetworkId::Testnet)
+            .protected_payload()
+            .unwrap();
+        assert!(matches!(
+            VerifiedVaultCustody::from_protected_payload(foreign.as_slice()),
+            Err(VaultError::InvalidPayload)
+        ));
+        let original = confirmed_for_network(&words, NetworkId::Mainnet)
+            .protected_payload()
+            .unwrap();
+        for index in 0..PAYLOAD_BYTES {
+            let mut corrupt = Zeroizing::new(*original);
+            corrupt[index] ^= 1;
+            assert!(
+                VerifiedVaultCustody::from_protected_payload(corrupt.as_slice()).is_err(),
+                "byte {index}"
+            );
         }
     }
 

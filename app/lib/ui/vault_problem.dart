@@ -5,7 +5,6 @@ import '../data/vault_service.dart';
 enum VaultProblemKind {
   authenticationRequired,
   networkMismatch,
-  storedNetworkMismatch,
   unavailable,
   missing,
   corrupt,
@@ -58,7 +57,6 @@ class VaultProblem {
 
   String get title => switch (kind) {
     VaultProblemKind.networkMismatch => 'Signing network mismatch',
-    VaultProblemKind.storedNetworkMismatch => 'Vault network differs',
     VaultProblemKind.authenticationRequired => 'Vault locked',
     VaultProblemKind.unavailable => 'Storage could not be checked',
     VaultProblemKind.missing => 'Protected storage is missing',
@@ -71,7 +69,6 @@ class VaultProblem {
 
   String get description => switch (kind) {
     VaultProblemKind.networkMismatch => 'The selected network could not be verified. Close and reopen the app, then choose your network in Settings.',
-    VaultProblemKind.storedNetworkMismatch => 'This protected vault belongs to another network. Signing stays blocked, but you can authenticate to view the original recovery words or remove the wallet.',
     VaultProblemKind.authenticationRequired =>
       'Use your phone’s screen lock to open your vault.',
     VaultProblemKind.unavailable

@@ -988,7 +988,7 @@ class E2EMainActivity : MainActivity() {
     internal override fun inspectNativeInventory(): AndroidVaultInventory {
         inventoryReads.incrementAndGet()
         val path = testRoot.resolve("vault/vault.bin")
-        return inspectVaultInventory(testKeys, FileVaultExpectations(path.parent, VaultNetwork.selected()), { Files.exists(path, java.nio.file.LinkOption.NOFOLLOW_LINKS) }, { inspectAndroidVaultHeader(path) }).also { lastInventoryState = it.state }
+        return inspectVaultInventory(testKeys, FileVaultExpectations(path.parent), { Files.exists(path, java.nio.file.LinkOption.NOFOLLOW_LINKS) }, { inspectAndroidVaultHeader(path) }).also { lastInventoryState = it.state }
     }
 
     internal override fun inspectCapabilities(): Map<String, Any> = mapOf(
@@ -1009,18 +1009,6 @@ class E2EMainActivity : MainActivity() {
             override fun completeRestore(token: ByteArray) = NativeBridge.vaultCompleteRestore(token)
             override fun validate(payload: ByteArray) = NativeBridge.vaultValidate(payload)
             override fun networkStatus(payload: ByteArray) = NativeBridge.vaultNetworkStatus(payload)
-            override fun exportFinish(token: ByteArray, payload: ByteBuffer): ByteArray = try {
-                NativeBridge.vaultExportFinish(token, payload).also { packet ->
-                    pairingBoundaryDiagnostic.exportPacket(packet)
-                    if (packet.size > 4 && ByteBuffer.wrap(packet).int == 0) {
-                        pairingContextExport?.fill(0)
-                        pairingContextExport = packet.copyOfRange(4, packet.size)
-                    }
-                }
-            } catch (error: Throwable) {
-                pairingBoundaryDiagnostic.exportFailure(error)
-                throw error
-            }
             override fun beginReviewScan() = NativeBridge.vaultBeginReviewScan()
             override fun beginMultipleRecipientReviewScan() =
                 NativeBridge.vaultBeginMultipleRecipientReviewScan()
@@ -1173,6 +1161,18 @@ class E2EMainActivity : MainActivity() {
                 pairingBoundaryDiagnostic.renderFailure(error)
                 throw error
             }
+            override fun finishAccountExport(token: ByteArray): ByteArray = try {
+                NativeBridge.vaultExportFinish(token).also { packet ->
+                    pairingBoundaryDiagnostic.exportPacket(packet)
+                    if (packet.size > 4 && ByteBuffer.wrap(packet).int == 0) {
+                        pairingContextExport?.fill(0)
+                        pairingContextExport = packet.copyOfRange(4, packet.size)
+                    }
+                }
+            } catch (error: Throwable) {
+                pairingBoundaryDiagnostic.exportFailure(error)
+                throw error
+            }
             override fun beginAccountExport(kind: Int, intent: ByteArray) =
                 consumeNativeBeginPacket(NativeBridge.vaultExportBegin(kind, intent))
             override fun cancelAccountExport(token: ByteArray) = NativeBridge.vaultExportCancel(token)
@@ -1217,7 +1217,7 @@ class E2EMainActivity : MainActivity() {
                     }
                 }
             }
-            AndroidVaultStore(testKeys, blobs, native, FileVaultExpectations(testRoot.resolve("vault"), VaultNetwork.selected()), storageOwner, VaultNetwork.selected())
+            AndroidVaultStore(testKeys, blobs, native, FileVaultExpectations(testRoot.resolve("vault")), storageOwner)
         }, admission, testAuth, E2EVaultScheduler(this), sessions, exactOwner, onAdmission,
             nativeAccess = native,
             credentialHandoff = handoff)

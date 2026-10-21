@@ -65,26 +65,29 @@ internal interface VaultKeys {
     fun deleteCreated(key: VaultWrappingKey)
 }
 
-/// Only current network-bound aliases participate in custody operations.
+/// Only the fixed canonical Mainnet alias participates in custody operations.
 internal object VaultKeyAliases {
-    fun bound(network: VaultNetwork) = "vizor_offline_vault_${network.label}_v2"
-    fun known(network: VaultNetwork): List<String> = listOf(bound(network))
-    fun forForm(form: AndroidVaultStorageForm): String = bound(form.network)
+    const val bound = "vizor_offline_vault_mainnet_v2"
+    fun known(): List<String> = listOf(bound)
+    fun forForm(form: AndroidVaultStorageForm): String {
+        form.requireBoundTo(VaultNetwork.MAINNET)
+        return bound
+    }
 }
 
-private class SystemVaultKeys(private val network: VaultNetwork) : VaultKeys, VaultRemovalKeys {
+private class SystemVaultKeys : VaultKeys, VaultRemovalKeys {
     private val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-    private val ALIAS = VaultKeyAliases.bound(network)
+    private val ALIAS = VaultKeyAliases.bound
 
-    override fun contains(): Boolean = VaultKeyAliases.known(network).any(store::containsAlias)
+    override fun contains(): Boolean = VaultKeyAliases.known().any(store::containsAlias)
     override fun containsExactly(form: AndroidVaultStorageForm): Boolean =
-        VaultKeyAliases.known(network).filter(store::containsAlias) == listOf(VaultKeyAliases.forForm(form))
+        VaultKeyAliases.known().filter(store::containsAlias) == listOf(VaultKeyAliases.forForm(form))
 
     // Explicit removal retires only current app-owned network aliases.
-    override fun deleteFixed() { val fresh = freshStore(); VaultKeyAliases.known(network).forEach(fresh::deleteEntry) }
+    override fun deleteFixed() { val fresh = freshStore(); VaultKeyAliases.known().forEach(fresh::deleteEntry) }
     override fun requireAbsent() {
         val fresh = freshStore()
-        if (VaultKeyAliases.known(network).any(fresh::containsAlias)) throw VaultFailure(VaultFailureCode.STORAGE)
+        if (VaultKeyAliases.known().any(fresh::containsAlias)) throw VaultFailure(VaultFailureCode.STORAGE)
     }
     private fun freshStore() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
@@ -110,7 +113,7 @@ private class SystemVaultKeys(private val network: VaultNetwork) : VaultKeys, Va
         }
     }
 
-    override fun load(): VaultWrappingKey = load(AndroidVaultStorageForm.bound(AndroidVaultProfile.TEE, network))
+    override fun load(): VaultWrappingKey = load(AndroidVaultStorageForm.bound(AndroidVaultProfile.TEE, VaultNetwork.MAINNET))
 
     override fun load(form: AndroidVaultStorageForm): VaultWrappingKey {
         val alias = VaultKeyAliases.forForm(form)
@@ -486,7 +489,6 @@ internal interface VaultNativeAccess {
     fun completeRestore(token: ByteArray): ByteArray
     fun validate(payload: ByteArray): Int
     fun networkStatus(payload: ByteArray): Int
-    fun exportFinish(token: ByteArray, payload: ByteBuffer): ByteArray
     fun beginReviewScan(): ByteArray
     fun beginMultipleRecipientReviewScan(): ByteArray
     fun beginIndependentBatchReviewScan(): ByteArray
@@ -521,8 +523,6 @@ internal object DirectVaultNativeAccess : VaultNativeAccess {
     override fun completeRestore(token: ByteArray) = NativeBridge.vaultCompleteRestore(token)
     override fun validate(payload: ByteArray) = NativeBridge.vaultValidate(payload)
     override fun networkStatus(payload: ByteArray) = NativeBridge.vaultNetworkStatus(payload)
-    override fun exportFinish(token: ByteArray, payload: ByteBuffer) =
-        NativeBridge.vaultExportFinish(token, payload)
     override fun beginReviewScan() = NativeBridge.vaultBeginReviewScan()
     override fun beginMultipleRecipientReviewScan() = NativeBridge.vaultBeginMultipleRecipientReviewScan()
     override fun beginIndependentBatchReviewScan() = NativeBridge.vaultBeginIndependentBatchReviewScan()
@@ -625,12 +625,13 @@ internal class AndroidVaultStore(
     private val native: VaultNativeAccess,
     private val expectations: VaultExpectations,
     private val storageOwner: AndroidVaultStorageGate.Owner,
-    private val network: VaultNetwork,
     private val pendingCreations: VaultPendingCreations = MemoryVaultPendingCreations(),
     private val decrypt: (Cipher, ByteArray) -> ByteArray = { cipher, ciphertext ->
         cipher.doFinal(ciphertext)
     },
 ) {
+    private val network = VaultNetwork.MAINNET
+
     private fun requireProfile(profile: AndroidVaultProfile, key: VaultWrappingKey) {
         if (!AndroidVaultPolicy.accepts(profile, key.observation)) {
             throw VaultFailure(VaultFailureCode.UNAVAILABLE)
@@ -767,7 +768,6 @@ internal class AndroidVaultStore(
     }
 
     internal enum class ReadPurpose {
-        ACCOUNT_EXPORT,
         SHARED_SPEND_SIGN,
         SIGNING_ROUND_SIGN,
         LINKED_TEX_SIGN,
@@ -779,10 +779,6 @@ internal class AndroidVaultStore(
         PASSPHRASE_OPEN,
     }
 
-    fun prepareAccountExport(token: ByteArray): Read {
-        if (token.size != 32 || token.all { it == 0.toByte() }) throw VaultFailure(VaultFailureCode.NATIVE)
-        return prepareRead(ReadPurpose.ACCOUNT_EXPORT, token)
-    }
 
     fun preparePhraseReveal(handle: ByteArray): Read {
         if (handle.size != 32 || handle.all { it == 0.toByte() }) throw VaultFailure(VaultFailureCode.NATIVE)
@@ -836,12 +832,8 @@ internal class AndroidVaultStore(
         val use = storageOwner.acquireUse()
         try {
             synchronized(CREATION_LOCK) {
-                val form = if (purpose == ReadPurpose.PHRASE_REVEAL) {
-                    expectations.readForm() ?: throw VaultFailure(VaultFailureCode.MISSING)
-                } else {
-                    val expected = expectations.read() ?: throw VaultFailure(VaultFailureCode.MISSING)
-                    AndroidVaultStorageForm.bound(expected, network)
-                }
+                val expected = expectations.read() ?: throw VaultFailure(VaultFailureCode.MISSING)
+                val form = AndroidVaultStorageForm.bound(expected, network)
                 if (!blobs.contains() || !keys.contains()) throw VaultFailure(VaultFailureCode.MISSING)
                 if (!keys.containsExactly(form)) throw VaultFailure(VaultFailureCode.CORRUPT)
                 val encoded = blobs.read()
@@ -903,9 +895,9 @@ internal class AndroidVaultStore(
                         1 -> throw VaultFailure(VaultFailureCode.CUSTODY_CORRUPT)
                         else -> throw VaultFailure(VaultFailureCode.NATIVE)
                     }
-                    // Integrity passed: a valid record for another network is
-                    // typed before any purpose primitive. Phrase viewing alone
-                    // is network-neutral.
+                    // The complete fixed Mainnet custody record passed. Derive
+                    // only the native-selected transaction network for purposes
+                    // that use it; phrase viewing does not derive an account.
                     if (purpose != ReadPurpose.NETWORK_ENTRY && purpose != ReadPurpose.PHRASE_REVEAL) when (native.networkStatus(payload)) {
                         0 -> Unit
                         11, 12 -> throw VaultFailure(VaultFailureCode.NETWORK_MISMATCH)
@@ -914,9 +906,6 @@ internal class AndroidVaultStore(
                     }
                     lifetime.requireActive(ticket)
                     val result = when (purpose) {
-                        ReadPurpose.ACCOUNT_EXPORT -> directSpendPayload(payload) {
-                            nativePayload(native.exportFinish(lease!!, it), viewingStaleIsUnavailable = true)
-                        }
                         ReadPurpose.SIGN -> nativePayload(
                             native.finish(lease!!, payload),
                             maximumSize = 1536,
@@ -1038,13 +1027,13 @@ internal class AndroidVaultStore(
     companion object {
         private val CREATION_LOCK = Any()
 
-        fun removalForApp(context: Context, network: VaultNetwork = VaultNetwork.selected()): AndroidVaultRemoval {
-            val directory = VaultNamespace.directory(context.applicationContext.noBackupFilesDir.toPath(), "vault-v1", network)
+        fun removalForApp(context: Context): AndroidVaultRemoval {
+            val directory = VaultNamespace.directory(context.applicationContext.noBackupFilesDir.toPath(), "vault-v1")
             return AndroidVaultRemoval(
                 AndroidVaultStorageGate.process,
-                SystemVaultKeys(network),
+                SystemVaultKeys(),
                 {
-                    val released = DirectVaultNativeAccess.viewingInvalidate() == 0
+                    val released = DirectVaultNativeAccess.viewingInvalidate() == 0 && NativeBridge.networkWalletRemoved() == 0
                     if (released) AndroidViewingBootstrapState.removed()
                     else AndroidViewingBootstrapState.invalidated()
                     released
@@ -1053,58 +1042,55 @@ internal class AndroidVaultStore(
             )
         }
 
-        fun reconcileCreationForApp(context: Context, network: VaultNetwork = VaultNetwork.selected()) {
-            val directory = VaultNamespace.directory(context.applicationContext.noBackupFilesDir.toPath(), "vault-v1", network)
+        fun reconcileCreationForApp(context: Context) {
+            val directory = VaultNamespace.directory(context.applicationContext.noBackupFilesDir.toPath(), "vault-v1")
             if (!FileVaultPendingCreations.hasReconciliationWork(directory)) return
             val owner = try { AndroidVaultStorageGate.process.reserveOwner() }
             catch (_: Exception) { return }
             try {
                 // Construction performs reconciliation while this exact owner
                 // excludes observations, removal and every protected session.
-                forApp(context.applicationContext, owner, network)
+                forApp(context.applicationContext, owner)
             } catch (_: Exception) {
                 owner.block()
             } finally { owner.close() }
         }
 
-        fun inventoryForApp(context: Context, network: VaultNetwork = VaultNetwork.selected()): AndroidVaultInventory = try {
+        fun inventoryForApp(context: Context): AndroidVaultInventory = try {
             // Do not instantiate FileVaultBlobs here: its creation path prepares
             // directories durably before key generation. Inventory is read-only.
-            val path = VaultNamespace.directory(context.noBackupFilesDir.toPath(), "vault-v1", network).resolve("vault.bin")
+            val path = VaultNamespace.directory(context.noBackupFilesDir.toPath(), "vault-v1").resolve("vault.bin")
             AndroidVaultStorageGate.process.acquireObservation().use { synchronized(CREATION_LOCK) {
-                inspectVaultInventory(SystemVaultKeys(network), FileVaultExpectations(path.parent, network), {
+                inspectVaultInventory(SystemVaultKeys(), FileVaultExpectations(path.parent), {
                     try { Files.readAttributes(path, BasicFileAttributes::class.java, NOFOLLOW_LINKS); true }
                     catch (_: java.nio.file.NoSuchFileException) { false }
                 }, { inspectAndroidVaultHeader(path) })
             } }
         } catch (_: Exception) { AndroidVaultInventory(VaultInventoryState.UNAVAILABLE) }
 
-        fun inventoryForOwner(context: Context, owner: AndroidVaultStorageGate.Owner,
-            network: VaultNetwork): AndroidVaultInventory = owner.acquireUse().use {
+        fun inventoryForOwner(context: Context, owner: AndroidVaultStorageGate.Owner): AndroidVaultInventory = owner.acquireUse().use {
             synchronized(CREATION_LOCK) {
-                val path = VaultNamespace.directory(context.noBackupFilesDir.toPath(), "vault-v1", network).resolve("vault.bin")
-                inspectVaultInventory(SystemVaultKeys(network), FileVaultExpectations(path.parent, network), {
+                val path = VaultNamespace.directory(context.noBackupFilesDir.toPath(), "vault-v1").resolve("vault.bin")
+                inspectVaultInventory(SystemVaultKeys(), FileVaultExpectations(path.parent), {
                     try { Files.readAttributes(path, BasicFileAttributes::class.java, NOFOLLOW_LINKS); true }
                     catch (_: java.nio.file.NoSuchFileException) { false }
                 }, { inspectAndroidVaultHeader(path) })
             }
         }
 
-        fun forApp(context: Context, owner: AndroidVaultStorageGate.Owner,
-            network: VaultNetwork = VaultNetwork.selected()): AndroidVaultStore = guarded {
-            VaultNamespace.prepareContainer(context.applicationContext.noBackupFilesDir.toPath(), network)
-            val directory = VaultNamespace.directory(context.noBackupFilesDir.toPath(), "vault-v1", network)
-            val keys = SystemVaultKeys(network)
+        fun forApp(context: Context, owner: AndroidVaultStorageGate.Owner): AndroidVaultStore = guarded {
+            val directory = VaultNamespace.directory(context.noBackupFilesDir.toPath(), "vault-v1")
+            val keys = SystemVaultKeys()
             val blobs = FileVaultBlobs(directory, ::publishAndroidVaultFile, ::syncVaultDirectory)
-            val expectations = FileVaultExpectations(directory, network)
+            val expectations = FileVaultExpectations(directory)
             val pending = FileVaultPendingCreations(directory)
             owner.acquireUse().use {
                 synchronized(CREATION_LOCK) {
                     pending.reconcileOrphanedPrepareTemporaries()
-                    reconcilePendingCreation(keys, blobs, expectations, pending, network)
+                    reconcilePendingCreation(keys, blobs, expectations, pending, VaultNetwork.MAINNET)
                 }
             }
-            AndroidVaultStore(keys, blobs, DirectVaultNativeAccess, expectations, owner, network, pending)
+            AndroidVaultStore(keys, blobs, DirectVaultNativeAccess, expectations, owner, pending)
         }
 
         private fun nativePayload(

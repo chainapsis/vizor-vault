@@ -133,7 +133,7 @@ private final class SyntheticVaultExpectations: IOSVaultExpectations {
   }
   func readForm() throws -> IOSVaultExpectationForm? {
     if let explicitForm { return explicitForm }
-    return try read() ? .bound(.selected) : nil
+    return try read() ? .bound(.mainnet) : nil
   }
   func commitNew() throws {
     guard !present, !commitFailure else { throw IOSVaultFailure.storage }
@@ -246,16 +246,16 @@ private final class InventoryKeychain: IOSVaultKeychain {
     let invalidatedAuthentication = permitsAuthentication && context.localizedReason.isEmpty
     XCTAssertEqual(context.touchIDAuthenticationAllowableReuseDuration, 0)
     contexts.append(context)
-    let selected = NetworkVaultKeychain.key(.bound(.selected))
+    let selected = NetworkVaultKeychain.key(.bound)
     let requested = "\(query[kSecAttrService as String] as! String)|\(query[kSecAttrAccount as String] as! String)"
     let represented: String? = (result as? [String: Any]).flatMap {
       guard let service = $0[kSecAttrService as String] as? String,
             let account = $0[kSecAttrAccount as String] as? String else { return nil }
       return "\(service)|\(account)"
     }
-    let known = Set(IOSVaultIdentity.known(.selected).map(NetworkVaultKeychain.key))
+    let known = Set(IOSVaultIdentity.known.map(NetworkVaultKeychain.key))
     let item = represented.flatMap { known.contains($0) ? $0 : nil } ?? selected
-    guard let identity = IOSVaultIdentity.known(.selected).first(where: { NetworkVaultKeychain.key($0) == requested }) else {
+    guard let identity = IOSVaultIdentity.known.first(where: { NetworkVaultKeychain.key($0) == requested }) else {
       XCTFail("Inventory requested an unknown identity")
       return (errSecParam, nil)
     }
@@ -286,8 +286,8 @@ private final class InventoryKeychain: IOSVaultKeychain {
 private func protectedInventoryAttributes() -> CFDictionary {
   let access = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, .devicePasscode, nil)!
   return [
-    kSecAttrService as String: IOSVaultIdentity.bound(.selected).service,
-    kSecAttrAccount as String: IOSVaultIdentity.bound(.selected).account,
+    kSecAttrService as String: IOSVaultIdentity.bound.service,
+    kSecAttrAccount as String: IOSVaultIdentity.bound.account,
     kSecAttrSynchronizable as String: false,
     kSecAttrAccessible as String: kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly,
     kSecAttrAccessControl as String: access,
@@ -306,13 +306,13 @@ private final class RemovalKeychain: IOSVaultKeychain {
   var contexts: [LAContext] = []
   var onDelete: (() throws -> Void)?
   let neighbor = Data("public-neighbor-fixture".utf8)
-  private let presentIdentity = IOSVaultIdentity.bound(.selected)
+  private let presentIdentity = IOSVaultIdentity.bound
   private var deletionAttempted = false
 
   func add(_ query: CFDictionary) -> OSStatus { XCTFail("Removal cannot create custody"); return errSecParam }
   private func check(_ query: CFDictionary, observing: Bool) -> IOSVaultIdentity {
     let values = query as! [String: Any]
-    let identity = IOSVaultIdentity.known(.selected).first {
+    let identity = IOSVaultIdentity.known.first {
       values[kSecAttrService as String] as? String == $0.service &&
         values[kSecAttrAccount as String] as? String == $0.account
     }!
@@ -386,7 +386,6 @@ private final class FaultVaultSessions: IOSVaultNativeSessions {
   var pairingExportBegins: [(UInt32, Data)] = []
   var pairingExportCancels = 0
   var pairingRenders = 0
-  var exportedProtectedRecordLengths: [Int] = []
   var renderedPairings: [Data] = []
   var beforePairingFinish: (() -> Void)?
   var afterPairingFinish: (() -> Void)?
@@ -428,12 +427,11 @@ private final class FaultVaultSessions: IOSVaultNativeSessions {
     return pairingExportBeginOverride?()
       ?? seal_vault_export_begin(kind.rawValue, intent.baseAddress, intent.count)
   }
-  func finishAccountExport(_ lease: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> SealNativeFinishResult {
+  func finishAccountExport(_ lease: SealNativeToken) -> SealNativeFinishResult {
     pairingExports += 1
-    exportedProtectedRecordLengths.append(protected.count)
     beforePairingFinish?()
     let result = pairingExportOverride?()
-      ?? seal_vault_export_finish(lease, protected.baseAddress, protected.count)
+      ?? seal_vault_export_finish(lease)
     afterPairingFinish?()
     return result
   }
@@ -852,7 +850,7 @@ final class VaultTests: XCTestCase {
     onMain {
       registry.launch(id: id, create: {
         IOSVaultRetirementFlow(id: id, gate: gate, foreground: { true }, presentationCurrent: { true },
-          prepare: { _ in try expected.prepareRemoval() }, perform: { _, _ in XCTFail("Cancellation cannot delete") },
+          prepare: { _ in try expected.prepareRemoval() }, perform: { _, _ in XCTFail("Cancellation cannot delete") }, finalize: { _ in XCTFail("Cancellation cannot finalize") },
           present: { _, cancel in cancel() }, disable: {}, dismiss: { $0(.success(())) })
       }) { result in XCTAssertEqual(try? result.get(), .cancelled); closed.fulfill() }
     }
@@ -901,7 +899,7 @@ final class VaultTests: XCTestCase {
     var flow: IOSVaultRetirementFlow!
     onMain {
       flow = IOSVaultRetirementFlow(id: "replacement", gate: gate, foreground: { true }, presentationCurrent: { true },
-        prepare: coordinator.prepareRetirement, perform: coordinator.performRetirement,
+        prepare: coordinator.prepareRetirement, perform: coordinator.performRetirement, finalize: coordinator.confirmRetirement,
         present: { confirm, _ in
           try FileManager.default.moveItem(at: marker.directory.appendingPathComponent("vault.expected"), to: root.appendingPathComponent("retained"))
           try marker.commitNew(); confirm()
@@ -928,7 +926,7 @@ final class VaultTests: XCTestCase {
       registry.launch(id: "uncertain", create: {
         IOSVaultRetirementFlow(id: "uncertain", gate: gate, foreground: { true }, presentationCurrent: { true },
           prepare: { removal in let prepared = try coordinator.prepareRetirement(removal); held = prepared; return prepared },
-          perform: coordinator.performRetirement, present: { confirm, _ in confirm() }, disable: {}, dismiss: { $0(.success(())) })
+          perform: coordinator.performRetirement, finalize: coordinator.confirmRetirement, present: { confirm, _ in confirm() }, disable: {}, dismiss: { $0(.success(())) })
       }) { XCTAssertEqual($0.failure, .storage); XCTAssertNotNil(held); finished.fulfill() }
     }
     wait(for: [finished], timeout: 8)
@@ -952,7 +950,7 @@ final class VaultTests: XCTestCase {
     onMain {
       coordinator.didBecomeActive()
       flow = IOSVaultRetirementFlow(id: "committed", gate: gate, foreground: { active }, presentationCurrent: { true },
-        prepare: coordinator.prepareRetirement, perform: coordinator.performRetirement,
+        prepare: coordinator.prepareRetirement, perform: coordinator.performRetirement, finalize: coordinator.confirmRetirement,
         present: { confirm, _ in confirm() }, disable: {}, dismiss: { dismiss = $0; ready.fulfill() })
       flow.start { result in
         XCTAssertEqual(try? result.get(), .removed); self.expectRemovalBlocked(gate, by: .busy); finished.fulfill()
@@ -1672,8 +1670,7 @@ final class VaultTests: XCTestCase {
   }
 
   func testSelectedNetworkEnforcesTheRealExpandedReviewProfilePolicy() {
-    let record = IOSVaultNetwork.selected == .mainnet
-      ? CurrentCustodyFixture.mainnetRecord : CurrentCustodyFixture.testnetRecord
+    let record = CurrentCustodyFixture.mainnetRecord
     record.withUnsafeBytes { bytes in
       let protected = bytes.bindMemory(to: UInt8.self)
       let install = seal_viewing_install_begin()
@@ -1712,7 +1709,7 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(keychain.events, ["key-delete", "key-absence", "key-absence", "marker-delete", "key-absence"])
     XCTAssertEqual(keychain.contexts.count, 11)
     XCTAssertEqual(keychain.metadataQueries,
-                   IOSVaultIdentity.known(.selected) + [.bound(.selected)] + IOSVaultIdentity.known(.selected) + IOSVaultIdentity.known(.selected))
+                   IOSVaultIdentity.known + [.bound] + IOSVaultIdentity.known + IOSVaultIdentity.known)
     XCTAssertFalse(marker.present)
     XCTAssertEqual(keychain.neighbor, Data("public-neighbor-fixture".utf8))
     keychain.events.removeAll()
@@ -2046,7 +2043,7 @@ final class VaultTests: XCTestCase {
     XCTAssertFalse(marker.present)
     XCTAssertEqual(keychain.events, ["key-delete", "key-absence", "key-absence", "key-absence"])
     onMain { coordinator.didBecomeActive() }
-    XCTAssertNil(export(coordinator, expected: .custodyMissing))
+    XCTAssertNil(revealPhrase(coordinator, expected: .custodyMissing))
   }
 
   func testRemovalFailureLatchesCoordinatorClosedEvenIfPublicStorageAppearsEmpty() {
@@ -2848,10 +2845,9 @@ final class VaultTests: XCTestCase {
       service: "com.chainapsis.seal.tests.vault.\(suffix)",
       account: "public-synthetic-\(suffix)",
       marker: Data("seal-tests/attribute-measurement/\(suffix)".utf8))
-    XCTAssertFalse(IOSVaultIdentity.known(.selected).contains(identity))
+    XCTAssertFalse(IOSVaultIdentity.known.contains(identity))
 
-    let record = IOSVaultNetwork.selected == .mainnet
-      ? CurrentCustodyFixture.mainnetRecord : CurrentCustodyFixture.testnetRecord
+    let record = CurrentCustodyFixture.mainnetRecord
     XCTAssertEqual(record.count, IOSVaultQueries.payloadBytes)
     let access = try XCTUnwrap(SecAccessControlCreateWithFlags(
       nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, [], nil))
@@ -3789,7 +3785,7 @@ final class VaultTests: XCTestCase {
     XCTAssertNil(IOSAccountReveal.intentBytes(id + "0"))
   }
 
-  func testProtectedAccountRevealExportsAndRendersTheExactPairingContext() throws {
+  func testViewingAccountRevealExportsExactPairingWithoutProtectedRead() throws {
     let keychain = SyntheticVaultKeychain()
     let sessions = FaultVaultSessions()
     let coordinator = IOSVaultCoordinator(
@@ -3798,13 +3794,14 @@ final class VaultTests: XCTestCase {
     onMain { coordinator.didBecomeActive() }
     create(coordinator)
 
+    let readsBefore = keychain.readPolicies.count
     let displayBytes = try XCTUnwrap(export(coordinator))
     XCTAssertEqual(sessions.pairingExportBegins.count, 1)
     XCTAssertEqual(sessions.pairingExportBegins[0].0, 9)
     XCTAssertEqual(sessions.pairingExportBegins[0].1, Data(repeating: 0xab, count: 32))
     XCTAssertEqual(sessions.pairingExports, 1)
     XCTAssertEqual(sessions.pairingRenders, 1)
-    XCTAssertEqual(sessions.exportedProtectedRecordLengths, [IOSVaultQueries.payloadBytes])
+    XCTAssertEqual(keychain.readPolicies.count, readsBefore)
     let pairingBytes = try XCTUnwrap(sessions.renderedPairings.first)
 
     let pairing = try TestPairingEnvelope(pairingBytes)
@@ -3833,24 +3830,21 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(nativeJSON(["op": "displayaccount", "account": pairingBytes.hex])["ok"] as? Bool, false)
   }
 
-  func testAccountPairingReservesThenCancelsExactOwnerWhenAuthenticationFails() {
+  func testAccountPairingUsesViewingIdentityWithoutReadingDeniedKeychain() {
     let keychain = SyntheticVaultKeychain()
     let sessions = FaultVaultSessions()
     let coordinator = IOSVaultCoordinator(
-      testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions
-    )
+      testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
     onMain { coordinator.didBecomeActive() }
     create(coordinator)
+    let readsBefore = keychain.readPolicies.count
     keychain.copyFailure = errSecAuthFailed
-    XCTAssertNil(export(coordinator, expected: .denied))
+    XCTAssertNotNil(export(coordinator))
     XCTAssertEqual(sessions.pairingExportBegins.count, 1)
-    XCTAssertEqual(sessions.pairingExports, 0)
-    XCTAssertEqual(sessions.pairingExportCancels, 1)
-    XCTAssertEqual(sessions.pairingRenders, 0)
+    XCTAssertEqual(sessions.pairingExports, 1)
+    XCTAssertEqual(sessions.pairingRenders, 1)
+    XCTAssertEqual(keychain.readPolicies.count, readsBefore)
     XCTAssertEqual(sessions.resets, 0)
-    XCTAssertEqual(keychain.readPolicies.count, 1)
-    XCTAssertFalse(keychain.readPolicies[0].noninteractive)
-    XCTAssertEqual(keychain.readPolicies[0].reuse, 0)
     XCTAssertFalse(coordinator.hasCleanupFault)
   }
 
@@ -3874,7 +3868,7 @@ final class VaultTests: XCTestCase {
     XCTAssertFalse(coordinator.hasCleanupFault)
   }
 
-  func testExpiringAccountPairingReadCancelsItsExactOwner() {
+  func testExpiringAccountPairingDisclosureKeepsItsOriginalDeadline() {
     let keychain = SyntheticVaultKeychain()
     let sessions = FaultVaultSessions()
     let coordinator = IOSVaultCoordinator(
@@ -3882,10 +3876,10 @@ final class VaultTests: XCTestCase {
     )
     onMain { coordinator.didBecomeActive() }
     create(coordinator)
-    let reading = expectation(description: "protected account read entered")
+    let reading = expectation(description: "viewing-only account finish entered")
     let terminal = expectation(description: "expired account owner retired")
     let release = DispatchSemaphore(value: 0)
-    keychain.onCopy = {
+    sessions.beforePairingFinish = {
       reading.fulfill()
       _ = release.wait(timeout: .now() + 8)
     }
@@ -3901,8 +3895,8 @@ final class VaultTests: XCTestCase {
     DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) { release.signal() }
     wait(for: [terminal], timeout: 8)
     XCTAssertEqual(sessions.pairingExportBegins.count, 1)
-    XCTAssertEqual(sessions.pairingExports, 0)
-    XCTAssertEqual(sessions.pairingExportCancels, 1)
+    XCTAssertEqual(sessions.pairingExports, 1)
+    XCTAssertEqual(sessions.pairingExportCancels, 0)
     XCTAssertEqual(sessions.pairingRenders, 0)
     XCTAssertFalse(coordinator.hasCleanupFault)
   }
@@ -4183,8 +4177,8 @@ final class VaultTests: XCTestCase {
     let keychain = InventoryKeychain()
     let access = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, .devicePasscode, nil)!
     let attributes: [String: Any] = [
-      kSecAttrService as String: IOSVaultIdentity.bound(.selected).service,
-      kSecAttrAccount as String: IOSVaultIdentity.bound(.selected).account,
+      kSecAttrService as String: IOSVaultIdentity.bound.service,
+      kSecAttrAccount as String: IOSVaultIdentity.bound.account,
       kSecAttrSynchronizable as String: false,
       kSecAttrAccessible as String: kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly,
       kSecAttrAccessControl as String: access,
@@ -4241,7 +4235,7 @@ final class VaultTests: XCTestCase {
   func testSynchronizationAttributeAcceptsOnlyAbsentOrExactFalseRepresentations() {
     let access = SecAccessControlCreateWithFlags(
       nil, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, .devicePasscode, nil)!
-    let identity = IOSVaultIdentity.bound(.selected)
+    let identity = IOSVaultIdentity.bound
     let base: [String: Any] = [
       kSecAttrService as String: identity.service,
       kSecAttrAccount as String: identity.account,
@@ -4284,13 +4278,12 @@ final class VaultTests: XCTestCase {
 
   func testOnlyCurrentIdentityIsQueriedWhenObsoleteCustodyCoexists() throws {
     let keychain = NetworkVaultKeychain()
-    let current = IOSVaultIdentity.bound(.selected)
+    let current = IOSVaultIdentity.bound
     let obsolete = IOSVaultIdentity(service: "com.chainapsis.seal.vault.v2",
       account: current.account, marker: Data("obsolete-user-presence".utf8))
     let previous = Data(repeating: 7, count: 80)
     keychain.seed(obsolete, previous)
-    keychain.seed(current, IOSVaultNetwork.selected == .mainnet
-      ? CurrentCustodyFixture.mainnetRecord : CurrentCustodyFixture.testnetRecord)
+    keychain.seed(current, CurrentCustodyFixture.mainnetRecord)
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
     let directory = root.appendingPathComponent("vault-v1", isDirectory: true)
@@ -4299,7 +4292,7 @@ final class VaultTests: XCTestCase {
     try CurrentCustodyFixture.writeMarker(bytes, in: directory, protection: protection)
     let marker = IOSFileVaultExpectations(testDirectory: directory, testProtection: protection)
     XCTAssertEqual(try Data(contentsOf: directory.appendingPathComponent("vault.expected")), bytes)
-    XCTAssertEqual(try marker.readForm(), .bound(.selected))
+    XCTAssertEqual(try marker.readForm(), .bound(.mainnet))
     let observed = IOSVaultInventory.observe(keychain: keychain, expectations: marker)
     XCTAssertEqual(observed.state, .locked)
     XCTAssertNil(observed.issue)
@@ -4317,13 +4310,13 @@ final class VaultTests: XCTestCase {
     XCTAssertNotNil(export(coordinator))
     XCTAssertEqual(keychain.data(obsolete), previous)
     XCTAssertTrue(keychain.queriedIdentities.allSatisfy {
-      IOSVaultIdentity.known(.selected).map(NetworkVaultKeychain.key).contains($0)
+      IOSVaultIdentity.known.map(NetworkVaultKeychain.key).contains($0)
     })
   }
 
   func testObsoleteCustodyIsOutsideInventoryAndDoesNotBlockRestoration() {
     let keychain = NetworkVaultKeychain()
-    let current = IOSVaultIdentity.bound(.selected)
+    let current = IOSVaultIdentity.bound
     let obsolete = IOSVaultIdentity(service: "com.chainapsis.seal.vault.v2",
       account: current.account, marker: Data("obsolete-user-presence".utf8))
     let previous = Data(repeating: 9, count: 80)
@@ -4357,22 +4350,16 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(keychain.identities, [NetworkVaultKeychain.key(current), NetworkVaultKeychain.key(obsolete)])
   }
 
-  func testCurrentNetworkWalletsCoexistWithoutCrossNamespaceInspection() {
+  func testOneCustodyIdentityIsIndependentOfTheSelectedTransactionNetwork() {
     let keychain = NetworkVaultKeychain()
-    keychain.seed(.bound(.mainnet), CurrentCustodyFixture.mainnetRecord)
-    keychain.seed(.bound(.testnet), CurrentCustodyFixture.testnetRecord)
-    for network in [IOSVaultNetwork.mainnet, .testnet] {
-      let marker = SyntheticVaultExpectations(present: true)
-      marker.explicitForm = .bound(network)
-      let before = keychain.queriedIdentities.count
-      let observed = IOSVaultInventory.observe(keychain: keychain, expectations: marker, network: network)
-      XCTAssertEqual(observed.state, .locked)
-      XCTAssertNil(observed.issue)
-      XCTAssertTrue(observed.recoveryEligible)
-      XCTAssertTrue(keychain.queriedIdentities.dropFirst(before).allSatisfy {
-        $0 == NetworkVaultKeychain.key(.bound(network))
-      })
-    }
+    keychain.seed(.bound, CurrentCustodyFixture.mainnetRecord)
+    let marker = SyntheticVaultExpectations(present: true)
+    marker.explicitForm = .bound(.mainnet)
+    let observed = IOSVaultInventory.observe(keychain: keychain, expectations: marker)
+    XCTAssertEqual(observed.state, .locked)
+    XCTAssertNil(observed.issue)
+    XCTAssertTrue(keychain.queriedIdentities.allSatisfy { $0 == NetworkVaultKeychain.key(.bound) })
+    XCTAssertEqual(IOSVaultIdentity.known, [.bound])
     XCTAssertTrue(keychain.reads.isEmpty)
     XCTAssertTrue(keychain.events.isEmpty)
   }
@@ -4511,10 +4498,9 @@ final class VaultTests: XCTestCase {
         }
         return value as CFDictionary
       }
-      XCTAssertNil(export(coordinator, expected: .custodyCorrupt), name)
-      XCTAssertEqual(sessions.pairingExportBegins.count, 1, name)
-      XCTAssertEqual(sessions.pairingExports, 0, name)
-      XCTAssertEqual(sessions.pairingExportCancels, 1, name)
+      XCTAssertNil(revealPhrase(coordinator, expected: .custodyCorrupt), name)
+      XCTAssertEqual(sessions.pairingExportBegins.count, 0, name)
+      XCTAssertEqual(sessions.phraseWrites, 0, name)
       XCTAssertEqual(keychain.protectedQueryFlags.last?.attributes, true, name)
       XCTAssertEqual(keychain.protectedQueryFlags.last?.data, true, name)
       onMain {
@@ -4619,12 +4605,12 @@ final class VaultTests: XCTestCase {
       XCTAssertEqual(observed.state, expected)
       XCTAssertEqual(observed.issue, issue)
       let trace = Array(keychain.copyTrace.dropFirst(before))
-      let selected = IOSVaultIdentity.bound(.selected)
-      let selectedIndex = IOSVaultIdentity.known(.selected).firstIndex(of: selected)!
+      let selected = IOSVaultIdentity.bound
+      let selectedIndex = IOSVaultIdentity.known.firstIndex(of: selected)!
       let scansEveryIdentity = status == errSecItemNotFound || status == errSecInteractionNotAllowed
       let expectedIdentities = scansEveryIdentity
-        ? IOSVaultIdentity.known(.selected)
-        : Array(IOSVaultIdentity.known(.selected).prefix(selectedIndex + 1))
+        ? IOSVaultIdentity.known
+        : Array(IOSVaultIdentity.known.prefix(selectedIndex + 1))
       XCTAssertEqual(trace.map(\.identity), expectedIdentities)
       XCTAssertEqual(trace[selectedIndex].status, status)
       for (index, entry) in trace.enumerated() where index != selectedIndex {
@@ -4720,7 +4706,7 @@ final class VaultTests: XCTestCase {
       }
     }
     wait(for: [finished], timeout: 8)
-    XCTAssertEqual(keychain.copies, IOSVaultIdentity.known(.selected).count + 1)
+    XCTAssertEqual(keychain.copies, IOSVaultIdentity.known.count + 1)
   }
 
   func testAuthenticatedInventoryPreservesExactCancellationAndDenialAfterCleanup() {
@@ -4746,9 +4732,9 @@ final class VaultTests: XCTestCase {
         }
       }
       wait(for: [finished], timeout: 8)
-      let selected = IOSVaultIdentity.bound(.selected)
-      let selectedIndex = IOSVaultIdentity.known(.selected).firstIndex(of: selected)!
-      let expectedIdentities = Array(IOSVaultIdentity.known(.selected).prefix(selectedIndex + 1))
+      let selected = IOSVaultIdentity.bound
+      let selectedIndex = IOSVaultIdentity.known.firstIndex(of: selected)!
+      let expectedIdentities = Array(IOSVaultIdentity.known.prefix(selectedIndex + 1))
       XCTAssertEqual(keychain.copyTrace.map(\.identity), expectedIdentities)
       XCTAssertEqual(keychain.copyTrace.map(\.status),
                      Array(repeating: errSecItemNotFound, count: selectedIndex) + [status])
@@ -5031,18 +5017,16 @@ final class VaultTests: XCTestCase {
     }
     do {
       let marker = SyntheticVaultExpectations(); marker.pending = try journal(.authorized, .mainnet)
-      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: marker,
-                                            network: .testnet)
+      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: marker)
       XCTAssertTrue(coordinator.hasCleanupFault); XCTAssertNotNil(marker.pending)
     }
     do {
       let keychain = NetworkVaultKeychain(), marker = SyntheticVaultExpectations(present: true)
-      let identity = IOSVaultIdentity.bound(.testnet)
+      let identity = IOSVaultIdentity.bound
       keychain.seed(identity, CurrentCustodyFixture.mainnetRecord)
       marker.explicitForm = .bound(.mainnet)
       marker.pending = try journal(.authorized, .testnet)
-      let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: marker,
-                                            network: .testnet)
+      let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: marker)
       XCTAssertTrue(coordinator.hasCleanupFault)
       XCTAssertNotNil(marker.pending)
       XCTAssertEqual(marker.explicitForm, .bound(.mainnet))
@@ -5052,7 +5036,7 @@ final class VaultTests: XCTestCase {
 
   func testCreationJournalRestoresExactIdentityAsLockedPendingBootstrap() throws {
     let keychain = NetworkVaultKeychain(), marker = SyntheticVaultExpectations()
-    let identity = IOSVaultIdentity.bound(.selected)
+    let identity = IOSVaultIdentity.bound
     keychain.seed(identity, CurrentCustodyFixture.mainnetRecord)
     keychain.inventoryStatus[NetworkVaultKeychain.key(identity)] = errSecInteractionNotAllowed
     marker.pending = try IOSVaultPendingCreation(state: .authorized, network: .selected,
@@ -5069,7 +5053,7 @@ final class VaultTests: XCTestCase {
 
   func testMarkerlessSelectedItemWithoutJournalIsNeverOpenedOrDeleted() {
     let keychain = NetworkVaultKeychain(), marker = SyntheticVaultExpectations()
-    let identity = IOSVaultIdentity.bound(.selected)
+    let identity = IOSVaultIdentity.bound
     keychain.seed(identity, CurrentCustodyFixture.mainnetRecord)
     let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: marker)
     XCTAssertFalse(coordinator.hasCleanupFault)
@@ -5089,22 +5073,22 @@ final class VaultTests: XCTestCase {
     create(coordinator)
     for failure in [IOSVaultFailure.corrupt, .unavailable] {
       marker.readFailure = failure
-      XCTAssertNil(export(coordinator, expected: failure.custodyReadFailure))
+      XCTAssertNil(revealPhrase(coordinator, expected: failure.custodyReadFailure))
       XCTAssertEqual(keychain.contexts.count, 0)
     }
     marker.readFailure = nil
     marker.present = false
-    XCTAssertNil(export(coordinator, expected: .custodyMissing))
+    XCTAssertNil(revealPhrase(coordinator, expected: .custodyMissing))
     XCTAssertEqual(keychain.contexts.count, 0)
     marker.present = true
     keychain.onCopy = { marker.present = false }
-    XCTAssertNil(export(coordinator, expected: .custodyCorrupt))
+    XCTAssertNil(revealPhrase(coordinator, expected: .custodyCorrupt))
     XCTAssertEqual(keychain.contexts.count, 1)
     XCTAssertEqual(keychain.additionMetadata.count, 1)
   }
 
   func testExpectationCodecRejectsEveryExpandedOrAlteredField() throws {
-    for network in [IOSVaultNetwork.mainnet, .testnet] {
+    for network in [IOSVaultNetwork.mainnet] {
       let bytes = IOSVaultExpectationCodec.encode(network)
       XCTAssertEqual(bytes, Data([83, 69, 65, 76, 69, 88, 80, 0, 0, 2, 3, UInt8(network.rawValue), 0, 0, 0, 0]))
       XCTAssertEqual(try IOSVaultExpectationCodec.decode(bytes), .bound(network))
@@ -5116,6 +5100,7 @@ final class VaultTests: XCTestCase {
         }
       }
     }
+    XCTAssertThrowsError(try IOSVaultExpectationCodec.decode(IOSVaultExpectationCodec.encode(.testnet)))
     let obsolete = Data([83, 69, 65, 76, 69, 88, 80, 0, 0, 1, 3, 0, 0, 0, 0, 0])
     XCTAssertThrowsError(try IOSVaultExpectationCodec.decode(obsolete))
     for length in [0, 15, 17, 32] {
@@ -5124,7 +5109,7 @@ final class VaultTests: XCTestCase {
   }
 
   func testCreationJournalCodecBindsStateNetworkTransactionAndDigest() throws {
-    for network in [IOSVaultNetwork.mainnet, .testnet] {
+    for network in [IOSVaultNetwork.mainnet] {
       for state in [IOSVaultPendingCreationState.prepared, .authorized] {
         let value = try IOSVaultPendingCreation(state: state, network: network,
           transactionId: Data([UInt8(network.rawValue), state.rawValue] +
@@ -5140,7 +5125,9 @@ final class VaultTests: XCTestCase {
         }
       }
     }
-    XCTAssertThrowsError(try IOSVaultPendingCreation(state: .prepared, network: .selected,
+    XCTAssertThrowsError(try IOSVaultPendingCreation(state: .prepared, network: .testnet,
+      transactionId: Data(repeating: 9, count: IOSVaultPendingCreation.transactionBytes)))
+    XCTAssertThrowsError(try IOSVaultPendingCreation(state: .prepared, network: .mainnet,
       transactionId: Data(repeating: 0, count: IOSVaultPendingCreation.transactionBytes)))
   }
 
@@ -5446,7 +5433,7 @@ final class VaultTests: XCTestCase {
   func testProductionFileExpectationNeverSubstitutesMissingSystemProtection() throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
     defer { try? FileManager.default.removeItem(at: root) }
-    let marker = IOSFileVaultExpectations(directory: root.appendingPathComponent("vault", isDirectory: true), network: .selected)
+    let marker = IOSFileVaultExpectations(directory: root.appendingPathComponent("vault", isDirectory: true))
     do {
       try marker.commitNew()
       XCTAssertTrue(try marker.read())
@@ -5542,7 +5529,7 @@ final class VaultTests: XCTestCase {
     awaitCleanup(coordinator)
     // This subsequent worker result is queued after the old commit callback,
     // so awaiting it also drains that callback before the no-add assertion.
-    XCTAssertNil(export(coordinator, expected: .custodyMissing))
+    XCTAssertNil(revealPhrase(coordinator, expected: .custodyMissing))
     XCTAssertEqual(callbacks, 1)
     XCTAssertEqual(keychain.additionMetadata.count, 0)
   }
@@ -5590,7 +5577,7 @@ final class VaultTests: XCTestCase {
     onMain { coordinator.didBecomeActive() }
     create(coordinator)
     keychain.replaceSyntheticRecord(nil)
-    XCTAssertNil(export(coordinator, expected: .custodyMissing))
+    XCTAssertNil(revealPhrase(coordinator, expected: .custodyMissing))
     onMain {
       XCTAssertEqual(
         coordinator.classifyInventory(IOSVaultInventoryObservation(.locked)).failure,
@@ -5633,7 +5620,7 @@ final class VaultTests: XCTestCase {
       onMain { coordinator.didBecomeActive() }
       create(coordinator)
       keychain.copyFailure = status
-      XCTAssertNil(export(coordinator, expected: failure))
+      XCTAssertNil(revealPhrase(coordinator, expected: failure))
       keychain.copyFailure = nil
       let owner = scan(coordinator)
       XCTAssertNotNil(owner)
@@ -5718,19 +5705,19 @@ final class VaultTests: XCTestCase {
     let keychain = SyntheticVaultKeychain()
     let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations())
     onMain { coordinator.didBecomeActive() }
-    XCTAssertNil(export(coordinator, expected: .custodyMissing))
+    XCTAssertNil(revealPhrase(coordinator, expected: .custodyMissing))
     create(coordinator)
     for (status, failure): (OSStatus, IOSVaultFailure) in [
       (errSecUserCanceled, .cancelled), (errSecAuthFailed, .denied),
       (errSecInteractionNotAllowed, .unavailable), (errSecDecode, .custodyCorrupt),
     ] {
       keychain.copyFailure = status
-      XCTAssertNil(export(coordinator, expected: failure))
+      XCTAssertNil(revealPhrase(coordinator, expected: failure))
     }
     keychain.copyFailure = nil
     for length in [0, 79, 80, 81, 4096] {
       keychain.replaceSyntheticRecord(Data(repeating: 255, count: length))
-      XCTAssertNil(export(coordinator, expected: .custodyCorrupt))
+      XCTAssertNil(revealPhrase(coordinator, expected: .custodyCorrupt))
     }
   }
 
@@ -7736,7 +7723,7 @@ final class VaultTests: XCTestCase {
   private func export(
     _ coordinator: IOSVaultCoordinator, expected: IOSVaultFailure? = nil
   ) -> Data? {
-    let done = expectation(description: "protected account export")
+    let done = expectation(description: "viewing-only account export")
     var value: Data?
     var handle: IOSVaultDisplayBuffer?
     onMain {
@@ -7894,19 +7881,13 @@ final class VaultTests: XCTestCase {
   }
 
   private func currentAccountPairingDisplayFixture() -> Data {
-    let record = IOSVaultNetwork.selected == .mainnet
-      ? CurrentCustodyFixture.mainnetRecord : CurrentCustodyFixture.testnetRecord
     let intent = [UInt8](repeating: 0xab, count: 32)
     var begun = intent.withUnsafeBufferPointer {
       seal_vault_export_begin(9, $0.baseAddress, $0.count)
     }
     defer { withUnsafeMutableBytes(of: &begun.lease) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
     XCTAssertEqual(begun.status, 0)
-    let pairing = record.withUnsafeBytes {
-      seal_vault_export_finish(
-        begun.lease, $0.bindMemory(to: UInt8.self).baseAddress, $0.count
-      )
-    }
+    let pairing = seal_vault_export_finish(begun.lease)
     defer { seal_mobile_free(pairing.response) }
     XCTAssertEqual(pairing.status, 0)
     let rendered = seal_vault_render_pairing_context(pairing.response.data, pairing.response.len)
@@ -7975,7 +7956,7 @@ private final class NetworkVaultKeychain: IOSVaultKeychain {
   private(set) var queriedIdentities: [String] = []
   private func requireCurrent(_ key: String) -> Bool {
     lock.lock(); queriedIdentities.append(key); lock.unlock()
-    let current = (IOSVaultIdentity.known(.mainnet) + IOSVaultIdentity.known(.testnet)).map(Self.key).contains(key)
+    let current = (IOSVaultIdentity.known + IOSVaultIdentity.known).map(Self.key).contains(key)
     XCTAssertTrue(current, "Obsolete custody must never be queried, read or deleted")
     return current
   }

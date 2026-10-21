@@ -99,8 +99,9 @@ internal class AndroidVaultRemoval(
                 storage.removeMarker()
                 storage.requireEmpty()
                 keys.requireAbsent()
-                if (!invalidateViewing()) throw VaultFailure(VaultFailureCode.STORAGE)
             }
+            // A failed close is unconfirmed removal, so selection must stay.
+            if (!invalidateViewing()) throw VaultFailure(VaultFailureCode.STORAGE)
         } } } catch (_: Throwable) { throw VaultFailure(VaultFailureCode.STORAGE) }
     }
 }

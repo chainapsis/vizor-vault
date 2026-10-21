@@ -21,8 +21,8 @@ class VaultStorageGateTest {
         private var owner: AndroidVaultStorageGate.Owner? = null
         private fun root(): AndroidVaultStorageGate.Owner = owner?.takeIf { it.isCurrent }
             ?: gate.reserveOwner().also { owner = it }
-        val first get() = AndroidVaultStore(keys, blobs, native, expectations, root(), VaultNetwork.TESTNET)
-        val second get() = AndroidVaultStore(keys, blobs, native, expectations, root(), VaultNetwork.TESTNET)
+        val first get() = AndroidVaultStore(keys, blobs, native, expectations, root())
+        val second get() = AndroidVaultStore(keys, blobs, native, expectations, root())
         fun remove(): AndroidVaultStorageGate.Removal {
             owner?.close()
             owner = null
@@ -154,7 +154,7 @@ class VaultStorageGateTest {
         val f = fixture()
         val old = f.remove()
         rejects(VaultFailureCode.BUSY) { f.first.prepareCreation(AndroidVaultProfile.STRONGBOX) }
-        rejects(VaultFailureCode.BUSY) { f.second.prepareAccountExport(ByteArray(32) { 1 }) }
+        rejects(VaultFailureCode.BUSY) { f.second.prepareSigning(ByteArray(32) { 1 }) }
         rejects(VaultFailureCode.BUSY) { f.remove() }
         assertNull(f.keys.current)
         assertEquals(0, f.native.confirmations)
@@ -164,7 +164,7 @@ class VaultStorageGateTest {
         old.block()
         rejects(VaultFailureCode.CANCELLED) { old.requireCurrent() }
         current.requireCurrent()
-        rejects(VaultFailureCode.BUSY) { f.second.prepareAccountExport(ByteArray(32) { 1 }) }
+        rejects(VaultFailureCode.BUSY) { f.second.prepareSigning(ByteArray(32) { 1 }) }
         current.close()
         f.create()
     }
@@ -185,8 +185,8 @@ class VaultStorageGateTest {
     @Test fun preparedReadFromEitherStoreBlocksRemovalThroughUseAndExactCleanup() {
         val f = fixture()
         f.create()
-        val first = f.first.prepareAccountExport(ByteArray(32) { 1 })
-        val second = f.second.prepareAccountExport(ByteArray(32) { 1 })
+        val first = f.first.prepareSigning(ByteArray(32) { 1 })
+        val second = f.second.prepareSigning(ByteArray(32) { 1 })
         rejects(VaultFailureCode.BUSY) { f.remove() }
         first.finish(first.cipher, f.lifetime, f.ticket).fill(0)
         first.close()
@@ -194,7 +194,7 @@ class VaultStorageGateTest {
         second.finish(second.cipher, f.lifetime, f.ticket).fill(0)
         rejects(VaultFailureCode.BUSY) { f.remove() }
         second.close()
-        assertEquals(2, f.native.exports)
+        assertEquals(2, f.native.signatures)
         f.remove().use { it.requireCurrent() }
     }
 
@@ -206,8 +206,8 @@ class VaultStorageGateTest {
         f.remove().close()
         f.keys.observed = SyntheticVaultKeys.observation()
         f.create()
-        f.native.exportStatus = 9
-        val read = f.second.prepareAccountExport(ByteArray(32) { 1 })
+        f.native.signingStatus = 9
+        val read = f.second.prepareSigning(ByteArray(32) { 1 })
         rejects(VaultFailureCode.NATIVE) { read.finish(read.cipher, f.lifetime, f.ticket) }
         rejects(VaultFailureCode.BUSY) { f.remove() }
         read.close()
@@ -283,16 +283,16 @@ class VaultStorageGateTest {
 
     @Test fun failedPreparationAndAuthenticationDenialReleaseOnlyTheirOwnUse() {
         val f = fixture()
-        rejects(VaultFailureCode.CUSTODY_MISSING) { f.first.prepareAccountExport(ByteArray(32) { 1 }) }
+        rejects(VaultFailureCode.CUSTODY_MISSING) { f.first.prepareSigning(ByteArray(32) { 1 }) }
         f.remove().close()
         f.create()
-        val read = f.second.prepareAccountExport(ByteArray(32) { 1 })
+        val read = f.second.prepareSigning(ByteArray(32) { 1 })
         rejects(VaultFailureCode.DENIED) { read.finish(null, f.lifetime, f.ticket) }
         rejects(VaultFailureCode.BUSY) { f.remove() }
         read.close()
         read.close()
         f.remove().close()
-        assertEquals(0, f.native.exports)
+        assertEquals(0, f.native.signatures)
     }
 
     @Test fun removalWaitsForRunningNativeUseEvenWhenCloseRacesIt() {
@@ -302,8 +302,8 @@ class VaultStorageGateTest {
         val drain = CountDownLatch(1)
         val closing = CountDownLatch(1)
         val worker = Executors.newFixedThreadPool(2)
-        val read = f.first.prepareAccountExport(ByteArray(32) { 1 })
-        f.native.afterExport = { entered.countDown(); check(drain.await(5, TimeUnit.SECONDS)) }
+        val read = f.first.prepareSigning(ByteArray(32) { 1 })
+        f.native.afterSigning = { entered.countDown(); check(drain.await(5, TimeUnit.SECONDS)) }
         try {
             val use = worker.submit { read.finish(read.cipher, f.lifetime, f.ticket).fill(0) }
             assertTrue(entered.await(5, TimeUnit.SECONDS))
@@ -314,7 +314,7 @@ class VaultStorageGateTest {
             drain.countDown()
             use.get(5, TimeUnit.SECONDS)
             close.get(5, TimeUnit.SECONDS)
-            assertEquals(1, f.native.exports)
+            assertEquals(1, f.native.signatures)
             f.remove().close()
         } finally { drain.countDown(); worker.shutdownNow() }
     }
@@ -325,7 +325,7 @@ class VaultStorageGateTest {
         f.keys.cleanupNoop = true
         rejects(VaultFailureCode.STORAGE) { creation.close() }
         rejects(VaultFailureCode.STORAGE) { f.remove() }
-        rejects(VaultFailureCode.STORAGE) { f.second.prepareAccountExport(ByteArray(32) { 1 }) }
+        rejects(VaultFailureCode.STORAGE) { f.second.prepareSigning(ByteArray(32) { 1 }) }
         assertNotNull(f.keys.current)
     }
 }

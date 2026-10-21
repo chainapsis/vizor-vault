@@ -6,6 +6,7 @@ use seal_core::native_vault::{
     CONFIRMATION_COUNT, PAYLOAD_BYTES, VaultDraft, VaultError, VaultMaterial, WORD_COUNT,
     english_word,
 };
+#[cfg(test)]
 use seal_protocol::{AccountCapabilities, AccountExport, AccountPairingEnvelopeV1};
 
 const DRAFT_TIMEOUT: Duration = Duration::from_secs(300);
@@ -140,12 +141,12 @@ impl DraftOwner {
         }
         let (draft, provenance) = match words {
             Some(words) => (
-                VaultDraft::restore_for_network(words, selected_network())
+                VaultDraft::restore_for_network(words, NetworkId::Mainnet)
                     .map_err(|_| SealNativeStatus::InvalidInput)?,
                 BackupProvenance::Restored,
             ),
             None => (
-                VaultDraft::generate_for_network(selected_network())
+                VaultDraft::generate_for_network(NetworkId::Mainnet)
                     .map_err(|_| SealNativeStatus::Unavailable)?,
                 BackupProvenance::Generated,
             ),
@@ -164,7 +165,7 @@ impl DraftOwner {
         if self.pending.is_some() || self.confirming.is_some() {
             return Err(SealNativeStatus::Pending);
         }
-        let dice = DiceEntropyDraft::generate_for_network(selected_network())
+        let dice = DiceEntropyDraft::generate_for_network(NetworkId::Mainnet)
             .map_err(|_| SealNativeStatus::Unavailable)?;
         let token = random_handle().map_err(|_| SealNativeStatus::Unavailable)?;
         self.pending = Some(PendingDraft {
@@ -778,21 +779,19 @@ pub unsafe extern "C" fn seal_vault_render_pairing_context(
     }
 }
 
-/// The single network guard for normal custody consumers: export, review
-/// admission, address verification and signing. Integrity is checked under
-/// the record's own network first, so corruption stays `InvalidInput`; a valid
-/// record for another network is never converted for this build.
-pub(super) fn selected_material(payload: &[u8]) -> Result<VaultMaterial, SealNativeStatus> {
-    VaultMaterial::from_protected_payload_for_network(payload, selected_network()).map_err(
-        |error| match error {
-            VaultError::NetworkMismatch => network_mismatch_status(),
-            _ => SealNativeStatus::InvalidInput,
-        },
-    )
+/// Validate the sole custody record completely before explicitly deriving the
+/// native-selected transaction network. QR/request data never selects custody.
+pub(super) fn material_for_network(
+    payload: &[u8],
+    network: NetworkId,
+) -> Result<VaultMaterial, SealNativeStatus> {
+    seal_core::native_vault::VerifiedVaultCustody::from_protected_payload(payload)
+        .map(|custody| custody.derive_network_material(network))
+        .map_err(|_| SealNativeStatus::InvalidInput)
 }
 
-const fn network_mismatch_status() -> SealNativeStatus {
-    SealNativeStatus::NetworkMismatch
+pub(super) fn selected_material(payload: &[u8]) -> Result<VaultMaterial, SealNativeStatus> {
+    material_for_network(payload, selected_network())
 }
 
 fn network_status(payload: &[u8]) -> SealNativeStatus {
@@ -802,6 +801,7 @@ fn network_status(payload: &[u8]) -> SealNativeStatus {
     }
 }
 
+#[cfg(test)]
 pub(super) fn compiled_account_export(
     material: &VaultMaterial,
 ) -> Result<AccountExport, SealNativeStatus> {
@@ -816,19 +816,7 @@ pub(super) fn compiled_account_export(
     Ok(export)
 }
 
-pub(super) fn compiled_account_export_with_passphrase(
-    material: &VaultMaterial,
-    passphrase: &seal_core::passphrase::NativePassphrase,
-) -> Result<AccountExport, SealNativeStatus> {
-    let mut export = material
-        .account_export_with_passphrase(passphrase)
-        .map_err(|_| SealNativeStatus::Internal)?;
-    export.capabilities =
-        AccountCapabilities::new(export.capabilities.0 | AccountCapabilities::SIGN_SHARED_SPEND_V2)
-            .map_err(|_| SealNativeStatus::Internal)?;
-    Ok(export)
-}
-
+#[cfg(test)]
 fn compiled_paired_account_export(
     material: &VaultMaterial,
 ) -> Result<AccountExport, SealNativeStatus> {
@@ -841,6 +829,7 @@ fn compiled_paired_account_export(
     Ok(export)
 }
 
+#[cfg(test)]
 fn compiled_paired_account_export_with_passphrase(
     material: &VaultMaterial,
     passphrase: &seal_core::passphrase::NativePassphrase,
@@ -854,6 +843,7 @@ fn compiled_paired_account_export_with_passphrase(
     Ok(export)
 }
 
+#[cfg(test)]
 pub(super) fn paired_account_envelope(
     material: &VaultMaterial,
 ) -> Result<AccountPairingEnvelopeV1, SealNativeStatus> {
@@ -862,6 +852,7 @@ pub(super) fn paired_account_envelope(
         .map_err(|_| SealNativeStatus::SigningFailed)
 }
 
+#[cfg(test)]
 pub(super) fn paired_account_envelope_with_passphrase(
     material: &VaultMaterial,
     passphrase: &seal_core::passphrase::NativePassphrase,
@@ -1079,10 +1070,9 @@ fn begin_linked_tex_review_scan(
     )
 }
 
-/// Checks an authenticated, already integrity-validated payload against the
-/// build network before purpose dispatch: 0 selected network, 1 invalid,
-/// 11 another network. It discloses nothing else and grants no operation
-/// authority.
+/// Validates canonical custody before deriving the native-selected transaction
+/// network: 0 valid, 1 invalid. Noncanonical record domains are invalid.
+/// This grants no request or signing authority.
 /// # Safety
 /// `input` must be readable for `len` bytes and cleared by the native caller.
 #[unsafe(no_mangle)]
@@ -1101,9 +1091,8 @@ pub unsafe extern "C" fn seal_vault_network_status(
     .unwrap_or(SealNativeStatus::Internal)
 }
 
-/// Validates the authenticated record's integrity under its own encoded
-/// network. A valid record for another network still returns 0 here; callers
-/// type that separately with `seal_vault_network_status`.
+/// Validates the complete canonical Mainnet custody record. Noncanonical
+/// record domains fail validation; request NetworkId checks are separate.
 /// # Safety
 /// `input` must be readable for `len` bytes and cleared by the native caller.
 #[unsafe(no_mangle)]
@@ -1114,7 +1103,7 @@ pub unsafe extern "C" fn seal_vault_validate(input: *const u8, len: usize) -> Se
             return SealNativeStatus::InvalidInput;
         }
         // SAFETY: Native caller's borrowed region is valid for the call.
-        match VaultMaterial::from_protected_payload(unsafe {
+        match seal_core::native_vault::VerifiedVaultCustody::from_protected_payload(unsafe {
             std::slice::from_raw_parts(input, len)
         }) {
             Ok(_) => SealNativeStatus::Ok,
@@ -1250,10 +1239,7 @@ mod tests {
     }
 
     fn expected_mismatch() -> SealNativeStatus {
-        match selected_network() {
-            NetworkId::Mainnet => SealNativeStatus::NetworkMismatch,
-            NetworkId::Testnet => SealNativeStatus::NetworkMismatch,
-        }
+        SealNativeStatus::InvalidInput
     }
 
     #[test]
@@ -1303,7 +1289,7 @@ mod tests {
     }
 
     #[test]
-    fn foreign_network_record_is_rejected_by_export_review_and_typing_abi() {
+    fn foreign_record_rejected_by_protected_policy_while_disclosure_uses_selected_view() {
         let _global = crate::global_c_abi_test_guard();
         let payload = network_payload(foreign_network());
         let stored = *payload;
@@ -1315,13 +1301,18 @@ mod tests {
         crate::install_viewing_for_test(selected.as_slice());
         // SAFETY: Exact readable payload regions for every direct ABI call.
         unsafe {
-            let exported = crate::export_api::export_for_test(1, payload.as_slice());
-            assert_eq!(exported.status, expected_mismatch());
-            assert!(exported.response.data.is_null() && exported.response.len == 0);
-            // Integrity validation is separate: the record is valid, not corrupt.
+            let exported = crate::export_api::export_for_test(1);
+            assert_eq!(exported.status, SealNativeStatus::Ok);
+            let encoded = std::slice::from_raw_parts(exported.response.data, exported.response.len);
+            let Message::AccountExport(account) = Message::decode(encoded).unwrap() else {
+                panic!("selected viewing account")
+            };
+            assert_eq!(account.network, selected_network());
+            seal_mobile_free(exported.response);
+            // A different record domain is not the canonical custody record.
             assert_eq!(
                 seal_vault_validate(payload.as_ptr(), payload.len()),
-                SealNativeStatus::Ok
+                SealNativeStatus::InvalidInput
             );
             assert_eq!(
                 seal_vault_network_status(payload.as_ptr(), payload.len()),
@@ -1425,7 +1416,7 @@ mod tests {
         let payload = review_payload();
         let original = *payload;
         crate::install_viewing_for_test(payload.as_slice());
-        let result = crate::export_api::export_for_test(6, payload.as_slice());
+        let result = crate::export_api::export_for_test(6);
         assert_eq!(result.status, SealNativeStatus::Ok);
         let wire = Zeroizing::new(
             unsafe { std::slice::from_raw_parts(result.response.data, result.response.len) }
@@ -1486,7 +1477,7 @@ mod tests {
         crate::install_viewing_for_test(payload.as_slice());
         // SAFETY: Exact protected payload and returned pairing regions remain
         // live for their calls; every owned result buffer is freed once.
-        let result = crate::export_api::export_for_test(9, payload.as_slice());
+        let result = crate::export_api::export_for_test(9);
         assert_eq!(result.status, SealNativeStatus::Ok);
         let wire = Zeroizing::new(
             unsafe { std::slice::from_raw_parts(result.response.data, result.response.len) }

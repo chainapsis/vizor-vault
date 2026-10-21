@@ -1,3 +1,4 @@
+import 'package:seal/data/signer_network.dart';
 import 'package:seal/data/retirement_service.dart';
 
 class RecordingRetirementService implements RetirementService {
@@ -16,4 +17,18 @@ class RecordingRetirementService implements RetirementService {
     cancellations.add(id);
     return onCancel == null ? RetirementStatus.cancelled : await onCancel!(id);
   }
+}
+
+/// The confirmed-removal native contract, without a MethodChannel in host tests.
+class RemovalNetworkService implements NetworkService {
+  int reads = 0;
+  @override
+  Future<RuntimeNetworkState> refresh() async {
+    reads++;
+    return RuntimeNetworkState(network: 1, epoch: signerNetworkState.epoch + 1);
+  }
+
+  @override
+  Future<RuntimeNetworkState> switchTo(int target) =>
+      throw UnimplementedError();
 }

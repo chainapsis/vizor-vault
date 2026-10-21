@@ -87,6 +87,7 @@ internal interface VaultNativeSessions {
     fun renderPairingContext(pairing: ByteArray): ByteArray =
         NativeBridge.vaultRenderPairingContext(pairing)
     fun beginAccountExport(kind: Int, intent: ByteArray): ByteArray
+    fun finishAccountExport(token: ByteArray): ByteArray = throw VaultFailure(VaultFailureCode.NATIVE)
     fun cancelAccountExport(token: ByteArray): Int
     fun beginPassphrase(): ByteArray = throw VaultFailure(VaultFailureCode.NATIVE)
     fun submitPassphrase(
@@ -134,6 +135,7 @@ private object DirectVaultNativeSessions : VaultNativeSessions {
         NativeBridge.vaultRenderPairingContext(pairing)
     override fun beginAccountExport(kind: Int, intent: ByteArray) =
         consumeNativeBeginPacket(NativeBridge.vaultExportBegin(kind, intent))
+    override fun finishAccountExport(token: ByteArray) = NativeBridge.vaultExportFinish(token)
     override fun cancelAccountExport(token: ByteArray) = NativeBridge.vaultExportCancel(token)
     override fun beginPassphrase() = consumeNativeBeginPacket(NativeBridge.passphraseBegin())
     override fun submitPassphrase(
@@ -296,16 +298,8 @@ internal class AndroidViewingInstallOwner(
 
 internal object AndroidViewingBootstrapState {
     enum class State { UNATTEMPTED, RETRY_REQUIRED, READY, INVALIDATED }
-    private var selected = VaultNetwork.MAINNET
-    private val states = mutableMapOf<VaultNetwork, State>()
-    private val reasons = mutableMapOf<VaultNetwork, VaultFailureCode>()
-    private var state: State
-        get() = states[selected] ?: State.UNATTEMPTED
-        set(value) { states[selected] = value }
-    private var retryReason: VaultFailureCode?
-        get() = reasons[selected]
-        set(value) { if (value == null) reasons.remove(selected) else reasons[selected] = value }
-    @Synchronized fun activate(network: VaultNetwork) { selected = network }
+    private var state = State.UNATTEMPTED
+    private var retryReason: VaultFailureCode? = null
 
     @Synchronized fun classify(nativeStatus: Int): VaultFailureCode? {
         if (nativeStatus == 0) {
@@ -347,7 +341,6 @@ internal class AndroidVaultCoordinator(
     },
     private val nativeAccess: VaultNativeAccess = DirectVaultNativeAccess,
     private val credentialHandoff: CredentialHandoff = NoCredentialHandoff,
-    private val networkStore: ((AndroidVaultStorageGate.Owner, VaultNetwork) -> AndroidVaultStore)? = null,
 ) : SharedSpendProtectedAccess {
     private enum class Phase {
         INPUT,
@@ -369,11 +362,12 @@ internal class AndroidVaultCoordinator(
             val viewing: AndroidViewingInstallOwner,
         ) : Intent
         class ViewingInstall(val viewing: AndroidViewingInstallOwner) : Intent
-        class NetworkEntry(val token: ByteArray, val network: VaultNetwork) : Intent
+        class NetworkEntry(val token: ByteArray) : Intent
         class AccountExport(
             val id: String,
             val kind: AndroidAccountExportKind,
             val token: ByteArray,
+            val admissionTicket: Long,
         ) : Intent
         class SharedSpendSign(val id: String, val profile: SharedSpendProfile, val lease: ByteArray) : Intent
         class RoundSign(val id: String, val lease: ByteArray, val requestRetire: ByteArray, val terminal: ByteArray) : Intent {
@@ -433,12 +427,12 @@ internal class AndroidVaultCoordinator(
     val isBusy: Boolean get() = lifetime.hasPending() || cleanupsPending != 0 || keylessWork ||
         passphraseClosePending || pendingReviewScan != null
 
-    fun prepareNetworkEntry(target: VaultNetwork, token: ByteArray, completion: (Result<Unit>) -> Unit) {
+    fun prepareNetworkEntry(token: ByteArray, completion: (Result<Unit>) -> Unit) {
         scheduler.requireMain()
-        if (token.size != 32 || token.all { it == 0.toByte() } || target == VaultNetwork.selected()) {
+        if (token.size != 32 || token.all { it == 0.toByte() }) {
             completion(Result.failure(VaultFailure(VaultFailureCode.NATIVE))); return
         }
-        start(Intent.NetworkEntry(token.copyOf(), target), { completion(it.map { Unit }) })
+        start(Intent.NetworkEntry(token.copyOf()), { completion(it.map { Unit }) })
     }
 
     fun resume() { scheduler.requireMain(); lifetime.resume() }
@@ -711,7 +705,8 @@ internal class AndroidVaultCoordinator(
                 lifetime.requireActive(currentReservation.ticket)
                 beginAttempted = true
                 Intent.AccountExport(kind = kind, id = id,
-                    token = sessions.beginAccountExport(kind.nativeValue, intentBytes))
+                    token = sessions.beginAccountExport(kind.nativeValue, intentBytes),
+                    admissionTicket = admission.ticket())
             }
         } catch (error: Exception) {
             // A known rejection grants no token. An ambiguous JNI result cannot
@@ -1084,6 +1079,8 @@ internal class AndroidVaultCoordinator(
                 val result = try {
                     runCatching {
                         lifetime.requireActive(current.ticket)
+                        val intent = current.intent as Intent.AccountExport
+                        if (!admission.isCurrent(intent.admissionTicket)) throw VaultFailure(VaultFailureCode.CANCELLED)
                         AccountReveal.validateDisplay(
                             consumeNativeDisplayPacket(sessions.renderPairingContext(raw)),
                         )
@@ -1094,8 +1091,10 @@ internal class AndroidVaultCoordinator(
                         result.getOrNull()?.fill(0)
                         return@main
                     }
+                    val intent = current.intent as Intent.AccountExport
                     val failure = activeFailure(current.ticket)
-                        ?: result.exceptionOrNull()?.let(::stableFailure)
+                        ?: if (!admission.isCurrent(intent.admissionTicket)) VaultFailure(VaultFailureCode.CANCELLED)
+                        else result.exceptionOrNull()?.let(::stableFailure)
                     if (failure != null) {
                         result.getOrNull()?.fill(0)
                         retire(current, failure)
@@ -1232,8 +1231,42 @@ internal class AndroidVaultCoordinator(
         current.timer = scheduler.timeout(maxOf(0, ticket.deadline - scheduler.now())) {
             if (operation === current) retire(current, VaultFailure(VaultFailureCode.EXPIRED))
         }
-        prepare(current)
+        if (intent is Intent.AccountExport) runAccountDisclosure(current) else prepare(current)
         return true
+    }
+
+    private fun runAccountDisclosure(current: Operation) {
+        val intent = current.intent as Intent.AccountExport
+        current.phase = Phase.RUNNING
+        try {
+            scheduler.worker {
+                val result = runCatching {
+                    lifetime.requireActive(current.ticket)
+                    if (cleanupFault) throw VaultFailure(VaultFailureCode.STORAGE)
+                    if (!admission.isCurrent(intent.admissionTicket)) throw VaultFailure(VaultFailureCode.CANCELLED)
+                    val output = consumeNativeProductPacket(sessions.finishAccountExport(intent.token), 1536)
+                    if (!admission.isCurrent(intent.admissionTicket)) {
+                        output.fill(0); throw VaultFailure(VaultFailureCode.CANCELLED)
+                    }
+                    output
+                }
+                scheduler.main {
+                    if (operation !== current) { result.getOrNull()?.fill(0); return@main }
+                    val failure = activeFailure(current.ticket)
+                        ?: if (!admission.isCurrent(intent.admissionTicket)) VaultFailure(VaultFailureCode.CANCELLED)
+                        else result.exceptionOrNull()?.let(::stableFailure)
+                    if (failure != null) {
+                        result.getOrNull()?.fill(0); retire(current, failure); return@main
+                    }
+                    current.phase = Phase.RESPONDED
+                    current.response = result.getOrThrow()
+                    val callback = current.completion
+                    current.completion = null
+                    if (runCatching { callback?.invoke(result) }.isFailure)
+                        retire(current, VaultFailure(VaultFailureCode.NATIVE))
+                }
+            }
+        } catch (failure: Exception) { retire(current, stableFailure(failure)) }
     }
 
     private fun prepare(current: Operation) {
@@ -1244,9 +1277,7 @@ internal class AndroidVaultCoordinator(
             val result = runCatching {
                 lifetime.requireActive(ticket)
                 if (cleanupFault) throw VaultFailure(VaultFailureCode.STORAGE)
-                val store = if (intent is Intent.NetworkEntry)
-                    networkStore?.invoke(reservation.owner, intent.network) ?: throw VaultFailure(VaultFailureCode.NATIVE)
-                    else store(reservation.owner)
+                val store = store(reservation.owner)
                 val prepared = when (intent) {
                     is Intent.Create -> store.prepareCreation(intent.profile)
                     is Intent.ViewingInstall -> store.prepareViewingInstall(intent.viewing.copyToken())
@@ -1261,7 +1292,7 @@ internal class AndroidVaultCoordinator(
                         SharedSpendProfile.TRANSPARENT_OPERATION_V1 ->
                             store.prepareTransparentOperationSigning(intent.lease)
                     }
-                    is Intent.AccountExport -> store.prepareAccountExport(intent.token)
+                    is Intent.AccountExport -> error("Account disclosure cannot read protected custody")
                     is Intent.PhraseReveal -> store.preparePhraseReveal(intent.handle)
                     is Intent.PassphraseOpen -> store.preparePassphraseOpen(intent.token)
                 }
@@ -1305,11 +1336,7 @@ internal class AndroidVaultCoordinator(
         val nativeHandoffPurpose = when (val intent = current.intent) {
             is Intent.Create -> "creation"
             is Intent.Sign -> "legacySigning"
-            is Intent.AccountExport -> when (intent.kind) {
-                AndroidAccountExportKind.ACCOUNT -> "accountExport"
-                AndroidAccountExportKind.TEX_EXTENSION -> "texAccountExport"
-                AndroidAccountExportKind.PAIRING_CONTEXT -> "pairingContextExport"
-            }
+            is Intent.AccountExport -> error("Account disclosure cannot authenticate")
             is Intent.PhraseReveal -> "phraseReveal"
             is Intent.PassphraseOpen -> "passphraseOpen"
             is Intent.ViewingInstall, is Intent.NetworkEntry, is Intent.SharedSpendSign, is Intent.RoundSign -> null
@@ -1747,7 +1774,7 @@ internal class AndroidVaultCoordinator(
     private fun protectedCustodyFault(intent: Intent, code: VaultFailureCode): Boolean {
         val freshRead = intent is Intent.Sign || intent is Intent.SharedSpendSign || intent is Intent.RoundSign ||
             intent is Intent.ViewingInstall || intent is Intent.PhraseReveal ||
-            intent is Intent.AccountExport || intent is Intent.PassphraseOpen
+            intent is Intent.PassphraseOpen
         return freshRead && code in setOf(
             VaultFailureCode.CUSTODY_MISSING,
             VaultFailureCode.CUSTODY_CORRUPT,
@@ -1821,11 +1848,7 @@ internal class AndroidVaultCoordinator(
             SharedSpendProfile.LINKED_TEX_V1 -> "Sign the reviewed linked TEX request."
             SharedSpendProfile.TRANSPARENT_OPERATION_V1 -> "Sign the reviewed transaction."
         }
-        is Intent.AccountExport -> when (intent.kind) {
-            AndroidAccountExportKind.ACCOUNT -> "Reveal this account's viewing key."
-            AndroidAccountExportKind.TEX_EXTENSION -> "Reveal this account's TEX context."
-            AndroidAccountExportKind.PAIRING_CONTEXT -> "Pair this account for offline signing."
-        }
+        is Intent.AccountExport -> error("Account disclosure cannot authenticate")
         is Intent.PhraseReveal -> "View your recovery phrase on this device."
         is Intent.PassphraseOpen -> "Open this passphrase wallet."
     }
@@ -1844,7 +1867,6 @@ internal class AndroidVaultCoordinator(
         ): AndroidVaultCoordinator =
             AndroidVaultCoordinator({ AndroidVaultStore.forApp(activity.applicationContext, it) }, admission,
                 SystemVaultAuthenticator(activity), SystemVaultScheduler(), DirectVaultNativeSessions,
-                owner, onCustodyAdmission, credentialHandoff = credentialHandoff,
-                networkStore = { root, network -> AndroidVaultStore.forApp(activity.applicationContext, root, network) })
+                owner, onCustodyAdmission, credentialHandoff = credentialHandoff)
     }
 }

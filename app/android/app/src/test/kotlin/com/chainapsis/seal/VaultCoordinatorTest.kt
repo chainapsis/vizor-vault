@@ -170,6 +170,8 @@ private class SyntheticVaultSessions : VaultNativeSessions {
         if (passphraseStatusThrows) throw IllegalStateException()
         return ByteBuffer.allocate(8).putInt(0).putInt(passphraseKind).array()
     }
+    var finishExport: (ByteArray) -> ByteArray = { throw VaultFailure(VaultFailureCode.NATIVE) }
+    override fun finishAccountExport(token: ByteArray) = finishExport(token)
     val exportBegins = mutableListOf<Pair<Int, ByteArray>>()
     val exportTokens = mutableListOf<ByteArray>()
     val cancelledExports = mutableListOf<ByteArray>()
@@ -231,11 +233,13 @@ private class SyntheticVaultSessions : VaultNativeSessions {
     val pairingRenderedSources = mutableListOf<ByteArray>()
     val pairingRenderedCopies = mutableListOf<ByteArray>()
     var pairingRenderStatus = 0
+    var beforePairingRender: (() -> Unit)? = null
     var pairingRenderThrows = false
     var pairingDisplay = "{\"ok\":true,\"kind\":\"account\",\"frames\":[]}".encodeToByteArray()
     override fun renderPairingContext(pairing: ByteArray): ByteArray {
         pairingRenderedSources.add(pairing)
         pairingRenderedCopies.add(pairing.copyOf())
+        beforePairingRender?.invoke()
         if (pairingRenderThrows) throw IllegalStateException()
         val payload = if (pairingRenderStatus == 0) pairingDisplay.copyOf() else byteArrayOf()
         return ByteBuffer.allocate(4 + payload.size).putInt(pairingRenderStatus).put(payload).array()
@@ -317,7 +321,7 @@ class VaultCoordinatorTest {
         val storageGate = AndroidVaultStorageGate()
         val owner = storageGate.reserveOwner()
         val store = AndroidVaultStore(
-            keys, blobs, native, expectations, owner, VaultNetwork.TESTNET, decrypt = decrypt,
+            keys, blobs, native, expectations, owner, decrypt = decrypt,
         )
         val scheduler = ManualVaultScheduler()
         val auth = ManualVaultAuthenticator()
@@ -352,7 +356,7 @@ class VaultCoordinatorTest {
         }, { handle -> admission.transition { cameras.clearHandle(handle)?.invoke() } },
             { handle -> admission.transition { native.cancelHandle(handle) } }, { revocations++ })
         val results = mutableListOf<Result<ByteArray?>>()
-        init { sessions.addressCancel = native::cancelHandle; coordinator.resume() }
+        init { sessions.addressCancel = native::cancelHandle; sessions.finishExport = native::exportFinish; coordinator.resume() }
 
         fun create() {
             coordinator.createConfirmedDraft(AndroidVaultProfile.STRONGBOX, ByteArray(32) { 7 },
@@ -457,9 +461,6 @@ class VaultCoordinatorTest {
         verify { f ->
             f.coordinator.finishSigning(ByteArray(128), f.scheduler.now() + 120_000) {}
         }
-        verify { f -> f.coordinator.exportAccount("01".repeat(32), f.scheduler.now() + 120_000) {} }
-        verify { f -> f.coordinator.exportTexAccountExtension("06".repeat(32), f.scheduler.now() + 120_000) {} }
-        verify { f -> f.coordinator.exportPairingContext("09".repeat(32), f.scheduler.now() + 120_000) {} }
         verify { f ->
             f.coordinator.revealPhrase("ef".repeat(32), f.scheduler.now() + 120_000, {}) {}
         }
@@ -647,8 +648,7 @@ class VaultCoordinatorTest {
         var result: Result<ByteArray?>? = null
         f.coordinator.exportPairingContext("09".repeat(32), f.scheduler.now() + 120_000) { result = it }
         f.scheduler.drain()
-        assertEquals(1, f.auth.prompts.size)
-        f.success()
+        assertEquals(0, f.auth.prompts.size)
 
         val nativeDisplay = result!!.getOrThrow()!!
         val expected = f.sessions.pairingDisplay
@@ -684,8 +684,7 @@ class VaultCoordinatorTest {
         var fresh: Result<ByteArray?>? = null
         f.coordinator.exportPairingContext("09".repeat(32), f.scheduler.now() + 120_000) { fresh = it }
         f.scheduler.drain()
-        assertEquals(2, f.auth.prompts.size)
-        f.auth.prompts.last().let { it.success(it.cipher) }
+        assertEquals(0, f.auth.prompts.size)
         f.scheduler.drain()
         assertArrayEquals(expected, fresh!!.getOrThrow())
         f.coordinator.discardResponse { assertTrue(it.isSuccess) }
@@ -693,9 +692,10 @@ class VaultCoordinatorTest {
         assertFalse(f.coordinator.isBusy)
     }
 
-    @Test fun accountExportReservesExactNativeOwnerBeforeProtectedReadAndFinishesOnce() {
+    @Test fun accountExportUsesViewingLeaseWithoutProtectedReadOrCredentialHandoff() {
         val f = fixture()
         f.existingVault()
+        val readsBefore = f.keys.loads
         val id = "09".repeat(32)
         var result: Result<ByteArray?>? = null
 
@@ -708,15 +708,14 @@ class VaultCoordinatorTest {
         assertTrue(f.auth.prompts.isEmpty())
 
         f.scheduler.drain()
-        assertEquals(1, f.auth.prompts.size)
-        assertEquals(0, f.native.pairingExports)
-        f.success()
+        assertTrue(f.auth.prompts.isEmpty())
+        assertEquals(0, f.handoff.nativeBegins)
+        assertEquals(0, f.handoff.dartBegins)
+        assertEquals(readsBefore, f.keys.loads)
 
         assertTrue(result!!.isSuccess)
         assertEquals(1, f.native.pairingExports)
         assertEquals(1, f.native.exportTokenReferences.size)
-        assertTrue(f.native.exportBuffersWereDirect)
-        assertTrue(f.native.exportBuffers.single().isZeroedDirectBuffer())
         assertTrue(f.coordinator.isBusy)
 
         f.sessions.exportCancelStatus = 6
@@ -728,6 +727,25 @@ class VaultCoordinatorTest {
         assertTrue(f.sessions.exportTokens.single().all { it == 0.toByte() })
         assertEquals(0, f.sessions.resets)
         assertFalse(f.coordinator.isBusy)
+    }
+
+    @Test fun accountDisclosureRejectsAdmissionReplacementBeforeFinishOrDuringRender() {
+        for (duringRender in listOf(false, true)) {
+            val f = fixture(); f.existingVault()
+            val readsBefore = f.keys.loads
+            var result: Result<ByteArray?>? = null
+            if (duringRender) f.sessions.beforePairingRender = { f.admission.transition {} }
+            f.coordinator.exportPairingContext("09".repeat(32), f.scheduler.now() + 120_000) { result = it }
+            if (!duringRender) f.admission.transition {}
+            f.scheduler.drain()
+            assertEquals(VaultFailureCode.CANCELLED, (result!!.exceptionOrNull() as VaultFailure).code)
+            assertEquals(readsBefore, f.keys.loads)
+            assertTrue(f.auth.prompts.isEmpty())
+            assertEquals(if (duringRender) 1 else 0, f.native.pairingExports)
+            assertTrue(f.sessions.pairingRenderedSources.all { bytes -> bytes.all { it == 0.toByte() } })
+            assertFalse(f.coordinator.isBusy)
+            assertEquals(0, f.sessions.resets)
+        }
     }
 
     @Test fun accountExportRoutesOnlyTheThreeFixedNativeKinds() {
@@ -778,13 +796,10 @@ class VaultCoordinatorTest {
         f.existingVault()
         var result: Result<ByteArray?>? = null
         f.coordinator.exportAccount("01".repeat(32), f.scheduler.now() + 120_000) { result = it }
-        f.scheduler.drain()
-        val prompt = f.auth.prompts.single()
         val token = f.sessions.exportTokens.single().copyOf()
 
         var cleanup: Result<Unit>? = null
         f.coordinator.cancel { cleanup = it }
-        prompt.success(prompt.cipher)
         f.scheduler.drain()
 
         assertTrue(cleanup!!.isSuccess)
@@ -828,7 +843,6 @@ class VaultCoordinatorTest {
         val f = fixture()
         f.existingVault()
         f.coordinator.exportAccount("01".repeat(32), f.scheduler.now() + 120_000) { f.results.add(it) }
-        f.scheduler.drain()
         f.sessions.exportCancelStatus = 9
         var cleanup: Result<Unit>? = null
         f.coordinator.cancel { cleanup = it }
@@ -851,7 +865,7 @@ class VaultCoordinatorTest {
         f.native.exportStatus = 15
         f.coordinator.exportAccount("01".repeat(32), f.scheduler.now() + 120_000) { f.results.add(it) }
         f.scheduler.drain()
-        f.success()
+        assertTrue(f.auth.prompts.isEmpty())
 
         assertEquals(VaultFailureCode.UNAVAILABLE, f.failure())
         assertTrue(f.native.viewingReady)
@@ -865,7 +879,6 @@ class VaultCoordinatorTest {
             var result: Result<ByteArray?>? = null
             f.coordinator.exportPairingContext("09".repeat(32), f.scheduler.now() + 120_000) { result = it }
             f.scheduler.drain()
-            f.auth.prompts.single().let { it.success(it.cipher) }
             f.scheduler.drain()
             val nativeDisplay = result!!.getOrThrow()!!
             val channel = RecordingAccountChannelResult()
@@ -899,8 +912,7 @@ class VaultCoordinatorTest {
                 assertEquals(VaultFailureCode.STORAGE, (fresh!!.exceptionOrNull() as VaultFailure).code)
             } else {
                 f.scheduler.drain()
-                assertEquals(2, f.auth.prompts.size)
-                f.auth.prompts.last().let { it.success(it.cipher) }
+                assertEquals(0, f.auth.prompts.size)
                 f.scheduler.drain()
                 assertTrue(fresh!!.isSuccess)
                 f.coordinator.discardResponse { assertTrue(it.isSuccess) }
@@ -909,16 +921,13 @@ class VaultCoordinatorTest {
         }
     }
 
-    @Test fun cancelledPairingAuthenticationCannotPublishOrRenderLateContext() {
+    @Test fun cancelledQueuedPairingDisclosureCannotPublishOrRenderLateContext() {
         val f = fixture()
         f.existingVault()
         var result: Result<ByteArray?>? = null
         f.coordinator.exportPairingContext("09".repeat(32), f.scheduler.now() + 120_000) { result = it }
-        f.scheduler.drain()
-        val stalePrompt = f.auth.prompts.single()
         var cleanup: Result<Unit>? = null
         f.coordinator.cancel { cleanup = it }
-        stalePrompt.success(stalePrompt.cipher)
         f.scheduler.drain()
 
         assertEquals(VaultFailureCode.CANCELLED, (result!!.exceptionOrNull() as VaultFailure).code)
@@ -1206,7 +1215,7 @@ class VaultCoordinatorTest {
 
     @Test fun rejectedProtectedReadCleanupDoesNotPublishItsPrivateOutput() {
         val f = fixture(); f.existingVault()
-        f.coordinator.exportAccount("01".repeat(32), f.scheduler.now() + 120_000) { f.results.add(it) }
+        f.coordinator.finishSigning(ByteArray(128), f.scheduler.now() + 120_000) { f.results.add(it.map { null }) }
         f.scheduler.drain()
         f.auth.prompts.last().let { it.success(it.cipher) }
         f.scheduler.workerOne()
@@ -1216,7 +1225,7 @@ class VaultCoordinatorTest {
         assertEquals(VaultFailureCode.STORAGE, f.failure())
         assertTrue(f.storageGate.hasCleanupFault)
         assertFalse(f.coordinator.isBusy)
-        assertTrue(f.native.exportPackets.all { packet -> packet.all { it == 0.toByte() } })
+        assertTrue(f.native.signPackets.all { packet -> packet.all { it == 0.toByte() } })
     }
 
     private val phraseId = "ef".repeat(32)

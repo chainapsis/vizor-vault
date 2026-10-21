@@ -83,6 +83,7 @@ void main() {
           addressCameraService: RequestCamera(),
           accountDisplayNameStore: _Names(),
           retirementService: RecordingRetirementService(),
+          networkService: RemovalNetworkService(),
         );
         addTearDown(() async {
           app.dispose();
@@ -268,6 +269,7 @@ void main() {
         signer,
         vaultService: vault,
         retirementService: retirement,
+        networkService: RemovalNetworkService(),
         passphraseService: PassphraseFake(),
       );
       addTearDown(() {
@@ -299,6 +301,7 @@ void main() {
       signer,
       vaultService: vault,
       retirementService: retirement,
+      networkService: RemovalNetworkService(),
       passphraseService: PassphraseFake(),
     );
     addTearDown(() {

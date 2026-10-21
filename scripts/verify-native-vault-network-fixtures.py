@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify the immutable public native-vault fixtures for both build networks."""
+"""Verify the immutable public native-vault fixtures for both derived transaction networks."""
 
 from __future__ import annotations
 
@@ -29,6 +29,9 @@ MAINNET_FILES = {
     "mainnet-review.json",
     "mainnet-transaction.bin",
 }
+# The introduction included source overlays on this base; generation metadata
+# describes historical inputs, not reproducibility by the current worktree.
+MAINNET_MANIFEST_SHA256 = "44db3f15e3f91643b03882ef400706e088682f6dd2b187f6aaf0449661170e07"
 CANONICAL_BASE_COMMIT = "dbdafeb5419b0bbb1dc967c52db28bff3eb4e5e8"
 
 
@@ -89,28 +92,26 @@ def verify_mainnet() -> None:
         raise ValueError("Mainnet canonical source base differs")
     if set(manifest.get("files", {})) != MAINNET_FILES:
         raise ValueError("Mainnet catalog file set differs")
+    if digest(manifest_path) != MAINNET_MANIFEST_SHA256:
+        raise ValueError("immutable Mainnet manifest changed")
     for entry in manifest["files"].values():
         resolve_entry(manifest_path, entry)
     sources = manifest.get("generator_sources")
-    expected_sources = {
-        "fixture.rs": ROOT / "crates" / "seal-test-host" / "src" / "fixture.rs",
-        "receive_fixture.rs": ROOT / "crates" / "seal-test-host" / "src" / "receive_fixture.rs",
-        "signed_fixture.rs": ROOT / "crates" / "seal-test-host" / "src" / "signed_fixture.rs",
-        "vault_fixture.rs": ROOT / "crates" / "seal-test-host" / "src" / "vault_fixture.rs",
-        "Cargo.lock": ROOT / "Cargo.lock",
-    }
+    expected_sources = {"fixture.rs", "receive_fixture.rs", "signed_fixture.rs", "vault_fixture.rs", "Cargo.lock"}
     if not isinstance(sources, dict) or set(sources) != set(expected_sources):
         raise ValueError("Mainnet generator source set differs")
-    for name, path in expected_sources.items():
+    for name in expected_sources:
         entry = sources[name]
-        if set(entry) != {"bytes", "sha256"} or entry["bytes"] != path.stat().st_size or entry["sha256"] != digest(path):
-            raise ValueError(f"Mainnet generator source changed: {name}")
+        if set(entry) != {"bytes", "sha256"} or type(entry["bytes"]) is not int or entry["bytes"] <= 0 or \
+                not isinstance(entry["sha256"], str) or len(entry["sha256"]) != 64 or \
+                any(character not in "0123456789abcdef" for character in entry["sha256"]):
+            raise ValueError(f"invalid historical Mainnet generator metadata: {name}")
 
 
 def main() -> None:
     verify_testnet()
     verify_mainnet()
-    print("Native-vault network fixtures: exact Testnet history and source-bound Mainnet corpus passed.")
+    print("Native-vault network fixtures: exact Testnet history and immutable historical Mainnet corpus passed; current-generator reproducibility is not asserted.")
 
 
 if __name__ == "__main__":

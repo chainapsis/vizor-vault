@@ -5,7 +5,7 @@ use crate::android::{fixed_bytes, native_packet, native_token};
 use jni::{
     JNIEnv,
     objects::{JByteArray, JByteBuffer, JObject},
-    sys::{jboolean, jbyteArray, jint},
+    sys::{jbyteArray, jint},
 };
 use seal_core::native_vault::PAYLOAD_BYTES;
 use std::{
@@ -1710,7 +1710,6 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultExportFinish<'
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     lease: JByteArray<'local>,
-    payload: JByteBuffer<'local>,
 ) -> jbyteArray {
     let mut accepted = None;
     let packet = catch_unwind(AssertUnwindSafe(|| {
@@ -1721,17 +1720,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultExportFinish<'
             }
         };
         accepted = Some(lease);
-        let result = match direct_payload(&env, &payload) {
-            // SAFETY: Custody owns this exact direct buffer and wipes it after
-            // this synchronous call, including JNI and rendering failures.
-            Ok(payload) => unsafe {
-                seal_vault_export_finish(lease, payload.as_ptr(), payload.len())
-            },
-            Err(status) => {
-                let _ = seal_vault_export_cancel(lease);
-                SealNativeFinishResult::failure(status)
-            }
-        };
+        let result = seal_vault_export_finish(lease);
         buffer_packet(&env, result)
     }))
     .unwrap_or(ptr::null_mut());
@@ -1972,29 +1961,14 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_networkSwitchBegin(
     _object: JObject<'_>,
     target: jint,
     generation: JByteArray<'_>,
-    empty: jboolean,
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
         let result = (|| {
-            let length = env
-                .get_array_length(&generation)
-                .map_err(|_| SealNativeStatus::InvalidInput)?;
-            if empty > 1 || target < 0 || (empty == 1 && length != 0) {
+            if target < 0 {
                 return Err(SealNativeStatus::InvalidInput);
             }
-            let bytes = if empty == 0 {
-                Some(fixed_bytes::<32>(&env, &generation)?)
-            } else {
-                None
-            };
-            Ok(unsafe {
-                seal_network_switch_begin(
-                    target as u32,
-                    bytes.as_ref().map_or(ptr::null(), |value| value.as_ptr()),
-                    bytes.as_ref().map_or(0, |value| value.len()),
-                    u32::from(empty),
-                )
-            })
+            let bytes = fixed_bytes::<32>(&env, &generation)?;
+            Ok(unsafe { seal_network_switch_begin(target as u32, bytes.as_ptr(), bytes.len()) })
         })();
         let (status, token, requires_read) = match result {
             Ok(value) => (value.status, value.token, value.requires_read),
@@ -2062,17 +2036,9 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_networkSwitchCancel
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_networkForgetCached(
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_networkWalletRemoved(
     _env: JNIEnv<'_>,
     _object: JObject<'_>,
-    target: jint,
 ) -> jint {
-    catch_unwind(AssertUnwindSafe(|| {
-        if target < 0 {
-            SealNativeStatus::InvalidInput as jint
-        } else {
-            seal_network_forget_cached(target as u32) as jint
-        }
-    }))
-    .unwrap_or(SealNativeStatus::Internal as jint)
+    seal_network_wallet_removed() as jint
 }

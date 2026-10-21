@@ -105,7 +105,7 @@ internal object CreationFilesystemProbe {
         val marker = expectedMarker(form.profile)
         try {
             FileVaultBlobs(directory, ::publishAndroidVaultFile, ::syncVaultDirectory).commitNew(fixedRecord)
-            FileVaultExpectations(directory, VaultNetwork.selected()).commitNew(form.profile)
+            FileVaultExpectations(directory).commitNew(form.profile)
             val orphan = orphanPrepare(directory, '2')
             writePrivate(orphan, ByteArray(41) { 0x2A })
             val before = snapshot("orphan-committed-vault/before-native-removal", directory, keys)
@@ -192,7 +192,7 @@ internal object CreationFilesystemProbe {
         val pending = FileVaultPendingCreations(directory)
         val prepared = pending.prepare(AndroidVaultProfile.STRONGBOX, VaultNetwork.selected())
         keys.create(prepared.form)
-        FileVaultExpectations(directory, VaultNetwork.selected()).commitNew(AndroidVaultProfile.STRONGBOX)
+        FileVaultExpectations(directory).commitNew(AndroidVaultProfile.STRONGBOX)
         val before = snapshot("prepared-marker-blocked/before", directory, keys)
         expectStorage { reconcileFresh(directory, keys) }
         val after = snapshot("prepared-marker-blocked/after", directory, keys)
@@ -251,7 +251,7 @@ internal object CreationFilesystemProbe {
         prepareDirectory(directory)
         val keys = FixtureKeys()
         authorize(directory, keys)
-        FileVaultExpectations(directory, VaultNetwork.selected()).commitNew(AndroidVaultProfile.TEE)
+        FileVaultExpectations(directory).commitNew(AndroidVaultProfile.TEE)
         val before = snapshot("authorized-marker-mismatch/before", directory, keys)
         expectStorage { reconcileFresh(directory, keys) }
         val after = snapshot("authorized-marker-mismatch/after", directory, keys)
@@ -303,7 +303,7 @@ internal object CreationFilesystemProbe {
             },
         )
         expectFailure { reconcilePendingCreation(
-            keys, cutBlobs, FileVaultExpectations(directory, VaultNetwork.selected()),
+            keys, cutBlobs, FileVaultExpectations(directory),
             FileVaultPendingCreations(directory), VaultNetwork.selected(),
         ) }
         check(blobDirectorySyncs == 2)
@@ -318,7 +318,6 @@ internal object CreationFilesystemProbe {
         var markerDirectorySyncs = 0
         val cutExpectations = FileVaultExpectations(
             directory,
-            VaultNetwork.selected(),
             ::publishAndroidVaultFile,
             { path ->
                 if (path == directory && ++markerDirectorySyncs == 2) throw java.io.IOException("controlled marker sync cut")
@@ -358,7 +357,7 @@ internal object CreationFilesystemProbe {
         reconcilePendingCreation(
             keys,
             FileVaultBlobs(directory, ::publishAndroidVaultFile, ::syncVaultDirectory),
-            FileVaultExpectations(directory, VaultNetwork.selected()),
+            FileVaultExpectations(directory),
             FileVaultPendingCreations(directory),
             VaultNetwork.selected(),
         )
@@ -369,7 +368,7 @@ internal object CreationFilesystemProbe {
         val actual = blobs.read()
         try { check(actual.contentEquals(expectedRecord)) }
         finally { actual.fill(0) }
-        check(FileVaultExpectations(directory, VaultNetwork.selected()).readForm() ==
+        check(FileVaultExpectations(directory).readForm() ==
             AndroidVaultStorageForm.bound(AndroidVaultProfile.STRONGBOX, VaultNetwork.selected()))
         check(FileVaultPendingCreations(directory).read() == null)
         check(keys.contains() && keys.deleted == 0)

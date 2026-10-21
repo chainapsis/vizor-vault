@@ -22,11 +22,10 @@ void main() {
     'version': 1,
     'state': state.name,
     'recoveryEligible': switch (state) {
-      VaultState.locked || VaultState.networkMismatch => true,
+      VaultState.locked => true,
       _ => false,
     },
-    if (const {VaultState.locked, VaultState.networkMismatch}.contains(state))
-      'profile': 'ios-keychain-device-passcode',
+    if (state == VaultState.locked) 'profile': 'ios-keychain-device-passcode',
     'inspectionCode': ?inspectionCode,
   };
 
@@ -63,28 +62,28 @@ void main() {
       expect(parsed.recoveryEligible, isTrue);
     }
     expect(
-      VaultInventory.fromNative(inventoryFor(VaultState.networkMismatch)).state,
-      VaultState.networkMismatch,
+      () => VaultInventory.fromNative({
+        'version': 1,
+        'state': 'networkMismatch',
+        'recoveryEligible': true,
+        'profile': 'ios-keychain-device-passcode',
+      }),
+      throwsA(isA<NativeFailure>()),
     );
-    final genericMismatch = VaultInventory.fromNative({
-      'version': 1,
-      'state': 'networkMismatch',
-      'recoveryEligible': false,
-    });
-    expect(genericMismatch.profile, isNull);
-    expect(genericMismatch.recoveryEligible, isFalse);
-    final blockedIosMismatch = VaultInventory.fromNative({
-      'version': 1,
-      'state': 'networkMismatch',
-      'inspectionCode': 'IOS-N04',
-      'recoveryEligible': false,
-    });
-    expect(
-      blockedIosMismatch.inspectionCode,
-      VaultInspectionCode.iosForeignNetwork,
-    );
-    expect(blockedIosMismatch.profile, isNull);
-    expect(blockedIosMismatch.recoveryEligible, isFalse);
+    for (final value in [
+      {'version': 1, 'state': 'networkMismatch', 'recoveryEligible': false},
+      {
+        'version': 1,
+        'state': 'networkMismatch',
+        'inspectionCode': 'IOS-N04',
+        'recoveryEligible': false,
+      },
+    ]) {
+      expect(
+        () => VaultInventory.fromNative(value),
+        throwsA(isA<NativeFailure>()),
+      );
+    }
   });
 
   test(
@@ -172,12 +171,7 @@ void main() {
         inventoryFor(code.state, inspectionCode: code.wireId),
       );
       expect(parsed.inspectionCode, code);
-      expect(
-        parsed.profile,
-        code.state == VaultState.networkMismatch
-            ? 'ios-keychain-device-passcode'
-            : isNull,
-      );
+      expect(parsed.profile, isNull);
       for (final state in VaultState.values.where(
         (state) => state != code.state,
       )) {

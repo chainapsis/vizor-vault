@@ -35,14 +35,15 @@ typedef struct SealNetworkSwitchResult {
   uint32_t requires_read;
 } SealNetworkSwitchResult;
 SealNetworkStateResult seal_network_state(void);
+/* Native platform only, after confirmed empty custody and complete cleanup. */
+uint32_t seal_network_wallet_removed(void);
 uint32_t seal_network_bind_current(const uint8_t *generation, size_t len);
 SealNetworkSwitchResult seal_network_switch_begin(
-    uint32_t target, const uint8_t *generation, size_t len, uint32_t empty);
+    uint32_t target, const uint8_t *generation, size_t len);
 uint32_t seal_network_switch_prepare(
     SealNativeToken token, const uint8_t *payload, size_t len);
 uint32_t seal_network_switch_commit(SealNativeToken token);
 uint32_t seal_network_switch_cancel(SealNativeToken token);
-uint32_t seal_network_forget_cached(uint32_t target);
 /* Exact native route after keyless preflight: 0 unknown, 1 shared spend,
  * 2 linked TEX, 3 general transparent operation.
  * The token is an owned handle/lease, never inferred by byte size. */
@@ -79,13 +80,13 @@ typedef struct SealNativeTransparentOperationBinding {
 
 /* Status: 0 ok, 1 invalid input, 2 invalid handle, 3 binding mismatch,
  * 4 pending, 5 expired, 6 invalid lease, 7 unavailable, 8 operation failed,
- * 9 internal, 10 response limit, 11 protected record for another network,
+ * 9 internal, 10 response limit, 11 selected transaction network mismatch,
  * 13 scan/preflight resource limit (the matched scan owner is discarded),
  * 14 process viewing identity unavailable, 15 stale viewing generation/install,
  * 16 passphrase entries differ after standard NFKD normalization,
  * 17 fewer than 50 physical dice rolls, 18 a dice face exceeds 30 percent,
  * 19 unsupported Sapling spend or output (the matched scan owner is discarded).
- * 11 describes a valid record and never means corrupt custody.
+ * 11 describes request/selection mismatch, never corrupt custody.
  * Failure outputs are empty/zero. */
 typedef struct SealNativeLeaseResult {
   uint32_t status;
@@ -324,13 +325,12 @@ uint32_t seal_vault_abort(SealNativeToken token);
 /* Explicit selected-context account disclosure. Kinds are canonical protocol
  * kinds: 1 account, 6 TEX extension, 9 pairing envelope. Begin binds the kind,
  * exact 32-byte UI intent, selected viewing generation and one original
- * 120-second deadline. Finish consumes one fresh 80-byte protected record and
- * returns canonical CBOR only when the full base family and selected identity
- * still match. The native caller clears its own protected plaintext. */
+ * 120-second deadline, native network epoch and viewing identity. Finish
+ * reconstructs canonical CBOR from that viewing-only claim; it accepts no seed,
+ * protected record or passphrase. No unavailable-context fallback exists. */
 SealNativeLeaseResult seal_vault_export_begin(uint32_t kind,
     const uint8_t *intent, size_t intent_len);
-SealNativeFinishResult seal_vault_export_finish(SealNativeToken lease,
-    const uint8_t *payload, size_t len);
+SealNativeFinishResult seal_vault_export_finish(SealNativeToken lease);
 uint32_t seal_vault_export_cancel(SealNativeToken lease);
 /* Separate public renderer for a completed kind-6 disclosure. */
 SealNativeDisplayResult seal_vault_render_tex_account_extension(
@@ -339,11 +339,11 @@ SealNativeDisplayResult seal_vault_render_tex_account_extension(
  * modules without publishing the pairing CBOR through the Dart channel. */
 SealNativeDisplayResult seal_vault_render_pairing_context(
     const uint8_t *input, size_t len);
-/* Integrity under the record's own encoded network only: a valid record for
- * another network returns 0 here and is typed by seal_vault_network_status. */
+/* Validate the complete canonical Mainnet custody record. Noncanonical
+ * record domains fail; request-network checks are separate. */
 uint32_t seal_vault_validate(const uint8_t *input, size_t len);
-/* After protected retrieval and integrity validation: 0 this build's network,
- * 1 invalid, 11 another network. Grants no authority. */
+/* Validate canonical custody before native-selected network derivation:
+ * 0 valid, 1 invalid. Grants no request or signing authority. */
 uint32_t seal_vault_network_status(const uint8_t *input, size_t len);
 
 /* Native-only phrase viewing, distinct from draft/signing capabilities.

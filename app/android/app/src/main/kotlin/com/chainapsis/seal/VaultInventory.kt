@@ -14,7 +14,6 @@ internal fun requireInventoryKey(key: Key?): SecretKey =
 
 internal enum class VaultInventoryState(val wire: String) {
     EMPTY("empty"), LOCKED("locked"), MISSING("missing"), INCONSISTENT("inconsistent"), CORRUPT("corrupt"), UNAVAILABLE("unavailable"),
-    NETWORK_MISMATCH("networkMismatch"),
 }
 
 /// LOCKED describes public structure/key metadata only. No ciphertext is
@@ -41,6 +40,7 @@ internal fun inspectVaultInventory(
         !keyExists && !blobExists -> AndroidVaultInventory(
             if (form == null) VaultInventoryState.EMPTY else VaultInventoryState.MISSING)
         form == null -> AndroidVaultInventory(VaultInventoryState.INCONSISTENT)
+        form.network != VaultNetwork.MAINNET -> AndroidVaultInventory(VaultInventoryState.CORRUPT)
         keyExists != blobExists -> AndroidVaultInventory(VaultInventoryState.INCONSISTENT)
         !keys.containsExactly(form) -> AndroidVaultInventory(VaultInventoryState.INCONSISTENT)
         else -> {
@@ -49,19 +49,11 @@ internal fun inspectVaultInventory(
                 !AndroidVaultPolicy.accepts(form.profile, keys.observationForInventory(form))) {
                 AndroidVaultInventory(VaultInventoryState.INCONSISTENT)
             } else {
-                val selected = try {
-                    expectations.read() == form.profile
-                } catch (failure: VaultFailure) {
-                    if (failure.code == VaultFailureCode.NETWORK_MISMATCH) false else throw failure
-                }
-                if (expectations.readForm() != form) {
+                val canonical = expectations.read() == form.profile
+                if (!canonical || expectations.readForm() != form) {
                     AndroidVaultInventory(VaultInventoryState.INCONSISTENT)
                 } else {
-                    AndroidVaultInventory(
-                        if (selected) VaultInventoryState.LOCKED else VaultInventoryState.NETWORK_MISMATCH,
-                        form.profile,
-                        recoveryEligible = true,
-                    )
+                    AndroidVaultInventory(VaultInventoryState.LOCKED, form.profile, recoveryEligible = true)
                 }
             }
         }
@@ -70,7 +62,7 @@ internal fun inspectVaultInventory(
     AndroidVaultInventory(when {
         failure is VaultInventoryMismatch -> VaultInventoryState.INCONSISTENT
         (failure as? VaultFailure)?.code == VaultFailureCode.CORRUPT -> VaultInventoryState.CORRUPT
-        (failure as? VaultFailure)?.code == VaultFailureCode.NETWORK_MISMATCH -> VaultInventoryState.NETWORK_MISMATCH
+        (failure as? VaultFailure)?.code == VaultFailureCode.NETWORK_MISMATCH -> VaultInventoryState.CORRUPT
         else -> VaultInventoryState.UNAVAILABLE
     })
 }

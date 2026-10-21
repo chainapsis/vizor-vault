@@ -689,37 +689,81 @@ class RecoveryInstrumentation : Instrumentation() {
         }
     }
 
+    private var fixtureNetworkTarget = 1
+    private var fixtureNetworkReport: Bundle? = null
+    private var fixtureNetworkSelectionRunning = false
+
     private fun selectFixtureNetworkThroughSettings(report: Bundle) {
         check(targetContext.packageName == "com.chainapsis.seal.e2e")
-        val coldNetwork = NativeBridge.signerNetwork()
-        check(coldNetwork == 1) { "A cold process must start Mainnet" }
+        check(NativeBridge.signerNetwork() == 1) { "A cold process must start Mainnet" }
         val fixtureNetwork = canonicalPairedSource?.network ?: when {
             nativeCorpusCase?.startsWith("mainnet-") == true -> "mainnet"
             nativeImmediateCase?.startsWith("main-") == true -> "mainnet"
             else -> "testnet"
         }
         check(requestedFixtureNetwork == null || requestedFixtureNetwork == fixtureNetwork)
-        val expected = if (fixtureNetwork == "mainnet") 1 else 2
         check(fixtureNetwork in setOf("mainnet", "testnet"))
-        if (expected != coldNetwork) {
-            // This ordinary public app surface is the only selector. The
-            // fixture name never changes native policy or startup defaults.
-            val activity = startActivitySync(Intent(targetContext, E2EMainActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as E2EMainActivity
-            waitForIdleSync()
+        fixtureNetworkTarget = if (fixtureNetwork == "mainnet") 1 else 2
+        fixtureNetworkReport = report
+        if (linkedTexNativePath || transparentOperationNativePath) selectPublicNativeComponentNetwork()
+        recordFixtureNetworkSelection(selectedThroughSettings = false)
+    }
+
+    /** No Flutter wallet exists in these native-component fixtures. Exercise
+     * canonical custody staging with public words and label it as native-only. */
+    private fun selectPublicNativeComponentNetwork() {
+        if (fixtureNetworkTarget == 1) return
+        fun body(packet: ByteArray, size: Int): ByteArray = try {
+            check(packet.size == size + 4 && ByteBuffer.wrap(packet).int == 0)
+            packet.copyOfRange(4, packet.size)
+        } finally { packet.fill(0) }
+        val words = ByteBuffer.allocate(48).apply { repeat(23) { putShort(0) }; putShort(102) }.array()
+        val draft = try { body(NativeBridge.vaultRestore(words), 32) } finally { words.fill(0) }
+        val payload = try { body(NativeBridge.vaultCompleteRestore(draft), 80) } finally { draft.fill(0) }
+        try {
+            check(payload[10] == 1.toByte())
+            val install = body(NativeBridge.viewingInstallBegin(), 32)
+            val direct = ByteBuffer.allocateDirect(80).apply { put(payload); flip() }
+            try {
+                check(NativeBridge.vaultViewingInstallPrepare(install, direct) == 0)
+                check(NativeBridge.viewingInstallCommit(install) == 0)
+            } finally { direct.clear(); repeat(80) { direct.put(0) }; install.fill(0) }
+            val generation = ByteArray(32) { 1 }
+            check(NativeBridge.networkBindCurrent(generation) == 0)
+            val packet = body(NativeBridge.networkSwitchBegin(2, generation), 36)
+            val token = packet.copyOfRange(0, 32)
+            try {
+                check(ByteBuffer.wrap(packet, 32, 4).int == 1)
+                check(NativeBridge.networkSwitchPrepare(token, payload) == 0)
+                check(NativeBridge.networkSwitchCommit(token) == 0)
+            } finally { packet.fill(0); token.fill(0); generation.fill(0) }
+        } finally { payload.fill(0) }
+    }
+
+    private fun recordFixtureNetworkSelection(selectedThroughSettings: Boolean) {
+        fixtureNetworkReport?.putString("runtimeNetworkEntry", JSONObject()
+            .put("coldNetwork", "mainnet")
+            .put("fixtureNetwork", if (fixtureNetworkTarget == 1) "mainnet" else "testnet")
+            .put("observedRuntimeNetwork", if (NativeBridge.signerNetwork() == 1) "mainnet" else "testnet")
+            .put("selectedThroughSettings", selectedThroughSettings).toString())
+    }
+
+    private fun selectFixtureNetworkAfterWalletReady() {
+        if (fixtureNetworkSelectionRunning || NativeBridge.signerNetwork() == fixtureNetworkTarget) return
+        check(fixtureNetworkTarget == 2)
+        val activity = checkNotNull(currentActivity)
+        check(activity.lastInventoryState == VaultInventoryState.LOCKED)
+        fixtureNetworkSelectionRunning = true
+        try {
             openFlutterSettings()
             revealFlutter("Testnet")
             clickFlutter("Testnet")
-            await { NativeBridge.signerNetwork() == expected }
+            allow(activity)
+            await { NativeBridge.signerNetwork() == fixtureNetworkTarget }
             awaitFlutter("Zcash testnet")
-            mainNow { activity.finish() }
-            waitForIdleSync()
-        }
-        check(NativeBridge.signerNetwork() == expected)
-        report.putString("runtimeNetworkEntry", JSONObject()
-            .put("coldNetwork", "mainnet").put("fixtureNetwork", fixtureNetwork)
-            .put("observedRuntimeNetwork", if (expected == 1) "mainnet" else "testnet")
-            .put("selectedThroughSettings", expected != coldNetwork).toString())
+            revealFlutter("Scan request")
+            recordFixtureNetworkSelection(selectedThroughSettings = true)
+        } finally { fixtureNetworkSelectionRunning = false }
     }
 
     private fun fixtureIntent(
@@ -2558,7 +2602,7 @@ class RecoveryInstrumentation : Instrumentation() {
         clickFlutter("Connect a wallet app")
         awaitFlutter("Share viewing access")
         activateFlutterAssistive("Slide to show QR")
-        allow(activity)
+        check(activity.testAuth.dialog?.isShowing != true)
         awaitFlutter("To your wallet app")
         val expected = targetContext.assets.open(
             "signing-round-v1/$case/account-pairing.cbor",
@@ -2973,11 +3017,9 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         check(pairingSha256 == expectedPairing)
         val hiddenPairingEvidence = if (hiddenOnly) {
-            check(E2EVaultKeys.protectedReads.get() == pairingReads + 1)
+            check(E2EVaultKeys.protectedReads.get() == pairingReads)
             val events = activity.testAuth.snapshot()
-            check(events.length() == pairingAuth + 2)
-            check(events.getJSONObject(pairingAuth).getString("event") == "presented")
-            check(events.getJSONObject(pairingAuth + 1).getString("event") == "resolved")
+            check(events.length() == pairingAuth)
             mainNow {
                 check(activity.nativeVault.passphraseContextKind() == AndroidPassphraseContextKind.PASSPHRASE)
             }
@@ -3690,7 +3732,7 @@ class RecoveryInstrumentation : Instrumentation() {
         clickFlutter("Connect a wallet app")
         awaitFlutter("Share viewing access")
         activateFlutterAssistive("Slide to show QR")
-        allow(activity)
+        check(activity.testAuth.dialog?.isShowing != true)
         awaitFlutter("To your wallet app")
         val account = checkNotNull(activity.pairingContextExport)
         check(account.isNotEmpty())
@@ -3777,7 +3819,7 @@ class RecoveryInstrumentation : Instrumentation() {
         clickFlutter("Connect a wallet app")
         awaitFlutter("Share viewing access")
         activateFlutterAssistive("Slide to show QR")
-        allow(activity)
+        check(activity.testAuth.dialog?.isShowing != true)
         awaitFlutter("To your wallet app")
         val pairing = activity.pairingContextExport?.copyOf()
             ?: error("Missing canonical paired account context")
@@ -4031,7 +4073,7 @@ class RecoveryInstrumentation : Instrumentation() {
         clickFlutter("Connect a wallet app")
         awaitFlutter("Share viewing access")
         activateFlutterAssistive("Slide to show QR")
-        allow(activity)
+        check(activity.testAuth.dialog?.isShowing != true)
         awaitFlutter("To your wallet app")
         val pairing = activity.pairingContextExport?.copyOf()
             ?: error("Missing current paired account context")
@@ -4417,7 +4459,7 @@ class RecoveryInstrumentation : Instrumentation() {
         clickFlutter("Connect a wallet app")
         awaitFlutter("Share viewing access")
         activateFlutterAssistive("Slide to show QR")
-        allow(activity)
+        check(activity.testAuth.dialog?.isShowing != true)
         awaitFlutter("To your wallet app")
         val expected = targetContext.assets.open(
             "native-vault-producer/$profile/account-pairing.cbor",
@@ -4438,7 +4480,7 @@ class RecoveryInstrumentation : Instrumentation() {
         clickFlutter("Connect a wallet app")
         awaitFlutter("Share viewing access")
         activateFlutterAssistive("Slide to show QR")
-        allow(activity)
+        check(activity.testAuth.dialog?.isShowing != true)
         awaitFlutter("To your wallet app")
         val expected = targetContext.assets.open(
             "native-producer-roundtrip/$case/account-pairing.cbor",
@@ -4480,7 +4522,7 @@ class RecoveryInstrumentation : Instrumentation() {
         clickFlutter("Connect a wallet app")
         awaitFlutter("Share viewing access")
         activateFlutterAssistive("Slide to show QR")
-        allow(activity)
+        check(activity.testAuth.dialog?.isShowing != true)
         awaitFlutter("To your wallet app")
         val root = "native-immediate-producer/$case"
         val expected = targetContext.assets.open("$root/account-pairing.cbor").use { it.readBytes() }
@@ -5540,7 +5582,7 @@ class RecoveryInstrumentation : Instrumentation() {
         clickFlutter("Connect a wallet app")
         awaitFlutter("Connect a wallet app")
         activateFlutterAssistive("Slide to show QR")
-        allow(activity)
+        check(activity.testAuth.dialog?.isShowing != true)
         awaitFlutter("To your wallet app")
         val pairing = checkNotNull(activity.pairingContextExport)
         check(pairing.isNotEmpty())
@@ -5698,14 +5740,9 @@ class RecoveryInstrumentation : Instrumentation() {
         stage = "Flutter viewing-key acknowledgement and denied authentication"
         clickFlutter("Connect a wallet app")
         awaitFlutter("Share viewing access")
+        stage = "Flutter viewing-only account QR display"
         activateFlutterAssistive("Slide to show QR")
-        await { activity.testAuth.dialog?.isShowing == true }
-        mainNow { activity.testAuth.dialog!!.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).performClick() }
-        awaitFlutter("Authentication was cancelled. Reveal the account only when you are ready.")
-        check(flutterNode("To your wallet app") == null)
-        stage = "Flutter protected account QR display"
-        activateFlutterAssistive("Slide to show QR")
-        allow(activity)
+        check(activity.testAuth.dialog?.isShowing != true)
         awaitFlutter("To your wallet app")
         clickFlutter("Pause QR")
         awaitFlutter("Play QR")
@@ -5754,7 +5791,7 @@ class RecoveryInstrumentation : Instrumentation() {
         // otherwise return absent while the first native display stays busy.
         clickFlutter("Connect a wallet app")
         activateFlutterAssistive("Slide to show QR")
-        allow(activity)
+        check(activity.testAuth.dialog?.isShowing != true)
         awaitFlutter("To your wallet app")
         clickFlutter("Hide account QR")
         awaitLockedHome()
@@ -6655,6 +6692,7 @@ class RecoveryInstrumentation : Instrumentation() {
             check(runtime.getInt("ownerCount") == 0)
             check(!runtime.getBoolean("cleanupFault"))
         }
+        selectFixtureNetworkAfterWalletReady()
     }
 
     private fun awaitSigningRoundHome(expectedOwners: Int = 1) {
@@ -6690,6 +6728,7 @@ class RecoveryInstrumentation : Instrumentation() {
             activity.lastInventoryState == VaultInventoryState.LOCKED && !activity.nativeVault.isBusy
         }
         revealFlutter("Scan request")
+        selectFixtureNetworkAfterWalletReady()
     }
 
     private fun verifyPassphraseImeReachability(activity: E2EMainActivity, report: Bundle) {
@@ -6966,7 +7005,7 @@ class RecoveryInstrumentation : Instrumentation() {
             android.system.Os.chmod(path.toString(), 0x1C0)
             Files.write(path.resolve("vault.bin"), ByteArray(119))
             android.system.Os.chmod(path.resolve("vault.bin").toString(), 0x180)
-            FileVaultExpectations(path, VaultNetwork.selected()).commitNew(AndroidVaultProfile.STRONGBOX)
+            FileVaultExpectations(path).commitNew(AndroidVaultProfile.STRONGBOX)
             Files.write(path.resolve("neighbor"), "public-neighbor-fixture".encodeToByteArray())
             return path
         }
@@ -6983,7 +7022,7 @@ class RecoveryInstrumentation : Instrumentation() {
             val removal = AndroidVaultRemoval(gate, object : VaultRemovalKeys {
                 override fun deleteFixed() {
                     trace.add("key-delete")
-                    check(!Files.exists(path.resolve("vault.bin")) && FileVaultExpectations(path, VaultNetwork.selected()).read() != null)
+                    check(!Files.exists(path.resolve("vault.bin")) && FileVaultExpectations(path).read() != null)
                     key = false
                 }
                 override fun requireAbsent() { trace.add("key-absence"); check(!key) }
@@ -6999,7 +7038,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 }
             }
             gate.reserveRemoval().use { removal.perform(it) }
-            check(!key && FileVaultExpectations(path, VaultNetwork.selected()).read() == null)
+            check(!key && FileVaultExpectations(path).read() == null)
             check(Files.list(path).use { it.iterator().asSequence().map { p -> p.fileName.toString() }.toList() } == listOf("neighbor"))
             check(Files.readAllBytes(path.resolve("neighbor")).contentEquals("public-neighbor-fixture".encodeToByteArray()))
 
@@ -7013,7 +7052,7 @@ class RecoveryInstrumentation : Instrumentation() {
             NativeVaultRemovalFiles.open(unsafe).use {
                 check(runCatching { it.removeCiphertext() }.exceptionOrNull() is VaultFailure)
             }
-            check(Files.exists(unsafe.resolve("vault.bin")) && FileVaultExpectations(unsafe, VaultNetwork.selected()).read() != null)
+            check(Files.exists(unsafe.resolve("vault.bin")) && FileVaultExpectations(unsafe).read() != null)
             check(Files.readAllBytes(unsafe.resolve("neighbor")).contentEquals("public-neighbor-fixture".encodeToByteArray()))
 
             val malformed = candidate("malformed")
@@ -7035,7 +7074,7 @@ class RecoveryInstrumentation : Instrumentation() {
             check(NativeBridge.stepVaultRemovalFiles(current, 0) == 0)
             check(NativeBridge.closeVaultRemovalFiles(current) == 0)
             old.fill(0); current.fill(0)
-            check(Files.exists(oldPath.resolve("vault.bin")) && FileVaultExpectations(currentPath, VaultNetwork.selected()).read() != null)
+            check(Files.exists(oldPath.resolve("vault.bin")) && FileVaultExpectations(currentPath).read() != null)
             val expectedTrace = listOf("files-open", "ciphertext-delete", "key-delete", "key-absence", "ciphertext-absence", "marker-delete", "files-absence", "key-absence", "files-close")
             check(trace == expectedTrace)
             report.putString("vaultRemovalCases", JSONObject()
@@ -7139,19 +7178,19 @@ class RecoveryInstrumentation : Instrumentation() {
         val directory = Files.createTempDirectory(activity.testRoot, "expectation-")
         val path = directory.resolve("vault.expected")
         val alias = directory.resolve("alias")
-        val marker = FileVaultExpectations(directory, VaultNetwork.selected())
+        val marker = FileVaultExpectations(directory)
         fun reject() {
             try { marker.read(); error("Expected corrupt expectation") }
             catch (failure: VaultFailure) { check(failure.code == VaultFailureCode.CORRUPT) }
         }
         try {
             val absent = directory.resolve("absent")
-            check(FileVaultExpectations(absent, VaultNetwork.selected()).read() == null && !Files.exists(absent))
+            check(FileVaultExpectations(absent).read() == null && !Files.exists(absent))
             check(marker.read() == null && !Files.exists(path))
             marker.commitNew(AndroidVaultProfile.STRONGBOX)
             val bytes = Files.readAllBytes(path)
             val modified = Files.getLastModifiedTime(path)
-            check(FileVaultExpectations(directory, VaultNetwork.selected()).read() == AndroidVaultProfile.STRONGBOX)
+            check(FileVaultExpectations(directory).read() == AndroidVaultProfile.STRONGBOX)
             check(Files.getLastModifiedTime(path) == modified)
             try { marker.commitNew(AndroidVaultProfile.TEE); error("Cannot replace an expectation") }
             catch (failure: VaultFailure) { check(failure.code == VaultFailureCode.STORAGE) }
@@ -7162,7 +7201,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 override fun generate(profile: AndroidVaultProfile): VaultWrappingKey = error("Read-only")
                 override fun deleteCreated(key: VaultWrappingKey): Unit = error("Read-only")
             }
-            check(inspectVaultInventory(noKey, FileVaultExpectations(directory, VaultNetwork.selected()), { false }, { error("No blob") }).state == VaultInventoryState.MISSING)
+            check(inspectVaultInventory(noKey, FileVaultExpectations(directory), { false }, { error("No blob") }).state == VaultInventoryState.MISSING)
             android.system.Os.chmod(directory.toString(), 0x1ED); reject()
             android.system.Os.chmod(directory.toString(), 0x1C0)
             android.system.Os.chmod(path.toString(), 0x1A4); reject()

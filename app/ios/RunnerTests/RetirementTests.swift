@@ -33,8 +33,8 @@ private final class RetirementRig {
   let gate = IOSVaultStorageGate(), queue = RetirementQueue()
   lazy var prepared = RetirementPrepared(queue)
   var active = true, presentationCurrent = true
-  var prepareFailure = false, performFailure = false, presentationFailure = false
-  var preparations = 0, mutations = 0, presentations = 0, disables = 0
+  var prepareFailure = false, performFailure = false, presentationFailure = false, finalizationFailure = false
+  var preparations = 0, mutations = 0, presentations = 0, disables = 0, finalizations = 0
   var confirm: (() -> Void)?, cancel: (() -> Void)?
   var dismissed: ((Result<Void, IOSVaultFailure>) -> Void)?
   func flow(_ id: String = "attempt") -> IOSVaultRetirementFlow {
@@ -52,6 +52,10 @@ private final class RetirementRig {
           if self.performFailure { throw IOSVaultFailure.storage }
           try prepared.removeVerified(); try prepared.requireAbsent()
         }
+      }, finalize: { _ in
+        XCTAssertTrue(self.queue.inWorker); XCTAssertTrue(self.prepared.closed)
+        self.finalizations += 1
+        if self.finalizationFailure { throw IOSVaultFailure.storage }
       }, present: { confirm, cancel in
         self.presentations += 1
         if self.presentationFailure { throw IOSVaultFailure.inactive }
@@ -105,7 +109,7 @@ final class RetirementTests: XCTestCase {
       rig.cancel?(); oldConfirm?(); XCTAssertEqual(rig.mutations, 0)
       XCTAssertFalse(rig.prepared.closed)
       rig.queue.step(); rig.finishDismissal()
-      XCTAssertTrue(rig.prepared.closed); XCTAssertEqual(rig.mutations, 0)
+      XCTAssertTrue(rig.prepared.closed); XCTAssertEqual(rig.mutations, 0); XCTAssertEqual(rig.finalizations, 0)
     }
   }
 
@@ -119,6 +123,7 @@ final class RetirementTests: XCTestCase {
       flow.cancel { self.success($0, .removed); self.unavailable(rig.gate, .busy); replies += 1 }
       XCTAssertEqual(rig.queue.workers.count, 1)
       rig.queue.runWorker(); XCTAssertEqual(rig.mutations, 1); XCTAssertTrue(rig.prepared.closed)
+      XCTAssertEqual(rig.finalizations, 1)
       unavailable(rig.gate, .busy); XCTAssertEqual(replies, 0)
       rig.queue.runMain(); unavailable(rig.gate, .busy); XCTAssertEqual(replies, 0)
       flow.cancel { self.success($0, .removed); replies += 1 }
@@ -190,8 +195,21 @@ final class RetirementTests: XCTestCase {
         flow.start { self.failure($0, .storage); self.unavailable(rig.gate, .storage) }
         rig.queue.step(); rig.confirm?(); rig.queue.step(); rig.finishDismissal()
         XCTAssertEqual(rig.mutations, 1); unavailable(rig.gate, .storage)
+        XCTAssertEqual(rig.finalizations, 0)
         if deletion { XCTAssertTrue(rig.prepared.closed) }
       }
+    }
+  }
+
+  func testFailedSelectionFinalizationNeverPublishesRemovedOrReopensCustody() {
+    onMain {
+      let rig = RetirementRig(), flow = rig.flow()
+      rig.finalizationFailure = true
+      flow.start { self.failure($0, .storage); self.unavailable(rig.gate, .storage) }
+      rig.queue.step(); rig.confirm?(); rig.queue.step(); rig.finishDismissal()
+      XCTAssertTrue(rig.prepared.closed); XCTAssertEqual(rig.finalizations, 1)
+      flow.replay { self.failure($0, .storage) }
+      XCTAssertEqual(rig.finalizations, 1)
     }
   }
 
@@ -260,7 +278,7 @@ final class RetirementTests: XCTestCase {
       weak var weakPresentation = presentation, weakReply = reply
       let flow = IOSVaultRetirementFlow(id: "release", gate: rig.gate, scheduler: rig.queue,
         foreground: { [held = presentation!] in _ = held; return true }, presentationCurrent: { true },
-        prepare: { _ in rig.prepared }, perform: { _, _ in XCTFail("Cancellation mutated custody") },
+        prepare: { _ in rig.prepared }, perform: { _, _ in XCTFail("Cancellation mutated custody") }, finalize: { _ in XCTFail("Cancellation finalized removal") },
         present: { confirm, cancel in rig.confirm = confirm; rig.cancel = cancel },
         disable: { rig.confirm = nil; rig.cancel = nil }, dismiss: { rig.dismissed = $0 })
       registry.launch(id: "release", create: { flow }) { [held = reply!] result in _ = held; self.success(result, .cancelled) }

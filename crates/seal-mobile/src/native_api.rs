@@ -2093,7 +2093,7 @@ mod tests {
         let owner = Mutex::new(owner);
         assert!(matches!(
             finish_authenticated(&owner, lease, foreign.clone()),
-            Err(SealNativeStatus::NetworkMismatch)
+            Err(SealNativeStatus::InvalidInput)
         ));
         let mut owner = owner.into_inner().unwrap();
         assert_eq!(

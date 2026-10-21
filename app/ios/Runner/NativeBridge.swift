@@ -986,7 +986,7 @@ final class NativeBridge {
             IOSAppE2E.retirementPrepared(id: id)
             #endif
             return prepared
-          }, perform: coordinator.performRetirement,
+          }, perform: coordinator.performRetirement, finalize: coordinator.confirmRetirement,
           present: { confirm, cancel in try controller.present(from: presenter, confirm: confirm, cancel: cancel) },
           disable: controller.disable, dismiss: controller.dismissVerified)
       }, completion: reply)
@@ -1548,7 +1548,7 @@ final class NativeBridge {
             if let value = IOSRecoveryLaunch.completed(completion) {
               let origin: IOSVaultSetupOrigin = launch.isCreation ? .created : .restored
               let setup = try? IOSVaultSetupMetadata(origin: origin, month: IOSVaultSetupMonth.local())
-              self.presentationIdentity = try? self.presentationStore.bindFresh(network: .selected, setup: setup)
+              self.presentationIdentity = try? self.presentationStore.bindFresh(setup: setup)
               result(value)
             }
             else {
@@ -1640,7 +1640,7 @@ final class NativeBridge {
           self.presentationIdentity = nil
           result(self.networkStateResponse())
         case .failure(let failure):
-          result(Self.flutterError(code: failure.channelCode, message: "The other wallet could not be opened.", diagnostic: diagnostics.wire))
+          result(Self.flutterError(code: failure.channelCode, message: "The network could not be changed.", diagnostic: diagnostics.wire))
         }
       }
     case "vaultInspect":
@@ -1850,8 +1850,8 @@ final class NativeBridge {
     guard lifecycleGate.ticketIfActive() != nil, inspectVaultInventory() == .locked else {
       throw IOSPresentationFailure.unavailable
     }
-    if let presentationIdentity, presentationIdentity.network == .selected { return presentationIdentity }
-    let identity = try presentationStore.bootstrapExisting(network: .selected)
+    if let presentationIdentity, presentationIdentity.network == .mainnet { return presentationIdentity }
+    let identity = try presentationStore.bootstrapExisting()
     presentationIdentity = identity
     return identity
   }

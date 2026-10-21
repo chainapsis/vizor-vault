@@ -2062,17 +2062,14 @@ enum IOSAppE2E {
     let preservePresentationFixture = (iosPresentationE2EEnabled && iosPresentationE2EResuming)
       || (IOSCreationModeE2E.enabled && IOSCreationModeE2E.resuming)
       || (iosRuntimeNetworkE2E && iosRuntimeNetworkResuming)
-    var expectationsByNetwork: [IOSVaultNetwork: IOSFileVaultExpectations] = [:]
-    for network in [IOSVaultNetwork.mainnet, .testnet] {
-      let directory = IOSFileVaultExpectations.forApp(network: network).directory
-      if !preservePresentationFixture && FileManager.default.fileExists(atPath: directory.path) {
-        try! FileManager.default.removeItem(at: directory)
-      }
-      let existing = preservePresentationFixture ? [directory, directory.appendingPathComponent("vault.expected")] : []
-      expectationsByNetwork[network] = IOSFileVaultExpectations(testDirectory: directory,
-        testProtection: IOSAppE2EFileProtection(existing: existing), network: network)
+    let directory = IOSFileVaultExpectations.forApp().directory
+    if !preservePresentationFixture && FileManager.default.fileExists(atPath: directory.path) {
+      try! FileManager.default.removeItem(at: directory)
     }
-    func activeExpectations() -> IOSFileVaultExpectations { expectationsByNetwork[.selected]! }
+    let existing = preservePresentationFixture ? [directory, directory.appendingPathComponent("vault.expected")] : []
+    let expectations = IOSFileVaultExpectations(testDirectory: directory,
+      testProtection: IOSAppE2EFileProtection(existing: existing))
+    func activeExpectations() -> IOSFileVaultExpectations { expectations }
     IOSSigningFaultE2E.prepare {
       let marker = IOSFileVaultExpectations.forApp().directory.appendingPathComponent("vault.expected")
       guard FileManager.default.fileExists(atPath: marker.path) else { return false }
@@ -2144,7 +2141,7 @@ enum IOSAppE2E {
       }
     let admission = IOSRustAdmission()
     let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: activeExpectations(), admission: admission,
-      sessions: IOSAppE2ESessions(), networkExpectations: expectationsByNetwork)
+      sessions: IOSAppE2ESessions())
     let bridge = NativeBridge(testVault: coordinator, admission: admission,
       testCapabilities: {
         ["platform": "ios", "status": "available", "physicalValidation": false,
@@ -3225,8 +3222,8 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
   func beginAccountExport(_ kind: IOSAccountExportKind, _ intent: UnsafeBufferPointer<UInt8>) -> SealNativeLeaseResult {
     seal_vault_export_begin(kind.rawValue, intent.baseAddress, intent.count)
   }
-  func finishAccountExport(_ lease: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> SealNativeFinishResult {
-    let result = seal_vault_export_finish(lease, protected.baseAddress, protected.count)
+  func finishAccountExport(_ lease: SealNativeToken) -> SealNativeFinishResult {
+    let result = seal_vault_export_finish(lease)
     IOSCanonicalPairedE2E.recordPairingExport(result)
     IOSCurrentSharedPairingE2E.recordPairingExport(result)
     IOSNativeProducerE2E.recordPairingExport(result)
@@ -3317,7 +3314,7 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
   private let lock = NSLock()
   private var records: [String: Data] = [:]
   private var attributesByAccount: [String: [String: Any]] = [:]
-  private var selectedAccount: String { IOSVaultIdentity.bound(.selected).account }
+  private var selectedAccount: String { IOSVaultIdentity.bound.account }
   private var record: Data? {
     get { records[selectedAccount] }
     set { records[selectedAccount] = newValue }
@@ -3334,21 +3331,17 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
 
   init() {
     if iosRuntimeNetworkE2E {
-      persistedFixture = nil
-      for network in [IOSVaultNetwork.mainnet, .testnet] {
-        let url = Self.networkFixture(network)
-        if !iosRuntimeNetworkResuming {
-          if FileManager.default.fileExists(atPath: url.path) { try! FileManager.default.removeItem(at: url) }
-          continue
-        }
-        guard let bytes = try? Data(contentsOf: url), bytes.count == IOSVaultQueries.payloadBytes else {
-          preconditionFailure("Missing public runtime-network fixture")
-        }
-        let account = IOSVaultIdentity.bound(network).account
-        records[account] = bytes
-        attributesByAccount[account] = Self.fixtureMetadata(network: network)
-        creationCount += 1
+      let url = Self.runtimeWalletFixture
+      persistedFixture = url
+      if !iosRuntimeNetworkResuming {
+        if FileManager.default.fileExists(atPath: url.path) { try! FileManager.default.removeItem(at: url) }
+        return
       }
+      guard let bytes = try? Data(contentsOf: url), bytes.count == IOSVaultQueries.payloadBytes else {
+        preconditionFailure("Missing public runtime-wallet fixture")
+      }
+      installPersistedPublicRecord(bytes)
+      creationCount = 1
       return
     }
 
@@ -3379,22 +3372,19 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
   }
 
   private func installPersistedPublicRecord(_ bytes: Data) {
-    // Current public fixture payloads include their own network byte. This is
-    // synthetic custody only; production never reads a seed to choose a network.
-    precondition(bytes.count == IOSVaultQueries.payloadBytes)
-    guard let network = IOSVaultNetwork(rawValue: UInt32(bytes[10])) else {
-      preconditionFailure("Invalid public fixture network")
-    }
-    let account = IOSVaultIdentity.bound(network).account
+    // Only the canonical custody domain is recognized, regardless of the
+    // selected transaction fixture. This is public synthetic custody only.
+    precondition(bytes.count == IOSVaultQueries.payloadBytes && bytes[10] == 1)
+    let account = IOSVaultIdentity.bound.account
     records[account] = bytes
-    attributesByAccount[account] = Self.fixtureMetadata(network: network)
+    attributesByAccount[account] = Self.fixtureMetadata()
   }
 
-  private static func fixtureMetadata(network: IOSVaultNetwork = .selected) -> [String: Any] {
+  private static func fixtureMetadata() -> [String: Any] {
     guard let access = SecAccessControlCreateWithFlags(
       nil, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, .devicePasscode, nil
     ) else { preconditionFailure("Could not reconstruct public fixture metadata") }
-    let identity = IOSVaultIdentity.bound(network)
+    let identity = IOSVaultIdentity.bound
     var values = IOSVaultQueries.identity(identity)
     values[kSecAttrAccessControl as String] = access
     values[kSecAttrGeneric as String] = identity.marker
@@ -3402,18 +3392,12 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
     return values
   }
 
-  private static func networkFixture(_ network: IOSVaultNetwork) -> URL {
+  private static var runtimeWalletFixture: URL {
     FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-      .appendingPathComponent("seal-runtime-network-public-\(network.label).bin")
+      .appendingPathComponent("seal-runtime-public-wallet.bin")
   }
 
   private func persist(_ value: Data?) {
-    if iosRuntimeNetworkE2E {
-      let url = Self.networkFixture(.selected)
-      if let value { try! value.write(to: url, options: [.atomic]) }
-      else if FileManager.default.fileExists(atPath: url.path) { try! FileManager.default.removeItem(at: url) }
-      return
-    }
     guard let persistedFixture else { return }
     if let value { try! value.write(to: persistedFixture, options: [.atomic]) }
     else { try? FileManager.default.removeItem(at: persistedFixture) }

@@ -276,18 +276,30 @@ mod tests {
     #[test]
     fn general_operation_owner_is_terminal_on_failure_and_replay() {
         let _global = crate::global_c_abi_test_guard();
-        // This published PCZT fixture is Testnet; activate through the real
-        // runtime boundary rather than compiling a different signer library.
-        let switch = unsafe { crate::seal_network_switch_begin(2, ptr::null(), 0, 1) };
+        // Select Testnet by deriving this same canonical public custody record.
+        let material = material();
+        let words = material.word_indices().unwrap();
+        let canonical = VaultDraft::restore_for_network(words.as_slice(), NetworkId::Mainnet)
+            .unwrap()
+            .complete_restore()
+            .unwrap();
+        let payload = Zeroizing::new(canonical.protected_payload().unwrap().to_vec());
+        crate::install_viewing_for_test(payload.as_slice());
+        let generation = [1u8; 32];
+        let switch =
+            unsafe { crate::seal_network_switch_begin(2, generation.as_ptr(), generation.len()) };
         assert_eq!(switch.status, SealNativeStatus::Ok);
+        assert_eq!(
+            unsafe {
+                crate::seal_network_switch_prepare(switch.token, payload.as_ptr(), payload.len())
+            },
+            SealNativeStatus::Ok
+        );
         assert_eq!(
             crate::seal_network_switch_commit(switch.token),
             SealNativeStatus::Ok
         );
         reset();
-        let material = material();
-        let payload = Zeroizing::new(material.protected_payload().unwrap().to_vec());
-        crate::install_viewing_for_test(payload.as_slice());
         let request = request(&material);
 
         let failed_review = scan(&request);

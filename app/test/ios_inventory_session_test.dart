@@ -289,30 +289,28 @@ void main() {
     },
   );
 
-  test(
-    'a verified session never substitutes for protected authentication',
-    () async {
-      await unlock();
-      app.openAccountReveal();
-      app.acknowledgeAccount(true);
-      await app.revealAccount();
-      expect(account.reveals, hasLength(1));
-      expect(app.accountDisplay, isNull);
-      expect(app.accountMessage, contains('cancelled'));
-      await app.closeAccountReveal();
-      expect(app.stage, AppStage.shell);
-      app.openPhraseView();
-      app.acknowledgePhrase(true);
-      phrase.onLaunch = () => Future.error(const NativeFailure('vault_denied'));
-      await app.launchPhraseView();
-      expect(phrase.launches, hasLength(1));
-      expect(app.phraseMessage, contains('denied'));
-      await app.closePhraseView();
-      expect(app.stage, AppStage.shell);
-      expect(vault.inspections, 3);
-      expect(vault.authenticatedInspections, 1);
-    },
-  );
+  test('viewing disclosure needs no storage check and words keep a fresh protected intent', () async {
+    await unlock();
+    app.openAccountReveal();
+    app.acknowledgeAccount(true);
+    await app.revealAccount();
+    expect(account.reveals, hasLength(1));
+    expect(app.accountDisplay, isNull);
+    expect(app.accountMessage, contains('cancelled'));
+    await app.closeAccountReveal();
+    expect(app.stage, AppStage.shell);
+    expect(vault.inspections, 1);
+    app.openPhraseView();
+    app.acknowledgePhrase(true);
+    phrase.onLaunch = () => Future.error(const NativeFailure('vault_denied'));
+    await app.launchPhraseView();
+    expect(phrase.launches, hasLength(1));
+    expect(app.phraseMessage, contains('denied'));
+    await app.closePhraseView();
+    expect(app.stage, AppStage.shell);
+    expect(vault.inspections, 2);
+    expect(vault.authenticatedInspections, 1);
+  });
 
   test('a ready native process opens without another protected read', () async {
     viewingReady = true;

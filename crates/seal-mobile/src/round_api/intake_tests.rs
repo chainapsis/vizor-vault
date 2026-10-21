@@ -3238,20 +3238,18 @@ fn network_target_cancel_and_fault_preserve_the_exact_retained_response() {
         )
     };
     let original = redisplay(response).unwrap().display().to_vec();
-    let namespace = [0x41; 32];
+    let namespace = [1; 32];
     let staged =
-        unsafe { crate::seal_network_switch_begin(2, namespace.as_ptr(), namespace.len(), 0) };
+        unsafe { crate::seal_network_switch_begin(2, namespace.as_ptr(), namespace.len()) };
     assert_eq!(staged.status, SealNativeStatus::Ok);
-    // A valid record for the source is a wrong target, never a replacement.
+    // A malformed shared custody record cannot replace the selected view.
+    let mut corrupt = Zeroizing::new(selection.payload.to_vec());
+    corrupt[48] ^= 1;
     assert_eq!(
         unsafe {
-            crate::seal_network_switch_prepare(
-                staged.token,
-                selection.payload.as_ptr(),
-                selection.payload.len(),
-            )
+            crate::seal_network_switch_prepare(staged.token, corrupt.as_ptr(), corrupt.len())
         },
-        SealNativeStatus::NetworkMismatch
+        SealNativeStatus::InvalidInput
     );
     assert_eq!(
         crate::seal_network_switch_cancel(staged.token),
@@ -3283,11 +3281,11 @@ fn network_activation_waits_for_response_workers_then_retires_the_old_round() {
     let (selection, request, scan) = begin_base();
     let begun = complete_intake(scan.scan, &request);
     let response = sign_response(begun, &selection);
-    let namespace = [0x42; 32];
+    let namespace = [1; 32];
     let staged =
-        unsafe { crate::seal_network_switch_begin(2, namespace.as_ptr(), namespace.len(), 0) };
+        unsafe { crate::seal_network_switch_begin(2, namespace.as_ptr(), namespace.len()) };
     assert_eq!(staged.status, SealNativeStatus::Ok);
-    let target = fixture_tests::public_bip39_vault(NetworkId::Testnet)
+    let target = fixture_tests::public_bip39_vault(NetworkId::Mainnet)
         .protected_payload()
         .unwrap();
     assert_eq!(

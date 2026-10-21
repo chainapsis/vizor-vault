@@ -13,43 +13,31 @@ import org.junit.rules.TemporaryFolder
 class PresentationPreferencesTest {
     @get:Rule val temporary = TemporaryFolder()
 
-    @Test fun testnetContainerPrecedesItsVaultDirectoryAndRejectsSymlinks() {
-        val root = temporary.newFolder("network-container").toPath()
-        VaultNamespace.prepareContainer(root, VaultNetwork.MAINNET)
-        assertFalse(Files.exists(root.resolve("testnet")))
-        VaultNamespace.prepareContainer(root, VaultNetwork.TESTNET)
-        VaultNamespace.prepareContainer(root, VaultNetwork.TESTNET)
-        val child = VaultNamespace.directory(root, "vault-v1", VaultNetwork.TESTNET)
+    @Test fun signingNetworkNeverCreatesAnotherCustodyContainer() {
+        val root = temporary.newFolder("wallet-root").toPath()
+        val child = VaultNamespace.directory(root, "vault-v1")
+        assertEquals(root.resolve("vault-v1"), child)
         Files.createDirectory(child)
-        assertTrue(Files.isDirectory(child))
-        val other = temporary.newFolder("network-symlink").toPath()
-        val outside = temporary.newFolder("outside").toPath()
-        Files.createSymbolicLink(other.resolve("testnet"), outside)
-        try {
-            VaultNamespace.prepareContainer(other, VaultNetwork.TESTNET)
-            fail("A symlink cannot become the namespace container")
-        } catch (failure: VaultFailure) { assertEquals(VaultFailureCode.STORAGE, failure.code) }
-        assertFalse(Files.exists(outside.resolve("vault-v1")))
+        assertFalse(Files.exists(root.resolve("testnet")))
     }
 
-    @Test fun networkNamespacesKeepMainnetPathsAndIsolateMetadataRemoval() {
-        val root = temporary.newFolder("network-presentation").toPath()
-        val mainPath = VaultNamespace.directory(root, "vault-presentation-v1", VaultNetwork.MAINNET)
-        val testPath = VaultNamespace.directory(root, "vault-presentation-v1", VaultNetwork.TESTNET)
-        assertEquals(root.resolve("vault-presentation-v1"), mainPath)
-        assertEquals(root.resolve("testnet/vault-presentation-v1"), testPath)
-        val main = AndroidVaultPresentationStore(mainPath)
-        val test = AndroidVaultPresentationStore(testPath)
-        val mainIdentity = main.bindFresh(VaultNetwork.MAINNET, VaultSetupMetadata(VaultSetupOrigin.CREATED, "2026-10"))
-        val testIdentity = test.bindFresh(VaultNetwork.TESTNET, VaultSetupMetadata(VaultSetupOrigin.RESTORED, "2026-09"))
-        main.writeName(mainIdentity, "Main wallet")
-        test.writeName(testIdentity, "Test wallet")
-        test.clear()
-        assertEquals("Main wallet", main.readName(mainIdentity))
-        assertEquals("2026-10", main.readSetup(mainIdentity)?.month)
-        assertNull(test.openExisting(VaultNetwork.TESTNET))
+    @Test fun onePresentationIdentityKeepsItsNameAndBackupForBothNetworks() {
+        val root = temporary.newFolder("wallet-presentation").toPath()
+        val path = VaultNamespace.directory(root, "vault-presentation-v1")
+        val unrelated = Files.createDirectory(root.resolve("testnet"))
+        val sentinel = unrelated.resolve("unowned")
+        Files.write(sentinel, "unowned".encodeToByteArray())
+        val first = AndroidVaultPresentationStore(path)
+        val identity = first.bindFresh(VaultSetupMetadata(VaultSetupOrigin.CREATED, "2026-10"))
+        first.writeName(identity, "My wallet")
+        val second = AndroidVaultPresentationStore(path)
+        assertArrayEquals(identity.generation, second.bootstrapExisting().generation)
+        assertEquals("My wallet", second.readName(identity))
+        assertEquals("2026-10", second.readSetup(identity)?.month)
+        second.clear()
+        assertNull(first.openExisting())
+        assertEquals("unowned", Files.readAllBytes(sentinel).decodeToString())
     }
-
 
     @Test fun accountNameAcceptsBoundedVisibleNfcAndEmptyClear() {
         assertEquals("Vault One", VaultAccountName.canonical("Vault One"))
@@ -74,36 +62,35 @@ class PresentationPreferencesTest {
 
     @Test fun freshBindingMakesInterruptedOldAliasUnusable() {
         val store = AndroidVaultPresentationStore(temporary.root.toPath().resolve("presentation"), seededRandom())
-        val first = store.bindFresh(VaultNetwork.TESTNET)
+        val first = store.bindFresh()
         assertEquals("First", store.writeName(first, "First"))
-        val second = store.bindFresh(VaultNetwork.TESTNET)
+        val second = store.bindFresh()
         assertNull(store.readName(second))
         assertFails { store.readName(first) }
     }
 
-    @Test fun restoredSetupSurvivesRestartWithoutChangingNetwork() {
+    @Test fun restoredSetupSurvivesRestartInTheOneCustodyDomain() {
         val root = temporary.root.toPath().resolve("presentation")
         val store = AndroidVaultPresentationStore(root, seededRandom())
         val testnet = store.bindFresh(
-            VaultNetwork.TESTNET,
             VaultSetupMetadata(VaultSetupOrigin.RESTORED, "2026-09"),
         )
         val reopened = AndroidVaultPresentationStore(root, seededRandom())
-        val existing = reopened.openExisting(VaultNetwork.TESTNET)!!
+        val existing = reopened.openExisting()!!
         assertArrayEquals(testnet.generation, existing.generation)
         assertEquals(VaultSetupMetadata(VaultSetupOrigin.RESTORED, "2026-09"), reopened.readSetup(existing))
-        assertNull(reopened.openExisting(VaultNetwork.MAINNET))
+        assertEquals(VaultNetwork.MAINNET, reopened.openExisting()?.network)
         assertEquals(VaultSetupMetadata(VaultSetupOrigin.RESTORED, "2026-09"), reopened.readSetup(existing))
     }
 
     @Test fun freshBindingWithoutMetadataIsUnknownAndClearRemovesAllRecords() {
         val root = temporary.root.toPath().resolve("presentation")
         val store = AndroidVaultPresentationStore(root, seededRandom())
-        val identity = store.bindFresh(VaultNetwork.TESTNET)
+        val identity = store.bindFresh()
         assertNull(store.readSetup(identity))
         store.writeName(identity, "Temporary")
         store.clear()
-        assertNull(store.openExisting(VaultNetwork.TESTNET))
+        assertNull(store.openExisting())
         assertEquals(0, Files.list(root).use { it.count() })
     }
 
@@ -112,7 +99,6 @@ class PresentationPreferencesTest {
         val random = seededRandom()
         val initial = AndroidVaultPresentationStore(root, random)
         val previous = initial.bindFresh(
-            VaultNetwork.TESTNET,
             VaultSetupMetadata(VaultSetupOrigin.RESTORED, "2026-09"),
         )
         assertEquals("Previous", initial.writeName(previous, "Previous"))
@@ -124,15 +110,14 @@ class PresentationPreferencesTest {
         }
 
         failing.clear()
-        assertNull(failing.openExisting(VaultNetwork.TESTNET))
+        assertNull(failing.openExisting())
         assertFalse(Files.exists(alias))
         assertTrue(Files.exists(setup))
 
-        val current = failing.bindFresh(VaultNetwork.TESTNET)
+        val current = failing.bindFresh()
         assertFails { failing.readSetup(current) }
         assertFails { failing.readSetup(previous) }
         val replacement = failing.bindFresh(
-            VaultNetwork.TESTNET,
             VaultSetupMetadata(VaultSetupOrigin.CREATED, "2026-10"),
         )
         assertEquals(
@@ -146,7 +131,6 @@ class PresentationPreferencesTest {
             val root = temporary.newFolder().toPath().resolve("presentation")
             val initial = AndroidVaultPresentationStore(root, seededRandom())
             val identity = initial.bindFresh(
-                VaultNetwork.TESTNET,
                 VaultSetupMetadata(VaultSetupOrigin.CREATED, "2026-10"),
             )
             assertEquals("Bound", initial.writeName(identity, "Bound"))
@@ -159,13 +143,13 @@ class PresentationPreferencesTest {
             try { failing.clear(); fail("Expected required $blockedName failure") }
             catch (_: java.io.IOException) { }
             if (blockedName == "identity.v1") {
-                assertArrayEquals(identity.generation, failing.openExisting(VaultNetwork.TESTNET)!!.generation)
+                assertArrayEquals(identity.generation, failing.openExisting()!!.generation)
                 assertEquals(
                     VaultSetupMetadata(VaultSetupOrigin.CREATED, "2026-10"),
                     failing.readSetup(identity),
                 )
             } else {
-                assertNull(failing.openExisting(VaultNetwork.TESTNET))
+                assertNull(failing.openExisting())
                 assertTrue(Files.exists(blocked))
             }
         }
@@ -188,29 +172,28 @@ class PresentationPreferencesTest {
 
         try {
             store.bindFresh(
-                VaultNetwork.TESTNET,
                 VaultSetupMetadata(VaultSetupOrigin.CREATED, "2026-10"),
             )
             fail("Expected optional metadata write failure")
         } catch (_: Exception) {}
 
-        assertNotNull(store.openExisting(VaultNetwork.TESTNET))
+        assertNotNull(store.openExisting())
     }
 
     @Test fun clearRemovesIdentityAndAlias() {
         val root = temporary.root.toPath().resolve("presentation")
         val store = AndroidVaultPresentationStore(root, seededRandom())
-        val identity = store.bindFresh(VaultNetwork.TESTNET)
+        val identity = store.bindFresh()
         store.writeName(identity, "Temporary")
         store.clear()
-        assertNull(store.openExisting(VaultNetwork.TESTNET))
+        assertNull(store.openExisting())
         assertEquals(0, Files.list(root).use { it.count() })
     }
 
     @Test fun tamperedAliasFailsClosed() {
         val root = temporary.root.toPath().resolve("presentation")
         val store = AndroidVaultPresentationStore(root, seededRandom())
-        val identity = store.bindFresh(VaultNetwork.TESTNET)
+        val identity = store.bindFresh()
         store.writeName(identity, "Bound")
         val alias = root.resolve("account-name.v1")
         val bytes = Files.readAllBytes(alias).also { it[20] = (it[20].toInt() xor 1).toByte() }

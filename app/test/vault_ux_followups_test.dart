@@ -92,6 +92,7 @@ void main() {
         passphraseService: PassphraseFake(),
         vaultService: vault,
         retirementService: retirement,
+        networkService: RemovalNetworkService(),
         sharedSpendService: shared,
         requestCameraService: _Camera(),
         waitForHiddenFrame: () async {},
@@ -117,6 +118,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      Map<String, Object?>? protectionHitTarget;
       Future<void> capture(String name, List<String> controls) async {
         await tester.pump();
         await captureDesignSurface(
@@ -125,6 +127,7 @@ void main() {
           scenario: 'ux-followup-$name',
           viewport: viewport,
           primaryControls: controls,
+          evidence: {'protectionRowHitTarget': ?protectionHitTarget},
         );
       }
 
@@ -178,7 +181,28 @@ void main() {
       );
       expect(find.text('Remove wallet from this phone'), findsOneWidget);
       await tester.scrollUntilVisible(find.text('Protected by'), -180);
-      await tester.tap(find.text('Protected by'));
+      await Scrollable.ensureVisible(
+        tester.element(find.text('Protected by')),
+        alignment: 0.5,
+      );
+      await tester.pumpAndSettle();
+      final protectionRow = find.ancestor(
+        of: find.text('Protected by'),
+        matching: find.byType(HazeSettingsRow),
+      );
+      expect(protectionRow.hitTestable(), findsOneWidget);
+      final rowRect = tester.getRect(protectionRow);
+      final headerBottom = tester.getBottomLeft(find.byType(AppBar)).dy;
+      expect(rowRect.top, greaterThanOrEqualTo(headerBottom));
+      expect(rowRect.bottom, lessThanOrEqualTo(viewport.size.height));
+      protectionHitTarget = {
+        'rowTop': rowRect.top,
+        'rowBottom': rowRect.bottom,
+        'appBarBottom': headerBottom,
+        'viewportHeight': viewport.size.height,
+        'hitTestable': true,
+      };
+      await tester.tap(protectionRow.hitTestable());
       await tester.pumpAndSettle();
       await capture('protection', ['Protection details']);
       await tester.tap(find.byTooltip('Close'));

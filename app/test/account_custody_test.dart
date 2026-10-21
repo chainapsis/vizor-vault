@@ -84,6 +84,22 @@ void main() {
     },
   );
 
+  test(
+    'viewing disclosure and exact close never trigger a storage reinspection',
+    () async {
+      await open();
+      final observations = vault.inspections;
+      final protectedReads = vault.authenticatedInspections;
+      await app.revealAccount();
+      expect(app.accountDisplay, isNotNull);
+      await app.closeAccountReveal();
+      expect(vault.inspections, observations);
+      expect(vault.authenticatedInspections, protectedReads);
+      expect(account.cancellations, account.reveals);
+      expect(app.stage, AppStage.shell);
+    },
+  );
+
   test('every account QR reveal requires fresh consent', () async {
     await open();
     app.connectionIntroductionPending = true;
@@ -237,26 +253,27 @@ void main() {
     },
   );
 
-  testWidgets('original 120 second window includes authentication time', (
-    tester,
-  ) async {
-    // The controller is created in setUp outside the widget fake clock.
-    await tester.runAsync(open);
-    final response = Completer<AccountDisplay>();
-    account.onReveal = () => response.future;
-    final pending = app.revealAccount();
-    await tester.pump();
-    await tester.pump(const Duration(seconds: 121));
-    expect(app.accountMessage, contains('expired'));
-    expect(account.cancellations, account.reveals);
-    final late = AccountDisplay.fromNative(fixture());
-    response.complete(late);
-    await pending;
-    expect(late.isClosed, isTrue);
-    expect(app.accountDisplay, isNull);
-  });
+  testWidgets(
+    'original 120 second window includes native disclosure preparation',
+    (tester) async {
+      // The controller is created in setUp outside the widget fake clock.
+      await tester.runAsync(open);
+      final response = Completer<AccountDisplay>();
+      account.onReveal = () => response.future;
+      final pending = app.revealAccount();
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 121));
+      expect(app.accountMessage, contains('expired'));
+      expect(account.cancellations, account.reveals);
+      final late = AccountDisplay.fromNative(fixture());
+      response.complete(late);
+      await pending;
+      expect(late.isClosed, isTrue);
+      expect(app.accountDisplay, isNull);
+    },
+  );
 
-  test('protected read completed during OS prompt handoff waits for resumed presentation', () async {
+  test('viewing disclosure completed while inactive waits for resumed presentation', () async {
     await open();
     final result = Completer<AccountDisplay>();
     account.onReveal = () => result.future;

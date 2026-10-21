@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import '../data/signer_network.dart';
-import '../data/vault_service.dart';
 import 'app_controller.dart';
 import 'reveal_consent.dart';
 import 'task_components.dart';
@@ -17,19 +16,8 @@ class PhraseScreen extends StatelessWidget {
     heading: 'View in private',
     description: 'Your recovery words give full access to your funds. View them only where no one can see your screen.',
     warning: 'Never share these words or record your screen.',
-    scopeLabels: [
-      'Account 0',
-      controller.inventory?.state == VaultState.networkMismatch
-          ? 'Different network'
-          : kSignerNetworkLabel,
-      'Recovery backup',
-    ],
-    cautionLabels: {
-      if (controller.inventory?.state == VaultState.networkMismatch)
-        'Different network'
-      else if (kSignerNetwork == 'testnet')
-        kSignerNetworkLabel,
-    },
+    scopeLabels: ['Account 0', kSignerNetworkLabel, 'Recovery backup'],
+    cautionLabels: {if (kSignerNetwork == 'testnet') kSignerNetworkLabel},
     binding: 'phrase-reveal',
     label: 'Slide to view words',
     cancelLabel: 'Close phrase viewing',

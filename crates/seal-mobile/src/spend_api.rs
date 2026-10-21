@@ -2669,7 +2669,7 @@ mod tests {
     fn vault_material() -> seal_core::native_vault::VaultMaterial {
         let mut words = [0; WORD_COUNT];
         words[23] = 102;
-        let draft = VaultDraft::restore_for_network(&words, selected_network()).unwrap();
+        let draft = VaultDraft::restore_for_network(&words, NetworkId::Mainnet).unwrap();
         let answers = Zeroizing::new(
             draft
                 .confirmation_positions()
@@ -2679,7 +2679,7 @@ mod tests {
     }
 
     fn other_vault_payload() -> Zeroizing<Vec<u8>> {
-        let draft = VaultDraft::generate_for_network(selected_network()).unwrap();
+        let draft = VaultDraft::generate_for_network(NetworkId::Mainnet).unwrap();
         let words = draft.word_indices().unwrap();
         let answers = Zeroizing::new(
             draft
@@ -3424,7 +3424,7 @@ mod tests {
         let payload = material.protected_payload().unwrap();
         let historical = material.paired_account_export().unwrap();
         crate::install_viewing_for_test(payload.as_slice());
-        let exported = crate::export_api::export_for_test(9, payload.as_slice());
+        let exported = crate::export_api::export_for_test(9);
         assert_eq!(exported.status, SealNativeStatus::Ok);
         let bytes = unsafe {
             std::slice::from_raw_parts(exported.response.data, exported.response.len).to_vec()
@@ -3557,7 +3557,7 @@ mod tests {
         let binding = binding([0x39; 32], &validated);
         let operation = NativeSpendOperation::begin(validated, observed(binding)).unwrap();
         let lease = *operation.lease_bytes();
-        let other = VaultDraft::generate_for_network(selected_network()).unwrap();
+        let other = VaultDraft::generate_for_network(NetworkId::Mainnet).unwrap();
         let other_words = other.word_indices().unwrap();
         let other_answers = Zeroizing::new(
             other
@@ -3581,8 +3581,8 @@ mod tests {
         );
         let foreign = draft.confirm(answers.as_slice()).unwrap();
         let expected = match selected_network() {
-            NetworkId::Testnet => SealNativeStatus::NetworkMismatch,
-            NetworkId::Mainnet => SealNativeStatus::NetworkMismatch,
+            NetworkId::Testnet => SealNativeStatus::InvalidInput,
+            NetworkId::Mainnet => SealNativeStatus::InvalidInput,
         };
         assert!(matches!(
             vault_api::selected_material(foreign.protected_payload().unwrap().as_slice()),

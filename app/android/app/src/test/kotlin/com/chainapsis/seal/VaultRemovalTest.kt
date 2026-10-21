@@ -18,10 +18,11 @@ class VaultRemovalTest {
         var beforeCiphertext: (() -> Unit)? = null
         fun step(name: String) { events.add(name); if (failure == name) throw java.io.IOException() }
         val removal get() = removalFor(gate)
-        fun removalFor(ownerGate: AndroidVaultStorageGate) = AndroidVaultRemoval(ownerGate, object : VaultRemovalKeys {
+        fun removalFor(ownerGate: AndroidVaultStorageGate,
+            finalize: () -> Boolean = { true }) = AndroidVaultRemoval(ownerGate, object : VaultRemovalKeys {
             override fun deleteFixed() { step("key-delete"); if (!deleteNoop) key = false }
             override fun requireAbsent() { step("key-absence"); if (key) throw java.io.IOException() }
-        }) {
+        }, finalize) {
             step("files-open")
             object : VaultRemovalFiles {
                 override fun removeCiphertext() { beforeCiphertext?.invoke(); step("ciphertext-delete"); check(marker); ciphertext = false }
@@ -66,6 +67,41 @@ class VaultRemovalTest {
         rejects(VaultFailureCode.STORAGE) { f.perform() }
         assertTrue(f.key && f.marker)
         assertFalse(f.events.contains("marker-delete"))
+    }
+
+    @Test fun selectionFinalizesOnceOnlyAfterVerifiedRemovalAndSuccessfulFirstClose() {
+        for (cut in listOf(null, "files-absence", "files-close")) {
+            val f = Fixture()
+            f.failure = cut
+            var finalizations = 0
+            val removal = f.removalFor(f.gate) {
+                assertEquals("files-close", f.events.last())
+                assertFalse(f.marker || f.ciphertext || f.key)
+                finalizations += 1
+                true
+            }
+            f.gate.reserveRemoval().use { reservation ->
+                if (cut == null) {
+                    removal.perform(reservation)
+                    rejects(VaultFailureCode.STORAGE) { removal.perform(reservation) }
+                } else {
+                    rejects(VaultFailureCode.STORAGE) { removal.perform(reservation) }
+                    assertTrue(f.gate.hasCleanupFault)
+                }
+            }
+            assertEquals(if (cut == null) 1 else 0, finalizations)
+        }
+    }
+
+    @Test fun failedSelectionFinalizationCannotConfirmRemovalOrReopenCustody() {
+        val f = Fixture()
+        val removal = f.removalFor(f.gate) { false }
+        f.gate.reserveRemoval().use { reservation ->
+            rejects(VaultFailureCode.STORAGE) { removal.perform(reservation) }
+        }
+        assertFalse(f.marker || f.ciphertext || f.key)
+        assertTrue(f.gate.hasCleanupFault)
+        rejects(VaultFailureCode.STORAGE) { f.gate.acquireObservation() }
     }
 
     @Test fun partialRemovalNeedsANewReservationAndExplicitRetryAfterProcessRestart() {

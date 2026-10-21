@@ -100,9 +100,9 @@ const SESSION_TIMEOUT: Duration = Duration::from_secs(120);
 
 use network_api::selected_network;
 pub use network_api::{
-    SealNetworkStateResult, SealNetworkSwitchResult, seal_network_bind_current,
-    seal_network_forget_cached, seal_network_state, seal_network_switch_begin,
-    seal_network_switch_cancel, seal_network_switch_commit, seal_network_switch_prepare,
+    SealNetworkStateResult, SealNetworkSwitchResult, seal_network_bind_current, seal_network_state,
+    seal_network_switch_begin, seal_network_switch_cancel, seal_network_switch_commit,
+    seal_network_switch_prepare, seal_network_wallet_removed,
 };
 use viewing_api::network as network_api;
 
@@ -151,6 +151,10 @@ pub(crate) fn install_viewing_for_test(payload: &[u8]) {
     );
     assert_eq!(
         seal_viewing_install_commit(begun.install),
+        SealNativeStatus::Ok
+    );
+    assert_eq!(
+        unsafe { seal_network_bind_current([1u8; 32].as_ptr(), 32) },
         SealNativeStatus::Ok
     );
 }
