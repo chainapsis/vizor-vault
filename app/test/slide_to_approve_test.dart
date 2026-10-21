@@ -26,6 +26,7 @@ void main() {
     required VoidCallback onCompleted,
     FocusNode? otherFocus,
     bool enabled = true,
+    ApprovalTone tone = ApprovalTone.signing,
   }) => MaterialApp(
     theme: buildAppTheme(Brightness.light),
     home: Scaffold(
@@ -37,6 +38,7 @@ void main() {
               binding: reviewBinding,
               onCompleted: onCompleted,
               enabled: enabled,
+              tone: tone,
             ),
           ),
           if (otherFocus != null)
@@ -89,7 +91,7 @@ void main() {
     expect(approvals, 1);
   });
 
-  testWidgets('release coordinate must remain at the endpoint', (tester) async {
+  testWidgets('right overshoot on release completes once', (tester) async {
     var approvals = 0;
     await tester.pumpWidget(
       subject(reviewBinding: 'review-a', onCompleted: () => approvals++),
@@ -98,7 +100,7 @@ void main() {
       find.byKey(const ValueKey('slide-to-approve-control')),
     );
 
-    var gesture = await startSlide(tester, pointer: 11);
+    final gesture = await startSlide(tester, pointer: 11);
     await gesture.moveTo(completionPoint(tester));
     await gesture.updateWithCustomEvent(
       PointerUpEvent(
@@ -108,9 +110,20 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(approvals, 0);
+    expect(approvals, 1);
+  });
 
-    gesture = await startSlide(tester, pointer: 12);
+  testWidgets('returning below the endpoint before release cancels', (
+    tester,
+  ) async {
+    var approvals = 0;
+    await tester.pumpWidget(
+      subject(reviewBinding: 'review-a', onCompleted: () => approvals++),
+    );
+    final track = tester.getRect(
+      find.byKey(const ValueKey('slide-to-approve-control')),
+    );
+    final gesture = await startSlide(tester, pointer: 12);
     await gesture.moveTo(completionPoint(tester));
     await gesture.updateWithCustomEvent(
       PointerUpEvent(
@@ -122,6 +135,219 @@ void main() {
     await tester.pumpAndSettle();
     expect(approvals, 0);
   });
+
+  for (final tone in ApprovalTone.values) {
+    testWidgets('right overshoot during a ${tone.name} drag completes on up', (
+      tester,
+    ) async {
+      var approvals = 0;
+      await tester.pumpWidget(
+        subject(
+          reviewBinding: 'review-a',
+          onCompleted: () => approvals++,
+          tone: tone,
+        ),
+      );
+      final track = tester.getRect(
+        find.byKey(const ValueKey('slide-to-approve-control')),
+      );
+      final gesture = await startSlide(tester);
+      await gesture.moveTo(Offset(track.right + 24, track.center.dy));
+      await tester.pump();
+      expect(approvals, 0);
+      await gesture.up();
+      await tester.pump();
+      expect(approvals, 1);
+    });
+
+    testWidgets(
+      'vertical wobble during and after a ${tone.name} drag completes',
+      (tester) async {
+        var approvals = 0;
+        await tester.pumpWidget(
+          subject(
+            reviewBinding: 'review-a',
+            onCompleted: () => approvals++,
+            tone: tone,
+          ),
+        );
+        final track = tester.getRect(
+          find.byKey(const ValueKey('slide-to-approve-control')),
+        );
+        final start = knobCenter(tester);
+        final travel = completionPoint(tester).dx - start.dx;
+        final gesture = await tester.startGesture(start);
+        await gesture.moveTo(
+          Offset(start.dx + travel * .3, track.center.dy - track.height),
+        );
+        await gesture.moveTo(
+          Offset(start.dx + travel * .7, track.center.dy + track.height),
+        );
+        await gesture.moveTo(
+          Offset(track.right + 20, track.center.dy - track.height * 1.4),
+        );
+        await tester.pump();
+        expect(approvals, 0);
+        await gesture.up();
+        await tester.pump();
+        expect(approvals, 1);
+      },
+    );
+  }
+
+  testWidgets('small start error stays in the knob touch target', (
+    tester,
+  ) async {
+    var approvals = 0;
+    await tester.pumpWidget(
+      subject(reviewBinding: 'review-a', onCompleted: () => approvals++),
+    );
+    final knob = tester.getRect(
+      find.byKey(const ValueKey('slide-to-approve-knob')),
+    );
+    final gesture = await tester.startGesture(
+      knob.centerRight + const Offset(6, -16),
+    );
+    final track = tester.getRect(
+      find.byKey(const ValueKey('slide-to-approve-control')),
+    );
+    await gesture.moveTo(Offset(track.right + 24, track.center.dy));
+    await gesture.up();
+    await tester.pump();
+    expect(approvals, 1);
+  });
+
+  testWidgets('start outside the bounded knob target cannot approve', (
+    tester,
+  ) async {
+    var approvals = 0;
+    await tester.pumpWidget(
+      subject(reviewBinding: 'review-a', onCompleted: () => approvals++),
+    );
+    final knob = tester.getRect(
+      find.byKey(const ValueKey('slide-to-approve-knob')),
+    );
+    final gesture = await tester.startGesture(
+      knob.centerRight + const Offset(9, 0),
+    );
+    await gesture.moveTo(completionPoint(tester) + const Offset(40, 0));
+    await gesture.up();
+    await tester.pump();
+    expect(approvals, 0);
+  });
+
+  testWidgets('far vertical movement cancels even if it returns to the end', (
+    tester,
+  ) async {
+    var approvals = 0;
+    await tester.pumpWidget(
+      subject(reviewBinding: 'review-a', onCompleted: () => approvals++),
+    );
+    final track = tester.getRect(
+      find.byKey(const ValueKey('slide-to-approve-control')),
+    );
+    final gesture = await startSlide(tester);
+    await gesture.moveTo(
+      Offset(track.center.dx, track.center.dy + track.height * 1.5 + 1),
+    );
+    await gesture.moveTo(completionPoint(tester));
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(approvals, 0);
+  });
+
+  testWidgets('far vertical release cancels at full horizontal progress', (
+    tester,
+  ) async {
+    var approvals = 0;
+    await tester.pumpWidget(
+      subject(reviewBinding: 'review-a', onCompleted: () => approvals++),
+    );
+    final track = tester.getRect(
+      find.byKey(const ValueKey('slide-to-approve-control')),
+    );
+    final gesture = await startSlide(tester, pointer: 13);
+    await gesture.moveTo(completionPoint(tester));
+    await gesture.updateWithCustomEvent(
+      PointerUpEvent(
+        pointer: 13,
+        position: Offset(
+          track.right + 20,
+          track.center.dy - track.height * 1.5 - 1,
+        ),
+        kind: PointerDeviceKind.touch,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(approvals, 0);
+  });
+
+  testWidgets('release at the vertical tolerance boundary can complete', (
+    tester,
+  ) async {
+    var approvals = 0;
+    await tester.pumpWidget(
+      subject(reviewBinding: 'review-a', onCompleted: () => approvals++),
+    );
+    final track = tester.getRect(
+      find.byKey(const ValueKey('slide-to-approve-control')),
+    );
+    final gesture = await startSlide(tester, pointer: 14);
+    await gesture.updateWithCustomEvent(
+      PointerUpEvent(
+        pointer: 14,
+        position: Offset(
+          track.right + 20,
+          track.center.dy + track.height * 1.5,
+        ),
+        kind: PointerDeviceKind.touch,
+      ),
+    );
+    await tester.pump();
+    expect(approvals, 1);
+  });
+
+  testWidgets('a captured mouse drag can cross the visual track edge', (
+    tester,
+  ) async {
+    var approvals = 0;
+    await tester.pumpWidget(
+      subject(reviewBinding: 'review-a', onCompleted: () => approvals++),
+    );
+    final track = tester.getRect(
+      find.byKey(const ValueKey('slide-to-approve-control')),
+    );
+    final gesture = await tester.startGesture(
+      knobCenter(tester),
+      kind: PointerDeviceKind.mouse,
+    );
+    await gesture.moveTo(Offset(track.right + 24, track.top - 12));
+    await tester.pump();
+    expect(approvals, 0);
+    await gesture.up();
+    await tester.pump();
+    expect(approvals, 1);
+  });
+
+  for (final invalid in [
+    const Offset(double.nan, 28),
+    const Offset(280, double.infinity),
+  ]) {
+    testWidgets('non-finite movement $invalid cannot resume approval', (
+      tester,
+    ) async {
+      var approvals = 0;
+      await tester.pumpWidget(
+        subject(reviewBinding: 'review-a', onCompleted: () => approvals++),
+      );
+      final gesture = await startSlide(tester);
+      await gesture.moveTo(invalid);
+      await gesture.moveTo(completionPoint(tester));
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(approvals, 0);
+    });
+  }
 
   testWidgets('track presses cannot begin and incomplete drags spring back', (
     tester,

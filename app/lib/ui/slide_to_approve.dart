@@ -41,6 +41,8 @@ class _SlideToApproveState extends State<SlideToApprove>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   static const _completionThreshold = 0.95;
   static const _knobDiameter = HazeSizing.action - 8;
+  static const _knobHitSlop = 8.0;
+  static const _verticalToleranceInTrackHeights = 1.5;
 
   final _focusNode = FocusNode(debugLabel: 'Slide to sign');
   final _trackKey = GlobalKey();
@@ -208,7 +210,11 @@ class _SlideToApproveState extends State<SlideToApprove>
       4 + _knobDiameter / 2 + travel * _position.value,
       box.size.height / 2,
     );
-    return (local - center).distance <= _knobDiameter / 2;
+    return Rect.fromCenter(
+      center: center,
+      width: _knobDiameter,
+      height: _knobDiameter,
+    ).inflate(_knobHitSlop).contains(local);
   }
 
   void _handlePointerDown(PointerDownEvent event) {
@@ -246,11 +252,15 @@ class _SlideToApproveState extends State<SlideToApprove>
     final box = _trackBox;
     if (box == null) return null;
     final local = box.globalToLocal(globalPosition);
-    if (!(Offset.zero & box.size).contains(local)) {
+    if (!local.dx.isFinite ||
+        !local.dy.isFinite ||
+        (local.dy - box.size.height / 2).abs() >
+            box.size.height * _verticalToleranceInTrackHeights) {
       return null;
     }
     final travel = box.size.width - _knobDiameter - 8;
     if (travel <= 0) return null;
+    if (local.dx >= box.size.width) return 1;
     return (_dragStartPosition + (local.dx - _dragStartX) / travel).clamp(
       0.0,
       1.0,
@@ -327,7 +337,9 @@ class _SlideToApproveState extends State<SlideToApprove>
           },
           onKeyEvent: _handleKey,
           child: MouseRegion(
-            onExit: (_) => _cancelIntent(),
+            onExit: (_) {
+              if (!_dragging) _cancelIntent();
+            },
             child: Opacity(
               opacity: widget.enabled ? 1 : 0.5,
               child: Listener(

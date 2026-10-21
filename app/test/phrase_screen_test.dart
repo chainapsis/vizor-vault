@@ -16,6 +16,7 @@ import 'package:seal/ui/slide_to_approve.dart';
 import 'package:seal/ui/task_components.dart';
 
 import 'support/address_fakes.dart';
+import 'support/approval_gesture.dart';
 import 'support/custody_fakes.dart';
 import 'support/phrase_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
@@ -152,7 +153,9 @@ void main() {
         final slide = find.byType(SlideToApprove);
         expect(slide.hitTestable(), findsOneWidget);
         expect(phrase.launches, isEmpty);
-        tester.semantics.tap(find.semantics.byLabel('Slide to view words'));
+        final gesture = await dragApprovalPastVisualTrack(tester);
+        expect(phrase.launches, isEmpty);
+        await gesture.up();
         await tester.pumpAndSettle();
         expect(phrase.launches, hasLength(1));
         expect(app.phraseMessage, 'Recovery words hidden.');

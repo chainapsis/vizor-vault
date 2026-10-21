@@ -520,7 +520,8 @@ final class AppFlowUITests: XCTestCase {
     }
     if name.contains("testBasicRecoveryAccountAddressPhraseAndRetirementWithoutSigning") ||
        name.contains("testAccountNameAndQrPresentationLifetime") ||
-       name.contains("testColdLaunchViewingLifetime") {
+       name.contains("testColdLaunchViewingLifetime") ||
+       name.contains("testSlideApprovalTouchTolerance") {
       app.launchArguments += ["--seal-presentation-preferences-e2e", "--seal-presentation-fresh"]
     }
     if isNativeProducerTest {
@@ -2656,6 +2657,55 @@ final class AppFlowUITests: XCTestCase {
     wait("Privacy by default")
     XCTAssertTrue(element("Create wallet").exists)
     XCTAssertTrue(element("Restore wallet").exists)
+  }
+
+  func testSlideApprovalTouchTolerance() throws {
+    XCTAssertNil(twoAppNamespace)
+    XCTAssertFalse(multipleRecipient || independentBatch)
+    restoreFixture()
+    verifyRevealSlideOvershoot()
+
+    // Reopen the same current-format public record, without restoring again.
+    app.terminate()
+    app.launchArguments = [
+      "--seal-app-e2e", "--seal-presentation-preferences-e2e",
+      "--seal-presentation-resume", "--seal-cold-entry-e2e",
+    ]
+    app.launch()
+    authenticate("Allow")
+    waitForLockedHome()
+    verifyRevealSlideOvershoot()
+  }
+
+  private func verifyRevealSlideOvershoot() {
+    tap("Connect a wallet app")
+    dragRevealSlidePastTrack("Slide to show QR")
+    authenticate("Deny")
+    wait("Authentication was cancelled. Reveal the account only when you are ready.")
+    XCTAssertFalse(element("To your wallet app").exists)
+    tap("Close account QR")
+    waitForLockedHome()
+
+    openSettings()
+    tap("View recovery words")
+    dragRevealSlidePastTrack("Slide to view words")
+    authenticate("Deny")
+    wait("Phrase viewing cancelled.")
+    XCTAssertFalse(element("Your recovery words").exists)
+    tap("Close phrase viewing")
+    wait("Settings")
+    tap("Back")
+    waitForLockedHome()
+  }
+
+  private func dragRevealSlidePastTrack(_ label: String) {
+    let slide = element(label)
+    XCTAssertTrue(slide.isEnabled && waitForStableAction(label))
+    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    // Start near the knob, then release beyond both visual track edges.
+    slide.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.4))
+      .press(forDuration: 0.15, thenDragTo:
+        slide.coordinate(withNormalizedOffset: CGVector(dx: 1.05, dy: -0.25)))
   }
 
   private func restorePublicFixtureForDesign() throws -> String {

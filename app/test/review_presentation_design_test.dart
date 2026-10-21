@@ -9,6 +9,7 @@ import 'package:seal/data/transparent_operation_review.dart';
 import 'package:seal/ui/transparent_operation_review_body.dart';
 import 'package:seal/ui/verified_value_flow.dart';
 
+import 'support/approval_gesture.dart';
 import 'support/design_capture.dart';
 import 'support/transparent_operation_fixtures.dart';
 
@@ -585,6 +586,11 @@ void main() {
         await tester.pumpAndSettle();
         expect(completions, 0);
         expect(progress.value, 0);
+        final finalDrag = await dragApprovalPastVisualTrack(tester);
+        expect(completions, 0);
+        await finalDrag.up();
+        await tester.pumpAndSettle();
+        expect(completions, 1);
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox.shrink());
       },

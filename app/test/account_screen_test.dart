@@ -17,6 +17,7 @@ import 'package:seal/ui/slide_to_approve.dart';
 import 'package:seal/ui/seal_controller.dart';
 
 import 'account_service_test.dart' show fixture;
+import 'support/approval_gesture.dart';
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
 
@@ -226,7 +227,9 @@ void main() {
         await tester.drag(find.byType(Scrollable).first, const Offset(0, -240));
         await tester.pumpAndSettle();
         expect(tester.getRect(reveal), before);
-        tester.semantics.tap(find.semantics.byLabel('Slide to show QR'));
+        final gesture = await dragApprovalPastVisualTrack(tester);
+        expect(account.reveals, isEmpty);
+        await gesture.up();
         await tester.pumpAndSettle();
         expect(account.reveals, hasLength(1));
         expect(find.byType(QrFramePlayer), findsOneWidget);
