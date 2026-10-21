@@ -1,5 +1,6 @@
 enum PrivateOperationKind {
   network,
+  qrPreference,
   recovery,
   phrase,
   passphrase,

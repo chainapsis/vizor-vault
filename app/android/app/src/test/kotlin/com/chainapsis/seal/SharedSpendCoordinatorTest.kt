@@ -51,6 +51,7 @@ private class SharedSpendNativeFake : SharedSpendNative {
     var renderedProfile: SharedSpendProfile? = null
     var render: ByteArray = ByteBuffer.allocate(5).putInt(0).put(1).array()
     var phase = 1
+    var lifetimeKind = AndroidQrLifetime.TIMED_TAG
     var remainingMs = 42_000
     override fun beginScan() = scanPacket(0, handle, 0, 0)
     override fun scanFrame(handle: ByteArray, fragment: ByteArray): ByteArray {
@@ -62,8 +63,8 @@ private class SharedSpendNativeFake : SharedSpendNative {
         else scanPacket(4, this.handle, 2, 5)
     }
     override fun cameraStopped(handle: ByteArray): Int { cameraStops++; phase = 3; return 0 }
-    override fun phase(token: ByteArray): ByteArray = ByteBuffer.allocate(12)
-        .putInt(0).putInt(phase).putInt(remainingMs).array()
+    override fun phase(token: ByteArray): ByteArray = ByteBuffer.allocate(16)
+        .putInt(0).putInt(phase).putInt(lifetimeKind).putInt(remainingMs).array()
     override fun requestProfile(token: ByteArray) = requestProfile.nativeValue
     override fun begin(profile: SharedSpendProfile, binding: ByteArray): ByteArray {
         begins++
@@ -180,7 +181,7 @@ class SharedSpendCoordinatorTest {
 
     @Test fun protectedReviewStartsOnlyAfterPhysicalCaptureStopAcknowledgement() {
         val f = Fixture()
-        assertEquals(f.handle, f.coordinator.start(f.id).getOrThrow().first)
+        assertEquals(f.handle, f.coordinator.start(f.id).getOrThrow().handle)
         assertTrue(f.camera)
         assertTrue(f.coordinator.allowsCamera(f.handle))
         assertFalse(f.coordinator.allowsTerminalResponse(f.handle))
@@ -198,11 +199,32 @@ class SharedSpendCoordinatorTest {
         assertEquals(1, f.native.cameraStops)
         assertEquals(0, f.protected.reviews)
         assertEquals("scanReady", f.events.last()["phase"])
-        assertEquals(42_000, (f.events.last()["result"] as Map<*, *>)["remainingMs"])
+        assertEquals("timed", ((f.events.last()["result"] as Map<*, *>)["lifetime"] as Map<*, *>)["kind"])
         assertTrue(f.coordinator.acknowledgeCaptureHidden(f.id))
         assertEquals(1, f.protected.reviews)
         assertFalse(f.camera)
         assertEquals("review", f.events.last()["phase"])
+    }
+
+    @Test fun untimedQrPhasesKeepProtectedActionsFiniteWithoutPresentationTimers() {
+        val f = Fixture()
+        f.native.lifetimeKind = AndroidQrLifetime.UNTIMED_TAG
+        f.native.remainingMs = 0
+        val adoption = f.coordinator.start(f.id).getOrThrow()
+        assertSame(AndroidQrLifetime.Untimed, adoption.lifetime)
+        assertTrue(f.scheduler.timers.isEmpty())
+
+        f.coordinator.scanFrame(f.handle, byteArrayOf(1)).getOrThrow()
+        assertTrue(f.coordinator.cameraStopped(f.handle))
+        assertTrue(f.coordinator.acknowledgeCaptureHidden(f.id))
+        assertEquals(f.scheduler.clock + 120_000, f.protected.reviewDeadline)
+        @Suppress("UNCHECKED_CAST")
+        val binding = (f.events.last()["result"] as Map<String, Any?>)["binding"] as Map<*, *>
+        var finished: Result<SharedSpendResponse>? = null
+        f.coordinator.finish(f.id, binding) { finished = it }
+        assertSame(AndroidQrLifetime.Untimed, finished!!.getOrThrow().lifetime)
+        assertEquals(f.scheduler.clock + 120_000, f.protected.finishDeadline)
+        assertTrue(f.scheduler.timers.isEmpty())
     }
 
     @Test fun exactBindingFreshFinishAndOneFrameResponseStayNative() {
@@ -545,7 +567,7 @@ class SharedSpendCoordinatorTest {
         var finished: Result<SharedSpendResponse>? = null
         f.native.remainingMs = 12_000
         f.coordinator.finish(f.id, binding) { finished = it }
-        assertEquals(12_000, finished!!.getOrThrow().remainingMs)
+        assertEquals(12_000, finished!!.getOrThrow().lifetime.remainingMilliseconds(f.scheduler.clock))
         assertEquals(12_000, f.scheduler.timers.last().milliseconds)
         assertEquals(SharedSpendProfile.LINKED_TEX_V1, f.native.begunProfile)
         assertEquals(SharedSpendProfile.LINKED_TEX_V1, f.protected.finishProfile)

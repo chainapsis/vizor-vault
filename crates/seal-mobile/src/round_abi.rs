@@ -83,6 +83,7 @@ pub struct SealRoundScanResult {
     pub scan: SealNativeToken,
     pub unique_fragments: u32,
     pub expected_fragments: u32,
+    pub lifetime_kind: u32,
     pub remaining_ms: u32,
     pub frame_state: u32,
 }
@@ -93,6 +94,7 @@ pub struct SealRoundScanStatusResult {
     pub phase: u32,
     pub unique_fragments: u32,
     pub expected_fragments: u32,
+    pub lifetime_kind: u32,
     pub remaining_ms: u32,
 }
 
@@ -100,6 +102,7 @@ pub struct SealRoundScanStatusResult {
 pub struct SealRoundHiddenResult {
     pub status: SealNativeStatus,
     pub hidden: SealNativeToken,
+    pub lifetime_kind: u32,
     pub remaining_ms: u32,
 }
 
@@ -111,6 +114,7 @@ pub struct SealRoundHiddenAcknowledgeResult {
     pub request_retire: SealNativeToken,
     pub terminal_cancel: SealNativeToken,
     pub response: SealRoundResponseHandle,
+    pub lifetime_kind: u32,
     pub remaining_ms: u32,
 }
 
@@ -120,6 +124,7 @@ pub struct SealRoundReviewResult {
     pub review: SealNativeToken,
     pub review_binding: [u8; 32],
     pub review_json: SealMobileBuffer,
+    pub lifetime_kind: u32,
     pub remaining_ms: u32,
 }
 
@@ -127,6 +132,7 @@ pub struct SealRoundReviewResult {
 pub struct SealRoundLeaseResult {
     pub status: SealNativeStatus,
     pub lease: SealNativeToken,
+    pub lifetime_kind: u32,
     pub remaining_ms: u32,
 }
 
@@ -141,6 +147,7 @@ pub struct SealRoundResponseHandle {
 pub struct SealRoundResponseResult {
     pub status: SealNativeStatus,
     pub response: SealRoundResponseHandle,
+    pub lifetime_kind: u32,
     pub remaining_ms: u32,
 }
 
@@ -148,6 +155,7 @@ pub struct SealRoundResponseResult {
 pub struct SealRoundDisplayResult {
     pub status: SealNativeStatus,
     pub response_json: SealMobileBuffer,
+    pub lifetime_kind: u32,
     pub remaining_ms: u32,
 }
 
@@ -171,6 +179,7 @@ impl SealRoundScanResult {
             scan: empty_token(),
             unique_fragments: 0,
             expected_fragments: 0,
+            lifetime_kind: 0,
             remaining_ms: 0,
             frame_state: 0,
         }
@@ -183,6 +192,7 @@ impl SealRoundScanStatusResult {
             phase: 0,
             unique_fragments: 0,
             expected_fragments: 0,
+            lifetime_kind: 0,
             remaining_ms: 0,
         }
     }
@@ -192,6 +202,7 @@ impl SealRoundHiddenResult {
         Self {
             status,
             hidden: empty_token(),
+            lifetime_kind: 0,
             remaining_ms: 0,
         }
     }
@@ -205,6 +216,7 @@ impl SealRoundHiddenAcknowledgeResult {
             request_retire: empty_token(),
             terminal_cancel: empty_token(),
             response: SealRoundResponseHandle::empty(),
+            lifetime_kind: 0,
             remaining_ms: 0,
         }
     }
@@ -216,6 +228,7 @@ impl SealRoundReviewResult {
             review: empty_token(),
             review_binding: [0; 32],
             review_json: SealMobileBuffer::empty(),
+            lifetime_kind: 0,
             remaining_ms: 0,
         }
     }
@@ -226,6 +239,7 @@ impl SealRoundLeaseResult {
         Self {
             status,
             lease: empty_token(),
+            lifetime_kind: 0,
             remaining_ms: 0,
         }
     }
@@ -249,6 +263,7 @@ impl SealRoundResponseResult {
         Self {
             status,
             response: SealRoundResponseHandle::empty(),
+            lifetime_kind: 0,
             remaining_ms: 0,
         }
     }
@@ -259,6 +274,7 @@ impl SealRoundDisplayResult {
         Self {
             status,
             response_json: SealMobileBuffer::empty(),
+            lifetime_kind: 0,
             remaining_ms: 0,
         }
     }
@@ -297,8 +313,9 @@ pub extern "C" fn seal_vault_round_scan_begin() -> SealRoundScanResult {
                     scan: token(value.scan.bytes()),
                     unique_fragments: 0,
                     expected_fragments: 0,
+                    lifetime_kind: value.lifetime_kind,
                     remaining_ms: value.remaining_ms,
-                    frame_state: 0,
+                    frame_state: if value.staged_final_candidate { 4 } else { 0 },
                 },
                 Err(status) => SealRoundScanResult::error(status),
             }
@@ -364,6 +381,7 @@ pub unsafe extern "C" fn seal_round_scan_frame(
                         scan: token(scan_handle.bytes()),
                         unique_fragments,
                         expected_fragments,
+                        lifetime_kind: value.lifetime_kind,
                         remaining_ms: value.remaining_ms,
                         frame_state,
                     }
@@ -391,6 +409,7 @@ pub extern "C" fn seal_round_scan_status(scan: SealNativeToken) -> SealRoundScan
                 },
                 unique_fragments: value.unique_fragments,
                 expected_fragments: value.expected_fragments,
+                lifetime_kind: value.lifetime_kind,
                 remaining_ms: value.remaining_ms,
             },
             Err(status) => SealRoundScanStatusResult::error(status),
@@ -407,6 +426,7 @@ pub extern "C" fn seal_round_camera_stopped(scan: SealNativeToken) -> SealRoundH
             Ok(value) => SealRoundHiddenResult {
                 status: SealNativeStatus::Ok,
                 hidden: token(value.hidden.bytes()),
+                lifetime_kind: value.lifetime_kind,
                 remaining_ms: value.remaining_ms,
             },
             Err(status) => SealRoundHiddenResult::error(status),
@@ -429,8 +449,21 @@ pub extern "C" fn seal_round_acknowledge_hidden(
                 request_retire: token(value.request_retire().bytes()),
                 terminal_cancel: token(value.terminal_cancel().bytes()),
                 response: SealRoundResponseHandle::empty(),
+                lifetime_kind: value.lifetime_kind(),
                 remaining_ms: value.remaining_ms(),
             },
+            Ok(RoundHiddenOutcome::ReviewedReplacement(value)) => {
+                SealRoundHiddenAcknowledgeResult {
+                    status: SealNativeStatus::Ok,
+                    outcome: 3,
+                    review: token(value.review().bytes()),
+                    request_retire: token(value.request_retire().bytes()),
+                    terminal_cancel: token(value.terminal_cancel().bytes()),
+                    response: SealRoundResponseHandle::empty(),
+                    lifetime_kind: value.lifetime_kind(),
+                    remaining_ms: value.remaining_ms(),
+                }
+            }
             Ok(RoundHiddenOutcome::Replay(value)) => {
                 let (display, acknowledgement) = value.response.parts();
                 SealRoundHiddenAcknowledgeResult {
@@ -443,6 +476,7 @@ pub extern "C" fn seal_round_acknowledge_hidden(
                         display: token(display),
                         acknowledgement: token(acknowledgement),
                     },
+                    lifetime_kind: value.lifetime_kind,
                     remaining_ms: value.remaining_ms,
                 }
             }
@@ -511,6 +545,7 @@ pub extern "C" fn seal_vault_round_review(review: SealNativeToken) -> SealRoundR
             }
             copied.extend_from_slice(source);
             let binding = *snapshot.review_binding().as_bytes();
+            let lifetime_kind = snapshot.lifetime_kind();
             let remaining_ms = snapshot.remaining_ms();
             drop(snapshot);
             SealRoundReviewResult {
@@ -518,6 +553,7 @@ pub extern "C" fn seal_vault_round_review(review: SealNativeToken) -> SealRoundR
                 review,
                 review_binding: binding,
                 review_json: crate::into_buffer(copied),
+                lifetime_kind,
                 remaining_ms,
             }
         },
@@ -549,6 +585,7 @@ pub unsafe extern "C" fn seal_round_approve(
                 Ok(approved) => SealRoundLeaseResult {
                     status: SealNativeStatus::Ok,
                     lease: token(*approved.lease.as_bytes()),
+                    lifetime_kind: approved.lifetime_kind,
                     remaining_ms: approved.remaining_ms,
                 },
                 Err(status) => SealRoundLeaseResult::error(status),
@@ -583,6 +620,7 @@ pub unsafe extern "C" fn seal_vault_round_finish(
                             display: token(display),
                             acknowledgement: token(acknowledgement),
                         },
+                        lifetime_kind: finished.lifetime_kind,
                         remaining_ms: finished.remaining_ms,
                     }
                 }
@@ -605,6 +643,7 @@ pub extern "C" fn seal_round_redisplay(
                 Err(status) => return SealRoundDisplayResult::error(status),
             };
             let source = snapshot.display();
+            let lifetime_kind = snapshot.lifetime_kind();
             let remaining_ms = snapshot.remaining_ms();
             if source.is_empty() || source.len() > MAX_OUTPUT_BYTES {
                 return SealRoundDisplayResult::error(SealNativeStatus::ResponseLimit);
@@ -622,6 +661,7 @@ pub extern "C" fn seal_round_redisplay(
             SealRoundDisplayResult {
                 status: SealNativeStatus::Ok,
                 response_json: crate::into_buffer(copied),
+                lifetime_kind,
                 remaining_ms,
             }
         },
@@ -658,6 +698,7 @@ pub extern "C" fn seal_round_mark_delivery_lost(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::qr_lifetime;
     use std::mem::{align_of, offset_of, size_of};
 
     #[test]
@@ -678,6 +719,7 @@ mod tests {
         assert_eq!(unavailable.scan.bytes, [0; 32]);
         assert_eq!(unavailable.unique_fragments, 0);
         assert_eq!(unavailable.expected_fragments, 0);
+        assert_eq!(unavailable.lifetime_kind, 0);
         assert_eq!(unavailable.remaining_ms, 0);
         assert_eq!(unavailable.frame_state, 0);
 
@@ -691,7 +733,8 @@ mod tests {
         assert_ne!(begun.scan.bytes, [0; 32]);
         assert_eq!(begun.unique_fragments, 0);
         assert_eq!(begun.expected_fragments, 0);
-        assert!(begun.remaining_ms > 0);
+        assert_eq!(begun.lifetime_kind, qr_lifetime::QR_LIFETIME_UNTIMED);
+        assert_eq!(begun.remaining_ms, 0);
         assert_eq!(begun.frame_state, 0);
         assert_eq!(seal_round_cancel_intake(begun.scan), SealNativeStatus::Ok);
     }
@@ -703,9 +746,10 @@ mod tests {
         assert_eq!(offset_of!(SealRoundScanResult, scan), 4);
         assert_eq!(offset_of!(SealRoundScanResult, unique_fragments), 36);
         assert_eq!(offset_of!(SealRoundScanResult, expected_fragments), 40);
-        assert_eq!(offset_of!(SealRoundScanResult, remaining_ms), 44);
-        assert_eq!(offset_of!(SealRoundScanResult, frame_state), 48);
-        assert_eq!(size_of::<SealRoundScanResult>(), 52);
+        assert_eq!(offset_of!(SealRoundScanResult, lifetime_kind), 44);
+        assert_eq!(offset_of!(SealRoundScanResult, remaining_ms), 48);
+        assert_eq!(offset_of!(SealRoundScanResult, frame_state), 52);
+        assert_eq!(size_of::<SealRoundScanResult>(), 56);
 
         assert_eq!(align_of::<SealRoundScanStatusResult>(), align_of::<u32>());
         assert_eq!(offset_of!(SealRoundScanStatusResult, status), 0);
@@ -715,14 +759,16 @@ mod tests {
             offset_of!(SealRoundScanStatusResult, expected_fragments),
             12
         );
-        assert_eq!(offset_of!(SealRoundScanStatusResult, remaining_ms), 16);
-        assert_eq!(size_of::<SealRoundScanStatusResult>(), 20);
+        assert_eq!(offset_of!(SealRoundScanStatusResult, lifetime_kind), 16);
+        assert_eq!(offset_of!(SealRoundScanStatusResult, remaining_ms), 20);
+        assert_eq!(size_of::<SealRoundScanStatusResult>(), 24);
 
         assert_eq!(align_of::<SealRoundHiddenResult>(), align_of::<u32>());
         assert_eq!(offset_of!(SealRoundHiddenResult, status), 0);
         assert_eq!(offset_of!(SealRoundHiddenResult, hidden), 4);
-        assert_eq!(offset_of!(SealRoundHiddenResult, remaining_ms), 36);
-        assert_eq!(size_of::<SealRoundHiddenResult>(), 40);
+        assert_eq!(offset_of!(SealRoundHiddenResult, lifetime_kind), 36);
+        assert_eq!(offset_of!(SealRoundHiddenResult, remaining_ms), 40);
+        assert_eq!(size_of::<SealRoundHiddenResult>(), 44);
 
         assert_eq!(
             align_of::<SealRoundHiddenAcknowledgeResult>(),
@@ -741,10 +787,14 @@ mod tests {
         );
         assert_eq!(offset_of!(SealRoundHiddenAcknowledgeResult, response), 104);
         assert_eq!(
-            offset_of!(SealRoundHiddenAcknowledgeResult, remaining_ms),
+            offset_of!(SealRoundHiddenAcknowledgeResult, lifetime_kind),
             168
         );
-        assert_eq!(size_of::<SealRoundHiddenAcknowledgeResult>(), 172);
+        assert_eq!(
+            offset_of!(SealRoundHiddenAcknowledgeResult, remaining_ms),
+            172
+        );
+        assert_eq!(size_of::<SealRoundHiddenAcknowledgeResult>(), 176);
 
         assert_eq!(align_of::<SealRoundReviewResult>(), align_of::<usize>());
         assert_eq!(offset_of!(SealRoundReviewResult, status), 0);
@@ -752,13 +802,15 @@ mod tests {
         assert_eq!(offset_of!(SealRoundReviewResult, review_binding), 36);
         assert_eq!(size_of::<SealRoundReviewResult>(), 96);
         assert_eq!(offset_of!(SealRoundReviewResult, review_json), 72);
-        assert_eq!(offset_of!(SealRoundReviewResult, remaining_ms), 88);
+        assert_eq!(offset_of!(SealRoundReviewResult, lifetime_kind), 88);
+        assert_eq!(offset_of!(SealRoundReviewResult, remaining_ms), 92);
 
         assert_eq!(align_of::<SealRoundLeaseResult>(), align_of::<u32>());
         assert_eq!(offset_of!(SealRoundLeaseResult, status), 0);
         assert_eq!(offset_of!(SealRoundLeaseResult, lease), 4);
-        assert_eq!(offset_of!(SealRoundLeaseResult, remaining_ms), 36);
-        assert_eq!(size_of::<SealRoundLeaseResult>(), 40);
+        assert_eq!(offset_of!(SealRoundLeaseResult, lifetime_kind), 36);
+        assert_eq!(offset_of!(SealRoundLeaseResult, remaining_ms), 40);
+        assert_eq!(size_of::<SealRoundLeaseResult>(), 44);
         assert_eq!(align_of::<SealRoundResponseHandle>(), 1);
         assert_eq!(offset_of!(SealRoundResponseHandle, display), 0);
         assert_eq!(offset_of!(SealRoundResponseHandle, acknowledgement), 32);
@@ -766,12 +818,14 @@ mod tests {
         assert_eq!(align_of::<SealRoundResponseResult>(), align_of::<u32>());
         assert_eq!(offset_of!(SealRoundResponseResult, status), 0);
         assert_eq!(offset_of!(SealRoundResponseResult, response), 4);
-        assert_eq!(offset_of!(SealRoundResponseResult, remaining_ms), 68);
-        assert_eq!(size_of::<SealRoundResponseResult>(), 72);
+        assert_eq!(offset_of!(SealRoundResponseResult, lifetime_kind), 68);
+        assert_eq!(offset_of!(SealRoundResponseResult, remaining_ms), 72);
+        assert_eq!(size_of::<SealRoundResponseResult>(), 76);
         assert_eq!(align_of::<SealRoundDisplayResult>(), align_of::<usize>());
         assert_eq!(offset_of!(SealRoundDisplayResult, status), 0);
         assert_eq!(offset_of!(SealRoundDisplayResult, response_json), 8);
-        assert_eq!(offset_of!(SealRoundDisplayResult, remaining_ms), 24);
+        assert_eq!(offset_of!(SealRoundDisplayResult, lifetime_kind), 24);
+        assert_eq!(offset_of!(SealRoundDisplayResult, remaining_ms), 28);
         assert_eq!(size_of::<SealRoundDisplayResult>(), 32);
         assert_eq!(align_of::<SealRoundDeliveryResult>(), align_of::<u32>());
         assert_eq!(offset_of!(SealRoundDeliveryResult, status), 0);
@@ -782,15 +836,18 @@ mod tests {
         assert_eq!(scan.scan.bytes, [0; 32]);
         assert_eq!(scan.unique_fragments, 0);
         assert_eq!(scan.expected_fragments, 0);
+        assert_eq!(scan.lifetime_kind, 0);
         assert_eq!(scan.remaining_ms, 0);
         assert_eq!(scan.frame_state, 0);
         let status = SealRoundScanStatusResult::error(SealNativeStatus::InvalidHandle);
         assert_eq!(status.phase, 0);
         assert_eq!(status.unique_fragments, 0);
         assert_eq!(status.expected_fragments, 0);
+        assert_eq!(status.lifetime_kind, 0);
         assert_eq!(status.remaining_ms, 0);
         let hidden = SealRoundHiddenResult::error(SealNativeStatus::InvalidHandle);
         assert_eq!(hidden.hidden.bytes, [0; 32]);
+        assert_eq!(hidden.lifetime_kind, 0);
         assert_eq!(hidden.remaining_ms, 0);
         let begin = SealRoundHiddenAcknowledgeResult::error(SealNativeStatus::InvalidHandle);
         assert_eq!(begin.outcome, 0);
@@ -799,23 +856,28 @@ mod tests {
         assert_eq!(begin.terminal_cancel.bytes, [0; 32]);
         assert_eq!(begin.response.display.bytes, [0; 32]);
         assert_eq!(begin.response.acknowledgement.bytes, [0; 32]);
+        assert_eq!(begin.lifetime_kind, 0);
         assert_eq!(begin.remaining_ms, 0);
         let review = SealRoundReviewResult::error(SealNativeStatus::InvalidHandle);
         assert_eq!(review.review.bytes, [0; 32]);
         assert_eq!(review.review_binding, [0; 32]);
         assert!(review.review_json.data.is_null());
         assert_eq!(review.review_json.len, 0);
+        assert_eq!(review.lifetime_kind, 0);
         assert_eq!(review.remaining_ms, 0);
         let lease = SealRoundLeaseResult::error(SealNativeStatus::InvalidInput);
         assert_eq!(lease.lease.bytes, [0; 32]);
+        assert_eq!(lease.lifetime_kind, 0);
         assert_eq!(lease.remaining_ms, 0);
         let response = SealRoundResponseResult::error(SealNativeStatus::InvalidInput);
         assert_eq!(response.response.display.bytes, [0; 32]);
         assert_eq!(response.response.acknowledgement.bytes, [0; 32]);
+        assert_eq!(response.lifetime_kind, 0);
         assert_eq!(response.remaining_ms, 0);
         let display = SealRoundDisplayResult::error(SealNativeStatus::InvalidInput);
         assert!(display.response_json.data.is_null());
         assert_eq!(display.response_json.len, 0);
+        assert_eq!(display.lifetime_kind, 0);
         assert_eq!(display.remaining_ms, 0);
         let delivery = SealRoundDeliveryResult::error(SealNativeStatus::InvalidInput);
         assert_eq!(delivery.delivery_state, 0);
@@ -828,15 +890,15 @@ mod tests {
             .collect::<Vec<_>>()
             .join(" ");
         for declaration in [
-            "typedef struct SealRoundScanResult { uint32_t status; SealNativeToken scan; uint32_t unique_fragments; uint32_t expected_fragments; uint32_t remaining_ms; uint32_t frame_state; /* 1 incomplete, 2 duplicate, 3 request ready */ } SealRoundScanResult;",
-            "typedef struct SealRoundScanStatusResult { uint32_t status; uint32_t phase; /* 1 collecting, 2 receiving, 3 camera stop, 4 hidden ack, 5 preparing */ uint32_t unique_fragments; uint32_t expected_fragments; uint32_t remaining_ms; } SealRoundScanStatusResult;",
-            "typedef struct SealRoundHiddenResult { uint32_t status; SealNativeToken hidden; uint32_t remaining_ms; } SealRoundHiddenResult;",
-            "typedef struct SealRoundHiddenAcknowledgeResult { uint32_t status; uint32_t outcome; /* 1 reviewed, 2 replay */ SealNativeToken review; SealNativeToken request_retire; SealNativeToken terminal_cancel; SealRoundResponseHandle response; uint32_t remaining_ms; } SealRoundHiddenAcknowledgeResult;",
-            "typedef struct SealRoundReviewResult { uint32_t status; SealNativeToken review; uint8_t review_binding[32]; SealMobileBuffer review_json; uint32_t remaining_ms; } SealRoundReviewResult;",
-            "typedef struct SealRoundLeaseResult { uint32_t status; SealNativeToken lease; uint32_t remaining_ms; } SealRoundLeaseResult;",
+            "typedef struct SealRoundScanResult { uint32_t status; SealNativeToken scan; uint32_t unique_fragments; uint32_t expected_fragments; uint32_t lifetime_kind; uint32_t remaining_ms; uint32_t frame_state; /* 0 ordinary begin, 1 incomplete, 2 duplicate, 3 request ready, 4 final replay-or-replacement begin */ } SealRoundScanResult;",
+            "typedef struct SealRoundScanStatusResult { uint32_t status; uint32_t phase; /* 1 collecting, 2 receiving, 3 camera stop, 4 hidden ack, 5 preparing */ uint32_t unique_fragments; uint32_t expected_fragments; uint32_t lifetime_kind; uint32_t remaining_ms; } SealRoundScanStatusResult;",
+            "typedef struct SealRoundHiddenResult { uint32_t status; SealNativeToken hidden; uint32_t lifetime_kind; uint32_t remaining_ms; } SealRoundHiddenResult;",
+            "typedef struct SealRoundHiddenAcknowledgeResult { uint32_t status; uint32_t outcome; /* 1 reviewed, 2 replay, 3 reviewed replacement */ SealNativeToken review; SealNativeToken request_retire; SealNativeToken terminal_cancel; SealRoundResponseHandle response; uint32_t lifetime_kind; uint32_t remaining_ms; } SealRoundHiddenAcknowledgeResult;",
+            "typedef struct SealRoundReviewResult { uint32_t status; SealNativeToken review; uint8_t review_binding[32]; SealMobileBuffer review_json; uint32_t lifetime_kind; uint32_t remaining_ms; } SealRoundReviewResult;",
+            "typedef struct SealRoundLeaseResult { uint32_t status; SealNativeToken lease; uint32_t lifetime_kind; uint32_t remaining_ms; } SealRoundLeaseResult;",
             "typedef struct SealRoundResponseHandle { SealNativeToken display; SealNativeToken acknowledgement; } SealRoundResponseHandle;",
-            "typedef struct SealRoundResponseResult { uint32_t status; SealRoundResponseHandle response; uint32_t remaining_ms; } SealRoundResponseResult;",
-            "typedef struct SealRoundDisplayResult { uint32_t status; SealMobileBuffer response_json; uint32_t remaining_ms; } SealRoundDisplayResult;",
+            "typedef struct SealRoundResponseResult { uint32_t status; SealRoundResponseHandle response; uint32_t lifetime_kind; uint32_t remaining_ms; } SealRoundResponseResult;",
+            "typedef struct SealRoundDisplayResult { uint32_t status; SealMobileBuffer response_json; uint32_t lifetime_kind; uint32_t remaining_ms; } SealRoundDisplayResult;",
             "typedef struct SealRoundDeliveryResult { uint32_t status; uint32_t delivery_state; /* 4 lost */ } SealRoundDeliveryResult;",
             "SealRoundScanResult seal_vault_round_scan_begin(void);",
             "SealRoundScanResult seal_round_scan_frame(SealNativeToken scan, const uint8_t *fragment, size_t len);",
@@ -923,11 +985,13 @@ mod tests {
         assert_eq!(decoded.phase, 3);
         let hidden = seal_round_camera_stopped(scan);
         assert_eq!(hidden.status, SealNativeStatus::Ok);
-        assert!(hidden.remaining_ms > 0);
+        assert_eq!(hidden.lifetime_kind, qr_lifetime::QR_LIFETIME_UNTIMED);
+        assert_eq!(hidden.remaining_ms, 0);
         let begun = seal_round_acknowledge_hidden(hidden.hidden);
         assert_eq!(begun.status, SealNativeStatus::Ok);
         assert_ne!(begun.request_retire.bytes, begun.terminal_cancel.bytes);
-        assert!(begun.remaining_ms > 0);
+        assert_eq!(begun.lifetime_kind, qr_lifetime::QR_LIFETIME_UNTIMED);
+        assert_eq!(begun.remaining_ms, 0);
 
         let copied = seal_vault_round_review(begun.review);
         assert_eq!(copied.status, SealNativeStatus::Ok);
@@ -1149,8 +1213,10 @@ mod tests {
             unsafe { seal_round_approve(begun.review, reviewed.review_binding.as_ptr(), 32) };
         assert_eq!(approved.status, SealNativeStatus::Ok);
         assert_ne!(approved.lease.bytes, [0; 32]);
+        assert_eq!(reviewed.lifetime_kind, qr_lifetime::QR_LIFETIME_UNTIMED);
+        assert_eq!(reviewed.remaining_ms, 0);
+        assert_eq!(approved.lifetime_kind, qr_lifetime::QR_LIFETIME_TIMED);
         assert!(approved.remaining_ms > 0);
-        assert!(approved.remaining_ms <= reviewed.remaining_ms);
 
         let invalid_record =
             unsafe { seal_vault_round_finish(approved.lease, record.as_ptr(), record.len() - 1) };
@@ -1176,8 +1242,8 @@ mod tests {
         assert_eq!(finished.status, SealNativeStatus::Ok);
         assert_ne!(finished.response.display.bytes, [0; 32]);
         assert_ne!(finished.response.acknowledgement.bytes, [0; 32]);
-        assert!(finished.remaining_ms > 0);
-        assert!(finished.remaining_ms <= approved.remaining_ms);
+        assert_eq!(finished.lifetime_kind, qr_lifetime::QR_LIFETIME_UNTIMED);
+        assert_eq!(finished.remaining_ms, 0);
         assert_ne!(
             finished.response.display.bytes,
             finished.response.acknowledgement.bytes
@@ -1205,8 +1271,8 @@ mod tests {
         assert_eq!(displayed.status, SealNativeStatus::Ok);
         assert!(!displayed.response_json.data.is_null());
         assert!(displayed.response_json.len > 0);
-        assert!(displayed.remaining_ms > 0);
-        assert!(displayed.remaining_ms <= finished.remaining_ms);
+        assert_eq!(displayed.lifetime_kind, qr_lifetime::QR_LIFETIME_UNTIMED);
+        assert_eq!(displayed.remaining_ms, 0);
         // SAFETY: ownership of this exact Rust allocation is released once.
         unsafe { crate::seal_mobile_free(displayed.response_json) };
     }
@@ -1242,6 +1308,7 @@ mod tests {
 
         let replay = seal_vault_round_scan_begin();
         assert_eq!(replay.status, SealNativeStatus::Ok);
+        assert_eq!(replay.frame_state, 4);
         let replay_scan = replay.scan;
         for (index, fragment) in fragments.iter().enumerate() {
             // SAFETY: each borrowed string remains readable for this call.
@@ -1311,6 +1378,7 @@ mod tests {
 
         let second_begin = seal_vault_round_scan_begin();
         assert_eq!(second_begin.status, SealNativeStatus::Ok);
+        assert_eq!(second_begin.frame_state, 0);
         let second_scan = second_begin.scan;
         feed_next_request(second_scan, &second_fragments);
         let second_hidden = seal_round_camera_stopped(second_scan);
@@ -1414,7 +1482,8 @@ mod tests {
         assert_eq!(promoted.terminal_cancel.bytes, old_terminal.bytes());
         assert_eq!(promoted.response.display.bytes, [0; 32]);
         assert_eq!(promoted.response.acknowledgement.bytes, [0; 32]);
-        assert!(promoted.remaining_ms > 0);
+        assert_eq!(promoted.lifetime_kind, qr_lifetime::QR_LIFETIME_UNTIMED);
+        assert_eq!(promoted.remaining_ms, 0);
         assert_ne!(
             seal_round_redisplay(SealRoundResponseHandle {
                 display: token(old_response.parts().0),
@@ -1435,7 +1504,7 @@ mod tests {
         let hidden = seal_round_camera_stopped(scan);
         let replacement = seal_round_acknowledge_hidden(hidden.hidden);
         assert_eq!(replacement.status, SealNativeStatus::Ok);
-        assert_eq!(replacement.outcome, 1);
+        assert_eq!(replacement.outcome, 3);
         assert_ne!(replacement.terminal_cancel.bytes, old_terminal.bytes());
         assert_ne!(
             seal_round_redisplay(SealRoundResponseHandle {
@@ -1464,7 +1533,8 @@ mod tests {
         let (display, acknowledgement) = response.parts();
         assert_eq!(replayed.response.display.bytes, display);
         assert_eq!(replayed.response.acknowledgement.bytes, acknowledgement);
-        assert!(replayed.remaining_ms > 0);
+        assert_eq!(replayed.lifetime_kind, qr_lifetime::QR_LIFETIME_UNTIMED);
+        assert_eq!(replayed.remaining_ms, 0);
         assert_eq!(
             seal_round_terminal_cancel(token(terminal.bytes())),
             SealNativeStatus::Ok

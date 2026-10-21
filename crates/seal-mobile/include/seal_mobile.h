@@ -93,6 +93,24 @@ typedef struct SealNativeLeaseResult {
   SealNativeToken lease;
 } SealNativeLeaseResult;
 
+/* Authoritative process policy for newly admitted QR exchanges. Kinds:
+ * 1 timed, 2 untimed. Revision starts at 1 and changes only when the kind
+ * changes. Existing exchanges retain their captured lifetime. */
+typedef struct SealQrLifetimePolicyResult {
+  uint32_t status;
+  uint32_t lifetime_kind;
+  uint64_t revision;
+} SealQrLifetimePolicyResult;
+SealQrLifetimePolicyResult seal_qr_lifetime_policy(void);
+SealQrLifetimePolicyResult seal_qr_lifetime_policy_set(uint32_t lifetime_kind);
+
+typedef struct SealQrLifetimeLeaseResult {
+  uint32_t status;
+  SealNativeToken lease;
+  uint32_t lifetime_kind;
+  uint32_t remaining_ms;
+} SealQrLifetimeLeaseResult;
+
 typedef struct SealNativeFinishResult {
   uint32_t status;
   SealMobileBuffer response;
@@ -126,6 +144,8 @@ SealNativeFinishResult seal_native_finish(SealNativeToken lease,
 typedef struct SealNativeDisplayResult {
   uint32_t status;
   SealMobileBuffer display;
+  uint32_t lifetime_kind;
+  uint32_t remaining_ms;
 } SealNativeDisplayResult;
 /* Exact completed lease and canonical response CBOR, borrowed. Legacy profiles
  * remain capped at 1536 bytes; profile 3 alone permits 8192 bytes. No signing
@@ -143,8 +163,9 @@ typedef struct SealRoundScanResult {
   SealNativeToken scan;
   uint32_t unique_fragments;
   uint32_t expected_fragments;
+  uint32_t lifetime_kind;
   uint32_t remaining_ms;
-  uint32_t frame_state; /* 1 incomplete, 2 duplicate, 3 request ready */
+  uint32_t frame_state; /* 0 ordinary begin, 1 incomplete, 2 duplicate, 3 request ready, 4 final replay-or-replacement begin */
 } SealRoundScanResult;
 
 typedef struct SealRoundScanStatusResult {
@@ -152,12 +173,14 @@ typedef struct SealRoundScanStatusResult {
   uint32_t phase; /* 1 collecting, 2 receiving, 3 camera stop, 4 hidden ack, 5 preparing */
   uint32_t unique_fragments;
   uint32_t expected_fragments;
+  uint32_t lifetime_kind;
   uint32_t remaining_ms;
 } SealRoundScanStatusResult;
 
 typedef struct SealRoundHiddenResult {
   uint32_t status;
   SealNativeToken hidden;
+  uint32_t lifetime_kind;
   uint32_t remaining_ms;
 } SealRoundHiddenResult;
 
@@ -168,11 +191,12 @@ typedef struct SealRoundResponseHandle {
 
 typedef struct SealRoundHiddenAcknowledgeResult {
   uint32_t status;
-  uint32_t outcome; /* 1 reviewed, 2 replay */
+  uint32_t outcome; /* 1 reviewed, 2 replay, 3 reviewed replacement */
   SealNativeToken review;
   SealNativeToken request_retire;
   SealNativeToken terminal_cancel;
   SealRoundResponseHandle response;
+  uint32_t lifetime_kind;
   uint32_t remaining_ms;
 } SealRoundHiddenAcknowledgeResult;
 
@@ -181,24 +205,28 @@ typedef struct SealRoundReviewResult {
   SealNativeToken review;
   uint8_t review_binding[32];
   SealMobileBuffer review_json;
+  uint32_t lifetime_kind;
   uint32_t remaining_ms;
 } SealRoundReviewResult;
 
 typedef struct SealRoundLeaseResult {
   uint32_t status;
   SealNativeToken lease;
+  uint32_t lifetime_kind;
   uint32_t remaining_ms;
 } SealRoundLeaseResult;
 
 typedef struct SealRoundResponseResult {
   uint32_t status;
   SealRoundResponseHandle response;
+  uint32_t lifetime_kind;
   uint32_t remaining_ms;
 } SealRoundResponseResult;
 
 typedef struct SealRoundDisplayResult {
   uint32_t status;
   SealMobileBuffer response_json;
+  uint32_t lifetime_kind;
   uint32_t remaining_ms;
 } SealRoundDisplayResult;
 
@@ -259,6 +287,7 @@ typedef struct SealSpendReviewResult {
 typedef struct SealSpendPhaseResult {
   uint32_t status;
   uint32_t phase;
+  uint32_t lifetime_kind;
   uint32_t remaining_ms;
 } SealSpendPhaseResult;
 
@@ -328,7 +357,7 @@ uint32_t seal_vault_abort(SealNativeToken token);
  * 120-second deadline, native network epoch and viewing identity. Finish
  * reconstructs canonical CBOR from that viewing-only claim; it accepts no seed,
  * protected record or passphrase. No unavailable-context fallback exists. */
-SealNativeLeaseResult seal_vault_export_begin(uint32_t kind,
+SealQrLifetimeLeaseResult seal_vault_export_begin(uint32_t kind,
     const uint8_t *intent, size_t intent_len);
 SealNativeFinishResult seal_vault_export_finish(SealNativeToken lease);
 uint32_t seal_vault_export_cancel(SealNativeToken lease);
@@ -420,6 +449,8 @@ SealPassphraseContextStateResult seal_passphrase_context_status(void);
 typedef struct SealVaultScanResult {
   uint32_t status;
   SealNativeToken handle;
+  uint32_t lifetime_kind;
+  uint32_t remaining_ms;
 } SealVaultScanResult;
 SealVaultScanResult seal_vault_begin_review_scan(void);
 /* Separate bounded 2..4-recipient authority. It shares the immutable owner and
@@ -439,7 +470,7 @@ SealVaultScanResult seal_vault_begin_linked_tex_review_scan(
  * stateless. Verification consumes the exact address handle once using the
  * installed viewing identity; it cannot authorize spending. Cancel with the exact
  * originating handle. The original 120-second deadline is never renewed. */
-SealVaultScanResult seal_address_scan_begin(void);
+SealQrLifetimeLeaseResult seal_address_scan_begin(void);
 uint32_t seal_address_validate_candidate(const uint8_t *input, size_t len);
 typedef struct SealAddressVerificationResult {
   uint32_t status;

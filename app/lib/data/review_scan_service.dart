@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 
 import 'native_service.dart';
+import 'qr_lifetime.dart';
 import 'custody_fault.dart';
 import 'privacy_events.dart';
 import 'review.dart';
@@ -23,10 +24,11 @@ enum ReviewScanProfile {
 }
 
 class ReviewScanSession {
-  const ReviewScanSession._(this.id, this.handle, this.profile);
+  const ReviewScanSession._(this.id, this.handle, this.profile, this.lifetime);
   final String id;
   final String handle;
   final ReviewScanProfile profile;
+  final QrLifetime lifetime;
 
   factory ReviewScanSession.fromReply(
     Map<String, dynamic>? value,
@@ -34,8 +36,8 @@ class ReviewScanSession {
     ReviewScanProfile profile,
   ) {
     final expectedKeys = profile == ReviewScanProfile.ordinary
-        ? const {'version', 'id', 'handle'}
-        : const {'version', 'id', 'handle', 'profile'};
+        ? const {'version', 'id', 'handle', 'lifetime'}
+        : const {'version', 'id', 'handle', 'profile', 'lifetime'};
     if (!isPrivateOperationId(id) ||
         value == null ||
         value.length != expectedKeys.length ||
@@ -48,7 +50,12 @@ class ReviewScanSession {
         !isPrivateOperationId(value['handle'])) {
       throw const NativeFailure('invalid_scan_session');
     }
-    return ReviewScanSession._(id, value['handle'] as String, profile);
+    return ReviewScanSession._(
+      id,
+      value['handle'] as String,
+      profile,
+      QrLifetime.fromNative(value['lifetime']),
+    );
   }
 }
 

@@ -70,6 +70,26 @@ struct IOSAppE2ERuntimeSnapshot {
 }
 #endif
 
+private final class IOSQrPreferenceBridgeSession: IOSQrAutoCloseCredentialHandoffSession {
+  var onComplete: ((@escaping () -> Void) -> Void)?
+  var onRevoke: (() -> Void)?
+  private(set) var closed = false
+  private var completing = false
+  func complete(_ delivery: @escaping () -> Void) {
+    guard !closed, !completing else { return }
+    completing = true
+    onComplete?(delivery)
+  }
+  func finish() { closed = true; onComplete = nil; onRevoke = nil }
+  func revoke() {
+    guard !closed else { return }
+    closed = true
+    let body = onRevoke
+    onComplete = nil; onRevoke = nil
+    body?()
+  }
+}
+
 final class NativeBridge {
   #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
   static let shared = IOSAppE2E.makeBridge()
@@ -101,6 +121,84 @@ final class NativeBridge {
   private var responseDisplayId: String?
   private var presentationStore: IOSVaultPresentationStore { IOSVaultPresentationStore.forApp() }
   private var presentationIdentity: IOSVaultPresentationIdentity?
+  private var qrPreferenceEpoch: UInt64 = 1
+  private var qrPreferenceRequestId: String?
+  private var qrPreferenceHandoffId: String?
+  private var qrPreferenceDelivery: (() -> Void)?
+  private var qrPreferenceHandoffSession: IOSQrPreferenceBridgeSession?
+  private var qrPreferencePolicyReady = false
+  private lazy var qrAutoClose = IOSQrAutoClosePreferenceTransactionCoordinator(
+    store: presentationStore,
+    authenticator: IOSQrAutoCloseCredentialAuthenticator(),
+    mainExecutor: IOSQrAutoCloseMainExecutor(),
+    isIntentCurrent: { [unowned self] intent in
+      self.qrPreferenceRequestId == intent.id && self.qrPreferenceEpoch == intent.foregroundEpoch
+    },
+    publish: { [unowned self] publication in
+      let result = self.rustAdmission.transition {
+        seal_qr_lifetime_policy_set(publication.enabled ? 1 : 2)
+      }
+      self.qrPreferencePolicyReady = result.status == 0 &&
+        result.lifetime_kind == (publication.enabled ? 1 : 2)
+    },
+    beginCredentialHandoff: { [unowned self] intent, completion in
+      let session = IOSQrPreferenceBridgeSession()
+      guard self.qrPreferenceRequestId == intent.id,
+            self.qrPreferenceEpoch == intent.foregroundEpoch,
+            self.lifecycleGate.ticketIfActive() != nil,
+            let token = IOSSharedSpendCoordinator.randomDisplayId(),
+            let channel = self.channel else {
+        completion(false); return session
+      }
+      self.qrPreferenceHandoffSession = session
+      func sendEnd(_ reason: String) {
+        channel.invokeMethod("credentialHandoff", arguments: [
+          "version": 1, "phase": "end", "purpose": "qrPreference",
+          "id": intent.id, "token": token, "reason": reason,
+        ])
+      }
+      session.onRevoke = { [weak self, weak session] in
+        guard let self else { return }
+        if self.qrPreferenceHandoffSession === session {
+          self.qrPreferenceHandoffSession = nil
+          self.qrPreferenceHandoffId = nil
+          self.qrPreferenceDelivery = nil
+        }
+        sendEnd("revoked")
+      }
+      session.onComplete = { [weak self, weak session] delivery in
+        guard let self, let session, !session.closed,
+              self.qrPreferenceHandoffSession === session else { return }
+        let finish = { [weak self, weak session] in
+          guard let self, let session, !session.closed,
+                self.qrPreferenceHandoffSession === session else { return }
+          self.qrPreferenceHandoffSession = nil
+          self.qrPreferenceHandoffId = nil
+          session.finish()
+          sendEnd("completed")
+          delivery()
+        }
+        if self.lifecycleGate.ticketIfActive() == nil { self.qrPreferenceDelivery = finish }
+        else { finish() }
+      }
+      channel.invokeMethod("credentialHandoff", arguments: [
+        "version": 1, "phase": "begin", "purpose": "qrPreference",
+        "id": intent.id, "token": token, "remainingMs": 120000,
+      ]) { [weak self, weak session] reply in
+        guard let self, let session, !session.closed,
+              self.qrPreferenceHandoffSession === session,
+              self.qrPreferenceRequestId == intent.id,
+              self.qrPreferenceEpoch == intent.foregroundEpoch,
+              self.lifecycleGate.ticketIfActive() != nil,
+              let value = reply as? [String: Any], value.count == 2,
+              value["version"] as? Int == 1, value["accepted"] as? Bool == true else {
+          completion(false); return
+        }
+        self.qrPreferenceHandoffId = intent.id
+        completion(true)
+      }
+      return session
+    })
   private var qrPresentation: IOSQrPresentationController<IOSSceneQrPresentationEffects>?
   private var accountStorageOwner: IOSVaultStorageGate.Owner?
   private let accountCleanup = IOSAccountCleanup()
@@ -744,6 +842,7 @@ final class NativeBridge {
   }
 
   func configure(messenger: FlutterBinaryMessenger, presenter: @escaping () -> UIViewController?) {
+    _ = qrAutoClose.read()
     recoveryPresentationSource = presenter
     let window: () -> UIWindow? = { [weak self] in
       self?.recoveryPresentationSource().flatMap { $0.viewIfLoaded?.window }
@@ -773,6 +872,9 @@ final class NativeBridge {
   }
 
   func resetSensitiveState() {
+    qrPreferenceEpoch &+= 1
+    qrPreferenceDelivery = nil
+    qrAutoClose.cancelAll()
     // Close the admission gate before waiting on the Rust queue. A nativeCall
     // already queued for the old generation will be rejected before dispatch.
     lifecycleGate.didBecomeInactive()
@@ -823,6 +925,9 @@ final class NativeBridge {
   }
 
   func willResignActive() {
+    if qrPreferenceRequestId != nil && qrPreferenceHandoffId == nil {
+      qrAutoClose.cancelAll()
+    }
     cameraPermission.willResignActive()
     lifecycleGate.didBecomeInactive()
     let qrRevoked = qrPresentation?.revokeAll() == true
@@ -837,18 +942,22 @@ final class NativeBridge {
     // Only an expected protected Keychain read may survive temporary inactivity.
     // The privacy cover stays visible; actual background always resets everything.
     closeGenericCamera()
-    let handoff = vault.willResignActive(allowIdleReset: !externalOwner)
+    let preferenceHandoff = qrPreferenceHandoffId != nil
+    let handoff = vault.willResignActive(allowIdleReset: !externalOwner && !preferenceHandoff)
     phrasePresenter?.willResignActive(protectedReadHandoff: handoff)
     passphrasePresenter?.willResignActive(protectedReadHandoff: handoff)
     reviewScans.interrupt(protectedReadHandoff: handoff)
     // Only the expected protected-read handoff preserves shared-spend ownership.
     // SceneDelegate covers inactivity; background always retires the owner.
-    if !handoff { sharedSpends.interrupt(); signingRounds.interrupt() }
+    if !handoff && !preferenceHandoff { sharedSpends.interrupt(); signingRounds.interrupt() }
     addressScans.interrupt(protectedReadHandoff: handoff)
   }
 
   func didBecomeActive() {
     lifecycleGate.didBecomeActive()
+    let preferenceDelivery = qrPreferenceDelivery
+    qrPreferenceDelivery = nil
+    preferenceDelivery?()
     vault.didBecomeActive()
     cameraPermission.didBecomeActive()
     #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
@@ -920,7 +1029,59 @@ final class NativeBridge {
   }
 
   private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    if !qrPreferencePolicyReady && [
+      "startSigningScan", "startVaultReviewScan", "startVaultMultipleRecipientReviewScan",
+      "startVaultIndependentTransactionBatchReviewScan", "startVaultAddressScan", "revealAccount", "nativeCall",
+    ].contains(call.method) {
+      result(Self.flutterError(code: "qr_preference_unavailable", message: "Check the QR setting before trying again.")); return
+    }
+    if qrPreferenceRequestId != nil &&
+        !["qrAutoCloseRead", "qrAutoCloseSet", "qrAutoCloseCancel", "appVersion"].contains(call.method) {
+      result(Self.flutterError(code: "vault_busy", message: "Finish changing the QR setting first.")); return
+    }
     switch call.method {
+    case "qrAutoCloseRead":
+      guard IOSPresentationRequest.read(call.arguments) else {
+        result(Self.flutterError(code: "invalid_argument", message: "Invalid QR setting read.")); return
+      }
+      result(Self.qrPreferenceResponse(qrAutoClose.read()))
+    case "qrAutoCloseSet":
+      guard let value = call.arguments as? [String: Any],
+            Set(value.keys) == ["version", "id", "enabled", "expectedRevision"],
+            value["version"] as? Int == 1,
+            let id = value["id"] as? String,
+            let enabled = value["enabled"] as? NSNumber, CFGetTypeID(enabled) == CFBooleanGetTypeID(),
+            let revision = value["expectedRevision"] as? NSNumber,
+            CFGetTypeID(revision) != CFBooleanGetTypeID(), revision.int64Value >= 0,
+            revision.doubleValue == Double(revision.int64Value),
+            lifecycleGate.ticketIfActive() != nil,
+            qrPreferenceRequestId == nil || qrPreferenceRequestId == id,
+            !hasPrivatePresentation, !cameraAdmissions.hasOwner, !genericWork.hasOwner, !vault.isBusy else {
+        result(Self.flutterError(code: "qr_preference_unavailable", message: "The QR setting is unavailable now.")); return
+      }
+      do {
+        _ = try IOSQrAutoCloseDisableIntent(id: id, expectedRevision: revision.uint64Value,
+                                          foregroundEpoch: qrPreferenceEpoch)
+        qrPreferenceRequestId = id
+        try qrAutoClose.set(id: id, enabled: enabled.boolValue, expectedRevision: revision.uint64Value,
+                            foregroundEpoch: qrPreferenceEpoch) { [weak self] outcome in
+          guard let self else { return }
+          if self.qrPreferenceRequestId == id { self.qrPreferenceRequestId = nil }
+          var reply = Self.qrPreferenceResponse(outcome.publication)
+          reply["id"] = id
+          reply["outcome"] = String(describing: outcome.outcome)
+          result(reply)
+        }
+      } catch {
+        if qrPreferenceRequestId == id { qrPreferenceRequestId = nil }
+        result(Self.flutterError(code: "qr_preference_unavailable", message: "The QR setting could not be changed."))
+      }
+    case "qrAutoCloseCancel":
+      guard let id = IOSAccountReveal.parse(call.arguments) else {
+        result(Self.flutterError(code: "invalid_argument", message: "Invalid QR setting cancellation.")); return
+      }
+      let outcome = qrAutoClose.cancel(id: id)
+      result(["version": 1, "status": outcome == .closed ? "closed" : "absent"])
     case "appVersion":
       guard call.arguments == nil else {
         result(Self.flutterError(code: "invalid_argument", message: "App version takes no arguments.")); return
@@ -1005,7 +1166,11 @@ final class NativeBridge {
       }
       addressScans.start(id: id) { completion in
         switch completion {
-        case .success(let handle): result(["version": 1, "id": id, "handle": handle])
+        case .success(let accepted):
+          guard let lifetime = accepted.lifetime.channelValue(now: IOSMonotonicClock.now()) else {
+            result(Self.flutterError(code: "vault_expired", message: "Scan expired. Start a new scan.")); return
+          }
+          result(["version": 1, "id": id, "handle": accepted.handle, "lifetime": lifetime])
         case .failure(let failure): result(Self.flutterError(code: failure.channelCode, message: "Address scan did not complete."))
         }
       }
@@ -1052,7 +1217,11 @@ final class NativeBridge {
       }
       reviewScans.start(id: id) { completion in
         switch completion {
-        case .success(let handle): result(["version": 1, "id": id, "handle": handle])
+        case .success(let accepted):
+          guard let lifetime = accepted.lifetime.channelValue(now: IOSMonotonicClock.now()) else {
+            result(Self.flutterError(code: "vault_expired", message: "Scan expired. Start a new scan.")); return
+          }
+          result(["version": 1, "id": id, "handle": accepted.handle, "lifetime": lifetime])
         case .failure(let failure):
           result(Self.flutterError(code: failure.channelCode, message: "Review scan did not complete."))
         }
@@ -1103,9 +1272,14 @@ final class NativeBridge {
           _ = signingRounds.cancelScan(id: id, handle: accepted.handle)
           result(Self.sharedSpendError(id: id, code: "busy")); return
         }
+        guard let lifetime = accepted.lifetime.channelValue(now: IOSMonotonicClock.now()) else {
+          _ = signingRounds.cancelScan(id: id, handle: accepted.handle)
+          result(Self.sharedSpendError(id: id, code: "expired")); return
+        }
         result([
           "version": 1, "id": id, "handle": accepted.handle,
-          "phase": "scanning", "remainingMs": accepted.remainingMs,
+          "phase": "scanning", "lifetime": lifetime,
+          "stagedFinalCandidate": accepted.stagedFinalCandidate,
         ])
       }
     case "acknowledgeSigningScanHidden":
@@ -1219,8 +1393,12 @@ final class NativeBridge {
       }
       reviewScans.start(id: id, profile: .multipleRecipientV1) { completion in
         switch completion {
-        case .success(let handle): result([
-          "version": 1, "id": id, "handle": handle,
+        case .success(let accepted):
+          guard let lifetime = accepted.lifetime.channelValue(now: IOSMonotonicClock.now()) else {
+            result(Self.flutterError(code: "vault_expired", message: "Scan expired. Start a new scan.")); return
+          }
+          result([
+          "version": 1, "id": id, "handle": accepted.handle, "lifetime": lifetime,
           "profile": IOSVaultReviewProfile.multipleRecipientV1.wireName,
         ])
         case .failure(let failure):
@@ -1242,8 +1420,12 @@ final class NativeBridge {
       }
       reviewScans.start(id: id, profile: .independentTransactionBatchV1) { completion in
         switch completion {
-        case .success(let handle): result([
-          "version": 1, "id": id, "handle": handle,
+        case .success(let accepted):
+          guard let lifetime = accepted.lifetime.channelValue(now: IOSMonotonicClock.now()) else {
+            result(Self.flutterError(code: "vault_expired", message: "Scan expired. Start a new scan.")); return
+          }
+          result([
+          "version": 1, "id": id, "handle": accepted.handle, "lifetime": lifetime,
           "profile": IOSVaultReviewProfile.independentTransactionBatchV1.wireName,
         ])
         case .failure(let failure):
@@ -1259,12 +1441,15 @@ final class NativeBridge {
         case .failure(let failure):
           result(Self.flutterError(code: failure.channelCode, message: "Signing did not complete. Scan a new request."))
         case .success(let display):
-          guard let payload = display?.withBytes({ Data(buffer: $0) }) else {
+          guard let lifetime = self.reviewScans.responseLifetime(id: approval.id),
+                let lifetimeValue = lifetime.channelValue(now: IOSMonotonicClock.now()),
+                let payload = display?.withBytes({ Data(buffer: $0) }) else {
             self.reviewScans.cancel(id: approval.id)
             result(Self.flutterError(code: "vault_native", message: "Signed response is unavailable. Scan a new request.")); return
           }
           self.responseDisplayId = approval.id
-          result(["version": 1, "id": approval.id, "display": FlutterStandardTypedData(bytes: payload)])
+          result(["version": 1, "id": approval.id, "display": FlutterStandardTypedData(bytes: payload),
+                  "lifetime": lifetimeValue])
         }
       }
     case "approveVaultIndependentTransactionBatchReview":
@@ -1278,12 +1463,15 @@ final class NativeBridge {
         case .failure(let failure):
           result(Self.flutterError(code: failure.channelCode, message: "Signing did not complete. Scan a new request."))
         case .success(let display):
-          guard let payload = display?.withBytes({ Data(buffer: $0) }) else {
+          guard let lifetime = self.reviewScans.responseLifetime(id: approval.id),
+                let lifetimeValue = lifetime.channelValue(now: IOSMonotonicClock.now()),
+                let payload = display?.withBytes({ Data(buffer: $0) }) else {
             self.reviewScans.cancel(id: approval.id)
             result(Self.flutterError(code: "vault_native", message: "Signed response is unavailable. Scan a new request.")); return
           }
           self.responseDisplayId = approval.id
-          result(["version": 1, "id": approval.id, "display": FlutterStandardTypedData(bytes: payload)])
+          result(["version": 1, "id": approval.id, "display": FlutterStandardTypedData(bytes: payload),
+                  "lifetime": lifetimeValue])
         }
       }
     case "cancelVaultReviewScan":
@@ -1793,7 +1981,6 @@ final class NativeBridge {
       message: "Account reveal is unavailable now.")); return }
     accountStorageOwner = root
     accountRevealId = id
-    let deadline = IOSMonotonicClock.now() + 120
     func failed(_ failure: IOSVaultFailure) {
       if accountRevealId == id { accountRevealId = nil }
       if failure == .storage { root.block() }
@@ -1809,18 +1996,19 @@ final class NativeBridge {
       return root.isCurrent
     }
     guard cleared else { recoveryAdmission.latchFault(); failed(.storage); return }
-    vault.withStorageOwner(root) { vault.exportAccount(id: id, deadline: deadline) { completion in
+    vault.withStorageOwner(root) { vault.exportAccount(id: id) { completion in
       let buffer: IOSVaultDisplayBuffer?
+      let qrLifetime: IOSQrLifetime
       switch completion {
       case .failure(let failure): failed(failure); return
-      case .success(let value): buffer = value
+      case .success(let value): buffer = value.0; qrLifetime = value.1
       }
       guard self.accountRevealId == id else { failed(.cancelled); return }
       var conversionFailure: IOSVaultFailure = .native
       let display = buffer?.withBytes { bytes -> Data? in
         guard self.lifecycleGate.ticketIfActive() != nil else { conversionFailure = .cancelled; return nil }
         guard self.accountDisplayIsSafe else { conversionFailure = .unavailable; return nil }
-        guard IOSMonotonicClock.now() < deadline else { conversionFailure = .expired; return nil }
+        guard qrLifetime.failure(now: IOSMonotonicClock.now()) == nil else { conversionFailure = .expired; return nil }
         guard !bytes.isEmpty, bytes.count <= 96 * 1024 else { return nil }
         return Data(buffer: bytes)
       } ?? nil
@@ -1832,11 +2020,12 @@ final class NativeBridge {
         if case .failure = cleanup { failed(.storage); return }
         guard self.accountRevealId == id, self.lifecycleGate.ticketIfActive() != nil else { failed(.cancelled); return }
         guard self.accountDisplayIsSafe else { failed(.unavailable); return }
-        guard IOSMonotonicClock.now() < deadline else { failed(.expired); return }
+        guard let lifetimeValue = qrLifetime.channelValue(now: IOSMonotonicClock.now()) else { failed(.expired); return }
         self.accountRevealId = nil
         self.accountDisplayId = id
-        self.expireAccountDisplay(id, deadline: deadline)
-        result(["version": 1, "id": id, "display": FlutterStandardTypedData(bytes: display)])
+        if case .timed(let deadline) = qrLifetime { self.expireAccountDisplay(id, deadline: deadline) }
+        result(["version": 1, "id": id, "display": FlutterStandardTypedData(bytes: display),
+                "lifetime": lifetimeValue])
       }
     } }
   }
@@ -1844,6 +2033,11 @@ final class NativeBridge {
   private func networkStateResponse() -> [String: Any] {
     let value = seal_network_state()
     return ["version": 1, "network": Int(value.network), "epoch": value.epoch]
+  }
+
+  private static func qrPreferenceResponse(_ value: IOSQrAutoClosePolicyPublication) -> [String: Any] {
+    ["version": 1, "enabled": value.enabled, "revision": value.revision,
+     "retryRequired": value.retryRequired]
   }
 
   private func currentPresentationIdentity() throws -> IOSVaultPresentationIdentity {

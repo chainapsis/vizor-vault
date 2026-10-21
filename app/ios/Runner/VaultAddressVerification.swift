@@ -87,10 +87,11 @@ final class IOSAddressVerificationResult {
 }
 
 final class IOSVaultAddressScan {
+  struct Adoption { let handle: String; let lifetime: IOSQrLifetime }
   private enum Phase { case preparing, scanning, completing, stoppingCamera, candidate, authorizing, presenting, retiring }
   private final class Operation {
     let id: String
-    let deadline: TimeInterval
+    let lifetime: IOSQrLifetime
     let storageOwner: IOSVaultStorageGate.Owner
     var phase = Phase.preparing
     var handle: SealNativeToken?
@@ -101,8 +102,8 @@ final class IOSVaultAddressScan {
     var completion: ((Result<[String: Any], IOSVaultFailure>) -> Void)?
     var cleanup: Result<Void, IOSVaultFailure>?
     var waiters: [(Result<Bool, IOSVaultFailure>) -> Void] = []
-    init(id: String, deadline: TimeInterval, storageOwner: IOSVaultStorageGate.Owner) {
-      self.id = id; self.deadline = deadline; self.storageOwner = storageOwner
+    init(id: String, lifetime: IOSQrLifetime, storageOwner: IOSVaultStorageGate.Owner) {
+      self.id = id; self.lifetime = lifetime; self.storageOwner = storageOwner
     }
     func clearHandle() {
       withUnsafeMutableBytes(of: &handle) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
@@ -113,7 +114,7 @@ final class IOSVaultAddressScan {
   private let now: () -> TimeInterval
   private let foreground: () -> Bool
   private let cameraOccupied: () -> Bool
-  private let beginNative: () -> SealVaultScanResult
+  private let beginNative: () -> SealQrLifetimeLeaseResult
   private let registerCamera: (String) -> Bool
   private let clearCamera: (String) -> Void
   private let cancelNative: (SealNativeToken) -> UInt32
@@ -126,7 +127,7 @@ final class IOSVaultAddressScan {
 
   init(coordinator: IOSVaultCoordinator, now: @escaping () -> TimeInterval = IOSMonotonicClock.now,
        foreground: @escaping () -> Bool, cameraOccupied: @escaping () -> Bool,
-       beginNative: @escaping () -> SealVaultScanResult, registerCamera: @escaping (String) -> Bool,
+       beginNative: @escaping () -> SealQrLifetimeLeaseResult, registerCamera: @escaping (String) -> Bool,
        clearCamera: @escaping (String) -> Void, cancelNative: @escaping (SealNativeToken) -> UInt32,
        revoke: @escaping (String) -> Void) {
     self.coordinator = coordinator; self.now = now; self.foreground = foreground; self.cameraOccupied = cameraOccupied
@@ -134,7 +135,7 @@ final class IOSVaultAddressScan {
     self.cancelNative = cancelNative; self.revoke = revoke
   }
 
-  func start(id: String, completion: @escaping (Result<String, IOSVaultFailure>) -> Void) {
+  func start(id: String, completion: @escaping (Result<Adoption, IOSVaultFailure>) -> Void) {
     precondition(Thread.isMainThread)
     guard !hasCleanupFault else { completion(.failure(.storage)); return }
     guard !hasOwner, !coordinator.isBusy, !cameraOccupied() else { completion(.failure(.busy)); return }
@@ -142,30 +143,27 @@ final class IOSVaultAddressScan {
     let root: IOSVaultStorageGate.Owner
     do { root = try coordinator.storageGate.reserveOwner() }
     catch { completion(.failure((error as? IOSVaultFailure) ?? .storage)); return }
-    let current = Operation(id: id, deadline: now() + 120, storageOwner: root)
-    operation = current
-    let timer = DispatchWorkItem { [weak self, weak current] in
-      guard let self, let current, self.operation === current else { return }
-      self.retire(current, reason: .expired)
-    }
-    current.timer = timer
-    DispatchQueue.main.asyncAfter(deadline: .now() + 120, execute: timer)
     var begin = beginNative()
     defer { withUnsafeMutableBytes(of: &begin) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
-    let nonzero = withUnsafeBytes(of: begin.handle) { $0.contains(where: { $0 != 0 }) }
-    guard begin.status == 0, nonzero else {
+    let nonzero = withUnsafeBytes(of: begin.lease) { $0.contains(where: { $0 != 0 }) }
+    guard begin.status == 0, nonzero,
+          let qrLifetime = IOSQrLifetime.capture(
+            kind: begin.lifetime_kind, remainingMs: begin.remaining_ms, now: now()) else {
       if ![UInt32(4), 7].contains(begin.status) || nonzero { cleanupFault = true }
       let failure: IOSVaultFailure = hasCleanupFault ? .storage : (begin.status == 4 ? .busy : .unavailable)
-      retire(current, reason: failure); completion(.failure(failure)); return
+      root.close(); completion(.failure(failure)); return
     }
-    current.handle = begin.handle
-    current.hex = withUnsafeBytes(of: begin.handle) { $0.map { String(format: "%02x", $0) }.joined() }
+    let current = Operation(id: id, lifetime: qrLifetime, storageOwner: root)
+    operation = current
+    scheduleExpiry(current)
+    current.handle = begin.lease
+    current.hex = withUnsafeBytes(of: begin.lease) { $0.map { String(format: "%02x", $0) }.joined() }
     if let failure = activeFailure(current) { retire(current, reason: failure); completion(.failure(failure)); return }
     guard registerCamera(current.hex!) else { retire(current, reason: .native); completion(.failure(.native)); return }
     guard operation === current, current.phase == .preparing else { completion(.failure(.cancelled)); return }
     if let failure = activeFailure(current) { retire(current, reason: failure); completion(.failure(failure)); return }
     current.phase = .scanning
-    completion(.success(current.hex!))
+    completion(.success(Adoption(handle: current.hex!, lifetime: qrLifetime)))
   }
   func ownsHandle(_ handle: String) -> Bool { operation?.hex == handle }
   func storageOwner(for handle: String) -> IOSVaultStorageGate.Owner? {
@@ -210,7 +208,10 @@ final class IOSVaultAddressScan {
     current.completion = completion
     if let failure = activeFailure(current) { retire(current, reason: failure); return }
     current.phase = .authorizing
-    coordinator.withStorageOwner(current.storageOwner) { coordinator.verifyAddress(handle: handle, candidate: candidate, deadline: current.deadline) { verified in
+    guard let actionDeadline = current.lifetime.protectedActionDeadline(now: now()) else {
+      retire(current, reason: .expired); return
+    }
+    coordinator.withStorageOwner(current.storageOwner) { coordinator.verifyAddress(handle: handle, candidate: candidate, deadline: actionDeadline) { verified in
       guard self.operation === current, current.phase == .authorizing else { return }
       switch verified {
       case .failure(let failure): self.retire(current, reason: failure)
@@ -242,8 +243,9 @@ final class IOSVaultAddressScan {
   func interrupt(protectedReadHandoff: Bool = false) {
     precondition(Thread.isMainThread)
     guard let current = operation else { return }
-    if current.phase == .authorizing, protectedReadHandoff, now() < current.deadline { return }
-    retire(current, reason: now() >= current.deadline ? .expired : .cancelled)
+    if current.phase == .authorizing, protectedReadHandoff,
+       current.lifetime.failure(now: now()) == nil { return }
+    retire(current, reason: current.lifetime.failure(now: now()) ?? .cancelled)
   }
   func acknowledgeHidden(id: String, completion: @escaping (Result<Bool, IOSVaultFailure>) -> Void) {
     precondition(Thread.isMainThread)
@@ -254,8 +256,17 @@ final class IOSVaultAddressScan {
   private func activeFailure(_ current: Operation) -> IOSVaultFailure? {
     if hasCleanupFault { return .storage }
     if !current.storageOwner.isCurrent { return .cancelled }
-    if now() >= current.deadline { return .expired }
+    if let failure = current.lifetime.failure(now: now()) { return failure }
     return foreground() ? nil : .cancelled
+  }
+  private func scheduleExpiry(_ current: Operation) {
+    guard case .timed(let deadline) = current.lifetime else { return }
+    let timer = DispatchWorkItem { [weak self, weak current] in
+      guard let self, let current, self.operation === current else { return }
+      self.retire(current, reason: .expired)
+    }
+    current.timer = timer
+    DispatchQueue.main.asyncAfter(deadline: .now() + max(0, deadline - now()), execute: timer)
   }
   private func retire(_ current: Operation, reason: IOSVaultFailure) {
     guard operation === current, current.phase != .retiring else { return }

@@ -45,7 +45,12 @@ internal class AndroidSigningRoundAdapter(
     private val jsonDecoder: ((ByteArray) -> Map<String, Any?>)? = null,
 ) {
     private enum class Phase { SCANNING, STOPPING, STOPPED, PREPARING, REVIEW, AUTH, IDLE, CLOSING }
-    private class Stage(val alias: String, val scan: ByteArray, var deadline: Long) {
+    private class Stage(
+        val alias: String,
+        val scan: ByteArray,
+        var lifetime: AndroidQrLifetime,
+        val stagedFinalCandidate: Boolean,
+    ) {
         var phase = Phase.SCANNING
         var hidden: ByteArray? = null
         var workerRunning = false
@@ -57,11 +62,11 @@ internal class AndroidSigningRoundAdapter(
     }
     private class Review(
         val id: String, val handle: ByteArray, val retire: ByteArray,
-        val binding: ByteArray, val prior: Boolean, val deadline: Long, val roundIndex: Long,
+        val binding: ByteArray, val prior: Boolean, val lifetime: AndroidQrLifetime, val roundIndex: Long,
     ) {
         fun erase() { handle.fill(0); retire.fill(0); binding.fill(0) }
     }
-    private class Response(val pair: ByteArray, var deadline: Long, val roundIndex: Long) {
+    private class Response(val pair: ByteArray, var lifetime: AndroidQrLifetime, val roundIndex: Long) {
         var displayId: String? = null
         var frames: List<SharedSpendFrame>? = null
         fun erase() { pair.fill(0); displayId = null; frames = null }
@@ -85,7 +90,7 @@ internal class AndroidSigningRoundAdapter(
     val hasCleanupFault get() = synchronized(this) { fault }
     fun owns(id: String) = synchronized(this) { operation?.id == id }
 
-    @Synchronized fun start(id: String): Result<Pair<String, Int>> = runCatching {
+    @Synchronized fun start(id: String): Result<SharedSpendAdoption> = runCatching {
         scheduler.requireMain()
         if (fault) fail(VaultFailureCode.STORAGE)
         if (!foreground()) fail(VaultFailureCode.INACTIVE)
@@ -93,23 +98,30 @@ internal class AndroidSigningRoundAdapter(
         if (current.id != id || current.stage != null || current.review != null || current.phase == Phase.CLOSING) {
             fail(VaultFailureCode.BUSY)
         }
-        val started = scheduler.now()
         val packet = native.begin()
-        val (scan, remaining) = try {
-            requirePacket(packet, 52)
+        val (scan, lifetime, stagedFinalCandidate) = try {
+            requirePacket(packet, 56)
             val value = ByteBuffer.wrap(packet)
             value.int
             val token = ByteArray(32).also(value::get).also(::requireToken)
             if (value.int != 0 || value.int != 0) fail(VaultFailureCode.NATIVE)
-            val time = positive(value.int)
-            if (value.int != 0) fail(VaultFailureCode.NATIVE)
-            token to time
+            val captured = lifetime(value.int, value.int)
+            val beginState = value.int
+            if (beginState !in setOf(0, 4)) fail(VaultFailureCode.NATIVE)
+            Triple(token, captured, beginState == 4)
         } catch (error: Exception) {
             if (current.terminal == null && current.response == null) operation = null
             throw error
         } finally { packet.fill(0) }
+        if (stagedFinalCandidate && current.response == null) {
+            val released = runCatching { native.cancel(scan) in setOf(0, 2, 5) }.getOrDefault(false)
+            scan.fill(0)
+            if (!released) fault = true
+            if (current.terminal == null && current.response == null) operation = null
+            fail(if (released) VaultFailureCode.NATIVE else VaultFailureCode.STORAGE)
+        }
         val alias = randomId()
-        val stage = Stage(alias, scan, minOf(started + remaining, current.response?.deadline ?: Long.MAX_VALUE))
+        val stage = Stage(alias, scan, lifetime, stagedFinalCandidate)
         current.stage = stage
         current.response?.let { it.displayId = null; it.frames = null }
         if (!registerCamera(alias)) {
@@ -118,43 +130,47 @@ internal class AndroidSigningRoundAdapter(
         }
         current.phase = Phase.SCANNING
         arm(current)
-        alias to remaining(current, stage.deadline)
+        SharedSpendAdoption(alias, lifetime, stagedFinalCandidate)
     }
 
     @Synchronized fun ownsCamera(alias: String): Boolean = operation?.stage?.alias == alias
     @Synchronized fun allowsCamera(alias: String): Boolean = operation?.let {
-        it.stage?.let { stage -> stage.alias == alias && stage.phase == Phase.SCANNING && live(it, stage.deadline) }
+        it.stage?.let { stage -> stage.alias == alias && stage.phase == Phase.SCANNING && live(it, stage.lifetime) }
     } == true
     @Synchronized fun allowsStopped(alias: String): Boolean = operation?.let {
-        it.stage?.let { stage -> stage.alias == alias && stage.phase == Phase.STOPPING && live(it, stage.deadline) }
+        it.stage?.let { stage -> stage.alias == alias && stage.phase == Phase.STOPPING && live(it, stage.lifetime) }
     } == true
 
     @Synchronized fun scanFrame(alias: String, fragment: ByteArray): Result<SharedSpendScanProgress> = runCatching {
         val current = operation ?: fail(VaultFailureCode.CANCELLED)
         val stage = current.stage?.takeIf { it.alias == alias && it.phase == Phase.SCANNING }
             ?: fail(VaultFailureCode.CANCELLED)
-        if (!live(current, stage.deadline)) fail(VaultFailureCode.EXPIRED)
-        val started = scheduler.now()
+        if (!live(current, stage.lifetime)) fail(VaultFailureCode.EXPIRED)
         val packet = native.frame(stage.scan, fragment)
         try {
-            if (packet.size != 52) fail(VaultFailureCode.NATIVE)
+            if (packet.size != 56) fail(VaultFailureCode.NATIVE)
             val value = ByteBuffer.wrap(packet)
             val status = value.int
             if (status !in setOf(0, 4)) fail(statusCode(status))
             val scan = ByteArray(32).also(value::get)
             val matches = scan.contentEquals(stage.scan); scan.fill(0)
-            val unique = value.int; val expected = value.int; val remaining = positive(value.int); val state = value.int
+            val unique = value.int; val expected = value.int
+            val observed = lifetime(value.int, value.int); val state = value.int
             if (!matches || unique !in 0..256 || expected !in 0..128 ||
                 state !in 1..3 ||
                 (state == 3) != (status == 0)) fail(VaultFailureCode.NATIVE)
-            if (operation !== current || current.stage !== stage || !live(current, stage.deadline)) fail(VaultFailureCode.CANCELLED)
-            stage.deadline = minOf(stage.deadline, started + remaining)
+            if (operation !== current || current.stage !== stage || !live(current, stage.lifetime)) fail(VaultFailureCode.CANCELLED)
+            stage.lifetime = if (stage.stagedFinalCandidate && state == 3) {
+                observed
+            } else {
+                tighten(stage.lifetime, observed)
+            }
             if (state == 3) stage.phase = Phase.STOPPING
             else publishStageEvent(current, stage, "scanProgress", mapOf(
                 "uniqueFragments" to unique, "expectedFragments" to expected,
-                "remainingMs" to remaining(current, stage.deadline),
+                "lifetime" to channel(stage.lifetime),
             ))
-            SharedSpendScanProgress(state == 3, unique, expected, remaining(current, stage.deadline))
+            SharedSpendScanProgress(state == 3, unique, expected, stage.lifetime)
         } finally { packet.fill(0) }
     }.onFailure { error ->
         val current = operation
@@ -168,16 +184,16 @@ internal class AndroidSigningRoundAdapter(
         scheduler.requireMain()
         val current = operation ?: return false
         val stage = current.stage?.takeIf { it.alias == alias && it.phase == Phase.STOPPING } ?: return false
-        val started = scheduler.now()
         val packet = native.stopped(stage.scan)
         try {
-            requirePacket(packet, 40)
+            requirePacket(packet, 44)
             stage.hidden = packet.copyOfRange(4, 36).also(::requireToken)
-            stage.deadline = minOf(stage.deadline, started + positive(ByteBuffer.wrap(packet, 36, 4).int))
+            val value = ByteBuffer.wrap(packet); value.position(36)
+            stage.lifetime = tighten(stage.lifetime, lifetime(value.int, value.int))
             stage.phase = Phase.STOPPED
             clearCamera(alias)
             publishStageEvent(current, stage, "scanReady", mapOf(
-                "handle" to alias, "remainingMs" to remaining(current, stage.deadline),
+                "handle" to alias, "lifetime" to channel(stage.lifetime),
             ))
             true
         } finally { packet.fill(0) }
@@ -187,10 +203,9 @@ internal class AndroidSigningRoundAdapter(
         scheduler.requireMain()
         val current = operation?.takeIf { it.id == id } ?: return completion(failure(VaultFailureCode.CANCELLED))
         val stage = current.stage?.takeIf { it.alias == alias && it.phase == Phase.STOPPED } ?: return completion(failure(VaultFailureCode.CANCELLED))
-        if (!live(current, stage.deadline)) return completion(failure(VaultFailureCode.EXPIRED))
+        if (!live(current, stage.lifetime)) return completion(failure(VaultFailureCode.EXPIRED))
         stage.phase = Phase.PREPARING
         stage.workerRunning = true
-        val started = scheduler.now()
         scheduler.worker {
             val prepared = runCatching { native.hidden(stage.hidden!!) }
             scheduler.main {
@@ -205,46 +220,74 @@ internal class AndroidSigningRoundAdapter(
                     }
                     val result = prepared.mapCatching { packet ->
                         try {
-                            requirePacket(packet, 172)
+                            requirePacket(packet, 176)
                             val value = ByteBuffer.wrap(packet); value.int
                             val outcome = value.int
                             val handle = ByteArray(32).also(value::get)
                             val retire = ByteArray(32).also(value::get)
                             val terminal = ByteArray(32).also(value::get)
                             val pair = ByteArray(64).also(value::get)
-                            val deadline = minOf(stage.deadline, started + positive(value.int))
-                            if (outcome == 1) {
+                            val observedLifetime = lifetime(value.int, value.int)
+                            val preparedLifetime = when (outcome) {
+                                1 -> {
+                                    if (stage.stagedFinalCandidate) fail(VaultFailureCode.NATIVE)
+                                    tighten(stage.lifetime, observedLifetime)
+                                }
+                                2 -> {
+                                    if (!stage.stagedFinalCandidate) fail(VaultFailureCode.NATIVE)
+                                    val held = current.response ?: fail(VaultFailureCode.NATIVE)
+                                    if (held.lifetime.failure(scheduler.now()) != null) {
+                                        fail(VaultFailureCode.EXPIRED)
+                                    }
+                                    val selected = tighten(stage.lifetime, observedLifetime)
+                                    tighten(held.lifetime, selected).also { held.lifetime = it }
+                                }
+                                3 -> tighten(stage.lifetime, observedLifetime)
+                                else -> fail(VaultFailureCode.NATIVE)
+                            }
+                            if (outcome == 3 && !stage.stagedFinalCandidate) {
+                                fail(VaultFailureCode.NATIVE)
+                            }
+                            stage.lifetime = preparedLifetime
+                            if (outcome == 1 || outcome == 3) {
                                 requireToken(handle); requireToken(retire); requireToken(terminal)
                                 if (pair.any { it != 0.toByte() }) fail(VaultFailureCode.NATIVE)
                                 val reviewPacket = native.review(handle)
                                 val facts = try {
-                                    if (reviewPacket.size !in 73..(256 * 1024 + 72)) fail(VaultFailureCode.NATIVE)
+                                    if (reviewPacket.size !in 77..(256 * 1024 + 76)) fail(VaultFailureCode.NATIVE)
                                     requireStatus(reviewPacket)
                                     val r = ByteBuffer.wrap(reviewPacket); r.int
                                     val returned = ByteArray(32).also(r::get)
                                     val exact = returned.contentEquals(handle); returned.fill(0)
                                     if (!exact) fail(VaultFailureCode.NATIVE)
                                     val binding = ByteArray(32).also(r::get)
-                                    val bound = minOf(deadline, started + positive(r.int))
-                                    val root = decodeObject(reviewPacket.copyOfRange(72, reviewPacket.size))
+                                    val reviewLifetime = lifetime(r.int, r.int)
+                                    val root = decodeObject(reviewPacket.copyOfRange(76, reviewPacket.size))
                                     if (!validSigningRoundReview(root, binding.hex())) fail(VaultFailureCode.NATIVE)
-                                    Triple(binding, bound, root)
+                                    Triple(binding, reviewLifetime, root)
                                 } finally { reviewPacket.fill(0) }
                                 val nativeId = facts.third["operation_id"] as? String ?: fail(VaultFailureCode.NATIVE)
                                 if (nativeId.length != 64 || nativeId.any { it !in "0123456789abcdef" }) fail(VaultFailureCode.NATIVE)
-                                val replacement = current.nativeOperationId?.let { it != nativeId } == true
+                                val priorNativeId = current.nativeOperationId
+                                val replacement = outcome == 3
+                                if (replacement != (priorNativeId != null && priorNativeId != nativeId)) {
+                                    fail(VaultFailureCode.NATIVE)
+                                }
                                 current.nativeOperationId = nativeId
                                 if (replacement) current.id = randomId()
                                 current.response?.erase(); current.response = null
                                 current.terminal?.fill(0); current.terminal = terminal
                                 val roundIndex = roundIndex(facts.third["round_index"])
                                 current.prior = roundIndex > 0
-                                val review = Review(randomId(), handle, retire, facts.first, current.prior, facts.second, roundIndex)
+                                val review = Review(
+                                    randomId(), handle, retire, facts.first, current.prior,
+                                    tighten(preparedLifetime, facts.second), roundIndex,
+                                )
                                 current.review = review
                                 current.phase = Phase.REVIEW
-                                mapOf("version" to 1, "outcome" to "reviewed", "id" to id, "ownerId" to current.id, "phase" to "reviewing",
+                                mapOf("version" to 1, "outcome" to if (replacement) "replaced" else "reviewed", "id" to id, "ownerId" to current.id, "phase" to "reviewing",
                                     "reviewId" to review.id, "binding" to review.binding.hex(), "review" to facts.third,
-                                    "remainingMs" to remaining(current, review.deadline))
+                                    "lifetime" to channel(review.lifetime))
                             } else if (outcome == 2) {
                                 if (handle.any { it != 0.toByte() } || retire.any { it != 0.toByte() } || terminal.any { it != 0.toByte() }) fail(VaultFailureCode.NATIVE)
                                 requirePair(pair)
@@ -275,20 +318,21 @@ internal class AndroidSigningRoundAdapter(
         scheduler.requireMain()
         val current = operation?.takeIf { it.id == id && it.phase == Phase.REVIEW }
         val review = current?.review?.takeIf { it.id == reviewId && it.binding.hex() == binding }
-        if (current == null || review == null || !live(current, review.deadline)) return completion(failure(VaultFailureCode.CANCELLED))
-        val started = scheduler.now()
+        if (current == null || review == null || !live(current, review.lifetime)) return completion(failure(VaultFailureCode.CANCELLED))
         val approved = runCatching {
             val packet = native.approve(review.handle, review.binding, current.terminal!!)
             try {
-                requirePacket(packet, 40)
-                packet.copyOfRange(4, 36).also(::requireToken) to minOf(review.deadline,
-                    started + positive(ByteBuffer.wrap(packet, 36, 4).int))
+                requirePacket(packet, 44)
+                val value = ByteBuffer.wrap(packet); value.position(36)
+                packet.copyOfRange(4, 36).also(::requireToken) to lifetime(value.int, value.int)
             } finally { packet.fill(0) }
         }
         if (approved.isFailure) { terminate(id) { completion(Result.failure(approved.exceptionOrNull()!!)) }; return }
-        val (lease, deadline) = approved.getOrThrow()
+        val (lease, signingLifetime) = approved.getOrThrow()
+        val actionDeadline = signingLifetime.protectedActionDeadline(scheduler.now())
+            ?: return completion(failure(VaultFailureCode.EXPIRED))
         current.lease = lease; current.phase = Phase.AUTH
-        protected.finishRound(id, lease, review.retire, current.terminal!!, deadline) { result ->
+        protected.finishRound(id, lease, review.retire, current.terminal!!, actionDeadline) { result ->
             scheduler.requireMain()
             synchronized(this) {
                 if (operation !== current || current.phase != Phase.AUTH || current.review !== review) {
@@ -296,10 +340,10 @@ internal class AndroidSigningRoundAdapter(
                 }
                 val replied = result.mapCatching { bytes ->
                     try {
-                        if (bytes.size != 68) fail(VaultFailureCode.NATIVE)
+                        if (bytes.size != 72) fail(VaultFailureCode.NATIVE)
                         val pair = bytes.copyOfRange(0, 64).also(::requirePair)
-                        val end = minOf(deadline, started + positive(ByteBuffer.wrap(bytes, 64, 4).int))
-                        current.response = Response(pair, end, review.roundIndex)
+                        val value = ByteBuffer.wrap(bytes); value.position(64)
+                        current.response = Response(pair, lifetime(value.int, value.int), review.roundIndex)
                         current.review?.erase(); current.review = null
                         current.lease?.fill(0); current.lease = null
                         current.phase = Phase.IDLE
@@ -336,7 +380,7 @@ internal class AndroidSigningRoundAdapter(
 
     @Synchronized fun frame(id: String, displayId: String, index: Int): SharedSpendFrame? =
         operation?.takeIf { it.id == id && it.phase != Phase.CLOSING }?.response?.takeIf {
-            it.displayId == displayId && foreground() && scheduler.now() < it.deadline
+            it.displayId == displayId && foreground() && it.lifetime.failure(scheduler.now()) == null
         }?.frames?.getOrNull(index)
     @Synchronized fun displayId(id: String): String? = operation?.takeIf { it.id == id }?.response?.displayId
 
@@ -421,7 +465,8 @@ internal class AndroidSigningRoundAdapter(
     private fun retireLateHidden(current: Operation, stage: Stage, packet: ByteArray?, terminal: Boolean, done: () -> Unit) {
         if (packet == null) { done(); return }
         val token = try {
-            if (packet.size == 172 && ByteBuffer.wrap(packet).int == 0 && ByteBuffer.wrap(packet, 4, 4).int == 1) {
+            if (packet.size == 176 && ByteBuffer.wrap(packet).int == 0 &&
+                ByteBuffer.wrap(packet, 4, 4).int in setOf(1, 3)) {
                 if (!terminal) {
                     val nextTerminal = packet.copyOfRange(72, 104)
                     val continuation = current.terminal?.contentEquals(nextTerminal) == true && current.response != null
@@ -461,6 +506,11 @@ internal class AndroidSigningRoundAdapter(
     private fun finishStageCancellation(current: Operation, stage: Stage) {
         if (operation !== current || current.stage !== stage || current.phase == Phase.CLOSING ||
             stage.workerRunning || stage.lateCleanup || !stage.nativeClosed) return
+        if (stage.stagedFinalCandidate &&
+            current.response?.lifetime?.failure(scheduler.now()) != null) {
+            terminateCurrent(current)
+            return
+        }
         stage.erase(); current.stage = null; current.phase = Phase.IDLE
         if (current.response == null && !current.prior) { erase(current); operation = null }
         else arm(current)
@@ -470,17 +520,17 @@ internal class AndroidSigningRoundAdapter(
 
     private fun responseReply(current: Operation): Map<String, Any?> {
         val response = current.response ?: fail(VaultFailureCode.CANCELLED)
-        if (!live(current, response.deadline)) fail(VaultFailureCode.EXPIRED)
-        val started = scheduler.now()
+        if (!live(current, response.lifetime)) fail(VaultFailureCode.EXPIRED)
         val displayToken = response.pair.copyOfRange(0, 32)
         val acknowledgement = response.pair.copyOfRange(32, 64)
         val packet = try { native.redisplay(displayToken, acknowledgement) }
             finally { displayToken.fill(0); acknowledgement.fill(0) }
         try {
-            if (packet.size !in 9..(192 * 1024 + 8)) fail(VaultFailureCode.NATIVE)
+            if (packet.size !in 13..(192 * 1024 + 12)) fail(VaultFailureCode.NATIVE)
             requireStatus(packet)
-            response.deadline = minOf(response.deadline, started + positive(ByteBuffer.wrap(packet, 4, 4).int))
-            val root = decodeObject(packet.copyOfRange(8, packet.size))
+            val value = ByteBuffer.wrap(packet); value.position(4)
+            response.lifetime = tighten(response.lifetime, lifetime(value.int, value.int))
+            val root = decodeObject(packet.copyOfRange(12, packet.size))
             if (root.keys != setOf("ok", "kind", "protocolVersion", "operationId", "roundIndex", "roundDigest",
                     "aggregateReviewHash", "acceptedPrefixDigest", "itemCount", "frames") ||
                 root["ok"] != true || root["kind"] != "signingRoundResponse" || root["protocolVersion"] != 1 ||
@@ -497,7 +547,7 @@ internal class AndroidSigningRoundAdapter(
             response.displayId = randomId()
             arm(current)
             return mapOf("version" to 1, "id" to current.id, "phase" to "response", "displayId" to response.displayId,
-                "frameCount" to values.size, "remainingMs" to remaining(current, response.deadline))
+                "frameCount" to values.size, "lifetime" to channel(response.lifetime))
         } finally { packet.fill(0) }
     }
 
@@ -521,13 +571,23 @@ internal class AndroidSigningRoundAdapter(
 
     private fun arm(current: Operation) {
         current.timer?.close()
-        val deadline = listOfNotNull(current.stage?.deadline, current.review?.deadline, current.response?.deadline).minOrNull() ?: return
+        current.timer = null
+        val stage = current.stage
+        val deadline = if (stage?.stagedFinalCandidate == true) {
+            stage.lifetime.deadlineOrNull()
+        } else {
+            listOfNotNull(
+                stage?.lifetime?.deadlineOrNull(),
+                current.review?.lifetime?.deadlineOrNull(),
+                current.response?.lifetime?.deadlineOrNull(),
+            ).minOrNull()
+        } ?: return
         current.timer = scheduler.timeout(maxOf(0, deadline - scheduler.now())) {
             synchronized(this) {
                 if (operation !== current) return@synchronized
                 val stage = current.stage
-                if (stage != null && stage.deadline <= scheduler.now() &&
-                    (current.response?.deadline ?: Long.MAX_VALUE) > scheduler.now()) {
+                if (stage != null && stage.lifetime.failure(scheduler.now()) != null &&
+                    current.response?.lifetime?.failure(scheduler.now()) == null) {
                     cancelStage(current, stage) { event(mapOf("version" to 1, "kind" to "sharedSpend", "id" to current.id,
                         "phase" to "error", "result" to mapOf("code" to "expired"))) }
                 } else terminate(current.id)
@@ -539,12 +599,18 @@ internal class AndroidSigningRoundAdapter(
         if (status == 4) scheduler.timeout(20) { drain(action, done) }
         else done(status in setOf(0, 2, 5))
     }
-    private fun live(current: Operation, deadline: Long) = operation === current &&
-        current.phase != Phase.CLOSING && foreground() && scheduler.now() < deadline
-    private fun remaining(current: Operation, deadline: Long): Int {
-        if (!live(current, deadline)) fail(VaultFailureCode.EXPIRED)
-        return (deadline - scheduler.now()).coerceAtMost(120_000).toInt().coerceAtLeast(1)
+    private fun live(current: Operation, lifetime: AndroidQrLifetime) = operation === current &&
+        current.phase != Phase.CLOSING && foreground() && lifetime.failure(scheduler.now()) == null
+    private fun lifetime(kind: Int, remainingMs: Int): AndroidQrLifetime =
+        AndroidQrLifetime.capture(kind, remainingMs, scheduler.now()) ?: fail(VaultFailureCode.NATIVE)
+    private fun tighten(original: AndroidQrLifetime, observed: AndroidQrLifetime): AndroidQrLifetime = when (original) {
+        AndroidQrLifetime.Untimed -> if (observed is AndroidQrLifetime.Untimed) original else fail(VaultFailureCode.NATIVE)
+        is AndroidQrLifetime.Timed -> if (observed is AndroidQrLifetime.Timed)
+            AndroidQrLifetime.Timed(minOf(original.deadline, observed.deadline)) else fail(VaultFailureCode.NATIVE)
     }
+    private fun channel(lifetime: AndroidQrLifetime): Map<String, Any> =
+        lifetime.channelValue(scheduler.now()) ?: fail(VaultFailureCode.EXPIRED)
+    private fun AndroidQrLifetime.deadlineOrNull(): Long? = (this as? AndroidQrLifetime.Timed)?.deadline
     private fun erase(current: Operation) {
         current.timer?.close(); current.stage?.erase(); current.review?.erase(); current.response?.erase()
         current.terminal?.fill(0); current.lease?.fill(0)
@@ -553,7 +619,6 @@ internal class AndroidSigningRoundAdapter(
     private fun requireStatus(packet: ByteArray) { if (packet.size < 4) fail(VaultFailureCode.NATIVE); val status = ByteBuffer.wrap(packet).int; if (status != 0) fail(statusCode(status)) }
     private fun requireToken(token: ByteArray) { if (token.size != 32 || token.all { it == 0.toByte() }) fail(VaultFailureCode.NATIVE) }
     private fun requirePair(pair: ByteArray) { if (pair.size != 64) fail(VaultFailureCode.NATIVE); requireToken(pair.copyOfRange(0, 32)); requireToken(pair.copyOfRange(32, 64)) }
-    private fun positive(value: Int): Int { if (value !in 1..120_000) fail(VaultFailureCode.NATIVE); return value }
     private fun fail(code: VaultFailureCode): Nothing = throw VaultFailure(code)
     private fun <T> failure(code: VaultFailureCode): Result<T> = Result.failure(VaultFailure(code))
     private fun statusCode(status: Int): VaultFailureCode = when (status) {

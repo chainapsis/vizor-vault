@@ -186,7 +186,8 @@ final class _ScreenRig {
         'id': operationId,
         'handle': _handle,
         'phase': 'scanning',
-        'remainingMs': 300000,
+        'stagedFinalCandidate': false,
+        'lifetime': {'kind': 'timed', 'remainingMs': 300000},
       },
       'acknowledgeSigningScanHidden' =>
         Completer<Map<String, dynamic>>().future,
@@ -198,11 +199,14 @@ final class _ScreenRig {
               'phase': 'response',
               'displayId': _display,
               'frameCount': captureFrames?.length ?? 1,
-              'remainingMs':
-                  responseLifetimeMs ??
-                  (linkedTex || transparentPresentation != null
-                      ? 120000
-                      : 300000),
+              'lifetime': {
+                'kind': 'timed',
+                'remainingMs':
+                    responseLifetimeMs ??
+                    (linkedTex || transparentPresentation != null
+                        ? 120000
+                        : 300000),
+              },
             },
       'sharedSpendResponseFrame' => {
         'version': 1,
@@ -240,12 +244,15 @@ final class _ScreenRig {
     _event(id!, 'scanProgress', {
       'uniqueFragments': unique,
       'expectedFragments': expected,
-      'remainingMs': 240000,
+      'lifetime': {'kind': 'timed', 'remainingMs': 240000},
     }),
   );
 
   Future<void> scanReady() => emit(
-    _event(id!, 'scanReady', {'handle': _handle, 'remainingMs': 300000}),
+    _event(id!, 'scanReady', {
+      'handle': _handle,
+      'lifetime': {'kind': 'timed', 'remainingMs': 300000},
+    }),
   );
 
   Future<void> reviewReady() => emit(
@@ -258,7 +265,7 @@ final class _ScreenRig {
           : linkedTex
           ? linkedTexReviewResult(handle: _handle)
           : {'binding': _binding(nativeReview), 'review': nativeReview}),
-      'remainingMs': reviewLifetimeMs,
+      'lifetime': {'kind': 'timed', 'remainingMs': reviewLifetimeMs},
     }),
   );
 
@@ -696,7 +703,7 @@ void main() {
       'phase': 'response',
       'displayId': _display,
       'frameCount': 1,
-      'remainingMs': 300000,
+      'lifetime': {'kind': 'timed', 'remainingMs': 300000},
     });
     await value.flush();
     await _pumpFrames(tester, count: 6);
@@ -1370,7 +1377,7 @@ void main() {
         'phase': 'response',
         'displayId': _display,
         'frameCount': 1,
-        'remainingMs': 300000,
+        'lifetime': {'kind': 'timed', 'remainingMs': 300000},
       });
       await value.flush();
       await _pumpFrames(tester, count: 6);

@@ -31,7 +31,7 @@ impl TryFrom<u32> for ExportKind {
 
 pub(super) struct ExportAuthorizingSession {
     lease: Zeroizing<[u8; HANDLE_BYTES]>,
-    opened_at: Instant,
+    lifetime: qr_lifetime::QrLifetime,
     kind: ExportKind,
     intent: Zeroizing<[u8; EXPORT_INTENT_BYTES]>,
     viewing: viewing_api::SelectedDisclosureClaim,
@@ -39,7 +39,7 @@ pub(super) struct ExportAuthorizingSession {
 
 pub(super) struct ExportingSession {
     lease: Zeroizing<[u8; HANDLE_BYTES]>,
-    opened_at: Instant,
+    lifetime: qr_lifetime::QrLifetime,
     kind: ExportKind,
     intent: Zeroizing<[u8; EXPORT_INTENT_BYTES]>,
     generation: u64,
@@ -53,12 +53,12 @@ pub(super) fn is_export_state(state: &SessionState) -> bool {
 }
 
 pub(super) fn is_expired(state: &SessionState, now: Instant) -> bool {
-    let opened_at = match state {
-        SessionState::ExportAuthorizing(value) => value.opened_at,
-        SessionState::Exporting(value) => value.opened_at,
+    let lifetime = match state {
+        SessionState::ExportAuthorizing(value) => value.lifetime,
+        SessionState::Exporting(value) => value.lifetime,
         _ => return false,
     };
-    now.saturating_duration_since(opened_at) >= SESSION_TIMEOUT
+    lifetime.is_expired_at(now)
 }
 
 pub(super) fn active_handle(state: &SessionState) -> Option<[u8; HANDLE_BYTES]> {
@@ -73,6 +73,7 @@ fn begin(
     kind: ExportKind,
     intent: [u8; EXPORT_INTENT_BYTES],
     now: Instant,
+    lifetime: qr_lifetime::QrLifetime,
 ) -> Result<SealNativeToken, SealNativeStatus> {
     viewing_api::begin_selected_disclosure(|owner, viewing| {
         owner.clear_expired(now);
@@ -82,7 +83,7 @@ fn begin(
         let lease = random_handle().map_err(|_| SealNativeStatus::Unavailable)?;
         owner.state = SessionState::ExportAuthorizing(ExportAuthorizingSession {
             lease: Zeroizing::new(lease),
-            opened_at: now,
+            lifetime,
             kind,
             intent: Zeroizing::new(intent),
             viewing,
@@ -116,7 +117,7 @@ fn take_authorization(
         let authorization = value.viewing;
         owner.state = SessionState::Exporting(ExportingSession {
             lease: value.lease,
-            opened_at: value.opened_at,
+            lifetime: value.lifetime,
             kind,
             intent: value.intent,
             generation,
@@ -248,7 +249,7 @@ pub unsafe extern "C" fn seal_vault_export_begin(
     kind: u32,
     intent: *const u8,
     intent_len: usize,
-) -> SealNativeLeaseResult {
+) -> SealQrLifetimeLeaseResult {
     let _network_entry = crate::network_api::entry();
     let result = catch_unwind(AssertUnwindSafe(|| {
         if intent.is_null() || intent_len != EXPORT_INTENT_BYTES {
@@ -257,15 +258,19 @@ pub unsafe extern "C" fn seal_vault_export_begin(
         let mut owned_intent = [0; EXPORT_INTENT_BYTES];
         // SAFETY: The caller provides an exact readable intent region.
         owned_intent.copy_from_slice(unsafe { std::slice::from_raw_parts(intent, intent_len) });
-        begin(ExportKind::try_from(kind)?, owned_intent, Instant::now())
+        let lifetime = qr_lifetime::QrLifetime::capture(SESSION_TIMEOUT)?;
+        begin(
+            ExportKind::try_from(kind)?,
+            owned_intent,
+            Instant::now(),
+            lifetime,
+        )
+        .map(|lease| (lease, lifetime))
     }))
     .unwrap_or(Err(SealNativeStatus::Internal));
     match result {
-        Ok(lease) => SealNativeLeaseResult {
-            status: SealNativeStatus::Ok,
-            lease,
-        },
-        Err(status) => SealNativeLeaseResult::failure(status),
+        Ok((lease, lifetime)) => SealQrLifetimeLeaseResult::success(lease, lifetime),
+        Err(status) => SealQrLifetimeLeaseResult::failure(status),
     }
 }
 
@@ -622,7 +627,10 @@ mod tests {
             let SessionState::ExportAuthorizing(value) = &mut owner.state else {
                 panic!("export authorizing")
             };
-            value.opened_at = Instant::now() - SESSION_TIMEOUT;
+            value.lifetime = qr_lifetime::QrLifetime::Timed {
+                deadline: Instant::now(),
+                revision: 1,
+            };
         })
         .unwrap();
         let expired = seal_vault_export_finish(begun.lease);

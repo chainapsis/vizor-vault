@@ -71,10 +71,11 @@ final class IOSVaultReviewBinding {
       ? ["handle", "batchDigest", "reviewHash"]
       : ["handle", "requestDigest", "reviewHash", "effectHash"]
     let profileKeys = profile == .ordinary ? [] : ["profile"]
-    guard Set(source.keys) == Set(fields + ["ok", "review"] + profileKeys),
+    guard Set(source.keys) == Set(fields + ["ok", "review", "lifetime"] + profileKeys),
           let ok = source["ok"] as? NSNumber, CFGetTypeID(ok) == CFBooleanGetTypeID(), ok.boolValue,
           profile == .ordinary || source["profile"] as? String == profile.wireName,
-          source["review"] is [String: Any], source["handle"] as? String == handle else { return nil }
+          source["review"] is [String: Any], IOSQrLifetime.validatesChannelValue(source["lifetime"]),
+          source["handle"] as? String == handle else { return nil }
     return fromFields(source, handle: handle, profile: profile)
   }
   static func fromApproval(_ source: [String: Any], profile: IOSVaultReviewProfile) -> IOSVaultReviewBinding? {
@@ -131,10 +132,11 @@ final class IOSVaultReviewApproval {
 /// Holds the original request through camera completion and immutable review.
 /// The channel id and viewing handle do not approve spending or authorize a read.
 final class IOSVaultReviewScan {
+  struct Adoption { let handle: String; let lifetime: IOSQrLifetime }
   private enum Phase { case preparing, transferring, scanning, completing, reviewing, authorizing, rendering, responded, retiring }
   private final class Operation {
     let id: String
-    let deadline: TimeInterval
+    let lifetime: IOSQrLifetime
     let profile: IOSVaultReviewProfile
     let storageOwner: IOSVaultStorageGate.Owner
     var phase = Phase.preparing
@@ -142,14 +144,14 @@ final class IOSVaultReviewScan {
     var hex: String?
     var binding: IOSVaultReviewBinding?
     var timer: DispatchWorkItem?
-    var completion: ((Result<String, IOSVaultFailure>) -> Void)?
+    var completion: ((Result<Adoption, IOSVaultFailure>) -> Void)?
     var approvalCompletion: IOSVaultCoordinator.Completion?
     var cleanup: Result<Void, IOSVaultFailure>?
     var waiters: [(Result<Bool, IOSVaultFailure>) -> Void] = []
-    init(id: String, deadline: TimeInterval, profile: IOSVaultReviewProfile,
+    init(id: String, lifetime: IOSQrLifetime, profile: IOSVaultReviewProfile,
          storageOwner: IOSVaultStorageGate.Owner,
-         completion: @escaping (Result<String, IOSVaultFailure>) -> Void) {
-      self.id = id; self.deadline = deadline; self.profile = profile
+         completion: @escaping (Result<Adoption, IOSVaultFailure>) -> Void) {
+      self.id = id; self.lifetime = lifetime; self.profile = profile
       self.storageOwner = storageOwner; self.completion = completion
     }
   }
@@ -181,7 +183,7 @@ final class IOSVaultReviewScan {
   func start(
     id: String,
     profile: IOSVaultReviewProfile = .ordinary,
-    completion: @escaping (Result<String, IOSVaultFailure>) -> Void
+    completion: @escaping (Result<Adoption, IOSVaultFailure>) -> Void
   ) {
     precondition(Thread.isMainThread)
     if hasCleanupFault { completion(.failure(.storage)); return }
@@ -190,54 +192,53 @@ final class IOSVaultReviewScan {
     let root: IOSVaultStorageGate.Owner
     do { root = try coordinator.storageGate.reserveOwner() }
     catch { completion(.failure((error as? IOSVaultFailure) ?? .storage)); return }
-    let current = Operation(
-      id: id, deadline: now() + 120, profile: profile,
-      storageOwner: root, completion: completion
-    )
-    operation = current
-    let expiry = DispatchWorkItem { [weak self, weak current] in
-      guard let self, let current, self.operation === current else { return }
-      self.retire(current, reason: .expired)
-    }
-    current.timer = expiry
-    DispatchQueue.main.asyncAfter(deadline: .now() + 120, execute: expiry)
     coordinator.withStorageOwner(root) {
-      let begin: (TimeInterval, @escaping IOSVaultCoordinator.ScanCompletion) -> Void = switch profile {
+      let begin: (@escaping IOSVaultCoordinator.ScanCompletion) -> Void = switch profile {
       case .ordinary: coordinator.beginReviewScan
       case .multipleRecipientV1: coordinator.beginMultipleRecipientReviewScan
       case .independentTransactionBatchV1: coordinator.beginIndependentBatchReviewScan
       }
-      begin(current.deadline) { result in
-      guard self.operation === current, current.phase == .preparing else { return }
-      switch result {
-      case .failure(let failure): self.retire(current, reason: failure)
-      case .success(let owner):
-        guard owner.deadline == current.deadline, let handle = owner.copyHandle() else {
-          self.retire(current, reason: .native); return
-        }
-        // Retain the exact token and original deadline before custody releases it.
-        current.handle = handle
-        current.hex = withUnsafeBytes(of: handle.bytes) { $0.map { String(format: "%02x", $0) }.joined() }
-        if let failure = self.activeFailure(current) { self.retire(current, reason: failure); return }
-        guard self.registerCamera(current.hex!) else { self.retire(current, reason: .native); return }
-        guard self.operation === current, current.phase == .preparing else { return }
-        if let failure = self.activeFailure(current) { self.retire(current, reason: failure); return }
-        current.phase = .transferring
-        self.coordinator.transferReviewScan(handle: handle) { cleanup in
-          guard self.operation === current, current.phase == .transferring else { return }
-          if case .failure(let failure) = cleanup { self.retire(current, reason: failure); return }
+      begin { result in
+        switch result {
+        case .failure(let failure): root.close(); completion(.failure(failure))
+        case .success(let (owner, qrLifetime)):
+          let current = Operation(id: id, lifetime: qrLifetime, profile: profile,
+                                  storageOwner: root, completion: completion)
+          self.operation = current
+          self.scheduleExpiry(current)
+          guard let handle = owner.copyHandle() else {
+            self.retire(current, reason: .native); return
+          }
+          current.handle = handle
+          current.hex = withUnsafeBytes(of: handle.bytes) {
+            $0.map { String(format: "%02x", $0) }.joined()
+          }
           if let failure = self.activeFailure(current) { self.retire(current, reason: failure); return }
-          current.phase = .scanning
-          let callback = current.completion
-          current.completion = nil
-          callback?(.success(current.hex!))
+          guard self.registerCamera(current.hex!) else { self.retire(current, reason: .native); return }
+          guard self.operation === current, current.phase == .preparing else { return }
+          if let failure = self.activeFailure(current) { self.retire(current, reason: failure); return }
+          current.phase = .transferring
+          self.coordinator.transferReviewScan(handle: handle) { cleanup in
+            guard self.operation === current, current.phase == .transferring else { return }
+            if case .failure(let failure) = cleanup { self.retire(current, reason: failure); return }
+            if let failure = self.activeFailure(current) { self.retire(current, reason: failure); return }
+            current.phase = .scanning
+            let callback = current.completion
+            current.completion = nil
+            callback?(.success(Adoption(handle: current.hex!, lifetime: qrLifetime)))
+          }
         }
-      }
       }
     }
   }
 
   func ownsHandle(_ handle: String) -> Bool { operation?.hex == handle }
+
+  func responseLifetime(id: String) -> IOSQrLifetime? {
+    precondition(Thread.isMainThread)
+    guard let current = operation, current.id == id, current.phase == .responded else { return nil }
+    return current.lifetime
+  }
 
   func profile(for handle: String) -> IOSVaultReviewProfile? {
     guard let current = operation, current.hex == handle else { return nil }
@@ -305,6 +306,9 @@ final class IOSVaultReviewScan {
     if let failure = activeFailure(current) { retire(current, reason: failure); return }
     guard let binding = current.binding, binding.matches(approval.binding) else { retire(current, reason: .native); return }
     current.phase = .authorizing
+    guard let actionDeadline = current.lifetime.protectedActionDeadline(now: now()) else {
+      retire(current, reason: .expired); return
+    }
     func finish(_ body: (@escaping (Result<Void, IOSVaultFailure>) -> Void) -> Void) {
       coordinator.withStorageOwner(current.storageOwner) { body { signed in
         guard self.operation === current, current.phase == .authorizing else { return }
@@ -330,10 +334,10 @@ final class IOSVaultReviewScan {
     }
     let started: Void? = binding.withBinding(
       ordinary: { authoritative in
-        finish { coordinator.finishSigning(binding: authoritative, deadline: current.deadline, completion: $0) }
+        finish { coordinator.finishSigning(binding: authoritative, deadline: actionDeadline, completion: $0) }
       },
       independentBatch: { authoritative in
-        finish { coordinator.finishIndependentBatch(binding: authoritative, deadline: current.deadline, completion: $0) }
+        finish { coordinator.finishIndependentBatch(binding: authoritative, deadline: actionDeadline, completion: $0) }
       }
     )
     if started == nil { retire(current, reason: .native) }
@@ -354,8 +358,9 @@ final class IOSVaultReviewScan {
   func interrupt(protectedReadHandoff: Bool = false) {
     precondition(Thread.isMainThread)
     guard let current = operation else { return }
-    if (current.phase == .preparing || current.phase == .authorizing), protectedReadHandoff, now() < current.deadline { return }
-    retire(current, reason: now() >= current.deadline ? .expired : .cancelled)
+    if (current.phase == .preparing || current.phase == .authorizing), protectedReadHandoff,
+       current.lifetime.failure(now: now()) == nil { return }
+    retire(current, reason: current.lifetime.failure(now: now()) ?? .cancelled)
   }
 
   func cancelHandle(_ handle: String) {
@@ -367,8 +372,18 @@ final class IOSVaultReviewScan {
   private func activeFailure(_ current: Operation) -> IOSVaultFailure? {
     if hasCleanupFault { return .storage }
     if !current.storageOwner.isCurrent { return .cancelled }
-    if now() >= current.deadline { return .expired }
+    if let failure = current.lifetime.failure(now: now()) { return failure }
     return foreground() ? nil : .cancelled
+  }
+
+  private func scheduleExpiry(_ current: Operation) {
+    guard case .timed(let deadline) = current.lifetime else { return }
+    let expiry = DispatchWorkItem { [weak self, weak current] in
+      guard let self, let current, self.operation === current else { return }
+      self.retire(current, reason: .expired)
+    }
+    current.timer = expiry
+    DispatchQueue.main.asyncAfter(deadline: .now() + max(0, deadline - now()), execute: expiry)
   }
 
   private func retire(_ current: Operation, reason: IOSVaultFailure) {

@@ -1,3 +1,5 @@
+import 'package:seal/data/qr_lifetime.dart';
+
 import 'dart:convert';
 import 'dart:io';
 
@@ -104,11 +106,17 @@ void main() {
     // independently in the native original-PCZT lane.
     final source = jsonFixture('test/fixtures/account-display.json');
     source['network'] = kSignerNetwork;
-    final account = AccountDisplay.fromNative(source);
+    final account = AccountDisplay.fromNative(
+      source,
+      lifetime: const TimedQrLifetime(Duration(seconds: 120)),
+    );
     account.close();
     source['network'] = foreignNetwork;
     expect(
-      () => AccountDisplay.fromNative(source),
+      () => AccountDisplay.fromNative(
+        source,
+        lifetime: const TimedQrLifetime(Duration(seconds: 120)),
+      ),
       throwsA(isA<NativeFailure>()),
     );
   });
@@ -122,6 +130,7 @@ void main() {
       'reviewHash': 'b' * 64,
       'requestDigest': 'c' * 64,
       'effectHash': 'd' * 64,
+      'lifetime': {'kind': 'untimed'},
       'review': fields,
     };
     expect(

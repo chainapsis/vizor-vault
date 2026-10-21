@@ -88,7 +88,22 @@ class LeaseResult(ctypes.Structure):
 
 
 class ScanResult(ctypes.Structure):
+    _fields_ = [("status", ctypes.c_uint32), ("handle", Token),
+                ("lifetime_kind", ctypes.c_uint32), ("remaining_ms", ctypes.c_uint32)]
+
+
+class QrLifetimeLeaseResult(ctypes.Structure):
+    _fields_ = [("status", ctypes.c_uint32), ("lease", Token),
+                ("lifetime_kind", ctypes.c_uint32), ("remaining_ms", ctypes.c_uint32)]
+
+
+class PhraseBeginResult(ctypes.Structure):
     _fields_ = [("status", ctypes.c_uint32), ("handle", Token)]
+
+
+class QrLifetimePolicyResult(ctypes.Structure):
+    _fields_ = [("status", ctypes.c_uint32), ("lifetime_kind", ctypes.c_uint32),
+                ("revision", ctypes.c_uint64)]
 
 
 class ViewingInstallResult(ctypes.Structure):
@@ -100,7 +115,8 @@ class FinishResult(ctypes.Structure):
 
 
 class DisplayResult(ctypes.Structure):
-    _fields_ = [("status", ctypes.c_uint32), ("display", Buffer)]
+    _fields_ = [("status", ctypes.c_uint32), ("display", Buffer),
+                ("lifetime_kind", ctypes.c_uint32), ("remaining_ms", ctypes.c_uint32)]
 
 
 def main():
@@ -125,6 +141,22 @@ def main():
     library.seal_mobile_call.restype = Buffer
     library.seal_mobile_free.argtypes = [Buffer]
     library.seal_mobile_free.restype = None
+    library.seal_qr_lifetime_policy.argtypes = []
+    library.seal_qr_lifetime_policy.restype = QrLifetimePolicyResult
+    library.seal_qr_lifetime_policy_set.argtypes = [ctypes.c_uint32]
+    library.seal_qr_lifetime_policy_set.restype = QrLifetimePolicyResult
+    assert ctypes.sizeof(QrLifetimePolicyResult) == 16
+    assert QrLifetimePolicyResult.revision.offset == 8
+    policy = library.seal_qr_lifetime_policy()
+    assert (policy.status, policy.lifetime_kind, policy.revision) == (0, 2, 1)
+    timed_policy = library.seal_qr_lifetime_policy_set(1)
+    assert (timed_policy.status, timed_policy.lifetime_kind, timed_policy.revision) == (0, 1, 2)
+    unchanged_policy = library.seal_qr_lifetime_policy_set(1)
+    assert unchanged_policy.revision == timed_policy.revision
+    invalid_policy = library.seal_qr_lifetime_policy_set(0)
+    assert (invalid_policy.status, invalid_policy.lifetime_kind, invalid_policy.revision) == (1, 0, 0)
+    policy = library.seal_qr_lifetime_policy_set(2)
+    assert (policy.status, policy.lifetime_kind, policy.revision) == (0, 2, 3)
     library.seal_native_begin.argtypes = [Binding]
     library.seal_native_begin.restype = LeaseResult
     library.seal_native_status.argtypes = [Token]
@@ -137,8 +169,9 @@ def main():
     library.seal_native_finish.restype = FinishResult
     library.seal_native_render_response.argtypes = [Token, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t]
     library.seal_native_render_response.restype = DisplayResult
-    assert ctypes.sizeof(DisplayResult) == ctypes.sizeof(FinishResult)
+    assert ctypes.sizeof(DisplayResult) == ctypes.sizeof(FinishResult) + 8
     assert DisplayResult.display.offset == FinishResult.response.offset
+    assert DisplayResult.lifetime_kind.offset == ctypes.sizeof(FinishResult)
     for name in ("seal_vault_dictionary",):
         getattr(library, name).argtypes = []
         getattr(library, name).restype = FinishResult
@@ -158,7 +191,9 @@ def main():
     library.seal_vault_export_begin.argtypes = [
         ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t,
     ]
-    library.seal_vault_export_begin.restype = LeaseResult
+    library.seal_vault_export_begin.restype = QrLifetimeLeaseResult
+    assert ctypes.sizeof(QrLifetimeLeaseResult) == 44
+    assert QrLifetimeLeaseResult.lifetime_kind.offset == 36
     library.seal_vault_export_finish.argtypes = [
         Token, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t,
     ]
@@ -183,7 +218,8 @@ def main():
     library.seal_viewing_status.restype = ctypes.c_uint32
     library.seal_vault_begin_review_scan.argtypes = []
     library.seal_vault_begin_review_scan.restype = ScanResult
-    assert ctypes.sizeof(ScanResult) == 36
+    assert ctypes.sizeof(ScanResult) == 44
+    assert ScanResult.lifetime_kind.offset == 36
 
     def take(result):
         try:
@@ -316,6 +352,7 @@ def main():
     def export_once(data):
         reserved = secret_call(library.seal_vault_export_begin, export_intent, 1)
         assert reserved.status == 0 and bytes(reserved.lease.bytes) != bytes(32)
+        assert (reserved.lifetime_kind, reserved.remaining_ms) == (2, 0)
         try:
             result = take(secret_call(library.seal_vault_export_finish, data, reserved.lease))
             assert take(secret_call(

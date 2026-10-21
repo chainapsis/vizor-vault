@@ -55,7 +55,7 @@ fn retire_claim(handle: [u8; HANDLE_BYTES]) {
 }
 
 fn protected_review(handle: SealNativeToken) -> Result<Zeroizing<Vec<u8>>, SealNativeStatus> {
-    let (request, opened_at) = native_api::with_owner(|owner| {
+    let request = native_api::with_owner(|owner| {
         let now = Instant::now();
         owner.clear_expired(now);
         let SessionState::SpendAwaitingReview(value) = &owner.state else {
@@ -67,11 +67,13 @@ fn protected_review(handle: SealNativeToken) -> Result<Zeroizing<Vec<u8>>, SealN
         if !matches!(value.request, SpendPreflightRequest::LinkedTex(_)) {
             return Err(SealNativeStatus::BindingMismatch);
         }
+        let lifetime = value.lifetime;
         let SessionState::SpendAwaitingReview(value) = std::mem::replace(
             &mut owner.state,
             SessionState::SpendReviewAuthenticating(SpendClaimSession {
                 handle: handle.bytes,
-                opened_at: now,
+                lifetime,
+                action_deadline: lifetime.bounded_action_deadline(spend_api::AUTH_TIMEOUT)?,
                 profile: 2,
             }),
         ) else {
@@ -80,7 +82,7 @@ fn protected_review(handle: SealNativeToken) -> Result<Zeroizing<Vec<u8>>, SealN
         let SpendPreflightRequest::LinkedTex(request) = value.request else {
             unreachable!()
         };
-        Ok((request, now))
+        Ok(request)
     })??;
     let snapshot = match viewing_api::snapshot() {
         Ok(snapshot) => snapshot,
@@ -121,9 +123,13 @@ fn protected_review(handle: SealNativeToken) -> Result<Zeroizing<Vec<u8>>, SealN
         {
             return Err(SealNativeStatus::InvalidHandle);
         }
+        let SessionState::SpendReviewAuthenticating(claim) = &owner.state else {
+            unreachable!()
+        };
+        let lifetime = claim.lifetime.bounded_phase(spend_api::REVIEW_TIMEOUT)?;
         owner.state = SessionState::Reviewing(PendingSession {
             handle: handle.bytes,
-            opened_at,
+            lifetime,
             viewing_generation: snapshot.generation,
             request: PendingRequest::LinkedTex(Box::new(validated)),
         });
@@ -340,6 +346,10 @@ mod tests {
     fn tex_failed_review_retires_exact_owner_and_signing_keeps_original_deadline() {
         let _global = crate::global_c_abi_test_guard();
         reset();
+        assert_eq!(
+            qr_lifetime::seal_qr_lifetime_policy_set(qr_lifetime::QR_LIFETIME_TIMED).status,
+            SealNativeStatus::Ok
+        );
         let (handle, status) = scan();
         assert_eq!(status, SealNativeStatus::Ok);
         assert_eq!(seal_spend_camera_stopped(handle), SealNativeStatus::Ok);
@@ -353,7 +363,10 @@ mod tests {
         assert_eq!(seal_request_profile(handle), 0);
         let (current, status) = scan();
         assert_eq!(status, SealNativeStatus::Ok);
+        let before_camera_stop = seal_spend_phase(current).remaining_ms;
+        assert!((119_000..=120_000).contains(&before_camera_stop));
         assert_eq!(seal_spend_camera_stopped(current), SealNativeStatus::Ok);
+        assert!(seal_spend_phase(current).remaining_ms <= before_camera_stop);
         assert_eq!(
             review(handle, &payload()),
             Err(SealNativeStatus::InvalidHandle)
@@ -365,7 +378,9 @@ mod tests {
             let SessionState::Reviewing(value) = &mut owner.state else {
                 panic!("review owner")
             };
-            value.opened_at = Instant::now() - Duration::from_secs(47);
+            value
+                .lifetime
+                .set_deadline_for_test(Instant::now() + Duration::from_secs(73));
         })
         .unwrap();
         let before = seal_spend_phase(current).remaining_ms;
@@ -377,7 +392,7 @@ mod tests {
             let SessionState::Authorizing(value) = &mut owner.state else {
                 panic!("authorizing owner")
             };
-            value.opened_at = Instant::now() - SESSION_TIMEOUT;
+            value.action_deadline = Instant::now();
         })
         .unwrap();
         assert_eq!(

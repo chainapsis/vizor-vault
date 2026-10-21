@@ -48,6 +48,14 @@ void main() {
           if (call.method == 'appVersion') {
             return {'version': 1, 'name': '0.1.0', 'build': '2026101909'};
           }
+          if (call.method == 'qrAutoCloseRead') {
+            return {
+              'version': 1,
+              'enabled': false,
+              'revision': 1,
+              'retryRequired': false,
+            };
+          }
           throw MissingPluginException();
         }),
   );

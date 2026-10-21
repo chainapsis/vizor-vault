@@ -132,6 +132,10 @@ pub(crate) fn abi_expire_collecting(scan: RoundScanHandle) {
     };
     assert_eq!(collecting.context.scan, scan.0);
     collecting.context.deadline = Instant::now();
+    collecting
+        .context
+        .lifetime
+        .set_deadline_for_test(Instant::now());
 }
 
 pub(crate) fn abi_arm_receive_pause() {
@@ -277,7 +281,9 @@ pub(super) fn complete_intake(scan: RoundScanHandle, request: &SigningRoundReque
 
 fn reviewed(outcome: RoundHiddenOutcome) -> RoundBegin {
     match outcome {
-        RoundHiddenOutcome::Reviewed(begin) => begin,
+        RoundHiddenOutcome::Reviewed(begin) | RoundHiddenOutcome::ReviewedReplacement(begin) => {
+            begin
+        }
         RoundHiddenOutcome::Replay(_) => panic!("new intake unexpectedly replayed"),
     }
 }
@@ -313,7 +319,12 @@ fn later_request(rounds: &IndependentRounds) -> SigningRoundRequest {
 }
 
 pub(super) fn feed(scan: RoundScanHandle, request: &SigningRoundRequest) {
+    let _ = feed_ready(scan, request);
+}
+
+fn feed_ready(scan: RoundScanHandle, request: &SigningRoundRequest) -> RoundScanFrameResult {
     let fragments = fragments(request);
+    let mut ready = None;
     for (index, fragment) in fragments.iter().enumerate() {
         let result = scan_frame(scan, fragment).unwrap();
         if index + 1 == fragments.len() {
@@ -321,6 +332,7 @@ pub(super) fn feed(scan: RoundScanHandle, request: &SigningRoundRequest) {
                 result.status,
                 RoundScanFrameStatus::RequestReady { .. }
             ));
+            ready = Some(result);
         } else {
             assert!(matches!(
                 result.status,
@@ -328,6 +340,7 @@ pub(super) fn feed(scan: RoundScanHandle, request: &SigningRoundRequest) {
             ));
         }
     }
+    ready.expect("request fixture must contain a final frame")
 }
 
 fn arm_pause(pause: &'static OnceLock<(Mutex<SigningPauseState>, std::sync::Condvar)>) {
@@ -422,7 +435,8 @@ fn abi_progress_is_native_owned_across_all_intake_phases_and_duplicates() {
     );
 
     let hidden = camera_stopped(begun.scan).unwrap();
-    assert!(hidden.remaining_ms > 0);
+    assert_eq!(hidden.lifetime_kind, qr_lifetime::QR_LIFETIME_UNTIMED);
+    assert_eq!(hidden.remaining_ms, 0);
     let hidden_status = scan_status(begun.scan).unwrap();
     assert_eq!(
         hidden_status.phase,
@@ -752,6 +766,10 @@ fn status_expires_the_exact_intake_without_renewal() {
             panic!("new intake is collecting")
         };
         collecting.context.deadline = Instant::now();
+        collecting
+            .context
+            .lifetime
+            .set_deadline_for_test(Instant::now());
     }
     assert!(matches!(
         scan_status(begun.scan),
@@ -784,6 +802,10 @@ fn frame_entry_expiry_retires_partial_transport_and_allows_a_fresh_scan() {
             panic!("incomplete intake returned to collecting")
         };
         collecting.context.deadline = Instant::now();
+        collecting
+            .context
+            .lifetime
+            .set_deadline_for_test(Instant::now());
     }
     assert!(matches!(
         scan_frame(begun.scan, &first),
@@ -818,6 +840,7 @@ fn expiry_retires_decoded_and_counted_preparing_boundaries() {
             panic!("request awaits camera stop")
         };
         value.context.deadline = Instant::now();
+        value.context.lifetime.set_deadline_for_test(Instant::now());
     }
     assert!(matches!(
         scan_status(decoded.scan),
@@ -853,6 +876,7 @@ fn expiry_retires_decoded_and_counted_preparing_boundaries() {
             panic!("intake is preparing")
         };
         value.deadline = Instant::now();
+        value.lifetime.set_deadline_for_test(Instant::now());
     }
     assert!(matches!(
         scan_status(preparing.scan),
@@ -899,6 +923,7 @@ fn expiry_retires_receiving_and_hidden_acknowledgement_boundaries() {
             panic!("intake is receiving")
         };
         value.deadline = Instant::now();
+        value.lifetime.set_deadline_for_test(Instant::now());
     }
     assert!(matches!(scan_status(scan), Err(SealNativeStatus::Expired)));
     release_pause(&INTAKE_RECEIVE_PAUSE);
@@ -928,6 +953,7 @@ fn expiry_retires_receiving_and_hidden_acknowledgement_boundaries() {
             panic!("intake awaits hidden acknowledgement")
         };
         value.context.deadline = Instant::now();
+        value.context.lifetime.set_deadline_for_test(Instant::now());
     }
     assert!(matches!(
         scan_status(awaiting_hidden_ack.scan),
@@ -1171,17 +1197,23 @@ fn next_request_nonfinal_k_plus_one_promotes_only_after_hidden_ack() {
     };
     let next = later_request(&rounds);
 
+    assert_eq!(
+        qr_lifetime::seal_qr_lifetime_policy_set(qr_lifetime::QR_LIFETIME_TIMED).status,
+        SealNativeStatus::Ok
+    );
     let staged = scan_begin(
         SpendPolicyV2::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
+    assert_eq!(staged.lifetime_kind, qr_lifetime::QR_LIFETIME_UNTIMED);
     assert!(redisplay(old_response).is_ok());
     feed(staged.scan, &next);
     assert!(redisplay(old_response).is_ok());
     let hidden = camera_stopped(staged.scan).unwrap().hidden;
     assert!(review(RoundReviewHandle([0; HANDLE_BYTES])).is_err());
     let promoted = reviewed(acknowledge_hidden(hidden).unwrap());
+    assert_eq!(promoted.lifetime_kind(), qr_lifetime::QR_LIFETIME_UNTIMED);
     assert_eq!(promoted.terminal_cancel(), terminal);
     assert_ne!(promoted.request_retire(), old_retire);
     assert_eq!(
@@ -1218,11 +1250,16 @@ fn next_request_exact_replay_returns_same_pair_without_resigning() {
     let terminal = first.terminal_cancel();
     let response = sign_response(first, &selection);
 
+    assert_eq!(
+        qr_lifetime::seal_qr_lifetime_policy_set(qr_lifetime::QR_LIFETIME_TIMED).status,
+        SealNativeStatus::Ok
+    );
     let staged = scan_begin(
         SpendPolicyV2::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
+    assert_eq!(staged.lifetime_kind, qr_lifetime::QR_LIFETIME_UNTIMED);
     {
         let mut owner = OWNER.get().unwrap().lock().unwrap();
         let SessionState::Round(round) = &mut owner.state else {
@@ -1237,9 +1274,13 @@ fn next_request_exact_replay_returns_same_pair_without_resigning() {
         let RoundIntakePhase::Collecting(collecting) = phase.as_mut() else {
             panic!()
         };
-        collecting.context.deadline = Instant::now()
+        let deadline = Instant::now()
             .checked_add(std::time::Duration::from_secs(2))
             .unwrap();
+
+        collecting.context.deadline = deadline;
+
+        collecting.context.lifetime.set_deadline_for_test(deadline);
     }
     feed(staged.scan, &rounds.first);
     let hidden = camera_stopped(staged.scan).unwrap().hidden;
@@ -1247,7 +1288,8 @@ fn next_request_exact_replay_returns_same_pair_without_resigning() {
         panic!("exact predecessor request must replay")
     };
     assert_eq!(replay.response, response);
-    assert!(replay.remaining_ms > 2_000);
+    assert_eq!(replay.lifetime_kind, qr_lifetime::QR_LIFETIME_UNTIMED);
+    assert_eq!(replay.remaining_ms, 0);
     assert!(redisplay(response).is_ok());
     assert_eq!(terminal_cancel(terminal), Ok(()));
 }
@@ -1284,6 +1326,11 @@ fn next_request_replay_expiry_retires_the_composite_before_detach() {
             panic!()
         };
         staging.predecessor.value.deadline = Instant::now();
+        staging
+            .predecessor
+            .value
+            .lifetime
+            .set_deadline_for_test(Instant::now());
     }
     release_pause(&REPLAY_FINAL_FENCE_PAUSE);
     assert!(matches!(
@@ -1332,9 +1379,17 @@ fn next_request_replay_budget_fence_retires_after_the_outer_expiry_check() {
         let RoundSession::Staging(staging) = round.as_mut() else {
             panic!()
         };
-        staging.predecessor.value.deadline = Instant::now()
+        let deadline = Instant::now()
             .checked_add(std::time::Duration::from_millis(100))
             .unwrap();
+
+        staging.predecessor.value.deadline = deadline;
+
+        staging
+            .predecessor
+            .value
+            .lifetime
+            .set_deadline_for_test(deadline);
     }
     arm_pause(&REPLAY_BUDGET_FENCE_PAUSE);
     let worker = std::thread::spawn(move || acknowledge_hidden(hidden));
@@ -1403,9 +1458,13 @@ fn next_request_replay_budget_fence_restores_predecessor_after_stage_only_expiry
         let RoundIntakePhase::AwaitingHiddenAcknowledgement(decoded) = phase.as_mut() else {
             panic!()
         };
-        decoded.context.deadline = Instant::now()
+        let deadline = Instant::now()
             .checked_add(std::time::Duration::from_millis(100))
             .unwrap();
+
+        decoded.context.deadline = deadline;
+
+        decoded.context.lifetime.set_deadline_for_test(deadline);
     }
     arm_pause(&REPLAY_BUDGET_FENCE_PAUSE);
     let worker = std::thread::spawn(move || acknowledge_hidden(hidden));
@@ -1799,9 +1858,17 @@ fn next_request_frame_reply_fence_retires_predecessor_expiry_without_positive_bu
         let RoundSession::Staging(staging) = round.as_mut() else {
             panic!()
         };
-        staging.predecessor.value.deadline = Instant::now()
+        let deadline = Instant::now()
             .checked_add(std::time::Duration::from_millis(100))
             .unwrap();
+
+        staging.predecessor.value.deadline = deadline;
+
+        staging
+            .predecessor
+            .value
+            .lifetime
+            .set_deadline_for_test(deadline);
     }
     arm_pause(&INTAKE_FRAME_REPLY_PAUSE);
     let scan = staged.scan;
@@ -1865,9 +1932,13 @@ fn next_request_frame_reply_stage_expiry_restores_the_exact_live_predecessor() {
         let RoundIntakePhase::Collecting(collecting) = phase.as_mut() else {
             panic!()
         };
-        collecting.context.deadline = Instant::now()
+        let deadline = Instant::now()
             .checked_add(std::time::Duration::from_millis(100))
             .unwrap();
+
+        collecting.context.deadline = deadline;
+
+        collecting.context.lifetime.set_deadline_for_test(deadline);
     }
     arm_pause(&INTAKE_FRAME_FINAL_FENCE_PAUSE);
     let scan = staged.scan;
@@ -1925,9 +1996,13 @@ fn next_request_stale_frame_reply_cannot_retire_a_later_stage() {
         let RoundIntakePhase::Collecting(collecting) = phase.as_mut() else {
             panic!()
         };
-        collecting.context.deadline = Instant::now()
+        let deadline = Instant::now()
             .checked_add(std::time::Duration::from_millis(100))
             .unwrap();
+
+        collecting.context.deadline = deadline;
+
+        collecting.context.lifetime.set_deadline_for_test(deadline);
     }
     arm_pause(&INTAKE_FRAME_REPLY_PAUSE);
     arm_pause(&INTAKE_FRAME_FINAL_FENCE_PAUSE);
@@ -1989,6 +2064,11 @@ fn next_request_predecessor_expiry_escalates_a_live_closing_composite() {
             panic!()
         };
         staging.predecessor.value.deadline = Instant::now();
+        staging
+            .predecessor
+            .value
+            .lifetime
+            .set_deadline_for_test(Instant::now());
     }
     assert!(matches!(
         scan_status(staged.scan),
@@ -2057,6 +2137,7 @@ fn next_request_stage_expiry_restores_live_predecessor_with_original_deadline() 
             panic!()
         };
         value.context.deadline = Instant::now();
+        value.context.lifetime.set_deadline_for_test(Instant::now());
     }
     assert!(matches!(
         scan_status(staged.scan),
@@ -2125,9 +2206,13 @@ fn next_request_preparing_expiry_restores_only_the_exact_live_predecessor() {
         let RoundIntakePhase::AwaitingHiddenAcknowledgement(decoded) = phase.as_mut() else {
             panic!()
         };
-        decoded.context.deadline = Instant::now()
+        let deadline = Instant::now()
             .checked_add(std::time::Duration::from_millis(200))
             .unwrap();
+
+        decoded.context.deadline = deadline;
+
+        decoded.context.lifetime.set_deadline_for_test(deadline);
     }
     arm_pause(&PREPARE_FINAL_FENCE_PAUSE);
     let worker = std::thread::spawn(move || acknowledge_hidden(hidden));
@@ -2186,6 +2271,11 @@ fn next_request_predecessor_expiry_drains_stage_and_response_once() {
             panic!()
         };
         value.predecessor.value.deadline = Instant::now();
+        value
+            .predecessor
+            .value
+            .lifetime
+            .set_deadline_for_test(Instant::now());
         let RoundStagePhase::Intake(phase) = &mut value.phase else {
             panic!()
         };
@@ -2193,6 +2283,7 @@ fn next_request_predecessor_expiry_drains_stage_and_response_once() {
             panic!()
         };
         stage.context.deadline = Instant::now();
+        stage.context.lifetime.set_deadline_for_test(Instant::now());
     }
     assert!(matches!(
         scan_status(staged.scan),
@@ -2233,7 +2324,12 @@ fn next_request_precommit_fences_prefer_predecessor_expiry() {
                 panic!()
             };
             staging.predecessor.value.deadline = Instant::now();
-            assert!(stage_phase_deadline(&staging.phase) > Instant::now());
+            staging
+                .predecessor
+                .value
+                .lifetime
+                .set_deadline_for_test(Instant::now());
+            assert!(!stage_phase_lifetime(&staging.phase).is_expired());
         }
         let result = match boundary {
             0 => scan_status(staged.scan).map(|_| ()),
@@ -2268,10 +2364,15 @@ fn next_request_final_distinct_round_zero_replaces_only_after_full_preparation()
         limits(),
     )
     .unwrap();
+    assert!(staged.staged_final_candidate);
+    assert_eq!(staged.lifetime_kind, qr_lifetime::QR_LIFETIME_UNTIMED);
     feed(staged.scan, &replacement);
     assert!(redisplay(old_response).is_ok());
     let hidden = camera_stopped(staged.scan).unwrap().hidden;
-    let promoted = reviewed(acknowledge_hidden(hidden).unwrap());
+    let RoundHiddenOutcome::ReviewedReplacement(promoted) = acknowledge_hidden(hidden).unwrap()
+    else {
+        panic!("both-untimed final candidate must publish a replacement")
+    };
     assert_ne!(promoted.terminal_cancel(), old_terminal);
     assert_eq!(
         conceal_request(old_retire),
@@ -2324,7 +2425,10 @@ fn next_request_nonfinal_promotion_counts_predecessor_until_off_lock_drop() {
     assert_eq!(terminal_cancel(terminal), Err(SealNativeStatus::Pending));
     release_pause(&PUBLICATION_RETIREMENT_DROP_PAUSE);
     let outcome = worker.join().unwrap().unwrap();
-    assert!(matches!(outcome, RoundHiddenOutcome::Reviewed(_)));
+    assert!(matches!(
+        outcome,
+        RoundHiddenOutcome::Reviewed(_) | RoundHiddenOutcome::ReviewedReplacement(_)
+    ));
     assert!(response_payload.upgrade().is_none());
     assert_eq!(terminal_cancel(terminal), Ok(()));
     assert!(redisplay(response).is_err());
@@ -2364,8 +2468,13 @@ fn next_request_final_replacement_counts_old_response_and_prefix_until_drop() {
         limits(),
     )
     .unwrap();
-    feed(staged.scan, &replacement);
-    let hidden = camera_stopped(staged.scan).unwrap().hidden;
+    let ready = feed_ready(staged.scan, &replacement);
+    assert_eq!(ready.lifetime_kind, qr_lifetime::QR_LIFETIME_UNTIMED);
+    assert_eq!(ready.remaining_ms, 0);
+    let hidden = camera_stopped(staged.scan).unwrap();
+    assert_eq!(hidden.lifetime_kind, qr_lifetime::QR_LIFETIME_UNTIMED);
+    assert_eq!(hidden.remaining_ms, 0);
+    let hidden = hidden.hidden;
     arm_pause(&PUBLICATION_RETIREMENT_DROP_PAUSE);
     let worker = std::thread::spawn(move || acknowledge_hidden(hidden));
     wait_for_pause(&PUBLICATION_RETIREMENT_DROP_PAUSE);
@@ -2379,6 +2488,418 @@ fn next_request_final_replacement_counts_old_response_and_prefix_until_drop() {
     assert_ne!(old_terminal, replacement.terminal_cancel());
     assert_eq!(crate::seal_viewing_invalidate(), SealNativeStatus::Ok);
     assert!(redisplay(old_response).is_err());
+}
+
+#[test]
+fn final_replacement_promotes_untimed_policy_captured_at_scan_admission() {
+    let _guard = crate::lock_process_owner_for_test();
+    let selection = install_base_selection();
+    assert_eq!(
+        qr_lifetime::seal_qr_lifetime_policy_set(qr_lifetime::QR_LIFETIME_TIMED).status,
+        SealNativeStatus::Ok
+    );
+    let first_request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
+    let first_scan = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
+    let first = complete_intake(first_scan.scan, &first_request);
+    assert_eq!(first.lifetime_kind(), qr_lifetime::QR_LIFETIME_TIMED);
+    let _response = sign_response(first, &selection);
+
+    assert_eq!(
+        qr_lifetime::seal_qr_lifetime_policy_set(qr_lifetime::QR_LIFETIME_UNTIMED).status,
+        SealNativeStatus::Ok
+    );
+    let staged = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
+    assert_eq!(staged.lifetime_kind, qr_lifetime::QR_LIFETIME_UNTIMED);
+    assert!(staged.staged_final_candidate);
+    assert_eq!(
+        qr_lifetime::seal_qr_lifetime_policy_set(qr_lifetime::QR_LIFETIME_TIMED).status,
+        SealNativeStatus::Ok
+    );
+    let replacement = retained_round_fixture(RetainedRoundCase::SelfPayment).request;
+    let ready = feed_ready(staged.scan, &replacement);
+    assert_eq!(ready.lifetime_kind, qr_lifetime::QR_LIFETIME_UNTIMED);
+    assert_eq!(ready.remaining_ms, 0);
+    let hidden = camera_stopped(staged.scan).unwrap();
+    assert_eq!(hidden.lifetime_kind, qr_lifetime::QR_LIFETIME_UNTIMED);
+    assert_eq!(hidden.remaining_ms, 0);
+    let hidden = hidden.hidden;
+    let RoundHiddenOutcome::ReviewedReplacement(replacement) = acknowledge_hidden(hidden).unwrap()
+    else {
+        panic!("distinct final replacement must be classified explicitly")
+    };
+    assert_eq!(
+        replacement.lifetime_kind(),
+        qr_lifetime::QR_LIFETIME_UNTIMED
+    );
+    assert_eq!(replacement.remaining_ms(), 0);
+    assert_eq!(terminal_cancel(replacement.terminal_cancel()), Ok(()));
+}
+
+#[test]
+fn final_replacement_promotes_timed_policy_captured_at_scan_admission() {
+    let _guard = crate::lock_process_owner_for_test();
+    let selection = install_base_selection();
+    let first_request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
+    let first_scan = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
+    let first = complete_intake(first_scan.scan, &first_request);
+    assert_eq!(first.lifetime_kind(), qr_lifetime::QR_LIFETIME_UNTIMED);
+    let _response = sign_response(first, &selection);
+
+    assert_eq!(
+        qr_lifetime::seal_qr_lifetime_policy_set(qr_lifetime::QR_LIFETIME_TIMED).status,
+        SealNativeStatus::Ok
+    );
+    let staged = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
+    assert_eq!(staged.lifetime_kind, qr_lifetime::QR_LIFETIME_UNTIMED);
+    assert!(staged.staged_final_candidate);
+    assert_eq!(
+        qr_lifetime::seal_qr_lifetime_policy_set(qr_lifetime::QR_LIFETIME_UNTIMED).status,
+        SealNativeStatus::Ok
+    );
+    let replacement = retained_round_fixture(RetainedRoundCase::SelfPayment).request;
+    let ready = feed_ready(staged.scan, &replacement);
+    assert_eq!(ready.lifetime_kind, qr_lifetime::QR_LIFETIME_TIMED);
+    assert!(ready.remaining_ms > 0);
+    let hidden = camera_stopped(staged.scan).unwrap();
+    assert_eq!(hidden.lifetime_kind, qr_lifetime::QR_LIFETIME_TIMED);
+    assert!(hidden.remaining_ms > 0);
+    let hidden = hidden.hidden;
+    let RoundHiddenOutcome::ReviewedReplacement(replacement) = acknowledge_hidden(hidden).unwrap()
+    else {
+        panic!("distinct final replacement must be classified explicitly")
+    };
+    assert_eq!(replacement.lifetime_kind(), qr_lifetime::QR_LIFETIME_TIMED);
+    assert!(replacement.remaining_ms() > 0);
+    assert_eq!(terminal_cancel(replacement.terminal_cancel()), Ok(()));
+}
+
+#[test]
+fn final_candidate_both_timed_uses_the_later_admission_and_fresh_replacement() {
+    let _guard = crate::lock_process_owner_for_test();
+    let selection = install_base_selection();
+    assert_eq!(
+        qr_lifetime::seal_qr_lifetime_policy_set(qr_lifetime::QR_LIFETIME_TIMED).status,
+        SealNativeStatus::Ok
+    );
+    let first_request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
+    let first_scan = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
+    let first = complete_intake(first_scan.scan, &first_request);
+    let _response = sign_response(first, &selection);
+    let staged = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
+    assert!(staged.staged_final_candidate);
+    assert_eq!(staged.lifetime_kind, qr_lifetime::QR_LIFETIME_TIMED);
+    {
+        let owner = OWNER.get().unwrap().lock().unwrap();
+        let SessionState::Round(round) = &owner.state else {
+            panic!()
+        };
+        let RoundSession::Staging(staging) = round.as_ref() else {
+            panic!()
+        };
+        assert_eq!(staging_lifetime(staging), staging.fresh_lifetime);
+        assert!(
+            staging.fresh_lifetime.deadline().unwrap()
+                >= staging.predecessor.value.lifetime.deadline().unwrap()
+        );
+    }
+    let replacement = retained_round_fixture(RetainedRoundCase::SelfPayment).request;
+    feed(staged.scan, &replacement);
+    let hidden = camera_stopped(staged.scan).unwrap().hidden;
+    let RoundHiddenOutcome::ReviewedReplacement(replacement) = acknowledge_hidden(hidden).unwrap()
+    else {
+        panic!("both-timed final candidate must publish a replacement")
+    };
+    assert_eq!(replacement.lifetime_kind(), qr_lifetime::QR_LIFETIME_TIMED);
+    assert!(replacement.remaining_ms() > 0);
+    assert_eq!(terminal_cancel(replacement.terminal_cancel()), Ok(()));
+}
+
+#[test]
+fn final_candidate_replay_survives_expired_fresh_timed_policy() {
+    let _guard = crate::lock_process_owner_for_test();
+    let selection = install_base_selection();
+    let request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
+    let first_scan = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
+    let first = complete_intake(first_scan.scan, &request);
+    let terminal = first.terminal_cancel();
+    let response = sign_response(first, &selection);
+    assert_eq!(
+        qr_lifetime::seal_qr_lifetime_policy_set(qr_lifetime::QR_LIFETIME_TIMED).status,
+        SealNativeStatus::Ok
+    );
+    let staged = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
+    assert!(staged.staged_final_candidate);
+    assert_eq!(staged.lifetime_kind, qr_lifetime::QR_LIFETIME_UNTIMED);
+    {
+        let mut owner = OWNER.get().unwrap().lock().unwrap();
+        let SessionState::Round(round) = &mut owner.state else {
+            panic!()
+        };
+        let RoundSession::Staging(staging) = round.as_mut() else {
+            panic!()
+        };
+        staging.fresh_lifetime.set_deadline_for_test(Instant::now());
+    }
+    feed(staged.scan, &request);
+    let hidden = camera_stopped(staged.scan).unwrap().hidden;
+    let RoundHiddenOutcome::Replay(replay) = acknowledge_hidden(hidden).unwrap() else {
+        panic!("fresh expiry must not close an eligible predecessor replay")
+    };
+    assert_eq!(replay.response, response);
+    assert_eq!(replay.lifetime_kind, qr_lifetime::QR_LIFETIME_UNTIMED);
+    assert_eq!(replay.remaining_ms, 0);
+    assert_eq!(terminal_cancel(terminal), Ok(()));
+}
+
+#[test]
+fn final_candidate_replay_reports_the_predecessor_lifetime_after_classification() {
+    let _guard = crate::lock_process_owner_for_test();
+    let selection = install_base_selection();
+    assert_eq!(
+        qr_lifetime::seal_qr_lifetime_policy_set(qr_lifetime::QR_LIFETIME_TIMED).status,
+        SealNativeStatus::Ok
+    );
+    let request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
+    let first_scan = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
+    let first = complete_intake(first_scan.scan, &request);
+    let terminal = first.terminal_cancel();
+    let response = sign_response(first, &selection);
+
+    assert_eq!(
+        qr_lifetime::seal_qr_lifetime_policy_set(qr_lifetime::QR_LIFETIME_UNTIMED).status,
+        SealNativeStatus::Ok
+    );
+    let staged = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
+    assert!(staged.staged_final_candidate);
+    assert_eq!(staged.lifetime_kind, qr_lifetime::QR_LIFETIME_UNTIMED);
+
+    let ready = feed_ready(staged.scan, &request);
+    assert_eq!(ready.lifetime_kind, qr_lifetime::QR_LIFETIME_TIMED);
+    assert!(ready.remaining_ms > 0);
+    let hidden = camera_stopped(staged.scan).unwrap();
+    assert_eq!(hidden.lifetime_kind, qr_lifetime::QR_LIFETIME_TIMED);
+    assert!(hidden.remaining_ms > 0);
+    let RoundHiddenOutcome::Replay(replay) = acknowledge_hidden(hidden.hidden).unwrap() else {
+        panic!("exact final request must replay")
+    };
+    assert_eq!(replay.response, response);
+    assert_eq!(replay.lifetime_kind, qr_lifetime::QR_LIFETIME_TIMED);
+    assert!(replay.remaining_ms > 0);
+    assert_eq!(terminal_cancel(terminal), Ok(()));
+}
+
+#[test]
+fn expired_fresh_replacement_rolls_back_to_the_eligible_predecessor() {
+    let _guard = crate::lock_process_owner_for_test();
+    let selection = install_base_selection();
+    let first_request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
+    let first_scan = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
+    let first = complete_intake(first_scan.scan, &first_request);
+    let terminal = first.terminal_cancel();
+    let response = sign_response(first, &selection);
+    assert_eq!(
+        qr_lifetime::seal_qr_lifetime_policy_set(qr_lifetime::QR_LIFETIME_TIMED).status,
+        SealNativeStatus::Ok
+    );
+    let staged = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
+    let replacement = retained_round_fixture(RetainedRoundCase::SelfPayment).request;
+    feed(staged.scan, &replacement);
+    {
+        let mut owner = OWNER.get().unwrap().lock().unwrap();
+        let SessionState::Round(round) = &mut owner.state else {
+            panic!()
+        };
+        let RoundSession::Staging(staging) = round.as_mut() else {
+            panic!()
+        };
+        staging.fresh_lifetime.set_deadline_for_test(Instant::now());
+    }
+    assert!(matches!(
+        camera_stopped(staged.scan),
+        Err(SealNativeStatus::Expired)
+    ));
+    assert!(redisplay(response).is_ok());
+    assert_eq!(terminal_cancel(terminal), Ok(()));
+}
+
+#[test]
+fn final_replacement_can_handoff_after_predecessor_expires_during_preparation() {
+    let _guard = crate::lock_process_owner_for_test();
+    let selection = install_base_selection();
+    assert_eq!(
+        qr_lifetime::seal_qr_lifetime_policy_set(qr_lifetime::QR_LIFETIME_TIMED).status,
+        SealNativeStatus::Ok
+    );
+    let first_request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
+    let first_scan = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
+    let first = complete_intake(first_scan.scan, &first_request);
+    let old_response = sign_response(first, &selection);
+
+    assert_eq!(
+        qr_lifetime::seal_qr_lifetime_policy_set(qr_lifetime::QR_LIFETIME_UNTIMED).status,
+        SealNativeStatus::Ok
+    );
+    let staged = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
+    let replacement = retained_round_fixture(RetainedRoundCase::SelfPayment).request;
+    feed(staged.scan, &replacement);
+    let hidden = camera_stopped(staged.scan).unwrap().hidden;
+    {
+        let deadline = Instant::now()
+            .checked_add(std::time::Duration::from_millis(200))
+            .unwrap();
+        let mut owner = OWNER.get().unwrap().lock().unwrap();
+        let SessionState::Round(round) = &mut owner.state else {
+            panic!()
+        };
+        let RoundSession::Staging(staging) = round.as_mut() else {
+            panic!()
+        };
+        staging
+            .predecessor
+            .value
+            .lifetime
+            .set_deadline_for_test(deadline);
+        let RoundStagePhase::Intake(phase) = &mut staging.phase else {
+            panic!()
+        };
+        let RoundIntakePhase::AwaitingHiddenAcknowledgement(decoded) = phase.as_mut() else {
+            panic!()
+        };
+        decoded.context.deadline = deadline;
+        decoded.context.lifetime.set_deadline_for_test(deadline);
+    }
+    arm_pause(&PREPARE_FINAL_FENCE_PAUSE);
+    let worker = std::thread::spawn(move || acknowledge_hidden(hidden));
+    wait_for_pause(&PREPARE_FINAL_FENCE_PAUSE);
+    std::thread::sleep(std::time::Duration::from_millis(250));
+    release_pause(&PREPARE_FINAL_FENCE_PAUSE);
+    let RoundHiddenOutcome::ReviewedReplacement(replacement) = worker.join().unwrap().unwrap()
+    else {
+        panic!("replacement must retain its fresh lifetime through predecessor expiry")
+    };
+    assert_eq!(
+        replacement.lifetime_kind(),
+        qr_lifetime::QR_LIFETIME_UNTIMED
+    );
+    assert!(redisplay(old_response).is_err());
+    assert_eq!(terminal_cancel(replacement.terminal_cancel()), Ok(()));
+}
+
+#[test]
+fn final_replacement_scan_survives_expired_timed_predecessor_with_untimed_admission() {
+    let _guard = crate::lock_process_owner_for_test();
+    let selection = install_base_selection();
+    assert_eq!(
+        qr_lifetime::seal_qr_lifetime_policy_set(qr_lifetime::QR_LIFETIME_TIMED).status,
+        SealNativeStatus::Ok
+    );
+    let first_request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
+    let first_scan = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
+    let first = complete_intake(first_scan.scan, &first_request);
+    let old_response = sign_response(first, &selection);
+
+    assert_eq!(
+        qr_lifetime::seal_qr_lifetime_policy_set(qr_lifetime::QR_LIFETIME_UNTIMED).status,
+        SealNativeStatus::Ok
+    );
+    let staged = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
+    assert!(staged.staged_final_candidate);
+    assert_eq!(staged.lifetime_kind, qr_lifetime::QR_LIFETIME_UNTIMED);
+    {
+        let mut owner = OWNER.get().unwrap().lock().unwrap();
+        let SessionState::Round(round) = &mut owner.state else {
+            panic!()
+        };
+        let RoundSession::Staging(staging) = round.as_mut() else {
+            panic!()
+        };
+        staging
+            .predecessor
+            .value
+            .lifetime
+            .set_deadline_for_test(Instant::now());
+    }
+    assert_eq!(
+        scan_status(staged.scan).unwrap().lifetime_kind,
+        qr_lifetime::QR_LIFETIME_UNTIMED
+    );
+    let replacement = retained_round_fixture(RetainedRoundCase::SelfPayment).request;
+    feed(staged.scan, &replacement);
+    let hidden = camera_stopped(staged.scan).unwrap().hidden;
+    let RoundHiddenOutcome::ReviewedReplacement(replacement) = acknowledge_hidden(hidden).unwrap()
+    else {
+        panic!("expired predecessor must not close a viable replacement scan")
+    };
+    assert_eq!(
+        replacement.lifetime_kind(),
+        qr_lifetime::QR_LIFETIME_UNTIMED
+    );
+    assert!(redisplay(old_response).is_err());
+    assert_eq!(terminal_cancel(replacement.terminal_cancel()), Ok(()));
 }
 
 #[test]
@@ -2414,6 +2935,11 @@ fn next_request_predecessor_expiry_at_promotion_fence_publishes_nothing() {
             panic!()
         };
         staging.predecessor.value.deadline = Instant::now();
+        staging
+            .predecessor
+            .value
+            .lifetime
+            .set_deadline_for_test(Instant::now());
     }
     release_pause(&PREPARE_FINAL_FENCE_PAUSE);
     assert!(matches!(
@@ -2588,8 +3114,9 @@ fn next_request_effect_equivalent_replacement_is_reviewed_instead_of_replayed() 
     .unwrap();
     feed(staged.scan, &request);
     let hidden = camera_stopped(staged.scan).unwrap().hidden;
-    let RoundHiddenOutcome::Reviewed(reviewed) = acknowledge_hidden(hidden).unwrap() else {
-        panic!("effect-equivalent replacement must not replay the predecessor")
+    let RoundHiddenOutcome::ReviewedReplacement(reviewed) = acknowledge_hidden(hidden).unwrap()
+    else {
+        panic!("effect-equivalent replacement must be classified as replacement")
     };
     assert!(redisplay(old_response).is_err());
     assert_ne!(reviewed.terminal_cancel(), terminal);
@@ -3194,6 +3721,7 @@ fn projection_worker_cannot_publish_after_deadline_retirement() {
             panic!("preparing phase expected")
         };
         preparing.deadline = Instant::now();
+        preparing.lifetime.set_deadline_for_test(Instant::now());
     }
     assert!(matches!(
         scan_status(begun.scan),
@@ -3220,14 +3748,14 @@ fn network_target_cancel_and_fault_preserve_the_exact_retained_response() {
     let (selection, request, scan) = begin_base();
     let begun = complete_intake(scan.scan, &request);
     let response = sign_response(begun, &selection);
-    let (deadline, prefix) = {
+    let (lifetime, prefix) = {
         let viewing = viewing_api::owner().lock().unwrap();
         let session = OWNER.get().unwrap().lock().unwrap();
         let SessionState::Round(round) = &session.state else {
             panic!()
         };
         (
-            round.deadline(),
+            round.lifetime(),
             viewing
                 .accepted_round
                 .as_ref()
@@ -3262,7 +3790,7 @@ fn network_target_cancel_and_fault_preserve_the_exact_retained_response() {
     let SessionState::Round(round) = &session.state else {
         panic!()
     };
-    assert_eq!(round.deadline(), deadline);
+    assert_eq!(round.lifetime(), lifetime);
     assert_eq!(
         viewing
             .accepted_round

@@ -48,7 +48,8 @@ void main() {
               'id': id,
               'handle': sharedSpendFixtureHandle,
               'phase': 'scanning',
-              'remainingMs': 120000,
+              'stagedFinalCandidate': false,
+              'lifetime': {'kind': 'timed', 'remainingMs': 120000},
             },
             'acknowledgeSigningScanHidden' => {
               'version': 1,
@@ -61,7 +62,7 @@ void main() {
               'phase': 'response',
               'displayId': sharedSpendFixtureDisplayId,
               'frameCount': 1,
-              'remainingMs': 120000,
+              'lifetime': {'kind': 'timed', 'remainingMs': 120000},
             },
             'sharedSpendResponseFrame' => {
               'version': 1,
@@ -343,7 +344,8 @@ Future<Object?> _sharedReply(MethodCall call, List<MethodCall> calls) async {
       'id': id,
       'handle': sharedSpendFixtureHandle,
       'phase': 'scanning',
-      'remainingMs': 120000,
+      'stagedFinalCandidate': false,
+      'lifetime': {'kind': 'timed', 'remainingMs': 120000},
     },
     'acknowledgeSigningScanHidden' => {
       'version': 1,
@@ -356,7 +358,7 @@ Future<Object?> _sharedReply(MethodCall call, List<MethodCall> calls) async {
       'phase': 'response',
       'displayId': sharedSpendFixtureDisplayId,
       'frameCount': 1,
-      'remainingMs': 120000,
+      'lifetime': {'kind': 'timed', 'remainingMs': 120000},
     },
     'sharedSpendResponseFrame' => {
       'version': 1,

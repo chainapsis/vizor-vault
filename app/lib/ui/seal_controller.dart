@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../data/capability.dart';
 import '../data/camera_service.dart';
 import '../data/native_service.dart';
+import '../data/qr_lifetime.dart';
 import '../data/review.dart';
 
 typedef FixtureLoader = Future<Map<String, String>> Function();
@@ -86,8 +87,6 @@ class SealController extends ChangeNotifier {
       await _native.call({'op': 'reset'});
       final fixture = await _fixtureLoader();
       if (epoch != _epoch || _disposed) return;
-      // Include native validation and bridge latency in the visible deadline.
-      _timeout = Timer(const Duration(seconds: 120), () => unawaited(cancel()));
       final result = await _native.call({'op': 'open', ...fixture});
       if (epoch != _epoch || _disposed) {
         final handle = result['handle'];
@@ -96,7 +95,9 @@ class SealController extends ChangeNotifier {
         }
         return;
       }
-      review = TransactionReview.fromNative(result);
+      final completed = TransactionReview.fromNative(result);
+      _captureLifetime(result['lifetime'], completed.handle);
+      review = completed;
     } catch (_) {
       if (epoch == _epoch) {
         _timeout?.cancel();
@@ -138,7 +139,6 @@ class SealController extends ChangeNotifier {
       await _native.call({'op': 'reset'});
       final fixture = await _fixtureLoader();
       if (epoch != _epoch || _disposed) return;
-      _timeout = Timer(const Duration(seconds: 120), () => unawaited(cancel()));
       final result = await _native.call({
         'op': 'scanbegin',
         'account': fixture['account'],
@@ -155,6 +155,7 @@ class SealController extends ChangeNotifier {
           !RegExp(r'^[0-9a-f]{64}$').hasMatch(handle)) {
         throw const NativeFailure('invalid_scan_session');
       }
+      _captureLifetime(result['lifetime'], handle);
       scanHandle = handle;
     } catch (_) {
       if (epoch == _epoch) {
@@ -170,6 +171,19 @@ class SealController extends ChangeNotifier {
         busy = false;
         _notify();
       }
+    }
+  }
+
+  void _captureLifetime(Object? value, String handle) {
+    _timeout?.cancel();
+    _timeout = null;
+    if (QrLifetime.fromNative(value) case TimedQrLifetime(:final remaining)) {
+      final epoch = _epoch;
+      _timeout = Timer(remaining, () {
+        if (epoch == _epoch && !_disposed) {
+          unawaited(_discard(exactHandle: handle));
+        }
+      });
     }
   }
 
@@ -230,7 +244,10 @@ class SealController extends ChangeNotifier {
     }
   }
 
-  Future<void> cancel({bool background = false}) async {
+  Future<void> cancel({bool background = false}) =>
+      _discard(background: background);
+
+  Future<void> _discard({bool background = false, String? exactHandle}) async {
     ++_epoch;
     _awaitingPermission = false;
     _permissionResume?.complete();
@@ -245,7 +262,15 @@ class SealController extends ChangeNotifier {
     busy = false;
     covered = background;
     _notify();
-    await _resetNative();
+    if (exactHandle == null) {
+      await _resetNative();
+    } else {
+      try {
+        await _native.call({'op': 'cancel', 'handle': exactHandle});
+      } catch (_) {
+        // The synthetic route is discarded even if exact cleanup cannot reply.
+      }
+    }
   }
 
   void onLifecycle(AppLifecycleState state) {

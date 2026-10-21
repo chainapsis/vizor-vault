@@ -2,6 +2,71 @@
 
 The synthetic review prototype accepts a QR request for its **bundled public test account** and derives an immutable native review without granting signing authority. The separate vault signing route connects native request ownership, immutable review from the cold-entry viewing context, explicit approval, fresh protected signing and a transient response QR. Protected account reveal displays canonical account data derived from the local vault. Flutter/native setup and signing contracts are described in [G2_MOBILE.md](G2_MOBILE.md). Excluded Android/iOS app lanes exercise these routes with public fixture custody, substituted authentication and injected decoded camera input; they do not establish sensor acquisition, real OS key-access enforcement or physical phone-to-phone usability. The product name is Vizor Vault; Haze is the internal codename.
 
+## QR presentation lifetime
+
+**Close QR screens automatically** is one app-wide setting, OFF by default and
+independent of wallet, network and base/passphrase context. It survives ordinary
+wallet removal. OFF captures an explicit **Untimed** policy for a new logical QR
+exchange. ON captures the existing monotonic limits: 120s scans/address/account
+reveal; shared-spend review 300s and response 120s; linked and ordered-round
+exchanges retain their original 120s deadline. No countdown is shown when
+Untimed. With ON, review/response countdowns appear only in the final minute.
+
+A preference change applies only to new logical exchanges. Existing owners,
+retained responses and dependent continuation rounds keep their captured policy
+and original deadline. Redisplay and retry cannot revive or extend an expired
+owner. Done hides the response display only; its exact native retained owner may
+support redisplay or the next bound request. Actual background/lock, terminal
+cancel, replacement and process death still end the applicable owner through
+its existing cleanup and hidden-frame barriers. Untimed does not mean no owner.
+
+A retained final response can be scanned again or replaced by a distinct round
+zero. Before classification, native keeps both its original lifetime and the
+fresh snapshot captured at the new scan admission. The temporary final-candidate
+intake uses their union: Untimed if either is Untimed, otherwise the later of
+their original deadlines. This role is native-authored (`frame_state=4` on round
+begin, local `stagedFinalCandidate:true`), never supplied by a request. Once the
+complete request is classified, ready/hidden results select only the original
+replay lifetime or the fresh replacement lifetime; the union never reaches a
+review, response or protected action. Replacement reports local outcome 3
+(`replaced`), while ordinary review/successor is 1 and replay is 2. Expiry of one
+candidate cannot expire the other, but replay/rollback cannot revive an expired
+predecessor and an old Untimed response cannot extend a fresh Timed request.
+Nonfinal successor intake continues to use only its predecessor's lifetime.
+
+Native local replies use exactly `lifetime:{kind:"untimed"}` or
+`lifetime:{kind:"timed",remainingMs:<positive bounded integer>}`. C/JNI use
+explicit lifetime tags (1 timed, 2 untimed); zero padding with tag 2 is not an
+expiry sentinel. No QR bytes, protocol version, chain expiry height, fragment,
+attempt, allocation or action limit changes. The shared reassembler keeps
+`new()` as Timed and adds explicit `new_untimed()`; both use actual monotonic
+elapsed time from one original epoch and reject backward time.
+
+Enabling saves immediately without authentication. Disabling keeps the saved
+and visible setting ON until one fresh device-credential authorization and an
+exact native storage commit succeed. The iOS boundary evaluates a fresh
+RAM-only `.devicePasscode` access control; Android explicitly uses
+`DEVICE_CREDENTIAL` with the non-CryptoObject prompt. Neither reads the seed,
+creates a persistent credential item nor reuses this authorization for signing.
+Actual passcode-only prompting remains a physical acceptance gate. Cancel,
+precommit failure, stale callbacks and real background leave ON. A lost reply
+reads authoritative native state rather than repeating authentication.
+Android also revokes a pending preference intent on screen-off independently of
+the credential Activity's expected pause/stop, and checks interactive state
+before committing. These software fences do not establish physical enforcement.
+
+The bounded backup-excluded preference uses a canonical ON record; verified
+absence means OFF. Invalid or unreadable storage is conservatively ON with a
+presentation retry, never a custody-corruption diagnosis. OFF commits at exact
+record removal. A postcommit directory-sync failure is reported as committed
+with uncertain durability, not unchanged; conservative ON recovery after a
+power cut is allowed. No rollback, journal, migration or compatibility path.
+
+Protected read/authentication/signing actions always retain a finite 120s cap,
+bounded further by a timed parent. Recovery-word, setup, passphrase and cleanup
+timeouts are unchanged. Account QR still uses viewing context without another
+OS prompt. No seed/spending key is held during review or QR display.
+
 ## Data and ownership
 
 The online-only `seal-test-host qr-fixture` command reads the frozen synthetic request compiled into the host, wraps it with the existing canonical `ur:bytes` encoder, and writes six primary fragments using a 250-byte maximum fragment-data setting. It renders black square modules on white with a four-module quiet zone, error-correction level M and four-pixel modules. These are software test settings, not measured camera limits.
@@ -34,7 +99,7 @@ The existing process-wide Rust owner and C ABI/JNI are reused; there is no secon
 
 The scan stages are Idle, Scanning and Reviewing. The same owner also has direct-native Authorizing, Signing and Responded stages defined in [G2_MOBILE.md](G2_MOBILE.md); JSON scanning cannot advance into them. Exactly one operation exists. Existing `open` and a second `scanbegin` fail while occupied. Existing `cancel` targets any active stage by exact handle; `reset` clears the owner for lifecycle cleanup. A wrong handle never discards another session. Extra camera frames after completion cannot modify the review. Malformed transport, resource-limit failure, wrong completed message type or transaction validation failure discard the matched accumulator and invalidate its handle. Native error codes contain no payload details.
 
-The 120-second lifetime begins at `scanbegin`, includes frame accumulation and review, and never extends on a frame, duplicate, completion or repeated review. Native dispatch enforces expiry; the Flutter timer begins before awaiting native begin so bridge latency cannot extend visible lifetime. Cancel, inactive/background, timeout and disposal remove the camera and invalidate pending UI callbacks. Native platform lifecycle gates independently reject stale/background calls.
+With automatic closing ON, the 120-second lifetime begins at `scanbegin`, includes frame accumulation and review, and never extends on a frame, duplicate, completion or repeated review. Native dispatch enforces expiry. Flutter mirrors the captured native lifetime; with automatic closing OFF neither layer imposes QR wall-clock expiry. Cancel, inactive/background, timeout and disposal remove the camera and invalidate pending UI callbacks. Native platform lifecycle gates independently reject stale/background calls.
 
 ## Selected-network linked-TEX scan routing
 
@@ -76,7 +141,7 @@ Receive checking uses the same native preview type with a purpose bound by the n
 
 The owner freezes the candidate natively, releases the source frame and waits for acknowledged capture shutdown before accepting the version/id-only viewing-context verification call. Android observes `CLOSED` after an actual `OPEN` observation; iOS completes its stop callback after serial `stopRunning`. Only a bounded handle/status event crosses the camera channel. The full canonical address appears in Dart only as the deliberately verified result. Internal/change and not-owned results remain distinct from an external receive address, and ownership does not authenticate the peer.
 
-The original 120-second lifetime covers scan, viewing-only verification, derivation and private presentation. Exact Rust cancellation and worker drain precede result delivery. Revoke, a rendered hidden frame and matching native ACK retire the remaining presentation before another custody operation or Home inventory refresh. See the exact method/result contract in [G2_MOBILE.md](G2_MOBILE.md#native-receive-address-verification-primitive).
+With automatic closing ON, the original 120-second lifetime covers scan, viewing-only verification, derivation and private presentation; OFF retains the exact owner without a QR deadline. Exact Rust cancellation and worker drain precede result delivery. Revoke, a rendered hidden frame and matching native ACK retire the remaining presentation before another custody operation or Home inventory refresh. See the exact method/result contract in [G2_MOBILE.md](G2_MOBILE.md#native-receive-address-verification-primitive).
 
 `scripts/receive-address-qr.swift` generates black-on-white QR rasters with a four-module quiet zone for all six public native-vault address vectors and independently decodes each with macOS Vision. Only the excluded Android/iOS app test views package and inject this decoded manifest. The historical app verifiers before the process-viewing boundary compared it with the original fixture from the installed test artifact, required four distinct native operations for denial and the three ownership states, and captured full-address Flutter results. That protected-address receipt does not establish the current viewing-only path. This establishes software input and app composition; it does not exercise device sensors, native pixel decoding or physical screen-to-camera exchange. Production artifacts exclude these test views and fixtures.
 
@@ -93,7 +158,7 @@ The [reference protocol](G1_REFERENCE.md) remains authoritative for canonical fr
 | Total ingest attempts, including duplicates | 512 |
 | Cumulative ingested fragment bytes | 512 KiB |
 | Envelope / PCZT | 70 KiB / 64 KiB |
-| Session lifetime, scan through review | 120 seconds |
+| Session lifetime, scan through review | Untimed by default; 120 seconds when automatic closing is ON |
 | Flutter native result | 128 KiB |
 
 The camera adapters close frame admission immediately on stop. Hardware capture shutdown uses asynchronous OS APIs; a framework startup already in progress must return before capture can stop, and physical sensor-off latency remains unverified. The camera adapters use local single-flight admission/backpressure; raw images cannot create an unbounded callback queue. Oversized/non-ASCII decoded input fails before Rust parsing. These caps bound software work and allocation; they have not been calibrated against the user's Samsung phone or a physical iPhone. There is no compression, alternate transport, protocol downgrade or blind-sign escape hatch.
@@ -264,7 +329,7 @@ The exact presentation object has eight keys: `ok:true`, `kind:"account"`, `prot
 | Primary frames | 6 |
 | QR side | 117 modules |
 | Typed presentation JSON | 96 KiB |
-| Original reveal lifetime, including native preparation and publication | 120 seconds |
+| Original reveal lifetime, including native preparation and publication | Untimed by default; 120 seconds when automatic closing is ON |
 
 The display uses error-correction level M, black square modules on white and an explicit four-module quiet zone. It cycles every 500 ms and offers pause/play, next frame and hide. There is no decorative QR styling, clipboard or share action. It shows full account commitment and seed fingerprint; it does not add a hardware identity or birthday. Hiding cannot revoke a copied viewing key. Native expiry/privacy cover, hidden-frame acknowledgement and owned-buffer cleanup remain mandatory even when animation is paused.
 
@@ -288,7 +353,7 @@ The direct-native response converter renders only the exact canonical response f
 
 `python3 scripts/verify-response-qr.py` creates a fresh synthetic response through the actual host C ABI, exercises rejection/one-use/free semantics and rasterizes the returned matrices with a four-module quiet zone. The independent online host derives expected UR fragments from that exact response. macOS Vision must decode every native raster to the exact fragment, then a bounded receiver must reassemble the original canonical CBOR. The online verifier checks its signatures against the original PCZT, proofs, finalization and unchanged effects. The runner removes prior pass reports and checks input identity across execution. This is native conversion and software-raster evidence; it does not establish Flutter response rendering, platform buffer transfer, whole-app signing E2E, real OS authentication, a camera exchange or private Vizor integration.
 
-The production request route connects deliberate approval, fresh native protected retrieval, one-use signing and exact-lease conversion to a strict Flutter matrix parser. Raw response CBOR and the native lease never enter Dart. The display matches the immutable account commitment and request/review/effect hashes, expires within the original request deadline and uses the same bounded module player as account export. A user scan acknowledgement or discard clears the module buffers before exact revoke, a rendered hidden frame and native hidden ACK; only successful cleanup permits handoff guidance or another request.
+The production request route connects deliberate approval, fresh native protected retrieval, one-use signing and exact-lease conversion to a strict Flutter matrix parser. Raw response CBOR and the native lease never enter Dart. The display matches the immutable account commitment and request/review/effect hashes, retains its captured Untimed policy or expires within the original timed request deadline and uses the same bounded module player as account export. A user scan acknowledgement or discard clears the module buffers before exact revoke, a rendered hidden frame and native hidden ACK; only successful cleanup permits handoff guidance or another request.
 
 `python3 scripts/verify-flutter-response-qr.py` separately drives the actual Flutter route in widget tests at dark/light phone sizes and a narrow large-text size. It decodes each freshly captured response QR with Vision, requires exact UR/CBOR equality and independently verifies the public fixture's original PCZT. Source/HEAD identity and capture freshness are checked. This lane uses a previously verified public response fixture and substituted custody; it proves rendering and cleanup behavior, not a fresh app-native signature. The isolated Android/iOS app runners instead capture a fresh response from the actual native signer and decode their actual app screenshots against that response and the original PCZT. Both app lanes retain test-only synthetic custody and injected decoded request frames; physical camera exchange and real OS authentication remain separate.
 

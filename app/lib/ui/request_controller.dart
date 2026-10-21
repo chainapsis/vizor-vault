@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 
 import '../data/camera_service.dart';
 import '../data/native_service.dart';
+import '../data/qr_lifetime.dart';
 import '../data/custody_fault.dart';
 import '../data/privacy_events.dart';
 import '../data/review.dart';
@@ -30,9 +31,13 @@ Duration Function() _requestClock() {
 }
 
 class _RequestOperation {
-  _RequestOperation(this.id, this.deadline, this.profile);
+  _RequestOperation(this.id, this.openedAt, this.profile);
   final String id;
-  final Duration deadline;
+  final Duration openedAt;
+  QrLifetime? lifetime;
+  Duration? deadline;
+  bool expired(Duration now) =>
+      lifetime is TimedQrLifetime && deadline != null && now >= deadline!;
   final ReviewScanProfile profile;
   ReviewScanSession? session;
   Future<void>? cleanup;
@@ -172,12 +177,11 @@ class RequestController extends ChangeNotifier {
     }
     final current = _RequestOperation(
       newPrivateOperationId(),
-      _now() + lifetime,
+      _now(),
       selectedProfile,
     );
     _operation = current;
     phase = RequestPhase.authenticating;
-    _timeout = Timer(lifetime, () => unawaited(close(message: expiredMessage)));
     _notify();
     try {
       final session = await _service.start(current.id, current.profile);
@@ -195,12 +199,26 @@ class RequestController extends ChangeNotifier {
         await current.cleanup;
         return;
       }
-      if (_now() >= current.deadline) {
+      if (current.expired(_now())) {
         await close(message: expiredMessage);
         return;
       }
       if (session.id != current.id || session.profile != current.profile) {
         throw const NativeFailure('invalid_scan_session');
+      }
+      current.lifetime = session.lifetime;
+      if (session.lifetime case TimedQrLifetime(:final remaining)) {
+        final candidate = _now() + remaining;
+        final original = current.openedAt + lifetime;
+        current.deadline = candidate < original ? candidate : original;
+        if (current.expired(_now())) {
+          await close(message: expiredMessage);
+          return;
+        }
+        _timeout = Timer(
+          current.deadline! - _now(),
+          () => unawaited(close(message: expiredMessage)),
+        );
       }
       current.session = session;
       phase = RequestPhase.scanning;
@@ -240,7 +258,7 @@ class RequestController extends ChangeNotifier {
         current?.session?.handle != handle) {
       return;
     }
-    if (_now() >= current!.deadline) {
+    if (current!.expired(_now())) {
       unawaited(close(message: expiredMessage));
       return;
     }
@@ -296,7 +314,7 @@ class RequestController extends ChangeNotifier {
     final current = _operation;
     final frozen = review;
     if (!canApprove || current == null || frozen == null) return;
-    if (_now() >= current.deadline) {
+    if (current.expired(_now())) {
       await close(message: expiredMessage);
       return;
     }
@@ -323,7 +341,7 @@ class RequestController extends ChangeNotifier {
         await current.cleanup;
         return;
       }
-      if (_now() >= current.deadline) {
+      if (current.expired(_now())) {
         pending.close();
         await close(message: expiredMessage);
         return;
@@ -489,7 +507,7 @@ class RequestController extends ChangeNotifier {
     if (_active) {
       _wake();
       if (_operation case final current?) {
-        if (_now() >= current.deadline) {
+        if (current.expired(_now())) {
           unawaited(close(message: expiredMessage));
           return;
         }

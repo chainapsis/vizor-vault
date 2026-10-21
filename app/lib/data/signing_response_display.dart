@@ -5,12 +5,14 @@ import 'package:flutter/services.dart';
 import 'native_service.dart';
 import 'privacy_events.dart';
 import 'qr_frame.dart';
+import 'qr_lifetime.dart';
 import 'review.dart';
 
 class SigningResponseDisplay {
-  SigningResponseDisplay._(this.requestId, this.frames);
+  SigningResponseDisplay._(this.requestId, this.frames, this.lifetime);
   final String requestId;
   final List<QrFrame> frames;
+  final QrLifetime lifetime;
   bool _closed = false;
   bool get isClosed => _closed;
 
@@ -22,8 +24,10 @@ class SigningResponseDisplay {
     final raw = value?['display'];
     if (!isPrivateOperationId(id) ||
         value == null ||
-        value.length != 3 ||
-        !value.keys.every(const {'version', 'id', 'display'}.contains) ||
+        value.length != 4 ||
+        !value.keys.every(
+          const {'version', 'id', 'display', 'lifetime'}.contains,
+        ) ||
         value['version'] is! int ||
         value['version'] != 1 ||
         value['id'] != id ||
@@ -100,10 +104,14 @@ class SigningResponseDisplay {
       for (final value in rawFrames) {
         frames.add(QrFrame.fromNative(value));
       }
-      return SigningResponseDisplay._(switch (review) {
-        TransactionReview() => source['requestId'] as String,
-        IndependentBatchReview() => source['batchId'] as String,
-      }, List.unmodifiable(frames));
+      return SigningResponseDisplay._(
+        switch (review) {
+          TransactionReview() => source['requestId'] as String,
+          IndependentBatchReview() => source['batchId'] as String,
+        },
+        List.unmodifiable(frames),
+        QrLifetime.fromNative(value['lifetime']),
+      );
     } catch (_) {
       for (final frame in frames) {
         frame.close();

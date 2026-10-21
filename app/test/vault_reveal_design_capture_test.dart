@@ -1,3 +1,5 @@
+import 'package:seal/data/qr_lifetime.dart';
+
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -54,7 +56,10 @@ void main() {
         addTearDown(tester.view.resetViewPadding);
         final signer = SealController(CustodyObservationNative());
         final account = RecordingAccountService();
-        account.onReveal = () async => AccountDisplay.fromNative(fixture());
+        account.onReveal = () async => AccountDisplay.fromNative(
+          fixture(),
+          lifetime: const TimedQrLifetime(Duration(seconds: 120)),
+        );
         final presentation = _Presentation();
         if (scene == 'account-preparing') {
           presentation.pending = Completer<void>();

@@ -11,7 +11,8 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 TYPES = runpy.run_path(str(ROOT / "scripts/check-mobile-abi.py"))
-Token, Binding, ScanResult = (TYPES[name] for name in ("Token", "Binding", "ScanResult"))
+Token, Binding, QrLifetimeLeaseResult = (
+    TYPES[name] for name in ("Token", "Binding", "QrLifetimeLeaseResult"))
 Buffer, FinishResult, LeaseResult = (TYPES[name] for name in ("Buffer", "FinishResult", "LeaseResult"))
 ViewingInstallResult = TYPES["ViewingInstallResult"]
 
@@ -43,7 +44,7 @@ def main():
     functions = {
         "seal_mobile_call": ([pointer, ctypes.c_size_t], Buffer),
         "seal_mobile_free": ([Buffer], None),
-        "seal_address_scan_begin": ([], ScanResult),
+        "seal_address_scan_begin": ([], QrLifetimeLeaseResult),
         "seal_address_validate_candidate": ([pointer, ctypes.c_size_t], ctypes.c_uint32),
         "seal_vault_verify_address": ([Token, pointer, ctypes.c_size_t], AddressResult),
         "seal_viewing_install_begin": ([], ViewingInstallResult),
@@ -64,6 +65,7 @@ def main():
         function = getattr(library, name)
         function.argtypes, function.restype = arguments, result
     assert ctypes.sizeof(AddressResult) == 140 and AddressResult.canonical_address.offset == 12
+    assert ctypes.sizeof(QrLifetimeLeaseResult) == 44
 
     def bytes_array(data):
         return (ctypes.c_uint8 * len(data)).from_buffer_copy(data)
@@ -88,8 +90,9 @@ def main():
 
     def begin():
         result = library.seal_address_scan_begin()
-        assert result.status == 0 and any(result.handle.bytes)
-        return result.handle
+        assert result.status == 0 and any(result.lease.bytes)
+        assert result.lifetime_kind == 2 and result.remaining_ms == 0
+        return result.lease
 
     def verify(handle, address):
         source = bytes_array(address)
@@ -129,7 +132,7 @@ def main():
         draft = library.seal_vault_restore(words, len(words))
         assert draft.status == 0
         occupied = library.seal_address_scan_begin()
-        assert occupied.status == 4 and not any(occupied.handle.bytes)
+        assert occupied.status == 4 and not any(occupied.lease.bytes)
         positions = take(library.seal_vault_challenge(draft.lease))
         assert len(positions) == 3
         answers = bytes_array(b"".join(bytes(words[position * 2:position * 2 + 2]) for position in positions))

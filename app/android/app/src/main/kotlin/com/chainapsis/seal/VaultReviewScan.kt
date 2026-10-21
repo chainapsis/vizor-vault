@@ -36,9 +36,10 @@ internal class VaultReviewBinding private constructor(
             val bindingFields = if (profile == VaultReviewProfile.INDEPENDENT_TRANSACTION_BATCH_V1)
                 listOf("handle", "batchDigest", "reviewHash") else fields
             val profileKeys = if (profile == VaultReviewProfile.ORDINARY) emptyList() else listOf("profile")
-            if (source.keys != (bindingFields + listOf("ok", "review") + profileKeys).toSet() || source["ok"] != true ||
+            if (source.keys != (bindingFields + listOf("ok", "review", "lifetime") + profileKeys).toSet() || source["ok"] != true ||
                 (profile != VaultReviewProfile.ORDINARY && source["profile"] != profile.wireName) ||
-                source["review"] !is Map<*, *> || source["handle"] != handle) return null
+                source["review"] !is Map<*, *> || !AndroidQrLifetime.validatesChannelValue(source["lifetime"]) ||
+                source["handle"] != handle) return null
             return fromFields(source, handle, profile)
         }
         internal fun fromApproval(source: Map<*, *>, profile: VaultReviewProfile): VaultReviewBinding? {
@@ -88,10 +89,11 @@ internal class AndroidVaultReviewScan(
     private val cancelNative: (ByteArray) -> Int,
     private val revoke: (String) -> Unit,
 ) {
+    data class Adoption(val handle: String, val lifetime: AndroidQrLifetime)
     private enum class Phase { PREPARING, TRANSFERRING, SCANNING, COMPLETING, REVIEWING, AUTHORIZING, RENDERING, RESPONDED, RETIRING }
     private class Operation(
-        val id: String, val deadline: Long, val profile: VaultReviewProfile,
-        var completion: ((Result<String>) -> Unit)?,
+        val id: String, val lifetime: AndroidQrLifetime, val profile: VaultReviewProfile,
+        var completion: ((Result<Adoption>) -> Unit)?,
     ) {
         @Volatile var phase = Phase.PREPARING
         var handle: ByteArray? = null
@@ -111,7 +113,7 @@ internal class AndroidVaultReviewScan(
     fun start(
         id: String,
         profile: VaultReviewProfile = VaultReviewProfile.ORDINARY,
-        completion: (Result<String>) -> Unit,
+        completion: (Result<Adoption>) -> Unit,
     ) {
         scheduler.requireMain()
         val failure = when {
@@ -121,30 +123,27 @@ internal class AndroidVaultReviewScan(
             else -> null
         }
         if (failure != null) { completion(Result.failure(VaultFailure(failure))); return }
-        val current = Operation(id, scheduler.now() + 120_000, profile, completion)
-        operation = current
-        current.timer = scheduler.timeout(120_000) {
-            if (operation === current) retire(current, VaultFailureCode.EXPIRED)
-        }
-        val begin: (((Result<ByteArray?>) -> Unit) -> Unit) = when (profile) {
+        val begin: (((Result<AndroidQrLifetimeLease?>) -> Unit) -> Unit) = when (profile) {
             VaultReviewProfile.ORDINARY -> coordinator::beginReviewScan
             VaultReviewProfile.MULTIPLE_RECIPIENT_V1 -> coordinator::beginMultipleRecipientReviewScan
             VaultReviewProfile.INDEPENDENT_TRANSACTION_BATCH_V1 -> coordinator::beginIndependentBatchReviewScan
         }
         begin { result ->
             scheduler.requireMain()
-            if (operation !== current || current.phase == Phase.RETIRING) return@begin
             result.exceptionOrNull()?.let {
-                retire(current, (it as? VaultFailure)?.code ?: VaultFailureCode.NATIVE)
+                completion(Result.failure(it)); return@begin
+            }
+            val begun = result.getOrNull()
+            if (begun == null || begun.lease.size != 32 || begun.lease.all { it == 0.toByte() }) {
+                begun?.close()
+                completion(Result.failure(VaultFailure(VaultFailureCode.NATIVE)))
                 return@begin
             }
-            val borrowed = result.getOrNull()
-            if (borrowed == null || borrowed.size != 32 || borrowed.all { it == 0.toByte() }) {
-                retire(current, VaultFailureCode.NATIVE)
-                return@begin
-            }
-            current.handle = borrowed.copyOf()
-            current.hex = borrowed.joinToString("") { byte -> "%02x".format(byte) }
+            val current = Operation(id, begun.lifetime, profile, completion)
+            operation = current
+            current.handle = begun.lease
+            current.hex = begun.lease.joinToString("") { byte -> "%02x".format(byte) }
+            scheduleExpiry(current)
             activeFailure(current)?.let { retire(current, it); return@begin }
             val registered = runCatching { registerCamera(current.hex!!) }.getOrDefault(false)
             if (!registered) { retire(current, VaultFailureCode.NATIVE); return@begin }
@@ -158,7 +157,7 @@ internal class AndroidVaultReviewScan(
                 current.phase = Phase.SCANNING
                 val callback = current.completion
                 current.completion = null
-                if (runCatching { callback?.invoke(Result.success(current.hex!!)) }.isFailure) {
+                if (runCatching { callback?.invoke(Result.success(Adoption(current.hex!!, current.lifetime))) }.isFailure) {
                     retire(current, VaultFailureCode.NATIVE)
                 }
             }
@@ -168,7 +167,7 @@ internal class AndroidVaultReviewScan(
     fun allowsCamera(handle: String): Boolean {
         val current = operation ?: return false
         return current.phase == Phase.SCANNING && current.hex == handle &&
-            foreground() && scheduler.now() < current.deadline && !hasCleanupFault
+            foreground() && current.lifetime.failure(scheduler.now()) == null && !hasCleanupFault
     }
 
     fun completeReview(handle: String, binding: VaultReviewBinding, completeCamera: () -> Boolean): Boolean {
@@ -194,6 +193,11 @@ internal class AndroidVaultReviewScan(
     }
 
     fun ownsHandle(handle: String): Boolean = operation?.hex == handle
+
+    fun responseLifetime(id: String): AndroidQrLifetime? {
+        scheduler.requireMain()
+        return operation?.takeIf { it.id == id && it.phase == Phase.RESPONDED }?.lifetime
+    }
 
     fun profileForHandle(handle: String): VaultReviewProfile? =
         operation?.takeIf { it.hex == handle }?.profile
@@ -229,6 +233,8 @@ internal class AndroidVaultReviewScan(
             val binding = current.binding
             if (binding == null || !binding.matches(approval.binding)) { retire(current, VaultFailureCode.NATIVE); return }
             current.phase = Phase.AUTHORIZING
+            val actionDeadline = current.lifetime.protectedActionDeadline(scheduler.now())
+            if (actionDeadline == null) { retire(current, VaultFailureCode.EXPIRED); return }
             binding.withBytes { authoritative ->
                 val finish: (ByteArray, Long, (Result<Unit>) -> Unit) -> Unit =
                     if (current.profile == VaultReviewProfile.INDEPENDENT_TRANSACTION_BATCH_V1) {
@@ -236,7 +242,7 @@ internal class AndroidVaultReviewScan(
                     } else {
                         coordinator::finishSigning
                     }
-                finish(authoritative, current.deadline) finishCallback@{ signed ->
+                finish(authoritative, actionDeadline) finishCallback@{ signed ->
                 if (operation !== current || current.phase != Phase.AUTHORIZING) return@finishCallback
                 signed.exceptionOrNull()?.let {
                     retire(current, (it as? VaultFailure)?.code ?: VaultFailureCode.NATIVE); return@finishCallback
@@ -295,8 +301,15 @@ internal class AndroidVaultReviewScan(
     private fun activeFailure(current: Operation): VaultFailureCode? = when {
         hasCleanupFault -> VaultFailureCode.STORAGE
         !foreground() -> VaultFailureCode.CANCELLED
-        scheduler.now() >= current.deadline -> VaultFailureCode.EXPIRED
+        current.lifetime.failure(scheduler.now()) != null -> VaultFailureCode.EXPIRED
         else -> null
+    }
+
+    private fun scheduleExpiry(current: Operation) {
+        val remaining = current.lifetime.remainingMilliseconds(scheduler.now()) ?: return
+        current.timer = scheduler.timeout(remaining.toLong()) {
+            if (operation === current) retire(current, VaultFailureCode.EXPIRED)
+        }
     }
 
     private fun retire(current: Operation, reason: VaultFailureCode) {

@@ -9,6 +9,7 @@ import '../data/native_outcome.dart';
 import '../data/privacy_events.dart';
 import '../data/shared_response_frame_source.dart';
 import '../data/shared_spend_service.dart';
+import '../data/qr_lifetime.dart';
 import '../data/signer_network.dart';
 import '../data/spend_review.dart';
 import 'request_controller.dart';
@@ -25,6 +26,8 @@ final class _SharedRequestOperation {
   String id;
   final cleanupStarted = Completer<void>();
   SharedSpendScanSession? session;
+  QrLifetime? capturedLifetime;
+  bool stagedFinalCandidate = false;
   bool scanHiddenAcknowledgementStarted = false;
   Future<SharedSpendResponse>? finishRpc;
   SharedSpendResponse? finishResult;
@@ -127,6 +130,7 @@ final class SharedRequestController extends ChangeNotifier {
   bool _credentialHandoffCompleted = false;
   Timer? _credentialHandoffTimer;
   Duration? _deadline;
+  QrLifetime? _budgetLifetime;
   int _generation = 0;
   int _budgetGeneration = 0;
   bool _active = true;
@@ -136,6 +140,7 @@ final class SharedRequestController extends ChangeNotifier {
   bool _hasUnconfirmedVotingSignature = false;
   bool _responseCompletedNormally = false;
   Duration? _retainedResponseDeadline;
+  QrLifetime? _retainedResponseLifetime;
   Timer? _retainedResponseTimer;
   CustodyFault? _custodyFault;
 
@@ -158,8 +163,10 @@ final class SharedRequestController extends ChangeNotifier {
       _operation?.canonicalRound == true &&
       _operation?.retainedOwner == true &&
       _operation?.cleanup == null &&
-      _retainedResponseDeadline != null &&
-      _now() < _retainedResponseDeadline!;
+      _retainedResponseLifetime != null &&
+      (_retainedResponseLifetime is UntimedQrLifetime ||
+          (_retainedResponseDeadline != null &&
+              _now() < _retainedResponseDeadline!));
   String get unconfirmedResponseMessageForCurrent => _responseCompletedNormally
       ? responseShownMessage
       : _hasUnconfirmedVotingSignature
@@ -264,7 +271,9 @@ final class SharedRequestController extends ChangeNotifier {
     _credentialHandoffCompleted = false;
   }
 
-  /// Remaining time in the current native-granted phase.
+  bool get hasTimedBudget => _budgetLifetime is TimedQrLifetime;
+
+  /// Remaining time is used only when [hasTimedBudget] is true.
   int get remainingMs {
     final deadline = _deadline;
     if (deadline == null) return 0;
@@ -337,6 +346,14 @@ final class SharedRequestController extends ChangeNotifier {
       if (session.id != current.id) {
         throw const NativeFailure('invalid_shared_spend_session');
       }
+      if (session.stagedFinalCandidate) {
+        if (!current.canonicalRound || !current.retainedOwner) {
+          throw const NativeFailure('invalid_shared_spend_session');
+        }
+        current.capturedLifetime = null;
+      }
+      current.stagedFinalCandidate = session.stagedFinalCandidate;
+      _observeLifetime(current, session.lifetime);
       current.session = session;
       // Progress belongs to the physical scan session, not the retained
       // logical owner. A successor scan can replay the existing response or
@@ -345,7 +362,7 @@ final class SharedRequestController extends ChangeNotifier {
       uniqueFragments = 0;
       expectedFragments = 0;
       phase = RequestPhase.scanning;
-      _setPhaseBudget(session.remainingMs);
+      _setPhaseBudget(session.lifetime);
       _notify();
     } catch (failure) {
       if (current.cleanup != null) {
@@ -431,7 +448,7 @@ final class SharedRequestController extends ChangeNotifier {
     }
     uniqueFragments = event.uniqueFragments;
     expectedFragments = event.expectedFragments;
-    _tightenPhaseBudget(event.remainingMs);
+    _tightenPhaseBudget(event.lifetime);
     // Fragment counts are progress only. Native scanReady is the sole proof
     // that the physical scanner stopped and the request is complete.
     _notify();
@@ -447,9 +464,11 @@ final class SharedRequestController extends ChangeNotifier {
       return;
     }
     phase = RequestPhase.verifying;
+    if (current.stagedFinalCandidate) current.capturedLifetime = null;
+    _observeLifetime(current, event.lifetime);
     // Native reports the authoritative remaining budget for the active
     // profile. Linked flows return the remainder of their original lifetime.
-    _setPhaseBudget(event.remainingMs);
+    _setPhaseBudget(event.lifetime);
     _notify();
     try {
       await _hiddenFrame();
@@ -482,11 +501,35 @@ final class SharedRequestController extends ChangeNotifier {
       }
       if (outcome == null) return;
       switch (outcome) {
-        case SharedRoundReviewed(:final ready):
+        case SharedRoundReviewed(:final ready, :final replaced):
+          if (replaced) {
+            if (!current.stagedFinalCandidate ||
+                !current.canonicalRound ||
+                !current.retainedOwner ||
+                current.id == ready.id) {
+              throw const NativeFailure('invalid_shared_spend_event');
+            }
+            // A native-validated round zero replaces the prior operation.
+            current.capturedLifetime = null;
+          } else if (current.stagedFinalCandidate) {
+            throw const NativeFailure('invalid_shared_spend_event');
+          }
+          current.stagedFinalCandidate = false;
           current.canonicalRound = true;
           current.id = ready.id;
           _acceptReview(current, ready);
         case SharedRoundReplay(:final response):
+          if (current.stagedFinalCandidate) {
+            final retained = _retainedResponseLifetime;
+            if (retained == null ||
+                current.id != response.id ||
+                (retained is UntimedQrLifetime) !=
+                    (response.lifetime is UntimedQrLifetime)) {
+              throw const NativeFailure('invalid_shared_spend_response');
+            }
+            current.capturedLifetime = null;
+          }
+          current.stagedFinalCandidate = false;
           if (current.id != response.id) current.responseIsVoting = false;
           final retainedReview = current.id == response.id
               ? current.responseReview
@@ -504,6 +547,7 @@ final class SharedRequestController extends ChangeNotifier {
   }
 
   void _acceptReview(_SharedRequestOperation current, SharedReviewReady event) {
+    _observeLifetime(current, event.lifetime);
     if (phase != RequestPhase.verifying ||
         !current.scanHiddenAcknowledgementStarted ||
         (event is! SharedRoundReviewReady &&
@@ -520,6 +564,7 @@ final class SharedRequestController extends ChangeNotifier {
     }
     current.responseReview = null;
     _retainedResponseDeadline = null;
+    _retainedResponseLifetime = null;
     _retainedResponseTimer?.cancel();
     _review = event;
     if (event is SharedRoundReviewReady) {
@@ -528,7 +573,7 @@ final class SharedRequestController extends ChangeNotifier {
     }
     current.session = null;
     phase = RequestPhase.reviewing;
-    _setPhaseBudget(event.remainingMs, visibleCountdown: true);
+    _setPhaseBudget(event.lifetime, visibleCountdown: true);
     _notify();
   }
 
@@ -540,6 +585,7 @@ final class SharedRequestController extends ChangeNotifier {
     SharedSpendResponse pending, {
     SharedReviewReady? review,
   }) {
+    _observeLifetime(current, pending.lifetime);
     _retainedResponseTimer?.cancel();
     final presentedReview = review ?? _review;
     current.responseReview = presentedReview;
@@ -557,8 +603,9 @@ final class SharedRequestController extends ChangeNotifier {
       response: pending,
     );
     phase = RequestPhase.responded;
-    _setPhaseBudget(pending.remainingMs, visibleCountdown: true);
+    _setPhaseBudget(pending.lifetime, visibleCountdown: true);
     _retainedResponseDeadline = _deadline;
+    _retainedResponseLifetime = pending.lifetime;
     _notify();
   }
 
@@ -566,7 +613,7 @@ final class SharedRequestController extends ChangeNotifier {
     final current = _operation;
     final frozen = _review;
     if (!canApprove || current == null || frozen == null) return;
-    if (remainingMs == 0) {
+    if (hasTimedBudget && remainingMs == 0) {
       await close(message: expiredMessage);
       return;
     }
@@ -692,9 +739,14 @@ final class SharedRequestController extends ChangeNotifier {
   Future<void> redisplayResponse() async {
     if (!canRedisplayResponse) return;
     final current = _operation!;
-    final deadline = _retainedResponseDeadline!;
+    final deadline = _retainedResponseDeadline;
+    final lifetime = _retainedResponseLifetime!;
     phase = RequestPhase.verifying;
-    _setPhaseBudget((deadline - _now()).inMilliseconds);
+    _setPhaseBudget(
+      lifetime is UntimedQrLifetime
+          ? lifetime
+          : TimedQrLifetime(deadline! - _now()),
+    );
     _notify();
     try {
       final pending = await _service.redisplayResponse(current.id);
@@ -704,14 +756,20 @@ final class SharedRequestController extends ChangeNotifier {
           !_active) {
         return;
       }
-      if (_now() >= deadline) throw const NativeFailure('expired');
+      if (deadline != null && _now() >= deadline) {
+        throw const NativeFailure('expired');
+      }
+      if ((pending.lifetime is UntimedQrLifetime) !=
+          (lifetime is UntimedQrLifetime)) {
+        throw const NativeFailure('invalid_shared_spend_response');
+      }
       if (pending.id != current.id) {
         throw const NativeFailure('invalid_shared_spend_response');
       }
       _publishResponse(current, pending, review: current.responseReview);
       // Native and Dart clocks can sample the same deadline at different
       // instants. Redisplay must not extend the original presentation budget.
-      if (_deadline! > deadline) {
+      if (deadline != null && _deadline != null && _deadline! > deadline) {
         _deadline = deadline;
         _armBudget(remainingMs, visibleCountdown: true);
       }
@@ -979,18 +1037,39 @@ final class SharedRequestController extends ChangeNotifier {
               : 'The request could not be verified. Try scanning again.',
       };
 
-  void _setPhaseBudget(int milliseconds, {bool visibleCountdown = false}) {
-    _clearBudget();
-    _deadline = _now() + Duration(milliseconds: milliseconds);
-    _armBudget(milliseconds, visibleCountdown: visibleCountdown);
+  void _observeLifetime(
+    _SharedRequestOperation operation,
+    QrLifetime lifetime,
+  ) {
+    final captured = operation.capturedLifetime;
+    if (captured != null &&
+        (captured is UntimedQrLifetime) != (lifetime is UntimedQrLifetime)) {
+      throw const NativeFailure('invalid_shared_spend_event');
+    }
+    operation.capturedLifetime ??= lifetime;
   }
 
-  void _tightenPhaseBudget(int milliseconds) {
-    final candidate = _now() + Duration(milliseconds: milliseconds);
-    final deadline = _deadline;
-    if (deadline == null || candidate < deadline) {
-      _deadline = candidate;
-      _armBudget(remainingMs);
+  void _setPhaseBudget(QrLifetime lifetime, {bool visibleCountdown = false}) {
+    _clearBudget();
+    _budgetLifetime = lifetime;
+    if (lifetime case TimedQrLifetime(:final remaining)) {
+      _deadline = _now() + remaining;
+      _armBudget(remaining.inMilliseconds, visibleCountdown: visibleCountdown);
+    }
+  }
+
+  void _tightenPhaseBudget(QrLifetime lifetime) {
+    if ((_budgetLifetime is UntimedQrLifetime) !=
+        (lifetime is UntimedQrLifetime)) {
+      throw const NativeFailure('invalid_shared_spend_event');
+    }
+    if (lifetime case TimedQrLifetime(:final remaining)) {
+      final candidate = _now() + remaining;
+      final deadline = _deadline;
+      if (deadline == null || candidate < deadline) {
+        _deadline = candidate;
+        _armBudget(remainingMs);
+      }
     }
   }
 
@@ -1035,6 +1114,7 @@ final class SharedRequestController extends ChangeNotifier {
     _countdownTimer?.cancel();
     _countdownTimer = null;
     _deadline = null;
+    _budgetLifetime = null;
   }
 
   void invalidateRetiredFailures() {

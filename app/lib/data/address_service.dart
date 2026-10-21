@@ -3,19 +3,23 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 
 import 'native_service.dart';
+import 'qr_lifetime.dart';
 import 'custody_fault.dart';
 import 'privacy_events.dart';
 import 'signer_network.dart';
 
 class AddressScanSession {
-  const AddressScanSession._(this.id, this.handle);
+  const AddressScanSession._(this.id, this.handle, this.lifetime);
   final String id;
   final String handle;
+  final QrLifetime lifetime;
   factory AddressScanSession.fromReply(Map<String, dynamic>? value, String id) {
     if (!isPrivateOperationId(id) ||
         value == null ||
-        value.length != 3 ||
-        !value.keys.every(const {'version', 'id', 'handle'}.contains) ||
+        value.length != 4 ||
+        !value.keys.every(
+          const {'version', 'id', 'handle', 'lifetime'}.contains,
+        ) ||
         value['version'] is! int ||
         value['version'] != 1 ||
         value['id'] != id ||
@@ -23,7 +27,11 @@ class AddressScanSession {
         value['handle'] == '0' * 64) {
       throw const NativeFailure('invalid_address_session');
     }
-    return AddressScanSession._(id, value['handle'] as String);
+    return AddressScanSession._(
+      id,
+      value['handle'] as String,
+      QrLifetime.fromNative(value['lifetime']),
+    );
   }
 }
 

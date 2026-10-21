@@ -1,9 +1,14 @@
 package com.chainapsis.seal
 
 import android.Manifest
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.ViewGroup
@@ -26,9 +31,33 @@ internal fun verifiedCustodyCleanup(outcome: Result<*>, cleanupFault: Boolean): 
         ?.let { it != VaultFailureCode.STORAGE } == true
 }
 
+internal fun publishQrWithLifetime(
+    lifetime: AndroidQrLifetime,
+    now: () -> Long,
+    retire: (((Result<Unit>) -> Unit) -> Unit),
+    publish: (Map<String, Any>) -> Unit,
+    failed: (VaultFailureCode) -> Unit,
+) {
+    val value = lifetime.channelValue(now())
+    if (value != null) publish(value)
+    else {
+        var callbackEntered = false
+        try {
+            retire { cleanup ->
+                callbackEntered = true
+                failed(if (cleanup.isSuccess) VaultFailureCode.EXPIRED else VaultFailureCode.STORAGE)
+            }
+        } catch (_: Exception) {
+            if (!callbackEntered) failed(VaultFailureCode.STORAGE)
+        }
+    }
+}
+
 internal fun publishAccountDisplayAfterRetirement(
     nativeDisplay: ByteArray,
     id: String,
+    lifetime: AndroidQrLifetime,
+    now: () -> Long = SystemClock::elapsedRealtime,
     discardResponse: (((Result<Unit>) -> Unit) -> Unit),
     deliveryFailure: () -> VaultFailureCode?,
     result: MethodChannel.Result,
@@ -45,12 +74,13 @@ internal fun publishAccountDisplayAfterRetirement(
             callbackEntered = true
             try {
                 val failure = if (cleanup.isFailure) VaultFailureCode.STORAGE else deliveryFailure()
-                if (failure != null) {
-                    failed(failure)
+                val lifetimeValue = lifetime.channelValue(now())
+                if (failure != null || lifetimeValue == null) {
+                    failed(failure ?: VaultFailureCode.EXPIRED)
                 } else {
                     beforePublish()
                     if (runCatching {
-                            result.success(mapOf("version" to 1, "id" to id, "display" to display))
+                            result.success(mapOf("version" to 1, "id" to id, "display" to display, "lifetime" to lifetimeValue))
                         }.isFailure) {
                         channelFailure()
                     }
@@ -95,6 +125,88 @@ open class MainActivity : FlutterActivity() {
     private val presentationStore get() = AndroidVaultPresentationStore(VaultNamespace.directory(
         applicationContext.noBackupFilesDir.toPath(), "vault-presentation-v1"))
     private var presentationIdentity: VaultPresentationIdentity? = null
+    private var qrPreferenceEpoch = 1L
+    private var qrPreferenceRequestId: String? = null
+    private var qrPreferenceTicket: CredentialHandoffTicket? = null
+    private var qrPreferencePolicyReady = false
+    private var screenOffReceiverRegistered = false
+    private val screenOffReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == Intent.ACTION_SCREEN_OFF) cancelQrPreferenceForScreenOff()
+        }
+    }
+    private fun screenIsInteractive(): Boolean =
+        (getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isInteractive == true
+    private fun cancelQrPreferenceForScreenOff() {
+        if (qrPreferenceRequestId == null) return
+        qrPreferenceEpoch += 1
+        qrAutoClose.cancelAll()
+        credentialHandoff.screenLocked()
+    }
+    private val qrAutoClose by lazy {
+        QrAutoClosePreferenceTransactionCoordinator(
+            store = presentationStore,
+            authenticator = AndroidQrAutoCloseCredentialAuthenticator(this),
+            main = AndroidQrAutoCloseMainExecutor(),
+            isIntentCurrent = { intent ->
+                qrPreferenceRequestId == intent.id && qrPreferenceEpoch == intent.foregroundEpoch && screenIsInteractive() &&
+                    (isForeground || qrPreferenceTicket?.id == intent.id)
+            },
+            publish = { publication ->
+                rustAdmission.transition {
+                    val bytes = NativeBridge.qrLifetimePolicySet(if (publication.enabled) 1 else 2)
+                    val packet = java.nio.ByteBuffer.wrap(bytes)
+                    qrPreferencePolicyReady = bytes.size == 16 && packet.int == 0 &&
+                        packet.int == if (publication.enabled) 1 else 2
+                }
+            },
+            beginCredentialHandoff = { intent, completion ->
+                val session = object : QrAutoCloseCredentialHandoffSession {
+                    var ticket: CredentialHandoffTicket? = null
+                    var closed = false
+                    var completing = false
+                    override fun complete(delivery: () -> Unit) {
+                        if (closed || completing) return
+                        completing = true
+                        val exact = ticket ?: return
+                        credentialHandoff.complete(exact) {
+                            if (!closed) {
+                                closed = true
+                                if (qrPreferenceTicket == exact) qrPreferenceTicket = null
+                                delivery()
+                            }
+                        }
+                    }
+                    override fun revoke() {
+                        if (closed) return
+                        closed = true
+                        ticket?.let { exact ->
+                            if (qrPreferenceTicket == exact) qrPreferenceTicket = null
+                            credentialHandoff.revoke(exact)
+                        }
+                    }
+                }
+                credentialHandoff.begin("qrPreference", intent.id, 120_000) { outcome ->
+                    val exact = outcome.getOrNull()
+                    if (exact != null && !session.closed &&
+                        qrPreferenceRequestId == intent.id && qrPreferenceEpoch == intent.foregroundEpoch) {
+                        session.ticket = exact
+                        qrPreferenceTicket = exact
+                        completion(true)
+                    } else {
+                        exact?.let(credentialHandoff::revoke)
+                        completion(false)
+                    }
+                }
+                // Capture this candidate before its asynchronous ACK, so a lost
+                // reply can still revoke exactly this handoff on timeout.
+                if (session.ticket == null) {
+                    session.ticket = credentialHandoff.pendingTicket("qrPreference", intent.id)
+                }
+                session
+            },
+        )
+    }
     private val qrPresentation by lazy { QrPresentationController(AndroidWindowQrPresentationEffects(window)) }
     private val cameraAdmissions = CameraAdmissionRegistry()
     private val rustAdmission = AndroidRustAdmission()
@@ -103,6 +215,9 @@ open class MainActivity : FlutterActivity() {
             channel = { accountChannel },
             foreground = { isForeground },
             onRevoked = {
+                qrPreferenceEpoch += 1
+                qrAutoClose.cancelAll()
+                qrPreferenceTicket = null
                 nativeVault.cancel()
                 passphraseOverlay?.close()
                 sharedSpends.interrupt()
@@ -306,7 +421,7 @@ open class MainActivity : FlutterActivity() {
 
     private fun startOwnedScan(kind: ScopeKind, id: String, result: MethodChannel.Result,
         responseProfile: String? = null,
-        occupied: () -> Boolean, begin: ((Result<String>) -> Unit) -> Unit) {
+        occupied: () -> Boolean, begin: ((Result<Pair<String, AndroidQrLifetime>>) -> Unit) -> Unit) {
         val scope = try { reserveScope(kind, id) }
             catch (error: Exception) {
                 result.error("vault_${AndroidVaultStore.failureCode(error).name.lowercase(java.util.Locale.ROOT)}", "Scan is unavailable now.", null)
@@ -315,10 +430,15 @@ open class MainActivity : FlutterActivity() {
         scope.committed = true
         try { begin { outcome ->
             fun deliver() = outcome.fold(
-                { handle -> result.success(buildMap {
-                    put("version", 1); put("id", id); put("handle", handle)
-                    responseProfile?.let { put("profile", it) }
-                }) },
+                { accepted ->
+                    val lifetime = accepted.second.channelValue(SystemClock.elapsedRealtime())
+                    if (lifetime == null) result.error("vault_expired", "Scan expired. Start a new scan.", null)
+                    else result.success(buildMap {
+                        put("version", 1); put("id", id); put("handle", accepted.first)
+                        put("lifetime", lifetime)
+                        responseProfile?.let { put("profile", it) }
+                    })
+                },
                 { error -> result.error("vault_${((error as? VaultFailure)?.code ?: VaultFailureCode.NATIVE).name.lowercase(java.util.Locale.ROOT)}", "Scan did not complete.", null) },
             )
             if (!occupied()) finishScope(scope, !custodyFault, ::deliver)
@@ -329,8 +449,8 @@ open class MainActivity : FlutterActivity() {
                     if (cleanup.isSuccess) clearScanPrivacy(kind, id)
                     finishScope(scope, cleanup.isSuccess && !custodyFault)
                 }
-                val unpublished = outcome.isFailure || outcome.getOrNull()?.let { handle ->
-                    if (kind == ScopeKind.REVIEW) reviewScans.allowsCamera(handle) else addressScans.allowsCamera(handle)
+                val unpublished = outcome.isFailure || outcome.getOrNull()?.let { accepted ->
+                    if (kind == ScopeKind.REVIEW) reviewScans.allowsCamera(accepted.first) else addressScans.allowsCamera(accepted.first)
                 } == true
                 if (!unpublished) {
                     if (kind == ScopeKind.REVIEW) reviewScans.cancel(id) else addressScans.cancel(id)
@@ -369,9 +489,9 @@ open class MainActivity : FlutterActivity() {
         result,
         profile.takeIf { it != VaultReviewProfile.ORDINARY }?.wireName,
         { reviewScans.hasOwner },
-    ) { reviewScans.start(id, profile, it) }
+    ) { completion -> reviewScans.start(id, profile) { completion(it.map { value -> value.handle to value.lifetime }) } }
     internal fun startAddressScan(id: String, result: MethodChannel.Result) =
-        startOwnedScan(ScopeKind.ADDRESS, id, result, null, { addressScans.hasOwner }) { addressScans.start(id, it) }
+        startOwnedScan(ScopeKind.ADDRESS, id, result, null, { addressScans.hasOwner }) { completion -> addressScans.start(id) { completion(it.map { value -> value.handle to value.lifetime }) } }
 
     internal fun startSharedSpend(id: String, result: MethodChannel.Result) {
         val retained = nativeScope?.takeIf { it.kind == ScopeKind.SHARED_SPEND && it.id == id && sharedSpends.ownsRound(id) }
@@ -384,10 +504,20 @@ open class MainActivity : FlutterActivity() {
         val started = runCatching { rustAdmission.transition { sharedSpends.startRound(id) } }
             .getOrElse { Result.failure(VaultFailure(VaultFailureCode.NATIVE)) }
         started.fold(
-            { started -> result.success(mapOf(
-                "version" to 1, "id" to id, "handle" to started.first,
-                "phase" to "scanning", "remainingMs" to started.second,
-            )) },
+            { started -> publishQrWithLifetime(
+                started.lifetime, SystemClock::elapsedRealtime,
+                retire = { completion -> sharedSpends.cancelRoundScan(id, started.handle) { completion(it.map { Unit }) } },
+                publish = { lifetime -> result.success(mapOf(
+                    "version" to 1, "id" to id, "handle" to started.handle,
+                    "phase" to "scanning", "lifetime" to lifetime,
+                    "stagedFinalCandidate" to started.stagedFinalCandidate,
+                )) },
+                failed = { code ->
+                    val deliver = { result.success(sharedSpendError(id, code.name.lowercase(java.util.Locale.ROOT))) }
+                    if (sharedSpends.hasOwner) deliver()
+                    else finishScope(scope, !sharedSpends.hasCleanupFault && code != VaultFailureCode.STORAGE, deliver)
+                },
+            ) },
             { failure ->
                 val deliver = {
                     val code = (failure as? VaultFailure)?.code ?: VaultFailureCode.NATIVE
@@ -670,6 +800,9 @@ open class MainActivity : FlutterActivity() {
         window.decorView.importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         window.decorView.importantForContentCapture = android.view.View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
         super.onCreate(savedInstanceState)
+        ContextCompat.registerReceiver(this, screenOffReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF),
+            ContextCompat.RECEIVER_NOT_EXPORTED)
+        screenOffReceiverRegistered = true
         AndroidVaultStore.reconcileCreationForApp(applicationContext)
     }
 
@@ -694,9 +827,22 @@ open class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        qrAutoClose.read()
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL_NAME)
             .also { accountChannel = it }
             .setMethodCallHandler { call, result ->
+                if (!qrPreferencePolicyReady && call.method in setOf(
+                        "startSigningScan", "startVaultReviewScan", "startVaultMultipleRecipientReviewScan",
+                        "startVaultIndependentTransactionBatchReviewScan", "startVaultAddressScan", "revealAccount", "nativeCall")) {
+                    result.error("qr_preference_unavailable", "Check the QR setting before trying again.", null)
+                    return@setMethodCallHandler
+                }
+                if (qrPreferenceRequestId != null && call.method !in setOf(
+                        "qrAutoCloseRead", "qrAutoCloseSet", "qrAutoCloseCancel", "appVersion")) {
+                    result.error("vault_busy", "Finish changing the QR setting first.", null)
+                    return@setMethodCallHandler
+                }
+                if (handleQrPreferenceCall(call, result)) return@setMethodCallHandler
                 if (call.method == "appVersion") {
                     if (call.arguments != null) result.error("invalid_argument", "App version takes no arguments.", null)
                     else {
@@ -818,12 +964,23 @@ open class MainActivity : FlutterActivity() {
                         if (id == null || binding == null) result.error("invalid_argument", "Invalid signing approval.", null)
                         else sharedSpends.finish(id, binding) { completed -> completed.fold(
                             { response ->
-                                sharedDisplayId = response.displayId
-                                result.success(mapOf(
-                                    "version" to 1, "id" to id, "phase" to "response",
-                                    "displayId" to response.displayId, "frameCount" to response.frameCount,
-                                    "remainingMs" to response.remainingMs,
-                                ))
+                                publishQrWithLifetime(
+                                    response.lifetime, SystemClock::elapsedRealtime,
+                                    retire = { completion -> sharedSpends.acknowledgeHidden(id, response.displayId) { completion(it.map { Unit }) } },
+                                    publish = { lifetime ->
+                                        sharedDisplayId = response.displayId
+                                        result.success(mapOf(
+                                            "version" to 1, "id" to id, "phase" to "response",
+                                            "displayId" to response.displayId, "frameCount" to response.frameCount,
+                                            "lifetime" to lifetime,
+                                        ))
+                                    },
+                                    failed = { code ->
+                                        val deliver = { result.success(sharedSpendError(id, code.name.lowercase(java.util.Locale.ROOT))) }
+                                        if (sharedSpends.hasOwner) deliver()
+                                        else finishScope(ScopeKind.SHARED_SPEND, id, !sharedSpends.hasCleanupFault && code != VaultFailureCode.STORAGE, deliver)
+                                    },
+                                )
                             },
                             { failure ->
                                 val code = (failure as? VaultFailure)?.code ?: VaultFailureCode.NATIVE
@@ -928,8 +1085,14 @@ open class MainActivity : FlutterActivity() {
                         if (approval == null) result.error("invalid_argument", "Invalid review approval.", null)
                         else reviewScans.approve(approval) { completion ->
                             completion.fold({ display ->
-                                responseDisplayId = approval.id
-                                result.success(mapOf("version" to 1, "id" to approval.id, "display" to display))
+                                val lifetime = reviewScans.responseLifetime(approval.id)?.channelValue(SystemClock.elapsedRealtime())
+                                if (lifetime == null) {
+                                    reviewScans.cancel(approval.id)
+                                    result.error("vault_expired", "Signed response is unavailable. Scan a new request.", null)
+                                } else {
+                                    responseDisplayId = approval.id
+                                    result.success(mapOf("version" to 1, "id" to approval.id, "display" to display, "lifetime" to lifetime))
+                                }
                             }, { failure ->
                                 val code = (failure as? VaultFailure)?.code ?: VaultFailureCode.NATIVE
                                 result.error("vault_${code.name.lowercase(java.util.Locale.ROOT)}", "Signing did not complete. Scan a new request.", null)
@@ -944,8 +1107,14 @@ open class MainActivity : FlutterActivity() {
                         if (approval == null) result.error("invalid_argument", "Invalid batch review approval.", null)
                         else reviewScans.approve(approval) { completion ->
                             completion.fold({ display ->
-                                responseDisplayId = approval.id
-                                result.success(mapOf("version" to 1, "id" to approval.id, "display" to display))
+                                val lifetime = reviewScans.responseLifetime(approval.id)?.channelValue(SystemClock.elapsedRealtime())
+                                if (lifetime == null) {
+                                    reviewScans.cancel(approval.id)
+                                    result.error("vault_expired", "Signed response is unavailable. Scan a new request.", null)
+                                } else {
+                                    responseDisplayId = approval.id
+                                    result.success(mapOf("version" to 1, "id" to approval.id, "display" to display, "lifetime" to lifetime))
+                                }
                             }, { failure ->
                                 val code = (failure as? VaultFailure)?.code ?: VaultFailureCode.NATIVE
                                 result.error("vault_${code.name.lowercase(java.util.Locale.ROOT)}", "Signing did not complete. Scan a new request.", null)
@@ -1321,7 +1490,6 @@ open class MainActivity : FlutterActivity() {
             }
         scope.committed = true
         accountRevealId = id
-        val deadline = android.os.SystemClock.elapsedRealtime() + 120_000
         fun failed(code: VaultFailureCode) {
             if (accountRevealId == id) accountRevealId = null
             finishScope(scope, code != VaultFailureCode.STORAGE && !nativeVault.hasCleanupFault) {
@@ -1340,13 +1508,16 @@ open class MainActivity : FlutterActivity() {
             failed(VaultFailureCode.CANCELLED)
             return
         }
-        nativeVault.exportPairingContext(id, deadline) { completion ->
+        nativeVault.exportPairingContext(id) { completion ->
             val failure = completion.exceptionOrNull()
             if (failure != null) { failed((failure as? VaultFailure)?.code ?: VaultFailureCode.NATIVE); return@exportPairingContext }
             if (accountRevealId != id) { failed(VaultFailureCode.CANCELLED); return@exportPairingContext }
+            val accepted = completion.getOrThrow()
+            val lifetime = accepted.second
             val display = runCatching {
-                if (!isForeground || android.os.SystemClock.elapsedRealtime() >= deadline) throw VaultFailure(VaultFailureCode.EXPIRED)
-                completion.getOrNull() ?: throw VaultFailure(VaultFailureCode.NATIVE)
+                if (!isForeground) throw VaultFailure(VaultFailureCode.CANCELLED)
+                lifetime.failure(SystemClock.elapsedRealtime())?.let { throw VaultFailure(it) }
+                accepted.first ?: throw VaultFailure(VaultFailureCode.NATIVE)
             }
             if (display.isFailure) {
                 nativeVault.cancel { cleanup -> failed(if (cleanup.isFailure) VaultFailureCode.STORAGE else (display.exceptionOrNull() as? VaultFailure)?.code ?: VaultFailureCode.NATIVE) }
@@ -1355,11 +1526,12 @@ open class MainActivity : FlutterActivity() {
             publishAccountDisplayAfterRetirement(
                 nativeDisplay = display.getOrThrow(),
                 id = id,
+                lifetime = lifetime,
                 discardResponse = nativeVault::discardResponse,
                 deliveryFailure = {
                     when {
                         accountRevealId != id || !isForeground -> VaultFailureCode.CANCELLED
-                        android.os.SystemClock.elapsedRealtime() >= deadline -> VaultFailureCode.EXPIRED
+                        lifetime.failure(SystemClock.elapsedRealtime()) != null -> VaultFailureCode.EXPIRED
                         else -> null
                     }
                 },
@@ -1367,7 +1539,7 @@ open class MainActivity : FlutterActivity() {
                 beforePublish = {
                     accountRevealId = null
                     accountDisplayId = id
-                    expireAccountDisplay(id, deadline)
+                    if (lifetime is AndroidQrLifetime.Timed) expireAccountDisplay(id, lifetime.deadline)
                 },
                 channelFailure = {
                     scope.owner.block()
@@ -1414,6 +1586,7 @@ open class MainActivity : FlutterActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (!screenIsInteractive()) cancelQrPreferenceForScreenOff()
         isForeground = true
         nativeVault.resume()
         credentialHandoff.resumed()
@@ -1423,6 +1596,7 @@ open class MainActivity : FlutterActivity() {
 
     override fun onPause() {
         isForeground = false
+        if (!screenIsInteractive()) cancelQrPreferenceForScreenOff()
         val credentialTransition = credentialHandoff.paused()
         qrPresentation.revokeAll()
         retirementFlow?.cancel {}
@@ -1445,6 +1619,7 @@ open class MainActivity : FlutterActivity() {
 
     override fun onStop() {
         isForeground = false
+        if (!screenIsInteractive()) cancelQrPreferenceForScreenOff()
         val credentialTransition = credentialHandoff.stopped()
         qrPresentation.revokeAll()
         retirementFlow?.cancel {}
@@ -1464,11 +1639,19 @@ open class MainActivity : FlutterActivity() {
     }
 
     override fun onUserLeaveHint() {
+        qrPreferenceEpoch += 1
+        qrAutoClose.cancelAll()
         credentialHandoff.userLeft()
         super.onUserLeaveHint()
     }
 
     override fun onDestroy() {
+        if (screenOffReceiverRegistered) {
+            unregisterReceiver(screenOffReceiver)
+            screenOffReceiverRegistered = false
+        }
+        qrPreferenceEpoch += 1
+        qrAutoClose.cancelAll()
         credentialHandoff.userLeft()
         qrPresentation.revokeAll()
         retirementFlow?.cancel {}
@@ -1489,6 +1672,52 @@ open class MainActivity : FlutterActivity() {
         }
         probeExecutor.shutdownNow()
         super.onDestroy()
+    }
+
+    private fun qrPreferenceResponse(value: QrAutoClosePolicyPublication): Map<String, Any> = mapOf(
+        "version" to 1, "enabled" to value.enabled, "revision" to value.revision,
+        "retryRequired" to value.retryRequired,
+    )
+
+    private fun handleQrPreferenceCall(call: MethodCall, result: MethodChannel.Result): Boolean {
+        when (call.method) {
+            "qrAutoCloseRead" -> {
+                if (PresentationRequest.read(call.arguments)) result.success(qrPreferenceResponse(qrAutoClose.read()))
+                else result.error("invalid_argument", "Invalid QR setting read.", null)
+            }
+            "qrAutoCloseSet" -> {
+                val fields = call.arguments as? Map<*, *>
+                val id = fields?.get("id") as? String
+                val enabled = fields?.get("enabled") as? Boolean
+                val revision = fields?.get("expectedRevision").let { value ->
+                    when (value) { is Int -> value.toLong(); is Long -> value; else -> null }
+                }
+                if (fields?.keys != setOf("version", "id", "enabled", "expectedRevision") ||
+                    fields["version"] != 1 || id == null || !id.matches(Regex("^[0-9a-f]{64}$")) ||
+                    enabled == null || revision == null || revision < 0 || !isForeground ||
+                    (qrPreferenceRequestId != null && qrPreferenceRequestId != id) ||
+                    cameraAdmissions.hasOwner || nativeVault.isBusy || recoveryOverlay != null ||
+                    phraseOverlay != null || passphraseOverlay != null || accountDisplayId != null ||
+                    sharedDisplayId != null || responseDisplayId != null) {
+                    result.error("qr_preference_unavailable", "The QR setting is unavailable now.", null)
+                } else {
+                    qrPreferenceRequestId = id
+                    qrAutoClose.set(id, enabled, revision, qrPreferenceEpoch) { outcome ->
+                        if (qrPreferenceRequestId == id) qrPreferenceRequestId = null
+                        result.success(qrPreferenceResponse(outcome.publication) + mapOf(
+                            "id" to id, "outcome" to outcome.outcome.name.lowercase(java.util.Locale.ROOT),
+                        ))
+                    }
+                }
+            }
+            "qrAutoCloseCancel" -> {
+                val id = VaultReviewScanRequest.parse(call.arguments)
+                if (id == null) result.error("invalid_argument", "Invalid QR setting cancellation.", null)
+                else result.success(mapOf("version" to 1, "status" to qrAutoClose.cancel(id).name.lowercase(java.util.Locale.ROOT)))
+            }
+            else -> return false
+        }
+        return true
     }
 
     override fun onRequestPermissionsResult(

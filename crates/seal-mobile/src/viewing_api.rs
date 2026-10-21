@@ -1838,7 +1838,7 @@ mod tests {
             SealNativeStatus::Ok
         );
         assert_eq!(
-            crate::seal_native_cancel_handle(address.handle),
+            crate::seal_native_cancel_handle(address.lease),
             SealNativeStatus::Ok
         );
 
@@ -1849,7 +1849,7 @@ mod tests {
         let close = seal_passphrase_context_close_begin();
         assert_eq!(close.status, SealNativeStatus::Ok);
         assert_eq!(
-            crate::seal_native_cancel_handle(address.handle),
+            crate::seal_native_cancel_handle(address.lease),
             SealNativeStatus::InvalidHandle
         );
         assert_eq!(
@@ -1886,7 +1886,7 @@ mod tests {
             SealNativeStatus::Pending
         );
         assert_eq!(
-            crate::seal_native_cancel_handle(address.handle),
+            crate::seal_native_cancel_handle(address.lease),
             SealNativeStatus::Ok
         );
         assert_eq!(
@@ -2009,7 +2009,7 @@ mod tests {
         assert_eq!(closing.status, SealNativeStatus::Ok);
         assert_eq!(closing.close.bytes, context.bytes);
         assert_eq!(
-            crate::seal_native_cancel_handle(address.handle),
+            crate::seal_native_cancel_handle(address.lease),
             SealNativeStatus::InvalidHandle
         );
         let selected = snapshot().unwrap();

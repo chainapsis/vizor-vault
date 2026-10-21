@@ -9,6 +9,8 @@ internal object NativeBridge {
 
     external fun call(payload: ByteArray): ByteArray
     external fun signerNetwork(): Int
+    external fun qrLifetimePolicy(): ByteArray
+    external fun qrLifetimePolicySet(kind: Int): ByteArray
     external fun networkState(): ByteArray
     external fun networkWalletRemoved(): Int
     external fun networkBindCurrent(generation: ByteArray): Int

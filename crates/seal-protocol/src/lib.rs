@@ -55,6 +55,18 @@ pub const MAX_UNIQUE_FRAGMENTS: usize = 256;
 pub const MAX_INGEST_ATTEMPTS: usize = 512;
 pub const MAX_CUMULATIVE_UR_BYTES: usize = 512 * 1024;
 pub const SESSION_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Whether one UR reassembly session has the canonical transport timeout.
+///
+/// Callers must pass elapsed time from one monotonic epoch to every receive
+/// call in either mode. [`Self::Untimed`] disables only the session timeout;
+/// the clock-regression and resource-limit checks remain active.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ReassemblyLifetime {
+    #[default]
+    Timed,
+    Untimed,
+}
 /// Provisional software allocation bound for one response.
 ///
 /// This is intentionally distinct from per-pool action limits and from QR byte
@@ -1750,7 +1762,9 @@ pub struct UrReassembler {
 
 struct BoundedUrReassembler {
     decoder: ur::Decoder,
+    lifetime: ReassemblyLifetime,
     started_at: Option<Duration>,
+    last_observed_at: Option<Duration>,
     metadata: Option<SessionMetadata>,
     attempts: usize,
     cumulative_bytes: usize,
@@ -1777,9 +1791,19 @@ impl Default for UrReassembler {
 }
 
 impl UrReassembler {
+    /// Creates a reassembler with the canonical 120-second timeout.
     pub fn new() -> Self {
         Self {
-            inner: BoundedUrReassembler::new(),
+            inner: BoundedUrReassembler::new(ReassemblyLifetime::Timed),
+        }
+    }
+
+    /// Creates a reassembler whose session does not expire with elapsed time.
+    ///
+    /// Clock-regression and resource-limit checks remain active.
+    pub fn new_untimed() -> Self {
+        Self {
+            inner: BoundedUrReassembler::new(ReassemblyLifetime::Untimed),
         }
     }
 
@@ -1816,10 +1840,12 @@ impl UrReassembler {
 }
 
 impl BoundedUrReassembler {
-    fn new() -> Self {
+    fn new(lifetime: ReassemblyLifetime) -> Self {
         Self {
             decoder: ur::Decoder::default(),
+            lifetime,
             started_at: None,
+            last_observed_at: None,
             metadata: None,
             attempts: 0,
             cumulative_bytes: 0,
@@ -1829,7 +1855,7 @@ impl BoundedUrReassembler {
     }
 
     fn reset(&mut self) {
-        *self = Self::new();
+        *self = Self::new(self.lifetime);
     }
 
     fn receive<T>(
@@ -1851,15 +1877,20 @@ impl BoundedUrReassembler {
         now: Duration,
         decode: impl FnOnce(&[u8]) -> Result<T, Error>,
     ) -> Result<BoundedReceiveStatus<T>, Error> {
+        if self.last_observed_at.is_some_and(|last| now < last) {
+            return Err(Error::ClockWentBackwards);
+        }
         match self.started_at {
-            Some(start) if now < start => return Err(Error::ClockWentBackwards),
-            Some(start) if now - start >= SESSION_TIMEOUT => {
+            Some(start)
+                if self.lifetime == ReassemblyLifetime::Timed && now - start >= SESSION_TIMEOUT =>
+            {
                 self.reset();
                 return Err(Error::SessionTimedOut);
             }
             None => self.started_at = Some(now),
             _ => {}
         }
+        self.last_observed_at = Some(now);
         if fragment.len() > MAX_UR_FRAGMENT_BYTES {
             return Err(Error::UrFragmentTooLarge(fragment.len()));
         }

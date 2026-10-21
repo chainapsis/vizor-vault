@@ -799,6 +799,66 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late final Future<AppVersionMetadata?> _version = AppVersionService().read();
   AppController get controller => widget.controller;
 
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(controller.qrAutoClose.load());
+    });
+  }
+
+  Widget _qrAutoCloseSetting(BuildContext context) {
+    const title = 'Close QR screens automatically';
+    const description = 'Applies to new QR exchanges.';
+    final value = controller.qrAutoClose.enabled;
+    final onChanged =
+        !controller.busy &&
+            !controller.qrAutoClose.busy &&
+            controller.qrAutoClose.available
+        ? (bool enabled) => unawaited(controller.setQrAutoClose(enabled))
+        : null;
+    if (MediaQuery.textScalerOf(context).scale(16) <= 24) {
+      return SwitchListTile.adaptive(
+        key: const ValueKey('qr-auto-close-switch'),
+        contentPadding: EdgeInsets.zero,
+        title: Text(title, style: Theme.of(context).textTheme.bodyMedium),
+        subtitle: Text(
+          description,
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        value: value,
+        onChanged: onChanged,
+      );
+    }
+    // At large text the label owns the full row width. Reserving a trailing
+    // switch beside it would split the word "automatically" mid-word.
+    return Semantics(
+      key: const ValueKey('qr-auto-close-switch'),
+      container: true,
+      label: '$title. $description',
+      toggled: value,
+      enabled: onChanged != null,
+      onTap: onChanged == null ? null : () => onChanged(!value),
+      child: ExcludeSemantics(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(title),
+              const SizedBox(height: 8),
+              const Text(description),
+              Align(
+                alignment: Alignment.centerRight,
+                child: Switch.adaptive(value: value, onChanged: onChanged),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Future<void> _editName() async {
     if (!controller.accountNameAvailable) {
       await controller.refreshAccountName();
@@ -935,6 +995,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
               },
               onTap: () => _showProtection(context),
             ),
+            _qrAutoCloseSetting(context),
+            if (controller.qrAutoClose.message case final message?)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text(message),
+              ),
+            if (controller.qrAutoClose.retryRequired)
+              HazeSettingsRow(
+                label: 'Check setting again',
+                onTap: controller.busy
+                    ? null
+                    : () => unawaited(controller.qrAutoClose.load()),
+              ),
           ]),
           if (controller.hasLockedVault) ...[
             _group(context, 'Recovery backup', [

@@ -1,3 +1,5 @@
+import 'package:seal/data/qr_lifetime.dart';
+
 import 'dart:convert';
 import 'dart:io';
 
@@ -23,7 +25,10 @@ void main() {
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
   test('bounded display owns mutable modules and close clears every frame', () {
-    final display = AccountDisplay.fromNative(fixture());
+    final display = AccountDisplay.fromNative(
+      fixture(),
+      lifetime: const TimedQrLifetime(Duration(seconds: 120)),
+    );
     expect(display.frames, hasLength(2));
     expect(display.frames.first.size, 69);
     expect(display.frames.first.isDark(0, 0), isTrue);
@@ -47,6 +52,7 @@ void main() {
     final display = AccountDisplay.fromReply({
       'version': 1,
       'id': 'identity',
+      'lifetime': {'kind': 'timed', 'remainingMs': 120000},
       'display': raw,
     }, id: 'identity');
     expect(display.frames.first.isDark(0, 0), isTrue);
@@ -80,7 +86,10 @@ void main() {
       final value = fixture();
       mutate(value);
       expect(
-        () => AccountDisplay.fromNative(value),
+        () => AccountDisplay.fromNative(
+          value,
+          lifetime: const TimedQrLifetime(Duration(seconds: 120)),
+        ),
         throwsA(isA<NativeFailure>()),
       );
     }
@@ -95,6 +104,7 @@ void main() {
       return {
         'version': 1,
         'id': wrongId ? List.filled(64, 'b').join() : id,
+        'lifetime': {'kind': 'timed', 'remainingMs': 120000},
         'display': Uint8List.fromList(utf8.encode(jsonEncode(fixture()))),
       };
     });
@@ -108,15 +118,37 @@ void main() {
   test('reveal rejects oversized data and malformed codec envelopes', () async {
     final id = List.filled(64, 'c').join();
     for (final value in [
-      {'version': 1.0, 'id': id, 'display': Uint8List(1)},
-      {'version': 1, 'id': id, 'display': Uint8List(96 * 1024 + 1)},
-      {'version': 1, 'id': id, 'display': Uint8List(0)},
+      {
+        'version': 1.0,
+        'id': id,
+        'lifetime': {'kind': 'timed', 'remainingMs': 120000},
+        'display': Uint8List(1),
+      },
       {
         'version': 1,
         'id': id,
+        'lifetime': {'kind': 'timed', 'remainingMs': 120000},
+        'display': Uint8List(96 * 1024 + 1),
+      },
+      {
+        'version': 1,
+        'id': id,
+        'lifetime': {'kind': 'timed', 'remainingMs': 120000},
+        'display': Uint8List(0),
+      },
+      {
+        'version': 1,
+        'id': id,
+        'lifetime': {'kind': 'timed', 'remainingMs': 120000},
         'display': Uint8List.fromList([255]),
       },
-      {'version': 1, 'id': id, 'display': Uint8List(1), 'extra': true},
+      {
+        'version': 1,
+        'id': id,
+        'lifetime': {'kind': 'timed', 'remainingMs': 120000},
+        'display': Uint8List(1),
+        'extra': true,
+      },
     ]) {
       messenger.setMockMethodCallHandler(channel, (_) async => value);
       await expectLater(

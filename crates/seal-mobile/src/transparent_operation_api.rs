@@ -12,6 +12,7 @@ struct TransparentOperationReviewResponse<'a> {
     review: &'a TransparentOperationReview,
     operation_digest: String,
     review_hash: String,
+    lifetime: qr_lifetime::QrLifetimeJson,
 }
 
 fn retire_claim(handle: [u8; HANDLE_BYTES]) {
@@ -38,7 +39,7 @@ fn admit_response_shape(
 }
 
 fn protected_review(handle: SealNativeToken) -> Result<Zeroizing<Vec<u8>>, SealNativeStatus> {
-    let (request, opened_at) = native_api::with_owner(|owner| {
+    let request = native_api::with_owner(|owner| {
         let now = Instant::now();
         owner.clear_expired(now);
         let SessionState::SpendAwaitingReview(value) = &owner.state else {
@@ -53,11 +54,13 @@ fn protected_review(handle: SealNativeToken) -> Result<Zeroizing<Vec<u8>>, SealN
         ) {
             return Err(SealNativeStatus::BindingMismatch);
         }
+        let lifetime = value.lifetime;
         let SessionState::SpendAwaitingReview(value) = std::mem::replace(
             &mut owner.state,
             SessionState::SpendReviewAuthenticating(SpendClaimSession {
                 handle: handle.bytes,
-                opened_at: now,
+                lifetime,
+                action_deadline: lifetime.bounded_action_deadline(spend_api::AUTH_TIMEOUT)?,
                 profile: 3,
             }),
         ) else {
@@ -66,7 +69,7 @@ fn protected_review(handle: SealNativeToken) -> Result<Zeroizing<Vec<u8>>, SealN
         let SpendPreflightRequest::TransparentOperation(request) = value.request else {
             unreachable!()
         };
-        Ok((*request, now))
+        Ok(*request)
     })??;
     let snapshot = match viewing_api::snapshot() {
         Ok(snapshot) => snapshot,
@@ -113,6 +116,10 @@ fn protected_review(handle: SealNativeToken) -> Result<Zeroizing<Vec<u8>>, SealN
         {
             return Err(SealNativeStatus::InvalidHandle);
         }
+        let SessionState::SpendReviewAuthenticating(claim) = &owner.state else {
+            unreachable!()
+        };
+        let lifetime = claim.lifetime.bounded_phase(spend_api::REVIEW_TIMEOUT)?;
         let review = serialize_json(&TransparentOperationReviewResponse {
             ok: true,
             handle: hex::encode(handle.bytes),
@@ -120,6 +127,7 @@ fn protected_review(handle: SealNativeToken) -> Result<Zeroizing<Vec<u8>>, SealN
             review: validated.review(),
             operation_digest: hex::encode(validated.operation_digest().0),
             review_hash: hex::encode(validated.review_hash().0),
+            lifetime: lifetime.as_json(),
         })
         .map_err(|_| SealNativeStatus::ResponseLimit)?;
         if review.len() > 128 * 1024 {
@@ -128,7 +136,7 @@ fn protected_review(handle: SealNativeToken) -> Result<Zeroizing<Vec<u8>>, SealN
         }
         owner.state = SessionState::Reviewing(PendingSession {
             handle: handle.bytes,
-            opened_at,
+            lifetime,
             viewing_generation: snapshot.generation,
             request: PendingRequest::TransparentOperation(Box::new(validated)),
         });
@@ -409,7 +417,8 @@ mod tests {
         native_api::with_owner(|owner| {
             owner.state = SessionState::SpendReviewAuthenticating(SpendClaimSession {
                 handle,
-                opened_at: Instant::now(),
+                lifetime: qr_lifetime::QrLifetime::capture(spend_api::REVIEW_TIMEOUT).unwrap(),
+                action_deadline: Instant::now() + spend_api::AUTH_TIMEOUT,
                 profile: 3,
             });
         })

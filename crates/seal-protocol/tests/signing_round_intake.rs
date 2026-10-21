@@ -53,10 +53,18 @@ fn reassemble(
     reassembler: &mut SigningRoundRequestReassembler,
     fragments: &[String],
 ) -> SigningRoundRequest {
+    reassemble_from(reassembler, fragments, 0)
+}
+
+fn reassemble_from(
+    reassembler: &mut SigningRoundRequestReassembler,
+    fragments: &[String],
+    start_ms: u64,
+) -> SigningRoundRequest {
     let mut completed = None;
     for (index, fragment) in fragments.iter().enumerate() {
         match reassembler
-            .receive(fragment, Duration::from_millis(index as u64))
+            .receive(fragment, Duration::from_millis(start_ms + index as u64))
             .unwrap()
         {
             SigningRoundRequestReceiveStatus::Pending { .. } => {}
@@ -122,7 +130,7 @@ fn frozen_round_requests_reassemble_primary_and_repeated_fragments() {
                 .unwrap(),
             SigningRoundRequestReceiveStatus::Duplicate { .. }
         ));
-        let decoded = reassemble(&mut reassembler, &repeated[1..]);
+        let decoded = reassemble_from(&mut reassembler, &repeated[1..], 2);
         assert_eq!(decoded, request);
     }
 }

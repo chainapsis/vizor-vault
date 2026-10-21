@@ -131,9 +131,15 @@ void main() {
       {'id': null},
       {'id': 'other'},
       {'token': 'AB' * 32},
-      {'remainingMs': 0},
-      {'remainingMs': 120001},
-      {'remainingMs': 1.0},
+      {
+        'lifetime': {'kind': 'timed', 'remainingMs': 0},
+      },
+      {
+        'lifetime': {'kind': 'timed', 'remainingMs': 120001},
+      },
+      {
+        'lifetime': {'kind': 'timed', 'remainingMs': 1.0},
+      },
       {'extra': 'provider context'},
     ]) {
       expect(CredentialHandoffEvent.parse({...valid, ...patch}), isNull);
@@ -487,10 +493,13 @@ void main() {
         'version': 1,
         'accepted': false,
       });
-      expect(await send({..._event(id: _other), 'remainingMs': 120001}), {
-        'version': 1,
-        'accepted': false,
-      });
+      expect(
+        await send({
+          ..._event(id: _other),
+          'lifetime': {'kind': 'timed', 'remainingMs': 120001},
+        }),
+        {'version': 1, 'accepted': false},
+      );
     },
   );
 }

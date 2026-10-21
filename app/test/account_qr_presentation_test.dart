@@ -1,3 +1,5 @@
+import 'package:seal/data/qr_lifetime.dart';
+
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -45,7 +47,10 @@ class _Presentation implements QrPresentationService {
 
 class _Rig {
   _Rig() {
-    account.onReveal = () async => AccountDisplay.fromNative(fixture());
+    account.onReveal = () async => AccountDisplay.fromNative(
+      fixture(),
+      lifetime: const TimedQrLifetime(Duration(seconds: 120)),
+    );
     app = AppController(
       signer,
       passphraseService: PassphraseFake(),
@@ -141,7 +146,12 @@ void main() {
       expect(rig.account.reveals, hasLength(1));
       expect(rig.presentation.begins, isEmpty);
 
-      reveal.complete(AccountDisplay.fromNative(fixture()));
+      reveal.complete(
+        AccountDisplay.fromNative(
+          fixture(),
+          lifetime: const TimedQrLifetime(Duration(seconds: 120)),
+        ),
+      );
       await _pump(tester);
       final id = rig.account.reveals.single;
       expect(rig.app.accountDisplayId, id);

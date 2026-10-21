@@ -1,3 +1,5 @@
+import 'package:seal/data/qr_lifetime.dart';
+
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -119,7 +121,10 @@ void main() {
     testWidgets('actual Flutter QR raster is exported at $width logical pixels', (
       tester,
     ) async {
-      final display = AccountDisplay.fromNative(fixture());
+      final display = AccountDisplay.fromNative(
+        fixture(),
+        lifetime: const TimedQrLifetime(Duration(seconds: 120)),
+      );
       addTearDown(display.close);
       final key = GlobalKey();
       for (var index = 0; index < display.frames.length; index++) {
@@ -178,7 +183,10 @@ void main() {
             ? (size.height == 568 ? '320-short-200-light' : '320-200-light')
             : '390-dark';
         final account = RecordingAccountService();
-        final display = AccountDisplay.fromNative(fixture());
+        final display = AccountDisplay.fromNative(
+          fixture(),
+          lifetime: const TimedQrLifetime(Duration(seconds: 120)),
+        );
         account.onReveal = () async => display;
         final signer = SealController(CustodyObservationNative());
         addTearDown(signer.dispose);

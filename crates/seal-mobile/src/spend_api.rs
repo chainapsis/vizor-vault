@@ -19,8 +19,8 @@ use sha2::{Digest, Sha256};
 use std::io::{self, Write};
 
 const SCAN_TIMEOUT: Duration = Duration::from_secs(120);
-const REVIEW_TIMEOUT: Duration = Duration::from_secs(300);
-const AUTH_TIMEOUT: Duration = Duration::from_secs(120);
+pub(super) const REVIEW_TIMEOUT: Duration = Duration::from_secs(300);
+pub(super) const AUTH_TIMEOUT: Duration = Duration::from_secs(120);
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_REVIEW_JSON_BYTES: usize = 128 * 1024;
 const MAX_SPEND_RESPONSE_DISPLAY_INPUT: usize = seal_protocol::MAX_ENVELOPE_BYTES;
@@ -46,12 +46,14 @@ pub(super) fn fail_next_round_projection(fault: RoundProjectionTestFault) {
 pub(super) struct SpendScanningSession {
     pub(super) handle: [u8; HANDLE_BYTES],
     pub(super) opened_at: Instant,
+    pub(super) lifetime: qr_lifetime::QrLifetime,
     reassembler: UrReassembler,
 }
 
 pub(super) struct SpendPreflightSession {
     pub(super) handle: [u8; HANDLE_BYTES],
     pub(super) opened_at: Instant,
+    pub(super) lifetime: qr_lifetime::QrLifetime,
     pub(super) request: SpendPreflightRequest,
 }
 
@@ -63,20 +65,22 @@ pub(super) enum SpendPreflightRequest {
 
 pub(super) struct SpendClaimSession {
     pub(super) handle: [u8; HANDLE_BYTES],
-    pub(super) opened_at: Instant,
+    pub(super) lifetime: qr_lifetime::QrLifetime,
+    pub(super) action_deadline: Instant,
     pub(super) profile: u32,
 }
 
 pub(super) struct SpendReviewSession {
     pub(super) handle: [u8; HANDLE_BYTES],
-    pub(super) opened_at: Instant,
+    pub(super) lifetime: qr_lifetime::QrLifetime,
     pub(super) viewing_generation: u64,
     request: ValidatedSpendV2,
 }
 
 pub(super) struct SpendSigningSession {
     pub(super) handle: [u8; HANDLE_BYTES],
-    pub(super) opened_at: Instant,
+    pub(super) lifetime: qr_lifetime::QrLifetime,
+    pub(super) action_deadline: Instant,
     lease: Zeroizing<[u8; HANDLE_BYTES]>,
     binding: Zeroizing<SealSpendBinding>,
     required: Vec<SignatureLocationV2>,
@@ -84,7 +88,8 @@ pub(super) struct SpendSigningSession {
 
 pub(super) struct SpendAuthorizingSession {
     pub(super) handle: [u8; HANDLE_BYTES],
-    pub(super) opened_at: Instant,
+    pub(super) lifetime: qr_lifetime::QrLifetime,
+    pub(super) action_deadline: Instant,
     pub(super) viewing_generation: u64,
     operation: NativeSpendOperation,
     binding: Zeroizing<SealSpendBinding>,
@@ -100,7 +105,7 @@ enum SpendRenderStage {
 
 pub(super) struct SpendRespondedSession {
     pub(super) handle: [u8; HANDLE_BYTES],
-    pub(super) opened_at: Instant,
+    pub(super) lifetime: qr_lifetime::QrLifetime,
     lease: Zeroizing<[u8; HANDLE_BYTES]>,
     binding: Zeroizing<SealSpendBinding>,
     required: Vec<SignatureLocationV2>,
@@ -146,6 +151,7 @@ pub struct SealSpendScanResult {
 pub struct SealSpendPhaseResult {
     pub status: SealNativeStatus,
     pub phase: u32,
+    pub lifetime_kind: u32,
     pub remaining_ms: u32,
 }
 
@@ -219,64 +225,92 @@ pub(super) fn active_handle(state: &SessionState) -> Option<[u8; HANDLE_BYTES]> 
 }
 
 pub(super) fn is_expired(state: &SessionState, now: Instant) -> bool {
-    let (opened_at, timeout) = match state {
-        SessionState::SpendScanning(value) => (value.opened_at, SCAN_TIMEOUT),
+    match state {
+        SessionState::SpendScanning(value) => value.lifetime.is_expired_at(now),
         SessionState::SpendAwaitingCameraStop(value) | SessionState::SpendAwaitingReview(value) => {
-            (value.opened_at, REVIEW_TIMEOUT)
+            value.lifetime.is_expired_at(now)
         }
-        SessionState::SpendReviewAuthenticating(value) => (value.opened_at, AUTH_TIMEOUT),
-        SessionState::SpendSigning(value) => (value.opened_at, AUTH_TIMEOUT),
-        SessionState::SpendReviewing(value) => (value.opened_at, REVIEW_TIMEOUT),
-        SessionState::SpendAuthorizing(value) => (value.opened_at, AUTH_TIMEOUT),
-        SessionState::SpendResponded(value) => (value.opened_at, RESPONSE_TIMEOUT),
-        _ => return false,
-    };
-    now.saturating_duration_since(opened_at) >= timeout
+        SessionState::SpendReviewAuthenticating(value) => value.action_deadline <= now,
+        SessionState::SpendSigning(value) => value.action_deadline <= now,
+        SessionState::SpendReviewing(value) => value.lifetime.is_expired_at(now),
+        SessionState::SpendAuthorizing(value) => value.action_deadline <= now,
+        SessionState::SpendResponded(value) => value.lifetime.is_expired_at(now),
+        _ => false,
+    }
 }
 
 pub(super) fn phase_snapshot(
     state: &SessionState,
     token: &[u8; HANDLE_BYTES],
     now: Instant,
-) -> Option<(u32, u32)> {
-    let (matches, phase, opened_at, timeout) = match state {
-        SessionState::SpendScanning(value) => {
-            (value.handle == *token, 1, value.opened_at, SCAN_TIMEOUT)
-        }
-        SessionState::SpendAwaitingCameraStop(value) => {
-            (value.handle == *token, 2, value.opened_at, REVIEW_TIMEOUT)
-        }
-        SessionState::SpendAwaitingReview(value) => {
-            (value.handle == *token, 3, value.opened_at, REVIEW_TIMEOUT)
-        }
-        SessionState::SpendReviewAuthenticating(value) => {
-            (value.handle == *token, 4, value.opened_at, AUTH_TIMEOUT)
-        }
-        SessionState::SpendReviewing(value) => {
-            (value.handle == *token, 5, value.opened_at, REVIEW_TIMEOUT)
-        }
+) -> Option<(u32, u32, u32)> {
+    let (matches, phase, lifetime_kind, remaining_ms) = match state {
+        SessionState::SpendScanning(value) => (
+            value.handle == *token,
+            1,
+            value.lifetime.kind(),
+            value.lifetime.remaining_ms_at(now),
+        ),
+        SessionState::SpendAwaitingCameraStop(value) => (
+            value.handle == *token,
+            2,
+            value.lifetime.kind(),
+            value.lifetime.remaining_ms_at(now),
+        ),
+        SessionState::SpendAwaitingReview(value) => (
+            value.handle == *token,
+            3,
+            value.lifetime.kind(),
+            value.lifetime.remaining_ms_at(now),
+        ),
+        SessionState::SpendReviewAuthenticating(value) => (
+            value.handle == *token,
+            4,
+            qr_lifetime::QR_LIFETIME_TIMED,
+            value
+                .action_deadline
+                .saturating_duration_since(now)
+                .as_millis()
+                .min(u128::from(u32::MAX)) as u32,
+        ),
+        SessionState::SpendReviewing(value) => (
+            value.handle == *token,
+            5,
+            value.lifetime.kind(),
+            value.lifetime.remaining_ms_at(now),
+        ),
         SessionState::SpendAuthorizing(value) => (
             value.operation.matches_lease(token),
             6,
-            value.opened_at,
-            AUTH_TIMEOUT,
+            qr_lifetime::QR_LIFETIME_TIMED,
+            value
+                .action_deadline
+                .saturating_duration_since(now)
+                .as_millis()
+                .min(u128::from(u32::MAX)) as u32,
         ),
-        SessionState::SpendSigning(value) => {
-            (&*value.lease == token, 7, value.opened_at, AUTH_TIMEOUT)
-        }
-        SessionState::SpendResponded(value) => {
-            (&*value.lease == token, 8, value.opened_at, RESPONSE_TIMEOUT)
-        }
+        SessionState::SpendSigning(value) => (
+            &*value.lease == token,
+            7,
+            qr_lifetime::QR_LIFETIME_TIMED,
+            value
+                .action_deadline
+                .saturating_duration_since(now)
+                .as_millis()
+                .min(u128::from(u32::MAX)) as u32,
+        ),
+        SessionState::SpendResponded(value) => (
+            &*value.lease == token,
+            8,
+            value.lifetime.kind(),
+            value.lifetime.remaining_ms_at(now),
+        ),
         _ => return native_api::linked_tex_phase_snapshot(state, token, now),
     };
     if !matches {
         return None;
     }
-    let remaining = timeout.saturating_sub(now.saturating_duration_since(opened_at));
-    Some((
-        phase,
-        u32::try_from(remaining.as_millis()).unwrap_or(u32::MAX),
-    ))
+    Some((phase, lifetime_kind, remaining_ms))
 }
 
 #[unsafe(no_mangle)]
@@ -290,18 +324,21 @@ pub extern "C" fn seal_spend_phase(token: SealNativeToken) -> SealSpendPhaseResu
                 return SealSpendPhaseResult {
                     status: SealNativeStatus::Expired,
                     phase: 0,
+                    lifetime_kind: 0,
                     remaining_ms: 0,
                 };
             }
             match phase_snapshot(&owner.state, &token.bytes, now) {
-                Some((phase, remaining_ms)) => SealSpendPhaseResult {
+                Some((phase, lifetime_kind, remaining_ms)) => SealSpendPhaseResult {
                     status: SealNativeStatus::Ok,
                     phase,
+                    lifetime_kind,
                     remaining_ms,
                 },
                 None => SealSpendPhaseResult {
                     status: SealNativeStatus::InvalidHandle,
                     phase: 0,
+                    lifetime_kind: 0,
                     remaining_ms: 0,
                 },
             }
@@ -309,12 +346,14 @@ pub extern "C" fn seal_spend_phase(token: SealNativeToken) -> SealSpendPhaseResu
         .unwrap_or(SealSpendPhaseResult {
             status: SealNativeStatus::Internal,
             phase: 0,
+            lifetime_kind: 0,
             remaining_ms: 0,
         })
     }))
     .unwrap_or(SealSpendPhaseResult {
         status: SealNativeStatus::Internal,
         phase: 0,
+        lifetime_kind: 0,
         remaining_ms: 0,
     })
 }
@@ -1913,10 +1952,18 @@ pub extern "C" fn seal_spend_scan_begin() -> SealSpendScanResult {
                 return Err(SealNativeStatus::Pending);
             }
             let handle = random_handle().map_err(|_| SealNativeStatus::Unavailable)?;
+            let opened_at = Instant::now();
+            let lifetime = qr_lifetime::QrLifetime::capture_at(opened_at, SCAN_TIMEOUT)?;
+            let reassembler = if lifetime.deadline().is_some() {
+                UrReassembler::new()
+            } else {
+                UrReassembler::new_untimed()
+            };
             owner.state = SessionState::SpendScanning(SpendScanningSession {
                 handle,
-                opened_at: Instant::now(),
-                reassembler: UrReassembler::new(),
+                opened_at,
+                lifetime,
+                reassembler,
             });
             Ok(handle)
         })?
@@ -2065,6 +2112,7 @@ pub unsafe extern "C" fn seal_spend_scan_frame(
                     owner.state = SessionState::SpendAwaitingCameraStop(SpendPreflightSession {
                         handle: handle.bytes,
                         opened_at: now,
+                        lifetime: session.lifetime.fresh_phase(REVIEW_TIMEOUT)?,
                         request: SpendPreflightRequest::Legacy(request),
                     });
                     Ok((SealNativeStatus::Ok, 0, 0))
@@ -2078,6 +2126,7 @@ pub unsafe extern "C" fn seal_spend_scan_frame(
                     owner.state = SessionState::SpendAwaitingCameraStop(SpendPreflightSession {
                         handle: handle.bytes,
                         opened_at: now,
+                        lifetime: session.lifetime.bounded_phase(REVIEW_TIMEOUT)?,
                         request: SpendPreflightRequest::LinkedTex(Box::new(request)),
                     });
                     Ok((SealNativeStatus::Ok, 0, 0))
@@ -2095,6 +2144,7 @@ pub unsafe extern "C" fn seal_spend_scan_frame(
                     owner.state = SessionState::SpendAwaitingCameraStop(SpendPreflightSession {
                         handle: handle.bytes,
                         opened_at: now,
+                        lifetime: session.lifetime.bounded_phase(REVIEW_TIMEOUT)?,
                         request: SpendPreflightRequest::TransparentOperation(Box::new(request)),
                     });
                     Ok((SealNativeStatus::Ok, 0, 0))
@@ -2138,6 +2188,14 @@ pub extern "C" fn seal_spend_camera_stopped(handle: SealNativeToken) -> SealNati
                 unreachable!()
             };
             value.opened_at = now;
+            value.lifetime = match &value.request {
+                SpendPreflightRequest::Legacy(_) => value.lifetime.fresh_phase(REVIEW_TIMEOUT),
+                SpendPreflightRequest::LinkedTex(_)
+                | SpendPreflightRequest::TransparentOperation(_) => {
+                    value.lifetime.bounded_phase(REVIEW_TIMEOUT)
+                }
+            }
+            .unwrap_or(value.lifetime);
             owner.state = SessionState::SpendAwaitingReview(value);
             SealNativeStatus::Ok
         })
@@ -2167,11 +2225,13 @@ fn validate_review(
         ) {
             return Err(SealNativeStatus::BindingMismatch);
         }
+        let lifetime = value.lifetime;
         let SessionState::SpendAwaitingReview(value) = std::mem::replace(
             &mut owner.state,
             SessionState::SpendReviewAuthenticating(SpendClaimSession {
                 handle: handle.bytes,
-                opened_at: now,
+                lifetime,
+                action_deadline: lifetime.bounded_action_deadline(AUTH_TIMEOUT)?,
                 profile: 1,
             }),
         ) else {
@@ -2237,7 +2297,7 @@ fn validate_review(
         }
         owner.state = SessionState::SpendReviewing(Box::new(SpendReviewSession {
             handle: handle.bytes,
-            opened_at: now,
+            lifetime: claim.lifetime.fresh_phase(REVIEW_TIMEOUT)?,
             viewing_generation: snapshot.generation,
             request: validated,
         }));
@@ -2308,7 +2368,8 @@ pub extern "C" fn seal_spend_begin(binding: SealSpendBinding) -> SealNativeLease
             let lease = *operation.lease_bytes();
             owner.state = SessionState::SpendAuthorizing(Box::new(SpendAuthorizingSession {
                 handle: binding.handle.bytes,
-                opened_at: now,
+                lifetime: value.lifetime,
+                action_deadline: value.lifetime.bounded_action_deadline(AUTH_TIMEOUT)?,
                 viewing_generation: generation,
                 operation,
                 binding: Zeroizing::new(binding),
@@ -2359,7 +2420,8 @@ fn finish_spend(
             let handle = value.handle;
             owner.state = SessionState::SpendSigning(SpendSigningSession {
                 handle,
-                opened_at: now,
+                lifetime: value.lifetime,
+                action_deadline: value.action_deadline,
                 lease: Zeroizing::new(lease.bytes),
                 binding: value.binding,
                 required: value.required,
@@ -2446,7 +2508,7 @@ fn finish_spend(
         };
         owner.state = SessionState::SpendResponded(SpendRespondedSession {
             handle,
-            opened_at: now,
+            lifetime: claim.lifetime.fresh_phase(RESPONSE_TIMEOUT)?,
             lease: Zeroizing::new(lease.bytes),
             binding: claim.binding,
             required: claim.required,
@@ -2566,7 +2628,7 @@ pub unsafe extern "C" fn seal_spend_render_response(
         }
         let response = Zeroizing::new(unsafe { std::slice::from_raw_parts(input, len) }.to_vec());
         let fingerprint: [u8; 32] = Sha256::digest(response.as_slice()).into();
-        let (binding, required) = native_api::with_owner(|owner| {
+        let (binding, required, lifetime) = native_api::with_owner(|owner| {
             let now = Instant::now();
             if is_expired(&owner.state, now) {
                 owner.state = SessionState::Idle;
@@ -2589,7 +2651,7 @@ pub unsafe extern "C" fn seal_spend_render_response(
                 });
             }
             value.render_stage = SpendRenderStage::Rendering;
-            Ok((*value.binding, value.required.clone()))
+            Ok((*value.binding, value.required.clone(), value.lifetime))
         })??;
         let output = display::spend_response_display(&response, &binding, &required)
         .map_err(|_| SealNativeStatus::ResponseLimit);
@@ -2614,7 +2676,7 @@ pub unsafe extern "C" fn seal_spend_render_response(
                     value.render_stage = SpendRenderStage::Rendered;
                     Ok(())
                 })??;
-                Ok(output)
+                Ok((output, lifetime))
             }
             Ok(_) => {
                 let _ = native_api::with_owner(|owner| {
@@ -2643,13 +2705,17 @@ pub unsafe extern "C" fn seal_spend_render_response(
         Err(SealNativeStatus::Internal)
     });
     match result {
-        Ok(display) => SealNativeDisplayResult {
+        Ok((display, lifetime)) => SealNativeDisplayResult {
             status: SealNativeStatus::Ok,
             display: into_buffer(display),
+            lifetime_kind: lifetime.kind(),
+            remaining_ms: lifetime.remaining_ms(),
         },
         Err(status) => SealNativeDisplayResult {
             status,
             display: SealMobileBuffer::empty(),
+            lifetime_kind: 0,
+            remaining_ms: 0,
         },
     }
 }
@@ -3161,6 +3227,7 @@ mod tests {
             state: SessionState::SpendScanning(SpendScanningSession {
                 handle,
                 opened_at: now,
+                lifetime: qr_lifetime::QrLifetime::capture(SCAN_TIMEOUT).unwrap(),
                 reassembler: UrReassembler::new(),
             }),
         };
@@ -3261,6 +3328,7 @@ mod tests {
             state: SessionState::SpendScanning(SpendScanningSession {
                 handle,
                 opened_at: now,
+                lifetime: qr_lifetime::QrLifetime::capture(SCAN_TIMEOUT).unwrap(),
                 reassembler: UrReassembler::new(),
             }),
         };
@@ -3279,6 +3347,7 @@ mod tests {
                     owner.state = SessionState::SpendAwaitingCameraStop(SpendPreflightSession {
                         handle,
                         opened_at: now,
+                        lifetime: qr_lifetime::QrLifetime::capture(REVIEW_TIMEOUT).unwrap(),
                         request: SpendPreflightRequest::Legacy(
                             preflight_spend_v2(
                                 SpendPolicyV2::provisional(selected_network()),
@@ -3305,8 +3374,10 @@ mod tests {
     }
 
     #[test]
-    fn public_native_flow_scans_reviews_and_finishes_the_vault_request() {
+    fn timed_public_native_flow_gives_ordinary_review_and_response_fresh_lifetimes() {
         let _process_owner = lock_process_owner_for_test();
+        let policy = qr_lifetime::seal_qr_lifetime_policy_set(qr_lifetime::QR_LIFETIME_TIMED);
+        assert_eq!(policy.status, SealNativeStatus::Ok);
         let material = vault_material();
         let payload = material.protected_payload().unwrap();
         let begun = seal_spend_scan_begin();
@@ -3314,11 +3385,21 @@ mod tests {
         let phase = seal_spend_phase(begun.handle);
         assert_eq!(phase.status, SealNativeStatus::Ok);
         assert_eq!(phase.phase, 1);
-        assert!(phase.remaining_ms <= 120_000 && phase.remaining_ms > 0);
+        assert_eq!(phase.lifetime_kind, qr_lifetime::QR_LIFETIME_TIMED);
+        assert!((119_000..=120_000).contains(&phase.remaining_ms));
         assert_eq!(
             seal_spend_phase(SealNativeToken { bytes: [0x99; 32] }).status,
             SealNativeStatus::InvalidHandle
         );
+        native_api::with_owner(|owner| {
+            let SessionState::SpendScanning(value) = &mut owner.state else {
+                panic!("scan owner")
+            };
+            value
+                .lifetime
+                .set_deadline_for_test(Instant::now() + Duration::from_secs(60));
+        })
+        .unwrap();
         let mut scanned = SealNativeStatus::Pending;
         for fragment in encode_ur_fragments(&Message::SigningRequest(paired_request())).unwrap() {
             let result =
@@ -3326,16 +3407,22 @@ mod tests {
             scanned = result.status;
         }
         assert_eq!(scanned, SealNativeStatus::Ok);
-        assert_eq!(seal_spend_phase(begun.handle).phase, 2);
+        let awaiting_camera = seal_spend_phase(begun.handle);
+        assert_eq!(awaiting_camera.phase, 2);
+        assert!((299_000..=300_000).contains(&awaiting_camera.remaining_ms));
         assert_eq!(
             seal_spend_camera_stopped(begun.handle),
             SealNativeStatus::Ok
         );
-        assert_eq!(seal_spend_phase(begun.handle).phase, 3);
+        let awaiting_review = seal_spend_phase(begun.handle);
+        assert_eq!(awaiting_review.phase, 3);
+        assert!((299_000..=300_000).contains(&awaiting_review.remaining_ms));
         crate::install_viewing_for_test(payload.as_slice());
         let reviewed = seal_vault_spend_review(begun.handle);
         assert_eq!(reviewed.status, SealNativeStatus::Ok);
-        assert_eq!(seal_spend_phase(begun.handle).phase, 5);
+        let reviewing = seal_spend_phase(begun.handle);
+        assert_eq!(reviewing.phase, 5);
+        assert!((299_000..=300_000).contains(&reviewing.remaining_ms));
         assert!(!reviewed.review_json.data.is_null());
         assert!(reviewed.review_json.len <= MAX_REVIEW_JSON_BYTES);
         unsafe { seal_mobile_free(reviewed.review_json) };
@@ -3350,7 +3437,9 @@ mod tests {
         let finished =
             unsafe { seal_vault_spend_finish(approved.lease, payload.as_ptr(), payload.len()) };
         assert_eq!(finished.status, SealNativeStatus::Ok);
-        assert_eq!(seal_spend_phase(approved.lease).phase, 8);
+        let responded = seal_spend_phase(approved.lease);
+        assert_eq!(responded.phase, 8);
+        assert!((119_000..=120_000).contains(&responded.remaining_ms));
         let response_bytes = unsafe {
             std::slice::from_raw_parts(finished.response.data, finished.response.len).to_vec()
         };
@@ -3504,7 +3593,7 @@ mod tests {
         native_api::with_owner(|owner| {
             owner.state = SessionState::SpendResponded(SpendRespondedSession {
                 handle: binding.handle.bytes,
-                opened_at: Instant::now(),
+                lifetime: qr_lifetime::QrLifetime::capture(RESPONSE_TIMEOUT).unwrap(),
                 lease: Zeroizing::new(lease.bytes),
                 binding: Zeroizing::new(binding),
                 required,
@@ -3595,6 +3684,7 @@ mod tests {
             state: SessionState::SpendScanning(SpendScanningSession {
                 handle,
                 opened_at: now,
+                lifetime: qr_lifetime::QrLifetime::capture(SCAN_TIMEOUT).unwrap(),
                 reassembler: UrReassembler::new(),
             }),
         };

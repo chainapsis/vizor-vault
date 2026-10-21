@@ -14,7 +14,8 @@ pub(super) const MAX_TRANSPARENT_OPERATION_RESPONSE_DISPLAY_INPUT: usize = 8 * 1
 
 pub(super) struct AuthorizingSession {
     pub(super) handle: [u8; HANDLE_BYTES],
-    pub(super) opened_at: Instant,
+    pub(super) lifetime: qr_lifetime::QrLifetime,
+    pub(super) action_deadline: Instant,
     operation: NativeSigningOperation,
     binding: Zeroizing<NativeDisplayBinding>,
     authority: ResponseAuthority,
@@ -23,7 +24,8 @@ pub(super) struct AuthorizingSession {
 
 pub(super) struct SigningSession {
     pub(super) handle: [u8; HANDLE_BYTES],
-    pub(super) opened_at: Instant,
+    pub(super) lifetime: qr_lifetime::QrLifetime,
+    pub(super) action_deadline: Instant,
     lease: Zeroizing<[u8; HANDLE_BYTES]>,
     binding: Zeroizing<NativeDisplayBinding>,
     authority: ResponseAuthority,
@@ -38,7 +40,7 @@ enum RenderStage {
 
 pub(super) struct RespondedSession {
     pub(super) handle: [u8; HANDLE_BYTES],
-    pub(super) opened_at: Instant,
+    pub(super) lifetime: qr_lifetime::QrLifetime,
     lease: Zeroizing<[u8; HANDLE_BYTES]>,
     binding: Zeroizing<NativeDisplayBinding>,
     authority: ResponseAuthority,
@@ -225,6 +227,8 @@ pub struct SealNativeFinishResult {
 pub struct SealNativeDisplayResult {
     pub status: SealNativeStatus,
     pub display: SealMobileBuffer,
+    pub lifetime_kind: u32,
+    pub remaining_ms: u32,
 }
 
 impl SealNativeLeaseResult {
@@ -288,27 +292,49 @@ pub(super) fn linked_tex_phase_snapshot(
     state: &SessionState,
     token: &[u8; HANDLE_BYTES],
     now: Instant,
-) -> Option<(u32, u32)> {
+) -> Option<(u32, u32, u32)> {
     if !is_linked_tex_token(state, token) && !is_transparent_operation_token(state, token) {
         return None;
     }
-    let (phase, opened_at, matches) = match state {
-        SessionState::Reviewing(value) => (5, value.opened_at, value.handle == *token),
-        SessionState::Authorizing(value) => {
-            (6, value.opened_at, value.operation.matches_lease(token))
-        }
-        SessionState::Signing(value) => (7, value.opened_at, *value.lease == *token),
-        SessionState::Responded(value) => (8, value.opened_at, *value.lease == *token),
+    let (phase, lifetime_kind, remaining_ms, matches) = match state {
+        SessionState::Reviewing(value) => (
+            5,
+            value.lifetime.kind(),
+            value.lifetime.remaining_ms_at(now),
+            value.handle == *token,
+        ),
+        SessionState::Authorizing(value) => (
+            6,
+            qr_lifetime::QR_LIFETIME_TIMED,
+            value
+                .action_deadline
+                .saturating_duration_since(now)
+                .as_millis()
+                .min(u128::from(u32::MAX)) as u32,
+            value.operation.matches_lease(token),
+        ),
+        SessionState::Signing(value) => (
+            7,
+            qr_lifetime::QR_LIFETIME_TIMED,
+            value
+                .action_deadline
+                .saturating_duration_since(now)
+                .as_millis()
+                .min(u128::from(u32::MAX)) as u32,
+            *value.lease == *token,
+        ),
+        SessionState::Responded(value) => (
+            8,
+            value.lifetime.kind(),
+            value.lifetime.remaining_ms_at(now),
+            *value.lease == *token,
+        ),
         _ => return None,
     };
     if !matches {
         return None;
     }
-    let remaining = SESSION_TIMEOUT.saturating_sub(now.saturating_duration_since(opened_at));
-    Some((
-        phase,
-        u32::try_from(remaining.as_millis()).unwrap_or(u32::MAX),
-    ))
+    Some((phase, lifetime_kind, remaining_ms))
 }
 
 impl SealNativeFinishResult {
@@ -382,7 +408,8 @@ impl SessionOwner {
         };
         self.state = SessionState::Authorizing(AuthorizingSession {
             handle: pending.handle,
-            opened_at: pending.opened_at,
+            lifetime: pending.lifetime,
+            action_deadline: pending.lifetime.bounded_action_deadline(SESSION_TIMEOUT)?,
             operation,
             binding: Zeroizing::new(NativeDisplayBinding::Ordinary(binding)),
             authority,
@@ -435,7 +462,8 @@ impl SessionOwner {
         };
         self.state = SessionState::Authorizing(AuthorizingSession {
             handle: pending.handle,
-            opened_at: pending.opened_at,
+            lifetime: pending.lifetime,
+            action_deadline: pending.lifetime.bounded_action_deadline(SESSION_TIMEOUT)?,
             operation: NativeSigningOperation::IndependentBatch(operation),
             binding: Zeroizing::new(NativeDisplayBinding::IndependentBatch(binding)),
             authority,
@@ -494,7 +522,8 @@ impl SessionOwner {
         };
         self.state = SessionState::Authorizing(AuthorizingSession {
             handle: pending.handle,
-            opened_at: pending.opened_at,
+            lifetime: pending.lifetime,
+            action_deadline: pending.lifetime.bounded_action_deadline(SESSION_TIMEOUT)?,
             operation: NativeSigningOperation::LinkedTex(Box::new(operation)),
             binding: Zeroizing::new(NativeDisplayBinding::LinkedTex(binding)),
             authority,
@@ -550,7 +579,8 @@ impl SessionOwner {
         };
         self.state = SessionState::Authorizing(AuthorizingSession {
             handle: pending.handle,
-            opened_at: pending.opened_at,
+            lifetime: pending.lifetime,
+            action_deadline: pending.lifetime.bounded_action_deadline(SESSION_TIMEOUT)?,
             operation: NativeSigningOperation::TransparentOperation(Box::new(operation)),
             binding: Zeroizing::new(NativeDisplayBinding::TransparentOperation(binding)),
             authority,
@@ -627,7 +657,8 @@ impl SessionOwner {
         };
         self.state = SessionState::Signing(SigningSession {
             handle: pending.handle,
-            opened_at: pending.opened_at,
+            lifetime: pending.lifetime,
+            action_deadline: pending.action_deadline,
             lease: Zeroizing::new(lease.bytes),
             binding: pending.binding,
             authority: pending.authority,
@@ -658,7 +689,7 @@ impl SessionOwner {
         }
         self.state = SessionState::Responded(RespondedSession {
             handle: pending.handle,
-            opened_at: pending.opened_at,
+            lifetime: pending.lifetime,
             lease: pending.lease,
             binding: pending.binding,
             authority: pending.authority,
@@ -693,6 +724,21 @@ impl SessionOwner {
         }
         pending.render_stage = RenderStage::Rendering;
         Ok((Zeroizing::new(*pending.binding), pending.authority))
+    }
+
+    fn response_lifetime(
+        &mut self,
+        lease: SealNativeToken,
+        now: Instant,
+    ) -> Result<qr_lifetime::QrLifetime, SealNativeStatus> {
+        self.native_expiry(now)?;
+        let SessionState::Responded(pending) = &self.state else {
+            return Err(SealNativeStatus::InvalidLease);
+        };
+        if *pending.lease != lease.bytes {
+            return Err(SealNativeStatus::InvalidLease);
+        }
+        Ok(pending.lifetime)
     }
 
     fn commit_response_display(
@@ -803,17 +849,22 @@ pub unsafe extern "C" fn seal_native_render_response(
         }
         // SAFETY: The native caller supplies a bounded readable borrowed region.
         let response = Zeroizing::new(unsafe { std::slice::from_raw_parts(input, len) }.to_vec());
-        render_response_guarded(lease, response)
+        let lifetime = with_owner(|owner| owner.response_lifetime(lease, Instant::now()))??;
+        render_response_guarded(lease, response).map(|display| (display, lifetime))
     }))
     .unwrap_or(Err(SealNativeStatus::Internal));
     match result {
-        Ok(mut display) => SealNativeDisplayResult {
+        Ok((mut display, lifetime)) => SealNativeDisplayResult {
             status: SealNativeStatus::Ok,
             display: into_buffer(std::mem::take(&mut *display)),
+            lifetime_kind: lifetime.kind(),
+            remaining_ms: lifetime.remaining_ms(),
         },
         Err(status) => SealNativeDisplayResult {
             status,
             display: SealMobileBuffer::empty(),
+            lifetime_kind: 0,
+            remaining_ms: 0,
         },
     }
 }
@@ -1893,6 +1944,12 @@ mod tests {
         let now = Instant::now();
         let mut owner = SessionOwner::default();
         let (binding, _) = reviewed_linked_tex(&mut owner, now);
+        let SessionState::Reviewing(pending) = &mut owner.state else {
+            panic!("reviewing linked TEX request")
+        };
+        pending
+            .lifetime
+            .set_deadline_for_test(now + SESSION_TIMEOUT);
         assert!(matches!(
             owner.begin_native_linked_tex(binding, now + SESSION_TIMEOUT),
             Err(SealNativeStatus::Expired)
@@ -2982,7 +3039,7 @@ mod tests {
             let SessionState::Responded(pending) = &mut current.state else {
                 panic!()
             };
-            pending.opened_at = Instant::now() - SESSION_TIMEOUT;
+            pending.lifetime.set_deadline_for_test(Instant::now());
             Ok(output)
         });
         assert!(matches!(result, Err(SealNativeStatus::Expired)));
@@ -3115,6 +3172,12 @@ mod tests {
             review_hash,
             effect_hash,
         };
+        let SessionState::Reviewing(pending) = &mut owner.state else {
+            panic!("review");
+        };
+        pending
+            .lifetime
+            .set_deadline_for_test(now + SESSION_TIMEOUT);
         let lease = owner
             .begin_native(binding, now + Duration::from_secs(110))
             .unwrap();
@@ -3319,6 +3382,12 @@ mod tests {
             let (_, lease) = begin(&mut owner, now);
             let _operation = owner.take_native_operation(lease, now).unwrap();
             let completed = if timeout { now + SESSION_TIMEOUT } else { now };
+            if timeout {
+                let SessionState::Signing(pending) = &mut owner.state else {
+                    panic!("signing operation")
+                };
+                pending.action_deadline = completed;
+            }
             let response = if timeout {
                 Ok(Zeroizing::new(vec![1]))
             } else {

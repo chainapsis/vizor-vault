@@ -134,7 +134,7 @@ private object DirectVaultNativeSessions : VaultNativeSessions {
     override fun renderPairingContext(pairing: ByteArray) =
         NativeBridge.vaultRenderPairingContext(pairing)
     override fun beginAccountExport(kind: Int, intent: ByteArray) =
-        consumeNativeBeginPacket(NativeBridge.vaultExportBegin(kind, intent))
+        NativeBridge.vaultExportBegin(kind, intent)
     override fun finishAccountExport(token: ByteArray) = NativeBridge.vaultExportFinish(token)
     override fun cancelAccountExport(token: ByteArray) = NativeBridge.vaultExportCancel(token)
     override fun beginPassphrase() = consumeNativeBeginPacket(NativeBridge.passphraseBegin())
@@ -166,6 +166,29 @@ internal fun consumeNativeBeginPacket(packet: ByteArray): ByteArray {
         }
         if ((4 until packet.size).all { packet[it] == 0.toByte() }) throw VaultFailure(VaultFailureCode.NATIVE)
         return packet.copyOfRange(4, 36)
+    } finally { packet.fill(0) }
+}
+
+internal fun consumeQrLifetimeLeasePacket(packet: ByteArray, now: Long): AndroidQrLifetimeLease {
+    try {
+        if (packet.size != 44) throw VaultFailure(VaultFailureCode.NATIVE)
+        val fields = ByteBuffer.wrap(packet)
+        val status = fields.int
+        val lease = ByteArray(32).also(fields::get)
+        val kind = fields.int
+        val remainingMs = fields.int
+        val nonzero = lease.any { it != 0.toByte() }
+        if (status != 0) {
+            lease.fill(0)
+            if (nonzero || kind != 0 || remainingMs != 0) throw VaultFailure(VaultFailureCode.NATIVE)
+            throw VaultBeginRejection(status)
+        }
+        val lifetime = AndroidQrLifetime.capture(kind, remainingMs, now)
+        if (!nonzero || lifetime == null) {
+            lease.fill(0)
+            throw VaultFailure(VaultFailureCode.NATIVE)
+        }
+        return AndroidQrLifetimeLease(lease, lifetime)
     } finally { packet.fill(0) }
 }
 
@@ -476,18 +499,18 @@ internal class AndroidVaultCoordinator(
         } else retire(current, null, completion)
     }
 
-    fun beginReviewScan(completion: (Result<ByteArray?>) -> Unit) {
+    fun beginReviewScan(completion: (Result<AndroidQrLifetimeLease?>) -> Unit) {
         scheduler.requireMain()
         beginKeylessReviewScan(nativeAccess::beginReviewScan, completion)
     }
 
     /// Native product admission only. No Flutter channel calls this method.
-    fun beginMultipleRecipientReviewScan(completion: (Result<ByteArray?>) -> Unit) {
+    fun beginMultipleRecipientReviewScan(completion: (Result<AndroidQrLifetimeLease?>) -> Unit) {
         scheduler.requireMain()
         beginKeylessReviewScan(nativeAccess::beginMultipleRecipientReviewScan, completion)
     }
 
-    fun beginIndependentBatchReviewScan(completion: (Result<ByteArray?>) -> Unit) {
+    fun beginIndependentBatchReviewScan(completion: (Result<AndroidQrLifetimeLease?>) -> Unit) {
         scheduler.requireMain()
         beginKeylessReviewScan(nativeAccess::beginIndependentBatchReviewScan, completion)
     }
@@ -656,37 +679,41 @@ internal class AndroidVaultCoordinator(
         return AndroidViewingInstallOwner(token, nativeAccess)
     }
 
-    fun exportAccount(id: String, deadline: Long, completion: (Result<ByteArray?>) -> Unit) =
-        beginAccountExport(id, deadline, AndroidAccountExportKind.ACCOUNT, completion)
+    fun exportAccount(
+        id: String,
+        completion: (Result<Pair<ByteArray?, AndroidQrLifetime>>) -> Unit,
+    ) = beginAccountExport(id, AndroidAccountExportKind.ACCOUNT, completion)
 
     fun exportTexAccountExtension(
         id: String,
-        deadline: Long,
-        completion: (Result<ByteArray?>) -> Unit,
-    ) = beginAccountExport(id, deadline, AndroidAccountExportKind.TEX_EXTENSION, completion)
+        completion: (Result<Pair<ByteArray?, AndroidQrLifetime>>) -> Unit,
+    ) = beginAccountExport(id, AndroidAccountExportKind.TEX_EXTENSION, completion)
 
     /// Explicit re-pairing only. The raw kind-9 envelope remains owned by this
     /// coordinator and is erased after the native renderer consumes it.
-    fun exportPairingContext(id: String, deadline: Long, completion: (Result<ByteArray?>) -> Unit) {
-        beginAccountExport(id, deadline, AndroidAccountExportKind.PAIRING_CONTEXT, { result ->
+    fun exportPairingContext(
+        id: String,
+        completion: (Result<Pair<ByteArray?, AndroidQrLifetime>>) -> Unit,
+    ) {
+        beginAccountExport(id, AndroidAccountExportKind.PAIRING_CONTEXT, { result ->
             val failure = result.exceptionOrNull()
             if (failure != null) completion(Result.failure(failure))
-            else renderPairingContext(completion)
+            else {
+                val lifetime = result.getOrThrow().second
+                renderPairingContext { rendered -> completion(rendered.map { it to lifetime }) }
+            }
         })
     }
 
     private fun beginAccountExport(
         id: String,
-        deadline: Long,
         kind: AndroidAccountExportKind,
-        completion: (Result<ByteArray?>) -> Unit,
+        completion: (Result<Pair<ByteArray?, AndroidQrLifetime>>) -> Unit,
     ) {
         scheduler.requireMain()
-        val now = scheduler.now()
         val failure = when {
             cleanupFault -> VaultFailureCode.STORAGE
             isBusy -> VaultFailureCode.BUSY
-            deadline <= now || deadline - now > 120_000 -> VaultFailureCode.EXPIRED
             else -> null
         }
         if (failure != null) {
@@ -697,21 +724,39 @@ internal class AndroidVaultCoordinator(
         catch (failure: VaultFailure) { completion(Result.failure(failure)); return }
         var reservation: Reservation? = null
         var beginAttempted = false
+        var begunLeaseReleased = false
+        var capturedLifetime: AndroidQrLifetime? = null
         val intent = try {
             admission.transition {
-                val currentReservation = reserve(deadline)
+                beginAttempted = true
+                val begun = consumeQrLifetimeLeasePacket(
+                    sessions.beginAccountExport(kind.nativeValue, intentBytes), scheduler.now(),
+                )
+                capturedLifetime = begun.lifetime
+                val actionDeadline = begun.lifetime.protectedActionDeadline(scheduler.now())
+                    ?: throw VaultFailure(VaultFailureCode.EXPIRED)
+                val currentReservation = try {
+                    reserve(actionDeadline)
+                } catch (failure: Throwable) {
+                    begunLeaseReleased = runCatching {
+                        sessions.cancelAccountExport(begun.lease) in setOf(0, 5, 6)
+                    }.getOrDefault(false)
+                    begun.close()
+                    throw failure
+                }
                 reservation = currentReservation
                 onCustodyAdmission()
                 lifetime.requireActive(currentReservation.ticket)
-                beginAttempted = true
                 Intent.AccountExport(kind = kind, id = id,
-                    token = sessions.beginAccountExport(kind.nativeValue, intentBytes),
+                    token = begun.lease,
                     admissionTicket = admission.ticket())
             }
         } catch (error: Exception) {
             // A known rejection grants no token. An ambiguous JNI result cannot
             // justify resetting another selected-context export owner.
-            if (beginAttempted && error !is VaultBeginRejection) cleanupFault = true
+            if (beginAttempted && error !is VaultBeginRejection && !begunLeaseReleased) {
+                cleanupFault = true
+            }
             reservation?.let { lifetime.cancel(it.ticket); closeReservation(it) }
             completion(Result.failure(when {
                 cleanupFault -> VaultFailure(VaultFailureCode.STORAGE)
@@ -720,7 +765,12 @@ internal class AndroidVaultCoordinator(
             }))
             return
         } finally { intentBytes.fill(0) }
-        start(intent, completion, reservation)
+        val qrLifetime = capturedLifetime ?: run {
+            cleanupFault = true
+            completion(Result.failure(VaultFailure(VaultFailureCode.STORAGE)))
+            return
+        }
+        start(intent, { result -> completion(result.map { it to qrLifetime }) }, reservation)
     }
 
     fun revealPhrase(id: String, deadline: Long, conceal: (VaultFailureCode) -> Unit,
@@ -1117,7 +1167,7 @@ internal class AndroidVaultCoordinator(
 
     private fun beginKeylessReviewScan(
         begin: () -> ByteArray,
-        completion: (Result<ByteArray?>) -> Unit,
+        completion: (Result<AndroidQrLifetimeLease?>) -> Unit,
     ) {
         if (cleanupFault || isBusy) {
             completion(Result.failure(VaultFailure(if (cleanupFault) VaultFailureCode.STORAGE else VaultFailureCode.BUSY)))
@@ -1126,11 +1176,11 @@ internal class AndroidVaultCoordinator(
         val result = runCatching {
             admission.transition {
                 onCustodyAdmission()
-                consumeNativeBeginPacket(begin())
+                consumeQrLifetimeLeasePacket(begin(), scheduler.now())
             }
         }
-        val handle = result.getOrNull()
-        if (handle == null) {
+        val begun = result.getOrNull()
+        if (begun == null) {
             if (result.exceptionOrNull() !is VaultBeginRejection) cleanupFault = true
             completion(Result.failure(result.exceptionOrNull()?.let(::keylessFailure)
                 ?.takeUnless { cleanupFault } ?: VaultFailure(
@@ -1138,8 +1188,8 @@ internal class AndroidVaultCoordinator(
                 )))
             return
         }
-        pendingReviewScan = handle
-        completion(Result.success(handle))
+        pendingReviewScan = begun.lease.copyOf()
+        completion(Result.success(begun))
     }
 
     private fun startKeyless(

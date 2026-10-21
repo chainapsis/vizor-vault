@@ -250,6 +250,8 @@ internal class SyntheticVaultNative : VaultNativeAccess {
     var independentBatchScans = 0
     var activeScan: ByteArray? = null
     var scanPacketOverride: ByteArray? = null
+    var scanLifetimeKind = AndroidQrLifetime.TIMED_TAG
+    var scanRemainingMs = 120_000
     var scanThrows = false
     var afterScan: (() -> Unit)? = null
     var cancelStatus = 0
@@ -304,7 +306,8 @@ internal class SyntheticVaultNative : VaultNativeAccess {
         scans++
         val handle = ByteArray(32) { scans.toByte() }
         activeScan = handle.copyOf()
-        val result = scanPacketOverride?.copyOf() ?: packet(handle)
+        val result = scanPacketOverride?.copyOf() ?: ByteBuffer.allocate(44)
+            .putInt(0).put(handle).putInt(scanLifetimeKind).putInt(scanRemainingMs).array()
         afterScan?.invoke()
         if (scanThrows) throw VaultFailure(VaultFailureCode.NATIVE)
         return result.also { secretReferences.add(it) }
@@ -359,7 +362,8 @@ internal class SyntheticVaultNative : VaultNativeAccess {
         assert(bytes.contentEquals(expected))
         bytes.fill(0)
         spendBuffers.add(payload)
-        val result = packet(ByteArray(64) { 9 } + ByteBuffer.allocate(4).putInt(60_000).array())
+        val result = packet(ByteArray(64) { 9 } + ByteBuffer.allocate(8)
+            .putInt(AndroidQrLifetime.TIMED_TAG).putInt(60_000).array())
         roundPackets.add(result)
         afterRoundFinish?.invoke()
         return result

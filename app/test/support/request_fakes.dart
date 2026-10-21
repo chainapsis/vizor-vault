@@ -64,6 +64,7 @@ class RecordingReviewScanService implements ReviewScanService {
       'version': 1,
       'id': id,
       'handle': ordinal.toRadixString(16).padLeft(64, '0'),
+      'lifetime': {'kind': 'timed', 'remainingMs': 120000},
       if (profile != ReviewScanProfile.ordinary) 'profile': profile.wireName,
     },
     id,
@@ -125,6 +126,7 @@ SigningResponseDisplay responseDisplayFixture(
   {
     'version': 1,
     'id': id,
+    'lifetime': {'kind': 'timed', 'remainingMs': 120000},
     'display': Uint8List.fromList(
       utf8.encode(jsonEncode(responseDisplayFields(review))),
     ),
@@ -143,6 +145,7 @@ Map<String, dynamic> requestReviewFixture(String handle) {
   review['network'] = kSignerNetwork;
   return {
     'ok': true,
+    'lifetime': {'kind': 'timed', 'remainingMs': 120000},
     'handle': handle,
     'review': review,
     'reviewHash': manifest['review_hash'],

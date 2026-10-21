@@ -392,7 +392,8 @@ private final class FaultVaultSessions: IOSVaultNativeSessions {
   var beforePairingRender: (() -> Void)?
   var afterPairingRender: (() -> Void)?
   var pairingExportOverride: (() -> SealNativeFinishResult)?
-  var pairingExportBeginOverride: (() -> SealNativeLeaseResult)?
+  var pairingExportBeginOverride: (() -> SealQrLifetimeLeaseResult)?
+  var pairingExportRemainingMsOverride: UInt32?
   var pairingRenderOverride: (() -> SealNativeDisplayResult)?
   var passphraseBegins = 0
   var passphraseSubmits = 0
@@ -418,14 +419,21 @@ private final class FaultVaultSessions: IOSVaultNativeSessions {
     afterRender?()
     if let renderFailure {
       seal_mobile_free(result.display)
-      return SealNativeDisplayResult(status: renderFailure, display: SealMobileBuffer(data: nil, len: 0))
+      return SealNativeDisplayResult(
+        status: renderFailure, display: SealMobileBuffer(data: nil, len: 0),
+        lifetime_kind: 0, remaining_ms: 0)
     }
     return result
   }
-  func beginAccountExport(_ kind: IOSAccountExportKind, _ intent: UnsafeBufferPointer<UInt8>) -> SealNativeLeaseResult {
+  func beginAccountExport(_ kind: IOSAccountExportKind, _ intent: UnsafeBufferPointer<UInt8>) -> SealQrLifetimeLeaseResult {
     pairingExportBegins.append((kind.rawValue, Data(buffer: intent)))
-    return pairingExportBeginOverride?()
+    var result = pairingExportBeginOverride?()
       ?? seal_vault_export_begin(kind.rawValue, intent.baseAddress, intent.count)
+    if let remainingMs = pairingExportRemainingMsOverride, result.status == 0 {
+      result.lifetime_kind = IOSQrLifetime.timedTag
+      result.remaining_ms = remainingMs
+    }
+    return result
   }
   func finishAccountExport(_ lease: SealNativeToken) -> SealNativeFinishResult {
     pairingExports += 1
@@ -1143,7 +1151,7 @@ final class VaultTests: XCTestCase {
       XCTAssertEqual(gate.hasCleanupFault, !verified)
       if verified { let removal = try gate.reserveRemoval(); removal.close() }
       else {
-        onMain { coordinator.exportAccount(id: Self.accountRevealId, deadline: IOSMonotonicClock.now() + 120) { XCTAssertEqual($0.failure, .storage) } }
+        onMain { coordinator.exportAccount(id: Self.accountRevealId) { XCTAssertEqual($0.failure, .storage) } }
         expectRemovalBlocked(gate, by: .storage)
       }
       XCTAssertTrue(keychain.contexts.isEmpty)
@@ -1255,7 +1263,7 @@ final class VaultTests: XCTestCase {
     }
     wait(for: [entered], timeout: 8)
     expectRemovalBlocked(gate, by: .busy)
-    onMain { coordinator.exportAccount(id: Self.accountRevealId, deadline: IOSMonotonicClock.now() + 120) { XCTAssertEqual($0.failure, .busy) } }
+    onMain { coordinator.exportAccount(id: Self.accountRevealId) { XCTAssertEqual($0.failure, .busy) } }
     release.signal(); wait(for: [replied], timeout: 8)
     XCTAssertTrue(keychain.contexts.isEmpty)
     let removal = try gate.reserveRemoval(); removal.close()
@@ -1378,13 +1386,13 @@ final class VaultTests: XCTestCase {
       let removal = kind == "removal" ? try gate.reserveRemoval() : nil
       onMain {
         coordinator.didBecomeActive()
-        coordinator.exportAccount(id: Self.accountRevealId, deadline: IOSMonotonicClock.now() + 120) { XCTAssertEqual($0.failure, .busy) }
+        coordinator.exportAccount(id: Self.accountRevealId) { XCTAssertEqual($0.failure, .busy) }
         coordinator.finishSigning(binding: SealNativeBinding(), deadline: IOSMonotonicClock.now() + 120) {
           XCTAssertEqual($0.failure, .busy)
         }
         coordinator.revealPhrase(id: String(repeating: "a", count: 64), deadline: IOSMonotonicClock.now() + 120,
           conceal: { _ in XCTFail("Rejected custody cannot conceal another owner") }) { XCTAssertEqual($0.failure, .busy) }
-        coordinator.beginReviewScan(deadline: IOSMonotonicClock.now() + 120) { XCTAssertEqual($0.failure, .busy) }
+        coordinator.beginReviewScan() { XCTAssertEqual($0.failure, .busy) }
         let accepted = Data(repeating: 0, count: 6).withUnsafeBytes {
           coordinator.createConfirmedDraft(token: SealNativeToken(), answers: $0, deadline: IOSMonotonicClock.now() + 300) {
             XCTAssertEqual($0.failure, .busy)
@@ -1421,7 +1429,7 @@ final class VaultTests: XCTestCase {
     }
     onMain {
       coordinator.withStorageOwner(root) {
-        coordinator.exportAccount(id: Self.accountRevealId, deadline: IOSMonotonicClock.now() + 120) { result in
+        coordinator.exportAccount(id: Self.accountRevealId) { result in
           XCTAssertEqual(result.failure, .cancelled); terminal.fulfill()
         }
       }
@@ -1449,7 +1457,7 @@ final class VaultTests: XCTestCase {
     let delivered = expectation(description: "borrowed account display delivered")
     onMain {
       coordinator.withStorageOwner(root) {
-        coordinator.exportAccount(id: Self.accountRevealId, deadline: IOSMonotonicClock.now() + 120) { result in
+        coordinator.exportAccount(id: Self.accountRevealId) { result in
           XCTAssertNil(result.failure)
           XCTAssertNotNil(try? result.get())
           delivered.fulfill()
@@ -1461,7 +1469,7 @@ final class VaultTests: XCTestCase {
     awaitCleanup(coordinator)
     XCTAssertTrue(root.isCurrent)
     expectRemovalBlocked(gate, by: .busy)
-    onMain { coordinator.exportAccount(id: Self.accountRevealId, deadline: IOSMonotonicClock.now() + 120) { XCTAssertEqual($0.failure, .busy) } }
+    onMain { coordinator.exportAccount(id: Self.accountRevealId) { XCTAssertEqual($0.failure, .busy) } }
     root.close()
     let removal = try gate.reserveRemoval(); removal.close()
   }
@@ -1477,7 +1485,7 @@ final class VaultTests: XCTestCase {
       first.finishSigning(binding: SealNativeBinding(), deadline: IOSMonotonicClock.now() + 120) {
         XCTAssertEqual($0.failure, .storage)
       }
-      second.exportAccount(id: Self.accountRevealId, deadline: IOSMonotonicClock.now() + 120) { XCTAssertEqual($0.failure, .storage) }
+      second.exportAccount(id: Self.accountRevealId) { XCTAssertEqual($0.failure, .storage) }
     }
     XCTAssertEqual(sessions.begins, 1)
     XCTAssertTrue(keychain.contexts.isEmpty)
@@ -1534,7 +1542,7 @@ final class VaultTests: XCTestCase {
     marker.onRead = { root.close() }
     onMain {
       coordinator.withStorageOwner(root) {
-        coordinator.exportAccount(id: Self.accountRevealId, deadline: IOSMonotonicClock.now() + 120) { result in
+        coordinator.exportAccount(id: Self.accountRevealId) { result in
           XCTAssertEqual(result.failure, .cancelled); finished.fulfill()
         }
       }
@@ -1554,7 +1562,7 @@ final class VaultTests: XCTestCase {
       coordinator.removeConfirmedVault { result in
         XCTAssertNil(result.failure)
         XCTAssertTrue(gate.removalPending)
-        coordinator.exportAccount(id: Self.accountRevealId, deadline: IOSMonotonicClock.now() + 120) { XCTAssertEqual($0.failure, .busy) }
+        coordinator.exportAccount(id: Self.accountRevealId) { XCTAssertEqual($0.failure, .busy) }
         coordinator.removeConfirmedVault { XCTAssertEqual($0.failure, .busy) }
         finished.fulfill()
       }
@@ -1575,9 +1583,9 @@ final class VaultTests: XCTestCase {
     var handle: SealNativeToken?
     onMain {
       coordinator.withStorageOwner(root) {
-        coordinator.beginReviewScan(deadline: IOSMonotonicClock.now() + 120) { result in
+        coordinator.beginReviewScan() { result in
           XCTAssertNil(result.failure)
-          handle = (try? result.get())?.copyHandle()
+          handle = (try? result.get())?.0.copyHandle()
           prepared.fulfill()
         }
       }
@@ -1605,6 +1613,8 @@ final class VaultTests: XCTestCase {
     sessions.reviewScanOverride = { _ in
       var result = SealVaultScanResult(); result.status = 0
       withUnsafeMutableBytes(of: &result.handle.bytes) { $0[0] = 1 }
+      result.lifetime_kind = IOSQrLifetime.timedTag
+      result.remaining_ms = 120_000
       return result
     }
     let coordinator = IOSVaultCoordinator(
@@ -1617,9 +1627,9 @@ final class VaultTests: XCTestCase {
     let finished = expectation(description: "multiple recipient scan prepared")
     var scanOwner: IOSVaultScanHandleOwner?
     onMain {
-      coordinator.beginMultipleRecipientReviewScan(deadline: IOSMonotonicClock.now() + 120) { result in
+      coordinator.beginMultipleRecipientReviewScan() { result in
         XCTAssertNil(result.failure)
-        scanOwner = try? result.get()
+        scanOwner = try? result.get().0
         finished.fulfill()
       }
     }
@@ -1640,6 +1650,8 @@ final class VaultTests: XCTestCase {
     sessions.reviewScanOverride = { _ in
       var result = SealVaultScanResult(); result.status = 0
       withUnsafeMutableBytes(of: &result.handle.bytes) { $0[0] = 2 }
+      result.lifetime_kind = IOSQrLifetime.timedTag
+      result.remaining_ms = 120_000
       return result
     }
     let coordinator = IOSVaultCoordinator(
@@ -1652,9 +1664,9 @@ final class VaultTests: XCTestCase {
     let finished = expectation(description: "independent batch scan prepared")
     var scanOwner: IOSVaultScanHandleOwner?
     onMain {
-      coordinator.beginIndependentBatchReviewScan(deadline: IOSMonotonicClock.now() + 120) { result in
+      coordinator.beginIndependentBatchReviewScan() { result in
         XCTAssertNil(result.failure)
-        scanOwner = try? result.get()
+        scanOwner = try? result.get().0
         finished.fulfill()
       }
     }
@@ -2033,7 +2045,7 @@ final class VaultTests: XCTestCase {
     onMain {
       XCTAssertTrue(coordinator.isBusy)
       coordinator.removeConfirmedVault { XCTAssertEqual($0.failure, .busy) }
-      coordinator.exportAccount(id: Self.accountRevealId, deadline: IOSMonotonicClock.now() + 120) { XCTAssertEqual($0.failure, .busy) }
+      coordinator.exportAccount(id: Self.accountRevealId) { XCTAssertEqual($0.failure, .busy) }
       coordinator.didEnterBackground()
       coordinator.cancel { XCTAssertNil($0.failure); cancelled.fulfill() }
       XCTAssertTrue(coordinator.isBusy)
@@ -2065,7 +2077,7 @@ final class VaultTests: XCTestCase {
     onMain {
       coordinator.didEnterBackground(); coordinator.didBecomeActive()
       coordinator.removeConfirmedVault { XCTAssertEqual($0.failure, .storage) }
-      coordinator.exportAccount(id: Self.accountRevealId, deadline: IOSMonotonicClock.now() + 120) { XCTAssertEqual($0.failure, .storage) }
+      coordinator.exportAccount(id: Self.accountRevealId) { XCTAssertEqual($0.failure, .storage) }
     }
     XCTAssertEqual(keychain.events, events)
   }
@@ -2097,7 +2109,7 @@ final class VaultTests: XCTestCase {
 
   private func addressOwner(_ coordinator: IOSVaultCoordinator, registry: IOSCameraAdmissionRegistry,
                             clock: VaultTestClock, foreground: @escaping () -> Bool = { true },
-                            begin: @escaping () -> SealVaultScanResult = seal_address_scan_begin) -> IOSVaultAddressScan {
+                            begin: @escaping () -> SealQrLifetimeLeaseResult = seal_address_scan_begin) -> IOSVaultAddressScan {
     IOSVaultAddressScan(coordinator: coordinator, now: clock.now, foreground: foreground,
       cameraOccupied: { registry.hasOwner }, beginNative: begin,
       registerCamera: { registry.beginScan($0, purpose: .receiveAddress) },
@@ -2108,7 +2120,7 @@ final class VaultTests: XCTestCase {
                              address: String, id: String = "address") -> String {
     var handle = ""
     onMain {
-      owner.start(id: id) { handle = try! $0.get() }
+      owner.start(id: id) { handle = try! $0.get().handle }
       let camera = registry.reserve(viewId: 80, handle: handle)!
       XCTAssertEqual(camera.purpose, .receiveAddress)
       XCTAssertTrue(registry.attach(camera) {})
@@ -3196,7 +3208,7 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(words?.wordIndex(at: 23), 102); XCTAssertTrue(coordinator.isBusy)
     closePhrase(coordinator, id: "second")
     let exported = expectation(description: "account owner retained")
-    onMain { coordinator.exportAccount(id: Self.accountRevealId, deadline: IOSMonotonicClock.now() + 120) { XCTAssertNil($0.failure); exported.fulfill() } }
+    onMain { coordinator.exportAccount(id: Self.accountRevealId) { XCTAssertNil($0.failure); exported.fulfill() } }
     wait(for: [exported], timeout: 8)
     onMain { coordinator.closePhrase(id: "second") { XCTAssertEqual(try? $0.get(), false) } }
     XCTAssertTrue(coordinator.isBusy); discard(coordinator)
@@ -3713,7 +3725,7 @@ final class VaultTests: XCTestCase {
     let registry = IOSCameraAdmissionRegistry(), clock = VaultTestClock()
     let owner = addressOwner(coordinator, registry: registry, clock: clock)
     onMain {
-      var handle = ""; owner.start(id: "address") { handle = try! $0.get() }
+      var handle = ""; owner.start(id: "address") { handle = try! $0.get().handle }
       XCTAssertFalse(owner.acceptCandidate(handle, text: receiveCases()[1]["address"] as! String) {
         XCTAssertFalse(owner.acceptCandidate(handle, text: receiveCases()[1]["address"] as! String) { true })
         owner.cancel(id: "address"); return true
@@ -3858,7 +3870,8 @@ final class VaultTests: XCTestCase {
     create(coordinator)
     let readsBefore = keychain.readPolicies.count
     sessions.pairingExportBeginOverride = {
-      SealNativeLeaseResult(status: 4, lease: SealNativeToken())
+      SealQrLifetimeLeaseResult(
+        status: 4, lease: SealNativeToken(), lifetime_kind: 0, remaining_ms: 0)
     }
     XCTAssertNil(export(coordinator, expected: .busy))
     XCTAssertEqual(sessions.pairingExportBegins.count, 1)
@@ -3876,6 +3889,7 @@ final class VaultTests: XCTestCase {
     )
     onMain { coordinator.didBecomeActive() }
     create(coordinator)
+    sessions.pairingExportRemainingMsOverride = 200
     let reading = expectation(description: "viewing-only account finish entered")
     let terminal = expectation(description: "expired account owner retired")
     let release = DispatchSemaphore(value: 0)
@@ -3884,9 +3898,7 @@ final class VaultTests: XCTestCase {
       _ = release.wait(timeout: .now() + 8)
     }
     onMain {
-      coordinator.exportAccount(
-        id: Self.accountRevealId, deadline: IOSMonotonicClock.now() + 0.2
-      ) { result in
+      coordinator.exportAccount(id: Self.accountRevealId) { result in
         XCTAssertEqual(result.failure, .expired)
         terminal.fulfill()
       }
@@ -3919,7 +3931,7 @@ final class VaultTests: XCTestCase {
     var callbacks = 0
     onMain {
       coordinator.exportAccount(
-        id: Self.accountRevealId, deadline: IOSMonotonicClock.now() + 120
+        id: Self.accountRevealId
       ) { result in
         XCTAssertEqual(result.failure, .cancelled)
         callbacks += 1
@@ -3963,7 +3975,7 @@ final class VaultTests: XCTestCase {
       _ = release.wait(timeout: .now() + 8)
     }
     var callbacks = 0
-    onMain { coordinator.exportAccount(id: Self.accountRevealId, deadline: IOSMonotonicClock.now() + 120) { result in
+    onMain { coordinator.exportAccount(id: Self.accountRevealId) { result in
       XCTAssertEqual(result.failure, .cancelled)
       callbacks += 1
       terminal.fulfill()
@@ -5737,8 +5749,8 @@ final class VaultTests: XCTestCase {
     var exports = 0
     let done = expectation(description: "delivered when active")
     onMain {
-      coordinator.exportAccount(id: Self.accountRevealId, deadline: IOSMonotonicClock.now() + 120) { result in
-        XCTAssertEqual((try? result.get())?.withBytes { Data(buffer: $0) }, self.currentAccountPairingDisplayFixture())
+      coordinator.exportAccount(id: Self.accountRevealId) { result in
+        XCTAssertEqual((try? result.get())?.0?.withBytes { Data(buffer: $0) }, self.currentAccountPairingDisplayFixture())
         exports += 1
         done.fulfill()
       }
@@ -5769,7 +5781,7 @@ final class VaultTests: XCTestCase {
     }
     var cancelled = 0
     onMain {
-      coordinator.exportAccount(id: Self.accountRevealId, deadline: IOSMonotonicClock.now() + 120) { result in
+      coordinator.exportAccount(id: Self.accountRevealId) { result in
         XCTAssertEqual(result.failure, .cancelled)
         cancelled += 1
       }
@@ -6006,6 +6018,8 @@ final class VaultTests: XCTestCase {
     var display: IOSVaultDisplayBuffer?
     var callbacks = 0
     onMain {
+      XCTAssertNil(owner.responseLifetime(id: fields["id"] as! String))
+      XCTAssertNil(owner.responseLifetime(id: String(repeating: "ff", count: 32)))
       owner.approve(IOSVaultReviewApproval.parse(fields)!) { result in
         XCTAssertNil(result.failure); display = try? result.get(); callbacks += 1; ready.fulfill()
       }
@@ -6016,9 +6030,12 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(sessions.begins, 1)
     XCTAssertEqual(sessions.renderedResponses.count, 1)
     onMain {
+      XCTAssertNotNil(owner.responseLifetime(id: fields["id"] as! String))
+      XCTAssertNil(owner.responseLifetime(id: String(repeating: "ff", count: 32)))
       owner.approve(IOSVaultReviewApproval.parse(fields)!) { XCTAssertEqual($0.failure, .busy) }
       owner.acknowledgeHidden(id: fields["id"] as! String) { XCTAssertEqual($0.failure, .busy) }
       XCTAssertTrue(owner.cancel(id: fields["id"] as! String))
+      XCTAssertNil(owner.responseLifetime(id: fields["id"] as! String))
       XCTAssertNil(display?.withBytes { $0.count })
       XCTAssertTrue(owner.hasOwner)
     }
@@ -6133,7 +6150,10 @@ final class VaultTests: XCTestCase {
       signReady(coordinator)
       sessions.renderOverride = {
         let buffer = nonemptyFailure ? seal_vault_dictionary().response : SealMobileBuffer(data: nil, len: 0)
-        return SealNativeDisplayResult(status: nonemptyFailure ? 9 : 0, display: buffer)
+        return SealNativeDisplayResult(
+          status: nonemptyFailure ? 9 : 0, display: buffer,
+          lifetime_kind: nonemptyFailure ? 0 : IOSQrLifetime.untimedTag,
+          remaining_ms: 0)
       }
       XCTAssertNil(render(coordinator, expected: .native))
       XCTAssertFalse(coordinator.isBusy)
@@ -6170,7 +6190,7 @@ final class VaultTests: XCTestCase {
       onMain {
         coordinator.cancel { XCTAssertNil($0.failure); cleaned = true; clean.fulfill() }
         XCTAssertTrue(coordinator.isBusy)
-        coordinator.exportAccount(id: Self.accountRevealId, deadline: IOSMonotonicClock.now() + 120) { XCTAssertEqual($0.failure, .busy) }
+        coordinator.exportAccount(id: Self.accountRevealId) { XCTAssertEqual($0.failure, .busy) }
         coordinator.renderSigningResponse { XCTAssertEqual($0.failure, .busy) }
       }
       XCTAssertLessThan(IOSMonotonicClock.now() - started, 1)
@@ -6310,7 +6330,7 @@ final class VaultTests: XCTestCase {
       XCTAssertTrue(keychain.contexts.isEmpty)
       XCTAssertEqual(coordinator.hasCleanupFault, expected == .storage)
       if expected == .storage {
-        onMain { coordinator.exportAccount(id: Self.accountRevealId, deadline: IOSMonotonicClock.now() + 120) { XCTAssertEqual($0.failure, .storage) } }
+        onMain { coordinator.exportAccount(id: Self.accountRevealId) { XCTAssertEqual($0.failure, .storage) } }
       }
     }
   }
@@ -6328,7 +6348,7 @@ final class VaultTests: XCTestCase {
         coordinator.finishSigning(binding: SealNativeBinding(), deadline: IOSMonotonicClock.now() + 120) {
           XCTAssertEqual($0.failure, .storage)
         }
-        coordinator.exportAccount(id: Self.accountRevealId, deadline: IOSMonotonicClock.now() + 120) { XCTAssertEqual($0.failure, .storage) }
+        coordinator.exportAccount(id: Self.accountRevealId) { XCTAssertEqual($0.failure, .storage) }
       }
       XCTAssertEqual(sessions.resets, 0)
       XCTAssertTrue(keychain.contexts.isEmpty)
@@ -6449,7 +6469,7 @@ final class VaultTests: XCTestCase {
         cancelled.fulfill()
       }
       XCTAssertTrue(coordinator.isBusy)
-      coordinator.exportAccount(id: Self.accountRevealId, deadline: IOSMonotonicClock.now() + 120) { XCTAssertEqual($0.failure, .busy) }
+      coordinator.exportAccount(id: Self.accountRevealId) { XCTAssertEqual($0.failure, .busy) }
     }
     XCTAssertLessThan(IOSMonotonicClock.now() - started, 1)
     XCTAssertEqual(callbacks, 0)
@@ -6457,7 +6477,7 @@ final class VaultTests: XCTestCase {
     wait(for: [cancelled], timeout: 8)
     onMain {
       XCTAssertTrue(coordinator.hasCleanupFault)
-      coordinator.exportAccount(id: Self.accountRevealId, deadline: IOSMonotonicClock.now() + 120) { XCTAssertEqual($0.failure, .storage) }
+      coordinator.exportAccount(id: Self.accountRevealId) { XCTAssertEqual($0.failure, .storage) }
       XCTAssertEqual(callbacks, 1)
     }
     XCTAssertEqual(sessions.resets, 1)
@@ -6542,7 +6562,7 @@ final class VaultTests: XCTestCase {
     onMain { coordinator.didBecomeActive() }
     create(coordinator)
     let delivered = expectation(description: "account reveal ready")
-    onMain { coordinator.exportAccount(id: Self.accountRevealId, deadline: IOSMonotonicClock.now() + 120) { _ in delivered.fulfill() } }
+    onMain { coordinator.exportAccount(id: Self.accountRevealId) { _ in delivered.fulfill() } }
     wait(for: [delivered], timeout: 8)
     onMain { XCTAssertFalse(coordinator.willResignActive()) }
     awaitCleanup(coordinator)
@@ -6577,7 +6597,7 @@ final class VaultTests: XCTestCase {
     discard(coordinator, expected: .storage)
     XCTAssertNil(handle?.withBytes { $0.count })
     XCTAssertTrue(coordinator.hasCleanupFault)
-    onMain { coordinator.exportAccount(id: Self.accountRevealId, deadline: IOSMonotonicClock.now() + 120) { XCTAssertEqual($0.failure, .storage) } }
+    onMain { coordinator.exportAccount(id: Self.accountRevealId) { XCTAssertEqual($0.failure, .storage) } }
     XCTAssertEqual(sessions.resets, 0)
   }
 
@@ -6588,8 +6608,8 @@ final class VaultTests: XCTestCase {
     let done = expectation(description: "viewing-key owner delivered once")
     var handle: IOSVaultDisplayBuffer?
     var callbacks = 0
-    onMain { coordinator.exportAccount(id: Self.accountRevealId, deadline: IOSMonotonicClock.now() + 120) { result in
-      handle = try? result.get()
+    onMain { coordinator.exportAccount(id: Self.accountRevealId) { result in
+      handle = try? result.get().0
       callbacks += 1
       done.fulfill()
     } }
@@ -6615,15 +6635,18 @@ final class VaultTests: XCTestCase {
     XCTAssertFalse(adopted)
   }
 
-  func testViewingScanReturnsOnlyNativeHandleAndPreservesOriginalDeadline() {
+  func testViewingScanReturnsOnlyNativeHandleAndPreservesOriginalLifetime() {
     let keychain = SyntheticVaultKeychain()
     let sessions = FaultVaultSessions()
     let clock = VaultTestClock()
     let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), now: clock.now, sessions: sessions)
     onMain { coordinator.didBecomeActive() }
     create(coordinator, deadline: 400)
-    let owner = scan(coordinator, deadline: 220)!
-    XCTAssertEqual(owner.deadline, 220)
+    let owner = scan(coordinator)!
+    guard case .timed? = owner.lifetime else {
+      XCTFail("Native review scan must publish a timed lifetime")
+      return
+    }
     let handle = owner.copyHandle()!
     XCTAssertEqual(withUnsafeBytes(of: handle.bytes) { $0.count }, 32)
     XCTAssertEqual(seal_native_status(handle), 6)
@@ -6713,7 +6736,7 @@ final class VaultTests: XCTestCase {
     onMain { coordinator.didBecomeActive() }
     create(coordinator)
     let cancelled = expectation(description: "late read rejected after drain")
-    onMain { coordinator.beginReviewScan(deadline: IOSMonotonicClock.now() + 120) { result in
+    onMain { coordinator.beginReviewScan() { result in
       XCTAssertEqual(result.failure, .cancelled)
       cancelled.fulfill()
     } }
@@ -6721,7 +6744,7 @@ final class VaultTests: XCTestCase {
     onMain {
       coordinator.didEnterBackground()
       coordinator.didBecomeActive()
-      coordinator.beginReviewScan(deadline: IOSMonotonicClock.now() + 120) { XCTAssertEqual($0.failure, .busy) }
+      coordinator.beginReviewScan() { XCTAssertEqual($0.failure, .busy) }
     }
     resume.signal()
     wait(for: [cancelled], timeout: 8)
@@ -6745,7 +6768,7 @@ final class VaultTests: XCTestCase {
     onMain { coordinator.didBecomeActive() }
     create(coordinator)
     let cancelled = expectation(description: "exact late scan cleanup acknowledged")
-    onMain { coordinator.beginReviewScan(deadline: IOSMonotonicClock.now() + 120) { result in
+    onMain { coordinator.beginReviewScan() { result in
       XCTAssertEqual(result.failure, .cancelled)
       cancelled.fulfill()
     } }
@@ -6754,7 +6777,7 @@ final class VaultTests: XCTestCase {
     onMain {
       coordinator.didEnterBackground()
       coordinator.didBecomeActive()
-      coordinator.beginReviewScan(deadline: IOSMonotonicClock.now() + 120) { XCTAssertEqual($0.failure, .busy) }
+      coordinator.beginReviewScan() { XCTAssertEqual($0.failure, .busy) }
     }
     resume.signal()
     wait(for: [cancelled], timeout: 8)
@@ -6765,7 +6788,7 @@ final class VaultTests: XCTestCase {
     awaitCleanup(coordinator)
   }
 
-  func testScanDeadlineBeforeOrAfterNativeAdoptionDoesNotWaitForTimer() {
+  func testScanLifetimeBeforeOrAfterNativeAdoptionDoesNotWaitForTimer() {
     for afterAdoption in [false, true] {
       let keychain = SyntheticVaultKeychain()
       let sessions = FaultVaultSessions()
@@ -6775,7 +6798,7 @@ final class VaultTests: XCTestCase {
       onMain { coordinator.didBecomeActive() }
       create(coordinator, deadline: 400)
       if !afterAdoption { keychain.onCopy = { clock.set(220) } }
-      XCTAssertNil(scan(coordinator, deadline: 220, expected: .expired))
+      XCTAssertNil(scan(coordinator, expected: .expired))
       XCTAssertEqual(sessions.cancellations, afterAdoption ? 1 : 0)
       XCTAssertEqual(sessions.resets, 0)
       XCTAssertFalse(coordinator.isBusy)
@@ -6785,13 +6808,13 @@ final class VaultTests: XCTestCase {
     }
   }
 
-  func testDeliveredScanCannotTransferAfterOriginalDeadline() {
+  func testDeliveredScanCannotTransferAfterOriginalLifetime() {
     let clock = VaultTestClock()
     let sessions = FaultVaultSessions()
     let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(), now: clock.now, sessions: sessions)
     onMain { coordinator.didBecomeActive() }
     create(coordinator, deadline: 400)
-    let owner = scan(coordinator, deadline: 220)!
+    let owner = scan(coordinator)!
     let handle = owner.copyHandle()!
     clock.set(220)
     let done = expectation(description: "expired transfer cleans originating handle")
@@ -6817,7 +6840,7 @@ final class VaultTests: XCTestCase {
     awaitCleanup(coordinator, expected: .storage)
     XCTAssertTrue(coordinator.hasCleanupFault)
     XCTAssertNotNil(owner.copyHandle())
-    onMain { coordinator.beginReviewScan(deadline: IOSMonotonicClock.now() + 120) { XCTAssertEqual($0.failure, .storage) } }
+    onMain { coordinator.beginReviewScan() { XCTAssertEqual($0.failure, .storage) } }
     XCTAssertEqual(sessions.resets, 0)
     sessions.cancelStatus = nil
     XCTAssertTrue(owner.close())
@@ -6828,7 +6851,7 @@ final class VaultTests: XCTestCase {
   func testInvalidScanResultsNeverResolveCleanupUncertainty() {
     for (status, nonzero) in [(UInt32(0), false), (5, false), (1, true), (9, true)] {
       var cancelled = 0
-      let owner = IOSVaultScanHandleOwner(deadline: 220) { _ in cancelled += 1; return 0 }
+      let owner = IOSVaultScanHandleOwner { _ in cancelled += 1; return 0 }
       XCTAssertTrue(owner.beginAdoption())
       var result = SealVaultScanResult()
       result.status = status
@@ -6843,7 +6866,7 @@ final class VaultTests: XCTestCase {
     for (status, failure): (UInt32, IOSVaultFailure) in [
       (1, .native), (4, .native), (9, .native), (11, .networkMismatch),
     ] {
-      let owner = IOSVaultScanHandleOwner(deadline: 220) { _ in XCTFail("Rejected input has no handle to cancel"); return 9 }
+      let owner = IOSVaultScanHandleOwner { _ in XCTFail("Rejected input has no handle to cancel"); return 9 }
       XCTAssertTrue(owner.beginAdoption())
       var result = SealVaultScanResult()
       result.status = status
@@ -6992,7 +7015,7 @@ final class VaultTests: XCTestCase {
     let published = expectation(description: "inactive scene cancels original scan")
     var handle: String?
     onMain { owner.start(id: "current") { result in
-      XCTAssertEqual(result.failure, .cancelled); handle = try? result.get(); published.fulfill()
+      XCTAssertEqual(result.failure, .cancelled); handle = try? result.get().handle; published.fulfill()
     } }
     wait(for: [reading], timeout: 8)
     onMain {
@@ -7118,7 +7141,8 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual((bridgeCall(messenger, "startVaultReviewScan", ["version": true, "id": id]) as? FlutterError)?.code, "invalid_argument")
     permitted = true
     let reply = bridgeCall(messenger, "startVaultReviewScan", arguments) as! [String: Any]
-    XCTAssertEqual(Set(reply.keys), ["version", "id", "handle"])
+    XCTAssertEqual(Set(reply.keys), ["version", "id", "handle", "lifetime"])
+    XCTAssertTrue(IOSQrLifetime.validatesChannelValue(reply["lifetime"]))
     XCTAssertEqual(reply["id"] as? String, id)
     let handle = reply["handle"] as! String
     XCTAssertTrue(IOSQrFrameValidator.isValidHandle(handle))
@@ -7653,7 +7677,7 @@ final class VaultTests: XCTestCase {
     var handle: String?
     onMain {
       owner.start(id: id, profile: profile) { result in
-        XCTAssertNil(result.failure); handle = try? result.get(); done.fulfill()
+        XCTAssertNil(result.failure); handle = try? result.get().handle; done.fulfill()
       }
     }
     wait(for: [done], timeout: 8)
@@ -7690,13 +7714,12 @@ final class VaultTests: XCTestCase {
   }
 
   @discardableResult
-  private func scan(_ coordinator: IOSVaultCoordinator, deadline: TimeInterval = IOSMonotonicClock.now() + 120,
-                    expected: IOSVaultFailure? = nil) -> IOSVaultScanHandleOwner? {
+  private func scan(_ coordinator: IOSVaultCoordinator, expected: IOSVaultFailure? = nil) -> IOSVaultScanHandleOwner? {
     let done = expectation(description: "viewing local scan prepared")
     var owner: IOSVaultScanHandleOwner?
-    onMain { coordinator.beginReviewScan(deadline: deadline) { result in
+    onMain { coordinator.beginReviewScan() { result in
       XCTAssertEqual(result.failure, expected)
-      owner = try? result.get()
+      owner = try? result.get().0
       done.fulfill()
     } }
     wait(for: [done], timeout: 8)
@@ -7727,9 +7750,9 @@ final class VaultTests: XCTestCase {
     var value: Data?
     var handle: IOSVaultDisplayBuffer?
     onMain {
-      coordinator.exportAccount(id: Self.accountRevealId, deadline: IOSMonotonicClock.now() + 120) { result in
+      coordinator.exportAccount(id: Self.accountRevealId) { result in
         XCTAssertEqual(result.failure, expected)
-        handle = try? result.get()
+        handle = try? result.get().0
         value = handle?.withBytes { Data(buffer: $0) }
         done.fulfill()
       }

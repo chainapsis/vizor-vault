@@ -9,14 +9,11 @@ import 'native_signing_round_review.dart';
 import 'native_spend_review.dart';
 import 'privacy_events.dart';
 import 'qr_frame.dart';
+import 'qr_lifetime.dart';
 import 'spend_review.dart';
 import 'transparent_operation_review.dart';
 
 const _maximumReviewJsonBytes = 128 * 1024;
-// Ordinary native phases grant at most 300s. Linked TEX keeps one 120s native
-// lifetime across review, authorization and response. A future QR budget needs
-// a new frozen contract rather than silently widening this parser.
-const _maximumRemainingMs = 300000;
 const _bindingKeys = {
   'handle',
   'requestId',
@@ -235,11 +232,13 @@ final class SharedSpendScanSession {
   const SharedSpendScanSession._({
     required this.id,
     required this.handle,
-    required this.remainingMs,
+    required this.lifetime,
+    required this.stagedFinalCandidate,
   });
   final String id;
   final String handle;
-  final int remainingMs;
+  final QrLifetime lifetime;
+  final bool stagedFinalCandidate;
 }
 
 final class SharedSpendResponse {
@@ -247,12 +246,12 @@ final class SharedSpendResponse {
     required this.id,
     required this.displayId,
     required this.frameCount,
-    required this.remainingMs,
+    required this.lifetime,
   });
   final String id;
   final String displayId;
   final int frameCount;
-  final int remainingMs;
+  final QrLifetime lifetime;
 }
 
 final class SharedSpendResponseFrame {
@@ -277,8 +276,9 @@ sealed class SharedRoundScanOutcome {
 }
 
 final class SharedRoundReviewed extends SharedRoundScanOutcome {
-  const SharedRoundReviewed(this.ready);
+  const SharedRoundReviewed(this.ready, {this.replaced = false});
   final SharedRoundReviewReady ready;
+  final bool replaced;
 }
 
 final class SharedRoundReplay extends SharedRoundScanOutcome {
@@ -329,28 +329,28 @@ final class SharedSpendScanProgress extends SharedSpendEvent {
     super.id, {
     required this.uniqueFragments,
     required this.expectedFragments,
-    required this.remainingMs,
+    required this.lifetime,
   });
   final int uniqueFragments;
   final int expectedFragments;
-  final int remainingMs;
+  final QrLifetime lifetime;
 }
 
 final class SharedSpendScanReady extends SharedSpendEvent {
   const SharedSpendScanReady._(
     super.id, {
     required this.handle,
-    required this.remainingMs,
+    required this.lifetime,
   });
   final String handle;
-  final int remainingMs;
+  final QrLifetime lifetime;
 }
 
 sealed class SharedReviewReady extends SharedSpendEvent {
   const SharedReviewReady(super.id);
 
   SharedRequestBinding get binding;
-  int get remainingMs;
+  QrLifetime get lifetime;
   SpendNetwork get network;
   String get accountCommitmentHex;
 }
@@ -360,13 +360,13 @@ final class SharedSpendReviewReady extends SharedReviewReady {
     super.id, {
     required this.binding,
     required this.review,
-    required this.remainingMs,
+    required this.lifetime,
   });
   @override
   final SharedSpendBinding binding;
   final NativeSpendReview review;
   @override
-  final int remainingMs;
+  final QrLifetime lifetime;
 
   @override
   SpendNetwork get network => review.review.network;
@@ -380,14 +380,14 @@ final class SharedRoundReviewReady extends SharedReviewReady {
     super.id, {
     required this.binding,
     required this.review,
-    required this.remainingMs,
+    required this.lifetime,
   });
 
   @override
   final SharedRoundBinding binding;
   final NativeSigningRoundReview review;
   @override
-  final int remainingMs;
+  final QrLifetime lifetime;
 
   @override
   SpendNetwork get network => review.network;
@@ -401,14 +401,14 @@ final class SharedLinkedTexReviewReady extends SharedReviewReady {
     super.id, {
     required this.binding,
     required this.review,
-    required this.remainingMs,
+    required this.lifetime,
   });
 
   @override
   final SharedLinkedTexBinding binding;
   final LinkedTexReview review;
   @override
-  final int remainingMs;
+  final QrLifetime lifetime;
 
   @override
   SpendNetwork get network => review.network;
@@ -422,14 +422,14 @@ final class SharedTransparentOperationReviewReady extends SharedReviewReady {
     super.id, {
     required this.binding,
     required this.review,
-    required this.remainingMs,
+    required this.lifetime,
   });
 
   @override
   final SharedTransparentOperationBinding binding;
   final TransparentOperationReview review;
   @override
-  final int remainingMs;
+  final QrLifetime lifetime;
 
   @override
   SpendNetwork get network => review.network;
@@ -491,19 +491,22 @@ final class PlatformSharedSpendService implements SharedSpendService {
       'id',
       'handle',
       'phase',
-      'remainingMs',
+      'lifetime',
+      'stagedFinalCandidate',
     }, 'invalid_shared_spend_session');
     if (reply['version'] is! int ||
         reply['version'] != 1 ||
         reply['id'] != id ||
-        reply['phase'] != 'scanning') {
+        reply['phase'] != 'scanning' ||
+        reply['stagedFinalCandidate'] is! bool) {
       throw const NativeFailure('invalid_shared_spend_session');
     }
     return SharedSpendScanSession._(
       id: id,
       handle: _requireHex(reply['handle'], 'invalid_shared_spend_session'),
-      remainingMs: _requireRemaining(
-        reply['remainingMs'],
+      stagedFinalCandidate: reply['stagedFinalCandidate'] as bool,
+      lifetime: _requireLifetime(
+        reply['lifetime'],
         'invalid_shared_spend_session',
       ),
     );
@@ -527,6 +530,7 @@ final class PlatformSharedSpendService implements SharedSpendService {
     }
     switch (value['outcome']) {
       case 'reviewed':
+      case 'replaced':
         final fields = _reply(value, const {
           'version',
           'id',
@@ -536,7 +540,7 @@ final class PlatformSharedSpendService implements SharedSpendService {
           'reviewId',
           'binding',
           'review',
-          'remainingMs',
+          'lifetime',
         }, 'shared_spend_cleanup');
         if (fields['phase'] != 'reviewing') {
           throw const NativeFailure('shared_spend_cleanup');
@@ -553,8 +557,9 @@ final class PlatformSharedSpendService implements SharedSpendService {
               fields['review'],
               expectedBinding: binding.reviewBinding,
             ),
-            remainingMs: _remaining(fields['remainingMs']),
+            lifetime: _lifetime(fields['lifetime']),
           ),
+          replaced: value['outcome'] == 'replaced',
         );
       case 'replay':
         final fields = _reply(value, const {
@@ -565,7 +570,7 @@ final class PlatformSharedSpendService implements SharedSpendService {
           'ownerId',
           'displayId',
           'frameCount',
-          'remainingMs',
+          'lifetime',
         }, 'shared_spend_cleanup');
         if (fields['phase'] != 'response') {
           throw const NativeFailure('shared_spend_cleanup');
@@ -602,7 +607,7 @@ final class PlatformSharedSpendService implements SharedSpendService {
       'phase',
       'displayId',
       'frameCount',
-      'remainingMs',
+      'lifetime',
     }, 'invalid_shared_spend_response');
     final frameCount = reply['frameCount'];
     const maximumFrames = 12;
@@ -622,8 +627,8 @@ final class PlatformSharedSpendService implements SharedSpendService {
         'invalid_shared_spend_response',
       ),
       frameCount: frameCount,
-      remainingMs: _requireRemaining(
-        reply['remainingMs'],
+      lifetime: _requireLifetime(
+        reply['lifetime'],
         'invalid_shared_spend_response',
       ),
     );
@@ -822,7 +827,7 @@ SharedSpendScanProgress _scanProgress(String id, Object? value) {
   final result = _exactMap(value, const {
     'uniqueFragments',
     'expectedFragments',
-    'remainingMs',
+    'lifetime',
   });
   final unique = result['uniqueFragments'];
   final expected = result['expectedFragments'];
@@ -838,16 +843,16 @@ SharedSpendScanProgress _scanProgress(String id, Object? value) {
     id,
     uniqueFragments: unique,
     expectedFragments: expected,
-    remainingMs: _remaining(result['remainingMs']),
+    lifetime: _lifetime(result['lifetime']),
   );
 }
 
 SharedSpendScanReady _scanReady(String id, Object? value) {
-  final result = _exactMap(value, const {'handle', 'remainingMs'});
+  final result = _exactMap(value, const {'handle', 'lifetime'});
   return SharedSpendScanReady._(
     id,
     handle: _hex64(result['handle']),
-    remainingMs: _remaining(result['remainingMs']),
+    lifetime: _lifetime(result['lifetime']),
   );
 }
 
@@ -856,8 +861,8 @@ SharedReviewReady _reviewReady(String id, Object? value) {
   final profile = value['profile'];
   final result = switch (profile) {
     LinkedTexReview.profileName || TransparentOperationReview.profileName =>
-      _exactMap(value, const {'profile', 'binding', 'review', 'remainingMs'}),
-    null => _exactMap(value, const {'binding', 'review', 'remainingMs'}),
+      _exactMap(value, const {'profile', 'binding', 'review', 'lifetime'}),
+    null => _exactMap(value, const {'binding', 'review', 'lifetime'}),
     _ => throw const FormatException(),
   };
   final source = jsonEncode(result['review']);
@@ -870,7 +875,7 @@ SharedReviewReady _reviewReady(String id, Object? value) {
       id,
       binding: binding,
       review: LinkedTexReview.fromNative(result['review']),
-      remainingMs: _remaining(result['remainingMs']),
+      lifetime: _lifetime(result['lifetime']),
     );
   }
   if (profile == TransparentOperationReview.profileName) {
@@ -881,7 +886,7 @@ SharedReviewReady _reviewReady(String id, Object? value) {
       id,
       binding: binding,
       review: TransparentOperationReview.fromNative(result['review']),
-      remainingMs: _remaining(result['remainingMs']),
+      lifetime: _lifetime(result['lifetime']),
     );
   }
   final binding = SharedSpendBinding.fromNative(result['binding']);
@@ -889,7 +894,7 @@ SharedReviewReady _reviewReady(String id, Object? value) {
     id,
     binding: binding,
     review: NativeSpendReview.decodeJson(source, identity: binding.identity),
-    remainingMs: _remaining(result['remainingMs']),
+    lifetime: _lifetime(result['lifetime']),
   );
 }
 
@@ -917,7 +922,7 @@ SharedSpendResponse _response(String id, Object? value) {
     'phase',
     'displayId',
     'frameCount',
-    'remainingMs',
+    'lifetime',
   });
   final frameCount = reply['frameCount'];
   if (reply['version'] != 1 ||
@@ -932,7 +937,7 @@ SharedSpendResponse _response(String id, Object? value) {
     id: id,
     displayId: _hex64(reply['displayId']),
     frameCount: frameCount,
-    remainingMs: _remaining(reply['remainingMs']),
+    lifetime: _lifetime(reply['lifetime']),
   );
 }
 
@@ -974,9 +979,9 @@ String _requireHex(Object? value, String code) {
   }
 }
 
-int _requireRemaining(Object? value, String code) {
+QrLifetime _requireLifetime(Object? value, String code) {
   try {
-    return _remaining(value);
+    return _lifetime(value);
   } catch (_) {
     throw NativeFailure(code);
   }
@@ -992,12 +997,7 @@ List<int> _decodeHex(String value) => [
     int.parse(value.substring(index, index + 2), radix: 16),
 ];
 
-int _remaining(Object? value) {
-  if (value is! int || value <= 0 || value > _maximumRemainingMs) {
-    throw const FormatException();
-  }
-  return value;
-}
+QrLifetime _lifetime(Object? value) => QrLifetime.fromNative(value);
 
 String? _platformErrorCode(String value) {
   if (!value.startsWith('vault_')) return null;

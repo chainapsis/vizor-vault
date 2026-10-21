@@ -18,6 +18,74 @@ use std::{
 static REMOVAL_FILES: crate::vault_files::VaultFileOwners =
     crate::vault_files::VaultFileOwners::new();
 
+fn qr_lifetime_policy_packet(env: &JNIEnv<'_>, result: SealQrLifetimePolicyResult) -> jbyteArray {
+    let mut payload = [0_u8; 12];
+    payload[..4].copy_from_slice(&result.lifetime_kind.to_be_bytes());
+    payload[4..].copy_from_slice(&result.revision.to_be_bytes());
+    native_packet(env, result.status, &payload).unwrap_or(ptr::null_mut())
+}
+
+fn qr_lifetime_lease_packet(
+    env: &JNIEnv<'_>,
+    result: SealQrLifetimeLeaseResult,
+    cancel: impl FnOnce(SealNativeToken) -> SealNativeStatus,
+) -> jbyteArray {
+    let mut payload = [0_u8; 40];
+    payload[..32].copy_from_slice(&result.lease.bytes);
+    payload[32..36].copy_from_slice(&result.lifetime_kind.to_be_bytes());
+    payload[36..].copy_from_slice(&result.remaining_ms.to_be_bytes());
+    let delivered = catch_unwind(AssertUnwindSafe(|| {
+        native_packet(env, result.status, &payload)
+    }))
+    .unwrap_or(Err(SealNativeStatus::Internal));
+    if delivered.is_err() && result.status == SealNativeStatus::Ok {
+        let cleaned = catch_unwind(AssertUnwindSafe(|| cancel(result.lease)))
+            .unwrap_or(SealNativeStatus::Internal);
+        if !matches!(
+            cleaned,
+            SealNativeStatus::Ok
+                | SealNativeStatus::Expired
+                | SealNativeStatus::InvalidHandle
+                | SealNativeStatus::InvalidLease
+        ) {
+            return ptr::null_mut();
+        }
+    }
+    delivered.unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_qrLifetimePolicy<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        qr_lifetime_policy_packet(&env, seal_qr_lifetime_policy())
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_qrLifetimePolicySet<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    lifetime_kind: jint,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        let result = if lifetime_kind < 0 {
+            SealQrLifetimePolicyResult {
+                status: SealNativeStatus::InvalidInput,
+                lifetime_kind: 0,
+                revision: 0,
+            }
+        } else {
+            seal_qr_lifetime_policy_set(lifetime_kind as u32)
+        };
+        qr_lifetime_policy_packet(&env, result)
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_beginVaultRemovalFiles<'local>(
     env: JNIEnv<'local>,
@@ -159,12 +227,13 @@ fn append_round_response(output: &mut Vec<u8>, response: SealRoundResponseHandle
 }
 
 fn round_scan_packet(env: &JNIEnv<'_>, result: SealRoundScanResult) -> jbyteArray {
-    let mut output = [0u8; 48];
+    let mut output = [0u8; 52];
     output[..32].copy_from_slice(&result.scan.bytes);
     output[32..36].copy_from_slice(&result.unique_fragments.to_be_bytes());
     output[36..40].copy_from_slice(&result.expected_fragments.to_be_bytes());
-    output[40..44].copy_from_slice(&result.remaining_ms.to_be_bytes());
-    output[44..48].copy_from_slice(&result.frame_state.to_be_bytes());
+    output[40..44].copy_from_slice(&result.lifetime_kind.to_be_bytes());
+    output[44..48].copy_from_slice(&result.remaining_ms.to_be_bytes());
+    output[48..52].copy_from_slice(&result.frame_state.to_be_bytes());
     native_packet(env, result.status, &output).unwrap_or_else(|_| {
         if result.status == SealNativeStatus::Ok || result.status == SealNativeStatus::Pending {
             let _ = seal_round_cancel_intake(result.scan);
@@ -174,18 +243,20 @@ fn round_scan_packet(env: &JNIEnv<'_>, result: SealRoundScanResult) -> jbyteArra
 }
 
 fn round_status_packet(env: &JNIEnv<'_>, result: SealRoundScanStatusResult) -> jbyteArray {
-    let mut output = [0u8; 16];
+    let mut output = [0u8; 20];
     output[..4].copy_from_slice(&result.phase.to_be_bytes());
     output[4..8].copy_from_slice(&result.unique_fragments.to_be_bytes());
     output[8..12].copy_from_slice(&result.expected_fragments.to_be_bytes());
-    output[12..16].copy_from_slice(&result.remaining_ms.to_be_bytes());
+    output[12..16].copy_from_slice(&result.lifetime_kind.to_be_bytes());
+    output[16..20].copy_from_slice(&result.remaining_ms.to_be_bytes());
     native_packet(env, result.status, &output).unwrap_or(ptr::null_mut())
 }
 
 fn round_hidden_packet(env: &JNIEnv<'_>, result: SealRoundHiddenResult) -> jbyteArray {
-    let mut output = [0u8; 36];
+    let mut output = [0u8; 40];
     output[..32].copy_from_slice(&result.hidden.bytes);
-    output[32..].copy_from_slice(&result.remaining_ms.to_be_bytes());
+    output[32..36].copy_from_slice(&result.lifetime_kind.to_be_bytes());
+    output[36..].copy_from_slice(&result.remaining_ms.to_be_bytes());
     native_packet(env, result.status, &output).unwrap_or(ptr::null_mut())
 }
 
@@ -193,31 +264,46 @@ fn round_hidden_outcome_packet(
     env: &JNIEnv<'_>,
     result: SealRoundHiddenAcknowledgeResult,
 ) -> jbyteArray {
-    let mut output = Zeroizing::new(Vec::with_capacity(168));
+    round_hidden_outcome_packet_with(
+        result,
+        |status, output| native_packet(env, status, output),
+        |terminal| seal_round_terminal_cancel(terminal),
+    )
+}
+
+fn round_hidden_outcome_packet_with(
+    result: SealRoundHiddenAcknowledgeResult,
+    deliver: impl FnOnce(SealNativeStatus, &[u8]) -> Result<jbyteArray, SealNativeStatus>,
+    cancel: impl FnOnce(SealNativeToken) -> SealNativeStatus,
+) -> jbyteArray {
+    let mut output = Zeroizing::new(Vec::with_capacity(172));
     output.extend_from_slice(&result.outcome.to_be_bytes());
     output.extend_from_slice(&result.review.bytes);
     output.extend_from_slice(&result.request_retire.bytes);
     output.extend_from_slice(&result.terminal_cancel.bytes);
     append_round_response(&mut output, result.response);
+    output.extend_from_slice(&result.lifetime_kind.to_be_bytes());
     output.extend_from_slice(&result.remaining_ms.to_be_bytes());
-    native_packet(env, result.status, &output).unwrap_or_else(|_| {
-        if result.status == SealNativeStatus::Ok && result.outcome == 1 {
-            let _ = seal_round_terminal_cancel(result.terminal_cancel);
+    deliver(result.status, &output).unwrap_or_else(|_| {
+        if result.status == SealNativeStatus::Ok && matches!(result.outcome, 1 | 3) {
+            let _ = cancel(result.terminal_cancel);
         }
         ptr::null_mut()
     })
 }
 
 fn round_lease_packet(env: &JNIEnv<'_>, result: SealRoundLeaseResult) -> jbyteArray {
-    let mut output = Zeroizing::new(Vec::with_capacity(36));
+    let mut output = Zeroizing::new(Vec::with_capacity(40));
     output.extend_from_slice(&result.lease.bytes);
+    output.extend_from_slice(&result.lifetime_kind.to_be_bytes());
     output.extend_from_slice(&result.remaining_ms.to_be_bytes());
     native_packet(env, result.status, &output).unwrap_or(ptr::null_mut())
 }
 
 fn round_response_packet(env: &JNIEnv<'_>, result: SealRoundResponseResult) -> jbyteArray {
-    let mut output = Zeroizing::new(Vec::with_capacity(68));
+    let mut output = Zeroizing::new(Vec::with_capacity(72));
     append_round_response(&mut output, result.response);
+    output.extend_from_slice(&result.lifetime_kind.to_be_bytes());
     output.extend_from_slice(&result.remaining_ms.to_be_bytes());
     native_packet(env, result.status, &output).unwrap_or(ptr::null_mut())
 }
@@ -510,9 +596,10 @@ fn spend_scan_packet(env: &JNIEnv<'_>, result: SealSpendScanResult) -> jbyteArra
 }
 
 fn spend_phase_packet(env: &JNIEnv<'_>, result: SealSpendPhaseResult) -> jbyteArray {
-    let mut output = [0u8; 8];
+    let mut output = [0u8; 12];
     output[..4].copy_from_slice(&result.phase.to_be_bytes());
-    output[4..].copy_from_slice(&result.remaining_ms.to_be_bytes());
+    output[4..8].copy_from_slice(&result.lifetime_kind.to_be_bytes());
+    output[8..].copy_from_slice(&result.remaining_ms.to_be_bytes());
     native_packet(env, result.status, &output).unwrap_or(ptr::null_mut())
 }
 
@@ -583,7 +670,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_roundScanFrame<'loc
         let scan = match native_token(&env, &scan) {
             Ok(scan) => scan,
             Err(status) => {
-                return native_packet(&env, status, &[0; 48]).unwrap_or(ptr::null_mut());
+                return native_packet(&env, status, &[0; 52]).unwrap_or(ptr::null_mut());
             }
         };
         let Ok(length) = env.get_array_length(&fragment) else {
@@ -613,7 +700,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_roundScanStatus<'lo
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| match native_token(&env, &scan) {
         Ok(scan) => round_status_packet(&env, seal_round_scan_status(scan)),
-        Err(status) => native_packet(&env, status, &[0; 16]).unwrap_or(ptr::null_mut()),
+        Err(status) => native_packet(&env, status, &[0; 20]).unwrap_or(ptr::null_mut()),
     }))
     .unwrap_or(ptr::null_mut())
 }
@@ -634,7 +721,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_roundCameraStopped<
             }
             packet
         }
-        Err(status) => native_packet(&env, status, &[0; 36]).unwrap_or(ptr::null_mut()),
+        Err(status) => native_packet(&env, status, &[0; 40]).unwrap_or(ptr::null_mut()),
     }))
     .unwrap_or(ptr::null_mut())
 }
@@ -647,7 +734,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_roundAcknowledgeHid
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| match native_token(&env, &hidden) {
         Ok(hidden) => round_hidden_outcome_packet(&env, seal_round_acknowledge_hidden(hidden)),
-        Err(status) => native_packet(&env, status, &[0; 168]).unwrap_or(ptr::null_mut()),
+        Err(status) => native_packet(&env, status, &[0; 172]).unwrap_or(ptr::null_mut()),
     }))
     .unwrap_or(ptr::null_mut())
 }
@@ -662,13 +749,14 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultRoundReview<'l
         let review = match native_token(&env, &review) {
             Ok(review) => review,
             Err(status) => {
-                return native_packet(&env, status, &[0; 68]).unwrap_or(ptr::null_mut());
+                return native_packet(&env, status, &[0; 72]).unwrap_or(ptr::null_mut());
             }
         };
         let result = NativeRoundReviewBuffer(seal_vault_round_review(review));
         let mut output = Zeroizing::new(Vec::new());
         output.extend_from_slice(&result.0.review.bytes);
         output.extend_from_slice(&result.0.review_binding);
+        output.extend_from_slice(&result.0.lifetime_kind.to_be_bytes());
         output.extend_from_slice(&result.0.remaining_ms.to_be_bytes());
         if result.0.status == SealNativeStatus::Ok {
             if result.0.review_json.data.is_null()
@@ -702,19 +790,19 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_roundApproveObserve
         let review = match native_token(&env, &review) {
             Ok(review) => review,
             Err(status) => {
-                return native_packet(&env, status, &[0; 36]).unwrap_or(ptr::null_mut());
+                return native_packet(&env, status, &[0; 40]).unwrap_or(ptr::null_mut());
             }
         };
         let observed_binding = match fixed_bytes::<32>(&env, &observed_binding) {
             Ok(binding) => binding,
             Err(status) => {
-                return native_packet(&env, status, &[0; 36]).unwrap_or(ptr::null_mut());
+                return native_packet(&env, status, &[0; 40]).unwrap_or(ptr::null_mut());
             }
         };
         let terminal_cancel = match native_token(&env, &terminal_cancel) {
             Ok(terminal_cancel) => Zeroizing::new(terminal_cancel.bytes),
             Err(status) => {
-                return native_packet(&env, status, &[0; 36]).unwrap_or(ptr::null_mut());
+                return native_packet(&env, status, &[0; 40]).unwrap_or(ptr::null_mut());
             }
         };
         // SAFETY: The exact-size owned binding remains readable through the call.
@@ -745,19 +833,19 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultRoundFinish<'l
         let lease = match native_token(&env, &lease) {
             Ok(lease) => lease,
             Err(status) => {
-                return native_packet(&env, status, &[0; 68]).unwrap_or(ptr::null_mut());
+                return native_packet(&env, status, &[0; 72]).unwrap_or(ptr::null_mut());
             }
         };
         let terminal_cancel = match native_token(&env, &terminal_cancel) {
             Ok(terminal_cancel) => Zeroizing::new(terminal_cancel.bytes),
             Err(status) => {
-                return native_packet(&env, status, &[0; 68]).unwrap_or(ptr::null_mut());
+                return native_packet(&env, status, &[0; 72]).unwrap_or(ptr::null_mut());
             }
         };
         let protected_record = match direct_payload(&env, &authenticated) {
             Ok(protected_record) => protected_record,
             Err(status) => {
-                return native_packet(&env, status, &[0; 68]).unwrap_or(ptr::null_mut());
+                return native_packet(&env, status, &[0; 72]).unwrap_or(ptr::null_mut());
             }
         };
         // SAFETY: The direct buffer remains readable through the call.
@@ -786,17 +874,18 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_roundRedisplay<'loc
     catch_unwind(AssertUnwindSafe(|| {
         let display = match native_token(&env, &display) {
             Ok(display) => display,
-            Err(status) => return native_packet(&env, status, &[0; 4]).unwrap_or(ptr::null_mut()),
+            Err(status) => return native_packet(&env, status, &[0; 8]).unwrap_or(ptr::null_mut()),
         };
         let acknowledgement = match native_token(&env, &acknowledgement) {
             Ok(acknowledgement) => acknowledgement,
-            Err(status) => return native_packet(&env, status, &[0; 4]).unwrap_or(ptr::null_mut()),
+            Err(status) => return native_packet(&env, status, &[0; 8]).unwrap_or(ptr::null_mut()),
         };
         let result = NativeRoundDisplayBuffer(seal_round_redisplay(SealRoundResponseHandle {
             display,
             acknowledgement,
         }));
         let mut output = Zeroizing::new(Vec::new());
+        output.extend_from_slice(&result.0.lifetime_kind.to_be_bytes());
         output.extend_from_slice(&result.0.remaining_ms.to_be_bytes());
         if result.0.status == SealNativeStatus::Ok {
             if result.0.response_json.data.is_null()
@@ -933,6 +1022,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_spendPhase<'local>(
             SealSpendPhaseResult {
                 status,
                 phase: 0,
+                lifetime_kind: 0,
                 remaining_ms: 0,
             },
         ),
@@ -1285,12 +1375,9 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_beginAddressScan<'l
     _object: JObject<'local>,
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
-        vault_api::deliver_scan_handle(
-            seal_address_scan_begin(),
-            |status, handle| native_packet(&env, status, handle),
-            |handle| seal_native_cancel_handle(handle),
-        )
-        .unwrap_or(ptr::null_mut())
+        qr_lifetime_lease_packet(&env, seal_address_scan_begin(), |handle| {
+            seal_native_cancel_handle(handle)
+        })
     }))
     .unwrap_or(ptr::null_mut())
 }
@@ -1457,7 +1544,10 @@ fn buffer_packet(env: &JNIEnv<'_>, result: SealNativeFinishResult) -> jbyteArray
 
 fn display_packet(env: &JNIEnv<'_>, result: SealNativeDisplayResult) -> jbyteArray {
     let result = NativeDisplayBuffer(result);
-    let bytes = if result.0.status == SealNativeStatus::Ok {
+    let mut output = Zeroizing::new(Vec::new());
+    output.extend_from_slice(&result.0.lifetime_kind.to_be_bytes());
+    output.extend_from_slice(&result.0.remaining_ms.to_be_bytes());
+    if result.0.status == SealNativeStatus::Ok {
         if result.0.display.data.is_null()
             || result.0.display.len == 0
             || result.0.display.len > display::MAX_DISPLAY_BYTES
@@ -1465,11 +1555,11 @@ fn display_packet(env: &JNIEnv<'_>, result: SealNativeDisplayResult) -> jbyteArr
             return ptr::null_mut();
         }
         // SAFETY: The guarded result owns this allocation until return.
-        unsafe { std::slice::from_raw_parts(result.0.display.data, result.0.display.len) }
-    } else {
-        &[]
-    };
-    native_packet(env, result.0.status, bytes).unwrap_or(ptr::null_mut())
+        output.extend_from_slice(unsafe {
+            std::slice::from_raw_parts(result.0.display.data, result.0.display.len)
+        });
+    }
+    native_packet(env, result.0.status, &output).unwrap_or(ptr::null_mut())
 }
 
 fn lease_packet(env: &JNIEnv<'_>, result: SealNativeLeaseResult) -> jbyteArray {
@@ -1678,31 +1768,21 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultExportBegin<'l
     kind: jint,
     intent: JByteArray<'local>,
 ) -> jbyteArray {
-    let mut accepted = None;
-    let packet = catch_unwind(AssertUnwindSafe(|| {
+    catch_unwind(AssertUnwindSafe(|| {
         let result = if kind < 0 {
-            SealNativeLeaseResult::failure(SealNativeStatus::InvalidInput)
+            SealQrLifetimeLeaseResult::failure(SealNativeStatus::InvalidInput)
         } else {
             match fixed_bytes::<32>(&env, &intent) {
                 // SAFETY: The fixed native intent remains live for this call.
                 Ok(bytes) => unsafe {
                     seal_vault_export_begin(kind as u32, bytes.as_ptr(), bytes.len())
                 },
-                Err(status) => SealNativeLeaseResult::failure(status),
+                Err(status) => SealQrLifetimeLeaseResult::failure(status),
             }
         };
-        if result.status == SealNativeStatus::Ok {
-            accepted = Some(result.lease);
-        }
-        native_packet(&env, result.status, &result.lease.bytes).unwrap_or(ptr::null_mut())
+        qr_lifetime_lease_packet(&env, result, |lease| seal_vault_export_cancel(lease))
     }))
-    .unwrap_or(ptr::null_mut());
-    if packet.is_null()
-        && let Some(lease) = accepted
-    {
-        let _ = seal_vault_export_cancel(lease);
-    }
-    packet
+    .unwrap_or(ptr::null_mut())
 }
 
 #[unsafe(no_mangle)]
@@ -2041,4 +2121,57 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_networkWalletRemove
     _object: JObject<'_>,
 ) -> jint {
     seal_network_wallet_removed() as jint
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    fn hidden_outcome(outcome: u32, terminal: [u8; 32]) -> SealRoundHiddenAcknowledgeResult {
+        SealRoundHiddenAcknowledgeResult {
+            status: SealNativeStatus::Ok,
+            outcome,
+            review: SealNativeToken { bytes: [1; 32] },
+            request_retire: SealNativeToken { bytes: [2; 32] },
+            terminal_cancel: SealNativeToken { bytes: terminal },
+            response: SealRoundResponseHandle {
+                display: SealNativeToken { bytes: [0; 32] },
+                acknowledgement: SealNativeToken { bytes: [0; 32] },
+            },
+            lifetime_kind: qr_lifetime::QR_LIFETIME_UNTIMED,
+            remaining_ms: 0,
+        }
+    }
+
+    #[test]
+    fn failed_hidden_replacement_delivery_cancels_the_exact_terminal_owner() {
+        let cancelled = Cell::new(None);
+        let terminal = [0x3d; 32];
+        let packet = round_hidden_outcome_packet_with(
+            hidden_outcome(3, terminal),
+            |_, _| Err(SealNativeStatus::Internal),
+            |token| {
+                cancelled.set(Some(token.bytes));
+                SealNativeStatus::Ok
+            },
+        );
+        assert!(packet.is_null());
+        assert_eq!(cancelled.get(), Some(terminal));
+    }
+
+    #[test]
+    fn failed_hidden_replay_delivery_does_not_cancel_the_retained_owner() {
+        let cancelled = Cell::new(false);
+        let packet = round_hidden_outcome_packet_with(
+            hidden_outcome(2, [0; 32]),
+            |_, _| Err(SealNativeStatus::Internal),
+            |_| {
+                cancelled.set(true);
+                SealNativeStatus::Ok
+            },
+        );
+        assert!(packet.is_null());
+        assert!(!cancelled.get());
+    }
 }

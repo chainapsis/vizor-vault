@@ -37,6 +37,7 @@ Map<String, dynamic> independentBatchReview({int count = 3}) {
   final batchDigestBytes = List<int>.filled(32, 0x51);
   return {
     'ok': true,
+    'lifetime': {'kind': 'timed', 'remainingMs': 120000},
     'handle': 'a' * 64,
     'profile': 'independent_transaction_batch_v1',
     'batchDigest': _hex(batchDigestBytes),

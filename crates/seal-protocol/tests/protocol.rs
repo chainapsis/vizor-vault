@@ -538,6 +538,60 @@ fn monotonic_time_regression_is_rejected_and_clears_session() {
 }
 
 #[test]
+fn untimed_session_ignores_timeout_but_rejects_later_clock_regression() {
+    let fragments = encode_ur_fragments(&request(42, 3000)).unwrap();
+    let mut decoder = UrReassembler::new_untimed();
+    let started = Duration::from_secs(10);
+    decoder.receive(&fragments[0], started).unwrap();
+    assert!(matches!(
+        decoder
+            .receive(
+                &fragments[0],
+                started + SESSION_TIMEOUT + Duration::from_secs(1)
+            )
+            .unwrap(),
+        ReceiveStatus::Duplicate { .. }
+    ));
+    assert_eq!(
+        decoder.receive(&fragments[1], started + SESSION_TIMEOUT),
+        Err(Error::ClockWentBackwards)
+    );
+}
+
+#[test]
+fn untimed_session_keeps_fragment_and_attempt_limits() {
+    let mut decoder = UrReassembler::new_untimed();
+    let oversized = "x".repeat(MAX_UR_FRAGMENT_BYTES + 1);
+    assert_eq!(
+        decoder.receive(&oversized, Duration::from_secs(1)),
+        Err(Error::UrFragmentTooLarge(MAX_UR_FRAGMENT_BYTES + 1))
+    );
+
+    let fragment = UrFragmentEncoder::new(&request(43, 1), 2)
+        .unwrap()
+        .next_fragment()
+        .unwrap();
+    for attempt in 0..MAX_INGEST_ATTEMPTS {
+        assert!(
+            decoder
+                .receive(
+                    &fragment,
+                    SESSION_TIMEOUT + Duration::from_secs(attempt as u64 + 2),
+                )
+                .is_ok(),
+            "attempt {attempt}"
+        );
+    }
+    assert_eq!(
+        decoder.receive(
+            &fragment,
+            SESSION_TIMEOUT + Duration::from_secs(MAX_INGEST_ATTEMPTS as u64 + 2),
+        ),
+        Err(Error::IngestAttemptLimit)
+    );
+}
+
+#[test]
 fn repeated_duplicates_are_bounded_by_ingest_count() {
     let fragment = UrFragmentEncoder::new(&request(50, 1), 2)
         .unwrap()

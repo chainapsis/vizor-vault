@@ -12,7 +12,7 @@ enum AddressStage {
 
 pub(super) struct AddressSession {
     pub(super) handle: [u8; HANDLE_BYTES],
-    pub(super) opened_at: Instant,
+    pub(super) lifetime: qr_lifetime::QrLifetime,
     stage: AddressStage,
 }
 
@@ -87,7 +87,11 @@ pub(super) fn deliver_address_result<T>(
 }
 
 impl SessionOwner {
-    fn address_begin(&mut self, now: Instant) -> Result<SealNativeToken, SealNativeStatus> {
+    fn address_begin(
+        &mut self,
+        now: Instant,
+        lifetime: qr_lifetime::QrLifetime,
+    ) -> Result<SealNativeToken, SealNativeStatus> {
         self.clear_expired(now);
         if !matches!(self.state, SessionState::Idle) || vault_api::has_draft(now) {
             return Err(SealNativeStatus::Pending);
@@ -95,7 +99,7 @@ impl SessionOwner {
         let handle = random_handle().map_err(|_| SealNativeStatus::Unavailable)?;
         self.state = SessionState::Address(AddressSession {
             handle,
-            opened_at: now,
+            lifetime,
             stage: AddressStage::Scanning,
         });
         Ok(SealNativeToken { bytes: handle })
@@ -187,22 +191,17 @@ fn compute(
 
 /// Reserves the shared owner before camera capture, without retrieving a key.
 #[unsafe(no_mangle)]
-pub extern "C" fn seal_address_scan_begin() -> SealVaultScanResult {
+pub extern "C" fn seal_address_scan_begin() -> SealQrLifetimeLeaseResult {
     let _network_entry = crate::network_api::entry();
-    let result =
-        catch_unwind(|| native_api::with_owner(|owner| owner.address_begin(Instant::now()))?)
-            .unwrap_or(Err(SealNativeStatus::Internal));
+    let result = catch_unwind(|| {
+        let lifetime = qr_lifetime::QrLifetime::capture(SESSION_TIMEOUT)?;
+        native_api::with_owner(|owner| owner.address_begin(Instant::now(), lifetime))?
+            .map(|lease| (lease, lifetime))
+    })
+    .unwrap_or(Err(SealNativeStatus::Internal));
     match result {
-        Ok(handle) => SealVaultScanResult {
-            status: SealNativeStatus::Ok,
-            handle,
-        },
-        Err(status) => SealVaultScanResult {
-            status,
-            handle: SealNativeToken {
-                bytes: [0; HANDLE_BYTES],
-            },
-        },
+        Ok((lease, lifetime)) => SealQrLifetimeLeaseResult::success(lease, lifetime),
+        Err(status) => SealQrLifetimeLeaseResult::failure(status),
     }
 }
 
@@ -347,7 +346,12 @@ mod tests {
         for case in vectors()["cases"].as_array().unwrap() {
             let now = Instant::now();
             let mut owner = SessionOwner::default();
-            let token = owner.address_begin(now).unwrap();
+            let token = owner
+                .address_begin(
+                    now,
+                    qr_lifetime::QrLifetime::capture(SESSION_TIMEOUT).unwrap(),
+                )
+                .unwrap();
             let address = case["address"].as_str().unwrap();
             candidate(address.as_bytes()).unwrap();
             owner.address_claim(token, now).unwrap();
@@ -422,7 +426,12 @@ mod tests {
         );
         let now = Instant::now();
         let mut owner = SessionOwner::default();
-        let token = owner.address_begin(now).unwrap();
+        let token = owner
+            .address_begin(
+                now,
+                qr_lifetime::QrLifetime::capture(SESSION_TIMEOUT).unwrap(),
+            )
+            .unwrap();
         owner.address_claim(token, now).unwrap();
         assert_eq!(
             owner
@@ -472,7 +481,12 @@ mod tests {
     fn wrong_handle_and_duplicate_claim_preserve_the_current_address_owner() {
         let now = Instant::now();
         let mut owner = SessionOwner::default();
-        let token = owner.address_begin(now).unwrap();
+        let token = owner
+            .address_begin(
+                now,
+                qr_lifetime::QrLifetime::capture(SESSION_TIMEOUT).unwrap(),
+            )
+            .unwrap();
         assert_eq!(
             owner.address_claim(SealNativeToken { bytes: [0; 32] }, now),
             Err(SealNativeStatus::InvalidHandle)
@@ -493,7 +507,12 @@ mod tests {
         for at_claim in [true, false] {
             let now = Instant::now();
             let mut owner = SessionOwner::default();
-            let token = owner.address_begin(now).unwrap();
+            let token = owner
+                .address_begin(
+                    now,
+                    qr_lifetime::QrLifetime::timed_for_test(now + SESSION_TIMEOUT),
+                )
+                .unwrap();
             if at_claim {
                 assert_eq!(
                     owner.address_claim(token, now + SESSION_TIMEOUT),
@@ -522,11 +541,21 @@ mod tests {
     fn cancelled_derivation_cannot_publish_or_clear_a_replacement() {
         let now = Instant::now();
         let mut owner = SessionOwner::default();
-        let old = owner.address_begin(now).unwrap();
+        let old = owner
+            .address_begin(
+                now,
+                qr_lifetime::QrLifetime::capture(SESSION_TIMEOUT).unwrap(),
+            )
+            .unwrap();
         owner.address_claim(old, now).unwrap();
         let computed = compute_payload(payload().as_slice(), &address());
         owner.cancel_handle(old.bytes, now).unwrap();
-        let replacement = owner.address_begin(now).unwrap();
+        let replacement = owner
+            .address_begin(
+                now,
+                qr_lifetime::QrLifetime::capture(SESSION_TIMEOUT).unwrap(),
+            )
+            .unwrap();
         assert_ne!(old.bytes, replacement.bytes);
         assert_eq!(
             owner.address_commit(old, computed, now).err(),
@@ -541,7 +570,12 @@ mod tests {
     fn corrupted_protected_payload_is_terminal_and_failure_shape_is_zero() {
         let now = Instant::now();
         let mut owner = SessionOwner::default();
-        let token = owner.address_begin(now).unwrap();
+        let token = owner
+            .address_begin(
+                now,
+                qr_lifetime::QrLifetime::capture(SESSION_TIMEOUT).unwrap(),
+            )
+            .unwrap();
         owner.address_claim(token, now).unwrap();
         let mut bytes = payload();
         bytes[48] ^= 1;
@@ -568,7 +602,12 @@ mod tests {
     fn address_owner_cannot_be_reviewed_or_replaced_by_generic_request_scan() {
         let now = Instant::now();
         let mut owner = SessionOwner::default();
-        let token = owner.address_begin(now).unwrap();
+        let token = owner
+            .address_begin(
+                now,
+                qr_lifetime::QrLifetime::capture(SESSION_TIMEOUT).unwrap(),
+            )
+            .unwrap();
         let account = hex::encode(include_bytes!(
             "../../../fixtures/native-vault/account-export.cbor"
         ));
@@ -581,7 +620,12 @@ mod tests {
             Err(StableError::InvalidHandle)
         ));
         assert_eq!(
-            owner.address_begin(now).err(),
+            owner
+                .address_begin(
+                    now,
+                    qr_lifetime::QrLifetime::capture(SESSION_TIMEOUT).unwrap()
+                )
+                .err(),
             Some(SealNativeStatus::Pending)
         );
         assert_eq!(owner.active_handle(), Some(token.bytes));
@@ -659,9 +703,19 @@ mod tests {
     fn failed_result_packaging_preserves_a_replacement_owner() {
         let now = Instant::now();
         let mut owner = SessionOwner::default();
-        let stale = owner.address_begin(now).unwrap();
+        let stale = owner
+            .address_begin(
+                now,
+                qr_lifetime::QrLifetime::capture(SESSION_TIMEOUT).unwrap(),
+            )
+            .unwrap();
         owner.cancel_handle(stale.bytes, now).unwrap();
-        let replacement = owner.address_begin(now).unwrap();
+        let replacement = owner
+            .address_begin(
+                now,
+                qr_lifetime::QrLifetime::capture(SESSION_TIMEOUT).unwrap(),
+            )
+            .unwrap();
         let delivered: Result<(), _> = deliver_address_result(
             SealAddressVerificationResult::completed(1, &address()),
             stale,

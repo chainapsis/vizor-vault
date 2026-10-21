@@ -6,6 +6,7 @@ mod export_api;
 mod linked_tex_api;
 mod native_api;
 mod phrase_api;
+mod qr_lifetime;
 mod round_abi;
 pub mod round_api;
 mod spend_api;
@@ -31,6 +32,10 @@ pub use native_api::{
     seal_native_render_response, seal_native_status,
 };
 pub use phrase_api::{SealPhraseBeginResult, seal_phrase_reveal_begin, seal_vault_reveal_phrase};
+pub use qr_lifetime::{
+    SealQrLifetimeLeaseResult, SealQrLifetimePolicyResult, seal_qr_lifetime_policy,
+    seal_qr_lifetime_policy_set,
+};
 pub use round_abi::{
     SealRoundDeliveryResult, SealRoundDisplayResult, SealRoundHiddenAcknowledgeResult,
     SealRoundHiddenResult, SealRoundLeaseResult, SealRoundResponseHandle, SealRoundResponseResult,
@@ -125,6 +130,7 @@ pub(crate) struct ProcessOwnerTestGuard {
 
 #[cfg(test)]
 fn reset_process_owner_for_test() {
+    qr_lifetime::reset_for_test();
     let owner = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
     let mut state = owner
         .lock()
@@ -219,7 +225,7 @@ impl Drop for Command {
 
 struct PendingSession {
     handle: [u8; HANDLE_BYTES],
-    opened_at: Instant,
+    lifetime: qr_lifetime::QrLifetime,
     viewing_generation: u64,
     request: PendingRequest,
 }
@@ -313,6 +319,7 @@ impl ScanAuthority {
 struct ScanningSession {
     handle: [u8; HANDLE_BYTES],
     opened_at: Instant,
+    lifetime: qr_lifetime::QrLifetime,
     viewing_generation: u64,
     authority: ScanAuthority,
     profile: SigningProfile,
@@ -435,6 +442,7 @@ struct ScanBeginResponse {
     ok: bool,
     handle: String,
     status: &'static str,
+    lifetime: qr_lifetime::QrLifetimeJson,
 }
 
 #[derive(Serialize)]
@@ -445,6 +453,7 @@ struct ScanProgressResponse {
     status: &'static str,
     unique_fragments: usize,
     expected_fragments: u32,
+    lifetime: qr_lifetime::QrLifetimeJson,
 }
 
 #[derive(Serialize)]
@@ -456,6 +465,7 @@ struct ReviewResponse<'a> {
     review_hash: String,
     request_digest: String,
     effect_hash: String,
+    lifetime: qr_lifetime::QrLifetimeJson,
 }
 
 #[derive(Serialize)]
@@ -468,6 +478,7 @@ struct MultipleRecipientReviewResponse<'a> {
     review_hash: String,
     request_digest: String,
     effect_hash: String,
+    lifetime: qr_lifetime::QrLifetimeJson,
 }
 
 #[derive(Serialize)]
@@ -479,6 +490,7 @@ struct IndependentBatchReviewResponse<'a> {
     review: &'a IndependentBatchReview,
     batch_digest: String,
     review_hash: String,
+    lifetime: qr_lifetime::QrLifetimeJson,
 }
 
 #[derive(Serialize)]
@@ -490,6 +502,7 @@ struct LinkedTexReviewResponse<'a> {
     review: LinkedTexPresentation<'a>,
     linked_digest: String,
     review_hash: String,
+    lifetime: qr_lifetime::QrLifetimeJson,
 }
 
 #[derive(Serialize)]
@@ -510,6 +523,7 @@ struct TransparentOperationReviewResponse<'a> {
     review: &'a TransparentOperationReview,
     operation_digest: String,
     review_hash: String,
+    lifetime: qr_lifetime::QrLifetimeJson,
 }
 
 impl SessionOwner {
@@ -573,9 +587,11 @@ impl SessionOwner {
         )
         .map_err(|_| StableError::ValidationFailed)?;
         let handle = random_handle()?;
+        let lifetime = qr_lifetime::QrLifetime::capture(SESSION_TIMEOUT)
+            .map_err(|_| StableError::InternalError)?;
         self.state = SessionState::Reviewing(PendingSession {
             handle,
-            opened_at: now,
+            lifetime,
             viewing_generation: 0,
             request: PendingRequest::Ordinary(validated),
         });
@@ -604,10 +620,15 @@ impl SessionOwner {
         )
         .map_err(|_| StableError::InvalidAccount)?;
         let handle = self.scan_begin_account(account, SigningProfile::Ordinary, 0, now)?;
+        let lifetime = match &self.state {
+            SessionState::Scanning(value) if value.handle == handle => value.lifetime,
+            _ => return Err(StableError::InternalError),
+        };
         serialize_json(&ScanBeginResponse {
             ok: true,
             handle: hex::encode(handle),
             status: "scanning",
+            lifetime: lifetime.as_json(),
         })
     }
 
@@ -674,13 +695,21 @@ impl SessionOwner {
             return Err(StableError::WrongNetwork);
         }
         let handle = random_handle()?;
+        let lifetime = qr_lifetime::QrLifetime::capture_at(now, SESSION_TIMEOUT)
+            .map_err(|_| StableError::InternalError)?;
+        let reassembler = if lifetime.deadline().is_some() {
+            UrReassembler::new()
+        } else {
+            UrReassembler::new_untimed()
+        };
         self.state = SessionState::Scanning(ScanningSession {
             handle,
             opened_at: now,
+            lifetime,
             viewing_generation,
             authority,
             profile,
-            reassembler: UrReassembler::new(),
+            reassembler,
         });
         Ok(handle)
     }
@@ -714,6 +743,7 @@ impl SessionOwner {
                 unique_fragments,
                 expected_fragments,
             }) => {
+                let lifetime = scanning.lifetime;
                 self.state = SessionState::Scanning(scanning);
                 serialize_json(&ScanProgressResponse {
                     ok: true,
@@ -721,12 +751,14 @@ impl SessionOwner {
                     status: "incomplete",
                     unique_fragments,
                     expected_fragments,
+                    lifetime: lifetime.as_json(),
                 })
             }
             Ok(ReceiveStatus::Duplicate {
                 unique_fragments,
                 expected_fragments,
             }) => {
+                let lifetime = scanning.lifetime;
                 self.state = SessionState::Scanning(scanning);
                 serialize_json(&ScanProgressResponse {
                     ok: true,
@@ -734,6 +766,7 @@ impl SessionOwner {
                     status: "duplicate",
                     unique_fragments,
                     expected_fragments,
+                    lifetime: lifetime.as_json(),
                 })
             }
             Ok(ReceiveStatus::Complete(Message::SigningRequest(signing_request))) => {
@@ -765,7 +798,7 @@ impl SessionOwner {
                 };
                 self.state = SessionState::Reviewing(PendingSession {
                     handle,
-                    opened_at: scanning.opened_at,
+                    lifetime: scanning.lifetime,
                     viewing_generation: scanning.viewing_generation,
                     request,
                 });
@@ -786,7 +819,7 @@ impl SessionOwner {
                 .map_err(independent_batch_validation_failure)?;
                 self.state = SessionState::Reviewing(PendingSession {
                     handle,
-                    opened_at: scanning.opened_at,
+                    lifetime: scanning.lifetime,
                     viewing_generation: scanning.viewing_generation,
                     request,
                 });
@@ -813,7 +846,7 @@ impl SessionOwner {
                 .map_err(linked_tex_validation_failure)?;
                 self.state = SessionState::Reviewing(PendingSession {
                     handle,
-                    opened_at: scanning.opened_at,
+                    lifetime: scanning.lifetime,
                     viewing_generation: scanning.viewing_generation,
                     request,
                 });
@@ -870,6 +903,7 @@ impl SessionOwner {
                 review_hash: hex::encode(request.review_hash().as_bytes()),
                 request_digest: hex::encode(request.request_digest().as_bytes()),
                 effect_hash: hex::encode(request.effect_hash()),
+                lifetime: pending.lifetime.as_json(),
             }),
             PendingRequest::MultipleRecipient(request) => {
                 serialize_json(&MultipleRecipientReviewResponse {
@@ -880,6 +914,7 @@ impl SessionOwner {
                     review_hash: hex::encode(request.review_hash().as_bytes()),
                     request_digest: hex::encode(request.request_digest().as_bytes()),
                     effect_hash: hex::encode(request.effect_hash()),
+                    lifetime: pending.lifetime.as_json(),
                 })
             }
             PendingRequest::IndependentBatch(request) => {
@@ -890,6 +925,7 @@ impl SessionOwner {
                     review: request.review(),
                     batch_digest: hex::encode(request.batch_digest().as_bytes()),
                     review_hash: hex::encode(request.review_hash()),
+                    lifetime: pending.lifetime.as_json(),
                 })
             }
             PendingRequest::LinkedTex(request) => serialize_json(&LinkedTexReviewResponse {
@@ -902,6 +938,7 @@ impl SessionOwner {
                 },
                 linked_digest: hex::encode(request.request().linked_digest.as_bytes()),
                 review_hash: hex::encode(request.review_hash()),
+                lifetime: pending.lifetime.as_json(),
             }),
             PendingRequest::TransparentOperation(request) => {
                 serialize_json(&TransparentOperationReviewResponse {
@@ -911,6 +948,7 @@ impl SessionOwner {
                     review: request.review(),
                     operation_digest: hex::encode(request.operation_digest().0),
                     review_hash: hex::encode(request.review_hash().0),
+                    lifetime: pending.lifetime.as_json(),
                 })
             }
         }
@@ -922,24 +960,12 @@ impl SessionOwner {
             SessionState::Phrase(phrase) => {
                 now.saturating_duration_since(phrase.opened_at) >= SESSION_TIMEOUT
             }
-            SessionState::Address(address) => {
-                now.saturating_duration_since(address.opened_at) >= SESSION_TIMEOUT
-            }
-            SessionState::Scanning(scanning) => {
-                now.saturating_duration_since(scanning.opened_at) >= SESSION_TIMEOUT
-            }
-            SessionState::Reviewing(pending) => {
-                now.saturating_duration_since(pending.opened_at) >= SESSION_TIMEOUT
-            }
-            SessionState::Authorizing(pending) => {
-                now.saturating_duration_since(pending.opened_at) >= SESSION_TIMEOUT
-            }
-            SessionState::Signing(pending) => {
-                now.saturating_duration_since(pending.opened_at) >= SESSION_TIMEOUT
-            }
-            SessionState::Responded(pending) => {
-                now.saturating_duration_since(pending.opened_at) >= SESSION_TIMEOUT
-            }
+            SessionState::Address(address) => address.lifetime.is_expired_at(now),
+            SessionState::Scanning(scanning) => scanning.lifetime.is_expired_at(now),
+            SessionState::Reviewing(pending) => pending.lifetime.is_expired_at(now),
+            SessionState::Authorizing(pending) => pending.action_deadline <= now,
+            SessionState::Signing(pending) => pending.action_deadline <= now,
+            SessionState::Responded(pending) => pending.lifetime.is_expired_at(now),
             state if spend_api::is_spend_state(state) => spend_api::is_expired(state, now),
             state if export_api::is_export_state(state) => export_api::is_expired(state, now),
             SessionState::Round(_) => false,
@@ -1935,6 +1961,12 @@ mod tests {
         let now = Instant::now();
         let mut owner = SessionOwner::default();
         let begun = scan_begin(&mut owner, now);
+        let SessionState::Scanning(scanning) = &mut owner.state else {
+            panic!("scanning request")
+        };
+        scanning
+            .lifetime
+            .set_deadline_for_test(now + SESSION_TIMEOUT);
         let fragments = request_fragments();
         assert_eq!(
             scan_frame(
@@ -1969,6 +2001,12 @@ mod tests {
             now + Duration::from_secs(1),
         );
         assert_eq!(reviewed["ok"], true);
+        let SessionState::Reviewing(pending) = &mut owner.state else {
+            panic!("reviewing request")
+        };
+        pending
+            .lifetime
+            .set_deadline_for_test(now + Duration::from_secs(1) + SESSION_TIMEOUT);
         assert_eq!(
             call(
                 &mut owner,
@@ -2303,6 +2341,12 @@ mod tests {
         let now = Instant::now();
         let mut owner = SessionOwner::default();
         let first = open(&mut owner, now);
+        let SessionState::Reviewing(pending) = &mut owner.state else {
+            panic!("reviewing request")
+        };
+        pending
+            .lifetime
+            .set_deadline_for_test(now + SESSION_TIMEOUT);
         assert_eq!(
             call(
                 &mut owner,

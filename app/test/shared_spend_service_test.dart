@@ -74,7 +74,8 @@ void main() {
             'id': _id,
             'handle': _handle,
             'phase': 'scanning',
-            'remainingMs': 119999,
+            'stagedFinalCandidate': false,
+            'lifetime': {'kind': 'timed', 'remainingMs': 119999},
           },
           'acknowledgeSigningScanHidden' => {
             'version': 1,
@@ -87,7 +88,7 @@ void main() {
             'phase': 'response',
             'displayId': _display,
             'frameCount': 2,
-            'remainingMs': 120000,
+            'lifetime': {'kind': 'timed', 'remainingMs': 120000},
           },
           'sharedSpendResponseFrame' => {
             'version': 1,
@@ -113,7 +114,7 @@ void main() {
       final session = await service.start(_id);
       expect(session.id, _id);
       expect(session.handle, _handle);
-      expect(session.remainingMs, 119999);
+      expect(session.lifetime.remaining!.inMilliseconds, 119999);
       final response = await service.finish(_id, binding);
       expect(response.displayId, _display);
       expect(response.frameCount, 2);
@@ -163,7 +164,7 @@ void main() {
       'phase': 'response',
       'displayId': _display,
       'frameCount': 2,
-      'remainingMs': 1,
+      'lifetime': {'kind': 'timed', 'remainingMs': 1},
     };
     var calls = 0;
     messenger.setMockMethodCallHandler(channel, (call) async {
@@ -247,7 +248,7 @@ void main() {
             'phase': 'response',
             'displayId': _display,
             'frameCount': count,
-            'remainingMs': 120000,
+            'lifetime': {'kind': 'timed', 'remainingMs': 120000},
           },
         );
         for (final binding in [
@@ -272,7 +273,7 @@ void main() {
           'phase': 'response',
           'displayId': _display,
           'frameCount': 25,
-          'remainingMs': 120000,
+          'lifetime': {'kind': 'timed', 'remainingMs': 120000},
         },
       );
       await expectLater(
@@ -293,7 +294,7 @@ void main() {
           'phase': 'response',
           'displayId': _display,
           'frameCount': 1,
-          'remainingMs': 1,
+          'lifetime': {'kind': 'timed', 'remainingMs': 1},
         };
       }
       if (call.method == 'sharedSpendResponseFrame') {
@@ -365,12 +366,15 @@ void main() {
         _event('scanProgress', {
           'uniqueFragments': 2,
           'expectedFragments': 3,
-          'remainingMs': 1000,
+          'lifetime': {'kind': 'timed', 'remainingMs': 1000},
         }),
       );
       await emit(
         'sharedSpendEvent',
-        _event('scanReady', {'handle': _handle, 'remainingMs': 300000}),
+        _event('scanReady', {
+          'handle': _handle,
+          'lifetime': {'kind': 'timed', 'remainingMs': 300000},
+        }),
       );
 
       expect(accounts, [_other]);
@@ -390,14 +394,14 @@ void main() {
       _event('review', {
         'binding': _binding(),
         'review': _review,
-        'remainingMs': 299999,
+        'lifetime': {'kind': 'timed', 'remainingMs': 299999},
       }),
     );
     expect(ready, isA<SharedSpendReviewReady>());
     final review = ready as SharedSpendReviewReady;
     expect(review.binding.handle, _handle);
     expect(review.review.review.externalDebitZat, 210000);
-    expect(review.remainingMs, 299999);
+    expect(review.lifetime.remaining!.inMilliseconds, 299999);
 
     final foreignAccount = (_review['account_commitment'] as String)
         .replaceFirst(RegExp('^.'), '0');
@@ -406,7 +410,7 @@ void main() {
         _event('review', {
           'binding': _binding(accountCommitment: foreignAccount),
           'review': _review,
-          'remainingMs': 1,
+          'lifetime': {'kind': 'timed', 'remainingMs': 1},
         }),
       ),
       _failure('invalid_shared_spend_event'),
@@ -416,7 +420,7 @@ void main() {
         _event('review', {
           'binding': _binding(),
           'review': {'padding': 'x' * (128 * 1024)},
-          'remainingMs': 1,
+          'lifetime': {'kind': 'timed', 'remainingMs': 1},
         }),
       ),
       _failure('invalid_shared_spend_event'),
@@ -452,7 +456,7 @@ void main() {
         'phase': 'response',
         'displayId': _display,
         'frameCount': 1,
-        'remainingMs': 120000,
+        'lifetime': {'kind': 'timed', 'remainingMs': 120000},
       };
     });
     await PlatformSharedSpendService().finish(_id, ready.binding);
@@ -559,16 +563,28 @@ void main() {
     for (final invalid in <Object?>[
       null,
       {
-        ..._event('scanReady', {'handle': _handle, 'remainingMs': 1}),
+        ..._event('scanReady', {
+          'handle': _handle,
+          'lifetime': {'kind': 'timed', 'remainingMs': 1},
+        }),
         'x': 0,
       },
-      _event('scanReady', {'handle': _handle, 'remainingMs': 300001}),
-      _event('scanReady', {'handle': _handle, 'remainingMs': 0}),
-      _event('scanReady', {'handle': _handle.toUpperCase(), 'remainingMs': 1}),
+      _event('scanReady', {
+        'handle': _handle,
+        'lifetime': {'kind': 'timed', 'remainingMs': 300001},
+      }),
+      _event('scanReady', {
+        'handle': _handle,
+        'lifetime': {'kind': 'timed', 'remainingMs': 0},
+      }),
+      _event('scanReady', {
+        'handle': _handle.toUpperCase(),
+        'lifetime': {'kind': 'timed', 'remainingMs': 1},
+      }),
       _event('scanProgress', {
         'uniqueFragments': 1,
         'expectedFragments': 2,
-        'remainingMs': 1,
+        'lifetime': {'kind': 'timed', 'remainingMs': 1},
         'extra': false,
       }),
       _event('revoked', {'code': 'cancelled'}),
@@ -590,35 +606,39 @@ void main() {
         'id': _other,
         'handle': _handle,
         'phase': 'scanning',
-        'remainingMs': 1,
+        'stagedFinalCandidate': false,
+        'lifetime': {'kind': 'timed', 'remainingMs': 1},
       },
       {
         'version': 1,
         'id': _id,
         'handle': _handle.toUpperCase(),
         'phase': 'scanning',
-        'remainingMs': 1,
+        'stagedFinalCandidate': false,
+        'lifetime': {'kind': 'timed', 'remainingMs': 1},
       },
       {
         'version': 1,
         'id': _id,
         'handle': _handle,
         'phase': 'scanReady',
-        'remainingMs': 1,
+        'lifetime': {'kind': 'timed', 'remainingMs': 1},
       },
       {
         'version': 1,
         'id': _id,
         'handle': _handle,
         'phase': 'scanning',
-        'remainingMs': 300001,
+        'stagedFinalCandidate': false,
+        'lifetime': {'kind': 'timed', 'remainingMs': 300001},
       },
       {
         'version': 1,
         'id': _id,
         'handle': _handle,
         'phase': 'scanning',
-        'remainingMs': 1,
+        'stagedFinalCandidate': false,
+        'lifetime': {'kind': 'timed', 'remainingMs': 1},
         'extra': false,
       },
     ];

@@ -21,6 +21,7 @@ final class RecordingSharedSpendService implements SharedSpendService {
   RecordingSharedSpendService({
     Map<String, dynamic>? review,
     this.canonicalRound = false,
+    this.autoClose = true,
     this.roundOwnerId,
     this.roundReviewBuilder,
     this.replayAfterFirstReview = false,
@@ -37,6 +38,14 @@ final class RecordingSharedSpendService implements SharedSpendService {
   final PlatformSharedSpendService _platform;
   final Map<String, dynamic> _review;
   final bool canonicalRound;
+  final bool autoClose;
+  Map<String, Object>? lifetimeOverride;
+  Map<String, Object> _lifetime(int milliseconds) =>
+      lifetimeOverride ??
+      (autoClose
+          ? {'kind': 'timed', 'remainingMs': milliseconds}
+          : {'kind': 'untimed'});
+  Object? Function(String method, Object? reply)? transformReply;
   final String? roundOwnerId;
   final Map<String, dynamic> Function(String id)? roundReviewBuilder;
   final bool replayAfterFirstReview;
@@ -201,13 +210,13 @@ final class RecordingSharedSpendService implements SharedSpendService {
   }) => _emit(id, 'scanProgress', {
     'uniqueFragments': uniqueFragments,
     'expectedFragments': expectedFragments,
-    'remainingMs': remainingMs,
+    'lifetime': _lifetime(remainingMs),
   });
 
   void emitScanReady(String id, {int remainingMs = 2000}) => _emit(
     id,
     'scanReady',
-    {'handle': sharedSpendFixtureHandle, 'remainingMs': remainingMs},
+    {'handle': sharedSpendFixtureHandle, 'lifetime': _lifetime(remainingMs)},
   );
 
   void emitReview(String id, {int remainingMs = 1500}) {
@@ -219,14 +228,20 @@ final class RecordingSharedSpendService implements SharedSpendService {
       'result': {
         'binding': _binding(),
         'review': _review,
-        'remainingMs': remainingMs,
+        'lifetime': _lifetime(remainingMs),
       },
     }) as SharedReviewReady;
     _events.add(ready);
   }
 
-  void emitLinkedTexReview(String id, {int remainingMs = 120000}) =>
-      _emit(id, 'review', linkedTexReviewResult(remainingMs: remainingMs));
+  void emitLinkedTexReview(String id, {int remainingMs = 120000}) => _emit(
+    id,
+    'review',
+    linkedTexReviewResult(
+      handle: sharedSpendFixtureHandle,
+      remainingMs: remainingMs,
+    ),
+  );
 
   void emitTransparentOperationReview(
     String id, {
@@ -248,6 +263,12 @@ final class RecordingSharedSpendService implements SharedSpendService {
       _emit(id, 'error', <String, dynamic>{'code': code});
 
   void _emit(String id, String phase, Map<String, dynamic> result) {
+    if (!autoClose && result.containsKey('lifetime')) {
+      result = {
+        ...result,
+        'lifetime': {'kind': 'untimed'},
+      };
+    }
     _events.add(
       SharedSpendEvent.fromNative({
         'version': 1,
@@ -273,13 +294,14 @@ final class RecordingSharedSpendService implements SharedSpendService {
     channelCalls.add(call);
     final arguments = Map<String, dynamic>.from(call.arguments as Map);
     final id = arguments['id'] as String;
-    return switch (call.method) {
+    final reply = switch (call.method) {
       'startSigningScan' => {
         'version': 1,
         'id': id,
         'handle': sharedSpendFixtureHandle,
         'phase': 'scanning',
-        'remainingMs': 120000,
+        'stagedFinalCandidate': false,
+        'lifetime': _lifetime(120000),
       },
       'acknowledgeSigningScanHidden' =>
         replayAfterFirstReview && roundScanAcknowledgements.length > 1
@@ -291,7 +313,7 @@ final class RecordingSharedSpendService implements SharedSpendService {
                 'ownerId': roundOwnerId ?? id,
                 'displayId': sharedSpendFixtureDisplayId,
                 'frameCount': 2,
-                'remainingMs': 120000,
+                'lifetime': _lifetime(120000),
               }
             : {
                 'version': 1,
@@ -302,7 +324,7 @@ final class RecordingSharedSpendService implements SharedSpendService {
                 'reviewId': sharedSpendFixtureHandle,
                 'binding': sharedSpendFixtureHandle,
                 'review': _roundReview(id),
-                'remainingMs': 120000,
+                'lifetime': _lifetime(120000),
               },
       'finishSharedSpend' => {
         'version': 1,
@@ -310,7 +332,7 @@ final class RecordingSharedSpendService implements SharedSpendService {
         'phase': 'response',
         'displayId': sharedSpendFixtureDisplayId,
         'frameCount': 2,
-        'remainingMs': 120000,
+        'lifetime': _lifetime(120000),
       },
       'sharedSpendResponseFrame' => {
         'version': 1,
@@ -338,7 +360,7 @@ final class RecordingSharedSpendService implements SharedSpendService {
         'phase': 'response',
         'displayId': sharedSpendFixtureDisplayId,
         'frameCount': 2,
-        'remainingMs': 120000,
+        'lifetime': _lifetime(120000),
       },
       'cancelSharedSpendReview' => {
         'version': 1,
@@ -353,6 +375,7 @@ final class RecordingSharedSpendService implements SharedSpendService {
       },
       _ => throw StateError('Unexpected shared spend method ${call.method}'),
     };
+    return transformReply == null ? reply : transformReply!(call.method, reply);
   }
 
   Map<String, dynamic> _roundReview(String id) =>

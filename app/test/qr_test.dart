@@ -13,9 +13,12 @@ import 'package:seal/ui/seal_screen.dart';
 import 'support/request_fakes.dart';
 
 String handle(int generation) => List.filled(64, '$generation').join();
-Map<String, dynamic> completed(String id) {
-  return requestReviewFixture(id);
-}
+const untimedLifetime = <String, Object>{'kind': 'untimed'};
+const timedLifetime = <String, Object>{'kind': 'timed', 'remainingMs': 120000};
+Map<String, dynamic> completed(
+  String id, {
+  Map<String, Object> lifetime = untimedLifetime,
+}) => {...requestReviewFixture(id), 'lifetime': lifetime};
 
 class CameraStub implements CameraService {
   bool permitted = true;
@@ -26,6 +29,9 @@ class CameraStub implements CameraService {
 }
 
 class ScanNative implements NativeService {
+  ScanNative({this.lifetime = untimedLifetime});
+
+  final Map<String, Object> lifetime;
   final calls = <Map<String, dynamic>>[];
   Completer<Map<String, dynamic>>? pending;
   int generation = 0;
@@ -35,7 +41,12 @@ class ScanNative implements NativeService {
     if (command['op'] == 'scanbegin') {
       generation++;
       return pending == null
-          ? {'ok': true, 'handle': handle(generation), 'status': 'scanning'}
+          ? {
+              'ok': true,
+              'handle': handle(generation),
+              'status': 'scanning',
+              'lifetime': lifetime,
+            }
           : pending!.future;
     }
     return {'ok': true};
@@ -217,22 +228,30 @@ void main() {
       'ok': true,
       'handle': handle(1),
       'status': 'scanning',
+      'lifetime': {'kind': 'timed', 'remainingMs': 1},
     });
     await opening;
+    await tester.pump(const Duration(milliseconds: 1));
     expect(controller.scanHandle, isNull);
     expect(native.calls.last, {'op': 'cancel', 'handle': handle(1)});
   });
   testWidgets('scan completion does not extend the original deadline', (
     tester,
   ) async {
-    final controller = create(ScanNative(), CameraStub());
+    final controller = create(
+      ScanNative(lifetime: timedLifetime),
+      CameraStub(),
+    );
     addTearDown(controller.dispose);
     final opening = controller.startScan();
     await tester.pump();
     await opening;
     final id = controller.scanHandle!;
     await tester.pump(const Duration(seconds: 119));
-    controller.acceptCameraResult(id, completed(id));
+    controller.acceptCameraResult(
+      id,
+      completed(id, lifetime: const {'kind': 'timed', 'remainingMs': 1000}),
+    );
     expect(controller.review, isNotNull);
     await tester.pump(const Duration(seconds: 1));
     expect(controller.review, isNull);

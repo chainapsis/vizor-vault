@@ -6,6 +6,25 @@ final class SharedSpendTests: XCTestCase {
     if Thread.isMainThread { body() }
     else { DispatchQueue.main.sync(execute: body) }
   }
+
+  func testQrLifetimeTagsAndChannelValuesAreStrict() {
+    XCTAssertEqual(
+      IOSQrLifetime.capture(kind: 1, remainingMs: 100, now: 1),
+      .timed(deadline: 1.1))
+    XCTAssertEqual(IOSQrLifetime.capture(kind: 2, remainingMs: 0, now: 1), .untimed)
+    XCTAssertNil(IOSQrLifetime.capture(kind: 0, remainingMs: 100, now: 1))
+    XCTAssertNil(IOSQrLifetime.capture(kind: 1, remainingMs: 0, now: 1))
+    XCTAssertNil(IOSQrLifetime.capture(kind: 2, remainingMs: 1, now: 1))
+    XCTAssertTrue(IOSQrLifetime.validatesChannelValue(["kind": "untimed"]))
+    XCTAssertTrue(IOSQrLifetime.validatesChannelValue(["kind": "timed", "remainingMs": 100]))
+    XCTAssertFalse(IOSQrLifetime.validatesChannelValue(["kind": "timed", "remainingMs": 1.5]))
+  }
+
+  func testUntimedQrStillBoundsProtectedAction() {
+    XCTAssertEqual(IOSQrLifetime.untimed.protectedActionDeadline(now: 10), 130)
+    XCTAssertNil(IOSQrLifetime.untimed.remainingMilliseconds(now: 10))
+    XCTAssertEqual(IOSQrLifetime.untimed.channelValue(now: 10)?["kind"] as? String, "untimed")
+  }
   private func binding(seed: UInt8 = 1) -> IOSSharedSpendBinding {
     var value = SealSpendBinding()
     withUnsafeMutableBytes(of: &value) { bytes in
@@ -237,7 +256,9 @@ final class SharedSpendTests: XCTestCase {
   }
 
   private func phase(_ value: UInt32, remainingMs: UInt32 = 42_000) -> SealSpendPhaseResult {
-    SealSpendPhaseResult(status: 0, phase: value, remaining_ms: remainingMs)
+    SealSpendPhaseResult(
+      status: 0, phase: value, lifetime_kind: IOSQrLifetime.timedTag,
+      remaining_ms: remainingMs)
   }
 
   private func token(_ seed: UInt8 = 9) -> SealNativeToken {
@@ -249,43 +270,55 @@ final class SharedSpendTests: XCTestCase {
   }
 
   private func roundScan(_ seed: UInt8, state: UInt32 = 0,
-                         unique: UInt32 = 0, expected: UInt32 = 0) -> SealRoundScanResult {
+                         unique: UInt32 = 0, expected: UInt32 = 0,
+                         lifetimeKind: UInt32 = IOSQrLifetime.timedTag,
+                         remainingMs: UInt32 = 42_000) -> SealRoundScanResult {
     var value = SealRoundScanResult()
     value.status = 0
     value.scan = token(seed)
     value.unique_fragments = unique
     value.expected_fragments = expected
-    value.remaining_ms = 42_000
+    value.lifetime_kind = lifetimeKind
+    value.remaining_ms = remainingMs
     value.frame_state = state
     return value
   }
 
-  private func roundHidden(_ seed: UInt8) -> SealRoundHiddenResult {
+  private func roundHidden(_ seed: UInt8,
+                           lifetimeKind: UInt32 = IOSQrLifetime.timedTag,
+                           remainingMs: UInt32 = 40_000) -> SealRoundHiddenResult {
     var value = SealRoundHiddenResult()
     value.status = 0
     value.hidden = token(seed)
-    value.remaining_ms = 40_000
+    value.lifetime_kind = lifetimeKind
+    value.remaining_ms = remainingMs
     return value
   }
 
-  private func roundReplay(_ seed: UInt8) -> SealRoundHiddenAcknowledgeResult {
+  private func roundReplay(_ seed: UInt8,
+                           lifetimeKind: UInt32 = IOSQrLifetime.timedTag,
+                           remainingMs: UInt32 = 38_000) -> SealRoundHiddenAcknowledgeResult {
     var value = SealRoundHiddenAcknowledgeResult()
     value.status = 0
     value.outcome = 2
     value.response.display = token(seed)
     value.response.acknowledgement = token(seed &+ 1)
-    value.remaining_ms = 38_000
+    value.lifetime_kind = lifetimeKind
+    value.remaining_ms = remainingMs
     return value
   }
 
-  private func roundReviewed(_ seed: UInt8) -> SealRoundHiddenAcknowledgeResult {
+  private func roundReviewed(_ seed: UInt8, outcome: UInt32 = 1,
+                             lifetimeKind: UInt32 = IOSQrLifetime.timedTag,
+                             remainingMs: UInt32 = 38_000) -> SealRoundHiddenAcknowledgeResult {
     var value = SealRoundHiddenAcknowledgeResult()
     value.status = 0
-    value.outcome = 1
+    value.outcome = outcome
     value.review = token(seed)
     value.request_retire = token(seed &+ 1)
     value.terminal_cancel = token(seed &+ 2)
-    value.remaining_ms = 38_000
+    value.lifetime_kind = lifetimeKind
+    value.remaining_ms = remainingMs
     return value
   }
 
@@ -301,7 +334,12 @@ final class SharedSpendTests: XCTestCase {
     return value
   }
 
-  private func roundReview(operationId: String) -> IOSSigningRoundReview {
+  private func roundLifetime(_ remainingMs: UInt32 = 36_000,
+                             now: TimeInterval = IOSMonotonicClock.now()) -> IOSQrLifetime {
+    .timed(deadline: now + TimeInterval(remainingMs) / 1_000)
+  }
+
+  private func roundReview(operationId: String, roundIndex: Int = 1) -> IOSSigningRoundReview {
     let approvalBinding = [UInt8](repeating: 7, count: 32)
     let digest = String(repeating: "ab", count: 32)
     let memberBinding = binding(seed: 55)
@@ -313,8 +351,9 @@ final class SharedSpendTests: XCTestCase {
     let value: [String: Any] = [
       "schema_version": 2, "profile": "signing_round_v1", "purpose": "payment",
       "operation_id": operationId, "manifest_digest": digest,
-      "round_index": 1, "first_ordinal": 1, "end_ordinal": 2,
-      "expected_prefix_digest": digest, "projected_prefix_digest": digest,
+      "round_index": roundIndex, "first_ordinal": roundIndex, "end_ordinal": roundIndex + 1,
+      "expected_prefix_digest": roundIndex == 0 ? NSNull() : digest,
+      "projected_prefix_digest": digest,
       "final_round": false, "review_binding": IOSSharedSpendBinding.hex(approvalBinding),
       "projected_response_geometry": [
         "canonical_bytes": 1, "fragment_count": 1,
@@ -327,7 +366,7 @@ final class SharedSpendTests: XCTestCase {
         "external_output_zat": 1, "net_zat": "10001",
       ]],
       "verified_intermediates": [],
-      "members": [["global_ordinal": 1, "review": member]],
+      "members": [["global_ordinal": roundIndex, "review": member]],
       ],
     ]
     let data = try! JSONSerialization.data(withJSONObject: value)
@@ -979,7 +1018,7 @@ final class SharedSpendTests: XCTestCase {
     let started = coordinator.adopt(id: String(repeating: "a", count: 64), begin: scan(), storageOwner: owner)
     guard case .success(let accepted) = started else { return XCTFail("start failed") }
     let handle = accepted.handle
-    XCTAssertEqual(accepted.remainingMs, 42_000)
+    XCTAssertEqual(accepted.lifetime.remainingMilliseconds(now: time), 42_000)
     var rejected = false
     coordinator.acknowledgeHidden(id: String(repeating: "a", count: 64)) {
       if case .failure(.busy) = $0 { rejected = true }
@@ -1215,7 +1254,7 @@ final class SharedSpendTests: XCTestCase {
       let adopted = try! coordinator.adopt(
         id: id, begin: scan(), storageOwner: try! gate.reserveOwner()
       ).get()
-      snapshot = SealSpendPhaseResult(status: 5, phase: 0, remaining_ms: 0)
+      snapshot = SealSpendPhaseResult(status: 5, phase: 0, lifetime_kind: 0, remaining_ms: 0)
       XCTAssertNil(coordinator.acceptFrame(scan(status: 4), handle: adopted.handle))
       XCTAssertEqual(events.last?["phase"] as? String, "error")
       XCTAssertEqual((events.last?["result"] as? [String: Any])?["code"] as? String, "expired")
@@ -1492,7 +1531,9 @@ final class SharedSpendTests: XCTestCase {
   func testSigningRoundHiddenAcknowledgementRequiresCurrentStageAlias() {
     onMain {
       let id = String(repeating: "a", count: 64)
-      let aliases = ["1", "2", "3", "4"].map { String(repeating: $0, count: 64) }
+      let aliases = ["1", "2", "3", "4", "5", "6"].map {
+        String(repeating: $0, count: 64)
+      }
       var nextAlias = 0
       var acknowledgement: ((SealRoundHiddenAcknowledgeResult) -> Void)?
       var acknowledged = 0
@@ -1502,10 +1543,16 @@ final class SharedSpendTests: XCTestCase {
       let coordinator = IOSSigningRoundCoordinator(
         foreground: { true },
         acknowledge: { _, completion in acknowledged += 1; acknowledgement = completion },
-        review: { _, _, _, _ in XCTFail("Replay must not request review") },
-        finish: { _, _, _, _, _ in XCTFail("Replay must not sign") },
+        review: { _, _, _, completion in
+          completion(.success((self.roundReview(
+            operationId: String(repeating: "ab", count: 32), roundIndex: 0
+          ), self.roundLifetime())))
+        },
+        finish: { _, _, _, _, completion in
+          completion(.success((self.roundReplay(12).response, self.roundLifetime())))
+        },
         redisplay: { _, _, _, completion in
-          completion(.success((self.roundFrames(roundIndex: redisplayRoundIndex), 36_000)))
+          completion(.success((self.roundFrames(roundIndex: redisplayRoundIndex), self.roundLifetime())))
         },
         cancelIntake: { _ in 0 }, concealRequest: { _ in 0 }, terminalCancel: { _ in 0 },
         clearCamera: { _ in },
@@ -1522,18 +1569,27 @@ final class SharedSpendTests: XCTestCase {
       XCTAssertTrue(coordinator.cameraStopped(
         handle: first.handle, result: roundHidden(11), completeCamera: { true }
       ))
-      var replay: [String: Any]?
-      coordinator.acknowledgeHidden(id: id, handle: first.handle) { replay = try? $0.get() }
-      acknowledgement?(roundReplay(12))
+      var reviewed: [String: Any]?
+      coordinator.acknowledgeHidden(id: id, handle: first.handle) { reviewed = try? $0.get() }
+      acknowledgement?(roundReviewed(12))
       XCTAssertEqual(acknowledged, 1)
-      XCTAssertEqual(replay?["outcome"] as? String, "replay")
+      XCTAssertEqual(reviewed?["outcome"] as? String, "reviewed")
+      var signed: [String: Any]?
+      coordinator.finish(
+        id: id,
+        reviewId: reviewed!["reviewId"] as! String,
+        binding: reviewed!["binding"] as! String
+      ) { signed = try? $0.get() }
       XCTAssertEqual(try! coordinator.concealResponse(
-        id: id, displayId: replay!["displayId"] as! String
+        id: id, displayId: signed!["displayId"] as! String
       ).get()["status"] as? String, "hidden")
 
       let second = try! coordinator.adopt(
-        id: id, begin: roundScan(20), storageOwner: owner
+        id: id, begin: roundScan(
+          20, state: 4, lifetimeKind: IOSQrLifetime.untimedTag, remainingMs: 0
+        ), storageOwner: owner
       ).get()
+      XCTAssertTrue(second.stagedFinalCandidate)
       _ = coordinator.acceptFrame(
         roundScan(20, state: 3, unique: 1, expected: 1), handle: second.handle
       )
@@ -1550,7 +1606,7 @@ final class SharedSpendTests: XCTestCase {
         secondReplay = try? $0.get()
       }
       XCTAssertEqual(acknowledged, 2)
-      acknowledgement?(roundReplay(22))
+      acknowledgement?(roundReplay(12))
       XCTAssertEqual(secondReplay?["outcome"] as? String, "replay")
       XCTAssertEqual(secondReplay?["ownerId"] as? String, id)
       XCTAssertEqual(try! coordinator.concealResponse(
@@ -1563,15 +1619,209 @@ final class SharedSpendTests: XCTestCase {
     }
   }
 
+  func testSigningRoundFinalReplacementAdoptsFreshPolicyInBothDirections() {
+    onMain {
+      for oldTimed in [true, false] {
+        let id = String(repeating: "a", count: 64)
+        let oldKind = oldTimed ? IOSQrLifetime.timedTag : IOSQrLifetime.untimedTag
+        let oldRemaining: UInt32 = oldTimed ? 40_000 : 0
+        let freshKind = oldTimed ? IOSQrLifetime.untimedTag : IOSQrLifetime.timedTag
+        let freshRemaining: UInt32 = oldTimed ? 0 : 30_000
+        let oldLifetime: IOSQrLifetime = oldTimed ? .timed(deadline: 140) : .untimed
+        let freshLifetime: IOSQrLifetime = oldTimed ? .untimed : .timed(deadline: 130)
+        var alias = 0
+        var acknowledgement: ((SealRoundHiddenAcknowledgeResult) -> Void)?
+        var reviewOperationId = String(repeating: "ab", count: 32)
+        var reviewRoundIndex = 0
+        var reviewLifetime = oldLifetime
+        var clock: TimeInterval = 100
+        let gate = IOSVaultStorageGate()
+        let owner = try! gate.reserveOwner()
+        let coordinator = IOSSigningRoundCoordinator(
+          now: { clock }, foreground: { true },
+          acknowledge: { _, completion in acknowledgement = completion },
+          review: { _, _, _, completion in
+            completion(.success((self.roundReview(
+              operationId: reviewOperationId, roundIndex: reviewRoundIndex
+            ), reviewLifetime)))
+          },
+          finish: { _, _, _, _, completion in
+            completion(.success((self.roundReplay(12).response, oldLifetime)))
+          },
+          redisplay: { _, _, _, completion in
+            completion(.success((self.roundFrames(roundIndex: 0), oldLifetime)))
+          },
+          cancelIntake: { _ in 0 }, concealRequest: { _ in 0 }, terminalCancel: { _ in 0 },
+          clearCamera: { _ in },
+          makeAlias: {
+            defer { alias += 1 }
+            return String(format: "%064llx", UInt64(alias + 1))
+          },
+          event: { _ in }
+        )
+
+        let first = try! coordinator.adopt(
+          id: id, begin: roundScan(10, lifetimeKind: oldKind, remainingMs: oldRemaining),
+          storageOwner: owner
+        ).get()
+        _ = coordinator.acceptFrame(
+          roundScan(10, state: 3, unique: 1, expected: 1,
+                    lifetimeKind: oldKind, remainingMs: oldRemaining),
+          handle: first.handle
+        )
+        XCTAssertTrue(coordinator.cameraStopped(
+          handle: first.handle,
+          result: roundHidden(11, lifetimeKind: oldKind, remainingMs: oldRemaining),
+          completeCamera: { true }
+        ))
+        var reviewed: [String: Any]?
+        coordinator.acknowledgeHidden(id: id, handle: first.handle) {
+          reviewed = try? $0.get()
+        }
+        acknowledgement?(roundReviewed(
+          12, lifetimeKind: oldKind, remainingMs: oldRemaining
+        ))
+        var signed: [String: Any]?
+        coordinator.finish(
+          id: id,
+          reviewId: reviewed!["reviewId"] as! String,
+          binding: reviewed!["binding"] as! String
+        ) { signed = try? $0.get() }
+        XCTAssertEqual(try! coordinator.concealResponse(
+          id: id, displayId: signed!["displayId"] as! String
+        ).get()["status"] as? String, "hidden")
+
+        let admitted = roundScan(
+          20, state: 4, lifetimeKind: IOSQrLifetime.untimedTag, remainingMs: 0
+        )
+        if oldTimed { clock = 141 }
+        let second = try! coordinator.adopt(
+          id: id, begin: admitted,
+          storageOwner: owner
+        ).get()
+        XCTAssertTrue(second.stagedFinalCandidate)
+        _ = coordinator.acceptFrame(
+          roundScan(20, state: 3, unique: 1, expected: 1,
+                    lifetimeKind: freshKind, remainingMs: freshRemaining),
+          handle: second.handle
+        )
+        XCTAssertTrue(coordinator.cameraStopped(
+          handle: second.handle, result: roundHidden(
+            21, lifetimeKind: freshKind, remainingMs: freshRemaining
+          ),
+          completeCamera: { true }
+        ))
+        reviewOperationId = String(repeating: "cd", count: 32)
+        reviewRoundIndex = 0
+        reviewLifetime = freshLifetime
+        var replacement: [String: Any]?
+        coordinator.acknowledgeHidden(id: id, handle: second.handle) {
+          replacement = try? $0.get()
+        }
+        acknowledgement?(roundReviewed(
+          22, outcome: 3, lifetimeKind: freshKind, remainingMs: freshRemaining
+        ))
+
+        XCTAssertEqual(replacement?["outcome"] as? String, "replaced")
+        XCTAssertNotEqual(replacement?["ownerId"] as? String, id)
+        XCTAssertEqual(
+          ((replacement?["review"] as? [String: Any])?["round_index"] as? NSNumber)?.intValue,
+          0
+        )
+        let lifetime = replacement?["lifetime"] as? [String: Any]
+        XCTAssertEqual(lifetime?["kind"] as? String, oldTimed ? "untimed" : "timed")
+        if !oldTimed { XCTAssertEqual((lifetime?["remainingMs"] as? NSNumber)?.uint32Value, 30_000) }
+      }
+    }
+  }
+
+  func testSigningRoundCancelledFinalCandidateDoesNotRestoreExpiredPredecessor() {
+    onMain {
+      let id = String(repeating: "a", count: 64)
+      let operationId = String(repeating: "ab", count: 32)
+      let oldLifetime = IOSQrLifetime.timed(deadline: 101)
+      var clock: TimeInterval = 100
+      var alias = 0
+      var acknowledgement: ((SealRoundHiddenAcknowledgeResult) -> Void)?
+      var terminalCount = 0
+      let gate = IOSVaultStorageGate()
+      let owner = try! gate.reserveOwner()
+      let coordinator = IOSSigningRoundCoordinator(
+        now: { clock }, foreground: { true },
+        acknowledge: { _, completion in acknowledgement = completion },
+        review: { _, _, _, completion in
+          completion(.success((self.roundReview(
+            operationId: operationId, roundIndex: 0
+          ), oldLifetime)))
+        },
+        finish: { _, _, _, _, completion in
+          completion(.success((self.roundReplay(30).response, oldLifetime)))
+        },
+        redisplay: { _, _, _, completion in
+          completion(.success((self.roundFrames(roundIndex: 0), oldLifetime)))
+        },
+        cancelIntake: { _ in 0 }, concealRequest: { _ in 0 },
+        terminalCancel: { _ in terminalCount += 1; return 0 },
+        clearCamera: { _ in },
+        makeAlias: {
+          defer { alias += 1 }
+          return String(format: "%064llx", UInt64(alias + 1))
+        },
+        event: { _ in }
+      )
+
+      let first = try! coordinator.adopt(
+        id: id, begin: roundScan(30, remainingMs: 1_000), storageOwner: owner
+      ).get()
+      _ = coordinator.acceptFrame(
+        roundScan(30, state: 3, unique: 1, expected: 1, remainingMs: 1_000),
+        handle: first.handle
+      )
+      XCTAssertTrue(coordinator.cameraStopped(
+        handle: first.handle, result: roundHidden(31, remainingMs: 1_000),
+        completeCamera: { true }
+      ))
+      var reviewed: [String: Any]?
+      coordinator.acknowledgeHidden(id: id, handle: first.handle) {
+        reviewed = try? $0.get()
+      }
+      acknowledgement?(roundReviewed(32, remainingMs: 1_000))
+      var response: [String: Any]?
+      coordinator.finish(
+        id: id,
+        reviewId: reviewed!["reviewId"] as! String,
+        binding: reviewed!["binding"] as! String
+      ) { response = try? $0.get() }
+      XCTAssertEqual(try! coordinator.concealResponse(
+        id: id, displayId: response!["displayId"] as! String
+      ).get()["status"] as? String, "hidden")
+
+      let admitted = roundScan(
+        40, state: 4, lifetimeKind: IOSQrLifetime.untimedTag, remainingMs: 0
+      )
+      clock = 102
+      let candidate = try! coordinator.adopt(
+        id: id, begin: admitted, storageOwner: owner
+      ).get()
+      XCTAssertEqual(try! coordinator.cancelScan(
+        id: id, handle: candidate.handle
+      ).get()["status"] as? String, "revoked")
+      XCTAssertFalse(coordinator.hasOwner)
+      XCTAssertEqual(terminalCount, 1)
+    }
+  }
+
   func testSigningRoundDeniedFinishRetainsOwnerWithoutOldResponse() {
     onMain {
       let id = String(repeating: "a", count: 64)
       let operationId = String(repeating: "ab", count: 32)
-      let aliases = ["1", "2", "3", "4"].map { String(repeating: $0, count: 64) }
+      let aliases = ["1", "2", "3", "4", "5", "6"].map {
+        String(repeating: $0, count: 64)
+      }
       var nextAlias = 0
       var acknowledgement: ((SealRoundHiddenAcknowledgeResult) -> Void)?
-      var reviewCompletion: ((Result<IOSSigningRoundReview, IOSVaultFailure>) -> Void)?
-      var finishCompletion: ((Result<(SealRoundResponseHandle, UInt32), IOSVaultFailure>) -> Void)?
+      var reviewCompletion: ((Result<(IOSSigningRoundReview, IOSQrLifetime), IOSVaultFailure>) -> Void)?
+      var finishCompletion: ((Result<(SealRoundResponseHandle, IOSQrLifetime), IOSVaultFailure>) -> Void)?
       var requestRetireCount = 0
       var terminalCount = 0
       let gate = IOSVaultStorageGate()
@@ -1580,7 +1830,9 @@ final class SharedSpendTests: XCTestCase {
         foreground: { true }, acknowledge: { _, completion in acknowledgement = completion },
         review: { _, _, _, completion in reviewCompletion = completion },
         finish: { _, _, _, _, completion in finishCompletion = completion },
-        redisplay: { _, _, _, completion in completion(.success((self.roundFrames(), 36_000))) },
+        redisplay: { _, _, _, completion in
+          completion(.success((self.roundFrames(), self.roundLifetime())))
+        },
         cancelIntake: { _ in 0 },
         concealRequest: { _ in requestRetireCount += 1; return 0 },
         terminalCancel: { _ in terminalCount += 1; return 0 },
@@ -1598,11 +1850,23 @@ final class SharedSpendTests: XCTestCase {
       XCTAssertTrue(coordinator.cameraStopped(
         handle: first.handle, result: roundHidden(31), completeCamera: { true }
       ))
-      var replay: [String: Any]?
-      coordinator.acknowledgeHidden(id: id, handle: first.handle) { replay = try? $0.get() }
-      acknowledgement?(roundReplay(32))
+      var firstReview: [String: Any]?
+      coordinator.acknowledgeHidden(id: id, handle: first.handle) {
+        firstReview = try? $0.get()
+      }
+      acknowledgement?(roundReviewed(32))
+      reviewCompletion?(.success((
+        roundReview(operationId: operationId, roundIndex: 0), roundLifetime()
+      )))
+      var firstResponse: [String: Any]?
+      coordinator.finish(
+        id: id,
+        reviewId: firstReview!["reviewId"] as! String,
+        binding: firstReview!["binding"] as! String
+      ) { firstResponse = try? $0.get() }
+      finishCompletion?(.success((roundReplay(32).response, roundLifetime())))
       XCTAssertEqual(try! coordinator.concealResponse(
-        id: id, displayId: replay!["displayId"] as! String
+        id: id, displayId: firstResponse!["displayId"] as! String
       ).get()["status"] as? String, "hidden")
 
       let second = try! coordinator.adopt(
@@ -1617,7 +1881,7 @@ final class SharedSpendTests: XCTestCase {
       var reviewed: [String: Any]?
       coordinator.acknowledgeHidden(id: id, handle: second.handle) { reviewed = try? $0.get() }
       acknowledgement?(roundReviewed(42))
-      reviewCompletion?(.success(roundReview(operationId: operationId)))
+      reviewCompletion?(.success((roundReview(operationId: operationId), roundLifetime())))
 
       XCTAssertEqual(reviewed?["ownerId"] as? String, id)
       var finishFailure: IOSVaultFailure?
@@ -1656,11 +1920,11 @@ final class SharedSpendTests: XCTestCase {
         acknowledge: { _, completion in acknowledgement = completion },
         review: { _, _, _, completion in
           reviewCalls += 1
-          completion(.success(self.roundReview(operationId: operationId)))
+          completion(.success((self.roundReview(operationId: operationId), self.roundLifetime(now: 100))))
         },
         finish: { _, _, _, _, completion in
           finishCalls += 1
-          completion(.success((response, 36_000)))
+          completion(.success((response, self.roundLifetime(now: 100))))
         },
         redisplay: { actual, deadline, _, completion in
           redisplayCalls += 1
@@ -1669,7 +1933,7 @@ final class SharedSpendTests: XCTestCase {
             withUnsafeBytes(of: actual) { Array($0) },
             withUnsafeBytes(of: response) { Array($0) }
           )
-          completion(.success((self.roundFrames(roundIndex: 1), 36_000)))
+          completion(.success((self.roundFrames(roundIndex: 1), self.roundLifetime(now: 100))))
         },
         cancelIntake: { _ in 0 }, concealRequest: { _ in 0 }, terminalCancel: { _ in 0 },
         clearCamera: { _ in },
@@ -1767,10 +2031,16 @@ final class SharedSpendTests: XCTestCase {
       let coordinator = IOSSigningRoundCoordinator(
         now: { 100 }, foreground: { true },
         acknowledge: { _, completion in acknowledgement = completion },
-        review: { _, _, _, _ in XCTFail("Cancelled preparation must not review") },
-        finish: { _, _, _, _, _ in XCTFail("Cancelled preparation must not sign") },
+        review: { _, _, _, completion in
+          completion(.success((self.roundReview(
+            operationId: String(repeating: "ab", count: 32), roundIndex: 0
+          ), self.roundLifetime(now: 100))))
+        },
+        finish: { _, _, _, _, completion in
+          completion(.success((self.roundReplay(42).response, self.roundLifetime(now: 100))))
+        },
         redisplay: { _, _, _, completion in
-          completion(.success((self.roundFrames(), 36_000)))
+          completion(.success((self.roundFrames(), self.roundLifetime(now: 100))))
         },
         cancelIntake: { _ in XCTFail("Preparing cancellation must drain off the caller"); return 9 },
         drainIntake: { _, _, completion in
@@ -1797,16 +2067,25 @@ final class SharedSpendTests: XCTestCase {
       XCTAssertTrue(coordinator.cameraStopped(
         handle: predecessor.handle, result: roundHidden(41), completeCamera: { true }
       ))
-      var replay: [String: Any]?
-      coordinator.acknowledgeHidden(id: id, handle: predecessor.handle) { replay = try? $0.get() }
-      acknowledgement?(roundReplay(42))
+      var reviewed: [String: Any]?
+      coordinator.acknowledgeHidden(id: id, handle: predecessor.handle) {
+        reviewed = try? $0.get()
+      }
+      acknowledgement?(roundReviewed(42))
+      var response: [String: Any]?
+      coordinator.finish(
+        id: id,
+        reviewId: reviewed!["reviewId"] as! String,
+        binding: reviewed!["binding"] as! String
+      ) { response = try? $0.get() }
       XCTAssertEqual(try! coordinator.concealResponse(
-        id: id, displayId: replay!["displayId"] as! String
+        id: id, displayId: response!["displayId"] as! String
       ).get()["status"] as? String, "hidden")
 
       let replacement = try! coordinator.adopt(
-        id: id, begin: roundScan(50), storageOwner: owner
+        id: id, begin: roundScan(50, state: 4), storageOwner: owner
       ).get()
+      XCTAssertTrue(replacement.stagedFinalCandidate)
       _ = coordinator.acceptFrame(
         roundScan(50, state: 3, unique: 1, expected: 1), handle: replacement.handle
       )

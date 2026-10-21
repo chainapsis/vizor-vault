@@ -435,8 +435,9 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                             .scale(16) *
                                         1.5,
                                     child:
-                                        controller.remaining <=
-                                            const Duration(minutes: 1)
+                                        controller.hasTimedBudget &&
+                                            controller.remaining <=
+                                                const Duration(minutes: 1)
                                         ? _PhaseTime(
                                             label: 'QR closes in',
                                             remaining: controller.remaining,
@@ -510,6 +511,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                   ),
                                   const SizedBox(height: 12),
                                   if (!authorizing &&
+                                      controller.hasTimedBudget &&
                                       controller.remaining <=
                                           const Duration(minutes: 1)) ...[
                                     _PhaseTime(

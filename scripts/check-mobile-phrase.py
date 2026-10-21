@@ -10,8 +10,9 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 TYPES = runpy.run_path(str(ROOT / "scripts/check-mobile-abi.py"))
-Token, Binding, Buffer, FinishResult, LeaseResult, ScanResult = (
-    TYPES[name] for name in ("Token", "Binding", "Buffer", "FinishResult", "LeaseResult", "ScanResult"))
+Token, Binding, Buffer, FinishResult, LeaseResult, PhraseBeginResult, QrLifetimeLeaseResult = (
+    TYPES[name] for name in ("Token", "Binding", "Buffer", "FinishResult", "LeaseResult",
+                             "PhraseBeginResult", "QrLifetimeLeaseResult"))
 
 
 def main():
@@ -23,11 +24,11 @@ def main():
     functions = {
         "seal_mobile_call": ([pointer, ctypes.c_size_t], Buffer),
         "seal_mobile_free": ([Buffer], None),
-        "seal_phrase_reveal_begin": ([], ScanResult),
+        "seal_phrase_reveal_begin": ([], PhraseBeginResult),
         "seal_vault_reveal_phrase": ([Token, pointer, ctypes.c_size_t, pointer, ctypes.c_size_t], ctypes.c_uint32),
         "seal_native_cancel_handle": ([Token], ctypes.c_uint32),
         "seal_native_begin": ([Binding], LeaseResult),
-        "seal_address_scan_begin": ([], ScanResult),
+        "seal_address_scan_begin": ([], QrLifetimeLeaseResult),
         "seal_vault_create": ([], LeaseResult),
         "seal_vault_restore": ([pointer, ctypes.c_size_t], LeaseResult),
         "seal_vault_challenge": ([Token], FinishResult),
@@ -36,7 +37,8 @@ def main():
     for name, (arguments, result) in functions.items():
         function = getattr(library, name)
         function.argtypes, function.restype = arguments, result
-    assert ctypes.sizeof(ScanResult) == 36 and ScanResult.handle.offset == 4
+    assert ctypes.sizeof(PhraseBeginResult) == 36 and PhraseBeginResult.handle.offset == 4
+    assert ctypes.sizeof(QrLifetimeLeaseResult) == 44
 
     def array(data):
         return (ctypes.c_uint8 * len(data)).from_buffer_copy(data)

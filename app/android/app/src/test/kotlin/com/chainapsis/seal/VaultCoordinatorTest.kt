@@ -98,8 +98,9 @@ private class RecordingAccountChannelResult : io.flutter.plugin.common.MethodCha
     override fun success(result: Any?) {
         successCalls++
         val value = result as Map<*, *>
-        assertEquals(setOf("version", "id", "display"), value.keys)
+        assertEquals(setOf("version", "id", "display", "lifetime"), value.keys)
         assertEquals(1, value["version"])
+        assertTrue(AndroidQrLifetime.validatesChannelValue(value["lifetime"]))
         publishedId = value["id"] as String
         borrowedDisplay = value["display"] as ByteArray
         serializedDisplay = borrowedDisplay!!.copyOf()
@@ -175,17 +176,24 @@ private class SyntheticVaultSessions : VaultNativeSessions {
     val exportBegins = mutableListOf<Pair<Int, ByteArray>>()
     val exportTokens = mutableListOf<ByteArray>()
     val cancelledExports = mutableListOf<ByteArray>()
+    val cancelledExportReferences = mutableListOf<ByteArray>()
     var exportBeginRejection: Int? = null
     var exportBeginThrows = false
     var exportCancelStatus = 0
+    var exportLifetimeKind = AndroidQrLifetime.TIMED_TAG
+    var exportRemainingMs = 120_000
     override fun beginAccountExport(kind: Int, intent: ByteArray): ByteArray {
         exportBegins.add(kind to intent.copyOf())
         exportBeginRejection?.let { throw VaultBeginRejection(it) }
         if (exportBeginThrows) throw VaultFailure(VaultFailureCode.NATIVE)
-        return ByteArray(32) { index -> if (index == 0) kind.toByte() else (exportBegins.size + index).toByte() }
-            .also { exportTokens.add(it) }
+        val token = ByteArray(32) { index ->
+            if (index == 0) kind.toByte() else (exportBegins.size + index).toByte()
+        }.also { exportTokens.add(it) }
+        return ByteBuffer.allocate(44).putInt(0).put(token)
+            .putInt(exportLifetimeKind).putInt(exportRemainingMs).array()
     }
     override fun cancelAccountExport(token: ByteArray): Int {
+        cancelledExportReferences.add(token)
         cancelledExports.add(token.copyOf())
         return exportCancelStatus
     }
@@ -344,7 +352,8 @@ class VaultCoordinatorTest {
             addressBegins++
             val token = ByteArray(32) { (64 + addressBegins).toByte() }
             native.activeScan = token.copyOf()
-            addressBeginOverride?.copyOf() ?: ByteBuffer.allocate(36).putInt(0).put(token).array()
+            addressBeginOverride?.copyOf() ?: ByteBuffer.allocate(44).putInt(0).put(token)
+                .putInt(AndroidQrLifetime.TIMED_TAG).putInt(120_000).array()
         }, native::validateAddressCandidate,
             { cameras.beginScan(it, CameraPurpose.RECEIVE_ADDRESS) },
             { cameras.clearHandle(it)?.invoke() }, native::cancelHandle, { revocations++ }, { "testnet" })
@@ -645,12 +654,13 @@ class VaultCoordinatorTest {
             "{\"ok\":true,\"kind\":\"account\",\"frames\":[\"ur:bytes/1-2/${"a".repeat(8000)}\"," +
                 "\"ur:bytes/2-2/${"b".repeat(8000)}\"]}"
         ).encodeToByteArray()
-        var result: Result<ByteArray?>? = null
-        f.coordinator.exportPairingContext("09".repeat(32), f.scheduler.now() + 120_000) { result = it }
+        var result: Result<Pair<ByteArray?, AndroidQrLifetime>>? = null
+        f.coordinator.exportPairingContext("09".repeat(32)) { result = it }
         f.scheduler.drain()
         assertEquals(0, f.auth.prompts.size)
 
-        val nativeDisplay = result!!.getOrThrow()!!
+        val exported = result!!.getOrThrow()
+        val nativeDisplay = exported.first!!
         val expected = f.sessions.pairingDisplay
         assertArrayEquals(expected, nativeDisplay)
         assertEquals(0, f.native.exports)
@@ -665,7 +675,8 @@ class VaultCoordinatorTest {
         val failures = mutableListOf<VaultFailureCode>()
         val id = "ab".repeat(32)
         publishAccountDisplayAfterRetirement(
-            nativeDisplay, id, f.coordinator::discardResponse, { null }, channel,
+            nativeDisplay, id, exported.second, { f.scheduler.now() },
+            f.coordinator::discardResponse, { null }, channel,
             { published++ }, { channelFailures++ }, failures::add,
         )
         assertNull(channel.serializedDisplay)
@@ -681,12 +692,12 @@ class VaultCoordinatorTest {
         assertTrue(channel.borrowedDisplay!!.all { it == 0.toByte() })
         assertFalse(f.coordinator.isBusy)
 
-        var fresh: Result<ByteArray?>? = null
-        f.coordinator.exportPairingContext("09".repeat(32), f.scheduler.now() + 120_000) { fresh = it }
+        var fresh: Result<Pair<ByteArray?, AndroidQrLifetime>>? = null
+        f.coordinator.exportPairingContext("09".repeat(32)) { fresh = it }
         f.scheduler.drain()
         assertEquals(0, f.auth.prompts.size)
         f.scheduler.drain()
-        assertArrayEquals(expected, fresh!!.getOrThrow())
+        assertArrayEquals(expected, fresh!!.getOrThrow().first)
         f.coordinator.discardResponse { assertTrue(it.isSuccess) }
         f.scheduler.drain()
         assertFalse(f.coordinator.isBusy)
@@ -697,9 +708,9 @@ class VaultCoordinatorTest {
         f.existingVault()
         val readsBefore = f.keys.loads
         val id = "09".repeat(32)
-        var result: Result<ByteArray?>? = null
+        var result: Result<Pair<ByteArray?, AndroidQrLifetime>>? = null
 
-        f.coordinator.exportPairingContext(id, f.scheduler.now() + 120_000) { result = it }
+        f.coordinator.exportPairingContext(id) { result = it }
 
         assertEquals(1, f.sessions.exportBegins.size)
         assertEquals(AndroidAccountExportKind.PAIRING_CONTEXT.nativeValue, f.sessions.exportBegins.single().first)
@@ -724,7 +735,7 @@ class VaultCoordinatorTest {
         assertEquals(1, f.sessions.cancelledExports.size)
         assertEquals(AndroidAccountExportKind.PAIRING_CONTEXT.nativeValue.toByte(),
             f.sessions.cancelledExports.single().first())
-        assertTrue(f.sessions.exportTokens.single().all { it == 0.toByte() })
+        assertTrue(f.native.exportTokenReferences.single().all { it == 0.toByte() })
         assertEquals(0, f.sessions.resets)
         assertFalse(f.coordinator.isBusy)
     }
@@ -733,9 +744,9 @@ class VaultCoordinatorTest {
         for (duringRender in listOf(false, true)) {
             val f = fixture(); f.existingVault()
             val readsBefore = f.keys.loads
-            var result: Result<ByteArray?>? = null
+            var result: Result<Pair<ByteArray?, AndroidQrLifetime>>? = null
             if (duringRender) f.sessions.beforePairingRender = { f.admission.transition {} }
-            f.coordinator.exportPairingContext("09".repeat(32), f.scheduler.now() + 120_000) { result = it }
+            f.coordinator.exportPairingContext("09".repeat(32)) { result = it }
             if (!duringRender) f.admission.transition {}
             f.scheduler.drain()
             assertEquals(VaultFailureCode.CANCELLED, (result!!.exceptionOrNull() as VaultFailure).code)
@@ -759,11 +770,11 @@ class VaultCoordinatorTest {
             f.existingVault()
             when (kind) {
                 AndroidAccountExportKind.ACCOUNT ->
-                    f.coordinator.exportAccount(id, f.scheduler.now() + 120_000) {}
+                    f.coordinator.exportAccount(id) {}
                 AndroidAccountExportKind.TEX_EXTENSION ->
-                    f.coordinator.exportTexAccountExtension(id, f.scheduler.now() + 120_000) {}
+                    f.coordinator.exportTexAccountExtension(id) {}
                 AndroidAccountExportKind.PAIRING_CONTEXT ->
-                    f.coordinator.exportPairingContext(id, f.scheduler.now() + 120_000) {}
+                    f.coordinator.exportPairingContext(id) {}
             }
             assertEquals(kind.nativeValue, f.sessions.exportBegins.single().first)
             assertArrayEquals(decodeAccountExportIntent(id), f.sessions.exportBegins.single().second)
@@ -773,17 +784,12 @@ class VaultCoordinatorTest {
         }
     }
 
-    @Test fun accountExportRejectsUnboundIntentAndLifetimeBeforeNativeBegin() {
-        for ((id, deadline) in listOf(
-            "09".repeat(31) to 120_000L,
-            "ab".repeat(32).uppercase() to 120_000L,
-            "09".repeat(32) to 0L,
-            "09".repeat(32) to 120_001L,
-        )) {
+    @Test fun accountExportRejectsUnboundIntentBeforeNativeBegin() {
+        for (id in listOf("09".repeat(31), "ab".repeat(32).uppercase())) {
             val f = fixture()
             f.existingVault()
-            var result: Result<ByteArray?>? = null
-            f.coordinator.exportPairingContext(id, f.scheduler.now() + deadline) { result = it }
+            var result: Result<Pair<ByteArray?, AndroidQrLifetime>>? = null
+            f.coordinator.exportPairingContext(id) { result = it }
             assertTrue(result!!.isFailure)
             assertTrue(f.sessions.exportBegins.isEmpty())
             assertTrue(f.auth.prompts.isEmpty())
@@ -794,8 +800,8 @@ class VaultCoordinatorTest {
     @Test fun accountExportCancellationUsesOnlyItsExactTokenAndSuppressesLateFinish() {
         val f = fixture()
         f.existingVault()
-        var result: Result<ByteArray?>? = null
-        f.coordinator.exportAccount("01".repeat(32), f.scheduler.now() + 120_000) { result = it }
+        var result: Result<Pair<ByteArray?, AndroidQrLifetime>>? = null
+        f.coordinator.exportAccount("01".repeat(32)) { result = it }
         val token = f.sessions.exportTokens.single().copyOf()
 
         var cleanup: Result<Unit>? = null
@@ -806,7 +812,7 @@ class VaultCoordinatorTest {
         assertEquals(VaultFailureCode.CANCELLED, (result!!.exceptionOrNull() as VaultFailure).code)
         assertEquals(0, f.native.exports)
         assertArrayEquals(token, f.sessions.cancelledExports.single())
-        assertTrue(f.sessions.exportTokens.single().all { it == 0.toByte() })
+        assertTrue(f.sessions.cancelledExportReferences.single().all { it == 0.toByte() })
         assertEquals(0, f.sessions.resets)
         assertFalse(f.coordinator.isBusy)
     }
@@ -820,8 +826,8 @@ class VaultCoordinatorTest {
             val f = fixture()
             f.existingVault()
             f.sessions.exportBeginRejection = status
-            var result: Result<ByteArray?>? = null
-            f.coordinator.exportAccount("01".repeat(32), f.scheduler.now() + 120_000) { result = it }
+            var result: Result<Pair<ByteArray?, AndroidQrLifetime>>? = null
+            f.coordinator.exportAccount("01".repeat(32)) { result = it }
             assertEquals(expected, (result!!.exceptionOrNull() as VaultFailure).code)
             assertFalse(f.coordinator.hasCleanupFault)
             assertTrue(f.sessions.cancelledExports.isEmpty())
@@ -831,8 +837,8 @@ class VaultCoordinatorTest {
         val ambiguous = fixture()
         ambiguous.existingVault()
         ambiguous.sessions.exportBeginThrows = true
-        var result: Result<ByteArray?>? = null
-        ambiguous.coordinator.exportAccount("01".repeat(32), ambiguous.scheduler.now() + 120_000) { result = it }
+        var result: Result<Pair<ByteArray?, AndroidQrLifetime>>? = null
+        ambiguous.coordinator.exportAccount("01".repeat(32)) { result = it }
         assertEquals(VaultFailureCode.STORAGE, (result!!.exceptionOrNull() as VaultFailure).code)
         assertTrue(ambiguous.coordinator.hasCleanupFault)
         assertTrue(ambiguous.sessions.cancelledExports.isEmpty())
@@ -842,7 +848,7 @@ class VaultCoordinatorTest {
     @Test fun uncertainAccountExportCancellationBlocksReplacementWithoutGlobalReset() {
         val f = fixture()
         f.existingVault()
-        f.coordinator.exportAccount("01".repeat(32), f.scheduler.now() + 120_000) { f.results.add(it) }
+        f.coordinator.exportAccount("01".repeat(32)) { f.results.add(it.map { pair -> pair.first }) }
         f.sessions.exportCancelStatus = 9
         var cleanup: Result<Unit>? = null
         f.coordinator.cancel { cleanup = it }
@@ -852,8 +858,8 @@ class VaultCoordinatorTest {
         assertEquals(VaultFailureCode.STORAGE, f.failure())
         assertTrue(f.coordinator.hasCleanupFault)
         assertEquals(0, f.sessions.resets)
-        var replacement: Result<ByteArray?>? = null
-        f.coordinator.exportAccount("02".repeat(32), f.scheduler.now() + 120_000) { replacement = it }
+        var replacement: Result<Pair<ByteArray?, AndroidQrLifetime>>? = null
+        f.coordinator.exportAccount("02".repeat(32)) { replacement = it }
         assertEquals(VaultFailureCode.STORAGE, (replacement!!.exceptionOrNull() as VaultFailure).code)
         assertEquals(1, f.sessions.exportBegins.size)
     }
@@ -863,7 +869,7 @@ class VaultCoordinatorTest {
         f.existingVault()
         f.native.viewingReady = true
         f.native.exportStatus = 15
-        f.coordinator.exportAccount("01".repeat(32), f.scheduler.now() + 120_000) { f.results.add(it) }
+        f.coordinator.exportAccount("01".repeat(32)) { f.results.add(it.map { pair -> pair.first }) }
         f.scheduler.drain()
         assertTrue(f.auth.prompts.isEmpty())
 
@@ -876,11 +882,12 @@ class VaultCoordinatorTest {
         for (cleanupFailure in listOf(false, true)) {
             val f = fixture()
             f.existingVault()
-            var result: Result<ByteArray?>? = null
-            f.coordinator.exportPairingContext("09".repeat(32), f.scheduler.now() + 120_000) { result = it }
+            var result: Result<Pair<ByteArray?, AndroidQrLifetime>>? = null
+            f.coordinator.exportPairingContext("09".repeat(32)) { result = it }
             f.scheduler.drain()
             f.scheduler.drain()
-            val nativeDisplay = result!!.getOrThrow()!!
+            val exported = result!!.getOrThrow()
+            val nativeDisplay = exported.first!!
             val channel = RecordingAccountChannelResult()
             val failures = mutableListOf<VaultFailureCode>()
             if (cleanupFailure) f.scheduler.rejectNextWorker = true
@@ -888,6 +895,8 @@ class VaultCoordinatorTest {
             publishAccountDisplayAfterRetirement(
                 nativeDisplay,
                 "cd".repeat(32),
+                exported.second,
+                { f.scheduler.now() },
                 f.coordinator::discardResponse,
                 { if (cleanupFailure) null else VaultFailureCode.CANCELLED },
                 channel,
@@ -906,8 +915,8 @@ class VaultCoordinatorTest {
             assertTrue(nativeDisplay.all { it == 0.toByte() })
             assertFalse(f.coordinator.isBusy)
 
-            var fresh: Result<ByteArray?>? = null
-            f.coordinator.exportPairingContext("09".repeat(32), f.scheduler.now() + 120_000) { fresh = it }
+            var fresh: Result<Pair<ByteArray?, AndroidQrLifetime>>? = null
+            f.coordinator.exportPairingContext("09".repeat(32)) { fresh = it }
             if (cleanupFailure) {
                 assertEquals(VaultFailureCode.STORAGE, (fresh!!.exceptionOrNull() as VaultFailure).code)
             } else {
@@ -924,8 +933,8 @@ class VaultCoordinatorTest {
     @Test fun cancelledQueuedPairingDisclosureCannotPublishOrRenderLateContext() {
         val f = fixture()
         f.existingVault()
-        var result: Result<ByteArray?>? = null
-        f.coordinator.exportPairingContext("09".repeat(32), f.scheduler.now() + 120_000) { result = it }
+        var result: Result<Pair<ByteArray?, AndroidQrLifetime>>? = null
+        f.coordinator.exportPairingContext("09".repeat(32)) { result = it }
         var cleanup: Result<Unit>? = null
         f.coordinator.cancel { cleanup = it }
         f.scheduler.drain()
@@ -946,7 +955,7 @@ class VaultCoordinatorTest {
         f.scheduler.drain()
         assertEquals(1, f.auth.prompts.size)
         f.success()
-        assertEquals(68, results.single().getOrThrow().size)
+        assertEquals(72, results.single().getOrThrow().size)
         assertEquals(1, f.native.roundFinishes)
         assertFalse(f.coordinator.isBusy)
         assertTrue(f.native.roundConceals.isEmpty())
@@ -1179,23 +1188,42 @@ class VaultCoordinatorTest {
         f.storageGate.reserveRemoval().close()
     }
 
-    @Test fun expiredRootCannotBeginNativePhraseOrSigningOrQueueAStoreRead() {
+    @Test fun expiredRootCancelsAccountExportAndCannotBeginPhraseOrSigningOrQueueAStoreRead() {
         for (kind in 0..2) {
             val f = fixture(); f.existingVault(); f.owner.close()
             var result: Result<*>? = null
             when (kind) {
                 0 -> f.coordinator.revealPhrase("ef".repeat(32), f.scheduler.now() + 120_000, {}) { result = it }
                 1 -> f.coordinator.finishSigning(ByteArray(128), f.scheduler.now() + 120_000) { result = it }
-                else -> f.coordinator.exportAccount("01".repeat(32), f.scheduler.now() + 120_000) { result = it }
+                else -> f.coordinator.exportAccount("01".repeat(32)) { result = it }
             }
             f.scheduler.drain()
             assertEquals(VaultFailureCode.CANCELLED, (result!!.exceptionOrNull() as VaultFailure).code)
             assertEquals(0, f.sessions.phraseBegins)
             assertEquals(0, f.sessions.begins)
+            if (kind == 2) {
+                assertEquals(1, f.sessions.exportBegins.size)
+                assertArrayEquals(f.sessions.exportTokens.single(), f.sessions.cancelledExports.single())
+                assertTrue(f.sessions.cancelledExportReferences.single().all { it == 0.toByte() })
+            } else {
+                assertTrue(f.sessions.exportBegins.isEmpty())
+            }
             assertTrue(f.auth.prompts.isEmpty())
             assertFalse(f.coordinator.isBusy)
             f.storageGate.reserveRemoval().close()
         }
+
+        val uncertain = fixture(); uncertain.existingVault(); uncertain.owner.close()
+        uncertain.sessions.exportCancelStatus = 9
+        var result: Result<*>? = null
+        uncertain.coordinator.exportAccount("01".repeat(32)) { result = it }
+        uncertain.scheduler.drain()
+        assertEquals(VaultFailureCode.STORAGE, (result!!.exceptionOrNull() as VaultFailure).code)
+        assertTrue(uncertain.coordinator.hasCleanupFault)
+        assertEquals(1, uncertain.sessions.cancelledExports.size)
+        assertTrue(uncertain.sessions.cancelledExportReferences.single().all { it == 0.toByte() })
+        assertFalse(uncertain.coordinator.isBusy)
+        uncertain.storageGate.reserveRemoval().close()
     }
 
     @Test fun rejectedRetirementDispatchReportsUncertaintyWithoutRacingBorrowedInputs() {
@@ -1289,8 +1317,8 @@ class VaultCoordinatorTest {
         assertEquals(1, f.native.phraseReveals)
         var closed = false
         f.coordinator.closePhrase(phraseId) { closed = true }
-        var rejected: Result<ByteArray?>? = null
-        f.coordinator.exportAccount("01".repeat(32), f.scheduler.now() + 120_000) { rejected = it }
+        var rejected: Result<Pair<ByteArray?, AndroidQrLifetime>>? = null
+        f.coordinator.exportAccount("01".repeat(32)) { rejected = it }
         assertEquals(VaultFailureCode.BUSY, (rejected!!.exceptionOrNull() as VaultFailure).code)
         assertFalse(closed)
         f.scheduler.drain()
@@ -1356,7 +1384,7 @@ class VaultCoordinatorTest {
         assertEquals(1, f.sessions.cancelledAddressHandles.size)
         assertTrue(f.coordinator.isBusy)
         f.coordinator.closePhrase(other) {}; f.scheduler.drain()
-        f.coordinator.exportAccount("01".repeat(32), f.scheduler.now() + 120_000) {}
+        f.coordinator.exportAccount("01".repeat(32)) {}
         f.scheduler.drain()
         f.coordinator.closePhrase(other) { assertTrue(it.isSuccess) }
         assertTrue(f.coordinator.isBusy)
@@ -1402,15 +1430,15 @@ class VaultCoordinatorTest {
         assertTrue(f.coordinator.hasCleanupFault)
         assertTrue(f.native.phrasePackets.single().all { it == 0.toByte() })
         assertEquals(0, f.sessions.resets)
-        var rejected: Result<ByteArray?>? = null
-        f.coordinator.exportAccount("01".repeat(32), f.scheduler.now() + 120_000) { rejected = it }
+        var rejected: Result<Pair<ByteArray?, AndroidQrLifetime>>? = null
+        f.coordinator.exportAccount("01".repeat(32)) { rejected = it }
         assertEquals(VaultFailureCode.STORAGE, (rejected!!.exceptionOrNull() as VaultFailure).code)
     }
 
     private val addressId = "cd".repeat(32)
     private fun addressCandidate(f: Fixture): String {
         var handle: String? = null
-        f.addressScans.start(addressId) { handle = it.getOrThrow() }
+        f.addressScans.start(addressId) { handle = it.getOrThrow().handle }
         assertEquals(0, f.auth.prompts.size)
         assertEquals(0, f.native.scans)
         val view = f.cameras.reserve(80, handle!!)!!
@@ -1508,7 +1536,7 @@ class VaultCoordinatorTest {
 
     @Test fun `address camera completion reserves the phase before any reentrant callback`() {
         val f = fixture(); f.existingVault()
-        var handle: String? = null; f.addressScans.start(addressId) { handle = it.getOrThrow() }
+        var handle: String? = null; f.addressScans.start(addressId) { handle = it.getOrThrow().handle }
         assertFalse(f.addressScans.acceptCandidate(handle!!, syntheticReceiveAddress().decodeToString()) {
             assertFalse(f.addressScans.acceptCandidate(handle!!, syntheticReceiveAddress().decodeToString()) { true })
             f.addressScans.interrupt()
@@ -1522,7 +1550,7 @@ class VaultCoordinatorTest {
         for (packet in listOf(ByteArray(36), ByteBuffer.allocate(36).putInt(1).array(), ByteArray(35))) {
             val f = fixture(); f.addressBeginOverride = packet
             var started: Result<String>? = null
-            f.addressScans.start(addressId) { started = it }
+            f.addressScans.start(addressId) { started = it.map { adoption -> adoption.handle } }
             assertEquals(VaultFailureCode.STORAGE, (started!!.exceptionOrNull() as VaultFailure).code)
             assertTrue(f.addressScans.hasCleanupFault)
             assertEquals(0, f.sessions.resets)
@@ -1575,7 +1603,7 @@ class VaultCoordinatorTest {
     ): Map<String, Any> {
         f.existingVault()
         var opened: String? = null
-        f.reviewScans.start(id, profile) { opened = it.getOrThrow() }
+        f.reviewScans.start(id, profile) { opened = it.getOrThrow().handle }
         f.scheduler.drain()
         f.success()
         val handle = opened!!
@@ -1618,7 +1646,7 @@ class VaultCoordinatorTest {
         val id = "ab".repeat(32)
         var handle: String? = null
         batch.reviewScans.start(id, VaultReviewProfile.INDEPENDENT_TRANSACTION_BATCH_V1) {
-            handle = it.getOrThrow()
+            handle = it.getOrThrow().handle
         }
         batch.scheduler.drain()
         batch.success()
@@ -1681,6 +1709,8 @@ class VaultCoordinatorTest {
         val approved = VaultReviewApproval.parse(fields)!!
         var display: ByteArray? = null
         var completions = 0
+        assertNull(f.reviewScans.responseLifetime(fields["id"] as String))
+        assertNull(f.reviewScans.responseLifetime("ff".repeat(32)))
         f.reviewScans.approve(approved) { completions++; display = it.getOrThrow() }
         assertNull(approved.binding.withBytes { it.size })
         f.reviewScans.approve(VaultReviewApproval.parse(fields)!!) {
@@ -1693,6 +1723,8 @@ class VaultCoordinatorTest {
         assertArrayEquals(reviewBinding(fields["handle"] as String).withBytes { it.copyOf() }, f.sessions.admittedBindings.single())
         f.success()
         assertArrayEquals("{}".encodeToByteArray(), display)
+        assertNotNull(f.reviewScans.responseLifetime(fields["id"] as String))
+        assertNull(f.reviewScans.responseLifetime("ff".repeat(32)))
         f.reviewScans.approve(VaultReviewApproval.parse(fields)!!) {
             assertEquals(VaultFailureCode.BUSY, (it.exceptionOrNull() as VaultFailure).code)
         }
@@ -1701,6 +1733,7 @@ class VaultCoordinatorTest {
         }
         f.sessions.abortStatus = 6
         assertTrue(f.reviewScans.cancel(fields["id"] as String))
+        assertNull(f.reviewScans.responseLifetime(fields["id"] as String))
         assertTrue(display!!.all { it == 0.toByte() })
         assertTrue(f.reviewScans.hasOwner)
         acknowledgeReview(f, fields["id"] as String)
@@ -1975,13 +2008,16 @@ class VaultCoordinatorTest {
         handle: String,
         profile: VaultReviewProfile = VaultReviewProfile.ORDINARY,
     ): VaultReviewBinding {
+        val lifetime = mapOf("kind" to "timed", "remainingMs" to 120_000)
         val ordinary = mapOf<String, Any>("ok" to true, "handle" to handle, "review" to emptyMap<String, Any>(),
+            "lifetime" to lifetime,
             "requestDigest" to "01".repeat(32), "reviewHash" to "02".repeat(32), "effectHash" to "03".repeat(32))
         val fields = when (profile) {
             VaultReviewProfile.ORDINARY -> ordinary
             VaultReviewProfile.MULTIPLE_RECIPIENT_V1 -> ordinary + ("profile" to profile.wireName)
             VaultReviewProfile.INDEPENDENT_TRANSACTION_BATCH_V1 -> mapOf(
                 "ok" to true, "handle" to handle, "review" to emptyMap<String, Any>(),
+                "lifetime" to lifetime,
                 "profile" to profile.wireName, "batchDigest" to "01".repeat(32), "reviewHash" to "02".repeat(32),
             )
         }
@@ -1999,10 +2035,13 @@ class VaultCoordinatorTest {
 
     @Test fun completedReviewBindingRequiresTheOwnedProfileShape() {
         val handle = "ab".repeat(32)
+        val lifetime = mapOf("kind" to "timed", "remainingMs" to 120_000)
         val ordinary = mapOf<String, Any>("ok" to true, "handle" to handle, "review" to emptyMap<String, Any>(),
+            "lifetime" to lifetime,
             "requestDigest" to "01".repeat(32), "reviewHash" to "02".repeat(32), "effectHash" to "03".repeat(32))
         val multiple = ordinary + ("profile" to "multiple_recipient_v1")
         val batch = mapOf<String, Any>("ok" to true, "handle" to handle, "review" to emptyMap<String, Any>(),
+            "lifetime" to lifetime,
             "profile" to "independent_transaction_batch_v1", "batchDigest" to "04".repeat(32),
             "reviewHash" to "05".repeat(32))
         assertNotNull(VaultReviewBinding.fromCompleted(ordinary, handle, VaultReviewProfile.ORDINARY))
@@ -2028,6 +2067,7 @@ class VaultCoordinatorTest {
     @Test fun completedReviewBindingIsExactImmutableAndErasedOnClose() {
         val handle = "ab".repeat(32)
         val fields = mutableMapOf<String, Any>("ok" to true, "handle" to handle, "review" to emptyMap<String, Any>(),
+            "lifetime" to mapOf("kind" to "timed", "remainingMs" to 120_000),
             "requestDigest" to "01".repeat(32), "reviewHash" to "02".repeat(32), "effectHash" to "03".repeat(32))
         val binding = VaultReviewBinding.fromCompleted(fields, handle)!!
         val borrowed = binding.withBytes { it }!!
@@ -2044,6 +2084,7 @@ class VaultCoordinatorTest {
     @Test fun malformedCompletedBindingCannotReachReview() {
         val handle = "ab".repeat(32)
         val source = mapOf<String, Any>("ok" to true, "handle" to handle, "review" to emptyMap<String, Any>(),
+            "lifetime" to mapOf("kind" to "timed", "remainingMs" to 120_000),
             "requestDigest" to "01".repeat(32), "reviewHash" to "02".repeat(32), "effectHash" to "03".repeat(32))
         for ((key, value) in listOf("ok" to 1, "review" to "invalid", "handle" to handle.uppercase(),
             "requestDigest" to "a".repeat(63), "reviewHash" to "a".repeat(64) + "\n", "effectHash" to "AB".repeat(32))) {
@@ -2091,7 +2132,7 @@ class VaultCoordinatorTest {
         f.existingVault()
         val id = "ab".repeat(32)
         var first: Result<String>? = null
-        f.reviewScans.start(id) { first = it }
+        f.reviewScans.start(id) { first = it.map { adoption -> adoption.handle } }
         f.scheduler.drain()
         f.success()
         var early: Result<Boolean>? = null
@@ -2109,7 +2150,7 @@ class VaultCoordinatorTest {
         acknowledgeReview(f, id)
         var second: Result<String>? = null
         val next = "cd".repeat(32)
-        f.reviewScans.start(next) { second = it }
+        f.reviewScans.start(next) { second = it.map { adoption -> adoption.handle } }
         f.scheduler.drain()
         f.success()
         assertFalse(f.reviewScans.cancel(id))
@@ -2363,8 +2404,8 @@ class VaultCoordinatorTest {
         f.coordinator.cancel()
         f.scheduler.drain()
         assertEquals(VaultFailureCode.STORAGE, f.failure())
-        var next: Result<ByteArray?>? = null
-        f.coordinator.exportAccount("01".repeat(32), f.scheduler.now() + 120_000) { next = it }
+        var next: Result<Pair<ByteArray?, AndroidQrLifetime>>? = null
+        f.coordinator.exportAccount("01".repeat(32)) { next = it }
         assertEquals(VaultFailureCode.STORAGE, (next!!.exceptionOrNull() as VaultFailure).code)
         assertEquals(1, f.auth.prompts.size)
     }
@@ -2384,7 +2425,7 @@ class VaultCoordinatorTest {
     @Test fun exportDisplayIsOwnedAndErasedOnPauseWithoutAnotherCompletion() {
         val f = fixture()
         f.existingVault()
-        f.coordinator.exportAccount("01".repeat(32), f.scheduler.now() + 120_000) { f.results.add(it) }
+        f.coordinator.exportAccount("01".repeat(32)) { f.results.add(it.map { pair -> pair.first }) }
         f.scheduler.drain()
         f.success()
         val displayed = f.results.single().getOrThrow()!!
@@ -2400,11 +2441,14 @@ class VaultCoordinatorTest {
     @Test fun reviewScanUsesViewingContextAndTransfersExactHandleWithoutSigning() {
         val f = fixture()
         f.existingVault()
-        f.coordinator.beginReviewScan { f.results.add(it) }
+        val scans = mutableListOf<Result<AndroidQrLifetimeLease?>>()
+        f.coordinator.beginReviewScan(scans::add)
         f.scheduler.drain()
         assertTrue(f.auth.reasons.isEmpty())
         assertEquals(1, f.native.scans)
-        val borrowed = f.results.single().getOrThrow()!!
+        val adoption = scans.single().getOrThrow()!!
+        assertNull(adoption.lifetime.failure(f.scheduler.now()))
+        val borrowed = adoption.lease
         val owned = borrowed.copyOf()
         val hex = owned.joinToString("") { "%02x".format(it) }
         assertEquals(32, borrowed.size)
@@ -2413,6 +2457,7 @@ class VaultCoordinatorTest {
         var transferred: Result<Unit>? = null
         f.coordinator.transferReviewScan(owned) { transferred = it }
         assertTrue(transferred!!.isSuccess)
+        adoption.close()
         assertTrue(borrowed.all { it == 0.toByte() })
         assertFalse(f.coordinator.isBusy)
         assertArrayEquals(owned, f.native.activeScan)
@@ -2427,18 +2472,25 @@ class VaultCoordinatorTest {
     @Test fun failedScanRegistrationCanCancelTheRetainedOwnerBeforeRetry() {
         val f = fixture()
         f.existingVault()
-        f.coordinator.beginReviewScan { f.results.add(it) }
+        val scans = mutableListOf<Result<AndroidQrLifetimeLease?>>()
+        f.coordinator.beginReviewScan(scans::add)
         f.scheduler.drain()
         f.success()
-        val old = f.results.single().getOrThrow()!!
+        val old = scans.single().getOrThrow()!!
+        assertNull(old.lifetime.failure(f.scheduler.now()))
         var cleanup: Result<Unit>? = null
         f.coordinator.cancel { cleanup = it }
         assertTrue(cleanup!!.isSuccess)
+        old.close()
+        assertTrue(old.lease.all { it == 0.toByte() })
         assertNull(f.native.activeScan)
-        f.coordinator.beginReviewScan { f.results.add(it) }
+        f.coordinator.beginReviewScan(scans::add)
         f.scheduler.drain()
         f.success()
-        val replacement = f.results.last().getOrThrow()!!.copyOf()
+        val replacementOwner = scans.last().getOrThrow()!!
+        assertNull(replacementOwner.lifetime.failure(f.scheduler.now()))
+        val replacement = replacementOwner.lease.copyOf()
+        replacementOwner.close()
         var stale: Result<Unit>? = null
         f.coordinator.transferReviewScan(ByteArray(32) { 1 }) { stale = it }
         assertEquals(VaultFailureCode.CANCELLED, (stale!!.exceptionOrNull() as VaultFailure).code)
@@ -2450,17 +2502,22 @@ class VaultCoordinatorTest {
         for (throws in listOf(false, true)) {
             val f = fixture()
             f.existingVault()
-            f.coordinator.beginReviewScan { f.results.add(it) }
+            val scans = mutableListOf<Result<AndroidQrLifetimeLease?>>()
+            f.coordinator.beginReviewScan(scans::add)
             f.scheduler.drain()
             f.success()
+            val adoption = scans.single().getOrThrow()!!
+            assertNull(adoption.lifetime.failure(f.scheduler.now()))
             f.native.cancelStatus = 9
             f.native.cancelThrows = throws
             var cleanup: Result<Unit>? = null
             f.coordinator.cancel { cleanup = it }
             f.scheduler.drain()
+            adoption.close()
+            assertTrue(adoption.lease.all { it == 0.toByte() })
             assertEquals(VaultFailureCode.STORAGE, (cleanup!!.exceptionOrNull() as VaultFailure).code)
             assertTrue(f.coordinator.hasCleanupFault)
-            f.coordinator.exportAccount("01".repeat(32), f.scheduler.now() + 120_000) { f.results.add(it) }
+            f.coordinator.exportAccount("01".repeat(32)) { f.results.add(it.map { pair -> pair.first }) }
             assertEquals(VaultFailureCode.STORAGE, (f.results.last().exceptionOrNull() as VaultFailure).code)
             assertEquals(0, f.sessions.resets)
         }
@@ -2470,10 +2527,12 @@ class VaultCoordinatorTest {
         val f = fixture()
         f.existingVault()
         f.native.scanThrows = true
-        f.coordinator.beginReviewScan { f.results.add(it) }
+        val scans = mutableListOf<Result<AndroidQrLifetimeLease?>>()
+        f.coordinator.beginReviewScan(scans::add)
         f.scheduler.drain()
         f.success()
-        assertEquals(VaultFailureCode.STORAGE, f.failure())
+        assertEquals(VaultFailureCode.STORAGE,
+            (scans.single().exceptionOrNull() as VaultFailure).code)
         assertTrue(f.coordinator.hasCleanupFault)
         assertEquals(0, f.sessions.resets)
         assertNotNull(f.native.activeScan)
@@ -2494,7 +2553,7 @@ class VaultCoordinatorTest {
         f.existingVault()
         val id = "ab".repeat(32)
         var result: Result<String>? = null
-        f.reviewScans.start(id) { result = it }
+        f.reviewScans.start(id) { result = it.map { adoption -> adoption.handle } }
         f.scheduler.drain()
         f.success()
         val handle = result!!.getOrThrow()
@@ -2529,7 +2588,7 @@ class VaultCoordinatorTest {
         f.existingVault()
         val id = "ab".repeat(32)
         var scan: Result<String>? = null
-        f.reviewScans.start(id) { scan = it }
+        f.reviewScans.start(id) { scan = it.map { adoption -> adoption.handle } }
         f.scheduler.drain()
         f.success()
         val handle = scan!!.getOrThrow()
@@ -2555,11 +2614,11 @@ class VaultCoordinatorTest {
         f.existingVault()
         val id = "ab".repeat(32)
         var first: Result<String>? = null
-        f.reviewScans.start(id) { first = it }
+        f.reviewScans.start(id) { first = it.map { adoption -> adoption.handle } }
         f.scheduler.drain()
         f.success()
         var second: Result<String>? = null
-        f.reviewScans.start("cd".repeat(32)) { second = it }
+        f.reviewScans.start("cd".repeat(32)) { second = it.map { adoption -> adoption.handle } }
         assertEquals(VaultFailureCode.BUSY, (second!!.exceptionOrNull() as VaultFailure).code)
         assertTrue(f.reviewScans.allowsCamera(first!!.getOrThrow()))
         assertEquals(1, f.native.scans)
@@ -2573,7 +2632,7 @@ class VaultCoordinatorTest {
             f.registerSucceeds = false
             f.registerThrows = throws
             val replies = mutableListOf<Result<String>>()
-            f.reviewScans.start("ab".repeat(32)) { replies.add(it) }
+            f.reviewScans.start("ab".repeat(32)) { replies.add(it.map { adoption -> adoption.handle }) }
             f.scheduler.drain()
             f.success()
             assertEquals(VaultFailureCode.NATIVE, (replies.single().exceptionOrNull() as VaultFailure).code)
@@ -2591,7 +2650,7 @@ class VaultCoordinatorTest {
             val f = fixture()
             f.existingVault()
             var result: Result<String>? = null
-            f.reviewScans.start("ab".repeat(32)) { result = it }
+            f.reviewScans.start("ab".repeat(32)) { result = it.map { adoption -> adoption.handle } }
             f.scheduler.drain()
             f.success()
             val handle = result!!.getOrThrow()
@@ -2635,7 +2694,7 @@ class VaultCoordinatorTest {
         f.existingVault()
         var started: Result<String>? = null
         val id = "ab".repeat(32)
-        f.reviewScans.start(id) { started = it }
+        f.reviewScans.start(id) { started = it.map { adoption -> adoption.handle } }
         f.scheduler.drain()
         f.success()
         assertTrue(started!!.isSuccess)
@@ -2646,7 +2705,7 @@ class VaultCoordinatorTest {
         assertEquals(VaultFailureCode.STORAGE, (cleanup!!.exceptionOrNull() as VaultFailure).code)
         assertTrue(f.reviewScans.hasCleanupFault)
         var retry: Result<String>? = null
-        f.reviewScans.start("cd".repeat(32)) { retry = it }
+        f.reviewScans.start("cd".repeat(32)) { retry = it.map { adoption -> adoption.handle } }
         assertEquals(VaultFailureCode.STORAGE, (retry!!.exceptionOrNull() as VaultFailure).code)
         assertNotNull(f.native.activeScan)
         assertEquals(0, f.sessions.resets)
@@ -2661,7 +2720,7 @@ class VaultCoordinatorTest {
         var closes = 0
         assertTrue(f.cameras.attach(camera) { closes++ })
         var result: Result<String>? = null
-        f.reviewScans.start("ab".repeat(32)) { result = it }
+        f.reviewScans.start("ab".repeat(32)) { result = it.map { adoption -> adoption.handle } }
         assertEquals(VaultFailureCode.BUSY, (result!!.exceptionOrNull() as VaultFailure).code)
         assertTrue(f.cameras.isActive(camera))
         assertEquals(0, closes)
@@ -2675,7 +2734,7 @@ class VaultCoordinatorTest {
             val f = fixture()
             f.existingVault()
             var result: Result<String>? = null
-            f.reviewScans.start("ab".repeat(32)) { result = it }
+            f.reviewScans.start("ab".repeat(32)) { result = it.map { adoption -> adoption.handle } }
             f.scheduler.drain()
             f.success()
             val handle = result!!.getOrThrow()
@@ -2756,7 +2815,7 @@ class VaultCoordinatorTest {
         f.coordinator.cancel()
         f.scheduler.drain()
         assertEquals(VaultFailureCode.STORAGE, f.failure())
-        f.coordinator.exportAccount("01".repeat(32), f.scheduler.now() + 120_000) { f.results.add(it) }
+        f.coordinator.exportAccount("01".repeat(32)) { f.results.add(it.map { pair -> pair.first }) }
         assertEquals(VaultFailureCode.STORAGE, (f.results.last().exceptionOrNull() as VaultFailure).code)
     }
 
@@ -2787,7 +2846,7 @@ class VaultCoordinatorTest {
         assertEquals(VaultFailureCode.STORAGE, (discarded!!.exceptionOrNull() as VaultFailure).code)
         assertNull(f.results.single().getOrThrow())
         assertEquals(1, f.results.size)
-        f.coordinator.exportAccount("01".repeat(32), f.scheduler.now() + 120_000) { f.results.add(it) }
+        f.coordinator.exportAccount("01".repeat(32)) { f.results.add(it.map { pair -> pair.first }) }
         assertEquals(VaultFailureCode.STORAGE, (f.results.last().exceptionOrNull() as VaultFailure).code)
     }
 
@@ -2815,7 +2874,7 @@ class VaultCoordinatorTest {
         f.coordinator.finishSigning(ByteArray(128), f.scheduler.now() + 120_000) { f.results.add(it.map { null }) }
         assertEquals(VaultFailureCode.STORAGE, f.failure())
         assertTrue(f.sessions.hiddenOwner)
-        f.coordinator.exportAccount("01".repeat(32), f.scheduler.now() + 120_000) { f.results.add(it) }
+        f.coordinator.exportAccount("01".repeat(32)) { f.results.add(it.map { pair -> pair.first }) }
         assertEquals(VaultFailureCode.STORAGE, (f.results.last().exceptionOrNull() as VaultFailure).code)
         assertEquals(1, f.sessions.begins)
         assertEquals(0, f.sessions.resets)
@@ -2974,8 +3033,8 @@ class VaultCoordinatorTest {
         submission.cancel { terminal.add(it) }
         assertTrue(terminal.isEmpty())
         assertTrue(f.coordinator.isBusy)
-        var rejected: Result<ByteArray?>? = null
-        f.coordinator.exportAccount("01".repeat(32), f.scheduler.now() + 120_000) { rejected = it }
+        var rejected: Result<Pair<ByteArray?, AndroidQrLifetime>>? = null
+        f.coordinator.exportAccount("01".repeat(32)) { rejected = it }
         assertEquals(VaultFailureCode.BUSY, (rejected!!.exceptionOrNull() as VaultFailure).code)
         f.scheduler.drain()
         assertTrue(terminal.single().isSuccess)
@@ -3005,7 +3064,7 @@ class VaultCoordinatorTest {
         assertEquals(VaultFailureCode.STORAGE, (terminal.single().exceptionOrNull() as VaultFailure).code)
         assertTrue(f.coordinator.hasCleanupFault)
         assertTrue(f.auth.prompts.isEmpty())
-        f.coordinator.exportAccount("01".repeat(32), f.scheduler.now() + 120_000) { f.results.add(it) }
+        f.coordinator.exportAccount("01".repeat(32)) { f.results.add(it.map { pair -> pair.first }) }
         assertEquals(VaultFailureCode.STORAGE, f.failure())
     }
 
@@ -3027,7 +3086,7 @@ class VaultCoordinatorTest {
         assertTrue(f.coordinator.hasCleanupFault)
         assertEquals(0, f.native.confirmations)
         assertNull(f.keys.current)
-        f.coordinator.exportAccount("01".repeat(32), f.scheduler.now() + 120_000) { f.results.add(it) }
+        f.coordinator.exportAccount("01".repeat(32)) { f.results.add(it.map { pair -> pair.first }) }
         assertEquals(VaultFailureCode.STORAGE, f.failure())
     }
 }

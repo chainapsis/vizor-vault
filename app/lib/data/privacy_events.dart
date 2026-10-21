@@ -7,7 +7,7 @@ import 'native_service.dart';
 
 enum PrivateOperation { account, reviewScan, addressScan }
 
-enum CredentialHandoffPurpose { entry, signing }
+enum CredentialHandoffPurpose { entry, signing, qrPreference }
 
 /// A native credential UI transition, never authorization to read or sign.
 final class CredentialHandoffEvent {
@@ -41,6 +41,7 @@ final class CredentialHandoffEvent {
     final purpose = switch (arguments['purpose']) {
       'entry' => CredentialHandoffPurpose.entry,
       'signing' => CredentialHandoffPurpose.signing,
+      'qrPreference' => CredentialHandoffPurpose.qrPreference,
       _ => null,
     };
     if (purpose == null ||

@@ -64,10 +64,13 @@ internal class AndroidCredentialHandoff(
     private var active: Active? = null
     val isActive: Boolean get() = active != null
     val preservesNativeVault: Boolean get() = active != null
-    val preservesSharedSpend: Boolean get() = active?.ticket?.purpose == "signing"
+    val preservesSharedSpend: Boolean get() = active?.ticket?.purpose in setOf("signing", "qrPreference")
     val preservesRecoveryOverlay: Boolean get() = active?.ticket?.purpose == "creation"
     val preservesPhraseOverlay: Boolean get() = active?.ticket?.purpose == "phraseReveal"
     val preservesPassphraseOverlay: Boolean get() = active?.ticket?.purpose == "passphraseOpen"
+
+    fun pendingTicket(purpose: String, id: String): CredentialHandoffTicket? =
+        active?.ticket?.takeIf { it.purpose == purpose && it.id == id }
 
     override fun begin(
         purpose: String,
@@ -76,9 +79,10 @@ internal class AndroidCredentialHandoff(
         completion: (Result<CredentialHandoffTicket>) -> Unit,
     ) {
         if (!foreground() || active != null || remainingMs !in 1..120_000 ||
-            purpose !in setOf("entry", "signing") ||
+            purpose !in setOf("entry", "signing", "qrPreference") ||
             (purpose == "entry" && id != null) ||
-            (purpose == "signing" && (id == null || !id.matches(Regex("^[0-9a-f]{64}$"))))) {
+            (purpose in setOf("signing", "qrPreference") &&
+                (id == null || !id.matches(Regex("^[0-9a-f]{64}$"))))) {
             completion(Result.failure(VaultFailure(VaultFailureCode.CANCELLED)))
             return
         }
@@ -184,10 +188,13 @@ internal class AndroidCredentialHandoff(
         onRevoked()
     }
 
+    // Screen-off is distinct from the credential Activity's expected stop.
+    fun screenLocked() = userLeft()
+
     private fun finish(current: Active, reason: String, delivery: (() -> Unit)?) {
         if (active !== current) return
         active = null
-        if (current.ticket.purpose in setOf("entry", "signing")) {
+        if (current.ticket.purpose in setOf("entry", "signing", "qrPreference")) {
             send(mapOf(
                 "version" to 1,
                 "phase" to "end",

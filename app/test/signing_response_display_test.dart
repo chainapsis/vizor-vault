@@ -17,6 +17,7 @@ void main() {
   Map<String, dynamic> reply(Map<String, dynamic> fields) => {
     'version': 1,
     'id': id,
+    'lifetime': {'kind': 'untimed'},
     'display': Uint8List.fromList(utf8.encode(jsonEncode(fields))),
   };
   SigningResponseDisplay parse(Map<String, dynamic> value) =>

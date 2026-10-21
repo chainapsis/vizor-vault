@@ -58,8 +58,9 @@ internal class AndroidVaultAddressScan(
     private val revoke: (String) -> Unit,
     private val networkName: () -> String,
 ) {
+    data class Adoption(val handle: String, val lifetime: AndroidQrLifetime)
     private enum class Phase { PREPARING, SCANNING, COMPLETING, STOPPING_CAMERA, CANDIDATE, AUTHORIZING, PRESENTING, RETIRING }
-    private class Operation(val id: String, val deadline: Long) {
+    private class Operation(val id: String, val lifetime: AndroidQrLifetime) {
         @Volatile var phase = Phase.PREPARING
         var handle: ByteArray? = null
         var hex: String? = null
@@ -75,7 +76,7 @@ internal class AndroidVaultAddressScan(
     val hasOwner get() = operation != null
     val hasCleanupFault get() = cleanupFault || coordinator.hasCleanupFault
 
-    fun start(id: String, completion: (Result<String>) -> Unit) {
+    fun start(id: String, completion: (Result<Adoption>) -> Unit) {
         scheduler.requireMain()
         val failure = when {
             hasCleanupFault -> VaultFailureCode.STORAGE
@@ -84,29 +85,30 @@ internal class AndroidVaultAddressScan(
             else -> null
         }
         if (failure != null) { completion(Result.failure(VaultFailure(failure))); return }
-        val current = Operation(id, scheduler.now() + 120_000)
-        operation = current
-        current.timer = scheduler.timeout(120_000) { if (operation === current) retire(current, VaultFailureCode.EXPIRED) }
+        var current: Operation? = null
         try {
-            val packet = beginNative()
-            if (packet.size != 36 || ByteBuffer.wrap(packet).int !in setOf(0, 4, 7, 9)) {
-                packet.fill(0); throw VaultFailure(VaultFailureCode.STORAGE)
-            }
-            current.handle = consumeNativeBeginPacket(packet)
-            current.hex = current.handle!!.joinToString("") { "%02x".format(it) }
-            activeFailure(current)?.let { throw VaultFailure(it) }
-            if (!registerCamera(current.hex!!)) throw VaultFailure(VaultFailureCode.NATIVE)
-            if (operation !== current || current.phase != Phase.PREPARING) {
+            val begun = consumeQrLifetimeLeasePacket(beginNative(), scheduler.now())
+            val admitted = Operation(id, begun.lifetime)
+            current = admitted
+            operation = admitted
+            admitted.handle = begun.lease
+            admitted.hex = admitted.handle!!.joinToString("") { "%02x".format(it) }
+            scheduleExpiry(admitted)
+            activeFailure(admitted)?.let { throw VaultFailure(it) }
+            if (!registerCamera(admitted.hex!!)) throw VaultFailure(VaultFailureCode.NATIVE)
+            if (operation !== admitted || admitted.phase != Phase.PREPARING) {
                 completion(Result.failure(VaultFailure(VaultFailureCode.CANCELLED))); return
             }
-            activeFailure(current)?.let { throw VaultFailure(it) }
-            current.phase = Phase.SCANNING
-            if (runCatching { completion(Result.success(current.hex!!)) }.isFailure) retire(current, VaultFailureCode.NATIVE)
+            activeFailure(admitted)?.let { throw VaultFailure(it) }
+            admitted.phase = Phase.SCANNING
+            if (runCatching { completion(Result.success(Adoption(admitted.hex!!, admitted.lifetime))) }.isFailure) {
+                retire(admitted, VaultFailureCode.NATIVE)
+            }
         } catch (failure: Exception) {
             // An ambiguous begin without an exact identity cannot be reset safely.
-            if (current.handle == null && failure !is VaultBeginRejection) cleanupFault = true
+            if (current?.handle == null && failure !is VaultBeginRejection) cleanupFault = true
             val code = if (failure is VaultBeginRejection) failure.code else (failure as? VaultFailure)?.code ?: VaultFailureCode.NATIVE
-            retire(current, code)
+            current?.let { retire(it, code) }
             runCatching { completion(Result.failure(VaultFailure(if (hasCleanupFault) VaultFailureCode.STORAGE else code))) }
         }
     }
@@ -157,7 +159,9 @@ internal class AndroidVaultAddressScan(
         activeFailure(current)?.let { retire(current, it); return }
         current.phase = Phase.AUTHORIZING
         try {
-            coordinator.verifyAddress(current.handle!!, current.candidate!!, current.deadline) { verified ->
+            val actionDeadline = current.lifetime.protectedActionDeadline(scheduler.now())
+            if (actionDeadline == null) { retire(current, VaultFailureCode.EXPIRED); return }
+            coordinator.verifyAddress(current.handle!!, current.candidate!!, actionDeadline) { verified ->
                 if (operation !== current || current.phase != Phase.AUTHORIZING) return@verifyAddress
                 verified.exceptionOrNull()?.let { retire(current, (it as? VaultFailure)?.code ?: VaultFailureCode.NATIVE); return@verifyAddress }
                 activeFailure(current)?.let { retire(current, it); return@verifyAddress }
@@ -193,8 +197,14 @@ internal class AndroidVaultAddressScan(
     private fun activeFailure(current: Operation): VaultFailureCode? = when {
         hasCleanupFault -> VaultFailureCode.STORAGE
         !foreground() -> VaultFailureCode.CANCELLED
-        scheduler.now() >= current.deadline -> VaultFailureCode.EXPIRED
+        current.lifetime.failure(scheduler.now()) != null -> VaultFailureCode.EXPIRED
         else -> null
+    }
+    private fun scheduleExpiry(current: Operation) {
+        val remaining = current.lifetime.remainingMilliseconds(scheduler.now()) ?: return
+        current.timer = scheduler.timeout(remaining.toLong()) {
+            if (operation === current) retire(current, VaultFailureCode.EXPIRED)
+        }
     }
     private fun retire(current: Operation, reason: VaultFailureCode) {
         if (operation !== current || current.phase == Phase.RETIRING) return

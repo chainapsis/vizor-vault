@@ -115,7 +115,8 @@ final class _Rig {
               'id': operationId,
               'handle': _handle,
               'phase': 'scanning',
-              'remainingMs': 1000,
+              'stagedFinalCandidate': false,
+              'lifetime': {'kind': 'timed', 'remainingMs': 1000},
             },
       'acknowledgeSigningScanHidden' => _acknowledgeScanHidden(operationId),
       'finishSharedSpend' =>
@@ -126,7 +127,7 @@ final class _Rig {
               'phase': 'response',
               'displayId': _display,
               'frameCount': 2,
-              'remainingMs': 1200,
+              'lifetime': {'kind': 'timed', 'remainingMs': 1200},
             },
       'cancelSigningScan' => {
         'version': 1,
@@ -149,7 +150,7 @@ final class _Rig {
         _event(operationId, 'review', {
           'binding': _binding(),
           'review': _review,
-          'remainingMs': 1500,
+          'lifetime': {'kind': 'timed', 'remainingMs': 1500},
         }),
       );
     }
@@ -174,13 +175,16 @@ final class _Rig {
     _event(id!, 'scanProgress', {
       'uniqueFragments': unique,
       'expectedFragments': expected,
-      'remainingMs': remainingMs,
+      'lifetime': {'kind': 'timed', 'remainingMs': remainingMs},
     }),
   );
 
   Future<void> scanReady({int remainingMs = 2000}) async {
     await emit(
-      _event(id!, 'scanReady', {'handle': _handle, 'remainingMs': remainingMs}),
+      _event(id!, 'scanReady', {
+        'handle': _handle,
+        'lifetime': {'kind': 'timed', 'remainingMs': remainingMs},
+      }),
     );
     await flush();
   }
@@ -190,7 +194,7 @@ final class _Rig {
       _event(id!, 'review', {
         'binding': _binding(),
         'review': _review,
-        'remainingMs': remainingMs,
+        'lifetime': {'kind': 'timed', 'remainingMs': remainingMs},
       }),
     );
     await flush();
@@ -487,7 +491,7 @@ void main() {
         'phase': 'response',
         'displayId': _display,
         'frameCount': 2,
-        'remainingMs': 110000,
+        'lifetime': {'kind': 'timed', 'remainingMs': 110000},
       });
       await approving;
 
@@ -587,7 +591,7 @@ void main() {
         _event(_foreign, 'scanProgress', {
           'uniqueFragments': 1,
           'expectedFragments': 2,
-          'remainingMs': 1,
+          'lifetime': {'kind': 'timed', 'remainingMs': 1},
         }),
       );
       expect(value.controller.phase, RequestPhase.scanning);
@@ -634,7 +638,7 @@ void main() {
       ..._event(malformed.id!, 'scanProgress', {
         'uniqueFragments': 1,
         'expectedFragments': 2,
-        'remainingMs': 1,
+        'lifetime': {'kind': 'timed', 'remainingMs': 1},
       }),
       'extra': false,
     });
@@ -754,7 +758,7 @@ void main() {
         'phase': 'response',
         'displayId': _display,
         'frameCount': 1,
-        'remainingMs': 1000,
+        'lifetime': {'kind': 'timed', 'remainingMs': 1000},
       });
       await value.flush();
       concealment.complete();
@@ -811,7 +815,7 @@ void main() {
         'phase': 'response',
         'displayId': _display,
         'frameCount': 1,
-        'remainingMs': 1000,
+        'lifetime': {'kind': 'timed', 'remainingMs': 1000},
       });
       await value.flush();
       expect(value.controller.hasUnconfirmedResponse, isFalse);
@@ -839,7 +843,8 @@ void main() {
         'id': value.id,
         'handle': _handle,
         'phase': 'scanning',
-        'remainingMs': 1000,
+        'stagedFinalCandidate': false,
+        'lifetime': {'kind': 'timed', 'remainingMs': 1000},
       });
       await opening;
       await value.waitForClosed();

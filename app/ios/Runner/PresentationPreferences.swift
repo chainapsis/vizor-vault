@@ -15,6 +15,34 @@ struct IOSVaultPresentationIdentity: Equatable {
 
 enum IOSPresentationFailure: Error, Equatable { case invalid, unavailable, storage }
 
+enum IOSQrAutoClosePolicy: Equatable { case untimed, timed }
+
+struct IOSQrAutoClosePreferenceObservation: Equatable {
+  let policy: IOSQrAutoClosePolicy
+  let retryRequired: Bool
+  var enabled: Bool { policy == .timed }
+
+  static let off = IOSQrAutoClosePreferenceObservation(policy: .untimed, retryRequired: false)
+  static let on = IOSQrAutoClosePreferenceObservation(policy: .timed, retryRequired: false)
+  static let unavailable = IOSQrAutoClosePreferenceObservation(policy: .timed, retryRequired: true)
+}
+
+enum IOSQrAutoCloseCommitDurability: Equatable { case confirmed, uncertain }
+
+enum IOSQrAutoClosePreferenceCommit: Equatable {
+  case committed(IOSQrAutoClosePreferenceObservation, IOSQrAutoCloseCommitDurability)
+  case unchanged(IOSQrAutoClosePreferenceObservation)
+  case unresolved(IOSQrAutoClosePreferenceObservation)
+
+  var observation: IOSQrAutoClosePreferenceObservation {
+    switch self {
+    case let .committed(value, _), let .unchanged(value), let .unresolved(value): value
+    }
+  }
+}
+
+enum IOSQrAutoCloseStoreFaultPoint: Equatable { case beforeUnlink, afterUnlink, beforeDirectorySync }
+
 enum IOSVaultSetupOrigin: UInt8, Equatable { case created = 0, restored = 1 }
 
 struct IOSVaultSetupMetadata: Equatable {
@@ -66,18 +94,21 @@ enum IOSVaultAccountName {
 
 /// Display-only metadata. `bindFresh` replaces the vault generation before an
 /// old alias is removed, so interrupted cleanup cannot attach it to a new vault.
-final class IOSVaultPresentationStore {
+final class IOSVaultPresentationStore: IOSQrAutoClosePreferenceStoring {
   private let directory: URL
   private let random: () throws -> Data
   private let removeItem: (URL) throws -> Void
+  private let qrFault: (IOSQrAutoCloseStoreFaultPoint) throws -> Void
   private var identityURL: URL { directory.appendingPathComponent("identity.v1") }
   private var aliasURL: URL { directory.appendingPathComponent("account-name.v1") }
   private var setupURL: URL { directory.appendingPathComponent("setup-metadata.v1") }
+  private var qrAutoCloseURL: URL { directory.appendingPathComponent("qr-auto-close.v1") }
 
   init(directory: URL,
        removeItem: @escaping (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) },
+       qrFault: @escaping (IOSQrAutoCloseStoreFaultPoint) throws -> Void = { _ in },
        random: @escaping () throws -> Data = IOSVaultPresentationStore.randomGeneration) {
-    self.directory = directory; self.random = random; self.removeItem = removeItem
+    self.directory = directory; self.random = random; self.removeItem = removeItem; self.qrFault = qrFault
   }
 
   static func forApp() -> IOSVaultPresentationStore {
@@ -129,6 +160,47 @@ final class IOSVaultPresentationStore {
     return try SetupCodec.decode(bytes, identity: identity)
   }
 
+  func readQrAutoClosePreference() -> IOSQrAutoClosePreferenceObservation {
+    switch readQrAutoCloseRaw() {
+    case .absent: return .off
+    case .canonicalOn: return .on
+    case .unavailable: return .unavailable
+    }
+  }
+
+  func enableQrAutoClose() -> IOSQrAutoClosePreferenceCommit {
+    if readQrAutoCloseRaw() == .canonicalOn { return .unchanged(.on) }
+    do {
+      try write(qrAutoCloseURL, bytes: Self.qrAutoCloseOn)
+      return .committed(.on, .confirmed)
+    } catch {
+      switch readQrAutoCloseRaw() {
+      case .canonicalOn: return .committed(.on, .uncertain)
+      case .absent: return .unchanged(.off)
+      case .unavailable: return .unresolved(.unavailable)
+      }
+    }
+  }
+
+  func disableQrAutoClose() -> IOSQrAutoClosePreferenceCommit {
+    switch readQrAutoCloseRaw() {
+    case .absent: return .unchanged(.off)
+    case .unavailable: return .unresolved(.unavailable)
+    case .canonicalOn: break
+    }
+    do {
+      try validateDirectoryForQrPreference()
+      try qrFault(.beforeUnlink)
+      try removeItem(qrAutoCloseURL)
+      try qrFault(.afterUnlink)
+      try qrFault(.beforeDirectorySync)
+      try syncDirectory()
+      return .committed(.off, .confirmed)
+    } catch {
+      return resolveQrDisableFailure()
+    }
+  }
+
   func clear() throws {
     // Identity removal is the presentation revocation point. Once it is gone,
     // a leftover generation-bound setup record cannot attach to another vault.
@@ -136,6 +208,39 @@ final class IOSVaultPresentationStore {
     if FileManager.default.fileExists(atPath: aliasURL.path) { try removeItem(aliasURL) }
     if FileManager.default.fileExists(atPath: setupURL.path) { try? removeItem(setupURL) }
     if FileManager.default.fileExists(atPath: directory.path) { try syncDirectory() }
+  }
+
+  private func resolveQrDisableFailure() -> IOSQrAutoClosePreferenceCommit {
+    switch readQrAutoCloseRaw() {
+    case .absent:
+      return .committed(
+        IOSQrAutoClosePreferenceObservation(policy: .untimed, retryRequired: true),
+        .uncertain
+      )
+    case .canonicalOn: return .unchanged(.on)
+    case .unavailable: return .unresolved(.unavailable)
+    }
+  }
+
+  private func validateDirectoryForQrPreference() throws {
+    let descriptor = open(directory.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+    guard descriptor >= 0 else { throw IOSPresentationFailure.storage }
+    defer { close(descriptor) }
+    var info = stat()
+    guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else {
+      throw IOSPresentationFailure.storage
+    }
+  }
+
+  private func readQrAutoCloseRaw() -> QrAutoCloseRaw {
+    do {
+      guard let bytes = try read(qrAutoCloseURL, maximum: Self.qrAutoCloseOn.count) else {
+        return .absent
+      }
+      return bytes == Self.qrAutoCloseOn ? .canonicalOn : .unavailable
+    } catch {
+      return .unavailable
+    }
   }
 
   private func requireCurrent(_ identity: IOSVaultPresentationIdentity) throws {
@@ -221,6 +326,9 @@ final class IOSVaultPresentationStore {
     guard status == errSecSuccess else { throw IOSPresentationFailure.storage }
     return bytes
   }
+
+  private enum QrAutoCloseRaw { case absent, canonicalOn, unavailable }
+  private static let qrAutoCloseOn = Data("VZQRAUTO1".utf8)
 
   private enum IdentityCodec {
     static let magic = Data("VZPREFI1".utf8), bytes = 74

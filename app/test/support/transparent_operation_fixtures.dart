@@ -106,5 +106,5 @@ Map<String, dynamic> transparentOperationReviewResult({
     'reviewHash': transparentOperationFixtureReviewHash,
   },
   'review': transparentOperationReviewFields(presentation),
-  'remainingMs': remainingMs,
+  'lifetime': {'kind': 'timed', 'remainingMs': remainingMs},
 };

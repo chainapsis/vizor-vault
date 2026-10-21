@@ -76,6 +76,7 @@ void main() {
         'id': id,
         'handle': other,
         'profile': 'multiple_recipient_v1',
+        'lifetime': {'kind': 'untimed'},
       };
       var calls = 0;
       messenger.setMockMethodCallHandler(channel, (call) async {
@@ -97,32 +98,49 @@ void main() {
           'id': id,
           'handle': other,
           'profile': 'multiple_recipient_v1',
+          'lifetime': {'kind': 'untimed'},
         },
         {
           'version': 1,
           'id': other,
           'handle': other,
           'profile': 'multiple_recipient_v1',
+          'lifetime': {'kind': 'untimed'},
         },
         {
           'version': 1,
           'id': id,
           'handle': '$other\n',
           'profile': 'multiple_recipient_v1',
+          'lifetime': {'kind': 'untimed'},
         },
         {
           'version': 1,
           'id': id,
           'handle': other.toUpperCase(),
           'profile': 'multiple_recipient_v1',
+          'lifetime': {'kind': 'untimed'},
         },
-        {'version': 1, 'id': id, 'handle': other, 'profile': 'unknown'},
-        {'version': 1, 'id': id, 'handle': other, 'profile': 'ordinary_v1'},
+        {
+          'version': 1,
+          'id': id,
+          'handle': other,
+          'profile': 'unknown',
+          'lifetime': {'kind': 'untimed'},
+        },
+        {
+          'version': 1,
+          'id': id,
+          'handle': other,
+          'profile': 'ordinary_v1',
+          'lifetime': {'kind': 'untimed'},
+        },
         {
           'version': 1,
           'id': id,
           'handle': other,
           'profile': 'multiple_recipient_v1',
+          'lifetime': {'kind': 'untimed'},
           'account': 'forbidden',
         },
         {'version': 1, 'id': id},
@@ -154,10 +172,12 @@ void main() {
           'id': id,
           'handle': review.handle,
           'profile': IndependentBatchReview.profileName,
+          'lifetime': {'kind': 'untimed'},
         },
         'approveVaultIndependentTransactionBatchReview' => {
           'version': 1,
           'id': id,
+          'lifetime': {'kind': 'untimed'},
           'display': Uint8List.fromList(
             utf8.encode(jsonEncode(responseDisplayFields(review))),
           ),
@@ -210,7 +230,12 @@ void main() {
     expect(methods, ['startVaultReviewScan', 'cancelVaultReviewScan']);
     await service.acknowledgeHidden(id);
     expect(methods.last, 'acknowledgeVaultReviewScanHidden');
-    authentication.complete({'version': 1, 'id': id, 'handle': other});
+    authentication.complete({
+      'version': 1,
+      'id': id,
+      'handle': other,
+      'lifetime': {'kind': 'untimed'},
+    });
     expect((await pending).handle, other);
   });
 

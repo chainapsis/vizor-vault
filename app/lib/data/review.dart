@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'signer_network.dart';
+import 'qr_lifetime.dart';
 
 sealed class ReviewedOperation {
   String get handle;
@@ -25,6 +26,7 @@ class TransactionReview implements ReviewedOperation {
               'reviewHash',
               'requestDigest',
               'effectHash',
+              'lifetime',
             }
           : const {
               'ok',
@@ -33,7 +35,9 @@ class TransactionReview implements ReviewedOperation {
               'reviewHash',
               'requestDigest',
               'effectHash',
+              'lifetime',
             };
+      QrLifetime.fromNative(response['lifetime']);
       final handle = response['handle'];
       final reviewHash = response['reviewHash'];
       final requestDigest = response['requestDigest'];
@@ -374,9 +378,11 @@ class IndependentBatchReview implements ReviewedOperation {
         'profile',
         'handle',
         'batchDigest',
+        'lifetime',
         'reviewHash',
         'review',
       };
+      QrLifetime.fromNative(response['lifetime']);
       final handle = response['handle'];
       final batchDigest = response['batchDigest'];
       final reviewHash = response['reviewHash'];

@@ -54,7 +54,7 @@ void main() {
           'phase': 'response',
           'displayId': displayId,
           'frameCount': 2,
-          'remainingMs': 120000,
+          'lifetime': {'kind': 'timed', 'remainingMs': 120000},
         };
       }
       if (call.method == 'sharedSpendResponseFrame') {

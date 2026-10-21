@@ -1,3 +1,5 @@
+import 'package:seal/data/qr_lifetime.dart';
+
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -31,7 +33,10 @@ void main() {
       profile: RecoveryProfile.androidStrongBox.wireId,
     );
     account = RecordingAccountService();
-    account.onReveal = () async => AccountDisplay.fromNative(fixture());
+    account.onReveal = () async => AccountDisplay.fromNative(
+      fixture(),
+      lifetime: const TimedQrLifetime(Duration(seconds: 120)),
+    );
     app = AppController(
       signer,
       passphraseService: PassphraseFake(),
@@ -144,10 +149,16 @@ void main() {
       await app.closeAccountReveal();
       app.openAccountReveal();
       app.acknowledgeAccount(true);
-      account.onReveal = () async => AccountDisplay.fromNative(fixture());
+      account.onReveal = () async => AccountDisplay.fromNative(
+        fixture(),
+        lifetime: const TimedQrLifetime(Duration(seconds: 120)),
+      );
       await app.revealAccount();
       final replacement = app.accountDisplay;
-      final stale = AccountDisplay.fromNative(fixture());
+      final stale = AccountDisplay.fromNative(
+        fixture(),
+        lifetime: const TimedQrLifetime(Duration(seconds: 120)),
+      );
       old.complete(stale);
       await first;
       expect(stale.isClosed, isTrue);
@@ -196,7 +207,10 @@ void main() {
       final pending = app.revealAccount();
       await Future<void>.delayed(Duration.zero);
       app.setActive(false);
-      final late = AccountDisplay.fromNative(fixture());
+      final late = AccountDisplay.fromNative(
+        fixture(),
+        lifetime: const TimedQrLifetime(Duration(seconds: 120)),
+      );
       result.complete(late);
       await Future<void>.delayed(Duration.zero);
       expect(app.accountDisplay, isNull);
@@ -254,21 +268,20 @@ void main() {
   );
 
   testWidgets(
-    'original 120 second window includes native disclosure preparation',
+    'native timed expiry during disclosure preparation never publishes a QR',
     (tester) async {
-      // The controller is created in setUp outside the widget fake clock.
       await tester.runAsync(open);
       final response = Completer<AccountDisplay>();
       account.onReveal = () => response.future;
       final pending = app.revealAccount();
       await tester.pump();
       await tester.pump(const Duration(seconds: 121));
+      // Native owns the captured timer before the completed display reply.
+      // Untimed and timed admissions cannot be guessed from a Dart timer.
+      response.completeError(const NativeFailure('vault_expired'));
+      await pending;
       expect(app.accountMessage, contains('expired'));
       expect(account.cancellations, account.reveals);
-      final late = AccountDisplay.fromNative(fixture());
-      response.complete(late);
-      await pending;
-      expect(late.isClosed, isTrue);
       expect(app.accountDisplay, isNull);
     },
   );
@@ -280,7 +293,10 @@ void main() {
     final pending = app.revealAccount();
     await Future<void>.delayed(Duration.zero);
     app.setActive(false);
-    final display = AccountDisplay.fromNative(fixture());
+    final display = AccountDisplay.fromNative(
+      fixture(),
+      lifetime: const TimedQrLifetime(Duration(seconds: 120)),
+    );
     result.complete(display);
     await Future<void>.delayed(Duration.zero);
     expect(app.accountDisplay, isNull);
@@ -303,7 +319,10 @@ void main() {
     final pending = app.revealAccount();
     await Future<void>.delayed(Duration.zero);
     app.setActive(false);
-    final display = AccountDisplay.fromNative(fixture());
+    final display = AccountDisplay.fromNative(
+      fixture(),
+      lifetime: const TimedQrLifetime(Duration(seconds: 120)),
+    );
     result.complete(display);
     await Future<void>.delayed(Duration.zero);
     expect(display.isClosed, isFalse);

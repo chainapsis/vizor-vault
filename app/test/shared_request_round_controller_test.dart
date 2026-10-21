@@ -430,6 +430,108 @@ void main() {
     );
     expect((finish.arguments as Map)['id'], _replacementOwnerId);
   });
+
+  for (final oldTimed in [false, true]) {
+    for (final freshTimed in [false, true]) {
+      for (final replay in [false, true]) {
+        test(
+          'final candidate selects ${replay ? 'replay' : 'replacement'} policy old=$oldTimed fresh=$freshTimed',
+          () async {
+            final service = RecordingSharedSpendService(
+              canonicalRound: true,
+              autoClose: oldTimed,
+            )..installChannel();
+            final controller = SharedRequestController(
+              service,
+              waitForHiddenFrame: () async {},
+              camera: _AllowedCamera(),
+            );
+            addTearDown(() async {
+              if (controller.hasOwner) await controller.close(terminal: true);
+              controller.dispose();
+              await service.dispose();
+            });
+            await controller.start();
+            final id = controller.operationId!;
+            service.emitScanReady(id);
+            await _flush();
+            await controller.approve();
+            await controller.hideResponse();
+            Map<String, Object> policy(bool timed) => timed
+                ? {'kind': 'timed', 'remainingMs': 120000}
+                : {'kind': 'untimed'};
+            service.lifetimeOverride = policy(oldTimed && freshTimed);
+            service.transformReply = (method, value) {
+              final reply = Map<String, dynamic>.from(value! as Map);
+              if (method == 'startSigningScan') {
+                reply['stagedFinalCandidate'] = true;
+              } else if (method == 'acknowledgeSigningScanHidden') {
+                service.lifetimeOverride = policy(
+                  replay ? oldTimed : freshTimed,
+                );
+                if (replay) {
+                  return {
+                    'version': 1,
+                    'id': id,
+                    'outcome': 'replay',
+                    'ownerId': id,
+                    'phase': 'response',
+                    'displayId': sharedSpendFixtureDisplayId,
+                    'frameCount': 2,
+                    'lifetime': service.lifetimeOverride,
+                  };
+                }
+                reply['outcome'] = 'replaced';
+                reply['ownerId'] = _replacementOwnerId;
+                reply['lifetime'] = service.lifetimeOverride;
+              }
+              return reply;
+            };
+            await controller.start();
+            expect(controller.phase, RequestPhase.scanning);
+            expect(controller.hasTimedBudget, oldTimed && freshTimed);
+            service.lifetimeOverride = policy(replay ? oldTimed : freshTimed);
+            service.emitScanReady(id);
+            await _flush();
+            expect(
+              controller.phase,
+              replay ? RequestPhase.responded : RequestPhase.reviewing,
+            );
+            expect(controller.operationId, replay ? id : _replacementOwnerId);
+            expect(controller.hasTimedBudget, replay ? oldTimed : freshTimed);
+            expect(service.approvals, [id]);
+          },
+        );
+      }
+    }
+  }
+
+  test(
+    'final-candidate role cannot be injected into an initial scan',
+    () async {
+      final service = RecordingSharedSpendService(canonicalRound: true)
+        ..installChannel();
+      service.transformReply = (method, value) => method == 'startSigningScan'
+          ? {
+              ...Map<String, dynamic>.from(value! as Map),
+              'stagedFinalCandidate': true,
+            }
+          : value;
+      final controller = SharedRequestController(
+        service,
+        waitForHiddenFrame: () async {},
+        camera: _AllowedCamera(),
+      );
+      addTearDown(() async {
+        controller.dispose();
+        await service.dispose();
+      });
+      await controller.start();
+      expect(controller.phase, RequestPhase.idle);
+      expect(controller.review, isNull);
+      expect(service.approvals, isEmpty);
+    },
+  );
 }
 
 Future<void> _flush() async {

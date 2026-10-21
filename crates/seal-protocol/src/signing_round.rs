@@ -63,9 +63,19 @@ impl Default for SigningRoundRequestReassembler {
 }
 
 impl SigningRoundRequestReassembler {
+    /// Creates a reassembler with the canonical 120-second timeout.
     pub fn new() -> Self {
         Self {
-            inner: BoundedUrReassembler::new(),
+            inner: BoundedUrReassembler::new(crate::ReassemblyLifetime::Timed),
+        }
+    }
+
+    /// Creates a reassembler whose session does not expire with elapsed time.
+    ///
+    /// Clock-regression and resource-limit checks remain active.
+    pub fn new_untimed() -> Self {
+        Self {
+            inner: BoundedUrReassembler::new(crate::ReassemblyLifetime::Untimed),
         }
     }
 
@@ -127,8 +137,8 @@ pub enum SigningRoundResponseReceiveStatus {
 /// timeout limits without admitting the eleven-field envelope to
 /// [`crate::Message`]. Any error clears the pending session. Callers must pass
 /// nondecreasing elapsed time measured from one monotonic epoch for the
-/// lifetime of a pending session. The inherited guard rejects time before the
-/// first receive; it does not compare every callback with the prior callback.
+/// lifetime of a pending session. The inherited guard rejects any receive time
+/// before the preceding receive time.
 ///
 /// Completion proves only canonical structural decoding. It does not verify
 /// signatures, PCZT facts, request or prefix bindings, or checkpoints. It also
@@ -145,9 +155,19 @@ impl Default for SigningRoundResponseReassembler {
 }
 
 impl SigningRoundResponseReassembler {
+    /// Creates a reassembler with the canonical 120-second timeout.
     pub fn new() -> Self {
         Self {
-            inner: BoundedUrReassembler::new(),
+            inner: BoundedUrReassembler::new(crate::ReassemblyLifetime::Timed),
+        }
+    }
+
+    /// Creates a reassembler whose session does not expire with elapsed time.
+    ///
+    /// Clock-regression and resource-limit checks remain active.
+    pub fn new_untimed() -> Self {
+        Self {
+            inner: BoundedUrReassembler::new(crate::ReassemblyLifetime::Untimed),
         }
     }
 

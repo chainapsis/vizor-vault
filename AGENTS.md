@@ -36,6 +36,8 @@
 
 ## Signer boundaries
 
+- QR auto-close is one native-authoritative app-wide preference, OFF by default. Preserve captured Untimed/Timed policy across retained responses and dependent continuation; changing Settings affects new exchanges only. Enabling needs no prompt; disabling requires one device-credential-only intent with exact commit/lifecycle fencing. No seed read is justified for this setting. Preserve finite protected-action and non-QR budgets. Follow [the lifetime contract](docs/QR_TRANSPORT.md#qr-presentation-lifetime).
+
 - Treat the online host and every QR payload as untrusted. Derive the review model from the parsed transaction and verified ownership, never from a host-supplied summary.
 - Show and sign the same immutable request. Validate input ownership, output commitments, change ownership, amount, fee, network, account, and supported transaction policy before approval.
 - Never expose a generic blind-sign/hash-sign escape hatch. An unsupported transaction must fail closed.

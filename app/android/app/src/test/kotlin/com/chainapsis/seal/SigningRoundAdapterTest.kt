@@ -34,6 +34,7 @@ private class RoundScheduler : VaultScheduler {
 private class RoundNativeFake : SigningRoundNative {
     var frameStatusOverride: Int? = null
     var frameState = 3
+    var beginState = 0
     var outcome = 1
     var hiddenStatus = 0
     var nativeId = "11".repeat(32)
@@ -43,7 +44,9 @@ private class RoundNativeFake : SigningRoundNative {
     var terminals = 0
     var approvals = 0
     var displays = 0
+    var lifetimeKind = AndroidQrLifetime.TIMED_TAG
     var remaining = 60_000
+    var beginDelay: () -> Unit = {}
     var reviewDelay: () -> Unit = {}
     val scan = ByteArray(32) { 1 }
     val review = ByteArray(32) { 2 }
@@ -53,26 +56,28 @@ private class RoundNativeFake : SigningRoundNative {
     val binding = ByteArray(32) { 7 }
     private fun packet(vararg values: ByteArray) = ByteBuffer.allocate(4 + values.sumOf { it.size }).putInt(0).also { b -> values.forEach(b::put) }.array()
     private fun number(value: Int) = ByteBuffer.allocate(4).putInt(value).array()
-    override fun begin() = packet(scan, number(0), number(0), number(remaining), number(0))
+    override fun begin() = packet(
+        scan, number(0), number(0), number(lifetimeKind), number(remaining), number(beginState),
+    ).also { beginDelay() }
     override fun frame(scan: ByteArray, fragment: ByteArray) = packet(this.scan, number(1),
-        number(if (frameState == 3) 1 else 2), number(remaining), number(frameState)).also {
+        number(if (frameState == 3) 1 else 2), number(lifetimeKind), number(remaining), number(frameState)).also {
         ByteBuffer.wrap(it).putInt(frameStatusOverride ?: if (frameState == 3) 0 else 4)
     }
-    override fun stopped(scan: ByteArray) = packet(this.scan, number(remaining))
+    override fun stopped(scan: ByteArray) = packet(this.scan, number(lifetimeKind), number(remaining))
     override fun hidden(hidden: ByteArray): ByteArray {
-        if (hiddenStatus != 0) return ByteBuffer.allocate(172).putInt(hiddenStatus).array()
-        return packet(number(outcome), if (outcome == 1) review else ByteArray(32),
-            if (outcome == 1) retire else ByteArray(32), if (outcome == 1) terminal else ByteArray(32),
-            if (outcome == 2) pair else ByteArray(64), number(remaining))
+        if (hiddenStatus != 0) return ByteBuffer.allocate(176).putInt(hiddenStatus).array()
+        return packet(number(outcome), if (outcome in setOf(1, 3)) review else ByteArray(32),
+            if (outcome in setOf(1, 3)) retire else ByteArray(32), if (outcome in setOf(1, 3)) terminal else ByteArray(32),
+            if (outcome == 2) pair else ByteArray(64), number(lifetimeKind), number(remaining))
     }
-    override fun review(review: ByteArray): ByteArray { reviewDelay(); return packet(this.review, binding, number(remaining), byteArrayOf(1)) }
+    override fun review(review: ByteArray): ByteArray { reviewDelay(); return packet(this.review, binding, number(lifetimeKind), number(remaining), byteArrayOf(1)) }
     override fun approve(review: ByteArray, binding: ByteArray, terminal: ByteArray): ByteArray {
         approvals++; assertArrayEquals(this.binding, binding); assertArrayEquals(this.terminal, terminal)
-        return packet(ByteArray(32) { 8 }, number(remaining))
+        return packet(ByteArray(32) { 8 }, number(lifetimeKind), number(remaining))
     }
     override fun redisplay(display: ByteArray, acknowledgement: ByteArray): ByteArray {
         displays++; assertArrayEquals(pair.copyOfRange(0, 32), display); assertArrayEquals(pair.copyOfRange(32, 64), acknowledgement)
-        return packet(number(remaining), byteArrayOf(2))
+        return packet(number(lifetimeKind), number(remaining), byteArrayOf(2))
     }
     override fun cancel(scan: ByteArray): Int { cancellations++; return 0 }
     override fun conceal(request: ByteArray): Int { conceals++; return 0 }
@@ -96,12 +101,15 @@ private class RoundNativeFake : SigningRoundNative {
 
 private class RoundProtectedFake(private val native: RoundNativeFake) : SharedSpendProtectedAccess {
     var reads = 0
+    var lastDeadline: Long? = null
     override fun review(profile: SharedSpendProfile, handle: ByteArray, deadline: Long, completion: (Result<ByteArray>) -> Unit) = error("review must be keyless")
     override fun finish(id: String, profile: SharedSpendProfile, lease: ByteArray, deadline: Long, completion: (Result<ByteArray>) -> Unit) = error("round uses exact round intent")
     override fun finishRound(id: String, lease: ByteArray, requestRetire: ByteArray, terminal: ByteArray,
         deadline: Long, completion: (Result<ByteArray>) -> Unit) {
         reads++
-        completion(Result.success(ByteBuffer.allocate(68).put(native.pair).putInt(native.remaining).array()))
+        lastDeadline = deadline
+        completion(Result.success(ByteBuffer.allocate(72).put(native.pair)
+            .putInt(native.lifetimeKind).putInt(native.remaining).array()))
     }
     override fun cancel(completion: ((Result<Unit>) -> Unit)?) { completion?.invoke(Result.success(Unit)) }
 }
@@ -117,7 +125,7 @@ class SigningRoundAdapterTest {
         val coordinator = AndroidSigningRoundAdapter(scheduler, native, protected, { true }, { true }, {}, events::add, native::decode)
         val id = "ab".repeat(32)
         fun capture(id: String = this.id): String {
-            val alias = coordinator.start(id).getOrThrow().first
+            val alias = coordinator.start(id).getOrThrow().handle
             assertNotEquals(native.scan.hex(), alias)
             assertTrue(coordinator.scanFrame(alias, byteArrayOf(1)).getOrThrow().complete)
             assertTrue(coordinator.cameraStopped(alias))
@@ -140,7 +148,7 @@ class SigningRoundAdapterTest {
 
     @Test fun `native progress and physical stop publish the events that advance Flutter`() {
         val f = Fixture()
-        val alias = f.coordinator.start(f.id).getOrThrow().first
+        val alias = f.coordinator.start(f.id).getOrThrow().handle
         f.native.frameState = 1
         assertFalse(f.coordinator.scanFrame(alias, byteArrayOf(1)).getOrThrow().complete)
         f.scheduler.drain()
@@ -164,14 +172,14 @@ class SigningRoundAdapterTest {
     @Test fun `cancelled stage and replacement alias discard queued progress and ready`() {
         for (ready in listOf(false, true)) {
             val f = Fixture(); f.response(); f.events.clear()
-            val stale = f.coordinator.start(f.id).getOrThrow().first
+            val stale = f.coordinator.start(f.id).getOrThrow().handle
             f.native.frameState = if (ready) 3 else 1
             f.coordinator.scanFrame(stale, byteArrayOf(1)).getOrThrow()
             if (ready) assertTrue(f.coordinator.cameraStopped(stale))
             val delayedEvent = f.scheduler.mains.removeFirst()
             f.coordinator.cancelScan(f.id, stale) {}
             f.scheduler.drain()
-            val replacement = f.coordinator.start(f.id).getOrThrow().first
+            val replacement = f.coordinator.start(f.id).getOrThrow().handle
             assertNotEquals(stale, replacement)
             f.scheduler.mains.addLast(delayedEvent)
             f.scheduler.drain()
@@ -183,7 +191,7 @@ class SigningRoundAdapterTest {
 
     @Test fun `replacement logical owner discards the old queued scan events`() {
         val f = Fixture()
-        val stale = f.coordinator.start(f.id).getOrThrow().first
+        val stale = f.coordinator.start(f.id).getOrThrow().handle
         f.native.frameState = 1
         f.coordinator.scanFrame(stale, byteArrayOf(1)).getOrThrow()
         f.coordinator.terminate(f.id) {}
@@ -198,7 +206,7 @@ class SigningRoundAdapterTest {
     @Test fun `rejected staged frames publish actionable errors and preserve the predecessor`() {
         for ((status, code) in listOf(13 to "resource_limit", 19 to "unsupported_address")) {
             val f = Fixture(); f.response(); f.events.clear()
-            val alias = f.coordinator.start(f.id).getOrThrow().first
+            val alias = f.coordinator.start(f.id).getOrThrow().handle
             f.native.frameStatusOverride = status
             assertTrue(f.coordinator.scanFrame(alias, byteArrayOf(1)).isFailure)
             f.scheduler.drain()
@@ -213,7 +221,7 @@ class SigningRoundAdapterTest {
 
     @Test fun `physical stop and hidden result precede keyless review`() {
         val f = Fixture()
-        val alias = f.coordinator.start(f.id).getOrThrow().first
+        val alias = f.coordinator.start(f.id).getOrThrow().handle
         var result: Result<Map<String, Any?>>? = null
         f.coordinator.acknowledgeHidden(f.id, alias) { result = it }
         assertTrue(result!!.isFailure)
@@ -235,6 +243,16 @@ class SigningRoundAdapterTest {
         assertEquals(1, f.protected.reads)
     }
 
+    @Test fun `untimed round presentation keeps signing action finite`() {
+        val f = Fixture()
+        f.native.lifetimeKind = AndroidQrLifetime.UNTIMED_TAG
+        f.native.remaining = 0
+        val response = f.response()
+        assertEquals("untimed", (response["lifetime"] as Map<*, *>)["kind"])
+        assertEquals(f.scheduler.clock + 120_000, f.protected.lastDeadline)
+        assertTrue(f.scheduler.timers.isEmpty())
+    }
+
     @Test fun `redisplay rejects another round or operation without another approval`() {
         for (wrongRound in listOf(true, false)) {
             val f = Fixture(); val old = f.response()
@@ -249,10 +267,20 @@ class SigningRoundAdapterTest {
     @Test fun `same request replay restores response without approval or protected read`() {
         val f = Fixture(); val old = f.response()
         f.coordinator.conceal(f.id, old["displayId"] as String)
-        f.native.outcome = 2
-        val replay = f.reviewed()
+        f.native.outcome = 2; f.native.beginState = 4
+        f.native.lifetimeKind = AndroidQrLifetime.UNTIMED_TAG; f.native.remaining = 0
+        val adoption = f.coordinator.start(f.id).getOrThrow()
+        assertTrue(adoption.stagedFinalCandidate)
+        f.native.lifetimeKind = AndroidQrLifetime.TIMED_TAG; f.native.remaining = 60_000
+        assertTrue(f.coordinator.scanFrame(adoption.handle, byteArrayOf(1)).getOrThrow().complete)
+        assertTrue(f.coordinator.cameraStopped(adoption.handle))
+        var replayResult: Result<Map<String, Any?>>? = null
+        f.coordinator.acknowledgeHidden(f.id, adoption.handle) { replayResult = it }
+        f.scheduler.drain()
+        val replay = replayResult!!.getOrThrow()
         assertEquals("replay", replay["outcome"])
         assertEquals(f.id, replay["ownerId"])
+        assertEquals("timed", (replay["lifetime"] as Map<*, *>)["kind"])
         assertEquals(1, f.protected.reads); assertEquals(1, f.native.approvals)
     }
 
@@ -265,8 +293,8 @@ class SigningRoundAdapterTest {
         f.coordinator.acknowledgeHidden(f.id, alias) { failed = it }; f.scheduler.drain()
         assertTrue(failed!!.isFailure)
         val recovered = f.coordinator.redisplay(f.id).getOrThrow()
-        assertEquals(55_000, recovered["remainingMs"])
-        val partial = f.coordinator.start(f.id).getOrThrow().first
+        assertEquals(55_000, ((recovered["lifetime"] as Map<*, *>)["remainingMs"] as Int))
+        val partial = f.coordinator.start(f.id).getOrThrow().handle
         f.coordinator.cancelScan(f.id, partial) {}; f.scheduler.drain()
         assertTrue(f.coordinator.redisplay(f.id).isSuccess)
         assertEquals(1, f.protected.reads); assertEquals(0, f.native.terminals)
@@ -282,7 +310,7 @@ class SigningRoundAdapterTest {
     }
 
     @Test fun `final replacement rotates opaque owner before a queued old terminate can run`() {
-        val f = Fixture(); f.response()
+        val f = Fixture(); f.response(); f.native.outcome = 3; f.native.beginState = 4
         f.native.nativeId = "99".repeat(32); f.native.terminal = ByteArray(32) { 9 }
         val alias = f.capture()
         var next: Map<String, Any?>? = null; var closed: Boolean? = null
@@ -294,6 +322,93 @@ class SigningRoundAdapterTest {
         assertNotEquals(f.id, owner)
         assertTrue(f.coordinator.owns(owner)); assertFalse(f.coordinator.owns(f.id))
         assertEquals(0, f.native.terminals)
+    }
+
+    @Test fun `final replacement adopts fresh policy in both directions`() {
+        for (oldTimed in listOf(true, false)) {
+            val f = Fixture()
+            f.native.lifetimeKind = if (oldTimed) AndroidQrLifetime.TIMED_TAG else AndroidQrLifetime.UNTIMED_TAG
+            f.native.remaining = if (oldTimed) 60_000 else 0
+            val old = f.response()
+            f.coordinator.conceal(f.id, old["displayId"] as String)
+            f.native.beginState = 4
+            f.native.lifetimeKind = AndroidQrLifetime.UNTIMED_TAG
+            f.native.remaining = 0
+            val adoption = f.coordinator.start(f.id).getOrThrow()
+            assertTrue(adoption.stagedFinalCandidate)
+
+            f.native.outcome = 3
+            f.native.nativeId = "99".repeat(32)
+            f.native.lifetimeKind = if (oldTimed) AndroidQrLifetime.UNTIMED_TAG else AndroidQrLifetime.TIMED_TAG
+            f.native.remaining = if (oldTimed) 0 else 45_000
+            assertTrue(f.coordinator.scanFrame(adoption.handle, byteArrayOf(1)).getOrThrow().complete)
+            assertTrue(f.coordinator.cameraStopped(adoption.handle))
+            var result: Result<Map<String, Any?>>? = null
+            f.coordinator.acknowledgeHidden(f.id, adoption.handle) { result = it }
+            f.scheduler.drain()
+
+            val replaced = result!!.getOrThrow()
+            assertEquals("replaced", replaced["outcome"])
+            assertNotEquals(f.id, replaced["ownerId"])
+            assertEquals(0, (replaced["review"] as Map<*, *>)["round_index"])
+            val lifetime = replaced["lifetime"] as Map<*, *>
+            assertEquals(if (oldTimed) "untimed" else "timed", lifetime["kind"])
+            if (!oldTimed) assertEquals(45_000, lifetime["remainingMs"])
+        }
+    }
+
+    @Test fun `native final candidate role requires a retained response`() {
+        val f = Fixture(); f.native.beginState = 4
+        assertTrue(f.coordinator.start(f.id).isFailure)
+        assertEquals(1, f.native.cancellations)
+        assertFalse(f.coordinator.hasOwner)
+
+        val retained = Fixture(); retained.response()
+        retained.native.beginState = 4
+        val adoption = retained.coordinator.start(retained.id).getOrThrow()
+        assertTrue(adoption.stagedFinalCandidate)
+    }
+
+    @Test fun `final candidate survives predecessor expiry after native admission`() {
+        val f = Fixture()
+        f.native.remaining = 1_000
+        val old = f.response()
+        f.coordinator.conceal(f.id, old["displayId"] as String)
+
+        f.native.beginState = 4
+        f.native.lifetimeKind = AndroidQrLifetime.UNTIMED_TAG
+        f.native.remaining = 0
+        f.native.outcome = 3
+        f.native.nativeId = "99".repeat(32)
+        f.native.beginDelay = { f.scheduler.clock += 1_001 }
+        val alias = f.capture()
+        assertTrue(f.scheduler.clock > 1_100)
+
+        var result: Result<Map<String, Any?>>? = null
+        f.coordinator.acknowledgeHidden(f.id, alias) { result = it }
+        f.scheduler.drain()
+        assertEquals("replaced", result!!.getOrThrow()["outcome"])
+        assertEquals(0, f.native.terminals)
+    }
+
+    @Test fun `cancelled final candidate never restores an expired predecessor`() {
+        val f = Fixture()
+        f.native.remaining = 1_000
+        val old = f.response()
+        f.coordinator.conceal(f.id, old["displayId"] as String)
+
+        f.native.beginState = 4
+        f.native.lifetimeKind = AndroidQrLifetime.UNTIMED_TAG
+        f.native.remaining = 0
+        f.native.beginDelay = { f.scheduler.clock += 1_001 }
+        val adoption = f.coordinator.start(f.id).getOrThrow()
+        var cancelled = false
+        f.coordinator.cancelScan(f.id, adoption.handle) { cancelled = true }
+        f.scheduler.drain()
+
+        assertTrue(cancelled)
+        assertFalse(f.coordinator.hasOwner)
+        assertEquals(1, f.native.terminals)
     }
 
     @Test fun `review cancellation preserves eligible prior but never resurrects its old display`() {
@@ -311,7 +426,7 @@ class SigningRoundAdapterTest {
 
     @Test fun `staging closes old presentation aliases while keeping the native response recoverable`() {
         val f = Fixture(); val old = f.response()
-        val alias = f.coordinator.start(f.id).getOrThrow().first
+        val alias = f.coordinator.start(f.id).getOrThrow().handle
         assertNull(f.coordinator.frame(f.id, old["displayId"] as String, 0))
         assertTrue(f.coordinator.redisplay(f.id).isFailure)
         f.coordinator.cancelScan(f.id, alias) {}; f.scheduler.drain()
@@ -335,7 +450,7 @@ class SigningRoundAdapterTest {
     @Test fun `callback delay cannot renew native request budget`() {
         val f = Fixture(); f.native.reviewDelay = { f.scheduler.clock += 2_000 }
         val review = f.reviewed()
-        assertEquals(58_000, review["remainingMs"])
+        assertEquals(58_000, ((review["lifetime"] as Map<*, *>)["remainingMs"] as Int))
     }
 
     @Test fun `real background drains a preparing successor and all retained authority`() {

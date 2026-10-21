@@ -202,4 +202,53 @@ class CredentialHandoffTest {
         assertTrue(transport.payloads.isEmpty())
         assertFalse(handoff.isActive)
     }
+
+    @Test fun `screen lock revokes a preference handoff with a queued authentication result`() {
+        var foreground = true
+        val transport = Transport()
+        var revocations = 0
+        val handoff = AndroidCredentialHandoff(
+            channel = { null }, foreground = { foreground }, onRevoked = { revocations++ },
+            now = { 100L }, transport = transport::send,
+        )
+        var ticket: CredentialHandoffTicket? = null
+        handoff.begin("qrPreference", "ab".repeat(32), 120_000) { ticket = it.getOrThrow() }
+        transport.reply!!.success(mapOf("version" to 1, "accepted" to true))
+        foreground = false
+        assertTrue(handoff.paused())
+        assertTrue(handoff.stopped())
+        var deliveries = 0
+        handoff.complete(ticket!!) { deliveries++ }
+        handoff.screenLocked()
+        foreground = true
+        handoff.resumed()
+        handoff.complete(ticket!!) { deliveries++ }
+        assertEquals(0, deliveries)
+        assertEquals(1, revocations)
+        assertEquals("revoked", transport.payloads.last()["reason"])
+        assertFalse(handoff.isActive)
+    }
+
+    @Test fun `credential activity stop alone preserves the preference handoff`() {
+        var foreground = true
+        val transport = Transport()
+        var revocations = 0
+        val handoff = AndroidCredentialHandoff(
+            channel = { null }, foreground = { foreground }, onRevoked = { revocations++ },
+            now = { 100L }, transport = transport::send,
+        )
+        var ticket: CredentialHandoffTicket? = null
+        handoff.begin("qrPreference", "ab".repeat(32), 120_000) { ticket = it.getOrThrow() }
+        transport.reply!!.success(mapOf("version" to 1, "accepted" to true))
+        foreground = false
+        assertTrue(handoff.paused())
+        assertTrue(handoff.stopped())
+        var deliveries = 0
+        handoff.complete(ticket!!) { deliveries++ }
+        foreground = true
+        handoff.resumed()
+        assertEquals(1, deliveries)
+        assertEquals(0, revocations)
+        assertFalse(handoff.isActive)
+    }
 }

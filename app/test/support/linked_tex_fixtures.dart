@@ -36,6 +36,6 @@ Map<String, dynamic> linkedTexReviewResult({
       'reviewHash': bindings['review_hash'],
     },
     'review': linkedTexReviewFields(),
-    'remainingMs': remainingMs,
+    'lifetime': {'kind': 'timed', 'remainingMs': remainingMs},
   };
 }

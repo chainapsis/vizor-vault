@@ -12,6 +12,8 @@ import '../data/native_service.dart';
 import '../data/native_outcome.dart';
 import '../data/native_support_diagnostic.dart';
 import '../data/privacy_events.dart';
+import '../data/qr_auto_close_service.dart';
+import '../data/qr_lifetime.dart';
 import '../data/phrase_service.dart';
 import '../data/passphrase_service.dart';
 import '../data/recovery_service.dart';
@@ -23,6 +25,7 @@ import '../data/custody_fault.dart';
 import 'vault_problem.dart';
 import 'app_state.dart';
 import 'private_operation.dart';
+import 'qr_auto_close_controller.dart';
 
 export 'app_state.dart' show AppStage;
 import 'request_controller.dart' show RequestPhase;
@@ -151,6 +154,7 @@ class AppController extends ChangeNotifier {
     this.signer, {
     VaultService? vaultService,
     NetworkService? networkService,
+    QrAutoCloseService? qrAutoCloseService,
     RecoveryService? recoveryService,
     PhraseService? phraseService,
     PassphraseService? passphraseService,
@@ -168,6 +172,9 @@ class AppController extends ChangeNotifier {
     AppStage initialStage = AppStage.loading,
   }) : _vault = vaultService ?? PlatformVaultService(),
        _network = networkService ?? PlatformNetworkService(),
+       qrAutoClose = QrAutoCloseController(
+         qrAutoCloseService ?? PlatformQrAutoCloseService(),
+       ),
        _recovery = recoveryService ?? PlatformRecoveryService(),
        _phrase = phraseService ?? PlatformPhraseService(),
        _passphrase = passphraseService ?? PlatformPassphraseService(),
@@ -200,6 +207,7 @@ class AppController extends ChangeNotifier {
       ),
     )..addListener(_forwardAccountNameChange);
     signer.addListener(_forwardSignerChange);
+    qrAutoClose.addListener(_forwardAccountNameChange);
     requests.addListener(_forwardSignerChange);
     addresses.addListener(_forwardSignerChange);
     _privacySubscription = _account.privacyRevocations.listen((id) {
@@ -214,6 +222,7 @@ class AppController extends ChangeNotifier {
   }
 
   final SealController signer;
+  final QrAutoCloseController qrAutoClose;
   late final AccountDisplayNameController accountNames;
   final SharedRequestController requests;
   final AddressController addresses;
@@ -238,7 +247,6 @@ class AppController extends ChangeNotifier {
   final SetupMetadataService? _setupMetadata;
   final Future<void> Function() _waitForHiddenFrame;
   final Duration Function() _accountNow;
-  static const _accountLifetime = Duration(seconds: 120);
   static const _accountExpiredMessage =
       'Account QR expired. Slide again to show a new QR.';
   static const _setupCompletedMessage =
@@ -312,6 +320,10 @@ class AppController extends ChangeNotifier {
   void _acceptCredentialHandoff(CredentialHandoffEvent event) {
     if (_disposed) return;
     if (event.begin && !_active) return;
+    if (event.purpose == CredentialHandoffPurpose.qrPreference) {
+      if (qrAutoClose.acceptCredentialHandoff(event)) event.accept();
+      return;
+    }
     if (networkBusy && event.purpose == CredentialHandoffPurpose.entry) {
       if (event.begin) {
         if (_networkCredentialUsed || _networkCredentialToken != null) return;
@@ -811,6 +823,7 @@ class AppController extends ChangeNotifier {
 
   bool get busy =>
       networkBusy ||
+      qrAutoClose.changing ||
       signer.busy ||
       inventoryBusy ||
       _inventoryAuthenticating ||
@@ -1701,6 +1714,7 @@ class AppController extends ChangeNotifier {
   }
 
   void onLifecycle(AppLifecycleState state) {
+    qrAutoClose.onLifecycle(state);
     requests.onLifecycle(state);
     addresses.onLifecycle(state);
     final requestClosedWhileInactive =
@@ -1716,6 +1730,7 @@ class AppController extends ChangeNotifier {
       final credentialPause =
           _ownsEntryCredentialHandoff ||
           (networkBusy && _networkCredentialToken != null) ||
+          qrAutoClose.hasCredentialHandoff ||
           requests.hasCredentialHandoff ||
           accountBusy ||
           phraseBusy ||
@@ -1724,6 +1739,7 @@ class AppController extends ChangeNotifier {
       _backgrounded |= state == AppLifecycleState.detached || !credentialPause;
       _invalidateAccountName();
       if (!networkBusy &&
+          !qrAutoClose.hasCredentialHandoff &&
           !_inventoryAuthenticating &&
           !requests.hasCredentialHandoff &&
           !accountBusy &&
@@ -1892,30 +1908,17 @@ class AppController extends ChangeNotifier {
     if (lease == null) return;
     final epoch = ++_accountEpoch;
     final id = newPrivateOperationId();
-    final deadline = _accountNow() + _accountLifetime;
+    final admittedAt = _accountNow();
     final read = _PrivateRead(id, lease);
     _accountRead = read;
     _accountId = id;
 
     accountMessage = null;
     _consumeSetupCompletedMessage();
-    _accountTimeout = Timer(
-      _accountLifetime,
-      () => unawaited(
-        closeAccountReveal(returnHome: false, message: _accountExpiredMessage),
-      ),
-    );
     notifyListeners();
     try {
       await signer.cancel();
       if (_disposed || epoch != _accountEpoch || !_active) return;
-      if (_accountNow() >= deadline) {
-        await closeAccountReveal(
-          returnHome: false,
-          message: _accountExpiredMessage,
-        );
-        return;
-      }
       final result = await NativeOutcome.capture(
         () => _account.reveal(id),
         operation: NativeOperation.account,
@@ -1926,6 +1929,25 @@ class AppController extends ChangeNotifier {
           stage != AppStage.accountReveal) {
         display.close();
         return;
+      }
+      final deadline = switch (display.lifetime) {
+        TimedQrLifetime(:final remaining) =>
+          (_accountNow() + remaining) <
+                  (admittedAt + const Duration(seconds: 120))
+              ? _accountNow() + remaining
+              : admittedAt + const Duration(seconds: 120),
+        UntimedQrLifetime() => null,
+      };
+      if (display.lifetime is TimedQrLifetime) {
+        _accountTimeout = Timer(
+          deadline! - _accountNow(),
+          () => unawaited(
+            closeAccountReveal(
+              returnHome: false,
+              message: _accountExpiredMessage,
+            ),
+          ),
+        );
       }
       _pendingAccountDisplay = display;
       // Keep a completed viewing disclosure hidden while the scene is inactive,
@@ -1944,7 +1966,7 @@ class AppController extends ChangeNotifier {
         display.close();
         return;
       }
-      if (_accountNow() >= deadline) {
+      if (deadline != null && _accountNow() >= deadline) {
         display.close();
         await closeAccountReveal(
           returnHome: false,
@@ -2467,6 +2489,20 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> setQrAutoClose(bool value) async {
+    if (busy || section != AppSection.settings || stage != AppStage.shell) {
+      return;
+    }
+    final lease = _beginOperation(PrivateOperationKind.qrPreference);
+    if (lease == null) return;
+    try {
+      await qrAutoClose.set(value);
+    } finally {
+      _settleOperation(lease, PrivateCloseOutcome.released);
+      if (!_disposed) notifyListeners();
+    }
+  }
+
   void openSyntheticReview() {
     if (busy || stage == AppStage.storageBlocked) return;
     _dispatch(AppEvent.openSyntheticReview);
@@ -2630,6 +2666,8 @@ class AppController extends ChangeNotifier {
     _resume?.complete();
     _resume = null;
     signer.removeListener(_forwardSignerChange);
+    qrAutoClose.removeListener(_forwardAccountNameChange);
+    qrAutoClose.dispose();
     accountNames.removeListener(_forwardAccountNameChange);
     accountNames.dispose();
     requests.removeListener(_forwardSignerChange);

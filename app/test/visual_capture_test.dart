@@ -1,3 +1,4 @@
+import 'package:seal/data/qr_lifetime.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:seal/data/account_service.dart';
@@ -27,7 +28,10 @@ Future<_ProductRig> _productRig(String scenario) async {
   final signer = SealController(CustodyObservationNative());
   final accounts = RecordingAccountService();
   final addresses = RecordingAddressService();
-  accounts.onReveal = () async => AccountDisplay.fromNative(fixture());
+  accounts.onReveal = () async => AccountDisplay.fromNative(
+    fixture(),
+    lifetime: const TimedQrLifetime(Duration(seconds: 120)),
+  );
   final empty = const {'protection', 'create', 'restore'}.contains(scenario);
   final vault = MemoryVaultService(
     state: scenario == 'storage-fault'

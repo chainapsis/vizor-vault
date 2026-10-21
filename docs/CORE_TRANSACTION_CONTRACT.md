@@ -289,7 +289,7 @@ latter also binds the parent, part, schedule and fee scope. An independent
 batch model cannot supply that authority.
 
 Native session lifetime, transaction expiry height and migration schedule are
-distinct. UI shows native remaining lifetime without extending it on retry;
+distinct. UI shows a countdown only for a captured timed QR lifetime, without extending it on retry; Untimed has no wall-clock QR expiry;
 the offline signer must not invent a chain-height countdown. Cancellation
 before signing ends the exact owner. After response creation, hide, timeout
 or background must disclose that the response might already have been received.

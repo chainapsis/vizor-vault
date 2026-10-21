@@ -42,6 +42,7 @@ Map<String, dynamic> multipleRecipientReview({int count = 3, String? handle}) {
         ..['amount_zat'] = changeAmount;
   return {
     'ok': true,
+    'lifetime': {'kind': 'timed', 'remainingMs': 120000},
     'profile': 'multiple_recipient_v1',
     'handle': handle ?? 'a' * 64,
     'reviewHash': manifest['review_hash'],

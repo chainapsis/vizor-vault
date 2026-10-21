@@ -4,6 +4,19 @@ Naming: the user-facing product name is Vizor Vault and the internal codename is
 
 This document defines design and verification requirements alongside the Rust reference and [synthetic mobile prototype](G2_MOBILE.md). Native recovery, one-use signing and platform protected-store/coordinator components exist. Ordinary, multiple-recipient and independent-batch software lanes have synthetic-custody evidence at their recorded revisions; actual QR pixels and retained PCZT material are independently verified. The earlier bounded PoC source review and separate partial-range private-companion scan do not establish repository-wide audit closure. Runtime, final-artifact, release, distribution and physical acceptance remain outstanding.
 
+## Optional QR auto-close boundary
+
+QR wall-clock closing is OFF by default; exact native owners and privacy/cleanup
+barriers remain mandatory. The app-wide setting and storage/authentication
+commit rules are in [QR presentation lifetime](QR_TRANSPORT.md#qr-presentation-lifetime).
+Existing exchanges/continuations never change policy when the setting changes.
+Untimed review/display retains no seed or spending key. Protected reads,
+authentication and signing still have a finite 120s action cap. Phrase, recovery,
+passphrase and cleanup budgets do not become optional. Account QR remains a
+viewing-only disclosure after consent/slide with no fresh OS prompt. Turning the
+setting OFF is a distinct device-credential-only authorization with no custody
+read or reusable signing authorization; actual platform prompting remains OPEN.
+
 ## Assets and trust assumptions
 
 The protected assets are the spending seed and keys, the recipient, amount, and fee the user approves, and ownership of receiving addresses. The online Vizor app, the computer, QR input, and transport summaries may be malicious or modified. The threat model also includes resource exhaustion through malicious QR input.

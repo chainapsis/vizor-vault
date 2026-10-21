@@ -6,13 +6,15 @@ import 'native_service.dart';
 import 'native_outcome.dart';
 import 'privacy_events.dart';
 import 'qr_frame.dart';
+import 'qr_lifetime.dart';
 import 'signer_network.dart';
 
 /// Private viewing data, never a spending key. Only mutable owned module copies
 /// are erased; garbage-collected strings/engine copies have no erasure guarantee.
 class AccountDisplay {
-  AccountDisplay._(this.frames);
+  AccountDisplay._(this.frames, this.lifetime);
   final List<QrFrame> frames;
+  final QrLifetime lifetime;
   bool _closed = false;
   bool get isClosed => _closed;
 
@@ -22,7 +24,10 @@ class AccountDisplay {
   }) {
     final raw = value?['display'];
     if (value == null ||
-        value.length != 3 ||
+        value.length != 4 ||
+        !value.keys.every(
+          const {'version', 'id', 'display', 'lifetime'}.contains,
+        ) ||
         value['version'] is! int ||
         value['version'] != 1 ||
         value['id'] != id ||
@@ -39,7 +44,10 @@ class AccountDisplay {
       if (decoded is! Map<String, dynamic>) {
         throw const NativeFailure('invalid_account_display');
       }
-      return AccountDisplay.fromNative(decoded);
+      return AccountDisplay.fromNative(
+        decoded,
+        lifetime: QrLifetime.fromNative(value['lifetime']),
+      );
     } catch (_) {
       throw const NativeFailure('invalid_account_display');
     } finally {
@@ -47,7 +55,10 @@ class AccountDisplay {
     }
   }
 
-  factory AccountDisplay.fromNative(Map<String, dynamic> source) {
+  factory AccountDisplay.fromNative(
+    Map<String, dynamic> source, {
+    required QrLifetime lifetime,
+  }) {
     final frames = <QrFrame>[];
     try {
       const keys = {
@@ -76,7 +87,7 @@ class AccountDisplay {
       for (final value in rawFrames) {
         frames.add(QrFrame.fromNative(value));
       }
-      return AccountDisplay._(List.unmodifiable(frames));
+      return AccountDisplay._(List.unmodifiable(frames), lifetime);
     } catch (_) {
       for (final frame in frames) {
         frame.close();

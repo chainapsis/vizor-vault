@@ -17,6 +17,8 @@ static DRAFT: OnceLock<Mutex<DraftOwner>> = OnceLock::new();
 pub struct SealVaultScanResult {
     pub status: SealNativeStatus,
     pub handle: SealNativeToken,
+    pub lifetime_kind: u32,
+    pub remaining_ms: u32,
 }
 
 impl SealVaultScanResult {
@@ -26,6 +28,17 @@ impl SealVaultScanResult {
             handle: SealNativeToken {
                 bytes: [0; HANDLE_BYTES],
             },
+            lifetime_kind: 0,
+            remaining_ms: 0,
+        }
+    }
+
+    fn success(handle: SealNativeToken, lifetime: qr_lifetime::QrLifetime) -> Self {
+        Self {
+            status: SealNativeStatus::Ok,
+            handle,
+            lifetime_kind: lifetime.kind(),
+            remaining_ms: lifetime.remaining_ms(),
         }
     }
 }
@@ -62,10 +75,12 @@ pub(super) fn deliver_scan_handle<T>(
     deliver: impl FnOnce(SealNativeStatus, &[u8]) -> Result<T, SealNativeStatus>,
     cancel: impl FnOnce(SealNativeToken) -> SealNativeStatus,
 ) -> Result<T, SealNativeStatus> {
-    let delivered = catch_unwind(AssertUnwindSafe(|| {
-        deliver(result.status, &result.handle.bytes)
-    }))
-    .unwrap_or(Err(SealNativeStatus::Internal));
+    let mut packet = [0u8; 40];
+    packet[..32].copy_from_slice(&result.handle.bytes);
+    packet[32..36].copy_from_slice(&result.lifetime_kind.to_be_bytes());
+    packet[36..40].copy_from_slice(&result.remaining_ms.to_be_bytes());
+    let delivered = catch_unwind(AssertUnwindSafe(|| deliver(result.status, &packet)))
+        .unwrap_or(Err(SealNativeStatus::Internal));
     if delivered.is_err() && result.status == SealNativeStatus::Ok {
         // Attempt exact cleanup before reporting failed delivery. A stale
         // handle cancellation still preserves any independently replaced owner.
@@ -729,15 +744,21 @@ pub unsafe extern "C" fn seal_vault_render_tex_account_extension(
             SealNativeDisplayResult {
                 status: SealNativeStatus::Ok,
                 display: into_buffer(output),
+                lifetime_kind: 0,
+                remaining_ms: 0,
             }
         }
         Ok(_) => SealNativeDisplayResult {
             status: SealNativeStatus::ResponseLimit,
             display: SealMobileBuffer::empty(),
+            lifetime_kind: 0,
+            remaining_ms: 0,
         },
         Err(status) => SealNativeDisplayResult {
             status,
             display: SealMobileBuffer::empty(),
+            lifetime_kind: 0,
+            remaining_ms: 0,
         },
     }
 }
@@ -766,15 +787,21 @@ pub unsafe extern "C" fn seal_vault_render_pairing_context(
             SealNativeDisplayResult {
                 status: SealNativeStatus::Ok,
                 display: into_buffer(output),
+                lifetime_kind: 0,
+                remaining_ms: 0,
             }
         }
         Ok(_) => SealNativeDisplayResult {
             status: SealNativeStatus::ResponseLimit,
             display: SealMobileBuffer::empty(),
+            lifetime_kind: 0,
+            remaining_ms: 0,
         },
         Err(status) => SealNativeDisplayResult {
             status,
             display: SealMobileBuffer::empty(),
+            lifetime_kind: 0,
+            remaining_ms: 0,
         },
     }
 }
@@ -881,18 +908,22 @@ fn begin_review_scan_with_context(
     profile: SigningProfile,
     viewing_generation: u64,
     now: Instant,
-) -> Result<SealNativeToken, SealNativeStatus> {
+) -> Result<(SealNativeToken, qr_lifetime::QrLifetime), SealNativeStatus> {
     owner.clear_expired(now);
     if !matches!(owner.state, SessionState::Idle) || has_draft(now) {
         return Err(SealNativeStatus::Pending);
     }
-    owner
+    let handle = owner
         .scan_begin_account(account, profile, viewing_generation, now)
         .map(|bytes| SealNativeToken { bytes })
         .map_err(|error| match error {
             StableError::SessionPending => SealNativeStatus::Pending,
             _ => SealNativeStatus::Internal,
-        })
+        })?;
+    let SessionState::Scanning(value) = &owner.state else {
+        return Err(SealNativeStatus::Internal);
+    };
+    Ok((handle, value.lifetime))
 }
 
 fn begin_linked_tex_review_scan_with_context(
@@ -901,18 +932,22 @@ fn begin_linked_tex_review_scan_with_context(
     extension: TexAccountExtension,
     viewing_generation: u64,
     now: Instant,
-) -> Result<SealNativeToken, SealNativeStatus> {
+) -> Result<(SealNativeToken, qr_lifetime::QrLifetime), SealNativeStatus> {
     owner.clear_expired(now);
     if !matches!(owner.state, SessionState::Idle) || has_draft(now) {
         return Err(SealNativeStatus::Pending);
     }
-    owner
+    let handle = owner
         .scan_begin_linked_tex(account, extension, viewing_generation, now)
         .map(|bytes| SealNativeToken { bytes })
         .map_err(|error| match error {
             StableError::SessionPending => SealNativeStatus::Pending,
             _ => SealNativeStatus::Internal,
-        })
+        })?;
+    let SessionState::Scanning(value) = &owner.state else {
+        return Err(SealNativeStatus::Internal);
+    };
+    Ok((handle, value.lifetime))
 }
 
 /// Opens the distinct complete linked-TEX scan using only locally derived
@@ -937,10 +972,7 @@ pub extern "C" fn seal_vault_begin_linked_tex_review_scan() -> SealVaultScanResu
     }))
     .unwrap_or(Err(SealNativeStatus::Internal));
     match result {
-        Ok(handle) => SealVaultScanResult {
-            status: SealNativeStatus::Ok,
-            handle,
-        },
+        Ok((handle, lifetime)) => SealVaultScanResult::success(handle, lifetime),
         Err(status) => SealVaultScanResult::failure(status),
     }
 }
@@ -968,10 +1000,7 @@ pub extern "C" fn seal_vault_begin_review_scan() -> SealVaultScanResult {
     }))
     .unwrap_or(Err(SealNativeStatus::Internal));
     match result {
-        Ok(handle) => SealVaultScanResult {
-            status: SealNativeStatus::Ok,
-            handle,
-        },
+        Ok((handle, lifetime)) => SealVaultScanResult::success(handle, lifetime),
         Err(status) => SealVaultScanResult::failure(status),
     }
 }
@@ -998,10 +1027,7 @@ pub extern "C" fn seal_vault_begin_multiple_recipient_review_scan() -> SealVault
     }))
     .unwrap_or(Err(SealNativeStatus::Internal));
     match result {
-        Ok(handle) => SealVaultScanResult {
-            status: SealNativeStatus::Ok,
-            handle,
-        },
+        Ok((handle, lifetime)) => SealVaultScanResult::success(handle, lifetime),
         Err(status) => SealVaultScanResult::failure(status),
     }
 }
@@ -1028,10 +1054,7 @@ pub extern "C" fn seal_vault_begin_independent_batch_review_scan() -> SealVaultS
     }))
     .unwrap_or(Err(SealNativeStatus::Internal));
     match result {
-        Ok(handle) => SealVaultScanResult {
-            status: SealNativeStatus::Ok,
-            handle,
-        },
+        Ok((handle, lifetime)) => SealVaultScanResult::success(handle, lifetime),
         Err(status) => SealVaultScanResult::failure(status),
     }
 }
@@ -1047,6 +1070,7 @@ fn begin_review_scan(
         .into_process_viewing_identity()
         .map_err(|_| SealNativeStatus::Internal)?;
     begin_review_scan_with_context(owner, identity.legacy_account().clone(), profile, 0, now)
+        .map(|(handle, _)| handle)
 }
 
 #[cfg(test)]
@@ -1068,6 +1092,7 @@ fn begin_linked_tex_review_scan(
         0,
         now,
     )
+    .map(|(handle, _)| handle)
 }
 
 /// Validates canonical custody before deriving the native-selected transaction
@@ -1754,6 +1779,12 @@ mod tests {
             now,
         )
         .unwrap();
+        let SessionState::Scanning(scanning) = &mut owner.state else {
+            panic!("protected review scan")
+        };
+        scanning
+            .lifetime
+            .set_deadline_for_test(now + SESSION_TIMEOUT);
         let request = Message::decode(include_bytes!(
             "../../../fixtures/native-vault/request.cbor"
         ))
@@ -1789,7 +1820,7 @@ mod tests {
     #[test]
     fn scan_abi_is_handle_only_and_requires_process_viewing_identity() {
         let _global = crate::global_c_abi_test_guard();
-        assert_eq!(std::mem::size_of::<SealVaultScanResult>(), 36);
+        assert_eq!(std::mem::size_of::<SealVaultScanResult>(), 44);
         let result = seal_vault_begin_review_scan();
         assert_eq!(result.status, SealNativeStatus::ViewingUnavailable);
         assert_eq!(result.handle.bytes, [0; HANDLE_BYTES]);
@@ -1821,6 +1852,8 @@ mod tests {
                 SealVaultScanResult {
                     status: SealNativeStatus::Ok,
                     handle,
+                    lifetime_kind: qr_lifetime::QR_LIFETIME_UNTIMED,
+                    remaining_ms: 0,
                 },
                 |_, _| {
                     if panic_delivery {
@@ -1856,6 +1889,8 @@ mod tests {
             SealVaultScanResult {
                 status: SealNativeStatus::Ok,
                 handle: first,
+                lifetime_kind: qr_lifetime::QR_LIFETIME_UNTIMED,
+                remaining_ms: 0,
             },
             |_, _| Err(SealNativeStatus::Internal),
             |handle| match owner.cancel_handle(handle.bytes, now) {

@@ -7,6 +7,7 @@ import 'private_operation.dart';
 import '../data/address_service.dart';
 import '../data/camera_service.dart';
 import '../data/native_service.dart';
+import '../data/qr_lifetime.dart';
 import '../data/custody_fault.dart';
 import '../data/privacy_events.dart';
 import '../data/signer_network.dart';
@@ -23,9 +24,13 @@ enum AddressPhase {
 }
 
 class _AddressOperation {
-  _AddressOperation(this.id, this.deadline);
+  _AddressOperation(this.id, this.openedAt);
   final String id;
-  final Duration deadline;
+  final Duration openedAt;
+  QrLifetime? lifetime;
+  Duration? deadline;
+  bool expired(Duration now) =>
+      lifetime is TimedQrLifetime && deadline != null && now >= deadline!;
   AddressScanSession? session;
   AddressVerification? pending;
   Future<void>? cleanup;
@@ -146,13 +151,9 @@ class AddressController extends ChangeNotifier {
       }
       return;
     }
-    final current = _AddressOperation(
-      newPrivateOperationId(),
-      _now() + lifetime,
-    );
+    final current = _AddressOperation(newPrivateOperationId(), _now());
     _operation = current;
     phase = AddressPhase.starting;
-    _timeout = Timer(lifetime, () => unawaited(close(message: expiredMessage)));
     _notify();
     try {
       final session = await _service.start(current.id);
@@ -160,12 +161,26 @@ class AddressController extends ChangeNotifier {
         await current.cleanup;
         return;
       }
-      if (!_active || _now() >= current.deadline) {
+      if (!_active || current.expired(_now())) {
         await close(message: expiredMessage);
         return;
       }
       if (session.id != current.id) {
         throw const NativeFailure('invalid_address_session');
+      }
+      current.lifetime = session.lifetime;
+      if (session.lifetime case TimedQrLifetime(:final remaining)) {
+        final candidate = _now() + remaining;
+        final original = current.openedAt + lifetime;
+        current.deadline = candidate < original ? candidate : original;
+        if (current.expired(_now())) {
+          await close(message: expiredMessage);
+          return;
+        }
+        _timeout = Timer(
+          current.deadline! - _now(),
+          () => unawaited(close(message: expiredMessage)),
+        );
       }
       current.session = session;
       phase = AddressPhase.scanning;
@@ -188,7 +203,7 @@ class AddressController extends ChangeNotifier {
         current?.session?.handle != handle) {
       return;
     }
-    if (_now() >= current!.deadline) {
+    if (current!.expired(_now())) {
       unawaited(close(message: expiredMessage));
       return;
     }
@@ -225,7 +240,7 @@ class AddressController extends ChangeNotifier {
       // Remove the platform view before checking the native viewing context.
       await _hiddenFrame();
       if (!_current(current)) return;
-      if (!_active || _now() >= current.deadline) {
+      if (!_active || current.expired(_now())) {
         await close(message: expiredMessage);
         return;
       }
@@ -242,7 +257,7 @@ class AddressController extends ChangeNotifier {
         value.close();
         return;
       }
-      if (_now() >= current.deadline || value.isClosed) {
+      if (current.expired(_now()) || value.isClosed) {
         await close(message: expiredMessage);
         return;
       }
@@ -383,7 +398,7 @@ class AddressController extends ChangeNotifier {
     if (_active) {
       _wake();
       if (_operation case final current?) {
-        if (_now() >= current.deadline) {
+        if (current.expired(_now())) {
           unawaited(close(message: expiredMessage));
           return;
         }

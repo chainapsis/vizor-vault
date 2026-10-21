@@ -217,7 +217,10 @@ void main() {
     await tester.pump();
     expect(native.opens.length, 1);
     await tester.pump(const Duration(seconds: 119));
-    native.opens.single.complete(nativeReview());
+    native.opens.single.complete({
+      ...nativeReview(),
+      'lifetime': {'kind': 'timed', 'remainingMs': 1000},
+    });
     await opening;
     expect(controller.review, isNotNull);
     await tester.pump(const Duration(seconds: 1));

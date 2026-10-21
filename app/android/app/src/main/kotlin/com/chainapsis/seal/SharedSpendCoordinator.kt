@@ -11,11 +11,16 @@ internal data class SharedSpendScanProgress(
     val complete: Boolean,
     val uniqueFragments: Int,
     val expectedFragments: Int,
-    val remainingMs: Int,
+    val lifetime: AndroidQrLifetime,
 )
 
-internal data class SharedSpendResponse(val displayId: String, val frameCount: Int, val remainingMs: Int)
-private data class SharedSpendPhase(val value: Int, val remainingMs: Int)
+internal data class SharedSpendAdoption(
+    val handle: String,
+    val lifetime: AndroidQrLifetime,
+    val stagedFinalCandidate: Boolean = false,
+)
+internal data class SharedSpendResponse(val displayId: String, val frameCount: Int, val lifetime: AndroidQrLifetime)
+private data class SharedSpendPhase(val value: Int, val lifetime: AndroidQrLifetime)
 
 internal enum class SharedSpendProfile(val nativeValue: Int, val wireName: String) {
     SHARED_SPEND(1, "shared_spend_v2"),
@@ -241,7 +246,7 @@ internal class AndroidSharedSpendCoordinator(
     private val displayDecoder: (SharedSpendProfile, ByteArray, SharedSpendApprovalBinding) -> List<SharedSpendFrame>? = ::parseSigningDisplay,
 ) {
     private enum class Phase { SCANNING, CAPTURE_STOPPING, CAPTURE_STOPPED, REVIEW_AUTH, REVIEW, SIGN_AUTH, RESPONSE, RETIRING }
-    private class Operation(val id: String, val handle: ByteArray, var deadline: Long) {
+    private class Operation(val id: String, val handle: ByteArray, var lifetime: AndroidQrLifetime) {
         var phase = Phase.SCANNING
         var profile: SharedSpendProfile? = null
         var binding: SharedSpendApprovalBinding? = null
@@ -259,7 +264,7 @@ internal class AndroidSharedSpendCoordinator(
     val hasOwner get() = synchronized(this) { operation != null || rounds.hasOwner }
     val hasCleanupFault get() = synchronized(this) { cleanupFault || rounds.hasCleanupFault }
     fun ownsRound(id: String) = rounds.owns(id)
-    @Synchronized fun startRound(id: String): Result<Pair<String, Int>> {
+    @Synchronized fun startRound(id: String): Result<SharedSpendAdoption> {
         if (operation != null) return Result.failure(VaultFailure(VaultFailureCode.BUSY))
         return rounds.start(id)
     }
@@ -272,7 +277,7 @@ internal class AndroidSharedSpendCoordinator(
     fun cancelRoundReview(id: String, reviewId: String, completion: (Result<Boolean>) -> Unit) = rounds.cancelReview(id, reviewId, completion)
     fun terminateRound(id: String, completion: (Result<Boolean>) -> Unit) = rounds.terminate(id, completion)
 
-    @Synchronized fun start(id: String): Result<Pair<String, Int>> {
+    @Synchronized fun start(id: String): Result<SharedSpendAdoption> {
         scheduler.requireMain()
         if (cleanupFault) return Result.failure(VaultFailure(VaultFailureCode.STORAGE))
         if (operation != null || rounds.hasOwner) return Result.failure(VaultFailure(VaultFailureCode.BUSY))
@@ -290,14 +295,15 @@ internal class AndroidSharedSpendCoordinator(
             handle.fill(0)
             return Result.failure(VaultFailure(VaultFailureCode.BUSY))
         }
-        val current = Operation(id, handle, scheduler.now() + SCAN_TIMEOUT)
-        operation = current
-        arm(current, SCAN_TIMEOUT)
         val phase = nativePhase(handle, 1) ?: run {
-            retire(current, VaultFailureCode.NATIVE)
+            native.cancelHandle(handle)
+            handle.fill(0)
             return Result.failure(VaultFailure(VaultFailureCode.NATIVE))
         }
-        return Result.success(hex to phase.remainingMs)
+        val current = Operation(id, handle, phase.lifetime)
+        operation = current
+        arm(current)
+        return Result.success(SharedSpendAdoption(hex, phase.lifetime))
     }
 
     @Synchronized fun allowsCamera(handle: String): Boolean {
@@ -342,7 +348,16 @@ internal class AndroidSharedSpendCoordinator(
             retire(current, VaultFailureCode.NATIVE)
             return Result.failure(VaultFailure(VaultFailureCode.NATIVE))
         }
-        val progress = parsed.first.copy(remainingMs = phase.remainingMs)
+        current.lifetime = current.lifetime.tightenedPhase(phase.lifetime) ?: run {
+            retire(current, VaultFailureCode.NATIVE)
+            return Result.failure(VaultFailure(VaultFailureCode.NATIVE))
+        }
+        arm(current)
+        val progress = parsed.first.copy(lifetime = current.lifetime)
+        val channelLifetime = progress.lifetime.channelValue(scheduler.now()) ?: run {
+            retire(current, VaultFailureCode.EXPIRED)
+            return Result.failure(VaultFailure(VaultFailureCode.EXPIRED))
+        }
         if (progress.complete) {
             val profile = runCatching { native.requestProfile(current.handle) }
                 .getOrNull()?.let(SharedSpendProfile::fromNative)
@@ -356,7 +371,7 @@ internal class AndroidSharedSpendCoordinator(
         else emit(current, "scanProgress", mapOf(
             "uniqueFragments" to progress.uniqueFragments,
             "expectedFragments" to progress.expectedFragments,
-            "remainingMs" to progress.remainingMs,
+            "lifetime" to channelLifetime,
         ))
         return Result.success(progress)
     }
@@ -390,14 +405,16 @@ internal class AndroidSharedSpendCoordinator(
             retire(current, VaultFailureCode.NATIVE)
             return false
         }
-        if (current.profile?.usesGenericNativeLifetime == true) {
-            current.deadline = scheduler.now() + phase.remainingMs
-            arm(current, phase.remainingMs.toLong())
-        } else {
-            current.deadline = scheduler.now() + REVIEW_TIMEOUT
-            arm(current, REVIEW_TIMEOUT)
+        current.lifetime = phase.lifetime
+        arm(current)
+        val channelLifetime = phase.lifetime.channelValue(scheduler.now()) ?: run {
+            retire(current, VaultFailureCode.EXPIRED)
+            return false
         }
-        emit(current, "scanReady", mapOf("handle" to handle, "remainingMs" to phase.remainingMs))
+        emit(current, "scanReady", mapOf(
+            "handle" to handle,
+            "lifetime" to channelLifetime,
+        ))
         return true
     }
 
@@ -406,21 +423,21 @@ internal class AndroidSharedSpendCoordinator(
         val current = operation?.takeIf { it.id == id && it.phase == Phase.CAPTURE_STOPPED } ?: return false
         active(current)?.let { retire(current, it); return false }
         val profile = current.profile ?: return false
-        val remainingMs = if (profile.usesGenericNativeLifetime) {
-            nativePhase(current.handle, 3)?.remainingMs ?: run {
-                retire(current, VaultFailureCode.NATIVE)
-                return false
-            }
-        } else null
-        current.phase = Phase.REVIEW_AUTH
-        if (remainingMs != null) {
-            current.deadline = scheduler.now() + remainingMs
-            arm(current, remainingMs.toLong())
-        } else {
-            current.deadline = scheduler.now() + REVIEW_TIMEOUT
-            arm(current, REVIEW_TIMEOUT)
+        val phase = nativePhase(current.handle, 3) ?: run {
+            retire(current, VaultFailureCode.NATIVE)
+            return false
         }
-        protected.review(profile, current.handle.copyOf(), current.deadline) { result ->
+        current.lifetime = current.lifetime.tightenedPhase(phase.lifetime) ?: run {
+            retire(current, VaultFailureCode.NATIVE)
+            return false
+        }
+        arm(current)
+        val actionDeadline = current.lifetime.protectedActionDeadline(scheduler.now()) ?: run {
+            retire(current, VaultFailureCode.EXPIRED)
+            return false
+        }
+        current.phase = Phase.REVIEW_AUTH
+        protected.review(profile, current.handle.copyOf(), actionDeadline) { result ->
             scheduler.requireMain()
             synchronized(this) {
                 if (operation !== current || current.phase != Phase.REVIEW_AUTH) {
@@ -449,14 +466,16 @@ internal class AndroidSharedSpendCoordinator(
                     retire(current, VaultFailureCode.NATIVE)
                     return@synchronized
                 }
-                if (profile.usesGenericNativeLifetime) {
-                    current.deadline = scheduler.now() + phase.remainingMs
-                    arm(current, phase.remainingMs.toLong())
+                current.lifetime = phase.lifetime
+                arm(current)
+                val channelLifetime = phase.lifetime.channelValue(scheduler.now()) ?: run {
+                    retire(current, VaultFailureCode.EXPIRED)
+                    return@synchronized
                 }
                 val reviewResult = mutableMapOf<String, Any?>(
                     "binding" to review.binding.channelValue(),
                     "review" to review.review,
-                    "remainingMs" to phase.remainingMs,
+                    "lifetime" to channelLifetime,
                 )
                 if (profile != SharedSpendProfile.SHARED_SPEND) {
                     reviewResult["profile"] = profile.wireName
@@ -490,20 +509,21 @@ internal class AndroidSharedSpendCoordinator(
         }
         current.lease = lease
         current.phase = Phase.SIGN_AUTH
-        if (profile.usesGenericNativeLifetime) {
-            val phase = nativePhase(lease, 6)
-            if (phase == null) {
-                retire(current, VaultFailureCode.NATIVE)
-                completion(Result.failure(VaultFailure(VaultFailureCode.NATIVE)))
-                return
-            }
-            current.deadline = scheduler.now() + phase.remainingMs
-            arm(current, phase.remainingMs.toLong())
-        } else {
-            current.deadline = scheduler.now() + AUTH_TIMEOUT
-            arm(current, AUTH_TIMEOUT)
+        val signingPhase = nativePhase(lease, 6)
+        if (signingPhase == null) {
+            retire(current, VaultFailureCode.NATIVE)
+            completion(Result.failure(VaultFailure(VaultFailureCode.NATIVE)))
+            return
         }
-        protected.finish(current.id, profile, lease.copyOf(), current.deadline) { result ->
+        current.lifetime = signingPhase.lifetime
+        arm(current)
+        val actionDeadline = current.lifetime.protectedActionDeadline(scheduler.now())
+        if (actionDeadline == null) {
+            retire(current, VaultFailureCode.EXPIRED)
+            completion(Result.failure(VaultFailure(VaultFailureCode.EXPIRED)))
+            return
+        }
+        protected.finish(current.id, profile, lease.copyOf(), actionDeadline) { result ->
             scheduler.requireMain()
             synchronized(this) {
                 if (operation !== current || current.phase != Phase.SIGN_AUTH) {
@@ -519,20 +539,6 @@ internal class AndroidSharedSpendCoordinator(
                     return@synchronized
                 }
                 val response = result.getOrThrow()
-                if (profile.usesGenericNativeLifetime) {
-                    // The native finish call transitions synchronously through
-                    // signing and returns only after the bound response owner
-                    // is committed.
-                    val phase = nativePhase(lease, 8)
-                    if (phase == null) {
-                        response.fill(0)
-                        retire(current, VaultFailureCode.NATIVE)
-                        completion(Result.failure(VaultFailure(VaultFailureCode.NATIVE)))
-                        return@synchronized
-                    }
-                    current.deadline = scheduler.now() + phase.remainingMs
-                    arm(current, phase.remainingMs.toLong())
-                }
                 val rendered = try {
                     consumeVariablePacket(native.render(profile, lease, response), profile.maximumDisplayBytes)
                 }
@@ -553,14 +559,11 @@ internal class AndroidSharedSpendCoordinator(
                     completion(Result.failure(VaultFailure(VaultFailureCode.NATIVE)))
                     return@synchronized
                 }
-                if (profile.usesGenericNativeLifetime) {
-                    current.deadline = scheduler.now() + phase.remainingMs
-                    arm(current, phase.remainingMs.toLong())
-                } else {
-                    current.deadline = scheduler.now() + RESPONSE_TIMEOUT
-                    arm(current, RESPONSE_TIMEOUT)
-                }
-                completion(Result.success(SharedSpendResponse(current.displayId!!, frames.size, phase.remainingMs)))
+                current.lifetime = phase.lifetime
+                arm(current)
+                completion(Result.success(SharedSpendResponse(
+                    current.displayId!!, frames.size, phase.lifetime,
+                )))
             }
         }
     }
@@ -630,9 +633,11 @@ internal class AndroidSharedSpendCoordinator(
         operation?.let { retire(it, VaultFailureCode.CANCELLED) }
     }
 
-    private fun arm(current: Operation, timeout: Long) {
+    private fun arm(current: Operation) {
         current.timer?.close()
-        current.timer = scheduler.timeout(timeout) {
+        current.timer = null
+        val remaining = current.lifetime.remainingMilliseconds(scheduler.now()) ?: return
+        current.timer = scheduler.timeout(remaining.toLong()) {
             synchronized(this) { if (operation === current) retire(current, VaultFailureCode.EXPIRED) }
         }
     }
@@ -640,7 +645,7 @@ internal class AndroidSharedSpendCoordinator(
     private fun active(current: Operation): VaultFailureCode? = when {
         cleanupFault -> VaultFailureCode.STORAGE
         !foreground() -> VaultFailureCode.CANCELLED
-        scheduler.now() >= current.deadline -> VaultFailureCode.EXPIRED
+        current.lifetime.failure(scheduler.now()) != null -> VaultFailureCode.EXPIRED
         else -> null
     }
 
@@ -721,7 +726,9 @@ internal class AndroidSharedSpendCoordinator(
             handle.fill(0)
             return null
         }
-        return SharedSpendScanProgress(status == 0 && expectedHandle != null, unique, expected, 0) to handle
+        return SharedSpendScanProgress(
+            status == 0 && expectedHandle != null, unique, expected, AndroidQrLifetime.Untimed,
+        ) to handle
     }
 
     private fun isCanonicalResourceLimitPacket(packet: ByteArray): Boolean {
@@ -755,17 +762,25 @@ internal class AndroidSharedSpendCoordinator(
     private fun nativePhase(token: ByteArray, expected: Int): SharedSpendPhase? {
         val packet = runCatching { native.phase(token) }.getOrNull() ?: return null
         return try {
-            if (packet.size != 12) return null
+            if (packet.size != 16) return null
             val source = ByteBuffer.wrap(packet)
             if (source.int != 0) return null
             val phase = source.int
+            val kind = source.int
             val remaining = source.int
-            if (phase != expected || remaining <= 0) null else SharedSpendPhase(phase, remaining)
+            val lifetime = AndroidQrLifetime.capture(kind, remaining, scheduler.now())
+            if (phase != expected || lifetime == null) null else SharedSpendPhase(phase, lifetime)
         } finally { packet.fill(0) }
     }
 
     private fun failureCode(error: Throwable): VaultFailureCode =
         (error as? VaultFailure)?.code ?: VaultFailureCode.NATIVE
+
+    private fun AndroidQrLifetime.tightenedPhase(observed: AndroidQrLifetime): AndroidQrLifetime? = when (this) {
+        is AndroidQrLifetime.Untimed -> if (observed is AndroidQrLifetime.Untimed) this else null
+        is AndroidQrLifetime.Timed -> if (observed is AndroidQrLifetime.Timed)
+            AndroidQrLifetime.Timed(minOf(deadline, observed.deadline)) else null
+    }
 
     companion object {
         private const val SCAN_TIMEOUT = 120_000L
