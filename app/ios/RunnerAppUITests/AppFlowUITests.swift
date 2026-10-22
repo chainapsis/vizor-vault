@@ -2655,7 +2655,7 @@ final class AppFlowUITests: XCTestCase {
         cancelledActualPrompt = true
         return false
       }
-      observedFailureMessage = element(rejection).exists
+      observedFailureMessage = self.element(rejection).exists
       let control = toggle()
       return (cancelledActualPrompt || observedFailureMessage) && control.exists &&
         control.isEnabled && control.value as? String == "1"
