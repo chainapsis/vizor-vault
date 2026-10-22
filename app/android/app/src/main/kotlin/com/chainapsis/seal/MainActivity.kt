@@ -293,6 +293,8 @@ open class MainActivity : FlutterActivity() {
         DirectRecoveryNative(resetIfOwned)
 
     internal open fun inspectNativeInventory(): AndroidVaultInventory = AndroidVaultStore.inventoryForApp(this)
+    internal open fun inspectOwnedNativeInventory(owner: AndroidVaultStorageGate.Owner): AndroidVaultInventory =
+        AndroidVaultStore.inventoryForOwner(applicationContext, owner)
     internal open fun createRetirementRemoval(): AndroidVaultRemoval = AndroidVaultStore.removalForApp(applicationContext)
     internal open fun inspectCapabilities(): Map<String, Any> = CapabilityProbe(applicationContext).probe()
     internal open fun createQrCameraViewFactory(messenger: BinaryMessenger): PlatformViewFactory =
@@ -356,7 +358,7 @@ open class MainActivity : FlutterActivity() {
             var terminal = failure
             if (terminal == null) try {
                 if (!current()) throw VaultFailure(VaultFailureCode.CANCELLED)
-                val observed = AndroidVaultStore.inventoryForOwner(applicationContext, scope.owner)
+                val observed = inspectOwnedNativeInventory(scope.owner)
                 val expected = generation ?: throw VaultFailure(VaultFailureCode.CUSTODY_CORRUPT)
                 if (observed.state != VaultInventoryState.LOCKED ||
                     !presentationStore.bootstrapExisting().generation.contentEquals(expected)) {
@@ -393,7 +395,7 @@ open class MainActivity : FlutterActivity() {
         probeExecutor.execute {
             val staged = runCatching {
                 if (!scope.owner.isCurrent) throw VaultFailure(VaultFailureCode.CANCELLED)
-                val observed = AndroidVaultStore.inventoryForOwner(applicationContext, scope.owner)
+                val observed = inspectOwnedNativeInventory(scope.owner)
                 if (observed.state != VaultInventoryState.LOCKED || NativeBridge.viewingStatus() != 0) {
                     throw VaultFailure(VaultFailureCode.CUSTODY_CORRUPT)
                 }

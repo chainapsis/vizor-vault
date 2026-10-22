@@ -411,8 +411,7 @@ internal class E2EPairingBoundaryDiagnostic {
         }
         var display: ByteArray? = null
         try {
-            display = packet.copyOfRange(4, packet.size)
-            AccountReveal.validateDisplay(display)
+            display = consumeNativePairingDisplayPacket(packet.copyOf())
             displayDtoValid = true
         } catch (error: Throwable) {
             displayDtoValid = false
@@ -838,19 +837,22 @@ class E2EMainActivity : MainActivity() {
         try {
             val packet = NativeBridge.vaultRoundReview(handle)
             try {
-                check(packet.size in 73..(256 * 1024 + 72))
+                check(packet.size in 77..(256 * 1024 + 76))
                 val header = ByteBuffer.wrap(packet)
                 check(header.int == 0)
                 check(ByteArray(32).also(header::get).contentEquals(handle))
                 check(ByteArray(32).also(header::get).contentEquals(binding))
-                check(header.int > 0)
+                val now = android.os.SystemClock.elapsedRealtime()
+                val lifetime = field(review, "lifetime") as AndroidQrLifetime
+                check(lifetime.failure(now) == null)
+                check(lifetime.tightened(header.int, header.int, now) != null)
                 fun decoded(value: Any?): Any? = when (value) {
                     org.json.JSONObject.NULL -> null
                     is org.json.JSONObject -> value.keys().asSequence().associateWith { decoded(value.get(it)) }
                     is org.json.JSONArray -> List(value.length()) { decoded(value.get(it)) }
                     else -> value
                 }
-                val objectValue = org.json.JSONObject(packet.copyOfRange(72, packet.size).toString(Charsets.UTF_8))
+                val objectValue = org.json.JSONObject(packet.copyOfRange(76, packet.size).toString(Charsets.UTF_8))
                 @Suppress("UNCHECKED_CAST")
                 return decoded(objectValue) as Map<String, Any?>
             } finally { packet.fill(0) }
@@ -1000,6 +1002,9 @@ class E2EMainActivity : MainActivity() {
         return inspectVaultInventory(testKeys, FileVaultExpectations(path.parent), { Files.exists(path, java.nio.file.LinkOption.NOFOLLOW_LINKS) }, { inspectAndroidVaultHeader(path) }).also { lastInventoryState = it.state }
     }
 
+    internal override fun inspectOwnedNativeInventory(owner: AndroidVaultStorageGate.Owner): AndroidVaultInventory =
+        owner.acquireUse().use { inspectNativeInventory() }
+
     internal override fun inspectCapabilities(): Map<String, Any> = mapOf(
         "platform" to "android", "status" to "available", "physicalValidation" to false,
         "details" to listOf("Synthetic test adapter. No Keystore or authentication evidence."),
@@ -1018,6 +1023,7 @@ class E2EMainActivity : MainActivity() {
             override fun completeRestore(token: ByteArray) = NativeBridge.vaultCompleteRestore(token)
             override fun validate(payload: ByteArray) = NativeBridge.vaultValidate(payload)
             override fun networkStatus(payload: ByteArray) = NativeBridge.vaultNetworkStatus(payload)
+            override fun networkPrepare(token: ByteArray, payload: ByteArray) = NativeBridge.networkSwitchPrepare(token, payload)
             override fun beginReviewScan() = NativeBridge.vaultBeginReviewScan()
             override fun beginMultipleRecipientReviewScan() =
                 NativeBridge.vaultBeginMultipleRecipientReviewScan()
@@ -1183,7 +1189,7 @@ class E2EMainActivity : MainActivity() {
                 throw error
             }
             override fun beginAccountExport(kind: Int, intent: ByteArray) =
-                consumeNativeBeginPacket(NativeBridge.vaultExportBegin(kind, intent))
+                NativeBridge.vaultExportBegin(kind, intent)
             override fun cancelAccountExport(token: ByteArray) = NativeBridge.vaultExportCancel(token)
             override fun beginPassphrase() = consumeNativeBeginPacket(NativeBridge.passphraseBegin())
             override fun submitPassphrase(

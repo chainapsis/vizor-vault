@@ -250,7 +250,7 @@ private class SyntheticVaultSessions : VaultNativeSessions {
         beforePairingRender?.invoke()
         if (pairingRenderThrows) throw IllegalStateException()
         val payload = if (pairingRenderStatus == 0) pairingDisplay.copyOf() else byteArrayOf()
-        return ByteBuffer.allocate(4 + payload.size).putInt(pairingRenderStatus).put(payload).array()
+        return ByteBuffer.allocate(12 + payload.size).putInt(pairingRenderStatus).putInt(0).putInt(0).put(payload).array()
     }
     override fun begin(binding: ByteArray): ByteArray {
         check(binding.size == 128)
