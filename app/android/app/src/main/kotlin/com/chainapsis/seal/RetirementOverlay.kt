@@ -37,6 +37,7 @@ internal class AndroidRetirementOverlay(
     private val status = TextView(activity)
     private val hiddenSiblings = mutableListOf<Pair<View, Int>>()
     private var disabled = false
+    private var authenticating = false
     private var detached = false
 
     init {
@@ -65,7 +66,7 @@ internal class AndroidRetirementOverlay(
             setTextColor(ink); typeface = regular; setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
             minHeight = dp(56); isSaveEnabled = false; filterTouchesWhenObscured = true
             buttonTintList = android.content.res.ColorStateList.valueOf(ink)
-            setOnCheckedChangeListener { _, checked -> enablePrimary(checked && !disabled) }
+            setOnCheckedChangeListener { _, checked -> enablePrimary(checked && !disabled && !authenticating) }
         }
         column.addView(acknowledgment, row(28))
         primary.apply {
@@ -74,7 +75,7 @@ internal class AndroidRetirementOverlay(
             minHeight = dp(56); isEnabled = false; alpha = 0.5f; filterTouchesWhenObscured = true
             backgroundTintList = null
             background = nativeRecoveryControl(ground, danger, dp(14).toFloat(), dp(2), outline = danger)
-            setOnClickListener { if (!disabled && acknowledgment.isChecked && isAttachedToWindow) confirm?.invoke() }
+            setOnClickListener { if (!disabled && !authenticating && acknowledgment.isChecked && isAttachedToWindow) confirm?.invoke() }
         }
         column.addView(primary, row(20))
         cancelButton.apply {
@@ -85,7 +86,7 @@ internal class AndroidRetirementOverlay(
             backgroundTintList = null
             background = nativeRecoveryControl(Color.parseColor(if (dark) "#E7ECE8" else "#283334"),
                 Color.parseColor(if (dark) "#151B1D" else "#F8F7F3"), dp(14).toFloat(), dp(2))
-            setOnClickListener { if (!disabled) cancel?.invoke() }
+            setOnClickListener { if (!disabled && !authenticating) cancel?.invoke() }
         }
         column.addView(cancelButton, row(12))
         status.apply {
@@ -104,6 +105,15 @@ internal class AndroidRetirementOverlay(
         }
         parent.addView(this, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         requestApplyInsets(); requestFocus()
+    }
+
+    fun setAuthenticating(pending: Boolean) {
+        if (disabled || detached) return
+        authenticating = pending
+        acknowledgment.isEnabled = !pending
+        cancelButton.isEnabled = !pending
+        enablePrimary(!pending && acknowledgment.isChecked)
+        status.text = if (pending) "Unlock your phone to remove this wallet." else ""
     }
 
     fun disable() {

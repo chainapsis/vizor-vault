@@ -6,6 +6,8 @@ private final class RetirementQueue: IOSVaultRetirementScheduling {
   var workers: [() -> Void] = []
   var mains: [() -> Void] = []
   var inWorker = false
+  var timeouts: [() -> Void] = []
+  func timeout(_ action: @escaping () -> Void) -> () -> Void { timeouts.append(action); return {} }
   func worker(_ action: @escaping () -> Void) { workers.append(action) }
   func main(_ action: @escaping () -> Void) { mains.append(action) }
   func runWorker() { XCTAssertFalse(workers.isEmpty); let action = workers.removeFirst(); inWorker = true; action(); inWorker = false }
@@ -33,6 +35,10 @@ private final class RetirementRig {
   let gate = IOSVaultStorageGate(), queue = RetirementQueue()
   lazy var prepared = RetirementPrepared(queue)
   var active = true, presentationCurrent = true
+  var automaticAuthentication = true
+  var authentications = 0, authenticationCancellations = 0
+  var authenticationBusy = false
+  var authenticationReplies: [(IOSQrAutoCloseCredentialResult) -> Void] = []
   var prepareFailure = false, performFailure = false, presentationFailure = false, finalizationFailure = false
   var preparations = 0, mutations = 0, presentations = 0, disables = 0, finalizations = 0
   var confirm: (() -> Void)?, cancel: (() -> Void)?
@@ -61,7 +67,12 @@ private final class RetirementRig {
         if self.presentationFailure { throw IOSVaultFailure.inactive }
         self.confirm = confirm; self.cancel = cancel
       }, disable: { self.disables += 1; self.confirm = nil; self.cancel = nil },
-      dismiss: { self.dismissed = $0 })
+      dismiss: { self.dismissed = $0 }, authenticationBusy: { self.authenticationBusy = $0 },
+      authenticate: { reply in
+        self.authentications += 1; self.authenticationReplies.append(reply)
+        if self.automaticAuthentication { reply(.succeeded) }
+        return { self.authenticationCancellations += 1 }
+      })
   }
   func finishDismissal(_ result: Result<Void, IOSVaultFailure> = .success(())) {
     let callback = dismissed; dismissed = nil; callback?(result)
@@ -119,16 +130,89 @@ final class RetirementTests: XCTestCase {
       var replies = 0
       flow.start { self.success($0, .removed); self.unavailable(rig.gate, .busy); replies += 1 }
       rig.queue.step(); let confirm = rig.confirm; confirm?(); confirm?()
+      XCTAssertEqual(rig.queue.workers.count, 1)
+      rig.queue.runWorker()
       rig.active = false
       flow.cancel { self.success($0, .removed); self.unavailable(rig.gate, .busy); replies += 1 }
-      XCTAssertEqual(rig.queue.workers.count, 1)
-      rig.queue.runWorker(); XCTAssertEqual(rig.mutations, 1); XCTAssertTrue(rig.prepared.closed)
+       XCTAssertEqual(rig.mutations, 1); XCTAssertTrue(rig.prepared.closed)
       XCTAssertEqual(rig.finalizations, 1)
       unavailable(rig.gate, .busy); XCTAssertEqual(replies, 0)
       rig.queue.runMain(); unavailable(rig.gate, .busy); XCTAssertEqual(replies, 0)
       flow.cancel { self.success($0, .removed); replies += 1 }
       rig.finishDismissal(); XCTAssertEqual(replies, 3); XCTAssertTrue(flow.isClosed)
       let owner = try! rig.gate.reserveOwner(); owner.close()
+    }
+  }
+
+  func testFinalNativeActionPromptsOnceAndFailureRetriesWithoutDeleting() {
+    onMain {
+      for outcome in [IOSQrAutoCloseCredentialResult.cancelled, .denied, .unavailable] {
+        let rig = RetirementRig(); rig.automaticAuthentication = false
+        let flow = rig.flow(); flow.start { self.success($0, .removed) }; rig.queue.step()
+        XCTAssertEqual(rig.authentications, 0)
+        rig.confirm?(); rig.confirm?()
+        XCTAssertEqual(rig.authentications, 1); XCTAssertTrue(rig.authenticationBusy)
+        XCTAssertTrue(rig.queue.workers.isEmpty); XCTAssertEqual(rig.mutations, 0)
+        rig.authenticationReplies[0](outcome)
+        XCTAssertFalse(rig.authenticationBusy); XCTAssertEqual(rig.mutations, 0)
+        rig.confirm?(); XCTAssertEqual(rig.authentications, 2)
+        rig.authenticationReplies[0](.succeeded) // Stale successful result has no authority.
+        XCTAssertTrue(rig.queue.workers.isEmpty)
+        rig.authenticationReplies[1](.succeeded)
+        rig.queue.step(); rig.finishDismissal()
+        XCTAssertEqual(rig.mutations, 1); XCTAssertEqual(rig.authentications, 2)
+      }
+    }
+  }
+
+  func testExpectedInactiveDelaysCredentialSuccessUntilSamePresentationReturns() {
+    onMain {
+      let rig = RetirementRig(); rig.automaticAuthentication = false
+      let flow = rig.flow(); flow.start { self.success($0, .removed) }; rig.queue.step()
+      rig.confirm?(); rig.active = false; flow.inactive()
+      rig.authenticationReplies[0](.succeeded)
+      XCTAssertTrue(rig.queue.workers.isEmpty); XCTAssertEqual(rig.mutations, 0)
+      rig.active = true; flow.resume(); flow.resume()
+      XCTAssertEqual(rig.queue.workers.count, 1)
+      rig.queue.step(); rig.finishDismissal(); XCTAssertEqual(rig.mutations, 1)
+    }
+  }
+
+  func testRevocationBeforeQueuedWorkerCommitWinsOverSuccessfulAuthentication() {
+    onMain {
+      let rig = RetirementRig(), flow = rig.flow()
+      flow.start { self.success($0, .cancelled) }; rig.queue.step(); rig.confirm?()
+      rig.active = false; flow.cancel { self.success($0, .cancelled) }
+      rig.queue.step(); rig.finishDismissal()
+      XCTAssertEqual(rig.authentications, 1); XCTAssertEqual(rig.mutations, 0)
+    }
+  }
+
+  func testTimeoutCanRetryWithFreshSuccessAndDuplicateResultCannotRemoveTwice() {
+    onMain {
+      let rig = RetirementRig(); rig.automaticAuthentication = false
+      let flow = rig.flow(); flow.start { self.success($0, .removed) }; rig.queue.step(); rig.confirm?()
+      rig.queue.timeouts[0](); XCTAssertFalse(rig.authenticationBusy)
+      rig.confirm?(); rig.authenticationReplies[0](.succeeded)
+      XCTAssertTrue(rig.queue.workers.isEmpty)
+      rig.authenticationReplies[1](.succeeded); rig.authenticationReplies[1](.succeeded)
+      XCTAssertEqual(rig.queue.workers.count, 1)
+      rig.queue.step(); rig.finishDismissal()
+      XCTAssertEqual(rig.mutations, 1); XCTAssertEqual(rig.authentications, 2)
+    }
+  }
+
+  func testPromptTimeoutAndBackgroundCannotLeaveAReusableAuthorization() {
+    onMain {
+      for background in [false, true] {
+        let rig = RetirementRig(); rig.automaticAuthentication = false
+        let flow = rig.flow(); flow.start { self.success($0, .cancelled) }; rig.queue.step(); rig.confirm?()
+        if background { rig.active = false; flow.cancel { _ in } }
+        else { rig.queue.timeouts[0](); XCTAssertFalse(rig.authenticationBusy); flow.cancel { _ in } }
+        rig.authenticationReplies[0](.succeeded)
+        rig.queue.step(); rig.finishDismissal(); XCTAssertEqual(rig.mutations, 0)
+        XCTAssertGreaterThanOrEqual(rig.authenticationCancellations, 1)
+      }
     }
   }
 

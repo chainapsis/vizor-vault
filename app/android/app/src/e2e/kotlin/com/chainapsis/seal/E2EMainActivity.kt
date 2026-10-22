@@ -273,6 +273,10 @@ internal class E2EVaultAuthenticator(private val activity: E2EMainActivity) : Va
         events.add(value)
     }
     override fun authenticate(cipher: Cipher, reason: String, success: (Cipher?) -> Unit,
+        failure: (VaultFailureCode) -> Unit): AutoCloseable =
+        authenticateIntent(reason, { success(cipher) }, failure)
+
+    fun authenticateIntent(reason: String, success: () -> Unit,
         failure: (VaultFailureCode) -> Unit): AutoCloseable {
         var completed = false
         val current = synchronized(this) { ++sequence }
@@ -286,10 +290,10 @@ internal class E2EVaultAuthenticator(private val activity: E2EMainActivity) : Va
                     activity.signingFaultScenario == SigningFaultScenario.BACKGROUND_HELD_SIGN_COMPLETION) {
                     synchronized(this@E2EVaultAuthenticator) {
                         check(savedSigningSuccess == null)
-                        savedSigningSuccess = { success(cipher) }
+                        savedSigningSuccess = { success() }
                     }
                 }
-                success(cipher)
+                success()
             } else failure(VaultFailureCode.DENIED)
         }
         val prompt = AlertDialog.Builder(activity)
@@ -958,6 +962,11 @@ class E2EMainActivity : MainActivity() {
         Files.createDirectories(it)
         syncVaultDirectory(noBackupFilesDir.toPath())
     } }
+    override fun retirementCredentialPrompt(completion: (QrAutoCloseCredentialResult) -> Unit): AutoCloseable =
+        testAuth.authenticateIntent("Remove this wallet.",
+            { completion(QrAutoCloseCredentialResult.SUCCEEDED) },
+            { completion(QrAutoCloseCredentialResult.CANCELLED) })
+
     internal val testAuth by lazy { E2EVaultAuthenticator(this) }
     internal val testKeys by lazy {
         E2EVaultKeys(testRoot.resolve("key-marker")) {

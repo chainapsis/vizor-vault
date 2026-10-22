@@ -15,6 +15,7 @@ final class IOSRetirementViewController: UIViewController {
   private weak var attachedWindow: UIWindow?
   private weak var attachedScene: UIWindowScene?
   private var disabled = false
+  private var authenticating = false
   private var finishing = false
   private var disappearanceStarted = false
   private var disappeared = false
@@ -90,11 +91,14 @@ final class IOSRetirementViewController: UIViewController {
     for name in [UIApplication.willResignActiveNotification, UIApplication.didEnterBackgroundNotification,
                  UIApplication.userDidTakeScreenshotNotification] {
       observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-        self?.cancel?()
+        guard let self else { return }
+        if name == UIApplication.willResignActiveNotification && self.authenticating { return }
+        self.cancel?()
       })
     }
     if #available(iOS 17.0, *) {
       registerForTraitChanges([UITraitSceneCaptureState.self]) { (owner: IOSRetirementViewController, _: UITraitCollection) in
+        if owner.authenticating && owner.traitCollection.sceneCaptureState != .active { return }
         if !owner.presentationIsCurrent { owner.cancel?() }
       }
     }
@@ -107,7 +111,11 @@ final class IOSRetirementViewController: UIViewController {
     attachedWindow = view.window; attachedScene = view.window?.windowScene
     if #unavailable(iOS 17.0), let screen = attachedScene?.screen {
       observers.append(NotificationCenter.default.addObserver(forName: UIScreen.capturedDidChangeNotification,
-        object: screen, queue: .main) { [weak self] _ in if self?.presentationIsCurrent != true { self?.cancel?() } })
+        object: screen, queue: .main) { [weak self] _ in
+          guard let self else { return }
+          if self.authenticating && !screen.isCaptured { return }
+          if !self.presentationIsCurrent { self.cancel?() }
+        })
     }
     if !presentationIsCurrent { cancel?() }
   }
@@ -146,6 +154,17 @@ final class IOSRetirementViewController: UIViewController {
           scene.activationState == .foregroundActive else { return false }
     if #available(iOS 17.0, *) { return traitCollection.sceneCaptureState == .inactive }
     return !scene.screen.isCaptured
+  }
+
+  func setAuthenticating(_ pending: Bool) {
+    precondition(Thread.isMainThread)
+    guard !disabled, !finishing else { return }
+    authenticating = pending
+    acknowledgment.isEnabled = !pending
+    primary.isEnabled = !pending && acknowledgment.isSelected
+    primary.alpha = primary.isEnabled ? 1 : 0.5
+    keep.isEnabled = !pending
+    status.text = pending ? "Unlock your phone to remove this wallet." : ""
   }
 
   func disable() {

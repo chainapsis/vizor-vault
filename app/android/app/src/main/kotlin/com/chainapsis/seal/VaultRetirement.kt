@@ -16,8 +16,29 @@ internal class AndroidVaultRetirementFlow(
     private var present: ((() -> Unit, () -> Unit) -> Unit)?,
     private var disable: (() -> Unit)?,
     private var dismiss: (((Result<Unit>) -> Unit) -> Unit)?,
+    private var authenticationBusy: ((Boolean) -> Unit)?,
+    private var authenticate: (((QrAutoCloseCredentialResult) -> Unit) -> AutoCloseable)?,
 ) {
-    private enum class Phase { NEW, PREFLIGHT, CONFIRMING, COMMITTED, CLOSING, CLOSED }
+    private enum class Phase { NEW, PREFLIGHT, CONFIRMING, AUTHENTICATING, DISPATCHING, CLOSING, CLOSED }
+    private class Permit {
+        private enum class State { PENDING, AUTHORIZED, COMMITTED, REVOKED }
+        private var state = State.PENDING
+        @Synchronized fun authorize(): Boolean {
+            if (state != State.PENDING) return false
+            state = State.AUTHORIZED; return true
+        }
+        @Synchronized fun consume(): Boolean {
+            if (state != State.AUTHORIZED) return false
+            state = State.COMMITTED; return true
+        }
+        @Synchronized fun revoke() {
+            if (state != State.COMMITTED) state = State.REVOKED
+        }
+    }
+    private var permit: Permit? = null
+    private var prompt: AutoCloseable? = null
+    private var authenticationTimeout: AutoCloseable? = null
+    private var authenticationResult: QrAutoCloseCredentialResult? = null
     private var phase = Phase.NEW
     private var reservation: AndroidVaultStorageGate.Removal? = null
     private var prepared: AndroidVaultRemoval.Prepared? = null
@@ -57,25 +78,64 @@ internal class AndroidVaultRetirementFlow(
         scheduler.requireMain()
         if (phase != Phase.CONFIRMING) return
         if (foreground?.invoke() != true || isPresentationCurrent?.invoke() != true) { cancel {}; return }
-        // This transition precedes callbacks, enqueue and lifecycle reentrancy.
-        phase = Phase.COMMITTED
-        if (runCatching { disable?.invoke() }.isFailure) { closePrepared(storageFailure()); return }
+        val authenticate = authenticate ?: run { finish(storageFailure()); return }
+        if (prepared == null || reservation == null) { finish(storageFailure()); return }
+        val attempt = Permit()
+        permit = attempt; phase = Phase.AUTHENTICATING; authenticationResult = null
+        if (runCatching { authenticationBusy?.invoke(true) }.isFailure) { closePrepared(storageFailure()); return }
+        if (phase != Phase.AUTHENTICATING || permit !== attempt) return
+        authenticationTimeout = scheduler.timeout(120_000) {
+            credentialResult(attempt, QrAutoCloseCredentialResult.UNAVAILABLE)
+        }
+        try {
+            val cancellation = authenticate { result -> scheduler.main { credentialResult(attempt, result) } }
+            if (phase == Phase.AUTHENTICATING && permit === attempt && authenticationResult == null) prompt = cancellation
+            else cancellation.close()
+        } catch (_: Exception) { credentialResult(attempt, QrAutoCloseCredentialResult.UNAVAILABLE) }
+    }
+
+    private fun credentialResult(attempt: Permit, result: QrAutoCloseCredentialResult) {
+        scheduler.requireMain()
+        if (phase != Phase.AUTHENTICATING || permit !== attempt || authenticationResult != null) return
+        authenticationResult = result
+        val cancellation = prompt; prompt = null
+        val timeout = authenticationTimeout; authenticationTimeout = null
+        if (runCatching { timeout?.close(); cancellation?.close() }.isFailure) {
+            attempt.revoke(); closePrepared(storageFailure()); return
+        }
+        resume()
+    }
+
+    fun resume() {
+        scheduler.requireMain()
+        if (phase != Phase.AUTHENTICATING || foreground?.invoke() != true) return
+        val result = authenticationResult ?: return
+        if (isPresentationCurrent?.invoke() != true) { cancel {}; return }
+        val attempt = permit ?: run { finish(storageFailure()); return }
+        if (result != QrAutoCloseCredentialResult.SUCCEEDED) {
+            attempt.revoke(); permit = null; authenticationResult = null; phase = Phase.CONFIRMING
+            authenticationBusy?.invoke(false); return
+        }
+        if (!attempt.authorize()) { cancel {}; return }
         val owned = prepared ?: run { finish(storageFailure()); return }
+        val removalReservation = reservation ?: run { finish(storageFailure()); return }
+        phase = Phase.DISPATCHING
+        if (runCatching { disable?.invoke() }.isFailure) { closePrepared(storageFailure()); return }
         try { scheduler.worker {
-            val result = runCatching {
-                try { removal.perform(reservation!!, owned) }
-                finally { owned.close() }
-                VaultRetirementOutcome.REMOVED
+            val outcome = runCatching {
+                try {
+                    removalReservation.requireUncommitted()
+                    if (attempt.consume()) {
+                        removal.perform(removalReservation, owned)
+                        VaultRetirementOutcome.REMOVED
+                    } else VaultRetirementOutcome.CANCELLED
+                } finally { owned.close() }
             }
             scheduler.main {
-                if (result.isSuccess) prepared = null
-                finish(if (result.isSuccess) result else storageFailure())
+                if (outcome.isSuccess) prepared = null
+                finish(if (outcome.isSuccess) outcome else storageFailure())
             }
-        } } catch (_: Exception) {
-            // No main-thread close: an unverified dispatch retains the held
-            // object behind a process fault until restart.
-            finish(storageFailure())
-        }
+        } } catch (_: Exception) { finish(storageFailure()) }
     }
 
     fun cancel(completion: (Result<VaultRetirementOutcome>) -> Unit) {
@@ -88,7 +148,16 @@ internal class AndroidVaultRetirementFlow(
         when (phase) {
             Phase.PREFLIGHT -> cancellation = true
             Phase.CONFIRMING -> closePrepared(Result.success(VaultRetirementOutcome.CANCELLED))
-            Phase.COMMITTED, Phase.CLOSING -> Unit
+            Phase.AUTHENTICATING -> {
+                permit?.revoke()
+                val cancellation = prompt; prompt = null
+                val timeout = authenticationTimeout; authenticationTimeout = null
+                phase = Phase.CLOSING
+                if (runCatching { timeout?.close(); cancellation?.close() }.isFailure) closePrepared(storageFailure())
+                else closePrepared(Result.success(VaultRetirementOutcome.CANCELLED))
+            }
+            Phase.DISPATCHING -> permit?.revoke()
+            Phase.CLOSING -> Unit
             Phase.NEW -> finish(storageFailure())
             Phase.CLOSED -> error("A closed attempt requires its immutable receipt")
         }
@@ -131,6 +200,7 @@ internal class AndroidVaultRetirementFlow(
             // The process cache retains only this receipt and any unverified
             // native file resource, never an old Activity or Flutter engine.
             foreground = null; isPresentationCurrent = null; resetIdle = null; present = null; disable = null; dismiss = null
+            authenticate = null; authenticationBusy = null; permit = null
             try {
                 runCatching { launch?.invoke(result) }
                 callbacks.forEach { runCatching { it(result) } }

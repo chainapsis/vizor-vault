@@ -55,10 +55,19 @@ internal class AndroidQrAutoCloseCredentialAuthenticator(
         intent: QrAutoCloseDisableIntent,
         completion: (QrAutoCloseDisableIntent, QrAutoCloseCredentialResult) -> Unit,
     ): AutoCloseable {
+        return AndroidDeviceCredentialPrompt.authenticate(activity, QR_AUTO_CLOSE_PROMPT_TITLE,
+            "Confirm your device credential to keep QR screens open") { completion(intent, it) }
+    }
+}
+
+/** Fresh OS prompt only; each caller owns its typed intent and commit fence. */
+internal object AndroidDeviceCredentialPrompt {
+    fun authenticate(activity: Activity, title: String, subtitle: String,
+        completion: (QrAutoCloseCredentialResult) -> Unit): AutoCloseable {
         val cancellation = CancellationSignal()
         val prompt = BiometricPrompt.Builder(activity)
-            .setTitle(QR_AUTO_CLOSE_PROMPT_TITLE)
-            .setSubtitle("Confirm your device credential to keep QR screens open")
+            .setTitle(title)
+            .setSubtitle(subtitle)
             .setAllowedAuthenticators(QR_AUTO_CLOSE_ALLOWED_AUTHENTICATORS)
             .build()
         prompt.authenticate(
@@ -66,7 +75,7 @@ internal class AndroidQrAutoCloseCredentialAuthenticator(
             activity.mainExecutor,
             object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                    completion(intent, QrAutoCloseCredentialResult.SUCCEEDED)
+                    completion(QrAutoCloseCredentialResult.SUCCEEDED)
                 }
 
                 override fun onAuthenticationError(code: Int, message: CharSequence) {
@@ -81,7 +90,7 @@ internal class AndroidQrAutoCloseCredentialAuthenticator(
                             QrAutoCloseCredentialResult.UNAVAILABLE
                         else -> QrAutoCloseCredentialResult.DENIED
                     }
-                    completion(intent, result)
+                    completion(result)
                 }
 
                 // A failed attempt is not a terminal authentication result.

@@ -67,32 +67,10 @@ final class IOSQrAutoCloseCredentialAuthenticator: IOSQrAutoCloseCredentialAuthe
     intent: IOSQrAutoCloseDisableIntent,
     completion: @escaping (IOSQrAutoCloseDisableIntent, IOSQrAutoCloseCredentialResult) -> Void
   ) -> IOSQrAutoCloseCancellable {
-    let context = LAContext()
-    var creationError: Unmanaged<CFError>?
-    guard let accessControl = SecAccessControlCreateWithFlags(
-      nil,
-      IOSQrAutoCloseCredentialPolicy.accessibility,
-      IOSQrAutoCloseCredentialPolicy.flags,
-      &creationError
-    ) else {
-      if let creationError { _ = creationError.takeRetainedValue() }
-      completion(intent, .unavailable)
-      return IOSQrAutoCloseCancellation { context.invalidate() }
-    }
-    context.evaluateAccessControl(
-      accessControl,
-      operation: IOSQrAutoCloseCredentialPolicy.operation,
-      localizedReason: iosQrAutoClosePromptReason
-    ) { succeeded, error in
-      let result: IOSQrAutoCloseCredentialResult
-      if succeeded {
-        result = .succeeded
-      } else {
-        result = Self.classify(error)
-      }
+    let cancel = IOSDeviceCredentialPrompt.authenticate(reason: iosQrAutoClosePromptReason) { result in
       completion(intent, result)
     }
-    return IOSQrAutoCloseCancellation { context.invalidate() }
+    return IOSQrAutoCloseCancellation(cancel)
   }
 
   static func classify(_ error: Error?) -> IOSQrAutoCloseCredentialResult {
@@ -105,6 +83,26 @@ final class IOSQrAutoCloseCredentialAuthenticator: IOSQrAutoCloseCredentialAuthe
     default:
       return .denied
     }
+  }
+}
+
+/// Fresh passcode-only prompt. Clients retain their own intent and commit boundary.
+enum IOSDeviceCredentialPrompt {
+  static func authenticate(reason: String,
+    completion: @escaping (IOSQrAutoCloseCredentialResult) -> Void) -> () -> Void {
+    let context = LAContext()
+    var creationError: Unmanaged<CFError>?
+    guard let accessControl = SecAccessControlCreateWithFlags(nil,
+      IOSQrAutoCloseCredentialPolicy.accessibility, IOSQrAutoCloseCredentialPolicy.flags, &creationError) else {
+      if let creationError { _ = creationError.takeRetainedValue() }
+      completion(.unavailable)
+      return { context.invalidate() }
+    }
+    context.evaluateAccessControl(accessControl, operation: IOSQrAutoCloseCredentialPolicy.operation,
+      localizedReason: reason) { succeeded, error in
+      completion(succeeded ? .succeeded : IOSQrAutoCloseCredentialAuthenticator.classify(error))
+    }
+    return { context.invalidate() }
   }
 }
 

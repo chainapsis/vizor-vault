@@ -917,7 +917,8 @@ final class VaultTests: XCTestCase {
         present: { confirm, _ in
           try FileManager.default.moveItem(at: marker.directory.appendingPathComponent("vault.expected"), to: root.appendingPathComponent("retained"))
           try marker.commitNew(); confirm()
-        }, disable: {}, dismiss: { $0(.success(())) })
+        }, disable: {}, dismiss: { $0(.success(())) },
+        authenticate: { reply in reply(.succeeded); return {} })
       flow.start { XCTAssertEqual($0.failure, .storage); finished.fulfill() }
     }
     wait(for: [finished], timeout: 8)
@@ -940,7 +941,8 @@ final class VaultTests: XCTestCase {
       registry.launch(id: "uncertain", create: {
         IOSVaultRetirementFlow(id: "uncertain", gate: gate, foreground: { true }, presentationCurrent: { true },
           prepare: { removal in let prepared = try coordinator.prepareRetirement(removal); held = prepared; return prepared },
-          perform: coordinator.performRetirement, finalize: coordinator.confirmRetirement, present: { confirm, _ in confirm() }, disable: {}, dismiss: { $0(.success(())) })
+          perform: coordinator.performRetirement, finalize: coordinator.confirmRetirement, present: { confirm, _ in confirm() }, disable: {}, dismiss: { $0(.success(())) },
+          authenticate: { reply in reply(.succeeded); return {} })
       }) { XCTAssertEqual($0.failure, .storage); XCTAssertNotNil(held); finished.fulfill() }
     }
     wait(for: [finished], timeout: 8)
@@ -965,7 +967,8 @@ final class VaultTests: XCTestCase {
       coordinator.didBecomeActive()
       flow = IOSVaultRetirementFlow(id: "committed", gate: gate, foreground: { active }, presentationCurrent: { true },
         prepare: coordinator.prepareRetirement, perform: coordinator.performRetirement, finalize: coordinator.confirmRetirement,
-        present: { confirm, _ in confirm() }, disable: {}, dismiss: { dismiss = $0; ready.fulfill() })
+        present: { confirm, _ in confirm() }, disable: {}, dismiss: { dismiss = $0; ready.fulfill() },
+        authenticate: { reply in reply(.succeeded); return {} })
       flow.start { result in
         XCTAssertEqual(try? result.get(), .removed); self.expectRemovalBlocked(gate, by: .busy); finished.fulfill()
       }

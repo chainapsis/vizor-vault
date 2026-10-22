@@ -525,7 +525,8 @@ final class AppFlowUITests: XCTestCase {
        name.contains("testAccountNameAndQrPresentationLifetime") ||
        name.contains("testQrAutoCloseSettingsKeepsOnAfterUncompletedCredential") ||
        name.contains("testColdLaunchViewingLifetime") ||
-       name.contains("testSlideApprovalTouchTolerance") {
+       name.contains("testSlideApprovalTouchTolerance") ||
+       name.contains("testRemovalCredentialCancellationRetryAndBackground") {
       app.launchArguments += ["--seal-presentation-preferences-e2e", "--seal-presentation-fresh"]
     }
     if isNativeProducerTest {
@@ -3165,6 +3166,36 @@ final class AppFlowUITests: XCTestCase {
     try runNativeRecoveryAccountAddressPhraseAndRetirement(includeExpandedSigning: false)
   }
 
+  func testRemovalCredentialCancellationRetryAndBackground() throws {
+    XCTAssertNil(twoAppNamespace)
+    restorePublicFixtureForPassphraseTest()
+    waitForLockedHome()
+    openSettings(); openRemoval()
+    tap("I have a recovery copy or have verified that my funds moved")
+    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    tap("Remove wallet")
+    wait("Synthetic key access")
+    XCUIDevice.shared.press(.home)
+    XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) || app.state == .runningBackgroundSuspended)
+    app.activate()
+    wait("Removal cancelled. Your wallet has not been removed by this attempt.")
+    tap("Keep wallet")
+    openRemoval()
+    tap("I have a recovery copy or have verified that my funds moved")
+    tap("Remove wallet"); authenticate("Deny")
+    wait("Remove wallet from this phone")
+    XCTAssertTrue(app.buttons["Remove wallet"].isEnabled)
+    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    tap("Remove wallet"); authenticate("Allow")
+    wait("Wallet removed from this phone. Any other copies are unchanged.")
+    wait("Create wallet")
+    let result = XCTAttachment(data: try JSONSerialization.data(withJSONObject: [
+      "syntheticOnly": true, "cases": ["noEntryPrompt", "pendingBackground", "deniedRetry", "approvedRemoval"],
+      "physicalCredential": "open", "protectedSeedRead": false], options: [.sortedKeys]),
+      uniformTypeIdentifier: "public.json")
+    result.name = "retirement-auth-journey.json"; result.lifetime = .keepAlways; add(result)
+  }
+
   func testPassphraseWalletNativeFlowAccountViewingOnly() throws {
     XCTAssertNil(twoAppNamespace)
     XCTAssertFalse(multipleRecipient || independentBatch)
@@ -3800,6 +3831,7 @@ final class AppFlowUITests: XCTestCase {
   }
   private func removeFixture() {
     openRemoval(); tap("I have a recovery copy or have verified that my funds moved"); tap("Remove wallet")
+    authenticate("Allow")
     wait("Wallet removed from this phone. Any other copies are unchanged.")
     wait("Create wallet")
     XCTAssertFalse(element("Remove wallet").exists)

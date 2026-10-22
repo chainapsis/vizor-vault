@@ -25,6 +25,7 @@ import org.json.JSONArray
 class RecoveryInstrumentation : Instrumentation() {
     private var requestedFixtureNetwork: String? = null
     private var realKeystoreProbe = false
+    private var retirementAuthPath = false
     private var stage = "startup"
     private var currentActivity: E2EMainActivity? = null
     private var appFlow = false
@@ -80,6 +81,7 @@ class RecoveryInstrumentation : Instrumentation() {
         requestedFixtureNetwork = arguments?.getString("fixtureNetwork")
         check(requestedFixtureNetwork == null || requestedFixtureNetwork in setOf("mainnet", "testnet"))
         realKeystoreProbe = lane == "real-keystore-probe"
+        retirementAuthPath = lane == "retirement-auth"
         restoreEntryPath = lane == "restore-entry"
         appFlow = lane == "app" || restoreEntryPath
         cameraPath = lane == "camera"
@@ -257,6 +259,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 finish(Activity.RESULT_OK, report)
                 return
             }
+            if (retirementAuthPath) { runRetirementAuth(report); return }
             selectFixtureNetworkThroughSettings(report)
             if (diceDraftPath) {
                 runPublicDiceDraft(report)
@@ -1728,6 +1731,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     val remove = descendants(overlay).filterIsInstance<Button>().single { it.text == "Remove wallet" }
                     check(remove.isEnabled && remove.performClick())
                 }
+                allow(activity)
                 await { completed != null && !AndroidVaultStorageGate.process.removalPending }
                 check(completed!!.getOrThrow() == VaultRetirementOutcome.REMOVED)
             }
@@ -5279,6 +5283,61 @@ class RecoveryInstrumentation : Instrumentation() {
         report.putBoolean("undeliveredScanStartCleanup", true)
     }
 
+    private fun runRetirementAuth(report: Bundle) {
+        check(targetContext.packageName == "com.chainapsis.seal.e2e")
+        val root = targetContext.noBackupFilesDir.toPath().resolve("e2e-recovery")
+        val paths = listOf(root.resolve("vault/vault.bin"), root.resolve("vault/vault.expected"), root.resolve("key-marker"))
+        paths.forEach { Files.deleteIfExists(it) } // Existing public synthetic fixture only.
+        val activity = startActivitySync(fixtureIntent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as E2EMainActivity
+        currentActivity = activity
+        waitForIdleSync()
+        mainNow { activity.beginRestore() }
+        await { descendants(activity.window.decorView).any { it is AndroidRecoveryOverlay } }
+        enterAndRestore(activity); allow(activity)
+        await { activity.recoveryResult != null && !activity.nativeVault.isBusy }
+        mainNow { activity.recoveryResult!!.getOrThrow() }
+        val original = paths.map { Files.readAllBytes(it) }
+        val reads = E2EVaultKeys.protectedReads.get()
+        var completed: Result<VaultRetirementOutcome>? = null
+        fun overlay() = descendants(activity.window.decorView).filterIsInstance<AndroidRetirementOverlay>().singleOrNull()
+        fun launch(id: String) {
+            completed = null
+            mainNow { activity.presentRetirement(id) { completed = it } }
+            await { overlay() != null }
+            check(activity.testAuth.dialog?.isShowing != true)
+            mainNow { descendants(checkNotNull(overlay())).filterIsInstance<android.widget.CheckBox>().single().performClick() }
+            click(activity, "Remove wallet")
+            await { activity.testAuth.dialog?.isShowing == true }
+        }
+        stage = "retirement credential screen-off without QR-setting request"
+        launch("81".repeat(32))
+        mainNow {
+            val field = MainActivity::class.java.getDeclaredField("qrPreferenceRequestId").apply { isAccessible = true }
+            check(field.get(activity) == null)
+            // Invoke the actual receiver/lifecycle target, not a separate policy fake.
+            MainActivity::class.java.getDeclaredMethod("cancelCredentialForScreenOff").apply { isAccessible = true }.invoke(activity)
+        }
+        await { completed != null && overlay() == null && activity.testAuth.dialog == null }
+        check(completed!!.getOrThrow() == VaultRetirementOutcome.CANCELLED)
+        paths.forEachIndexed { index, path -> check(Files.readAllBytes(path).contentEquals(original[index])) }
+        stage = "retirement denied credential retries on same native confirmation"
+        launch("82".repeat(32)); val sameOverlay = mainNowResult { overlay() }
+        deny(activity)
+        await { activity.testAuth.dialog == null && descendants(checkNotNull(overlay())).filterIsInstance<Button>().any { it.text == "Remove wallet" && it.isEnabled } }
+        check(mainNowResult { overlay() === sameOverlay }); check(completed == null)
+        paths.forEachIndexed { index, path -> check(Files.readAllBytes(path).contentEquals(original[index])) }
+        click(activity, "Remove wallet"); allow(activity)
+        await { completed != null && overlay() == null && !AndroidVaultStorageGate.process.removalPending }
+        check(completed!!.getOrThrow() == VaultRetirementOutcome.REMOVED)
+        check(paths.none { Files.exists(it) }); check(E2EVaultKeys.protectedReads.get() == reads)
+        original.forEach { it.fill(0) }
+        report.putString("retirementAuthEvidence", JSONObject().put("syntheticOnly", true)
+            .put("noEntryPrompt", true).put("screenOffWithoutQrSettingRevokes", true)
+            .put("sameConfirmationRetry", true).put("approvedRemoval", true)
+            .put("protectedSeedReads", 0).put("physicalCredential", "open").toString())
+        finish(Activity.RESULT_OK, report)
+    }
+
     private fun verifyNativeRetirement(initialActivity: E2EMainActivity, report: Bundle): E2EMainActivity {
         var activity = initialActivity
         val root = activity.testRoot
@@ -5349,7 +5408,7 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         val monitor = addMonitor(E2EMainActivity::class.java.name, null, false)
         try {
-            launch("73".repeat(32)); consent(); click(activity, "Remove wallet")
+            launch("73".repeat(32)); consent(); click(activity, "Remove wallet"); allow(activity)
             check(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
             mainNow {
                 check(activity.testAuth.dialog == null)
@@ -5388,7 +5447,7 @@ class RecoveryInstrumentation : Instrumentation() {
             AndroidVaultRetirementRegistry.process.cancel("73".repeat(32)) { check(it.getOrThrow() == VaultRetirementStatus.ABSENT) }
             check(overlay() != null && AndroidVaultStorageGate.process.removalPending)
         }
-        consent(); click(activity, "Remove wallet")
+        consent(); click(activity, "Remove wallet"); allow(activity)
         await { completed != null && overlay() == null && !AndroidVaultStorageGate.process.removalPending }
         check(completed!!.getOrThrow() == VaultRetirementOutcome.REMOVED)
         check(paths.none { Files.exists(it, java.nio.file.LinkOption.NOFOLLOW_LINKS) })
@@ -5441,7 +5500,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 check(checkbox.isEnabled && !checkbox.isChecked)
                 checkbox.performClick(); check(checkbox.isChecked)
             }
-            click(activity, "Remove wallet")
+            click(activity, "Remove wallet"); allow(activity)
             awaitFlutter("Wallet removed from this phone. Any other copies are unchanged.")
             awaitFlutter("Create wallet")
             mainNow {

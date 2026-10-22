@@ -17,6 +17,31 @@ viewing-only disclosure after consent/slide with no fresh OS prompt. Turning the
 setting OFF is a distinct device-credential-only authorization with no custody
 read or reusable signing authorization; actual platform prompting remains OPEN.
 
+## Explicit wallet removal authorization
+
+Opening removal instructions or its native final confirmation does not authenticate.
+The native **Remove wallet** action starts one fresh passcode-only OS prompt: iOS
+uses a new `LAContext` and `.devicePasscode` access control; Android permits only
+`DEVICE_CREDENTIAL`. This authorization does not read a seed, decrypt a key or
+reuse another action's success. The prompt has the existing 120-second action cap.
+
+The exact native removal flow retains its original prepared storage identity and
+reservation. Every explicit retry creates a new one-use permit. Authentication
+cancellation, denial, unavailability or timeout deletes nothing and restores the
+same confirmation only after prompt cleanup and active presentation. Expected
+credential inactivity remains covered. Actual background, screen lock, departure
+or replacement revokes the pending permit. A result arriving before foreground
+restoration cannot commit. The serial worker atomically consumes the unrevoked
+permit immediately before existing verified deletion; cancellation that precedes
+that boundary wins, and deletion already committed must drain to its truthful
+terminal receipt. Prompt, dispatch and UI callbacks never run under that fence.
+
+Key/file/expectation removal order, verified absence, held-resource closure and
+native dismissal barriers remain mandatory. Uncertain worker dispatch or cleanup
+blocks storage rather than claiming cancellation or successful removal. Dart
+cannot supply removal authentication. Synthetic native tests do not establish
+physical removal or actual device-passcode success; those gates remain open.
+
 ## Assets and trust assumptions
 
 The protected assets are the spending seed and keys, the recipient, amount, and fee the user approves, and ownership of receiving addresses. The online Vizor app, the computer, QR input, and transport summaries may be malicious or modified. The threat model also includes resource exhaustion through malicious QR input.

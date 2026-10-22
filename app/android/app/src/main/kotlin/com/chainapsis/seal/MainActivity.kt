@@ -132,16 +132,18 @@ open class MainActivity : FlutterActivity() {
     private var screenOffReceiverRegistered = false
     private val screenOffReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == Intent.ACTION_SCREEN_OFF) cancelQrPreferenceForScreenOff()
+            if (intent?.action == Intent.ACTION_SCREEN_OFF) cancelCredentialForScreenOff()
         }
     }
     private fun screenIsInteractive(): Boolean =
         (getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isInteractive == true
-    private fun cancelQrPreferenceForScreenOff() {
-        if (qrPreferenceRequestId == null) return
-        qrPreferenceEpoch += 1
-        qrAutoClose.cancelAll()
+    private fun cancelCredentialForScreenOff() {
+        // Every native credential intent is revoked, even without a QR-setting request.
         credentialHandoff.screenLocked()
+        if (qrPreferenceRequestId != null) {
+            qrPreferenceEpoch += 1
+            qrAutoClose.cancelAll()
+        }
     }
     private val qrAutoClose by lazy {
         QrAutoClosePreferenceTransactionCoordinator(
@@ -220,6 +222,7 @@ open class MainActivity : FlutterActivity() {
                 qrPreferenceTicket = null
                 nativeVault.cancel()
                 passphraseOverlay?.close()
+                retirementFlow?.cancel {}
                 sharedSpends.interrupt()
             },
         )
@@ -652,11 +655,45 @@ open class MainActivity : FlutterActivity() {
                         if (detached.isSuccess && back.isSuccess) { retirementOverlay = null; retirementFlow = null }
                         closed(if (detached.isSuccess && back.isSuccess) Result.success(Unit) else Result.failure(VaultFailure(VaultFailureCode.STORAGE)))
                     }
-                })
+                },
+                { pending -> if (retirementFlow === flow) retirementOverlay?.setAuthenticating(pending) },
+                ::authenticateRetirement)
             retirementFlow = flow
             flow
         }, completion) } catch (_: Throwable) { completion(Result.failure(VaultFailure(VaultFailureCode.STORAGE))) }
     }
+
+    private fun authenticateRetirement(completion: (QrAutoCloseCredentialResult) -> Unit): AutoCloseable {
+        var ticket: CredentialHandoffTicket? = null
+        var prompt: AutoCloseable? = null
+        var closed = false
+        try {
+            credentialHandoff.beginNative("retirement", 120_000) { result ->
+                val exact = result.getOrNull()
+                if (exact == null) completion(QrAutoCloseCredentialResult.UNAVAILABLE)
+                else {
+                    ticket = exact
+                    prompt = retirementCredentialPrompt { outcome ->
+                        credentialHandoff.complete(exact) { if (!closed) completion(outcome) }
+                    }
+                }
+            }
+        } catch (failure: Exception) {
+            prompt?.close(); ticket?.let(credentialHandoff::revoke)
+            throw failure
+        }
+        return AutoCloseable {
+            if (!closed) {
+                closed = true
+                prompt?.close(); prompt = null
+                ticket?.let(credentialHandoff::revoke); ticket = null
+            }
+        }
+    }
+
+    internal open fun retirementCredentialPrompt(completion: (QrAutoCloseCredentialResult) -> Unit): AutoCloseable =
+        AndroidDeviceCredentialPrompt.authenticate(this, "Remove wallet",
+            "Confirm your device credential to remove this wallet", completion)
 
     internal fun presentRecovery(
         mode: AndroidRecoverySession.Mode, profile: AndroidVaultProfile, completion: (Result<Unit>) -> Unit,
@@ -1586,20 +1623,21 @@ open class MainActivity : FlutterActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (!screenIsInteractive()) cancelQrPreferenceForScreenOff()
+        if (!screenIsInteractive()) cancelCredentialForScreenOff()
         isForeground = true
         nativeVault.resume()
         credentialHandoff.resumed()
+        retirementFlow?.resume()
         // Inactivity discards every review, camera and key-access intent.
         if (!custodyBusy) resetNativeSession()
     }
 
     override fun onPause() {
         isForeground = false
-        if (!screenIsInteractive()) cancelQrPreferenceForScreenOff()
+        if (!screenIsInteractive()) cancelCredentialForScreenOff()
         val credentialTransition = credentialHandoff.paused()
         qrPresentation.revokeAll()
-        retirementFlow?.cancel {}
+        if (!credentialTransition || !credentialHandoff.preservesRetirementOverlay) retirementFlow?.cancel {}
         val ownedReview = reviewScans.hasOwner || reviewScans.hasCleanupFault || sharedSpends.hasOwner || sharedSpends.hasCleanupFault || reviewPrivacyId != null || addressScans.hasOwner || addressScans.hasCleanupFault || addressPrivacyId != null || phraseOverlay != null || passphraseOverlay != null || phraseStarting || phraseFault
         reviewScans.interrupt()
         if (!credentialTransition || !credentialHandoff.preservesSharedSpend) sharedSpends.interrupt()
@@ -1619,10 +1657,10 @@ open class MainActivity : FlutterActivity() {
 
     override fun onStop() {
         isForeground = false
-        if (!screenIsInteractive()) cancelQrPreferenceForScreenOff()
+        if (!screenIsInteractive()) cancelCredentialForScreenOff()
         val credentialTransition = credentialHandoff.stopped()
         qrPresentation.revokeAll()
-        retirementFlow?.cancel {}
+        if (!credentialTransition || !credentialHandoff.preservesRetirementOverlay) retirementFlow?.cancel {}
         val ownedReview = reviewScans.hasOwner || reviewScans.hasCleanupFault || sharedSpends.hasOwner || sharedSpends.hasCleanupFault || reviewPrivacyId != null || addressScans.hasOwner || addressScans.hasCleanupFault || addressPrivacyId != null || phraseOverlay != null || passphraseOverlay != null || phraseStarting || phraseFault
         reviewScans.interrupt()
         if (!credentialTransition || !credentialHandoff.preservesSharedSpend) sharedSpends.interrupt()
@@ -1642,6 +1680,7 @@ open class MainActivity : FlutterActivity() {
         qrPreferenceEpoch += 1
         qrAutoClose.cancelAll()
         credentialHandoff.userLeft()
+        retirementFlow?.cancel {}
         super.onUserLeaveHint()
     }
 

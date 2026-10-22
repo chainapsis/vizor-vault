@@ -934,7 +934,7 @@ final class NativeBridge {
     #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
     if qrRevoked { IOSAppE2E.recordPresentationSnapshot(action: "inactive") }
     #endif
-    retirements.interrupt()
+    retirements.inactive()
     NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
     let externalOwner = phraseAdmission.unavailable || passphraseAdmission.unavailable || reviewScans.hasOwner || reviewScans.hasCleanupFault || sharedSpends.hasOwner || sharedSpends.hasCleanupFault || signingRounds.hasOwner || signingRounds.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || cameraAdmissions.hasOwner
     revokeAccountDisplay(cancelPending: false)
@@ -942,7 +942,7 @@ final class NativeBridge {
     // Only an expected protected Keychain read may survive temporary inactivity.
     // The privacy cover stays visible; actual background always resets everything.
     closeGenericCamera()
-    let preferenceHandoff = qrPreferenceHandoffId != nil
+    let preferenceHandoff = qrPreferenceHandoffId != nil || retirements.hasCredentialHandoff
     let handoff = vault.willResignActive(allowIdleReset: !externalOwner && !preferenceHandoff)
     phrasePresenter?.willResignActive(protectedReadHandoff: handoff)
     passphrasePresenter?.willResignActive(protectedReadHandoff: handoff)
@@ -959,6 +959,7 @@ final class NativeBridge {
     qrPreferenceDelivery = nil
     preferenceDelivery?()
     vault.didBecomeActive()
+    retirements.resume()
     cameraPermission.didBecomeActive()
     #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
     IOSAppE2E.verifySigningRoundBackgroundDrainOnForeground()
@@ -1138,6 +1139,13 @@ final class NativeBridge {
               presenter.viewIfLoaded?.window != nil, !presenter.isBeingPresented,
               !presenter.isBeingDismissed else { throw IOSVaultFailure.inactive }
         let controller = IOSRetirementViewController(), coordinator = self.vault
+        let authenticate: (@escaping (IOSQrAutoCloseCredentialResult) -> Void) -> () -> Void
+        #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+        authenticate = IOSAppE2E.authenticateRetirementFixture
+        #else
+        authenticate = { IOSDeviceCredentialPrompt.authenticate(
+          reason: "Confirm your device passcode to remove this wallet", completion: $0) }
+        #endif
         return IOSVaultRetirementFlow(id: id, gate: self.storageGate,
           foreground: { [weak self] in self?.lifecycleGate.ticketIfActive() != nil },
           presentationCurrent: { controller.presentationIsCurrent },
@@ -1149,7 +1157,8 @@ final class NativeBridge {
             return prepared
           }, perform: coordinator.performRetirement, finalize: coordinator.confirmRetirement,
           present: { confirm, cancel in try controller.present(from: presenter, confirm: confirm, cancel: cancel) },
-          disable: controller.disable, dismiss: controller.dismissVerified)
+          disable: controller.disable, dismiss: controller.dismissVerified,
+          authenticationBusy: controller.setAuthenticating, authenticate: authenticate)
       }, completion: reply)
     case "startVaultAddressScan":
       guard let id = IOSAccountReveal.parse(call.arguments) else {

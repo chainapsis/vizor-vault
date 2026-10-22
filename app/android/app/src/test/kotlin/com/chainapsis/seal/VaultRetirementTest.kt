@@ -8,10 +8,11 @@ class VaultRetirementTest {
         val workers = ArrayDeque<() -> Unit>()
         val mains = ArrayDeque<() -> Unit>()
         var rejectNext = false
+        val timeouts = mutableListOf<() -> Unit>()
         private var main = true
         override fun now() = 0L
         override fun requireMain() { check(main) }
-        override fun timeout(milliseconds: Long, body: () -> Unit) = AutoCloseable {}
+        override fun timeout(milliseconds: Long, body: () -> Unit): AutoCloseable { timeouts.add(body); return AutoCloseable {} }
         override fun worker(body: () -> Unit) {
             if (rejectNext) { rejectNext = false; throw IllegalStateException("Synthetic dispatch refusal") }
             workers.addLast(body)
@@ -37,6 +38,11 @@ class VaultRetirementTest {
         var ciphertext = true
         var key = true
         var active = true
+        var automaticAuthentication = true
+        var authenticating = false
+        var authentications = 0
+        var authenticationCancellations = 0
+        val authenticationReplies = mutableListOf<(QrAutoCloseCredentialResult) -> Unit>()
         var presented = false
         var disabled = false
         var resetSucceeds = true
@@ -62,7 +68,13 @@ class VaultRetirementTest {
             { active }, { active && presented }, { step("reset"); resetSucceeds },
             { _, _ -> presented = true; step("present") }, { disabled = true },
             { reply -> step("dismiss"); presented = false
-                if (holdDismiss) dismissal = reply else reply(Result.success(Unit)) })
+                if (holdDismiss) dismissal = reply else reply(Result.success(Unit)) },
+            { authenticating = it },
+            { reply ->
+                authentications++; authenticationReplies.add(reply)
+                if (automaticAuthentication) reply(QrAutoCloseCredentialResult.SUCCEEDED)
+                AutoCloseable { authenticationCancellations++ }
+            })
         fun start(flow: AndroidVaultRetirementFlow) = flow.start {
             launches.add(it)
             busy { gate.reserveRemoval() }
@@ -123,18 +135,78 @@ class VaultRetirementTest {
 
     @Test fun finalTapWinsBeforeBackgroundAndEveryCancellationJoinsTheSameWorker() {
         val f = Fixture(); val flow = f.flow(); f.start(flow); f.scheduler.drain()
-        flow.confirm(); flow.confirm(); f.active = false
+        flow.confirm(); flow.confirm()
+        f.scheduler.mains.removeFirst()() // Credential result, before destructive dispatch.
+        f.scheduler.workerOne() // Worker commitment wins before background.
+        f.active = false
         val joined = mutableListOf<Result<VaultRetirementOutcome>>()
         repeat(3) { flow.cancel(joined::add) }
         assertTrue(joined.isEmpty())
         busy { f.gate.reserveOwner() }; busy { f.gate.reserveRemoval() }
-        f.scheduler.workerOne()
         assertTrue(joined.isEmpty()); assertTrue(f.gate.removalPending)
         f.scheduler.drain()
         assertEquals(List(3) { VaultRetirementOutcome.REMOVED }, joined.map { it.getOrThrow() })
         assertEquals(1, f.events.count { it == "ciphertext-delete" })
         assertEquals(1, f.events.count { it == "key-delete" })
         assertEquals(1, f.events.count { it == "dismiss" })
+    }
+
+    @Test fun finalActionPromptsOnceAndRejectedAuthenticationCanRetryWithoutDeleting() {
+        for (outcome in listOf(QrAutoCloseCredentialResult.CANCELLED,
+                QrAutoCloseCredentialResult.DENIED, QrAutoCloseCredentialResult.UNAVAILABLE)) {
+            val f = Fixture(); f.automaticAuthentication = false
+            val flow = f.flow(); f.start(flow); f.scheduler.drain()
+            assertEquals(0, f.authentications)
+            flow.confirm(); flow.confirm(); assertEquals(1, f.authentications)
+            assertTrue(f.authenticating); f.unchanged()
+            f.authenticationReplies[0](outcome); f.scheduler.drain()
+            assertFalse(f.authenticating); f.unchanged(); assertTrue(f.launches.isEmpty())
+            flow.confirm(); assertEquals(2, f.authentications)
+            f.authenticationReplies[0](QrAutoCloseCredentialResult.SUCCEEDED); f.scheduler.drain()
+            f.unchanged(); assertTrue(f.launches.isEmpty())
+            f.authenticationReplies[1](QrAutoCloseCredentialResult.SUCCEEDED)
+            f.scheduler.drain()
+            assertEquals(VaultRetirementOutcome.REMOVED, f.launches.single().getOrThrow())
+            assertEquals(1, f.events.count { it == "key-delete" })
+        }
+    }
+
+    @Test fun expectedInactiveDefersSuccessUntilSameNativePresentationIsActive() {
+        val f = Fixture(); f.automaticAuthentication = false
+        val flow = f.flow(); f.start(flow); f.scheduler.drain(); flow.confirm()
+        f.active = false; f.authenticationReplies[0](QrAutoCloseCredentialResult.SUCCEEDED)
+        f.scheduler.drain(); f.unchanged()
+        f.active = true; flow.resume(); flow.resume(); f.scheduler.drain()
+        assertEquals(VaultRetirementOutcome.REMOVED, f.launches.single().getOrThrow())
+        assertEquals(1, f.authentications); assertEquals(1, f.events.count { it == "key-delete" })
+    }
+
+    @Test fun backgroundRevokesSuccessfulAuthenticationBeforeQueuedWorkerCommit() {
+        val f = Fixture(); val flow = f.flow(); f.start(flow); f.scheduler.drain(); flow.confirm()
+        f.scheduler.mains.removeFirst()()
+        f.active = false; flow.cancel {}; f.scheduler.drain()
+        f.unchanged(); assertEquals(VaultRetirementOutcome.CANCELLED, f.launches.single().getOrThrow())
+    }
+
+    @Test fun timeoutCanRetryWithFreshSuccessAndDuplicateResultCannotRemoveTwice() {
+        val f = Fixture(); f.automaticAuthentication = false
+        val flow = f.flow(); f.start(flow); f.scheduler.drain(); flow.confirm()
+        f.scheduler.timeouts.single()(); assertFalse(f.authenticating)
+        flow.confirm(); f.authenticationReplies[0](QrAutoCloseCredentialResult.SUCCEEDED)
+        f.scheduler.drain(); f.unchanged()
+        repeat(2) { f.authenticationReplies[1](QrAutoCloseCredentialResult.SUCCEEDED) }
+        f.scheduler.drain()
+        assertEquals(VaultRetirementOutcome.REMOVED, f.launches.single().getOrThrow())
+        assertEquals(1, f.events.count { it == "key-delete" }); assertEquals(2, f.authentications)
+    }
+
+    @Test fun timeoutAndLateSuccessCannotAuthorizeDeletion() {
+        val f = Fixture(); f.automaticAuthentication = false
+        val flow = f.flow(); f.start(flow); f.scheduler.drain(); flow.confirm()
+        f.scheduler.timeouts.single()(); assertFalse(f.authenticating)
+        f.authenticationReplies[0](QrAutoCloseCredentialResult.SUCCEEDED); f.scheduler.drain(); f.unchanged()
+        flow.cancel {}; f.scheduler.drain(); f.unchanged()
+        assertTrue(f.authenticationCancellations >= 1)
     }
 
     @Test fun actualDismissalAndAllAcceptedRepliesPrecedeReservationRelease() {

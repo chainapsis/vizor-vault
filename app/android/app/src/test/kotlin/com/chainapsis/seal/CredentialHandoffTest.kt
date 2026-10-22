@@ -161,6 +161,36 @@ class CredentialHandoffTest {
         assertFalse(handoff.isActive)
     }
 
+    @Test fun `retirement handoff preserves only its native confirmation and drains before delivery`() {
+        var active = true
+        var revoked = 0
+        val handoff = AndroidCredentialHandoff({ null }, { active }, { revoked++ }, { 1L }, { _, _ -> error("No Dart authorization") })
+        var ticket: CredentialHandoffTicket? = null
+        handoff.beginNative("retirement", 120_000) { ticket = it.getOrThrow() }
+        assertTrue(handoff.preservesRetirementOverlay)
+        assertFalse(handoff.preservesSharedSpend)
+        active = false; assertTrue(handoff.paused()); assertTrue(handoff.stopped())
+        var delivered = false
+        handoff.complete(ticket!!) { delivered = true; assertFalse(handoff.preservesRetirementOverlay) }
+        assertFalse(delivered)
+        active = true; handoff.resumed(); assertTrue(delivered); assertEquals(0, revoked)
+    }
+
+    @Test fun `screen lock revokes retirement even with no qr preference request`() {
+        var active = true
+        var revoked = 0
+        val handoff = AndroidCredentialHandoff({ null }, { active }, { revoked++ }, { 1L }, { _, _ -> error("No QR-setting request") })
+        var ticket: CredentialHandoffTicket? = null
+        handoff.beginNative("retirement", 120_000) { ticket = it.getOrThrow() }
+        active = false; assertTrue(handoff.paused()); assertTrue(handoff.stopped())
+        var delivered = false
+        handoff.complete(ticket!!) { delivered = true }
+        handoff.screenLocked()
+        active = true; handoff.resumed()
+        assertFalse(delivered); assertFalse(handoff.preservesRetirementOverlay)
+        assertEquals(1, revoked)
+    }
+
     @Test fun `native only handoff rejects unknown purposes`() {
         var result: Result<CredentialHandoffTicket>? = null
         val handoff = AndroidCredentialHandoff(

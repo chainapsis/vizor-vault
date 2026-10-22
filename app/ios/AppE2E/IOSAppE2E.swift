@@ -2761,6 +2761,18 @@ enum IOSAppE2E {
 
   /// Presents the existing public-fixture authentication stand-in for an
   /// isolated AppE2E lane. It never evaluates or represents OS authentication.
+  static func authenticateRetirementFixture(
+    completion: @escaping (IOSQrAutoCloseCredentialResult) -> Void) -> () -> Void {
+    let authentication = IOSAppE2EAuthentication()
+    DispatchQueue.global(qos: .userInitiated).async {
+      let (status, _) = authentication.authorize()
+      DispatchQueue.main.async {
+        completion(status == errSecSuccess ? .succeeded : .cancelled)
+      }
+    }
+    return { authentication.cancel() }
+  }
+
   static func authorizePublicFixture() -> (OSStatus, Bool) {
     IOSAppE2EAuthentication(denialStatus: errSecAuthFailed).authorize()
   }
@@ -3704,6 +3716,8 @@ private final class IOSAppE2EAuthentication {
 
   func authorize() -> (OSStatus, Bool) {
     DispatchQueue.main.async {
+      self.condition.lock(); let completed = self.status != nil; self.condition.unlock()
+      guard !completed else { return }
       let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         .first { $0.activationState == .foregroundActive }
       guard var presenter = NativeBridge.shared.appE2EPassphrasePresentationSource()
@@ -3711,6 +3725,7 @@ private final class IOSAppE2EAuthentication {
         self.finish(errSecNotAvailable); return
       }
       if let phrase = presenter.presentedViewController as? IOSPhraseViewController { presenter = phrase }
+      if let retirement = presenter.presentedViewController as? IOSRetirementViewController { presenter = retirement }
       if let phrase = presenter as? IOSPhraseViewController {
         IOSPhraseLifecycleE2E.observeCaptureTrait(phrase)
       }
@@ -3761,6 +3776,8 @@ private final class IOSAppE2EAuthentication {
     }
     return (result, corrupted)
   }
+
+  func cancel() { finish(errSecUserCanceled, source: "retirementCancelled") }
 
   private func finish(_ value: OSStatus, corruptFixture: Bool = false, source: String = "unavailable") {
     condition.lock()
