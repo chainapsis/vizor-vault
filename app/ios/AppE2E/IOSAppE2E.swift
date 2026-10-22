@@ -150,6 +150,9 @@ private enum IOSSigningRoundE2E {
   }()
   static var enabled: Bool { profile != nil }
   static var usesHiddenContext: Bool { profile == .hiddenContext }
+  // Setup starts on Mainnet; the real Settings switch derives Testnet with
+  // one protected read. Opening a hidden wallet adds one more protected read.
+  private static var setupProtectedReads: Int { usesHiddenContext ? 2 : 1 }
   private static var usesSingleReview: Bool {
     profile == .ordinary || profile == .votingSingle || profile == .votingMulti
   }
@@ -185,7 +188,8 @@ private enum IOSSigningRoundE2E {
     protectedReads: Int, authenticationPresented: Int, authenticationResolved: Int
   ) {
     lock.lock(); defer { lock.unlock() }
-    let expected = scanBaselines.count + (usesHiddenContext ? 2 : 0)
+    precondition(IOSVaultNetwork.selected == .testnet)
+    let expected = scanBaselines.count + setupProtectedReads
     precondition(protectedReads == expected)
     precondition(authenticationPresented == expected && authenticationResolved == expected)
     scanBaselines.append([
@@ -209,17 +213,23 @@ private enum IOSSigningRoundE2E {
     case .review:
       guard scans == 1, reviews == 1, approvals == 0, finishes == 0 else { return }
       expectedPhase = "review"
-      precondition(protectedReads == 0 && authenticationPresented == 0 && authenticationResolved == 0)
+      precondition(protectedReads == setupProtectedReads
+        && authenticationPresented == setupProtectedReads
+        && authenticationResolved == setupProtectedReads)
     case .retainedResponse:
       guard scans == 1, reviews == 1, approvals == 1, finishes == 1,
             redisplays == 1 else { return }
       expectedPhase = "retainedResponse"
-      precondition(protectedReads == 1 && authenticationPresented == 1 && authenticationResolved == 1)
+      let expected = setupProtectedReads + 1
+      precondition(protectedReads == expected
+        && authenticationPresented == expected && authenticationResolved == expected)
     case .hiddenContext:
       guard scans == 2, reviews == 2, approvals == 2, finishes == 2,
             redisplays == 2 else { return }
       expectedPhase = "hiddenContext"
-      precondition(protectedReads == 4 && authenticationPresented == 4 && authenticationResolved == 4)
+      let expected = setupProtectedReads + 2
+      precondition(protectedReads == expected
+        && authenticationPresented == expected && authenticationResolved == expected)
       precondition(passphraseContextStatus == 0 && passphraseContextKind == 1)
     }
     precondition(!ownerPresent && !cleanupFault)
