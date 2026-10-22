@@ -6,6 +6,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:seal/data/account_display_name.dart';
 import 'package:seal/data/native_service.dart';
+import 'package:seal/data/passphrase_service.dart';
 import 'package:seal/data/recovery_service.dart';
 import 'package:seal/data/retirement_service.dart';
 import 'package:seal/data/vault_service.dart';
@@ -71,6 +72,7 @@ void main() {
   late MemoryVaultService vault;
   late RecordingAccountDisplayNameStore names;
   late UncertainRetirementService retirement;
+  late PassphraseFake passphrase;
   late AppController app;
 
   setUp(() {
@@ -83,9 +85,10 @@ void main() {
     names = RecordingAccountDisplayNameStore()
       ..stored = AccountDisplayName.fromLocalInput('Main');
     retirement = UncertainRetirementService();
+    passphrase = PassphraseFake();
     app = AppController(
       signer,
-      passphraseService: PassphraseFake(),
+      passphraseService: passphrase,
       vaultService: vault,
       retirementService: retirement,
       networkService: RemovalNetworkService(),
@@ -99,6 +102,20 @@ void main() {
   tearDown(() {
     app.dispose();
     signer.dispose();
+  });
+
+  Future<void> settleUntil(bool Function() ready) async {
+    for (var attempt = 0; attempt < 100 && !ready(); attempt++) {
+      await Future<void>.delayed(Duration.zero);
+    }
+    expect(ready(), isTrue, reason: 'Expected controller transition to settle');
+  }
+
+  VaultInventory lockedInventory() => VaultInventory.fromNative({
+    'version': 1,
+    'state': VaultState.locked.name,
+    'profile': RecoveryProfile.androidStrongBox.wireId,
+    'recoveryEligible': true,
   });
 
   test(
@@ -156,7 +173,8 @@ void main() {
       expect(app.accountNames.value.customLabel, 'Old vault');
       expect(app.accountNameAvailable, isFalse);
       expect(app.accountDisplayName, AccountDisplayName.defaultAccount0);
-      expect(app.homeAccountLabel, 'Wallet unavailable');
+      expect(app.homeAccountLabel, 'Account 0');
+      expect(app.hasViewingContext, isFalse);
     },
   );
 
@@ -212,6 +230,91 @@ void main() {
     expect(app.hasHomePresentation, isTrue);
     expect(app.homeAccessUnavailable, isTrue);
     expect(app.homeAccountLabel, 'Account 0');
+  });
+
+  for (final returnBeforeOldRead in [false, true]) {
+    test('inactive foreground observation retries after drain '
+        '(resume before old result: $returnBeforeOldRead)', () async {
+      await app.refreshInventory();
+      final oldRead = Completer<VaultInventory>();
+      final freshRead = Completer<VaultInventory>();
+      vault.onInventory = () =>
+          vault.inspections == 2 ? oldRead.future : freshRead.future;
+
+      app.onLifecycle(AppLifecycleState.paused);
+      app.onLifecycle(AppLifecycleState.resumed);
+      await settleUntil(() => vault.inspections == 2);
+      app.onLifecycle(AppLifecycleState.inactive);
+      if (returnBeforeOldRead) {
+        app.onLifecycle(AppLifecycleState.resumed);
+        await Future<void>.delayed(Duration.zero);
+        expect(vault.inspections, 2, reason: 'Wait for the old native read');
+      }
+      oldRead.complete(lockedInventory());
+      if (!returnBeforeOldRead) {
+        await Future<void>.delayed(Duration.zero);
+        expect(vault.inspections, 2);
+        app.onLifecycle(AppLifecycleState.resumed);
+      }
+      await settleUntil(() => vault.inspections == 3);
+
+      expect(app.homeAccountLabel, 'Main (Account 0)');
+      expect(app.homeAccessUnavailable, isFalse);
+      expect(app.hasViewingContext, isFalse);
+      expect(vault.authenticatedInspections, 0);
+
+      freshRead.complete(lockedInventory());
+      await settleUntil(() => app.hasViewingContext && !app.inventoryBusy);
+      expect(app.homeAccountLabel, 'Main (Account 0)');
+      expect(app.homeAccessUnavailable, isFalse);
+      expect(vault.inspections, 3);
+    });
+  }
+
+  test(
+    'fresh failure after an interrupted refresh shows the warning',
+    () async {
+      await app.refreshInventory();
+      final oldRead = Completer<VaultInventory>();
+      vault.onInventory = () async =>
+          vault.inspections == 2 ? await oldRead.future : lockedInventory();
+      app.onLifecycle(AppLifecycleState.paused);
+      app.onLifecycle(AppLifecycleState.resumed);
+      await settleUntil(() => vault.inspections == 2);
+      app.onLifecycle(AppLifecycleState.inactive);
+      names.onLoad = () =>
+          Future.error(const NativeFailure('presentation_unavailable'));
+      oldRead.complete(lockedInventory());
+      app.onLifecycle(AppLifecycleState.resumed);
+      await settleUntil(() => vault.inspections == 3 && !app.inventoryBusy);
+      await settleUntil(() => app.homeAccessUnavailable);
+      expect(app.stage, AppStage.shell);
+      expect(app.hasViewingContext, isTrue);
+      expect(app.homeAccountLabel, 'Account 0');
+      expect(app.busy, isFalse);
+    },
+  );
+
+  test('background does not retain the closed passphrase identity', () async {
+    await app.refreshInventory();
+    await app.openPassphraseWallet();
+    expect(app.hasPassphraseWallet, isTrue);
+    expect(app.homeAccountLabel, contains('Passphrase'));
+    final pending = Completer<VaultInventory>();
+    vault.onInventory = () => pending.future;
+
+    app.onLifecycle(AppLifecycleState.paused);
+    // The native hidden session ends on real background, unlike an OS prompt.
+    passphrase.selected = WalletContextKind.base;
+    app.onLifecycle(AppLifecycleState.resumed);
+    expect(app.hasViewingContext, isFalse);
+    expect(app.homeAccountLabel, 'Main (Account 0)');
+    expect(app.homeAccessUnavailable, isFalse);
+
+    pending.complete(lockedInventory());
+    await settleUntil(() => app.hasViewingContext && !app.inventoryBusy);
+    expect(app.hasPassphraseWallet, isFalse);
+    expect(app.homeAccountLabel, 'Main (Account 0)');
   });
 
   test(

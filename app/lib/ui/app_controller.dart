@@ -96,6 +96,11 @@ enum _InventoryReason {
 
 typedef _InventoryRequest = ({_InventoryReason reason, bool authenticate});
 
+final class _InventoryFlight {
+  const _InventoryFlight(this.request);
+  final _InventoryRequest request;
+}
+
 final class _UnavailableAccountDisplayNameStore
     implements AccountDisplayNameStore {
   const _UnavailableAccountDisplayNameStore();
@@ -550,6 +555,7 @@ class AppController extends ChangeNotifier {
   String? recoveryMessage;
   bool inventoryBusy = false;
   _InventoryRequest? _pendingInventory;
+  _InventoryFlight? _inventoryFlight;
   bool get recoveryBusy => _privateOwner.isKind(PrivateOperationKind.recovery);
   bool get phraseBusy =>
       _privateOwner.isKind(PrivateOperationKind.phrase) &&
@@ -941,6 +947,15 @@ class AppController extends ChangeNotifier {
       _cancelRestoreEntry();
       ++_walletContextEpoch;
       if (!_inventoryAuthenticating) {
+        final flight = _inventoryFlight;
+        if (flight != null) {
+          // Retain only the public observation trigger. An admitted protected
+          // read is never replayed after a lifecycle interruption.
+          _pendingInventory ??= (
+            reason: flight.request.reason,
+            authenticate: false,
+          );
+        }
         ++_inventoryEpoch;
         inventoryBusy = false;
       }
@@ -1021,6 +1036,7 @@ class AppController extends ChangeNotifier {
         _disposed ||
         !_active ||
         inventoryBusy ||
+        _inventoryFlight != null ||
         _inventoryAuthenticating ||
         !_privateOwner.isIdle ||
         _retirementAttempt != null ||
@@ -1036,7 +1052,14 @@ class AppController extends ChangeNotifier {
     }
     final request = _pendingInventory!;
     _pendingInventory = null;
-    final outcome = await _readInventory(authenticate: request.authenticate);
+    final flight = _InventoryFlight(request);
+    _inventoryFlight = flight;
+    late final _InventoryReadOutcome outcome;
+    try {
+      outcome = await _readInventory(authenticate: request.authenticate);
+    } finally {
+      if (identical(_inventoryFlight, flight)) _inventoryFlight = null;
+    }
     if (outcome == _InventoryReadOutcome.deferred) {
       _pendingInventory ??= (reason: request.reason, authenticate: false);
     } else if (_pendingInventory != null) {
@@ -1242,9 +1265,15 @@ class AppController extends ChangeNotifier {
       ++_walletContextEpoch;
       _walletContext = WalletContextKind.unavailable;
     }
+    if (_disposed || !_active || epoch != _inventoryEpoch) {
+      return _InventoryReadOutcome.stale;
+    }
     var presentationLoaded = true;
     if (hasLockedVault && stage == AppStage.shell) {
       presentationLoaded = await _loadPresentationForVerifiedVault();
+    }
+    if (_disposed || !_active || epoch != _inventoryEpoch) {
+      return _InventoryReadOutcome.stale;
     }
     if (_foregroundPresentationRefresh) {
       if (caughtFailure == null &&
@@ -1307,12 +1336,23 @@ class AppController extends ChangeNotifier {
     if (notify && !_disposed) notifyListeners();
   }
 
-  void _retainHomePresentationForForegroundRefresh() {
+  void _retainHomePresentationForForegroundRefresh({
+    required bool endsPassphraseContext,
+  }) {
     if (stage != AppStage.shell || !hasLockedVault || !hasViewingContext) {
       return;
     }
-    _homePresentationContext = _walletContext;
-    _homePresentationName = accountDisplayName;
+    // Actual background ends a hidden wallet. Its public Home snapshot must
+    // not imply that the old hidden identity remains selected on return.
+    final returningToBase = endsPassphraseContext && hasPassphraseWallet;
+    _homePresentationContext = returningToBase
+        ? WalletContextKind.base
+        : _walletContext;
+    _homePresentationName = returningToBase
+        ? _accountNameAvailable
+              ? accountNames.value
+              : AccountDisplayName.defaultAccount0
+        : accountDisplayName;
     _foregroundPresentationRefresh = true;
     _homePresentationRefreshFailed = false;
   }
@@ -1797,7 +1837,6 @@ class AppController extends ChangeNotifier {
       AppLifecycleState.paused,
       AppLifecycleState.detached,
     }.contains(state)) {
-      _retainHomePresentationForForegroundRefresh();
       final credentialPause =
           _ownsEntryCredentialHandoff ||
           (networkBusy && _networkCredentialToken != null) ||
@@ -1807,7 +1846,12 @@ class AppController extends ChangeNotifier {
           phraseBusy ||
           passphraseBusy ||
           recoveryBusy;
-      _backgrounded |= state == AppLifecycleState.detached || !credentialPause;
+      final actualBackground =
+          state == AppLifecycleState.detached || !credentialPause;
+      _retainHomePresentationForForegroundRefresh(
+        endsPassphraseContext: actualBackground,
+      );
+      _backgrounded |= actualBackground;
       _invalidateAccountName(preserveHomePresentation: true);
       if (!networkBusy &&
           !qrAutoClose.hasCredentialHandoff &&
