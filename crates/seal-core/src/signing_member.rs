@@ -175,14 +175,16 @@ impl ValidatedSigningMember {
     pub(crate) fn revalidate(
         self,
         context: &TransparentOperationContext,
-        seed: &[u8],
+        signing: &crate::native_vault::FreshVaultSigningContext,
     ) -> Result<RevalidatedSigningMember, MemberError> {
         match self {
-            Self::Payment(value) => crate::spend_v2::revalidate_bundle_member(*value, seed)
-                .map(|value| RevalidatedSigningMember::Payment(Box::new(value)))
-                .map_err(MemberError::Spend),
+            Self::Payment(value) => {
+                crate::spend_v2::revalidate_bundle_member_with_context(*value, signing)
+                    .map(|value| RevalidatedSigningMember::Payment(Box::new(value)))
+                    .map_err(MemberError::Spend)
+            }
             Self::VotingDelegation(value) => value
-                .revalidate(context, seed)
+                .revalidate(context, signing)
                 .map(|value| RevalidatedSigningMember::VotingDelegation(Box::new(value)))
                 .map_err(MemberError::Voting),
         }
@@ -199,15 +201,25 @@ pub(crate) enum RevalidatedSigningMember {
 impl RevalidatedSigningMember {
     pub(crate) fn sign(
         self,
-        context: &TransparentOperationContext,
-        seed: &[u8],
+        keys: &crate::native_vault::PreparedOperationSigningKeys,
     ) -> Result<crate::spend_v2::SignedSpendV2, MemberError> {
         match self {
-            Self::Payment(value) => crate::spend_v2::sign_revalidated_bundle_member(*value, seed)
-                .map_err(MemberError::Spend),
-            Self::VotingDelegation(value) => value
-                .sign_revalidated(context, seed)
-                .map_err(MemberError::Voting),
+            Self::Payment(value) => {
+                crate::spend_v2::sign_revalidated_bundle_member_with_keys(*value, keys)
+                    .map_err(MemberError::Spend)
+            }
+            Self::VotingDelegation(value) => {
+                value.sign_revalidated(keys).map_err(MemberError::Voting)
+            }
+        }
+    }
+
+    pub(crate) fn collect_transparent_children(
+        &self,
+        children: &mut std::collections::BTreeSet<crate::transparent_inputs::TransparentChildId>,
+    ) {
+        if let Self::Payment(value) = self {
+            value.collect_transparent_children(children);
         }
     }
     pub(crate) fn as_ref(&self) -> SigningMemberRef<'_> {

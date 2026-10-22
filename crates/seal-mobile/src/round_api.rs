@@ -4492,21 +4492,22 @@ pub fn finish(
     let authorization = phase_guard.claim().authorization();
 
     let material = vault_api::selected_material(protected_record)?;
-    let fresh_identity = match authorization.passphrase() {
-        Some(passphrase) => material.process_viewing_identity_with_passphrase(passphrase),
-        None => material.process_viewing_identity(),
-    }
-    .map_err(|_| SealNativeStatus::SigningFailed)?;
-    if !authorization.matches_identity(&fresh_identity)
-        || !viewing_api::selected_authorization_is_current(authorization)?
-    {
+    if !viewing_api::selected_authorization_is_current(authorization)? {
         return Err(SealNativeStatus::BindingMismatch);
     }
+    let authorized_identity = authorization.identity_arc();
     let completed = match authorization.passphrase() {
-        Some(passphrase) => {
-            material.finish_signing_round_with_passphrase(operation, lease.as_bytes(), passphrase)
-        }
-        None => material.finish_signing_round(operation, lease.as_bytes()),
+        Some(passphrase) => material.finish_signing_round_with_passphrase_authorized(
+            operation,
+            lease.as_bytes(),
+            passphrase,
+            &authorized_identity,
+        ),
+        None => material.finish_signing_round_authorized(
+            operation,
+            lease.as_bytes(),
+            &authorized_identity,
+        ),
     }
     .map_err(|error| match error {
         seal_core::native_vault::VaultSigningRoundFinishError::Material(_) => {
@@ -4514,7 +4515,6 @@ pub fn finish(
         }
         seal_core::native_vault::VaultSigningRoundFinishError::Round(error) => map_finish(error),
     })?;
-    drop(material);
     let geometry = map_geometry(
         display::signing_round_response_geometry(completed.response())
             .map_err(|_| SealNativeStatus::ResponseLimit)?,
@@ -4618,7 +4618,6 @@ pub fn finish(
     };
     #[cfg(test)]
     pause_cleanup_once_for_test(&FINISH_PUBLICATION_PAUSE);
-    drop(fresh_identity);
     drop(lease);
     drop(payload_probe);
     let claim = phase_guard.disarm();

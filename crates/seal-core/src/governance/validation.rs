@@ -161,19 +161,9 @@ impl ValidatedVotingDelegation {
     pub(crate) fn revalidate(
         self,
         context: &TransparentOperationContext,
-        seed: &[u8],
+        signing: &crate::native_vault::FreshVaultSigningContext,
     ) -> Result<Self, GovernanceValidationError> {
-        crate::derive_matching_spending_key(context.account_context(), seed)
-            .map_err(|_| GovernanceValidationError::Account)?;
-        let fingerprint = zip32::fingerprint::SeedFingerprint::from_seed(seed)
-            .ok_or(GovernanceValidationError::Account)?;
-        if &fingerprint.to_bytes()
-            != context
-                .paired_account()
-                .base_account
-                .seed_fingerprint
-                .as_bytes()
-        {
+        if !signing.verify_operation_context(context) {
             return Err(GovernanceValidationError::Account);
         }
         let fresh = validate_delegation(context, self.policy, &self.request)?;
@@ -190,12 +180,12 @@ impl ValidatedVotingDelegation {
     #[cfg(feature = "native-vault")]
     pub(crate) fn sign_revalidated(
         self,
-        context: &TransparentOperationContext,
-        seed: &[u8],
+        keys: &crate::native_vault::PreparedOperationSigningKeys,
     ) -> Result<crate::spend_v2::SignedSpendV2, GovernanceValidationError> {
         #[cfg(test)]
         crate::spend_v2::observe_bundle_sign();
-        let key = crate::derive_matching_spending_key(context.account_context(), seed)
+        let key = keys
+            .orchard_spending_key()
             .map_err(|_| GovernanceValidationError::Account)?;
         let pczt =
             Pczt::parse(self.request.pczt()).map_err(|_| GovernanceValidationError::Structure)?;

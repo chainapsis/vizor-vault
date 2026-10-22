@@ -6,7 +6,7 @@
 //! Neither this surface nor its lease is exposed through the Dart JSON bridge.
 
 #[cfg(feature = "native-vault")]
-use std::sync::Arc;
+use std::{collections::BTreeSet, sync::Arc};
 
 #[cfg(feature = "native-vault")]
 use seal_protocol::signing_round::{
@@ -23,7 +23,7 @@ use crate::independent_batch::{
     ValidatedIndependentBatchRequest, sign_independent_batch_authorized,
 };
 use crate::independent_spend_bundle::{
-    ValidatedIndependentSpendBundle, sign_independent_spend_bundle_authorized,
+    ValidatedIndependentSpendBundle, sign_independent_spend_bundle_with_context,
 };
 use crate::linked_tex::{ValidatedLinkedTexRequest, sign_linked_tex_authorized};
 use crate::multiple_recipient::{
@@ -34,7 +34,9 @@ use crate::transparent_operation::{ValidatedTransparentOperation, sign_transpare
 use crate::{AuthorizedRequest, ValidatedRequest, sign_authorized};
 #[cfg(feature = "native-vault")]
 use crate::{
-    native_vault::{VaultProcessViewingIdentity, VaultViewingIdentityBinding},
+    native_vault::{
+        FreshVaultSigningContext, VaultProcessViewingIdentity, VaultViewingIdentityBinding,
+    },
     signing_member::MemberError,
     spend_v2::SpendPolicyV2,
 };
@@ -475,23 +477,31 @@ impl NativeIndependentSpendBundleOperation {
         self.request
     }
 
-    #[cfg(feature = "native-vault")]
-    pub(crate) fn account_commitment(&self) -> seal_protocol::AccountCommitment {
-        self.request.request().account_commitment
-    }
-
     /// Consumes the entire operation on every terminal outcome.
-    pub(crate) fn finish(
+    pub(crate) fn finish_with_context(
         self,
         candidate: &[u8; 32],
-        authenticated_bytes: &[u8],
+        context: FreshVaultSigningContext,
     ) -> Result<seal_protocol::independent_spend_bundle::IndependentSpendBundleResponse, FinishError>
     {
         if !self.matches_lease(candidate) {
             return Err(FinishError::LeaseMismatch);
         }
-        sign_independent_spend_bundle_authorized(self.request, authenticated_bytes)
+        sign_independent_spend_bundle_with_context(self.request, context)
             .map_err(|_| FinishError::SigningFailed)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn finish(
+        self,
+        candidate: &[u8; 32],
+        seed: &[u8],
+    ) -> Result<seal_protocol::independent_spend_bundle::IndependentSpendBundleResponse, FinishError>
+    {
+        let network = self.request.request().network;
+        let context = FreshVaultSigningContext::from_fixture_seed(network, seed)
+            .map_err(|_| FinishError::SigningFailed)?;
+        self.finish_with_context(candidate, context)
     }
 }
 
@@ -865,11 +875,14 @@ impl NativeSigningRoundOperation {
         self.prepared
     }
 
-    pub(crate) fn finish(
+    pub(crate) fn matches_lease(&self, candidate: &[u8; 32]) -> bool {
+        self.lease.0 == *candidate
+    }
+
+    pub(crate) fn finish_with_context(
         self,
         candidate_lease: &[u8; 32],
-        fresh_identity: &VaultProcessViewingIdentity,
-        seed: &[u8],
+        mut context: FreshVaultSigningContext,
     ) -> Result<CompletedSigningRound, SigningRoundFinishError> {
         if self.lease.0 != *candidate_lease {
             return Err(SigningRoundFinishError::LeaseMismatch);
@@ -887,7 +900,7 @@ impl NativeSigningRoundOperation {
             review: prepared_review,
             limits,
         } = state;
-        if identity != fresh_identity.binding() {
+        if identity != context.identity().binding() {
             return Err(SigningRoundFinishError::IdentityMismatch);
         }
         match (&native_prior, &prior) {
@@ -902,7 +915,7 @@ impl NativeSigningRoundOperation {
         for member in members {
             fresh.push(
                 member
-                    .revalidate(fresh_identity.transparent_operation(), seed)
+                    .revalidate(context.identity().transparent_operation(), &context)
                     .map_err(|error| {
                         map_member_finish_error(error, SigningRoundFinishError::Revalidation)
                     })?,
@@ -966,16 +979,21 @@ impl NativeSigningRoundOperation {
             }
             expected.push((child.global_ordinal(), coordinates));
         }
+        let mut transparent_children = BTreeSet::new();
+        for member in &fresh {
+            member.collect_transparent_children(&mut transparent_children);
+        }
+        let signing_keys = context
+            .prepare_signing_keys(transparent_children)
+            .map_err(|_| SigningRoundFinishError::Revalidation)?;
         let mut items = Vec::new();
         items
             .try_reserve_exact(fresh.len())
             .map_err(|_| SigningRoundFinishError::ResourceLimit)?;
         for ((ordinal, expected), member) in expected.into_iter().zip(fresh) {
-            let signed = member
-                .sign(fresh_identity.transparent_operation(), seed)
-                .map_err(|error| {
-                    map_member_finish_error(error, SigningRoundFinishError::Signing)
-                })?;
+            let signed = member.sign(&signing_keys).map_err(|error| {
+                map_member_finish_error(error, SigningRoundFinishError::Signing)
+            })?;
             items.push(SigningRoundResponseItem::new(
                 ordinal,
                 SigningResponse {
@@ -1028,6 +1046,29 @@ impl NativeSigningRoundOperation {
                 }),
             },
         })
+    }
+}
+
+#[cfg(all(test, feature = "native-vault"))]
+impl NativeSigningRoundOperation {
+    pub(crate) fn finish(
+        self,
+        candidate_lease: &[u8; 32],
+        fresh_identity: &VaultProcessViewingIdentity,
+        seed: &[u8],
+    ) -> Result<CompletedSigningRound, SigningRoundFinishError> {
+        if self.prepared.identity != fresh_identity.binding() {
+            return Err(SigningRoundFinishError::IdentityMismatch);
+        }
+        let context = FreshVaultSigningContext::from_fixture_seed(
+            fresh_identity.legacy_account().network(),
+            seed,
+        )
+        .map_err(|_| SigningRoundFinishError::Revalidation)?;
+        if !fresh_identity.matches(context.identity()) {
+            return Err(SigningRoundFinishError::Revalidation);
+        }
+        self.finish_with_context(candidate_lease, context)
     }
 }
 

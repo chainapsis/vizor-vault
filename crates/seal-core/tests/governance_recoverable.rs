@@ -104,7 +104,6 @@ fn restored_fresh_material_signs_every_actual_producer_bundle_and_original_pczt(
         )
         .unwrap();
         let completed = fresh.finish_signing_round(operation, &lease).unwrap();
-        drop(fresh);
         let verified =
             rounds::prepare_round_zero(identity.transparent_operation(), policy, request, limits())
                 .unwrap();
@@ -148,6 +147,7 @@ fn restored_voting_rejects_another_custody_identity_or_lease_without_a_response(
     for f in &recoverable::FIXTURES {
         let material = restore(f);
         let identity = material.process_viewing_identity().unwrap();
+        drop(material);
         let request = recoverable::request(f);
         let policy = SpendPolicyV2::provisional(request.network());
         for wrong_material in [false, true] {
@@ -170,7 +170,7 @@ fn restored_voting_rejects_another_custody_identity_or_lease_without_a_response(
                 other.finish_signing_round(operation, &lease)
             } else {
                 lease[0] ^= 1;
-                material.finish_signing_round(operation, &lease)
+                restore(f).finish_signing_round(operation, &lease)
             };
             assert!(matches!(
                 (wrong_material, result),

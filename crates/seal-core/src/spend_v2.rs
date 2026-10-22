@@ -36,6 +36,8 @@ use crate::transparent_inputs::{
     TransparentOutputClassification, classify_transparent_outputs, sign_transparent_inputs,
     validate_transparent_inputs, verify_transparent_input_signature,
 };
+#[cfg(feature = "native-vault")]
+use crate::transparent_inputs::{TransparentChildId, sign_transparent_inputs_prepared};
 use crate::verified_facts::{
     VerifiedShieldedInputFactV2, VerifiedShieldedOutputFactV2, VerifiedSpendFactsV2,
 };
@@ -1044,32 +1046,33 @@ fn sign_validated_spend_v2(
     validated: ValidatedSpendV2,
     seed: &[u8],
 ) -> Result<SignedSpendV2, SpendError> {
-    revalidate_validated_spend(&validated, seed)?;
+    revalidate_validated_spend(&validated)?;
     sign_revalidated_spend(validated, seed)
 }
 
 #[cfg(feature = "native-vault")]
-pub(crate) fn revalidate_bundle_member(
+pub(crate) fn revalidate_bundle_member_with_context(
     validated: ValidatedSpendV2,
-    seed: &[u8],
+    context: &crate::native_vault::FreshVaultSigningContext,
 ) -> Result<RevalidatedBundleMember, SpendError> {
-    let fresh = revalidate_validated_spend(&validated, seed)?;
+    let fresh = revalidate_validated_spend(&validated)?;
     // Establish the complete selected O+T identity for every member before the
     // bundle signing phase can produce its first signature. This check is also
     // required for transparent-output-only members, whose ownership was
     // classified from the retained transparent context during review.
-    derive_matching_spending_key(&validated.account, seed).map_err(|_| SpendError::SeedMismatch)?;
-    if let Some(context) = &validated.transparent_context {
-        context
-            .verify_selected_seed(&validated.account, seed)
-            .map_err(|error| SpendError::TransparentInput(error.to_string()))?;
+    if !context.verify_account(&validated.account) {
+        return Err(SpendError::SeedMismatch);
+    }
+    if let Some(transparent_context) = &validated.transparent_context
+        && !context.verify_transparent_context(transparent_context)
+    {
+        return Err(SpendError::SeedMismatch);
     }
     Ok(RevalidatedBundleMember { validated: fresh })
 }
 
 fn revalidate_validated_spend(
     validated: &ValidatedSpendV2,
-    _seed: &[u8],
 ) -> Result<ValidatedSpendV2, SpendError> {
     if ReviewHash::new(hash_review(&validated.review)?) != validated.review_hash {
         return Err(SpendError::ReviewBinding);
@@ -1097,6 +1100,31 @@ fn revalidate_validated_spend(
 }
 
 #[cfg(feature = "native-vault")]
+pub(crate) fn sign_revalidated_bundle_member_with_keys(
+    member: RevalidatedBundleMember,
+    keys: &crate::native_vault::PreparedOperationSigningKeys,
+) -> Result<SignedSpendV2, SpendError> {
+    #[cfg(test)]
+    observe_bundle_sign();
+    sign_revalidated_spend_prepared(member.validated, keys)
+}
+
+#[cfg(all(test, feature = "native-vault"))]
+pub(crate) fn revalidate_bundle_member(
+    validated: ValidatedSpendV2,
+    seed: &[u8],
+) -> Result<RevalidatedBundleMember, SpendError> {
+    let fresh = revalidate_validated_spend(&validated)?;
+    derive_matching_spending_key(&validated.account, seed).map_err(|_| SpendError::SeedMismatch)?;
+    if let Some(context) = &validated.transparent_context {
+        context
+            .verify_selected_seed(&validated.account, seed)
+            .map_err(|error| SpendError::TransparentInput(error.to_string()))?;
+    }
+    Ok(RevalidatedBundleMember { validated: fresh })
+}
+
+#[cfg(all(test, feature = "native-vault"))]
 pub(crate) fn sign_revalidated_bundle_member(
     member: RevalidatedBundleMember,
     seed: &[u8],
@@ -1104,6 +1132,47 @@ pub(crate) fn sign_revalidated_bundle_member(
     #[cfg(test)]
     observe_bundle_sign();
     sign_revalidated_spend(member.validated, seed)
+}
+
+#[cfg(feature = "native-vault")]
+impl RevalidatedBundleMember {
+    pub(crate) fn collect_transparent_children(&self, children: &mut BTreeSet<TransparentChildId>) {
+        for input in &self.validated.review.transparent_inputs {
+            children.insert(TransparentChildId {
+                scope: input.scope,
+                child_index: input.child_index,
+                pubkey: input.pubkey,
+            });
+        }
+    }
+}
+
+#[cfg(feature = "native-vault")]
+fn sign_revalidated_spend_prepared(
+    validated: ValidatedSpendV2,
+    keys: &crate::native_vault::PreparedOperationSigningKeys,
+) -> Result<SignedSpendV2, SpendError> {
+    let sk = keys
+        .orchard_spending_key()
+        .map_err(|_| SpendError::SeedMismatch)?;
+    let ask = SpendAuthorizingKey::from(&sk);
+    let mut pczt =
+        Pczt::parse(&validated.exact_pczt).map_err(|e| SpendError::Parse(format!("{e:?}")))?;
+    pczt.resolve_fields()
+        .map_err(|e| SpendError::InvalidCommitment(format!("field resolution: {e}")))?;
+    let transparent_signatures = match &validated.transparent_context {
+        Some(context) => sign_transparent_inputs_prepared(
+            validated.policy.network,
+            &pczt,
+            context,
+            &validated.account,
+            &validated.review.transparent_inputs,
+            keys,
+        )
+        .map_err(|error| SpendError::TransparentInput(error.to_string()))?,
+        None => Vec::new(),
+    };
+    finish_revalidated_spend(validated, pczt, &ask, transparent_signatures)
 }
 
 #[cfg(all(test, feature = "native-vault"))]
@@ -1149,7 +1218,16 @@ fn sign_revalidated_spend(
         .map_err(|error| SpendError::TransparentInput(error.to_string()))?,
         None => Vec::new(),
     };
-    let signed = sign_shielded_actions(pczt, &validated.review.required_signatures, &ask)?;
+    finish_revalidated_spend(validated, pczt, &ask, transparent_signatures)
+}
+
+fn finish_revalidated_spend(
+    validated: ValidatedSpendV2,
+    pczt: Pczt,
+    ask: &SpendAuthorizingKey,
+    transparent_signatures: Vec<crate::transparent_inputs::TransparentInputSignature>,
+) -> Result<SignedSpendV2, SpendError> {
+    let signed = sign_shielded_actions(pczt, &validated.review.required_signatures, ask)?;
     let signatures = validated
         .review
         .required_signatures

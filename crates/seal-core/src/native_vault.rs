@@ -3,6 +3,8 @@
 //! Payloads are plaintext until a platform adapter protects them. They must
 //! never be serialized through Dart, logged, or stored without authentication.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use bip39::{Language, Mnemonic};
 use seal_protocol::{
     AccountCapabilities, AccountExport, AccountPairingEnvelopeV1, IndependentBatchResponse,
@@ -23,6 +25,7 @@ use crate::{
         NativeTransparentOperation, PreparedSigningRound, SigningRoundFinishError,
         SigningRoundPrepareError,
     },
+    transparent_inputs::{TransparentAccountContext, TransparentChildId},
     transparent_operation::TransparentOperationContext,
 };
 
@@ -135,6 +138,192 @@ pub struct VaultProcessViewingIdentity {
     tex_extension: TexAccountExtension,
     transparent_operation: TransparentOperationContext,
     binding: VaultViewingIdentityBinding,
+}
+
+/// Secret material for exactly one freshly authorized signing finish.
+///
+/// The owned encodings are zeroized on drop. Reconstructed dependency key
+/// values, compiler copies, and register copies do not acquire that guarantee.
+/// This type is deliberately crate-private, non-Clone, non-Debug, and has no
+/// serialization or raw-seed accessor.
+pub(crate) struct FreshVaultSigningContext {
+    identity: VaultProcessViewingIdentity,
+    seed: Option<FreshVaultSeed>,
+    orchard_sk: Option<Zeroizing<[u8; 32]>>,
+}
+
+enum FreshVaultSeed {
+    Production(Zeroizing<[u8; 64]>),
+    #[cfg(test)]
+    Fixture(Zeroizing<Vec<u8>>),
+}
+
+impl FreshVaultSeed {
+    fn as_slice(&self) -> &[u8] {
+        match self {
+            Self::Production(seed) => seed.as_slice(),
+            #[cfg(test)]
+            Self::Fixture(seed) => seed.as_slice(),
+        }
+    }
+}
+
+/// Operation-local prepared keys. Only byte encodings owned by this crate are
+/// retained; dependency key objects are reconstructed at the signing boundary.
+pub(crate) struct PreparedOperationSigningKeys {
+    orchard_sk: Zeroizing<[u8; 32]>,
+    transparent_children: BTreeMap<TransparentChildId, Zeroizing<[u8; 32]>>,
+}
+
+impl FreshVaultSigningContext {
+    pub(crate) fn from_material(
+        material: VaultMaterial,
+        passphrase: Option<&crate::passphrase::NativePassphrase>,
+    ) -> Result<Self, VaultError> {
+        let seed = match passphrase {
+            Some(passphrase) => material.seed_with_passphrase(passphrase)?,
+            None => material.seed()?,
+        };
+        let orchard = crate::derive_spending_key(material.network, seed.as_slice())
+            .map_err(|_| VaultError::DerivationFailed)?;
+        let transparent = transparent::keys::AccountPrivKey::from_seed(
+            &crate::network_params(material.network),
+            seed.as_slice(),
+            zip32::AccountId::ZERO,
+        )
+        .map_err(|_| VaultError::DerivationFailed)?;
+        let identity = material.process_viewing_identity_from_seed_and_keys(
+            seed.as_slice(),
+            &orchard,
+            &transparent,
+        )?;
+        if orchard::keys::FullViewingKey::from(&orchard).to_bytes() != identity.binding.orchard_fvk
+        {
+            return Err(VaultError::DerivationFailed);
+        }
+        let orchard_sk = Zeroizing::new(*orchard.to_bytes());
+        // The dependency key is Copy and has no zeroizing Drop. Only the owned
+        // byte encoding above is within this crate's enforceable erase boundary.
+        drop(material);
+        Ok(Self {
+            identity,
+            seed: Some(FreshVaultSeed::Production(seed)),
+            orchard_sk: Some(orchard_sk),
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn from_fixture_seed(network: NetworkId, seed: &[u8]) -> Result<Self, VaultError> {
+        let material = VaultMaterial {
+            entropy: Zeroizing::new([0; 32]),
+            network,
+        };
+        let identity = material.process_viewing_identity_from_seed(seed)?;
+        let orchard =
+            crate::derive_spending_key(network, seed).map_err(|_| VaultError::DerivationFailed)?;
+        let orchard_sk = Zeroizing::new(*orchard.to_bytes());
+        Ok(Self {
+            identity,
+            seed: Some(FreshVaultSeed::Fixture(Zeroizing::new(seed.to_vec()))),
+            orchard_sk: Some(orchard_sk),
+        })
+    }
+
+    pub(crate) fn identity(&self) -> &VaultProcessViewingIdentity {
+        &self.identity
+    }
+
+    pub(crate) fn verify_account(&self, account: &crate::AccountContext) -> bool {
+        let binding = &self.identity.binding;
+        account.network() == binding.network
+            && account.orchard_fvk_bytes() == binding.orchard_fvk
+            && match account.transparent_account_pubkey() {
+                None => account.account_commitment() == binding.legacy_account_commitment,
+                Some(pubkey) => {
+                    account.account_commitment() == binding.paired_account_commitment
+                        && pubkey == binding.transparent_account_pubkey
+                }
+            }
+    }
+
+    pub(crate) fn verify_transparent_context(&self, context: &TransparentAccountContext) -> bool {
+        let binding = &self.identity.binding;
+        context.network() == binding.network
+            && context.account_commitment() == binding.paired_account_commitment
+            && context.seed_fingerprint() == binding.seed_fingerprint
+            && context.serialized_account_pubkey() == binding.transparent_account_pubkey
+    }
+
+    pub(crate) fn verify_operation_context(&self, context: &TransparentOperationContext) -> bool {
+        let base = &context.paired_account().base_account;
+        self.verify_account(context.account_context())
+            && base.network == self.identity.binding.network
+            && base.account_index == self.identity.binding.account_index
+            && base.account_commitment == self.identity.binding.paired_account_commitment
+            && *base.seed_fingerprint.as_bytes() == self.identity.binding.seed_fingerprint
+    }
+
+    pub(crate) fn prepare_signing_keys(
+        &mut self,
+        children: BTreeSet<TransparentChildId>,
+    ) -> Result<PreparedOperationSigningKeys, VaultError> {
+        let seed = self.seed.as_ref().ok_or(VaultError::SigningFailed)?;
+        let transparent_children = if children.is_empty() {
+            BTreeMap::new()
+        } else {
+            let account = transparent::keys::AccountPrivKey::from_seed(
+                &crate::network_params(self.identity.binding.network),
+                seed.as_slice(),
+                zip32::AccountId::ZERO,
+            )
+            .map_err(|_| VaultError::DerivationFailed)?;
+            let account_pubkey: [u8; 65] = account
+                .to_account_pubkey()
+                .serialize()
+                .try_into()
+                .map_err(|_| VaultError::DerivationFailed)?;
+            if account_pubkey != self.identity.binding.transparent_account_pubkey {
+                return Err(VaultError::DerivationFailed);
+            }
+            let mut transparent_children = BTreeMap::new();
+            for child in children {
+                let index = transparent::keys::NonHardenedChildIndex::from_index(child.child_index)
+                    .ok_or(VaultError::DerivationFailed)?;
+                let key = account
+                    .derive_secret_key(child.scope.key_scope(), index)
+                    .map_err(|_| VaultError::DerivationFailed)?;
+                if secp256k1::PublicKey::from_secret_key(&key).serialize() != child.pubkey {
+                    return Err(VaultError::DerivationFailed);
+                }
+                transparent_children.insert(child, Zeroizing::new(key.to_secret_bytes()));
+            }
+            transparent_children
+        };
+        let orchard_sk = self.orchard_sk.take().ok_or(VaultError::SigningFailed)?;
+        self.seed.take();
+        Ok(PreparedOperationSigningKeys {
+            orchard_sk,
+            transparent_children,
+        })
+    }
+}
+
+impl PreparedOperationSigningKeys {
+    pub(crate) fn orchard_spending_key(&self) -> Result<orchard::keys::SpendingKey, VaultError> {
+        Option::from(orchard::keys::SpendingKey::from_bytes(*self.orchard_sk))
+            .ok_or(VaultError::DerivationFailed)
+    }
+
+    pub(crate) fn transparent_secret_key(
+        &self,
+        child: &TransparentChildId,
+    ) -> Result<secp256k1::SecretKey, VaultError> {
+        let bytes = self
+            .transparent_children
+            .get(child)
+            .ok_or(VaultError::DerivationFailed)?;
+        secp256k1::SecretKey::from_secret_bytes(**bytes).map_err(|_| VaultError::DerivationFailed)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -419,11 +608,19 @@ impl VaultMaterial {
     }
 
     fn account_export_from_seed(&self, seed: &[u8]) -> Result<AccountExport, VaultError> {
-        let params = crate::network_params(self.network);
         let key = crate::derive_spending_key(self.network, seed)
             .map_err(|_| VaultError::DerivationFailed)?;
+        self.account_export_from_key(seed, &key)
+    }
+
+    fn account_export_from_key(
+        &self,
+        seed: &[u8],
+        key: &orchard::keys::SpendingKey,
+    ) -> Result<AccountExport, VaultError> {
+        let params = crate::network_params(self.network);
         // Receiver set must not depend on Cargo feature unification with a host.
-        let ufvk = Ufvk::try_from_items(vec![Fvk::Orchard(FullViewingKey::from(&key).to_bytes())])
+        let ufvk = Ufvk::try_from_items(vec![Fvk::Orchard(FullViewingKey::from(key).to_bytes())])
             .map_err(|_| VaultError::DerivationFailed)?
             .encode(&params.network_type());
         let fingerprint = zip32::fingerprint::SeedFingerprint::from_seed(seed)
@@ -443,19 +640,31 @@ impl VaultMaterial {
     }
 
     fn paired_account_export_from_seed(&self, seed: &[u8]) -> Result<AccountExport, VaultError> {
-        let params = crate::network_params(self.network);
         let key = crate::derive_spending_key(self.network, seed)
             .map_err(|_| VaultError::DerivationFailed)?;
-        let transparent =
-            transparent::keys::AccountPrivKey::from_seed(&params, seed, zip32::AccountId::ZERO)
-                .map_err(|_| VaultError::DerivationFailed)?;
+        let transparent = transparent::keys::AccountPrivKey::from_seed(
+            &crate::network_params(self.network),
+            seed,
+            zip32::AccountId::ZERO,
+        )
+        .map_err(|_| VaultError::DerivationFailed)?;
+        self.paired_account_export_from_keys(seed, &key, &transparent)
+    }
+
+    fn paired_account_export_from_keys(
+        &self,
+        seed: &[u8],
+        key: &orchard::keys::SpendingKey,
+        transparent: &transparent::keys::AccountPrivKey,
+    ) -> Result<AccountExport, VaultError> {
+        let params = crate::network_params(self.network);
         let transparent_account_pubkey: [u8; 65] = transparent
             .to_account_pubkey()
             .serialize()
             .try_into()
             .map_err(|_| VaultError::DerivationFailed)?;
         let ufvk = Ufvk::try_from_items(vec![
-            Fvk::Orchard(FullViewingKey::from(&key).to_bytes()),
+            Fvk::Orchard(FullViewingKey::from(key).to_bytes()),
             Fvk::P2pkh(transparent_account_pubkey),
         ])
         .map_err(|_| VaultError::DerivationFailed)?
@@ -481,10 +690,20 @@ impl VaultMaterial {
         seed: &[u8],
         ordinary_account_commitment: seal_protocol::AccountCommitment,
     ) -> Result<TexAccountExtension, VaultError> {
-        let params = crate::network_params(self.network);
-        let transparent =
-            transparent::keys::AccountPrivKey::from_seed(&params, seed, zip32::AccountId::ZERO)
-                .map_err(|_| VaultError::DerivationFailed)?;
+        let transparent = transparent::keys::AccountPrivKey::from_seed(
+            &crate::network_params(self.network),
+            seed,
+            zip32::AccountId::ZERO,
+        )
+        .map_err(|_| VaultError::DerivationFailed)?;
+        self.tex_account_extension_from_transparent(&transparent, ordinary_account_commitment)
+    }
+
+    fn tex_account_extension_from_transparent(
+        &self,
+        transparent: &transparent::keys::AccountPrivKey,
+        ordinary_account_commitment: seal_protocol::AccountCommitment,
+    ) -> Result<TexAccountExtension, VaultError> {
         let transparent_account_pubkey = transparent
             .to_account_pubkey()
             .serialize()
@@ -623,7 +842,24 @@ impl VaultMaterial {
         &self,
         seed: &[u8],
     ) -> Result<VaultProcessViewingIdentity, VaultError> {
-        let historical = self.account_export_from_seed(seed)?;
+        let orchard = crate::derive_spending_key(self.network, seed)
+            .map_err(|_| VaultError::DerivationFailed)?;
+        let transparent = transparent::keys::AccountPrivKey::from_seed(
+            &crate::network_params(self.network),
+            seed,
+            zip32::AccountId::ZERO,
+        )
+        .map_err(|_| VaultError::DerivationFailed)?;
+        self.process_viewing_identity_from_seed_and_keys(seed, &orchard, &transparent)
+    }
+
+    fn process_viewing_identity_from_seed_and_keys(
+        &self,
+        seed: &[u8],
+        orchard: &orchard::keys::SpendingKey,
+        transparent: &transparent::keys::AccountPrivKey,
+    ) -> Result<VaultProcessViewingIdentity, VaultError> {
+        let historical = self.account_export_from_key(seed, orchard)?;
         let canonical = Zeroizing::new(historical.canonical_ufvk.clone());
         let legacy_account = crate::AccountContext::from_ufvk(
             historical.network,
@@ -632,14 +868,15 @@ impl VaultMaterial {
         )
         .map_err(|_| VaultError::DerivationFailed)?;
 
-        let base = self.paired_account_export_from_seed(seed)?;
-        let paired = self.account_pairing_envelope_from_seed(base, seed)?;
+        let base = self.paired_account_export_from_keys(seed, orchard, transparent)?;
+        let paired =
+            AccountPairingEnvelopeV1::new(base).map_err(|_| VaultError::DerivationFailed)?;
         let paired_account = crate::AccountContext::from_pairing_envelope(&paired)
             .map_err(|_| VaultError::DerivationFailed)?;
         let transparent_operation = TransparentOperationContext::from_pairing(&paired)
             .map_err(|_| VaultError::DerivationFailed)?;
-        let tex_extension =
-            self.tex_account_extension_from_seed(seed, historical.account_commitment)?;
+        let tex_extension = self
+            .tex_account_extension_from_transparent(transparent, historical.account_commitment)?;
         let transparent_account_pubkey = paired_account
             .transparent_account_pubkey()
             .ok_or(VaultError::DerivationFailed)?;
@@ -880,40 +1117,71 @@ impl VaultMaterial {
     /// Completes one approved round after the caller's fresh protected
     /// retrieval. This method does not perform or attest OS authentication.
     pub fn finish_signing_round(
-        &self,
+        self,
         operation: NativeSigningRoundOperation,
         lease: &[u8; 32],
     ) -> Result<CompletedSigningRound, VaultSigningRoundFinishError> {
-        let seed = self
-            .seed()
+        self.finish_signing_round_inner(operation, lease, None, None)
+    }
+
+    /// Completes a round only when the freshly derived identity still matches
+    /// the caller's current native authorization claim.
+    pub fn finish_signing_round_authorized(
+        self,
+        operation: NativeSigningRoundOperation,
+        lease: &[u8; 32],
+        authorized_identity: &VaultProcessViewingIdentity,
+    ) -> Result<CompletedSigningRound, VaultSigningRoundFinishError> {
+        self.finish_signing_round_inner(operation, lease, None, Some(authorized_identity))
+    }
+
+    fn finish_signing_round_inner(
+        self,
+        operation: NativeSigningRoundOperation,
+        lease: &[u8; 32],
+        passphrase: Option<&crate::passphrase::NativePassphrase>,
+        authorized_identity: Option<&VaultProcessViewingIdentity>,
+    ) -> Result<CompletedSigningRound, VaultSigningRoundFinishError> {
+        if !operation.matches_lease(lease) {
+            return Err(VaultSigningRoundFinishError::Round(
+                SigningRoundFinishError::LeaseMismatch,
+            ));
+        }
+        let context = FreshVaultSigningContext::from_material(self, passphrase)
             .map_err(VaultSigningRoundFinishError::Material)?;
-        self.finish_signing_round_from_seed(operation, lease, seed.as_slice())
+        if authorized_identity.is_some_and(|identity| !identity.matches(context.identity())) {
+            return Err(VaultSigningRoundFinishError::Round(
+                SigningRoundFinishError::IdentityMismatch,
+            ));
+        }
+        operation
+            .finish_with_context(lease, context)
+            .map_err(VaultSigningRoundFinishError::Round)
     }
 
     pub fn finish_signing_round_with_passphrase(
-        &self,
+        self,
         operation: NativeSigningRoundOperation,
         lease: &[u8; 32],
         passphrase: &crate::passphrase::NativePassphrase,
     ) -> Result<CompletedSigningRound, VaultSigningRoundFinishError> {
-        let seed = self
-            .seed_with_passphrase(passphrase)
-            .map_err(VaultSigningRoundFinishError::Material)?;
-        self.finish_signing_round_from_seed(operation, lease, seed.as_slice())
+        self.finish_signing_round_inner(operation, lease, Some(passphrase), None)
     }
 
-    fn finish_signing_round_from_seed(
-        &self,
+    /// Passphrase variant of [`Self::finish_signing_round_authorized`].
+    pub fn finish_signing_round_with_passphrase_authorized(
+        self,
         operation: NativeSigningRoundOperation,
         lease: &[u8; 32],
-        seed: &[u8],
+        passphrase: &crate::passphrase::NativePassphrase,
+        authorized_identity: &VaultProcessViewingIdentity,
     ) -> Result<CompletedSigningRound, VaultSigningRoundFinishError> {
-        let identity = self
-            .process_viewing_identity_from_seed(seed)
-            .map_err(VaultSigningRoundFinishError::Material)?;
-        operation
-            .finish(lease, &identity, seed)
-            .map_err(VaultSigningRoundFinishError::Round)
+        self.finish_signing_round_inner(
+            operation,
+            lease,
+            Some(passphrase),
+            Some(authorized_identity),
+        )
     }
 
     /// Consumes one complete independent batch after one protected retrieval.
@@ -956,40 +1224,31 @@ impl VaultMaterial {
     /// record read. One ephemeral seed revalidates every member before any
     /// member signs, and no partial response can escape.
     pub fn finish_independent_spend_bundle(
-        &self,
+        self,
         operation: NativeIndependentSpendBundleOperation,
         lease: &[u8; 32],
     ) -> Result<IndependentSpendBundleResponse, VaultError> {
-        let seed = self.seed()?;
-        self.finish_independent_spend_bundle_from_seed(operation, lease, seed.as_slice())
+        if !operation.matches_lease(lease) {
+            return Err(VaultError::SigningFailed);
+        }
+        let context = FreshVaultSigningContext::from_material(self, None)?;
+        operation
+            .finish_with_context(lease, context)
+            .map_err(|_| VaultError::SigningFailed)
     }
 
     pub fn finish_independent_spend_bundle_with_passphrase(
-        &self,
+        self,
         operation: NativeIndependentSpendBundleOperation,
         lease: &[u8; 32],
         passphrase: &crate::passphrase::NativePassphrase,
     ) -> Result<IndependentSpendBundleResponse, VaultError> {
-        let seed = self.seed_with_passphrase(passphrase)?;
-        self.finish_independent_spend_bundle_from_seed(operation, lease, seed.as_slice())
-    }
-
-    fn finish_independent_spend_bundle_from_seed(
-        &self,
-        operation: NativeIndependentSpendBundleOperation,
-        lease: &[u8; 32],
-        seed: &[u8],
-    ) -> Result<IndependentSpendBundleResponse, VaultError> {
-        let operation_commitment = operation.account_commitment();
-        let legacy_commitment = self.account_export_from_seed(seed)?.account_commitment;
-        let paired_commitment = self
-            .paired_account_export_from_seed(seed)?
-            .account_commitment;
-        if operation_commitment != legacy_commitment && operation_commitment != paired_commitment {
+        if !operation.matches_lease(lease) {
             return Err(VaultError::SigningFailed);
         }
+        let context = FreshVaultSigningContext::from_material(self, Some(passphrase))?;
         operation
-            .finish(lease, seed)
+            .finish_with_context(lease, context)
             .map_err(|_| VaultError::SigningFailed)
     }
 

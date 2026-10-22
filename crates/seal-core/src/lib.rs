@@ -378,6 +378,11 @@ impl AccountContext {
         self.transparent_account_pubkey
     }
 
+    #[cfg(feature = "native-vault")]
+    pub(crate) fn orchard_fvk_bytes(&self) -> [u8; 96] {
+        self.orchard_fvk.to_bytes()
+    }
+
     /// Checks a canonical Orchard-only address from viewing data alone.
     pub fn verify_orchard_only_address(&self, encoded: &str) -> Result<AddressOwnership, Error> {
         validate_orchard_only_address_with_fvk(self.network, encoded, &self.orchard_fvk)

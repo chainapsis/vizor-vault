@@ -155,7 +155,7 @@ fn one_member_round(request: SigningRequest) -> SigningRoundRequest {
 }
 
 fn assert_complete_response(
-    material: &VaultMaterial,
+    material: VaultMaterial,
     prepared: PreparedSigningRound,
 ) -> CompletedSigningRound {
     let request = prepared.state.request.clone();
@@ -199,7 +199,10 @@ fn assert_complete_response(
     let observed = prepared.review().binding();
     let operation = prepared.approve(observed).unwrap();
     let lease = *operation.lease_bytes();
-    let completed = material.finish_signing_round(operation, &lease).unwrap();
+    let authorized_identity = material.process_viewing_identity().unwrap();
+    let completed = material
+        .finish_signing_round_authorized(operation, &lease, &authorized_identity)
+        .unwrap();
 
     let decoded =
         seal_protocol::signing_round::SigningRoundResponse::decode(completed.canonical_response())
@@ -344,7 +347,7 @@ fn public_bip39_vault_completes_all_retained_native_producer_rounds() {
             )
             .unwrap();
         assert_review(prepared.review(), case);
-        assert_complete_response(&material, prepared);
+        assert_complete_response(material, prepared);
     }
 }
 
@@ -465,7 +468,7 @@ fn public_bip39_vault_cancels_the_verified_linked_tex_intermediate() {
     assert_eq!(intermediate.pool(), PoolId::Transparent);
     assert_eq!(intermediate.action_index(), edge.parent_output_index);
     assert_eq!(intermediate.value_zat(), 110_000);
-    let completed = assert_complete_response(&material, prepared);
+    let completed = assert_complete_response(material, prepared);
     assert_eq!(completed.response().children().len(), 2);
 }
 
