@@ -243,6 +243,13 @@ The Android process cache retains only an immutable status for an exact opaque i
 
 ## Wallet-data privacy
 
+iOS removal support details retain only the first failed phase of the exact
+attempt and, when available, a raw Keychain OSStatus or native status number.
+The phase is a fixed enum; payloads, attributes, addresses, seeds and provider
+messages are excluded. This process-local diagnostic is shown only in the
+support disclosure. It does not change authentication, ACLs, deletion policy,
+cleanup barriers or the evidence required to report a wallet removed.
+
 UFVKs, addresses, memos, PCZT/QR payloads, signatures, and correlatable request/review hashes are private wallet data even when they contain no spending secret. Do not include them in production logs, exception messages, diagnostics, analytics, remote crash reports, or OS state-restoration archives. Keep transient request data within the bounded session; any persistent account/vault metadata needs an explicit purpose, protection, and deletion rule. Debug fixtures and diagnostic artifacts contain synthetic accounts only.
 
 Voting context openings, padding and blinding follow the same private-wallet-data

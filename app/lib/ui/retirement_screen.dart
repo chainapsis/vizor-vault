@@ -5,7 +5,8 @@ import 'action_dock.dart';
 import 'haze_components.dart';
 import 'slide_to_approve.dart';
 import 'task_components.dart';
-import 'vault_problem.dart' show RecoveryTopic;
+import 'vault_problem.dart';
+import 'vault_problem_details.dart';
 
 class RetirementScreen extends StatefulWidget {
   const RetirementScreen({super.key, required this.controller});
@@ -80,6 +81,12 @@ class _RetirementScreenState extends State<RetirementScreen> {
                 const SizedBox(height: 16),
                 Semantics(liveRegion: true, child: Text(message)),
               ],
+              if (controller.retirementDiagnostic case final diagnostic?)
+                VaultProblemDetails(
+                  problem: VaultProblem.cleanup(
+                    retirementDiagnostic: diagnostic,
+                  ),
+                ),
               if (controller.canCheckRetirement)
                 HazeButton(
                   label: 'Check removal again',

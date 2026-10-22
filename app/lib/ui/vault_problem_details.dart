@@ -24,12 +24,14 @@ class VaultProblemDetails extends StatelessWidget {
     final primaryCode = problem.primaryPhraseCode;
     final primaryDiagnostic = problem.primaryPhraseDiagnostic;
     final inventoryDiagnostic = problem.inventoryDiagnostic;
+    final retirementDiagnostic = problem.retirementDiagnostic;
     if ((code == null &&
             entryCode == null &&
             entryDiagnostic == null &&
             primaryCode == null &&
             primaryDiagnostic == null &&
-            inventoryDiagnostic == null) ||
+            inventoryDiagnostic == null &&
+            retirementDiagnostic == null) ||
         (problem.kind == VaultProblemKind.authenticationRequired &&
             entryCode == null &&
             entryDiagnostic == null)) {
@@ -57,6 +59,13 @@ class VaultProblemDetails extends StatelessWidget {
             '${inventoryDiagnostic.reason}',
           ),
         if (code != null) Text('Storage inspection code: ${code.wireId}'),
+        if (retirementDiagnostic != null) ...[
+          Text('Removal phase: ${retirementDiagnostic.phase}'),
+          if (retirementDiagnostic.osStatus case final status?)
+            Text('Keychain OSStatus: $status'),
+          if (retirementDiagnostic.nativeStatus case final status?)
+            Text('Native status: $status'),
+        ],
       ],
     );
   }

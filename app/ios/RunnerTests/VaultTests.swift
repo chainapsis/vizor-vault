@@ -301,6 +301,7 @@ private final class RemovalKeychain: IOSVaultKeychain {
   var present = true
   var deleteStatus: OSStatus = errSecSuccess
   var deleteNoop = false
+  var initialObservationStatus: OSStatus?
   var observationStatuses: [OSStatus] = []
   var observationResult: CFTypeRef?
   var events: [String] = []
@@ -346,6 +347,7 @@ private final class RemovalKeychain: IOSVaultKeychain {
     metadataQueries.append(identity)
     guard identity == presentIdentity else { return (errSecItemNotFound, nil) }
     guard deletionAttempted else {
+      if let initialObservationStatus { return (initialObservationStatus, nil) }
       return present ? (errSecSuccess, [:] as CFDictionary) : (errSecItemNotFound, nil)
     }
     events.append("key-absence")
@@ -915,7 +917,7 @@ final class VaultTests: XCTestCase {
     var flow: IOSVaultRetirementFlow!
     onMain {
       flow = IOSVaultRetirementFlow(id: "replacement", gate: gate, foreground: { true }, presentationCurrent: { true },
-        prepare: coordinator.prepareRetirement, perform: coordinator.performRetirement, finalize: coordinator.confirmRetirement,
+        prepare: { try coordinator.prepareRetirement($0) }, perform: { try coordinator.performRetirement($0, prepared: $1) }, finalize: { try coordinator.confirmRetirement($0) },
         present: { confirm, _ in
           try FileManager.default.moveItem(at: marker.directory.appendingPathComponent("vault.expected"), to: root.appendingPathComponent("retained"))
           try marker.commitNew(); confirm()
@@ -943,7 +945,7 @@ final class VaultTests: XCTestCase {
       registry.launch(id: "uncertain", create: {
         IOSVaultRetirementFlow(id: "uncertain", gate: gate, foreground: { true }, presentationCurrent: { true },
           prepare: { removal in let prepared = try coordinator.prepareRetirement(removal); held = prepared; return prepared },
-          perform: coordinator.performRetirement, finalize: coordinator.confirmRetirement, present: { confirm, _ in confirm() }, disable: {}, dismiss: { $0(.success(())) },
+          perform: { try coordinator.performRetirement($0, prepared: $1) }, finalize: { try coordinator.confirmRetirement($0) }, present: { confirm, _ in confirm() }, disable: {}, dismiss: { $0(.success(())) },
           authenticate: { reply in reply(.succeeded); return {} })
       }) { XCTAssertEqual($0.failure, .storage); XCTAssertNotNil(held); finished.fulfill() }
     }
@@ -968,7 +970,7 @@ final class VaultTests: XCTestCase {
     onMain {
       coordinator.didBecomeActive()
       flow = IOSVaultRetirementFlow(id: "committed", gate: gate, foreground: { active }, presentationCurrent: { true },
-        prepare: coordinator.prepareRetirement, perform: coordinator.performRetirement, finalize: coordinator.confirmRetirement,
+        prepare: { try coordinator.prepareRetirement($0) }, perform: { try coordinator.performRetirement($0, prepared: $1) }, finalize: { try coordinator.confirmRetirement($0) },
         present: { confirm, _ in confirm() }, disable: {}, dismiss: { dismiss = $0; ready.fulfill() },
         authenticate: { reply in reply(.succeeded); return {} })
       flow.start { result in
@@ -1763,6 +1765,55 @@ final class VaultTests: XCTestCase {
     keychain.observationResult = [:] as CFDictionary
     XCTAssertEqual(IOSVaultRemoval.perform(keychain: keychain, expectations: marker).failure, .storage)
     XCTAssertTrue(marker.present)
+  }
+
+  func testRemovalDiagnosticPreservesRawKeychainFailureWithoutChangingPolicy() throws {
+    for status in [errSecAuthFailed, errSecInteractionNotAllowed, errSecNotAvailable, errSecUserCanceled, errSecParam] {
+      for deleting in [false, true] {
+        let keychain = RemovalKeychain(), marker = SyntheticVaultExpectations(present: true)
+        let trace = IOSRetirementDiagnosticTrace(), prepared = try marker.prepareRemoval()
+        if deleting { keychain.deleteStatus = status } else { keychain.observationStatuses = [status] }
+        XCTAssertThrowsError(try IOSVaultRemoval.mutateHeld(keychain: keychain, prepared: prepared, diagnostics: trace))
+        XCTAssertEqual(trace.wire?["phase"] as? String,
+          deleting ? "retirement-keychain-delete" : "retirement-keychain-absence")
+        XCTAssertEqual(trace.wire?["osStatus"] as? Int32, status)
+        XCTAssertEqual(Set(trace.wire!.keys), ["version", "phase", "osStatus"])
+        XCTAssertTrue(marker.present)
+        try prepared.close()
+      }
+    }
+    let unknown = RemovalKeychain(), existing = SyntheticVaultExpectations(present: true)
+    unknown.initialObservationStatus = errSecNotAvailable
+    let failed = IOSRetirementDiagnosticTrace(), held = try existing.prepareRemoval()
+    XCTAssertThrowsError(try IOSVaultRemoval.mutateHeld(keychain: unknown, prepared: held, diagnostics: failed))
+    XCTAssertEqual(failed.wire?["phase"] as? String, "retirement-keychain-presence")
+    XCTAssertEqual(failed.wire?["osStatus"] as? Int32, errSecNotAvailable)
+    XCTAssertTrue(unknown.present); XCTAssertTrue(existing.present)
+    try held.close()
+    let keychain = RemovalKeychain(), marker = SyntheticVaultExpectations(present: true)
+    let trace = IOSRetirementDiagnosticTrace(), prepared = try marker.prepareRemoval()
+    try IOSVaultRemoval.mutateHeld(keychain: keychain, prepared: prepared, diagnostics: trace)
+    try prepared.close()
+    XCTAssertNil(trace.wire)
+  }
+
+  func testRemovalFinalInventoryDiagnosticObservesExistingQueryWithoutAddingOne() {
+    for status in [errSecSuccess, errSecInteractionNotAllowed, errSecNotAvailable] {
+      let keychain = RemovalKeychain(), trace = IOSRetirementDiagnosticTrace()
+      keychain.initialObservationStatus = status
+      let observed = IOSVaultInventory.observe(keychain: keychain,
+        expectations: SyntheticVaultExpectations(present: false), retirementDiagnostics: trace)
+      XCTAssertNotEqual(observed.state, .empty)
+      XCTAssertEqual(trace.wire?["phase"] as? String, "retirement-final-inventory")
+      XCTAssertEqual(trace.wire?["osStatus"] as? Int32, status)
+      XCTAssertEqual(keychain.metadataQueries.count, 1)
+    }
+    let absent = RemovalKeychain(), trace = IOSRetirementDiagnosticTrace()
+    absent.present = false
+    XCTAssertEqual(IOSVaultInventory.observe(keychain: absent,
+      expectations: SyntheticVaultExpectations(present: false), retirementDiagnostics: trace).state, .empty)
+    XCTAssertNil(trace.wire)
+    XCTAssertEqual(absent.metadataQueries.count, 1)
   }
 
   func testRemovalRefusesMalformedExpectationAndUnconfirmedDeletionWithoutReadingSecrets() {

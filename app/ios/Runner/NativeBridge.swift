@@ -1107,6 +1107,7 @@ final class NativeBridge {
         }
         return
       }
+      let diagnostics = retirements.diagnostics(for: id) ?? IOSRetirementDiagnosticTrace()
       let reply: IOSVaultRetirementFlow.Completion = { outcome in
         switch outcome {
         case .success(let status):
@@ -1117,7 +1118,9 @@ final class NativeBridge {
             self.presentationIdentity = nil
             do { try self.presentationStore.clear() }
             catch {
-              result(Self.flutterError(code: "vault_storage", message: "Local account settings were not cleared.")); return
+              diagnostics.fail(.presentationClear)
+              result(Self.flutterError(code: "vault_storage", message: "Local account settings were not cleared.",
+                diagnostic: diagnostics.wire)); return
             }
           }
           #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
@@ -1127,7 +1130,8 @@ final class NativeBridge {
         case .failure(let failure):
           let code: String
           switch failure { case .busy, .inactive: code = failure.channelCode; default: code = "vault_storage" }
-          result(Self.flutterError(code: code, message: "Wallet removal was not confirmed."))
+          if code == "vault_storage" { diagnostics.fail(.admission) }
+          result(Self.flutterError(code: code, message: "Wallet removal was not confirmed.", diagnostic: diagnostics.wire))
         }
       }
       if call.method == "cancelVaultRetirement" { retirements.cancel(id: id, completion: reply); return }
@@ -1149,16 +1153,17 @@ final class NativeBridge {
         authenticate = { IOSDeviceCredentialPrompt.authenticate(
           reason: "Confirm your device passcode to remove this wallet", completion: $0) }
         #endif
-        return IOSVaultRetirementFlow(id: id, gate: self.storageGate,
+        return IOSVaultRetirementFlow(id: id, gate: self.storageGate, diagnostics: diagnostics,
           foreground: { [weak self] in self?.lifecycleGate.ticketIfActive() != nil },
           presentationCurrent: { controller.presentationIsCurrent },
           prepare: { removal in
-            let prepared = try coordinator.prepareRetirement(removal)
+            let prepared = try coordinator.prepareRetirement(removal, diagnostics: diagnostics)
             #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
             IOSAppE2E.retirementPrepared(id: id)
             #endif
             return prepared
-          }, perform: coordinator.performRetirement, finalize: coordinator.confirmRetirement,
+          }, perform: { try coordinator.performRetirement($0, prepared: $1, diagnostics: diagnostics) },
+          finalize: { try coordinator.confirmRetirement($0, diagnostics: diagnostics) },
           present: { confirm, cancel in try controller.present(from: presenter, confirm: confirm, cancel: cancel) },
           disable: controller.disable, dismiss: controller.dismissVerified,
           authenticationBusy: controller.setAuthenticating, authenticate: authenticate)

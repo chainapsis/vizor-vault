@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 
 import 'native_support_diagnostic.dart';
+import 'retirement_diagnostic.dart';
 
 /// Non-secret commands only. No custody or authorization method is exposed.
 abstract interface class NativeService {
@@ -12,9 +13,10 @@ abstract interface class NativeService {
 }
 
 class NativeFailure implements Exception {
-  const NativeFailure(this.code, {this.diagnostic});
+  const NativeFailure(this.code, {this.diagnostic, this.retirementDiagnostic});
   final String code;
   final NativeSupportDiagnostic? diagnostic;
+  final RetirementDiagnostic? retirementDiagnostic;
 }
 
 class PlatformNativeService implements NativeService {

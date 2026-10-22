@@ -1,5 +1,43 @@
 import Foundation
 
+enum IOSRetirementDiagnosticPhase: String, CaseIterable {
+  case admission = "retirement-admission", sessionReset = "retirement-session-reset"
+  case witnessPreparation = "retirement-witness-preparation", witnessCheck = "retirement-witness-check"
+  case keychainPresence = "retirement-keychain-presence", keychainDelete = "retirement-keychain-delete"
+  case keychainAbsence = "retirement-keychain-absence", witnessRemoval = "retirement-witness-removal"
+  case witnessAbsence = "retirement-witness-absence", witnessClose = "retirement-witness-close"
+  case viewingInvalidate = "retirement-viewing-invalidate", finalInventory = "retirement-final-inventory"
+  case networkReset = "retirement-network-reset", confirmation = "retirement-confirmation"
+  case mutation = "retirement-mutation", presentation = "retirement-presentation"
+  case dismissal = "retirement-dismissal", presentationClear = "retirement-presentation-clear"
+}
+
+/// One attempt's first failure only. No provider text, attributes or wallet data.
+/// It observes existing calls; it never retries, changes policy or grants removal.
+final class IOSRetirementDiagnosticTrace {
+  private let lock = NSLock()
+  private var first: [String: Any]?
+
+  func fail(_ phase: IOSRetirementDiagnosticPhase, osStatus: Int32? = nil, nativeStatus: UInt32? = nil) {
+    lock.lock(); defer { lock.unlock() }
+    guard first == nil else { return }
+    var value: [String: Any] = ["version": 1, "phase": phase.rawValue]
+    if let osStatus { value["osStatus"] = osStatus }
+    if let nativeStatus { value["nativeStatus"] = nativeStatus }
+    first = value
+  }
+
+  func observe<T>(_ phase: IOSRetirementDiagnosticPhase, _ action: () throws -> T) rethrows -> T {
+    do { return try action() }
+    catch { fail(phase); throw error }
+  }
+
+  var wire: [String: Any]? {
+    lock.lock(); defer { lock.unlock() }
+    return first
+  }
+}
+
 enum IOSVaultRetirementStatus: String { case removed, cancelled, absent }
 
 protocol IOSVaultRetirementScheduling {
@@ -47,6 +85,7 @@ final class IOSVaultRetirementFlow {
   typealias Completion = (Result<IOSVaultRetirementStatus, IOSVaultFailure>) -> Void
   private enum Phase { case new, preflight, confirming, authenticating, dispatching, closing, closed }
   let id: String
+  let diagnostics: IOSRetirementDiagnosticTrace
   private let gate: IOSVaultStorageGate
   private let scheduler: IOSVaultRetirementScheduling
   private var foreground: (() -> Bool)?
@@ -78,6 +117,7 @@ final class IOSVaultRetirementFlow {
 
   init(id: String, gate: IOSVaultStorageGate,
        scheduler: IOSVaultRetirementScheduling = IOSVaultRetirementScheduler(),
+       diagnostics: IOSRetirementDiagnosticTrace = IOSRetirementDiagnosticTrace(),
        foreground: @escaping () -> Bool, presentationCurrent: @escaping () -> Bool,
        prepare: @escaping (IOSVaultStorageGate.Removal) throws -> IOSPreparedVaultExpectationRemoval,
        perform: @escaping (IOSVaultStorageGate.Removal, IOSPreparedVaultExpectationRemoval) throws -> Void,
@@ -90,6 +130,7 @@ final class IOSVaultRetirementFlow {
          IOSDeviceCredentialPrompt.authenticate(reason: "Confirm your device passcode to remove this wallet", completion: $0)
        }) {
     self.id = id; self.gate = gate; self.scheduler = scheduler
+    self.diagnostics = diagnostics
     self.foreground = foreground; self.presentationCurrent = presentationCurrent
     self.prepare = prepare; self.perform = perform; self.finalize = finalize; self.present = present
     self.disable = disable; self.dismiss = dismiss
@@ -100,11 +141,11 @@ final class IOSVaultRetirementFlow {
     precondition(Thread.isMainThread && phase == .new)
     launchReply = completion
     do { reservation = try gate.reserveRemoval() }
-    catch { finish(.failure((error as? IOSVaultFailure) ?? .storage)); return }
+    catch { diagnostics.fail(.admission); finish(.failure((error as? IOSVaultFailure) ?? .storage)); return }
     phase = .preflight
     let reservation = self.reservation!, prepare = self.prepare!
     scheduler.worker {
-      let opened = Result { try prepare(reservation) }
+      let opened = Result { try self.diagnostics.observe(.witnessPreparation) { try prepare(reservation) } }
       self.scheduler.main {
         self.prepared = try? opened.get()
         guard self.prepared != nil else { self.finish(.failure(.storage)); return }
@@ -114,6 +155,7 @@ final class IOSVaultRetirementFlow {
         self.phase = .confirming
         do { try self.present?({ self.confirm() }, { self.cancel { _ in } }) }
         catch {
+          self.diagnostics.fail(.presentation)
           self.closePrepared((error as? IOSVaultFailure) == .storage ? .failure(.storage) : .success(.cancelled))
         }
       }
@@ -125,7 +167,9 @@ final class IOSVaultRetirementFlow {
     precondition(Thread.isMainThread)
     guard phase == .confirming else { return }
     guard foreground?() == true, presentationCurrent?() == true else { cancel { _ in }; return }
-    guard prepared != nil, reservation != nil, let authenticate else { finish(.failure(.storage)); return }
+    guard prepared != nil, reservation != nil, let authenticate else {
+      diagnostics.fail(.confirmation); finish(.failure(.storage)); return
+    }
     let attempt = IOSRetirementPermit()
     permit = attempt; phase = .authenticating; authenticationResult = nil
     authenticationBusy?(true)
@@ -158,12 +202,13 @@ final class IOSVaultRetirementFlow {
     precondition(Thread.isMainThread)
     guard phase == .authenticating, foreground?() == true, let outcome = authenticationResult else { return }
     guard presentationCurrent?() == true else { cancel { _ in }; return }
-    guard let attempt = permit else { finish(.failure(.storage)); return }
+    guard let attempt = permit else { diagnostics.fail(.confirmation); finish(.failure(.storage)); return }
     guard outcome == .succeeded else {
       attempt.revoke(); permit = nil; authenticationResult = nil
       phase = .confirming; authenticationBusy?(false); return
     }
     guard attempt.authorize(), let reservation, let owned = prepared, let perform else {
+      diagnostics.fail(.confirmation)
       finish(.failure(.storage)); return
     }
     phase = .dispatching
@@ -171,17 +216,17 @@ final class IOSVaultRetirementFlow {
     scheduler.worker {
       var result: Result<IOSVaultRetirementStatus, IOSVaultFailure>
       do {
-        try owned.requireCurrent()
+        try self.diagnostics.observe(.witnessCheck) { try owned.requireCurrent() }
         if attempt.consume() { try perform(reservation, owned); result = .success(.removed) }
         else { result = .success(.cancelled) }
-      } catch { result = .failure(.storage) }
-      let closed = Result { try owned.close() }
+      } catch { self.diagnostics.fail(.mutation); result = .failure(.storage) }
+      let closed = Result { try self.diagnostics.observe(.witnessClose) { try owned.close() } }
       if case .failure = closed { result = .failure(.storage) }
       if case .success(.removed) = result {
         do {
           guard let finalize = self.finalize else { throw IOSVaultFailure.storage }
           try finalize(reservation)
-        } catch { reservation.block(); result = .failure(.storage) }
+        } catch { self.diagnostics.fail(.finalInventory); reservation.block(); result = .failure(.storage) }
       }
       let delivered = result
       self.scheduler.main {
@@ -213,7 +258,7 @@ final class IOSVaultRetirementFlow {
       closePrepared(.success(.cancelled))
     case .dispatching: permit?.revoke()
     case .closing: break
-    case .new: finish(.failure(.storage))
+    case .new: diagnostics.fail(.admission); finish(.failure(.storage))
     case .closed: preconditionFailure("Closed retirement requires an immutable receipt")
     }
   }
@@ -228,7 +273,7 @@ final class IOSVaultRetirementFlow {
     disable?()
     let owned = prepared
     scheduler.worker {
-      let closed = Result { try owned?.close() }
+      let closed = Result { try self.diagnostics.observe(.witnessClose) { try owned?.close() } }
       self.scheduler.main {
         if case .success = closed { self.prepared = nil; self.finish(outcome) }
         else { self.finish(.failure(.storage)) }
@@ -248,7 +293,7 @@ final class IOSVaultRetirementFlow {
       dismissed = true
       let result: Result<IOSVaultRetirementStatus, IOSVaultFailure>
       if case .success = cleanup { result = outcome }
-      else { self.reservation?.block(); result = .failure(.storage) }
+      else { self.diagnostics.fail(.dismissal); self.reservation?.block(); result = .failure(.storage) }
       self.terminal = result
       let launch = self.launchReply; self.launchReply = nil
       let callbacks = self.waiters; self.waiters.removeAll()
@@ -269,6 +314,10 @@ final class IOSVaultRetirementFlow {
 final class IOSVaultRetirementRegistry {
   static let process = IOSVaultRetirementRegistry()
   private var current: IOSVaultRetirementFlow?
+  func diagnostics(for id: String) -> IOSRetirementDiagnosticTrace? {
+    precondition(Thread.isMainThread)
+    return current?.id == id ? current?.diagnostics : nil
+  }
   func launch(id: String, create: () throws -> IOSVaultRetirementFlow,
               completion: @escaping IOSVaultRetirementFlow.Completion) {
     precondition(Thread.isMainThread)

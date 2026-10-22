@@ -1,5 +1,6 @@
 import '../data/custody_fault.dart';
 import '../data/native_support_diagnostic.dart';
+import '../data/retirement_diagnostic.dart';
 import '../data/vault_service.dart';
 
 enum VaultProblemKind {
@@ -24,6 +25,7 @@ class VaultProblem {
     this.primaryPhraseCode,
     this.primaryPhraseDiagnostic,
     this.inventoryDiagnostic,
+    this.retirementDiagnostic,
   }) : canInspect = true;
   const VaultProblem.custody(
     CustodyFaultKind fault, {
@@ -33,6 +35,7 @@ class VaultProblem {
     this.primaryPhraseCode,
     this.primaryPhraseDiagnostic,
     this.inventoryDiagnostic,
+    this.retirementDiagnostic,
   }) : kind = fault == CustodyFaultKind.missing
            ? VaultProblemKind.missing
            : VaultProblemKind.corrupt,
@@ -44,6 +47,7 @@ class VaultProblem {
     this.primaryPhraseCode,
     this.primaryPhraseDiagnostic,
     this.inventoryDiagnostic,
+    this.retirementDiagnostic,
   }) : kind = VaultProblemKind.cleanupUncertain,
        canInspect = false;
   final VaultProblemKind kind;
@@ -54,6 +58,7 @@ class VaultProblem {
   final String? primaryPhraseCode;
   final NativeSupportDiagnostic? primaryPhraseDiagnostic;
   final NativeSupportDiagnostic? inventoryDiagnostic;
+  final RetirementDiagnostic? retirementDiagnostic;
 
   String get title => switch (kind) {
     VaultProblemKind.networkMismatch => 'Signing network mismatch',

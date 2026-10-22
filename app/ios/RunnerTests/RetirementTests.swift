@@ -33,6 +33,7 @@ private final class RetirementPrepared: IOSPreparedVaultExpectationRemoval {
 
 private final class RetirementRig {
   let gate = IOSVaultStorageGate(), queue = RetirementQueue()
+  let diagnostics = IOSRetirementDiagnosticTrace()
   lazy var prepared = RetirementPrepared(queue)
   var active = true, presentationCurrent = true
   var automaticAuthentication = true
@@ -44,7 +45,7 @@ private final class RetirementRig {
   var confirm: (() -> Void)?, cancel: (() -> Void)?
   var dismissed: ((Result<Void, IOSVaultFailure>) -> Void)?
   func flow(_ id: String = "attempt") -> IOSVaultRetirementFlow {
-    IOSVaultRetirementFlow(id: id, gate: gate, scheduler: queue,
+    IOSVaultRetirementFlow(id: id, gate: gate, scheduler: queue, diagnostics: diagnostics,
       foreground: { self.active }, presentationCurrent: { self.presentationCurrent },
       prepare: { removal in
         XCTAssertTrue(self.queue.inWorker); try removal.requireUncommitted(); self.preparations += 1
@@ -80,6 +81,58 @@ private final class RetirementRig {
 }
 
 final class RetirementTests: XCTestCase {
+  func testDiagnosticAcceptsOnlyTypedPhaseAndNumbersAndKeepsFirstFailure() {
+    let trace = IOSRetirementDiagnosticTrace()
+    XCTAssertNil(trace.wire)
+    trace.fail(.keychainDelete, osStatus: -25308)
+    trace.fail(.witnessClose)
+    trace.fail(.viewingInvalidate, nativeStatus: 2)
+    XCTAssertEqual(trace.wire?["phase"] as? String, "retirement-keychain-delete")
+    XCTAssertEqual(trace.wire?["osStatus"] as? Int32, -25308)
+    XCTAssertEqual(Set(trace.wire!.keys), ["version", "phase", "osStatus"])
+    let other = IOSRetirementDiagnosticTrace()
+    other.fail(.networkReset, nativeStatus: UInt32.max)
+    XCTAssertEqual(other.wire?["nativeStatus"] as? UInt32, UInt32.max)
+    XCTAssertNil(other.wire?["osStatus"])
+  }
+
+  func testFailureStagesRemainExactThroughDismissalAndRegistryReplay() {
+    onMain {
+      for (variant, expected) in [
+        ("prepare", IOSRetirementDiagnosticPhase.witnessPreparation),
+        ("perform", .mutation), ("close", .witnessClose),
+        ("finalize", .finalInventory), ("dismiss", .dismissal),
+      ] {
+        let registry = IOSVaultRetirementRegistry(), rig = RetirementRig()
+        rig.prepareFailure = variant == "prepare"
+        rig.performFailure = variant == "perform"
+        rig.prepared.closeFailure = variant == "close"
+        rig.finalizationFailure = variant == "finalize"
+        registry.launch(id: variant, create: { rig.flow(variant) }) { self.failure($0, .storage) }
+        rig.queue.step()
+        if variant != "prepare" { rig.confirm?(); rig.queue.step() }
+        rig.finishDismissal(variant == "dismiss" ? .failure(.storage) : .success(()))
+        XCTAssertEqual(registry.diagnostics(for: variant)?.wire?["phase"] as? String, expected.rawValue)
+        XCTAssertNil(registry.diagnostics(for: "foreign"))
+        registry.cancel(id: variant) { self.failure($0, .storage) }
+        XCTAssertEqual(registry.diagnostics(for: variant)?.wire?["phase"] as? String, expected.rawValue)
+      }
+    }
+  }
+
+  func testSuccessfulRemovalAndCleanCancellationHaveNoFailureDiagnostic() {
+    onMain {
+      for removing in [false, true] {
+        let rig = RetirementRig(), flow = rig.flow()
+        flow.start { self.success($0, removing ? .removed : .cancelled) }
+        rig.queue.step()
+        if removing { rig.confirm?() } else { rig.cancel?() }
+        rig.queue.step(); rig.finishDismissal()
+        XCTAssertNil(rig.diagnostics.wire)
+      }
+    }
+  }
+
   private func onMain(_ body: () -> Void) {
     if Thread.isMainThread { body() } else { DispatchQueue.main.sync(execute: body) }
   }

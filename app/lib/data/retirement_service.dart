@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 
 import 'native_service.dart';
 import 'privacy_events.dart';
+import 'retirement_diagnostic.dart';
 
 enum RetirementStatus { removed, cancelled, absent }
 
@@ -50,6 +51,9 @@ class PlatformRetirementService implements RetirementService {
             }.contains(error.code)
             ? error.code
             : 'retirement_unconfirmed',
+        retirementDiagnostic: error.code == 'vault_storage'
+            ? RetirementDiagnostic.tryParse(error.details)
+            : null,
       );
     } catch (_) {
       throw const NativeFailure('retirement_unconfirmed');

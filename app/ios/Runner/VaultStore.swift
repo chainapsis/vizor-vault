@@ -166,17 +166,19 @@ enum IOSVaultQueries {
 
   /// Public presence only. Authentication-required attributes still prove the
   /// fixed identity exists; an unknown provider result is never absence.
-  static func presentIdentities(_ keychain: IOSVaultKeychain, network: IOSVaultNetwork = .mainnet) throws -> Set<IOSVaultIdentity> {
+  static func presentIdentities(_ keychain: IOSVaultKeychain, network: IOSVaultNetwork = .mainnet,
+                                diagnostics: IOSRetirementDiagnosticTrace? = nil) throws -> Set<IOSVaultIdentity> {
     var present: Set<IOSVaultIdentity> = []
     for identity in IOSVaultIdentity.known {
       let context = LAContext()
       context.interactionNotAllowed = true
       context.touchIDAuthenticationAllowableReuseDuration = 0
       defer { context.invalidate() }
-      switch keychain.copy(inventory(context: context, identity: identity)).0 {
+      let status = keychain.copy(inventory(context: context, identity: identity)).0
+      switch status {
       case errSecItemNotFound: continue
       case errSecSuccess, errSecInteractionNotAllowed: present.insert(identity)
-      default: throw IOSVaultFailure.unavailable
+      default: diagnostics?.fail(.keychainPresence, osStatus: status); throw IOSVaultFailure.unavailable
       }
     }
     return present
@@ -211,42 +213,51 @@ enum IOSVaultRemoval {
 
   /// The retirement flow owns the first and only descriptor-close result.
   static func mutateHeld(keychain: IOSVaultKeychain, prepared: IOSPreparedVaultExpectationRemoval,
-                         network: IOSVaultNetwork = .mainnet) throws {
-    try IOSVaultStorage.withLock { try mutateLocked(keychain: keychain, prepared: prepared, network: network) }
+                         network: IOSVaultNetwork = .mainnet, diagnostics: IOSRetirementDiagnosticTrace? = nil) throws {
+    try IOSVaultStorage.withLock { try mutateLocked(keychain: keychain, prepared: prepared, network: network, diagnostics: diagnostics) }
   }
 
   private static func mutateLocked(keychain: IOSVaultKeychain, prepared: IOSPreparedVaultExpectationRemoval,
-                                   network: IOSVaultNetwork) throws {
-    try prepared.requireCurrent()
+                                   network: IOSVaultNetwork, diagnostics: IOSRetirementDiagnosticTrace? = nil) throws {
+    do { try prepared.requireCurrent() }
+    catch { diagnostics?.fail(.witnessCheck); throw error }
     let identities: Set<IOSVaultIdentity>
-    do { identities = try IOSVaultQueries.presentIdentities(keychain, network: network) }
+    do { identities = try IOSVaultQueries.presentIdentities(keychain, network: network, diagnostics: diagnostics) }
     catch { throw IOSVaultFailure.storage }
     for identity in IOSVaultIdentity.known where identities.contains(identity) {
-      try prepared.requireCurrent()
+      do { try prepared.requireCurrent() }
+      catch { diagnostics?.fail(.witnessCheck); throw error }
       let context = LAContext()
       context.interactionNotAllowed = true
       context.touchIDAuthenticationAllowableReuseDuration = 0
       defer { context.invalidate() }
       let status = keychain.delete(IOSVaultQueries.removal(context: context, identity: identity))
-      guard status == errSecSuccess || status == errSecItemNotFound else { throw IOSVaultFailure.storage }
-      try requireAbsent(keychain, identity)
+      guard status == errSecSuccess || status == errSecItemNotFound else {
+        diagnostics?.fail(.keychainDelete, osStatus: status); throw IOSVaultFailure.storage
+      }
+      try requireAbsent(keychain, identity, diagnostics: diagnostics)
     }
     // A fixed identity that appeared or could not be proven absent must not be
     // orphaned by removing the marker.
-    for identity in IOSVaultIdentity.known { try requireAbsent(keychain, identity) }
+    for identity in IOSVaultIdentity.known { try requireAbsent(keychain, identity, diagnostics: diagnostics) }
     // The installation expectation is the last persistent item removed.
-    try prepared.removeVerified()
-    try prepared.requireAbsent()
-    for identity in IOSVaultIdentity.known { try requireAbsent(keychain, identity) }
+    do { try prepared.removeVerified() }
+    catch { diagnostics?.fail(.witnessRemoval); throw error }
+    do { try prepared.requireAbsent() }
+    catch { diagnostics?.fail(.witnessAbsence); throw error }
+    for identity in IOSVaultIdentity.known { try requireAbsent(keychain, identity, diagnostics: diagnostics) }
   }
 
-  private static func requireAbsent(_ keychain: IOSVaultKeychain, _ identity: IOSVaultIdentity) throws {
+  private static func requireAbsent(_ keychain: IOSVaultKeychain, _ identity: IOSVaultIdentity,
+                                    diagnostics: IOSRetirementDiagnosticTrace? = nil) throws {
     let context = LAContext()
     context.interactionNotAllowed = true
     context.touchIDAuthenticationAllowableReuseDuration = 0
     defer { context.invalidate() }
     let (status, result) = keychain.copy(IOSVaultQueries.inventory(context: context, identity: identity))
-    guard status == errSecItemNotFound, result == nil else { throw IOSVaultFailure.storage }
+    guard status == errSecItemNotFound, result == nil else {
+      diagnostics?.fail(.keychainAbsence, osStatus: status); throw IOSVaultFailure.storage
+    }
   }
 }
 
@@ -303,7 +314,8 @@ enum IOSVaultInventory: String {
 
   static func observe(keychain: IOSVaultKeychain = IOSSystemVaultKeychain(),
                       expectations: IOSVaultExpectations = IOSFileVaultExpectations.forApp(),
-                      network: IOSVaultNetwork = .mainnet) -> IOSVaultInventoryObservation {
+                      network: IOSVaultNetwork = .mainnet,
+                      retirementDiagnostics: IOSRetirementDiagnosticTrace? = nil) -> IOSVaultInventoryObservation {
     do {
       if try expectations.readPendingCreation() != nil {
         return IOSVaultInventoryObservation(.unavailable, .markerUnavailable)
@@ -319,7 +331,7 @@ enum IOSVaultInventory: String {
     defer { context.invalidate() }
     return IOSVaultStorage.withLock {
       inspectUsing(keychain: keychain, context: context, network: network,
-                   readForm: { try expectations.readForm() })
+                   readForm: { try expectations.readForm() }, retirementDiagnostics: retirementDiagnostics)
     }
   }
 
@@ -386,7 +398,8 @@ enum IOSVaultInventory: String {
   /// interpreted. Empty therefore means marker absence plus total absence.
   private static func inspectUsing(keychain: IOSVaultKeychain, context: LAContext, network: IOSVaultNetwork,
                                    readForm: () throws -> IOSVaultExpectationForm?,
-                                   providerStatus: (OSStatus) -> Void = { _ in }) -> IOSVaultInventoryObservation {
+                                   providerStatus: (OSStatus) -> Void = { _ in },
+                                   retirementDiagnostics: IOSRetirementDiagnosticTrace? = nil) -> IOSVaultInventoryObservation {
     let form: IOSVaultExpectationForm?
     do { form = try readForm() }
     catch let failure as IOSVaultFailure {
@@ -398,6 +411,8 @@ enum IOSVaultInventory: String {
     var present: Set<IOSVaultIdentity> = []
     for identity in IOSVaultIdentity.known {
       let status = keychain.copy(IOSVaultQueries.inventory(context: context, identity: identity)).0
+      // Only final retirement supplies this observer: it requires total absence.
+      if status != errSecItemNotFound { retirementDiagnostics?.fail(.finalInventory, osStatus: status) }
       switch status {
       case errSecItemNotFound: continue
       case errSecSuccess, errSecInteractionNotAllowed: present.insert(identity)
@@ -947,8 +962,9 @@ private final class IOSVaultStore {
     try IOSVaultStorage.withLock { try expectations.prepareRemoval() }
   }
 
-  func removeConfirmed(prepared: IOSPreparedVaultExpectationRemoval) throws {
-    try IOSVaultRemoval.mutateHeld(keychain: keychain, prepared: prepared, network: network)
+  func removeConfirmed(prepared: IOSPreparedVaultExpectationRemoval,
+                       diagnostics: IOSRetirementDiagnosticTrace? = nil) throws {
+    try IOSVaultRemoval.mutateHeld(keychain: keychain, prepared: prepared, network: network, diagnostics: diagnostics)
   }
 
   /// Resumes only a creation transaction proven by the exact durable journal.
@@ -2554,22 +2570,26 @@ final class IOSVaultCoordinator {
   /// Native modal final action only. Once accepted, the serial worker finishes
   /// the removal attempt even across inactivity; it cannot be rolled back.
   /// Preparation and execution run only on the retirement flow's serial queue.
-  func prepareRetirement(_ removal: IOSVaultStorageGate.Removal) throws -> IOSPreparedVaultExpectationRemoval {
+  func prepareRetirement(_ removal: IOSVaultStorageGate.Removal,
+                         diagnostics: IOSRetirementDiagnosticTrace? = nil) throws -> IOSPreparedVaultExpectationRemoval {
     guard removal.belongs(to: storageGate) else { throw IOSVaultFailure.storage }
     try removal.requireUncommitted()
     let cleared = admission.transition {
       (try? removal.requireUncommitted()) != nil && sessions.reset()
     }
-    guard cleared else { removal.block(); throw IOSVaultFailure.storage }
+    guard cleared else { diagnostics?.fail(.sessionReset); removal.block(); throw IOSVaultFailure.storage }
     try removal.requireUncommitted()
     return try store.prepareRemoval()
   }
 
   func performRetirement(_ removal: IOSVaultStorageGate.Removal,
-                         prepared: IOSPreparedVaultExpectationRemoval) throws {
+                         prepared: IOSPreparedVaultExpectationRemoval,
+                         diagnostics: IOSRetirementDiagnosticTrace? = nil) throws {
     guard removal.belongs(to: storageGate) else { throw IOSVaultFailure.storage }
-    try removal.commit { try store.removeConfirmed(prepared: prepared) }
-    guard admission.transition({ sessions.viewingInvalidate() == 0 }) else {
+    try removal.commit { try store.removeConfirmed(prepared: prepared, diagnostics: diagnostics) }
+    let invalidated = admission.transition { sessions.viewingInvalidate() }
+    guard invalidated == 0 else {
+      diagnostics?.fail(.viewingInvalidate, nativeStatus: invalidated)
       viewingBootstrap = .invalidated
       throw IOSVaultFailure.storage
     }
@@ -2577,11 +2597,19 @@ final class IOSVaultCoordinator {
   }
 
   /// Called only after mutation AND the held resource's first close succeeded.
-  func confirmRetirement(_ removal: IOSVaultStorageGate.Removal) throws {
+  func confirmRetirement(_ removal: IOSVaultStorageGate.Removal,
+                         diagnostics: IOSRetirementDiagnosticTrace? = nil) throws {
     guard removal.belongs(to: storageGate) else { throw IOSVaultFailure.storage }
     try removal.requireCommitted()
-    let empty = IOSVaultInventory.observe(keychain: store.keychain, expectations: store.expectations)
-    guard empty.state == .empty, admission.transition({ sessions.networkWalletRemoved() == 0 }) else {
+    let empty = IOSVaultInventory.observe(keychain: store.keychain, expectations: store.expectations,
+                                         retirementDiagnostics: diagnostics)
+    guard empty.state == .empty else {
+      diagnostics?.fail(.finalInventory)
+      removal.block(); throw IOSVaultFailure.storage
+    }
+    let reset = admission.transition { sessions.networkWalletRemoved() }
+    guard reset == 0 else {
+      diagnostics?.fail(.networkReset, nativeStatus: reset)
       removal.block(); throw IOSVaultFailure.storage
     }
   }

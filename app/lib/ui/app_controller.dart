@@ -18,6 +18,7 @@ import '../data/phrase_service.dart';
 import '../data/passphrase_service.dart';
 import '../data/recovery_service.dart';
 import '../data/retirement_service.dart';
+import '../data/retirement_diagnostic.dart';
 import '../data/shared_spend_service.dart';
 import '../data/setup_metadata_service.dart';
 import '../data/vault_service.dart';
@@ -571,6 +572,8 @@ class AppController extends ChangeNotifier {
       _privateOwner.isKind(PrivateOperationKind.retirement) &&
       _privateOwner.current!.phase != PrivateOperationPhase.opening;
   String? retirementMessage;
+  RetirementDiagnostic? _retirementDiagnostic;
+  RetirementDiagnostic? get retirementDiagnostic => _retirementDiagnostic;
   _RetirementAttempt? _retirementAttempt;
   AppStage _retirementOrigin = AppStage.shell;
   AppStage _phraseOrigin = AppStage.shell;
@@ -707,6 +710,7 @@ class AppController extends ChangeNotifier {
         requests.hasCleanupFault ||
         addresses.hasCleanupFault) {
       return VaultProblem.cleanup(
+        retirementDiagnostic: _retirementDiagnostic,
         inspectionCode: currentInspectionCode,
         entryInspectionCode: entryInspection?.supportCode,
         entryInspectionDiagnostic: entryInspection?.diagnostic,
@@ -2277,6 +2281,7 @@ class AppController extends ChangeNotifier {
     final lease = _beginOperation(PrivateOperationKind.retirement);
     if (lease == null) return Future<void>.value();
     final attempt = _RetirementAttempt(newPrivateOperationId());
+    _retirementDiagnostic = null;
     _retirementAttempt = attempt;
     final task = _awaitRetirement(attempt);
     unawaited(() async {
@@ -2295,6 +2300,7 @@ class AppController extends ChangeNotifier {
         identical(_retirementAttempt, attempt) &&
         error is NativeFailure &&
         error.code == 'vault_storage') {
+      _retirementDiagnostic ??= error.retirementDiagnostic;
       _setupCleanupFault = true;
     }
   }
@@ -2443,6 +2449,7 @@ class AppController extends ChangeNotifier {
       _retirementAttempt = null;
       retirementMessage =
           'Wallet removed from this phone. Any other copies are unchanged.';
+      _retirementDiagnostic = null;
       section = AppSection.home;
       _dispatch(AppEvent.retirementVerified);
       return;
