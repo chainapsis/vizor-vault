@@ -85,7 +85,12 @@ void main() {
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
       final service = PlatformRetirementService();
-      for (final code in ['vault_storage', 'vault_busy', 'provider-private']) {
+      for (final code in [
+        'vault_storage',
+        'vault_cancelled',
+        'vault_busy',
+        'provider-private',
+      ]) {
         messenger.setMockMethodCallHandler(
           channel,
           (_) async => throw PlatformException(
@@ -100,7 +105,9 @@ void main() {
             isA<NativeFailure>().having(
               (e) => e.retirementDiagnostic?.osStatus,
               'status',
-              code == 'vault_storage' ? -25308 : null,
+              const {'vault_storage', 'vault_cancelled'}.contains(code)
+                  ? -25308
+                  : null,
             ),
           ),
         );
@@ -122,6 +129,63 @@ void main() {
           ),
         ),
       );
+    },
+  );
+
+  testWidgets(
+    'diagnosed native cancellation preserves custody and shows support cause without a storage fault',
+    (tester) async {
+      final signer = SealController(CustodyObservationNative());
+      final retirement = RecordingRetirementService();
+      final app = AppController(
+        signer,
+        passphraseService: PassphraseFake(),
+        retirementService: retirement,
+        networkService: RemovalNetworkService(),
+        vaultService: MemoryVaultService(
+          state: VaultState.locked,
+          profile: 'android-strongbox',
+        ),
+      );
+      addTearDown(() {
+        app.dispose();
+        signer.dispose();
+      });
+      await app.refreshInventory();
+      app.openRetirement();
+      retirement.onLaunch = (_) => Future.error(
+        NativeFailure(
+          'vault_cancelled',
+          retirementDiagnostic: RetirementDiagnostic.tryParse({
+            'version': 1,
+            'phase': 'retirement-cancel-presentation',
+          }),
+        ),
+      );
+      await app.launchRetirement();
+      expect(retirement.cancellations, isEmpty);
+      expect(app.retirementMessage, contains('Removal cancelled.'));
+      expect(app.canLaunchRetirement, isTrue);
+      expect(app.inventory?.state, VaultState.locked);
+      expect(app.custodyFault, isNull);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: RetirementScreen(controller: app),
+        ),
+      );
+      expect(
+        find.text('Removal phase: retirement-cancel-presentation'),
+        findsNothing,
+      );
+      await tester.ensureVisible(find.text('Details for support'));
+      await tester.tap(find.text('Details for support'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Removal phase: retirement-cancel-presentation'),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
     },
   );
 

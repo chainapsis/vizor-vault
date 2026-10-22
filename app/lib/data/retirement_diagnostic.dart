@@ -22,6 +22,16 @@ final class RetirementDiagnostic {
     'retirement-presentation',
     'retirement-dismissal',
     'retirement-presentation-clear',
+    'retirement-cancel-presentation',
+    'retirement-cancel-permit',
+    'retirement-cancel-requested',
+    'retirement-cancel-inactive',
+    'retirement-cancel-background',
+    'retirement-cancel-attachment',
+    'retirement-cancel-window',
+    'retirement-cancel-disappearance',
+    'retirement-cancel-capture',
+    'retirement-cancel-activation-expired',
   };
   static const _keychainPhases = {
     'retirement-keychain-presence',

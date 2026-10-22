@@ -10,6 +10,11 @@ enum IOSRetirementDiagnosticPhase: String, CaseIterable {
   case networkReset = "retirement-network-reset", confirmation = "retirement-confirmation"
   case mutation = "retirement-mutation", presentation = "retirement-presentation"
   case dismissal = "retirement-dismissal", presentationClear = "retirement-presentation-clear"
+  case cancelPresentation = "retirement-cancel-presentation", cancelPermit = "retirement-cancel-permit"
+  case cancelRequested = "retirement-cancel-requested", cancelInactive = "retirement-cancel-inactive"
+  case cancelBackground = "retirement-cancel-background", cancelAttachment = "retirement-cancel-attachment"
+  case cancelWindow = "retirement-cancel-window", cancelDisappearance = "retirement-cancel-disappearance"
+  case cancelCapture = "retirement-cancel-capture", cancelActivationExpired = "retirement-cancel-activation-expired"
 }
 
 /// One attempt's first failure only. No provider text, attributes or wallet data.
@@ -89,6 +94,7 @@ final class IOSVaultRetirementFlow {
   private let gate: IOSVaultStorageGate
   private let scheduler: IOSVaultRetirementScheduling
   private var foreground: (() -> Bool)?
+  private var applicationActive: (() -> Bool)?
   private var presentationCurrent: (() -> Bool)?
   private var prepare: ((IOSVaultStorageGate.Removal) throws -> IOSPreparedVaultExpectationRemoval)?
   private var perform: ((IOSVaultStorageGate.Removal, IOSPreparedVaultExpectationRemoval) throws -> Void)?
@@ -101,6 +107,7 @@ final class IOSVaultRetirementFlow {
   private var prompt: (() -> Void)?
   private var authenticationTimeout: (() -> Void)?
   private var authenticationResult: IOSQrAutoCloseCredentialResult?
+  private var credentialSucceeded = false
   private var permit: IOSRetirementPermit?
   private var phase = Phase.new
   private var reservation: IOSVaultStorageGate.Removal?
@@ -118,6 +125,7 @@ final class IOSVaultRetirementFlow {
   init(id: String, gate: IOSVaultStorageGate,
        scheduler: IOSVaultRetirementScheduling = IOSVaultRetirementScheduler(),
        diagnostics: IOSRetirementDiagnosticTrace = IOSRetirementDiagnosticTrace(),
+       applicationActive: @escaping () -> Bool,
        foreground: @escaping () -> Bool, presentationCurrent: @escaping () -> Bool,
        prepare: @escaping (IOSVaultStorageGate.Removal) throws -> IOSPreparedVaultExpectationRemoval,
        perform: @escaping (IOSVaultStorageGate.Removal, IOSPreparedVaultExpectationRemoval) throws -> Void,
@@ -131,6 +139,7 @@ final class IOSVaultRetirementFlow {
        }) {
     self.id = id; self.gate = gate; self.scheduler = scheduler
     self.diagnostics = diagnostics
+    self.applicationActive = applicationActive
     self.foreground = foreground; self.presentationCurrent = presentationCurrent
     self.prepare = prepare; self.perform = perform; self.finalize = finalize; self.present = present
     self.disable = disable; self.dismiss = dismiss
@@ -171,12 +180,14 @@ final class IOSVaultRetirementFlow {
       diagnostics.fail(.confirmation); finish(.failure(.storage)); return
     }
     let attempt = IOSRetirementPermit()
-    permit = attempt; phase = .authenticating; authenticationResult = nil
+    permit = attempt; phase = .authenticating; authenticationResult = nil; credentialSucceeded = false
     authenticationBusy?(true)
     guard phase == .authenticating, permit === attempt else { return }
     authenticationTimeout = scheduler.timeout { [weak self, weak attempt] in
       guard let self, let attempt else { return }
-      self.credentialResult(.unavailable, attempt: attempt)
+      if self.phase == .authenticating, self.permit === attempt, self.credentialSucceeded {
+        self.cancel(reason: .cancelActivationExpired) { _ in }
+      } else { self.credentialResult(.unavailable, attempt: attempt) }
     }
     let cancellation = authenticate { [weak self, weak attempt] outcome in
       guard let self, let attempt else { return }
@@ -191,17 +202,27 @@ final class IOSVaultRetirementFlow {
     precondition(Thread.isMainThread)
     guard phase == .authenticating, permit === attempt, authenticationResult == nil else { return }
     authenticationResult = outcome
+    credentialSucceeded = outcome == .succeeded
     let cancel = prompt; prompt = nil
-    let stopTimeout = authenticationTimeout; authenticationTimeout = nil
-    stopTimeout?(); cancel?()
+    if !credentialSucceeded { stopAuthenticationTimeout() }
+    cancel?()
     resume()
+  }
+
+  private func stopAuthenticationTimeout() {
+    let stop = authenticationTimeout; authenticationTimeout = nil; stop?()
   }
 
   /// Expected credential inactivity is covered; a result never bypasses active presentation.
   func resume() {
     precondition(Thread.isMainThread)
-    guard phase == .authenticating, foreground?() == true, let outcome = authenticationResult else { return }
-    guard presentationCurrent?() == true else { cancel { _ in }; return }
+    guard phase == .authenticating, foreground?() == true,
+          applicationActive?() == true, let outcome = authenticationResult else { return }
+    guard presentationCurrent?() == true else {
+      if credentialSucceeded { diagnostics.fail(.cancelPresentation) }
+      cancel { _ in }; return
+    }
+    stopAuthenticationTimeout()
     guard let attempt = permit else { diagnostics.fail(.confirmation); finish(.failure(.storage)); return }
     guard outcome == .succeeded else {
       attempt.revoke(); permit = nil; authenticationResult = nil
@@ -218,7 +239,7 @@ final class IOSVaultRetirementFlow {
       do {
         try self.diagnostics.observe(.witnessCheck) { try owned.requireCurrent() }
         if attempt.consume() { try perform(reservation, owned); result = .success(.removed) }
-        else { result = .success(.cancelled) }
+        else { self.diagnostics.fail(.cancelPermit); result = .success(.cancelled) }
       } catch { self.diagnostics.fail(.mutation); result = .failure(.storage) }
       let closed = Result { try self.diagnostics.observe(.witnessClose) { try owned.close() } }
       if case .failure = closed { result = .failure(.storage) }
@@ -238,12 +259,13 @@ final class IOSVaultRetirementFlow {
 
   func inactive() {
     precondition(Thread.isMainThread)
-    if !hasCredentialHandoff { cancel { _ in } }
+    if !hasCredentialHandoff { cancel(reason: .cancelInactive) { _ in } }
   }
 
-  func cancel(completion: @escaping Completion) {
+  func cancel(reason: IOSRetirementDiagnosticPhase = .cancelRequested, completion: @escaping Completion) {
     precondition(Thread.isMainThread)
     if let terminal { completion(terminal); return }
+    if credentialSucceeded || (phase == .authenticating && reason != .cancelRequested) { diagnostics.fail(reason) }
     guard waiters.count < 64 else { completion(.failure(.busy)); return }
     waiters.append(completion)
     switch phase {
@@ -300,6 +322,7 @@ final class IOSVaultRetirementFlow {
       // Cache only the immutable status and any unverified file resource.
       // Never retain an old UIKit controller, bridge or Flutter result closure.
       self.foreground = nil; self.presentationCurrent = nil; self.prepare = nil; self.perform = nil; self.finalize = nil
+      self.applicationActive = nil
       self.present = nil; self.disable = nil; self.dismiss = nil
       self.authenticate = nil; self.authenticationBusy = nil; self.permit = nil
       launch?(result)
@@ -339,6 +362,6 @@ final class IOSVaultRetirementRegistry {
   func resume() { current?.resume() }
   func interrupt() {
     precondition(Thread.isMainThread)
-    current?.cancel { _ in }
+    current?.cancel(reason: .cancelBackground) { _ in }
   }
 }

@@ -48,10 +48,12 @@ class PlatformRetirementService implements RetirementService {
               'vault_storage',
               'vault_busy',
               'vault_inactive',
+              'vault_cancelled',
             }.contains(error.code)
             ? error.code
             : 'retirement_unconfirmed',
-        retirementDiagnostic: error.code == 'vault_storage'
+        retirementDiagnostic:
+            const {'vault_storage', 'vault_cancelled'}.contains(error.code)
             ? RetirementDiagnostic.tryParse(error.details)
             : null,
       );

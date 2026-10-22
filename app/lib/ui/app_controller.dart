@@ -978,9 +978,6 @@ class AppController extends ChangeNotifier {
     } else {
       _resume?.complete();
       _resume = null;
-      if (_retirementAttempt case final attempt? when attempt.receipt == null) {
-        unawaited(_queryRetirement(attempt));
-      }
       if (!networkBusy &&
           !recoveryBusy &&
           !_inventoryAuthenticating &&
@@ -1884,6 +1881,11 @@ class AppController extends ChangeNotifier {
         authenticate: false,
       );
       _backgrounded = false;
+      // A credential sheet is only inactive. Its native removal must finish
+      // before Dart reconciles anything; cancel is reserved for real background.
+      if (_retirementAttempt case final attempt? when attempt.receipt == null) {
+        unawaited(_queryRetirement(attempt));
+      }
     }
     setActive(state == AppLifecycleState.resumed);
     if ((const {
@@ -2296,6 +2298,22 @@ class AppController extends ChangeNotifier {
   }
 
   void _retainRetirementFailure(_RetirementAttempt attempt, Object error) {
+    if (!_disposed &&
+        identical(_retirementAttempt, attempt) &&
+        error is NativeFailure &&
+        error.code == 'vault_cancelled' &&
+        error.retirementDiagnostic != null) {
+      _retirementDiagnostic ??= error.retirementDiagnostic;
+      if (attempt.receipt != null &&
+          attempt.receipt != RetirementStatus.cancelled) {
+        _setupCleanupFault = true;
+      } else {
+        // The native exact receipt is still cancellation, never removal proof.
+        // Keep its fixed support reason without converting it to a storage fault.
+        _recordRetirement(attempt, RetirementStatus.cancelled);
+      }
+      return;
+    }
     if (!_disposed &&
         identical(_retirementAttempt, attempt) &&
         error is NativeFailure &&

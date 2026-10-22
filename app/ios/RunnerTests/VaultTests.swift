@@ -867,7 +867,7 @@ final class VaultTests: XCTestCase {
     let closed = expectation(description: "native cancelled receipt cached")
     onMain {
       registry.launch(id: id, create: {
-        IOSVaultRetirementFlow(id: id, gate: gate, foreground: { true }, presentationCurrent: { true },
+        IOSVaultRetirementFlow(id: id, gate: gate, applicationActive: { true }, foreground: { true }, presentationCurrent: { true },
           prepare: { _ in try expected.prepareRemoval() }, perform: { _, _ in XCTFail("Cancellation cannot delete") }, finalize: { _ in XCTFail("Cancellation cannot finalize") },
           present: { _, cancel in cancel() }, disable: {}, dismiss: { $0(.success(())) })
       }) { result in XCTAssertEqual(try? result.get(), .cancelled); closed.fulfill() }
@@ -916,7 +916,7 @@ final class VaultTests: XCTestCase {
     let finished = expectation(description: "replacement refused before Keychain")
     var flow: IOSVaultRetirementFlow!
     onMain {
-      flow = IOSVaultRetirementFlow(id: "replacement", gate: gate, foreground: { true }, presentationCurrent: { true },
+      flow = IOSVaultRetirementFlow(id: "replacement", gate: gate, applicationActive: { true }, foreground: { true }, presentationCurrent: { true },
         prepare: { try coordinator.prepareRetirement($0) }, perform: { try coordinator.performRetirement($0, prepared: $1) }, finalize: { try coordinator.confirmRetirement($0) },
         present: { confirm, _ in
           try FileManager.default.moveItem(at: marker.directory.appendingPathComponent("vault.expected"), to: root.appendingPathComponent("retained"))
@@ -943,7 +943,7 @@ final class VaultTests: XCTestCase {
     let finished = expectation(description: "first close uncertainty preserved")
     onMain {
       registry.launch(id: "uncertain", create: {
-        IOSVaultRetirementFlow(id: "uncertain", gate: gate, foreground: { true }, presentationCurrent: { true },
+        IOSVaultRetirementFlow(id: "uncertain", gate: gate, applicationActive: { true }, foreground: { true }, presentationCurrent: { true },
           prepare: { removal in let prepared = try coordinator.prepareRetirement(removal); held = prepared; return prepared },
           perform: { try coordinator.performRetirement($0, prepared: $1) }, finalize: { try coordinator.confirmRetirement($0) }, present: { confirm, _ in confirm() }, disable: {}, dismiss: { $0(.success(())) },
           authenticate: { reply in reply(.succeeded); return {} })
@@ -969,7 +969,7 @@ final class VaultTests: XCTestCase {
     var dismiss: ((Result<Void, IOSVaultFailure>) -> Void)?
     onMain {
       coordinator.didBecomeActive()
-      flow = IOSVaultRetirementFlow(id: "committed", gate: gate, foreground: { active }, presentationCurrent: { true },
+      flow = IOSVaultRetirementFlow(id: "committed", gate: gate, applicationActive: { true }, foreground: { active }, presentationCurrent: { true },
         prepare: { try coordinator.prepareRetirement($0) }, perform: { try coordinator.performRetirement($0, prepared: $1) }, finalize: { try coordinator.confirmRetirement($0) },
         present: { confirm, _ in confirm() }, disable: {}, dismiss: { dismiss = $0; ready.fulfill() },
         authenticate: { reply in reply(.succeeded); return {} })

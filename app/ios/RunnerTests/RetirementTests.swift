@@ -19,6 +19,8 @@ private final class RetirementPrepared: IOSPreparedVaultExpectationRemoval {
   let queue: RetirementQueue
   var removed = false, closed = false, closeFailure = false
   var closes = 0
+  var markerless = false
+  var form: IOSVaultExpectationForm? { markerless ? nil : .bound(.mainnet) }
   init(_ queue: RetirementQueue) { self.queue = queue }
   func requireCurrent() throws { guard !closed, !removed else { throw IOSVaultFailure.storage } }
   func removeVerified() throws { try requireCurrent(); removed = true }
@@ -36,6 +38,7 @@ private final class RetirementRig {
   let diagnostics = IOSRetirementDiagnosticTrace()
   lazy var prepared = RetirementPrepared(queue)
   var active = true, presentationCurrent = true
+  var applicationActive = true
   var automaticAuthentication = true
   var authentications = 0, authenticationCancellations = 0
   var authenticationBusy = false
@@ -46,6 +49,7 @@ private final class RetirementRig {
   var dismissed: ((Result<Void, IOSVaultFailure>) -> Void)?
   func flow(_ id: String = "attempt") -> IOSVaultRetirementFlow {
     IOSVaultRetirementFlow(id: id, gate: gate, scheduler: queue, diagnostics: diagnostics,
+      applicationActive: { self.applicationActive },
       foreground: { self.active }, presentationCurrent: { self.presentationCurrent },
       prepare: { removal in
         XCTAssertTrue(self.queue.inWorker); try removal.requireUncommitted(); self.preparations += 1
@@ -81,6 +85,81 @@ private final class RetirementRig {
 }
 
 final class RetirementTests: XCTestCase {
+  func testSceneActivationBeforeApplicationActiveWaitsWithoutCancellingAuthenticatedRemoval() {
+    onMain {
+      for markerless in [false, true] {
+        let rig = RetirementRig(); rig.automaticAuthentication = false; rig.prepared.markerless = markerless
+        let flow = rig.flow(); var removed = false
+        flow.start { self.success($0, .removed); removed = true }; rig.queue.step(); rig.confirm?()
+        rig.active = false; rig.applicationActive = false; rig.presentationCurrent = false; flow.inactive()
+        rig.authenticationReplies[0](.succeeded)
+        XCTAssertTrue(flow.hasCredentialHandoff); XCTAssertTrue(rig.queue.workers.isEmpty)
+        // SceneDelegate has resumed the scene gate; UIApplication is still inactive.
+        rig.active = true; flow.resume()
+        XCTAssertTrue(flow.hasCredentialHandoff); XCTAssertTrue(rig.queue.workers.isEmpty)
+        XCTAssertNil(rig.dismissed); XCTAssertNil(rig.diagnostics.wire)
+        // The actual aggregate app-active notification supplies the next trigger.
+        rig.applicationActive = true; rig.presentationCurrent = true; flow.resume(); flow.resume()
+        XCTAssertEqual(rig.queue.workers.count, 1); XCTAssertEqual(rig.authentications, 1)
+        rig.queue.step(); rig.finishDismissal()
+        XCTAssertTrue(removed); XCTAssertEqual(rig.mutations, 1); XCTAssertNil(rig.diagnostics.wire)
+      }
+    }
+  }
+
+  func testAppActivationBeforeSceneReturnStillRequiresOriginalActivePresentation() {
+    onMain {
+      let rig = RetirementRig(); rig.automaticAuthentication = false
+      let flow = rig.flow(); flow.start { self.success($0, .removed) }; rig.queue.step(); rig.confirm?()
+      rig.active = false; rig.applicationActive = false
+      rig.authenticationReplies[0](.succeeded)
+      rig.applicationActive = true; flow.resume(); XCTAssertTrue(rig.queue.workers.isEmpty)
+      rig.active = true; flow.resume(); rig.queue.step(); rig.finishDismissal()
+      XCTAssertEqual(rig.mutations, 1); XCTAssertEqual(rig.authentications, 1)
+    }
+  }
+
+  func testSuccessfulCredentialCannotRemoveFromChangedPresentationAndReportsCancellation() {
+    onMain {
+      let rig = RetirementRig(); rig.automaticAuthentication = false
+      let flow = rig.flow(); flow.start { self.success($0, .cancelled) }; rig.queue.step(); rig.confirm?()
+      rig.presentationCurrent = false; rig.authenticationReplies[0](.succeeded)
+      rig.queue.step(); rig.finishDismissal()
+      XCTAssertEqual(rig.mutations, 0); XCTAssertFalse(rig.gate.hasCleanupFault)
+      XCTAssertEqual(rig.diagnostics.wire?["phase"] as? String, "retirement-cancel-presentation")
+      XCTAssertTrue(flow.isClosed)
+    }
+  }
+
+  func testSuccessfulAuthenticationActivationWaitRemainsBoundedByOriginalTimeout() {
+    onMain {
+      let rig = RetirementRig(); rig.automaticAuthentication = false
+      let flow = rig.flow(); flow.start { self.success($0, .cancelled) }; rig.queue.step(); rig.confirm?()
+      rig.active = false; rig.applicationActive = false
+      rig.authenticationReplies[0](.succeeded); rig.queue.timeouts[0]()
+      rig.queue.step(); rig.finishDismissal()
+      XCTAssertEqual(rig.mutations, 0)
+      XCTAssertEqual(rig.diagnostics.wire?["phase"] as? String, "retirement-cancel-activation-expired")
+      rig.active = true; rig.applicationActive = true; flow.resume()
+      XCTAssertTrue(rig.queue.workers.isEmpty); XCTAssertFalse(rig.gate.hasCleanupFault)
+    }
+  }
+
+  func testEveryPostCredentialCancellationKeepsItsFixedCauseAndNeverMutates() {
+    onMain {
+      for reason in [IOSRetirementDiagnosticPhase.cancelRequested, .cancelBackground, .cancelWindow,
+                     .cancelDisappearance, .cancelCapture, .cancelAttachment] {
+        let rig = RetirementRig(); rig.automaticAuthentication = false
+        let flow = rig.flow(); flow.start { self.success($0, .cancelled) }; rig.queue.step(); rig.confirm?()
+        rig.authenticationReplies[0](.succeeded)
+        flow.cancel(reason: reason) { self.success($0, .cancelled) }
+        rig.queue.step(); rig.finishDismissal()
+        XCTAssertEqual(rig.mutations, 0); XCTAssertFalse(rig.gate.hasCleanupFault)
+        XCTAssertEqual(rig.diagnostics.wire?["phase"] as? String, reason.rawValue)
+      }
+    }
+  }
+
   func testDiagnosticAcceptsOnlyTypedPhaseAndNumbersAndKeepsFirstFailure() {
     let trace = IOSRetirementDiagnosticTrace()
     XCTAssertNil(trace.wire)
@@ -413,7 +492,7 @@ final class RetirementTests: XCTestCase {
       let rig = RetirementRig(), registry = IOSVaultRetirementRegistry()
       var presentation: Capture? = Capture(), reply: Capture? = Capture()
       weak var weakPresentation = presentation, weakReply = reply
-      let flow = IOSVaultRetirementFlow(id: "release", gate: rig.gate, scheduler: rig.queue,
+      let flow = IOSVaultRetirementFlow(id: "release", gate: rig.gate, scheduler: rig.queue, applicationActive: { true },
         foreground: { [held = presentation!] in _ = held; return true }, presentationCurrent: { true },
         prepare: { _ in rig.prepared }, perform: { _, _ in XCTFail("Cancellation mutated custody") }, finalize: { _ in XCTFail("Cancellation finalized removal") },
         present: { confirm, cancel in rig.confirm = confirm; rig.cancel = cancel },

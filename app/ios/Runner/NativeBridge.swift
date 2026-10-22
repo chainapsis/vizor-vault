@@ -107,6 +107,7 @@ final class NativeBridge {
   private let rustAdmission: IOSRustAdmission
   let vault: IOSVaultCoordinator
   private let retirements: IOSVaultRetirementRegistry
+  private var retirementActiveObserver: NSObjectProtocol?
   private var storageGate: IOSVaultStorageGate { vault.storageGate }
   private lazy var genericWork = IOSGenericNativeWork(gate: storageGate)
   private lazy var cameraPermission = IOSCameraPermissionOwner(gate: storageGate)
@@ -444,6 +445,10 @@ final class NativeBridge {
     rustAdmission = admission
     vault = IOSVaultCoordinator(admission: admission)
     retirements = .process
+  }
+
+  deinit {
+    if let retirementActiveObserver { NotificationCenter.default.removeObserver(retirementActiveObserver) }
   }
 
   #if DEBUG
@@ -846,6 +851,15 @@ final class NativeBridge {
   }
 
   func configure(messenger: FlutterBinaryMessenger, presenter: @escaping () -> UIViewController?) {
+    if retirementActiveObserver == nil {
+      retirementActiveObserver = NotificationCenter.default.addObserver(
+        forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
+      ) { [weak self] _ in
+        // Scene activation can precede the aggregate application state. Resume
+        // only from this real event, after UIKit finishes delivering it.
+        DispatchQueue.main.async { [weak self] in self?.retirements.resume() }
+      }
+    }
     _ = qrAutoClose.read()
     recoveryPresentationSource = presenter
     let window: () -> UIWindow? = { [weak self] in
@@ -1111,6 +1125,10 @@ final class NativeBridge {
       let reply: IOSVaultRetirementFlow.Completion = { outcome in
         switch outcome {
         case .success(let status):
+          if status == .cancelled, let diagnostic = diagnostics.wire {
+            result(Self.flutterError(code: "vault_cancelled", message: "Wallet removal was cancelled.",
+              diagnostic: diagnostic)); return
+          }
           if status == .removed {
             self.qrPresentation?.revokeAll()
             self.responseDisplayId = nil
@@ -1145,7 +1163,7 @@ final class NativeBridge {
               let presenter = self.recoveryPresentationSource(), presenter.presentedViewController == nil,
               presenter.viewIfLoaded?.window != nil, !presenter.isBeingPresented,
               !presenter.isBeingDismissed else { throw IOSVaultFailure.inactive }
-        let controller = IOSRetirementViewController(), coordinator = self.vault
+        let controller = IOSRetirementViewController(diagnostics: diagnostics), coordinator = self.vault
         let authenticate: (@escaping (IOSQrAutoCloseCredentialResult) -> Void) -> () -> Void
         #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
         authenticate = IOSAppE2E.authenticateRetirementFixture
@@ -1154,6 +1172,7 @@ final class NativeBridge {
           reason: "Confirm your device passcode to remove this wallet", completion: $0) }
         #endif
         return IOSVaultRetirementFlow(id: id, gate: self.storageGate, diagnostics: diagnostics,
+          applicationActive: { UIApplication.shared.applicationState == .active },
           foreground: { [weak self] in self?.lifecycleGate.ticketIfActive() != nil },
           presentationCurrent: { controller.presentationIsCurrent },
           prepare: { removal in

@@ -285,6 +285,26 @@ void main() {
     expect(rig.app.retirementMessage, contains('Removal cancelled.'));
   });
 
+  test('credential inactivity resumes without cancelling the pending native removal', () async {
+    final launch = Completer<RetirementStatus>();
+    rig.retirement.onLaunch = (_) => launch.future;
+    rig.app.openRetirement();
+    final pending = rig.app.launchRetirement();
+    final reads = rig.vault.inspections;
+    rig.app.onLifecycle(AppLifecycleState.inactive);
+    rig.app.onLifecycle(AppLifecycleState.resumed);
+    await settle();
+    expect(rig.retirement.cancellations, isEmpty);
+    expect(rig.app.retirementBusy, isTrue);
+    expect(rig.vault.inspections, reads);
+    rig.empty();
+    launch.complete(RetirementStatus.removed);
+    await pending;
+    expect(rig.app.stage, AppStage.welcome);
+    expect(rig.vault.inspections, reads + 1);
+    expect(rig.retirement.cancellations, isEmpty);
+  });
+
   test('background preserves native commitment and resume reconciles a missing reply before proof', () async {
     final launch = Completer<RetirementStatus>();
     rig.retirement.onLaunch = (_) => launch.future;

@@ -22,12 +22,14 @@ final class IOSRetirementViewController: UIViewController {
   private var dismissalScheduled = false
   private var busyFocusScheduled = false
   private var closeWaiters: [(Result<Void, IOSVaultFailure>) -> Void] = []
+  private let diagnostics: IOSRetirementDiagnosticTrace?
 
   #if DEBUG
   var testBusyFocus: ((UIView) -> Void)?
   #endif
 
-  init() {
+  init(diagnostics: IOSRetirementDiagnosticTrace? = nil) {
+    self.diagnostics = diagnostics
     super.init(nibName: nil, bundle: nil)
     modalPresentationStyle = .fullScreen
     isModalInPresentation = true
@@ -47,7 +49,9 @@ final class IOSRetirementViewController: UIViewController {
     try IOSRecoveryStyle.registerFonts()
     self.confirm = confirm; self.cancel = cancel
     presenter.present(self, animated: false) {
-      if self.presentingViewController !== presenter || self.view.window == nil { self.cancel?() }
+      if self.presentingViewController !== presenter || self.view.window == nil {
+        self.diagnostics?.fail(.cancelAttachment); self.cancel?()
+      }
     }
   }
 
@@ -93,13 +97,16 @@ final class IOSRetirementViewController: UIViewController {
       observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
         guard let self else { return }
         if name == UIApplication.willResignActiveNotification && self.authenticating { return }
+        let reason: IOSRetirementDiagnosticPhase = name == UIApplication.willResignActiveNotification
+          ? .cancelInactive : (name == UIApplication.didEnterBackgroundNotification ? .cancelBackground : .cancelCapture)
+        self.diagnostics?.fail(reason)
         self.cancel?()
       })
     }
     if #available(iOS 17.0, *) {
       registerForTraitChanges([UITraitSceneCaptureState.self]) { (owner: IOSRetirementViewController, _: UITraitCollection) in
         if owner.authenticating && owner.traitCollection.sceneCaptureState != .active { return }
-        if !owner.presentationIsCurrent { owner.cancel?() }
+        if !owner.presentationIsCurrent { owner.diagnostics?.fail(.cancelCapture); owner.cancel?() }
       }
     }
   }
@@ -108,21 +115,30 @@ final class IOSRetirementViewController: UIViewController {
     super.viewDidAppear(animated)
     disappearanceStarted = false; disappeared = false
     if finishing { completeDismissal(); return }
-    attachedWindow = view.window; attachedScene = view.window?.windowScene
+    if attachedWindow == nil && attachedScene == nil {
+      attachedWindow = view.window; attachedScene = view.window?.windowScene
+    }
     if #unavailable(iOS 17.0), let screen = attachedScene?.screen {
       observers.append(NotificationCenter.default.addObserver(forName: UIScreen.capturedDidChangeNotification,
         object: screen, queue: .main) { [weak self] _ in
           guard let self else { return }
           if self.authenticating && !screen.isCaptured { return }
-          if !self.presentationIsCurrent { self.cancel?() }
+          if !self.presentationIsCurrent { self.diagnostics?.fail(.cancelCapture); self.cancel?() }
         })
     }
-    if !presentationIsCurrent { cancel?() }
+    // The credential sheet may uncover this controller before UIKit reports
+    // the application active. Keep the original attachment; resume rechecks it.
+    let waitingForCredential = authenticating && attachmentIsCurrent && !captureIsActive
+    if !presentationIsCurrent && !waitingForCredential {
+      diagnostics?.fail(.cancelAttachment); cancel?()
+    }
   }
   override func viewDidLayoutSubviews() {
     super.viewDidLayoutSubviews()
     if attachedWindow != nil, !finishing,
-       attachedWindow !== view.window || attachedScene !== view.window?.windowScene { cancel?() }
+       attachedWindow !== view.window || attachedScene !== view.window?.windowScene {
+      diagnostics?.fail(.cancelWindow); cancel?()
+    }
   }
   override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
     super.traitCollectionDidChange(previousTraitCollection)
@@ -138,7 +154,7 @@ final class IOSRetirementViewController: UIViewController {
   }
   override func viewWillDisappear(_ animated: Bool) {
     disappearanceStarted = true
-    if !finishing { cancel?() }
+    if !finishing { diagnostics?.fail(.cancelDisappearance); cancel?() }
     super.viewWillDisappear(animated)
   }
   override func viewDidDisappear(_ animated: Bool) {
@@ -148,12 +164,22 @@ final class IOSRetirementViewController: UIViewController {
 
   var presentationIsCurrent: Bool {
     precondition(Thread.isMainThread)
-    guard !disabled, !finishing, UIApplication.shared.applicationState == .active,
-          let window = viewIfLoaded?.window, attachedWindow === window,
-          let scene = window.windowScene, attachedScene === scene,
-          scene.activationState == .foregroundActive else { return false }
+    guard attachmentIsCurrent, UIApplication.shared.applicationState == .active,
+          let scene = attachedScene, scene.activationState == .foregroundActive else { return false }
     if #available(iOS 17.0, *) { return traitCollection.sceneCaptureState == .inactive }
     return !scene.screen.isCaptured
+  }
+
+  private var attachmentIsCurrent: Bool {
+    guard !disabled, !finishing,
+          let window = viewIfLoaded?.window, attachedWindow === window,
+          let scene = window.windowScene, attachedScene === scene else { return false }
+    return true
+  }
+
+  private var captureIsActive: Bool {
+    if #available(iOS 17.0, *) { return traitCollection.sceneCaptureState == .active }
+    return attachedScene?.screen.isCaptured == true
   }
 
   func setAuthenticating(_ pending: Bool) {
@@ -206,7 +232,7 @@ final class IOSRetirementViewController: UIViewController {
   }
 
   @objc private func toggleAcknowledgment() {
-    guard presentationIsCurrent else { cancel?(); return }
+    guard presentationIsCurrent else { diagnostics?.fail(.cancelPresentation); cancel?(); return }
     acknowledgment.isSelected.toggle()
     acknowledgment.updateConfiguration()
     acknowledgment.accessibilityValue = acknowledgment.isSelected ? "Checked" : "Not checked"
@@ -214,7 +240,9 @@ final class IOSRetirementViewController: UIViewController {
     primary.alpha = primary.isEnabled ? 1 : 0.5
   }
   @objc private func confirmRemoval() {
-    guard acknowledgment.isSelected, presentationIsCurrent else { cancel?(); return }
+    guard acknowledgment.isSelected, presentationIsCurrent else {
+      diagnostics?.fail(.cancelPresentation); cancel?(); return
+    }
     confirm?()
   }
   @objc private func keepWallet() { cancel?() }
