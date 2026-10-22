@@ -581,7 +581,7 @@ void main() {
     });
   }
 
-  testWidgets('an expired signed response does not claim an unknown cause', (
+  testWidgets('a timed signed response preserves its known expiry cause', (
     tester,
   ) async {
     var now = Duration.zero;
@@ -597,8 +597,8 @@ void main() {
     await value.flush();
     await _pumpFrames(tester, count: 8);
 
-    expect(find.text('Signed response unavailable'), findsOneWidget);
-    expect(find.byIcon(Icons.qr_code_2_outlined), findsOneWidget);
+    expect(find.text('Signed response expired'), findsOneWidget);
+    expect(find.byIcon(Icons.timer_off_outlined), findsOneWidget);
     expect(find.text('Could not open this request'), findsNothing);
   });
 
@@ -812,6 +812,7 @@ void main() {
 
     expect(expired.controller.phase, RequestPhase.idle);
     expect(expired.controller.signedResponseExpired, isTrue);
+    expect(find.text('Signed response expired'), findsOneWidget);
     await expired.controller.start();
     expect(expired.controller.signedResponseExpired, isFalse);
     await expired.controller.close(terminal: true);
@@ -823,6 +824,8 @@ void main() {
 
     expect(unavailable.controller.phase, RequestPhase.idle);
     expect(unavailable.controller.signedResponseExpired, isFalse);
+    expect(find.text('Signed response unavailable'), findsOneWidget);
+    expect(find.text('Signed response expired'), findsNothing);
   });
 
   testWidgets('verified move stays exact across review, signing and response', (

@@ -665,6 +665,9 @@ String? _visibleRoundLabel(SharedRequestController controller) {
   if (message == null) {
     return (icon: Icons.qr_code_scanner, title: 'Scan a request');
   }
+  if (controller.signedResponseExpired) {
+    return (icon: Icons.timer_off_outlined, title: 'Signed response expired');
+  }
   if (controller.hasUnconfirmedResponse) {
     return (
       icon: Icons.qr_code_2_outlined,
