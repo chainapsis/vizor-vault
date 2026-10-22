@@ -600,7 +600,7 @@ impl SessionOwner {
             &signing_request,
             &account,
         )
-        .map_err(|_| StableError::ValidationFailed)?;
+        .map_err(validation_failure)?;
         let handle = random_handle()?;
         let lifetime = qr_lifetime::QrLifetime::capture(SESSION_TIMEOUT)
             .map_err(|_| StableError::InternalError)?;
@@ -1850,6 +1850,78 @@ mod tests {
             );
         }
         (begun, result)
+    }
+
+    #[test]
+    fn direct_open_preserves_nu7_expiry_failure_and_allows_a_fresh_request() {
+        let _guard = lock_process_owner_for_test();
+        let account = account_for(selected_network());
+        let fixture =
+            seal_test_host::fixture::build_vault_nu7_fixture_for_network(selected_network())
+                .unwrap();
+        assert_eq!(account.canonical_ufvk, fixture.account_ufvk);
+        let pczt =
+            pczt::v2::Pczt::try_from(pczt::Pczt::parse(&fixture.signer_pczt).unwrap()).unwrap();
+        let mut invalid = serde_json::to_value(pczt).unwrap();
+        // Negative mutation only: expiry 1 precedes NU7 on either network.
+        invalid["global"]["expiry_height"] = 1.into();
+        let invalid = serde_json::from_value::<pczt::v2::Pczt>(invalid)
+            .unwrap()
+            .serialize();
+        let make_request = |tag, bytes| {
+            Message::SigningRequest(
+                SigningRequest::new(
+                    RequestId::new([tag; 32]),
+                    selected_network(),
+                    account.account_commitment,
+                    bytes,
+                )
+                .unwrap(),
+            )
+            .encode()
+            .unwrap()
+        };
+        let mut owner = SessionOwner::default();
+        let now = Instant::now();
+        let account_hex = hex::encode(Message::AccountExport(account.clone()).encode().unwrap());
+        let rejected = call(
+            &mut owner,
+            json!({
+                "op": "open",
+                "account": account_hex,
+                "request": hex::encode(make_request(0x7b, invalid)),
+            }),
+            now,
+        );
+        assert_eq!(
+            rejected,
+            json!({"ok": false, "error": "consensus_branch_expiry"})
+        );
+        assert!(matches!(owner.state, SessionState::Idle));
+
+        let accepted = call(
+            &mut owner,
+            json!({
+                "op": "open",
+                "account": account_hex,
+                "request": hex::encode(make_request(0x7c, fixture.signer_pczt)),
+            }),
+            now,
+        );
+        assert_eq!(accepted["ok"], true);
+        assert_eq!(
+            accepted["review"]["consensus_branch_id"],
+            u32::from(seal_core::SupportedConsensusBranch::Nu7),
+        );
+        assert_eq!(
+            call(
+                &mut owner,
+                json!({"op": "cancel", "handle": accepted["handle"]}),
+                now
+            ),
+            json!({"ok": true}),
+        );
+        assert!(matches!(owner.state, SessionState::Idle));
     }
 
     #[test]
