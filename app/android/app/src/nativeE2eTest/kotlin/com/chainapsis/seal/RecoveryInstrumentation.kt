@@ -474,14 +474,18 @@ class RecoveryInstrumentation : Instrumentation() {
             }
             var account: ByteArray? = null
             stage = "explicit viewing-key export"
+            val readsBeforeAccount = E2EVaultKeys.protectedReads.get()
+            val authenticationBeforeAccount = activity.testAuth.snapshot().toString()
             mainNow {
-                activity.nativeVault.exportAccount(
-                    "01".repeat(32),
-                    android.os.SystemClock.elapsedRealtime() + 120_000,
-                ) { account = it.getOrThrow() }
+                activity.nativeVault.exportAccount("01".repeat(32)) {
+                    val exported = it.getOrThrow()
+                    check(exported.second == AndroidQrLifetime.Untimed)
+                    account = exported.first
+                }
             }
-            allow(activity)
             await { account != null }
+            check(E2EVaultKeys.protectedReads.get() == readsBeforeAccount)
+            check(activity.testAuth.snapshot().toString() == authenticationBeforeAccount)
             val expected = targetContext.assets.open("native-vault/compiled-account-export.cbor").use { it.readBytes() }
             check(account!!.contentEquals(expected))
             mainNow { activity.nativeVault.discardResponse { check(it.isSuccess) } }
@@ -520,10 +524,12 @@ class RecoveryInstrumentation : Instrumentation() {
             stage = "native viewing-bound review admission"
             val readsBeforeReview = E2EVaultKeys.protectedReads.get()
             val authenticationBeforeReview = activity.testAuth.snapshot().toString()
-            var scanResult: Result<ByteArray?>? = null
+            var scanResult: Result<AndroidQrLifetimeLease?>? = null
             mainNow { activity.nativeVault.beginReviewScan { scanResult = it } }
             await { scanResult != null }
-            val borrowedScan = checkNotNull(scanResult!!.getOrThrow())
+            val borrowedScan = checkNotNull(scanResult!!.getOrThrow()).also {
+                check(it.lifetime == AndroidQrLifetime.Untimed)
+            }.lease
             val scanHandle = borrowedScan.copyOf()
             var transferResult: Result<Unit>? = null
             mainNow { activity.nativeVault.transferReviewScan(scanHandle) { transferResult = it } }
@@ -2178,8 +2184,8 @@ class RecoveryInstrumentation : Instrumentation() {
         val operationId = "cd".repeat(32)
         stage = "transparent operation production coordinator scan"
         val started = mainValue { coordinator.start(operationId).getOrThrow() }
-        check(cameraOwned && started.second > 0)
-        val handleHex = started.first
+        check(cameraOwned && started.lifetime == AndroidQrLifetime.Untimed)
+        val handleHex = started.handle
         repeat(frames.length()) { index ->
             val fragment = frames.getString(index).encodeToByteArray()
             val progress = try {
@@ -2221,7 +2227,7 @@ class RecoveryInstrumentation : Instrumentation() {
             coordinator.finish(operationId, approval) { value = it }
             checkNotNull(value).getOrThrow()
         }
-        check(completed.frameCount in 1..24 && completed.remainingMs > 0)
+        check(completed.frameCount in 1..24 && completed.lifetime == AndroidQrLifetime.Untimed)
         repeat(completed.frameCount) { index ->
             val frame = mainValue { coordinator.frame(operationId, completed.displayId, index) }
             checkNotNull(frame)
@@ -2469,8 +2475,8 @@ class RecoveryInstrumentation : Instrumentation() {
         val operationId = "ab".repeat(32)
         stage = "linked TEX production coordinator scan"
         val started = mainValue { coordinator.start(operationId).getOrThrow() }
-        check(cameraOwned && started.second > 0)
-        val handleHex = started.first
+        check(cameraOwned && started.lifetime == AndroidQrLifetime.Untimed)
+        val handleHex = started.handle
         repeat(frames.length()) { index ->
             val fragment = frames.getString(index).encodeToByteArray()
             val progress = try { mainValue { coordinator.scanFrame(handleHex, fragment).getOrThrow() } }
@@ -2502,7 +2508,7 @@ class RecoveryInstrumentation : Instrumentation() {
             coordinator.finish(operationId, approval) { value = it }
             checkNotNull(value).getOrThrow()
         }
-        check(completed.frameCount in 1..12 && completed.remainingMs > 0)
+        check(completed.frameCount in 1..12 && completed.lifetime == AndroidQrLifetime.Untimed)
         repeat(completed.frameCount) { index ->
             val frame = mainValue { coordinator.frame(operationId, completed.displayId, index) }
             checkNotNull(frame)
@@ -3786,10 +3792,7 @@ class RecoveryInstrumentation : Instrumentation() {
         report: Bundle,
     ) {
         check(targetContext.packageName == "com.chainapsis.seal.e2e")
-        CanonicalPairedSigningContract.validateSelectedNetwork(
-            source,
-            VaultNetwork.selected().label,
-        )
+        check(VaultNetwork.selected().label == "mainnet") { "A cold process must start Mainnet" }
         val contract = CanonicalPairedSigningContract.open(
             targetContext.filesDir.toPath(),
             namespace,
@@ -3813,6 +3816,10 @@ class RecoveryInstrumentation : Instrumentation() {
         enterAndRestore(activity)
         allow(activity)
         awaitSharedSpendHome(expectedHeading = "Connect your wallet app")
+        CanonicalPairedSigningContract.validateSelectedNetwork(
+            source,
+            VaultNetwork.selected().label,
+        )
 
         stage = "canonical paired authenticated account display"
         scrollFlutterToTop()
@@ -5199,13 +5206,15 @@ class RecoveryInstrumentation : Instrumentation() {
         fun adopted(): ByteArray {
             val reads = E2EVaultKeys.protectedReads.get()
             val authentication = activity.testAuth.snapshot().toString()
-            var result: Result<ByteArray?>? = null
+            var result: Result<AndroidQrLifetimeLease?>? = null
             mainNow { activity.nativeVault.beginReviewScan { result = it } }
             await { result != null }
             check(activity.testAuth.dialog?.isShowing != true)
             check(activity.testAuth.snapshot().toString() == authentication)
             check(E2EVaultKeys.protectedReads.get() == reads)
-            val borrowed = result!!.getOrThrow()!!
+            val borrowed = result!!.getOrThrow()!!.also {
+                check(it.lifetime == AndroidQrLifetime.Untimed)
+            }.lease
             check(borrowed.size == 32 && borrowed.any { it != 0.toByte() })
             val handle = borrowed.copyOf()
             var transferred: Result<Unit>? = null
