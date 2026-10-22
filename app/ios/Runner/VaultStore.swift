@@ -222,6 +222,7 @@ enum IOSVaultRemoval {
     do { identities = try IOSVaultQueries.presentIdentities(keychain, network: network) }
     catch { throw IOSVaultFailure.storage }
     for identity in IOSVaultIdentity.known where identities.contains(identity) {
+      try prepared.requireCurrent()
       let context = LAContext()
       context.interactionNotAllowed = true
       context.touchIDAuthenticationAllowableReuseDuration = 0

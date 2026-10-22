@@ -61,6 +61,9 @@ class VaultProblem {
     VaultProblemKind.unavailable => 'Storage could not be checked',
     VaultProblemKind.missing => 'Protected storage is missing',
     VaultProblemKind.corrupt => "Your wallet data didn't pass its check",
+    VaultProblemKind.inconsistent
+        when inspectionCode == VaultInspectionCode.iosMarkerMissing =>
+      'Wallet data from a previous installation remains',
     VaultProblemKind.inconsistent => 'Vault records do not match',
     VaultProblemKind.profileChanged => 'Protection profile changed',
     VaultProblemKind.setupUnverified => 'Vault setup is unverified',
@@ -78,6 +81,9 @@ class VaultProblem {
     VaultProblemKind.unavailable => 'Return to this app and inspect storage again. This check does not access recovery words or sign a transaction.',
     VaultProblemKind.missing => 'The protected vault needed by this app could not be found. Keep your recovery backup. Do not overwrite storage or reinstall the app to repair it.',
     VaultProblemKind.corrupt => 'Keep your recovery backup before continuing.',
+    VaultProblemKind.inconsistent
+        when inspectionCode == VaultInspectionCode.iosMarkerMissing =>
+      'This phone still has wallet data from a previous installation. If you have your recovery words, remove the wallet from this phone and start again.',
     VaultProblemKind.inconsistent => 'Your wallet data didn’t pass its check. Keep your recovery backup before continuing.',
     VaultProblemKind.profileChanged => 'The vault no longer matches the protection profile this app first observed. Signing and key viewing are blocked.',
     VaultProblemKind.setupUnverified => 'The app could not confirm the expected vault after setup. Keep your recovery backup and inspect storage again.',

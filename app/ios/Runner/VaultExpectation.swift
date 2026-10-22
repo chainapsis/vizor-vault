@@ -89,10 +89,11 @@ enum IOSVaultExpectationBinding {
 }
 
 /// Read-only preflight identity retained through native final confirmation.
-/// Implementations must verify the same directory and marker before mutation.
+/// Implementations must verify the same directory and marker, or their explicit
+/// absence, before mutation. Preparation never creates storage.
 protocol IOSPreparedVaultExpectationRemoval: AnyObject {
-  /// The exact held marker form; it selects every Keychain identity to retire.
-  var form: IOSVaultExpectationForm { get }
+  /// The exact held marker form, or nil for a markerless current installation.
+  var form: IOSVaultExpectationForm? { get }
   func requireCurrent() throws
   func removeVerified() throws
   func requireAbsent() throws
@@ -100,7 +101,7 @@ protocol IOSPreparedVaultExpectationRemoval: AnyObject {
 }
 
 extension IOSPreparedVaultExpectationRemoval {
-  var form: IOSVaultExpectationForm { .bound(.mainnet) }
+  var form: IOSVaultExpectationForm? { .bound(.mainnet) }
 }
 
 #if DEBUG
@@ -624,8 +625,12 @@ final class IOSFileVaultExpectations: IOSVaultExpectations {
     #if DEBUG
     try testBeforeRemoval?("open")
     #endif
+    guard try readForm() != nil else {
+      let prepared = try PreparedAbsence(owner: self)
+      do { try prepared.requireCurrent(); return prepared }
+      catch { try? prepared.close(); throw IOSVaultFailure.storage }
+    }
     guard try recoverCreationJournal() == nil else { throw IOSVaultFailure.storage }
-    guard try readForm() != nil else { throw IOSVaultFailure.missing }
     guard let descriptor = try openRead(directory) else { throw IOSVaultFailure.storage }
     var transferred = false
     defer { if !transferred { Darwin.close(descriptor) } }
@@ -662,7 +667,7 @@ final class IOSFileVaultExpectations: IOSVaultExpectations {
     private let marker: Int32
     private let directoryIdentity: stat
     private let markerIdentity: stat
-    let form: IOSVaultExpectationForm
+    let form: IOSVaultExpectationForm?
     private var closed = false
     private var removed = false
 
@@ -769,5 +774,92 @@ final class IOSFileVaultExpectations: IOSVaultExpectations {
       try cut.get()
       #endif
     }
+  }
+
+  /// Reinstallation can leave the current Keychain item without its app-owned
+  /// marker. Only explicit authenticated retirement uses this absence witness;
+  /// it grants no read, creation, adoption or marker-repair authority.
+  private final class PreparedAbsence: IOSPreparedVaultExpectationRemoval {
+    private let lock = NSRecursiveLock()
+    private let owner: IOSFileVaultExpectations
+    private let directory: Int32?
+    private let directoryIdentity: stat?
+    let form: IOSVaultExpectationForm? = nil
+    private var closed = false
+    private var removed = false
+
+    init(owner: IOSFileVaultExpectations) throws {
+      self.owner = owner
+      directory = try owner.openRead(owner.directory)
+      if let directory {
+        var held = stat()
+        guard fstat(directory, &held) == 0 else {
+          Darwin.close(directory); throw IOSVaultFailure.storage
+        }
+        directoryIdentity = held
+      } else { directoryIdentity = nil }
+    }
+
+    deinit { try? close() }
+
+    private func synchronized<T>(_ body: () throws -> T) rethrows -> T {
+      lock.lock(); defer { lock.unlock() }
+      return try body()
+    }
+
+    private func requireMissingMarker() throws {
+      guard !closed else { throw IOSVaultFailure.storage }
+      var current = stat()
+      guard let directory, let identity = directoryIdentity else {
+        guard lstat(owner.directory.path, &current) == -1, errno == ENOENT else {
+          throw IOSVaultFailure.storage
+        }
+        return
+      }
+      func requireDirectory() throws {
+        var held = stat(), named = stat()
+        guard fstat(directory, &held) == 0,
+              held.st_mode & S_IFMT == S_IFDIR, held.st_uid == getuid(), held.st_mode & 0o077 == 0,
+              held.st_dev == identity.st_dev, held.st_ino == identity.st_ino,
+              lstat(owner.directory.path, &named) == 0,
+              named.st_dev == held.st_dev, named.st_ino == held.st_ino else {
+          throw IOSVaultFailure.storage
+        }
+      }
+      try requireDirectory()
+      try owner.verifyAttributes(owner.directory)
+      try requireDirectory()
+      // Do not reconcile or delete a journal that appeared after preparation.
+      let names = try FileManager.default.contentsOfDirectory(atPath: owner.directory.path)
+      guard names.count <= 256,
+            !names.contains(where: {
+              $0 == "vault.creation.pending" || $0.hasPrefix(".creation-") || $0.hasPrefix(".expected-")
+            }),
+            fstatat(directory, "vault.expected", &current, AT_SYMLINK_NOFOLLOW) == -1,
+            errno == ENOENT else { throw IOSVaultFailure.storage }
+      try requireDirectory()
+    }
+
+    func requireCurrent() throws { try synchronized {
+      guard !removed else { throw IOSVaultFailure.storage }
+      try requireMissingMarker()
+    } }
+
+    func removeVerified() throws { try synchronized {
+      try requireCurrent()
+      removed = true
+      try requireAbsent()
+    } }
+
+    func requireAbsent() throws { try synchronized {
+      guard removed else { throw IOSVaultFailure.storage }
+      try requireMissingMarker()
+    } }
+
+    func close() throws { try synchronized {
+      guard !closed else { return }
+      closed = true
+      if let directory, Darwin.close(directory) != 0 { throw IOSVaultFailure.storage }
+    } }
   }
 }

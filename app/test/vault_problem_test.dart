@@ -1,0 +1,99 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:seal/data/vault_service.dart';
+import 'package:seal/ui/app_controller.dart';
+import 'package:seal/ui/app_theme.dart';
+import 'package:seal/ui/product_shell.dart';
+import 'package:seal/ui/seal_controller.dart';
+import 'package:seal/ui/vault_problem.dart';
+
+import 'support/custody_fakes.dart';
+import 'support/design_capture.dart';
+import 'support/passphrase_fakes.dart';
+import 'support/retirement_fakes.dart';
+
+void main() {
+  setUpAll(loadCaptureFonts);
+  test(
+    'markerless iOS custody explains the previous installation and next step',
+    () {
+      const problem = VaultProblem.observation(
+        VaultProblemKind.inconsistent,
+        inspectionCode: VaultInspectionCode.iosMarkerMissing,
+      );
+      expect(problem.title, 'Wallet data from a previous installation remains');
+      expect(problem.description, contains('If you have your recovery words'));
+      expect(
+        problem.description,
+        contains('remove the wallet from this phone and start again'),
+      );
+      expect(problem.canInspect, isTrue);
+    },
+  );
+
+  test('other inconsistent records retain the existing diagnosis', () {
+    const problem = VaultProblem.observation(
+      VaultProblemKind.inconsistent,
+      inspectionCode: VaultInspectionCode.iosPolicyMismatch,
+    );
+    expect(problem.title, 'Vault records do not match');
+    expect(problem.description, isNot(contains('previous installation')));
+  });
+
+  for (final viewport in captureViewports) {
+    testWidgets('previous installation removal guidance ${viewport.name}', (
+      tester,
+    ) async {
+      configureCaptureViewport(tester, viewport, safeArea: true);
+      final signer = SealController(CustodyObservationNative());
+      final vault = MemoryVaultService()
+        ..onInventory = () async => VaultInventory.fromNative({
+          'version': 1,
+          'state': 'inconsistent',
+          'inspectionCode': 'IOS-M03',
+          'recoveryEligible': false,
+        });
+      final app = AppController(
+        signer,
+        vaultService: vault,
+        passphraseService: PassphraseFake(),
+        retirementService: RecordingRetirementService(),
+        networkService: RemovalNetworkService(),
+      );
+      addTearDown(() {
+        app.dispose();
+        signer.dispose();
+      });
+      await app.refreshInventory();
+      final boundary = GlobalKey();
+      await tester.pumpWidget(
+        RepaintBoundary(
+          key: boundary,
+          child: MaterialApp(
+            theme: buildAppTheme(viewport.brightness),
+            debugShowCheckedModeBanner: false,
+            home: ProductShell(controller: app),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Wallet data from a previous installation remains'),
+        findsOneWidget,
+      );
+      expect(find.text('Remove wallet from this phone'), findsOneWidget);
+      expect(find.text('Create wallet'), findsNothing);
+      expect(find.text('IOS-M03'), findsNothing);
+      await captureDesignSurface(
+        tester,
+        boundaryKey: boundary,
+        scenario: 'previous-installation-custody',
+        viewport: viewport,
+        primaryControls: [
+          'Inspect storage again',
+          'Remove wallet from this phone',
+        ],
+      );
+    });
+  }
+}
