@@ -151,9 +151,8 @@ impl DraftOwner {
                     .as_ref()
                     .map(|pending| (pending.opened_at, pending.timeout))
             });
-        if lifetime.is_some_and(|(opened_at, timeout)| {
-            now.saturating_duration_since(opened_at) >= timeout
-        })
+        if lifetime
+            .is_some_and(|(opened_at, timeout)| now.saturating_duration_since(opened_at) >= timeout)
         {
             self.reset();
             true
@@ -2332,11 +2331,7 @@ mod tests {
         );
         assert_eq!(
             owner
-                .dice_append(
-                    first,
-                    1,
-                    now + DICE_DRAFT_TIMEOUT - Duration::from_nanos(1),
-                )
+                .dice_append(first, 1, now + DICE_DRAFT_TIMEOUT - Duration::from_nanos(1),)
                 .unwrap(),
             1
         );

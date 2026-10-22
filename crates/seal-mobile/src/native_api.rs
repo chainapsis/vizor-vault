@@ -1223,7 +1223,7 @@ pub extern "C" fn seal_native_rollback(lease: SealNativeToken) -> SealNativeRoll
     let _network_entry = crate::network_api::entry();
     catch_unwind(AssertUnwindSafe(|| {
         with_owner(|owner| owner.rollback_native(lease, Instant::now()))
-            .unwrap_or_else(|status| SealNativeRollbackResult::failure(status))
+            .unwrap_or_else(SealNativeRollbackResult::failure)
     }))
     .unwrap_or_else(|_| SealNativeRollbackResult::failure(SealNativeStatus::Internal))
 }
