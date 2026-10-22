@@ -42,7 +42,7 @@ void main() {
 
   for (final autoClose in [true, false]) {
     test(
-      'Done closes the ${autoClose ? "timed" : "untimed"} exchange without retiring the round',
+      'in-flow concealment keeps the ${autoClose ? "timed" : "untimed"} round',
       () async {
         final service = RecordingSharedSpendService(
           canonicalRound: true,
@@ -262,18 +262,19 @@ void main() {
       await tester.pump();
       expect(app.stage, AppStage.shell);
       expect(app.requests.phase, RequestPhase.idle);
-      expect(app.requests.hasOwner, isTrue);
+      expect(app.requests.hasOwner, isFalse);
       expect(app.requests.canStart, isTrue);
       expect(service.approvals, hasLength(1));
       expect(service.starts, hasLength(1));
       expect(service.redisplays, hasLength(1));
-      expect(vault.inspections, reads);
+      expect(vault.inspections, greaterThan(reads));
+      expect(service.terminated, hasLength(1));
       await tester.pumpWidget(const SizedBox.shrink());
       await app.openRequestReview();
       expect(app.stage, AppStage.requestReview);
       expect(app.requests.phase, RequestPhase.scanning);
       expect(service.starts, hasLength(2));
-      expect(service.terminated, isEmpty);
+      expect(service.terminated, hasLength(1));
       await app.requests.close(terminal: true);
     },
   );
@@ -309,6 +310,68 @@ void main() {
       expect(controller.canRedisplayResponse, isFalse);
       expect(notifications, greaterThan(0));
       await controller.close(terminal: true);
+    },
+  );
+  testWidgets(
+    'a verified non-final round scans the next request inside the same flow',
+    (tester) async {
+      late RecordingSharedSpendService service;
+      service = RecordingSharedSpendService(
+        canonicalRound: true,
+        autoClose: false,
+        roundReviewBuilder: (id) => {
+          ...service.defaultRoundReview(id),
+          'final_round': false,
+        },
+      )..installChannel();
+      final signer = SealController(CustodyObservationNative());
+      final app = AppController(
+        signer,
+        vaultService: MemoryVaultService(
+          state: VaultState.locked,
+          profile: 'android-strongbox',
+        ),
+        passphraseService: PassphraseFake(),
+        sharedSpendService: service,
+        requestCameraService: RequestCamera(),
+        waitForHiddenFrame: () async {},
+      );
+      addTearDown(() async {
+        await app.requests.close(terminal: true);
+        app.dispose();
+        signer.dispose();
+        await service.dispose();
+      });
+      await app.refreshInventory();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: ProductShell(controller: app),
+        ),
+      );
+      await app.openRequestReview();
+      final id = app.requests.operationId!;
+      service.emitScanReady(id);
+      await tester.runAsync(_flush);
+      await app.requests.approve();
+      await tester.pump();
+
+      expect(find.text('Scan next request'), findsOneWidget);
+      expect(find.text('Done'), findsNothing);
+      await tester.tap(find.text('Scan next request'));
+      await tester.pump();
+
+      expect(app.stage, AppStage.requestReview);
+      expect(app.requests.phase, RequestPhase.scanning);
+      expect(app.requests.operationId, id);
+      expect(service.starts, [id, id]);
+      expect(service.terminated, isEmpty);
+
+      await app.goBack();
+      await tester.pump();
+      expect(app.stage, AppStage.shell);
+      expect(app.requests.hasOwner, isFalse);
+      expect(service.terminated, [id]);
     },
   );
   for (final viewport in captureViewports) {
@@ -390,7 +453,7 @@ void main() {
               'publicSyntheticOnly': true,
               'safeAreaTop': 47,
               'safeAreaBottom': 34,
-              'nativeResponseRetained': true,
+              'nativeResponseRetained': false,
               'receiptOrChainConfirmationClaimed': false,
             },
           );

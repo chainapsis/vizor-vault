@@ -45,6 +45,7 @@ final class _LifecycleRig {
       requestCameraService: RequestCamera(),
       addressService: address,
       addressCameraService: RequestCamera(),
+      waitForHiddenFrame: () => onHiddenFrame?.call() ?? Future<void>.value(),
     );
   }
 
@@ -57,6 +58,7 @@ final class _LifecycleRig {
   final phrase = RecordingPhraseService();
   final address = RecordingAddressService();
   final RecordingSharedSpendService request;
+  Future<void> Function()? onHiddenFrame;
   late final AppController app;
 
   Future<void> openAt(RequestPhase phase) async {
@@ -112,8 +114,8 @@ void main() {
         final phase = scenario.phase;
         await rig.openAt(phase);
         final id = rig.app.requests.operationId!;
-        final hiddenAcknowledgement = Completer<void>();
-        rig.request.onAcknowledge = (_, _) => hiddenAcknowledgement.future;
+        final hiddenFrame = Completer<void>();
+        rig.onHiddenFrame = () => hiddenFrame.future;
 
         rig.app.onLifecycle(scenario.state);
         await _settle();
@@ -121,20 +123,14 @@ void main() {
         expect(rig.app.stage, AppStage.requestReview);
         expect(rig.app.requests.phase, RequestPhase.closing);
         expect(rig.app.requests.hasOwner, isTrue);
-        expect(rig.request.cancellations, [id]);
+        expect(rig.request.terminated, [id]);
+        expect(rig.request.cancellations, isEmpty);
         if (phase == RequestPhase.verifying) {
           rig.request.emitReview(id);
           expect(rig.app.requests.review, isNull);
           expect(rig.app.requests.canApprove, isFalse);
         }
-        expect(rig.request.acknowledgements, [
-          (
-            id: id,
-            displayId: phase == RequestPhase.responded
-                ? sharedSpendFixtureDisplayId
-                : null,
-          ),
-        ]);
+        expect(rig.request.acknowledgements, isEmpty);
 
         rig.app.openAccountReveal();
         rig.app.openAddressCheck();
@@ -151,12 +147,12 @@ void main() {
         expect(rig.app.requests.hasOwner, isTrue);
         expect(rig.request.starts, [id]);
 
-        hiddenAcknowledgement.complete();
+        hiddenFrame.complete();
         await _settleUntil(
           () => rig.app.stage == AppStage.shell && !rig.app.requests.hasOwner,
         );
 
-        expect(rig.request.cancellations, [id]);
+        expect(rig.request.terminated, [id]);
         expect(rig.app.section, AppSection.home);
         if (phase == RequestPhase.responded) {
           expect(rig.app.requests.hasUnconfirmedResponse, isTrue);
@@ -174,8 +170,8 @@ void main() {
   test('inactive review cleanup rejects a late review and returns Home after drain', () async {
     await rig.openAt(RequestPhase.verifying);
     final id = rig.app.requests.operationId!;
-    final hiddenAcknowledgement = Completer<void>();
-    rig.request.onAcknowledge = (_, _) => hiddenAcknowledgement.future;
+    final hiddenFrame = Completer<void>();
+    rig.onHiddenFrame = () => hiddenFrame.future;
     rig.app.onLifecycle(AppLifecycleState.inactive);
     await _settle();
     expect(rig.app.stage, AppStage.requestReview);
@@ -186,10 +182,11 @@ void main() {
     expect(rig.app.stage, AppStage.requestReview);
     expect(rig.app.requests.review, isNull);
     expect(rig.app.requests.canApprove, isFalse);
-    expect(rig.request.cancellations, [id]);
-    expect(rig.request.acknowledgements, [(id: id, displayId: null)]);
+    expect(rig.request.terminated, [id]);
+    expect(rig.request.cancellations, isEmpty);
+    expect(rig.request.acknowledgements, isEmpty);
     expect(rig.request.approvals, isEmpty);
-    hiddenAcknowledgement.complete();
+    hiddenFrame.complete();
     await _settleUntil(
       () => rig.app.stage == AppStage.shell && !rig.app.requests.hasOwner,
     );
@@ -201,8 +198,8 @@ void main() {
     'request close stays on its route through cleanup then shows Home without inventory',
     (tester) async {
       await rig.openAt(RequestPhase.scanning);
-      final hiddenAcknowledgement = Completer<void>();
-      rig.request.onAcknowledge = (_, _) => hiddenAcknowledgement.future;
+      final hiddenFrame = Completer<void>();
+      rig.onHiddenFrame = () => hiddenFrame.future;
       rig.vault.onInventory = () =>
           Future.error(const NativeFailure('vault_busy'));
       await tester.pumpWidget(
@@ -212,10 +209,11 @@ void main() {
       final closing = rig.app.closeRequestReview();
       await tester.pump();
       expect(rig.app.stage, AppStage.requestReview);
+      expect(rig.request.terminated, hasLength(1));
       expect(find.byType(SharedRequestScreen), findsOneWidget);
       expect(find.byType(StorageScreen), findsNothing);
 
-      hiddenAcknowledgement.complete();
+      hiddenFrame.complete();
       await closing;
       await tester.pumpAndSettle();
       expect(rig.app.stage, AppStage.shell);
@@ -225,12 +223,39 @@ void main() {
     },
   );
 
+  test('Back terminally retires a request while camera startup is pending', () async {
+    final openingReply = Completer<SharedSpendScanSession>();
+    rig.request.onStart = (_) => openingReply.future;
+    final opening = rig.app.openRequestReview();
+    await _settle();
+    final id = rig.request.starts.single;
+    final hiddenFrame = Completer<void>();
+    rig.onHiddenFrame = () => hiddenFrame.future;
+
+    final closing = rig.app.closeRequestReview();
+    await _settle();
+    expect(rig.app.stage, AppStage.requestReview);
+    expect(rig.request.terminated, [id]);
+    expect(rig.request.cancellations, isEmpty);
+    expect(rig.request.acknowledgements, isEmpty);
+
+    hiddenFrame.complete();
+    await closing;
+    expect(rig.app.stage, AppStage.shell);
+    expect(rig.app.requests.hasOwner, isFalse);
+
+    openingReply.complete(await rig.request.session(id));
+    await opening;
+    expect(rig.app.stage, AppStage.shell);
+    expect(rig.app.requests.hasOwner, isFalse);
+  });
+
   test(
     'background cleanup failure blocks storage instead of returning Home',
     () async {
       await rig.openAt(RequestPhase.scanning);
       final id = rig.app.requests.operationId!;
-      rig.request.onAcknowledge = (_, _) async {
+      rig.onHiddenFrame = () async {
         throw StateError('cleanup failed');
       };
 
@@ -241,8 +266,9 @@ void main() {
       expect(rig.app.requests.hasOwner, isFalse);
       expect(rig.app.requests.hasCleanupFault, isTrue);
       expect(rig.app.hasLockedVault, isFalse);
-      expect(rig.request.cancellations, [id]);
-      expect(rig.request.acknowledgements, [(id: id, displayId: null)]);
+      expect(rig.request.terminated, [id]);
+      expect(rig.request.cancellations, isEmpty);
+      expect(rig.request.acknowledgements, isEmpty);
     },
   );
 
@@ -276,7 +302,7 @@ void main() {
     expect(rig.vault.inspections, 1);
   });
 
-  test('another custody route terminally retires a concealed round', () async {
+  test('Done retires the round before another custody route opens', () async {
     await rig.dispose();
     rig = _LifecycleRig(canonicalRound: true);
     await rig.app.refreshInventory();
@@ -289,11 +315,11 @@ void main() {
     await rig.app.hideRequestResponse();
 
     expect(rig.app.stage, AppStage.shell);
-    expect(rig.app.requests.hasOwner, isTrue);
+    expect(rig.app.requests.hasOwner, isFalse);
     expect(
       rig.vault.inspections,
-      1,
-      reason: 'protected read verification waits for the retained native owner',
+      2,
+      reason: 'terminal exit drains the protected-read observation',
     );
     rig.app.openAccountReveal();
     await _settleUntil(() => rig.app.stage == AppStage.accountReveal);
@@ -307,7 +333,48 @@ void main() {
     );
   });
 
-  test('Back hides a canonical response without retiring its owner', () async {
+  test('Done waits for exact termination and the hidden-frame barrier', () async {
+    await rig.dispose();
+    rig = _LifecycleRig(canonicalRound: true);
+    await rig.app.refreshInventory();
+    await rig.app.openRequestReview();
+    final id = rig.app.requests.operationId!;
+    rig.request.emitScanReady(id);
+    await _settleUntil(() => rig.app.requests.phase == RequestPhase.reviewing);
+    await rig.app.requests.approve();
+
+    final terminateBarrier = Completer<void>();
+    final hiddenEntered = Completer<void>();
+    final hiddenBarrier = Completer<void>();
+    rig.request.onTerminate = (_) => terminateBarrier.future;
+    rig.onHiddenFrame = () async {
+      hiddenEntered.complete();
+      await hiddenBarrier.future;
+    };
+
+    final exiting = rig.app.hideRequestResponse();
+    await _settle();
+    expect(rig.app.stage, AppStage.requestReview);
+    expect(rig.request.terminated, [id]);
+    expect(rig.request.concealedResponses, [
+      (id: id, displayId: sharedSpendFixtureDisplayId),
+    ]);
+
+    terminateBarrier.complete();
+    await hiddenEntered.future;
+    expect(rig.app.stage, AppStage.requestReview);
+    expect(rig.app.requests.hasOwner, isTrue);
+
+    hiddenBarrier.complete();
+    await exiting;
+    expect(rig.app.stage, AppStage.shell);
+    expect(rig.app.requests.hasOwner, isFalse);
+    expect(rig.app.hasLockedVault, isTrue);
+    expect(rig.app.hasViewingContext, isTrue);
+    expect(rig.app.canSwitchNetwork, isTrue);
+  });
+
+  test('Back terminally retires a canonical response before Home', () async {
     await rig.dispose();
     rig = _LifecycleRig(canonicalRound: true);
     await rig.app.refreshInventory();
@@ -323,11 +390,14 @@ void main() {
 
     expect(rig.app.stage, AppStage.shell);
     expect(rig.app.requests.phase, RequestPhase.idle);
-    expect(rig.app.requests.hasOwner, isTrue);
+    expect(rig.app.requests.hasOwner, isFalse);
     expect(rig.app.requests.hasUnconfirmedResponse, isTrue);
     expect(rig.request.concealedResponses, [
       (id: id, displayId: sharedSpendFixtureDisplayId),
     ]);
-    expect(rig.request.terminated, isEmpty);
+    expect(rig.request.terminated, [id]);
+    expect(rig.app.hasLockedVault, isTrue);
+    expect(rig.app.hasViewingContext, isTrue);
+    expect(rig.app.canSwitchNetwork, isTrue);
   });
 }

@@ -584,7 +584,9 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
           bottomNavigationBar: showingResponse
               ? HazeActionDock(
                   child: HazeButton(
-                    label: 'Done',
+                    label: controller.responseHasNextRound
+                        ? 'Scan next request'
+                        : 'Done',
                     onPressed: widget.onResponseDone ?? widget.onExit,
                   ),
                 )

@@ -154,7 +154,7 @@ class _ProductShellState extends State<ProductShell> {
           accountName: controller.accountDisplayName,
           cameraBuilder: widget.cameraBuilder,
           onExit: controller.closeRequestReview,
-          onResponseDone: controller.hideRequestResponse,
+          onResponseDone: controller.completeRequestResponse,
         ),
         AppStage.addressCheck => AddressScreen(
           controller: controller.addresses,

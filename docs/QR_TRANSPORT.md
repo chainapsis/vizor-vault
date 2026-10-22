@@ -13,17 +13,17 @@ exchanges retain their original 120s deadline. No countdown is shown when
 Untimed. With ON, review/response countdowns appear only in the final minute.
 
 A preference change applies only to new logical exchanges. Existing owners,
-retained responses and dependent continuation rounds keep their captured policy
-and original deadline. Redisplay and retry cannot revive or extend an expired
-owner. Done conceals the display and ends the current presentation exchange;
-Home has no completion notice or direct response redisplay action. Response
-controls apply only before Done. Native retention for the next bound request
-is independent of product navigation. Actual background/lock, terminal
-cancel, replacement and process death still end the applicable owner through
-its existing cleanup and hidden-frame barriers. Untimed does not mean no owner.
+responses and dependent continuation rounds keep their captured policy and
+original deadline while the request screen owns the flow. Redisplay and retry
+cannot revive or extend an expired owner. Done, Cancel, Back, background,
+replacement and process death terminally retire the exact request and round
+through the cleanup and hidden-frame barriers before another route or private
+operation proceeds. Home has no completion notice or response redisplay action.
+Untimed does not mean no owner while the request flow remains open.
 
-A retained final response can be scanned again or replaced by a distinct round
-zero. Before classification, native keeps both its original lifetime and the
+A response can be scanned again or replaced by a distinct round zero only
+while the request screen still owns the flow. Before classification, native
+keeps both its original lifetime and the
 fresh snapshot captured at the new scan admission. The temporary final-candidate
 intake uses their union: Untimed if either is Untimed, otherwise the later of
 their original deadlines. This role is native-authored (`frame_state=4` on round

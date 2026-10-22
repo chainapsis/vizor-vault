@@ -165,7 +165,7 @@ void main() {
   );
 
   test(
-    'Done hides presentation and retains the logical id for next scan',
+    'in-flow concealment retains the logical id for next scan',
     () async {
       final service = RecordingSharedSpendService(canonicalRound: true)
         ..installChannel();

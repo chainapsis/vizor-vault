@@ -162,9 +162,11 @@ the offline response binding.
 Persist a versioned operation/profile and its complete binding for recovery;
 do not choose a validator from action count. Preserve proposal locks, durable
 signed checkpoints, submission ownership, history adoption and result ACK.
-Post-submission cancellation must not start a replacement broadcast. Terminal
-Done returns Home; cancellation before signing retains the existing retry
-semantics.
+Post-submission cancellation must not start a replacement broadcast. Done,
+Cancel, Back, background and route replacement terminally retire the exact
+request and round through the hidden-frame cleanup barrier before leaving the
+flow. Retry and next-round retention are allowed only while that request flow
+still owns the screen.
 
 ## Immediate migration
 
@@ -290,9 +292,10 @@ batch model cannot supply that authority.
 
 Native session lifetime, transaction expiry height and migration schedule are
 distinct. UI shows a countdown only for a captured timed QR lifetime, without extending it on retry; Untimed has no wall-clock QR expiry;
-the offline signer must not invent a chain-height countdown. Cancellation
-before signing ends the exact owner. After response creation, hide, timeout
-or background must disclose that the response might already have been received.
+the offline signer must not invent a chain-height countdown. Leaving the
+request flow before signing ends the exact owner. After response creation,
+Back, timeout or background must disclose that the response might already have
+been received. Done also retires the exact owner but makes no receipt claim.
 Response acknowledgement means handoff completion, not broadcast, confirmation
 or whole-migration completion.
 

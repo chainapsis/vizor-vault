@@ -209,6 +209,11 @@ final class SharedRequestController extends ChangeNotifier {
   SharedReviewReady? get review => _review;
   SharedSpendResponse? get response => _response;
   SharedResponseFrameSource? get responseSource => _responseSource;
+  bool get responseHasNextRound => switch (_operation?.responseReview) {
+    SharedRoundReviewReady(review: final review) =>
+      phase == RequestPhase.responded && !review.finalRound,
+    _ => false,
+  };
 
   bool get hasCredentialHandoff =>
       _credentialHandoffToken != null &&
@@ -737,6 +742,13 @@ final class SharedRequestController extends ChangeNotifier {
     }
   }
 
+  Future<PrivateCloseOutcome> finishResponsePresentation({
+    bool completedNormally = false,
+  }) async {
+    await hideResponse(completedNormally: completedNormally);
+    return closePresentation(terminal: true);
+  }
+
   /// Reopens a concealed response within its exchange, before Done.
   /// Native returns its remaining lifetime; this cannot renew that deadline.
   Future<void> redisplayResponse() async {
@@ -865,7 +877,7 @@ final class SharedRequestController extends ChangeNotifier {
     try {
       final session = current.session;
       final roundBinding = current.roundBinding;
-      if (current.canonicalRound && current.terminalCleanup) {
+      if (current.terminalCleanup) {
         terminalAttempted = true;
         await _service.terminate(current.id);
       } else if (session != null) {
@@ -895,7 +907,7 @@ final class SharedRequestController extends ChangeNotifier {
     if (current.finishRpc != null) await Future<void>.delayed(Duration.zero);
     if (current.finishResult != null) _markUnconfirmedResponse(current);
 
-    if (!current.canonicalRound) {
+    if (!current.canonicalRound && !current.terminalCleanup) {
       try {
         await _service.acknowledgeHidden(
           current.id,
@@ -909,7 +921,7 @@ final class SharedRequestController extends ChangeNotifier {
     // A terminal close can arrive while a nonterminal stage or review
     // cancellation is awaiting native cleanup. Retire the exact logical owner
     // before publishing any retained-owner state.
-    if (current.canonicalRound && current.terminalCleanup) {
+    if (current.terminalCleanup) {
       retainOwner = false;
       if (!terminalAttempted) {
         terminalAttempted = true;

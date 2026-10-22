@@ -1796,17 +1796,40 @@ class AppController extends ChangeNotifier {
     if (_disposed || stage != AppStage.requestReview) return;
     final route = _state.stamp;
     final lease = _privateOwner.current;
-    await requests.hideResponse(completedNormally: completedNormally);
-    _settleOperation(
-      lease,
-      requests.hasCleanupFault
-          ? PrivateCloseOutcome.failed
-          : PrivateCloseOutcome.retainedResponse,
+    if (lease != null) _privateOwner.close(lease);
+    final epoch = ++_navigationEpoch;
+    final outcome = await requests.finishResponsePresentation(
+      completedNormally: completedNormally,
     );
-    if (_disposed || requests.hasCleanupFault || _state.stamp != route) return;
-    _dispatch(AppEvent.closeRequest);
+    _settleOperation(lease, outcome);
+    if (_disposed || epoch != _navigationEpoch) return;
+    if (outcome == PrivateCloseOutcome.failed) {
+      _setupCleanupFault |= requests.hasCleanupFault;
+      recoveryMessage = SharedRequestController.cleanupMessage;
+      _dispatch(AppEvent.storageFault);
+    } else {
+      _dispatch(AppEvent.closeRequest, from: route);
+    }
     notifyListeners();
     await _drainInventory();
+  }
+
+  Future<void> completeRequestResponse() async {
+    if (!requests.responseHasNextRound) {
+      await hideRequestResponse();
+      return;
+    }
+    if (_disposed || stage != AppStage.requestReview) return;
+    final route = _state.stamp;
+    await requests.hideResponse(completedNormally: true);
+    if (_disposed ||
+        _state.stamp != route ||
+        stage != AppStage.requestReview ||
+        requests.hasCleanupFault ||
+        !requests.hasOwner) {
+      return;
+    }
+    await requests.start();
   }
 
   Future<void> redisplayRequestResponse() async {
@@ -1867,7 +1890,7 @@ class AppController extends ChangeNotifier {
     final lease = _privateOwner.current;
     if (lease != null) _privateOwner.close(lease);
     final epoch = ++_navigationEpoch;
-    final outcome = await requests.closePresentation();
+    final outcome = await requests.closePresentation(terminal: true);
     _settleOperation(lease, outcome);
     if (_disposed || epoch != _navigationEpoch) return;
     if (outcome == PrivateCloseOutcome.failed) {

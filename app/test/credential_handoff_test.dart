@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:seal/data/native_service.dart';
 import 'package:seal/data/privacy_events.dart';
+import 'package:seal/data/qr_auto_close_service.dart';
 import 'package:seal/data/shared_spend_service.dart';
 import 'package:seal/data/vault_service.dart';
 import 'package:seal/ui/app_controller.dart';
@@ -56,6 +57,36 @@ final class _Handoffs implements CredentialHandoffEvents {
   Future<void> close() => _events.close();
 }
 
+final class _QrPreference implements QrAutoCloseService {
+  var value = const QrAutoClosePreference(
+    enabled: true,
+    revision: 1,
+    retryRequired: false,
+  );
+  Future<QrAutoCloseResult> Function()? onSet;
+
+  @override
+  Future<QrAutoClosePreference> read() async => value;
+
+  @override
+  Future<QrAutoCloseResult> set(
+    String id, {
+    required bool enabled,
+    required int expectedRevision,
+  }) async {
+    if (onSet case final handler?) return handler();
+    value = QrAutoClosePreference(
+      enabled: enabled,
+      revision: expectedRevision + 1,
+      retryRequired: false,
+    );
+    return QrAutoCloseResult(value, QrAutoCloseOutcome.committed);
+  }
+
+  @override
+  Future<void> cancel(String id) async {}
+}
+
 Future<void> _settle() async {
   await Future<void>.delayed(Duration.zero);
   await Future<void>.delayed(Duration.zero);
@@ -82,6 +113,7 @@ final class _Rig {
       addressService: address,
       addressCameraService: RequestCamera(),
       credentialHandoffEvents: handoffs,
+      qrAutoCloseService: qrPreference,
     );
   }
 
@@ -95,6 +127,7 @@ final class _Rig {
   final address = RecordingAddressService();
   final request = RecordingSharedSpendService();
   final handoffs = _Handoffs();
+  final qrPreference = _QrPreference();
   late final AppController app;
 
   Future<void> reviewing() async {
@@ -209,6 +242,61 @@ void main() {
     },
   );
 
+  test(
+    'QR preference authentication preserves the verified wallet through resume',
+    () async {
+      await rig.app.refreshInventory();
+      await rig.app.qrAutoClose.load();
+      rig.app.selectSection(AppSection.settings);
+      final reply = Completer<QrAutoCloseResult>();
+      rig.qrPreference.onSet = () => reply.future;
+      var completed = false;
+      final changing = rig.app.setQrAutoClose(false).whenComplete(
+        () => completed = true,
+      );
+      await _settle();
+      final id = rig.app.qrAutoClose.operationId!;
+      final inspections = rig.vault.inspections;
+
+      expect(
+        rig.handoffs.send(_event(purpose: 'qrPreference', id: id)),
+        isTrue,
+      );
+      rig.app.onLifecycle(AppLifecycleState.inactive);
+      rig.app.onLifecycle(AppLifecycleState.hidden);
+      rig.app.onLifecycle(AppLifecycleState.paused);
+      expect(
+        rig.handoffs.send(
+          _event(purpose: 'qrPreference', id: id, begin: false),
+        ),
+        isTrue,
+      );
+      reply.complete(
+        const QrAutoCloseResult(
+          QrAutoClosePreference(
+            enabled: false,
+            revision: 2,
+            retryRequired: false,
+          ),
+          QrAutoCloseOutcome.committed,
+        ),
+      );
+      await _settle();
+
+      expect(completed, isFalse);
+      expect(rig.app.hasLockedVault, isTrue);
+      expect(rig.app.hasViewingContext, isTrue);
+      expect(rig.vault.inspections, inspections);
+
+      rig.app.onLifecycle(AppLifecycleState.resumed);
+      await changing;
+      expect(rig.app.qrAutoClose.enabled, isFalse);
+      expect(rig.app.hasLockedVault, isTrue);
+      expect(rig.app.hasViewingContext, isTrue);
+      expect(rig.vault.inspections, inspections);
+    },
+  );
+
   test('authorizing alone does not survive actual background', () async {
     await rig.reviewing();
     final reply = Completer<SharedSpendResponse>();
@@ -304,7 +392,8 @@ void main() {
         expect(rig.app.requests.review, isNull);
         expect(rig.app.requests.hasCredentialHandoff, isFalse);
         expect(rig.handoffs.send(_event(id: id, begin: false)), isFalse);
-        expect(rig.request.cancellations, [id]);
+        expect(rig.request.cancellations, isEmpty);
+        expect(rig.request.terminated, [id]);
       },
     );
   }

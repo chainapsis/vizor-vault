@@ -134,6 +134,11 @@ final class _Rig {
         'id': operationId,
         'status': 'revoked',
       },
+      'terminateSigningOperation' => {
+        'version': 1,
+        'id': operationId,
+        'status': 'closed',
+      },
       'acknowledgeSharedSpendHidden' =>
         failHiddenAck
             ? throw PlatformException(code: 'failed')
@@ -276,11 +281,13 @@ void main() {
     await Future<void>.delayed(Duration.zero);
   }
 
-  (RecordingSharedSpendService, SharedRequestController) fixtureController() {
+  (RecordingSharedSpendService, SharedRequestController) fixtureController({
+    Future<void> Function()? waitForHiddenFrame,
+  }) {
     final service = RecordingSharedSpendService()..installChannel();
     final controller = SharedRequestController(
       service,
-      waitForHiddenFrame: () async {},
+      waitForHiddenFrame: waitForHiddenFrame ?? () async {},
       camera: _AllowedCamera(),
     );
     fixtureServices.add(service);
@@ -1240,7 +1247,11 @@ void main() {
     test(
       'inactive ${phase.name} still drains its exact private owner',
       () async {
-        final (service, controller) = fixtureController();
+        Completer<void>? hiddenFrame;
+        final (service, controller) = fixtureController(
+          waitForHiddenFrame: () =>
+              hiddenFrame?.future ?? Future<void>.value(),
+        );
         await controller.start();
         final id = controller.operationId!;
         if (phase != RequestPhase.scanning) {
@@ -1250,31 +1261,24 @@ void main() {
           if (phase == RequestPhase.responded) await controller.approve();
         }
         expect(controller.phase, phase);
-        final acknowledgement = Completer<void>();
-        service.onAcknowledge = (_, _) => acknowledgement.future;
+        hiddenFrame = Completer<void>();
         controller.onLifecycle(AppLifecycleState.inactive);
         await flush();
         expect(controller.phase, RequestPhase.closing);
         expect(controller.hasOwner, isTrue);
         expect(controller.review, isNull);
         expect(controller.response, isNull);
-        expect(service.cancellations, [id]);
-        expect(service.acknowledgements, [
-          (
-            id: id,
-            displayId: phase == RequestPhase.responded
-                ? sharedSpendFixtureDisplayId
-                : null,
-          ),
-        ]);
+        expect(service.terminated, [id]);
+        expect(service.cancellations, isEmpty);
+        expect(service.acknowledgements, isEmpty);
 
         controller.onLifecycle(AppLifecycleState.paused);
         controller.onLifecycle(AppLifecycleState.resumed);
         await flush();
         expect(controller.hasOwner, isTrue);
         expect(controller.canStart, isFalse);
-        expect(service.cancellations, [id]);
-        acknowledgement.complete();
+        expect(service.terminated, [id]);
+        hiddenFrame.complete();
         await flush();
         expect(controller.hasOwner, isFalse);
         expect(controller.phase, RequestPhase.idle);

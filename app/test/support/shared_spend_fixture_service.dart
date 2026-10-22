@@ -81,6 +81,7 @@ final class RecordingSharedSpendService implements SharedSpendService {
   Future<void> Function(String id)? onCancel;
   Future<void> Function(String id, String? displayId)? onAcknowledge;
   Future<SharedSpendResponse> Function(String id)? onRedisplay;
+  Future<void> Function(String id)? onTerminate;
 
   @override
   Stream<SharedSpendEvent> get events => _events.stream;
@@ -182,7 +183,11 @@ final class RecordingSharedSpendService implements SharedSpendService {
   @override
   Future<void> terminate(String id) async {
     terminated.add(id);
-    await _platform.terminate(id);
+    if (onTerminate != null) {
+      await onTerminate!(id);
+    } else {
+      await _platform.terminate(id);
+    }
   }
 
   /// Decodes a successful fixture without recording a controller call. This is
