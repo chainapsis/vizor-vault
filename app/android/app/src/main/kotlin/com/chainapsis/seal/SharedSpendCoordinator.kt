@@ -350,6 +350,11 @@ internal class AndroidSharedSpendCoordinator(
             retire(current, VaultFailureCode.UNSUPPORTED_ADDRESS)
             return Result.failure(VaultFailure(VaultFailureCode.UNSUPPORTED_ADDRESS))
         }
+        if (isCanonicalConsensusBranchExpiryPacket(packet)) {
+            packet.fill(0)
+            retire(current, VaultFailureCode.CONSENSUS_BRANCH_EXPIRY)
+            return Result.failure(VaultFailure(VaultFailureCode.CONSENSUS_BRANCH_EXPIRY))
+        }
         val parsed = parseScanPacket(packet, current.handle)
         packet.fill(0)
         if (parsed == null) {
@@ -766,6 +771,15 @@ internal class AndroidSharedSpendCoordinator(
         if (packet.size != 44) return false
         val source = ByteBuffer.wrap(packet)
         if (source.int != 19) return false
+        if ((4 until 36).any { packet[it] != 0.toByte() }) return false
+        source.position(36)
+        return source.int == 0 && source.int == 0
+    }
+
+    private fun isCanonicalConsensusBranchExpiryPacket(packet: ByteArray): Boolean {
+        if (packet.size != 44) return false
+        val source = ByteBuffer.wrap(packet)
+        if (source.int != 20) return false
         if ((4 until 36).any { packet[it] != 0.toByte() }) return false
         source.position(36)
         return source.int == 0 && source.int == 0

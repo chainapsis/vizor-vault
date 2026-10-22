@@ -571,7 +571,18 @@ pub fn validate_independent_spend_bundle(
     }
     ensure_contexts(request, legacy_account, paired_account)?;
 
-    let policy = SpendPolicyV2::provisional(request.network);
+    let first = &request.items[0]; // The canonical nonempty item bound was checked above.
+    let IndependentSpendRequest::Signing(first_request) = &first.request;
+    let branch = crate::SupportedConsensusBranch::from_pczt(
+        first_request.pczt(),
+        PROVISIONAL_MAX_SIGNER_PCZT_BYTES,
+    )
+    .map_err(|error| IndependentSpendBundleError::Member {
+        ordinal: first.ordinal,
+        source: crate::spend_v2::spend_preflight_error(error),
+    })?;
+    // Every member still validates against this one exact branch below.
+    let policy = SpendPolicyV2::provisional_exact(request.network, branch);
     let mut validated_items = Vec::with_capacity(request.items.len());
     for item in &request.items {
         let validated = validate_item(policy, item, legacy_account, paired_account)?;

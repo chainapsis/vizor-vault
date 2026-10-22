@@ -129,7 +129,7 @@ fn actual_native_vault_producer_requests_complete_protected_signing_and_cleanup(
                     seal_spend_scan_frame(begun.handle, fragment.as_ptr(), fragment.len()).status
                 };
             }
-            assert_eq!(terminal, SealNativeStatus::InvalidInput);
+            assert_eq!(terminal, SealNativeStatus::NetworkMismatch);
             reset_process_owner_for_test();
         }
         return;
@@ -437,7 +437,12 @@ fn opposite_network_corpus_never_reaches_protected_review() {
                 seal_spend_scan_frame(begun.handle, fragment.as_ptr(), fragment.len()).status
             };
         }
-        assert_eq!(terminal, SealNativeStatus::InvalidInput, "{}", case.label());
+        assert_eq!(
+            terminal,
+            SealNativeStatus::NetworkMismatch,
+            "{}",
+            case.label()
+        );
         assert_eq!(
             seal_spend_phase(begun.handle).status,
             SealNativeStatus::InvalidHandle

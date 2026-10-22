@@ -54,6 +54,7 @@ const _stableErrorCodes = {
   'network_mismatch',
   'resource_limit',
   'unsupported_address',
+  'consensus_branch_expiry',
 };
 
 sealed class SharedRequestBinding {

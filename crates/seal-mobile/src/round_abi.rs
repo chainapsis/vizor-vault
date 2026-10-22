@@ -7,7 +7,7 @@ use std::cell::Cell;
 
 use seal_core::{
     native_operation::NativeSigningRoundLimits,
-    spend_v2::{PROVISIONAL_MAX_REVIEW_CBOR_BYTES, PROVISIONAL_MAX_REVIEW_ITEMS, SpendPolicyV2},
+    spend_v2::{PROVISIONAL_MAX_REVIEW_CBOR_BYTES, PROVISIONAL_MAX_REVIEW_ITEMS},
 };
 use seal_protocol::{
     MAX_ACTION_SIGNATURES, MAX_ENVELOPE_BYTES, MAX_INDEPENDENT_BATCH_ITEMS, MAX_PCZT_BYTES,
@@ -304,10 +304,7 @@ pub extern "C" fn seal_vault_round_scan_begin() -> SealRoundScanResult {
                 Ok(limits) => limits,
                 Err(status) => return SealRoundScanResult::error(status),
             };
-            match round_api::scan_begin(
-                SpendPolicyV2::provisional(crate::selected_network()),
-                limits,
-            ) {
+            match round_api::scan_begin_supported(crate::selected_network(), limits) {
                 Ok(value) => SealRoundScanResult {
                     status: SealNativeStatus::Ok,
                     scan: token(value.scan.bytes()),

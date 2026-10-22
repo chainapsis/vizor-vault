@@ -1,10 +1,12 @@
 //! Seal's database-free transaction validation and signing boundary.
 //!
-//! Ordinary admission remains the frozen account-zero V6 / NU6.3 single-Ironwood profile.
+//! Ordinary admission supports exact NU6.3 or NU7 account-zero V6 single-Ironwood transactions.
 //! Explicit closed modules add separately authorized profiles without widening that default.
 //! The crate has no database, network, proving, finalization, or broadcast dependency.
 
 mod bounded;
+mod consensus_branch;
+pub use consensus_branch::SupportedConsensusBranch;
 pub mod governance;
 pub mod independent_batch;
 pub mod independent_spend_bundle;
@@ -47,7 +49,7 @@ use zcash_keys::{address::Address as ZcashAddress, keys::UnifiedFullViewingKey};
 use zcash_primitives::transaction::txid::{TxIdDigester, to_txid};
 use zcash_protocol::{
     PoolType,
-    consensus::{BranchId, Network, Parameters as _},
+    consensus::{Network, Parameters as _},
     constants::{V6_TX_VERSION, V6_VERSION_GROUP_ID},
     memo::{Memo, MemoBytes},
 };
@@ -79,20 +81,24 @@ fn coin_type(network: NetworkId) -> u32 {
     }
 }
 
-/// Frozen transaction policy for the initial compatibility profile.
+/// Exact consensus branch and bounded ordinary transaction policy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Policy {
     pub network: NetworkId,
-    pub consensus_branch_id: u32,
+    pub consensus_branch: SupportedConsensusBranch,
     pub max_pczt_bytes: usize,
     pub max_actions: usize,
 }
 
 impl Policy {
     pub fn nu6_3(network: NetworkId) -> Self {
+        Self::exact(network, SupportedConsensusBranch::Nu6_3)
+    }
+
+    pub fn exact(network: NetworkId, consensus_branch: SupportedConsensusBranch) -> Self {
         Self {
             network,
-            consensus_branch_id: BranchId::Nu6_3.into(),
+            consensus_branch,
             max_pczt_bytes: MAX_PCZT_BYTES,
             max_actions: MAX_ACTIONS,
         }
@@ -104,9 +110,6 @@ impl Policy {
         }
         if self.max_actions < G1_ACTIONS || self.max_actions > MAX_ACTIONS {
             return Err(Error::InvalidPolicy("max_actions"));
-        }
-        if self.consensus_branch_id != u32::from(BranchId::Nu6_3) {
-            return Err(Error::InvalidPolicy("consensus_branch_id"));
         }
         Ok(())
     }
@@ -884,7 +887,7 @@ fn analyze_ironwood(
             network: policy.network.into(),
             account_commitment: *account_commitment.as_bytes(),
             transaction_version: V6_TX_VERSION,
-            consensus_branch_id: policy.consensus_branch_id,
+            consensus_branch_id: policy.consensus_branch.into(),
             pool: ReviewPool::Ironwood,
             inputs,
             external,
@@ -935,15 +938,16 @@ pub(crate) fn validate_global_fields(policy: Policy, pczt: &Pczt) -> Result<(), 
     if *global.tx_version() != V6_TX_VERSION || *global.version_group_id() != V6_VERSION_GROUP_ID {
         return Err(Error::UnsupportedTransactionVersion);
     }
-    if *global.consensus_branch_id() != policy.consensus_branch_id
-        || policy.consensus_branch_id != u32::from(BranchId::Nu6_3)
-    {
+    if *global.consensus_branch_id() != u32::from(policy.consensus_branch) {
         return Err(Error::UnsupportedConsensusBranch);
     }
     let global_wire = decode_global(global)?;
     if global_wire.coin_type != coin_type(policy.network) {
         return Err(Error::NetworkMismatch);
     }
+    policy
+        .consensus_branch
+        .validate_expiry(policy.network, *global.expiry_height())?;
     if global_wire.fallback_lock_time != Some(0) {
         return Err(Error::UnsupportedShape(
             "fallback lock time must be exactly zero",
@@ -1172,6 +1176,8 @@ pub enum Error {
     UnsupportedTransactionVersion,
     #[error("unsupported consensus branch")]
     UnsupportedConsensusBranch,
+    #[error("NU7 transaction expires before this network activates NU7")]
+    ConsensusBranchExpiry,
     #[error("network mismatch")]
     NetworkMismatch,
     #[error("request digest mismatch")]
@@ -1243,7 +1249,7 @@ mod tests {
             network: ReviewNetwork::Testnet,
             account_commitment: [1; 32],
             transaction_version: V6_TX_VERSION,
-            consensus_branch_id: BranchId::Nu6_3.into(),
+            consensus_branch_id: SupportedConsensusBranch::Nu6_3.into(),
             pool: ReviewPool::Ironwood,
             inputs: vec![ReviewedInput {
                 action_index: 0,

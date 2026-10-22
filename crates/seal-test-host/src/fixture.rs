@@ -16,7 +16,10 @@ use shardtree::{ShardTree, store::memory::MemoryShardStore};
 use zcash_note_encryption::try_note_decryption;
 use zcash_primitives::transaction::{
     TxId,
-    builder::{BuildConfig, Builder, BundlePadding, PRE_NU7_DEFAULT_TX_EXPIRY_DELTA, PcztResult},
+    builder::{
+        BuildConfig, Builder, BundlePadding, PRE_NU7_DEFAULT_TX_EXPIRY_DELTA, PcztResult,
+        default_tx_expiry_delta,
+    },
     fees::zip317,
     txid::{TxIdDigester, to_txid},
 };
@@ -38,9 +41,10 @@ pub const SYNTHETIC_VAULT_SEED: [u8; 64] = [
 /// This seed only supplies the fixture's external recipient address.
 pub const SYNTHETIC_RECIPIENT_SEED: [u8; 32] = [0x45; 32];
 
-/// The original synthetic target now selects NU7 and is retained as a negative case.
+/// The original synthetic target selects NU7 and is retained as an explicit-height case.
 pub const ORIGINAL_POST_NU7_TARGET_HEIGHT: u32 = 10_000_000;
 const SYNTHETIC_NU6_3_ACTIVATION_OFFSET: u32 = 20;
+const SYNTHETIC_NU7_ACTIVATION_OFFSET: u32 = 20;
 
 /// Selects an explicit supported synthetic era from the standard network schedule.
 /// This does not alter the height or branch of an incoming signing request.
@@ -62,6 +66,32 @@ pub fn synthetic_nu6_3_target_height(network: seal_protocol::NetworkId) -> Resul
         BranchId::for_height(&params, target_height.into()) == BranchId::Nu6_3
             && BranchId::for_height(&params, expiry_height.into()) == BranchId::Nu6_3,
         "synthetic target and expiry must remain inside the standard NU6.3 era"
+    );
+    Ok(target_height)
+}
+
+/// Selects a fresh NU7 target from the standard network schedule.
+///
+/// The target and the builder's default expiry are checked independently so a
+/// fixture cannot straddle a consensus branch boundary.
+pub fn synthetic_nu7_target_height(network: seal_protocol::NetworkId) -> Result<u32> {
+    let params = match network {
+        seal_protocol::NetworkId::Mainnet => Network::MainNetwork,
+        seal_protocol::NetworkId::Testnet => Network::TestNetwork,
+    };
+    let activation = params
+        .activation_height(NetworkUpgrade::Nu7)
+        .context("standard NU7 activation")?;
+    let target_height = u32::from(activation)
+        .checked_add(SYNTHETIC_NU7_ACTIVATION_OFFSET)
+        .context("synthetic NU7 target overflow")?;
+    let expiry_height = target_height
+        .checked_add(default_tx_expiry_delta(&params, target_height.into()))
+        .context("synthetic NU7 expiry overflow")?;
+    ensure!(
+        BranchId::for_height(&params, target_height.into()) == BranchId::Nu7
+            && BranchId::for_height(&params, expiry_height.into()) == BranchId::Nu7,
+        "synthetic target and expiry must remain inside the standard NU7 era"
     );
     Ok(target_height)
 }
@@ -547,6 +577,29 @@ pub fn build_vault_fixture_for_network(network: seal_protocol::NetworkId) -> Res
     )
 }
 
+/// Builds a fresh ordinary native-vault fixture in the standard NU7 era.
+///
+/// This separate entry point leaves the historical NU6.3 wrapper and its
+/// checked-in fixture outputs unchanged.
+pub fn build_vault_nu7_fixture_for_network(
+    network: seal_protocol::NetworkId,
+) -> Result<FixtureBuild> {
+    build_for_seed_at_height(
+        FixtureVariant::Normal,
+        true,
+        &SYNTHETIC_VAULT_SEED,
+        true,
+        network,
+        OrdinaryFixtureValues {
+            ordinal: 0,
+            external_value: EXTERNAL_VALUE,
+            change_value: CHANGE_VALUE,
+            memo_text: EXTERNAL_MEMO_TEXT,
+        },
+        synthetic_nu7_target_height(network)?,
+    )
+}
+
 /// Builds one ordinary transaction backed by its own synthetic note/nullifier.
 /// The ordinal changes note randomness, addresses and transaction randomness
 /// while retaining the same canonical account and ordinary transaction policy.
@@ -573,6 +626,38 @@ pub fn build_independent_batch_item_for_seed_and_network(
     native_vault: bool,
     network: seal_protocol::NetworkId,
 ) -> Result<FixtureBuild> {
+    build_independent_batch_item_for_seed_and_network_at_height(
+        seed,
+        ordinal,
+        native_vault,
+        network,
+        synthetic_nu6_3_target_height(network)?,
+    )
+}
+
+/// Builds a fresh NU7 independent-bundle member with an ordinal-distinct synthetic note.
+pub fn build_independent_batch_nu7_item_for_seed_and_network(
+    seed: &[u8],
+    ordinal: usize,
+    native_vault: bool,
+    network: seal_protocol::NetworkId,
+) -> Result<FixtureBuild> {
+    build_independent_batch_item_for_seed_and_network_at_height(
+        seed,
+        ordinal,
+        native_vault,
+        network,
+        synthetic_nu7_target_height(network)?,
+    )
+}
+
+fn build_independent_batch_item_for_seed_and_network_at_height(
+    seed: &[u8],
+    ordinal: usize,
+    native_vault: bool,
+    network: seal_protocol::NetworkId,
+    target_height: u32,
+) -> Result<FixtureBuild> {
     let external_value = *INDEPENDENT_BATCH_EXTERNAL_VALUES
         .get(ordinal)
         .context("independent batch fixture ordinal")?;
@@ -581,7 +666,7 @@ pub fn build_independent_batch_item_for_seed_and_network(
         .and_then(|value| value.checked_sub(FEE_VALUE))
         .context("independent batch fixture amount conservation")?;
     let memo = format!("Independent payment {}", ordinal + 1);
-    build_for_seed(
+    build_for_seed_at_height(
         FixtureVariant::Normal,
         true,
         seed,
@@ -593,6 +678,7 @@ pub fn build_independent_batch_item_for_seed_and_network(
             change_value,
             memo_text: &memo,
         },
+        target_height,
     )
 }
 
@@ -643,13 +729,43 @@ pub fn build_multiple_recipient_vault_fixture_for_seed_and_network(
     build_multiple_recipient_fixture_for_seed_and_network(seed, recipient_count, true, network)
 }
 
+/// Builds a fresh Orchard-only multiple-recipient fixture in the standard NU7 era.
+pub fn build_multiple_recipient_vault_nu7_fixture_for_seed_and_network(
+    seed: &[u8],
+    recipient_count: usize,
+    network: seal_protocol::NetworkId,
+) -> Result<MultipleRecipientFixtureBuild> {
+    build_multiple_recipient_fixture_for_seed_and_network_at_height(
+        seed,
+        recipient_count,
+        true,
+        network,
+        synthetic_nu7_target_height(network)?,
+    )
+}
+
 pub fn build_multiple_recipient_fixture_for_seed_and_network(
     seed: &[u8],
     recipient_count: usize,
     orchard_only: bool,
     network: seal_protocol::NetworkId,
 ) -> Result<MultipleRecipientFixtureBuild> {
-    let target_height = synthetic_nu6_3_target_height(network)?;
+    build_multiple_recipient_fixture_for_seed_and_network_at_height(
+        seed,
+        recipient_count,
+        orchard_only,
+        network,
+        synthetic_nu6_3_target_height(network)?,
+    )
+}
+
+fn build_multiple_recipient_fixture_for_seed_and_network_at_height(
+    seed: &[u8],
+    recipient_count: usize,
+    orchard_only: bool,
+    network: seal_protocol::NetworkId,
+    target_height: u32,
+) -> Result<MultipleRecipientFixtureBuild> {
     ensure!(
         (MIN_RECIPIENTS..=MAX_RECIPIENTS).contains(&recipient_count),
         "multiple-recipient fixture count is outside the supported range"
@@ -808,9 +924,14 @@ pub fn build_multiple_recipient_fixture_for_seed_and_network(
     } = builder
         .build_for_pczt(&mut tx_rng, &zip317::FeeRule::standard())
         .map_err(|error| anyhow::anyhow!("build multiple-recipient PCZT: {error:?}"))?;
+    let expected_branch = BranchId::for_height(&params, target_height.into());
     ensure!(
-        pczt_parts.consensus_branch_id == BranchId::Nu6_3,
-        "fixture must use the NU6.3 branch"
+        matches!(expected_branch, BranchId::Nu6_3 | BranchId::Nu7),
+        "multiple-recipient target must select a supported consensus branch"
+    );
+    ensure!(
+        pczt_parts.consensus_branch_id == expected_branch,
+        "multiple-recipient fixture branch must match its target height"
     );
     let spend_index = ironwood_meta
         .spend_action_index(0)
@@ -1102,9 +1223,14 @@ fn build_for_seed_at_height(
         pczt_parts.version == zcash_primitives::transaction::TxVersion::V6,
         "fixture must use transaction V6"
     );
+    let expected_branch = BranchId::for_height(&params, target_height.into());
     ensure!(
-        pczt_parts.consensus_branch_id == zcash_protocol::consensus::BranchId::Nu6_3,
-        "fixture must use the NU6.3 branch"
+        matches!(expected_branch, BranchId::Nu6_3 | BranchId::Nu7),
+        "fixture target must select a supported consensus branch"
+    );
+    ensure!(
+        pczt_parts.consensus_branch_id == expected_branch,
+        "fixture branch must match its target height"
     );
 
     let spend_index = ironwood_meta
@@ -1330,7 +1456,7 @@ mod tests {
     }
 
     #[test]
-    fn original_ten_million_height_selects_nu7_and_is_refused_on_both_networks() {
+    fn explicit_height_seam_builds_real_nu7_pczts_for_both_networks() {
         for (network, params) in [
             (seal_protocol::NetworkId::Mainnet, Network::MainNetwork),
             (seal_protocol::NetworkId::Testnet, Network::TestNetwork),
@@ -1339,7 +1465,7 @@ mod tests {
                 BranchId::for_height(&params, ORIGINAL_POST_NU7_TARGET_HEIGHT.into()),
                 BranchId::Nu7
             );
-            let error = build_for_seed_at_height(
+            let fixture = build_for_seed_at_height(
                 FixtureVariant::Normal,
                 false,
                 &SYNTHETIC_SENDER_SEED,
@@ -1353,8 +1479,13 @@ mod tests {
                 },
                 ORIGINAL_POST_NU7_TARGET_HEIGHT,
             )
-            .unwrap_err();
-            assert_eq!(error.to_string(), "fixture must use the NU6.3 branch");
+            .unwrap();
+            let pczt = Pczt::parse(&fixture.signer_pczt).unwrap();
+            assert_eq!(fixture.target_height, ORIGINAL_POST_NU7_TARGET_HEIGHT);
+            assert_eq!(
+                *pczt.global().consensus_branch_id(),
+                u32::from(BranchId::Nu7)
+            );
         }
     }
 

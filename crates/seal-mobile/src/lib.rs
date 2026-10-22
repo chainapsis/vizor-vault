@@ -1,6 +1,7 @@
 //! Shared mobile request owner and separate JSON/direct-native boundaries.
 
 mod address_api;
+mod branch_admission;
 mod display;
 mod export_api;
 mod linked_tex_api;
@@ -369,6 +370,7 @@ enum StableError {
     WrongNetwork,
     UnsupportedAddress,
     ValidationFailed,
+    ConsensusBranchExpiry,
     SessionPending,
     InvalidHandle,
     SessionExpired,
@@ -390,6 +392,7 @@ impl StableError {
             Self::WrongNetwork => "wrong_network",
             Self::UnsupportedAddress => "unsupported_address",
             Self::ValidationFailed => "validation_failed",
+            Self::ConsensusBranchExpiry => "consensus_branch_expiry",
             Self::SessionPending => "session_pending",
             Self::InvalidHandle => "invalid_handle",
             Self::SessionExpired => "session_expired",
@@ -401,6 +404,7 @@ impl StableError {
 fn validation_failure(error: seal_core::Error) -> StableError {
     match error {
         seal_core::Error::UnsupportedSapling => StableError::UnsupportedAddress,
+        seal_core::Error::ConsensusBranchExpiry => StableError::ConsensusBranchExpiry,
         _ => StableError::ValidationFailed,
     }
 }
@@ -409,6 +413,10 @@ fn independent_batch_validation_failure(
     error: seal_core::independent_batch::IndependentBatchError,
 ) -> StableError {
     match error {
+        seal_core::independent_batch::IndependentBatchError::Ordinary {
+            source: seal_core::Error::ConsensusBranchExpiry,
+            ..
+        } => StableError::ConsensusBranchExpiry,
         seal_core::independent_batch::IndependentBatchError::Ordinary {
             source: seal_core::Error::UnsupportedSapling,
             ..
@@ -419,6 +427,9 @@ fn independent_batch_validation_failure(
 
 fn linked_tex_validation_failure(error: seal_core::linked_tex::LinkedTexError) -> StableError {
     match error {
+        seal_core::linked_tex::LinkedTexError::Pczt(seal_core::Error::ConsensusBranchExpiry) => {
+            StableError::ConsensusBranchExpiry
+        }
         seal_core::linked_tex::LinkedTexError::Pczt(seal_core::Error::UnsupportedSapling) => {
             StableError::UnsupportedAddress
         }
@@ -581,11 +592,15 @@ impl SessionOwner {
         )
         .map_err(|_| StableError::InvalidAccount)?;
         let validated = validate_signing_request(
-            Policy::nu6_3(selected_network()),
+            Policy::exact(
+                selected_network(),
+                branch_admission::branch_for_pczts([signing_request.pczt()])
+                    .map_err(validation_failure)?,
+            ),
             &signing_request,
             &account,
         )
-        .map_err(|_| StableError::ValidationFailed)?;
+        .map_err(validation_failure)?;
         let handle = random_handle()?;
         let lifetime = qr_lifetime::QrLifetime::capture(SESSION_TIMEOUT)
             .map_err(|_| StableError::InternalError)?;
@@ -776,7 +791,11 @@ impl SessionOwner {
                 let request = match scanning.profile {
                     SigningProfile::Ordinary => PendingRequest::Ordinary(
                         validate_signing_request(
-                            Policy::nu6_3(selected_network()),
+                            Policy::exact(
+                                selected_network(),
+                                branch_admission::branch_for_pczts([signing_request.pczt()])
+                                    .map_err(validation_failure)?,
+                            ),
                             &signing_request,
                             scanning.authority.account(),
                         )
@@ -784,7 +803,11 @@ impl SessionOwner {
                     ),
                     SigningProfile::MultipleRecipientV1 => PendingRequest::MultipleRecipient(
                         validate_multiple_recipient_signing_request(
-                            MultipleRecipientPolicy::bounded(selected_network()),
+                            MultipleRecipientPolicy::exact(
+                                selected_network(),
+                                branch_admission::branch_for_pczts([signing_request.pczt()])
+                                    .map_err(validation_failure)?,
+                            ),
                             &signing_request,
                             scanning.authority.account(),
                         )
@@ -811,7 +834,13 @@ impl SessionOwner {
                     return Err(StableError::InvalidRequest);
                 }
                 let request = validate_independent_batch_request(
-                    IndependentBatchPolicy::bounded(selected_network()),
+                    IndependentBatchPolicy::exact(
+                        selected_network(),
+                        branch_admission::branch_for_pczts(
+                            request.items.iter().map(|item| item.pczt()),
+                        )
+                        .map_err(validation_failure)?,
+                    ),
                     &request,
                     scanning.authority.account(),
                 )
@@ -836,7 +865,14 @@ impl SessionOwner {
                     return Err(StableError::InvalidRequest);
                 };
                 let request = validate_linked_tex_request(
-                    Policy::nu6_3(selected_network()),
+                    Policy::exact(
+                        selected_network(),
+                        branch_admission::branch_for_pczts([
+                            request.funding.pczt(),
+                            request.payment.pczt(),
+                        ])
+                        .map_err(validation_failure)?,
+                    ),
                     &request,
                     extension,
                     account,
@@ -1814,6 +1850,78 @@ mod tests {
             );
         }
         (begun, result)
+    }
+
+    #[test]
+    fn direct_open_preserves_nu7_expiry_failure_and_allows_a_fresh_request() {
+        let _guard = lock_process_owner_for_test();
+        let account = account_for(selected_network());
+        let fixture =
+            seal_test_host::fixture::build_vault_nu7_fixture_for_network(selected_network())
+                .unwrap();
+        assert_eq!(account.canonical_ufvk, fixture.account_ufvk);
+        let pczt =
+            pczt::v2::Pczt::try_from(pczt::Pczt::parse(&fixture.signer_pczt).unwrap()).unwrap();
+        let mut invalid = serde_json::to_value(pczt).unwrap();
+        // Negative mutation only: expiry 1 precedes NU7 on either network.
+        invalid["global"]["expiry_height"] = 1.into();
+        let invalid = serde_json::from_value::<pczt::v2::Pczt>(invalid)
+            .unwrap()
+            .serialize();
+        let make_request = |tag, bytes| {
+            Message::SigningRequest(
+                SigningRequest::new(
+                    RequestId::new([tag; 32]),
+                    selected_network(),
+                    account.account_commitment,
+                    bytes,
+                )
+                .unwrap(),
+            )
+            .encode()
+            .unwrap()
+        };
+        let mut owner = SessionOwner::default();
+        let now = Instant::now();
+        let account_hex = hex::encode(Message::AccountExport(account.clone()).encode().unwrap());
+        let rejected = call(
+            &mut owner,
+            json!({
+                "op": "open",
+                "account": account_hex,
+                "request": hex::encode(make_request(0x7b, invalid)),
+            }),
+            now,
+        );
+        assert_eq!(
+            rejected,
+            json!({"ok": false, "error": "consensus_branch_expiry"})
+        );
+        assert!(matches!(owner.state, SessionState::Idle));
+
+        let accepted = call(
+            &mut owner,
+            json!({
+                "op": "open",
+                "account": account_hex,
+                "request": hex::encode(make_request(0x7c, fixture.signer_pczt)),
+            }),
+            now,
+        );
+        assert_eq!(accepted["ok"], true);
+        assert_eq!(
+            accepted["review"]["consensus_branch_id"],
+            u32::from(seal_core::SupportedConsensusBranch::Nu7),
+        );
+        assert_eq!(
+            call(
+                &mut owner,
+                json!({"op": "cancel", "handle": accepted["handle"]}),
+                now
+            ),
+            json!({"ok": true}),
+        );
+        assert!(matches!(owner.state, SessionState::Idle));
     }
 
     #[test]

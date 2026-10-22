@@ -711,7 +711,7 @@ struct RoundIntakeContext {
     origin: viewing_api::SelectedOrigin,
     identity: Arc<VaultProcessViewingIdentity>,
     lineage: ActiveLineage,
-    policy: SpendPolicyV2,
+    policy: crate::branch_admission::RoundAdmission,
     limits: NativeSigningRoundLimits,
     progress: RoundScanProgress,
 }
@@ -1278,6 +1278,7 @@ fn expire_round_if_needed() -> Result<bool, SealNativeStatus> {
 fn map_prepare(error: seal_core::native_operation::SigningRoundPrepareError) -> SealNativeStatus {
     use seal_core::native_operation::SigningRoundPrepareError;
     match error {
+        SigningRoundPrepareError::ConsensusBranchExpiry => SealNativeStatus::ConsensusBranchExpiry,
         SigningRoundPrepareError::ResourceLimit | SigningRoundPrepareError::Arithmetic => {
             SealNativeStatus::ResourceLimit
         }
@@ -2361,6 +2362,26 @@ impl Drop for IntakeReceiveWorker {
 /// Reserves the single native round owner for closed-codec camera intake.
 pub fn scan_begin(
     policy: SpendPolicyV2,
+    limits: NativeSigningRoundLimits,
+) -> Result<RoundScanBegin, SealNativeStatus> {
+    scan_begin_admission(
+        crate::branch_admission::RoundAdmission::Exact(policy),
+        limits,
+    )
+}
+
+pub(crate) fn scan_begin_supported(
+    network: seal_core::NetworkId,
+    limits: NativeSigningRoundLimits,
+) -> Result<RoundScanBegin, SealNativeStatus> {
+    scan_begin_admission(
+        crate::branch_admission::RoundAdmission::Supported(network),
+        limits,
+    )
+}
+
+fn scan_begin_admission(
+    policy: crate::branch_admission::RoundAdmission,
     limits: NativeSigningRoundLimits,
 ) -> Result<RoundScanBegin, SealNativeStatus> {
     if expire_round_if_needed()? {
@@ -3704,7 +3725,7 @@ fn prepare_round(
     complete_preparation(
         PreparationWork {
             request,
-            policy,
+            policy: crate::branch_admission::RoundAdmission::Exact(policy),
             limits,
             request_identity,
             handle,
@@ -3723,7 +3744,7 @@ fn prepare_round(
 
 struct PreparationWork {
     request: SigningRoundRequest,
-    policy: SpendPolicyV2,
+    policy: crate::branch_admission::RoundAdmission,
     limits: NativeSigningRoundLimits,
     request_identity: RoundRequestIdentity,
     handle: [u8; HANDLE_BYTES],
@@ -3759,9 +3780,7 @@ fn complete_preparation(
         intake_scan,
     } = work;
     let identity = phase_guard.claim().identity();
-    if request.network() != policy.network {
-        return Err(SealNativeStatus::NetworkMismatch);
-    }
+    let policy = policy.resolve(&request)?;
 
     let prepared = match prior {
         Some(prior) => identity.prepare_signing_round_continuation(policy, request, prior, limits),
@@ -3924,9 +3943,7 @@ fn complete_staged_preparation(
         return Err(SealNativeStatus::BindingMismatch);
     }
     let identity = stage_guard.claim().identity();
-    if request.network() != policy.network {
-        return Err(SealNativeStatus::NetworkMismatch);
-    }
+    let policy = policy.resolve(&request)?;
     let prepared = match classification {
         RoundRequestClassification::Successor => identity.prepare_signing_round_continuation(
             policy,
@@ -5481,6 +5498,8 @@ fn finish_exact_retirement(
 
 #[cfg(test)]
 mod fixture_tests;
+#[cfg(test)]
+mod nu7_tests;
 
 #[cfg(test)]
 pub(crate) mod intake_tests;

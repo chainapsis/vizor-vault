@@ -255,6 +255,12 @@ final class SharedSpendTests: XCTestCase {
     return result
   }
 
+  private func consensusBranchExpiryScan() -> SealSpendScanResult {
+    var result = SealSpendScanResult()
+    result.status = 20
+    return result
+  }
+
   private func phase(_ value: UInt32, remainingMs: UInt32 = 42_000) -> SealSpendPhaseResult {
     SealSpendPhaseResult(
       status: 0, phase: value, lifetime_kind: IOSQrLifetime.timedTag,
@@ -1385,6 +1391,33 @@ final class SharedSpendTests: XCTestCase {
     }
   }
 
+  func testConsensusBranchExpiryRetiresBeforeReviewWithoutProtectedAccess() {
+    onMain {
+      let gate = IOSVaultStorageGate()
+      var events: [[String: Any]] = []
+      var reviewCalls = 0
+      let coordinator = IOSSharedSpendCoordinator(
+        inspectPhase: { _ in self.phase(1) }, foreground: { true },
+        review: { _, _, _, _ in reviewCalls += 1 },
+        finish: { _, _, _, _ in XCTFail("branch expiry must not sign") },
+        render: { _, _, _, _, _, _ in XCTFail("branch expiry must not render") },
+        abortHandle: { _ in 0 }, abortLease: { _ in 0 },
+        clearCamera: { _ in }, event: { events.append($0) }
+      )
+      let id = String(repeating: "c", count: 64)
+      let adopted = try! coordinator.adopt(
+        id: id, begin: scan(), storageOwner: try! gate.reserveOwner()
+      ).get()
+
+      XCTAssertNil(coordinator.acceptFrame(consensusBranchExpiryScan(), handle: adopted.handle))
+      XCTAssertEqual(reviewCalls, 0)
+      XCTAssertEqual(
+        (events.last?["result"] as? [String: Any])?["code"] as? String,
+        "consensus_branch_expiry"
+      )
+    }
+  }
+
   func testCancellationCompletesDelayedReviewOnceAndClosesLateReview() {
     onMain {
       let gate = IOSVaultStorageGate()
@@ -1986,6 +2019,22 @@ final class SharedSpendTests: XCTestCase {
         id: id, displayId: afterResource!["displayId"] as! String
       ).get()["status"] as? String, "hidden")
 
+      let expiryStage = try! coordinator.adopt(
+        id: id, begin: roundScan(25), storageOwner: owner
+      ).get()
+      XCTAssertNil(coordinator.acceptFrame(
+        roundScanFailure(20), handle: expiryStage.handle
+      ))
+      XCTAssertTrue(coordinator.hasOwner)
+      XCTAssertTrue(owner.isCurrent)
+      XCTAssertTrue(coordinator.canStart(id: id))
+      var afterExpiry: [String: Any]?
+      coordinator.redisplayResponse(id: id) { afterExpiry = try? $0.get() }
+      XCTAssertNotNil(afterExpiry)
+      XCTAssertEqual(try! coordinator.concealResponse(
+        id: id, displayId: afterExpiry!["displayId"] as! String
+      ).get()["status"] as? String, "hidden")
+
       let wrongPrefixStage = try! coordinator.adopt(
         id: id, begin: roundScan(30), storageOwner: owner
       ).get()
@@ -2009,12 +2058,12 @@ final class SharedSpendTests: XCTestCase {
       XCTAssertNotNil(afterWrongPrefix)
       XCTAssertEqual(reviewCalls, 1)
       XCTAssertEqual(finishCalls, 1)
-      XCTAssertEqual(redisplayCalls, 3)
-      XCTAssertEqual(redisplayDeadlines, [136, 136, 136])
+      XCTAssertEqual(redisplayCalls, 4)
+      XCTAssertEqual(redisplayDeadlines, [136, 136, 136, 136])
       XCTAssertFalse(coordinator.hasCleanupFault)
       XCTAssertEqual(
         events.compactMap { ($0["result"] as? [String: Any])?["code"] as? String },
-        ["resource_limit", "native"]
+        ["resource_limit", "consensus_branch_expiry", "native"]
       )
     }
   }

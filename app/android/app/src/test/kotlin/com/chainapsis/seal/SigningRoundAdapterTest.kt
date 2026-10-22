@@ -204,7 +204,11 @@ class SigningRoundAdapterTest {
     }
 
     @Test fun `rejected staged frames publish actionable errors and preserve the predecessor`() {
-        for ((status, code) in listOf(13 to "resource_limit", 19 to "unsupported_address")) {
+        for ((status, code) in listOf(
+            13 to "resource_limit",
+            19 to "unsupported_address",
+            20 to "consensus_branch_expiry",
+        )) {
             val f = Fixture(); f.response(); f.events.clear()
             val alias = f.coordinator.start(f.id).getOrThrow().handle
             f.native.frameStatusOverride = status

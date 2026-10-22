@@ -112,6 +112,29 @@ void main() {
     },
   );
 
+  test('review accepts the NU7 consensus branch', () {
+    final response = nativeReview();
+    final fields = response['review'] as Map<String, dynamic>;
+    fields['consensus_branch_id'] = 0x77190ad9;
+
+    final review = TransactionReview.fromNative(response);
+
+    expect(review.fields['consensus_branch_id'], 0x77190ad9);
+  });
+
+  test('review rejects old and unknown consensus branches', () {
+    for (final branch in [0x5437f330, 0x01020304]) {
+      final response = nativeReview();
+      final fields = response['review'] as Map<String, dynamic>;
+      fields['consensus_branch_id'] = branch;
+
+      expect(
+        () => TransactionReview.fromNative(response),
+        throwsFormatException,
+      );
+    }
+  });
+
   test('one pending review and cancellation discard its state', () async {
     final native = FakeNative();
     final controller = controllerFor(native);
