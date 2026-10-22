@@ -44,7 +44,7 @@ internal class AndroidRecoverySession(
     enum class DiceFinish { READY, TOO_FEW, BIASED }
 
     val dictionary: List<String>
-    var deadline = now() + LIFETIME_MILLIS
+    var deadline = now() + if (mode == Mode.CREATE_DICE) DICE_LIFETIME_MILLIS else LIFETIME_MILLIS
         private set
     var phase = when (mode) {
         Mode.CREATE -> Phase.REVEALING
@@ -160,6 +160,9 @@ internal class AndroidRecoverySession(
             throw VaultFailure(VaultFailureCode.EXPIRED)
         }
     }
+
+    fun remainingSeconds(): Long =
+        ((deadline - now()).coerceAtLeast(0L) + 999L) / 1_000L
 
     fun type(letter: Char) {
         requireInput()
@@ -488,6 +491,7 @@ internal class AndroidRecoverySession(
 
     companion object {
         const val LIFETIME_MILLIS = 300_000L
+        const val DICE_LIFETIME_MILLIS = 900_000L
         const val MIN_DICE_ROLLS = 50
         const val MAX_DICE_ROLLS = 256
         private fun readIndex(bytes: ByteArray, position: Int): Int =

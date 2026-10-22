@@ -65,6 +65,8 @@ final class IOSRecoveryViewController: UIViewController {
   private var diceFaceControls: [UIButton] = []
   private var diceUndoControl: UIButton?
   private var diceFinishControl: UIButton?
+  private var timeRemainingLabel: UILabel?
+  private var priorIdleTimerDisabled: Bool?
   private var keyboardTopInView: CGFloat?
 
   #if DEBUG
@@ -183,6 +185,7 @@ final class IOSRecoveryViewController: UIViewController {
     }
     guard captureState() == .safe else { finish(.failure(.unavailable)); return }
     guard UIApplication.shared.applicationState == .active else { finish(.failure(.inactive)); return }
+    beginKeepingScreenAwake()
     do {
       try IOSRecoveryStyle.registerFonts()
       let session = try IOSRecoverySession(mode: mode, native: native, cleanupFailure: cleanupFailure)
@@ -198,6 +201,7 @@ final class IOSRecoveryViewController: UIViewController {
       shield.isHidden = true
       let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
         guard let self, let session = self.session else { return }
+        self.updateTimeRemaining(session)
         if IOSMonotonicClock.now() >= session.deadline { self.finish(.failure(.expired)) }
       }
       expiry = timer
@@ -277,7 +281,34 @@ final class IOSRecoveryViewController: UIViewController {
       addText("Keep this app open while your recovery words are protected on this device.")
     case .closed: focusTarget = nil
     }
+    if !closed { installTimeRemaining(session) }
     if postFocus, let focusTarget { postScreenFocus(focusTarget) }
+  }
+
+  private func installTimeRemaining(_ session: IOSRecoverySession) {
+    let label = makeText("", size: 14, weight: "Medium")
+    label.accessibilityTraits.insert(.updatesFrequently)
+    let index = entryHeader == nil ? min(1, column.arrangedSubviews.count) : 0
+    column.insertArrangedSubview(label, at: index)
+    timeRemainingLabel = label
+    updateTimeRemaining(session)
+  }
+
+  private func updateTimeRemaining(_ session: IOSRecoverySession) {
+    let seconds = session.remainingSeconds()
+    timeRemainingLabel?.text = String(format: "Time remaining %d:%02d", seconds / 60, seconds % 60)
+  }
+
+  private func beginKeepingScreenAwake() {
+    guard priorIdleTimerDisabled == nil else { return }
+    priorIdleTimerDisabled = UIApplication.shared.isIdleTimerDisabled
+    UIApplication.shared.isIdleTimerDisabled = true
+  }
+
+  private func restoreIdleTimer() {
+    guard let previous = priorIdleTimerDisabled else { return }
+    priorIdleTimerDisabled = nil
+    UIApplication.shared.isIdleTimerDisabled = previous
   }
 
   private func renderDiceBase(_ session: IOSRecoverySession) throws -> UIView {
@@ -651,6 +682,7 @@ final class IOSRecoveryViewController: UIViewController {
   private func finish(_ result: Result<Void, IOSVaultFailure>) {
     guard !closed else { return }
     closed = true
+    restoreIdleTimer()
     shield.isHidden = false
     column.accessibilityElementsHidden = true
     clearColumn()
@@ -743,6 +775,7 @@ final class IOSRecoveryViewController: UIViewController {
     scrollTop.isActive = true
     scroll.accessibilityElements = nil
     clear(column); inputTitle = nil; matches = nil; selectedWords = nil; primary = nil; keepCurrent = nil
+    timeRemainingLabel = nil
     diceCountLabel = nil; diceMessageLabel = nil; diceFaceControls.removeAll()
     diceUndoControl = nil; diceFinishControl = nil
   }

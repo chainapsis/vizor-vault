@@ -273,7 +273,8 @@ final class RecoveryTests: XCTestCase {
     var time: TimeInterval = 100
     let session = try IOSRecoverySession(mode: .createDice, now: { time })
     XCTAssertEqual(session.phase, .diceBase)
-    XCTAssertEqual(session.deadline, 400)
+    XCTAssertEqual(session.deadline, 1000)
+    XCTAssertEqual(session.remainingSeconds(), 900)
     XCTAssertEqual(session.selectedCount, 24)
     for position in 0..<24 {
       XCTAssertTrue((0..<2048).contains(try XCTUnwrap(session.wordIndex(at: position))))
@@ -289,14 +290,26 @@ final class RecoveryTests: XCTestCase {
     XCTAssertTrue(try session.undoDice())
     XCTAssertEqual(session.diceCount, 49)
     XCTAssertTrue(try session.appendDice(2))
-    time = 399
+    time = 999
     XCTAssertEqual(try session.finishDice(), .ready)
     XCTAssertEqual(session.phase, .revealing)
-    XCTAssertEqual(session.deadline, 400)
+    XCTAssertEqual(session.deadline, 1000)
     XCTAssertEqual(session.diceCount, 0)
     XCTAssertEqual(session.selectedCount, 24)
     try session.beginConfirmation()
     XCTAssertEqual(session.phase, .confirming)
+    XCTAssertNoThrow(try session.close().get())
+  }
+
+  func testRemainingSecondsRoundsUpAndStopsAtZero() throws {
+    var time: TimeInterval = 100
+    let session = try IOSRecoverySession(mode: .create, now: { time })
+    time = session.deadline - 0.001
+    XCTAssertEqual(session.remainingSeconds(), 1)
+    time = session.deadline
+    XCTAssertEqual(session.remainingSeconds(), 0)
+    time += 1
+    XCTAssertEqual(session.remainingSeconds(), 0)
     XCTAssertNoThrow(try session.close().get())
   }
 
@@ -420,7 +433,7 @@ final class RecoveryTests: XCTestCase {
     let session = try IOSRecoverySession(mode: .createDice, native: native, now: { time })
     try session.finishDiceBasePreview()
     XCTAssertTrue(try session.appendDice(1))
-    time = 400
+    time = 1000
     XCTAssertThrowsError(try session.appendDice(2)) { XCTAssertEqual($0 as? IOSVaultFailure, .expired) }
     XCTAssertEqual(session.phase, .closed)
     XCTAssertEqual(session.diceCount, 0)
@@ -797,6 +810,39 @@ final class RecoveryTests: XCTestCase {
     wait(for: [lateFocus], timeout: 0.2)
     wait(for: [done], timeout: 8)
     onMain { ui?.window.isHidden = true }
+  }
+
+  func testRecoveryShowsCountdownAndRestoresPriorIdleTimerPolicy() throws {
+    let shown = expectation(description: "native create shown")
+    let done = expectation(description: "native create cancelled")
+    var ui: NativeRecoveryTestUI?
+    var previousIdleTimerDisabled = false
+    try onMain {
+      previousIdleTimerDisabled = UIApplication.shared.isIdleTimerDisabled
+      UIApplication.shared.isIdleTimerDisabled = false
+      let controller = IOSRecoveryViewController(testMode: .create,
+        committer: ManualRecoveryCommitter(), capture: { .safe }) { result in
+          self.assertFailure(result, .cancelled)
+          done.fulfill()
+        }
+      ui = try NativeRecoveryTestUI(controller, shown: { shown.fulfill() })
+    }
+    defer {
+      onMain {
+        ui?.window.isHidden = true
+        UIApplication.shared.isIdleTimerDisabled = previousIdleTimerDisabled
+      }
+    }
+    wait(for: [shown], timeout: 8)
+    onMain {
+      XCTAssertTrue(UIApplication.shared.isIdleTimerDisabled)
+      let texts = NativeRecoveryTestUI.descendants(ui!.controller.view)
+        .compactMap { ($0 as? UILabel)?.text }
+      XCTAssertTrue(texts.contains("Time remaining 5:00"))
+      ui!.hide()
+      XCTAssertFalse(UIApplication.shared.isIdleTimerDisabled)
+    }
+    wait(for: [done], timeout: 8)
   }
 
   func testDiceCreateUsesFixedNativeControlsThenOrdinaryBackupGrid() throws {

@@ -152,8 +152,11 @@ that preview before roll entry, and retains only an authoritative count in the
 platform UI. Undo and face entry update that count without moving the viewport
 or replacing the focused control. Short or biased sequences remain editable
 below the limit. A biased 256-roll sequence leaves only cancellation available.
-One original 300-second creation lifetime includes the preview, roll entry,
-final backup confirmation and protected creation; no transition renews it.
+One original 900-second dice-creation lifetime includes the preview, roll entry,
+final backup confirmation and protected creation; no transition renews it. This
+planning budget covers roughly 50 physical rolls at four to six seconds each
+plus writing both 24-word sets; it is not a measured usability result. Ordinary
+creation and restoration retain their 300-second deadlines.
 Both ordinary and dice creation record the same created origin and month,
 without a dice flag or additional secret metadata.
 

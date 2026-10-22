@@ -10,6 +10,7 @@ use seal_core::native_vault::{
 use seal_protocol::{AccountCapabilities, AccountExport, AccountPairingEnvelopeV1};
 
 const DRAFT_TIMEOUT: Duration = Duration::from_secs(300);
+const DICE_DRAFT_TIMEOUT: Duration = Duration::from_secs(900);
 static DRAFT: OnceLock<Mutex<DraftOwner>> = OnceLock::new();
 
 /// A viewing-session handle, distinct from a recovery token or signing lease.
@@ -120,6 +121,7 @@ enum BackupProvenance {
 struct ConfirmingDraft {
     token: Zeroizing<[u8; HANDLE_BYTES]>,
     opened_at: Instant,
+    timeout: Duration,
 }
 
 #[derive(Default)]
@@ -130,13 +132,28 @@ struct DraftOwner {
 
 impl DraftOwner {
     fn expire(&mut self, now: Instant) -> bool {
-        let opened_at = self
+        let lifetime = self
             .pending
             .as_ref()
-            .map(|pending| pending.opened_at)
-            .or_else(|| self.confirming.as_ref().map(|pending| pending.opened_at));
-        if opened_at
-            .is_some_and(|opened_at| now.saturating_duration_since(opened_at) >= DRAFT_TIMEOUT)
+            .map(|pending| {
+                let timeout = match &pending.state {
+                    PendingDraftState::Dice(_) => DICE_DRAFT_TIMEOUT,
+                    PendingDraftState::Backup {
+                        provenance: BackupProvenance::Dice,
+                        ..
+                    } => DICE_DRAFT_TIMEOUT,
+                    PendingDraftState::Backup { .. } => DRAFT_TIMEOUT,
+                };
+                (pending.opened_at, timeout)
+            })
+            .or_else(|| {
+                self.confirming
+                    .as_ref()
+                    .map(|pending| (pending.opened_at, pending.timeout))
+            });
+        if lifetime.is_some_and(|(opened_at, timeout)| {
+            now.saturating_duration_since(opened_at) >= timeout
+        })
         {
             self.reset();
             true
@@ -356,9 +373,17 @@ impl DraftOwner {
             return Err(SealNativeStatus::BindingMismatch);
         }
         let pending = self.pending.take().ok_or(SealNativeStatus::InvalidLease)?;
+        let timeout = match &pending.state {
+            PendingDraftState::Backup {
+                provenance: BackupProvenance::Dice,
+                ..
+            } => DICE_DRAFT_TIMEOUT,
+            _ => DRAFT_TIMEOUT,
+        };
         self.confirming = Some(ConfirmingDraft {
             token: pending.token,
             opened_at: pending.opened_at,
+            timeout,
         });
         let PendingDraftState::Backup { draft, .. } = pending.state else {
             unreachable!("backup state checked before ownership transfer")
@@ -381,6 +406,7 @@ impl DraftOwner {
         self.confirming = Some(ConfirmingDraft {
             token: pending.token,
             opened_at: pending.opened_at,
+            timeout: DRAFT_TIMEOUT,
         });
         let PendingDraftState::Backup { draft, .. } = pending.state else {
             unreachable!("restore provenance checked before ownership transfer")
@@ -546,7 +572,7 @@ pub extern "C" fn seal_vault_create() -> SealNativeLeaseResult {
 }
 
 /// Starts one optional physical-dice creation draft. The returned token and
-/// original 300-second lifetime continue through the ordinary backup flow.
+/// original 900-second lifetime continue through the ordinary backup flow.
 #[unsafe(no_mangle)]
 pub extern "C" fn seal_vault_create_dice() -> SealNativeLeaseResult {
     let _network_entry = crate::network_api::entry();
@@ -2207,25 +2233,29 @@ mod tests {
         let rolls = faces.iter().map(|face| b'0' + face).collect::<Vec<_>>();
 
         let expected = coldcard_result_words(&base_words, &rolls);
-        owner.dice_finish(token, now).unwrap();
-        assert_eq!(packet_words(&owner.words(token, now).unwrap()), expected);
+        let after_ordinary_deadline = now + DRAFT_TIMEOUT + Duration::from_secs(1);
+        owner.dice_finish(token, after_ordinary_deadline).unwrap();
         assert_eq!(
-            owner.dice_base_words(token, now).err(),
+            packet_words(&owner.words(token, after_ordinary_deadline).unwrap()),
+            expected
+        );
+        assert_eq!(
+            owner.dice_base_words(token, after_ordinary_deadline).err(),
             Some(SealNativeStatus::BindingMismatch)
         );
         assert_eq!(
-            owner.dice_append(token, 1, now).err(),
+            owner.dice_append(token, 1, after_ordinary_deadline).err(),
             Some(SealNativeStatus::BindingMismatch)
         );
 
-        let positions = owner.challenge(token, now).unwrap();
+        let positions = owner.challenge(token, after_ordinary_deadline).unwrap();
         let answers = Zeroizing::new(
             positions
                 .iter()
                 .map(|position| expected[*position as usize])
                 .collect::<Vec<_>>(),
         );
-        let payload = confirm(&mut owner, token, &answers, now).unwrap();
+        let payload = confirm(&mut owner, token, &answers, after_ordinary_deadline).unwrap();
         assert_eq!(payload.len(), PAYLOAD_BYTES);
         assert!(VaultMaterial::from_protected_payload(&payload).is_ok());
     }
@@ -2302,29 +2332,33 @@ mod tests {
         );
         assert_eq!(
             owner
-                .dice_append(first, 1, now + DRAFT_TIMEOUT - Duration::from_nanos(1))
+                .dice_append(
+                    first,
+                    1,
+                    now + DICE_DRAFT_TIMEOUT - Duration::from_nanos(1),
+                )
                 .unwrap(),
             1
         );
         assert_eq!(
-            owner.dice_append(first, 2, now + DRAFT_TIMEOUT).err(),
+            owner.dice_append(first, 2, now + DICE_DRAFT_TIMEOUT).err(),
             Some(SealNativeStatus::Expired)
         );
         assert!(owner.pending.is_none());
 
-        let replacement = owner.begin_dice(now + DRAFT_TIMEOUT).unwrap();
+        let replacement = owner.begin_dice(now + DICE_DRAFT_TIMEOUT).unwrap();
         assert_eq!(
-            owner.abort(first, now + DRAFT_TIMEOUT),
+            owner.abort(first, now + DICE_DRAFT_TIMEOUT),
             SealNativeStatus::InvalidLease
         );
         assert_eq!(
             owner
-                .dice_append(replacement, 3, now + DRAFT_TIMEOUT)
+                .dice_append(replacement, 3, now + DICE_DRAFT_TIMEOUT)
                 .unwrap(),
             1
         );
         assert_eq!(
-            owner.abort(replacement, now + DRAFT_TIMEOUT),
+            owner.abort(replacement, now + DICE_DRAFT_TIMEOUT),
             SealNativeStatus::Ok
         );
         assert!(owner.pending.is_none());

@@ -113,6 +113,8 @@ class RecoverySessionTest {
     @Test fun creationKeepsExactDraftAndOriginalDeadlineAcrossRepeatedReveal() {
         val f = Fixture(AndroidRecoverySession.Mode.CREATE)
         assertEquals(AndroidRecoverySession.Phase.REVEALING, f.session.phase)
+        assertEquals(100L + AndroidRecoverySession.LIFETIME_MILLIS, f.session.deadline)
+        assertEquals(300L, f.session.remainingSeconds())
         assertEquals(24, f.session.selectedCount)
         assertEquals(0, f.session.wordIndex(23))
         val deadline = f.session.deadline
@@ -120,6 +122,7 @@ class RecoverySessionTest {
         assertEquals(1, f.session.confirmationPosition())
         f.choose(3)
         f.clock += 150_000
+        assertEquals(150L, f.session.remainingSeconds())
         f.session.showWordsAgain()
         f.session.beginConfirmation()
         assertEquals(deadline, f.session.deadline)
@@ -136,6 +139,8 @@ class RecoverySessionTest {
     @Test fun diceCreationKeepsOneTokenAndDeadlineAcrossBaseRollsAndBackup() {
         val f = Fixture(AndroidRecoverySession.Mode.CREATE_DICE)
         assertEquals(AndroidRecoverySession.Phase.DICE_BASE, f.session.phase)
+        assertEquals(100L + AndroidRecoverySession.DICE_LIFETIME_MILLIS, f.session.deadline)
+        assertEquals(900L, f.session.remainingSeconds())
         assertEquals(24, f.session.selectedCount)
         assertEquals(0, f.session.wordIndex(23))
         val deadline = f.session.deadline
@@ -156,6 +161,17 @@ class RecoverySessionTest {
         f.session.close()
         assertEquals(1, f.native.aborts)
         assertTrue(f.native.tokenReferences.all { bytes -> bytes.all { it == 0.toByte() } })
+    }
+
+    @Test fun remainingSecondsRoundsUpAndStopsAtZero() {
+        val f = Fixture(AndroidRecoverySession.Mode.CREATE)
+        f.clock = f.session.deadline - 1
+        assertEquals(1L, f.session.remainingSeconds())
+        f.clock = f.session.deadline
+        assertEquals(0L, f.session.remainingSeconds())
+        f.clock++
+        assertEquals(0L, f.session.remainingSeconds())
+        f.session.close()
     }
 
     @Test fun shortAndBiasedFinishKeepTheExactDiceDraftEditable() {

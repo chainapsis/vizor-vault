@@ -26,6 +26,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.view.accessibility.AccessibilityEvent
@@ -89,11 +90,14 @@ internal class AndroidRecoveryOverlay(
     private var diceFinishControl: Button? = null
     private var revealHeading: TextView? = null
     private var revealRange: TextView? = null
+    private var timeRemainingView: TextView? = null
+    private var previousKeepScreenOn: Boolean? = null
     private val hiddenSiblings = mutableListOf<Pair<View, Int>>()
 
     private val expiry = object : Runnable {
         override fun run() {
             if (closed) return
+            updateTimeRemaining()
             if (SystemClock.elapsedRealtime() >= session.deadline) finish(failure(VaultFailureCode.EXPIRED))
             else handler.postDelayed(this, 250)
         }
@@ -129,6 +133,7 @@ internal class AndroidRecoveryOverlay(
 
     fun present(parent: ViewGroup) {
         check(Looper.myLooper() == Looper.getMainLooper())
+        beginKeepingScreenAwake()
         repeat(parent.childCount) { index ->
             val child = parent.getChildAt(index)
             hiddenSiblings.add(child to child.importantForAccessibility)
@@ -164,6 +169,35 @@ internal class AndroidRecoveryOverlay(
             }
             AndroidRecoverySession.Phase.CLOSED -> Unit
         }
+        if (!closed && session.phase != AndroidRecoverySession.Phase.CLOSED) installTimeRemaining()
+    }
+
+    private fun installTimeRemaining() {
+        val label = text("", 14f, medium, secondary, 0).apply {
+            accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        column.addView(label, minOf(1, column.childCount), rowParams(0))
+        timeRemainingView = label
+        updateTimeRemaining()
+    }
+
+    private fun updateTimeRemaining() {
+        val seconds = session.remainingSeconds()
+        timeRemainingView?.text =
+            "Time remaining ${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}"
+    }
+
+    private fun beginKeepingScreenAwake() {
+        if (previousKeepScreenOn != null) return
+        previousKeepScreenOn = activity.window.attributes.flags and
+            WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0
+        activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
+    private fun restoreKeepScreenAwake() {
+        val previous = previousKeepScreenOn ?: return
+        previousKeepScreenOn = null
+        if (!previous) activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 
     private fun renderDiceBase() {
@@ -571,6 +605,7 @@ internal class AndroidRecoveryOverlay(
     private fun finish(result: Result<Unit>) {
         if (closed) return
         closed = true
+        restoreKeepScreenAwake()
         val callback = completion
         completion = null
         handler.removeCallbacks(expiry)
@@ -619,6 +654,7 @@ internal class AndroidRecoveryOverlay(
         keepCurrent = null
         revealHeading = null
         revealRange = null
+        timeRemainingView = null
         diceCountView = null
         diceMessageView = null
         diceFaceControls.clear()

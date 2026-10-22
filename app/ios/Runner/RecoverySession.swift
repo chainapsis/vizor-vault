@@ -104,6 +104,8 @@ final class IOSRecoverySession {
 
   static let minimumDiceRolls = 50
   static let maximumDiceRolls = 256
+  static let recoveryLifetime: TimeInterval = 300
+  static let diceRecoveryLifetime: TimeInterval = 900
 
   let dictionary: [String]
   private(set) var deadline: TimeInterval
@@ -133,7 +135,7 @@ final class IOSRecoverySession {
     self.native = native
     self.now = now
     self.cleanupFailure = cleanupFailure
-    deadline = now() + 300
+    deadline = now() + (mode == .createDice ? Self.diceRecoveryLifetime : Self.recoveryLifetime)
     switch mode {
     case .create: phase = .revealing
     case .createDice: phase = .diceBase
@@ -161,6 +163,10 @@ final class IOSRecoverySession {
   func requireLive() throws {
     guard phase != .closed else { throw IOSVaultFailure.cancelled }
     if now() >= deadline { throw close().failure ?? IOSVaultFailure.expired }
+  }
+
+  func remainingSeconds() -> Int {
+    max(0, Int(ceil(deadline - now())))
   }
 
   func replacePrefix(_ value: String) throws {
@@ -348,7 +354,7 @@ final class IOSRecoverySession {
       guard readyForConfirmation else { throw IOSVaultFailure.corrupt }
       // Invalid checksum leaves no draft; the input remains editable.
       try indices.borrow { try takeDraft(native.restore($0)) }
-      deadline = now() + 300
+      deadline = now() + Self.recoveryLifetime
       indices.erase(); answers.erase(); erasePrefix()
       selectedCount = 0; answerCount = 0
       editingPosition = nil; lastEditedPosition = nil
@@ -430,7 +436,7 @@ final class IOSRecoverySession {
     guard phase == .entering || phase == .confirming else { throw IOSVaultFailure.cancelled }
   }
   private func refreshRestoreInactivity() {
-    if phase == .entering { deadline = now() + 300 }
+    if phase == .entering { deadline = now() + Self.recoveryLifetime }
   }
   private func erasePrefix() { prefix.erase(); prefixLength = 0 }
   private func eraseBuffers() {
