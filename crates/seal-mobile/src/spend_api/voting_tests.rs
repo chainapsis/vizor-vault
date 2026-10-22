@@ -73,6 +73,7 @@ fn facts<'a>(
         operation_id: &ID,
         manifest_digest: &MANIFEST,
         round_index: 0,
+        round_count: p.round_count(),
         first_ordinal: 0,
         end_ordinal: p.member_reviews().len() as u32,
         expected_prefix_digest: None,

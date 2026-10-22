@@ -132,6 +132,7 @@ final class NativeSigningRoundReview {
         'operation_id',
         'manifest_digest',
         'round_index',
+        'roundCount',
         'first_ordinal',
         'end_ordinal',
         'expected_prefix_digest',
@@ -159,6 +160,10 @@ final class NativeSigningRoundReview {
       final manifestDigest = _hex(map['manifest_digest'], 32);
       final projectedPrefixDigest = _hex(map['projected_prefix_digest'], 32);
       final roundIndex = _uint(map['round_index'], 0xffffffff);
+      final roundCount = _uint(map['roundCount'], 0xffffffff);
+      if (roundCount == 0 || roundIndex >= roundCount) {
+        throw const FormatException();
+      }
       final expectedPrefixDigest = map['expected_prefix_digest'];
       if (roundIndex == 0) {
         if (expectedPrefixDigest != null) throw const FormatException();
@@ -168,6 +173,9 @@ final class NativeSigningRoundReview {
       final firstOrdinal = _uint(map['first_ordinal'], 0xffffffff);
       final endOrdinal = _uint(map['end_ordinal'], 0xffffffff);
       if (endOrdinal < firstOrdinal || map['final_round'] is! bool) {
+        throw const FormatException();
+      }
+      if ((map['final_round'] as bool) != (roundIndex + 1 == roundCount)) {
         throw const FormatException();
       }
       final geometry = _object(map['projected_response_geometry']);
@@ -205,6 +213,7 @@ final class NativeSigningRoundReview {
         operationId: operationId,
         manifestDigest: manifestDigest,
         roundIndex: roundIndex,
+        roundCount: roundCount,
         firstOrdinal: firstOrdinal,
         endOrdinal: endOrdinal,
         projectedPrefixDigest: projectedPrefixDigest,
@@ -227,6 +236,7 @@ final class NativeSigningRoundReview {
     required this.operationId,
     required this.manifestDigest,
     required this.roundIndex,
+    required this.roundCount,
     required this.firstOrdinal,
     required this.endOrdinal,
     required this.projectedPrefixDigest,
@@ -243,6 +253,7 @@ final class NativeSigningRoundReview {
   final String operationId;
   final String manifestDigest;
   final int roundIndex;
+  final int roundCount;
   final int firstOrdinal;
   final int endOrdinal;
   final String projectedPrefixDigest;

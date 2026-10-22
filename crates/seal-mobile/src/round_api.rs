@@ -3784,6 +3784,7 @@ fn complete_preparation(
             operation_id: request_identity.operation_id.as_bytes(),
             manifest_digest: request_identity.manifest_digest.as_bytes(),
             round_index: request_identity.round_index,
+            round_count: prepared.round_count(),
             first_ordinal: request_identity.first_ordinal,
             end_ordinal: request_identity.end_ordinal,
             expected_prefix_digest: request_identity
@@ -3951,6 +3952,7 @@ fn complete_staged_preparation(
             operation_id: request_identity.operation_id.as_bytes(),
             manifest_digest: request_identity.manifest_digest.as_bytes(),
             round_index: request_identity.round_index,
+            round_count: prepared.round_count(),
             first_ordinal: request_identity.first_ordinal,
             end_ordinal: request_identity.end_ordinal,
             expected_prefix_digest: request_identity

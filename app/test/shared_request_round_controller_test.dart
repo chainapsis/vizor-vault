@@ -209,6 +209,51 @@ void main() {
     },
   );
 
+  test('verified round progress follows current and retained next scan', () async {
+    late final RecordingSharedSpendService service;
+    service = RecordingSharedSpendService(
+      canonicalRound: true,
+      roundReviewBuilder: (id) => {
+        ...service.defaultRoundReview(id),
+        'roundCount': 3,
+        'final_round': false,
+      },
+    )..installChannel();
+    final controller = SharedRequestController(
+      service,
+      waitForHiddenFrame: () async {},
+      camera: _AllowedCamera(),
+    );
+    addTearDown(() async {
+      if (controller.hasOwner) await controller.close(terminal: true);
+      controller.dispose();
+      await service.dispose();
+    });
+
+    expect(controller.visibleRoundIndex, isNull);
+    expect(controller.visibleRoundCount, isNull);
+    await controller.start();
+    expect(controller.visibleRoundIndex, isNull);
+    service.emitScanReady(controller.operationId!);
+    await _flush();
+    expect(controller.visibleRoundIndex, 0);
+    expect(controller.visibleRoundCount, 3);
+
+    await controller.approve();
+    expect(controller.visibleRoundIndex, 0);
+    expect(controller.visibleRoundCount, 3);
+    await controller.hideResponse(completedNormally: true);
+    expect(controller.visibleRoundIndex, isNull);
+    expect(controller.visibleRoundCount, isNull);
+
+    await controller.start();
+    expect(controller.visibleRoundIndex, 1);
+    expect(controller.visibleRoundCount, 3);
+    await controller.close(terminal: true);
+    expect(controller.visibleRoundIndex, isNull);
+    expect(controller.visibleRoundCount, isNull);
+  });
+
   testWidgets('same-owner replay restores the signed response presentation', (
     tester,
   ) async {

@@ -167,9 +167,19 @@ void main() {
     final continuation = NativeSigningRoundReview.fromNative({
       ...source,
       'round_index': 1,
+      'roundCount': 2,
+      'final_round': true,
       'expected_prefix_digest': '90' * 32,
     }, expectedBinding: sharedSpendFixtureHandle);
     expect(continuation.roundIndex, 1);
+    expect(continuation.roundCount, 2);
+    expect(
+      () => NativeSigningRoundReview.fromNative({
+        ...source,
+        'roundCount': 2,
+      }, expectedBinding: sharedSpendFixtureHandle),
+      throwsFormatException,
+    );
   });
 
   test('decodes voting totals and rejects member or context drift', () {
@@ -468,6 +478,7 @@ Map<String, dynamic> _paymentSchema2(Map<String, dynamic> legacy) {
   source
     ..['schema_version'] = 2
     ..['purpose'] = 'payment'
+    ..['roundCount'] = (source['round_index'] as int) + 1
     ..['content'] = content;
   return source;
 }

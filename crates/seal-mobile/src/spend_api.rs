@@ -1231,6 +1231,8 @@ struct RoundReviewJson<'a, C: Serialize> {
     operation_id: HexBytes<'a>,
     manifest_digest: HexBytes<'a>,
     round_index: u32,
+    #[serde(rename = "roundCount")]
+    round_count: usize,
     first_ordinal: u32,
     end_ordinal: u32,
     expected_prefix_digest: Option<HexBytes<'a>>,
@@ -1255,6 +1257,7 @@ pub(super) struct RoundReviewProjectionFacts<'a> {
     pub operation_id: &'a [u8; 32],
     pub manifest_digest: &'a [u8; 32],
     pub round_index: u32,
+    pub round_count: usize,
     pub first_ordinal: u32,
     pub end_ordinal: u32,
     pub expected_prefix_digest: Option<&'a [u8; 32]>,
@@ -1474,6 +1477,7 @@ fn encode_round_review_json_with_cap<'a>(
         operation_id: HexBytes(facts.operation_id),
         manifest_digest: HexBytes(facts.manifest_digest),
         round_index: facts.round_index,
+        round_count: facts.round_count,
         first_ordinal: facts.first_ordinal,
         end_ordinal: facts.end_ordinal,
         expected_prefix_digest: facts.expected_prefix_digest.map(|value| HexBytes(value)),
@@ -1586,6 +1590,8 @@ struct StrictRoundEnvelope {
     operation_id: String,
     manifest_digest: String,
     round_index: u32,
+    #[serde(rename = "roundCount")]
+    round_count: usize,
     first_ordinal: u32,
     end_ordinal: u32,
     expected_prefix_digest: Option<String>,
@@ -1619,11 +1625,20 @@ fn decode_round_envelope(
         || value.operation_id != hex::encode(facts.operation_id)
         || value.manifest_digest != hex::encode(facts.manifest_digest)
         || value.round_index != facts.round_index
+        || value.round_count != facts.round_count
+        || usize::try_from(value.round_index)
+            .ok()
+            .is_none_or(|index| index >= value.round_count)
         || value.first_ordinal != facts.first_ordinal
         || value.end_ordinal != facts.end_ordinal
         || value.expected_prefix_digest != facts.expected_prefix_digest.map(hex::encode)
         || value.projected_prefix_digest != hex::encode(facts.projected_prefix_digest)
         || value.final_round != facts.final_round
+        || value.final_round
+            != usize::try_from(value.round_index)
+                .ok()
+                .and_then(|index| index.checked_add(1))
+                .is_some_and(|next| next == value.round_count)
         || value.review_binding != hex::encode(facts.review_binding)
         || value.projected_response_geometry.canonical_bytes
             != facts.projected_response_canonical_bytes
@@ -3767,6 +3782,7 @@ mod tests {
             operation_id: &OPERATION,
             manifest_digest: &MANIFEST,
             round_index: 0,
+            round_count: 1,
             first_ordinal: 0,
             end_ordinal: 1,
             expected_prefix_digest: None,

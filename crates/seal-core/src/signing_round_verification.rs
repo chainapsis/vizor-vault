@@ -299,6 +299,9 @@ impl PreparedCustodyFreeRound {
     pub fn final_round(&self) -> bool {
         self.state.final_round()
     }
+    pub fn round_count(&self) -> usize {
+        self.state.round_count()
+    }
     pub fn member_reviews(&self) -> impl ExactSizeIterator<Item = (u32, SigningMemberReview<'_>)> {
         self.state.member_reviews()
     }
@@ -485,17 +488,19 @@ pub(crate) fn prepare_round(
 }
 
 impl PreparedRoundState {
-    pub(crate) fn final_round(&self) -> bool {
-        let manifest = self
-            .prior
+    pub(crate) fn round_count(&self) -> usize {
+        self.prior
             .as_deref()
             .map(|prefix| prefix.manifest.as_ref())
-            .or_else(|| self.request.manifest());
+            .or_else(|| self.request.manifest())
+            .map_or(0, |manifest| manifest.rounds().len())
+    }
+
+    pub(crate) fn final_round(&self) -> bool {
         usize::try_from(self.request.round_index())
             .ok()
             .and_then(|index| index.checked_add(1))
-            .zip(manifest.map(|manifest| manifest.rounds().len()))
-            .is_some_and(|(next, count)| next == count)
+            .is_some_and(|next| next == self.round_count())
     }
 
     pub(crate) fn member_reviews(

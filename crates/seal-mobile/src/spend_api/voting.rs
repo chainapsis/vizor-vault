@@ -114,6 +114,7 @@ pub(super) fn encode_voting_round_review_json<'a>(
         operation_id: HexBytes(facts.operation_id),
         manifest_digest: HexBytes(facts.manifest_digest),
         round_index: facts.round_index,
+        round_count: facts.round_count,
         first_ordinal: facts.first_ordinal,
         end_ordinal: facts.end_ordinal,
         expected_prefix_digest: facts.expected_prefix_digest.map(|value| HexBytes(value)),

@@ -214,6 +214,42 @@ final class SharedRequestController extends ChangeNotifier {
       phase == RequestPhase.responded && !review.finalRound,
     _ => false,
   };
+  int? get visibleRoundIndex {
+    final current = _operation;
+    if (current == null || current.cleanup != null || !current.canonicalRound) {
+      return null;
+    }
+    final visible = _review;
+    if (visible is SharedRoundReviewReady &&
+        const {RequestPhase.reviewing, RequestPhase.responded}.contains(phase) &&
+        visible.review.roundCount > 1) {
+      return visible.review.roundIndex;
+    }
+    final previous = current.responseReview;
+    if (current.retainedOwner &&
+        previous is SharedRoundReviewReady &&
+        !previous.review.finalRound &&
+        previous.review.roundCount > 1 &&
+        const {
+          RequestPhase.permission,
+          RequestPhase.authenticating,
+          RequestPhase.scanning,
+          RequestPhase.verifying,
+        }.contains(phase)) {
+      return previous.review.roundIndex + 1;
+    }
+    return null;
+  }
+
+  int? get visibleRoundCount {
+    if (visibleRoundIndex == null) return null;
+    final visible = _review;
+    if (visible is SharedRoundReviewReady) return visible.review.roundCount;
+    final previous = _operation?.responseReview;
+    return previous is SharedRoundReviewReady
+        ? previous.review.roundCount
+        : null;
+  }
 
   bool get hasCredentialHandoff =>
       _credentialHandoffToken != null &&

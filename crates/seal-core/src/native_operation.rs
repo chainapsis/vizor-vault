@@ -698,6 +698,9 @@ impl PreparedSigningRound {
     pub fn final_round(&self) -> bool {
         self.state.final_round()
     }
+    pub fn round_count(&self) -> usize {
+        self.state.round_count()
+    }
     pub fn member_reviews(&self) -> impl ExactSizeIterator<Item = (u32, SigningMemberReview<'_>)> {
         self.state.member_reviews()
     }
