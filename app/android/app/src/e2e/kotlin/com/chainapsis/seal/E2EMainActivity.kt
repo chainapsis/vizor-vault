@@ -993,6 +993,9 @@ class E2EMainActivity : MainActivity() {
         return inspectVaultInventory(testKeys, FileVaultExpectations(path.parent), { Files.exists(path, java.nio.file.LinkOption.NOFOLLOW_LINKS) }, { inspectAndroidVaultHeader(path) }).also { lastInventoryState = it.state }
     }
 
+    internal override fun inspectOwnedNativeInventory(owner: AndroidVaultStorageGate.Owner): AndroidVaultInventory =
+        owner.acquireUse().use { inspectNativeInventory() }
+
     internal override fun inspectCapabilities(): Map<String, Any> = mapOf(
         "platform" to "android", "status" to "available", "physicalValidation" to false,
         "details" to listOf("Synthetic test adapter. No Keystore or authentication evidence."),
@@ -1011,6 +1014,7 @@ class E2EMainActivity : MainActivity() {
             override fun completeRestore(token: ByteArray) = NativeBridge.vaultCompleteRestore(token)
             override fun validate(payload: ByteArray) = NativeBridge.vaultValidate(payload)
             override fun networkStatus(payload: ByteArray) = NativeBridge.vaultNetworkStatus(payload)
+            override fun networkPrepare(token: ByteArray, payload: ByteArray) = NativeBridge.networkSwitchPrepare(token, payload)
             override fun beginReviewScan() = NativeBridge.vaultBeginReviewScan()
             override fun beginMultipleRecipientReviewScan() =
                 NativeBridge.vaultBeginMultipleRecipientReviewScan()
