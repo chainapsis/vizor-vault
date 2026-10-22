@@ -348,6 +348,18 @@ The iOS coordinator conceals the exact viewer and accessibility subtree before e
 
 The bounded frame/review pipeline uses this owner and its original profile deadline. Shared schema-2 signing has separate scan, review, authentication/signing and response phases; historical profiles retain their single original 120-second lifetime. The immutable review requires deliberate approval and a separate fresh protected signing read. `seal_native_cancel_handle` cancels only the exact originating request handle; a stale handle preserves a replacement. JNI packet-delivery failure attempts exact cancellation, and unknown ownership or cleanup latches a fault.
 
+The native `seal_native_rollback`, `seal_spend_rollback` and
+`seal_round_rollback` entry points consume only the exact Authorizing lease and
+restore its original reviewed request; Signing and Responded are ineligible.
+Their result is `{status:uint32,lifetime_kind:uint32,remaining_ms:uint32}`.
+Platform coordinators invoke them only for explicit signing-authentication
+cancellation after the original worker and credential cleanup drain. A
+successful rollback preserves the frozen review and original lifetime, makes
+the former lease unusable and permits a new deliberate approval with a fresh
+lease. Lifecycle cancellation and uncertain rollback remain terminal. Dart
+receives only the bounded cancellation outcome, never native key material or
+a reusable authorization token.
+
 The exact `startVaultReviewScan` channel input is `{version:1,id:<64 lowercase hex>}`. Camera permission precedes admission. Android and iOS use the native process viewing identity to open the request; neither performs protected retrieval or opens an authentication prompt. The destination retains the same token and deadline before transfer, and the serial worker drains before custody admission is released. Failed transfer retires only that originating handle. Neither native callbacks nor Flutter refresh the deadline. The shared keyless schema-2 scanner similarly stops capture and acknowledges its hidden state before viewing-only validation.
 
 Both platform camera registries retain exact view/handle/generation admission. Attachment failure, disposal, expiry, lifecycle loss and fatal frames retire only that owner. Successful final review commits camera completion inside the review owner and rechecks the original deadline, foreground and safe presentation. Old views cannot release a replacement. Review generation remains bound to the installed viewing identity; fresh signing later revalidates that identity and the original request.

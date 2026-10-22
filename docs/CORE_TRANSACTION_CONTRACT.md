@@ -299,6 +299,19 @@ been received. Done also retires the exact owner but makes no receipt claim.
 Response acknowledgement means handoff completion, not broadcast, confirmation
 or whole-migration completion.
 
+Transient app inactivity retains the exact signing request behind its privacy
+cover, including a non-final response. Actual background, lock, explicit exit
+or replacement still terminates it. Scan, review and response keep the device
+awake through composed native idle leases; the last lease restores the prior
+setting. Brightness elevation remains response-only.
+
+An explicit OS signing-authentication cancellation may restore the same frozen
+review only after native confirmation that signing never began, the old
+authorization lease was consumed, and its worker/credential cleanup drained.
+The next slide is a new approval intent with a fresh lease and authentication;
+it does not renew the original review deadline. Background, expiry, uncertain
+cleanup and already-started signing never become retryable cancellation.
+
 Define bounded non-secret error categories for malformed input, network or
 account mismatch, unsupported kind/version/pool, resource limit, session or
 transaction expiry, OS authorization cancellation/unavailability, custody
