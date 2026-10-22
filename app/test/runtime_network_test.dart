@@ -7,6 +7,7 @@ import 'package:seal/data/signer_network.dart';
 import 'package:seal/data/vault_service.dart';
 import 'package:seal/main.dart';
 import 'package:seal/ui/app_controller.dart';
+import 'package:seal/ui/product_shell.dart';
 import 'package:seal/ui/seal_controller.dart';
 
 import 'support/custody_fakes.dart';
@@ -96,7 +97,27 @@ void main() {
     expect(calls, isEmpty);
   });
 
-  test('cancelled target preserves the original Home and inventory', () async {
+  test('successful target preserves Settings', () async {
+    final vault = MemoryVaultService(
+      state: VaultState.locked,
+      profile: 'ios-keychain-device-passcode',
+    );
+    final app = controller(vault);
+    await app.refreshInventory();
+    app.selectSection(AppSection.settings);
+    await app.switchNetwork(true);
+    expect(app.stage, AppStage.shell);
+    expect(app.section, AppSection.settings);
+    expect(app.hasLockedVault, isTrue);
+    expect(kSignerNetwork, 'testnet');
+    await app.switchNetwork(false);
+    expect(app.stage, AppStage.shell);
+    expect(app.section, AppSection.settings);
+    expect(app.hasLockedVault, isTrue);
+    expect(kSignerNetwork, 'mainnet');
+  });
+
+  test('cancelled target preserves Settings and inventory', () async {
     final vault = MemoryVaultService(
       state: VaultState.locked,
       profile: 'ios-keychain-device-passcode',
@@ -125,6 +146,7 @@ void main() {
         ),
       );
       await app.refreshInventory();
+      app.selectSection(AppSection.settings);
       for (final code in ['vault_busy', 'vault_custody_corrupt']) {
         switchReply = (_) => throw PlatformException(
           code: code,
@@ -142,12 +164,52 @@ void main() {
           expect(app.custodyFault?.diagnostic?.reason, 'IOS-A03');
         } else {
           expect(app.stage, AppStage.shell);
+          expect(app.section, AppSection.settings);
           expect(app.hasLockedVault, isTrue);
           expect(app.networkMessage, isNotNull);
         }
       }
     },
   );
+
+  test('a non-blocking failure preserves Settings', () async {
+    final vault = MemoryVaultService(
+      state: VaultState.locked,
+      profile: 'ios-keychain-device-passcode',
+    );
+    final app = controller(vault);
+    await app.refreshInventory();
+    app.selectSection(AppSection.settings);
+    switchReply = (_) => throw PlatformException(code: 'vault_unavailable');
+    await app.switchNetwork(true);
+    expect(kSignerNetwork, 'mainnet');
+    expect(app.stage, AppStage.shell);
+    expect(app.section, AppSection.settings);
+    expect(app.hasLockedVault, isTrue);
+    expect(app.networkFailure, isNotNull);
+    expect(app.networkMessage, isNotNull);
+  });
+
+  test('an empty target still leaves the shell for Welcome', () async {
+    final vault = MemoryVaultService(
+      state: VaultState.locked,
+      profile: 'ios-keychain-device-passcode',
+    );
+    final app = controller(vault);
+    await app.refreshInventory();
+    app.selectSection(AppSection.settings);
+    switchReply = (_) async {
+      network = 2;
+      vault.state = VaultState.empty;
+      vault.profile = null;
+      vault.recoveryEligible = false;
+      return {'version': 1, 'network': network, 'epoch': ++epoch};
+    };
+    await app.switchNetwork(true);
+    expect(kSignerNetwork, 'testnet');
+    expect(app.stage, AppStage.welcome);
+    expect(app.hasLockedVault, isFalse);
+  });
 
   test('an unverifiable activation reply blocks the wallet until native state is checked', () async {
     final app = controller(
@@ -230,6 +292,44 @@ void main() {
       expect(calls.where((call) => call.method == 'networkState'), isEmpty);
     },
   );
+
+  testWidgets('successful Settings switch stays on Settings', (tester) async {
+    final signer = SealController(CustodyObservationNative());
+    addTearDown(signer.dispose);
+    await tester.pumpWidget(
+      SealApp(
+        controller: signer,
+        vaultService: MemoryVaultService(
+          state: VaultState.locked,
+          profile: 'android-strongbox',
+        ),
+        passphraseService: PassphraseFake(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(HomeScreen), findsOneWidget);
+    expect(find.byTooltip('Settings').hitTestable(), findsOneWidget);
+    await tester.tap(find.byTooltip('Settings').hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.byType(SettingsScreen), findsOneWidget);
+    final testnetSwitch = find.byKey(const ValueKey('testnet-switch'));
+    await tester.scrollUntilVisible(testnetSwitch, 200);
+    await tester.pumpAndSettle();
+    expect(tester.widget<SwitchListTile>(testnetSwitch).value, isFalse);
+    await tester.tap(testnetSwitch);
+    await tester.pumpAndSettle();
+    expect(kSignerNetwork, 'testnet');
+    expect(find.byType(SettingsScreen), findsOneWidget);
+    expect(find.byType(HomeScreen), findsNothing);
+    expect(tester.widget<SwitchListTile>(testnetSwitch).value, isTrue);
+    await tester.tap(testnetSwitch);
+    await tester.pumpAndSettle();
+    expect(kSignerNetwork, 'mainnet');
+    expect(find.byType(SettingsScreen), findsOneWidget);
+    expect(find.byType(HomeScreen), findsNothing);
+    expect(tester.widget<SwitchListTile>(testnetSwitch).value, isFalse);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets(
     'Welcome Settings explains why Testnet needs the existing wallet',

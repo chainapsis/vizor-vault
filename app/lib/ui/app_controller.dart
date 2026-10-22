@@ -471,7 +471,6 @@ class AppController extends ChangeNotifier {
       }
       inventory = observed;
       if (observed.state == VaultState.empty) {
-        section = AppSection.home;
         _dispatch(AppEvent.networkEmpty);
       } else if (observed.state == VaultState.locked) {
         _establishedProfile = observed.profile;
@@ -483,7 +482,6 @@ class AppController extends ChangeNotifier {
             _walletContext != WalletContextKind.passphrase) {
           throw const NativeFailure('vault_unavailable');
         }
-        section = AppSection.home;
         _dispatch(AppEvent.inventoryReady);
       } else {
         _dispatch(AppEvent.storageFault);
