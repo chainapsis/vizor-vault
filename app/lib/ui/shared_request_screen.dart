@@ -151,7 +151,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                           viewport,
                           const SizedBox(height: 16),
                         ],
-                        const Text('Step 1 of 2'),
+                        const Text('Scan the request'),
                         const SizedBox(height: 12),
                         const Text(
                           'Scan the request shown in your wallet app.',
@@ -164,14 +164,14 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                     ),
                   )
                 : HazeStatusPanel(
-                    icon: refusal
-                        ? Icons.block_outlined
-                        : Icons.qr_code_scanner,
-                    title: refusal
-                        ? "This payment can't be signed here"
-                        : controller.message == null
-                        ? 'Scan a request'
-                        : 'Could not open this request',
+                    icon: _requestStatusPresentation(
+                      controller,
+                      refusal: refusal,
+                    ).icon,
+                    title: _requestStatusPresentation(
+                      controller,
+                      refusal: refusal,
+                    ).title,
                     message: controller.message ?? 'Show the request QR in your wallet app, then scan it here.',
                     primary: const SizedBox.shrink(),
                   ),
@@ -385,7 +385,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                   : MainAxisAlignment.start,
                               children: [
                                 if (showingResponse) ...[
-                                  const Text('Step 2 of 2'),
+                                  const Text('Show the signed response'),
                                   const SizedBox(height: 12),
                                   Center(
                                     child: ConstrainedBox(
@@ -630,6 +630,36 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
       );
     },
   );
+}
+
+({IconData icon, String title}) _requestStatusPresentation(
+  SharedRequestController controller, {
+  required bool refusal,
+}) {
+  final message = controller.message;
+  if (refusal) {
+    return (
+      icon: Icons.block_outlined,
+      title: "This payment can't be signed here",
+    );
+  }
+  if (message == null) {
+    return (icon: Icons.qr_code_scanner, title: 'Scan a request');
+  }
+  if (controller.hasUnconfirmedResponse) {
+    return (icon: Icons.timer_off_outlined, title: 'Signed response expired');
+  }
+  if (message == SharedRequestController.expiredMessage) {
+    return (icon: Icons.timer_off_outlined, title: 'Review expired');
+  }
+  if (message == SharedRequestController.wrongNetworkMessage) {
+    return (icon: Icons.swap_horiz_rounded, title: 'Wrong network');
+  }
+  if (message.startsWith('Camera permission') ||
+      message.startsWith('Camera access')) {
+    return (icon: Icons.no_photography_outlined, title: 'Camera access needed');
+  }
+  return (icon: Icons.qr_code_scanner, title: "Couldn't read this QR code");
 }
 
 class _PhaseTime extends StatelessWidget {

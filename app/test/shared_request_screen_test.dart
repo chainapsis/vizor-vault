@@ -477,6 +477,67 @@ void main() {
     return value;
   }
 
+  for (final (message, title, icon) in [
+    (
+      SharedRequestController.expiredMessage,
+      'Review expired',
+      Icons.timer_off_outlined,
+    ),
+    (
+      SharedRequestController.wrongNetworkMessage,
+      'Wrong network',
+      Icons.swap_horiz_rounded,
+    ),
+    (
+      'Camera permission is required. Allow it in settings and retry.',
+      'Camera access needed',
+      Icons.no_photography_outlined,
+    ),
+    (
+      'The request could not be verified. Try scanning again.',
+      "Couldn't read this QR code",
+      Icons.qr_code_scanner,
+    ),
+    (
+      SharedRequestController.unsupportedAddressMessage,
+      "This payment can't be signed here",
+      Icons.block_outlined,
+    ),
+  ]) {
+    testWidgets('failure status presents $title for its visible cause', (
+      tester,
+    ) async {
+      final value = rig();
+      await _mountScreen(tester, value);
+      await value.controller.close(message: message);
+      await _pumpFrames(tester);
+
+      expect(find.text(title), findsOneWidget);
+      expect(find.byIcon(icon), findsOneWidget);
+      expect(find.text(message), findsOneWidget);
+      expect(find.text('Could not open this request'), findsNothing);
+    });
+  }
+
+  testWidgets('an expired signed response names the response', (tester) async {
+    var now = Duration.zero;
+    final value = rig(now: () => now)..responseLifetimeMs = 1000;
+    await _reachReview(tester, value);
+    await value.controller.approve();
+    await value.flush();
+    await _pumpFrames(tester, count: 6);
+    expect(value.controller.phase, RequestPhase.responded);
+
+    now = const Duration(seconds: 1);
+    await tester.pump(const Duration(seconds: 1));
+    await value.flush();
+    await _pumpFrames(tester, count: 8);
+
+    expect(find.text('Signed response expired'), findsOneWidget);
+    expect(find.byIcon(Icons.timer_off_outlined), findsOneWidget);
+    expect(find.text('Could not open this request'), findsNothing);
+  });
+
   for (final (amount, expected) in const [
     (1, '0.00000001'),
     (200000, '0.002'),
@@ -1206,7 +1267,7 @@ void main() {
       await value.controller.start();
       await _mountScreen(tester, value);
 
-      expect(find.text('Step 1 of 2'), findsOneWidget);
+      expect(find.text('Scan the request'), findsOneWidget);
       expect(
         find.text('Scan the request shown in your wallet app.'),
         findsOneWidget,
