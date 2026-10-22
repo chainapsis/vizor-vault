@@ -148,24 +148,8 @@ pub struct VaultProcessViewingIdentity {
 /// serialization or raw-seed accessor.
 pub(crate) struct FreshVaultSigningContext {
     identity: VaultProcessViewingIdentity,
-    seed: Option<FreshVaultSeed>,
+    seed: Option<Zeroizing<[u8; 64]>>,
     orchard_sk: Option<Zeroizing<[u8; 32]>>,
-}
-
-enum FreshVaultSeed {
-    Production(Zeroizing<[u8; 64]>),
-    #[cfg(test)]
-    Fixture(Zeroizing<Vec<u8>>),
-}
-
-impl FreshVaultSeed {
-    fn as_slice(&self) -> &[u8] {
-        match self {
-            Self::Production(seed) => seed.as_slice(),
-            #[cfg(test)]
-            Self::Fixture(seed) => seed.as_slice(),
-        }
-    }
 }
 
 /// Operation-local prepared keys. Only byte encodings owned by this crate are
@@ -207,24 +191,7 @@ impl FreshVaultSigningContext {
         drop(material);
         Ok(Self {
             identity,
-            seed: Some(FreshVaultSeed::Production(seed)),
-            orchard_sk: Some(orchard_sk),
-        })
-    }
-
-    #[cfg(test)]
-    pub(crate) fn from_fixture_seed(network: NetworkId, seed: &[u8]) -> Result<Self, VaultError> {
-        let material = VaultMaterial {
-            entropy: Zeroizing::new([0; 32]),
-            network,
-        };
-        let identity = material.process_viewing_identity_from_seed(seed)?;
-        let orchard =
-            crate::derive_spending_key(network, seed).map_err(|_| VaultError::DerivationFailed)?;
-        let orchard_sk = Zeroizing::new(*orchard.to_bytes());
-        Ok(Self {
-            identity,
-            seed: Some(FreshVaultSeed::Fixture(Zeroizing::new(seed.to_vec()))),
+            seed: Some(seed),
             orchard_sk: Some(orchard_sk),
         })
     }

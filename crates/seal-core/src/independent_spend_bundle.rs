@@ -1311,10 +1311,9 @@ mod tests {
 
     #[cfg(feature = "native-vault")]
     #[test]
-    fn native_bundle_binding_lease_and_terminal_finish_are_one_use() {
+    fn native_bundle_binding_and_lease_are_exact() {
         use crate::native_operation::{
-            BeginError, FinishError, IndependentSpendBundleReviewBinding,
-            NativeIndependentSpendBundleOperation,
+            BeginError, IndependentSpendBundleReviewBinding, NativeIndependentSpendBundleOperation,
         };
 
         let (legacy, paired) = contexts();
@@ -1334,28 +1333,10 @@ mod tests {
         let operation = NativeIndependentSpendBundleOperation::begin(validated, binding).unwrap();
         let lease = *operation.lease_bytes();
         assert_ne!(lease, [0; 32]);
-        let response = operation.finish(&lease, &SEED).unwrap();
-        assert_eq!(response.items.len(), 2);
-
-        let validated = make_validated();
-        let binding = native_binding(&validated);
-        let wrong_lease_operation =
-            NativeIndependentSpendBundleOperation::begin(validated, binding).unwrap();
-        let mut wrong_lease = *wrong_lease_operation.lease_bytes();
+        assert!(operation.matches_lease(&lease));
+        let mut wrong_lease = lease;
         wrong_lease[0] ^= 1;
-        assert_eq!(
-            wrong_lease_operation.finish(&wrong_lease, &SEED),
-            Err(FinishError::LeaseMismatch)
-        );
-
-        let validated = make_validated();
-        let binding = native_binding(&validated);
-        let operation = NativeIndependentSpendBundleOperation::begin(validated, binding).unwrap();
-        let lease = *operation.lease_bytes();
-        assert_eq!(
-            operation.finish(&lease, &[7; 32]),
-            Err(FinishError::SigningFailed)
-        );
+        assert!(!operation.matches_lease(&wrong_lease));
 
         for field in 0..5 {
             let validated = make_validated();

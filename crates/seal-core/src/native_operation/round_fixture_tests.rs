@@ -352,6 +352,41 @@ fn public_bip39_vault_completes_all_retained_native_producer_rounds() {
 }
 
 #[test]
+fn public_bip39_vault_preserves_finish_resource_classification() {
+    let root = fixture_root()
+        .join("native-producer-roundtrip")
+        .join("testnet-ordinary");
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(root.join("manifest.json")).unwrap()).unwrap();
+    let Message::SigningRequest(request) =
+        Message::decode(&read_bound(&root, &manifest, "request")).unwrap()
+    else {
+        panic!("testnet-ordinary request shape")
+    };
+    let material = public_vault(NetworkId::Testnet);
+    let identity = material.process_viewing_identity().unwrap();
+    let prepared = identity
+        .prepare_signing_round_zero(
+            SpendPolicyV2::provisional(NetworkId::Testnet),
+            one_member_round(request),
+            limits(),
+        )
+        .unwrap();
+    let binding = prepared.review().binding();
+    let operation = prepared.approve(binding).unwrap();
+    let lease = *operation.lease_bytes();
+    reset_bundle_sign_observer();
+    fail_next_signing_round_finish_with_resource_limit();
+    assert!(matches!(
+        material.finish_signing_round(operation, &lease),
+        Err(crate::native_vault::VaultSigningRoundFinishError::Round(
+            SigningRoundFinishError::ResourceLimit
+        ))
+    ));
+    assert_eq!(bundle_sign_observer(), 0);
+}
+
+#[test]
 fn public_bip39_vault_cancels_the_verified_linked_tex_intermediate() {
     let root = fixture_root()
         .join("transparent-tex-operations")
@@ -443,7 +478,7 @@ fn public_bip39_vault_cancels_the_verified_linked_tex_intermediate() {
     let prepared = identity
         .prepare_signing_round_zero(
             SpendPolicyV2::provisional(NetworkId::Testnet),
-            request,
+            request.clone(),
             limits(),
         )
         .unwrap();
@@ -470,6 +505,28 @@ fn public_bip39_vault_cancels_the_verified_linked_tex_intermediate() {
     assert_eq!(intermediate.value_zat(), 110_000);
     let completed = assert_complete_response(material, prepared);
     assert_eq!(completed.response().children().len(), 2);
+
+    for failing in 0..2 {
+        let mut prepared = identity
+            .prepare_signing_round_zero(
+                SpendPolicyV2::provisional(NetworkId::Testnet),
+                request.clone(),
+                limits(),
+            )
+            .unwrap();
+        prepared.state.members[failing].invalidate_review_hash_for_test();
+        let binding = prepared.review().binding();
+        let operation = prepared.approve(binding).unwrap();
+        let lease = *operation.lease_bytes();
+        reset_bundle_sign_observer();
+        assert!(matches!(
+            public_vault(NetworkId::Testnet).finish_signing_round(operation, &lease),
+            Err(crate::native_vault::VaultSigningRoundFinishError::Round(
+                SigningRoundFinishError::Revalidation
+            ))
+        ));
+        assert_eq!(bundle_sign_observer(), 0);
+    }
 }
 
 #[test]

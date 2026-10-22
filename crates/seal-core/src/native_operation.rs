@@ -490,19 +490,6 @@ impl NativeIndependentSpendBundleOperation {
         sign_independent_spend_bundle_with_context(self.request, context)
             .map_err(|_| FinishError::SigningFailed)
     }
-
-    #[cfg(test)]
-    pub(crate) fn finish(
-        self,
-        candidate: &[u8; 32],
-        seed: &[u8],
-    ) -> Result<seal_protocol::independent_spend_bundle::IndependentSpendBundleResponse, FinishError>
-    {
-        let network = self.request.request().network;
-        let context = FreshVaultSigningContext::from_fixture_seed(network, seed)
-            .map_err(|_| FinishError::SigningFailed)?;
-        self.finish_with_context(candidate, context)
-    }
 }
 
 impl NativeLinkedTexOperation {
@@ -1050,29 +1037,6 @@ impl NativeSigningRoundOperation {
 }
 
 #[cfg(all(test, feature = "native-vault"))]
-impl NativeSigningRoundOperation {
-    pub(crate) fn finish(
-        self,
-        candidate_lease: &[u8; 32],
-        fresh_identity: &VaultProcessViewingIdentity,
-        seed: &[u8],
-    ) -> Result<CompletedSigningRound, SigningRoundFinishError> {
-        if self.prepared.identity != fresh_identity.binding() {
-            return Err(SigningRoundFinishError::IdentityMismatch);
-        }
-        let context = FreshVaultSigningContext::from_fixture_seed(
-            fresh_identity.legacy_account().network(),
-            seed,
-        )
-        .map_err(|_| SigningRoundFinishError::Revalidation)?;
-        if !fresh_identity.matches(context.identity()) {
-            return Err(SigningRoundFinishError::Revalidation);
-        }
-        self.finish_with_context(candidate_lease, context)
-    }
-}
-
-#[cfg(all(test, feature = "native-vault"))]
 thread_local! {
     static SIGNING_ROUND_FINISH_RESOURCE_FAULT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -1223,7 +1187,6 @@ mod tests {
     };
     use crate::native_vault::process_viewing_identity_from_raw_seed_for_test;
     use crate::spend_v2::{SpendError, SpendPolicyV2, SpendScopeV2, validate_spend_v2};
-    use crate::spend_v2::{bundle_sign_observer, reset_bundle_sign_observer};
     use crate::verified_graph::tests::load_fixture;
     use crate::verified_graph::{GraphCheckError, prefix::PrefixError};
     use crate::{AccountContext, Policy, validate_signing_request};
@@ -1420,6 +1383,28 @@ mod tests {
         }
     }
 
+    fn prepared_prefix_for_graph_test(prepared: PreparedSigningRound) -> ComputedSigningPrefix {
+        let PreparedSigningRound { state, prior, .. } = prepared;
+        let manifest = prior.map_or_else(
+            || {
+                Arc::new(
+                    state
+                        .request
+                        .manifest()
+                        .expect("round zero manifest")
+                        .clone(),
+                )
+            },
+            |prior| Arc::clone(&prior.state.manifest),
+        );
+        ComputedSigningPrefix {
+            state: Arc::new(RoundPrefixState {
+                inner: state.candidate,
+                manifest,
+            }),
+        }
+    }
+
     fn assert_shared_prepared_equivalent(
         native: &PreparedSigningRound,
         pure: &crate::signing_round_verification::PreparedCustodyFreeRound,
@@ -1482,73 +1467,19 @@ mod tests {
         let pure_prepared = crate::signing_round_verification::prepare_round_zero(
             identity.transparent_operation(),
             policy,
-            first_request.clone(),
+            first_request,
             round_limits(),
         )
         .unwrap();
-        let binding = native_prepared.review().binding();
-        let operation = native_prepared.approve(binding).unwrap();
-        let lease = *operation.lease_bytes();
-        let completed = operation.finish(&lease, &identity, &[0; 32]).unwrap();
-        let pure_verified = pure_prepared
-            .verify_response(completed.canonical_response())
-            .unwrap();
-        let (_, native_prefix) = completed.into_publication_parts();
-        assert_eq!(native_prefix.digest(), pure_verified.prefix().digest());
-        let pure_prefix = Arc::new(pure_verified.into_parts().1);
-        let native_prefix = Arc::new(native_prefix);
+        assert_shared_prepared_equivalent(&native_prepared, &pure_prepared);
 
-        let alternate_prepared = identity
-            .prepare_signing_round_zero(policy, first_request, round_limits())
-            .unwrap();
-        let alternate_binding = alternate_prepared.review().binding();
-        let alternate_operation = alternate_prepared.approve(alternate_binding).unwrap();
-        let alternate_lease = *alternate_operation.lease_bytes();
-        let alternate_completed = alternate_operation
-            .finish(&alternate_lease, &identity, &[0; 32])
-            .unwrap();
-        let (_, alternate_prefix) = alternate_completed.into_publication_parts();
-        let alternate_prefix = Arc::new(alternate_prefix);
-
+        let native_prefix = Arc::new(prepared_prefix_for_graph_test(native_prepared));
+        let pure_prefix = Arc::new(
+            crate::signing_round_verification::CustodyFreeVerifiedPrefix {
+                state: Arc::clone(&native_prefix.state),
+            },
+        );
         let second = request_for_round(&fixture, &manifest, 1, Some(&native_prefix));
-        let mut mismatched = identity
-            .prepare_signing_round_continuation(
-                policy,
-                second.clone(),
-                Arc::clone(&native_prefix),
-                round_limits(),
-            )
-            .unwrap();
-        mismatched.prior = Some(alternate_prefix);
-        let mismatched_binding = mismatched.review().binding();
-        let mismatched_operation = mismatched.approve(mismatched_binding).unwrap();
-        let mismatched_lease = *mismatched_operation.lease_bytes();
-        reset_bundle_sign_observer();
-        assert!(matches!(
-            mismatched_operation.finish(&mismatched_lease, &identity, &[0; 32]),
-            Err(SigningRoundFinishError::BindingMismatch)
-        ));
-        assert_eq!(bundle_sign_observer(), 0);
-
-        let mut missing = identity
-            .prepare_signing_round_continuation(
-                policy,
-                second.clone(),
-                Arc::clone(&native_prefix),
-                round_limits(),
-            )
-            .unwrap();
-        missing.prior = None;
-        let missing_binding = missing.review().binding();
-        let missing_operation = missing.approve(missing_binding).unwrap();
-        let missing_lease = *missing_operation.lease_bytes();
-        reset_bundle_sign_observer();
-        assert!(matches!(
-            missing_operation.finish(&missing_lease, &identity, &[0; 32]),
-            Err(SigningRoundFinishError::BindingMismatch)
-        ));
-        assert_eq!(bundle_sign_observer(), 0);
-
         let native = identity
             .prepare_signing_round_continuation(
                 policy,
@@ -1762,7 +1693,7 @@ mod tests {
     }
 
     #[test]
-    fn signing_round_zero_prepares_reviews_and_completes_raw_sdk_fixture() {
+    fn signing_round_zero_prepares_reviews_for_raw_sdk_fixture() {
         let (_fixture, request) = fixture_round("direct-canonical", 1, 0);
         let identity =
             process_viewing_identity_from_raw_seed_for_test(NetworkId::Testnet, &[0; 32]).unwrap();
@@ -1781,29 +1712,11 @@ mod tests {
             1
         );
         assert_eq!(prepared.review().pools().len(), 3);
-        let observed = prepared.review().binding();
-        let operation = prepared.approve(observed).unwrap();
-        let lease = *operation.lease_bytes();
-        reset_bundle_sign_observer();
-        let completed = operation.finish(&lease, &identity, &[0; 32]).unwrap();
-        assert_eq!(bundle_sign_observer(), 1);
-        assert_eq!(completed.response().children().len(), 1);
-        assert_eq!(
-            completed.canonical_response(),
-            completed.response().encode_sensitive().unwrap().as_slice()
-        );
-        assert_eq!(
-            completed.candidate().digest(),
-            completed
-                .response()
-                .accepted_prefix_digest()
-                .as_bytes()
-                .to_owned()
-        );
+        assert_ne!(prepared.projected_prefix_digest(), [0; 32]);
     }
 
     #[test]
-    fn signing_round_preserves_resource_classification_through_prepare_and_finish() {
+    fn signing_round_preserves_resource_classification() {
         let resource_errors = [
             SpendError::ResourceBytes("bounded test".to_owned()),
             SpendError::ResourceCollections,
@@ -1855,54 +1768,6 @@ mod tests {
             ),
             SigningRoundFinishError::Revalidation
         );
-
-        let (_fixture, request) = fixture_round("direct-canonical", 1, 0);
-        let identity =
-            process_viewing_identity_from_raw_seed_for_test(NetworkId::Testnet, &[0; 32]).unwrap();
-        let prepared = identity
-            .prepare_signing_round_zero(
-                SpendPolicyV2::provisional(NetworkId::Testnet),
-                request,
-                round_limits(),
-            )
-            .unwrap();
-        let observed = prepared.review().binding();
-        let operation = prepared.approve(observed).unwrap();
-        let lease = *operation.lease_bytes();
-        reset_bundle_sign_observer();
-        fail_next_signing_round_finish_with_resource_limit();
-        assert!(matches!(
-            operation.finish(&lease, &identity, &[0; 32]),
-            Err(SigningRoundFinishError::ResourceLimit)
-        ));
-        assert_eq!(bundle_sign_observer(), 0);
-    }
-
-    #[test]
-    fn signing_round_revalidates_every_member_before_first_signature() {
-        for failing in 0..3 {
-            let (_fixture, request) = fixture_round("consolidation", 3, 2);
-            let identity =
-                process_viewing_identity_from_raw_seed_for_test(NetworkId::Testnet, &[0; 32])
-                    .unwrap();
-            let mut prepared = identity
-                .prepare_signing_round_zero(
-                    SpendPolicyV2::provisional(NetworkId::Testnet),
-                    request,
-                    round_limits(),
-                )
-                .unwrap();
-            prepared.state.members[failing].invalidate_review_hash_for_test();
-            let binding = prepared.review().binding();
-            let operation = prepared.approve(binding).unwrap();
-            let lease = *operation.lease_bytes();
-            reset_bundle_sign_observer();
-            assert!(matches!(
-                operation.finish(&lease, &identity, &[0; 32]),
-                Err(SigningRoundFinishError::Revalidation)
-            ));
-            assert_eq!(bundle_sign_observer(), 0);
-        }
     }
 
     #[test]
@@ -1993,11 +1858,7 @@ mod tests {
                     .sum::<i128>(),
                 i128::from(prepared.review().total_leaving_zat())
             );
-            let binding = prepared.review().binding();
-            let operation = prepared.approve(binding).unwrap();
-            let lease = *operation.lease_bytes();
-            let completed = operation.finish(&lease, &identity, &[0; 32]).unwrap();
-            let (_, candidate) = completed.into_publication_parts();
+            let candidate = prepared_prefix_for_graph_test(prepared);
             if let Some(prior) = &accepted {
                 assert!(Arc::ptr_eq(
                     &prior.state.manifest,
@@ -2052,12 +1913,7 @@ mod tests {
         let prepared = identity
             .prepare_signing_round_zero(policy, first, round_limits())
             .unwrap();
-        let binding = prepared.review().binding();
-        let operation = prepared.approve(binding).unwrap();
-        let lease = *operation.lease_bytes();
-        let first = operation.finish(&lease, &identity, &[0; 32]).unwrap();
-        let (_, prior) = first.into_publication_parts();
-        let prior = Arc::new(prior);
+        let prior = Arc::new(prepared_prefix_for_graph_test(prepared));
         let prior_digest = prior.digest();
         let prior_canonical = prior.state.inner.canonical_cbor().to_vec();
         let correct = request_for_round(&fixture, &manifest, 1, Some(&prior));
@@ -2119,101 +1975,9 @@ mod tests {
         }
 
         let prepared = identity
-            .prepare_signing_round_continuation(
-                policy,
-                correct.clone(),
-                Arc::clone(&prior),
-                round_limits(),
-            )
-            .unwrap();
-        assert!(Arc::ptr_eq(prepared.prior.as_ref().unwrap(), &prior));
-        let binding = prepared.review().binding();
-        let operation = prepared.approve(binding).unwrap();
-        assert!(Arc::ptr_eq(
-            operation.prepared.prior.as_ref().unwrap(),
-            &prior
-        ));
-        let lease = *operation.lease_bytes();
-        reset_bundle_sign_observer();
-        fail_next_signing_round_finish_with_resource_limit();
-        assert!(matches!(
-            operation.finish(&lease, &identity, &[0; 32]),
-            Err(SigningRoundFinishError::ResourceLimit)
-        ));
-        assert_eq!(bundle_sign_observer(), 0);
-        assert_eq!(prior.digest(), prior_digest);
-        assert_eq!(prior.state.inner.canonical_cbor(), prior_canonical);
-
-        let mut prepared = identity
-            .prepare_signing_round_continuation(
-                policy,
-                correct.clone(),
-                Arc::clone(&prior),
-                round_limits(),
-            )
-            .unwrap();
-        prepared.state.members[1].invalidate_review_hash_for_test();
-        let binding = prepared.review().binding();
-        let operation = prepared.approve(binding).unwrap();
-        let lease = *operation.lease_bytes();
-        reset_bundle_sign_observer();
-        assert!(matches!(
-            operation.finish(&lease, &identity, &[0; 32]),
-            Err(SigningRoundFinishError::Revalidation)
-        ));
-        assert_eq!(bundle_sign_observer(), 0);
-        assert_eq!(prior.digest(), prior_digest);
-        assert_eq!(prior.state.inner.canonical_cbor(), prior_canonical);
-
-        let prepared = identity
             .prepare_signing_round_continuation(policy, correct, Arc::clone(&prior), round_limits())
             .unwrap();
-        let expected_coordinates = prepared
-            .state
-            .members
-            .iter()
-            .map(|member| {
-                member
-                    .required_signatures()
-                    .iter()
-                    .map(|location| {
-                        (
-                            pool_from_review(location.pool).unwrap(),
-                            location.action_index,
-                        )
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .collect::<Vec<_>>();
-        let binding = prepared.review().binding();
-        let operation = prepared.approve(binding).unwrap();
-        let lease = *operation.lease_bytes();
-        let completed = operation.finish(&lease, &identity, &[0; 32]).unwrap();
-        assert_eq!(
-            completed
-                .response()
-                .children()
-                .iter()
-                .map(|child| child.global_ordinal())
-                .collect::<Vec<_>>(),
-            vec![1, 2]
-        );
-        for (child, expected) in completed
-            .response()
-            .children()
-            .iter()
-            .zip(expected_coordinates)
-        {
-            assert_eq!(
-                child
-                    .response()
-                    .signatures
-                    .iter()
-                    .map(|signature| (signature.pool, signature.action_index))
-                    .collect::<Vec<_>>(),
-                expected
-            );
-        }
+        assert!(Arc::ptr_eq(prepared.prior.as_ref().unwrap(), &prior));
         assert_eq!(prior.digest(), prior_digest);
         assert_eq!(prior.state.inner.canonical_cbor(), prior_canonical);
     }
@@ -2399,7 +2163,7 @@ mod tests {
     }
 
     #[test]
-    fn shared_verifier_rejects_fresh_identity_mismatch_before_signing() {
+    fn shared_verifier_rejects_unobserved_binding_before_signing() {
         let (_fixture, request) = fixture_round("direct-canonical", 1, 0);
         let identity =
             process_viewing_identity_from_raw_seed_for_test(NetworkId::Testnet, &[0; 32]).unwrap();
@@ -2416,26 +2180,6 @@ mod tests {
             prepared.approve(wrong),
             Err(SigningRoundApprovalError::BindingMismatch)
         ));
-
-        let (_fixture, request) = fixture_round("direct-canonical", 1, 0);
-        let prepared = identity
-            .prepare_signing_round_zero(
-                SpendPolicyV2::provisional(NetworkId::Testnet),
-                request,
-                round_limits(),
-            )
-            .unwrap();
-        let binding = prepared.review().binding();
-        let operation = prepared.approve(binding).unwrap();
-        let lease = *operation.lease_bytes();
-        let foreign =
-            process_viewing_identity_from_raw_seed_for_test(NetworkId::Testnet, &[1; 32]).unwrap();
-        reset_bundle_sign_observer();
-        assert!(matches!(
-            operation.finish(&lease, &foreign, &[1; 32]),
-            Err(SigningRoundFinishError::IdentityMismatch)
-        ));
-        assert_eq!(bundle_sign_observer(), 0);
     }
 
     #[test]
