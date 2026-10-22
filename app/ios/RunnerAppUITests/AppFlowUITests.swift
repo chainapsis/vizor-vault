@@ -2676,6 +2676,7 @@ final class AppFlowUITests: XCTestCase {
       "--seal-app-e2e", "--seal-presentation-preferences-e2e", "--seal-presentation-resume",
     ]
     launchOnFixtureNetwork()
+    authenticate("Allow")
     waitForLockedHome()
     assertNoGlobalTransition()
     openSettings()
