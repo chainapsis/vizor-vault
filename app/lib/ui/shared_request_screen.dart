@@ -110,6 +110,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
   ) {
     final receiving = handle != null && id != null;
     final verifying = controller.phase == RequestPhase.verifying;
+    final roundLabel = _visibleRoundLabel(controller);
     final pending = controller.busy || receiving;
     final refusal =
         controller.message == SharedRequestController.unsupportedAddressMessage;
@@ -147,6 +148,10 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                     builder: (scroll) => ListView(
                       controller: scroll,
                       children: [
+                        if (roundLabel != null) ...[
+                          Text(roundLabel),
+                          const SizedBox(height: 12),
+                        ],
                         if (largeScan) ...[
                           viewport,
                           const SizedBox(height: 16),
@@ -248,6 +253,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
       final handle = controller.scanHandle;
       final showingResponse = response != null && source != null;
       final showingReview = frozen != null && response == null;
+      final roundLabel = _visibleRoundLabel(controller);
       final presentationReview = singleRoundReview ?? review;
       final migrationOutput = presentationReview?.orchardToIronwoodOutput;
       final roundShielding =
@@ -384,6 +390,10 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                   ? MainAxisAlignment.center
                                   : MainAxisAlignment.start,
                               children: [
+                                if (roundLabel != null) ...[
+                                  Text(roundLabel),
+                                  const SizedBox(height: 12),
+                                ],
                                 if (showingResponse) ...[
                                   const Text('Show the signed response'),
                                   const SizedBox(height: 12),
@@ -630,6 +640,15 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
       );
     },
   );
+}
+
+String? _visibleRoundLabel(SharedRequestController controller) {
+  final index = controller.visibleRoundIndex;
+  final count = controller.visibleRoundCount;
+  if (index == null || count == null || count <= 1 || index >= count) {
+    return null;
+  }
+  return 'Round ${index + 1} of $count';
 }
 
 ({IconData icon, String title}) _requestStatusPresentation(
