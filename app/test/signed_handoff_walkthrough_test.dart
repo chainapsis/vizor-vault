@@ -10,7 +10,6 @@ import 'package:seal/ui/lazy_qr_frame_player.dart';
 import 'package:seal/ui/product_shell.dart';
 import 'package:seal/ui/qr_frame_player.dart';
 import 'package:seal/ui/seal_controller.dart';
-import 'package:seal/ui/shared_request_controller.dart';
 import 'package:seal/ui/shared_request_screen.dart';
 
 import 'support/custody_fakes.dart';
@@ -174,9 +173,10 @@ void main() {
         await tester.tap(find.text('Done'));
         await _pumpSharedRoute(tester);
         expect(find.text('Ready to sign'), findsOneWidget);
+        expect(find.text('Show response again'), findsNothing);
         expect(
-          find.text(SharedRequestController.responseShownMessage),
-          findsOneWidget,
+          find.text('Response shown. Finish in your wallet app.'),
+          findsNothing,
         );
         expect(service.cancellations, isEmpty);
         expect(service.acknowledgements, isEmpty);
@@ -208,12 +208,13 @@ void main() {
         expect(find.byKey(const ValueKey('request-camera')), findsOneWidget);
         expect(find.text('Start scan'), findsNothing);
         expect(
-          find.text(SharedRequestController.responseShownMessage),
+          find.text('Response shown. Finish in your wallet app.'),
           findsNothing,
         );
         await tester.tap(find.text('Cancel'));
         await _pumpSharedRoute(tester);
         expect(find.text('Ready to sign'), findsOneWidget);
+        expect(find.text('Show response again'), findsNothing);
         expect(tester.takeException(), isNull);
       },
     );
@@ -281,6 +282,7 @@ void main() {
       await _pumpUntilRequestRouteCloses(tester);
       expect(find.byType(SharedRequestScreen), findsNothing);
       expect(find.text('Ready to sign'), findsOneWidget);
+      expect(find.text('Show response again'), findsNothing);
       await tester.ensureVisible(find.text('Scan request'));
       await tester.tap(find.text('Scan request').hitTestable());
       await _pumpSharedRoute(tester);
@@ -312,6 +314,7 @@ void main() {
       expect(find.byType(SharedRequestScreen), findsNothing);
       expect(visibleQr, findsNothing);
       expect(find.text('Ready to sign'), findsOneWidget);
+      expect(find.text('Show response again'), findsNothing);
       expect(service.acknowledgements, [
         (id: scanningId, displayId: null),
         (id: responseId, displayId: sharedSpendFixtureDisplayId),
@@ -329,6 +332,7 @@ void main() {
       await tester.tap(find.text('Cancel'));
       await _pumpSharedRoute(tester);
       expect(find.text('Ready to sign'), findsOneWidget);
+      expect(find.text('Show response again'), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );

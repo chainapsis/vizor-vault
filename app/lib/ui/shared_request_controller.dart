@@ -102,8 +102,6 @@ final class SharedRequestController extends ChangeNotifier {
       'Check your wallet app before signing this transaction again.';
   static const unconfirmedVotingSignatureMessage =
       'Check your wallet app before requesting another voting signature.';
-  static const responseShownMessage =
-      'Response shown. Finish in your wallet app.';
 
   final SharedSpendService _service;
   final CameraService _camera;
@@ -159,6 +157,7 @@ final class SharedRequestController extends ChangeNotifier {
   bool get canRedisplayResponse =>
       !_disposed &&
       _active &&
+      !_responseCompletedNormally &&
       phase == RequestPhase.idle &&
       _operation?.canonicalRound == true &&
       _operation?.retainedOwner == true &&
@@ -167,9 +166,8 @@ final class SharedRequestController extends ChangeNotifier {
       (_retainedResponseLifetime is UntimedQrLifetime ||
           (_retainedResponseDeadline != null &&
               _now() < _retainedResponseDeadline!));
-  String get unconfirmedResponseMessageForCurrent => _responseCompletedNormally
-      ? responseShownMessage
-      : _hasUnconfirmedVotingSignature
+  String get unconfirmedResponseMessageForCurrent =>
+      _hasUnconfirmedVotingSignature
       ? unconfirmedVotingSignatureMessage
       : unconfirmedResponseMessage;
   CustodyFault? get custodyFault => _custodyFault;
@@ -298,7 +296,6 @@ final class SharedRequestController extends ChangeNotifier {
     final generation = ++_generation;
     _hasUnconfirmedResponse = false;
     _hasUnconfirmedVotingSignature = false;
-    _responseCompletedNormally = false;
     phase = RequestPhase.permission;
     message = null;
     _notify();
@@ -596,6 +593,7 @@ final class SharedRequestController extends ChangeNotifier {
     current.session = null;
     _review = presentedReview;
     _response = pending;
+    _responseCompletedNormally = false;
     _clearCredentialHandoff();
     _responseSource?.close();
     _responseSource = SharedResponseFrameSource(
@@ -696,9 +694,9 @@ final class SharedRequestController extends ChangeNotifier {
     }
   }
 
-  /// Hides the presented response without retiring the native logical owner.
-  /// A later scan on this same controller may advance the next round or replay
-  /// the retained response without another signing authorization.
+  /// Conceals the display while retaining the native owner for bound requests.
+  /// Done ends this presentation exchange; a successor scan does not reopen its
+  /// direct redisplay action. Native request classification stays authoritative.
   Future<void> hideResponse({bool completedNormally = false}) async {
     final current = _operation;
     final shown = _response;
@@ -709,8 +707,13 @@ final class SharedRequestController extends ChangeNotifier {
         shown == null) {
       return;
     }
-    _markUnconfirmedResponse(current);
-    _responseCompletedNormally = completedNormally;
+    if (completedNormally) {
+      _hasUnconfirmedResponse = false;
+      _hasUnconfirmedVotingSignature = false;
+      _responseCompletedNormally = true;
+    } else {
+      _markUnconfirmedResponse(current);
+    }
     _clearBudget();
     _response = null;
     _review = null;
@@ -734,7 +737,7 @@ final class SharedRequestController extends ChangeNotifier {
     }
   }
 
-  /// Reopens the same native-retained response without signing or scanning.
+  /// Reopens a concealed response within its exchange, before Done.
   /// Native returns its remaining lifetime; this cannot renew that deadline.
   Future<void> redisplayResponse() async {
     if (!canRedisplayResponse) return;
