@@ -464,7 +464,7 @@ void main() {
       await app.openRequestReview();
       expect(request.starts, hasLength(1));
       final drained = Completer<void>();
-      request.onCancel = (_) => drained.future;
+      request.onTerminate = (_) => drained.future;
       final closing = app.closeRequestReview();
       await Future<void>.delayed(Duration.zero);
       expect(app.stage, AppStage.requestReview);
@@ -475,12 +475,9 @@ void main() {
       await closing;
       expect(app.stage, AppStage.shell);
       expect(app.requests.hasOwner, isFalse);
-      expect(request.cancellations, request.starts);
-      expect(request.acknowledgements.map((entry) => entry.id), request.starts);
-      expect(
-        request.acknowledgements.map((entry) => entry.displayId),
-        everyElement(isNull),
-      );
+      expect(request.terminated, request.starts);
+      expect(request.cancellations, isEmpty);
+      expect(request.acknowledgements, isEmpty);
       expect(vault.inspections, 1);
       expect(vault.authenticatedInspections, 1);
     },

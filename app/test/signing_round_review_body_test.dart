@@ -34,6 +34,7 @@ void main() {
         ...source,
         'schema_version': 2,
         'purpose': 'payment',
+        'roundCount': 2,
         'content': {for (final key in paymentKeys) key: source[key]},
       }..removeWhere((key, value) => paymentKeys.contains(key));
       final review = NativeSigningRoundReview.fromNative(

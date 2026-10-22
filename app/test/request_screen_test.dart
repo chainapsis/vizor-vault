@@ -113,6 +113,11 @@ void main() {
               'id': id,
               'status': 'closed',
             },
+            'terminateSigningOperation' => {
+              'version': 1,
+              'id': id,
+              'status': 'closed',
+            },
             _ => throw StateError(
               'Unexpected shared route call ${call.method}',
             ),
@@ -221,6 +226,7 @@ void main() {
         );
         expect(service.cancellations, isEmpty);
         expect(service.acknowledgements, isEmpty);
+        expect(service.terminated, [firstId]);
         expect(service.concealedResponses, [
           (id: firstId, displayId: sharedSpendFixtureDisplayId),
         ]);

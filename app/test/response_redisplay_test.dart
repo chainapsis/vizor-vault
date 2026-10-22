@@ -322,6 +322,7 @@ void main() {
         autoClose: false,
         roundReviewBuilder: (id) => {
           ...service.defaultRoundReview(id),
+          'roundCount': 2,
           'final_round': false,
         },
       )..installChannel();

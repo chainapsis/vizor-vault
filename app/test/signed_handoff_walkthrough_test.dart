@@ -93,6 +93,11 @@ void main() {
               'id': id,
               'status': 'closed',
             },
+            'terminateSigningOperation' => {
+              'version': 1,
+              'id': id,
+              'status': 'closed',
+            },
             _ => throw StateError(
               'Unexpected shared route call ${call.method}',
             ),
@@ -180,6 +185,7 @@ void main() {
         );
         expect(service.cancellations, isEmpty);
         expect(service.acknowledgements, isEmpty);
+        expect(service.terminated, [firstId]);
         expect(service.concealedResponses, [
           (id: firstId, displayId: sharedSpendFixtureDisplayId),
         ]);
@@ -275,8 +281,9 @@ void main() {
       await tester.pump();
       expect(find.byKey(const ValueKey('request-camera')), findsNothing);
       expect(find.text('Request hidden'), findsOneWidget);
-      expect(service.cancellations, [scanningId]);
-      expect(service.acknowledgements, [(id: scanningId, displayId: null)]);
+      expect(service.terminated, [scanningId]);
+      expect(service.cancellations, isEmpty);
+      expect(service.acknowledgements, isEmpty);
 
       binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await _pumpUntilRequestRouteCloses(tester);
@@ -307,7 +314,7 @@ void main() {
 
       binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
       await _pumpSharedRoute(tester);
-      expect(service.cancellations, [scanningId, responseId]);
+      expect(service.terminated, [scanningId, responseId]);
 
       binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await _pumpUntilRequestRouteCloses(tester);
@@ -315,10 +322,8 @@ void main() {
       expect(visibleQr, findsNothing);
       expect(find.text('Ready to sign'), findsOneWidget);
       expect(find.text('Show response again'), findsNothing);
-      expect(service.acknowledgements, [
-        (id: scanningId, displayId: null),
-        (id: responseId, displayId: sharedSpendFixtureDisplayId),
-      ]);
+      expect(service.cancellations, isEmpty);
+      expect(service.acknowledgements, isEmpty);
       expect(
         calls.where((call) => call.method == 'endQrPresentation'),
         hasLength(2),
@@ -381,6 +386,7 @@ Future<Object?> _sharedReply(MethodCall call, List<MethodCall> calls) async {
       'id': id,
       'status': 'closed',
     },
+    'terminateSigningOperation' => {'version': 1, 'id': id, 'status': 'closed'},
     _ => throw StateError('Unexpected shared route call ${call.method}'),
   };
 }
