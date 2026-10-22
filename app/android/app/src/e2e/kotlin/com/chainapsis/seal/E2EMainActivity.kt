@@ -833,19 +833,22 @@ class E2EMainActivity : MainActivity() {
         try {
             val packet = NativeBridge.vaultRoundReview(handle)
             try {
-                check(packet.size in 73..(256 * 1024 + 72))
+                check(packet.size in 77..(256 * 1024 + 76))
                 val header = ByteBuffer.wrap(packet)
                 check(header.int == 0)
                 check(ByteArray(32).also(header::get).contentEquals(handle))
                 check(ByteArray(32).also(header::get).contentEquals(binding))
-                check(header.int > 0)
+                val now = android.os.SystemClock.elapsedRealtime()
+                val lifetime = field(review, "lifetime") as AndroidQrLifetime
+                check(lifetime.failure(now) == null)
+                check(lifetime.tightened(header.int, header.int, now) != null)
                 fun decoded(value: Any?): Any? = when (value) {
                     org.json.JSONObject.NULL -> null
                     is org.json.JSONObject -> value.keys().asSequence().associateWith { decoded(value.get(it)) }
                     is org.json.JSONArray -> List(value.length()) { decoded(value.get(it)) }
                     else -> value
                 }
-                val objectValue = org.json.JSONObject(packet.copyOfRange(72, packet.size).toString(Charsets.UTF_8))
+                val objectValue = org.json.JSONObject(packet.copyOfRange(76, packet.size).toString(Charsets.UTF_8))
                 @Suppress("UNCHECKED_CAST")
                 return decoded(objectValue) as Map<String, Any?>
             } finally { packet.fill(0) }
