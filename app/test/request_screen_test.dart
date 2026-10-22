@@ -7,7 +7,6 @@ import 'package:seal/main.dart';
 import 'package:seal/ui/lazy_qr_frame_player.dart';
 import 'package:seal/ui/qr_camera.dart';
 import 'package:seal/ui/seal_controller.dart';
-import 'package:seal/ui/shared_request_controller.dart';
 
 import 'support/custody_fakes.dart';
 import 'support/request_fakes.dart';
@@ -215,9 +214,10 @@ void main() {
         await tester.tap(find.text('Done'));
         await _pumpSharedRoute(tester);
         expect(find.text('Ready to sign'), findsOneWidget);
+        expect(find.text('Show response again'), findsNothing);
         expect(
-          find.text(SharedRequestController.responseShownMessage),
-          findsOneWidget,
+          find.text('Response shown. Finish in your wallet app.'),
+          findsNothing,
         );
         expect(service.cancellations, isEmpty);
         expect(service.acknowledgements, isEmpty);
@@ -237,12 +237,13 @@ void main() {
         expect(find.text('Scan request'), findsOneWidget);
         expect(find.text('Start scan'), findsNothing);
         expect(
-          find.text(SharedRequestController.responseShownMessage),
+          find.text('Response shown. Finish in your wallet app.'),
           findsNothing,
         );
         await tester.tap(find.text('Cancel'));
         await _pumpSharedRoute(tester);
         expect(find.text('Ready to sign'), findsOneWidget);
+        expect(find.text('Show response again'), findsNothing);
         expect(tester.takeException(), isNull);
       },
     );

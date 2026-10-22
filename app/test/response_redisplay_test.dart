@@ -11,7 +11,6 @@ import 'package:seal/ui/product_shell.dart';
 import 'package:seal/ui/request_controller.dart';
 import 'package:seal/ui/seal_controller.dart';
 import 'package:seal/ui/shared_request_controller.dart';
-import 'package:seal/ui/task_components.dart';
 
 import 'support/custody_fakes.dart';
 import 'support/design_capture.dart';
@@ -41,7 +40,70 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadCaptureFonts);
 
-  test('redisplay preserves owner, review and original lifetime without another approval', () async {
+  for (final autoClose in [true, false]) {
+    test(
+      'Done closes the ${autoClose ? "timed" : "untimed"} exchange without retiring the round',
+      () async {
+        final service = RecordingSharedSpendService(
+          canonicalRound: true,
+          autoClose: autoClose,
+        )..installChannel();
+        var now = Duration.zero;
+        final controller = SharedRequestController(
+          service,
+          waitForHiddenFrame: () async {},
+          camera: RequestCamera(),
+          now: () => now,
+        );
+        addTearDown(() async {
+          await controller.close(terminal: true);
+          controller.dispose();
+          await service.dispose();
+        });
+        await _sign(controller, service);
+        final id = controller.operationId!;
+        final response = controller.response!;
+        final source = controller.responseSource!;
+        final reads = controller.protectedReadSerial;
+        final hiding = controller.hideResponse(completedNormally: true);
+        await controller.redisplayResponse();
+        await hiding;
+        expect(controller.phase, RequestPhase.idle);
+        expect(controller.hasOwner, isTrue);
+        expect(controller.canStart, isTrue);
+        expect(controller.hasUnconfirmedResponse, isFalse);
+        expect(controller.canRedisplayResponse, isFalse);
+        expect(controller.response, isNull);
+        expect(controller.responseSource, isNull);
+        expect(source.isClosed, isTrue);
+        expect(service.concealedResponses, [
+          (id: id, displayId: response.displayId),
+        ]);
+        now = const Duration(seconds: 30);
+        await controller.redisplayResponse();
+        expect(service.redisplays, isEmpty);
+        expect(service.starts, [id]);
+        expect(service.approvals, [id]);
+        expect(controller.protectedReadSerial, reads);
+        expect(service.terminated, isEmpty);
+
+        await controller.start();
+        expect(controller.phase, RequestPhase.scanning);
+        expect(controller.operationId, id);
+        await controller.close();
+        expect(controller.hasOwner, isTrue);
+        expect(controller.hasUnconfirmedResponse, isFalse);
+        expect(controller.canRedisplayResponse, isFalse);
+        await controller.redisplayResponse();
+        expect(service.redisplays, isEmpty);
+        expect(service.starts, [id, id]);
+        expect(service.approvals, [id]);
+        expect(service.terminated, isEmpty);
+      },
+    );
+  }
+
+  test('pre-Done redisplay keeps the owner and deadline', () async {
     final service = RecordingSharedSpendService(canonicalRound: true)
       ..installChannel();
     var now = Duration.zero;
@@ -60,11 +122,8 @@ void main() {
     final frozen = controller.review;
     final id = controller.operationId;
     final reads = controller.protectedReadSerial;
-    await controller.hideResponse(completedNormally: true);
-    expect(
-      controller.unconfirmedResponseMessageForCurrent,
-      SharedRequestController.responseShownMessage,
-    );
+    await controller.hideResponse();
+    expect(controller.hasUnconfirmedResponse, isTrue);
     expect(controller.canRedisplayResponse, isTrue);
     now = const Duration(seconds: 30);
     await controller.redisplayResponse();
@@ -104,7 +163,7 @@ void main() {
       await _sign(controller, service);
       final id = controller.operationId!;
       final reply = await PlatformSharedSpendService().redisplayResponse(id);
-      await controller.hideResponse(completedNormally: true);
+      await controller.hideResponse();
       final gate = Completer<SharedSpendResponse>();
       service.onRedisplay = (_) => gate.future;
       final pending = controller.redisplayResponse();
@@ -136,7 +195,7 @@ void main() {
       await service.dispose();
     });
     await _sign(controller, service);
-    await controller.hideResponse(completedNormally: true);
+    await controller.hideResponse();
     service.onRedisplay = (_) async => throw const NativeFailure('expired');
     await controller.redisplayResponse();
     expect(controller.response, isNull);
@@ -146,7 +205,7 @@ void main() {
   });
 
   testWidgets(
-    'normal completion Home offers the existing native response without inventory or signing',
+    'Done returns Home without a notice and rejects a stale redisplay action',
     (tester) async {
       final service = RecordingSharedSpendService(canonicalRound: true)
         ..installChannel();
@@ -173,6 +232,13 @@ void main() {
       service.emitScanReady(app.requests.operationId!);
       await tester.runAsync(_flush);
       await app.requests.approve();
+      await app.requests.hideResponse();
+      expect(app.stage, AppStage.requestReview);
+      await app.redisplayRequestResponse();
+      expect(app.stage, AppStage.requestReview);
+      expect(app.requests.phase, RequestPhase.responded);
+      expect(service.redisplays, hasLength(1));
+      final staleRedisplay = app.redisplayRequestResponse;
       final reads = vault.inspections;
       await app.hideRequestResponse();
       expect(app.stage, AppStage.shell);
@@ -184,35 +250,30 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(
-        find.text(SharedRequestController.responseShownMessage),
-        findsOneWidget,
+        find.text('Response shown. Finish in your wallet app.'),
+        findsNothing,
       );
+      expect(find.text('Show response again'), findsNothing);
       expect(
         find.text(SharedRequestController.unconfirmedResponseMessage),
         findsNothing,
       );
-      final row = tester.widget<HazeSettingsRow>(
-        find.ancestor(
-          of: find.text('Show response again'),
-          matching: find.byType(HazeSettingsRow),
-        ),
-      );
-      await tester.pumpWidget(const SizedBox.shrink());
-      row.onTap!();
-      await tester.runAsync(_flush);
-      expect(app.stage, AppStage.requestReview);
-      expect(app.requests.phase, RequestPhase.responded);
+      await staleRedisplay();
+      await tester.pump();
+      expect(app.stage, AppStage.shell);
+      expect(app.requests.phase, RequestPhase.idle);
+      expect(app.requests.hasOwner, isTrue);
+      expect(app.requests.canStart, isTrue);
       expect(service.approvals, hasLength(1));
       expect(service.starts, hasLength(1));
       expect(service.redisplays, hasLength(1));
       expect(vault.inspections, reads);
-      await app.goBack();
-      expect(app.stage, AppStage.shell);
-      expect(
-        app.requests.unconfirmedResponseMessageForCurrent,
-        SharedRequestController.unconfirmedResponseMessage,
-      );
-      expect(app.requests.canRedisplayResponse, isTrue);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await app.openRequestReview();
+      expect(app.stage, AppStage.requestReview);
+      expect(app.requests.phase, RequestPhase.scanning);
+      expect(service.starts, hasLength(2));
+      expect(service.terminated, isEmpty);
       await app.requests.close(terminal: true);
     },
   );
@@ -240,7 +301,7 @@ void main() {
       await controller.start();
       await controller.close();
       expect(controller.hasOwner, isTrue);
-      expect(controller.canRedisplayResponse, isTrue);
+      expect(controller.canRedisplayResponse, isFalse);
       var notifications = 0;
       controller.addListener(() => notifications++);
       now = const Duration(seconds: 121);
@@ -301,14 +362,18 @@ void main() {
           );
           await tester.pumpAndSettle();
           expect(
-            find.text(
-              completed
-                  ? SharedRequestController.responseShownMessage
-                  : SharedRequestController.unconfirmedResponseMessage,
-            ),
-            findsOneWidget,
+            find.text('Response shown. Finish in your wallet app.'),
+            findsNothing,
           );
-          expect(find.text('Show response again'), findsOneWidget);
+          expect(
+            find.text(SharedRequestController.unconfirmedResponseMessage),
+            completed ? findsNothing : findsOneWidget,
+          );
+          expect(find.text('Show response again'), findsNothing);
+          final staleRedisplay = app.redisplayRequestResponse;
+          await staleRedisplay();
+          expect(app.stage, AppStage.shell);
+          expect(service.redisplays, isEmpty);
           if (viewport.textScale == 1) {
             for (final e in find.byType(Scrollable).evaluate()) {
               final scroll = (e as StatefulElement).state as ScrollableState;

@@ -15,8 +15,10 @@ Untimed. With ON, review/response countdowns appear only in the final minute.
 A preference change applies only to new logical exchanges. Existing owners,
 retained responses and dependent continuation rounds keep their captured policy
 and original deadline. Redisplay and retry cannot revive or extend an expired
-owner. Done hides the response display only; its exact native retained owner may
-support redisplay or the next bound request. Actual background/lock, terminal
+owner. Done conceals the display and ends the current presentation exchange;
+Home has no completion notice or direct response redisplay action. Response
+controls apply only before Done. Native retention for the next bound request
+is independent of product navigation. Actual background/lock, terminal
 cancel, replacement and process death still end the applicable owner through
 its existing cleanup and hidden-frame barriers. Untimed does not mean no owner.
 

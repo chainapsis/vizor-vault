@@ -69,7 +69,7 @@ void main() {
     );
   }
 
-  test('untimed retained response keeps its logical owner and redisplays without a countdown', () async {
+  test('untimed redisplay before Done keeps no countdown', () async {
     final service = RecordingSharedSpendService(
       canonicalRound: true,
       autoClose: false,
@@ -89,7 +89,7 @@ void main() {
       expect(controller.canApprove, isTrue);
       await controller.approve();
       expect(controller.phase, RequestPhase.responded);
-      await controller.hideResponse(completedNormally: true);
+      await controller.hideResponse();
       expect(controller.hasOwner, isTrue);
       expect(controller.phase, RequestPhase.idle);
       now += const Duration(days: 1);

@@ -1813,16 +1813,11 @@ class AppController extends ChangeNotifier {
     if (busy ||
         !hasLockedVault ||
         !hasViewingContext ||
-        stage != AppStage.shell ||
+        stage != AppStage.requestReview ||
         _setupCleanupFault ||
         !requests.canRedisplayResponse) {
       return;
     }
-    final lease = _beginOperation(PrivateOperationKind.request);
-    if (lease == null) return;
-    _newPrivateRoute();
-    _dispatch(AppEvent.openRequest);
-    notifyListeners();
     await requests.redisplayResponse();
   }
 

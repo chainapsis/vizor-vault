@@ -185,11 +185,13 @@ void main() {
       service.emitScanReady(id);
       await _flush();
       await controller.approve();
-      await controller.hideResponse();
+      await controller.hideResponse(completedNormally: true);
 
       expect(controller.phase, RequestPhase.idle);
       expect(controller.hasOwner, isTrue);
       expect(controller.canStart, isTrue);
+      expect(controller.hasUnconfirmedResponse, isFalse);
+      expect(controller.canRedisplayResponse, isFalse);
       await controller.start();
       expect(controller.operationId, id);
       expect(service.starts, [id, id]);
@@ -231,7 +233,8 @@ void main() {
           controller: controller,
           accountName: AccountDisplayName.defaultAccount0,
           onExit: () async {},
-          onResponseDone: controller.hideResponse,
+          onResponseDone: () =>
+              controller.hideResponse(completedNormally: true),
           presentationService: _AllowedPresentation(),
         ),
       ),
@@ -554,7 +557,7 @@ Future<void> _startRetainedSuccessor(
   service.emitScanReady(id);
   await _flush();
   await controller.approve();
-  await controller.hideResponse();
+  await controller.hideResponse(completedNormally: true);
   await controller.start();
   expect(controller.operationId, id);
   expect(controller.phase, RequestPhase.scanning);
