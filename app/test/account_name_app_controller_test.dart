@@ -161,6 +161,60 @@ void main() {
   );
 
   test(
+    'foreground refresh keeps the verified Home label without granting access',
+    () async {
+      await app.refreshInventory();
+      expect(app.homeAccountLabel, 'Main (Account 0)');
+
+      final pending = Completer<VaultInventory>();
+      vault.onInventory = () => pending.future;
+      app.onLifecycle(AppLifecycleState.paused);
+      app.onLifecycle(AppLifecycleState.resumed);
+      while (vault.inspections < 2) {
+        await Future<void>.delayed(Duration.zero);
+      }
+
+      expect(app.homeAccountLabel, 'Main (Account 0)');
+      expect(app.hasHomePresentation, isTrue);
+      expect(app.homeAccessUnavailable, isFalse);
+      expect(app.hasViewingContext, isFalse);
+
+      pending.complete(
+        VaultInventory.fromNative({
+          'version': 1,
+          'state': VaultState.locked.name,
+          'profile': RecoveryProfile.androidStrongBox.wireId,
+          'recoveryEligible': true,
+        }),
+      );
+      while (app.inventoryBusy) {
+        await Future<void>.delayed(Duration.zero);
+      }
+
+      expect(app.homeAccountLabel, 'Main (Account 0)');
+      expect(app.homeAccessUnavailable, isFalse);
+      expect(app.hasViewingContext, isTrue);
+    },
+  );
+
+  test('failed foreground name refresh publishes the access warning', () async {
+    await app.refreshInventory();
+    names.onLoad = () =>
+        Future.error(const NativeFailure('presentation_unavailable'));
+
+    app.onLifecycle(AppLifecycleState.paused);
+    app.onLifecycle(AppLifecycleState.resumed);
+    while (vault.inspections < 2 || app.inventoryBusy) {
+      await Future<void>.delayed(Duration.zero);
+    }
+
+    expect(app.hasViewingContext, isTrue);
+    expect(app.hasHomePresentation, isTrue);
+    expect(app.homeAccessUnavailable, isTrue);
+    expect(app.homeAccountLabel, 'Account 0');
+  });
+
+  test(
     'unknown write outcome hides the old committed alias until reread',
     () async {
       await app.refreshInventory();

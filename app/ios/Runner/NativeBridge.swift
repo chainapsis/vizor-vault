@@ -947,9 +947,8 @@ final class NativeBridge {
     phrasePresenter?.willResignActive(protectedReadHandoff: handoff)
     passphrasePresenter?.willResignActive(protectedReadHandoff: handoff)
     reviewScans.interrupt(protectedReadHandoff: handoff)
-    // Only the expected protected-read handoff preserves shared-spend ownership.
-    // SceneDelegate covers inactivity; background always retires the owner.
-    if !handoff && !preferenceHandoff { sharedSpends.interrupt(); signingRounds.interrupt() }
+    // SceneDelegate's opaque cover conceals a transient inactive interval.
+    // Actual background still retires these owners in didEnterBackground().
     addressScans.interrupt(protectedReadHandoff: handoff)
   }
 

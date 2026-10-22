@@ -104,7 +104,6 @@ void main() {
   for (final scenario in [
     (phase: RequestPhase.scanning, state: AppLifecycleState.hidden),
     (phase: RequestPhase.verifying, state: AppLifecycleState.hidden),
-    (phase: RequestPhase.reviewing, state: AppLifecycleState.inactive),
     (phase: RequestPhase.reviewing, state: AppLifecycleState.paused),
     (phase: RequestPhase.responded, state: AppLifecycleState.detached),
   ]) {
@@ -167,32 +166,33 @@ void main() {
     );
   }
 
-  test('inactive review cleanup rejects a late review and returns Home after drain', () async {
-    await rig.openAt(RequestPhase.verifying);
-    final id = rig.app.requests.operationId!;
-    final hiddenFrame = Completer<void>();
-    rig.onHiddenFrame = () => hiddenFrame.future;
-    rig.app.onLifecycle(AppLifecycleState.inactive);
-    await _settle();
-    expect(rig.app.stage, AppStage.requestReview);
-    expect(rig.app.requests.phase, RequestPhase.closing);
-    rig.request.emitReview(id);
-    rig.app.onLifecycle(AppLifecycleState.resumed);
-    await _settle();
-    expect(rig.app.stage, AppStage.requestReview);
-    expect(rig.app.requests.review, isNull);
-    expect(rig.app.requests.canApprove, isFalse);
-    expect(rig.request.terminated, [id]);
-    expect(rig.request.cancellations, isEmpty);
-    expect(rig.request.acknowledgements, isEmpty);
-    expect(rig.request.approvals, isEmpty);
-    hiddenFrame.complete();
-    await _settleUntil(
-      () => rig.app.stage == AppStage.shell && !rig.app.requests.hasOwner,
-    );
-    expect(rig.app.stage, AppStage.shell);
-    expect(rig.vault.inspections, 1);
-  });
+  test(
+    'inactive verifying retains the route and accepts its exact late review',
+    () async {
+      await rig.openAt(RequestPhase.verifying);
+      final id = rig.app.requests.operationId!;
+      rig.app.onLifecycle(AppLifecycleState.inactive);
+      await _settle();
+      expect(rig.app.stage, AppStage.requestReview);
+      expect(rig.app.requests.phase, RequestPhase.verifying);
+      expect(rig.app.requests.covered, isTrue);
+      rig.request.emitReview(id);
+      await _settle();
+      expect(rig.app.requests.phase, RequestPhase.verifying);
+      expect(rig.app.requests.review, isNull);
+      expect(rig.app.requests.canApprove, isFalse);
+      rig.app.onLifecycle(AppLifecycleState.resumed);
+      await _settle();
+      expect(rig.app.stage, AppStage.requestReview);
+      expect(rig.app.requests.review, isNotNull);
+      expect(rig.app.requests.canApprove, isTrue);
+      expect(rig.request.terminated, isEmpty);
+      expect(rig.request.cancellations, isEmpty);
+      expect(rig.request.acknowledgements, isEmpty);
+      expect(rig.request.approvals, isEmpty);
+      expect(rig.vault.inspections, 1);
+    },
+  );
 
   testWidgets(
     'request close stays on its route through cleanup then shows Home without inventory',
@@ -223,32 +223,35 @@ void main() {
     },
   );
 
-  test('Back terminally retires a request while camera startup is pending', () async {
-    final openingReply = Completer<SharedSpendScanSession>();
-    rig.request.onStart = (_) => openingReply.future;
-    final opening = rig.app.openRequestReview();
-    await _settle();
-    final id = rig.request.starts.single;
-    final hiddenFrame = Completer<void>();
-    rig.onHiddenFrame = () => hiddenFrame.future;
+  test(
+    'Back terminally retires a request while camera startup is pending',
+    () async {
+      final openingReply = Completer<SharedSpendScanSession>();
+      rig.request.onStart = (_) => openingReply.future;
+      final opening = rig.app.openRequestReview();
+      await _settle();
+      final id = rig.request.starts.single;
+      final hiddenFrame = Completer<void>();
+      rig.onHiddenFrame = () => hiddenFrame.future;
 
-    final closing = rig.app.closeRequestReview();
-    await _settle();
-    expect(rig.app.stage, AppStage.requestReview);
-    expect(rig.request.terminated, [id]);
-    expect(rig.request.cancellations, isEmpty);
-    expect(rig.request.acknowledgements, isEmpty);
+      final closing = rig.app.closeRequestReview();
+      await _settle();
+      expect(rig.app.stage, AppStage.requestReview);
+      expect(rig.request.terminated, [id]);
+      expect(rig.request.cancellations, isEmpty);
+      expect(rig.request.acknowledgements, isEmpty);
 
-    hiddenFrame.complete();
-    await closing;
-    expect(rig.app.stage, AppStage.shell);
-    expect(rig.app.requests.hasOwner, isFalse);
+      hiddenFrame.complete();
+      await closing;
+      expect(rig.app.stage, AppStage.shell);
+      expect(rig.app.requests.hasOwner, isFalse);
 
-    openingReply.complete(await rig.request.session(id));
-    await opening;
-    expect(rig.app.stage, AppStage.shell);
-    expect(rig.app.requests.hasOwner, isFalse);
-  });
+      openingReply.complete(await rig.request.session(id));
+      await opening;
+      expect(rig.app.stage, AppStage.shell);
+      expect(rig.app.requests.hasOwner, isFalse);
+    },
+  );
 
   test(
     'background cleanup failure blocks storage instead of returning Home',
@@ -333,46 +336,51 @@ void main() {
     );
   });
 
-  test('Done waits for exact termination and the hidden-frame barrier', () async {
-    await rig.dispose();
-    rig = _LifecycleRig(canonicalRound: true);
-    await rig.app.refreshInventory();
-    await rig.app.openRequestReview();
-    final id = rig.app.requests.operationId!;
-    rig.request.emitScanReady(id);
-    await _settleUntil(() => rig.app.requests.phase == RequestPhase.reviewing);
-    await rig.app.requests.approve();
+  test(
+    'Done waits for exact termination and the hidden-frame barrier',
+    () async {
+      await rig.dispose();
+      rig = _LifecycleRig(canonicalRound: true);
+      await rig.app.refreshInventory();
+      await rig.app.openRequestReview();
+      final id = rig.app.requests.operationId!;
+      rig.request.emitScanReady(id);
+      await _settleUntil(
+        () => rig.app.requests.phase == RequestPhase.reviewing,
+      );
+      await rig.app.requests.approve();
 
-    final terminateBarrier = Completer<void>();
-    final hiddenEntered = Completer<void>();
-    final hiddenBarrier = Completer<void>();
-    rig.request.onTerminate = (_) => terminateBarrier.future;
-    rig.onHiddenFrame = () async {
-      hiddenEntered.complete();
-      await hiddenBarrier.future;
-    };
+      final terminateBarrier = Completer<void>();
+      final hiddenEntered = Completer<void>();
+      final hiddenBarrier = Completer<void>();
+      rig.request.onTerminate = (_) => terminateBarrier.future;
+      rig.onHiddenFrame = () async {
+        hiddenEntered.complete();
+        await hiddenBarrier.future;
+      };
 
-    final exiting = rig.app.hideRequestResponse();
-    await _settle();
-    expect(rig.app.stage, AppStage.requestReview);
-    expect(rig.request.terminated, [id]);
-    expect(rig.request.concealedResponses, [
-      (id: id, displayId: sharedSpendFixtureDisplayId),
-    ]);
+      final exiting = rig.app.hideRequestResponse();
+      await _settle();
+      expect(rig.app.stage, AppStage.requestReview);
+      expect(rig.request.terminated, [id]);
+      expect(rig.request.concealedResponses, [
+        (id: id, displayId: sharedSpendFixtureDisplayId),
+      ]);
 
-    terminateBarrier.complete();
-    await hiddenEntered.future;
-    expect(rig.app.stage, AppStage.requestReview);
-    expect(rig.app.requests.hasOwner, isTrue);
+      terminateBarrier.complete();
+      await hiddenEntered.future;
+      expect(rig.app.stage, AppStage.requestReview);
+      expect(rig.app.requests.hasOwner, isTrue);
 
-    hiddenBarrier.complete();
-    await exiting;
-    expect(rig.app.stage, AppStage.shell);
-    expect(rig.app.requests.hasOwner, isFalse);
-    expect(rig.app.hasLockedVault, isTrue);
-    expect(rig.app.hasViewingContext, isTrue);
-    expect(rig.app.canSwitchNetwork, isTrue);
-  });
+      hiddenBarrier.complete();
+      await exiting;
+      expect(rig.app.stage, AppStage.shell);
+      expect(rig.app.requests.hasOwner, isFalse);
+      expect(rig.app.hasLockedVault, isTrue);
+      expect(rig.app.hasViewingContext, isTrue);
+      expect(rig.app.canSwitchNetwork, isTrue);
+    },
+  );
 
   test('Back terminally retires a canonical response before Home', () async {
     await rig.dispose();

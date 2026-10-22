@@ -1244,50 +1244,37 @@ void main() {
     RequestPhase.reviewing,
     RequestPhase.responded,
   ]) {
-    test(
-      'inactive ${phase.name} still drains its exact private owner',
-      () async {
-        Completer<void>? hiddenFrame;
-        final (service, controller) = fixtureController(
-          waitForHiddenFrame: () =>
-              hiddenFrame?.future ?? Future<void>.value(),
-        );
-        await controller.start();
-        final id = controller.operationId!;
-        if (phase != RequestPhase.scanning) {
-          service.emitScanReady(id);
-          await flush();
-          service.emitReview(id);
-          if (phase == RequestPhase.responded) await controller.approve();
-        }
-        expect(controller.phase, phase);
-        hiddenFrame = Completer<void>();
-        controller.onLifecycle(AppLifecycleState.inactive);
+    test('inactive ${phase.name} retains its exact private owner', () async {
+      final (service, controller) = fixtureController();
+      await controller.start();
+      final id = controller.operationId!;
+      if (phase != RequestPhase.scanning) {
+        service.emitScanReady(id);
         await flush();
-        expect(controller.phase, RequestPhase.closing);
-        expect(controller.hasOwner, isTrue);
-        expect(controller.review, isNull);
-        expect(controller.response, isNull);
-        expect(service.terminated, [id]);
-        expect(service.cancellations, isEmpty);
-        expect(service.acknowledgements, isEmpty);
+        service.emitReview(id);
+        if (phase == RequestPhase.responded) await controller.approve();
+      }
+      expect(controller.phase, phase);
+      final review = controller.review;
+      final response = controller.response;
+      controller.onLifecycle(AppLifecycleState.inactive);
+      await flush();
+      expect(controller.phase, phase);
+      expect(controller.hasOwner, isTrue);
+      expect(controller.covered, isTrue);
+      expect(controller.review, same(review));
+      expect(controller.response, same(response));
+      expect(service.terminated, isEmpty);
+      expect(service.cancellations, isEmpty);
+      expect(service.acknowledgements, isEmpty);
 
-        controller.onLifecycle(AppLifecycleState.paused);
-        controller.onLifecycle(AppLifecycleState.resumed);
-        await flush();
-        expect(controller.hasOwner, isTrue);
-        expect(controller.canStart, isFalse);
-        expect(service.terminated, [id]);
-        hiddenFrame.complete();
-        await flush();
-        expect(controller.hasOwner, isFalse);
-        expect(controller.phase, RequestPhase.idle);
-        expect(controller.canStart, isTrue);
-        expect(
-          controller.hasUnconfirmedResponse,
-          phase == RequestPhase.responded,
-        );
-      },
-    );
+      controller.onLifecycle(AppLifecycleState.resumed);
+      await flush();
+      expect(controller.hasOwner, isTrue);
+      expect(controller.covered, isFalse);
+      expect(controller.phase, phase);
+      expect(controller.operationId, id);
+      expect(service.terminated, isEmpty);
+    });
   }
 }

@@ -232,6 +232,10 @@ class AppController extends ChangeNotifier {
   final PhraseService _phrase;
   final PassphraseService _passphrase;
   WalletContextKind _walletContext = WalletContextKind.unavailable;
+  WalletContextKind? _homePresentationContext;
+  AccountDisplayName? _homePresentationName;
+  bool _foregroundPresentationRefresh = false;
+  bool _homePresentationRefreshFailed = false;
   bool get passphraseBusy =>
       _privateOwner.isKind(PrivateOperationKind.passphrase);
   String? passphraseMessage;
@@ -641,8 +645,23 @@ class AppController extends ChangeNotifier {
       : _accountNameAvailable
       ? accountNames.value
       : AccountDisplayName.defaultAccount0;
-  String get homeAccountLabel =>
-      hasViewingContext ? accountDisplayName.homeLabel : 'Wallet unavailable';
+  bool get _hasRetainedHomePresentation =>
+      _foregroundPresentationRefresh &&
+      _homePresentationContext != null &&
+      _homePresentationName != null &&
+      hasLockedVault &&
+      stage == AppStage.shell;
+  bool get hasHomePresentation =>
+      hasViewingContext || _hasRetainedHomePresentation;
+  bool get homeAccessUnavailable =>
+      hasLockedVault &&
+      (_homePresentationRefreshFailed ||
+          (!hasViewingContext && !_hasRetainedHomePresentation));
+  String get homeAccountLabel => _hasRetainedHomePresentation
+      ? _homePresentationName!.homeLabel
+      : hasViewingContext
+      ? accountDisplayName.homeLabel
+      : 'Wallet unavailable';
   String get signingAccountLabel => hasViewingContext
       ? accountDisplayName.signingLabel
       : 'Wallet unavailable';
@@ -1223,14 +1242,25 @@ class AppController extends ChangeNotifier {
       ++_walletContextEpoch;
       _walletContext = WalletContextKind.unavailable;
     }
+    var presentationLoaded = true;
     if (hasLockedVault && stage == AppStage.shell) {
-      await _loadPresentationForVerifiedVault();
+      presentationLoaded = await _loadPresentationForVerifiedVault();
+    }
+    if (_foregroundPresentationRefresh) {
+      if (caughtFailure == null &&
+          observed?.state == VaultState.locked &&
+          hasViewingContext &&
+          presentationLoaded) {
+        _completeHomePresentationRefresh();
+      } else {
+        _failHomePresentationRefresh();
+      }
     }
     notifyListeners();
     return _InventoryReadOutcome.completed;
   }
 
-  Future<void> _loadPresentationForVerifiedVault() async {
+  Future<bool> _loadPresentationForVerifiedVault() async {
     final epoch = ++_accountNameEpoch;
     _accountNameAvailable = false;
     setupMetadataKnown = false;
@@ -1256,15 +1286,20 @@ class AppController extends ChangeNotifier {
         epoch != _accountNameEpoch ||
         stage != AppStage.shell ||
         !hasLockedVault) {
-      return;
+      return false;
     }
     _accountNameAvailable = loaded && !accountNames.busy;
     setupMetadata = metadata;
     setupMetadataKnown = metadataRead;
     notifyListeners();
+    return loaded && !accountNames.busy;
   }
 
-  void _invalidateAccountName({bool notify = false}) {
+  void _invalidateAccountName({
+    bool notify = false,
+    bool preserveHomePresentation = false,
+  }) {
+    if (!preserveHomePresentation) _clearHomePresentation();
     ++_accountNameEpoch;
     _accountNameAvailable = false;
     setupMetadata = null;
@@ -1272,7 +1307,48 @@ class AppController extends ChangeNotifier {
     if (notify && !_disposed) notifyListeners();
   }
 
+  void _retainHomePresentationForForegroundRefresh() {
+    if (stage != AppStage.shell || !hasLockedVault || !hasViewingContext) {
+      return;
+    }
+    _homePresentationContext = _walletContext;
+    _homePresentationName = accountDisplayName;
+    _foregroundPresentationRefresh = true;
+    _homePresentationRefreshFailed = false;
+  }
+
+  void _completeHomePresentationRefresh() {
+    if (!hasViewingContext || stage != AppStage.shell || !hasLockedVault) {
+      _clearHomePresentation();
+      return;
+    }
+    final sameContext = _homePresentationContext == _walletContext;
+    if (hasPassphraseWallet || _accountNameAvailable) {
+      _homePresentationName = accountDisplayName;
+    } else if (!sameContext) {
+      _homePresentationName = AccountDisplayName.defaultAccount0;
+    }
+    _homePresentationContext = _walletContext;
+    _foregroundPresentationRefresh = false;
+    _homePresentationRefreshFailed = false;
+  }
+
+  void _failHomePresentationRefresh() {
+    _homePresentationContext = null;
+    _homePresentationName = null;
+    _foregroundPresentationRefresh = false;
+    _homePresentationRefreshFailed = true;
+  }
+
+  void _clearHomePresentation() {
+    _homePresentationContext = null;
+    _homePresentationName = null;
+    _foregroundPresentationRefresh = false;
+    _homePresentationRefreshFailed = false;
+  }
+
   void _accountNameMutationFailed() {
+    _clearHomePresentation();
     _invalidateAccountName(notify: true);
   }
 
@@ -1465,7 +1541,8 @@ class AppController extends ChangeNotifier {
       if (failure.code == 'vault_storage') _setupCleanupFault = true;
       if (!_disposed) {
         recoveryMessage = switch (failure.code) {
-          'vault_expired' => 'Setup expired. Start again in a private space.',
+          'vault_expired' =>
+            'Setup time ran out. Start again in a private space.',
           'vault_denied' =>
             'Device authentication was denied. Your vault was not confirmed.',
           'vault_storage' => 'Storage cleanup could not be confirmed. Close and reopen the app before another setup attempt.',
@@ -1715,16 +1792,12 @@ class AppController extends ChangeNotifier {
     qrAutoClose.onLifecycle(state);
     requests.onLifecycle(state);
     addresses.onLifecycle(state);
-    final requestClosedWhileInactive =
-        state == AppLifecycleState.inactive &&
-        stage == AppStage.requestReview &&
-        requests.phase == RequestPhase.closing &&
-        !requests.hasCredentialHandoff;
     if (const {
       AppLifecycleState.hidden,
       AppLifecycleState.paused,
       AppLifecycleState.detached,
     }.contains(state)) {
+      _retainHomePresentationForForegroundRefresh();
       final credentialPause =
           _ownsEntryCredentialHandoff ||
           (networkBusy && _networkCredentialToken != null) ||
@@ -1735,7 +1808,7 @@ class AppController extends ChangeNotifier {
           passphraseBusy ||
           recoveryBusy;
       _backgrounded |= state == AppLifecycleState.detached || !credentialPause;
-      _invalidateAccountName();
+      _invalidateAccountName(preserveHomePresentation: true);
       if (!networkBusy &&
           !qrAutoClose.hasCredentialHandoff &&
           !_inventoryAuthenticating &&
@@ -1762,11 +1835,10 @@ class AppController extends ChangeNotifier {
     }
     setActive(state == AppLifecycleState.resumed);
     if ((const {
-              AppLifecycleState.hidden,
-              AppLifecycleState.paused,
-              AppLifecycleState.detached,
-            }.contains(state) ||
-            requestClosedWhileInactive) &&
+          AppLifecycleState.hidden,
+          AppLifecycleState.paused,
+          AppLifecycleState.detached,
+        }.contains(state)) &&
         stage == AppStage.requestReview &&
         !requests.hasCredentialHandoff) {
       unawaited(closeRequestReview());

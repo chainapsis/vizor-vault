@@ -141,6 +141,7 @@ final class SharedRequestController extends ChangeNotifier {
   QrLifetime? _retainedResponseLifetime;
   Timer? _retainedResponseTimer;
   CustodyFault? _custodyFault;
+  SharedSpendEvent? _inactiveEvent;
 
   RequestPhase phase = RequestPhase.idle;
   String? message;
@@ -221,7 +222,10 @@ final class SharedRequestController extends ChangeNotifier {
     }
     final visible = _review;
     if (visible is SharedRoundReviewReady &&
-        const {RequestPhase.reviewing, RequestPhase.responded}.contains(phase) &&
+        const {
+          RequestPhase.reviewing,
+          RequestPhase.responded,
+        }.contains(phase) &&
         visible.review.roundCount > 1) {
       return visible.review.roundIndex;
     }
@@ -445,9 +449,20 @@ final class SharedRequestController extends ChangeNotifier {
     }
 
     if (!_active) {
-      // Reviewing uses the process viewing context and has no OS prompt.
-      // An inactive host must not publish a late review result.
-      unawaited(close());
+      // Native camera ownership is retained while the privacy cover is up.
+      // Coalesce scan progress, and retain the first state-transition event
+      // for publication after resume. A later transition supersedes progress.
+      if (event is SharedSpendScanProgress) {
+        if (_inactiveEvent == null ||
+            _inactiveEvent is SharedSpendScanProgress) {
+          _inactiveEvent = event;
+        }
+      } else if (_inactiveEvent == null ||
+          _inactiveEvent is SharedSpendScanProgress) {
+        _inactiveEvent = event;
+      } else {
+        unawaited(_rejectCurrentEvent());
+      }
       return;
     }
 
@@ -862,6 +877,7 @@ final class SharedRequestController extends ChangeNotifier {
     }
     if (current != null || phase == RequestPhase.permission) ++_generation;
     _wake();
+    _inactiveEvent = null;
     _clearBudget();
     _review = null;
     _response = null;
@@ -1199,14 +1215,19 @@ final class SharedRequestController extends ChangeNotifier {
         unawaited(close(message: expiredMessage));
         return;
       }
+      final deferred = _inactiveEvent;
+      _inactiveEvent = null;
+      if (deferred != null) {
+        scheduleMicrotask(() => _acceptEvent(deferred));
+      }
+      _notify();
+    } else if (state == AppLifecycleState.inactive) {
+      // A transient system interruption keeps the exact native owner and its
+      // original lifetime. The app-level privacy cover hides its contents;
+      // resume wakes pending admission and rechecks the monotonic deadline.
       _notify();
     } else if (!hasOwner &&
         (phase == RequestPhase.idle || phase == RequestPhase.blocked)) {
-      _notify();
-    } else if (state == AppLifecycleState.inactive &&
-        (phase == RequestPhase.permission ||
-            phase == RequestPhase.authenticating ||
-            phase == RequestPhase.authorizing)) {
       _notify();
     } else if (hasCredentialHandoff &&
         const {

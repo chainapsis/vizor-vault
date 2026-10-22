@@ -602,14 +602,13 @@ class HomeScreen extends StatelessWidget {
             : 'No wallet',
         kSignerNetworkLabel,
         if (controller.hasLockedVault)
-          controller.hasViewingContext
-              ? 'Viewing access'
-              : 'Access unavailable',
+          controller.homeAccessUnavailable
+              ? 'Access unavailable'
+              : 'Viewing access',
       ],
       cautionLabels: {
         if (kSignerNetwork == 'testnet') kSignerNetworkLabel,
-        if (controller.hasLockedVault && !controller.hasViewingContext)
-          'Access unavailable',
+        if (controller.homeAccessUnavailable) 'Access unavailable',
       },
     ),
     const SizedBox(height: 16),
@@ -625,7 +624,7 @@ class HomeScreen extends StatelessWidget {
       const SizedBox(height: 16),
     ],
     if (controller.hasLockedVault) ...[
-      if (!controller.hasViewingContext) ...[
+      if (controller.homeAccessUnavailable) ...[
         const HazeStatusBlock(
           icon: Icons.lock_outline,
           title: 'Check this wallet',
