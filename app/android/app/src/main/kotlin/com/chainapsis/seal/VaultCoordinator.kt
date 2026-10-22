@@ -240,6 +240,23 @@ internal fun consumeNativeDisplayPacket(packet: ByteArray): ByteArray {
     } finally { packet.fill(0) }
 }
 
+/** Pairing renderer metadata is unbound; the export owner retains its captured lifetime. */
+internal fun consumeNativePairingDisplayPacket(packet: ByteArray): ByteArray {
+    try {
+        if (packet.size !in 12..(12 + 96 * 1024)) throw VaultFailure(VaultFailureCode.NATIVE)
+        val fields = ByteBuffer.wrap(packet)
+        val status = fields.int
+        val kind = fields.int
+        val remainingMs = fields.int
+        if (kind != 0 || remainingMs != 0) throw VaultFailure(VaultFailureCode.NATIVE)
+        if (status != 0) {
+            if (packet.size != 12) throw VaultFailure(VaultFailureCode.NATIVE)
+            throw VaultFailure(if (status == 5) VaultFailureCode.EXPIRED else VaultFailureCode.NATIVE)
+        }
+        return AccountReveal.validateOwnedDisplay(packet.copyOfRange(12, packet.size))
+    } finally { packet.fill(0) }
+}
+
 internal enum class AndroidAccountExportKind(val nativeValue: Int) {
     ACCOUNT(1),
     TEX_EXTENSION(6),
@@ -1131,9 +1148,7 @@ internal class AndroidVaultCoordinator(
                         lifetime.requireActive(current.ticket)
                         val intent = current.intent as Intent.AccountExport
                         if (!admission.isCurrent(intent.admissionTicket)) throw VaultFailure(VaultFailureCode.CANCELLED)
-                        AccountReveal.validateDisplay(
-                            consumeNativeDisplayPacket(sessions.renderPairingContext(raw)),
-                        )
+                        consumeNativePairingDisplayPacket(sessions.renderPairingContext(raw))
                     }
                 } finally { raw.fill(0) }
                 scheduler.main {

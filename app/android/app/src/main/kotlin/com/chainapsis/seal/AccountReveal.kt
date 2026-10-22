@@ -31,6 +31,13 @@ internal object AccountReveal {
         } finally { input.fill(0); if (!transferred) output?.fill(0) }
     }
 
+    fun validateOwnedDisplay(display: ByteArray): ByteArray = try {
+        validateDisplay(display)
+    } catch (failure: Throwable) {
+        display.fill(0)
+        throw failure
+    }
+
     fun validateDisplay(display: ByteArray): ByteArray {
         // Rust serializes AccountDisplay deterministically with these first two
         // fields. Keeping this check byte-exact avoids reparsing a native-owned

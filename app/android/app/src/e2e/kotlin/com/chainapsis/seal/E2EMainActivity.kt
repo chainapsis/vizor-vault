@@ -407,8 +407,7 @@ internal class E2EPairingBoundaryDiagnostic {
         }
         var display: ByteArray? = null
         try {
-            display = packet.copyOfRange(4, packet.size)
-            AccountReveal.validateDisplay(display)
+            display = consumeNativePairingDisplayPacket(packet.copyOf())
             displayDtoValid = true
         } catch (error: Throwable) {
             displayDtoValid = false
