@@ -136,6 +136,8 @@ final class _ScreenRig {
   _ScreenRig({
     this.finishReply,
     this.hiddenFrameGate,
+    this.cancelFirstAuthentication = false,
+    this.failResponseFrame = false,
     this.linkedTex = false,
     this.transparentPresentation,
     this.accountName = AccountDisplayName.defaultAccount0,
@@ -156,6 +158,8 @@ final class _ScreenRig {
 
   final Completer<Map<String, dynamic>>? finishReply;
   final Completer<void>? hiddenFrameGate;
+  final bool cancelFirstAuthentication;
+  final bool failResponseFrame;
   final bool linkedTex;
   final String? transparentPresentation;
   final AccountDisplayName accountName;
@@ -174,6 +178,30 @@ final class _ScreenRig {
   List<Map<String, dynamic>>? captureFrames;
   int? responseLifetimeMs;
   int reviewLifetimeMs = 300000;
+  int finishCalls = 0;
+
+  Future<Map<String, dynamic>> _finish(String operationId) async {
+    finishCalls++;
+    if (cancelFirstAuthentication && finishCalls == 1) {
+      throw PlatformException(code: 'vault_authentication_cancelled');
+    }
+    return finishReply?.future ??
+        {
+          'version': 1,
+          'id': operationId,
+          'phase': 'response',
+          'displayId': _display,
+          'frameCount': captureFrames?.length ?? 1,
+          'lifetime': {
+            'kind': 'timed',
+            'remainingMs':
+                responseLifetimeMs ??
+                (linkedTex || transparentPresentation != null
+                    ? 120000
+                    : 300000),
+          },
+        };
+  }
 
   Future<Object?> _handleCall(MethodCall call) async {
     calls.add(call);
@@ -191,23 +219,9 @@ final class _ScreenRig {
       },
       'acknowledgeSigningScanHidden' =>
         Completer<Map<String, dynamic>>().future,
-      'finishSharedSpend' =>
-        finishReply?.future ??
-            {
-              'version': 1,
-              'id': operationId,
-              'phase': 'response',
-              'displayId': _display,
-              'frameCount': captureFrames?.length ?? 1,
-              'lifetime': {
-                'kind': 'timed',
-                'remainingMs':
-                    responseLifetimeMs ??
-                    (linkedTex || transparentPresentation != null
-                        ? 120000
-                        : 300000),
-              },
-            },
+      'finishSharedSpend' => _finish(operationId),
+      'sharedSpendResponseFrame' when failResponseFrame =>
+        throw PlatformException(code: 'response_frame_unavailable'),
       'sharedSpendResponseFrame' => {
         'version': 1,
         'id': operationId,
@@ -341,6 +355,25 @@ Future<void> _reachReview(WidgetTester tester, _ScreenRig rig) async {
   await _pumpFrames(tester);
 }
 
+Future<void> _completeApprovalSlide(
+  WidgetTester tester, {
+  required int pointer,
+}) async {
+  final knob = find.byKey(const ValueKey('slide-to-approve-knob'));
+  final control = find.byKey(const ValueKey('slide-to-approve-control'));
+  final track = tester.getRect(control);
+  final knobRect = tester.getRect(knob);
+  final gesture = await tester.startGesture(
+    tester.getCenter(knob),
+    pointer: pointer,
+  );
+  await gesture.moveTo(
+    Offset(track.right - knobRect.width / 2 - 4, track.center.dy),
+  );
+  await gesture.up();
+  await _pumpFrames(tester, count: 6);
+}
+
 Future<void> _dragReviewGutterUntilVisible(
   WidgetTester tester, {
   required Finder target,
@@ -458,6 +491,8 @@ void main() {
   _ScreenRig rig({
     Completer<Map<String, dynamic>>? finishReply,
     Completer<void>? hiddenFrameGate,
+    bool cancelFirstAuthentication = false,
+    bool failResponseFrame = false,
     bool linkedTex = false,
     String? transparentPresentation,
     AccountDisplayName accountName = AccountDisplayName.defaultAccount0,
@@ -467,6 +502,8 @@ void main() {
     final value = _ScreenRig(
       finishReply: finishReply,
       hiddenFrameGate: hiddenFrameGate,
+      cancelFirstAuthentication: cancelFirstAuthentication,
+      failResponseFrame: failResponseFrame,
       linkedTex: linkedTex,
       transparentPresentation: transparentPresentation,
       accountName: accountName,
@@ -733,6 +770,60 @@ void main() {
       );
     },
   );
+
+  testWidgets(
+    'authentication cancellation restores the same review for a fresh slide',
+    (tester) async {
+      final value = rig(cancelFirstAuthentication: true);
+      await _reachReview(tester, value);
+      final review = value.controller.review;
+
+      await _completeApprovalSlide(tester, pointer: 41);
+
+      expect(value.controller.phase, RequestPhase.reviewing);
+      expect(value.controller.review, same(review));
+      expect(value.controller.canApprove, isTrue);
+      expect(value.finishCalls, 1);
+      expect(find.byType(SlideToApprove).hitTestable(), findsOneWidget);
+
+      await _completeApprovalSlide(tester, pointer: 42);
+
+      expect(value.finishCalls, 2);
+      expect(value.controller.phase, RequestPhase.responded);
+      expect(value.controller.response, isNotNull);
+      final closing = value.controller.close(terminal: true);
+      await _pumpFrames(tester);
+      await closing;
+    },
+  );
+
+  testWidgets('only timed signed-response expiry sets the expiry disposition', (
+    tester,
+  ) async {
+    var now = Duration.zero;
+    final expired = rig(now: () => now)..responseLifetimeMs = 1000;
+    await _reachReview(tester, expired);
+    await expired.controller.approve();
+    await _pumpFrames(tester);
+
+    now = const Duration(seconds: 1);
+    await tester.pump(const Duration(seconds: 1));
+    await _pumpFrames(tester, count: 8);
+
+    expect(expired.controller.phase, RequestPhase.idle);
+    expect(expired.controller.signedResponseExpired, isTrue);
+    await expired.controller.start();
+    expect(expired.controller.signedResponseExpired, isFalse);
+    await expired.controller.close(terminal: true);
+
+    final unavailable = rig(failResponseFrame: true);
+    await _reachReview(tester, unavailable);
+    await unavailable.controller.approve();
+    await _pumpFrames(tester, count: 12);
+
+    expect(unavailable.controller.phase, RequestPhase.idle);
+    expect(unavailable.controller.signedResponseExpired, isFalse);
+  });
 
   testWidgets('verified move stays exact across review, signing and response', (
     tester,

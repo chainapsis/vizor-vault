@@ -337,9 +337,31 @@ class VaultCoordinatorTest {
         val admission = AndroidRustAdmission()
         val cameras = CameraAdmissionRegistry()
         val handoff = RecordingCredentialHandoff()
+        val sharedSpendAborts = mutableListOf<ByteArray>()
+        val sharedSpendRollbacks = mutableListOf<ByteArray>()
         val coordinator = AndroidVaultCoordinator(
-            { exact -> check(exact === owner); store }, admission, auth, scheduler, sessions, { owner },
-            { cameras.invalidate()?.invoke() }, { _, _ -> 0 }, { _, _ -> 0 }, native, handoff,
+            store = { exact -> check(exact === owner); store },
+            admission = admission,
+            authenticator = auth,
+            scheduler = scheduler,
+            sessions = sessions,
+            owner = { owner },
+            onCustodyAdmission = { cameras.invalidate()?.invoke() },
+            sharedSpendLeaseStatus = { _, _ -> 0 },
+            sharedSpendLeaseAbort = { _, lease ->
+                sharedSpendAborts.add(lease.copyOf())
+                0
+            },
+            sharedSpendLeaseRollback = { _, lease ->
+                sharedSpendRollbacks.add(lease.copyOf())
+                ByteBuffer.allocate(12)
+                    .putInt(0)
+                    .putInt(AndroidQrLifetime.TIMED_TAG)
+                    .putInt(120_000)
+                    .array()
+            },
+            nativeAccess = native,
+            credentialHandoff = handoff,
         )
         var foreground = true
         var registerSucceeds = true
@@ -965,7 +987,7 @@ class VaultCoordinatorTest {
         assertTrue(f.native.roundPackets.all { packet -> packet.all { it == 0.toByte() } })
     }
 
-    @Test fun deniedRoundSigningRetiresOnlyTheRequestBeforeNativeFinish() {
+    @Test fun deniedRoundSigningRollsBackTheRequestBeforeNativeFinish() {
         val f = fixture()
         f.existingVault()
         val results = mutableListOf<Result<ByteArray>>()
@@ -974,9 +996,13 @@ class VaultCoordinatorTest {
         f.scheduler.drain()
         f.auth.prompts.single().failure(VaultFailureCode.DENIED)
         f.scheduler.drain()
-        assertEquals(VaultFailureCode.DENIED, (results.single().exceptionOrNull() as VaultFailure).code)
+        assertEquals(
+            VaultFailureCode.AUTHENTICATION_CANCELLED,
+            (results.single().exceptionOrNull() as VaultFailure).code,
+        )
         assertEquals(0, f.native.roundFinishes)
-        assertArrayEquals(ByteArray(32) { 8 }, f.native.roundConceals.single())
+        assertArrayEquals(ByteArray(32) { 7 }, f.native.roundRollbacks.single())
+        assertTrue(f.native.roundConceals.isEmpty())
         assertTrue(f.native.roundTerminations.isEmpty())
         assertFalse(f.coordinator.isBusy)
     }
@@ -1049,6 +1075,74 @@ class VaultCoordinatorTest {
         f.coordinator.discardResponse { discarded = it }
         f.scheduler.drain()
         assertTrue(discarded!!.isSuccess)
+        assertFalse(f.coordinator.isBusy)
+    }
+
+    @Test fun explicitSigningAuthenticationCancellationRollsBackForRetry() {
+        val f = fixture()
+        f.existingVault()
+        val lease = ByteArray(32) { 8 }
+        val first = mutableListOf<Result<ByteArray>>()
+        f.coordinator.finish(
+            "ab".repeat(32),
+            SharedSpendProfile.SHARED_SPEND,
+            lease.copyOf(),
+            f.scheduler.now() + 120_000,
+            first::add,
+        )
+        f.scheduler.drain()
+
+        f.auth.prompts.single().failure(VaultFailureCode.CANCELLED)
+        f.scheduler.drain()
+
+        assertEquals(
+            VaultFailureCode.AUTHENTICATION_CANCELLED,
+            (first.single().exceptionOrNull() as VaultFailure).code,
+        )
+        assertArrayEquals(lease, f.sharedSpendRollbacks.single())
+        assertTrue(f.sharedSpendAborts.isEmpty())
+        assertEquals(0, f.native.spendSignatures)
+        assertFalse(f.coordinator.isBusy)
+
+        val retried = mutableListOf<Result<ByteArray>>()
+        f.coordinator.finish(
+            "ab".repeat(32),
+            SharedSpendProfile.SHARED_SPEND,
+            lease.copyOf(),
+            f.scheduler.now() + 120_000,
+            retried::add,
+        )
+        f.scheduler.drain()
+        f.auth.prompts.last().let { it.success(it.cipher) }
+        f.scheduler.drain()
+
+        assertTrue(retried.single().isSuccess)
+        assertEquals(1, f.native.spendSignatures)
+    }
+
+    @Test fun lifecycleCancellationRemainsTerminalDuringSigningAuthentication() {
+        val f = fixture()
+        f.existingVault()
+        val lease = ByteArray(32) { 8 }
+        val result = mutableListOf<Result<ByteArray>>()
+        f.coordinator.finish(
+            "ab".repeat(32),
+            SharedSpendProfile.SHARED_SPEND,
+            lease.copyOf(),
+            f.scheduler.now() + 120_000,
+            result::add,
+        )
+        f.scheduler.drain()
+
+        f.coordinator.stop()
+        f.scheduler.drain()
+
+        assertEquals(
+            VaultFailureCode.CANCELLED,
+            (result.single().exceptionOrNull() as VaultFailure).code,
+        )
+        assertTrue(f.sharedSpendRollbacks.isEmpty())
+        assertArrayEquals(lease, f.sharedSpendAborts.single())
         assertFalse(f.coordinator.isBusy)
     }
 

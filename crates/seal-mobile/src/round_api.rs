@@ -963,6 +963,7 @@ struct RoundAuthorizing {
     generation: u64,
     binding: RoundOwnerBinding,
     operation: NativeSigningRoundOperation,
+    review: Arc<RoundReviewData>,
     lease: Zeroizing<[u8; HANDLE_BYTES]>,
     expected_geometry: RoundResponseGeometry,
 }
@@ -4190,7 +4191,7 @@ pub fn approve(
         return Err(SealNativeStatus::Expired);
     }
     let reservation = random_handle().map_err(|_| SealNativeStatus::Unavailable)?;
-    let (prepared, marker, geometry, claim) = {
+    let (prepared, marker, review, claim) = {
         let mut viewing = viewing_api::owner()
             .lock()
             .map_err(|_| SealNativeStatus::Internal)?;
@@ -4253,7 +4254,7 @@ pub fn approve(
                 value.binding,
                 value.lifetime,
             ),
-            value.review.geometry,
+            value.review,
             claim,
         )
     };
@@ -4304,6 +4305,7 @@ pub fn approve(
             return Err(SealNativeStatus::ViewingStale);
         }
         let remaining_ms = positive_remaining_ms(marker.4)?;
+        let expected_geometry = review.geometry;
         round.phase = ActiveRoundPhase::Authorizing(Box::new(RoundAuthorizing {
             handle: marker.0,
             request_retire: marker.1,
@@ -4314,8 +4316,9 @@ pub fn approve(
             generation: marker.5,
             binding: marker.6,
             operation,
+            review,
             lease: Zeroizing::new(lease),
-            expected_geometry: geometry,
+            expected_geometry,
         }));
         remaining_ms
     };
@@ -4326,6 +4329,68 @@ pub fn approve(
         lifetime_kind: qr_lifetime::QR_LIFETIME_TIMED,
         remaining_ms,
     })
+}
+
+pub fn rollback_authorization(lease: RoundLease) -> Result<(u32, u32), SealNativeStatus> {
+    if expire_round_if_needed()? {
+        return Err(SealNativeStatus::Expired);
+    }
+    let viewing = viewing_api::owner()
+        .lock()
+        .map_err(|_| SealNativeStatus::Internal)?;
+    let mut session = OWNER
+        .get_or_init(|| Mutex::new(SessionOwner::default()))
+        .lock()
+        .map_err(|_| SealNativeStatus::Internal)?;
+    let SessionState::Round(round) = &mut session.state else {
+        return Err(SealNativeStatus::InvalidLease);
+    };
+    let RoundSession::Active(round) = round.as_mut() else {
+        return Err(SealNativeStatus::InvalidLease);
+    };
+    if !round.is_current(&viewing) {
+        return Err(SealNativeStatus::ViewingStale);
+    }
+    let ActiveRoundPhase::Authorizing(value) = &round.phase else {
+        return Err(SealNativeStatus::InvalidLease);
+    };
+    if *value.lease != *lease.0 {
+        return Err(SealNativeStatus::InvalidLease);
+    }
+    not_expired_lifetime(value.lifetime)?;
+    if value.generation != viewing.generation {
+        return Err(SealNativeStatus::ViewingStale);
+    }
+    let placeholder = RoundApproving {
+        reservation: [0; HANDLE_BYTES],
+        handle: value.handle,
+        request_retire: value.request_retire,
+        terminal_cancel: value.terminal_cancel,
+        opened_at: value.opened_at,
+        deadline: value.deadline,
+        lifetime: value.lifetime,
+        generation: value.generation,
+        binding: value.binding,
+    };
+    let ActiveRoundPhase::Authorizing(value) =
+        std::mem::replace(&mut round.phase, ActiveRoundPhase::Approving(placeholder))
+    else {
+        unreachable!()
+    };
+    let value = *value;
+    let lifetime = value.lifetime;
+    round.phase = ActiveRoundPhase::Reviewing(Box::new(RoundReviewing {
+        handle: value.handle,
+        request_retire: value.request_retire,
+        terminal_cancel: value.terminal_cancel,
+        opened_at: value.opened_at,
+        lifetime,
+        generation: value.generation,
+        binding: value.binding,
+        prepared: value.operation.into_prepared(),
+        review: value.review,
+    }));
+    Ok((lifetime.kind(), lifetime.remaining_ms()))
 }
 
 pub(crate) fn approve_observed(
@@ -6302,6 +6367,36 @@ mod tests {
             crate::OWNER.get().unwrap().lock().unwrap().state,
             SessionState::Idle
         ));
+    }
+
+    #[test]
+    fn authorization_rollback_restores_round_review_with_a_fresh_lease() {
+        let _guard = crate::lock_process_owner_for_test();
+        let _selection = install_base_selection();
+        let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
+        let begun = prepare_round_zero(
+            fixture.request,
+            SpendPolicyV2::provisional(crate::selected_network()),
+            limits(),
+        )
+        .unwrap();
+        let snapshot = review(begun.review()).unwrap();
+        let binding = snapshot.review_binding();
+        drop(snapshot);
+        let first = approve(begun.review(), binding).unwrap().lease;
+        let first_bytes = *first.0;
+
+        let (kind, remaining_ms) = rollback_authorization(first).unwrap();
+        assert_eq!(kind, qr_lifetime::QR_LIFETIME_UNTIMED);
+        assert_eq!(remaining_ms, 0);
+        let second = approve(begun.review(), binding).unwrap().lease;
+        assert_ne!(*second.0, first_bytes);
+        assert_eq!(
+            rollback_authorization(RoundLease::from_bytes(first_bytes)),
+            Err(SealNativeStatus::InvalidLease)
+        );
+        rollback_authorization(second).unwrap();
+        assert_eq!(terminal_cancel(begun.terminal_cancel()), Ok(()));
     }
 
     #[test]

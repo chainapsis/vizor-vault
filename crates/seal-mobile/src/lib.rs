@@ -25,11 +25,11 @@ pub use export_api::{seal_vault_export_begin, seal_vault_export_cancel, seal_vau
 pub use linked_tex_api::{seal_request_profile, seal_vault_linked_tex_review};
 pub use native_api::{
     SealNativeBatchBinding, SealNativeBinding, SealNativeDisplayResult, SealNativeFinishResult,
-    SealNativeLeaseResult, SealNativeLinkedTexBinding, SealNativeStatus, SealNativeToken,
-    SealNativeTransparentOperationBinding, seal_native_abort, seal_native_begin,
+    SealNativeLeaseResult, SealNativeLinkedTexBinding, SealNativeRollbackResult, SealNativeStatus,
+    SealNativeToken, SealNativeTransparentOperationBinding, seal_native_abort, seal_native_begin,
     seal_native_begin_independent_batch, seal_native_begin_linked_tex,
     seal_native_begin_transparent_operation, seal_native_cancel_handle, seal_native_finish,
-    seal_native_render_response, seal_native_status,
+    seal_native_render_response, seal_native_rollback, seal_native_status,
 };
 pub use phrase_api::{SealPhraseBeginResult, seal_phrase_reveal_begin, seal_vault_reveal_phrase};
 pub use qr_lifetime::{
@@ -42,15 +42,15 @@ pub use round_abi::{
     SealRoundReviewResult, SealRoundScanResult, SealRoundScanStatusResult,
     seal_round_acknowledge_hidden, seal_round_approve, seal_round_camera_stopped,
     seal_round_cancel_intake, seal_round_conceal_request, seal_round_mark_delivery_lost,
-    seal_round_redisplay, seal_round_scan_frame, seal_round_scan_status,
+    seal_round_redisplay, seal_round_rollback, seal_round_scan_frame, seal_round_scan_status,
     seal_round_terminal_cancel, seal_vault_round_finish, seal_vault_round_review,
     seal_vault_round_scan_begin,
 };
 pub use spend_api::{
     SealSpendBinding, SealSpendPhaseResult, SealSpendReviewResult, SealSpendScanResult,
     seal_spend_abort, seal_spend_begin, seal_spend_camera_stopped, seal_spend_phase,
-    seal_spend_render_response, seal_spend_scan_begin, seal_spend_scan_frame, seal_spend_status,
-    seal_vault_spend_finish, seal_vault_spend_review,
+    seal_spend_render_response, seal_spend_rollback, seal_spend_scan_begin, seal_spend_scan_frame,
+    seal_spend_status, seal_vault_spend_finish, seal_vault_spend_review,
 };
 pub use transparent_operation_api::seal_vault_transparent_operation_review;
 pub use vault_api::{
@@ -1368,6 +1368,24 @@ mod android {
                 .unwrap_or_else(|status| status)
         }))
         .unwrap_or(SealNativeStatus::Internal) as jint
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_rollbackNativeOperation<'local>(
+        env: JNIEnv<'local>,
+        _object: JObject<'local>,
+        lease: JByteArray<'local>,
+    ) -> jbyteArray {
+        catch_unwind(AssertUnwindSafe(|| {
+            let result = native_token(&env, &lease)
+                .map(|lease| seal_native_rollback(lease))
+                .unwrap_or_else(SealNativeRollbackResult::failure);
+            let mut payload = [0u8; 8];
+            payload[..4].copy_from_slice(&result.lifetime_kind.to_be_bytes());
+            payload[4..].copy_from_slice(&result.remaining_ms.to_be_bytes());
+            native_packet(&env, result.status, &payload).unwrap_or(ptr::null_mut())
+        }))
+        .unwrap_or(ptr::null_mut())
     }
 
     #[unsafe(no_mangle)]

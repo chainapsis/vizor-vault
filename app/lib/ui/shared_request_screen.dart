@@ -603,7 +603,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
               : showingReview && id != null
               ? ReviewApprovalDock(
                   binding:
-                      '$id:${frozen.binding.toChannelValue().values.join(':')}',
+                      '$id:${frozen.binding.toChannelValue().values.join(':')}:${controller.approvalAttempt}',
                   enabled: controller.canApprove,
                   label: votingRound != null
                       ? 'Slide to delegate'

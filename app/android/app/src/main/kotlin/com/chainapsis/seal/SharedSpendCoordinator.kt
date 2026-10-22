@@ -184,6 +184,7 @@ internal interface SharedSpendNative {
     fun begin(profile: SharedSpendProfile, binding: ByteArray): ByteArray
     fun status(profile: SharedSpendProfile, lease: ByteArray): Int
     fun abort(profile: SharedSpendProfile, lease: ByteArray): Int
+    fun rollback(profile: SharedSpendProfile, lease: ByteArray): ByteArray
     fun cancelHandle(handle: ByteArray): Int
     fun render(profile: SharedSpendProfile, lease: ByteArray, response: ByteArray): ByteArray
 }
@@ -208,6 +209,11 @@ internal object DirectSharedSpendNative : SharedSpendNative {
         SharedSpendProfile.SHARED_SPEND -> NativeBridge.spendAbort(lease)
         SharedSpendProfile.LINKED_TEX_V1,
         SharedSpendProfile.TRANSPARENT_OPERATION_V1 -> NativeBridge.abortNativeOperation(lease, 1)
+    }
+    override fun rollback(profile: SharedSpendProfile, lease: ByteArray) = when (profile) {
+        SharedSpendProfile.SHARED_SPEND -> NativeBridge.spendRollback(lease)
+        SharedSpendProfile.LINKED_TEX_V1,
+        SharedSpendProfile.TRANSPARENT_OPERATION_V1 -> NativeBridge.rollbackNativeOperation(lease)
     }
     override fun cancelHandle(handle: ByteArray) = NativeBridge.cancelNativeHandle(handle)
     override fun render(profile: SharedSpendProfile, lease: ByteArray, response: ByteArray) = when (profile) {
@@ -541,6 +547,14 @@ internal class AndroidSharedSpendCoordinator(
                 val failure = active(current) ?: result.exceptionOrNull()?.let(::failureCode)
                 if (failure != null) {
                     result.getOrNull()?.fill(0)
+                    if (failure == VaultFailureCode.AUTHENTICATION_CANCELLED) {
+                        current.lease?.fill(0)
+                        current.lease = null
+                        current.phase = Phase.REVIEW
+                        arm(current)
+                        completion(Result.failure(VaultFailure(failure)))
+                        return@synchronized
+                    }
                     retire(current, failure)
                     completion(Result.failure(VaultFailure(failure)))
                     return@synchronized

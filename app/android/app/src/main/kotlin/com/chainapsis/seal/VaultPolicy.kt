@@ -2,7 +2,7 @@ package com.chainapsis.seal
 
 internal enum class VaultFailureCode {
     INACTIVE, BUSY, CANCELLED, EXPIRED, DENIED, UNAVAILABLE,
-    AUTHENTICATION_REQUIRED,
+    AUTHENTICATION_REQUIRED, AUTHENTICATION_CANCELLED,
     ALREADY_EXISTS, MISSING, CORRUPT, CUSTODY_MISSING, CUSTODY_CORRUPT, STORAGE, NATIVE,
     RESOURCE_LIMIT, UNSUPPORTED_ADDRESS,
     // Valid custody that is unbound or bound to another network; never corrupt.

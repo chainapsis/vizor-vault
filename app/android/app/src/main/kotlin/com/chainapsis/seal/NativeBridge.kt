@@ -31,6 +31,7 @@ internal object NativeBridge {
     external fun beginLinkedTexOperation(binding: ByteArray): ByteArray
     external fun beginTransparentOperation(binding: ByteArray): ByteArray
     external fun nativeOperationStatus(lease: ByteArray): Int
+    external fun rollbackNativeOperation(lease: ByteArray): ByteArray
     external fun abortNativeOperation(lease: ByteArray, reason: Int): Int
     external fun finishNativeOperation(lease: ByteArray, authenticated: ByteArray): ByteArray
     external fun renderNativeResponse(lease: ByteArray, response: ByteArray): ByteArray
@@ -50,6 +51,7 @@ internal object NativeBridge {
     external fun vaultTransparentOperationFinish(lease: ByteArray, authenticated: ByteBuffer): ByteArray
     external fun spendRenderResponse(lease: ByteArray, response: ByteArray): ByteArray
     external fun spendStatus(lease: ByteArray): Int
+    external fun spendRollback(lease: ByteArray): ByteArray
     external fun spendAbort(lease: ByteArray): Int
     // Closed signing-round custody. All capabilities remain in Kotlin/native
     // memory and must never be serialized over a Flutter channel.
@@ -64,6 +66,7 @@ internal object NativeBridge {
         observedBinding: ByteArray,
         terminalCancel: ByteArray,
     ): ByteArray
+    external fun roundRollback(lease: ByteArray): ByteArray
     external fun vaultRoundFinish(
         lease: ByteArray,
         terminalCancel: ByteArray,

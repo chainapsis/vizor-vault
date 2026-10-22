@@ -42,6 +42,7 @@ const _stableErrorCodes = {
   'expired',
   'denied',
   'unavailable',
+  'authentication_cancelled',
   'already_exists',
   'missing',
   'corrupt',

@@ -4,7 +4,8 @@ use super::*;
 use seal_core::native_operation::{
     BeginError, IndependentBatchReviewBinding, LinkedTexReviewBinding,
     NativeIndependentBatchOperation, NativeLinkedTexOperation, NativeOperation,
-    NativeTransparentOperation, ReviewBinding, TransparentOperationReviewBinding,
+    NativeTransparentOperation, RecoveredNativeRequest, ReviewBinding,
+    TransparentOperationReviewBinding,
 };
 use sha2::{Digest, Sha256};
 
@@ -78,6 +79,44 @@ impl NativeSigningOperation {
             Self::IndependentBatch(operation) => operation.matches_lease(candidate),
             Self::LinkedTex(operation) => operation.matches_lease(candidate),
             Self::TransparentOperation(operation) => operation.matches_lease(candidate),
+        }
+    }
+
+    fn into_pending_request(self) -> PendingRequest {
+        match self {
+            Self::Ordinary(operation) => match operation.into_reviewed_request() {
+                RecoveredNativeRequest::Ordinary(request) => PendingRequest::Ordinary(request),
+                RecoveredNativeRequest::MultipleRecipient(request) => {
+                    PendingRequest::MultipleRecipient(request)
+                }
+            },
+            Self::IndependentBatch(operation) => {
+                PendingRequest::IndependentBatch(operation.into_reviewed_request())
+            }
+            Self::LinkedTex(operation) => {
+                PendingRequest::LinkedTex(Box::new(operation.into_reviewed_request()))
+            }
+            Self::TransparentOperation(operation) => {
+                PendingRequest::TransparentOperation(Box::new(operation.into_reviewed_request()))
+            }
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SealNativeRollbackResult {
+    pub status: SealNativeStatus,
+    pub lifetime_kind: u32,
+    pub remaining_ms: u32,
+}
+
+impl SealNativeRollbackResult {
+    pub(crate) const fn failure(status: SealNativeStatus) -> Self {
+        Self {
+            status,
+            lifetime_kind: 0,
+            remaining_ms: 0,
         }
     }
 }
@@ -608,6 +647,39 @@ impl SessionOwner {
             SealNativeStatus::Pending
         } else {
             SealNativeStatus::Ok
+        }
+    }
+
+    fn rollback_native(
+        &mut self,
+        lease: SealNativeToken,
+        now: Instant,
+    ) -> SealNativeRollbackResult {
+        if let Err(status) = self.native_expiry(now) {
+            return SealNativeRollbackResult::failure(status);
+        }
+        let SessionState::Authorizing(pending) = &self.state else {
+            return SealNativeRollbackResult::failure(SealNativeStatus::InvalidLease);
+        };
+        if !pending.operation.matches_lease(&lease.bytes) {
+            return SealNativeRollbackResult::failure(SealNativeStatus::InvalidLease);
+        }
+        let SessionState::Authorizing(pending) =
+            std::mem::replace(&mut self.state, SessionState::Idle)
+        else {
+            unreachable!("authorizing state checked above")
+        };
+        let lifetime = pending.lifetime;
+        self.state = SessionState::Reviewing(PendingSession {
+            handle: pending.handle,
+            lifetime,
+            viewing_generation: pending.viewing_generation,
+            request: pending.operation.into_pending_request(),
+        });
+        SealNativeRollbackResult {
+            status: SealNativeStatus::Ok,
+            lifetime_kind: lifetime.kind(),
+            remaining_ms: lifetime.remaining_ms_at(now),
         }
     }
 
@@ -1144,6 +1216,16 @@ pub extern "C" fn seal_native_status(lease: SealNativeToken) -> SealNativeStatus
             .unwrap_or(SealNativeStatus::Internal)
     }))
     .unwrap_or(SealNativeStatus::Internal)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn seal_native_rollback(lease: SealNativeToken) -> SealNativeRollbackResult {
+    let _network_entry = crate::network_api::entry();
+    catch_unwind(AssertUnwindSafe(|| {
+        with_owner(|owner| owner.rollback_native(lease, Instant::now()))
+            .unwrap_or_else(|status| SealNativeRollbackResult::failure(status))
+    }))
+    .unwrap_or_else(|_| SealNativeRollbackResult::failure(SealNativeStatus::Internal))
 }
 
 /// Reasons: 1 = user cancellation, 2 = access denied, 3 = unavailable access.
@@ -3135,6 +3217,33 @@ mod tests {
         );
         assert_eq!(
             owner.native_status(lease, now),
+            SealNativeStatus::InvalidLease
+        );
+    }
+
+    #[test]
+    fn authorization_rollback_restores_the_exact_review_with_a_fresh_lease() {
+        let now = Instant::now();
+        let mut owner = SessionOwner::default();
+        let (binding, old_lease) = begin(&mut owner, now);
+        let rollback = owner.rollback_native(old_lease, now);
+        assert_eq!(rollback.status, SealNativeStatus::Ok);
+        assert_eq!(
+            owner.native_status(old_lease, now),
+            SealNativeStatus::InvalidLease
+        );
+
+        let fresh_lease = owner.begin_native(binding, now).unwrap();
+        assert_ne!(fresh_lease.bytes, old_lease.bytes);
+        assert_eq!(owner.native_status(fresh_lease, now), SealNativeStatus::Ok);
+        assert_eq!(
+            owner.rollback_native(old_lease, now).status,
+            SealNativeStatus::InvalidLease
+        );
+
+        let _signing = owner.take_native_operation(fresh_lease, now).unwrap();
+        assert_eq!(
+            owner.rollback_native(fresh_lease, now).status,
             SealNativeStatus::InvalidLease
         );
     }

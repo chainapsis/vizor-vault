@@ -130,6 +130,14 @@ SealNativeFinishResult seal_vault_linked_tex_review(SealNativeToken handle);
 SealNativeFinishResult seal_vault_transparent_operation_review(
     SealNativeToken handle);
 uint32_t seal_native_status(SealNativeToken lease);
+typedef struct SealNativeRollbackResult {
+  uint32_t status;
+  uint32_t lifetime_kind;
+  uint32_t remaining_ms;
+} SealNativeRollbackResult;
+/* Recovers the exact reviewed request only while this lease still owns the
+ * authorizing phase. The lease is consumed and cannot be reused. */
+SealNativeRollbackResult seal_native_rollback(SealNativeToken lease);
 /* Exact originating request handle, never an authentication lease. */
 uint32_t seal_native_cancel_handle(SealNativeToken handle);
 /* Terminal reason: 1 cancellation, 2 denied, 3 unavailable. Also discards the
@@ -246,6 +254,7 @@ SealRoundReviewResult seal_vault_round_review(SealNativeToken review);
 SealRoundLeaseResult seal_round_approve(SealNativeToken review,
                                         const uint8_t *observed_binding,
                                         size_t observed_len);
+SealNativeRollbackResult seal_round_rollback(SealNativeToken lease);
 SealRoundResponseResult seal_vault_round_finish(SealNativeToken lease,
                                                 const uint8_t *protected_record,
                                                 size_t len);
@@ -308,6 +317,7 @@ SealSpendReviewResult seal_vault_spend_review(SealNativeToken handle);
 /* Deliberate approval starts a consumed operation. Finish requires another
  * fresh protected retrieval and returns only canonical wire-v1 response CBOR. */
 SealNativeLeaseResult seal_spend_begin(SealSpendBinding binding);
+SealNativeRollbackResult seal_spend_rollback(SealNativeToken lease);
 SealNativeFinishResult seal_vault_spend_finish(SealNativeToken lease,
     const uint8_t *payload, size_t len);
 SealNativeDisplayResult seal_spend_render_response(SealNativeToken lease,

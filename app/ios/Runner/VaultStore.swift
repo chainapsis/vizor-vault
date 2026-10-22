@@ -5,6 +5,7 @@ import Security
 
 enum IOSVaultFailure: Error, Equatable {
   case inactive, busy, cancelled, expired, denied, unavailable, authenticationRequired
+  case authenticationCancelled
   case alreadyExists, missing, corrupt, storage, native, invalidInput, passphraseMismatch
   case resourceLimit, unsupportedAddress
   case custodyMissing, custodyCorrupt
@@ -19,6 +20,7 @@ enum IOSVaultFailure: Error, Equatable {
     case .unsupportedAddress: return "vault_unsupported_address"
     case .networkMismatch: return "vault_network_mismatch"
     case .authenticationRequired: return "vault_authentication_required"
+    case .authenticationCancelled: return "vault_authentication_cancelled"
     case .invalidInput: return "vault_invalid_input"
     case .passphraseMismatch: return "vault_passphrase_mismatch"
     default: return "vault_\(self)"
@@ -1091,8 +1093,15 @@ private final class IOSVaultStore {
       let (status, object) = keychain.copy(IOSVaultQueries.retrieval(context: context, identity: identity))
       endRead()
       guard status == errSecSuccess else {
+        let authentication = IOSVaultFailure.keychain(status).custodyReadFailure
+        let rollbackEligible: Bool
+        switch intent {
+        case .sharedSpendFinish, .signingRoundFinish:
+          rollbackEligible = [.cancelled, .denied].contains(authentication)
+        default: rollbackEligible = false
+        }
         return failed(
-          IOSVaultFailure.keychain(status).custodyReadFailure,
+          rollbackEligible ? .authenticationCancelled : authentication,
           reason: IOSVaultFailure.keychainDiagnosticReason(status))
       }
       guard isCurrent() else { return failed(.cancelled) }
@@ -1782,6 +1791,7 @@ protocol IOSVaultNativeSessions {
   func renderResponse(_ lease: SealNativeToken, _ response: UnsafeBufferPointer<UInt8>) -> SealNativeDisplayResult
   func abortDraft(_ token: SealNativeToken) -> UInt32
   func abortSigning(_ lease: SealNativeToken) -> UInt32
+  func rollbackSigning(_ lease: SealNativeToken) -> SealNativeRollbackResult
   func cancelHandle(_ handle: SealNativeToken) -> UInt32
   func reset() -> Bool
   func reviewSpend(_ handle: SealNativeToken) -> SealSpendReviewResult
@@ -1812,14 +1822,19 @@ protocol IOSVaultNativeSessions {
   func phaseSpend(_ token: SealNativeToken) -> SealSpendPhaseResult
   func statusSpend(_ lease: SealNativeToken) -> UInt32
   func abortSpend(_ lease: SealNativeToken) -> UInt32
+  func rollbackSpend(_ lease: SealNativeToken) -> SealNativeRollbackResult
   func reviewRound(_ review: SealNativeToken) -> SealRoundReviewResult
   func approveRound(_ review: SealNativeToken, _ binding: UnsafeBufferPointer<UInt8>) -> SealRoundLeaseResult
   func finishRound(_ lease: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> SealRoundResponseResult
+  func rollbackRound(_ lease: SealNativeToken) -> SealNativeRollbackResult
   func redisplayRound(_ response: SealRoundResponseHandle) -> SealRoundDisplayResult
 }
 
 /// Direct native custody ABI for sessions that do not substitute it.
 extension IOSVaultNativeSessions {
+  func rollbackSigning(_ lease: SealNativeToken) -> SealNativeRollbackResult { seal_native_rollback(lease) }
+  func rollbackSpend(_ lease: SealNativeToken) -> SealNativeRollbackResult { seal_spend_rollback(lease) }
+  func rollbackRound(_ lease: SealNativeToken) -> SealNativeRollbackResult { seal_round_rollback(lease) }
   func viewingInstallBegin() -> SealViewingInstallResult { seal_viewing_install_begin() }
   func viewingInstallPrepare(_ install: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> UInt32 {
     seal_vault_viewing_install_prepare(install, protected.baseAddress, protected.count)
@@ -3776,7 +3791,13 @@ final class IOSVaultCoordinator {
     operation.response = nil
     if case .success(let ready)? = operation.ready { ready.closePresentation() }
     operation.ready = nil
-    let released = admission.transition { releaseNative(operation.intent) }
+    let recoverableAuthentication = failure == .authenticationCancelled && {
+      switch operation.intent {
+      case .read(.sharedSpendFinish), .read(.signingRoundFinish): return true
+      default: return false
+      }
+    }()
+    let released = recoverableAuthentication ? true : admission.transition { releaseNative(operation.intent) }
     // A fresh custody fault invalidates the process view only after the exact
     // request/install owner has been retired. Invalidating first can collide
     // with that live native owner and turn a classified custody fault into an
@@ -3795,10 +3816,22 @@ final class IOSVaultCoordinator {
       if case .read(.sharedSpendReview(let owner)) = operation.intent {
         _ = owner.close(cancel: self.sessions.cancelHandle)
       }
+      var rollbackReleased = true
       if case .read(.sharedSpendFinish(let owner)) = operation.intent {
-        _ = self.closeSharedSpend(owner)
+        if recoverableAuthentication {
+          rollbackReleased = self.admission.transition {
+            owner.rollback { lease in
+              owner.profile.usesGenericNativeLifetime
+                ? self.sessions.rollbackSigning(lease) : self.sessions.rollbackSpend(lease)
+            }
+          }
+        } else { _ = self.closeSharedSpend(owner) }
       }
-      if case .read(.signingRoundFinish(let owner)) = operation.intent { owner.close() }
+      if case .read(.signingRoundFinish(let owner)) = operation.intent {
+        if recoverableAuthentication {
+          rollbackReleased = self.admission.transition { owner.rollback(self.sessions.rollbackRound) }
+        } else { owner.close() }
+      }
       if case .read(.addressVerify(let input)) = operation.intent { input.close() }
       if case .read(.phrase(let owner)) = operation.intent { owner.close() }
       if case .read(.viewingInstall(let owner)) = operation.intent {
@@ -3809,7 +3842,7 @@ final class IOSVaultCoordinator {
       else if case .exportAccount(let owner) = operation.intent { exactReleased = owner.close() }
       else if case .read(.passphrase(let owner)) = operation.intent { exactReleased = owner.cancel() }
       else { exactReleased = true }
-      let verifiedRelease = exactReleased && released && viewingReleased
+      let verifiedRelease = exactReleased && released && rollbackReleased && viewingReleased
       DispatchQueue.main.async {
         self.lifetime.finishCleanup(released: verifiedRelease)
         operation.custody.close(released: verifiedRelease && !self.hasCleanupFault)
@@ -3818,7 +3851,10 @@ final class IOSVaultCoordinator {
           self.retiringPassphraseId = nil
         }
         self.notifyCleanupWaiters()
-        if let failure { callback?(.failure(self.hasCleanupFault ? .storage : failure)) }
+        if let failure {
+          let delivered: IOSVaultFailure = recoverableAuthentication ? .authenticationCancelled : failure
+          callback?(.failure(self.hasCleanupFault ? .storage : delivered))
+        }
       }
     }
   }

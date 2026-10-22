@@ -644,6 +644,16 @@ final class IOSSharedSpendLeaseOwner {
     if released { lock.lock(); closed = true; lock.unlock() }
     return released
   }
+  func rollback(_ body: (SealNativeToken) -> SealNativeRollbackResult) -> Bool {
+    lock.lock()
+    guard !closed, !transferred else { lock.unlock(); return false }
+    var copy = token
+    closed = true
+    withUnsafeMutableBytes(of: &token) { IOSSharedSpendBinding.erase($0) }
+    lock.unlock()
+    defer { withUnsafeMutableBytes(of: &copy) { IOSSharedSpendBinding.erase($0) } }
+    return body(copy).status == 0
+  }
 }
 
 /// Exact canonical signing-round lease held only across one fresh protected
@@ -672,6 +682,16 @@ final class IOSSigningRoundLeaseOwner {
     closed = true
     withUnsafeMutableBytes(of: &token) { IOSSharedSpendBinding.erase($0) }
     lock.unlock()
+  }
+  func rollback(_ body: (SealNativeToken) -> SealNativeRollbackResult) -> Bool {
+    lock.lock()
+    guard !closed else { lock.unlock(); return false }
+    var copy = token
+    closed = true
+    withUnsafeMutableBytes(of: &token) { IOSSharedSpendBinding.erase($0) }
+    lock.unlock()
+    defer { withUnsafeMutableBytes(of: &copy) { IOSSharedSpendBinding.erase($0) } }
+    return body(copy).status == 0
   }
 }
 
@@ -1140,6 +1160,11 @@ final class IOSSharedSpendCoordinator {
         return
       }
       switch result {
+      case .failure(.authenticationCancelled):
+        current.phase = .reviewing
+        current.finishCompletion = nil
+        self.schedule(current)
+        completion(.failure(.authenticationCancelled))
       case .failure(let failure): self.retire(current, failure)
       case .success(let review):
         guard review.binding.handleHex() == current.handleHex,
@@ -1406,6 +1431,7 @@ final class IOSSharedSpendCoordinator {
     case .expired: return "expired"
     case .denied: return "denied"
     case .authenticationRequired: return "authentication_required"
+    case .authenticationCancelled: return "authentication_cancelled"
     case .unavailable: return "unavailable"
     case .alreadyExists: return "already_exists"
     case .missing: return "missing"
@@ -2196,14 +2222,9 @@ final class IOSSigningRoundCoordinator {
       }
       switch result {
       case .failure(let failure):
-        if [.denied, .cancelled].contains(failure), let reviewId = stage.reviewId {
+        if failure == .authenticationCancelled {
           stage.phase = .reviewing
-          switch self.cancelReview(id: current.id, reviewId: reviewId) {
-          case .success:
-            completion(.failure(failure))
-          case .failure(let cleanupFailure):
-            completion(.failure(cleanupFailure))
-          }
+          completion(.failure(failure))
         } else {
           completion(.failure(failure)); self.terminateCurrent(failure)
         }
@@ -2515,6 +2536,7 @@ final class IOSSigningRoundCoordinator {
     case .expired: return "expired"
     case .denied: return "denied"
     case .authenticationRequired: return "authentication_required"
+    case .authenticationCancelled: return "authentication_cancelled"
     case .unavailable: return "unavailable"
     case .storage: return "storage"
     case .resourceLimit: return "resource_limit"

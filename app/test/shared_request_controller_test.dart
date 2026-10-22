@@ -283,12 +283,14 @@ void main() {
 
   (RecordingSharedSpendService, SharedRequestController) fixtureController({
     Future<void> Function()? waitForHiddenFrame,
+    Duration Function()? now,
   }) {
     final service = RecordingSharedSpendService()..installChannel();
     final controller = SharedRequestController(
       service,
       waitForHiddenFrame: waitForHiddenFrame ?? () async {},
       camera: _AllowedCamera(),
+      now: now,
     );
     fixtureServices.add(service);
     fixtureControllers.add(controller);
@@ -1071,6 +1073,43 @@ void main() {
       signingController.message,
       'Signed response unavailable. Check your wallet app before signing again.',
     );
+  });
+
+  test('authentication cancellation restores the exact review and original deadline', () async {
+    final clock = _Clock();
+    final (service, controller) = fixtureController(now: clock.call);
+    var finishes = 0;
+    service.onFinish = (id, binding) async {
+      finishes++;
+      if (finishes == 1) {
+        throw const NativeFailure('authentication_cancelled');
+      }
+      return service.response(id, binding);
+    };
+
+    await controller.start();
+    final id = controller.operationId!;
+    service.emitScanReady(id);
+    await flush();
+    service.emitReview(id, remainingMs: 1500);
+    final review = controller.review;
+    clock.advance(const Duration(milliseconds: 400));
+
+    await controller.approve();
+
+    expect(controller.phase, RequestPhase.reviewing);
+    expect(controller.review, same(review));
+    expect(controller.remainingMs, 1100);
+    expect(controller.canApprove, isTrue);
+    expect(controller.hasOwner, isTrue);
+    expect(service.acknowledgements, isEmpty);
+
+    clock.advance(const Duration(milliseconds: 100));
+    await controller.approve();
+
+    expect(finishes, 2);
+    expect(controller.phase, RequestPhase.responded);
+    expect(controller.response, isNotNull);
   });
 
   test(

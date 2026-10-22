@@ -131,11 +131,13 @@ final class SharedRequestController extends ChangeNotifier {
   QrLifetime? _budgetLifetime;
   int _generation = 0;
   int _budgetGeneration = 0;
+  int _approvalAttempt = 0;
   bool _active = true;
   bool _disposed = false;
   bool _cleanupFault = false;
   bool _hasUnconfirmedResponse = false;
   bool _hasUnconfirmedVotingSignature = false;
+  bool _signedResponseExpired = false;
   bool _responseCompletedNormally = false;
   Duration? _retainedResponseDeadline;
   QrLifetime? _retainedResponseLifetime;
@@ -155,6 +157,7 @@ final class SharedRequestController extends ChangeNotifier {
   bool get hasOwner => _operation != null;
   bool get hasCleanupFault => _cleanupFault;
   bool get hasUnconfirmedResponse => _hasUnconfirmedResponse;
+  bool get signedResponseExpired => _signedResponseExpired;
   bool get canRedisplayResponse =>
       !_disposed &&
       _active &&
@@ -201,6 +204,7 @@ final class SharedRequestController extends ChangeNotifier {
       phase == RequestPhase.reviewing &&
       _review != null &&
       hasOwner;
+  int get approvalAttempt => _approvalAttempt;
 
   String? get operationId => _operation?.id;
   bool get awaitingReview =>
@@ -341,6 +345,8 @@ final class SharedRequestController extends ChangeNotifier {
     final generation = ++_generation;
     _hasUnconfirmedResponse = false;
     _hasUnconfirmedVotingSignature = false;
+    _signedResponseExpired = false;
+    _approvalAttempt = 0;
     phase = RequestPhase.permission;
     message = null;
     _notify();
@@ -671,6 +677,8 @@ final class SharedRequestController extends ChangeNotifier {
       await close(message: expiredMessage);
       return;
     }
+    final reviewLifetime = _budgetLifetime;
+    final reviewDeadline = _deadline;
 
     phase = RequestPhase.authorizing;
     // One credential Activity transition per approval. END cannot make a
@@ -744,6 +752,26 @@ final class SharedRequestController extends ChangeNotifier {
         return;
       }
       if (identical(_operation, current)) {
+        if (failure is NativeFailure &&
+            failure.code == 'authentication_cancelled' &&
+            identical(_review, frozen) &&
+            current.cleanup == null) {
+          final restored = switch (reviewLifetime) {
+            UntimedQrLifetime() => const UntimedQrLifetime(),
+            TimedQrLifetime()
+                when reviewDeadline != null && reviewDeadline > _now() =>
+              TimedQrLifetime(reviewDeadline - _now()),
+            _ => null,
+          };
+          if (restored != null) {
+            _approvalAttempt++;
+            phase = RequestPhase.reviewing;
+            message = null;
+            _setPhaseBudget(restored, visibleCountdown: true);
+            _notify();
+            return;
+          }
+        }
         _recordFailure(failure);
         await close(message: _failureMessage(failure, signing: true));
       }
@@ -849,7 +877,10 @@ final class SharedRequestController extends ChangeNotifier {
   }
 
   Future<void> close({String? message, bool terminal = false}) {
-    if (terminal) _retainedResponseTimer?.cancel();
+    if (terminal) {
+      _retainedResponseTimer?.cancel();
+      _signedResponseExpired = false;
+    }
     _clearCredentialHandoff();
     final current = _operation;
     if (current?.cleanup case final pending?) {
@@ -870,6 +901,13 @@ final class SharedRequestController extends ChangeNotifier {
       _settledOutcome = PrivateCloseOutcome.retainedResponse;
       return Future<void>.value();
     }
+    _signedResponseExpired =
+        !terminal &&
+        phase == RequestPhase.responded &&
+        _response != null &&
+        _budgetLifetime is TimedQrLifetime &&
+        remainingMs == 0 &&
+        message == expiredMessage;
     if (phase == RequestPhase.responded ||
         _response != null ||
         current?.finishResult != null) {

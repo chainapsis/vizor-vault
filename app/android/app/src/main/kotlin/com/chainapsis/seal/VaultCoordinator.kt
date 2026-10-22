@@ -379,6 +379,9 @@ internal class AndroidVaultCoordinator(
     private val sharedSpendLeaseAbort: (SharedSpendProfile, ByteArray) -> Int = { profile, lease ->
         DirectSharedSpendNative.abort(profile, lease)
     },
+    private val sharedSpendLeaseRollback: (SharedSpendProfile, ByteArray) -> ByteArray = { profile, lease ->
+        DirectSharedSpendNative.rollback(profile, lease)
+    },
     private val nativeAccess: VaultNativeAccess = DirectVaultNativeAccess,
     private val credentialHandoff: CredentialHandoff = NoCredentialHandoff,
 ) : SharedSpendProtectedAccess {
@@ -1475,7 +1478,7 @@ internal class AndroidVaultCoordinator(
                                 )) {
                                 current.phase = Phase.READY_TO_AUTHENTICATE
                                 passphrase.authenticationRetry(failure)
-                            } else retire(current, VaultFailure(failure))
+                            } else retire(current, VaultFailure(failure), authorizationRollback = true)
                         }
                     }
                     current.handoff?.let { credentialHandoff.complete(it, deliver) } ?: deliver()
@@ -1703,9 +1706,15 @@ internal class AndroidVaultCoordinator(
 
     private fun retire(
         current: Operation, failure: VaultFailure?, cleanupCompletion: ((Result<Unit>) -> Unit)? = null,
+        authorizationRollback: Boolean = false,
     ) {
         if (operation !== current) return
         cleanupsPending++
+        val rollbackAuthentication = authorizationRollback &&
+            current.phase == Phase.AUTHENTICATING &&
+            activeFailure(current.ticket) == null &&
+            failure?.code in setOf(VaultFailureCode.CANCELLED, VaultFailureCode.DENIED) &&
+            (current.intent is Intent.SharedSpendSign || current.intent is Intent.RoundSign)
         operation = null
         lifetime.cancel(current.ticket)
         current.phase = Phase.FINISHED
@@ -1735,7 +1744,7 @@ internal class AndroidVaultCoordinator(
             VaultFailureCode.UNAVAILABLE -> 3
             else -> 1
         }
-        val released = if (current.intent is Intent.PassphraseOpen || current.intent is Intent.RoundSign) true
+        val released = if (rollbackAuthentication || current.intent is Intent.PassphraseOpen || current.intent is Intent.RoundSign) true
         else releaseNative(current.intent, reason)
         if (!released) cleanupFault = true
         // The serial worker owns any already-running derivation and its answers.
@@ -1746,7 +1755,10 @@ internal class AndroidVaultCoordinator(
         try { scheduler.worker {
             val cleanup = runCatching {
                 prepared?.close()
-                if (current.intent is Intent.RoundSign && !releaseNative(current.intent, reason)) {
+                if (rollbackAuthentication && !rollbackNativeAuthorization(current.intent)) {
+                    throw VaultFailure(VaultFailureCode.STORAGE)
+                }
+                if (!rollbackAuthentication && current.intent is Intent.RoundSign && !releaseNative(current.intent, reason)) {
                     throw VaultFailure(VaultFailureCode.STORAGE)
                 }
                 val passphrase = current.intent as? Intent.PassphraseOpen
@@ -1764,7 +1776,9 @@ internal class AndroidVaultCoordinator(
                 cleanupCompletion?.invoke(cleaned)
                 notifyCleanupWaiters()
                 if (failure != null) callback?.invoke(Result.failure(
-                    if (cleaned.isFailure) VaultFailure(VaultFailureCode.STORAGE) else failure,
+                    if (cleaned.isFailure) VaultFailure(VaultFailureCode.STORAGE)
+                    else if (rollbackAuthentication) VaultFailure(VaultFailureCode.AUTHENTICATION_CANCELLED)
+                    else failure,
                 ))
             }
         } } catch (_: Exception) {
@@ -1776,6 +1790,19 @@ internal class AndroidVaultCoordinator(
             notifyCleanupWaiters()
             runCatching { callback?.invoke(Result.failure(VaultFailure(VaultFailureCode.STORAGE))) }
         }
+    }
+
+    private fun rollbackNativeAuthorization(intent: Intent): Boolean = admission.transition {
+        val packet = when (intent) {
+            is Intent.SharedSpendSign -> sharedSpendLeaseRollback(intent.profile, intent.lease)
+            is Intent.RoundSign -> nativeAccess.roundRollback(intent.lease)
+            else -> return@transition false
+        }
+        try {
+            if (packet.size != 12) return@transition false
+            val value = ByteBuffer.wrap(packet)
+            value.int == 0 && AndroidQrLifetime.capture(value.int, value.int, scheduler.now()) != null
+        } finally { packet.fill(0) }
     }
 
     private fun releaseNative(intent: Intent, reason: Int = 1): Boolean = admission.transition {

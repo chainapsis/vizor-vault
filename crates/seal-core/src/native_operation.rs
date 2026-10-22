@@ -288,6 +288,13 @@ enum NativeRequest {
     MultipleRecipient(ValidatedMultipleRecipientRequest),
 }
 
+/// The exact reviewed request recovered from an approval that never entered
+/// signing. The former authorization lease is consumed with the operation.
+pub enum RecoveredNativeRequest {
+    Ordinary(ValidatedRequest),
+    MultipleRecipient(ValidatedMultipleRecipientRequest),
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum BeginError {
     BindingMismatch,
@@ -338,6 +345,15 @@ impl NativeOperation {
 
     pub fn matches_lease(&self, candidate: &[u8; 32]) -> bool {
         self.lease.0 == *candidate
+    }
+
+    pub fn into_reviewed_request(self) -> RecoveredNativeRequest {
+        match self.request {
+            NativeRequest::Ordinary(request) => RecoveredNativeRequest::Ordinary(request),
+            NativeRequest::MultipleRecipient(request) => {
+                RecoveredNativeRequest::MultipleRecipient(request)
+            }
+        }
     }
 
     #[cfg(feature = "native-vault")]
@@ -401,6 +417,10 @@ impl NativeIndependentBatchOperation {
         self.lease.0 == *candidate
     }
 
+    pub fn into_reviewed_request(self) -> ValidatedIndependentBatchRequest {
+        self.request
+    }
+
     #[cfg(feature = "native-vault")]
     pub(crate) fn account_commitment(&self) -> seal_protocol::AccountCommitment {
         self.request.account_commitment()
@@ -449,6 +469,10 @@ impl NativeIndependentSpendBundleOperation {
 
     pub fn matches_lease(&self, candidate: &[u8; 32]) -> bool {
         self.lease.0 == *candidate
+    }
+
+    pub fn into_reviewed_request(self) -> ValidatedIndependentSpendBundle {
+        self.request
     }
 
     #[cfg(feature = "native-vault")]
@@ -501,6 +525,10 @@ impl NativeLinkedTexOperation {
         self.lease.0 == *candidate
     }
 
+    pub fn into_reviewed_request(self) -> ValidatedLinkedTexRequest {
+        self.request
+    }
+
     #[cfg(feature = "native-vault")]
     pub(crate) fn account_commitment(&self) -> seal_protocol::AccountCommitment {
         self.request.account_commitment()
@@ -548,6 +576,10 @@ impl NativeTransparentOperation {
 
     pub fn matches_lease(&self, candidate: &[u8; 32]) -> bool {
         self.lease.0 == *candidate
+    }
+
+    pub fn into_reviewed_request(self) -> ValidatedTransparentOperation {
+        self.request
     }
 
     #[cfg(feature = "native-vault")]
@@ -599,6 +631,10 @@ impl NativeSpendOperation {
 
     pub fn matches_lease(&self, candidate: &[u8; 32]) -> bool {
         self.lease.0 == *candidate
+    }
+
+    pub fn into_reviewed_request(self) -> ValidatedSpendV2 {
+        self.request
     }
 
     #[cfg(feature = "native-vault")]
@@ -823,6 +859,10 @@ pub struct NativeSigningRoundOperation {
 impl NativeSigningRoundOperation {
     pub fn lease_bytes(&self) -> &[u8; 32] {
         &self.lease.0
+    }
+
+    pub fn into_prepared(self) -> PreparedSigningRound {
+        self.prepared
     }
 
     pub(crate) fn finish(

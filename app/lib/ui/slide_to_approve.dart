@@ -67,6 +67,20 @@ class _SlideToApproveState extends State<SlideToApprove>
 
   void _reportProgress() => widget.onProgressChanged?.call(_position.value);
 
+  void _resetForFreshIntent() {
+    _activePointer = null;
+    _dragging = false;
+    _completed = false;
+    _position
+      ..removeListener(_reportProgress)
+      ..stop()
+      ..value = 0
+      ..addListener(_reportProgress);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) widget.onProgressChanged?.call(0);
+    });
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -79,12 +93,12 @@ class _SlideToApproveState extends State<SlideToApprove>
   void didUpdateWidget(SlideToApprove oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.binding != widget.binding) {
-      _activePointer = null;
-      _dragging = false;
-      _completed = false;
-      _position
-        ..stop()
-        ..value = 0;
+      _resetForFreshIntent();
+    } else if (!oldWidget.enabled && widget.enabled && _completed) {
+      // A rejected OS authentication attempt can restore the exact immutable
+      // review. That is a fresh approval intent even though its binding stays
+      // unchanged, so the one-use control must return to its start position.
+      _resetForFreshIntent();
     } else if ((oldWidget.enabled && !widget.enabled) ||
         oldWidget.label != widget.label ||
         oldWidget.tone != widget.tone) {

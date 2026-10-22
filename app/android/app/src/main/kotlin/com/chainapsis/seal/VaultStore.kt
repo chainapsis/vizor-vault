@@ -501,6 +501,7 @@ internal interface VaultNativeAccess {
         throw VaultFailure(VaultFailureCode.NATIVE)
     fun roundConceal(requestRetire: ByteArray): Int = throw VaultFailure(VaultFailureCode.NATIVE)
     fun roundTerminate(terminal: ByteArray): Int = throw VaultFailure(VaultFailureCode.NATIVE)
+    fun roundRollback(lease: ByteArray): ByteArray = throw VaultFailure(VaultFailureCode.NATIVE)
     fun linkedTexReview(handle: ByteArray): ByteArray
     fun linkedTexFinish(lease: ByteArray, payload: ByteBuffer): ByteArray
     fun transparentOperationReview(handle: ByteArray): ByteArray
@@ -534,6 +535,7 @@ internal object DirectVaultNativeAccess : VaultNativeAccess {
     override fun roundFinish(lease: ByteArray, terminal: ByteArray, payload: ByteBuffer) = NativeBridge.vaultRoundFinish(lease, terminal, payload)
     override fun roundConceal(requestRetire: ByteArray) = NativeBridge.roundConcealRequest(requestRetire)
     override fun roundTerminate(terminal: ByteArray) = NativeBridge.roundTerminalCancel(terminal)
+    override fun roundRollback(lease: ByteArray) = NativeBridge.roundRollback(lease)
     override fun linkedTexReview(handle: ByteArray) = NativeBridge.vaultLinkedTexReview(handle)
     override fun linkedTexFinish(lease: ByteArray, payload: ByteBuffer) = NativeBridge.vaultLinkedTexFinish(lease, payload)
     override fun transparentOperationReview(handle: ByteArray) = NativeBridge.vaultTransparentOperationReview(handle)

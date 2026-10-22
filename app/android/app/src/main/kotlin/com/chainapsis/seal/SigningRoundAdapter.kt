@@ -358,8 +358,13 @@ internal class AndroidSigningRoundAdapter(
                 }
                 if (replied.isFailure) {
                     val code = (replied.exceptionOrNull() as? VaultFailure)?.code
-                    if (code in setOf(VaultFailureCode.DENIED, VaultFailureCode.CANCELLED))
-                        cancelReview(id, reviewId) { completion(replied) }
+                    if (code == VaultFailureCode.AUTHENTICATION_CANCELLED) {
+                        current.lease?.fill(0)
+                        current.lease = null
+                        current.phase = Phase.REVIEW
+                        arm(current)
+                        completion(replied)
+                    }
                     else terminate(id) { completion(replied) }
                 } else {
                     protected.cancel { cleanup ->

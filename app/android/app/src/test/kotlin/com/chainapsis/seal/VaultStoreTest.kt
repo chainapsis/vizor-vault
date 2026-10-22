@@ -355,6 +355,7 @@ internal class SyntheticVaultNative : VaultNativeAccess {
     val roundPackets = mutableListOf<ByteArray>()
     val roundConceals = mutableListOf<ByteArray>()
     val roundTerminations = mutableListOf<ByteArray>()
+    val roundRollbacks = mutableListOf<ByteArray>()
     override fun roundFinish(lease: ByteArray, terminal: ByteArray, payload: ByteBuffer): ByteArray {
         roundFinishes++
         spendBuffersWereDirect = spendBuffersWereDirect && payload.isDirect
@@ -375,6 +376,14 @@ internal class SyntheticVaultNative : VaultNativeAccess {
     override fun roundTerminate(terminal: ByteArray): Int {
         roundTerminations.add(terminal.copyOf())
         return 0
+    }
+    override fun roundRollback(lease: ByteArray): ByteArray {
+        roundRollbacks.add(lease.copyOf())
+        return ByteBuffer.allocate(12)
+            .putInt(0)
+            .putInt(AndroidQrLifetime.TIMED_TAG)
+            .putInt(120_000)
+            .array()
     }
     override fun linkedTexReview(handle: ByteArray): ByteArray {
         linkedTexReviews++

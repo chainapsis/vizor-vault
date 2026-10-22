@@ -2601,6 +2601,71 @@ pub extern "C" fn seal_spend_status(lease: SealNativeToken) -> SealNativeStatus 
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn seal_spend_rollback(
+    lease: SealNativeToken,
+) -> native_api::SealNativeRollbackResult {
+    let _network_entry = crate::network_api::entry();
+    catch_unwind(AssertUnwindSafe(|| {
+        let generation = match native_api::with_owner(|owner| match &owner.state {
+            SessionState::SpendAuthorizing(value)
+                if value.operation.matches_lease(&lease.bytes) =>
+            {
+                Ok(value.viewing_generation)
+            }
+            _ => Err(SealNativeStatus::InvalidLease),
+        }) {
+            Ok(Ok(value)) => value,
+            Ok(Err(status)) | Err(status) => {
+                return native_api::SealNativeRollbackResult::failure(status);
+            }
+        };
+        match viewing_api::with_publication_fence(generation, |owner, current| {
+            if !current {
+                if matches!(&owner.state, SessionState::SpendAuthorizing(value)
+                    if value.operation.matches_lease(&lease.bytes))
+                {
+                    owner.state = SessionState::Idle;
+                }
+                return Err(SealNativeStatus::ViewingStale);
+            }
+            let now = Instant::now();
+            if is_expired(&owner.state, now) {
+                owner.state = SessionState::Idle;
+                return Err(SealNativeStatus::Expired);
+            }
+            let SessionState::SpendAuthorizing(value) = &owner.state else {
+                return Err(SealNativeStatus::InvalidLease);
+            };
+            if !value.operation.matches_lease(&lease.bytes) {
+                return Err(SealNativeStatus::InvalidLease);
+            }
+            let SessionState::SpendAuthorizing(value) =
+                std::mem::replace(&mut owner.state, SessionState::Idle)
+            else {
+                unreachable!()
+            };
+            let value = *value;
+            let lifetime = value.lifetime;
+            owner.state = SessionState::SpendReviewing(Box::new(SpendReviewSession {
+                handle: value.handle,
+                lifetime,
+                viewing_generation: value.viewing_generation,
+                request: value.operation.into_reviewed_request(),
+            }));
+            Ok(native_api::SealNativeRollbackResult {
+                status: SealNativeStatus::Ok,
+                lifetime_kind: lifetime.kind(),
+                remaining_ms: lifetime.remaining_ms_at(now),
+            })
+        }) {
+            Ok(Ok(result)) => result,
+            Ok(Err(status)) | Err(status) => native_api::SealNativeRollbackResult::failure(status),
+        }
+    }))
+    .unwrap_or_else(|_| native_api::SealNativeRollbackResult::failure(SealNativeStatus::Internal))
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn seal_spend_abort(lease: SealNativeToken) -> SealNativeStatus {
     let _network_entry = crate::network_api::entry();
     catch_unwind(AssertUnwindSafe(|| {
@@ -2899,6 +2964,35 @@ mod tests {
             unsafe { seal_vault_spend_finish(approved.lease, payload.as_ptr(), payload.len()) };
         assert_eq!(finished.status, SealNativeStatus::Ok);
         unsafe { seal_mobile_free(finished.response) };
+    }
+
+    #[test]
+    fn authorization_rollback_restores_spend_review_with_a_fresh_lease() {
+        let _process_owner = lock_process_owner_for_test();
+        let payload = vault_material().protected_payload().unwrap();
+        let reviewed = scan_and_review_with_installed_viewing(payload.as_slice());
+        let binding = reviewed.binding;
+        let first = seal_spend_begin(binding);
+        assert_eq!(first.status, SealNativeStatus::Ok);
+        unsafe { seal_mobile_free(reviewed.review_json) };
+
+        let rollback = seal_spend_rollback(first.lease);
+        assert_eq!(rollback.status, SealNativeStatus::Ok);
+        assert_eq!(rollback.lifetime_kind, qr_lifetime::QR_LIFETIME_UNTIMED);
+        assert_eq!(rollback.remaining_ms, 0);
+        assert_eq!(
+            seal_spend_status(first.lease),
+            SealNativeStatus::InvalidLease
+        );
+
+        let second = seal_spend_begin(binding);
+        assert_eq!(second.status, SealNativeStatus::Ok);
+        assert_ne!(second.lease.bytes, first.lease.bytes);
+        assert_eq!(
+            seal_spend_rollback(first.lease).status,
+            SealNativeStatus::InvalidLease
+        );
+        assert_eq!(seal_spend_abort(second.lease), SealNativeStatus::Ok);
     }
 
     #[test]

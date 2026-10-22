@@ -7442,6 +7442,16 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(changedFailure, .native)
     XCTAssertTrue(keychain.readPolicies.isEmpty, "Changed binding must fail before signing authentication")
 
+    keychain.copyFailure = errSecUserCanceled
+    let authenticationCancelled = expectation(description: "linked TEX authentication cancellation rolls back")
+    onMain { coordinator.finish(id: id, binding: binding) { outcome in
+      XCTAssertEqual(outcome.failure, .authenticationCancelled)
+      authenticationCancelled.fulfill()
+    } }
+    wait(for: [authenticationCancelled], timeout: 8)
+    XCTAssertTrue(coordinator.hasOwner)
+    keychain.copyFailure = nil
+
     let signed = expectation(description: "linked TEX pair signed and rendered")
     var response: [String: Any]?
     onMain { coordinator.finish(id: id, binding: binding) { outcome in
@@ -7453,9 +7463,9 @@ final class VaultTests: XCTestCase {
     attachment.name = "native-linked-tex-signing-response.cbor"
     attachment.lifetime = .keepAlways
     add(attachment)
-    XCTAssertEqual(keychain.readPolicies.count, 1)
-    XCTAssertEqual(keychain.readPolicies[0].reuse, 0)
-    XCTAssertTrue(keychain.readPolicies[0].reason.contains("sign") == true)
+    XCTAssertEqual(keychain.readPolicies.count, 2)
+    XCTAssertTrue(keychain.readPolicies.allSatisfy { $0.reuse == 0 })
+    XCTAssertTrue(keychain.readPolicies.allSatisfy { $0.reason.contains("sign") == true })
     let displayId = response!["displayId"] as! String
     let frameCount = response!["frameCount"] as! Int
     XCTAssertGreaterThan(frameCount, 0)

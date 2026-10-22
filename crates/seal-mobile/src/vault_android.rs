@@ -603,6 +603,13 @@ fn spend_phase_packet(env: &JNIEnv<'_>, result: SealSpendPhaseResult) -> jbyteAr
     native_packet(env, result.status, &output).unwrap_or(ptr::null_mut())
 }
 
+fn rollback_packet(env: &JNIEnv<'_>, result: SealNativeRollbackResult) -> jbyteArray {
+    let mut output = [0u8; 8];
+    output[..4].copy_from_slice(&result.lifetime_kind.to_be_bytes());
+    output[4..].copy_from_slice(&result.remaining_ms.to_be_bytes());
+    native_packet(env, result.status, &output).unwrap_or(ptr::null_mut())
+}
+
 fn spend_binding(bytes: &[u8]) -> Result<SealSpendBinding, SealNativeStatus> {
     if bytes.len() != 7 * HANDLE_BYTES {
         return Err(SealNativeStatus::InvalidInput);
@@ -817,6 +824,21 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_roundApproveObserve
             });
         }
         packet
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_roundRollback<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    lease: JByteArray<'local>,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        let result = native_token(&env, &lease)
+            .map(|lease| seal_round_rollback(lease))
+            .unwrap_or_else(SealNativeRollbackResult::failure);
+        rollback_packet(&env, result)
     }))
     .unwrap_or(ptr::null_mut())
 }
@@ -1214,6 +1236,21 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_spendBegin<'local>(
             }
             ptr::null_mut()
         })
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_spendRollback<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    lease: JByteArray<'local>,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        let result = native_token(&env, &lease)
+            .map(|lease| seal_spend_rollback(lease))
+            .unwrap_or_else(SealNativeRollbackResult::failure);
+        rollback_packet(&env, result)
     }))
     .unwrap_or(ptr::null_mut())
 }

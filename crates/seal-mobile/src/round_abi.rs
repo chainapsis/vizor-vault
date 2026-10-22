@@ -16,7 +16,7 @@ use seal_protocol::{
 
 use crate::{
     MAX_OUTPUT_BYTES, SealMobileBuffer,
-    native_api::{SealNativeStatus, SealNativeToken},
+    native_api::{SealNativeRollbackResult, SealNativeStatus, SealNativeToken},
     round_api::{
         self, RoundDeliveryState, RoundHiddenHandle, RoundHiddenOutcome, RoundLease,
         RoundRequestRetireToken, RoundResponseHandle, RoundReviewHandle, RoundScanFrameStatus,
@@ -592,6 +592,22 @@ pub unsafe extern "C" fn seal_round_approve(
             }
         },
         || SealRoundLeaseResult::error(SealNativeStatus::Internal),
+    )
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn seal_round_rollback(lease: SealNativeToken) -> SealNativeRollbackResult {
+    let _network_entry = crate::network_api::entry();
+    catch_result(
+        || match round_api::rollback_authorization(RoundLease::from_bytes(lease.bytes)) {
+            Ok((lifetime_kind, remaining_ms)) => SealNativeRollbackResult {
+                status: SealNativeStatus::Ok,
+                lifetime_kind,
+                remaining_ms,
+            },
+            Err(status) => SealNativeRollbackResult::failure(status),
+        },
+        || SealNativeRollbackResult::failure(SealNativeStatus::Internal),
     )
 }
 

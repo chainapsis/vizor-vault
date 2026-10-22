@@ -45,6 +45,7 @@ private class SharedSpendNativeFake : SharedSpendNative {
     var cameraStops = 0
     var begins = 0
     var aborts = 0
+    var rollbacks = 0
     var cancels = 0
     var requestProfile = SharedSpendProfile.SHARED_SPEND
     var begunProfile: SharedSpendProfile? = null
@@ -74,6 +75,14 @@ private class SharedSpendNativeFake : SharedSpendNative {
     }
     override fun status(profile: SharedSpendProfile, lease: ByteArray) = 0
     override fun abort(profile: SharedSpendProfile, lease: ByteArray): Int { aborts++; return 0 }
+    override fun rollback(profile: SharedSpendProfile, lease: ByteArray): ByteArray {
+        rollbacks++
+        return ByteBuffer.allocate(12)
+            .putInt(0)
+            .putInt(AndroidQrLifetime.TIMED_TAG)
+            .putInt(remainingMs)
+            .array()
+    }
     override fun cancelHandle(handle: ByteArray): Int { cancels++; return 0 }
     override fun render(profile: SharedSpendProfile, lease: ByteArray, response: ByteArray) =
         render.copyOf().also { renderedProfile = profile; phase = 8 }
@@ -575,6 +584,35 @@ class SharedSpendCoordinatorTest {
         assertEquals(SharedSpendProfile.LINKED_TEX_V1, f.native.renderedProfile)
         assertEquals(1, f.protected.reviews)
         assertEquals(1, f.protected.finishes)
+    }
+
+    @Test fun authenticationCancellationRestoresExactReviewForFreshApproval() {
+        val f = Fixture()
+        f.coordinator.start(f.id).getOrThrow()
+        f.coordinator.scanFrame(f.handle, byteArrayOf(1)).getOrThrow()
+        assertTrue(f.coordinator.cameraStopped(f.handle))
+        assertTrue(f.coordinator.acknowledgeCaptureHidden(f.id))
+        @Suppress("UNCHECKED_CAST")
+        val binding = (f.events.last()["result"] as Map<String, Any?>)["binding"] as Map<String, String>
+        f.protected.finishResult = Result.failure(VaultFailure(VaultFailureCode.AUTHENTICATION_CANCELLED))
+
+        var cancelled: Result<SharedSpendResponse>? = null
+        f.coordinator.finish(f.id, binding) { cancelled = it }
+
+        assertEquals(
+            VaultFailureCode.AUTHENTICATION_CANCELLED,
+            (cancelled!!.exceptionOrNull() as VaultFailure).code,
+        )
+        assertTrue(f.coordinator.hasOwner)
+        assertEquals(1, f.protected.finishes)
+
+        f.protected.finishResult = Result.success(byteArrayOf(7, 8, 9))
+        var retried: Result<SharedSpendResponse>? = null
+        f.coordinator.finish(f.id, binding) { retried = it }
+
+        assertNotNull(retried!!.getOrThrow().displayId)
+        assertEquals(2, f.protected.finishes)
+        assertTrue(f.coordinator.hasOwner)
     }
 
     @Test fun linkedTexMalformedAndCrossProfileApprovalsRejectBeforeProtectedRead() {
