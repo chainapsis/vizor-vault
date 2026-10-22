@@ -381,6 +381,83 @@ fn assert_reset_pending() {
 }
 
 #[test]
+fn wrong_network_request_reports_its_cause_and_drains_before_a_fresh_scan() {
+    let _guard = crate::lock_process_owner_for_test();
+    let _selection = install_base_selection();
+    let selected = crate::selected_network();
+    let other = match selected {
+        NetworkId::Mainnet => "testnet",
+        NetworkId::Testnet => "mainnet",
+    };
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../seal-core/tests/fixtures/signing-round-v1")
+        .join(other)
+        .join("base-ordinary-ironwood/rounds/000-request.cbor");
+    let request = SigningRoundRequest::decode(&std::fs::read(path).unwrap()).unwrap();
+    let begun = scan_begin(SpendPolicyV2::provisional(selected), limits()).unwrap();
+    for frame in fragments_with_size(&request, 200) {
+        scan_frame(begun.scan, &frame).unwrap();
+    }
+    let hidden = camera_stopped(begun.scan).unwrap();
+    assert_eq!(
+        acknowledge_hidden(hidden.hidden).err(),
+        Some(SealNativeStatus::NetworkMismatch)
+    );
+    {
+        let viewing = viewing_api::owner().lock().unwrap();
+        assert_eq!(viewing.round_worker_claims, 0);
+        assert!(viewing.closing_round.is_none());
+        assert!(viewing.accepted_round.is_none());
+    }
+    let fresh = scan_begin(SpendPolicyV2::provisional(selected), limits()).unwrap();
+    let request = app_fixture_request("base-ordinary-ironwood", 0);
+    for frame in fragments_with_size(&request, 200) {
+        scan_frame(fresh.scan, &frame).unwrap();
+    }
+    let hidden = camera_stopped(fresh.scan).unwrap();
+    let prepared = reviewed(acknowledge_hidden(hidden.hidden).unwrap());
+    assert_eq!(terminal_cancel(prepared.terminal_cancel()), Ok(()));
+}
+
+#[test]
+fn wrong_network_replacement_preserves_the_exact_previous_response() {
+    let _guard = crate::lock_process_owner_for_test();
+    let selection = install_base_selection();
+    let selected = crate::selected_network();
+    let original = app_fixture_request("base-ordinary-ironwood", 0);
+    let first = scan_begin(SpendPolicyV2::provisional(selected), limits()).unwrap();
+    let first = complete_intake(first.scan, &original);
+    let terminal = first.terminal_cancel();
+    let response = sign_response(first, &selection);
+    let other = match selected {
+        NetworkId::Mainnet => "testnet",
+        NetworkId::Testnet => "mainnet",
+    };
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../seal-core/tests/fixtures/signing-round-v1")
+        .join(other)
+        .join("base-ordinary-ironwood/rounds/000-request.cbor");
+    let request = SigningRoundRequest::decode(&std::fs::read(path).unwrap()).unwrap();
+    let staged = scan_begin(SpendPolicyV2::provisional(selected), limits()).unwrap();
+    let frames = fragments(&request);
+    for frame in &frames[..frames.len() - 1] {
+        scan_frame(staged.scan, frame).unwrap();
+    }
+    assert_eq!(
+        scan_frame(staged.scan, frames.last().unwrap()).err(),
+        Some(SealNativeStatus::NetworkMismatch)
+    );
+    assert!(redisplay(response).is_ok());
+    {
+        let viewing = viewing_api::owner().lock().unwrap();
+        assert_eq!(viewing.round_worker_claims, 0);
+        assert!(viewing.closing_round.is_none());
+    }
+    terminal_cancel(terminal).unwrap();
+    assert!(redisplay(response).is_err());
+}
+
+#[test]
 fn abi_progress_is_native_owned_across_all_intake_phases_and_duplicates() {
     let _guard = crate::lock_process_owner_for_test();
     let (_selection, request, begun) = begin_base();

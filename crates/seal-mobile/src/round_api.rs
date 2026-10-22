@@ -2045,12 +2045,14 @@ fn classify_staged_request(
     request: RoundRequestIdentity,
 ) -> Result<RoundRequestClassification, SealNativeStatus> {
     let prior = predecessor.value.binding.request;
+    if request.network != prior.network {
+        return Err(SealNativeStatus::NetworkMismatch);
+    }
     if request == prior {
         return Ok(RoundRequestClassification::Replay);
     }
     if predecessor.value.binding.final_round {
         if request.operation_id == prior.operation_id
-            || request.network != prior.network
             || request.account_commitment != prior.account_commitment
             || request.round_index != 0
             || request.expected_prefix.is_some()
@@ -2061,7 +2063,6 @@ fn classify_staged_request(
         return Ok(RoundRequestClassification::Replacement);
     }
     if request.operation_id != prior.operation_id
-        || request.network != prior.network
         || request.account_commitment != prior.account_commitment
         || request.manifest_digest != prior.manifest_digest
         || request.expected_prefix
@@ -3758,6 +3759,9 @@ fn complete_preparation(
         intake_scan,
     } = work;
     let identity = phase_guard.claim().identity();
+    if request.network() != policy.network {
+        return Err(SealNativeStatus::NetworkMismatch);
+    }
 
     let prepared = match prior {
         Some(prior) => identity.prepare_signing_round_continuation(policy, request, prior, limits),
@@ -3920,6 +3924,9 @@ fn complete_staged_preparation(
         return Err(SealNativeStatus::BindingMismatch);
     }
     let identity = stage_guard.claim().identity();
+    if request.network() != policy.network {
+        return Err(SealNativeStatus::NetworkMismatch);
+    }
     let prepared = match classification {
         RoundRequestClassification::Successor => identity.prepare_signing_round_continuation(
             policy,
