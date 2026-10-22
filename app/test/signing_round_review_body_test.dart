@@ -3,11 +3,11 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/native_signing_round_review.dart';
-import 'package:seal/data/review.dart';
-import 'package:seal/ui/haze_components.dart';
-import 'package:seal/ui/spend_review_body.dart';
-import 'package:seal/ui/verified_value_flow.dart';
+import 'package:vault/data/native_signing_round_review.dart';
+import 'package:vault/data/review.dart';
+import 'package:vault/ui/haze_components.dart';
+import 'package:vault/ui/spend_review_body.dart';
+import 'package:vault/ui/verified_value_flow.dart';
 
 import 'support/shared_spend_fixture_service.dart';
 
@@ -167,7 +167,7 @@ void main() {
     (tester) async {
       final canonical = jsonDecode(
         File(
-          '../crates/seal-mobile/test-fixtures/independent-batch-native-vault/review.json',
+          '../crates/vault-mobile/test-fixtures/independent-batch-native-vault/review.json',
         ).readAsStringSync(),
       ) as Map<String, dynamic>;
       final items = (canonical['items'] as List).cast<Map<String, dynamic>>();

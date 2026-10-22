@@ -2,9 +2,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/native_signing_round_review.dart';
-import 'package:seal/data/shared_spend_service.dart';
-import 'package:seal/data/spend_review.dart';
+import 'package:vault/data/native_signing_round_review.dart';
+import 'package:vault/data/shared_spend_service.dart';
+import 'package:vault/data/spend_review.dart';
 
 import 'support/shared_spend_fixture_service.dart';
 

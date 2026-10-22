@@ -1,13 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/recovery_service.dart';
-import 'package:seal/data/vault_service.dart';
-import 'package:seal/ui/action_dock.dart';
-import 'package:seal/ui/app_controller.dart';
-import 'package:seal/ui/app_theme.dart';
-import 'package:seal/ui/product_shell.dart';
-import 'package:seal/ui/seal_controller.dart';
-import 'package:seal/ui/slide_to_approve.dart';
+import 'package:vault/data/recovery_service.dart';
+import 'package:vault/data/vault_service.dart';
+import 'package:vault/ui/action_dock.dart';
+import 'package:vault/ui/app_controller.dart';
+import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/product_shell.dart';
+import 'package:vault/ui/vault_controller.dart';
+import 'package:vault/ui/slide_to_approve.dart';
 
 import 'support/custody_fakes.dart';
 import 'support/design_capture.dart';
@@ -57,7 +57,7 @@ void main() {
         addTearDown(tester.view.resetViewPadding);
         final setup = scenario == 'preparation' || scenario == 'protection';
         final native = CustodyObservationNative();
-        final signer = SealController(native);
+        final signer = VaultController(native);
         final accounts = RecordingAccountService();
         final requests = RecordingSharedSpendService()..installChannel();
         addTearDown(requests.dispose);

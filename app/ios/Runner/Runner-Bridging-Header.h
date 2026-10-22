@@ -1,2 +1,2 @@
 #import "GeneratedPluginRegistrant.h"
-#include "../../../crates/seal-mobile/include/seal_mobile.h"
+#include "../../../crates/vault-mobile/include/vault_mobile.h"

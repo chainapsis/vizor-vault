@@ -758,7 +758,7 @@ def main():
             with (output / "build.log").open("w") as log:
                 subprocess.run(
                     [
-                        "./gradlew", "-PsealNativeE2e=true",
+                        "./gradlew", "-PvaultNativeE2e=true",
                         "assembleE2e", "assembleE2eAndroidTest",
                     ],
                     cwd=ROOT / "app/android", stdout=log, stderr=subprocess.STDOUT,

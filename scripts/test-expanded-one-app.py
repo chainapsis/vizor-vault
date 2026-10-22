@@ -70,7 +70,7 @@ class ExpandedOneAppRunnerTests(unittest.TestCase):
             source.write_bytes(plistlib.dumps({
                 "RunnerAppUITests": {
                     "TestBundlePath": "__TESTROOT__/Debug-iphonesimulator/RunnerAppUITests.xctest",
-                    "EnvironmentVariables": {"SEAL_TWO_APP_NAMESPACE": "0123456789abcdef"},
+                    "EnvironmentVariables": {"VAULT_TWO_APP_NAMESPACE": "0123456789abcdef"},
                 },
                 "__xctestrun_metadata__": {"FormatVersion": 1},
             }))
@@ -81,7 +81,7 @@ class ExpandedOneAppRunnerTests(unittest.TestCase):
             resolved = Path(target["TestBundlePath"].replace("__TESTROOT__", str(selected.parent)))
             self.assertEqual(resolved, bundle)
             self.assertTrue(resolved.is_dir())
-            self.assertEqual(target["EnvironmentVariables"], {"SEAL_SIGNING_PROFILE": profile})
+            self.assertEqual(target["EnvironmentVariables"], {"VAULT_SIGNING_PROFILE": profile})
             self.assertEqual(source.read_bytes(), original)
             with self.assertRaises(FileExistsError):
                 RUNNER["write_profile_test_manifest"](source, profile)

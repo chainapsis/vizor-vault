@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/passphrase_service.dart';
-import 'package:seal/data/vault_service.dart';
-import 'package:seal/ui/app_controller.dart';
-import 'package:seal/ui/app_theme.dart';
-import 'package:seal/ui/product_shell.dart';
-import 'package:seal/ui/seal_controller.dart';
+import 'package:vault/data/passphrase_service.dart';
+import 'package:vault/data/vault_service.dart';
+import 'package:vault/ui/app_controller.dart';
+import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/product_shell.dart';
+import 'package:vault/ui/vault_controller.dart';
 
 import 'support/address_fakes.dart';
 import 'support/custody_fakes.dart';
@@ -20,7 +20,7 @@ void main() {
     'Security removes stale opening feedback after native background close',
     (tester) async {
       final native = PassphraseFake();
-      final signer = SealController(CustodyObservationNative());
+      final signer = VaultController(CustodyObservationNative());
       final app = AppController(
         signer,
         passphraseService: native,
@@ -70,7 +70,7 @@ void main() {
         state: VaultState.locked,
         profile: 'android-strongbox',
       );
-      final signer = SealController(CustodyObservationNative());
+      final signer = VaultController(CustodyObservationNative());
       final app = AppController(
         signer,
         passphraseService: native,
@@ -131,7 +131,7 @@ void main() {
             ..selected = derived
                 ? WalletContextKind.passphrase
                 : WalletContextKind.base;
-          final signer = SealController(CustodyObservationNative());
+          final signer = VaultController(CustodyObservationNative());
           final app = AppController(
             signer,
             passphraseService: native,

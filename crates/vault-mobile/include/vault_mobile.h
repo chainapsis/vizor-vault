@@ -1,0 +1,506 @@
+#ifndef VAULT_MOBILE_H
+#define VAULT_MOBILE_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct VaultMobileBuffer {
+  uint8_t *data;
+  size_t len;
+} VaultMobileBuffer;
+
+VaultMobileBuffer vault_mobile_call(const uint8_t *input, size_t len);
+void vault_mobile_free(VaultMobileBuffer buffer);
+
+/* Current native-selected protocol network: mainnet = 1, testnet = 2. */
+uint32_t vault_signer_network(void);
+/* Direct native custody only. These values never cross a Flutter channel. */
+typedef struct VaultNativeToken {
+  uint8_t bytes[32];
+} VaultNativeToken;
+
+/* One process defaults to Mainnet. Switching never changes QR NetworkId bytes. */
+typedef struct VaultNetworkStateResult {
+  uint32_t status;
+  uint32_t network;
+  uint64_t epoch;
+} VaultNetworkStateResult;
+typedef struct VaultNetworkSwitchResult {
+  uint32_t status;
+  VaultNativeToken token;
+  uint32_t requires_read;
+} VaultNetworkSwitchResult;
+VaultNetworkStateResult vault_network_state(void);
+/* Native platform only, after confirmed empty custody and complete cleanup. */
+uint32_t vault_network_wallet_removed(void);
+uint32_t vault_network_bind_current(const uint8_t *generation, size_t len);
+VaultNetworkSwitchResult vault_network_switch_begin(
+    uint32_t target, const uint8_t *generation, size_t len);
+uint32_t vault_network_switch_prepare(
+    VaultNativeToken token, const uint8_t *payload, size_t len);
+uint32_t vault_network_switch_commit(VaultNativeToken token);
+uint32_t vault_network_switch_cancel(VaultNativeToken token);
+/* Exact native route after keyless preflight: 0 unknown, 1 shared spend,
+ * 2 linked TEX, 3 general transparent operation.
+ * The token is an owned handle/lease, never inferred by byte size. */
+uint32_t vault_request_profile(VaultNativeToken token);
+
+typedef struct VaultNativeBinding {
+  VaultNativeToken handle;
+  uint8_t request_digest[32];
+  uint8_t review_hash[32];
+  uint8_t effect_hash[32];
+} VaultNativeBinding;
+
+/* Disjoint complete independent-transaction batch binding. There is no
+ * synthetic parent request digest or effect hash. */
+typedef struct VaultNativeBatchBinding {
+  VaultNativeToken handle;
+  uint8_t batch_digest[32];
+  uint8_t review_hash[32];
+} VaultNativeBatchBinding;
+
+/* Distinct linked-pair authority, even though its size equals the batch binding. */
+typedef struct VaultNativeLinkedTexBinding {
+  VaultNativeToken handle;
+  uint8_t linked_digest[32];
+  uint8_t review_hash[32];
+} VaultNativeLinkedTexBinding;
+
+/* General one- or two-transaction transparent-operation binding. */
+typedef struct VaultNativeTransparentOperationBinding {
+  VaultNativeToken handle;
+  uint8_t operation_digest[32];
+  uint8_t review_hash[32];
+} VaultNativeTransparentOperationBinding;
+
+/* Status: 0 ok, 1 invalid input, 2 invalid handle, 3 binding mismatch,
+ * 4 pending, 5 expired, 6 invalid lease, 7 unavailable, 8 operation failed,
+ * 9 internal, 10 response limit, 11 selected transaction network mismatch,
+ * 13 scan/preflight resource limit (the matched scan owner is discarded),
+ * 14 process viewing identity unavailable, 15 stale viewing generation/install,
+ * 16 passphrase entries differ after standard NFKD normalization,
+ * 17 fewer than 50 physical dice rolls, 18 a dice face exceeds 30 percent,
+ * 19 unsupported Sapling spend or output (the matched scan owner is discarded),
+ * 20 NU7 expiry precedes network activation (no signing authority is granted).
+ * 11 describes request/selection mismatch, never corrupt custody.
+ * Failure outputs are empty/zero. */
+typedef struct VaultNativeLeaseResult {
+  uint32_t status;
+  VaultNativeToken lease;
+} VaultNativeLeaseResult;
+
+/* Authoritative process policy for newly admitted QR exchanges. Kinds:
+ * 1 timed, 2 untimed. Revision starts at 1 and changes only when the kind
+ * changes. Existing exchanges retain their captured lifetime. */
+typedef struct VaultQrLifetimePolicyResult {
+  uint32_t status;
+  uint32_t lifetime_kind;
+  uint64_t revision;
+} VaultQrLifetimePolicyResult;
+VaultQrLifetimePolicyResult vault_qr_lifetime_policy(void);
+VaultQrLifetimePolicyResult vault_qr_lifetime_policy_set(uint32_t lifetime_kind);
+
+typedef struct VaultQrLifetimeLeaseResult {
+  uint32_t status;
+  VaultNativeToken lease;
+  uint32_t lifetime_kind;
+  uint32_t remaining_ms;
+} VaultQrLifetimeLeaseResult;
+
+typedef struct VaultNativeFinishResult {
+  uint32_t status;
+  VaultMobileBuffer response;
+} VaultNativeFinishResult;
+
+VaultNativeLeaseResult vault_native_begin(VaultNativeBinding binding);
+VaultNativeLeaseResult vault_native_begin_independent_batch(
+    VaultNativeBatchBinding binding);
+VaultNativeLeaseResult vault_native_begin_linked_tex(VaultNativeLinkedTexBinding binding);
+VaultNativeLeaseResult vault_native_begin_transparent_operation(
+    VaultNativeTransparentOperationBinding binding);
+/* Complete keyless capture must be stopped and acknowledged first. Reviews use
+ * the process viewing identity and perform no protected read. */
+VaultNativeFinishResult vault_custody_linked_tex_review(VaultNativeToken handle);
+/* General transparent-input, linked-pair and return-shielding review. The
+ * complete kind-15 capture must be stopped and acknowledged first. */
+VaultNativeFinishResult vault_custody_transparent_operation_review(
+    VaultNativeToken handle);
+uint32_t vault_native_status(VaultNativeToken lease);
+typedef struct VaultNativeRollbackResult {
+  uint32_t status;
+  uint32_t lifetime_kind;
+  uint32_t remaining_ms;
+} VaultNativeRollbackResult;
+/* Recovers the exact reviewed request only while this lease still owns the
+ * authorizing phase. The lease is consumed and cannot be reused. */
+VaultNativeRollbackResult vault_native_rollback(VaultNativeToken lease);
+/* Exact originating request handle, never an authentication lease. */
+uint32_t vault_native_cancel_handle(VaultNativeToken handle);
+/* Terminal reason: 1 cancellation, 2 denied, 3 unavailable. Also discards the
+ * exact completed-response lease; it cannot authorize or re-sign anything. */
+uint32_t vault_native_abort(VaultNativeToken lease, uint32_t reason);
+/* Borrowed canonical protected vault payload, exactly 80 bytes. No raw seed.
+ * Caller clears its plaintext after
+ * return. Success is canonical response CBOR; free with vault_mobile_free. */
+VaultNativeFinishResult vault_native_finish(VaultNativeToken lease,
+                                        const uint8_t *input, size_t len);
+
+typedef struct VaultNativeDisplayResult {
+  uint32_t status;
+  VaultMobileBuffer display;
+  uint32_t lifetime_kind;
+  uint32_t remaining_ms;
+} VaultNativeDisplayResult;
+/* Exact completed lease and canonical response CBOR, borrowed. Legacy profiles
+ * remain capped at 1536 bytes; profile 3 alone permits 8192 bytes. No signing
+ * or key access. Success returns bounded QR-matrix JSON; free display once
+ * with vault_mobile_free and erase caller-owned CBOR.
+ * Wrong input/lease/hash preserves ownership. Post-admission failure aborts
+ * only this lease; repeated rendering cannot restart signing or presentation. */
+VaultNativeDisplayResult vault_native_render_response(VaultNativeToken lease,
+                                                   const uint8_t *input, size_t len);
+
+/* Closed native signing-round intake. Admission creates the scan capability in
+ * Rust with explicit native policy and limits; this ABI exposes no defaults. */
+typedef struct VaultRoundScanResult {
+  uint32_t status;
+  VaultNativeToken scan;
+  uint32_t unique_fragments;
+  uint32_t expected_fragments;
+  uint32_t lifetime_kind;
+  uint32_t remaining_ms;
+  uint32_t frame_state; /* 0 ordinary begin, 1 incomplete, 2 duplicate, 3 request ready, 4 final replay-or-replacement begin */
+} VaultRoundScanResult;
+
+typedef struct VaultRoundScanStatusResult {
+  uint32_t status;
+  uint32_t phase; /* 1 collecting, 2 receiving, 3 camera stop, 4 hidden ack, 5 preparing */
+  uint32_t unique_fragments;
+  uint32_t expected_fragments;
+  uint32_t lifetime_kind;
+  uint32_t remaining_ms;
+} VaultRoundScanStatusResult;
+
+typedef struct VaultRoundHiddenResult {
+  uint32_t status;
+  VaultNativeToken hidden;
+  uint32_t lifetime_kind;
+  uint32_t remaining_ms;
+} VaultRoundHiddenResult;
+
+typedef struct VaultRoundResponseHandle {
+  VaultNativeToken display;
+  VaultNativeToken acknowledgement;
+} VaultRoundResponseHandle;
+
+typedef struct VaultRoundHiddenAcknowledgeResult {
+  uint32_t status;
+  uint32_t outcome; /* 1 reviewed, 2 replay, 3 reviewed replacement */
+  VaultNativeToken review;
+  VaultNativeToken request_retire;
+  VaultNativeToken terminal_cancel;
+  VaultRoundResponseHandle response;
+  uint32_t lifetime_kind;
+  uint32_t remaining_ms;
+} VaultRoundHiddenAcknowledgeResult;
+
+typedef struct VaultRoundReviewResult {
+  uint32_t status;
+  VaultNativeToken review;
+  uint8_t review_binding[32];
+  VaultMobileBuffer review_json;
+  uint32_t lifetime_kind;
+  uint32_t remaining_ms;
+} VaultRoundReviewResult;
+
+typedef struct VaultRoundLeaseResult {
+  uint32_t status;
+  VaultNativeToken lease;
+  uint32_t lifetime_kind;
+  uint32_t remaining_ms;
+} VaultRoundLeaseResult;
+
+typedef struct VaultRoundResponseResult {
+  uint32_t status;
+  VaultRoundResponseHandle response;
+  uint32_t lifetime_kind;
+  uint32_t remaining_ms;
+} VaultRoundResponseResult;
+
+typedef struct VaultRoundDisplayResult {
+  uint32_t status;
+  VaultMobileBuffer response_json;
+  uint32_t lifetime_kind;
+  uint32_t remaining_ms;
+} VaultRoundDisplayResult;
+
+typedef struct VaultRoundDeliveryResult {
+  uint32_t status;
+  uint32_t delivery_state; /* 4 lost */
+} VaultRoundDeliveryResult;
+
+VaultRoundScanResult vault_custody_round_scan_begin(void);
+VaultRoundScanResult vault_round_scan_frame(VaultNativeToken scan,
+    const uint8_t *fragment, size_t len);
+VaultRoundScanStatusResult vault_round_scan_status(VaultNativeToken scan);
+VaultRoundHiddenResult vault_round_camera_stopped(VaultNativeToken scan);
+VaultRoundHiddenAcknowledgeResult vault_round_acknowledge_hidden(VaultNativeToken hidden);
+uint32_t vault_round_cancel_intake(VaultNativeToken scan);
+VaultRoundReviewResult vault_custody_round_review(VaultNativeToken review);
+VaultRoundLeaseResult vault_round_approve(VaultNativeToken review,
+                                        const uint8_t *observed_binding,
+                                        size_t observed_len);
+VaultNativeRollbackResult vault_round_rollback(VaultNativeToken lease);
+VaultRoundResponseResult vault_custody_round_finish(VaultNativeToken lease,
+                                                const uint8_t *protected_record,
+                                                size_t len);
+VaultRoundDisplayResult vault_round_redisplay(VaultRoundResponseHandle response);
+VaultRoundDeliveryResult vault_round_mark_delivery_lost(VaultRoundResponseHandle response);
+uint32_t vault_round_conceal_request(VaultNativeToken request_retire);
+uint32_t vault_round_terminal_cancel(VaultNativeToken terminal_cancel);
+
+/* Schema-2 single-transaction path. Scanning is keyless. A complete kind-2
+ * message is structurally preflighted before the platform stops and hides the
+ * camera, acknowledges that transition, and verifies the review using only
+ * the current process viewing identity. Fresh protected retrieval follows
+ * approval only. No account, seed, PCZT or blind hash crosses a Flutter
+ * channel. Scan, review, signing authentication and response each have
+ * separate bounded lifetimes. */
+typedef struct VaultSpendScanResult {
+  uint32_t status;
+  VaultNativeToken handle;
+  uint32_t unique_fragments;
+  uint32_t expected_fragments;
+} VaultSpendScanResult;
+
+typedef struct VaultSpendBinding {
+  VaultNativeToken handle;
+  uint8_t request_id[32];
+  uint8_t request_digest[32];
+  uint8_t account_commitment[32];
+  uint8_t review_hash[32];
+  uint8_t effect_hash[32];
+  uint8_t shielded_sighash[32];
+} VaultSpendBinding;
+
+typedef struct VaultSpendReviewResult {
+  uint32_t status;
+  VaultSpendBinding binding;
+  VaultMobileBuffer review_json;
+} VaultSpendReviewResult;
+
+typedef struct VaultSpendPhaseResult {
+  uint32_t status;
+  uint32_t phase;
+  uint32_t lifetime_kind;
+  uint32_t remaining_ms;
+} VaultSpendPhaseResult;
+
+VaultSpendScanResult vault_spend_scan_begin(void);
+VaultSpendScanResult vault_spend_scan_frame(VaultNativeToken handle,
+    const uint8_t *fragment, size_t len);
+/* Exact active handle before approval, or exact lease after approval. Phases:
+ * 0 none, 1 scanning, 2 awaiting camera stop, 3 awaiting review,
+ * 4 review authentication, 5 review, 6 signing authentication, 7 signing,
+ * 8 response. Remaining time is monotonic-deadline based and never renews a
+ * phase. */
+VaultSpendPhaseResult vault_spend_phase(VaultNativeToken handle_or_lease);
+/* Call only after the platform has stopped and hidden the camera. */
+uint32_t vault_spend_camera_stopped(VaultNativeToken handle);
+/* Uses only the process viewing identity. Success returns bounded, strict
+ * schema-2 JSON and its complete immutable native binding. */
+VaultSpendReviewResult vault_custody_spend_review(VaultNativeToken handle);
+/* Deliberate approval starts a consumed operation. Finish requires another
+ * fresh protected retrieval and returns only canonical wire-v1 response CBOR. */
+VaultNativeLeaseResult vault_spend_begin(VaultSpendBinding binding);
+VaultNativeRollbackResult vault_spend_rollback(VaultNativeToken lease);
+VaultNativeFinishResult vault_custody_spend_finish(VaultNativeToken lease,
+    const uint8_t *payload, size_t len);
+VaultNativeDisplayResult vault_spend_render_response(VaultNativeToken lease,
+    const uint8_t *input, size_t len);
+uint32_t vault_spend_status(VaultNativeToken lease);
+uint32_t vault_spend_abort(VaultNativeToken lease);
+
+/* Native recovery UI only. Draft lifetime is 300 seconds from create/restore;
+ * reset/background clears it. Words never cross a Flutter channel. */
+VaultNativeFinishResult vault_custody_dictionary(void); /* 2048 public words + LF */
+VaultNativeLeaseResult vault_custody_create(void);
+/* Optional physical-dice creation. The same token and original 300-second
+ * deadline continue into the ordinary backup-confirmation flow. */
+VaultNativeLeaseResult vault_custody_create_dice(void);
+/* The raw 32-byte OS base represented reversibly as exactly 24 big-endian
+ * BIP39 word indices (48 secret bytes). These are pre-mix recomputation words,
+ * not the final wallet backup. */
+VaultNativeFinishResult vault_custody_dice_base_words(VaultNativeToken token);
+typedef struct VaultDiceMutationResult {
+  uint32_t status;
+  uint16_t count;
+  uint16_t reserved;
+} VaultDiceMutationResult;
+VaultDiceMutationResult vault_custody_dice_append(VaultNativeToken token,
+    uint32_t face);
+VaultDiceMutationResult vault_custody_dice_undo(VaultNativeToken token);
+/* Status 17 and 18 leave the same draft editable. Success transitions the
+ * same token to the ordinary backup draft without renewing its deadline. */
+uint32_t vault_custody_dice_finish(VaultNativeToken token);
+/* Exactly 24 big-endian u16 English word indices: 48 borrowed secret bytes. */
+VaultNativeLeaseResult vault_custody_restore(const uint8_t *input, size_t len);
+/* Completes only the exact checksum-validated restore draft. Success returns
+ * the same 80-byte SECRET plaintext as backup confirmation. */
+VaultNativeFinishResult vault_custody_complete_restore(VaultNativeToken token);
+VaultNativeFinishResult vault_custody_words(VaultNativeToken token); /* 48 secret bytes */
+VaultNativeFinishResult vault_custody_challenge(VaultNativeToken token); /* 3 positions */
+/* Three big-endian u16 answers; consumes the matching creation draft even on
+ * a wrong answer. Restored drafts use vault_custody_complete_restore instead.
+ * Success returns the 80-byte SECRET plaintext to protect atomically.
+ * Free every output with vault_mobile_free and clear native caller copies. */
+VaultNativeFinishResult vault_custody_confirm(VaultNativeToken token,
+                                        const uint8_t *input, size_t len);
+uint32_t vault_custody_abort(VaultNativeToken token);
+/* Explicit selected-context account disclosure. Kinds are canonical protocol
+ * kinds: 1 account, 6 TEX extension, 9 pairing envelope. Begin binds the kind,
+ * exact 32-byte UI intent, selected viewing generation and one original
+ * 120-second deadline, native network epoch and viewing identity. Finish
+ * reconstructs canonical CBOR from that viewing-only claim; it accepts no seed,
+ * protected record or passphrase. No unavailable-context fallback exists. */
+VaultQrLifetimeLeaseResult vault_custody_export_begin(uint32_t kind,
+    const uint8_t *intent, size_t intent_len);
+VaultNativeFinishResult vault_custody_export_finish(VaultNativeToken lease);
+uint32_t vault_custody_export_cancel(VaultNativeToken lease);
+/* Separate public renderer for a completed kind-6 disclosure. */
+VaultNativeDisplayResult vault_custody_render_tex_account_extension(
+    const uint8_t *input, size_t len);
+/* Native QR renderer for the exact kind-9 bytes; returns bounded metadata and
+ * modules without publishing the pairing CBOR through the Dart channel. */
+VaultNativeDisplayResult vault_custody_render_pairing_context(
+    const uint8_t *input, size_t len);
+/* Validate the complete canonical Mainnet custody record. Noncanonical
+ * record domains fail; request-network checks are separate. */
+uint32_t vault_custody_validate(const uint8_t *input, size_t len);
+/* Validate canonical custody before native-selected network derivation:
+ * 0 valid, 1 invalid. Grants no request or signing authority. */
+uint32_t vault_custody_network_status(const uint8_t *input, size_t len);
+
+/* Native-only phrase viewing, distinct from draft/signing capabilities.
+ * Begin is keyless. Fresh protected retrieval is the platform caller's duty.
+ * The exact owner is consumed once, with an original 120-second deadline. */
+typedef struct VaultPhraseBeginResult {
+  uint32_t status;
+  VaultNativeToken handle;
+} VaultPhraseBeginResult;
+VaultPhraseBeginResult vault_phrase_reveal_begin(void);
+/* Caller-owned output avoids returning a secret struct by value. Success writes
+ * exactly 24 big-endian u16 English word indices (each <2048). The 48-byte
+ * output is exclusively writable during the call, with no concurrent access,
+ * and must not overlap the borrowed 80-byte protected payload.
+ * Valid output is zeroed before every failure. Null/wrong-size output is never
+ * written. Wrong handle/input size preserves the owner; failure after claim
+ * consumes it. No seed, full phrase string, or Flutter/JSON getter is exposed.
+ * Erase caller output and protected bytes on every path. The platform must
+ * suppress late results, shield and erase displayed words by the original
+ * deadline, then confirm exact cancellation with status 0, 2 or 5. Core expiry
+ * cannot retract bytes already returned to native memory. */
+uint32_t vault_custody_reveal_phrase(VaultNativeToken handle,
+    const uint8_t *payload, size_t payload_len, uint8_t *output, size_t output_len);
+
+/* Process viewing identity installation. Prepare derives and stages viewing
+ * data but never publishes it. The platform clears protected plaintext and
+ * releases its storage owner before commit makes the identity available. */
+typedef struct VaultViewingInstallResult {
+  uint32_t status;
+  VaultNativeToken install;
+} VaultViewingInstallResult;
+VaultViewingInstallResult vault_viewing_install_begin(void);
+uint32_t vault_custody_viewing_install_prepare(VaultNativeToken install,
+    const uint8_t *payload, size_t len);
+uint32_t vault_viewing_install_commit(VaultNativeToken install);
+uint32_t vault_viewing_install_cancel(VaultNativeToken install);
+uint32_t vault_viewing_invalidate(void);
+uint32_t vault_viewing_status(void);
+
+/* Native-only ephemeral BIP39 passphrase viewing context. The two UTF-8
+ * entries are NFKD-normalized and compared inside Rust. Prepare consumes the
+ * authenticated custody material before staging only viewing identity.
+ * Commit keeps the installed base identity for background restoration. */
+typedef struct VaultPassphraseContextBeginResult {
+  uint32_t status;
+  VaultNativeToken context;
+} VaultPassphraseContextBeginResult;
+typedef struct VaultPassphraseContextCloseResult {
+  uint32_t status;
+  VaultNativeToken close;
+} VaultPassphraseContextCloseResult;
+typedef struct VaultPassphraseContextStateResult {
+  uint32_t status;
+  uint32_t kind; /* 0 unavailable, 1 base, 2 passphrase-derived */
+} VaultPassphraseContextStateResult;
+VaultPassphraseContextBeginResult vault_passphrase_context_begin(void);
+uint32_t vault_passphrase_context_submit(VaultNativeToken context,
+    const uint8_t *first, size_t first_len,
+    const uint8_t *confirmation, size_t confirmation_len);
+uint32_t vault_custody_passphrase_context_prepare(VaultNativeToken context,
+    const uint8_t *payload, size_t len);
+uint32_t vault_passphrase_context_commit(VaultNativeToken context);
+/* Cancel only a pending open; preserve any current base-wallet request.
+ * Close is global lock/background cleanup: revoke the selected hidden context
+ * (or pending open), cancel the current request, then drain authorization and
+ * viewing claims before close_commit reports success. */
+uint32_t vault_passphrase_context_cancel(VaultNativeToken context);
+VaultPassphraseContextCloseResult vault_passphrase_context_close_begin(void);
+uint32_t vault_passphrase_context_close_commit(VaultNativeToken close);
+VaultPassphraseContextStateResult vault_passphrase_context_status(void);
+
+/* Viewing only: distinct from a draft token or signing authorization lease.
+ * These calls use the installed process identity and perform no protected read. */
+typedef struct VaultScanResult {
+  uint32_t status;
+  VaultNativeToken handle;
+  uint32_t lifetime_kind;
+  uint32_t remaining_ms;
+} VaultScanResult;
+VaultScanResult vault_custody_begin_review_scan(void);
+/* Separate bounded 2..4-recipient authority. It shares the immutable owner and
+ * v1 wire binding, but is not reachable through the ordinary Flutter route. */
+VaultScanResult vault_custody_begin_multiple_recipient_review_scan(
+    void);
+/* Separate bounded 2..4 independent-transaction batch authority. */
+VaultScanResult vault_custody_begin_independent_batch_review_scan(
+    void);
+
+/* Closed selected-network linked funding/payment pair. */
+VaultScanResult vault_custody_begin_linked_tex_review_scan(
+    void);
+
+/* Plain canonical selected-network Orchard-only UA, 1..128 bytes; no URI/normalization.
+ * Begin reserves camera ownership without key access. Candidate validation is
+ * stateless. Verification consumes the exact address handle once using the
+ * installed viewing identity; it cannot authorize spending. Cancel with the exact
+ * originating handle. The original 120-second deadline is never renewed. */
+VaultQrLifetimeLeaseResult vault_address_scan_begin(void);
+uint32_t vault_address_validate_candidate(const uint8_t *input, size_t len);
+typedef struct VaultAddressVerificationResult {
+  uint32_t status;
+  uint32_t ownership; /* 1 external, 2 internal/change, 3 not owned */
+  uint32_t address_len;
+  uint8_t canonical_address[128];
+} VaultAddressVerificationResult;
+/* Failure fields and unused address tail are zero. A successful not-owned
+ * result is not a verified receive address. Internal ownership is distinct.
+ * Invalid inputs rejected before claim leave the owner intact. Every platform
+ * terminal path must cancel this exact handle and confirm status 0, 2 or 5;
+ * unknown cleanup is a sticky custody fault, never a generic reset fallback.
+ * The borrowed address remains unchanged for this call; erase owned result
+ * copies after use. No UFVK/diversifier index is returned. */
+VaultAddressVerificationResult vault_custody_verify_address(VaultNativeToken handle,
+    const uint8_t *address, size_t address_len);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

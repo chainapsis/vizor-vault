@@ -4,15 +4,15 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/account_display_name.dart';
-import 'package:seal/data/native_service.dart';
-import 'package:seal/data/passphrase_service.dart';
-import 'package:seal/data/recovery_service.dart';
-import 'package:seal/data/retirement_service.dart';
-import 'package:seal/data/vault_service.dart';
-import 'package:seal/main.dart';
-import 'package:seal/ui/app_controller.dart';
-import 'package:seal/ui/seal_controller.dart';
+import 'package:vault/data/account_display_name.dart';
+import 'package:vault/data/native_service.dart';
+import 'package:vault/data/passphrase_service.dart';
+import 'package:vault/data/recovery_service.dart';
+import 'package:vault/data/retirement_service.dart';
+import 'package:vault/data/vault_service.dart';
+import 'package:vault/main.dart';
+import 'package:vault/ui/app_controller.dart';
+import 'package:vault/ui/vault_controller.dart';
 
 import 'support/custody_fakes.dart';
 import 'support/address_fakes.dart';
@@ -68,7 +68,7 @@ final class UncertainRetirementService implements RetirementService {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late CustodyObservationNative native;
-  late SealController signer;
+  late VaultController signer;
   late MemoryVaultService vault;
   late RecordingAccountDisplayNameStore names;
   late UncertainRetirementService retirement;
@@ -77,7 +77,7 @@ void main() {
 
   setUp(() {
     native = CustodyObservationNative();
-    signer = SealController(native);
+    signer = VaultController(native);
     vault = MemoryVaultService(
       state: VaultState.locked,
       profile: RecoveryProfile.androidStrongBox.wireId,
@@ -414,8 +414,8 @@ void main() {
     },
   );
 
-  test('SealApp accepts an injected account display-name store', () {
-    final widget = SealApp(
+  test('VaultApp accepts an injected account display-name store', () {
+    final widget = VaultApp(
       passphraseService: PassphraseFake(),
       controller: signer,
       accountDisplayNameStore: names,

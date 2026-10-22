@@ -26,7 +26,7 @@ final class SharedSpendTests: XCTestCase {
     XCTAssertEqual(IOSQrLifetime.untimed.channelValue(now: 10)?["kind"] as? String, "untimed")
   }
   private func binding(seed: UInt8 = 1) -> IOSSharedSpendBinding {
-    var value = SealSpendBinding()
+    var value = VaultSpendBinding()
     withUnsafeMutableBytes(of: &value) { bytes in
       for index in bytes.indices { bytes[index] = seed &+ UInt8(index / 32) }
     }
@@ -34,7 +34,7 @@ final class SharedSpendTests: XCTestCase {
   }
 
   private func linkedBinding(seed: UInt8 = 21) -> IOSSharedSpendBinding {
-    var value = SealNativeLinkedTexBinding()
+    var value = VaultNativeLinkedTexBinding()
     withUnsafeMutableBytes(of: &value) { bytes in
       for index in bytes.indices { bytes[index] = seed &+ UInt8(index / 32) }
     }
@@ -42,7 +42,7 @@ final class SharedSpendTests: XCTestCase {
   }
 
   private func transparentBinding(seed: UInt8 = 41) -> IOSSharedSpendBinding {
-    var value = SealNativeTransparentOperationBinding()
+    var value = VaultNativeTransparentOperationBinding()
     withUnsafeMutableBytes(of: &value) { bytes in
       for index in bytes.indices { bytes[index] = seed &+ UInt8(index / 32) }
     }
@@ -228,8 +228,8 @@ final class SharedSpendTests: XCTestCase {
   }
 
   private func scan(seed: UInt8 = 1, status: UInt32 = 0,
-                    unique: UInt32 = 0, expected: UInt32 = 0) -> SealSpendScanResult {
-    var result = SealSpendScanResult()
+                    unique: UInt32 = 0, expected: UInt32 = 0) -> VaultSpendScanResult {
+    var result = VaultSpendScanResult()
     result.status = status
     result.unique_fragments = unique
     result.expected_fragments = expected
@@ -237,8 +237,8 @@ final class SharedSpendTests: XCTestCase {
     return result
   }
 
-  private func resourceLimitScan(malformed: Bool = false) -> SealSpendScanResult {
-    var result = SealSpendScanResult()
+  private func resourceLimitScan(malformed: Bool = false) -> VaultSpendScanResult {
+    var result = VaultSpendScanResult()
     result.status = 13
     if malformed {
       result.unique_fragments = 1
@@ -249,26 +249,26 @@ final class SharedSpendTests: XCTestCase {
     return result
   }
 
-  private func unsupportedAddressScan() -> SealSpendScanResult {
-    var result = SealSpendScanResult()
+  private func unsupportedAddressScan() -> VaultSpendScanResult {
+    var result = VaultSpendScanResult()
     result.status = 19
     return result
   }
 
-  private func consensusBranchExpiryScan() -> SealSpendScanResult {
-    var result = SealSpendScanResult()
+  private func consensusBranchExpiryScan() -> VaultSpendScanResult {
+    var result = VaultSpendScanResult()
     result.status = 20
     return result
   }
 
-  private func phase(_ value: UInt32, remainingMs: UInt32 = 42_000) -> SealSpendPhaseResult {
-    SealSpendPhaseResult(
+  private func phase(_ value: UInt32, remainingMs: UInt32 = 42_000) -> VaultSpendPhaseResult {
+    VaultSpendPhaseResult(
       status: 0, phase: value, lifetime_kind: IOSQrLifetime.timedTag,
       remaining_ms: remainingMs)
   }
 
-  private func token(_ seed: UInt8 = 9) -> SealNativeToken {
-    var value = SealNativeToken()
+  private func token(_ seed: UInt8 = 9) -> VaultNativeToken {
+    var value = VaultNativeToken()
     _ = withUnsafeMutableBytes(of: &value) {
       $0.initializeMemory(as: UInt8.self, repeating: seed)
     }
@@ -278,8 +278,8 @@ final class SharedSpendTests: XCTestCase {
   private func roundScan(_ seed: UInt8, state: UInt32 = 0,
                          unique: UInt32 = 0, expected: UInt32 = 0,
                          lifetimeKind: UInt32 = IOSQrLifetime.timedTag,
-                         remainingMs: UInt32 = 42_000) -> SealRoundScanResult {
-    var value = SealRoundScanResult()
+                         remainingMs: UInt32 = 42_000) -> VaultRoundScanResult {
+    var value = VaultRoundScanResult()
     value.status = 0
     value.scan = token(seed)
     value.unique_fragments = unique
@@ -292,8 +292,8 @@ final class SharedSpendTests: XCTestCase {
 
   private func roundHidden(_ seed: UInt8,
                            lifetimeKind: UInt32 = IOSQrLifetime.timedTag,
-                           remainingMs: UInt32 = 40_000) -> SealRoundHiddenResult {
-    var value = SealRoundHiddenResult()
+                           remainingMs: UInt32 = 40_000) -> VaultRoundHiddenResult {
+    var value = VaultRoundHiddenResult()
     value.status = 0
     value.hidden = token(seed)
     value.lifetime_kind = lifetimeKind
@@ -303,8 +303,8 @@ final class SharedSpendTests: XCTestCase {
 
   private func roundReplay(_ seed: UInt8,
                            lifetimeKind: UInt32 = IOSQrLifetime.timedTag,
-                           remainingMs: UInt32 = 38_000) -> SealRoundHiddenAcknowledgeResult {
-    var value = SealRoundHiddenAcknowledgeResult()
+                           remainingMs: UInt32 = 38_000) -> VaultRoundHiddenAcknowledgeResult {
+    var value = VaultRoundHiddenAcknowledgeResult()
     value.status = 0
     value.outcome = 2
     value.response.display = token(seed)
@@ -316,8 +316,8 @@ final class SharedSpendTests: XCTestCase {
 
   private func roundReviewed(_ seed: UInt8, outcome: UInt32 = 1,
                              lifetimeKind: UInt32 = IOSQrLifetime.timedTag,
-                             remainingMs: UInt32 = 38_000) -> SealRoundHiddenAcknowledgeResult {
-    var value = SealRoundHiddenAcknowledgeResult()
+                             remainingMs: UInt32 = 38_000) -> VaultRoundHiddenAcknowledgeResult {
+    var value = VaultRoundHiddenAcknowledgeResult()
     value.status = 0
     value.outcome = outcome
     value.review = token(seed)
@@ -328,14 +328,14 @@ final class SharedSpendTests: XCTestCase {
     return value
   }
 
-  private func roundHiddenFailure(_ status: UInt32) -> SealRoundHiddenAcknowledgeResult {
-    var value = SealRoundHiddenAcknowledgeResult()
+  private func roundHiddenFailure(_ status: UInt32) -> VaultRoundHiddenAcknowledgeResult {
+    var value = VaultRoundHiddenAcknowledgeResult()
     value.status = status
     return value
   }
 
-  private func roundScanFailure(_ status: UInt32) -> SealRoundScanResult {
-    var value = SealRoundScanResult()
+  private func roundScanFailure(_ status: UInt32) -> VaultRoundScanResult {
+    var value = VaultRoundScanResult()
     value.status = status
     return value
   }
@@ -473,7 +473,7 @@ final class SharedSpendTests: XCTestCase {
   }
 
   func testBindingRequiresAllSevenExactFieldsAndErasesSource() {
-    var native = SealSpendBinding()
+    var native = VaultSpendBinding()
     withUnsafeMutableBytes(of: &native) { bytes in
       for index in bytes.indices { bytes[index] = UInt8(index / 32 + 1) }
     }
@@ -623,7 +623,7 @@ final class SharedSpendTests: XCTestCase {
   }
 
   func testLinkedTexBindingHasDedicatedExactNinetySixByteShape() {
-    XCTAssertEqual(MemoryLayout<SealNativeLinkedTexBinding>.size, 96)
+    XCTAssertEqual(MemoryLayout<VaultNativeLinkedTexBinding>.size, 96)
     let owner = linkedBinding()
     let exact = owner.dictionary()!
     XCTAssertEqual(Set(exact.keys), ["profile", "handle", "linkedDigest", "reviewHash"])
@@ -899,7 +899,7 @@ final class SharedSpendTests: XCTestCase {
       var foreground = true
       var nativePhase: UInt32 = 1
       var reviewCallback: ((Result<IOSSharedSpendReview, IOSVaultFailure>) -> Void)?
-      var finishCallback: ((Result<(SealNativeToken, IOSSharedSpendCanonicalResponse), IOSVaultFailure>) -> Void)?
+      var finishCallback: ((Result<(VaultNativeToken, IOSSharedSpendCanonicalResponse), IOSVaultFailure>) -> Void)?
       var renderCallback: ((Result<IOSSharedSpendFrames, IOSVaultFailure>) -> Void)?
       var cleanupCallback: ((Result<Void, IOSVaultFailure>) -> Void)?
       let coordinator = IOSSharedSpendCoordinator(
@@ -948,7 +948,7 @@ final class SharedSpendTests: XCTestCase {
       foreground = true
       nativePhase = 8
       finishCallback?(.success((token(), IOSSharedSpendCanonicalResponse(
-        SealNativeFinishResult(status: 0, response: SealMobileBuffer(data: nil, len: 0))
+        VaultNativeFinishResult(status: 0, response: VaultMobileBuffer(data: nil, len: 0))
       ))))
       XCTAssertNotNil(renderCallback)
       XCTAssertFalse(coordinator.requiresPrivacyCover)
@@ -1063,11 +1063,11 @@ final class SharedSpendTests: XCTestCase {
         completion(.success(self.review(binding)))
       },
       finish: { binding, _, _, completion in
-        var lease = SealNativeToken()
+        var lease = VaultNativeToken()
         _ = withUnsafeMutableBytes(of: &lease) { $0.initializeMemory(as: UInt8.self, repeating: 9) }
         nativePhase = 8
         completion(.success((lease, IOSSharedSpendCanonicalResponse(
-          SealNativeFinishResult(status: 0, response: SealMobileBuffer(data: nil, len: 0))
+          VaultNativeFinishResult(status: 0, response: VaultMobileBuffer(data: nil, len: 0))
         ))))
       },
       render: { _, _, binding, _, _, completion in completion(.success(self.frames(binding)!)) },
@@ -1144,7 +1144,7 @@ final class SharedSpendTests: XCTestCase {
           XCTAssertEqual(binding.profile, .linkedTexV1)
           nativePhase = 8
           completion(.success((self.token(), IOSSharedSpendCanonicalResponse(
-            SealNativeFinishResult(status: 0, response: SealMobileBuffer(data: nil, len: 0))
+            VaultNativeFinishResult(status: 0, response: VaultMobileBuffer(data: nil, len: 0))
           ))))
         },
         render: { _, _, binding, _, _, completion in
@@ -1260,7 +1260,7 @@ final class SharedSpendTests: XCTestCase {
       let adopted = try! coordinator.adopt(
         id: id, begin: scan(), storageOwner: try! gate.reserveOwner()
       ).get()
-      snapshot = SealSpendPhaseResult(status: 5, phase: 0, lifetime_kind: 0, remaining_ms: 0)
+      snapshot = VaultSpendPhaseResult(status: 5, phase: 0, lifetime_kind: 0, remaining_ms: 0)
       XCTAssertNil(coordinator.acceptFrame(scan(status: 4), handle: adopted.handle))
       XCTAssertEqual(events.last?["phase"] as? String, "error")
       XCTAssertEqual((events.last?["result"] as? [String: Any])?["code"] as? String, "expired")
@@ -1462,7 +1462,7 @@ final class SharedSpendTests: XCTestCase {
       let gate = IOSVaultStorageGate()
       var nativePhase: UInt32 = 1
       var acceptedBinding: IOSSharedSpendBinding?
-      var finishCallback: ((Result<(SealNativeToken, IOSSharedSpendCanonicalResponse), IOSVaultFailure>) -> Void)?
+      var finishCallback: ((Result<(VaultNativeToken, IOSSharedSpendCanonicalResponse), IOSVaultFailure>) -> Void)?
       var abortedLeases = 0
       let coordinator = IOSSharedSpendCoordinator(
         inspectPhase: { _ in self.phase(nativePhase) }, inspectProfile: { _ in 1 }, foreground: { true },
@@ -1495,9 +1495,9 @@ final class SharedSpendTests: XCTestCase {
       XCTAssertEqual(outcomes.count, 1)
       XCTAssertEqual(outcomes.first?.failure, .cancelled)
 
-      let allocation = seal_vault_dictionary().response
+      let allocation = vault_custody_dictionary().response
       let response = IOSSharedSpendCanonicalResponse(
-        SealNativeFinishResult(status: 0, response: allocation)
+        VaultNativeFinishResult(status: 0, response: allocation)
       )
       finishCallback?(.success((token(41), response)))
       XCTAssertEqual(outcomes.count, 1)
@@ -1526,7 +1526,7 @@ final class SharedSpendTests: XCTestCase {
         finish: { _, _, _, completion in
           nativePhase = 8
           completion(.success((self.token(61), IOSSharedSpendCanonicalResponse(
-            SealNativeFinishResult(status: 0, response: SealMobileBuffer(data: nil, len: 0))
+            VaultNativeFinishResult(status: 0, response: VaultMobileBuffer(data: nil, len: 0))
           ))))
         },
         render: { _, _, _, _, _, completion in renderCallback = completion },
@@ -1568,7 +1568,7 @@ final class SharedSpendTests: XCTestCase {
         String(repeating: $0, count: 64)
       }
       var nextAlias = 0
-      var acknowledgement: ((SealRoundHiddenAcknowledgeResult) -> Void)?
+      var acknowledgement: ((VaultRoundHiddenAcknowledgeResult) -> Void)?
       var acknowledged = 0
       var redisplayRoundIndex = 0
       let gate = IOSVaultStorageGate()
@@ -1663,7 +1663,7 @@ final class SharedSpendTests: XCTestCase {
         let oldLifetime: IOSQrLifetime = oldTimed ? .timed(deadline: 140) : .untimed
         let freshLifetime: IOSQrLifetime = oldTimed ? .untimed : .timed(deadline: 130)
         var alias = 0
-        var acknowledgement: ((SealRoundHiddenAcknowledgeResult) -> Void)?
+        var acknowledgement: ((VaultRoundHiddenAcknowledgeResult) -> Void)?
         var reviewOperationId = String(repeating: "ab", count: 32)
         var reviewRoundIndex = 0
         var reviewLifetime = oldLifetime
@@ -1775,7 +1775,7 @@ final class SharedSpendTests: XCTestCase {
       let oldLifetime = IOSQrLifetime.timed(deadline: 101)
       var clock: TimeInterval = 100
       var alias = 0
-      var acknowledgement: ((SealRoundHiddenAcknowledgeResult) -> Void)?
+      var acknowledgement: ((VaultRoundHiddenAcknowledgeResult) -> Void)?
       var terminalCount = 0
       let gate = IOSVaultStorageGate()
       let owner = try! gate.reserveOwner()
@@ -1852,9 +1852,9 @@ final class SharedSpendTests: XCTestCase {
         String(repeating: $0, count: 64)
       }
       var nextAlias = 0
-      var acknowledgement: ((SealRoundHiddenAcknowledgeResult) -> Void)?
+      var acknowledgement: ((VaultRoundHiddenAcknowledgeResult) -> Void)?
       var reviewCompletion: ((Result<(IOSSigningRoundReview, IOSQrLifetime), IOSVaultFailure>) -> Void)?
-      var finishCompletion: ((Result<(SealRoundResponseHandle, IOSQrLifetime), IOSVaultFailure>) -> Void)?
+      var finishCompletion: ((Result<(VaultRoundResponseHandle, IOSQrLifetime), IOSVaultFailure>) -> Void)?
       var requestRetireCount = 0
       var terminalCount = 0
       let gate = IOSVaultStorageGate()
@@ -1939,7 +1939,7 @@ final class SharedSpendTests: XCTestCase {
       let id = String(repeating: "a", count: 64)
       let operationId = String(repeating: "ab", count: 32)
       var alias = 0
-      var acknowledgement: ((SealRoundHiddenAcknowledgeResult) -> Void)?
+      var acknowledgement: ((VaultRoundHiddenAcknowledgeResult) -> Void)?
       var reviewCalls = 0
       var finishCalls = 0
       var redisplayCalls = 0
@@ -2072,7 +2072,7 @@ final class SharedSpendTests: XCTestCase {
     onMain {
       let id = String(repeating: "b", count: 64)
       var alias = 0
-      var acknowledgement: ((SealRoundHiddenAcknowledgeResult) -> Void)?
+      var acknowledgement: ((VaultRoundHiddenAcknowledgeResult) -> Void)?
       var drainCompletion: ((UInt32) -> Void)?
       var observedDrainStatuses: [UInt32] = []
       let gate = IOSVaultStorageGate()

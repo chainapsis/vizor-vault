@@ -140,12 +140,12 @@ internal class E2EReviewQrView(
                     "source-part-boundary/${checkNotNull(activity.sourcePartBoundaryScenario).fixtureName}/frames.json"
                 activity.appFaultScenario != null ->
                     "app-faults/signer/${checkNotNull(activity.appFaultScenario).fixtureName}/frames.json"
-                activity.intent.getBooleanExtra("sealIndependentBatch", false) ->
+                activity.intent.getBooleanExtra("vaultIndependentBatch", false) ->
                     "independent-batch-native-vault/request-frames.json"
-                activity.intent.getBooleanExtra("sealMultipleRecipient", false) ->
+                activity.intent.getBooleanExtra("vaultMultipleRecipient", false) ->
                     "multiple-recipient-native-vault/request-frames.json"
-                activity.intent.getStringExtra("sealSharedRouteCase") != null -> {
-                    val case = checkNotNull(activity.intent.getStringExtra("sealSharedRouteCase"))
+                activity.intent.getStringExtra("vaultSharedRouteCase") != null -> {
+                    val case = checkNotNull(activity.intent.getStringExtra("vaultSharedRouteCase"))
                     check(case in setOf(
                         "linked-ordinary-shielded-parent-testnet",
                         "linked-ordinary-transparent-parent-testnet",
@@ -154,8 +154,8 @@ internal class E2EReviewQrView(
                     ))
                     "transparent-operations/$case/request-frames.json"
                 }
-                activity.intent.getStringExtra("sealNativeImmediateCase") != null -> {
-                    val case = checkNotNull(activity.intent.getStringExtra("sealNativeImmediateCase"))
+                activity.intent.getStringExtra("vaultNativeImmediateCase") != null -> {
+                    val case = checkNotNull(activity.intent.getStringExtra("vaultNativeImmediateCase"))
                     check(case in setOf(
                         "test-immediate-3",
                         "test-immediate-17",
@@ -164,8 +164,8 @@ internal class E2EReviewQrView(
                     ))
                     "native-immediate-producer/$case/request-frames.json"
                 }
-                activity.intent.getStringExtra("sealNativeCorpusCase") != null -> {
-                    val case = checkNotNull(activity.intent.getStringExtra("sealNativeCorpusCase"))
+                activity.intent.getStringExtra("vaultNativeCorpusCase") != null -> {
+                    val case = checkNotNull(activity.intent.getStringExtra("vaultNativeCorpusCase"))
                     check(case in setOf(
                         "testnet-maximum-no-change",
                         "testnet-ordinary",
@@ -176,8 +176,8 @@ internal class E2EReviewQrView(
                     ))
                     "native-producer-roundtrip/$case/request-frames.json"
                 }
-                activity.intent.getStringExtra("sealNativeProducerProfile") != null -> {
-                    val profile = checkNotNull(activity.intent.getStringExtra("sealNativeProducerProfile"))
+                activity.intent.getStringExtra("vaultNativeProducerProfile") != null -> {
+                    val profile = checkNotNull(activity.intent.getStringExtra("vaultNativeProducerProfile"))
                     check(profile in setOf(
                         "maximum-no-change",
                         "ordinary",

@@ -2,21 +2,21 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/account_display_name.dart';
-import 'package:seal/data/camera_service.dart';
-import 'package:seal/data/native_service.dart';
-import 'package:seal/data/native_support_diagnostic.dart';
-import 'package:seal/data/retirement_service.dart';
-import 'package:seal/data/vault_service.dart';
-import 'package:seal/ui/app_controller.dart';
-import 'package:seal/ui/app_theme.dart';
-import 'package:seal/ui/product_shell.dart';
-import 'package:seal/ui/request_controller.dart';
-import 'package:seal/ui/seal_controller.dart';
-import 'package:seal/ui/shared_request_controller.dart';
-import 'package:seal/ui/vault_problem.dart';
-import 'package:seal/ui/task_components.dart';
-import 'package:seal/ui/vault_problem_details.dart';
+import 'package:vault/data/account_display_name.dart';
+import 'package:vault/data/camera_service.dart';
+import 'package:vault/data/native_service.dart';
+import 'package:vault/data/native_support_diagnostic.dart';
+import 'package:vault/data/retirement_service.dart';
+import 'package:vault/data/vault_service.dart';
+import 'package:vault/ui/app_controller.dart';
+import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/product_shell.dart';
+import 'package:vault/ui/request_controller.dart';
+import 'package:vault/ui/vault_controller.dart';
+import 'package:vault/ui/shared_request_controller.dart';
+import 'package:vault/ui/vault_problem.dart';
+import 'package:vault/ui/task_components.dart';
+import 'package:vault/ui/vault_problem_details.dart';
 
 import 'support/custody_fakes.dart';
 import 'support/design_capture.dart';
@@ -79,7 +79,7 @@ void main() {
       configureCaptureViewport(tester, viewport);
       final boundary = GlobalKey();
       final native = CustodyObservationNative();
-      final signer = SealController(native);
+      final signer = VaultController(native);
       final vault = MemoryVaultService(
         state: VaultState.locked,
         profile: 'android-strongbox',
@@ -260,7 +260,7 @@ void main() {
     testWidgets('storage support details ${viewport.name}', (tester) async {
       configureCaptureViewport(tester, viewport);
       final boundary = GlobalKey();
-      final signer = SealController(CustodyObservationNative());
+      final signer = VaultController(CustodyObservationNative());
       final vault = MemoryVaultService()
         ..onInventory = () async => VaultInventory.fromNative({
           'version': 1,
@@ -344,7 +344,7 @@ void main() {
   testWidgets('Home labels an unconfirmed voting response as a signature', (
     tester,
   ) async {
-    final signer = SealController(CustodyObservationNative());
+    final signer = VaultController(CustodyObservationNative());
     late final RecordingSharedSpendService shared;
     shared = RecordingSharedSpendService(
       canonicalRound: true,
@@ -551,7 +551,7 @@ void main() {
   testWidgets('empty preview Settings has no recovery-word action', (
     tester,
   ) async {
-    final signer = SealController(CustodyObservationNative());
+    final signer = VaultController(CustodyObservationNative());
     final app = AppController(
       signer,
       passphraseService: PassphraseFake(),

@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/native_support_diagnostic.dart';
+import 'package:vault/data/native_support_diagnostic.dart';
 
 void main() {
   test('accepts only fixed version one phase and reason values', () {

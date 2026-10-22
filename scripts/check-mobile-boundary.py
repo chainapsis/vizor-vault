@@ -14,9 +14,9 @@ def validate_mobile_privileges(metadata, reachable_packages):
     """Require exclusive mobile privilege in the selected normal/build graph."""
     consumers = sorted(package["name"] for package in metadata["packages"]
         if package["name"] in reachable_packages
-        and any(dependency["name"] == "seal-core" and "native-vault" in dependency["features"]
+        and any(dependency["name"] == "vault-core" and "native-vault" in dependency["features"]
                 for dependency in package["dependencies"]))
-    if consumers != ["seal-mobile"]:
+    if consumers != ["vault-mobile"]:
         raise AssertionError(consumers)
     return consumers
 
@@ -40,7 +40,7 @@ def main():
         cwd=ROOT, text=True))
     records = []
     for target in ("aarch64-linux-android", "aarch64-apple-ios", "aarch64-apple-ios-sim"):
-        command = ["cargo", "tree", "--locked", "-p", "seal-mobile", "--target", target,
+        command = ["cargo", "tree", "--locked", "-p", "vault-mobile", "--target", target,
                    "--edges", "normal,build", "--prefix", "none", "--format", "{p}|{f}"]
         output = subprocess.check_output(command, cwd=ROOT, text=True)
         packages = set()
@@ -52,7 +52,7 @@ def main():
             assert name not in baseline.FORBIDDEN_PACKAGES, (target, name)
             assert not enabled & forbidden, (target, name, enabled & forbidden)
             if "native-vault" in enabled:
-                assert name == "seal-core", (target, name)
+                assert name == "vault-core", (target, name)
                 native_vault_seen = True
             if name == "bip39":
                 validate_bip39_features(enabled)

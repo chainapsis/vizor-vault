@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/qr_lifetime.dart';
+import 'package:vault/data/qr_lifetime.dart';
 
 void main() {
   test(

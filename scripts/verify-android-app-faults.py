@@ -165,7 +165,7 @@ def verify_fixture_manifest(value):
 
 def generate_reference_fixtures(output):
     run([
-        "cargo", "run", "--locked", "-p", "seal-test-host", "--",
+        "cargo", "run", "--locked", "-p", "vault-test-host", "--",
         "app-fault-fixtures", output,
     ], timeout=180)
     manifest = output / "manifest.json"
@@ -255,7 +255,7 @@ def main():
         with (output / "build.log").open("w") as log:
             subprocess.run(
                 [
-                    "./gradlew", "-PsealNativeE2e=true",
+                    "./gradlew", "-PvaultNativeE2e=true",
                     "assembleE2e", "assembleE2eAndroidTest",
                 ],
                 cwd=ROOT / "app/android", stdout=log, stderr=subprocess.STDOUT,

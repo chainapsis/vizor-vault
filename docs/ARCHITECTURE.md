@@ -1,6 +1,6 @@
 # Offline Signer Architecture and QR Contract
 
-Naming: the product name is undecided. Seal was a tentative working title; `vizor-offline` is a proposed development label. Existing `seal-*` identifiers are technical PoC names.
+Naming: the product name is undecided. Seal was a tentative working title; `vizor-offline` is a proposed development label. Current `vault-*` identifiers name the technical components.
 
 Status: Rust reference plus storage-aware Flutter/native vault setup, viewing-only account QR, real-vault request review, deliberate approval, fresh protected retrieval, one-use signing and transient response QR. Both platform owners retain the exact immutable binding and phase-specific deadlines; raw response CBOR stays inside native custody and is cleared before matrix publication. Native recovery controls, receive-address verification and exact hidden-frame cleanup are connected on both platforms; protected phrase viewing is connected on both platforms. Isolated Android/iOS app lanes restore a public account, review and discard one request, then approve/sign a distinct request and independently decode actual response pixels against its fresh canonical response and original PCZT. Custody/authentication and decoded request-frame input are test-only substitutes. The complete private Vizor companion implements native account admission/storage, Flutter scanning/import/bootstrap recovery, dedicated account-zero transaction routes, lifecycle drains, durable submission and result adoption. Recorded software evidence includes ordinary two-app execution on Android/iOS compositions and two iOS apps, plus self and true-Max execution at their own revisions. Android-companion composition and birthday-policy checks also have revision-bounded software evidence. Fresh current-source paired acceptance remains unaccepted and open. Remaining core-shape acceptance, real OS authentication, physical camera exchange, release/custody acceptance and named-chain confirmation remain open. The pinned software profile is in [G1_REFERENCE.md](G1_REFERENCE.md); the mobile boundary is in [G2_MOBILE.md](G2_MOBILE.md), and the QR contract is in [QR_TRANSPORT.md](QR_TRANSPORT.md).
 
@@ -56,17 +56,17 @@ While offline, the offline signer cannot independently know the latest balance, 
 ## Modules
 
 ```text
-seal/
+vault/
   crates/
-    seal-core/          # PCZT policy, ownership, review model, signing
-    seal-protocol/      # bounded envelope/framing and response binding
-    seal-test-host/     # synthetic fixtures, proofs, finalization, verification
-    seal-mobile/        # G2.1: single review owner, C ABI and Android JNI
+    vault-core/          # PCZT policy, ownership, review model, signing
+    vault-protocol/      # bounded envelope/framing and response binding
+    vault-test-host/     # synthetic fixtures, proofs, finalization, verification
+    vault-mobile/        # G2.1: single review owner, C ABI and Android JNI
   app/                 # G2.1: synthetic Flutter review and native platform probes
   docs/
 ```
 
-G1 provides the core/protocol/host reference; G2.1 adds `seal-mobile` and `app/`. The host harness's proving dependencies must not flow into either mobile app. Neither stage modifies Vizor or connects the two repositories with path dependencies. They use upstream APIs directly and record the license, source, and revision of reused code.
+G1 provides the core/protocol/host reference; G2.1 adds `vault-mobile` and `app/`. The host harness's proving dependencies must not flow into either mobile app. Neither stage modifies Vizor or connects the two repositories with path dependencies. They use upstream APIs directly and record the license, source, and revision of reused code.
 
 The current canonical dependency family is `zakura-pczt 0.1.0-rc8` with Common4, including `zakura-orchard 4.0.0`, pinned by the workspace manifests and Cargo.lock. Frozen producer vectors retain their original provenance. Signing admission supports the closed NU6.3 and NU7 branch set. Native intake selects one exact branch from bounded PCZT data, and every member is checked against that policy. Unknown branches and mixed-branch rounds fail closed. Governance additionally binds the selected network’s snapshot-height branch to both PCZT and policy. A nonzero NU7 expiry before that network’s NU7 activation is rejected; zero retains its consensus no-expiry meaning. No current-tip oracle or broadcast-validity guarantee is implied, and NU6.3 remains supported for earlier snapshots and boundary requests. The pinned upstream voting producer still requires a separate NU7 update; signer-side support does not establish production NU7 voting acceptance.
 

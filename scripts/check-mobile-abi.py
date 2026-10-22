@@ -135,89 +135,89 @@ def main():
         target_dir = Path(configured) if configured else ROOT / "target"
     if target_dir is not None and not target_dir.is_absolute():
         target_dir = ROOT / target_dir
-    library_path = args.library or target_dir / "debug" / ("libseal_mobile" + suffix)
+    library_path = args.library or target_dir / "debug" / ("libvault_mobile" + suffix)
     library = ctypes.CDLL(str(library_path))
-    library.seal_mobile_call.argtypes = [ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t]
-    library.seal_mobile_call.restype = Buffer
-    library.seal_mobile_free.argtypes = [Buffer]
-    library.seal_mobile_free.restype = None
-    library.seal_qr_lifetime_policy.argtypes = []
-    library.seal_qr_lifetime_policy.restype = QrLifetimePolicyResult
-    library.seal_qr_lifetime_policy_set.argtypes = [ctypes.c_uint32]
-    library.seal_qr_lifetime_policy_set.restype = QrLifetimePolicyResult
+    library.vault_mobile_call.argtypes = [ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t]
+    library.vault_mobile_call.restype = Buffer
+    library.vault_mobile_free.argtypes = [Buffer]
+    library.vault_mobile_free.restype = None
+    library.vault_qr_lifetime_policy.argtypes = []
+    library.vault_qr_lifetime_policy.restype = QrLifetimePolicyResult
+    library.vault_qr_lifetime_policy_set.argtypes = [ctypes.c_uint32]
+    library.vault_qr_lifetime_policy_set.restype = QrLifetimePolicyResult
     assert ctypes.sizeof(QrLifetimePolicyResult) == 16
     assert QrLifetimePolicyResult.revision.offset == 8
-    policy = library.seal_qr_lifetime_policy()
+    policy = library.vault_qr_lifetime_policy()
     assert (policy.status, policy.lifetime_kind, policy.revision) == (0, 2, 1)
-    timed_policy = library.seal_qr_lifetime_policy_set(1)
+    timed_policy = library.vault_qr_lifetime_policy_set(1)
     assert (timed_policy.status, timed_policy.lifetime_kind, timed_policy.revision) == (0, 1, 2)
-    unchanged_policy = library.seal_qr_lifetime_policy_set(1)
+    unchanged_policy = library.vault_qr_lifetime_policy_set(1)
     assert unchanged_policy.revision == timed_policy.revision
-    invalid_policy = library.seal_qr_lifetime_policy_set(0)
+    invalid_policy = library.vault_qr_lifetime_policy_set(0)
     assert (invalid_policy.status, invalid_policy.lifetime_kind, invalid_policy.revision) == (1, 0, 0)
-    policy = library.seal_qr_lifetime_policy_set(2)
+    policy = library.vault_qr_lifetime_policy_set(2)
     assert (policy.status, policy.lifetime_kind, policy.revision) == (0, 2, 3)
-    library.seal_native_begin.argtypes = [Binding]
-    library.seal_native_begin.restype = LeaseResult
-    library.seal_native_status.argtypes = [Token]
-    library.seal_native_status.restype = ctypes.c_uint32
-    library.seal_native_cancel_handle.argtypes = [Token]
-    library.seal_native_cancel_handle.restype = ctypes.c_uint32
-    library.seal_native_abort.argtypes = [Token, ctypes.c_uint32]
-    library.seal_native_abort.restype = ctypes.c_uint32
-    library.seal_native_finish.argtypes = [Token, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t]
-    library.seal_native_finish.restype = FinishResult
-    library.seal_native_render_response.argtypes = [Token, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t]
-    library.seal_native_render_response.restype = DisplayResult
+    library.vault_native_begin.argtypes = [Binding]
+    library.vault_native_begin.restype = LeaseResult
+    library.vault_native_status.argtypes = [Token]
+    library.vault_native_status.restype = ctypes.c_uint32
+    library.vault_native_cancel_handle.argtypes = [Token]
+    library.vault_native_cancel_handle.restype = ctypes.c_uint32
+    library.vault_native_abort.argtypes = [Token, ctypes.c_uint32]
+    library.vault_native_abort.restype = ctypes.c_uint32
+    library.vault_native_finish.argtypes = [Token, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t]
+    library.vault_native_finish.restype = FinishResult
+    library.vault_native_render_response.argtypes = [Token, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t]
+    library.vault_native_render_response.restype = DisplayResult
     assert ctypes.sizeof(DisplayResult) == ctypes.sizeof(FinishResult) + 8
     assert DisplayResult.display.offset == FinishResult.response.offset
     assert DisplayResult.lifetime_kind.offset == ctypes.sizeof(FinishResult)
-    for name in ("seal_vault_dictionary",):
+    for name in ("vault_custody_dictionary",):
         getattr(library, name).argtypes = []
         getattr(library, name).restype = FinishResult
-    library.seal_vault_create.argtypes = []
-    library.seal_vault_create.restype = LeaseResult
-    library.seal_vault_restore.argtypes = [ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t]
-    library.seal_vault_restore.restype = LeaseResult
-    library.seal_vault_complete_restore.argtypes = [Token]
-    library.seal_vault_complete_restore.restype = FinishResult
-    for name in ("seal_vault_words", "seal_vault_challenge"):
+    library.vault_custody_create.argtypes = []
+    library.vault_custody_create.restype = LeaseResult
+    library.vault_custody_restore.argtypes = [ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t]
+    library.vault_custody_restore.restype = LeaseResult
+    library.vault_custody_complete_restore.argtypes = [Token]
+    library.vault_custody_complete_restore.restype = FinishResult
+    for name in ("vault_custody_words", "vault_custody_challenge"):
         getattr(library, name).argtypes = [Token]
         getattr(library, name).restype = FinishResult
-    library.seal_vault_confirm.argtypes = [Token, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t]
-    library.seal_vault_confirm.restype = FinishResult
-    library.seal_vault_abort.argtypes = [Token]
-    library.seal_vault_abort.restype = ctypes.c_uint32
-    library.seal_vault_export_begin.argtypes = [
+    library.vault_custody_confirm.argtypes = [Token, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t]
+    library.vault_custody_confirm.restype = FinishResult
+    library.vault_custody_abort.argtypes = [Token]
+    library.vault_custody_abort.restype = ctypes.c_uint32
+    library.vault_custody_export_begin.argtypes = [
         ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t,
     ]
-    library.seal_vault_export_begin.restype = QrLifetimeLeaseResult
+    library.vault_custody_export_begin.restype = QrLifetimeLeaseResult
     assert ctypes.sizeof(QrLifetimeLeaseResult) == 44
     assert QrLifetimeLeaseResult.lifetime_kind.offset == 36
-    library.seal_vault_export_finish.argtypes = [
+    library.vault_custody_export_finish.argtypes = [
         Token, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t,
     ]
-    library.seal_vault_export_finish.restype = FinishResult
-    library.seal_vault_export_cancel.argtypes = [Token]
-    library.seal_vault_export_cancel.restype = ctypes.c_uint32
-    library.seal_vault_validate.argtypes = [ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t]
-    library.seal_vault_validate.restype = ctypes.c_uint32
-    library.seal_viewing_install_begin.argtypes = []
-    library.seal_viewing_install_begin.restype = ViewingInstallResult
-    library.seal_vault_viewing_install_prepare.argtypes = [
+    library.vault_custody_export_finish.restype = FinishResult
+    library.vault_custody_export_cancel.argtypes = [Token]
+    library.vault_custody_export_cancel.restype = ctypes.c_uint32
+    library.vault_custody_validate.argtypes = [ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t]
+    library.vault_custody_validate.restype = ctypes.c_uint32
+    library.vault_viewing_install_begin.argtypes = []
+    library.vault_viewing_install_begin.restype = ViewingInstallResult
+    library.vault_custody_viewing_install_prepare.argtypes = [
         Token, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t,
     ]
-    library.seal_vault_viewing_install_prepare.restype = ctypes.c_uint32
-    library.seal_viewing_install_commit.argtypes = [Token]
-    library.seal_viewing_install_commit.restype = ctypes.c_uint32
-    library.seal_viewing_install_cancel.argtypes = [Token]
-    library.seal_viewing_install_cancel.restype = ctypes.c_uint32
-    library.seal_viewing_invalidate.argtypes = []
-    library.seal_viewing_invalidate.restype = ctypes.c_uint32
-    library.seal_viewing_status.argtypes = []
-    library.seal_viewing_status.restype = ctypes.c_uint32
-    library.seal_vault_begin_review_scan.argtypes = []
-    library.seal_vault_begin_review_scan.restype = ScanResult
+    library.vault_custody_viewing_install_prepare.restype = ctypes.c_uint32
+    library.vault_viewing_install_commit.argtypes = [Token]
+    library.vault_viewing_install_commit.restype = ctypes.c_uint32
+    library.vault_viewing_install_cancel.argtypes = [Token]
+    library.vault_viewing_install_cancel.restype = ctypes.c_uint32
+    library.vault_viewing_invalidate.argtypes = []
+    library.vault_viewing_invalidate.restype = ctypes.c_uint32
+    library.vault_viewing_status.argtypes = []
+    library.vault_viewing_status.restype = ctypes.c_uint32
+    library.vault_custody_begin_review_scan.argtypes = []
+    library.vault_custody_begin_review_scan.restype = ScanResult
     assert ctypes.sizeof(ScanResult) == 44
     assert ScanResult.lifetime_kind.offset == 36
 
@@ -229,7 +229,7 @@ def main():
             assert not result.response.data and result.response.len == 0
             return result.status, b""
         finally:
-            library.seal_mobile_free(result.response)
+            library.vault_mobile_free(result.response)
 
     def secret_call(function, data, *prefix):
         source = (ctypes.c_uint8 * len(data)).from_buffer_copy(data)
@@ -243,7 +243,7 @@ def main():
         # before the staged viewing identity can be committed as process Ready.
         source = (ctypes.c_uint8 * len(data)).from_buffer_copy(data)
         try:
-            return library.seal_vault_viewing_install_prepare(
+            return library.vault_custody_viewing_install_prepare(
                 install, source, len(data),
             )
         finally:
@@ -252,12 +252,12 @@ def main():
     def call(command):
         encoded = json.dumps(command, separators=(",", ":")).encode()
         payload = (ctypes.c_uint8 * len(encoded)).from_buffer_copy(encoded)
-        response = library.seal_mobile_call(payload, len(encoded))
+        response = library.vault_mobile_call(payload, len(encoded))
         try:
             assert response.data and 0 < response.len <= CAP
             return json.loads(ctypes.string_at(response.data, response.len))
         finally:
-            library.seal_mobile_free(response)
+            library.vault_mobile_free(response)
 
     fixture = ROOT / "fixtures/ordinary-send"
     for name in ("account-export.cbor", "request.cbor"):
@@ -298,69 +298,69 @@ def main():
     command = {"op": "open", "account": (fixture / "account-export.cbor").read_bytes().hex(),
                "request": (fixture / "request.cbor").read_bytes().hex()}
     word_bytes = bytes(46) + (102).to_bytes(2, "big")
-    status, dictionary = take(library.seal_vault_dictionary())
+    status, dictionary = take(library.vault_custody_dictionary())
     assert status == 0 and len(dictionary.splitlines()) == 2048
     assert dictionary.splitlines()[0] == b"abandon" and dictionary.splitlines()[102] == b"art"
     for data in (word_bytes[:47], word_bytes + b"\x00", b"\x08\x00" + word_bytes[2:], bytes(48)):
-        rejected = secret_call(library.seal_vault_restore, data)
+        rejected = secret_call(library.vault_custody_restore, data)
         assert rejected.status == 1 and bytes(rejected.lease.bytes) == bytes(32)
-    assert library.seal_vault_restore(None, 48).status == 1
+    assert library.vault_custody_restore(None, 48).status == 1
 
     def confirmed_payload(generate=False):
-        result = library.seal_vault_create() if generate else secret_call(library.seal_vault_restore, word_bytes)
+        result = library.vault_custody_create() if generate else secret_call(library.vault_custody_restore, word_bytes)
         assert result.status == 0
         token = result.lease
-        assert library.seal_vault_create().status == 4
+        assert library.vault_custody_create().status == 4
         assert call(command) == {"ok":False, "error":"session_pending"}
-        status, words = take(library.seal_vault_words(token))
+        status, words = take(library.vault_custody_words(token))
         assert status == 0 and len(words) == 48
         if not generate:
             assert words == word_bytes
-            assert take(library.seal_vault_challenge(token)) == (3, b"")
-            status, payload = take(library.seal_vault_complete_restore(token))
+            assert take(library.vault_custody_challenge(token)) == (3, b"")
+            status, payload = take(library.vault_custody_complete_restore(token))
             assert status == 0 and len(payload) == 80
-            assert take(library.seal_vault_complete_restore(token)) == (6, b"")
+            assert take(library.vault_custody_complete_restore(token)) == (6, b"")
             return payload
-        status, positions = take(library.seal_vault_challenge(token))
+        status, positions = take(library.vault_custody_challenge(token))
         assert status == 0 and len(positions) == 3 and len(set(positions)) == 3
         assert all(position < 24 for position in positions)
-        assert take(library.seal_vault_challenge(token)) == (0, positions)
+        assert take(library.vault_custody_challenge(token)) == (0, positions)
         answers = b"".join(words[position*2:position*2+2] for position in positions)
-        status, payload = take(secret_call(library.seal_vault_confirm, answers, token))
+        status, payload = take(secret_call(library.vault_custody_confirm, answers, token))
         assert status == 0 and len(payload) == 80
-        assert take(library.seal_vault_words(token)) == (6, b"")
-        assert take(secret_call(library.seal_vault_confirm, answers, token)) == (6, b"")
+        assert take(library.vault_custody_words(token)) == (6, b"")
+        assert take(secret_call(library.vault_custody_confirm, answers, token)) == (6, b"")
         return payload
 
     payload = confirmed_payload()
     original_payload = bytes(payload)
     wrong_account_payload = confirmed_payload(generate=True)
-    assert secret_call(library.seal_vault_validate, payload) == 0
-    assert library.seal_vault_validate(None, 80) == 1
+    assert secret_call(library.vault_custody_validate, payload) == 0
+    assert library.vault_custody_validate(None, 80) == 1
     for length in (0, 32, 64, 79, 81):
-        assert secret_call(library.seal_vault_validate, (payload + bytes(81))[:length]) == 1
+        assert secret_call(library.vault_custody_validate, (payload + bytes(81))[:length]) == 1
     historical_export = (fixture / "account-export.cbor").read_bytes()
     expected_mobile_export = shared_capability_export(historical_export)
     export_intent = bytes([0xA5]) * 32
-    unavailable_export = secret_call(library.seal_vault_export_begin, export_intent, 1)
+    unavailable_export = secret_call(library.vault_custody_export_begin, export_intent, 1)
     assert unavailable_export.status == 14 and bytes(unavailable_export.lease.bytes) == bytes(32)
-    export_viewing = library.seal_viewing_install_begin()
+    export_viewing = library.vault_viewing_install_begin()
     assert export_viewing.status == 0
     assert prepare_viewing(export_viewing.install, payload) == 0
-    assert library.seal_viewing_install_commit(export_viewing.install) == 0
+    assert library.vault_viewing_install_commit(export_viewing.install) == 0
 
     def export_once(data):
-        reserved = secret_call(library.seal_vault_export_begin, export_intent, 1)
+        reserved = secret_call(library.vault_custody_export_begin, export_intent, 1)
         assert reserved.status == 0 and bytes(reserved.lease.bytes) != bytes(32)
         assert (reserved.lifetime_kind, reserved.remaining_ms) == (2, 0)
         try:
-            result = take(secret_call(library.seal_vault_export_finish, data, reserved.lease))
+            result = take(secret_call(library.vault_custody_export_finish, data, reserved.lease))
             assert take(secret_call(
-                library.seal_vault_export_finish, data, reserved.lease,
+                library.vault_custody_export_finish, data, reserved.lease,
             )) == (6, b"")
             return result
         finally:
-            assert library.seal_vault_export_cancel(reserved.lease) in (0, 5, 6)
+            assert library.vault_custody_export_cancel(reserved.lease) in (0, 5, 6)
 
     export_status, mobile_export = export_once(payload)
     assert export_status == 0 and mobile_export == expected_mobile_export
@@ -372,87 +372,87 @@ def main():
     for index in (0, 8, 10, 11, 15, 16, 48, 79):
         corrupted = bytearray(payload)
         corrupted[index] ^= 1
-        assert secret_call(library.seal_vault_validate, corrupted) == 1
+        assert secret_call(library.vault_custody_validate, corrupted) == 1
         assert export_once(corrupted) == (1, b"")
         corrupted[:] = bytes(len(corrupted))
-    assert library.seal_viewing_invalidate() == 0
-    draft = secret_call(library.seal_vault_restore, word_bytes).lease
-    assert take(secret_call(library.seal_vault_confirm, bytes([7, 255])*3, draft)) == (3, b"")
-    assert take(library.seal_vault_words(draft)) == (0, word_bytes)
-    status, restored = take(library.seal_vault_complete_restore(draft))
+    assert library.vault_viewing_invalidate() == 0
+    draft = secret_call(library.vault_custody_restore, word_bytes).lease
+    assert take(secret_call(library.vault_custody_confirm, bytes([7, 255])*3, draft)) == (3, b"")
+    assert take(library.vault_custody_words(draft)) == (0, word_bytes)
+    status, restored = take(library.vault_custody_complete_restore(draft))
     assert status == 0 and len(restored) == 80
-    assert take(library.seal_vault_words(draft)) == (6, b"")
-    draft = library.seal_vault_create().lease
+    assert take(library.vault_custody_words(draft)) == (6, b"")
+    draft = library.vault_custody_create().lease
     assert call({"op":"reset"}) == {"ok":True}
-    newer = library.seal_vault_create().lease
-    assert library.seal_vault_abort(draft) == 6
-    assert take(library.seal_vault_words(newer))[0] == 0
-    assert library.seal_vault_abort(newer) == 0
+    newer = library.vault_custody_create().lease
+    assert library.vault_custody_abort(draft) == 6
+    assert take(library.vault_custody_words(newer))[0] == 0
+    assert library.vault_custody_abort(newer) == 0
 
-    assert library.seal_viewing_status() == 14
-    unavailable = library.seal_vault_begin_review_scan()
+    assert library.vault_viewing_status() == 14
+    unavailable = library.vault_custody_begin_review_scan()
     assert unavailable.status == 14 and bytes(unavailable.handle.bytes) == bytes(32)
 
-    staged = library.seal_viewing_install_begin()
+    staged = library.vault_viewing_install_begin()
     assert staged.status == 0 and bytes(staged.install.bytes) != bytes(32)
-    assert library.seal_viewing_status() == 4
-    unavailable = library.seal_vault_begin_review_scan()
+    assert library.vault_viewing_status() == 4
+    unavailable = library.vault_custody_begin_review_scan()
     assert unavailable.status == 14 and bytes(unavailable.handle.bytes) == bytes(32)
-    assert library.seal_vault_viewing_install_prepare(staged.install, None, 80) == 1
+    assert library.vault_custody_viewing_install_prepare(staged.install, None, 80) == 1
     assert prepare_viewing(staged.install, payload[:79]) == 1
     assert prepare_viewing(staged.install, payload) == 0
-    assert library.seal_viewing_status() == 4
-    unavailable = library.seal_vault_begin_review_scan()
+    assert library.vault_viewing_status() == 4
+    unavailable = library.vault_custody_begin_review_scan()
     assert unavailable.status == 14 and bytes(unavailable.handle.bytes) == bytes(32)
-    assert library.seal_viewing_install_commit(staged.install) == 0
-    assert library.seal_viewing_status() == 0
-    assert library.seal_viewing_install_commit(staged.install) == 15
+    assert library.vault_viewing_install_commit(staged.install) == 0
+    assert library.vault_viewing_status() == 0
+    assert library.vault_viewing_install_commit(staged.install) == 15
 
-    cancelled = library.seal_viewing_install_begin()
+    cancelled = library.vault_viewing_install_begin()
     assert cancelled.status == 0
     assert prepare_viewing(cancelled.install, payload) == 0
-    assert library.seal_viewing_install_cancel(cancelled.install) == 0
-    assert library.seal_viewing_install_commit(cancelled.install) == 15
-    assert library.seal_viewing_install_cancel(cancelled.install) == 15
-    assert library.seal_viewing_status() == 0
+    assert library.vault_viewing_install_cancel(cancelled.install) == 0
+    assert library.vault_viewing_install_commit(cancelled.install) == 15
+    assert library.vault_viewing_install_cancel(cancelled.install) == 15
+    assert library.vault_viewing_status() == 0
 
-    invalidated = library.seal_viewing_install_begin()
+    invalidated = library.vault_viewing_install_begin()
     assert invalidated.status == 0
     assert prepare_viewing(invalidated.install, payload) == 0
-    assert library.seal_viewing_invalidate() == 0
-    assert library.seal_viewing_install_commit(invalidated.install) == 15
-    assert library.seal_viewing_status() == 14
-    unavailable = library.seal_vault_begin_review_scan()
+    assert library.vault_viewing_invalidate() == 0
+    assert library.vault_viewing_install_commit(invalidated.install) == 15
+    assert library.vault_viewing_status() == 14
+    unavailable = library.vault_custody_begin_review_scan()
     assert unavailable.status == 14 and bytes(unavailable.handle.bytes) == bytes(32)
 
-    replacement = library.seal_viewing_install_begin()
+    replacement = library.vault_viewing_install_begin()
     assert replacement.status == 0
     assert prepare_viewing(replacement.install, payload) == 0
-    assert library.seal_viewing_install_commit(replacement.install) == 0
-    assert library.seal_viewing_status() == 0
+    assert library.vault_viewing_install_commit(replacement.install) == 0
+    assert library.vault_viewing_status() == 0
 
-    draft = library.seal_vault_create().lease
-    rejected = library.seal_vault_begin_review_scan()
+    draft = library.vault_custody_create().lease
+    rejected = library.vault_custody_begin_review_scan()
     assert rejected.status == 4 and bytes(rejected.handle.bytes) == bytes(32)
-    assert library.seal_vault_abort(draft) == 0
-    first = library.seal_vault_begin_review_scan()
+    assert library.vault_custody_abort(draft) == 0
+    first = library.vault_custody_begin_review_scan()
     assert first.status == 0 and bytes(first.handle.bytes) != bytes(32)
-    assert library.seal_native_status(first.handle) == 6
-    invalid_lease = secret_call(library.seal_native_finish, payload, first.handle)
+    assert library.vault_native_status(first.handle) == 6
+    invalid_lease = secret_call(library.vault_native_finish, payload, first.handle)
     assert take(invalid_lease) == (6, b"")
-    rejected = library.seal_vault_begin_review_scan()
+    rejected = library.vault_custody_begin_review_scan()
     assert rejected.status == 4 and bytes(rejected.handle.bytes) == bytes(32)
-    assert library.seal_vault_create().status == 4
+    assert library.vault_custody_create().status == 4
     assert call(command) == {"ok": False, "error": "session_pending"}
-    assert library.seal_native_cancel_handle(first.handle) == 0
-    second = library.seal_vault_begin_review_scan()
+    assert library.vault_native_cancel_handle(first.handle) == 0
+    second = library.vault_custody_begin_review_scan()
     assert second.status == 0 and bytes(second.handle.bytes) != bytes(first.handle.bytes)
-    assert library.seal_native_cancel_handle(first.handle) == 2
-    assert library.seal_native_cancel_handle(second.handle) == 0
+    assert library.vault_native_cancel_handle(first.handle) == 2
+    assert library.vault_native_cancel_handle(second.handle) == 0
     assert call({"op": "vaultreviewscan"}) == {"ok": False, "error": "invalid_json"}
 
     def native_review():
-        begun = library.seal_vault_begin_review_scan()
+        begun = library.vault_custody_begin_review_scan()
         assert begun.status == 0 and bytes(begun.handle.bytes) != bytes(32)
         opened = None
         frames = json.loads((fixture / "request-frames.json").read_text())["frames"]
@@ -473,7 +473,7 @@ def main():
 
     def native_begin():
         binding = native_review()
-        result = library.seal_native_begin(binding)
+        result = library.vault_native_begin(binding)
         assert result.status == 0 and bytes(result.lease.bytes) != bytes(32)
         return binding, result.lease
 
@@ -484,7 +484,7 @@ def main():
         source = wrong_account_payload if wrong_account else payload
         ctypes.memmove(authenticated, source, len(source))
         try:
-            result = library.seal_native_finish(lease, None if null else authenticated, length)
+            result = library.vault_native_finish(lease, None if null else authenticated, length)
             try:
                 if result.status == 0:
                     assert result.response.data and 0 < result.response.len <= CAP
@@ -492,13 +492,13 @@ def main():
                 assert not result.response.data and result.response.len == 0
                 return result.status, b""
             finally:
-                library.seal_mobile_free(result.response)
+                library.vault_mobile_free(result.response)
         finally:
             ctypes.memset(authenticated, 0, ctypes.sizeof(authenticated))
 
     def render(lease, response, null=False):
         source = (ctypes.c_uint8 * len(response)).from_buffer_copy(response)
-        result = library.seal_native_render_response(lease, None if null else source, len(response))
+        result = library.vault_native_render_response(lease, None if null else source, len(response))
         try:
             if result.status == 0:
                 assert result.display.data and 0 < result.display.len <= 96 * 1024
@@ -506,46 +506,46 @@ def main():
             assert not result.display.data and result.display.len == 0
             return result.status, b""
         finally:
-            library.seal_mobile_free(result.display)
+            library.vault_mobile_free(result.display)
             ctypes.memset(source, 0, ctypes.sizeof(source))
 
     try:
         binding = native_review()
         wrong = Binding.from_buffer_copy(binding)
         wrong.handle.bytes[0] ^= 1
-        rejected = library.seal_native_begin(wrong)
+        rejected = library.vault_native_begin(wrong)
         assert rejected.status == 2 and bytes(rejected.lease.bytes) == bytes(32)
         assert call({"op": "review", "handle": bytes(binding.handle.bytes).hex()})["ok"] is True
         assert call({"op": "reset"}) == {"ok": True}
         for field in ("request_digest", "review_hash", "effect_hash"):
             binding = native_review()
             getattr(binding, field)[0] ^= 1
-            rejected = library.seal_native_begin(binding)
+            rejected = library.vault_native_begin(binding)
             assert rejected.status == 3 and bytes(rejected.lease.bytes) == bytes(32)
             assert call({"op": "review", "handle": bytes(binding.handle.bytes).hex()})["ok"] is False
 
         binding, lease = native_begin()
-        assert library.seal_native_status(lease) == 0
-        assert library.seal_native_begin(binding).status == 4
+        assert library.vault_native_status(lease) == 0
+        assert library.vault_native_begin(binding).status == 4
         wrong = Token.from_buffer_copy(lease)
         wrong.bytes[0] ^= 1
-        assert library.seal_native_status(wrong) == 6
-        assert library.seal_native_abort(wrong, 1) == 6
+        assert library.vault_native_status(wrong) == 6
+        assert library.vault_native_abort(wrong, 1) == 6
         assert finish(wrong) == (6, b"")
-        assert library.seal_native_status(lease) == 0
+        assert library.vault_native_status(lease) == 0
         for reason in (0, 4, 0xffffffff):
-            assert library.seal_native_abort(lease, reason) == 1
-            assert library.seal_native_status(lease) == 0
-        assert library.seal_native_abort(lease, 1) == 0
+            assert library.vault_native_abort(lease, reason) == 1
+            assert library.vault_native_status(lease) == 0
+        assert library.vault_native_abort(lease, 1) == 0
         for reason in (2, 3):
             _, lease = native_begin()
-            assert library.seal_native_abort(lease, reason) == 0
+            assert library.vault_native_abort(lease, reason) == 0
             assert finish(lease) == (6, b"")
 
         for length, null in ((32, False), (64, False), (79, False), (81, False), (80, True), (0, True)):
             _, lease = native_begin()
             assert finish(lease, length=length, null=null) == (1, b"")
-            assert library.seal_native_status(lease) == 6
+            assert library.vault_native_status(lease) == 6
         _, lease = native_begin()
         assert finish(lease, wrong_account=True) == (3, b"")
         assert finish(lease) == (6, b"")
@@ -557,10 +557,10 @@ def main():
         response_path.parent.mkdir(exist_ok=True)
         response_path.write_bytes(response)
         assert finish(lease) == (6, b"")
-        assert library.seal_native_begin(binding).status == 2
+        assert library.vault_native_begin(binding).status == 2
         wrong = Token.from_buffer_copy(lease)
         wrong.bytes[0] ^= 1
-        assert library.seal_native_abort(wrong, 1) == 6
+        assert library.vault_native_abort(wrong, 1) == 6
         assert call(command) == {"ok":False, "error":"session_pending"}
         assert render(lease, b"", null=True) == (1, b"")
         assert render(lease, response, null=True) == (1, b"")
@@ -579,16 +579,16 @@ def main():
         (ROOT / "artifacts/mobile-response-display.json").write_bytes(display)
         assert render(lease, response) == (6, b"")
         assert call(command) == {"ok":False, "error":"session_pending"}
-        assert library.seal_native_abort(lease, 1) == 0
+        assert library.vault_native_abort(lease, 1) == 0
         _, newer = native_begin()
-        assert library.seal_native_abort(lease, 1) == 6
+        assert library.vault_native_abort(lease, 1) == 6
         assert finish(lease) == (6, b"")
-        assert library.seal_native_status(newer) == 0
+        assert library.vault_native_status(newer) == 0
     finally:
         assert call({"op":"reset"}) == {"ok":True}
-        assert library.seal_viewing_invalidate() == 0
-        assert library.seal_viewing_status() == 14
-        unavailable = library.seal_vault_begin_review_scan()
+        assert library.vault_viewing_invalidate() == 0
+        assert library.vault_viewing_status() == 14
+        unavailable = library.vault_custody_begin_review_scan()
         assert unavailable.status == 14 and bytes(unavailable.handle.bytes) == bytes(32)
 
     destination = ROOT / "artifacts/mobile-abi.json"

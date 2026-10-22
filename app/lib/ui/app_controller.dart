@@ -30,7 +30,7 @@ import 'qr_auto_close_controller.dart';
 
 export 'app_state.dart' show AppStage;
 import 'request_controller.dart' show RequestPhase;
-import 'seal_controller.dart';
+import 'vault_controller.dart';
 import 'shared_request_controller.dart';
 import 'address_controller.dart';
 
@@ -227,7 +227,7 @@ class AppController extends ChangeNotifier {
             .listen(_acceptCredentialHandoff);
   }
 
-  final SealController signer;
+  final VaultController signer;
   final QrAutoCloseController qrAutoClose;
   late final AccountDisplayNameController accountNames;
   final SharedRequestController requests;

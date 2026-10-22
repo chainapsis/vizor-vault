@@ -54,7 +54,7 @@ class NativeCompilerTests(unittest.TestCase):
             env = dict(os.environ)
             for key in list(env):
                 if key in {"RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER",
-                           "CARGO_BUILD_RUSTFLAGS", "CARGO_BUILD_RUSTC_WRAPPER", "SEAL_NATIVE_INHERITED_RUSTC_WRAPPER"} or (
+                           "CARGO_BUILD_RUSTFLAGS", "CARGO_BUILD_RUSTC_WRAPPER", "VAULT_NATIVE_INHERITED_RUSTC_WRAPPER"} or (
                     key.startswith("CARGO_TARGET_") and key.endswith("_RUSTFLAGS")
                 ):
                     env.pop(key)
@@ -118,7 +118,7 @@ class NativeCompilerTests(unittest.TestCase):
                                  'open(os.environ["CAPTURE"],"w").write(json.dumps(sys.argv[1:]))\n')
             inherited.chmod(0o755)
             capture = base / "args.json"
-            env = dict(os.environ, SEAL_NATIVE_INHERITED_RUSTC_WRAPPER=str(inherited), CAPTURE=str(capture))
+            env = dict(os.environ, VAULT_NATIVE_INHERITED_RUSTC_WRAPPER=str(inherited), CAPTURE=str(capture))
             original = ["workspace wrapper", "rustc", "--cfg", 'getrandom_backend="custom"', "some file.rs"]
             subprocess.run([str(ROOT / "scripts/native-build-rustc.py"), *original], env=env, check=True)
             actual = json.loads(capture.read_text())
@@ -144,7 +144,7 @@ class NativeCompilerTests(unittest.TestCase):
                                  'open(os.environ["CAPTURE"],"w").write(json.dumps({"args":sys.argv[1:],'
                                  '"env":{k:v for k,v in os.environ.items() if k in '
                                  '["RUSTFLAGS","CARGO_ENCODED_RUSTFLAGS","CARGO_BUILD_RUSTFLAGS",'
-                                 '"RUSTC_WRAPPER","SEAL_NATIVE_INHERITED_RUSTC_WRAPPER"]}}))\n')
+                                 '"RUSTC_WRAPPER","VAULT_NATIVE_INHERITED_RUSTC_WRAPPER"]}}))\n')
                 cargo.chmod(0o755)
                 ndk = base / "ndk/toolchains/llvm/prebuilt/darwin-x86_64/bin"
                 ndk.mkdir(parents=True)
@@ -158,13 +158,13 @@ class NativeCompilerTests(unittest.TestCase):
                 env.update(PATH=str(tool_dir) + os.pathsep + env["PATH"], CAPTURE=str(capture),
                            RUSTC_WRAPPER="/caller/wrapper", ANDROID_NDK_HOME=str(base / "ndk"),
                            CONFIGURATION="Release", PLATFORM_NAME="iphoneos",
-                           SEAL_E2E_FIXTURE_NETWORK="mainnet")
+                           VAULT_E2E_FIXTURE_NETWORK="mainnet")
                 subprocess.run(["bash", str(scripts / "build-mobile-native.sh"), lane, "clippy"],
                                cwd=project, env=env, check=True, capture_output=True, text=True)
                 actual = json.loads(capture.read_text())
                 for key, value in supplied.items():
                     self.assertEqual(actual["env"][key], value)
-                self.assertEqual(actual["env"]["SEAL_NATIVE_INHERITED_RUSTC_WRAPPER"], "/caller/wrapper")
+                self.assertEqual(actual["env"]["VAULT_NATIVE_INHERITED_RUSTC_WRAPPER"], "/caller/wrapper")
                 self.assertEqual(actual["env"]["RUSTC_WRAPPER"], str(scripts / "native-build-rustc.py"))
                 self.assertIn("--release", actual["args"])
                 self.assertNotIn("--features", actual["args"])

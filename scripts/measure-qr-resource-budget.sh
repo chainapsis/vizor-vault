@@ -14,7 +14,7 @@ RAYON_NUM_THREADS="${RAYON_NUM_THREADS:-2}" \
     --locked \
     --quiet \
     --manifest-path "$repo_root/Cargo.toml" \
-    -p seal-test-host \
+    -p vault-test-host \
     --example qr_resource_measure \
     -- \
     "$repo_root/fixtures/producer-contract/immediate-migration-17-inputs/legacy-request.cbor" \

@@ -27,12 +27,12 @@ def prepare_shape_app(root, network):
     """Run the real packaging script with bounded, non-cryptographic CLI fakes."""
     defines = next(value.split("=", 1)[1] for value in BASE.build_command(
         root / "build", "generic/platform=iOS Simulator", network=network)
-        if isinstance(value, str) and value.startswith("SEAL_E2E_FIXTURE_NETWORK="))
+        if isinstance(value, str) and value.startswith("VAULT_E2E_FIXTURE_NETWORK="))
     environment = {"TARGET_BUILD_DIR": str(root), "UNLOCALIZED_RESOURCES_FOLDER_PATH": "Runner.app",
-                   "DERIVED_FILE_DIR": str(root / "generated"), "SEAL_APP_TEST_CONDITIONS": "SEAL_APP_E2E",
+                   "DERIVED_FILE_DIR": str(root / "generated"), "VAULT_APP_TEST_CONDITIONS": "VAULT_APP_E2E",
                    "CONFIGURATION": "Debug", "PLATFORM_NAME": "iphonesimulator",
-                   "PRODUCT_BUNDLE_IDENTIFIER": BASE.PACKAGE, "SEAL_NATIVE_PRODUCER_CORPUS": "native-roundtrip",
-                   "SEAL_E2E_FIXTURE_NETWORK": defines}
+                   "PRODUCT_BUNDLE_IDENTIFIER": BASE.PACKAGE, "VAULT_NATIVE_PRODUCER_CORPUS": "native-roundtrip",
+                   "VAULT_E2E_FIXTURE_NETWORK": defines}
     generated_cases = []
     def fake_command(arguments, **_):
         arguments = [str(item) for item in arguments]
@@ -45,7 +45,7 @@ def prepare_shape_app(root, network):
             return subprocess.CompletedProcess(arguments, 0, stdout="/shape-only-sdk\n")
         elif "read-fixture-network.py" == Path(arguments[1]).name:
             return subprocess.CompletedProcess(arguments, 0, stdout=NETWORK(
-                os.environ["SEAL_E2E_FIXTURE_NETWORK"], require_explicit=True) + "\n")
+                os.environ["VAULT_E2E_FIXTURE_NETWORK"], require_explicit=True) + "\n")
         elif "native-corpus-request-qr-fixture" in arguments:
             case = next(case for case in corpus.select_cases(network) if case.identifier == arguments[-2])
             destination = Path(arguments[-1])
@@ -97,7 +97,7 @@ class NativeCorpusAppLaneTests(unittest.TestCase):
             with self.subTest(case=case.identifier), patch.object(BASE, "command") as command:
                 BASE.verify_pairing_transport(case.identifier, decoded, corpus_case=case)
                 command.assert_called_once_with(
-                    ["cargo", "run", "--locked", "-p", "seal-test-host", "--", "verify-native-corpus-pairing-frames",
+                    ["cargo", "run", "--locked", "-p", "vault-test-host", "--", "verify-native-corpus-pairing-frames",
                      case.identifier, decoded], timeout=180)
         with self.subTest(case=None), self.assertRaisesRegex(RuntimeError, "exact canonical case"):
             BASE.verify_pairing_transport("missing", decoded, corpus_case=None)
@@ -153,12 +153,12 @@ class NativeCorpusAppLaneTests(unittest.TestCase):
         for network in ("mainnet", "testnet"):
             command = BASE.build_command(Path("build"), "destination", network=network)
             defines = next(item.split("=", 1)[1] for item in command
-                           if isinstance(item, str) and item.startswith("SEAL_E2E_FIXTURE_NETWORK="))
+                           if isinstance(item, str) and item.startswith("VAULT_E2E_FIXTURE_NETWORK="))
             self.assertEqual(NETWORK(defines, require_explicit=True), network)
-            self.assertIn("SEAL_NATIVE_PRODUCER_CORPUS=native-roundtrip", command)
+            self.assertIn("VAULT_NATIVE_PRODUCER_CORPUS=native-roundtrip", command)
         default = BASE.build_command(Path("build"), "destination")
         default_define = next(item.split("=", 1)[1] for item in default
-                              if isinstance(item, str) and item.startswith("SEAL_E2E_FIXTURE_NETWORK="))
+                              if isinstance(item, str) and item.startswith("VAULT_E2E_FIXTURE_NETWORK="))
         self.assertEqual(NETWORK(default_define, require_explicit=True), "testnet")
         with self.assertRaises(RuntimeError):
             BASE.build_command(Path("build"), "destination", network="regtest")
@@ -168,18 +168,18 @@ class NativeCorpusAppLaneTests(unittest.TestCase):
             root = Path(temporary)
             manifest = SUPPORT["test_manifest"]()
             for key in ("EnvironmentVariables", "TestingEnvironmentVariables", "UITargetAppEnvironmentVariables"):
-                manifest["RunnerAppUITests"][key] = {"SEAL_NATIVE_CORPUS_UI_DESCRIPTOR": "stale"}
+                manifest["RunnerAppUITests"][key] = {"VAULT_NATIVE_CORPUS_UI_DESCRIPTOR": "stale"}
             source = root / "base.xctestrun"
             source.write_bytes(plistlib.dumps(manifest))
             for value in (None, "public descriptor"):
                 destination = root / ("without-descriptor.xctestrun" if value is None else "corpus.xctestrun")
                 target = BASE.inject_test_manifest(source, destination, corpus_descriptor=value)
-                self.assertNotIn("SEAL_NATIVE_CORPUS_UI_DESCRIPTOR", target["UITargetAppEnvironmentVariables"])
+                self.assertNotIn("VAULT_NATIVE_CORPUS_UI_DESCRIPTOR", target["UITargetAppEnvironmentVariables"])
                 for key in ("EnvironmentVariables", "TestingEnvironmentVariables"):
-                    expected = {"SEAL_NATIVE_PRODUCER_RUN_ID": target["EnvironmentVariables"]["SEAL_NATIVE_PRODUCER_RUN_ID"]}
-                    expected["SEAL_NATIVE_PRODUCER_RUNTIME_NONCE"] = target["EnvironmentVariables"]["SEAL_NATIVE_PRODUCER_RUNTIME_NONCE"]
+                    expected = {"VAULT_NATIVE_PRODUCER_RUN_ID": target["EnvironmentVariables"]["VAULT_NATIVE_PRODUCER_RUN_ID"]}
+                    expected["VAULT_NATIVE_PRODUCER_RUNTIME_NONCE"] = target["EnvironmentVariables"]["VAULT_NATIVE_PRODUCER_RUNTIME_NONCE"]
                     if value is not None:
-                        expected["SEAL_NATIVE_CORPUS_UI_DESCRIPTOR"] = value
+                        expected["VAULT_NATIVE_CORPUS_UI_DESCRIPTOR"] = value
                     self.assertEqual(target[key], expected)
                 self.assertNotIn("UseDestinationArtifacts", target)
                 self.assertIn("UITargetAppPath", target)
@@ -291,7 +291,7 @@ class NativeCorpusAppLaneTests(unittest.TestCase):
                         return "{}"
                     if arguments[:3] == ["xcrun", "simctl", "get_app_container"]:
                         return str(root / ("data" if arguments[-1] == "data" else "installed"))
-                    self.assertEqual(arguments[:6], ["cargo", "run", "--locked", "-p", "seal-test-host", "--"])
+                    self.assertEqual(arguments[:6], ["cargo", "run", "--locked", "-p", "vault-test-host", "--"])
                     if arguments[6] == "native-corpus-response-qr-fixture":
                         self.assertEqual(arguments[7], case.identifier)
                         self.assertEqual(Path(arguments[8]).read_bytes(), response_bytes)

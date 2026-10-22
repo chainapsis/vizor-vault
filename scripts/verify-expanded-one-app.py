@@ -26,7 +26,7 @@ TEST_PACKAGE = PACKAGE + ".test"
 TEST_ID = "AppFlowUITests/testNativeRecoveryAccountSigningAndReceiveAddressOwnership()"
 PROFILES = {
     "multiple_recipient_v1": {
-        "fixture": ROOT / "crates/seal-mobile/test-fixtures/multiple-recipient-native-vault",
+        "fixture": ROOT / "crates/vault-mobile/test-fixtures/multiple-recipient-native-vault",
         "request_asset": "multiple-recipient-native-vault/request-frames.json",
         "ios_request_name": "multiple-recipient-request-frames.json",
         "android_response": "flutterMultipleRecipientResponseHex",
@@ -36,7 +36,7 @@ PROFILES = {
         "scope": {"transactions": 1, "recipients": 4},
     },
     "independent_transaction_batch_v1": {
-        "fixture": ROOT / "crates/seal-mobile/test-fixtures/independent-batch-native-vault",
+        "fixture": ROOT / "crates/vault-mobile/test-fixtures/independent-batch-native-vault",
         "request_asset": "independent-batch-native-vault/request-frames.json",
         "ios_request_name": "independent-batch-request-frames.json",
         "android_response": "flutterIndependentBatchResponseHex",
@@ -87,8 +87,8 @@ def write_profile_test_manifest(base_test_run: Path, profile: str) -> Path:
     if set(manifest) - {"__xctestrun_metadata__"} != {"RunnerAppUITests"}:
         raise RuntimeError("Unexpected iOS test-run target set")
     environment = manifest["RunnerAppUITests"].setdefault("EnvironmentVariables", {})
-    environment.pop("SEAL_TWO_APP_NAMESPACE", None)
-    environment["SEAL_SIGNING_PROFILE"] = profile
+    environment.pop("VAULT_TWO_APP_NAMESPACE", None)
+    environment["VAULT_SIGNING_PROFILE"] = profile
     # __TESTROOT__ resolves relative to the xctestrun's parent directory.
     selected = base_test_run.with_name(f"ExpandedApp-{profile}.xctestrun")
     with selected.open("xb") as stream:
@@ -220,12 +220,12 @@ def verify_response(profile, fixture, response, screenshots, output):
     merged = output / "decoded-response-frames.json"
     merge_decoded_frames(decoded, merged)
     command([
-        "cargo", "run", "--locked", "-p", "seal-test-host", "--",
+        "cargo", "run", "--locked", "-p", "vault-test-host", "--",
         PROFILES[profile]["transport_verifier"], merged, response,
     ], timeout=180)
     verifier = PROFILES[profile]["verifier"]
     verification = command([
-        "cargo", "run", "--locked", "-p", "seal-test-host", "--bin", verifier,
+        "cargo", "run", "--locked", "-p", "vault-test-host", "--bin", verifier,
         "--", fixture, response,
     ], timeout=180)
     (output / "host-verification.txt").write_text(verification + "\n")
@@ -337,7 +337,7 @@ class ExpandedOneAppRun:
             raise RuntimeError("Owned Android emulator must already be in airplane mode")
         gradle = gradle_wrapper()
         with (self.output / "build.log").open("w") as log:
-            subprocess.run([str(gradle), "-PsealNativeE2e=true", ":app:assembleE2e", ":app:assembleE2eAndroidTest"],
+            subprocess.run([str(gradle), "-PvaultNativeE2e=true", ":app:assembleE2e", ":app:assembleE2eAndroidTest"],
                            cwd=ROOT / "app/android", stdout=log, stderr=subprocess.STDOUT,
                            check=True, timeout=600)
         app_apk = ROOT / "app/build/app/outputs/apk/e2e/app-e2e.apk"
@@ -421,8 +421,8 @@ class ExpandedOneAppRun:
             "xcodebuild", "-workspace", "app/ios/Runner.xcworkspace", "-scheme", "RunnerAppE2E",
             "-configuration", "Debug", "-sdk", "iphonesimulator",
             "-destination", f"platform=iOS Simulator,id={simulator}", "-derivedDataPath", build,
-            "CODE_SIGNING_ALLOWED=NO", "SEAL_APP_TEST_CONDITIONS=SEAL_APP_E2E",
-            "SEAL_APP_BUNDLE_IDENTIFIER=" + PACKAGE, "-parallel-testing-enabled", "NO",
+            "CODE_SIGNING_ALLOWED=NO", "VAULT_APP_TEST_CONDITIONS=VAULT_APP_E2E",
+            "VAULT_APP_BUNDLE_IDENTIFIER=" + PACKAGE, "-parallel-testing-enabled", "NO",
         ]
         with (self.output / "build.log").open("w") as log:
             subprocess.run([str(item) for item in xcode + ["build-for-testing"]], cwd=ROOT,

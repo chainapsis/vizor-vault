@@ -16,7 +16,7 @@ import 'app_theme.dart';
 import 'qr_camera.dart';
 import 'shared_request_screen.dart';
 import 'phrase_screen.dart';
-import 'seal_screen.dart';
+import 'vault_screen.dart';
 import 'recovery_guide.dart';
 import 'retirement_screen.dart';
 import 'scroll_affordance.dart';
@@ -160,7 +160,7 @@ class _ProductShellState extends State<ProductShell> {
           cameraBuilder: widget.cameraBuilder,
           onExit: controller.closeAddressCheck,
         ),
-        AppStage.syntheticReview => SealScreen(
+        AppStage.syntheticReview => VaultScreen(
           controller: controller.signer,
           cameraBuilder: widget.cameraBuilder,
           onExit: controller.closeSyntheticReview,

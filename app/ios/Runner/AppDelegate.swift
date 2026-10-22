@@ -16,7 +16,7 @@ import UIKit
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     let registrar = engineBridge.applicationRegistrar
     let messenger = registrar.messenger()
-    let presentationRegistrar = engineBridge.pluginRegistry.registrar(forPlugin: "SealNativeRecovery")
+    let presentationRegistrar = engineBridge.pluginRegistry.registrar(forPlugin: "VaultNativeRecovery")
     NativeBridge.shared.configure(messenger: messenger, presenter: { [weak presentationRegistrar] in
       presentationRegistrar?.viewController
     })
@@ -24,7 +24,7 @@ import UIKit
       messenger: messenger,
       bridge: NativeBridge.shared
     )
-    #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+    #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
     let factory = IOSAppE2EQrFactory(messenger: messenger, bridge: NativeBridge.shared)
     #else
     let factory = registration.viewFactory

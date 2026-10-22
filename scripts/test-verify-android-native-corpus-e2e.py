@@ -137,8 +137,8 @@ class AndroidNativeCorpusEvidenceTest(unittest.TestCase):
                 self.assertIn(f'"{case}"', instrumentation)
                 self.assertIn(f'"{case}"', camera)
         self.assertLess(
-            camera.index('getStringExtra("sealNativeCorpusCase")'),
-            camera.index('getStringExtra("sealNativeProducerProfile")'),
+            camera.index('getStringExtra("vaultNativeCorpusCase")'),
+            camera.index('getStringExtra("vaultNativeProducerProfile")'),
         )
         self.assertIn(
             "if (nativeProducerProfile == null && nativeCorpusCase == null &&",

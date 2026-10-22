@@ -97,7 +97,7 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
         cls.generated = tempfile.TemporaryDirectory(prefix="ios-source-parts-unit-")
         cls.fixture = Path(cls.generated.name) / "fixture"
         subprocess.run(
-            ["cargo", "run", "--locked", "-p", "seal-test-host", "--",
+            ["cargo", "run", "--locked", "-p", "vault-test-host", "--",
              "source-part-boundary-fixtures", cls.fixture],
             cwd=ROOT, check=True, capture_output=True, text=True, timeout=300,
         )
@@ -160,10 +160,10 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
                 LANE["validate_fixture_root"](copied)
 
     def test_build_command_ignores_inherited_mainnet(self):
-        with patch.dict(os.environ, {"SEAL_E2E_FIXTURE_NETWORK": "U0VBTF9TSUdORVJfTkVUV09SSz1tYWlubmV0"}):
+        with patch.dict(os.environ, {"VAULT_E2E_FIXTURE_NETWORK": "U0VBTF9TSUdORVJfTkVUV09SSz1tYWlubmV0"}):
             command = LANE["build_command"](LANE["OWNED_SIMULATOR"], Path("fresh-build"))
-        definitions = [part for part in command if part.startswith("SEAL_E2E_FIXTURE_NETWORK=")]
-        self.assertEqual(definitions, ["SEAL_E2E_FIXTURE_NETWORK=" + LANE["TESTNET_FIXTURE_NETWORK"]])
+        definitions = [part for part in command if part.startswith("VAULT_E2E_FIXTURE_NETWORK=")]
+        self.assertEqual(definitions, ["VAULT_E2E_FIXTURE_NETWORK=" + LANE["TESTNET_FIXTURE_NETWORK"]])
         self.assertEqual(len(LANE["verify_build_command"](command)), 64)
 
     def test_app_identity_requires_injected_generated_fixture(self):

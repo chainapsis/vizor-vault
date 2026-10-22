@@ -3,10 +3,10 @@ import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/account_service.dart';
-import 'package:seal/data/native_service.dart';
-import 'package:seal/data/review_scan_service.dart';
-import 'package:seal/data/review.dart';
+import 'package:vault/data/account_service.dart';
+import 'package:vault/data/native_service.dart';
+import 'package:vault/data/review_scan_service.dart';
+import 'package:vault/data/review.dart';
 
 import 'support/independent_batch_fakes.dart';
 import 'support/request_fakes.dart';

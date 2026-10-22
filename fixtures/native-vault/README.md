@@ -5,10 +5,10 @@ This account has no funds and must never receive funds. Its public entropy is 32
 The host generates a real proved PCZT, signatures and a finalized transaction. `manifest.json` binds the generated files, review, request, account and transaction effects. The source fixture retains the reference ordinary-send transaction policy. This is software evidence, not platform authentication, a supported chain or mobile E2E acceptance.
 
 ```bash
-cargo run --locked -p seal-test-host -- vault-fixture artifacts/native-vault-regenerated
-cargo build --locked -p seal-mobile
+cargo run --locked -p vault-test-host -- vault-fixture artifacts/native-vault-regenerated
+cargo build --locked -p vault-mobile
 python3 scripts/check-mobile-abi.py
-cargo run --locked -p seal-test-host -- verify-vault-response artifacts/mobile-response.cbor
+cargo run --locked -p vault-test-host -- verify-vault-response artifacts/mobile-response.cbor
 ```
 
 Proofs and signatures can vary when regenerated. The ABI test restores and confirms the public phrase, obtains the canonical native vault record, and produces a fresh response. The independent host verifies that response against the exact checked-in request and original proved PCZT. No precomputed response substitutes for signing.
@@ -18,6 +18,6 @@ Proofs and signatures can vary when regenerated. The ABI test restores and confi
 `receive-addresses.json` is deterministic and separate from the proved-transaction manifest. The `vault-receive-fixture` host command derives default, rotated and maximum-diversifier external addresses and an internal change address from the original account-export UFVK. Its two not-owned cases use the original transaction recipient from another seed and account 1 of this public BIP39 seed. A host test regenerates the exact six-case JSON from those inputs. The native ABI lane restores/confirms the public phrase independently, validates each plain canonical UA, distinguishes external/internal/not-owned ownership and checks exact one-use cancellation. These are native primitive checks; platform protected retrieval, app camera presentation and physical exchange require separate evidence.
 
 ```bash
-cargo run --locked -p seal-test-host -- vault-receive-fixture artifacts/receive-addresses-regenerated.json
+cargo run --locked -p vault-test-host -- vault-receive-fixture artifacts/receive-addresses-regenerated.json
 python3 scripts/check-mobile-address.py
 ```

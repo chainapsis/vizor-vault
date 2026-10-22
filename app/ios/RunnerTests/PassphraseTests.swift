@@ -5,7 +5,7 @@ import XCTest
 final class PassphraseTests: XCTestCase {
   private func submit(
     _ owner: IOSPassphraseContextOwner, _ first: IOSPassphraseUTF8, _ confirmation: IOSPassphraseUTF8,
-    _ body: (SealNativeToken, UnsafeBufferPointer<UInt8>, UnsafeBufferPointer<UInt8>) -> UInt32
+    _ body: (VaultNativeToken, UnsafeBufferPointer<UInt8>, UnsafeBufferPointer<UInt8>) -> UInt32
   ) -> UInt32? {
     var status: UInt32?
     _ = first.withBytes { lhs in
@@ -39,7 +39,7 @@ final class PassphraseTests: XCTestCase {
   }
 
   func testContextOwnerKeepsOneTokenAcrossMismatchAndPreparedCommit() throws {
-    var token = SealNativeToken()
+    var token = VaultNativeToken()
     withUnsafeMutableBytes(of: &token.bytes) { $0[0] = 7 }
     var cancelled = 0, submitted: [Data] = []
     let owner = IOSPassphraseContextOwner(
@@ -62,7 +62,7 @@ final class PassphraseTests: XCTestCase {
   }
 
   func testContextOwnerCancelsFailedCommitExactlyOnce() throws {
-    var token = SealNativeToken()
+    var token = VaultNativeToken()
     withUnsafeMutableBytes(of: &token.bytes) { $0[0] = 9 }
     var cancelled = 0
     let owner = IOSPassphraseContextOwner(

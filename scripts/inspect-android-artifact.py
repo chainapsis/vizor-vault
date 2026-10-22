@@ -31,7 +31,7 @@ def expected_permissions(signature_permission):
 EXPECTED_LIBRARIES = {
     "lib/arm64-v8a/libapp.so",
     "lib/arm64-v8a/libflutter.so",
-    "lib/arm64-v8a/libseal_mobile.so",
+    "lib/arm64-v8a/libvault_mobile.so",
     "lib/arm64-v8a/libimage_processing_util_jni.so",
     "lib/arm64-v8a/libsurface_util_jni.so",
 }

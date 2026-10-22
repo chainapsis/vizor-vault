@@ -1,13 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/native_service.dart';
-import 'package:seal/data/vault_service.dart';
-import 'package:seal/ui/action_dock.dart';
-import 'package:seal/ui/app_controller.dart';
-import 'package:seal/ui/app_theme.dart';
-import 'package:seal/ui/product_shell.dart';
-import 'package:seal/ui/seal_controller.dart';
-import 'package:seal/ui/vault_problem.dart';
+import 'package:vault/data/native_service.dart';
+import 'package:vault/data/vault_service.dart';
+import 'package:vault/ui/action_dock.dart';
+import 'package:vault/ui/app_controller.dart';
+import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/product_shell.dart';
+import 'package:vault/ui/vault_controller.dart';
+import 'package:vault/ui/vault_problem.dart';
 
 import 'support/custody_fakes.dart';
 import 'support/design_capture.dart';
@@ -306,7 +306,7 @@ final class _UnlockHelpRig {
     : native = CustodyObservationNative(),
       vault = MemoryVaultService(),
       account = RecordingAccountService() {
-    signer = SealController(native);
+    signer = VaultController(native);
     vault.onInventory = () async => _interactionRequiredInventory();
     vault.onInspect = onInspect;
     app = AppController(
@@ -340,7 +340,7 @@ final class _UnlockHelpRig {
   final CustodyObservationNative native;
   final MemoryVaultService vault;
   final RecordingAccountService account;
-  late final SealController signer;
+  late final VaultController signer;
   late final AppController app;
 
   Future<void> dispose() async {

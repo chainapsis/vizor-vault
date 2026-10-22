@@ -102,7 +102,7 @@ class AndroidSourcePartTests(unittest.TestCase):
         activity = (ROOT / "app/android/app/src/e2e/kotlin/com/chainapsis/seal/E2EMainActivity.kt").read_text()
         view = (ROOT / "app/android/app/src/e2e/kotlin/com/chainapsis/seal/E2EReviewQrView.kt").read_text()
         instrumentation = (ROOT / "app/android/app/src/nativeE2eTest/kotlin/com/chainapsis/seal/RecoveryInstrumentation.kt").read_text()
-        self.assertIn('providers.gradleProperty("sealSourcePartBoundaryE2e")', gradle)
+        self.assertIn('providers.gradleProperty("vaultSourcePartBoundaryE2e")', gradle)
         conditional = gradle.split("if (sourcePartBoundaryE2e.get()) {", 1)[1]
         self.assertIn("addGeneratedSourceDirectory", conditional)
         self.assertIn('"source-part-boundary-fixtures"', gradle)

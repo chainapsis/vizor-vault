@@ -67,7 +67,7 @@ private struct IOSSystemVaultKeychain: IOSVaultKeychain {
   }
 }
 
-/// The native-selected protocol network (`seal_signer_network` wire values).
+/// The native-selected protocol network (`vault_signer_network` wire values).
 /// Only explicit Settings activation changes it; QR data never selects it.
 enum IOSVaultNetwork: UInt32 {
   case mainnet = 1, testnet = 2
@@ -75,7 +75,7 @@ enum IOSVaultNetwork: UInt32 {
   var label: String { self == .mainnet ? "mainnet" : "testnet" }
 
   static var selected: IOSVaultNetwork {
-    guard let network = IOSVaultNetwork(rawValue: seal_signer_network()) else {
+    guard let network = IOSVaultNetwork(rawValue: vault_signer_network()) else {
       preconditionFailure("The native library selects exactly one supported network.")
     }
     return network
@@ -546,19 +546,19 @@ enum IOSVaultInventory: String {
 fileprivate final class IOSNativeVaultBuffer {
   let status: UInt32
   private let lock = NSLock()
-  private var allocation: SealMobileBuffer
+  private var allocation: VaultMobileBuffer
 
-  init(_ result: SealNativeFinishResult) {
+  init(_ result: VaultNativeFinishResult) {
     status = result.status
     allocation = result.response
   }
 
-  init(_ result: SealNativeDisplayResult) {
+  init(_ result: VaultNativeDisplayResult) {
     status = result.status
     allocation = result.display
   }
 
-  init(_ result: SealRoundDisplayResult) {
+  init(_ result: VaultRoundDisplayResult) {
     status = result.status
     allocation = result.response_json
   }
@@ -568,9 +568,9 @@ fileprivate final class IOSNativeVaultBuffer {
   func close() {
     lock.lock()
     let owned = allocation
-    allocation = SealMobileBuffer(data: nil, len: 0)
+    allocation = VaultMobileBuffer(data: nil, len: 0)
     lock.unlock()
-    seal_mobile_free(owned)
+    vault_mobile_free(owned)
   }
 
   func withBytes<T>(_ body: (UnsafeBufferPointer<UInt8>) -> T) -> T? {
@@ -609,15 +609,15 @@ final class IOSVaultDisplayBuffer {
 /// exact cleanup responsibility until the native camera/review owner takes it.
 final class IOSVaultScanHandleOwner {
   private enum State {
-    case idle, owned(SealNativeToken), transferred, closed
-    case uncertain(SealNativeToken?)
+    case idle, owned(VaultNativeToken), transferred, closed
+    case uncertain(VaultNativeToken?)
   }
   private(set) var lifetime: IOSQrLifetime?
   private let lock = NSLock()
-  private let cancel: (SealNativeToken) -> UInt32
+  private let cancel: (VaultNativeToken) -> UInt32
   private var state: State = .idle
 
-  init(cancel: @escaping (SealNativeToken) -> UInt32 = { seal_native_cancel_handle($0) }) {
+  init(cancel: @escaping (VaultNativeToken) -> UInt32 = { vault_native_cancel_handle($0) }) {
     self.cancel = cancel
   }
 
@@ -631,7 +631,7 @@ final class IOSVaultScanHandleOwner {
     return true
   }
 
-  func accept(_ result: SealVaultScanResult) -> Result<Void, IOSVaultFailure> {
+  func accept(_ result: VaultScanResult) -> Result<Void, IOSVaultFailure> {
     lock.lock()
     defer { lock.unlock() }
     guard case .uncertain(nil) = state else { return .failure(.native) }
@@ -657,14 +657,14 @@ final class IOSVaultScanHandleOwner {
     return .failure(.storage)
   }
 
-  func copyHandle() -> SealNativeToken? {
+  func copyHandle() -> VaultNativeToken? {
     lock.lock()
     defer { lock.unlock() }
     if case .owned(let handle) = state { return handle }
     return nil
   }
 
-  fileprivate func transfer(matching expected: SealNativeToken) -> Bool {
+  fileprivate func transfer(matching expected: VaultNativeToken) -> Bool {
     lock.lock()
     defer { lock.unlock() }
     guard case .owned(let handle) = state,
@@ -702,9 +702,9 @@ fileprivate enum IOSVaultReadResult {
   case address(IOSAddressVerificationResult)
   case phrase(IOSPhraseWords)
   case sharedSpendReview(IOSSharedSpendReview)
-  case sharedSpendResponse(SealNativeToken, IOSSharedSpendCanonicalResponse)
+  case sharedSpendResponse(VaultNativeToken, IOSSharedSpendCanonicalResponse)
   case signingRoundReview(IOSSigningRoundReview, IOSQrLifetime)
-  case signingRoundResponse(SealRoundResponseHandle, IOSQrLifetime)
+  case signingRoundResponse(VaultRoundResponseHandle, IOSQrLifetime)
   case viewingPrepared(IOSViewingInstallOwner, IOSVaultInventoryObservation)
   case creationViewingPrepared(IOSViewingInstallOwner)
   case passphrasePrepared(IOSPassphraseContextOwner)
@@ -730,8 +730,8 @@ enum IOSMonotonicClock {
 enum IOSNativeOwner {
   static func reset() -> Bool {
     let input = Array(#"{"op":"reset"}"#.utf8)
-    let output = input.withUnsafeBufferPointer { seal_mobile_call($0.baseAddress, $0.count) }
-    defer { seal_mobile_free(output) }
+    let output = input.withUnsafeBufferPointer { vault_mobile_call($0.baseAddress, $0.count) }
+    defer { vault_mobile_free(output) }
     guard let pointer = output.data, output.len > 0, output.len <= 128,
           let object = try? JSONSerialization.jsonObject(with: Data(bytes: pointer, count: output.len)),
           let dictionary = object as? [String: Any], dictionary.count == 1 else { return false }
@@ -741,13 +741,13 @@ enum IOSNativeOwner {
 
 private final class IOSSigningLeaseOwner {
   private let lock = NSLock()
-  private var token: SealNativeToken
+  private var token: VaultNativeToken
   private var closed = false
-  init(_ token: inout SealNativeToken) {
+  init(_ token: inout VaultNativeToken) {
     self.token = token
     withUnsafeMutableBytes(of: &token) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
   }
-  func withToken<T>(_ body: (SealNativeToken) -> T) -> T? {
+  func withToken<T>(_ body: (VaultNativeToken) -> T) -> T? {
     lock.lock()
     if closed { lock.unlock(); return nil }
     var borrowed = token
@@ -776,17 +776,17 @@ enum IOSAccountExportKind: UInt32 {
 private final class IOSAccountExportOwner {
   private enum Phase: Equatable { case owned, finishing, consumed, closing, closed }
   private let lock = NSLock()
-  private let cancelNative: (SealNativeToken) -> UInt32
+  private let cancelNative: (VaultNativeToken) -> UInt32
   let id: String
   let kind: IOSAccountExportKind
   let deadline: TimeInterval
-  private var token: SealNativeToken
+  private var token: VaultNativeToken
   private var phase = Phase.owned
   private var cancelRequested = false
   private var releaseVerified = true
 
   init(id: String, kind: IOSAccountExportKind, deadline: TimeInterval,
-       token: inout SealNativeToken, cancel: @escaping (SealNativeToken) -> UInt32) {
+       token: inout VaultNativeToken, cancel: @escaping (VaultNativeToken) -> UInt32) {
     self.id = id
     self.kind = kind
     self.deadline = deadline
@@ -797,7 +797,7 @@ private final class IOSAccountExportOwner {
 
   /// Returns the native result and whether the exact owner still permits it
   /// to be rendered. The borrowed token is erased before returning.
-  func finish<T>(_ body: (SealNativeToken) -> T) -> (result: T, publish: Bool)? {
+  func finish<T>(_ body: (VaultNativeToken) -> T) -> (result: T, publish: Bool)? {
     lock.lock()
     guard phase == .owned, !cancelRequested else { lock.unlock(); return nil }
     phase = .finishing
@@ -858,29 +858,29 @@ private enum IOSVaultReadIntent {
   case sign(IOSSigningLeaseOwner)
   case sharedSpendReview(IOSSharedSpendHandleOwner)
   case sharedSpendFinish(IOSSharedSpendLeaseOwner)
-  case signingRoundReview(SealNativeToken)
+  case signingRoundReview(VaultNativeToken)
   case signingRoundFinish(IOSSigningRoundLeaseOwner)
   case reviewScan(IOSVaultScanHandleOwner, IOSVaultReviewProfile)
   case addressVerify(IOSAddressVerificationInput)
   case phrase(IOSPhraseOwner)
   case viewingInstall(IOSViewingInstallOwner)
-  case networkEntry(SealNativeToken)
+  case networkEntry(VaultNativeToken)
   case passphrase(IOSPassphraseContextOwner)
 }
 
 final class IOSViewingInstallOwner {
   private let lock = NSLock()
-  private let cancelNative: (SealNativeToken) -> UInt32
-  private var token: SealNativeToken
+  private let cancelNative: (VaultNativeToken) -> UInt32
+  private var token: VaultNativeToken
   private var closed = false
 
-  init(_ token: inout SealNativeToken, cancel: @escaping (SealNativeToken) -> UInt32) {
+  init(_ token: inout VaultNativeToken, cancel: @escaping (VaultNativeToken) -> UInt32) {
     self.token = token
     cancelNative = cancel
     withUnsafeMutableBytes(of: &token) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
   }
 
-  func withToken<T>(_ body: (SealNativeToken) -> T) -> T? {
+  func withToken<T>(_ body: (VaultNativeToken) -> T) -> T? {
     lock.lock()
     guard !closed else { lock.unlock(); return nil }
     var borrowed = token
@@ -889,7 +889,7 @@ final class IOSViewingInstallOwner {
     return body(borrowed)
   }
 
-  private func takeToken() -> SealNativeToken? {
+  private func takeToken() -> VaultNativeToken? {
     lock.lock()
     guard !closed else { lock.unlock(); return nil }
     let owned = token
@@ -899,7 +899,7 @@ final class IOSViewingInstallOwner {
     return owned
   }
 
-  func commit(_ body: (SealNativeToken) -> UInt32) -> Bool {
+  func commit(_ body: (VaultNativeToken) -> UInt32) -> Bool {
     guard var owned = takeToken() else { return false }
     defer { withUnsafeMutableBytes(of: &owned) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
     guard body(owned) == 0 else {
@@ -1020,7 +1020,7 @@ private final class IOSVaultStore {
     return autoreleasepool {
       buffer.withBytes { bytes -> Result<IOSVaultReadResult, IOSVaultFailure> in
         guard bytes.count == IOSVaultQueries.payloadBytes,
-              seal_vault_validate(bytes.baseAddress, bytes.count) == 0,
+              vault_custody_validate(bytes.baseAddress, bytes.count) == 0,
               sessions.networkStatus(bytes) == 0,
               let value = CFDataCreateWithBytesNoCopy(
                 nil, bytes.baseAddress, bytes.count, kCFAllocatorNull
@@ -1152,7 +1152,7 @@ private final class IOSVaultStore {
             let pointer = CFDataGetBytePtr(value) else { return failed(.custodyCorrupt) }
       // Validate the authenticated record before any purpose-specific primitive.
       // Generic native status codes after this point cannot prove key corruption.
-      switch seal_vault_validate(pointer, IOSVaultQueries.payloadBytes) {
+      switch vault_custody_validate(pointer, IOSVaultQueries.payloadBytes) {
       case 0: break
       case 1: return failed(.custodyCorrupt)
       default: return failed(.native)
@@ -1173,7 +1173,7 @@ private final class IOSVaultStore {
       guard isCurrent() else { return failed(.cancelled) }
       if case .networkEntry(let token) = intent {
         guard admission.isCurrent(admissionTicket) else { return failed(.cancelled) }
-        let status = seal_network_switch_prepare(token, pointer, IOSVaultQueries.payloadBytes)
+        let status = vault_network_switch_prepare(token, pointer, IOSVaultQueries.payloadBytes)
         guard isCurrent(), admission.isCurrent(admissionTicket) else { return failed(.cancelled) }
         switch status {
         case 0: return .success(.inventory(IOSVaultInventoryObservation(.locked, recoveryEligible: true)))
@@ -1357,12 +1357,12 @@ private final class IOSVaultStore {
         }
         return finished ?? .failure(.cancelled)
       }
-      let result: SealNativeFinishResult
+      let result: VaultNativeFinishResult
       switch intent {
       case .sign(let lease):
-        guard let finished = lease.withToken({ token -> SealNativeFinishResult in
-          guard seal_native_status(token) == 0 else {
-            return SealNativeFinishResult(status: 5, response: SealMobileBuffer(data: nil, len: 0))
+        guard let finished = lease.withToken({ token -> VaultNativeFinishResult in
+          guard vault_native_status(token) == 0 else {
+            return VaultNativeFinishResult(status: 5, response: VaultMobileBuffer(data: nil, len: 0))
           }
           return sessions.finish(token, UnsafeBufferPointer(start: pointer, count: IOSVaultQueries.payloadBytes))
         }) else { return .failure(.cancelled) }
@@ -1396,7 +1396,7 @@ private final class IOSVaultStore {
         // admission mutex through derivation or block main-thread cancellation.
         guard admission.isCurrent(admissionTicket), isCurrent() else { return .failure(.cancelled) }
         let verified: Result<IOSVaultReadResult, IOSVaultFailure>? = input.withInputs { token, candidate in
-          var value = seal_vault_verify_address(token, candidate.baseAddress, candidate.count)
+          var value = vault_custody_verify_address(token, candidate.baseAddress, candidate.count)
           defer { withUnsafeMutableBytes(of: &value) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
           return IOSAddressVerificationResult.accept(&value, expected: candidate).map { .address($0) }
         }
@@ -1479,7 +1479,7 @@ private final class IOSVaultStore {
   }
 
   func reviewSigningRound(
-    token: SealNativeToken,
+    token: VaultNativeToken,
     admission: IOSRustAdmission,
     admissionTicket: IOSRustAdmission.Ticket,
     isCurrent: () -> Bool
@@ -1537,7 +1537,7 @@ private final class IOSVaultStore {
   ) -> Result<IOSVaultReadResult, IOSVaultFailure> {
     guard admission.isCurrent(admissionTicket), isCurrent() else { return .failure(.cancelled) }
     let verified: Result<IOSVaultReadResult, IOSVaultFailure>? = input.withInputs { token, candidate in
-      var value = seal_vault_verify_address(token, candidate.baseAddress, candidate.count)
+      var value = vault_custody_verify_address(token, candidate.baseAddress, candidate.count)
       defer { withUnsafeMutableBytes(of: &value) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
       return IOSAddressVerificationResult.accept(&value, expected: candidate).map { .address($0) }
     }
@@ -1773,15 +1773,15 @@ private final class IOSVaultAnswers {
     pointer.deallocate()
   }
 
-  func confirm(_ token: SealNativeToken) -> IOSNativeVaultBuffer {
+  func confirm(_ token: VaultNativeToken) -> IOSNativeVaultBuffer {
     lock.lock()
     defer {
       _ = memset_s(pointer, count, 0, count)
       lock.unlock()
     }
     return IOSNativeVaultBuffer(restored
-      ? seal_vault_complete_restore(token)
-      : seal_vault_confirm(token, pointer, count))
+      ? vault_custody_complete_restore(token)
+      : vault_custody_confirm(token, pointer, count))
   }
 
   func erase() {
@@ -1793,179 +1793,179 @@ private final class IOSVaultAnswers {
 
 protocol IOSVaultNativeSessions {
   func networkStatus(_ protected: UnsafeBufferPointer<UInt8>) -> UInt32
-  func begin(_ binding: SealNativeBinding) -> SealNativeLeaseResult
-  func beginIndependentBatch(_ binding: SealNativeBatchBinding) -> SealNativeLeaseResult
-  func beginPhrase() -> SealPhraseBeginResult
-  func beginReviewScan(_ profile: IOSVaultReviewProfile) -> SealVaultScanResult
-  func viewingInstallBegin() -> SealViewingInstallResult
-  func viewingInstallPrepare(_ install: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> UInt32
-  func viewingInstallCommit(_ install: SealNativeToken) -> UInt32
-  func viewingInstallCancel(_ install: SealNativeToken) -> UInt32
+  func begin(_ binding: VaultNativeBinding) -> VaultNativeLeaseResult
+  func beginIndependentBatch(_ binding: VaultNativeBatchBinding) -> VaultNativeLeaseResult
+  func beginPhrase() -> VaultPhraseBeginResult
+  func beginReviewScan(_ profile: IOSVaultReviewProfile) -> VaultScanResult
+  func viewingInstallBegin() -> VaultViewingInstallResult
+  func viewingInstallPrepare(_ install: VaultNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> UInt32
+  func viewingInstallCommit(_ install: VaultNativeToken) -> UInt32
+  func viewingInstallCancel(_ install: VaultNativeToken) -> UInt32
   func viewingInvalidate() -> UInt32
   func networkWalletRemoved() -> UInt32
   func viewingStatus() -> UInt32
-  func revealPhrase(_ handle: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>, _ output: UnsafeMutableBufferPointer<UInt8>) -> UInt32
-  func finish(_ lease: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> SealNativeFinishResult
-  func renderResponse(_ lease: SealNativeToken, _ response: UnsafeBufferPointer<UInt8>) -> SealNativeDisplayResult
-  func abortDraft(_ token: SealNativeToken) -> UInt32
-  func abortSigning(_ lease: SealNativeToken) -> UInt32
-  func rollbackSigning(_ lease: SealNativeToken) -> SealNativeRollbackResult
-  func cancelHandle(_ handle: SealNativeToken) -> UInt32
+  func revealPhrase(_ handle: VaultNativeToken, _ protected: UnsafeBufferPointer<UInt8>, _ output: UnsafeMutableBufferPointer<UInt8>) -> UInt32
+  func finish(_ lease: VaultNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> VaultNativeFinishResult
+  func renderResponse(_ lease: VaultNativeToken, _ response: UnsafeBufferPointer<UInt8>) -> VaultNativeDisplayResult
+  func abortDraft(_ token: VaultNativeToken) -> UInt32
+  func abortSigning(_ lease: VaultNativeToken) -> UInt32
+  func rollbackSigning(_ lease: VaultNativeToken) -> VaultNativeRollbackResult
+  func cancelHandle(_ handle: VaultNativeToken) -> UInt32
   func reset() -> Bool
-  func reviewSpend(_ handle: SealNativeToken) -> SealSpendReviewResult
-  func requestProfile(_ handle: SealNativeToken) -> UInt32
-  func reviewLinkedTex(_ handle: SealNativeToken) -> SealNativeFinishResult
-  func reviewTransparentOperation(_ handle: SealNativeToken) -> SealNativeFinishResult
-  func beginSpend(_ binding: SealSpendBinding) -> SealNativeLeaseResult
-  func beginLinkedTex(_ binding: SealNativeLinkedTexBinding) -> SealNativeLeaseResult
-  func beginTransparentOperation(_ binding: SealNativeTransparentOperationBinding) -> SealNativeLeaseResult
-  func status(_ lease: SealNativeToken) -> UInt32
-  func finishSpend(_ lease: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> SealNativeFinishResult
-  func renderSpend(_ lease: SealNativeToken, _ response: UnsafeBufferPointer<UInt8>) -> SealNativeDisplayResult
-  func beginAccountExport(_ kind: IOSAccountExportKind, _ intent: UnsafeBufferPointer<UInt8>) -> SealQrLifetimeLeaseResult
-  func finishAccountExport(_ lease: SealNativeToken) -> SealNativeFinishResult
-  func cancelAccountExport(_ lease: SealNativeToken) -> UInt32
-  func renderPairingContext(_ pairing: UnsafeBufferPointer<UInt8>) -> SealNativeDisplayResult
-  func beginPassphraseContext() -> SealPassphraseContextBeginResult
+  func reviewSpend(_ handle: VaultNativeToken) -> VaultSpendReviewResult
+  func requestProfile(_ handle: VaultNativeToken) -> UInt32
+  func reviewLinkedTex(_ handle: VaultNativeToken) -> VaultNativeFinishResult
+  func reviewTransparentOperation(_ handle: VaultNativeToken) -> VaultNativeFinishResult
+  func beginSpend(_ binding: VaultSpendBinding) -> VaultNativeLeaseResult
+  func beginLinkedTex(_ binding: VaultNativeLinkedTexBinding) -> VaultNativeLeaseResult
+  func beginTransparentOperation(_ binding: VaultNativeTransparentOperationBinding) -> VaultNativeLeaseResult
+  func status(_ lease: VaultNativeToken) -> UInt32
+  func finishSpend(_ lease: VaultNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> VaultNativeFinishResult
+  func renderSpend(_ lease: VaultNativeToken, _ response: UnsafeBufferPointer<UInt8>) -> VaultNativeDisplayResult
+  func beginAccountExport(_ kind: IOSAccountExportKind, _ intent: UnsafeBufferPointer<UInt8>) -> VaultQrLifetimeLeaseResult
+  func finishAccountExport(_ lease: VaultNativeToken) -> VaultNativeFinishResult
+  func cancelAccountExport(_ lease: VaultNativeToken) -> UInt32
+  func renderPairingContext(_ pairing: UnsafeBufferPointer<UInt8>) -> VaultNativeDisplayResult
+  func beginPassphraseContext() -> VaultPassphraseContextBeginResult
   func submitPassphraseContext(
-    _ context: SealNativeToken, _ first: UnsafeBufferPointer<UInt8>,
+    _ context: VaultNativeToken, _ first: UnsafeBufferPointer<UInt8>,
     _ confirmation: UnsafeBufferPointer<UInt8>
   ) -> UInt32
-  func preparePassphraseContext(_ context: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> UInt32
-  func commitPassphraseContext(_ context: SealNativeToken) -> UInt32
-  func cancelPassphraseContext(_ context: SealNativeToken) -> UInt32
-  func beginPassphraseContextClose() -> SealPassphraseContextCloseResult
-  func commitPassphraseContextClose(_ close: SealNativeToken) -> UInt32
-  func passphraseContextStatus() -> SealPassphraseContextStateResult
-  func phaseSpend(_ token: SealNativeToken) -> SealSpendPhaseResult
-  func statusSpend(_ lease: SealNativeToken) -> UInt32
-  func abortSpend(_ lease: SealNativeToken) -> UInt32
-  func rollbackSpend(_ lease: SealNativeToken) -> SealNativeRollbackResult
-  func reviewRound(_ review: SealNativeToken) -> SealRoundReviewResult
-  func approveRound(_ review: SealNativeToken, _ binding: UnsafeBufferPointer<UInt8>) -> SealRoundLeaseResult
-  func finishRound(_ lease: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> SealRoundResponseResult
-  func rollbackRound(_ lease: SealNativeToken) -> SealNativeRollbackResult
-  func redisplayRound(_ response: SealRoundResponseHandle) -> SealRoundDisplayResult
+  func preparePassphraseContext(_ context: VaultNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> UInt32
+  func commitPassphraseContext(_ context: VaultNativeToken) -> UInt32
+  func cancelPassphraseContext(_ context: VaultNativeToken) -> UInt32
+  func beginPassphraseContextClose() -> VaultPassphraseContextCloseResult
+  func commitPassphraseContextClose(_ close: VaultNativeToken) -> UInt32
+  func passphraseContextStatus() -> VaultPassphraseContextStateResult
+  func phaseSpend(_ token: VaultNativeToken) -> VaultSpendPhaseResult
+  func statusSpend(_ lease: VaultNativeToken) -> UInt32
+  func abortSpend(_ lease: VaultNativeToken) -> UInt32
+  func rollbackSpend(_ lease: VaultNativeToken) -> VaultNativeRollbackResult
+  func reviewRound(_ review: VaultNativeToken) -> VaultRoundReviewResult
+  func approveRound(_ review: VaultNativeToken, _ binding: UnsafeBufferPointer<UInt8>) -> VaultRoundLeaseResult
+  func finishRound(_ lease: VaultNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> VaultRoundResponseResult
+  func rollbackRound(_ lease: VaultNativeToken) -> VaultNativeRollbackResult
+  func redisplayRound(_ response: VaultRoundResponseHandle) -> VaultRoundDisplayResult
 }
 
 /// Direct native custody ABI for sessions that do not substitute it.
 extension IOSVaultNativeSessions {
-  func rollbackSigning(_ lease: SealNativeToken) -> SealNativeRollbackResult { seal_native_rollback(lease) }
-  func rollbackSpend(_ lease: SealNativeToken) -> SealNativeRollbackResult { seal_spend_rollback(lease) }
-  func rollbackRound(_ lease: SealNativeToken) -> SealNativeRollbackResult { seal_round_rollback(lease) }
-  func viewingInstallBegin() -> SealViewingInstallResult { seal_viewing_install_begin() }
-  func viewingInstallPrepare(_ install: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> UInt32 {
-    seal_vault_viewing_install_prepare(install, protected.baseAddress, protected.count)
+  func rollbackSigning(_ lease: VaultNativeToken) -> VaultNativeRollbackResult { vault_native_rollback(lease) }
+  func rollbackSpend(_ lease: VaultNativeToken) -> VaultNativeRollbackResult { vault_spend_rollback(lease) }
+  func rollbackRound(_ lease: VaultNativeToken) -> VaultNativeRollbackResult { vault_round_rollback(lease) }
+  func viewingInstallBegin() -> VaultViewingInstallResult { vault_viewing_install_begin() }
+  func viewingInstallPrepare(_ install: VaultNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> UInt32 {
+    vault_custody_viewing_install_prepare(install, protected.baseAddress, protected.count)
   }
-  func viewingInstallCommit(_ install: SealNativeToken) -> UInt32 { seal_viewing_install_commit(install) }
-  func viewingInstallCancel(_ install: SealNativeToken) -> UInt32 { seal_viewing_install_cancel(install) }
-  func viewingInvalidate() -> UInt32 { seal_viewing_invalidate() }
-  func networkWalletRemoved() -> UInt32 { seal_network_wallet_removed() }
-  func viewingStatus() -> UInt32 { seal_viewing_status() }
+  func viewingInstallCommit(_ install: VaultNativeToken) -> UInt32 { vault_viewing_install_commit(install) }
+  func viewingInstallCancel(_ install: VaultNativeToken) -> UInt32 { vault_viewing_install_cancel(install) }
+  func viewingInvalidate() -> UInt32 { vault_viewing_invalidate() }
+  func networkWalletRemoved() -> UInt32 { vault_network_wallet_removed() }
+  func viewingStatus() -> UInt32 { vault_viewing_status() }
   func networkStatus(_ protected: UnsafeBufferPointer<UInt8>) -> UInt32 {
-    seal_vault_network_status(protected.baseAddress, protected.count)
+    vault_custody_network_status(protected.baseAddress, protected.count)
   }
-  func reviewSpend(_ handle: SealNativeToken) -> SealSpendReviewResult {
-    seal_vault_spend_review(handle)
+  func reviewSpend(_ handle: VaultNativeToken) -> VaultSpendReviewResult {
+    vault_custody_spend_review(handle)
   }
-  func requestProfile(_ handle: SealNativeToken) -> UInt32 { seal_request_profile(handle) }
-  func reviewLinkedTex(_ handle: SealNativeToken) -> SealNativeFinishResult {
-    seal_vault_linked_tex_review(handle)
+  func requestProfile(_ handle: VaultNativeToken) -> UInt32 { vault_request_profile(handle) }
+  func reviewLinkedTex(_ handle: VaultNativeToken) -> VaultNativeFinishResult {
+    vault_custody_linked_tex_review(handle)
   }
-  func reviewTransparentOperation(_ handle: SealNativeToken) -> SealNativeFinishResult {
-    seal_vault_transparent_operation_review(handle)
+  func reviewTransparentOperation(_ handle: VaultNativeToken) -> VaultNativeFinishResult {
+    vault_custody_transparent_operation_review(handle)
   }
-  func beginSpend(_ binding: SealSpendBinding) -> SealNativeLeaseResult { seal_spend_begin(binding) }
-  func beginLinkedTex(_ binding: SealNativeLinkedTexBinding) -> SealNativeLeaseResult {
-    seal_native_begin_linked_tex(binding)
+  func beginSpend(_ binding: VaultSpendBinding) -> VaultNativeLeaseResult { vault_spend_begin(binding) }
+  func beginLinkedTex(_ binding: VaultNativeLinkedTexBinding) -> VaultNativeLeaseResult {
+    vault_native_begin_linked_tex(binding)
   }
-  func beginTransparentOperation(_ binding: SealNativeTransparentOperationBinding) -> SealNativeLeaseResult {
-    seal_native_begin_transparent_operation(binding)
+  func beginTransparentOperation(_ binding: VaultNativeTransparentOperationBinding) -> VaultNativeLeaseResult {
+    vault_native_begin_transparent_operation(binding)
   }
-  func status(_ lease: SealNativeToken) -> UInt32 { seal_native_status(lease) }
-  func finishSpend(_ lease: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> SealNativeFinishResult {
-    seal_vault_spend_finish(lease, protected.baseAddress, protected.count)
+  func status(_ lease: VaultNativeToken) -> UInt32 { vault_native_status(lease) }
+  func finishSpend(_ lease: VaultNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> VaultNativeFinishResult {
+    vault_custody_spend_finish(lease, protected.baseAddress, protected.count)
   }
-  func renderSpend(_ lease: SealNativeToken, _ response: UnsafeBufferPointer<UInt8>) -> SealNativeDisplayResult {
-    seal_spend_render_response(lease, response.baseAddress, response.count)
+  func renderSpend(_ lease: VaultNativeToken, _ response: UnsafeBufferPointer<UInt8>) -> VaultNativeDisplayResult {
+    vault_spend_render_response(lease, response.baseAddress, response.count)
   }
-  func phaseSpend(_ token: SealNativeToken) -> SealSpendPhaseResult { seal_spend_phase(token) }
-  func statusSpend(_ lease: SealNativeToken) -> UInt32 { seal_spend_status(lease) }
-  func abortSpend(_ lease: SealNativeToken) -> UInt32 { seal_spend_abort(lease) }
-  func reviewRound(_ review: SealNativeToken) -> SealRoundReviewResult {
-    seal_vault_round_review(review)
+  func phaseSpend(_ token: VaultNativeToken) -> VaultSpendPhaseResult { vault_spend_phase(token) }
+  func statusSpend(_ lease: VaultNativeToken) -> UInt32 { vault_spend_status(lease) }
+  func abortSpend(_ lease: VaultNativeToken) -> UInt32 { vault_spend_abort(lease) }
+  func reviewRound(_ review: VaultNativeToken) -> VaultRoundReviewResult {
+    vault_custody_round_review(review)
   }
-  func approveRound(_ review: SealNativeToken, _ binding: UnsafeBufferPointer<UInt8>) -> SealRoundLeaseResult {
-    seal_round_approve(review, binding.baseAddress, binding.count)
+  func approveRound(_ review: VaultNativeToken, _ binding: UnsafeBufferPointer<UInt8>) -> VaultRoundLeaseResult {
+    vault_round_approve(review, binding.baseAddress, binding.count)
   }
-  func finishRound(_ lease: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> SealRoundResponseResult {
-    seal_vault_round_finish(lease, protected.baseAddress, protected.count)
+  func finishRound(_ lease: VaultNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> VaultRoundResponseResult {
+    vault_custody_round_finish(lease, protected.baseAddress, protected.count)
   }
-  func redisplayRound(_ response: SealRoundResponseHandle) -> SealRoundDisplayResult {
-    seal_round_redisplay(response)
+  func redisplayRound(_ response: VaultRoundResponseHandle) -> VaultRoundDisplayResult {
+    vault_round_redisplay(response)
   }
-  func beginAccountExport(_ kind: IOSAccountExportKind, _ intent: UnsafeBufferPointer<UInt8>) -> SealQrLifetimeLeaseResult {
-    seal_vault_export_begin(kind.rawValue, intent.baseAddress, intent.count)
+  func beginAccountExport(_ kind: IOSAccountExportKind, _ intent: UnsafeBufferPointer<UInt8>) -> VaultQrLifetimeLeaseResult {
+    vault_custody_export_begin(kind.rawValue, intent.baseAddress, intent.count)
   }
-  func finishAccountExport(_ lease: SealNativeToken) -> SealNativeFinishResult {
-    seal_vault_export_finish(lease)
+  func finishAccountExport(_ lease: VaultNativeToken) -> VaultNativeFinishResult {
+    vault_custody_export_finish(lease)
   }
-  func cancelAccountExport(_ lease: SealNativeToken) -> UInt32 {
-    seal_vault_export_cancel(lease)
+  func cancelAccountExport(_ lease: VaultNativeToken) -> UInt32 {
+    vault_custody_export_cancel(lease)
   }
-  func renderPairingContext(_ pairing: UnsafeBufferPointer<UInt8>) -> SealNativeDisplayResult {
-    seal_vault_render_pairing_context(pairing.baseAddress, pairing.count)
+  func renderPairingContext(_ pairing: UnsafeBufferPointer<UInt8>) -> VaultNativeDisplayResult {
+    vault_custody_render_pairing_context(pairing.baseAddress, pairing.count)
   }
-  func beginPassphraseContext() -> SealPassphraseContextBeginResult { seal_passphrase_context_begin() }
+  func beginPassphraseContext() -> VaultPassphraseContextBeginResult { vault_passphrase_context_begin() }
   func submitPassphraseContext(
-    _ context: SealNativeToken, _ first: UnsafeBufferPointer<UInt8>,
+    _ context: VaultNativeToken, _ first: UnsafeBufferPointer<UInt8>,
     _ confirmation: UnsafeBufferPointer<UInt8>
   ) -> UInt32 {
-    seal_passphrase_context_submit(
+    vault_passphrase_context_submit(
       context, first.baseAddress, first.count, confirmation.baseAddress, confirmation.count)
   }
   func preparePassphraseContext(
-    _ context: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>
+    _ context: VaultNativeToken, _ protected: UnsafeBufferPointer<UInt8>
   ) -> UInt32 {
-    seal_vault_passphrase_context_prepare(context, protected.baseAddress, protected.count)
+    vault_custody_passphrase_context_prepare(context, protected.baseAddress, protected.count)
   }
-  func commitPassphraseContext(_ context: SealNativeToken) -> UInt32 { seal_passphrase_context_commit(context) }
-  func cancelPassphraseContext(_ context: SealNativeToken) -> UInt32 { seal_passphrase_context_cancel(context) }
-  func beginPassphraseContextClose() -> SealPassphraseContextCloseResult { seal_passphrase_context_close_begin() }
-  func commitPassphraseContextClose(_ close: SealNativeToken) -> UInt32 {
-    seal_passphrase_context_close_commit(close)
+  func commitPassphraseContext(_ context: VaultNativeToken) -> UInt32 { vault_passphrase_context_commit(context) }
+  func cancelPassphraseContext(_ context: VaultNativeToken) -> UInt32 { vault_passphrase_context_cancel(context) }
+  func beginPassphraseContextClose() -> VaultPassphraseContextCloseResult { vault_passphrase_context_close_begin() }
+  func commitPassphraseContextClose(_ close: VaultNativeToken) -> UInt32 {
+    vault_passphrase_context_close_commit(close)
   }
-  func passphraseContextStatus() -> SealPassphraseContextStateResult { seal_passphrase_context_status() }
+  func passphraseContextStatus() -> VaultPassphraseContextStateResult { vault_passphrase_context_status() }
 }
 
 private struct IOSDirectVaultSessions: IOSVaultNativeSessions {
-  func begin(_ binding: SealNativeBinding) -> SealNativeLeaseResult { seal_native_begin(binding) }
-  func beginIndependentBatch(_ binding: SealNativeBatchBinding) -> SealNativeLeaseResult {
-    seal_native_begin_independent_batch(binding)
+  func begin(_ binding: VaultNativeBinding) -> VaultNativeLeaseResult { vault_native_begin(binding) }
+  func beginIndependentBatch(_ binding: VaultNativeBatchBinding) -> VaultNativeLeaseResult {
+    vault_native_begin_independent_batch(binding)
   }
-  func beginPhrase() -> SealPhraseBeginResult { seal_phrase_reveal_begin() }
-  func beginReviewScan(_ profile: IOSVaultReviewProfile) -> SealVaultScanResult {
+  func beginPhrase() -> VaultPhraseBeginResult { vault_phrase_reveal_begin() }
+  func beginReviewScan(_ profile: IOSVaultReviewProfile) -> VaultScanResult {
     switch profile {
     case .ordinary:
-      seal_vault_begin_review_scan()
+      vault_custody_begin_review_scan()
     case .multipleRecipientV1:
-      seal_vault_begin_multiple_recipient_review_scan()
+      vault_custody_begin_multiple_recipient_review_scan()
     case .independentTransactionBatchV1:
-      seal_vault_begin_independent_batch_review_scan()
+      vault_custody_begin_independent_batch_review_scan()
     }
   }
-  func revealPhrase(_ handle: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>, _ output: UnsafeMutableBufferPointer<UInt8>) -> UInt32 {
-    seal_vault_reveal_phrase(handle, protected.baseAddress, protected.count, output.baseAddress, output.count)
+  func revealPhrase(_ handle: VaultNativeToken, _ protected: UnsafeBufferPointer<UInt8>, _ output: UnsafeMutableBufferPointer<UInt8>) -> UInt32 {
+    vault_custody_reveal_phrase(handle, protected.baseAddress, protected.count, output.baseAddress, output.count)
   }
-  func finish(_ lease: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> SealNativeFinishResult {
-    seal_native_finish(lease, protected.baseAddress, protected.count)
+  func finish(_ lease: VaultNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> VaultNativeFinishResult {
+    vault_native_finish(lease, protected.baseAddress, protected.count)
   }
-  func renderResponse(_ lease: SealNativeToken, _ response: UnsafeBufferPointer<UInt8>) -> SealNativeDisplayResult {
-    seal_native_render_response(lease, response.baseAddress, response.count)
+  func renderResponse(_ lease: VaultNativeToken, _ response: UnsafeBufferPointer<UInt8>) -> VaultNativeDisplayResult {
+    vault_native_render_response(lease, response.baseAddress, response.count)
   }
-  func abortDraft(_ token: SealNativeToken) -> UInt32 { seal_vault_abort(token) }
-  func abortSigning(_ lease: SealNativeToken) -> UInt32 { seal_native_abort(lease, 1) }
-  func cancelHandle(_ handle: SealNativeToken) -> UInt32 { seal_native_cancel_handle(handle) }
+  func abortDraft(_ token: VaultNativeToken) -> UInt32 { vault_custody_abort(token) }
+  func abortSigning(_ lease: VaultNativeToken) -> UInt32 { vault_native_abort(lease, 1) }
+  func cancelHandle(_ handle: VaultNativeToken) -> UInt32 { vault_native_cancel_handle(handle) }
   func reset() -> Bool { IOSNativeOwner.reset() }
 }
 
@@ -2038,16 +2038,16 @@ final class IOSVaultCoordinator {
   typealias PhraseCompletion = (Result<IOSPhraseWords, IOSVaultFailure>) -> Void
   typealias AddressCompletion = (Result<IOSAddressVerificationResult, IOSVaultFailure>) -> Void
   typealias SharedSpendReviewCompletion = (Result<IOSSharedSpendReview, IOSVaultFailure>) -> Void
-  typealias SharedSpendFinishCompletion = (Result<(SealNativeToken, IOSSharedSpendCanonicalResponse), IOSVaultFailure>) -> Void
+  typealias SharedSpendFinishCompletion = (Result<(VaultNativeToken, IOSSharedSpendCanonicalResponse), IOSVaultFailure>) -> Void
   typealias SharedSpendRenderCompletion = (Result<IOSSharedSpendFrames, IOSVaultFailure>) -> Void
   typealias SigningRoundReviewCompletion = (Result<(IOSSigningRoundReview, IOSQrLifetime), IOSVaultFailure>) -> Void
-  typealias SigningRoundFinishCompletion = (Result<(SealRoundResponseHandle, IOSQrLifetime), IOSVaultFailure>) -> Void
+  typealias SigningRoundFinishCompletion = (Result<(VaultRoundResponseHandle, IOSQrLifetime), IOSVaultFailure>) -> Void
   typealias SigningRoundRedisplayCompletion = (Result<(IOSSigningRoundFrames, IOSQrLifetime), IOSVaultFailure>) -> Void
   typealias AccountExportCompletion = (Result<(IOSVaultDisplayBuffer?, IOSQrLifetime), IOSVaultFailure>) -> Void
   private typealias NativeCompletion = (Result<IOSVaultReadResult, IOSVaultFailure>) -> Void
 
   private enum Intent {
-    case create(SealNativeToken, IOSVaultAnswers, IOSViewingInstallOwner)
+    case create(VaultNativeToken, IOSVaultAnswers, IOSViewingInstallOwner)
     case read(IOSVaultReadIntent)
     case exportAccount(IOSAccountExportOwner)
     case inspect
@@ -2124,7 +2124,7 @@ final class IOSVaultCoordinator {
     let owner: IOSVaultStorageGate.Owner
     let sourceEpoch: UInt64
     let deadline: TimeInterval
-    var token: SealNativeToken?
+    var token: VaultNativeToken?
     var generation: Data?
     init(target: IOSVaultNetwork, owner: IOSVaultStorageGate.Owner, epoch: UInt64, deadline: TimeInterval) {
       self.target = target; self.owner = owner; sourceEpoch = epoch; self.deadline = deadline
@@ -2261,7 +2261,7 @@ final class IOSVaultCoordinator {
     do { root = try storageGate.reserveOwner() }
     catch { completion(.failure((error as? IOSVaultFailure) ?? .busy)); return }
     diagnostics?.mark("inventory")
-    let scope = NetworkActivation(target: target, owner: root, epoch: seal_network_state().epoch, deadline: now() + 120)
+    let scope = NetworkActivation(target: target, owner: root, epoch: vault_network_state().epoch, deadline: now() + 120)
     networkActivation = scope
     let use: IOSVaultStorageGate.Use
     do { use = try root.acquireUse() }
@@ -2278,7 +2278,7 @@ final class IOSVaultCoordinator {
           expectations: currentStore.expectations, network: currentNetwork)
         if source.state == .locked && self.sessions.viewingStatus() == 0 {
           let identity = try IOSVaultPresentationStore.forApp().bootstrapExisting()
-          let status = identity.generation.withUnsafeBytes { seal_network_bind_current($0.bindMemory(to: UInt8.self).baseAddress, $0.count) }
+          let status = identity.generation.withUnsafeBytes { vault_network_bind_current($0.bindMemory(to: UInt8.self).baseAddress, $0.count) }
           guard status == 0 else { throw IOSVaultFailure.unavailable }
         }
         guard source.state == .locked, self.sessions.viewingStatus() == 0 else { throw IOSVaultFailure.custodyCorrupt }
@@ -2292,15 +2292,15 @@ final class IOSVaultCoordinator {
           self.finishNetworkActivation(scope, outcome: outcome, diagnostics: diagnostics, completion: completion)
         }
         guard scope.owner.isCurrent, self.lifetime.admissionFailure == nil,
-              self.now() < scope.deadline, seal_network_state().epoch == scope.sourceEpoch else {
+              self.now() < scope.deadline, vault_network_state().epoch == scope.sourceEpoch else {
           finish(.failure(.cancelled)); return
         }
         let observation: IOSVaultInventoryObservation
         do { let value = try staged.get(); observation = value.0; scope.generation = value.1 }
         catch { finish(.failure((error as? IOSVaultFailure) ?? .storage)); return }
         let begun = scope.generation?.withUnsafeBytes {
-          seal_network_switch_begin(target.rawValue, $0.bindMemory(to: UInt8.self).baseAddress, $0.count)
-        } ?? seal_network_switch_begin(target.rawValue, nil, 0)
+          vault_network_switch_begin(target.rawValue, $0.bindMemory(to: UInt8.self).baseAddress, $0.count)
+        } ?? vault_network_switch_begin(target.rawValue, nil, 0)
         guard begun.status == 0 else { finish(.failure(begun.status == 4 ? .busy : .native)); return }
         scope.token = begun.token
         if begun.requires_read == 0 { finish(.success(())); return }
@@ -2330,7 +2330,7 @@ final class IOSVaultCoordinator {
     if case .success = outcome {
       do {
         guard scope.owner.isCurrent, lifetime.admissionFailure == nil, now() < scope.deadline,
-              seal_network_state().epoch == scope.sourceEpoch, let token = scope.token,
+              vault_network_state().epoch == scope.sourceEpoch, let token = scope.token,
               scope.generation != nil else { throw IOSVaultFailure.cancelled }
         let targetStore = store
         let observed = IOSVaultInventory.observe(keychain: targetStore.keychain,
@@ -2340,14 +2340,14 @@ final class IOSVaultCoordinator {
                 try IOSVaultPresentationStore.forApp().bootstrapExisting().generation == generation
           else { throw IOSVaultFailure.custodyCorrupt }
         } else if observed.state != .empty { throw IOSVaultFailure.custodyCorrupt }
-        let status = admission.transition { seal_network_switch_commit(token) }
+        let status = admission.transition { vault_network_switch_commit(token) }
         guard status == 0 else { throw status == 4 ? IOSVaultFailure.busy : IOSVaultFailure.native }
         scope.token = nil
         viewingBootstrap = .ready
       } catch { outcome = .failure((error as? IOSVaultFailure) ?? .storage) }
     }
     if let token = scope.token {
-      let status = admission.transition { seal_network_switch_cancel(token) }
+      let status = admission.transition { vault_network_switch_cancel(token) }
       if ![UInt32(0), 2, 6].contains(status) { scope.owner.block(); outcome = .failure(.storage) }
     }
     if case .failure(let failure) = outcome, [.custodyMissing, .custodyCorrupt, .storage, .networkMismatch].contains(failure) {
@@ -2648,19 +2648,19 @@ final class IOSVaultCoordinator {
   }
 
   @discardableResult
-  func completeRestoredDraft(token: SealNativeToken, deadline: TimeInterval,
+  func completeRestoredDraft(token: VaultNativeToken, deadline: TimeInterval,
                              completion: @escaping Completion) -> Bool {
     commitRecoveryDraft(token: token, proof: .restoredDraft(), deadline: deadline, completion: completion)
   }
 
   @discardableResult
-  func createConfirmedDraft(token: SealNativeToken, answers source: UnsafeRawBufferPointer,
+  func createConfirmedDraft(token: VaultNativeToken, answers source: UnsafeRawBufferPointer,
                             deadline: TimeInterval, completion: @escaping Completion) -> Bool {
     guard let proof = IOSVaultAnswers(source) else { completion(.failure(.corrupt)); return false }
     return commitRecoveryDraft(token: token, proof: proof, deadline: deadline, completion: completion)
   }
 
-  private func commitRecoveryDraft(token: SealNativeToken, proof answers: IOSVaultAnswers,
+  private func commitRecoveryDraft(token: VaultNativeToken, proof answers: IOSVaultAnswers,
                                    deadline: TimeInterval, completion: @escaping Completion) -> Bool {
     precondition(Thread.isMainThread)
     if let failure = lifetime.admissionFailure { completion(.failure(failure)); return false }
@@ -2714,7 +2714,7 @@ final class IOSVaultCoordinator {
     return true
   }
 
-  func finishSigning(binding: SealNativeBinding, deadline: TimeInterval,
+  func finishSigning(binding: VaultNativeBinding, deadline: TimeInterval,
                      completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
     finishSigning(deadline: deadline, begin: { self.sessions.begin(binding) }, completion: completion)
   }
@@ -2722,7 +2722,7 @@ final class IOSVaultCoordinator {
   /// The keyless scanner already owns `handle`. The process viewing context
   /// returns only strict public review facts plus the complete native binding;
   /// no protected custody read occurs before review.
-  func reviewSharedSpend(handle: SealNativeToken, deadline: TimeInterval,
+  func reviewSharedSpend(handle: VaultNativeToken, deadline: TimeInterval,
                          completion: @escaping SharedSpendReviewCompletion) {
     precondition(Thread.isMainThread)
     if let failure = lifetime.admissionFailure { completion(.failure(failure)); return }
@@ -2776,7 +2776,7 @@ final class IOSVaultCoordinator {
     var retained = false
     defer { if !retained { custody.close(released: !hasCleanupFault) } }
     let failure: IOSVaultFailure? = admission.transitionWithTicket { admissionTicket in
-      let begunValue: SealNativeLeaseResult?
+      let begunValue: VaultNativeLeaseResult?
       switch binding.profile {
       case .ordinary: begunValue = binding.withValue { sessions.beginSpend($0) }
       case .linkedTexV1: begunValue = binding.withLinkedTexValue { sessions.beginLinkedTex($0) }
@@ -2834,7 +2834,7 @@ final class IOSVaultCoordinator {
 
   /// Rendering is keyless but still runs on the serial native worker under a
   /// counted storage use so retirement cannot race the response owner.
-  func renderSharedSpend(lease: SealNativeToken, response: IOSSharedSpendCanonicalResponse,
+  func renderSharedSpend(lease: VaultNativeToken, response: IOSSharedSpendCanonicalResponse,
                          binding: IOSSharedSpendBinding, deadline: TimeInterval,
                          completion: @escaping SharedSpendRenderCompletion) {
     precondition(Thread.isMainThread)
@@ -2882,7 +2882,7 @@ final class IOSVaultCoordinator {
 
   /// Reads only the public process-view projection. This reserves the same
   /// lifecycle/admission boundary as signing without issuing a Keychain query.
-  func reviewSigningRound(token: SealNativeToken, deadline: TimeInterval,
+  func reviewSigningRound(token: VaultNativeToken, deadline: TimeInterval,
                           completion: @escaping SigningRoundReviewCompletion) {
     precondition(Thread.isMainThread)
     if let failure = lifetime.admissionFailure { completion(.failure(failure)); return }
@@ -2924,7 +2924,7 @@ final class IOSVaultCoordinator {
   }
 
   /// Approval is admitted on main before the one and only protected read.
-  func finishSigningRound(review: SealNativeToken, binding: [UInt8], deadline _: TimeInterval,
+  func finishSigningRound(review: VaultNativeToken, binding: [UInt8], deadline _: TimeInterval,
                           completion: @escaping SigningRoundFinishCompletion) {
     precondition(Thread.isMainThread)
     if let failure = lifetime.admissionFailure { completion(.failure(failure)); return }
@@ -2974,7 +2974,7 @@ final class IOSVaultCoordinator {
     if let failure { completion(.failure(failure)) }
   }
 
-  func redisplaySigningRound(response: SealRoundResponseHandle, deadline: TimeInterval,
+  func redisplaySigningRound(response: VaultRoundResponseHandle, deadline: TimeInterval,
                              completion: @escaping SigningRoundRedisplayCompletion) {
     precondition(Thread.isMainThread)
     guard deadline.isFinite, deadline > now(), deadline - now() <= 300 else {
@@ -3013,12 +3013,12 @@ final class IOSVaultCoordinator {
     }
   }
 
-  func finishIndependentBatch(binding: SealNativeBatchBinding, deadline: TimeInterval,
+  func finishIndependentBatch(binding: VaultNativeBatchBinding, deadline: TimeInterval,
                               completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
     finishSigning(deadline: deadline, begin: { self.sessions.beginIndependentBatch(binding) }, completion: completion)
   }
 
-  private func finishSigning(deadline: TimeInterval, begin: () -> SealNativeLeaseResult,
+  private func finishSigning(deadline: TimeInterval, begin: () -> VaultNativeLeaseResult,
                              completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
     precondition(Thread.isMainThread)
     if let failure = lifetime.admissionFailure { completion(.failure(failure)); return }
@@ -3532,7 +3532,7 @@ final class IOSVaultCoordinator {
     if !accepted { custody.close(released: !hasCleanupFault); completion(.failure(.inactive)) }
   }
 
-  func verifyAddress(handle: SealNativeToken, candidate: IOSAddressBytes, deadline: TimeInterval, completion: @escaping AddressCompletion) {
+  func verifyAddress(handle: VaultNativeToken, candidate: IOSAddressBytes, deadline: TimeInterval, completion: @escaping AddressCompletion) {
     precondition(Thread.isMainThread)
     if let failure = lifetime.admissionFailure { completion(.failure(failure)); return }
     guard deadline.isFinite, deadline > now(), deadline - now() <= 120 else { completion(.failure(.expired)); return }
@@ -3543,7 +3543,7 @@ final class IOSVaultCoordinator {
     defer { if !retained { custody.close(released: !hasCleanupFault) } }
     guard withUnsafeBytes(of: handle, { $0.contains(where: { $0 != 0 }) }),
           let input = candidate.withBytes({ bytes -> IOSAddressVerificationInput? in
-            guard (1...128).contains(bytes.count), seal_address_validate_candidate(bytes.baseAddress, bytes.count) == 0 else { return nil }
+            guard (1...128).contains(bytes.count), vault_address_validate_candidate(bytes.baseAddress, bytes.count) == 0 else { return nil }
             return IOSAddressVerificationInput(handle, bytes)
           }) ?? nil else { completion(.failure(.native)); return }
     let accepted = admission.transitionWithTicket { admissionTicket in
@@ -3579,7 +3579,7 @@ final class IOSVaultCoordinator {
 
   // The destination must already retain this exact handle and deadline. Moving
   // viewing ownership does not approve the request or authorize seed retrieval.
-  func transferReviewScan(handle: SealNativeToken, completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
+  func transferReviewScan(handle: VaultNativeToken, completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
     precondition(Thread.isMainThread)
     guard let operation, operation.delivered,
           case .reviewScan(let owner)? = operation.response else { completion(.failure(.cancelled)); return }

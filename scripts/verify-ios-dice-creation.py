@@ -67,9 +67,9 @@ def inject_manifest(original, destination, run_id, nonce):
         raise RuntimeError("Unexpected app test targets")
     target = manifest["RunnerAppUITests"]
     for key in ("EnvironmentVariables", "TestingEnvironmentVariables", "UITargetAppEnvironmentVariables"):
-        env = {name: value for name, value in target.get(key, {}).items() if not name.startswith("SEAL_")}
+        env = {name: value for name, value in target.get(key, {}).items() if not name.startswith("VAULT_")}
         if key != "UITargetAppEnvironmentVariables":
-            env.update(SEAL_IOS_DICE_RUN_ID=run_id, SEAL_IOS_DICE_NONCE=nonce)
+            env.update(VAULT_IOS_DICE_RUN_ID=run_id, VAULT_IOS_DICE_NONCE=nonce)
         target[key] = env
     target["UITargetAppCommandLineArguments"] = []
     target["OnlyTestIdentifiers"] = [REQUIRED_TEST.removesuffix("()")]
@@ -326,10 +326,10 @@ def main():
     verify_ui(json.loads(ui_bytes))
 
     oracle = current / "pairing-oracle"
-    run(["cargo", "run", "--locked", "-p", "seal-test-host", "--",
+    run(["cargo", "run", "--locked", "-p", "vault-test-host", "--",
          "vault-pairing-context-qr-fixture", oracle], timeout=180)
-    host = ROOT / "target/debug/seal-test-host"
-    native = ROOT / "app/ios/Native/iphonesimulator/libseal_mobile.a"
+    host = ROOT / "target/debug/vault-test-host"
+    native = ROOT / "app/ios/Native/iphonesimulator/libvault_mobile.a"
     if not host.is_file() or not native.is_file():
         raise RuntimeError("Missing native or host verification binary")
     host_hash, native_hash = sha(host), sha(native)

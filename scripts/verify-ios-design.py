@@ -22,7 +22,7 @@ CASES = {
     "persisted-entry": "AppFlowUITests/testPublicPersistedEntryDesign()",
     "recovery": "AppFlowUITests/testPublicRecoveryDesign()",
 }
-SCRUB = ("SEAL_TWO_APP_NAMESPACE", "SEAL_SIGNING_PROFILE")
+SCRUB = ("VAULT_TWO_APP_NAMESPACE", "VAULT_SIGNING_PROFILE")
 
 
 def run(args, timeout=60):
@@ -66,7 +66,7 @@ def inject_manifest(original, destination, case, revision):
         env = dict(target.get(key, {}))
         for name in SCRUB:
             env.pop(name, None)
-        env["SEAL_EXPECTED_SOURCE_REVISION"] = revision
+        env["VAULT_EXPECTED_SOURCE_REVISION"] = revision
         target[key] = env
     app_env = dict(target.get("UITargetAppEnvironmentVariables", {}))
     for name in SCRUB:
@@ -158,8 +158,8 @@ def main():
         receipt["during"] = {key: run(["xcrun", "simctl", "ui", args.simulator, key]) for key in before}
         command = ["xcodebuild", "-workspace", "app/ios/Runner.xcworkspace", "-scheme", "RunnerAppE2E",
                    "-configuration", "Debug", "-sdk", "iphonesimulator", "-destination", f"platform=iOS Simulator,id={args.simulator}",
-                   "-derivedDataPath", str(build), "CODE_SIGNING_ALLOWED=NO", f"SEAL_APP_BUNDLE_IDENTIFIER={package}",
-                   "SEAL_APP_TEST_CONDITIONS=SEAL_APP_E2E", "-parallel-testing-enabled", "NO"]
+                   "-derivedDataPath", str(build), "CODE_SIGNING_ALLOWED=NO", f"VAULT_APP_BUNDLE_IDENTIFIER={package}",
+                   "VAULT_APP_TEST_CONDITIONS=VAULT_APP_E2E", "-parallel-testing-enabled", "NO"]
         with (output / "build.log").open("w") as log:
             subprocess.run(command + ["build-for-testing"], cwd=ROOT, stdout=log,
                            stderr=subprocess.STDOUT, check=True, timeout=600)
@@ -188,7 +188,7 @@ def main():
             raise RuntimeError("Installed app differs from the selected build")
         require_policy(plistlib.loads(injected.read_bytes())["RunnerAppUITests"], args.case)
         env = dict(os.environ)
-        for key in (*SCRUB, "SEAL_EXPECTED_SOURCE_REVISION"):
+        for key in (*SCRUB, "VAULT_EXPECTED_SOURCE_REVISION"):
             env.pop(key, None)
         with (output / "test.log").open("w") as log:
             subprocess.run(["xcodebuild", "test-without-building", "-xctestrun", str(injected),

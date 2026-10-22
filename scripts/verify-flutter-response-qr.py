@@ -34,7 +34,7 @@ def main():
     run(["fvm", "flutter", "test", "--no-pub", "test/request_screen_test.dart"], ROOT / "app")
     response = ROOT / "fixtures/native-vault/response-display.cbor"
     expected = OUTPUT / "expected"
-    run(["cargo", "run", "--locked", "-p", "seal-test-host", "--", "response-qr-fixture", str(response), str(expected)])
+    run(["cargo", "run", "--locked", "-p", "vault-test-host", "--", "response-qr-fixture", str(response), str(expected)])
     frames = json.loads((expected / "frames.json").read_text())["frames"]
     if len(frames) != 1:
         raise RuntimeError("This widget capture lane requires the one-frame ordinary response fixture")
@@ -51,7 +51,7 @@ def main():
         (destination / "frame-000.pgm").unlink(missing_ok=True)
         (destination / "frame-000.png").write_bytes(pixels)
         run(["swift", "scripts/decode-qr-raster.swift", str(destination)])
-        run(["cargo", "run", "--locked", "-p", "seal-test-host", "--", "verify-response-frames",
+        run(["cargo", "run", "--locked", "-p", "vault-test-host", "--", "verify-response-frames",
              str(destination / "decoded-frames.json"), str(response)])
         if capture.read_bytes() != pixels:
             raise RuntimeError("Capture changed during independent verification")

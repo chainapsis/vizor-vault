@@ -2,12 +2,12 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/custody_fault.dart';
-import 'package:seal/data/native_service.dart';
-import 'package:seal/data/native_support_diagnostic.dart';
-import 'package:seal/data/vault_service.dart';
-import 'package:seal/ui/app_controller.dart';
-import 'package:seal/ui/seal_controller.dart';
+import 'package:vault/data/custody_fault.dart';
+import 'package:vault/data/native_service.dart';
+import 'package:vault/data/native_support_diagnostic.dart';
+import 'package:vault/data/vault_service.dart';
+import 'package:vault/ui/app_controller.dart';
+import 'package:vault/ui/vault_controller.dart';
 
 import 'support/address_fakes.dart';
 import 'support/custody_fakes.dart';
@@ -18,7 +18,7 @@ import 'support/passphrase_fakes.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  late SealController signer;
+  late VaultController signer;
   late MemoryVaultService vault;
   late RecordingAccountService account;
   late RecordingPhraseService phrase;
@@ -42,7 +42,7 @@ void main() {
       });
 
   setUp(() {
-    signer = SealController(CustodyObservationNative());
+    signer = VaultController(CustodyObservationNative());
     vault = MemoryVaultService();
     viewingReady = false;
     vault.onInventory = () async {

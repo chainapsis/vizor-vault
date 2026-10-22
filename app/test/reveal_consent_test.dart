@@ -3,7 +3,7 @@ import 'dart:ui' show SemanticsAction;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/ui/reveal_consent.dart';
+import 'package:vault/ui/reveal_consent.dart';
 
 Widget _host(Future<void> Function() approve) => MaterialApp(
   home: RevealConsent(

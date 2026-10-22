@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:seal/data/linked_tex_review.dart';
+import 'package:vault/data/linked_tex_review.dart';
 
 const linkedTexFixtureHandle =
     'edededededededededededededededededededededededededededededededed';
@@ -9,7 +9,7 @@ const linkedTexFixtureHandle =
 Map<String, dynamic> linkedTexReviewFields() {
   final fields = jsonDecode(
     File(
-      '../crates/seal-mobile/test-fixtures/linked-tex-native-vault/review.json',
+      '../crates/vault-mobile/test-fixtures/linked-tex-native-vault/review.json',
     ).readAsStringSync(),
   ) as Map<String, dynamic>;
   fields['recipient_tex_address'] =
@@ -23,7 +23,7 @@ Map<String, dynamic> linkedTexReviewResult({
 }) {
   final manifest = jsonDecode(
     File(
-      '../crates/seal-mobile/test-fixtures/linked-tex-native-vault/manifest.json',
+      '../crates/vault-mobile/test-fixtures/linked-tex-native-vault/manifest.json',
     ).readAsStringSync(),
   ) as Map<String, dynamic>;
   final bindings = Map<String, dynamic>.from(manifest['bindings'] as Map);

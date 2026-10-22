@@ -119,7 +119,7 @@ Future<void> captureDesignSurface(
     image.dispose();
     final directory = Directory(
       const String.fromEnvironment(
-        'SEAL_CAPTURE_DIRECTORY',
+        'VAULT_CAPTURE_DIRECTORY',
         defaultValue: '../artifacts/flutter-captures/basic-design',
       ),
     );
@@ -131,7 +131,7 @@ Future<void> captureDesignSurface(
       'syntheticOnly': true,
       'scenario': scenario,
       'sourceRevision': const String.fromEnvironment(
-        'SEAL_CAPTURE_SOURCE_REVISION',
+        'VAULT_CAPTURE_SOURCE_REVISION',
         defaultValue: 'working-tree',
       ),
       'viewport': {

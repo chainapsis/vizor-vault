@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:seal/data/signer_network.dart';
+import 'package:vault/data/signer_network.dart';
 
 Map<String, dynamic> independentBatchReview({int count = 3}) {
   final ordinary = jsonDecode(

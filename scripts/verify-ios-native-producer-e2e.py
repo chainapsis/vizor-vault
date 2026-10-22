@@ -156,18 +156,18 @@ def inject_test_manifest(base: Path, destination: Path, *, corpus_descriptor: st
     target = manifest["RunnerAppUITests"]
     for key in ("EnvironmentVariables", "TestingEnvironmentVariables", "UITargetAppEnvironmentVariables"):
         values = target.setdefault(key, {})
-        for stale in ("SEAL_SIGNING_PROFILE", "SEAL_TWO_APP_NAMESPACE", "SEAL_NATIVE_CORPUS_UI_DESCRIPTOR", "SEAL_NATIVE_PRODUCER_RUN_ID", "SEAL_NATIVE_PRODUCER_RUNTIME_NONCE"):
+        for stale in ("VAULT_SIGNING_PROFILE", "VAULT_TWO_APP_NAMESPACE", "VAULT_NATIVE_CORPUS_UI_DESCRIPTOR", "VAULT_NATIVE_PRODUCER_RUN_ID", "VAULT_NATIVE_PRODUCER_RUNTIME_NONCE"):
             values.pop(stale, None)
     if corpus_descriptor is not None:
         if not 0 < len(corpus_descriptor.encode("utf-8")) <= 96 * 1024:
             raise RuntimeError("Unbounded native corpus UI descriptor")
         for key in ("EnvironmentVariables", "TestingEnvironmentVariables"):
-            target[key]["SEAL_NATIVE_CORPUS_UI_DESCRIPTOR"] = corpus_descriptor
+            target[key]["VAULT_NATIVE_CORPUS_UI_DESCRIPTOR"] = corpus_descriptor
     run_id = secrets.token_hex(32)
     nonce = secrets.token_hex(32)
     for key in ("EnvironmentVariables", "TestingEnvironmentVariables"):
-        target[key]["SEAL_NATIVE_PRODUCER_RUN_ID"] = run_id
-        target[key]["SEAL_NATIVE_PRODUCER_RUNTIME_NONCE"] = nonce
+        target[key]["VAULT_NATIVE_PRODUCER_RUN_ID"] = run_id
+        target[key]["VAULT_NATIVE_PRODUCER_RUNTIME_NONCE"] = nonce
     target["UITargetAppCommandLineArguments"] = []
     if target.get("TestHostBundleIdentifier") != RUNNER_PACKAGE or \
             target.get("TestBundlePath") != DESTINATION_TEST_BUNDLE:
@@ -190,8 +190,8 @@ def build_command(build: Path, destination: str, *, network: str = "testnet",
         "xcodebuild", "-workspace", "app/ios/Runner.xcworkspace", "-scheme", "RunnerAppE2E",
         "-configuration", "Debug", "-sdk", "iphonesimulator", "-destination", destination,
         "-derivedDataPath", build, "CODE_SIGNING_ALLOWED=NO",
-        "SEAL_APP_TEST_CONDITIONS=SEAL_APP_E2E", f"SEAL_APP_BUNDLE_IDENTIFIER={PACKAGE}",
-        f"SEAL_E2E_FIXTURE_NETWORK={define}", f"SEAL_NATIVE_PRODUCER_CORPUS={corpus_mode}",
+        "VAULT_APP_TEST_CONDITIONS=VAULT_APP_E2E", f"VAULT_APP_BUNDLE_IDENTIFIER={PACKAGE}",
+        f"VAULT_E2E_FIXTURE_NETWORK={define}", f"VAULT_NATIVE_PRODUCER_CORPUS={corpus_mode}",
         "-parallel-testing-enabled", "NO", "build-for-testing",
     ]
 
@@ -799,7 +799,7 @@ def execute_ui_test(arguments: list, artifact: dict, simulator: str, current: Pa
 
 def verify(args: argparse.Namespace) -> Path:
     spec = importlib.util.spec_from_file_location(
-        "seal_ios_native_corpus_default",
+        "vault_ios_native_corpus_default",
         ROOT / "scripts/verify-ios-native-corpus-e2e.py",
     )
     if spec is None or spec.loader is None:
@@ -817,7 +817,7 @@ def verify(args: argparse.Namespace) -> Path:
 def verify_pairing_transport(profile: str, decoded: Path, *, corpus_case) -> None:
     if corpus_case is None or corpus_case.identifier != profile:
         raise RuntimeError("Native corpus pairing requires an exact canonical case")
-    command(["cargo", "run", "--locked", "-p", "seal-test-host", "--",
+    command(["cargo", "run", "--locked", "-p", "vault-test-host", "--",
              "verify-native-corpus-pairing-frames", profile, decoded], timeout=180)
 
 
@@ -894,7 +894,7 @@ def run_lane(artifact: dict, simulator: str, current: Path, *, corpus_cases=(), 
         qr = profile_output / "canonical-response-qr"
         if corpus_provider is None:
             from ios_native_corpus import (decode_frames, commitment, same_json, INDEX_SHA256, PRODUCER_COMMIT)
-            command(["cargo", "run", "--locked", "-p", "seal-test-host", "--",
+            command(["cargo", "run", "--locked", "-p", "vault-test-host", "--",
                      "native-corpus-response-qr-fixture", profile, response, qr], timeout=180)
             response_bytes = regular_file_bytes(response, 192 * 1024)
             metadata = strict_json(qr / "manifest.json", 16 * 1024)
@@ -919,7 +919,7 @@ def run_lane(artifact: dict, simulator: str, current: Path, *, corpus_cases=(), 
             raise RuntimeError(f"{profile} response screenshot count differs from the canonical transport")
         proof_finalization = None
         if corpus_provider is None:
-            command(["cargo", "run", "--locked", "-p", "seal-test-host", "--",
+            command(["cargo", "run", "--locked", "-p", "vault-test-host", "--",
                      verify_frames_command, profile, response_decoded, response], timeout=180)
         else:
             proof_finalization = corpus_provider.verify_response_frames(

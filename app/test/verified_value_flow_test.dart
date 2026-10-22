@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/ui/app_theme.dart';
-import 'package:seal/ui/haze_components.dart';
-import 'package:seal/ui/review_route.dart';
-import 'package:seal/ui/verified_value_flow.dart';
+import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/haze_components.dart';
+import 'package:vault/ui/review_route.dart';
+import 'package:vault/ui/verified_value_flow.dart';
 
 void main() {
   const address =

@@ -171,7 +171,7 @@ class CameraInputTests(unittest.TestCase):
             "--offline",
             "--dependency-verification",
             "strict",
-            "-PsealNativeE2e=true",
+            "-PvaultNativeE2e=true",
             "assembleE2e",
             "assembleE2eAndroidTest",
         ]

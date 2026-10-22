@@ -1,12 +1,12 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/native_service.dart';
-import 'package:seal/data/native_support_diagnostic.dart';
-import 'package:seal/data/phrase_service.dart';
-import 'package:seal/data/vault_service.dart';
-import 'package:seal/ui/app_controller.dart';
-import 'package:seal/ui/seal_controller.dart';
+import 'package:vault/data/native_service.dart';
+import 'package:vault/data/native_support_diagnostic.dart';
+import 'package:vault/data/phrase_service.dart';
+import 'package:vault/data/vault_service.dart';
+import 'package:vault/ui/app_controller.dart';
+import 'package:vault/ui/vault_controller.dart';
 
 import 'support/custody_fakes.dart';
 import 'support/phrase_fakes.dart';
@@ -17,13 +17,13 @@ import 'support/passphrase_fakes.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late AppController app;
-  late SealController signer;
+  late VaultController signer;
   late RecordingPhraseService phrase;
   late MemoryVaultService vault;
   var disposed = false;
   setUp(() {
     disposed = false;
-    signer = SealController(CustodyObservationNative());
+    signer = VaultController(CustodyObservationNative());
     phrase = RecordingPhraseService();
     vault = MemoryVaultService(
       state: VaultState.locked,

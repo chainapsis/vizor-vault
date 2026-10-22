@@ -168,7 +168,7 @@ before the next request. The rejected request performs no protected review
 read. Each accepted request performs one, after capture-stop acknowledgement.
 There is no signing or response-QR rendering in this lane.
 
-`seal-test-host source-part-boundary-fixtures` generates the carriers from the
+`vault-test-host source-part-boundary-fixtures` generates the carriers from the
 frozen 20,783-byte request. The raw upstream UR decoder independently restores
 the 129-part carrier to the same canonical payload; the bounded product
 receiver rejects its source count and resets before accepting the 128-part
@@ -211,7 +211,7 @@ The cases use a test-target-only adapter that replaces only the create-mode
 draft source with native restoration of the public 256-bit BIP39 vector. The
 native reveal, challenge, backup confirmation, committer and account derivation
 remain connected. This deterministic app case does **not** exercise production
-`seal_vault_create()` or its CSPRNG. It does not establish system Keychain,
+`vault_custody_create()` or its CSPRNG. It does not establish system Keychain,
 hardware-backed Android custody, OS authentication, physical file protection
 or camera acquisition. The iOS test Keychain persists only the public fixture
 across its process restart; it is not a production storage implementation.
@@ -299,7 +299,7 @@ inputs. Flutter 3.47.2 and its prebuilt engine and Maven dependencies are declar
 inputs; this does not bootstrap the entire toolchain from source.
 
 Byte-for-byte reproducibility is not achieved. The Android APKs have the same
-361-entry set; only the packaged `libseal_mobile.so` content differs. Both ELF
+361-entry set; only the packaged `libvault_mobile.so` content differs. Both ELF
 libraries contain 106 build-directory-specific Cargo paths; their relocation,
 read-only data and code sections differ. The iOS bundles have the same 60 files;
 only `Runner` differs, in its UUID, Rust/Cargo C strings and debug-map symbol
@@ -699,7 +699,7 @@ At Vault `df7d688`, fresh explicit Mainnet Android inspection and unsigned iOS
 Release/AOT artifacts pass inspection and platform RNG checks. Preserved
 artifacts remain attributed to that exact source. At the metadata-only follow-up
 `5d2775f38b6ac26035560174bf7455a92f7f592e`, default-parallel and serial
-`seal-mobile` tests each pass 105 cases, and all-target Clippy passes without
+`vault-mobile` tests each pass 105 cases, and all-target Clippy passes without
 warnings. This recheck does not claim a fresh execution of the complete mobile
 host script. The later test-only Companion fixture repair and complete native
 catalog result are recorded separately above; no app execution is relabelled

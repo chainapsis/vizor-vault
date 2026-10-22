@@ -42,7 +42,7 @@ CASE_SPECS = {
         "payloadSha256": "644f880578e405c6299207236939a4987a2c8642ab8ebe3869ce1572dcef20c3",
         "productAdmission": "accepted-current-testnet-platform-e2e", "wireType": "SigningRequest",
         "appQrTransportEligible": True, "directNativeOnly": False,
-        "details": {"profile": "ordinary", "validation": "seal_core::preflight_spend_v2(...).validate(account)"},
+        "details": {"profile": "ordinary", "validation": "vault_core::preflight_spend_v2(...).validate(account)"},
         "framesSha256": "0a5d8c85701879714ac77c122c5fff048827a8e896c50d8f800e853dbf4f0be8",
     },
     "wrong-account": {
@@ -52,7 +52,7 @@ CASE_SPECS = {
         "payloadSha256": "e272cb6812a403da09215e297df74aae49007597fbd400a9b8f3f5d801eb4eb8",
         "productAdmission": "rejected", "wireType": "SigningRequest",
         "appQrTransportEligible": True, "directNativeOnly": False,
-        "details": {"expectedStage": "seal_core spend validation", "observedError": "account mismatch"},
+        "details": {"expectedStage": "vault_core spend validation", "observedError": "account mismatch"},
         "framesSha256": "44f0b39387b46a9fc12428d408105c2d872d51430915458786c78c2bc57a1fb0",
     },
     "wrong-network": {
@@ -62,7 +62,7 @@ CASE_SPECS = {
         "payloadSha256": "5c82e6d1c862f14e93e51b44ce052cb7e420012f9cf506aef5bd7712521e97db",
         "productAdmission": "rejected", "wireType": "SigningRequest",
         "appQrTransportEligible": True, "directNativeOnly": False,
-        "details": {"expectedStage": "seal_core spend preflight", "observedError": "network mismatch"},
+        "details": {"expectedStage": "vault_core spend preflight", "observedError": "network mismatch"},
         "framesSha256": "3debc0380e9781c31f0af275fd5efb2ae66597dddfac2c605fdb20a93d962a3c",
     },
     "malformed": {
@@ -72,7 +72,7 @@ CASE_SPECS = {
         "payloadSha256": "944fd4763c9f554ffbfee4593f193d5e7c150c82a0ed88d66e0134d59c6bddb4",
         "productAdmission": "rejected", "wireType": "raw-envelope",
         "appQrTransportEligible": True, "directNativeOnly": False,
-        "details": {"expectedStage": "seal_protocol UR completion", "observedError": "UnsupportedMessageKind(254)"},
+        "details": {"expectedStage": "vault_protocol UR completion", "observedError": "UnsupportedMessageKind(254)"},
         "framesSha256": "ed9ec56564c0278c33d6b8b8ef947bea59d69ca1d2f737cbf15021598b6e57ff",
     },
 }
@@ -268,15 +268,15 @@ def build_command(simulator, build, fixture_root):
         "xcodebuild", "-workspace", "app/ios/Runner.xcworkspace", "-scheme", "RunnerAppE2E",
         "-configuration", "Debug", "-sdk", "iphonesimulator",
         "-destination", f"platform=iOS Simulator,id={simulator}", "-derivedDataPath", str(build),
-        "CODE_SIGNING_ALLOWED=NO", "SEAL_APP_TEST_CONDITIONS=SEAL_APP_E2E",
-        f"SEAL_APP_BUNDLE_IDENTIFIER={PACKAGE}", f"SEAL_E2E_FIXTURE_NETWORK={TESTNET_FIXTURE_NETWORK}",
-        f"SEAL_IOS_INTAKE_FAULT_FIXTURE_ROOT={Path(fixture_root).resolve()}",
+        "CODE_SIGNING_ALLOWED=NO", "VAULT_APP_TEST_CONDITIONS=VAULT_APP_E2E",
+        f"VAULT_APP_BUNDLE_IDENTIFIER={PACKAGE}", f"VAULT_E2E_FIXTURE_NETWORK={TESTNET_FIXTURE_NETWORK}",
+        f"VAULT_IOS_INTAKE_FAULT_FIXTURE_ROOT={Path(fixture_root).resolve()}",
         "-parallel-testing-enabled", "NO",
     ]
 
 
 def verify_build_command(command):
-    definitions = [part.removeprefix("SEAL_E2E_FIXTURE_NETWORK=") for part in command if part.startswith("SEAL_E2E_FIXTURE_NETWORK=")]
+    definitions = [part.removeprefix("VAULT_E2E_FIXTURE_NETWORK=") for part in command if part.startswith("VAULT_E2E_FIXTURE_NETWORK=")]
     if definitions != [TESTNET_FIXTURE_NETWORK]:
         raise RuntimeError("Intake lane requires one exact Testnet public-fixture input")
     parser = runpy.run_path(str(ROOT / "scripts/read-fixture-network.py"))["fixture_network"]
@@ -567,7 +567,7 @@ def main():
     command = build_command(args.simulator, build, args.fixture_root)
     define_sha256 = verify_build_command(command)
     build_environment = os.environ.copy()
-    build_environment["SEAL_E2E_FIXTURE_NETWORK"] = TESTNET_FIXTURE_NETWORK
+    build_environment["VAULT_E2E_FIXTURE_NETWORK"] = TESTNET_FIXTURE_NETWORK
     with (current / "build.log").open("x") as log:
         subprocess.run(command + ["build-for-testing"], cwd=ROOT, env=build_environment,
                        stdout=log, stderr=subprocess.STDOUT, check=True, timeout=900)

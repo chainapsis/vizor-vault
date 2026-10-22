@@ -6,17 +6,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/native_service.dart';
-import 'package:seal/data/recovery_service.dart';
-import 'package:seal/data/vault_service.dart';
-import 'package:seal/ui/address_controller.dart';
-import 'package:seal/ui/address_screen.dart';
-import 'package:seal/ui/app_controller.dart';
-import 'package:seal/ui/app_theme.dart';
-import 'package:seal/ui/haze_components.dart';
-import 'package:seal/ui/product_shell.dart';
-import 'package:seal/ui/qr_camera.dart';
-import 'package:seal/ui/seal_controller.dart';
+import 'package:vault/data/native_service.dart';
+import 'package:vault/data/recovery_service.dart';
+import 'package:vault/data/vault_service.dart';
+import 'package:vault/ui/address_controller.dart';
+import 'package:vault/ui/address_screen.dart';
+import 'package:vault/ui/app_controller.dart';
+import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/haze_components.dart';
+import 'package:vault/ui/product_shell.dart';
+import 'package:vault/ui/qr_camera.dart';
+import 'package:vault/ui/vault_controller.dart';
 
 import 'support/address_fakes.dart';
 import 'support/custody_fakes.dart';
@@ -344,7 +344,7 @@ void main() {
     'locked Home waits for address hidden ACK without a storage recheck',
     (tester) async {
       final native = CustodyObservationNative();
-      final signer = SealController(native);
+      final signer = VaultController(native);
       final service = RecordingAddressService();
       final vault = MemoryVaultService(
         state: VaultState.locked,
@@ -426,7 +426,7 @@ void main() {
   testWidgets(
     'address cleanup failure blocks Home and cannot refresh storage into an unlocked flow',
     (tester) async {
-      final signer = SealController(CustodyObservationNative()),
+      final signer = VaultController(CustodyObservationNative()),
           service = RecordingAddressService();
       final vault = MemoryVaultService(
         state: VaultState.locked,

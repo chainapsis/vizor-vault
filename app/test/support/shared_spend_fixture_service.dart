@@ -4,7 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/shared_spend_service.dart';
+import 'package:vault/data/shared_spend_service.dart';
 
 import 'linked_tex_fixtures.dart';
 import 'transparent_operation_fixtures.dart';

@@ -11,7 +11,7 @@ import java.nio.file.StandardOpenOption.CREATE_NEW
 import java.nio.file.StandardOpenOption.WRITE
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 
-/// The native-selected protocol network (wire values from `seal_signer_network`).
+/// The native-selected protocol network (wire values from `vault_signer_network`).
 /// Only explicit Settings activation changes it; QR data never selects it.
 internal enum class VaultNetwork(val wire: Byte, val label: String) {
     MAINNET(1, "mainnet"),

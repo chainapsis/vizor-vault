@@ -4,11 +4,11 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/qr_frame.dart';
-import 'package:seal/data/qr_frame_source.dart';
-import 'package:seal/ui/app_theme.dart';
-import 'package:seal/ui/lazy_qr_frame_player.dart';
-import 'package:seal/ui/qr_frame_player.dart';
+import 'package:vault/data/qr_frame.dart';
+import 'package:vault/data/qr_frame_source.dart';
+import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/lazy_qr_frame_player.dart';
+import 'package:vault/ui/qr_frame_player.dart';
 
 class _LoadCall {
   _LoadCall(this.index);

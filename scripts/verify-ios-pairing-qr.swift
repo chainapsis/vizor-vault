@@ -204,7 +204,7 @@ private func verifyEvidence(_ evidence: Data, root: URL) throws -> (frames: Int,
     "frames": decoded,
   ], options: [.prettyPrinted, .sortedKeys]).write(to: framesPath, options: .atomic)
   let output = try run("/usr/bin/env", [
-    "cargo", "run", "--locked", "-q", "-p", "seal-test-host", "--",
+    "cargo", "run", "--locked", "-q", "-p", "vault-test-host", "--",
     "verify-pairing-frames",
     framesPath.path, expectedPath.path,
   ], cwd: root)

@@ -1,7 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/spend_review.dart';
+import 'package:vault/data/spend_review.dart';
 
 List<int> _bytes(int value, [int length = 32]) =>
     List<int>.filled(length, value);

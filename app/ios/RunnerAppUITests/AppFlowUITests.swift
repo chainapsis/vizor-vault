@@ -65,7 +65,7 @@ final class AppFlowUITests: XCTestCase {
   }
   private var sharedRouteCase: String? {
     guard name.contains("testSharedTransparentRouteFlow") else { return nil }
-    let value = ProcessInfo.processInfo.environment["SEAL_SHARED_ROUTE_CASE"]
+    let value = ProcessInfo.processInfo.environment["VAULT_SHARED_ROUTE_CASE"]
     let allowed = [
       "linked-ordinary-shielded-parent-testnet",
       "linked-ordinary-transparent-parent-testnet",
@@ -286,7 +286,7 @@ final class AppFlowUITests: XCTestCase {
     let frame: CGRect
   }
   private static let nativeCorpusDescriptor: NativeCorpusDescriptor? = {
-    guard let text = ProcessInfo.processInfo.environment["SEAL_NATIVE_CORPUS_UI_DESCRIPTOR"] else { return nil }
+    guard let text = ProcessInfo.processInfo.environment["VAULT_NATIVE_CORPUS_UI_DESCRIPTOR"] else { return nil }
     let data = Data(text.utf8)
     precondition((1...(96 * 1024)).contains(data.count))
     let descriptor = try! JSONDecoder().decode(NativeCorpusDescriptor.self, from: data)
@@ -325,17 +325,17 @@ final class AppFlowUITests: XCTestCase {
     return nativeCorpusDescriptor.cases.map(\.profile)
   }
   private var twoAppNamespace: String? {
-    guard let value = ProcessInfo.processInfo.environment["SEAL_TWO_APP_NAMESPACE"] else { return nil }
+    guard let value = ProcessInfo.processInfo.environment["VAULT_TWO_APP_NAMESPACE"] else { return nil }
     precondition(value.count == 16 &&
       value.allSatisfy({ ("0"..."9").contains(String($0)) || ("a"..."f").contains(String($0)) }),
-      "Invalid SEAL_TWO_APP_NAMESPACE")
+      "Invalid VAULT_TWO_APP_NAMESPACE")
     return value
   }
   private var multipleRecipient: Bool {
-    ProcessInfo.processInfo.environment["SEAL_SIGNING_PROFILE"] == "multiple_recipient_v1"
+    ProcessInfo.processInfo.environment["VAULT_SIGNING_PROFILE"] == "multiple_recipient_v1"
   }
   private var independentBatch: Bool {
-    ProcessInfo.processInfo.environment["SEAL_SIGNING_PROFILE"] == "independent_transaction_batch_v1"
+    ProcessInfo.processInfo.environment["VAULT_SIGNING_PROFILE"] == "independent_transaction_batch_v1"
   }
 
   private func amount(_ value: Int64) -> String {
@@ -467,7 +467,7 @@ final class AppFlowUITests: XCTestCase {
     }
     if name.contains("testSuccessfulCreationModeRestartAndRestore") {
       app.launchArguments += ["--seal-create-mode-e2e"]
-      for key in ["SEAL_IOS_CREATION_RUN_ID", "SEAL_IOS_CREATION_NONCE"] {
+      for key in ["VAULT_IOS_CREATION_RUN_ID", "VAULT_IOS_CREATION_NONCE"] {
         let value = try XCTUnwrap(ProcessInfo.processInfo.environment[key])
         guard value.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil else {
           throw NSError(domain: "CreationModeTestSelection", code: 1)
@@ -477,7 +477,7 @@ final class AppFlowUITests: XCTestCase {
     }
     if name.contains("testSuccessfulDiceCreationWithPublicUIAdapter") {
       app.launchArguments += ["--seal-dice-create-e2e"]
-      for key in ["SEAL_IOS_DICE_RUN_ID", "SEAL_IOS_DICE_NONCE"] {
+      for key in ["VAULT_IOS_DICE_RUN_ID", "VAULT_IOS_DICE_NONCE"] {
         let value = try XCTUnwrap(ProcessInfo.processInfo.environment[key])
         guard value.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil else {
           throw NSError(domain: "DiceCreationTestSelection", code: 1)
@@ -508,15 +508,15 @@ final class AppFlowUITests: XCTestCase {
         "response_render_rejected", "consumed_lease_replay",
       ]
       guard valid.contains(iosSigningFaultCase),
-            let runId = ProcessInfo.processInfo.environment["SEAL_IOS_SIGNING_FAULT_RUN_ID"],
-            let nonce = ProcessInfo.processInfo.environment["SEAL_IOS_SIGNING_FAULT_NONCE"],
+            let runId = ProcessInfo.processInfo.environment["VAULT_IOS_SIGNING_FAULT_RUN_ID"],
+            let nonce = ProcessInfo.processInfo.environment["VAULT_IOS_SIGNING_FAULT_NONCE"],
             runId.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil,
             nonce.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil else {
         throw NSError(domain: "IOSSigningFaultSelection", code: 1)
       }
       app.launchArguments += ["--seal-ios-signing-fault-e2e", iosSigningFaultCase]
-      app.launchEnvironment["SEAL_IOS_SIGNING_FAULT_RUN_ID"] = runId
-      app.launchEnvironment["SEAL_IOS_SIGNING_FAULT_NONCE"] = nonce
+      app.launchEnvironment["VAULT_IOS_SIGNING_FAULT_RUN_ID"] = runId
+      app.launchEnvironment["VAULT_IOS_SIGNING_FAULT_NONCE"] = nonce
     }
     if name.contains("testRuntimeNetworkWalletSwitching") {
       app.launchArguments += ["--seal-runtime-network-e2e"]
@@ -536,21 +536,21 @@ final class AppFlowUITests: XCTestCase {
       guard Self.nativeCorpusDescriptor?.schema == selectedSchema else {
         throw NSError(domain: "NativeCorpusTestSelection", code: 1)
       }
-      let runId = try XCTUnwrap(ProcessInfo.processInfo.environment["SEAL_NATIVE_PRODUCER_RUN_ID"])
-      let nonce = try XCTUnwrap(ProcessInfo.processInfo.environment["SEAL_NATIVE_PRODUCER_RUNTIME_NONCE"])
+      let runId = try XCTUnwrap(ProcessInfo.processInfo.environment["VAULT_NATIVE_PRODUCER_RUN_ID"])
+      let nonce = try XCTUnwrap(ProcessInfo.processInfo.environment["VAULT_NATIVE_PRODUCER_RUNTIME_NONCE"])
       guard nonce.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil else {
         throw NSError(domain: "NativeProducerRuntimeNonce", code: 1)
       }
-      app.launchEnvironment["SEAL_NATIVE_PRODUCER_RUN_ID"] = runId
-      app.launchEnvironment["SEAL_NATIVE_PRODUCER_RUNTIME_NONCE"] = nonce
+      app.launchEnvironment["VAULT_NATIVE_PRODUCER_RUN_ID"] = runId
+      app.launchEnvironment["VAULT_NATIVE_PRODUCER_RUNTIME_NONCE"] = nonce
       app.launchArguments += ["--seal-native-producer-profile", Self.nativeProducerProfiles[0]]
       try awaitNativeProducerHostVerification(runId)
       nativeProducerLaunchAuthorized = true
     }
     if isCurrentSharedPairingTest {
-      let namespace = try XCTUnwrap(ProcessInfo.processInfo.environment["SEAL_CURRENT_SHARED_NAMESPACE"])
-      let runId = try XCTUnwrap(ProcessInfo.processInfo.environment["SEAL_CURRENT_SHARED_RUN_ID"])
-      let network = try XCTUnwrap(ProcessInfo.processInfo.environment["SEAL_CURRENT_SHARED_NETWORK"])
+      let namespace = try XCTUnwrap(ProcessInfo.processInfo.environment["VAULT_CURRENT_SHARED_NAMESPACE"])
+      let runId = try XCTUnwrap(ProcessInfo.processInfo.environment["VAULT_CURRENT_SHARED_RUN_ID"])
+      let network = try XCTUnwrap(ProcessInfo.processInfo.environment["VAULT_CURRENT_SHARED_NETWORK"])
       let profile = try currentSharedProfile()
       let sources = try currentSharedSourceEnvironment()
       guard namespace.range(of: "^[0-9a-f]{32}$", options: .regularExpression) != nil,
@@ -559,18 +559,18 @@ final class AppFlowUITests: XCTestCase {
         throw NSError(domain: "CurrentSharedPairing", code: 1)
       }
       app.launchArguments += ["--seal-current-shared-pairing", namespace]
-      app.launchEnvironment["SEAL_CURRENT_SHARED_RUN_ID"] = runId
-      app.launchEnvironment["SEAL_CURRENT_SHARED_PROFILE"] = profile
+      app.launchEnvironment["VAULT_CURRENT_SHARED_RUN_ID"] = runId
+      app.launchEnvironment["VAULT_CURRENT_SHARED_PROFILE"] = profile
       try prepareCurrentSharedUIBridge(namespace: namespace, runId: runId,
                                        network: network, profile: profile, sources: sources)
       try awaitNativeProducerHostVerification(runId)
     }
     if isCanonicalPairedTest {
       let environment = ProcessInfo.processInfo.environment
-      let namespace = try XCTUnwrap(environment["SEAL_CANONICAL_PAIRED_NAMESPACE"])
-      let root = try XCTUnwrap(environment["SEAL_CANONICAL_PAIRED_ROOT"])
-      let runId = try XCTUnwrap(environment["SEAL_CANONICAL_PAIRED_RUN_ID"])
-      let network = try XCTUnwrap(environment["SEAL_CANONICAL_PAIRED_NETWORK"])
+      let namespace = try XCTUnwrap(environment["VAULT_CANONICAL_PAIRED_NAMESPACE"])
+      let root = try XCTUnwrap(environment["VAULT_CANONICAL_PAIRED_ROOT"])
+      let runId = try XCTUnwrap(environment["VAULT_CANONICAL_PAIRED_RUN_ID"])
+      let network = try XCTUnwrap(environment["VAULT_CANONICAL_PAIRED_NETWORK"])
       guard namespace.range(of: "^[0-9a-f]{32}$", options: .regularExpression) != nil,
             runId.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil,
             ["mainnet", "testnet"].contains(network), root.hasSuffix("/seal-canonical-paired/\(namespace)")
@@ -578,8 +578,8 @@ final class AppFlowUITests: XCTestCase {
       app.launchArguments += ["--seal-canonical-paired", namespace]
       for name in ["RUN_ID", "NETWORK", "ROOT", "VAULT_COMMIT", "VAULT_TREE",
                    "COMPANION_COMMIT", "COMPANION_TREE"] {
-        app.launchEnvironment["SEAL_CANONICAL_PAIRED_\(name)"] = try XCTUnwrap(
-          environment["SEAL_CANONICAL_PAIRED_\(name)"])
+        app.launchEnvironment["VAULT_CANONICAL_PAIRED_\(name)"] = try XCTUnwrap(
+          environment["VAULT_CANONICAL_PAIRED_\(name)"])
       }
     }
     if let twoAppNamespace {
@@ -593,7 +593,7 @@ final class AppFlowUITests: XCTestCase {
     allowOwnedCameraPromptIfPresent()
     launchOnFixtureNetwork()
     if isCurrentSharedPairingTest {
-      let runId = try XCTUnwrap(ProcessInfo.processInfo.environment["SEAL_CURRENT_SHARED_RUN_ID"])
+      let runId = try XCTUnwrap(ProcessInfo.processInfo.environment["VAULT_CURRENT_SHARED_RUN_ID"])
       try awaitNativeProducerHostVerification(
         currentSharedSha256(Data(("current-shared-runtime:" + runId).utf8)))
     }
@@ -612,8 +612,8 @@ final class AppFlowUITests: XCTestCase {
     guard fixtureNetworkActivationPending else { return }
     fixtureNetworkActivationPending = false
     let selected = Self.nativeCorpusDescriptor?.network
-      ?? ProcessInfo.processInfo.environment["SEAL_CANONICAL_PAIRED_NETWORK"]
-      ?? ProcessInfo.processInfo.environment["SEAL_CURRENT_SHARED_NETWORK"] ?? "testnet"
+      ?? ProcessInfo.processInfo.environment["VAULT_CANONICAL_PAIRED_NETWORK"]
+      ?? ProcessInfo.processInfo.environment["VAULT_CURRENT_SHARED_NETWORK"] ?? "testnet"
     guard selected == "testnet" else { return }
     guard !element("Zcash testnet").exists else { return }
     // The one wallet is ready on Mainnet. Its first Testnet derivation uses
@@ -824,7 +824,7 @@ final class AppFlowUITests: XCTestCase {
 
   private func runCanonicalVotingReview(_ profile: String) throws {
     let data = Data(try XCTUnwrap(
-      ProcessInfo.processInfo.environment["SEAL_VOTING_REVIEWS_JSON"]).utf8)
+      ProcessInfo.processInfo.environment["VAULT_VOTING_REVIEWS_JSON"]).utf8)
     let cases = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: [String: Any]])
     let expected = try XCTUnwrap(cases[profile])
     XCTAssertEqual(expected["schema"] as? String, "seal.recoverable-voting-app-review.v1")
@@ -1026,16 +1026,16 @@ final class AppFlowUITests: XCTestCase {
   }
 
   private func runIOSSigningFault(_ scenario: String) throws {
-    let runId = try XCTUnwrap(ProcessInfo.processInfo.environment["SEAL_IOS_SIGNING_FAULT_RUN_ID"])
-    let baseNonce = try XCTUnwrap(ProcessInfo.processInfo.environment["SEAL_IOS_SIGNING_FAULT_NONCE"])
+    let runId = try XCTUnwrap(ProcessInfo.processInfo.environment["VAULT_IOS_SIGNING_FAULT_RUN_ID"])
+    let baseNonce = try XCTUnwrap(ProcessInfo.processInfo.environment["VAULT_IOS_SIGNING_FAULT_NONCE"])
     guard runId.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil,
           baseNonce.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil else {
       throw NSError(domain: "IOSSigningFaultSelection", code: 2)
     }
     app.terminate()
     app.launchArguments = ["--seal-app-e2e", "--seal-ios-signing-fault-e2e", scenario]
-    app.launchEnvironment["SEAL_IOS_SIGNING_FAULT_RUN_ID"] = runId
-    app.launchEnvironment["SEAL_IOS_SIGNING_FAULT_NONCE"] = signingFaultNonce(baseNonce, scenario)
+    app.launchEnvironment["VAULT_IOS_SIGNING_FAULT_RUN_ID"] = runId
+    app.launchEnvironment["VAULT_IOS_SIGNING_FAULT_NONCE"] = signingFaultNonce(baseNonce, scenario)
     launchOnFixtureNetwork()
     prepareSigningFaultWallet()
     tap("Scan request")
@@ -1063,7 +1063,7 @@ final class AppFlowUITests: XCTestCase {
       try proveSigningFaultReplacement()
       return
     }
-    let nonce = app.launchEnvironment["SEAL_IOS_SIGNING_FAULT_NONCE"]!
+    let nonce = app.launchEnvironment["VAULT_IOS_SIGNING_FAULT_NONCE"]!
     let held = scenario.contains("held_sign_completion")
       ? DarwinSignal(test: self, name: "com.chainapsis.seal.signing-fault.\(runId).\(nonce).held")
       : nil
@@ -1124,8 +1124,8 @@ final class AppFlowUITests: XCTestCase {
   }
 
   private func captureSigningFaultObservation(_ action: String) throws {
-    let runId = try XCTUnwrap(app.launchEnvironment["SEAL_IOS_SIGNING_FAULT_RUN_ID"])
-    let nonce = try XCTUnwrap(app.launchEnvironment["SEAL_IOS_SIGNING_FAULT_NONCE"])
+    let runId = try XCTUnwrap(app.launchEnvironment["VAULT_IOS_SIGNING_FAULT_RUN_ID"])
+    let nonce = try XCTUnwrap(app.launchEnvironment["VAULT_IOS_SIGNING_FAULT_NONCE"])
     let prefix = "com.chainapsis.seal.signing-fault.\(runId).\(nonce)."
     let written = DarwinSignal(test: self, name: prefix + action + "-written")
     DarwinSignal.post(prefix + action)
@@ -1327,7 +1327,7 @@ final class AppFlowUITests: XCTestCase {
 
   func testCanonicalPairedSigningRoundFlow() throws {
     let environment = ProcessInfo.processInfo.environment
-    let namespace = try XCTUnwrap(environment["SEAL_CANONICAL_PAIRED_NAMESPACE"])
+    let namespace = try XCTUnwrap(environment["VAULT_CANONICAL_PAIRED_NAMESPACE"])
     let prefix = "com.chainapsis.seal.canonical-paired.\(namespace)."
     prepareCanonicalSigningRoundWallet()
 
@@ -1366,7 +1366,7 @@ final class AppFlowUITests: XCTestCase {
   }
 
   private func runCurrentCorePairingRoundTrip() throws {
-    let namespace = try XCTUnwrap(ProcessInfo.processInfo.environment["SEAL_CURRENT_SHARED_NAMESPACE"])
+    let namespace = try XCTUnwrap(ProcessInfo.processInfo.environment["VAULT_CURRENT_SHARED_NAMESPACE"])
     let profile = try currentSharedProfile()
     let prefix = "com.chainapsis.seal.current-shared.\(namespace)."
     restoreFixture()
@@ -1407,7 +1407,7 @@ final class AppFlowUITests: XCTestCase {
     try recordPublicDesignReceipt([
       "schema": "seal.ios-current-shared-pairing-ui.v1", "syntheticOnly": true,
       "namespace": namespace,
-      "runId": app.launchEnvironment["SEAL_CURRENT_SHARED_RUN_ID"]!,
+      "runId": app.launchEnvironment["VAULT_CURRENT_SHARED_RUN_ID"]!,
       "profile": profile, "pairingQrFrames": pairingFrames,
       "responseQrFrames": responseFrames, "terminalRoute": "locked-home",
       "requestSha256": oracle.requestSha256, "handoffSha256": oracle.handoffSha256,
@@ -1469,7 +1469,7 @@ final class AppFlowUITests: XCTestCase {
           handoff["schema"] as? String == "seal.current-shared-app-handoff.v1",
           handoff["syntheticOnly"] as? Bool == true,
           handoff["namespace"] as? String == namespace,
-          handoff["runId"] as? String == app.launchEnvironment["SEAL_CURRENT_SHARED_RUN_ID"],
+          handoff["runId"] as? String == app.launchEnvironment["VAULT_CURRENT_SHARED_RUN_ID"],
           let markerData = try? readCurrentSharedBounded(
             handoff: root.appendingPathComponent("runner-launch.json"), maximum: 4096),
           let marker = try? JSONSerialization.jsonObject(with: markerData) as? [String: Any],
@@ -1478,8 +1478,8 @@ final class AppFlowUITests: XCTestCase {
           marker["schema"] as? String == "seal.current-shared-ui-runner.v1",
           marker["syntheticOnly"] as? Bool == true,
           marker["namespace"] as? String == namespace,
-          marker["runId"] as? String == app.launchEnvironment["SEAL_CURRENT_SHARED_RUN_ID"],
-          marker["profile"] as? String == app.launchEnvironment["SEAL_CURRENT_SHARED_PROFILE"],
+          marker["runId"] as? String == app.launchEnvironment["VAULT_CURRENT_SHARED_RUN_ID"],
+          marker["profile"] as? String == app.launchEnvironment["VAULT_CURRENT_SHARED_PROFILE"],
           handoff["network"] as? String == marker["network"] as? String,
           handoff["pocCommit"] as? String == marker["pocCommit"] as? String,
           handoff["pocTree"] as? String == marker["pocTree"] as? String,
@@ -1500,7 +1500,7 @@ final class AppFlowUITests: XCTestCase {
           Set(ready.keys) == Set(["schema", "namespace", "runId", "handoffSha256"]),
           ready["schema"] as? String == "seal.current-shared-request-ready.v1",
           ready["namespace"] as? String == namespace,
-          ready["runId"] as? String == app.launchEnvironment["SEAL_CURRENT_SHARED_RUN_ID"],
+          ready["runId"] as? String == app.launchEnvironment["VAULT_CURRENT_SHARED_RUN_ID"],
           ready["handoffSha256"] as? String == currentSharedSha256(handoffData)
     else { throw NSError(domain: "CurrentSharedPairingUIOracle", code: 1) }
     let decoded = try JSONDecoder().decode(CurrentSharedExpectedReview.self, from: expectedData)
@@ -1523,10 +1523,10 @@ final class AppFlowUITests: XCTestCase {
 
   private func currentSharedSourceEnvironment() throws -> [String: String] {
     let names = [
-      "pocCommit": "SEAL_CURRENT_SHARED_POC_COMMIT",
-      "pocTree": "SEAL_CURRENT_SHARED_POC_TREE",
-      "companionCommit": "SEAL_CURRENT_SHARED_COMPANION_COMMIT",
-      "companionTree": "SEAL_CURRENT_SHARED_COMPANION_TREE",
+      "pocCommit": "VAULT_CURRENT_SHARED_POC_COMMIT",
+      "pocTree": "VAULT_CURRENT_SHARED_POC_TREE",
+      "companionCommit": "VAULT_CURRENT_SHARED_COMPANION_COMMIT",
+      "companionTree": "VAULT_CURRENT_SHARED_COMPANION_TREE",
     ]
     var result: [String: String] = [:]
     for (key, name) in names {
@@ -1540,7 +1540,7 @@ final class AppFlowUITests: XCTestCase {
   }
 
   private func currentSharedProfile() throws -> String {
-    let value = ProcessInfo.processInfo.environment["SEAL_CURRENT_SHARED_PROFILE"]
+    let value = ProcessInfo.processInfo.environment["VAULT_CURRENT_SHARED_PROFILE"]
     if name.contains("testCurrentSharedPairingOrdinaryFlow") {
       guard value == nil || value == "ordinary" else {
         throw NSError(domain: "CurrentSharedPairingProfile", code: 1)
@@ -1607,7 +1607,7 @@ final class AppFlowUITests: XCTestCase {
 
   private func verifyCurrentSharedReview(_ expected: CurrentSharedExpectedReview) {
     let display = expected.display
-    XCTAssertEqual(expected.caseName, app.launchEnvironment["SEAL_CURRENT_SHARED_PROFILE"])
+    XCTAssertEqual(expected.caseName, app.launchEnvironment["VAULT_CURRENT_SHARED_PROFILE"])
     XCTAssertEqual(display.accountIndex, 0)
     XCTAssertEqual(display.accountName, "Account 0")
     if expected.caseName == "ordinary-four-change" {
@@ -1887,7 +1887,7 @@ final class AppFlowUITests: XCTestCase {
       throw NSError(domain: "CanonicalPairedCapturePhase", code: 1)
     }
     let root = URL(fileURLWithPath: try XCTUnwrap(
-      ProcessInfo.processInfo.environment["SEAL_CANONICAL_PAIRED_ROOT"]),
+      ProcessInfo.processInfo.environment["VAULT_CANONICAL_PAIRED_ROOT"]),
       isDirectory: true)
     let phaseRoot = root.appendingPathComponent("captures", isDirectory: true)
       .appendingPathComponent(phase, isDirectory: true)
@@ -2097,8 +2097,8 @@ final class AppFlowUITests: XCTestCase {
       observed("native-cleanup-captured")
       try recordPublicDesignReceipt([
         "schema": "seal.ios-native-producer-ui.v1", "syntheticOnly": true,
-        "runId": app.launchEnvironment["SEAL_NATIVE_PRODUCER_RUN_ID"]!,
-        "runtimeNonce": app.launchEnvironment["SEAL_NATIVE_PRODUCER_RUNTIME_NONCE"]!,
+        "runId": app.launchEnvironment["VAULT_NATIVE_PRODUCER_RUN_ID"]!,
+        "runtimeNonce": app.launchEnvironment["VAULT_NATIVE_PRODUCER_RUNTIME_NONCE"]!,
         "profile": profile, "actions": actions, "accountQrFrames": accountFrames,
         "responseQrFrames": responseFrames, "terminalRoute": "locked-home",
       ], name: "seal-ios-native-producer-ui-\(profile).json")
@@ -2194,7 +2194,7 @@ final class AppFlowUITests: XCTestCase {
   }
 
   private func verifyPassphraseHiddenReview() throws {
-    let text = try XCTUnwrap(ProcessInfo.processInfo.environment["SEAL_PASSPHRASE_REVIEW_JSON"])
+    let text = try XCTUnwrap(ProcessInfo.processInfo.environment["VAULT_PASSPHRASE_REVIEW_JSON"])
     let data = Data(text.utf8)
     XCTAssertTrue((1...64 * 1024).contains(data.count))
     XCTAssertEqual(
@@ -2917,7 +2917,7 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertNil(twoAppNamespace)
     XCTAssertFalse(multipleRecipient || independentBatch)
     let revision = try XCTUnwrap(
-      ProcessInfo.processInfo.environment["SEAL_EXPECTED_SOURCE_REVISION"]
+      ProcessInfo.processInfo.environment["VAULT_EXPECTED_SOURCE_REVISION"]
     )
     XCTAssertNotNil(revision.range(of: "^[0-9a-f]{40}$", options: .regularExpression))
     wait("Privacy by default")

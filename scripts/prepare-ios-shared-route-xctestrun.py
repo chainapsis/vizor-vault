@@ -42,12 +42,12 @@ def prepare(source: Path, destination: Path, case: str) -> None:
     for key in ("EnvironmentVariables", "TestingEnvironmentVariables"):
         values = target.setdefault(key, {})
         for stale in (
-            "SEAL_SIGNING_PROFILE", "SEAL_TWO_APP_NAMESPACE",
-            "SEAL_NATIVE_CORPUS_UI_DESCRIPTOR", "SEAL_NATIVE_PRODUCER_RUN_ID",
-            "SEAL_NATIVE_PRODUCER_RUNTIME_NONCE", "SEAL_SHARED_ROUTE_CASE",
+            "VAULT_SIGNING_PROFILE", "VAULT_TWO_APP_NAMESPACE",
+            "VAULT_NATIVE_CORPUS_UI_DESCRIPTOR", "VAULT_NATIVE_PRODUCER_RUN_ID",
+            "VAULT_NATIVE_PRODUCER_RUNTIME_NONCE", "VAULT_SHARED_ROUTE_CASE",
         ):
             values.pop(stale, None)
-        values["SEAL_SHARED_ROUTE_CASE"] = case
+        values["VAULT_SHARED_ROUTE_CASE"] = case
     target["UITargetAppCommandLineArguments"] = []
     target.pop("UseDestinationArtifacts", None)
     target.pop("TestBundleDestinationRelativePath", None)

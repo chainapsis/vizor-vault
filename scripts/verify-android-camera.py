@@ -491,7 +491,7 @@ def gradle_build_command():
         "--offline",
         "--dependency-verification",
         "strict",
-        "-PsealNativeE2e=true",
+        "-PvaultNativeE2e=true",
         "assembleE2e",
         "assembleE2eAndroidTest",
     ]

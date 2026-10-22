@@ -1,13 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/recovery_service.dart';
-import 'package:seal/data/vault_service.dart';
-import 'package:seal/ui/app_controller.dart';
-import 'package:seal/ui/app_theme.dart';
-import 'package:seal/ui/design_tokens.dart';
-import 'package:seal/ui/product_shell.dart';
-import 'package:seal/ui/seal_controller.dart';
-import 'package:seal/ui/vault_entry_transition.dart';
+import 'package:vault/data/recovery_service.dart';
+import 'package:vault/data/vault_service.dart';
+import 'package:vault/ui/app_controller.dart';
+import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/design_tokens.dart';
+import 'package:vault/ui/product_shell.dart';
+import 'package:vault/ui/vault_controller.dart';
+import 'package:vault/ui/vault_entry_transition.dart';
 
 import 'support/custody_fakes.dart';
 import 'support/design_capture.dart';
@@ -24,7 +24,7 @@ void main() {
           const FakeAccessibilityFeatures();
       tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
       addTearDown(tester.view.resetPadding);
-      final signer = SealController(CustodyObservationNative());
+      final signer = VaultController(CustodyObservationNative());
       final app = AppController(
         signer,
         passphraseService: PassphraseFake(),

@@ -1,12 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/recovery_service.dart';
-import 'package:seal/data/vault_service.dart';
-import 'package:seal/main.dart';
-import 'package:seal/ui/lazy_qr_frame_player.dart';
-import 'package:seal/ui/qr_camera.dart';
-import 'package:seal/ui/seal_controller.dart';
+import 'package:vault/data/recovery_service.dart';
+import 'package:vault/data/vault_service.dart';
+import 'package:vault/main.dart';
+import 'package:vault/ui/lazy_qr_frame_player.dart';
+import 'package:vault/ui/qr_camera.dart';
+import 'package:vault/ui/vault_controller.dart';
 
 import 'support/custody_fakes.dart';
 import 'support/request_fakes.dart';
@@ -133,7 +133,7 @@ void main() {
           state: VaultState.locked,
           profile: RecoveryProfile.androidStrongBox.wireId,
         );
-        final signer = SealController(
+        final signer = VaultController(
           CustodyObservationNative(),
           fixtureLoader: () async =>
               throw StateError('The production route must not load a fixture'),
@@ -141,7 +141,7 @@ void main() {
         addTearDown(signer.dispose);
         CameraResult? cameraResult;
         await tester.pumpWidget(
-          SealApp(
+          VaultApp(
             passphraseService: PassphraseFake(),
             controller: signer,
             vaultService: vault,

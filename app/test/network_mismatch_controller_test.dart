@@ -1,8 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/vault_service.dart';
-import 'package:seal/ui/app_controller.dart';
-import 'package:seal/ui/seal_controller.dart';
-import 'package:seal/ui/vault_problem.dart';
+import 'package:vault/data/vault_service.dart';
+import 'package:vault/ui/app_controller.dart';
+import 'package:vault/ui/vault_controller.dart';
+import 'package:vault/ui/vault_problem.dart';
 
 import 'support/address_fakes.dart';
 import 'support/custody_fakes.dart';
@@ -14,7 +14,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   test('noncanonical custody stays blocked and never offers a foreign-wallet phrase path', () async {
-    final signer = SealController(CustodyObservationNative());
+    final signer = VaultController(CustodyObservationNative());
     final vault = MemoryVaultService(
       state: VaultState.corrupt,
       recoveryEligible: false,

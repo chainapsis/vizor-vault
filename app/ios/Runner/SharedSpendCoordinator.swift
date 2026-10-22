@@ -125,33 +125,33 @@ final class IOSSharedSpendBinding {
     case transparentOperation(TransparentOperationBox)
   }
 
-  private final class OrdinaryBox { var value: SealSpendBinding; init(_ value: SealSpendBinding) { self.value = value } }
+  private final class OrdinaryBox { var value: VaultSpendBinding; init(_ value: VaultSpendBinding) { self.value = value } }
   private final class LinkedTexBox {
-    var value: SealNativeLinkedTexBinding
-    init(_ value: SealNativeLinkedTexBinding) { self.value = value }
+    var value: VaultNativeLinkedTexBinding
+    init(_ value: VaultNativeLinkedTexBinding) { self.value = value }
   }
   private final class TransparentOperationBox {
-    var value: SealNativeTransparentOperationBinding
-    init(_ value: SealNativeTransparentOperationBinding) { self.value = value }
+    var value: VaultNativeTransparentOperationBinding
+    init(_ value: VaultNativeTransparentOperationBinding) { self.value = value }
   }
 
   let profile: Profile
   private var value: Value?
   private var closed = false
 
-  init(taking value: inout SealSpendBinding) {
+  init(taking value: inout VaultSpendBinding) {
     profile = .ordinary
     self.value = .ordinary(OrdinaryBox(value))
     withUnsafeMutableBytes(of: &value) { Self.erase($0) }
   }
 
-  init(taking value: inout SealNativeLinkedTexBinding) {
+  init(taking value: inout VaultNativeLinkedTexBinding) {
     profile = .linkedTexV1
     self.value = .linkedTex(LinkedTexBox(value))
     withUnsafeMutableBytes(of: &value) { Self.erase($0) }
   }
 
-  init(taking value: inout SealNativeTransparentOperationBinding) {
+  init(taking value: inout VaultNativeTransparentOperationBinding) {
     profile = .transparentOperationV1
     self.value = .transparentOperation(TransparentOperationBox(value))
     withUnsafeMutableBytes(of: &value) { Self.erase($0) }
@@ -174,7 +174,7 @@ final class IOSSharedSpendBinding {
     lock.unlock()
   }
 
-  func withValue<T>(_ body: (SealSpendBinding) -> T) -> T? {
+  func withValue<T>(_ body: (VaultSpendBinding) -> T) -> T? {
     lock.lock()
     guard !closed else { lock.unlock(); return nil }
     guard let stored = value, case .ordinary(let box) = stored else { lock.unlock(); return nil }
@@ -184,7 +184,7 @@ final class IOSSharedSpendBinding {
     return body(copy)
   }
 
-  func withLinkedTexValue<T>(_ body: (SealNativeLinkedTexBinding) -> T) -> T? {
+  func withLinkedTexValue<T>(_ body: (VaultNativeLinkedTexBinding) -> T) -> T? {
     lock.lock()
     guard !closed else { lock.unlock(); return nil }
     guard let stored = value, case .linkedTex(let box) = stored else { lock.unlock(); return nil }
@@ -194,7 +194,7 @@ final class IOSSharedSpendBinding {
     return body(copy)
   }
 
-  func withTransparentOperationValue<T>(_ body: (SealNativeTransparentOperationBinding) -> T) -> T? {
+  func withTransparentOperationValue<T>(_ body: (VaultNativeTransparentOperationBinding) -> T) -> T? {
     lock.lock()
     guard !closed else { lock.unlock(); return nil }
     guard let stored = value, case .transparentOperation(let box) = stored else { lock.unlock(); return nil }
@@ -357,7 +357,7 @@ final class IOSSharedSpendReview {
              return value >= 0
            })
     else { return nil }
-    var native = SealNativeLinkedTexBinding()
+    var native = VaultNativeLinkedTexBinding()
     guard Self.decode(handle, into: &native.handle),
           Self.decode(linkedDigest, into: &native.linked_digest),
           Self.decode(reviewHash, into: &native.review_hash) else {
@@ -403,7 +403,7 @@ final class IOSSharedSpendReview {
           let outputs = review["owned_internal_outputs"] as? [[String: Any]], outputs.count <= 64,
           Self.validateTransparentOperation(review, transactions: transactions, outputs: outputs)
     else { return nil }
-    var native = SealNativeTransparentOperationBinding()
+    var native = VaultNativeTransparentOperationBinding()
     guard Self.decode(handle, into: &native.handle),
           Self.decode(operationDigest, into: &native.operation_digest),
           Self.decode(reviewHash, into: &native.review_hash) else {
@@ -577,14 +577,14 @@ final class IOSSharedSpendReview {
 /// transfers the Rust request to IOSSharedSpendCoordinator; failure cancels it.
 final class IOSSharedSpendHandleOwner {
   private let lock = NSLock()
-  private var token: SealNativeToken
+  private var token: VaultNativeToken
   private var transferred = false
   private var closed = false
 
-  init(_ token: SealNativeToken) { self.token = token }
+  init(_ token: VaultNativeToken) { self.token = token }
   deinit { withUnsafeMutableBytes(of: &token) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
 
-  func withToken<T>(_ body: (SealNativeToken) -> T) -> T? {
+  func withToken<T>(_ body: (VaultNativeToken) -> T) -> T? {
     lock.lock(); guard !closed else { lock.unlock(); return nil }
     var copy = token; lock.unlock()
     defer { withUnsafeMutableBytes(of: &copy) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
@@ -597,7 +597,7 @@ final class IOSSharedSpendHandleOwner {
     transferred = true; return true
   }
 
-  func close(cancel: (SealNativeToken) -> UInt32) -> Bool {
+  func close(cancel: (VaultNativeToken) -> UInt32) -> Bool {
     lock.lock()
     guard !closed else { lock.unlock(); return true }
     if transferred { closed = true; lock.unlock(); return true }
@@ -612,29 +612,29 @@ final class IOSSharedSpendHandleOwner {
 /// Exact authorization lease held across the second fresh protected read.
 final class IOSSharedSpendLeaseOwner {
   private let lock = NSLock()
-  private var token: SealNativeToken
+  private var token: VaultNativeToken
   let profile: IOSSharedSpendBinding.Profile
   private var transferred = false
   private var closed = false
-  init(taking token: inout SealNativeToken, profile: IOSSharedSpendBinding.Profile) {
+  init(taking token: inout VaultNativeToken, profile: IOSSharedSpendBinding.Profile) {
     self.token = token
     self.profile = profile
     withUnsafeMutableBytes(of: &token) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
   }
   deinit { withUnsafeMutableBytes(of: &token) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
-  func withToken<T>(_ body: (SealNativeToken) -> T) -> T? {
+  func withToken<T>(_ body: (VaultNativeToken) -> T) -> T? {
     lock.lock(); guard !closed else { lock.unlock(); return nil }
     var copy = token; lock.unlock()
     defer { withUnsafeMutableBytes(of: &copy) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
     return body(copy)
   }
-  func transfer() -> SealNativeToken? {
+  func transfer() -> VaultNativeToken? {
     lock.lock(); defer { lock.unlock() }
     guard !closed, !transferred else { return nil }
     transferred = true
     return token
   }
-  func close(abort: (SealNativeToken) -> UInt32) -> Bool {
+  func close(abort: (VaultNativeToken) -> UInt32) -> Bool {
     lock.lock()
     guard !closed else { lock.unlock(); return true }
     if transferred { closed = true; lock.unlock(); return true }
@@ -644,7 +644,7 @@ final class IOSSharedSpendLeaseOwner {
     if released { lock.lock(); closed = true; lock.unlock() }
     return released
   }
-  func rollback(_ body: (SealNativeToken) -> SealNativeRollbackResult) -> Bool {
+  func rollback(_ body: (VaultNativeToken) -> VaultNativeRollbackResult) -> Bool {
     lock.lock()
     guard !closed, !transferred else { lock.unlock(); return false }
     var copy = token
@@ -660,17 +660,17 @@ final class IOSSharedSpendLeaseOwner {
 /// vault read. Successful finish transfers the response capabilities out.
 final class IOSSigningRoundLeaseOwner {
   private let lock = NSLock()
-  private var token: SealNativeToken
+  private var token: VaultNativeToken
   private var closed = false
 
-  init(taking token: inout SealNativeToken) {
+  init(taking token: inout VaultNativeToken) {
     self.token = token
     withUnsafeMutableBytes(of: &token) { IOSSharedSpendBinding.erase($0) }
   }
 
   deinit { close() }
 
-  func withToken<T>(_ body: (SealNativeToken) -> T) -> T? {
+  func withToken<T>(_ body: (VaultNativeToken) -> T) -> T? {
     lock.lock(); guard !closed else { lock.unlock(); return nil }
     var copy = token; lock.unlock()
     defer { withUnsafeMutableBytes(of: &copy) { IOSSharedSpendBinding.erase($0) } }
@@ -683,7 +683,7 @@ final class IOSSigningRoundLeaseOwner {
     withUnsafeMutableBytes(of: &token) { IOSSharedSpendBinding.erase($0) }
     lock.unlock()
   }
-  func rollback(_ body: (SealNativeToken) -> SealNativeRollbackResult) -> Bool {
+  func rollback(_ body: (VaultNativeToken) -> VaultNativeRollbackResult) -> Bool {
     lock.lock()
     guard !closed else { lock.unlock(); return false }
     var copy = token
@@ -697,13 +697,13 @@ final class IOSSigningRoundLeaseOwner {
 
 final class IOSSharedSpendReviewBuffer {
   private let lock = NSLock()
-  private var allocation: SealMobileBuffer
+  private var allocation: VaultMobileBuffer
   let status: UInt32
-  init(_ result: SealSpendReviewResult) { status = result.status; allocation = result.review_json }
+  init(_ result: VaultSpendReviewResult) { status = result.status; allocation = result.review_json }
   deinit { close() }
   func close() {
-    lock.lock(); let owned = allocation; allocation = SealMobileBuffer(data: nil, len: 0); lock.unlock()
-    seal_mobile_free(owned)
+    lock.lock(); let owned = allocation; allocation = VaultMobileBuffer(data: nil, len: 0); lock.unlock()
+    vault_mobile_free(owned)
   }
   func withBytes<T>(_ body: (UnsafeBufferPointer<UInt8>) -> T) -> T? {
     lock.lock(); defer { lock.unlock() }
@@ -717,11 +717,11 @@ final class IOSSharedSpendReviewBuffer {
 /// only borrowed by the native renderer and never materialized as Swift Data.
 final class IOSSharedSpendCanonicalResponse {
   private let lock = NSLock()
-  private var allocation: SealMobileBuffer
+  private var allocation: VaultMobileBuffer
   let status: UInt32
   private let maximumBytes: Int
 
-  init(_ result: SealNativeFinishResult, maximumBytes: Int = 64 * 1024) {
+  init(_ result: VaultNativeFinishResult, maximumBytes: Int = 64 * 1024) {
     status = result.status
     allocation = result.response
     self.maximumBytes = maximumBytes
@@ -732,9 +732,9 @@ final class IOSSharedSpendCanonicalResponse {
   func close() {
     lock.lock()
     let owned = allocation
-    allocation = SealMobileBuffer(data: nil, len: 0)
+    allocation = VaultMobileBuffer(data: nil, len: 0)
     lock.unlock()
-    seal_mobile_free(owned)
+    vault_mobile_free(owned)
   }
 
   func withBytes<T>(_ body: (UnsafeBufferPointer<UInt8>) -> T) -> T? {
@@ -872,16 +872,16 @@ final class IOSSharedSpendCoordinator {
     let handle: String
     let lifetime: IOSQrLifetime
   }
-  typealias Review = (SealNativeToken, TimeInterval, IOSVaultStorageGate.Owner,
+  typealias Review = (VaultNativeToken, TimeInterval, IOSVaultStorageGate.Owner,
                       @escaping (Result<IOSSharedSpendReview, IOSVaultFailure>) -> Void) -> Void
   typealias Finish = (IOSSharedSpendBinding, TimeInterval, IOSVaultStorageGate.Owner,
-                      @escaping (Result<(SealNativeToken, IOSSharedSpendCanonicalResponse), IOSVaultFailure>) -> Void) -> Void
-  typealias Render = (SealNativeToken, IOSSharedSpendCanonicalResponse,
+                      @escaping (Result<(VaultNativeToken, IOSSharedSpendCanonicalResponse), IOSVaultFailure>) -> Void) -> Void
+  typealias Render = (VaultNativeToken, IOSSharedSpendCanonicalResponse,
                       IOSSharedSpendBinding, TimeInterval, IOSVaultStorageGate.Owner,
                       @escaping (Result<IOSSharedSpendFrames, IOSVaultFailure>) -> Void) -> Void
   typealias CancelProtected = (@escaping (Result<Void, IOSVaultFailure>) -> Void) -> Void
-  typealias InspectPhase = (SealNativeToken) -> SealSpendPhaseResult
-  typealias InspectProfile = (SealNativeToken) -> UInt32
+  typealias InspectPhase = (VaultNativeToken) -> VaultSpendPhaseResult
+  typealias InspectProfile = (VaultNativeToken) -> UInt32
   typealias Event = ([String: Any]) -> Void
 
   private enum Phase {
@@ -889,7 +889,7 @@ final class IOSSharedSpendCoordinator {
   }
   private final class Operation {
     let id: String
-    let handle: SealNativeToken
+    let handle: VaultNativeToken
     let handleHex: String
     let storageOwner: IOSVaultStorageGate.Owner
     var phase = Phase.scanning
@@ -898,13 +898,13 @@ final class IOSSharedSpendCoordinator {
     var review: IOSSharedSpendReview?
     var frames: IOSSharedSpendFrames?
     var displayId: String?
-    var responseLease: SealNativeToken?
+    var responseLease: VaultNativeToken?
     var profile: IOSSharedSpendBinding.Profile?
     var reviewCompletion: ((Result<Void, IOSVaultFailure>) -> Void)?
     var finishCompletion: ((Result<[String: Any], IOSVaultFailure>) -> Void)?
     var cleanup: Result<Void, IOSVaultFailure>?
     var waiters: [(Result<Bool, IOSVaultFailure>) -> Void] = []
-    init(id: String, handle: SealNativeToken, handleHex: String,
+    init(id: String, handle: VaultNativeToken, handleHex: String,
          lifetime: IOSQrLifetime, storageOwner: IOSVaultStorageGate.Owner) {
       self.id = id; self.handle = handle; self.handleHex = handleHex
       self.lifetime = lifetime; self.storageOwner = storageOwner
@@ -919,9 +919,9 @@ final class IOSSharedSpendCoordinator {
   private let finishProtected: Finish
   private let render: Render
   private let cancelProtected: CancelProtected
-  private let abortHandle: (SealNativeToken) -> UInt32
-  private let abortLease: (SealNativeToken) -> UInt32
-  private let abortLinkedLease: (SealNativeToken) -> UInt32
+  private let abortHandle: (VaultNativeToken) -> UInt32
+  private let abortLease: (VaultNativeToken) -> UInt32
+  private let abortLinkedLease: (VaultNativeToken) -> UInt32
   private let clearCamera: (String) -> Void
   private let makeDisplayId: () -> String?
   private let concealDisplay: (String) -> Void
@@ -931,14 +931,14 @@ final class IOSSharedSpendCoordinator {
   private(set) var hasCleanupFault = false
 
   init(now: @escaping () -> TimeInterval = IOSMonotonicClock.now,
-       inspectPhase: @escaping InspectPhase = seal_spend_phase,
-       inspectProfile: @escaping InspectProfile = seal_request_profile,
+       inspectPhase: @escaping InspectPhase = vault_spend_phase,
+       inspectProfile: @escaping InspectProfile = vault_request_profile,
        foreground: @escaping () -> Bool, review: @escaping Review,
        finish: @escaping Finish, render: @escaping Render,
        cancelProtected: @escaping CancelProtected = { $0(.success(())) },
-       abortHandle: @escaping (SealNativeToken) -> UInt32,
-       abortLease: @escaping (SealNativeToken) -> UInt32,
-       abortLinkedLease: ((SealNativeToken) -> UInt32)? = nil,
+       abortHandle: @escaping (VaultNativeToken) -> UInt32,
+       abortLease: @escaping (VaultNativeToken) -> UInt32,
+       abortLinkedLease: ((VaultNativeToken) -> UInt32)? = nil,
        clearCamera: @escaping (String) -> Void,
        makeDisplayId: @escaping () -> String? = IOSSharedSpendCoordinator.randomDisplayId,
        concealDisplay: @escaping (String) -> Void = { _ in },
@@ -958,7 +958,7 @@ final class IOSSharedSpendCoordinator {
   var hasOwner: Bool { operation != nil }
   var requiresPrivacyCover: Bool { operation?.phase == .retiring || hasCleanupFault }
 
-  #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+  #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
   struct E2EDiagnostics {
     let hasOwner: Bool
     let phase: String?
@@ -991,7 +991,7 @@ final class IOSSharedSpendCoordinator {
   }
   #endif
 
-  func adopt(id: String, begin: SealSpendScanResult,
+  func adopt(id: String, begin: VaultSpendScanResult,
              storageOwner: IOSVaultStorageGate.Owner) -> Result<Adoption, IOSVaultFailure> {
     precondition(Thread.isMainThread)
     let nonzero = withUnsafeBytes(of: begin.handle) { $0.contains { $0 != 0 } }
@@ -1045,7 +1045,7 @@ final class IOSSharedSpendCoordinator {
     return true
   }
 
-  func acceptFrame(_ result: SealSpendScanResult, handle: String) -> [String: Any]? {
+  func acceptFrame(_ result: VaultSpendScanResult, handle: String) -> [String: Any]? {
     precondition(Thread.isMainThread)
     guard let current = operation, current.handleHex == handle, current.phase == .scanning else { return nil }
     guard foreground(), current.storageOwner.isCurrent else {
@@ -1225,7 +1225,7 @@ final class IOSSharedSpendCoordinator {
     current.finishCompletion = completion
     finishProtected(review.binding, actionDeadline, current.storageOwner) { result in
       let deliveryAccepted = self.operation === current && current.phase == .authorizing
-      #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+      #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
       let deliverySucceeded: Bool
       if case .success = result { deliverySucceeded = true }
       else { deliverySucceeded = false }
@@ -1248,7 +1248,7 @@ final class IOSSharedSpendCoordinator {
         switch self.phase(lease, expected: 8) {
         case .success(let value): lifetime = value
         case .failure(let failure):
-          #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+          #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
           IOSSigningFaultE2E.observeFinishPhaseRejection(
             id: current.id, code: self.sharedErrorCode(failure))
           #endif
@@ -1352,7 +1352,7 @@ final class IOSSharedSpendCoordinator {
     ["version": 1, "kind": "sharedSpend", "id": current.id, "phase": phase, "result": result]
   }
 
-  private func phase(_ token: SealNativeToken, expected: UInt32) -> Result<IOSQrLifetime, IOSVaultFailure> {
+  private func phase(_ token: VaultNativeToken, expected: UInt32) -> Result<IOSQrLifetime, IOSVaultFailure> {
     let snapshot = inspectPhase(token)
     guard snapshot.status == 0 else {
       return .failure(snapshot.status == 5 ? .expired : .native)
@@ -1424,7 +1424,7 @@ final class IOSSharedSpendCoordinator {
     finishCompletion?(.failure(failure))
   }
 
-  private func abort(_ lease: SealNativeToken, profile: IOSSharedSpendBinding.Profile) -> UInt32 {
+  private func abort(_ lease: VaultNativeToken, profile: IOSSharedSpendBinding.Profile) -> UInt32 {
     profile.usesGenericNativeLifetime ? abortLinkedLease(lease) : abortLease(lease)
   }
 
@@ -1470,10 +1470,10 @@ final class IOSSharedSpendCoordinator {
 /// Bounded Rust allocation for the public signing-round review projection.
 final class IOSSigningRoundReviewBuffer {
   private let lock = NSLock()
-  private var allocation: SealMobileBuffer
+  private var allocation: VaultMobileBuffer
   let status: UInt32
 
-  init(_ result: SealRoundReviewResult) {
+  init(_ result: VaultRoundReviewResult) {
     status = result.status
     allocation = result.review_json
   }
@@ -1483,9 +1483,9 @@ final class IOSSigningRoundReviewBuffer {
   func close() {
     lock.lock()
     let owned = allocation
-    allocation = SealMobileBuffer(data: nil, len: 0)
+    allocation = VaultMobileBuffer(data: nil, len: 0)
     lock.unlock()
-    seal_mobile_free(owned)
+    vault_mobile_free(owned)
   }
 
   func withBytes<T>(_ body: (UnsafeBufferPointer<UInt8>) -> T) -> T? {
@@ -1653,7 +1653,7 @@ final class IOSSigningRoundReview {
   }
 }
 
-/// Strict parser for the QR matrices produced by `seal_round_redisplay`.
+/// Strict parser for the QR matrices produced by `vault_round_redisplay`.
 final class IOSSigningRoundFrames {
   private static let fields: Set<String> = [
     "ok", "kind", "protocolVersion", "operationId", "roundIndex",
@@ -1722,13 +1722,13 @@ final class IOSSigningRoundCoordinator {
       self.stagedFinalCandidate = stagedFinalCandidate
     }
   }
-  typealias Acknowledge = (SealNativeToken, @escaping (SealRoundHiddenAcknowledgeResult) -> Void) -> Void
-  typealias DrainIntake = (SealNativeToken, TimeInterval, @escaping (UInt32) -> Void) -> Void
-  typealias Review = (SealNativeToken, TimeInterval, IOSVaultStorageGate.Owner,
+  typealias Acknowledge = (VaultNativeToken, @escaping (VaultRoundHiddenAcknowledgeResult) -> Void) -> Void
+  typealias DrainIntake = (VaultNativeToken, TimeInterval, @escaping (UInt32) -> Void) -> Void
+  typealias Review = (VaultNativeToken, TimeInterval, IOSVaultStorageGate.Owner,
                       @escaping (Result<(IOSSigningRoundReview, IOSQrLifetime), IOSVaultFailure>) -> Void) -> Void
-  typealias Finish = (SealNativeToken, [UInt8], TimeInterval, IOSVaultStorageGate.Owner,
-                      @escaping (Result<(SealRoundResponseHandle, IOSQrLifetime), IOSVaultFailure>) -> Void) -> Void
-  typealias Redisplay = (SealRoundResponseHandle, TimeInterval, IOSVaultStorageGate.Owner,
+  typealias Finish = (VaultNativeToken, [UInt8], TimeInterval, IOSVaultStorageGate.Owner,
+                      @escaping (Result<(VaultRoundResponseHandle, IOSQrLifetime), IOSVaultFailure>) -> Void) -> Void
+  typealias Redisplay = (VaultRoundResponseHandle, TimeInterval, IOSVaultStorageGate.Owner,
                          @escaping (Result<(IOSSigningRoundFrames, IOSQrLifetime), IOSVaultFailure>) -> Void) -> Void
   typealias Event = ([String: Any]) -> Void
 
@@ -1737,29 +1737,29 @@ final class IOSSigningRoundCoordinator {
   }
   private final class Stage {
     let alias: String
-    let scan: SealNativeToken
-    var hidden: SealNativeToken?
+    let scan: VaultNativeToken
+    var hidden: VaultNativeToken?
     var phase: Phase = .scanning
     var review: IOSSigningRoundReview?
-    var reviewToken: SealNativeToken?
+    var reviewToken: VaultNativeToken?
     var reviewId: String?
-    var requestRetire: SealNativeToken?
+    var requestRetire: VaultNativeToken?
     var preparationCompletion: ((Result<[String: Any], IOSVaultFailure>) -> Void)?
     var lifetime: IOSQrLifetime
     let stagedFinalCandidate: Bool
-    init(alias: String, scan: SealNativeToken, lifetime: IOSQrLifetime,
+    init(alias: String, scan: VaultNativeToken, lifetime: IOSQrLifetime,
          stagedFinalCandidate: Bool) {
       self.alias = alias; self.scan = scan; self.lifetime = lifetime
       self.stagedFinalCandidate = stagedFinalCandidate
     }
   }
   private final class Response {
-    var handle: SealRoundResponseHandle
+    var handle: VaultRoundResponseHandle
     var frames: IOSSigningRoundFrames?
     var displayId: String?
     var lifetime: IOSQrLifetime
     let roundIndex: Int
-    init(handle: SealRoundResponseHandle, frames: IOSSigningRoundFrames?, displayId: String?,
+    init(handle: VaultRoundResponseHandle, frames: IOSSigningRoundFrames?, displayId: String?,
          lifetime: IOSQrLifetime, roundIndex: Int) {
       self.handle = handle; self.frames = frames; self.displayId = displayId
       self.lifetime = lifetime; self.roundIndex = roundIndex
@@ -1772,7 +1772,7 @@ final class IOSSigningRoundCoordinator {
     var stage: Stage?
     var response: Response?
     var retainedPrefix = false
-    var terminalCancel: SealNativeToken?
+    var terminalCancel: VaultNativeToken?
     var lifecycleTerminating = false
     var pendingTermination: (requestedId: String, completion: (Result<[String: Any], IOSVaultFailure>) -> Void)?
     init(id: String, storageOwner: IOSVaultStorageGate.Owner) {
@@ -1786,10 +1786,10 @@ final class IOSSigningRoundCoordinator {
   private let review: Review
   private let finishProtected: Finish
   private let redisplayProtected: Redisplay
-  private let cancelIntake: (SealNativeToken) -> UInt32
+  private let cancelIntake: (VaultNativeToken) -> UInt32
   private let drainIntake: DrainIntake
-  private let concealRequest: (SealNativeToken) -> UInt32
-  private let terminalCancel: (SealNativeToken) -> UInt32
+  private let concealRequest: (VaultNativeToken) -> UInt32
+  private let terminalCancel: (VaultNativeToken) -> UInt32
   private let clearCamera: (String) -> Void
   private let makeAlias: () -> String?
   private let concealDisplay: (String) -> Void
@@ -1801,10 +1801,10 @@ final class IOSSigningRoundCoordinator {
   init(now: @escaping () -> TimeInterval = IOSMonotonicClock.now,
        foreground: @escaping () -> Bool, acknowledge: @escaping Acknowledge,
        review: @escaping Review, finish: @escaping Finish, redisplay: @escaping Redisplay,
-       cancelIntake: @escaping (SealNativeToken) -> UInt32,
+       cancelIntake: @escaping (VaultNativeToken) -> UInt32,
        drainIntake: DrainIntake? = nil,
-       concealRequest: @escaping (SealNativeToken) -> UInt32,
-       terminalCancel: @escaping (SealNativeToken) -> UInt32,
+       concealRequest: @escaping (VaultNativeToken) -> UInt32,
+       terminalCancel: @escaping (VaultNativeToken) -> UInt32,
        clearCamera: @escaping (String) -> Void,
        makeAlias: @escaping () -> String? = IOSSharedSpendCoordinator.randomDisplayId,
        concealDisplay: @escaping (String) -> Void = { _ in },
@@ -1830,7 +1830,7 @@ final class IOSSigningRoundCoordinator {
     return current.stage != nil || current.response?.frames != nil
   }
   var requiresPrivacyCover: Bool { hasCleanupFault }
-  #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+  #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
   func e2eRetainsResponse(nativeOperationId: String, roundIndex: Int) -> Bool {
     precondition(Thread.isMainThread)
     guard let current = operation, current.nativeOperationId == nativeOperationId,
@@ -1850,7 +1850,7 @@ final class IOSSigningRoundCoordinator {
     return current.storageOwner
   }
 
-  func adopt(id: String, begin: SealRoundScanResult,
+  func adopt(id: String, begin: VaultRoundScanResult,
              storageOwner: IOSVaultStorageGate.Owner) -> Result<Adoption, IOSVaultFailure> {
     precondition(Thread.isMainThread)
     let nonzero = Self.nonzero(begin.scan)
@@ -1898,7 +1898,7 @@ final class IOSSigningRoundCoordinator {
 
   func ownsHandle(_ alias: String) -> Bool { operation?.stage?.alias == alias }
   func id(for alias: String) -> String? { operation?.stage?.alias == alias ? operation?.id : nil }
-  func token(for alias: String) -> SealNativeToken? { operation?.stage?.alias == alias ? operation?.stage?.scan : nil }
+  func token(for alias: String) -> VaultNativeToken? { operation?.stage?.alias == alias ? operation?.stage?.scan : nil }
   func storageOwner(for alias: String) -> IOSVaultStorageGate.Owner? {
     guard let current = operation, current.stage?.alias == alias,
           current.storageOwner.isCurrent else { return nil }
@@ -1911,7 +1911,7 @@ final class IOSSigningRoundCoordinator {
     return true
   }
 
-  func acceptFrame(_ result: SealRoundScanResult, handle alias: String) -> [String: Any]? {
+  func acceptFrame(_ result: VaultRoundScanResult, handle alias: String) -> [String: Any]? {
     precondition(Thread.isMainThread)
     guard let current = operation, let stage = current.stage,
           stage.alias == alias, stage.phase == .scanning else { return nil }
@@ -1978,7 +1978,7 @@ final class IOSSigningRoundCoordinator {
     return nil
   }
 
-  func cameraStopped(handle alias: String, result: SealRoundHiddenResult,
+  func cameraStopped(handle alias: String, result: VaultRoundHiddenResult,
                      completeCamera: () -> Bool) -> Bool {
     precondition(Thread.isMainThread)
     guard let current = operation, let stage = current.stage,
@@ -2256,13 +2256,13 @@ final class IOSSigningRoundCoordinator {
           case .failure(let failure): completion(.failure(failure)); self.terminateCurrent(failure)
           case .success(let (frames, displayLifetime)):
             guard frames.operationId == review.operationId else {
-              #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+              #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
               IOSAppE2E.recordSigningRoundCoordinatorReject("operationMismatch")
               #endif
               frames.close(); completion(.failure(.native)); self.terminateCurrent(.native); return
             }
             guard frames.roundIndex == review.roundIndex else {
-              #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+              #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
               IOSAppE2E.recordSigningRoundCoordinatorReject("roundMismatch")
               #endif
               frames.close(); completion(.failure(.native)); self.terminateCurrent(.native); return
@@ -2557,19 +2557,19 @@ final class IOSSigningRoundCoordinator {
     default: return "native"
     }
   }
-  private static func nonzero(_ token: SealNativeToken) -> Bool {
+  private static func nonzero(_ token: VaultNativeToken) -> Bool {
     withUnsafeBytes(of: token) { $0.contains { $0 != 0 } }
   }
-  private static func zero(_ token: SealNativeToken) -> Bool { !nonzero(token) }
-  private static func same(_ lhs: SealNativeToken, _ rhs: SealNativeToken) -> Bool {
+  private static func zero(_ token: VaultNativeToken) -> Bool { !nonzero(token) }
+  private static func same(_ lhs: VaultNativeToken, _ rhs: VaultNativeToken) -> Bool {
     withUnsafeBytes(of: lhs) { Array($0) } == withUnsafeBytes(of: rhs) { Array($0) }
   }
   private static func same(
-    _ lhs: SealRoundResponseHandle, _ rhs: SealRoundResponseHandle
+    _ lhs: VaultRoundResponseHandle, _ rhs: VaultRoundResponseHandle
   ) -> Bool {
     same(lhs.display, rhs.display) && same(lhs.acknowledgement, rhs.acknowledgement)
   }
-  static func validResponse(_ response: SealRoundResponseHandle) -> Bool {
+  static func validResponse(_ response: VaultRoundResponseHandle) -> Bool {
     nonzero(response.display) && nonzero(response.acknowledgement)
   }
 }

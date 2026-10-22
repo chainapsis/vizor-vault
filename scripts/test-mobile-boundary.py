@@ -12,27 +12,27 @@ SPEC.loader.exec_module(POLICY)
 
 
 def consumer(name, features):
-    return {"name": name, "dependencies": [{"name": "seal-core", "features": features}]}
+    return {"name": name, "dependencies": [{"name": "vault-core", "features": features}]}
 
 
 class MobilePrivilegeTests(unittest.TestCase):
     def test_unreachable_online_fixture_host_is_not_a_mobile_consumer(self):
-        metadata = {"packages": [consumer("seal-mobile", ["native-vault"]),
-                                 consumer("seal-test-host", ["native-vault", "test-authorization"])]}
-        self.assertEqual(POLICY.validate_mobile_privileges(metadata, {"seal-mobile", "seal-core"}),
-                         ["seal-mobile"])
+        metadata = {"packages": [consumer("vault-mobile", ["native-vault"]),
+                                 consumer("vault-test-host", ["native-vault", "test-authorization"])]}
+        self.assertEqual(POLICY.validate_mobile_privileges(metadata, {"vault-mobile", "vault-core"}),
+                         ["vault-mobile"])
 
     def test_additional_reachable_consumer_remains_visible_to_the_exclusive_check(self):
-        metadata = {"packages": [consumer("seal-mobile", ["native-vault"]),
+        metadata = {"packages": [consumer("vault-mobile", ["native-vault"]),
                                  consumer("unexpected", ["native-vault"])]}
         with self.assertRaises(AssertionError):
-            POLICY.validate_mobile_privileges(metadata, {"seal-mobile", "unexpected"})
+            POLICY.validate_mobile_privileges(metadata, {"vault-mobile", "unexpected"})
 
     def test_missing_mobile_privilege_is_not_hidden_by_the_host(self):
-        metadata = {"packages": [consumer("seal-mobile", []),
-                                 consumer("seal-test-host", ["native-vault"])]}
+        metadata = {"packages": [consumer("vault-mobile", []),
+                                 consumer("vault-test-host", ["native-vault"])]}
         with self.assertRaises(AssertionError):
-            POLICY.validate_mobile_privileges(metadata, {"seal-mobile", "seal-core"})
+            POLICY.validate_mobile_privileges(metadata, {"vault-mobile", "vault-core"})
 
 
 class Bip39FeatureTests(unittest.TestCase):

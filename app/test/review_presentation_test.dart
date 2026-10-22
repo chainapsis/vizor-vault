@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/ui/review_presentation.dart';
+import 'package:vault/ui/review_presentation.dart';
 
 void main() {
   for (final (address, expected) in <(String, List<String>)>[

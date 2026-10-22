@@ -45,7 +45,7 @@ class FixtureVerifierTests(unittest.TestCase):
             root = Path(temporary).resolve()
             catalog = self.cloned_catalog(root)
             for name in ("fixture.rs", "receive_fixture.rs", "signed_fixture.rs", "vault_fixture.rs"):
-                path = root / "crates" / "seal-test-host" / "src" / name
+                path = root / "crates" / "vault-test-host" / "src" / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text("unrelated later source")
             (root / "Cargo.lock").write_text("unrelated later lock")

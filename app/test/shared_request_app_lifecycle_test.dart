@@ -2,15 +2,15 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/native_service.dart';
-import 'package:seal/data/shared_spend_service.dart';
-import 'package:seal/data/vault_service.dart';
-import 'package:seal/ui/app_controller.dart';
-import 'package:seal/ui/request_controller.dart';
-import 'package:seal/ui/seal_controller.dart';
-import 'package:seal/ui/shared_request_controller.dart';
-import 'package:seal/ui/shared_request_screen.dart';
-import 'package:seal/ui/product_shell.dart';
+import 'package:vault/data/native_service.dart';
+import 'package:vault/data/shared_spend_service.dart';
+import 'package:vault/data/vault_service.dart';
+import 'package:vault/ui/app_controller.dart';
+import 'package:vault/ui/request_controller.dart';
+import 'package:vault/ui/vault_controller.dart';
+import 'package:vault/ui/shared_request_controller.dart';
+import 'package:vault/ui/shared_request_screen.dart';
+import 'package:vault/ui/product_shell.dart';
 
 import 'support/address_fakes.dart';
 import 'support/custody_fakes.dart';
@@ -49,7 +49,7 @@ final class _LifecycleRig {
     );
   }
 
-  final signer = SealController(CustodyObservationNative());
+  final signer = VaultController(CustodyObservationNative());
   final vault = MemoryVaultService(
     state: VaultState.locked,
     profile: 'android-strongbox',

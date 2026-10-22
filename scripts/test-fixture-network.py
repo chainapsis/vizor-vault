@@ -16,7 +16,7 @@ class FixtureNetworkTest(unittest.TestCase):
         self.assertEqual(fixture_network(""), "testnet")
 
     def test_build_defines_and_ambiguous_values_are_rejected(self):
-        for value in ("", "MAINNET", "mainnet,testnet", "SEAL_E2E_FIXTURE_NETWORK=mainnet", "dGVzdG5ldA==", "x" * 16385):
+        for value in ("", "MAINNET", "mainnet,testnet", "VAULT_E2E_FIXTURE_NETWORK=mainnet", "dGVzdG5ldA==", "x" * 16385):
             with self.subTest(value=value[:32]), self.assertRaises(ValueError):
                 fixture_network(value, require_explicit=True)
 

@@ -52,11 +52,11 @@ class ImmediateLaneTests(unittest.TestCase):
     def test_build_command_selects_only_immediate_corpus_and_network(self):
         command = lane.base.build_command(Path("build"), "generic/platform=iOS Simulator",
                                           network="mainnet", native_immediate=True)
-        self.assertIn("SEAL_NATIVE_PRODUCER_CORPUS=native-immediate", command)
-        self.assertNotIn("SEAL_NATIVE_PRODUCER_CORPUS=native-roundtrip", command)
+        self.assertIn("VAULT_NATIVE_PRODUCER_CORPUS=native-immediate", command)
+        self.assertNotIn("VAULT_NATIVE_PRODUCER_CORPUS=native-roundtrip", command)
         ordinary = lane.base.build_command(Path("build"), "destination", network="testnet")
-        self.assertIn("SEAL_NATIVE_PRODUCER_CORPUS=native-roundtrip", ordinary)
-        self.assertNotIn("SEAL_NATIVE_PRODUCER_CORPUS=native-immediate", ordinary)
+        self.assertIn("VAULT_NATIVE_PRODUCER_CORPUS=native-roundtrip", ordinary)
+        self.assertNotIn("VAULT_NATIVE_PRODUCER_CORPUS=native-immediate", ordinary)
 
     def test_parse_args_keeps_finalization_explicit(self):
         value = lane.parse_args(["--network", "testnet", "--simulator", "owned",

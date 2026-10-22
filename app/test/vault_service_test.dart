@@ -1,8 +1,8 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/custody_fault.dart';
-import 'package:seal/data/native_service.dart';
-import 'package:seal/data/vault_service.dart';
+import 'package:vault/data/custody_fault.dart';
+import 'package:vault/data/native_service.dart';
+import 'package:vault/data/vault_service.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();

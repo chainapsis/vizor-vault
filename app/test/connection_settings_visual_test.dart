@@ -5,15 +5,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/account_display_name.dart';
-import 'package:seal/data/recovery_service.dart';
-import 'package:seal/data/setup_metadata_service.dart';
-import 'package:seal/data/vault_service.dart';
-import 'package:seal/ui/app_controller.dart';
-import 'package:seal/ui/app_theme.dart';
-import 'package:seal/ui/product_shell.dart';
-import 'package:seal/ui/seal_controller.dart';
-import 'package:seal/ui/task_components.dart';
+import 'package:vault/data/account_display_name.dart';
+import 'package:vault/data/recovery_service.dart';
+import 'package:vault/data/setup_metadata_service.dart';
+import 'package:vault/data/vault_service.dart';
+import 'package:vault/ui/app_controller.dart';
+import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/product_shell.dart';
+import 'package:vault/ui/vault_controller.dart';
+import 'package:vault/ui/task_components.dart';
 
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
@@ -123,7 +123,7 @@ void main() {
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
 
-        final signer = SealController(CustodyObservationNative());
+        final signer = VaultController(CustodyObservationNative());
         final controller = AppController(
           signer,
           passphraseService: PassphraseFake(),

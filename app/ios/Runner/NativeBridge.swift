@@ -58,7 +58,7 @@ final class IOSLifecycleGate {
 ///
 /// Payloads stay as bounded UTF-8 JSON bytes. This bridge deliberately exposes
 /// no secret payload or generic signing/authorization operation.
-#if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+#if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
 struct IOSAppE2ERuntimeSnapshot {
   let sharedOwner: Bool
   let sharedPhase: String?
@@ -91,7 +91,7 @@ private final class IOSQrPreferenceBridgeSession: IOSQrAutoCloseCredentialHandof
 }
 
 final class NativeBridge {
-  #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+  #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
   static let shared = IOSAppE2E.makeBridge()
   #else
   static let shared = NativeBridge()
@@ -137,7 +137,7 @@ final class NativeBridge {
     },
     publish: { [unowned self] publication in
       let result = self.rustAdmission.transition {
-        seal_qr_lifetime_policy_set(publication.enabled ? 1 : 2)
+        vault_qr_lifetime_policy_set(publication.enabled ? 1 : 2)
       }
       self.qrPreferencePolicyReady = result.status == 0 &&
         result.lifetime_kind == (publication.enabled ? 1 : 2)
@@ -217,7 +217,7 @@ final class NativeBridge {
       close?()
     },
     cancelNative: { [unowned self] handle in
-      self.rustAdmission.transition { seal_native_cancel_handle(handle) }
+      self.rustAdmission.transition { vault_native_cancel_handle(handle) }
     },
     revoke: { [unowned self] id in
       _ = self.qrPresentation?.end(id: id)
@@ -247,13 +247,13 @@ final class NativeBridge {
     },
     cancelProtected: { [unowned self] completion in self.vault.cancel(completion: completion) },
     abortHandle: { [unowned self] handle in
-      self.rustAdmission.transition { seal_native_cancel_handle(handle) }
+      self.rustAdmission.transition { vault_native_cancel_handle(handle) }
     },
     abortLease: { [unowned self] lease in
-      self.rustAdmission.transition { seal_spend_abort(lease) }
+      self.rustAdmission.transition { vault_spend_abort(lease) }
     },
     abortLinkedLease: { [unowned self] lease in
-      self.rustAdmission.transition { seal_native_abort(lease, 1) }
+      self.rustAdmission.transition { vault_native_abort(lease, 1) }
     },
     clearCamera: { [unowned self] handle in
       let close = self.rustAdmission.transition { self.cameraAdmissions.clearHandle(handle) }
@@ -265,7 +265,7 @@ final class NativeBridge {
     },
     endKeepAwake: { [unowned self] id in _ = self.requestKeepAwake.end(id: id) },
     event: { [unowned self] event in
-      #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+      #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
       IOSAppE2E.recordSharedSpendEvent(event)
       #endif
       if event["phase"] as? String == "revoked" {
@@ -281,19 +281,19 @@ final class NativeBridge {
     acknowledge: { [unowned self] hidden, completion in
       let ticket = self.rustAdmission.ticket()
       self.rustQueue.async {
-        let native = self.rustAdmission.dispatch(ticket) { seal_round_acknowledge_hidden(hidden) }
+        let native = self.rustAdmission.dispatch(ticket) { vault_round_acknowledge_hidden(hidden) }
         DispatchQueue.main.async {
           if let native {
-            #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+            #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
             IOSAppE2E.recordSigningRoundHiddenAcknowledgement(
               status: native.status, outcome: native.outcome, remainingMs: native.remaining_ms)
             #endif
             completion(native)
           }
           else {
-            var failure = SealRoundHiddenAcknowledgeResult()
+            var failure = VaultRoundHiddenAcknowledgeResult()
             failure.status = 6
-            #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+            #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
             IOSAppE2E.recordSigningRoundHiddenAcknowledgement(
               status: failure.status, outcome: failure.outcome, remainingMs: failure.remaining_ms)
             #endif
@@ -320,23 +320,23 @@ final class NativeBridge {
       }
     },
     cancelIntake: { [unowned self] scan in
-      self.rustAdmission.transition { seal_round_cancel_intake(scan) }
+      self.rustAdmission.transition { vault_round_cancel_intake(scan) }
     },
     drainIntake: { [unowned self] scan, deadline, completion in
       self.rustQueue.async {
-        var status = self.rustAdmission.transition { seal_round_cancel_intake(scan) }
+        var status = self.rustAdmission.transition { vault_round_cancel_intake(scan) }
         while status == 4, IOSMonotonicClock.now() < deadline {
           Thread.sleep(forTimeInterval: min(0.01, max(0, deadline - IOSMonotonicClock.now())))
-          status = self.rustAdmission.transition { seal_round_cancel_intake(scan) }
+          status = self.rustAdmission.transition { vault_round_cancel_intake(scan) }
         }
         DispatchQueue.main.async { completion(status) }
       }
     },
     concealRequest: { [unowned self] token in
-      self.rustAdmission.transition { seal_round_conceal_request(token) }
+      self.rustAdmission.transition { vault_round_conceal_request(token) }
     },
     terminalCancel: { [unowned self] token in
-      self.rustAdmission.transition { seal_round_terminal_cancel(token) }
+      self.rustAdmission.transition { vault_round_terminal_cancel(token) }
     },
     clearCamera: { [unowned self] alias in
       let close = self.rustAdmission.transition { self.cameraAdmissions.clearHandle(alias) }
@@ -354,12 +354,12 @@ final class NativeBridge {
   private lazy var addressScans = IOSVaultAddressScan(coordinator: vault,
     foreground: { [unowned self] in self.lifecycleGate.ticketIfActive() != nil && self.accountDisplayIsSafe },
     cameraOccupied: { [unowned self] in self.cameraAdmissions.hasOwner },
-    beginNative: { [unowned self] in self.rustAdmission.transition { seal_address_scan_begin() } },
+    beginNative: { [unowned self] in self.rustAdmission.transition { vault_address_scan_begin() } },
     registerCamera: { [unowned self] handle in self.rustAdmission.transition { self.cameraAdmissions.beginScan(handle, purpose: .receiveAddress) } },
     clearCamera: { [unowned self] handle in
       let close = self.rustAdmission.transition { self.cameraAdmissions.clearHandle(handle) }; close?()
     },
-    cancelNative: { [unowned self] handle in self.rustAdmission.transition { seal_native_cancel_handle(handle) } },
+    cancelNative: { [unowned self] handle in self.rustAdmission.transition { vault_native_cancel_handle(handle) } },
     revoke: { [unowned self] id in
       NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
       self.channel?.invokeMethod("privacyRevoked", arguments: ["version": 1, "kind": "addressScan", "id": id])
@@ -396,7 +396,7 @@ final class NativeBridge {
   private var channel: FlutterMethodChannel?
   private var recoveryPresentationSource: () -> UIViewController? = { nil }
 
-  #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+  #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
   /// Direct, read-only diagnostics for excluded Simulator evidence. This is
   /// deliberately absent from Flutter transport and every production build.
   func appE2ERuntimeSnapshot() -> IOSAppE2ERuntimeSnapshot {
@@ -537,7 +537,7 @@ final class NativeBridge {
     let directNative = IOSDirectRecoveryNative { [rustAdmission] in
       rustAdmission.dispatch(ownerTicket) { root.isCurrent && IOSNativeOwner.reset() } ?? false
     }
-    #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+    #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
     let native: IOSRecoveryNative = IOSAppE2E.recoveryNative(directNative)
     #else
     let native: IOSRecoveryNative = directNative
@@ -591,11 +591,11 @@ final class NativeBridge {
       let bytes = Array(fragment.utf8)
       let admissionTicket = rustAdmission.ticket()
       rustQueue.async {
-        let scan: SealRoundScanResult? = self.rustAdmission.dispatch(admissionTicket) {
+        let scan: VaultRoundScanResult? = self.rustAdmission.dispatch(admissionTicket) {
           guard frameUse.isCurrent, self.lifecycleGate.isCurrent(ticket),
                 self.cameraAdmissions.isActive(admission) else { return nil }
           return bytes.withUnsafeBufferPointer {
-            seal_round_scan_frame(token, $0.baseAddress, $0.count)
+            vault_round_scan_frame(token, $0.baseAddress, $0.count)
           }
         } ?? nil
         DispatchQueue.main.async {
@@ -623,16 +623,16 @@ final class NativeBridge {
       let bytes = Array(fragment.utf8)
       let admissionTicket = rustAdmission.ticket()
       rustQueue.async {
-        let scan: SealSpendScanResult? = self.rustAdmission.dispatch(admissionTicket) {
+        let scan: VaultSpendScanResult? = self.rustAdmission.dispatch(admissionTicket) {
           guard frameUse.isCurrent, self.lifecycleGate.isCurrent(ticket),
                 self.cameraAdmissions.isActive(admission) else { return nil }
           return bytes.withUnsafeBufferPointer {
-            seal_spend_scan_frame(token, $0.baseAddress, $0.count)
+            vault_spend_scan_frame(token, $0.baseAddress, $0.count)
           }
         } ?? nil
         DispatchQueue.main.async {
           defer { frameUse.close() }
-          #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+          #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
           if let scan { IOSAppE2E.recordOrdinaryViewingScanResult(scan) }
           #endif
           guard frameUse.isCurrent, self.lifecycleGate.isCurrent(ticket),
@@ -793,14 +793,14 @@ final class NativeBridge {
     precondition(Thread.isMainThread)
     if admission.purpose == .requestReview, signingRounds.ownsHandle(admission.handle),
        let token = signingRounds.token(for: admission.handle) {
-      let native = rustAdmission.transition { seal_round_camera_stopped(token) }
+      let native = rustAdmission.transition { vault_round_camera_stopped(token) }
       return signingRounds.cameraStopped(handle: admission.handle, result: native) {
         cameraAdmissions.complete(admission)
       }
     }
     guard admission.purpose == .requestReview, sharedSpends.ownsHandle(admission.handle),
           let token = Self.nativeToken(admission.handle) else { return false }
-    let status = rustAdmission.transition { seal_spend_camera_stopped(token) }
+    let status = rustAdmission.transition { vault_spend_camera_stopped(token) }
     return sharedSpends.cameraStopped(handle: admission.handle, nativeStatus: status) {
       cameraAdmissions.complete(admission)
     }
@@ -835,7 +835,7 @@ final class NativeBridge {
     } else if reviewScans.ownsHandle(admission.handle) { reviewScans.cancelHandle(admission.handle) }
     else if addressScans.ownsHandle(admission.handle) { addressScans.cancelHandle(admission.handle) }
     else if let token = Self.nativeToken(admission.handle) {
-      let status = rustAdmission.transition { seal_native_cancel_handle(token) }
+      let status = rustAdmission.transition { vault_native_cancel_handle(token) }
       let released = [UInt32(0), 2, 5].contains(status)
       genericWork.interrupt(verified: released)
       if !released { recoveryAdmission.latchFault() }
@@ -865,7 +865,7 @@ final class NativeBridge {
     let window: () -> UIWindow? = { [weak self] in
       self?.recoveryPresentationSource().flatMap { $0.viewIfLoaded?.window }
     }
-    #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+    #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
     let effects = IOSSceneQrPresentationEffects(window: window, idle: idlePreferences) { observation in
       switch observation {
       case .began(let boostBrightness):
@@ -897,7 +897,7 @@ final class NativeBridge {
     // already queued for the old generation will be rejected before dispatch.
     lifecycleGate.didBecomeInactive()
     let qrRevoked = qrPresentation?.revokeAll() == true
-    #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+    #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
     if qrRevoked { IOSAppE2E.recordPresentationSnapshot(action: "background") }
     else { IOSAppE2E.recordPresentationBackgroundIfPending() }
     #endif
@@ -917,9 +917,9 @@ final class NativeBridge {
     // Invalidate protected retrieval before waiting on Rust. Authentication runs
     // on its own worker, so this queue never waits on a Keychain prompt.
     vault.didEnterBackground(allowIdleReset: !externalOwner)
-    #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+    #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
     let recordSigningRoundBackgroundDrain = {
-      var passphraseContext = seal_passphrase_context_status()
+      var passphraseContext = vault_passphrase_context_status()
       let passphraseContextStatus = passphraseContext.status
       let passphraseContextKind = passphraseContext.kind
       withUnsafeMutableBytes(of: &passphraseContext) {
@@ -949,7 +949,7 @@ final class NativeBridge {
     cameraPermission.willResignActive()
     lifecycleGate.didBecomeInactive()
     let qrRevoked = qrPresentation?.revokeAll() == true
-    #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+    #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
     if qrRevoked { IOSAppE2E.recordPresentationSnapshot(action: "inactive") }
     #endif
     retirements.inactive()
@@ -978,7 +978,7 @@ final class NativeBridge {
     vault.didBecomeActive()
     retirements.resume()
     cameraPermission.didBecomeActive()
-    #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+    #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
     IOSAppE2E.verifySigningRoundBackgroundDrainOnForeground()
     #endif
   }
@@ -1141,7 +1141,7 @@ final class NativeBridge {
                 diagnostic: diagnostics.wire)); return
             }
           }
-          #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+          #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
           IOSAppE2E.retirementReceipt(id: id, status: status)
           #endif
           result(["version": 1, "id": id, "status": status.rawValue])
@@ -1165,7 +1165,7 @@ final class NativeBridge {
               !presenter.isBeingDismissed else { throw IOSVaultFailure.inactive }
         let controller = IOSRetirementViewController(diagnostics: diagnostics), coordinator = self.vault
         let authenticate: (@escaping (IOSQrAutoCloseCredentialResult) -> Void) -> () -> Void
-        #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+        #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
         authenticate = IOSAppE2E.authenticateRetirementFixture
         #else
         authenticate = { IOSDeviceCredentialPrompt.authenticate(
@@ -1177,7 +1177,7 @@ final class NativeBridge {
           presentationCurrent: { controller.presentationIsCurrent },
           prepare: { removal in
             let prepared = try coordinator.prepareRetirement(removal, diagnostics: diagnostics)
-            #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+            #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
             IOSAppE2E.retirementPrepared(id: id)
             #endif
             return prepared
@@ -1292,7 +1292,7 @@ final class NativeBridge {
         do { root = try storageGate.reserveOwner() }
         catch { result(Self.sharedSpendError(id: id, code: "storage")); return }
       }
-      var begin = rustAdmission.transition { seal_vault_round_scan_begin() }
+      var begin = rustAdmission.transition { vault_custody_round_scan_begin() }
       defer { withUnsafeMutableBytes(of: &begin.scan) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
       let nonzero = withUnsafeBytes(of: begin.scan) { $0.contains { $0 != 0 } }
       guard begin.status == 0, nonzero else {
@@ -1796,7 +1796,7 @@ final class NativeBridge {
       }
       do {
         let name = try readPresentationName()
-        #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+        #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
         IOSAppE2E.recordPresentationName(operation: "read", name: name)
         #endif
         result(try presentationResponse(name: name))
@@ -1821,7 +1821,7 @@ final class NativeBridge {
       do {
         let identity = try currentPresentationIdentity()
         let saved = try presentationStore.writeName(identity: identity, value: name)
-        #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+        #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
         IOSAppE2E.recordPresentationName(operation: "write", name: saved)
         #endif
         result(try presentationResponse(name: saved))
@@ -2073,7 +2073,7 @@ final class NativeBridge {
   }
 
   private func networkStateResponse() -> [String: Any] {
-    let value = seal_network_state()
+    let value = vault_network_state()
     return ["version": 1, "network": Int(value.network), "epoch": value.epoch]
   }
 
@@ -2230,10 +2230,10 @@ final class NativeBridge {
     }
   }
 
-  private static func nativeToken(_ hex: String) -> SealNativeToken? {
+  private static func nativeToken(_ hex: String) -> VaultNativeToken? {
     guard IOSQrFrameValidator.isValidHandle(hex) else { return nil }
     let bytes = Array(hex.utf8)
-    var token = SealNativeToken()
+    var token = VaultNativeToken()
     func nibble(_ byte: UInt8) -> UInt8 { byte <= 57 ? byte - 48 : byte - 87 }
     withUnsafeMutableBytes(of: &token.bytes) { target in
       for index in 0..<32 { target[index] = nibble(bytes[index * 2]) * 16 + nibble(bytes[index * 2 + 1]) }
@@ -2244,9 +2244,9 @@ final class NativeBridge {
   @discardableResult
   private static func callRust(_ input: Data) -> Data? {
     let output = input.withUnsafeBytes { bytes in
-      seal_mobile_call(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
+      vault_mobile_call(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
     }
-    defer { seal_mobile_free(output) }
+    defer { vault_mobile_free(output) }
     guard output.len > 0,
           output.len <= Self.maximumPayloadBytes,
           let pointer = output.data else { return nil }

@@ -1,13 +1,13 @@
-import 'package:seal/data/qr_lifetime.dart';
+import 'package:vault/data/qr_lifetime.dart';
 
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/account_service.dart';
-import 'package:seal/data/native_service.dart';
-import 'package:seal/data/signer_network.dart';
+import 'package:vault/data/account_service.dart';
+import 'package:vault/data/native_service.dart';
+import 'package:vault/data/signer_network.dart';
 
 Map<String, dynamic> fixture() {
   final value = jsonDecode(

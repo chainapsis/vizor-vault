@@ -2,17 +2,17 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/native_service.dart';
-import 'package:seal/data/recovery_service.dart';
-import 'package:seal/data/signer_network.dart';
-import 'package:seal/data/vault_service.dart';
-import 'package:seal/main.dart';
-import 'package:seal/ui/action_dock.dart';
-import 'package:seal/ui/task_components.dart';
-import 'package:seal/ui/haze_components.dart';
-import 'package:seal/ui/seal_controller.dart';
-import 'package:seal/ui/product_shell.dart';
-import 'package:seal/ui/vault_problem.dart';
+import 'package:vault/data/native_service.dart';
+import 'package:vault/data/recovery_service.dart';
+import 'package:vault/data/signer_network.dart';
+import 'package:vault/data/vault_service.dart';
+import 'package:vault/main.dart';
+import 'package:vault/ui/action_dock.dart';
+import 'package:vault/ui/task_components.dart';
+import 'package:vault/ui/haze_components.dart';
+import 'package:vault/ui/vault_controller.dart';
+import 'package:vault/ui/product_shell.dart';
+import 'package:vault/ui/vault_problem.dart';
 
 import 'support/custody_fakes.dart';
 import 'support/design_capture.dart';
@@ -94,7 +94,7 @@ class DelayedResetNative extends ProductNative {
   }
 }
 
-SealController _controller(ProductNative native) => SealController(
+VaultController _controller(ProductNative native) => VaultController(
   native,
   fixtureLoader: () async => {'account': '00', 'request': '00'},
 );
@@ -148,7 +148,7 @@ void main() {
     addTearDown(controller.dispose);
 
     await tester.pumpWidget(
-      SealApp(
+      VaultApp(
         passphraseService: PassphraseFake(),
         controller: controller,
         vaultService: MemoryVaultService(),
@@ -209,7 +209,7 @@ void main() {
       });
 
       await tester.pumpWidget(
-        SealApp(
+        VaultApp(
           passphraseService: PassphraseFake(),
           controller: controller,
           vaultService: MemoryVaultService(),
@@ -268,7 +268,7 @@ void main() {
       controller.dispose();
     });
     await tester.pumpWidget(
-      SealApp(
+      VaultApp(
         passphraseService: PassphraseFake(),
         controller: controller,
         vaultService: MemoryVaultService(),
@@ -307,7 +307,7 @@ void main() {
         controller.dispose();
       });
       await tester.pumpWidget(
-        SealApp(
+        VaultApp(
           passphraseService: PassphraseFake(),
           controller: controller,
           vaultService: MemoryVaultService(),
@@ -337,7 +337,7 @@ void main() {
         final recovery = RecordingRecoveryService();
         addTearDown(signer.dispose);
         await tester.pumpWidget(
-          SealApp(
+          VaultApp(
             passphraseService: PassphraseFake(),
             controller: signer,
             vaultService: MemoryVaultService(),
@@ -386,7 +386,7 @@ void main() {
       controller.dispose();
     });
     await tester.pumpWidget(
-      SealApp(
+      VaultApp(
         passphraseService: PassphraseFake(),
         controller: controller,
         vaultService: MemoryVaultService(),
@@ -435,7 +435,7 @@ void main() {
     });
 
     await tester.pumpWidget(
-      SealApp(
+      VaultApp(
         passphraseService: PassphraseFake(),
         controller: controller,
         startInSyntheticReview: true,
@@ -476,7 +476,7 @@ void main() {
           };
         addTearDown(signer.dispose);
         await tester.pumpWidget(
-          SealApp(
+          VaultApp(
             passphraseService: PassphraseFake(),
             controller: signer,
             vaultService: vault,
@@ -512,7 +512,7 @@ void main() {
       profile: RecoveryProfile.androidStrongBox.wireId,
     );
     await tester.pumpWidget(
-      SealApp(
+      VaultApp(
         passphraseService: PassphraseFake(),
         key: const ValueKey('locked'),
         controller: signer,
@@ -561,7 +561,7 @@ void main() {
     vault.profile = null;
     vault.state = VaultState.inconsistent;
     await tester.pumpWidget(
-      SealApp(
+      VaultApp(
         passphraseService: PassphraseFake(),
         key: const ValueKey('inconsistent'),
         controller: signer,
@@ -574,7 +574,7 @@ void main() {
     expect(find.text('Create wallet'), findsNothing);
     vault.state = VaultState.missing;
     await tester.pumpWidget(
-      SealApp(
+      VaultApp(
         passphraseService: PassphraseFake(),
         key: const ValueKey('missing'),
         controller: signer,
@@ -605,7 +605,7 @@ void main() {
         'inspectionCode': 'IOS-A04',
       });
     await tester.pumpWidget(
-      SealApp(
+      VaultApp(
         passphraseService: PassphraseFake(),
         controller: signer,
         vaultService: vault,
@@ -642,7 +642,7 @@ void main() {
         await tester.pumpWidget(
           RepaintBoundary(
             key: boundary,
-            child: SealApp(
+            child: VaultApp(
               passphraseService: PassphraseFake(),
               controller: signer,
               vaultService: MemoryVaultService(),
@@ -699,7 +699,7 @@ void main() {
         await tester.pumpWidget(
           RepaintBoundary(
             key: boundary,
-            child: SealApp(
+            child: VaultApp(
               passphraseService: PassphraseFake(),
               controller: signer,
               vaultService: vault,
@@ -772,7 +772,7 @@ void main() {
         'recoveryEligible': true,
       });
       await tester.pumpWidget(
-        SealApp(
+        VaultApp(
           passphraseService: PassphraseFake(),
           controller: signer,
           vaultService: vault,
@@ -803,7 +803,7 @@ void main() {
     final signer = _controller(ProductNative());
     addTearDown(signer.dispose);
     await tester.pumpWidget(
-      SealApp(
+      VaultApp(
         passphraseService: PassphraseFake(),
         controller: signer,
         vaultService: MemoryVaultService(
@@ -848,7 +848,7 @@ void main() {
     final signer = _controller(ProductNative());
     addTearDown(signer.dispose);
     await tester.pumpWidget(
-      SealApp(
+      VaultApp(
         passphraseService: PassphraseFake(),
         controller: signer,
         vaultService: MemoryVaultService(
@@ -884,7 +884,7 @@ void main() {
   group('Vizor Vault Home', () {
     setUpAll(loadCaptureFonts);
 
-    Future<SealController> pumpLockedHome(
+    Future<VaultController> pumpLockedHome(
       WidgetTester tester, {
       Size size = const Size(390, 844),
       double textScale = 1,
@@ -901,7 +901,7 @@ void main() {
       final signer = _controller(ProductNative());
       addTearDown(signer.dispose);
       await tester.pumpWidget(
-        SealApp(
+        VaultApp(
           passphraseService: PassphraseFake(),
           controller: signer,
           vaultService: MemoryVaultService(

@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/ui/app_theme.dart';
-import 'package:seal/ui/design_tokens.dart';
-import 'package:seal/ui/vault_entry_transition.dart';
+import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/design_tokens.dart';
+import 'package:vault/ui/vault_entry_transition.dart';
 
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();

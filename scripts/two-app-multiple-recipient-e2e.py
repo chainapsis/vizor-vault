@@ -648,12 +648,12 @@ class Run:
         self.run(
             "host-verifier-build",
             [
-                "cargo", "build", "--locked", "--offline", "-p", "seal-test-host",
-                "--bin", "seal-test-host",
+                "cargo", "build", "--locked", "--offline", "-p", "vault-test-host",
+                "--bin", "vault-test-host",
                 "--bin", "verify_captured_multiple_recipient_response",
             ],
         )
-        self.host_verifier = ROOT / "target/debug/seal-test-host"
+        self.host_verifier = ROOT / "target/debug/vault-test-host"
         self.profile_verifier = (
             ROOT / "target/debug/verify_captured_multiple_recipient_response"
         )
@@ -670,7 +670,7 @@ class Run:
             "signer-build",
             [
                 gradle,
-                "-PsealNativeE2e=true",
+                "-PvaultNativeE2e=true",
                 ":app:assembleE2e",
                 ":app:assembleE2eAndroidTest",
             ],

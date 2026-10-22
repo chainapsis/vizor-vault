@@ -70,15 +70,15 @@ def build_command(simulator, build):
         "-configuration", "Debug", "-sdk", "iphonesimulator",
         "-destination", f"platform=iOS Simulator,id={simulator}",
         "-derivedDataPath", str(build), "CODE_SIGNING_ALLOWED=NO",
-        "SEAL_APP_TEST_CONDITIONS=SEAL_APP_E2E", "SEAL_APP_BUNDLE_IDENTIFIER=" + PACKAGE,
-        f"SEAL_E2E_FIXTURE_NETWORK={TESTNET_FIXTURE_NETWORK}", "-parallel-testing-enabled", "NO",
+        "VAULT_APP_TEST_CONDITIONS=VAULT_APP_E2E", "VAULT_APP_BUNDLE_IDENTIFIER=" + PACKAGE,
+        f"VAULT_E2E_FIXTURE_NETWORK={TESTNET_FIXTURE_NETWORK}", "-parallel-testing-enabled", "NO",
     ]
 
 
 def verify_build_command(command):
     definitions = [
-        str(part).removeprefix("SEAL_E2E_FIXTURE_NETWORK=")
-        for part in command if str(part).startswith("SEAL_E2E_FIXTURE_NETWORK=")
+        str(part).removeprefix("VAULT_E2E_FIXTURE_NETWORK=")
+        for part in command if str(part).startswith("VAULT_E2E_FIXTURE_NETWORK=")
     ]
     if definitions != [TESTNET_FIXTURE_NETWORK]:
         raise RuntimeError("Cold-entry lane requires one exact Testnet public-fixture input")

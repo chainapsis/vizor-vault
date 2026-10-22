@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/recovery_service.dart';
-import 'package:seal/data/vault_service.dart';
-import 'package:seal/main.dart';
-import 'package:seal/ui/seal_controller.dart';
-import 'package:seal/ui/product_shell.dart';
+import 'package:vault/data/recovery_service.dart';
+import 'package:vault/data/vault_service.dart';
+import 'package:vault/main.dart';
+import 'package:vault/ui/vault_controller.dart';
+import 'package:vault/ui/product_shell.dart';
 
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
@@ -23,10 +23,10 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-      final signer = SealController(CustodyObservationNative());
+      final signer = VaultController(CustodyObservationNative());
       addTearDown(signer.dispose);
       await tester.pumpWidget(
-        SealApp(
+        VaultApp(
           passphraseService: PassphraseFake(),
           controller: signer,
           vaultService: MemoryVaultService(

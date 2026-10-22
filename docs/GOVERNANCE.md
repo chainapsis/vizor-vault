@@ -9,7 +9,7 @@ and physical acceptance require their separately completed boundaries.
 
 ## Shared context
 
-`seal_core::governance::GovernanceContext` is the single Rust codec for the
+`vault_core::governance::GovernanceContext` is the single Rust codec for the
 global proprietary key `vizor-vault:governance`. Its canonical CBOR value is
 limited to 1,024 bytes and has exactly seven elements:
 
@@ -112,7 +112,7 @@ The note source SHA256 is
 Public PSI ownership is `zcash_spec 0.2.1`, with its exact registry checksum in
 Cargo.lock. These narrow protocol mappings are local adapter responsibility.
 
-`seal-test-host` can compare intermediate point/PSI/rcm outputs with the
+`vault-test-host` can compare intermediate point/PSI/rcm outputs with the
 published composition witness APIs using deterministic public component
 vectors. Composition remains host-only. Its owner call path shares the
 arithmetic implementation; it is not an independent primitive implementation.
@@ -189,7 +189,7 @@ The private adapter follows crates.io `voting-circuits 0.12.2`:
 Registry archive SHA-256:
 `4fd0c565243e5bb9210041da82a2747596aa97f16b2b13626c99eda710e7bc23`.
 The upstream is MIT OR Apache-2.0; this adaptation uses its MIT grant reproduced
-in `crates/seal-core/src/governance/VOTING-CIRCUITS-LICENSE-MIT`.
+in `crates/vault-core/src/governance/VOTING-CIRCUITS-LICENSE-MIT`.
 
 The frozen producer vectors originally used `zakura-orchard 2.0.0`, registry
 archive SHA-256

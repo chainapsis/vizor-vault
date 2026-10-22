@@ -2,9 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/account_display_name.dart';
-import 'package:seal/ui/account_name_editor.dart';
-import 'package:seal/ui/app_theme.dart';
+import 'package:vault/data/account_display_name.dart';
+import 'package:vault/ui/account_name_editor.dart';
+import 'package:vault/ui/app_theme.dart';
 
 final class EditorStore implements AccountDisplayNameStore {
   AccountDisplayName? stored;

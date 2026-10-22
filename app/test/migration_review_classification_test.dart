@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/spend_review.dart';
+import 'package:vault/data/spend_review.dart';
 
 import 'support/spend_review_fixtures.dart';
 

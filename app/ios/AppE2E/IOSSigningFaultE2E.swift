@@ -1,4 +1,4 @@
-#if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+#if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
 import AVFoundation
 import CryptoKit
 import Darwin
@@ -96,8 +96,8 @@ enum IOSSigningFaultE2E {
   static func prepare(deleteMarker: @escaping () -> Bool) {
     guard let selected else { return }
     precondition(Bundle.main.bundleIdentifier == "com.chainapsis.seal.e2e")
-    runId = ProcessInfo.processInfo.environment["SEAL_IOS_SIGNING_FAULT_RUN_ID"] ?? ""
-    nonce = ProcessInfo.processInfo.environment["SEAL_IOS_SIGNING_FAULT_NONCE"] ?? ""
+    runId = ProcessInfo.processInfo.environment["VAULT_IOS_SIGNING_FAULT_RUN_ID"] ?? ""
+    nonce = ProcessInfo.processInfo.environment["VAULT_IOS_SIGNING_FAULT_NONCE"] ?? ""
     precondition(runId.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil)
     precondition(nonce.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil)
     markerDelete = deleteMarker
@@ -449,7 +449,7 @@ enum IOSSigningFaultE2E {
     writeEvidence()
   }
 
-  static func reviewed(_ result: SealSpendReviewResult) {
+  static func reviewed(_ result: VaultSpendReviewResult) {
     guard isEnabled else { return }
     reviewNativeCalls += 1
     if result.status == 0 { reviewNativeSuccesses += 1; record("reviewNativeSuccess") }
@@ -459,9 +459,9 @@ enum IOSSigningFaultE2E {
   static func beganSpend() { if isEnabled { record("signStage") } }
 
   static func finishSpend(
-    lease: SealNativeToken, protected: UnsafeBufferPointer<UInt8>,
-    call: () -> SealNativeFinishResult
-  ) -> SealNativeFinishResult {
+    lease: VaultNativeToken, protected: UnsafeBufferPointer<UInt8>,
+    call: () -> VaultNativeFinishResult
+  ) -> VaultNativeFinishResult {
     guard let selected else { return call() }
     signNativeCalls += 1
     let result = call()
@@ -470,15 +470,15 @@ enum IOSSigningFaultE2E {
 
     if selected == "consumed_lease_replay" {
       signNativeCalls += 1
-      let replay = seal_vault_spend_finish(lease, protected.baseAddress, protected.count)
+      let replay = vault_custody_spend_finish(lease, protected.baseAddress, protected.count)
       replayStatus = replay.status; replayResponseBytes = replay.response.len
       if replay.status == 0 { signNativeSuccesses += 1 } else { record("signNativeFailure") }
-      seal_mobile_free(replay.response)
+      vault_mobile_free(replay.response)
       record("consumedLeaseReplayed")
     }
 
     if selected == "background_held_sign_completion" || selected == "expired_held_sign_completion" {
-      let phase = seal_spend_phase(lease)
+      let phase = vault_spend_phase(lease)
       heldPhase = phase.phase; heldNativeRemainingMs = phase.remaining_ms
       if selected == "expired_held_sign_completion" {
         configuredDeadlineMs = Int(phase.remaining_ms)

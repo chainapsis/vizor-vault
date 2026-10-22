@@ -1,4 +1,4 @@
-import 'package:seal/data/qr_lifetime.dart';
+import 'package:vault/data/qr_lifetime.dart';
 
 import 'dart:convert';
 import 'dart:io';
@@ -6,17 +6,17 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/account_service.dart';
-import 'package:seal/data/address_service.dart';
-import 'package:seal/data/native_service.dart';
-import 'package:seal/data/review.dart';
-import 'package:seal/data/review_scan_service.dart';
-import 'package:seal/data/signer_network.dart';
-import 'package:seal/data/vault_service.dart';
-import 'package:seal/main.dart';
-import 'package:seal/ui/request_controller.dart';
-import 'package:seal/ui/app_controller.dart';
-import 'package:seal/ui/seal_controller.dart';
+import 'package:vault/data/account_service.dart';
+import 'package:vault/data/address_service.dart';
+import 'package:vault/data/native_service.dart';
+import 'package:vault/data/review.dart';
+import 'package:vault/data/review_scan_service.dart';
+import 'package:vault/data/signer_network.dart';
+import 'package:vault/data/vault_service.dart';
+import 'package:vault/main.dart';
+import 'package:vault/ui/request_controller.dart';
+import 'package:vault/ui/app_controller.dart';
+import 'package:vault/ui/vault_controller.dart';
 
 import 'support/custody_fakes.dart';
 import 'support/independent_batch_fakes.dart';
@@ -75,7 +75,7 @@ void main() {
   test(
     'invalid native network state cannot inspect, set up or open a vault',
     () async {
-      final signer = SealController(CustodyObservationNative());
+      final signer = VaultController(CustodyObservationNative());
       final vault = MemoryVaultService(
         state: VaultState.locked,
         profile: 'ios-keychain-device-passcode',
@@ -237,10 +237,10 @@ void main() {
   });
 
   testWidgets('Home displays the selected network', (tester) async {
-    final signer = SealController(CustodyObservationNative());
+    final signer = VaultController(CustodyObservationNative());
     addTearDown(signer.dispose);
     await tester.pumpWidget(
-      SealApp(
+      VaultApp(
         passphraseService: PassphraseFake(),
         controller: signer,
         vaultService: MemoryVaultService(

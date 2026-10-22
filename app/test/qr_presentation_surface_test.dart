@@ -2,8 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/presentation_preferences_service.dart';
-import 'package:seal/ui/qr_presentation_surface.dart';
+import 'package:vault/data/presentation_preferences_service.dart';
+import 'package:vault/ui/qr_presentation_surface.dart';
 
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();

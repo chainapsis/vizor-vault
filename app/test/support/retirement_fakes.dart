@@ -1,5 +1,5 @@
-import 'package:seal/data/signer_network.dart';
-import 'package:seal/data/retirement_service.dart';
+import 'package:vault/data/signer_network.dart';
+import 'package:vault/data/retirement_service.dart';
 
 class RecordingRetirementService implements RetirementService {
   final launches = <String>[];

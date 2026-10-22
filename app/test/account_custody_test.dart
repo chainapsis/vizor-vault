@@ -1,14 +1,14 @@
-import 'package:seal/data/qr_lifetime.dart';
+import 'package:vault/data/qr_lifetime.dart';
 
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/account_service.dart';
-import 'package:seal/data/native_service.dart';
-import 'package:seal/data/recovery_service.dart';
-import 'package:seal/data/vault_service.dart';
-import 'package:seal/ui/app_controller.dart';
-import 'package:seal/ui/seal_controller.dart';
+import 'package:vault/data/account_service.dart';
+import 'package:vault/data/native_service.dart';
+import 'package:vault/data/recovery_service.dart';
+import 'package:vault/data/vault_service.dart';
+import 'package:vault/ui/app_controller.dart';
+import 'package:vault/ui/vault_controller.dart';
 
 import 'account_service_test.dart' show fixture;
 import 'support/custody_fakes.dart';
@@ -16,7 +16,7 @@ import 'support/address_fakes.dart';
 import 'support/passphrase_fakes.dart';
 
 void main() {
-  late SealController signer;
+  late VaultController signer;
   late MemoryVaultService vault;
   late RecordingAccountService account;
   late AppController app;
@@ -27,7 +27,7 @@ void main() {
     disposed = false;
     accountTime = Duration.zero;
     hiddenFrame = null;
-    signer = SealController(CustodyObservationNative());
+    signer = VaultController(CustodyObservationNative());
     vault = MemoryVaultService(
       state: VaultState.locked,
       profile: RecoveryProfile.androidStrongBox.wireId,

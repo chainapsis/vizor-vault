@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/review.dart' show formatZat;
-import 'package:seal/ui/haze_components.dart';
+import 'package:vault/data/review.dart' show formatZat;
+import 'package:vault/ui/haze_components.dart';
 
 void main() {
   const vectors = <int, String>{

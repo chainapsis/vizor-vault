@@ -3,11 +3,11 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/account_service.dart';
-import 'package:seal/data/custody_fault.dart';
-import 'package:seal/data/native_service.dart';
-import 'package:seal/data/shared_spend_service.dart';
-import 'package:seal/data/spend_review.dart';
+import 'package:vault/data/account_service.dart';
+import 'package:vault/data/custody_fault.dart';
+import 'package:vault/data/native_service.dart';
+import 'package:vault/data/shared_spend_service.dart';
+import 'package:vault/data/spend_review.dart';
 
 import 'support/linked_tex_fixtures.dart';
 import 'support/transparent_operation_fixtures.dart';

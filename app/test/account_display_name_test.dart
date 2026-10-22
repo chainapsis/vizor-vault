@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/account_display_name.dart';
+import 'package:vault/data/account_display_name.dart';
 
 final class MemoryAccountDisplayNameStore implements AccountDisplayNameStore {
   AccountDisplayName? stored;

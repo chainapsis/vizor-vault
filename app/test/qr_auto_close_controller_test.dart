@@ -2,9 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/privacy_events.dart';
-import 'package:seal/data/qr_auto_close_service.dart';
-import 'package:seal/ui/qr_auto_close_controller.dart';
+import 'package:vault/data/privacy_events.dart';
+import 'package:vault/data/qr_auto_close_service.dart';
+import 'package:vault/ui/qr_auto_close_controller.dart';
 
 const _off = QrAutoClosePreference(
   enabled: false,

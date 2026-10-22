@@ -241,7 +241,7 @@ def verify_response(response, artifact, network):
     artifact.parent.mkdir(parents=True, exist_ok=True)
     artifact.write_bytes(response)
     subprocess.run([
-        "cargo", "run", "--locked", "-p", "seal-test-host", "--", "verify-vault-response",
+        "cargo", "run", "--locked", "-p", "vault-test-host", "--", "verify-vault-response",
         "--network", network, str(artifact),
     ], cwd=ROOT, check=True)
 

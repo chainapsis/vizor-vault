@@ -1,4 +1,4 @@
-import 'package:seal/data/qr_lifetime.dart';
+import 'package:vault/data/qr_lifetime.dart';
 
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -7,16 +7,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/account_service.dart';
-import 'package:seal/data/recovery_service.dart';
-import 'package:seal/data/vault_service.dart';
-import 'package:seal/main.dart';
-import 'package:seal/ui/app_controller.dart';
-import 'package:seal/ui/account_screen.dart';
-import 'package:seal/ui/haze_components.dart';
-import 'package:seal/ui/qr_frame_player.dart';
-import 'package:seal/ui/slide_to_approve.dart';
-import 'package:seal/ui/seal_controller.dart';
+import 'package:vault/data/account_service.dart';
+import 'package:vault/data/recovery_service.dart';
+import 'package:vault/data/vault_service.dart';
+import 'package:vault/main.dart';
+import 'package:vault/ui/app_controller.dart';
+import 'package:vault/ui/account_screen.dart';
+import 'package:vault/ui/haze_components.dart';
+import 'package:vault/ui/qr_frame_player.dart';
+import 'package:vault/ui/slide_to_approve.dart';
+import 'package:vault/ui/vault_controller.dart';
 
 import 'account_service_test.dart' show fixture;
 import 'support/approval_gesture.dart';
@@ -86,7 +86,7 @@ void main() {
   ) async {
     final semantics = tester.ensureSemantics();
     final account = RecordingAccountService();
-    final signer = SealController(CustodyObservationNative());
+    final signer = VaultController(CustodyObservationNative());
     final controller = AppController(
       signer,
       passphraseService: PassphraseFake(),
@@ -188,12 +188,12 @@ void main() {
           lifetime: const TimedQrLifetime(Duration(seconds: 120)),
         );
         account.onReveal = () async => display;
-        final signer = SealController(CustodyObservationNative());
+        final signer = VaultController(CustodyObservationNative());
         addTearDown(signer.dispose);
         await tester.pumpWidget(
           RepaintBoundary(
             key: captureKey,
-            child: SealApp(
+            child: VaultApp(
               passphraseService: PassphraseFake(),
               controller: signer,
               accountService: account,

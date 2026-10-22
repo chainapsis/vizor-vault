@@ -1,22 +1,22 @@
-import 'package:seal/data/qr_lifetime.dart';
+import 'package:vault/data/qr_lifetime.dart';
 
 import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/account_service.dart';
-import 'package:seal/data/presentation_preferences_service.dart';
-import 'package:seal/data/vault_service.dart';
-import 'package:seal/ui/account_screen.dart';
-import 'package:seal/ui/app_controller.dart';
-import 'package:seal/ui/app_theme.dart';
-import 'package:seal/ui/phrase_screen.dart';
-import 'package:seal/ui/reveal_consent.dart';
-import 'package:seal/ui/qr_frame_player.dart';
-import 'package:seal/ui/seal_controller.dart';
-import 'package:seal/ui/slide_to_approve.dart';
-import 'package:seal/ui/task_components.dart';
-import 'package:seal/ui/haze_components.dart';
+import 'package:vault/data/account_service.dart';
+import 'package:vault/data/presentation_preferences_service.dart';
+import 'package:vault/data/vault_service.dart';
+import 'package:vault/ui/account_screen.dart';
+import 'package:vault/ui/app_controller.dart';
+import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/phrase_screen.dart';
+import 'package:vault/ui/reveal_consent.dart';
+import 'package:vault/ui/qr_frame_player.dart';
+import 'package:vault/ui/vault_controller.dart';
+import 'package:vault/ui/slide_to_approve.dart';
+import 'package:vault/ui/task_components.dart';
+import 'package:vault/ui/haze_components.dart';
 
 import 'account_service_test.dart' show fixture;
 import 'support/custody_fakes.dart';
@@ -54,7 +54,7 @@ void main() {
         tester.view.viewPadding = const FakeViewPadding(top: 47, bottom: 34);
         addTearDown(tester.view.resetPadding);
         addTearDown(tester.view.resetViewPadding);
-        final signer = SealController(CustodyObservationNative());
+        final signer = VaultController(CustodyObservationNative());
         final account = RecordingAccountService();
         account.onReveal = () async => AccountDisplay.fromNative(
           fixture(),

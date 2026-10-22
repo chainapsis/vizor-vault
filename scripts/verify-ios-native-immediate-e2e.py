@@ -98,11 +98,11 @@ class ImmediateRuntimeProvider:
         self.finalize = finalize
 
     def verify_pairing(self, case, decoded: Path) -> None:
-        base.command(["cargo", "run", "--locked", "-p", "seal-test-host", "--",
+        base.command(["cargo", "run", "--locked", "-p", "vault-test-host", "--",
                       "verify-immediate-corpus-pairing-frames", case.identifier, decoded], timeout=180)
 
     def prepare_response(self, case, response: Path, destination: Path, expected_review: dict) -> Path:
-        base.command(["cargo", "run", "--locked", "-p", "seal-test-host", "--",
+        base.command(["cargo", "run", "--locked", "-p", "vault-test-host", "--",
                       "immediate-corpus-response-qr-fixture", case.identifier, response, destination], timeout=180)
         response_bytes = base.regular_file_bytes(response, 192 * 1024)
         metadata = base.strict_json(destination / "manifest.json", 16 * 1024)
@@ -129,14 +129,14 @@ class ImmediateRuntimeProvider:
 
     def verify_response_frames(self, case, decoded: Path, response: Path,
                                profile_output: Path) -> dict | None:
-        base.command(["cargo", "run", "--locked", "-p", "seal-test-host", "--",
+        base.command(["cargo", "run", "--locked", "-p", "vault-test-host", "--",
                       "verify-immediate-corpus-response-frames", case.identifier, decoded, response], timeout=180)
         if not self.finalize:
             return None
         receipt_path = profile_output / "proof-finalization.json"
         if receipt_path.exists() or receipt_path.is_symlink():
             raise RuntimeError("Duplicate Immediate proof finalization receipt")
-        encoded = base.command(["cargo", "run", "--locked", "-p", "seal-test-host", "--",
+        encoded = base.command(["cargo", "run", "--locked", "-p", "vault-test-host", "--",
                                 "finalize-immediate-corpus-response", case.identifier, response], timeout=900)
         finalization = corpus.decode_json(encoded.encode())
         expected_keys = {"schema", "case", "network", "txid", "proof_and_extraction_verified",
@@ -181,8 +181,8 @@ def build_lane(build: Path, current: Path, destination: str, network: str) -> tu
         "baseTestRunSha256": base.sha256(manifests[0]), "testRunSha256": base.sha256(selected),
         "installedAppHashes": base.app_identity(app), "testRunnerHashes": base.tree_identity(runner),
         "testBundlePath": target["TestBundlePath"], "packagedFixtures": packaged,
-        "runId": target["EnvironmentVariables"]["SEAL_NATIVE_PRODUCER_RUN_ID"],
-        "runtimeNonce": target["EnvironmentVariables"]["SEAL_NATIVE_PRODUCER_RUNTIME_NONCE"],
+        "runId": target["EnvironmentVariables"]["VAULT_NATIVE_PRODUCER_RUN_ID"],
+        "runtimeNonce": target["EnvironmentVariables"]["VAULT_NATIVE_PRODUCER_RUNTIME_NONCE"],
         "corpusDescriptorSha256": corpus.digest(descriptor),
     }, reviews
 

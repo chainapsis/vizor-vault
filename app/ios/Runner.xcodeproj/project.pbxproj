@@ -143,8 +143,8 @@
 		7D5345414C00000200000005 /* account-export.cbor */ = {isa = PBXFileReference; lastKnownFileType = file; path = "../../../fixtures/native-vault/account-export.cbor"; sourceTree = "<group>"; };
 		7D5345414C00000200000006 /* request.cbor */ = {isa = PBXFileReference; lastKnownFileType = file; path = "../../../fixtures/native-vault/request.cbor"; sourceTree = "<group>"; };
 		7D5345414C0000020000000D /* request-frames.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../../fixtures/native-vault/request-frames.json"; sourceTree = "<group>"; };
-		7D5345414C00000200000030 /* multiple-recipient-request-frames.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../../crates/seal-mobile/test-fixtures/multiple-recipient-native-vault/multiple-recipient-request-frames.json"; sourceTree = "<group>"; };
-		7D48415A4500000200000041 /* linked-tex-native-vault */ = {isa = PBXFileReference; lastKnownFileType = folder; path = "../../../crates/seal-mobile/test-fixtures/linked-tex-native-vault"; sourceTree = "<group>"; };
+		7D5345414C00000200000030 /* multiple-recipient-request-frames.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../../crates/vault-mobile/test-fixtures/multiple-recipient-native-vault/multiple-recipient-request-frames.json"; sourceTree = "<group>"; };
+		7D48415A4500000200000041 /* linked-tex-native-vault */ = {isa = PBXFileReference; lastKnownFileType = folder; path = "../../../crates/vault-mobile/test-fixtures/linked-tex-native-vault"; sourceTree = "<group>"; };
 		7D54524E5350000200000045 /* transparent-operation-native-vault */ = {isa = PBXFileReference; lastKnownFileType = folder; path = "../../../fixtures/transparent-operations/shield-ephemeral-testnet"; sourceTree = "<group>"; };
 		7D5345414C00000200000021 /* receive-addresses.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../../fixtures/native-vault/receive-addresses.json"; sourceTree = "<group>"; };
 		7D5345414C00000200000050 /* mainnet-account-export.cbor */ = {isa = PBXFileReference; lastKnownFileType = file; path = "../../../fixtures/native-vault-v2/mainnet/mainnet-account-export.cbor"; sourceTree = "<group>"; };
@@ -376,7 +376,7 @@
 			buildConfigurationList = 97C147051CF9000F007C117D /* Build configuration list for PBXNativeTarget "Runner" */;
 			buildPhases = (
 				9740EEB61CF901F6004384FC /* Run Script */,
-				7D5345414C00000300000001 /* Build Seal Mobile Native */,
+				7D5345414C00000300000001 /* Build Vault Mobile Native */,
 				97C146EA1CF9000F007C117D /* Sources */,
 				97C146EB1CF9000F007C117D /* Frameworks */,
 				97C146EC1CF9000F007C117D /* Resources */,
@@ -522,19 +522,19 @@
 			shellPath = /bin/sh;
 			shellScript = "python3 \"$SRCROOT/../../scripts/prepare-ios-app-e2e.py\"";
 		};
-		7D5345414C00000300000001 /* Build Seal Mobile Native */ = {
+		7D5345414C00000300000001 /* Build Vault Mobile Native */ = {
 			isa = PBXShellScriptBuildPhase;
 			alwaysOutOfDate = 1;
 			buildActionMask = 2147483647;
 			files = (
 			);
 			inputPaths = (
-				"$(SRCROOT)/../../crates/seal-mobile/src/lib.rs",
-				"$(SRCROOT)/../../crates/seal-mobile/Cargo.toml",
+				"$(SRCROOT)/../../crates/vault-mobile/src/lib.rs",
+				"$(SRCROOT)/../../crates/vault-mobile/Cargo.toml",
 			);
-			name = "Build Seal Mobile Native";
+			name = "Build Vault Mobile Native";
 			outputPaths = (
-				"$(SRCROOT)/Native/$(PLATFORM_NAME)/libseal_mobile.a",
+				"$(SRCROOT)/Native/$(PLATFORM_NAME)/libvault_mobile.a",
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
@@ -728,11 +728,11 @@
 				);
 				OTHER_LDFLAGS = (
 					"$(inherited)",
-					"-lseal_mobile",
+					"-lvault_mobile",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = "$(SEAL_APP_BUNDLE_IDENTIFIER)";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(VAULT_APP_BUNDLE_IDENTIFIER)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
-				SEAL_APP_BUNDLE_IDENTIFIER = com.chainapsis.seal;
+				VAULT_APP_BUNDLE_IDENTIFIER = com.chainapsis.seal;
 				SWIFT_OBJC_BRIDGING_HEADER = "Runner/Runner-Bridging-Header.h";
 				SWIFT_VERSION = 5.0;
 				VERSIONING_SYSTEM = "apple-generic";
@@ -954,13 +954,13 @@
 				);
 				OTHER_LDFLAGS = (
 					"$(inherited)",
-					"-lseal_mobile",
+					"-lvault_mobile",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = "$(SEAL_APP_BUNDLE_IDENTIFIER)";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(VAULT_APP_BUNDLE_IDENTIFIER)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
-				SEAL_APP_BUNDLE_IDENTIFIER = com.chainapsis.seal;
+				VAULT_APP_BUNDLE_IDENTIFIER = com.chainapsis.seal;
 				SWIFT_OBJC_BRIDGING_HEADER = "Runner/Runner-Bridging-Header.h";
-				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) DEBUG $(SEAL_APP_TEST_CONDITIONS)";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) DEBUG $(VAULT_APP_TEST_CONDITIONS)";
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_VERSION = 5.0;
 				VERSIONING_SYSTEM = "apple-generic";
@@ -988,11 +988,11 @@
 				);
 				OTHER_LDFLAGS = (
 					"$(inherited)",
-					"-lseal_mobile",
+					"-lvault_mobile",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = "$(SEAL_APP_BUNDLE_IDENTIFIER)";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(VAULT_APP_BUNDLE_IDENTIFIER)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
-				SEAL_APP_BUNDLE_IDENTIFIER = com.chainapsis.seal;
+				VAULT_APP_BUNDLE_IDENTIFIER = com.chainapsis.seal;
 				STRIP_INSTALLED_PRODUCT = YES;
 				STRIP_STYLE = debugging;
 				STRIP_SWIFT_SYMBOLS = NO;

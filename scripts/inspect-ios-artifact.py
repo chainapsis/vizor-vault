@@ -740,10 +740,10 @@ def _collect_snapshot_report(bundle: Path, signed_expectations: SignedExpectatio
         info,
         signed_expectations.bundle_identifier if signed_expectations else PRODUCTION_BUNDLE_IDENTIFIER,
     )
-    require(not list(bundle.rglob("*seal_mobile*")), "Rust must link into one image")
+    require(not list(bundle.rglob("*vault_mobile*")), "Rust must link into one image")
     require(not (bundle / "seal-app-e2e").exists(), "Release must exclude app test fixtures")
 
-    expected_symbols = ("_seal_mobile_call", "_seal_mobile_free", "_seal_phrase_reveal_begin", "_seal_vault_reveal_phrase")
+    expected_symbols = ("_vault_mobile_call", "_vault_mobile_free", "_vault_phrase_reveal_begin", "_vault_custody_reveal_phrase")
     images = macho_images(bundle)
     observed_linkage: dict[str, set[str]] = {}
     image_records = []

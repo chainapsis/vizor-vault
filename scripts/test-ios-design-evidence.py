@@ -93,9 +93,9 @@ class NativeDesignEvidenceTests(unittest.TestCase):
                                              "recovery", REVISION)
             for key in ("EnvironmentVariables", "TestingEnvironmentVariables"):
                 env = target[key]
-                self.assertEqual(env["SEAL_EXPECTED_SOURCE_REVISION"], REVISION)
-                self.assertNotIn("SEAL_SIGNING_PROFILE", env)
-                self.assertNotIn("SEAL_TWO_APP_NAMESPACE", env)
+                self.assertEqual(env["VAULT_EXPECTED_SOURCE_REVISION"], REVISION)
+                self.assertNotIn("VAULT_SIGNING_PROFILE", env)
+                self.assertNotIn("VAULT_TWO_APP_NAMESPACE", env)
             self.assertEqual(target["UITargetAppCommandLineArguments"], [])
             self.assertTrue(set(LANE["SCRUB"]).isdisjoint(target["UITargetAppEnvironmentVariables"]))
 

@@ -28,7 +28,7 @@ def main():
         raise SystemExit("Cargo must supply the compiler command")
     root = Path(__file__).absolute().parents[1]
     command = sys.argv[1:] + remap_flags(root, os.environ)
-    inherited = os.environ.get("SEAL_NATIVE_INHERITED_RUSTC_WRAPPER")
+    inherited = os.environ.get("VAULT_NATIVE_INHERITED_RUSTC_WRAPPER")
     if inherited:
         if Path(inherited).absolute() == Path(__file__).absolute():
             raise SystemExit("The native compiler wrapper cannot wrap itself")

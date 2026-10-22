@@ -280,7 +280,7 @@ def main():
     head = run(["git", "rev-parse", "HEAD"]).strip()
     if not args.skip_build:
         with (output / "build.log").open("w") as log:
-            subprocess.run(["./gradlew", "-PsealNativeE2e=true", "assembleE2e", "assembleE2eAndroidTest"],
+            subprocess.run(["./gradlew", "-PvaultNativeE2e=true", "assembleE2e", "assembleE2eAndroidTest"],
                            cwd=ROOT / "app/android", stdout=log, stderr=subprocess.STDOUT,
                            check=True, timeout=600)
     verify_sources(source, head)
@@ -290,7 +290,7 @@ def main():
     compiled_oracle.mkdir(parents=True, exist_ok=True)
     compiled_account = compiled_oracle / "compiled-account-export.cbor"
     compiled_account.unlink(missing_ok=True)
-    run(["cargo", "run", "--locked", "-p", "seal-test-host", "--",
+    run(["cargo", "run", "--locked", "-p", "vault-test-host", "--",
          "vault-compiled-account-fixture", compiled_oracle], timeout=180)
     expected_compiled_account = compiled_account.read_bytes()
     verify_compiled_account_asset(apks[0], expected_compiled_account)
@@ -346,7 +346,7 @@ def main():
         if not image.startswith(b"\x89PNG\r\n\x1a\n"):
             raise RuntimeError("Native capture is not PNG")
         (output / filename).write_bytes(image)
-    verification = run(["cargo", "run", "--locked", "-p", "seal-test-host", "--",
+    verification = run(["cargo", "run", "--locked", "-p", "vault-test-host", "--",
                         "verify-vault-response", response_path], timeout=180)
     (output / "verification.json").write_text(verification)
     report = {
@@ -440,7 +440,7 @@ def main():
             verify_address_qr_input(json.loads(decoded_addresses))
             (output / "receive-qr-decoded.json").write_bytes(decoded_addresses)
         qr_output = output / "pairing-context-qr"
-        run(["cargo", "run", "--locked", "-p", "seal-test-host", "--", "vault-pairing-context-qr-fixture", qr_output], timeout=180)
+        run(["cargo", "run", "--locked", "-p", "vault-test-host", "--", "vault-pairing-context-qr-fixture", qr_output], timeout=180)
         pairing_cbor = qr_output / "pairing-context.cbor"
         pairing_frames = json.loads((qr_output / "frames.json").read_text())["frames"]
         if not isinstance(pairing_frames, list) or len(pairing_frames) != 2 or \
@@ -450,7 +450,7 @@ def main():
         for index in range(1, frame_count + 1):
             (qr_output / f"frame-{index - 1:03}.png").write_bytes(decode_capture_packets(raw, index))
         run(["swift", ROOT / "scripts/decode-qr-raster.swift", qr_output], timeout=180)
-        run(["cargo", "run", "--locked", "-p", "seal-test-host", "--", "verify-pairing-context-frames",
+        run(["cargo", "run", "--locked", "-p", "vault-test-host", "--", "verify-pairing-context-frames",
              qr_output / "decoded-frames.json", pairing_cbor], timeout=180)
         report["verified"].remove("modal touch isolation")
         report["verified"] += ["Flutter bootstrap and preparation", "Flutter exact-profile launch channel", "native creation cancellation returned to Flutter", "native restoration completion returned to locked Flutter Home", "fresh post-recovery inventory", "explicit viewing-key warning and acknowledgement", "denied account reveal", "actual Android Flutter QR pixels decoded to the strict protected pairing-context CBOR", "hide releases native display before a second protected reveal",

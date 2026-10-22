@@ -1,13 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/account_display_name.dart';
-import 'package:seal/data/qr_auto_close_service.dart';
-import 'package:seal/data/vault_service.dart';
-import 'package:seal/ui/app_controller.dart';
-import 'package:seal/ui/app_theme.dart';
-import 'package:seal/ui/product_shell.dart';
-import 'package:seal/ui/seal_controller.dart';
+import 'package:vault/data/account_display_name.dart';
+import 'package:vault/data/qr_auto_close_service.dart';
+import 'package:vault/data/vault_service.dart';
+import 'package:vault/ui/app_controller.dart';
+import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/product_shell.dart';
+import 'package:vault/ui/vault_controller.dart';
 
 import 'support/custody_fakes.dart';
 import 'support/design_capture.dart';
@@ -75,7 +75,7 @@ void main() {
         tester,
       ) async {
         configureCaptureViewport(tester, viewport, safeArea: true);
-        final signer = SealController(CustodyObservationNative());
+        final signer = VaultController(CustodyObservationNative());
         final preference = _Preference(enabled);
         final app = AppController(
           signer,

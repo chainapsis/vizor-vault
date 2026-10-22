@@ -178,7 +178,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="seal-byte-boundaries-") as temporary:
         reference = Path(temporary) / "fixtures"
         run([
-            "cargo", "run", "--locked", "-p", "seal-test-host", "--",
+            "cargo", "run", "--locked", "-p", "vault-test-host", "--",
             "byte-boundary-fixtures", reference,
         ], timeout=180)
         manifest, reference_files = verify_fixture(reference)
@@ -188,7 +188,7 @@ def main():
         verify_sources(source, head)
         with (output / "build.log").open("w") as log:
             subprocess.run([
-                "./gradlew", "-PsealNativeE2e=true", "-PsealByteBoundaryE2e=true",
+                "./gradlew", "-PvaultNativeE2e=true", "-PvaultByteBoundaryE2e=true",
                 "assembleE2e", "assembleE2eAndroidTest",
             ], cwd=ROOT / "app/android", stdout=log, stderr=subprocess.STDOUT,
                 check=True, timeout=600)

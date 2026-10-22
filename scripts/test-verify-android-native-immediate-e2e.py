@@ -143,10 +143,10 @@ class AndroidNativeImmediateEvidenceTests(unittest.TestCase):
                 self.assertIn(f'"{case}"', instrumentation)
                 self.assertIn(f'"{case}"', camera)
         self.assertIn('"immediate-corpus-request-qr-fixture", case', gradle)
-        self.assertIn('getStringExtra("sealNativeImmediateCase")', camera)
+        self.assertIn('getStringExtra("vaultNativeImmediateCase")', camera)
         self.assertLess(
-            camera.index('getStringExtra("sealNativeImmediateCase")'),
-            camera.index('getStringExtra("sealNativeCorpusCase")'),
+            camera.index('getStringExtra("vaultNativeImmediateCase")'),
+            camera.index('getStringExtra("vaultNativeCorpusCase")'),
         )
         self.assertIn(
             "if (nativeProducerProfile == null && nativeCorpusCase == null &&",

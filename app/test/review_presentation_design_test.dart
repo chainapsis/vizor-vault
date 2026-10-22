@@ -1,13 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/ui/app_theme.dart';
-import 'package:seal/ui/design_tokens.dart';
-import 'package:seal/ui/review_route.dart';
-import 'package:seal/ui/slide_to_approve.dart';
-import 'package:seal/data/transparent_operation_review.dart';
-import 'package:seal/ui/transparent_operation_review_body.dart';
-import 'package:seal/ui/verified_value_flow.dart';
+import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/design_tokens.dart';
+import 'package:vault/ui/review_route.dart';
+import 'package:vault/ui/slide_to_approve.dart';
+import 'package:vault/data/transparent_operation_review.dart';
+import 'package:vault/ui/transparent_operation_review_body.dart';
+import 'package:vault/ui/verified_value_flow.dart';
 
 import 'support/approval_gesture.dart';
 import 'support/design_capture.dart';

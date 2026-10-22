@@ -3,11 +3,11 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:seal/data/camera_service.dart';
-import 'package:seal/data/review_scan_service.dart';
-import 'package:seal/data/review.dart';
-import 'package:seal/data/signing_response_display.dart';
-import 'package:seal/data/signer_network.dart';
+import 'package:vault/data/camera_service.dart';
+import 'package:vault/data/review_scan_service.dart';
+import 'package:vault/data/review.dart';
+import 'package:vault/data/signing_response_display.dart';
+import 'package:vault/data/signer_network.dart';
 
 class RequestCamera implements CameraService {
   int permissions = 0;

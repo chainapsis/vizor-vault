@@ -138,14 +138,14 @@ class ArtifactBoundaryTests(unittest.TestCase):
 
     def test_test_symbols_are_confined_to_excluded_artifacts(self):
         lane["verify_apk_bytes"](
-            b"sealCreationMode nativePublicDraftRestores",
+            b"vaultCreationMode nativePublicDraftRestores",
             b"CreationModeInstrumentation",
             b"production shaped bytes",
         )
         for values in (
-            (b"sealCreationMode nativePublicDraftRestores", b"missing", b"production shaped bytes"),
-            (b"sealCreationMode nativePublicDraftRestores", b"CreationModeInstrumentation", b"sealCreationMode"),
-            (b"CreationModeInstrumentation sealCreationMode nativePublicDraftRestores", b"CreationModeInstrumentation", b"production"),
+            (b"vaultCreationMode nativePublicDraftRestores", b"missing", b"production shaped bytes"),
+            (b"vaultCreationMode nativePublicDraftRestores", b"CreationModeInstrumentation", b"vaultCreationMode"),
+            (b"CreationModeInstrumentation vaultCreationMode nativePublicDraftRestores", b"CreationModeInstrumentation", b"production"),
         ):
             with self.subTest(values=values), self.assertRaises(RuntimeError):
                 lane["verify_apk_bytes"](*values)

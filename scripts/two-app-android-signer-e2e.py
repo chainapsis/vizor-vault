@@ -411,9 +411,9 @@ class Run:
         )
         self.run(
             "host-verifier-build",
-            ["cargo", "build", "--locked", "--offline", "-p", "seal-test-host"],
+            ["cargo", "build", "--locked", "--offline", "-p", "vault-test-host"],
         )
-        self.host_verifier = ROOT / "target/debug/seal-test-host"
+        self.host_verifier = ROOT / "target/debug/vault-test-host"
         if not self.host_verifier.is_file():
             raise RuntimeError("Prebuilt response verifier is missing")
         self.fixture_cache = prepare_companion_cache(
@@ -426,7 +426,7 @@ class Run:
             "signer-build",
             [
                 "./gradlew",
-                "-PsealNativeE2e=true",
+                "-PvaultNativeE2e=true",
                 "assembleE2e",
                 "assembleE2eAndroidTest",
             ],
@@ -988,7 +988,7 @@ class SharedSpendRun:
     @staticmethod
     def source_identity():
         paths = []
-        generated_library = ROOT / "app/android/app/src/main/jniLibs/arm64-v8a/libseal_mobile.so"
+        generated_library = ROOT / "app/android/app/src/main/jniLibs/arm64-v8a/libvault_mobile.so"
         for name in (
             "app/android/app/src/main", "app/android/app/src/e2e",
             "app/android/app/src/nativeE2eTest", "app/lib", "crates",
@@ -1091,7 +1091,7 @@ class SharedSpendRun:
             require_file_hash(path, expected, label)
         with zipfile.ZipFile(app_apk) as archive:
             packaged = hashlib.sha256(
-                archive.read("lib/arm64-v8a/libseal_mobile.so")
+                archive.read("lib/arm64-v8a/libvault_mobile.so")
             ).hexdigest()
         if packaged != stripped_hash:
             raise RuntimeError("Packaged native signer identity changed")
@@ -1289,12 +1289,12 @@ class SharedSpendRun:
             response_path = profile_output / "response.cbor"
             response_path.write_bytes(response)
             self.run("verify-native-producer-" + profile, [
-                "cargo", "run", "--locked", "-p", "seal-test-host", "--bin",
+                "cargo", "run", "--locked", "-p", "vault-test-host", "--bin",
                 "verify_native_producer_spend_response", "--", profile, response_path,
             ], timeout=180)
             qr = profile_output / "response-qr"
             self.run("generate-native-producer-qr-" + profile, [
-                "cargo", "run", "--locked", "-p", "seal-test-host", "--",
+                "cargo", "run", "--locked", "-p", "vault-test-host", "--",
                 "native-producer-response-qr-fixture", profile, response_path, qr,
             ], timeout=180)
             expected_matrices = json.loads((qr / "expected-matrices.json").read_text())
@@ -1312,7 +1312,7 @@ class SharedSpendRun:
             ], timeout=180)
             decoded = rendered / "decoded-frames.json"
             self.run("verify-native-producer-frames-" + profile, [
-                "cargo", "run", "--locked", "-p", "seal-test-host", "--",
+                "cargo", "run", "--locked", "-p", "vault-test-host", "--",
                 "verify-native-producer-response-frames", profile, decoded, response_path,
             ], timeout=180)
             results.append({
@@ -1336,27 +1336,27 @@ class SharedSpendRun:
         if not self.native_producer_profiles:
             fixture = self.output / "shared-fixture"
             self.run("generate-shared-fixture", [
-                "cargo", "run", "--locked", "-p", "seal-test-host", "--",
+                "cargo", "run", "--locked", "-p", "vault-test-host", "--",
                 "vault-shared-fixture", fixture,
             ], timeout=180)
             expected_review = json.loads((fixture / "review.json").read_text())
         self.run("build-shared-spend-app", [
             "./gradlew", ":app:assembleE2e", ":app:assembleE2eAndroidTest",
-            "-PsealNativeE2e=true",
+            "-PvaultNativeE2e=true",
         ], cwd=ROOT / "app/android")
         app_apk = ROOT / "app/build/app/outputs/apk/e2e/app-e2e.apk"
         test_apk = ROOT / "app/build/app/outputs/apk/androidTest/e2e/app-e2e-androidTest.apk"
         if not app_apk.is_file() or not test_apk.is_file():
             raise RuntimeError("Focused Android E2E APKs were not produced")
         app_hash, test_hash = digest(app_apk), digest(test_apk)
-        native_library = ROOT / "app/android/app/src/main/jniLibs/arm64-v8a/libseal_mobile.so"
+        native_library = ROOT / "app/android/app/src/main/jniLibs/arm64-v8a/libvault_mobile.so"
         native_hash = digest(native_library)
         stripped_library = (ROOT / "app/build/app/intermediates/stripped_native_libs/e2e"
-                            / "stripE2eDebugSymbols/out/lib/arm64-v8a/libseal_mobile.so")
+                            / "stripE2eDebugSymbols/out/lib/arm64-v8a/libvault_mobile.so")
         stripped_hash = digest(stripped_library)
         with zipfile.ZipFile(app_apk) as archive:
             packaged_native_hash = hashlib.sha256(
-                archive.read("lib/arm64-v8a/libseal_mobile.so")
+                archive.read("lib/arm64-v8a/libvault_mobile.so")
             ).hexdigest()
         if packaged_native_hash != stripped_hash:
             raise RuntimeError("Packaged native signer differs from its stripped build artifact")
@@ -1416,12 +1416,12 @@ class SharedSpendRun:
         response_path = self.output / "shared-spend-response.cbor"
         response_path.write_bytes(response)
         self.run("verify-shared-response", [
-            "cargo", "run", "--locked", "-p", "seal-test-host", "--",
+            "cargo", "run", "--locked", "-p", "vault-test-host", "--",
             "verify-vault-shared-response", response_path,
         ], timeout=180)
         qr = self.output / "response-qr"
         self.run("generate-shared-response-qr", [
-            "cargo", "run", "--locked", "-p", "seal-test-host", "--",
+            "cargo", "run", "--locked", "-p", "vault-test-host", "--",
             "shared-response-qr-fixture", response_path, qr,
         ], timeout=180)
         if json.loads((qr / "expected-matrices.json").read_text()) != matrices:
@@ -1438,7 +1438,7 @@ class SharedSpendRun:
         ], timeout=180)
         decoded_frames = rendered / "decoded-frames.json"
         self.run("verify-shared-response-frames", [
-            "cargo", "run", "--locked", "-p", "seal-test-host", "--",
+            "cargo", "run", "--locked", "-p", "vault-test-host", "--",
             "verify-shared-response-frames", decoded_frames, response_path,
         ], timeout=180)
         if self.source_identity() != source or subprocess.check_output(

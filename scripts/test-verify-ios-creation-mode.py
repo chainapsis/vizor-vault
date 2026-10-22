@@ -110,9 +110,9 @@ class CreationModeEvidenceTests(unittest.TestCase):
             root = Path(directory)
             original, selected = root / "original.xctestrun", root / "selected.xctestrun"
             original.write_bytes(plistlib.dumps({"RunnerAppUITests": {
-                "EnvironmentVariables": {"KEEP": "yes", "SEAL_SIGNING_PROFILE": "stale"},
-                "TestingEnvironmentVariables": {"SEAL_IOS_CREATION_NONCE": "stale"},
-                "UITargetAppEnvironmentVariables": {"SEAL_TWO_APP_NAMESPACE": "stale"},
+                "EnvironmentVariables": {"KEEP": "yes", "VAULT_SIGNING_PROFILE": "stale"},
+                "TestingEnvironmentVariables": {"VAULT_IOS_CREATION_NONCE": "stale"},
+                "UITargetAppEnvironmentVariables": {"VAULT_TWO_APP_NAMESPACE": "stale"},
                 "UITargetAppCommandLineArguments": ["old-lane"], "OnlyTestIdentifiers": ["oldTest"]}}))
             before = original.read_bytes()
             creation.inject_manifest(original, selected, RUN_ID, NONCE)
@@ -122,9 +122,9 @@ class CreationModeEvidenceTests(unittest.TestCase):
             self.assertEqual(target["UITargetAppEnvironmentVariables"], {})
             self.assertEqual(target["UITargetAppCommandLineArguments"], [])
             for key in ("EnvironmentVariables", "TestingEnvironmentVariables"):
-                self.assertEqual(target[key]["SEAL_IOS_CREATION_RUN_ID"], RUN_ID)
-                self.assertEqual(target[key]["SEAL_IOS_CREATION_NONCE"], NONCE)
-                self.assertNotIn("SEAL_SIGNING_PROFILE", target[key])
+                self.assertEqual(target[key]["VAULT_IOS_CREATION_RUN_ID"], RUN_ID)
+                self.assertEqual(target[key]["VAULT_IOS_CREATION_NONCE"], NONCE)
+                self.assertNotIn("VAULT_SIGNING_PROFILE", target[key])
             with self.assertRaises(RuntimeError):
                 creation.inject_manifest(original, selected, RUN_ID, NONCE)
 

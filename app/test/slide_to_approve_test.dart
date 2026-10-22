@@ -5,8 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/ui/app_theme.dart';
-import 'package:seal/ui/slide_to_approve.dart';
+import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/slide_to_approve.dart';
 
 import 'support/design_capture.dart';
 

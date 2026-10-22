@@ -2,11 +2,11 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/address_service.dart';
-import 'package:seal/data/account_service.dart';
-import 'package:seal/data/native_service.dart';
-import 'package:seal/data/review_scan_service.dart';
-import 'package:seal/data/signer_network.dart';
+import 'package:vault/data/address_service.dart';
+import 'package:vault/data/account_service.dart';
+import 'package:vault/data/native_service.dart';
+import 'package:vault/data/review_scan_service.dart';
+import 'package:vault/data/signer_network.dart';
 
 import 'support/address_fakes.dart';
 

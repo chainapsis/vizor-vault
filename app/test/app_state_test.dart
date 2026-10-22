@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/ui/app_state.dart';
-import 'package:seal/ui/private_operation.dart';
+import 'package:vault/ui/app_state.dart';
+import 'package:vault/ui/private_operation.dart';
 
 void main() {
   test('removal guidance returns to its exact public source and cannot escape a fault', () {

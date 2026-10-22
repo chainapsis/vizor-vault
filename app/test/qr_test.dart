@@ -4,11 +4,11 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/camera_service.dart';
-import 'package:seal/data/native_service.dart';
-import 'package:seal/ui/qr_camera.dart';
-import 'package:seal/ui/seal_controller.dart';
-import 'package:seal/ui/seal_screen.dart';
+import 'package:vault/data/camera_service.dart';
+import 'package:vault/data/native_service.dart';
+import 'package:vault/ui/qr_camera.dart';
+import 'package:vault/ui/vault_controller.dart';
+import 'package:vault/ui/vault_screen.dart';
 
 import 'support/request_fakes.dart';
 
@@ -56,7 +56,7 @@ class ScanNative implements NativeService {
   Future<Map<String, dynamic>> probe() async => {'physicalValidation': false};
 }
 
-SealController create(ScanNative native, CameraStub camera) => SealController(
+VaultController create(ScanNative native, CameraStub camera) => VaultController(
   native,
   cameraService: camera,
   fixtureLoader: () async => {'account': 'aabb', 'request': 'ccdd'},
@@ -306,7 +306,7 @@ void main() {
                 .copyWith(textScaler: const TextScaler.linear(1.6)),
             child: child!,
           ),
-          home: SealScreen(
+          home: VaultScreen(
             controller: controller,
             cameraBuilder: (_, onResult) =>
                 const ColoredBox(color: Colors.black),

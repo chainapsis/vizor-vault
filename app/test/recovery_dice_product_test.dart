@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/recovery_service.dart';
-import 'package:seal/ui/app_controller.dart';
-import 'package:seal/ui/app_theme.dart';
-import 'package:seal/ui/product_shell.dart';
-import 'package:seal/ui/seal_controller.dart';
+import 'package:vault/data/recovery_service.dart';
+import 'package:vault/ui/app_controller.dart';
+import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/product_shell.dart';
+import 'package:vault/ui/vault_controller.dart';
 
 import 'support/address_fakes.dart';
 import 'support/custody_fakes.dart';
@@ -22,7 +22,7 @@ void main() {
     CaptureViewport? viewport,
     GlobalKey? captureKey,
   }) async {
-    final signer = SealController(CustodyObservationNative());
+    final signer = VaultController(CustodyObservationNative());
     final recovery = RecordingRecoveryService();
     final app = AppController(
       signer,

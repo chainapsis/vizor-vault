@@ -6,8 +6,8 @@ cd "$task_root"
 lane="${1:-host}"
 case "$lane" in host|android|ios|ios-tests|all) ;; *) echo "Usage: verify-g2.sh host|android|ios|ios-tests|all" >&2; exit 1 ;; esac
 if [[ "$lane" == ios-tests || "$lane" == all ]]; then
-  : "${SEAL_IOS_TEST_DESTINATION:?Set an explicit platform=iOS Simulator,id=<simulator UDID> destination.}"
-  [[ "$SEAL_IOS_TEST_DESTINATION" == "platform=iOS Simulator,id="* ]] || {
+  : "${VAULT_IOS_TEST_DESTINATION:?Set an explicit platform=iOS Simulator,id=<simulator UDID> destination.}"
+  [[ "$VAULT_IOS_TEST_DESTINATION" == "platform=iOS Simulator,id="* ]] || {
     echo "Native tests require an explicit simulator destination; physical devices are outside this lane." >&2
     exit 1
   }
@@ -24,16 +24,16 @@ if [[ "$lane" == host || "$lane" == all ]]; then
   python3 scripts/test-verify-android-byte-boundaries.py
   python3 scripts/test-verify-ios-byte-boundaries.py
   cargo fmt --all -- --check
-  cargo test --locked -p seal-mobile
-  cargo test --locked -p seal-core --features native-vault
-  cargo clippy --locked -p seal-mobile --all-targets -- -D warnings
-  cargo build --locked -p seal-mobile --target-dir "$task_root/target"
+  cargo test --locked -p vault-mobile
+  cargo test --locked -p vault-core --features native-vault
+  cargo clippy --locked -p vault-mobile --all-targets -- -D warnings
+  cargo build --locked -p vault-mobile --target-dir "$task_root/target"
   python3 scripts/check-mobile-abi.py
   python3 scripts/check-mobile-address.py
   python3 scripts/check-mobile-phrase.py
   python3 scripts/check-mobile-boundary.py
   python3 scripts/check-signer-boundary.py
-  cargo run --locked -p seal-test-host -- verify-vault-response artifacts/mobile-response.cbor
+  cargo run --locked -p vault-test-host -- verify-vault-response artifacts/mobile-response.cbor
   (
     cd app
     fvm flutter pub get --enforce-lockfile
@@ -64,7 +64,7 @@ if [[ "$lane" == ios-tests || "$lane" == all ]]; then
   task_test_directory="$(mktemp -d "$task_root/artifacts/ios-native-tests.XXXXXX")"
   task_test_result="$task_test_directory/RunnerTests.xcresult"
   xcodebuild -workspace app/ios/Runner.xcworkspace -scheme Runner \
-    -configuration Debug -sdk iphonesimulator -destination "$SEAL_IOS_TEST_DESTINATION" \
+    -configuration Debug -sdk iphonesimulator -destination "$VAULT_IOS_TEST_DESTINATION" \
     CODE_SIGNING_ALLOWED=NO -parallel-testing-enabled NO -collect-test-diagnostics never -only-testing:RunnerTests \
     -resultBundlePath "$task_test_result" test
   python3 scripts/verify-ios-native-vault.py "$task_test_result"

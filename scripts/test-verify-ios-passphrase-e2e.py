@@ -36,7 +36,7 @@ class IOSPassphraseVerifierTests(unittest.TestCase):
             self.assertEqual(value["UITargetAppPath"], str(source.parent.resolve() / "Runner.app"))
             self.assertEqual(value["EnvironmentVariables"]["KEEP_EXISTING"], "value")
             self.assertEqual(
-                value["EnvironmentVariables"]["SEAL_PASSPHRASE_REVIEW_JSON"],
+                value["EnvironmentVariables"]["VAULT_PASSPHRASE_REVIEW_JSON"],
                 (MODULE["HIDDEN_ROUNDTRIP"] / "native-review.json").read_text())
             self.assertEqual(plistlib.loads(source.read_bytes()), original)
 
@@ -95,16 +95,16 @@ class IOSPassphraseVerifierTests(unittest.TestCase):
     def test_build_command_pins_testnet_as_an_xcode_setting(self):
         command = MODULE["build_command"]("simulator", Path("build"))
         expected = "testnet"
-        self.assertIn("SEAL_E2E_FIXTURE_NETWORK=" + expected, command)
+        self.assertIn("VAULT_E2E_FIXTURE_NETWORK=" + expected, command)
         self.assertIn("CODE_SIGNING_ALLOWED=NO", command)
-        self.assertIn("SEAL_APP_BUNDLE_IDENTIFIER=com.chainapsis.seal.e2e", command)
+        self.assertIn("VAULT_APP_BUNDLE_IDENTIFIER=com.chainapsis.seal.e2e", command)
 
     def test_source_identity_covers_rust_dart_ios_and_verifier(self):
         paths = {str(path.relative_to(ROOT)) for path in MODULE["source_paths"]()}
         self.assertIn("app/ios/AppE2E/IOSAppE2E.swift", paths)
         self.assertIn("app/ios/RunnerAppUITests/AppFlowUITests.swift", paths)
         self.assertIn("app/lib/ui/app_controller.dart", paths)
-        self.assertIn("crates/seal-mobile/src/lib.rs", paths)
+        self.assertIn("crates/vault-mobile/src/lib.rs", paths)
         self.assertIn("scripts/verify-ios-passphrase-e2e.py", paths)
         self.assertIn("scripts/test-verify-ios-passphrase-e2e.py", paths)
 
@@ -415,7 +415,7 @@ print(f"test result: ok. {{passed}} passed; 0 failed; 0 ignored; 0 measured; 99 
                 "source_repository": "chainapsis/vizor-offline-wallet-poc",
                 "source_revision": MODULE["EXPECTED_VENDOR_CORE_REVISION"],
                 "source_tree": MODULE["EXPECTED_VENDOR_CORE_TREE"],
-                "files": {"crates/seal-core/src/lib.rs": {}},
+                "files": {"crates/vault-core/src/lib.rs": {}},
             }))
             source_manifest = root / "source-manifest.json"
             source_manifest.write_text(json.dumps({

@@ -54,7 +54,7 @@ def barrier_fixture(root):
     app_data, runner_data = root / "AppData", root / "RunnerData"
     for data in (app_data, runner_data):
         (data / "Documents").mkdir(parents=True)
-    run_id = plistlib.loads(selected.read_bytes())["RunnerAppUITests"]["TestingEnvironmentVariables"]["SEAL_NATIVE_PRODUCER_RUN_ID"]
+    run_id = plistlib.loads(selected.read_bytes())["RunnerAppUITests"]["TestingEnvironmentVariables"]["VAULT_NATIVE_PRODUCER_RUN_ID"]
     identity = LANE["container_identity"](runner_data)
     ready = runner_data / "Documents" / f"seal-native-producer-{run_id}-ready.json"
     ready.write_text(json.dumps({"schema": "seal.ios-native-producer-ready.v1", "runId": run_id,
@@ -64,7 +64,7 @@ def barrier_fixture(root):
     artifact = {"appPath": app, "runnerPath": runner, "testRunPath": selected,
                 "installedAppHashes": LANE["app_identity"](app), "testRunnerHashes": LANE["tree_identity"](runner),
                 "testRunSha256": LANE["sha256"](selected), "runId": run_id,
-                "runtimeNonce": plistlib.loads(selected.read_bytes())["RunnerAppUITests"]["TestingEnvironmentVariables"]["SEAL_NATIVE_PRODUCER_RUNTIME_NONCE"]}
+                "runtimeNonce": plistlib.loads(selected.read_bytes())["RunnerAppUITests"]["TestingEnvironmentVariables"]["VAULT_NATIVE_PRODUCER_RUNTIME_NONCE"]}
     def fake_command(arguments, **_):
         if arguments[:3] != ["xcrun", "simctl", "get_app_container"] or arguments[3] != SIMULATOR:
             raise AssertionError("Unexpected command at the deployment barrier")
@@ -579,21 +579,21 @@ class NativeProducerVerifierTests(unittest.TestCase):
             source = root / "base.xctestrun"
             manifest = test_manifest()
             manifest["RunnerAppUITests"].update({
-                "EnvironmentVariables": {"SEAL_SIGNING_PROFILE": "stale"},
-                "TestingEnvironmentVariables": {"SEAL_TWO_APP_NAMESPACE": "stale"},
-                "UITargetAppEnvironmentVariables": {"SEAL_SIGNING_PROFILE": "stale"},
+                "EnvironmentVariables": {"VAULT_SIGNING_PROFILE": "stale"},
+                "TestingEnvironmentVariables": {"VAULT_TWO_APP_NAMESPACE": "stale"},
+                "UITargetAppEnvironmentVariables": {"VAULT_SIGNING_PROFILE": "stale"},
                 "UITargetAppCommandLineArguments": ["--stale"],
             })
             source.write_bytes(plistlib.dumps(manifest))
             destination = root / "selected.xctestrun"
             target = LANE["inject_test_manifest"](source, destination)
-            run_id = target["EnvironmentVariables"]["SEAL_NATIVE_PRODUCER_RUN_ID"]
-            nonce = target["EnvironmentVariables"]["SEAL_NATIVE_PRODUCER_RUNTIME_NONCE"]
+            run_id = target["EnvironmentVariables"]["VAULT_NATIVE_PRODUCER_RUN_ID"]
+            nonce = target["EnvironmentVariables"]["VAULT_NATIVE_PRODUCER_RUNTIME_NONCE"]
             self.assertRegex(run_id, "^[0-9a-f]{64}$")
             self.assertRegex(nonce, "^[0-9a-f]{64}$")
             self.assertNotEqual(run_id, nonce)
-            self.assertEqual(target["EnvironmentVariables"], {"SEAL_NATIVE_PRODUCER_RUN_ID": run_id,
-                                                              "SEAL_NATIVE_PRODUCER_RUNTIME_NONCE": nonce})
+            self.assertEqual(target["EnvironmentVariables"], {"VAULT_NATIVE_PRODUCER_RUN_ID": run_id,
+                                                              "VAULT_NATIVE_PRODUCER_RUNTIME_NONCE": nonce})
             self.assertEqual(target["TestingEnvironmentVariables"], target["EnvironmentVariables"])
             self.assertEqual(target["UITargetAppEnvironmentVariables"], {})
             self.assertEqual(target["UITargetAppCommandLineArguments"], [])
@@ -603,7 +603,7 @@ class NativeProducerVerifierTests(unittest.TestCase):
             self.assertEqual(target["TestHostPath"], str(root / "RunnerAppUITests-Runner.app"))
             self.assertEqual(target["UITargetAppPath"], str(root / "Runner.app"))
             repeated = LANE["inject_test_manifest"](source, root / "another-run.xctestrun")
-            self.assertNotEqual(repeated["TestingEnvironmentVariables"]["SEAL_NATIVE_PRODUCER_RUN_ID"], run_id)
+            self.assertNotEqual(repeated["TestingEnvironmentVariables"]["VAULT_NATIVE_PRODUCER_RUN_ID"], run_id)
 
     def test_deployment_baseline_follows_both_installs_and_exact_byte_checks(self):
         with tempfile.TemporaryDirectory(prefix="seal-native-producer-deploy-") as temporary:

@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/account_display_name.dart';
-import 'package:seal/data/spend_review.dart';
-import 'package:seal/data/transparent_operation_review.dart';
-import 'package:seal/ui/app_theme.dart';
-import 'package:seal/ui/haze_components.dart';
-import 'package:seal/ui/transparent_operation_review_body.dart';
+import 'package:vault/data/account_display_name.dart';
+import 'package:vault/data/spend_review.dart';
+import 'package:vault/data/transparent_operation_review.dart';
+import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/haze_components.dart';
+import 'package:vault/ui/transparent_operation_review_body.dart';
 
 import 'support/design_capture.dart';
 

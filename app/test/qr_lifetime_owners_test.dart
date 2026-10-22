@@ -1,9 +1,9 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/qr_lifetime.dart';
-import 'package:seal/data/spend_review.dart';
-import 'package:seal/ui/request_controller.dart';
-import 'package:seal/ui/shared_request_controller.dart';
+import 'package:vault/data/qr_lifetime.dart';
+import 'package:vault/data/spend_review.dart';
+import 'package:vault/ui/request_controller.dart';
+import 'package:vault/ui/shared_request_controller.dart';
 
 import 'support/request_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';

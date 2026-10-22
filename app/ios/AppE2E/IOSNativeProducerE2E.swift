@@ -1,4 +1,4 @@
-#if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+#if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
 import CryptoKit
 import Darwin
 import Foundation
@@ -110,21 +110,21 @@ enum IOSNativeProducerE2E {
   static func recordAuthentication(sequence: Int, source: String, accepted: Bool) {
     current?.recordAuthentication(sequence: sequence, source: source, accepted: accepted)
   }
-  static func recordPairingExport(_ result: SealNativeFinishResult) { current?.recordPairingExport(result) }
-  static func recordPairingRender(_ result: SealNativeDisplayResult) { current?.recordPairingRender(result) }
-  static func recordSpendReview(_ result: SealSpendReviewResult) { current?.recordSpendReview(result) }
-  static func recordSpendBegin(_ result: SealNativeLeaseResult) { current?.recordSpendBegin(result) }
-  static func recordSpendFinish(lease: SealNativeToken, result: SealNativeFinishResult) {
+  static func recordPairingExport(_ result: VaultNativeFinishResult) { current?.recordPairingExport(result) }
+  static func recordPairingRender(_ result: VaultNativeDisplayResult) { current?.recordPairingRender(result) }
+  static func recordSpendReview(_ result: VaultSpendReviewResult) { current?.recordSpendReview(result) }
+  static func recordSpendBegin(_ result: VaultNativeLeaseResult) { current?.recordSpendBegin(result) }
+  static func recordSpendFinish(lease: VaultNativeToken, result: VaultNativeFinishResult) {
     current?.recordSpendFinish(lease: lease, result: result)
   }
   static func recordCanonicalResponse(_ response: UnsafeBufferPointer<UInt8>) {
     current?.recordCanonicalResponse(response)
   }
-  static func recordSpendRender(before: SealSpendPhaseResult, result: SealNativeDisplayResult,
-                                after: SealSpendPhaseResult) {
+  static func recordSpendRender(before: VaultSpendPhaseResult, result: VaultNativeDisplayResult,
+                                after: VaultSpendPhaseResult) {
     current?.recordSpendRender(before: before, result: result, after: after)
   }
-  static func recordSpendAbort(before: SealSpendPhaseResult, status: UInt32, after: SealSpendPhaseResult) {
+  static func recordSpendAbort(before: VaultSpendPhaseResult, status: UInt32, after: VaultSpendPhaseResult) {
     current?.recordSpendAbort(before: before, status: status, after: after)
   }
   static func flush() { current?.flush() }
@@ -161,7 +161,7 @@ enum IOSNativeProducerE2E {
     private var cameraStopCount = 0
     private var runtimeEventCount = 0
     private var renderCount = 0
-    private var responseLease: SealNativeToken?
+    private var responseLease: VaultNativeToken?
     // The terminal callback follows confirmed capture stop. Its immutable
     // request owner outlives the camera's active state.
     private var expectedScanOwner: String?
@@ -179,8 +179,8 @@ enum IOSNativeProducerE2E {
       self.profile = profile
       self.protectedReads = protectedReads
       self.nativeCreations = nativeCreations
-      runId = ProcessInfo.processInfo.environment["SEAL_NATIVE_PRODUCER_RUN_ID"] ?? ""
-      runtimeNonce = ProcessInfo.processInfo.environment["SEAL_NATIVE_PRODUCER_RUNTIME_NONCE"] ?? ""
+      runId = ProcessInfo.processInfo.environment["VAULT_NATIVE_PRODUCER_RUN_ID"] ?? ""
+      runtimeNonce = ProcessInfo.processInfo.environment["VAULT_NATIVE_PRODUCER_RUNTIME_NONCE"] ?? ""
       precondition(runId.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil)
       precondition(runtimeNonce.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil)
       let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -356,7 +356,7 @@ enum IOSNativeProducerE2E {
       }
     }
 
-    func recordPairingExport(_ result: SealNativeFinishResult) {
+    func recordPairingExport(_ result: VaultNativeFinishResult) {
       let data = Self.data(result.response)
       mutate {
         guard result.status == 0, let data else { preconditionFailure("Native pairing export failed") }
@@ -371,7 +371,7 @@ enum IOSNativeProducerE2E {
       }
     }
 
-    func recordPairingRender(_ result: SealNativeDisplayResult) {
+    func recordPairingRender(_ result: VaultNativeDisplayResult) {
       let data = Self.data(result.display)
       let matrices = data.flatMap(Self.matrices) ?? []
       mutate {
@@ -383,7 +383,7 @@ enum IOSNativeProducerE2E {
       }
     }
 
-    func recordSpendReview(_ result: SealSpendReviewResult) {
+    func recordSpendReview(_ result: VaultSpendReviewResult) {
       let json = Self.data(result.review_json)
       let binding = Self.binding(result.binding)
       let object: [String: Any]?
@@ -398,25 +398,25 @@ enum IOSNativeProducerE2E {
         }
         self.review = [
           "status": result.status,
-          "bindingBytes": MemoryLayout<SealSpendBinding>.size,
+          "bindingBytes": MemoryLayout<VaultSpendBinding>.size,
           "reviewJsonBytes": json.count,
-          "packetBytes": MemoryLayout<SealSpendBinding>.size + json.count,
+          "packetBytes": MemoryLayout<VaultSpendBinding>.size + json.count,
           "binding": binding,
           "json": object,
         ]
         self.appendEventLocked(kind: "review", label: "native", fields: [
-          "bindingBytes": MemoryLayout<SealSpendBinding>.size, "reviewJsonBytes": json.count,
+          "bindingBytes": MemoryLayout<VaultSpendBinding>.size, "reviewJsonBytes": json.count,
         ])
       }
     }
 
-    func recordSpendBegin(_ result: SealNativeLeaseResult) {
+    func recordSpendBegin(_ result: VaultNativeLeaseResult) {
       mutate {
         self.appendEventLocked(kind: "spend", label: "begun", fields: ["status": result.status])
       }
     }
 
-    func recordSpendFinish(lease: SealNativeToken, result: SealNativeFinishResult) {
+    func recordSpendFinish(lease: VaultNativeToken, result: VaultNativeFinishResult) {
       guard result.status == 0, let data = Self.data(result.response), !data.isEmpty else {
         preconditionFailure("Native producer finish returned no response")
       }
@@ -437,8 +437,8 @@ enum IOSNativeProducerE2E {
       }
     }
 
-    func recordSpendRender(before: SealSpendPhaseResult, result: SealNativeDisplayResult,
-                           after: SealSpendPhaseResult) {
+    func recordSpendRender(before: VaultSpendPhaseResult, result: VaultNativeDisplayResult,
+                           after: VaultSpendPhaseResult) {
       let data = Self.data(result.display)
       let matrices = data.flatMap(Self.matrices) ?? []
       mutate {
@@ -454,7 +454,7 @@ enum IOSNativeProducerE2E {
       }
     }
 
-    func recordSpendAbort(before: SealSpendPhaseResult, status: UInt32, after: SealSpendPhaseResult) {
+    func recordSpendAbort(before: VaultSpendPhaseResult, status: UInt32, after: VaultSpendPhaseResult) {
       mutate {
         self.appendEventLocked(kind: "spend", label: "abort", fields: [
           "beforeStatus": before.status, "beforePhase": before.phase,
@@ -489,7 +489,7 @@ enum IOSNativeProducerE2E {
           && (review["binding"] as? [String: String])?.count == 7)
       } else if label == "response" {
         guard let lease = responseLease else { preconditionFailure("Missing response lease") }
-        let phase = seal_spend_phase(lease)
+        let phase = vault_spend_phase(lease)
         let render = response["render"] as? [String: Any]
         precondition(phase.status == 0 && phase.phase == 8 && phase.remaining_ms > 0
           && render?["renderStatus"] as? UInt32 == 0
@@ -500,7 +500,7 @@ enum IOSNativeProducerE2E {
         ]
       } else if label == "complete" {
         guard var lease = responseLease else { preconditionFailure("Missing cleanup lease") }
-        let phase = seal_spend_phase(lease)
+        let phase = vault_spend_phase(lease)
         precondition(phase.status == 2 && phase.phase == 0 && phase.remaining_ms == 0 && sawMatchingRevocation)
         var cleanup = response["cleanup"] as? [String: Any] ?? [:]
         cleanup["phaseAfterStatus"] = phase.status
@@ -584,12 +584,12 @@ enum IOSNativeProducerE2E {
         CFNotificationName("\(notificationPrefix)\(action)" as CFString), nil, nil, true)
     }
 
-    private static func data(_ buffer: SealMobileBuffer) -> Data? {
+    private static func data(_ buffer: VaultMobileBuffer) -> Data? {
       guard let pointer = buffer.data, buffer.len > 0 else { return nil }
       return Data(bytes: pointer, count: buffer.len)
     }
 
-    private static func binding(_ value: SealSpendBinding) -> [String: String] {
+    private static func binding(_ value: VaultSpendBinding) -> [String: String] {
       let bytes = withUnsafeBytes(of: value) { Array($0) }
       guard bytes.count == 224 else { return [:] }
       var result: [String: String] = [:]

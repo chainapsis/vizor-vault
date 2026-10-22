@@ -186,7 +186,7 @@ def main():
         "-configuration", "Debug", "-sdk", "iphonesimulator",
         "-destination", f"platform=iOS Simulator,id={args.simulator}",
         "-derivedDataPath", str(build), "CODE_SIGNING_ALLOWED=NO",
-        "SEAL_APP_TEST_CONDITIONS=SEAL_APP_E2E", "SEAL_APP_BUNDLE_IDENTIFIER=" + PACKAGE,
+        "VAULT_APP_TEST_CONDITIONS=VAULT_APP_E2E", "VAULT_APP_BUNDLE_IDENTIFIER=" + PACKAGE,
         "-parallel-testing-enabled", "NO",
     ]
     with (current / "build.log").open("w") as log:

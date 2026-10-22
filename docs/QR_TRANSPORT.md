@@ -71,10 +71,10 @@ OS prompt. No seed/spending key is held during review or QR display.
 
 ## Data and ownership
 
-The online-only `seal-test-host qr-fixture` command reads the frozen synthetic request compiled into the host, wraps it with the existing canonical `ur:bytes` encoder, and writes six primary fragments using a 250-byte maximum fragment-data setting. It renders black square modules on white with a four-module quiet zone, error-correction level M and four-pixel modules. These are software test settings, not measured camera limits.
+The online-only `vault-test-host qr-fixture` command reads the frozen synthetic request compiled into the host, wraps it with the existing canonical `ur:bytes` encoder, and writes six primary fragments using a 250-byte maximum fragment-data setting. It renders black square modules on white with a four-module quiet zone, error-correction level M and four-pixel modules. These are software test settings, not measured camera limits.
 
 ```bash
-cargo run --locked -p seal-test-host -- qr-fixture
+cargo run --locked -p vault-test-host -- qr-fixture
 open artifacts/qr-fixture/index.html
 ```
 
@@ -133,7 +133,7 @@ This adapter does not change the QR wire format or authorize signing. iOS also b
 
 JVM ownership tests, direct-JNI checks and iOS coordinator/C-ABI plus real native channel/codec tests establish narrower software boundaries. The iOS channel lane uses synthetic Keychain, messenger and permission/presentation predicates; its malformed-frame dispatch does not prove successful AVFoundation camera/review composition. Shared controller/widget tests connect the real-vault scan action, immutable payment presentation and hidden-frame consumer using substituted custody/camera services. Permission precedes scanning, callbacks match the exact operation/handle and the native phase deadlines bind frame accumulation, validation and review. Review performs no authentication; fresh signing access follows approval. Leaving the route removes private content before revoke/hidden-frame/ACK completes; stale results preserve a replacement. Neither platform has whole-app signing E2E or physical QR acceptance from these results.
 
-The Android isolated app lane uses the actual Flutter platform-view channel and production native camera admission/dispatch/completion with injected decoded UR frames from the excluded e2e source set. `seal-test-host vault-request-qr-fixture` generates frames for the restored native-vault account; the ordinary `qr-fixture` remains a different synthetic account. `verify-vault-request-frames` requires exact original request bytes after bounded reassembly. The app verifier retrieves the installed test APK, checks its identity across execution and extracts these frames from that artifact. It independently compares the native final review and request/review/effect bindings, checks bounded monotonic progress, and requires a second distinct protected request after discard/hidden ACK. CameraX acquisition, ZXing pixel decoding and actual permission prompts are outside this injected-input lane.
+The Android isolated app lane uses the actual Flutter platform-view channel and production native camera admission/dispatch/completion with injected decoded UR frames from the excluded e2e source set. `vault-test-host vault-request-qr-fixture` generates frames for the restored native-vault account; the ordinary `qr-fixture` remains a different synthetic account. `verify-vault-request-frames` requires exact original request bytes after bounded reassembly. The app verifier retrieves the installed test APK, checks its identity across execution and extracts these frames from that artifact. It independently compares the native final review and request/review/effect bindings, checks bounded monotonic progress, and requires a second distinct protected request after discard/hidden ACK. CameraX acquisition, ZXing pixel decoding and actual permission prompts are outside this injected-input lane.
 
 The isolated iOS app lane exercises the same Flutter review/discard/replacement through the real native camera registry, `IOSQrFrameCoordinator`, Rust dispatch and final commit. Only its explicit Debug/Simulator test build substitutes custody and injects decoded public UR frames. Actual camera permission and production presentation-safety predicates remain active; the verifier requires an authorized camera status without claiming that a system prompt appeared on every run. It binds pre-build source, exact test-run manifest/test runner and built/installed/post-run app hashes, then verifies the two distinct native reviews/bindings and original request frames from the installed app. AVFoundation sensor acquisition, pixel decoding, unsafe-capture/background transitions in this app lane, real Keychain authentication and physical screen-to-camera exchange remain outstanding.
 
@@ -167,7 +167,7 @@ The camera adapters close frame admission immediately on stop. Hardware capture 
 
 ### Intake-budget application cases
 
-`seal-test-host intake-budget-fixtures <fresh-directory>` produces deterministic
+`vault-test-host intake-budget-fixtures <fresh-directory>` produces deterministic
 carriers from the unchanged public Testnet Immediate-17 request. The compact
 carrier format retains bounded fragment seeds and zero-based schedules; it does
 not allocate a raw response log in either app adapter.
@@ -200,7 +200,7 @@ throughput remain separate acceptance requirements.
 
 ### Exact PCZT and envelope byte cases
 
-`seal-test-host byte-boundary-fixtures <fresh-directory>` generates a valid
+`vault-test-host byte-boundary-fixtures <fresh-directory>` generates a valid
 65,536-byte PCZT by adding bounded unknown global metadata to the public
 Immediate-17 vector. It validates unchanged transaction effects and economic
 fields while deriving a distinct request digest and exact native review. This
@@ -288,7 +288,7 @@ not require a wire-version change:
   key-access/signing lease only at deliberate signing authentication, and keep
   transaction expiry height separate from all monotonic UI deadlines.
 
-`seal-protocol` exports the pure shape and phase calculations from
+`vault-protocol` exports the pure shape and phase calculations from
 `resource_policy.rs`. Exporting those calculations does not integrate a measured
 transport profile into the mobile owner: the shared mobile path still uses
 compiled phase limits rather than a cycle-derived scan window. The count limits
@@ -344,7 +344,7 @@ bash scripts/verify-qr.sh host
 python3 scripts/verify-account-qr.py
 bash scripts/verify-qr.sh android
 bash scripts/verify-qr.sh ios
-SEAL_IOS_TEST_DESTINATION='platform=iOS Simulator,id=<simulator UDID>' bash scripts/verify-qr.sh ios-tests
+VAULT_IOS_TEST_DESTINATION='platform=iOS Simulator,id=<simulator UDID>' bash scripts/verify-qr.sh ios-tests
 ```
 
 The macOS host lane generates actual QR rasters, decodes them independently with Vision, compares each decoded fragment with its exact original, and sends those decoded strings through the real native C ABI to the frozen review and bindings. It exercises reordered/duplicate input, stale frames, malformed input and cancellation. Rust covers owner state transitions and adversarial framing/validation; Flutter covers permissions, progress, deadlines, stale results and narrow large-text layout. Android/iOS build, native test and final-artifact checks remain separate layers. Vision raster decoding is software evidence, not a camera or physical iOS test.
@@ -373,8 +373,8 @@ reconstruction does not establish transaction validity or signing admission.
 
 ```bash
 mkdir -p artifacts/qr-scan-replay
-cargo test --offline --locked -p seal-test-host --example qr_scan_replay
-cargo run --offline --locked -p seal-test-host --example qr_scan_replay -- \
+cargo test --offline --locked -p vault-test-host --example qr_scan_replay
+cargo run --offline --locked -p vault-test-host --example qr_scan_replay -- \
   fixtures/producer-contract/immediate-migration-17-inputs/legacy-request.cbor \
   artifacts/qr-scan-replay/report.json
 ```

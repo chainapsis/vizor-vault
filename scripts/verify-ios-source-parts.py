@@ -195,14 +195,14 @@ def build_command(simulator, build):
         "xcodebuild", "-workspace", "app/ios/Runner.xcworkspace", "-scheme", "RunnerAppE2E",
         "-configuration", "Debug", "-sdk", "iphonesimulator",
         "-destination", f"platform=iOS Simulator,id={simulator}", "-derivedDataPath", str(build),
-        "CODE_SIGNING_ALLOWED=NO", "SEAL_APP_TEST_CONDITIONS=SEAL_APP_E2E",
-        f"SEAL_APP_BUNDLE_IDENTIFIER={PACKAGE}", f"SEAL_E2E_FIXTURE_NETWORK={TESTNET_FIXTURE_NETWORK}",
+        "CODE_SIGNING_ALLOWED=NO", "VAULT_APP_TEST_CONDITIONS=VAULT_APP_E2E",
+        f"VAULT_APP_BUNDLE_IDENTIFIER={PACKAGE}", f"VAULT_E2E_FIXTURE_NETWORK={TESTNET_FIXTURE_NETWORK}",
         "-parallel-testing-enabled", "NO",
     ]
 
 
 def verify_build_command(command):
-    definitions = [part.removeprefix("SEAL_E2E_FIXTURE_NETWORK=") for part in command if part.startswith("SEAL_E2E_FIXTURE_NETWORK=")]
+    definitions = [part.removeprefix("VAULT_E2E_FIXTURE_NETWORK=") for part in command if part.startswith("VAULT_E2E_FIXTURE_NETWORK=")]
     if definitions != [TESTNET_FIXTURE_NETWORK]:
         raise RuntimeError("Source-part lane requires one exact Testnet public-fixture input")
     return sha256(definitions[0].encode())
@@ -413,7 +413,7 @@ def main():
 
     fixture = output / "generated-source-parts"
     with (output / "generate.log").open("x") as log:
-        subprocess.run(["cargo", "run", "--locked", "-p", "seal-test-host", "--",
+        subprocess.run(["cargo", "run", "--locked", "-p", "vault-test-host", "--",
                         "source-part-boundary-fixtures", fixture], cwd=ROOT,
                        stdout=log, stderr=subprocess.STDOUT, check=True, timeout=300)
     manifest, expected_review = validate_fixture_root(fixture)
@@ -431,7 +431,7 @@ def main():
     command = build_command(args.simulator, build)
     define_sha256 = verify_build_command(command)
     environment = os.environ.copy()
-    environment["SEAL_E2E_FIXTURE_NETWORK"] = TESTNET_FIXTURE_NETWORK
+    environment["VAULT_E2E_FIXTURE_NETWORK"] = TESTNET_FIXTURE_NETWORK
     with (output / "build.log").open("x") as log:
         subprocess.run(command + ["build-for-testing"], cwd=ROOT, env=environment,
                        stdout=log, stderr=subprocess.STDOUT, check=True, timeout=900)

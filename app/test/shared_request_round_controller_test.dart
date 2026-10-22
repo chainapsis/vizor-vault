@@ -2,14 +2,14 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/account_display_name.dart';
-import 'package:seal/data/camera_service.dart';
-import 'package:seal/data/presentation_preferences_service.dart';
-import 'package:seal/data/shared_spend_service.dart';
-import 'package:seal/ui/request_controller.dart';
-import 'package:seal/ui/shared_request_controller.dart';
-import 'package:seal/ui/shared_request_screen.dart';
-import 'package:seal/ui/lazy_qr_frame_player.dart';
+import 'package:vault/data/account_display_name.dart';
+import 'package:vault/data/camera_service.dart';
+import 'package:vault/data/presentation_preferences_service.dart';
+import 'package:vault/data/shared_spend_service.dart';
+import 'package:vault/ui/request_controller.dart';
+import 'package:vault/ui/shared_request_controller.dart';
+import 'package:vault/ui/shared_request_screen.dart';
+import 'package:vault/ui/lazy_qr_frame_player.dart';
 
 import 'support/shared_spend_fixture_service.dart';
 

@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:seal/data/spend_review.dart';
+import 'package:vault/data/spend_review.dart';
 
 /// Public synthetic presentation facts. These are not signed SDK vectors or
 /// evidence that native custody accepts the illustrated transaction shapes.

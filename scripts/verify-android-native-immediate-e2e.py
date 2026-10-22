@@ -132,7 +132,7 @@ def prepare(case: str, destination: Path) -> None:
     if case not in corpus.CASES:
         raise RuntimeError("Unknown native Immediate case")
     subprocess.run([
-        "cargo", "run", "--locked", "-p", "seal-test-host", "--",
+        "cargo", "run", "--locked", "-p", "vault-test-host", "--",
         "immediate-corpus-request-qr-fixture", case, str(destination),
     ], cwd=ROOT, check=True)
     corpus.verify_fixture(case, destination)
@@ -175,7 +175,7 @@ def verify(
     )
     verified_response = fixture / "verified-response-qr"
     subprocess.run([
-        "cargo", "run", "--locked", "-p", "seal-test-host", "--",
+        "cargo", "run", "--locked", "-p", "vault-test-host", "--",
         "immediate-corpus-response-qr-fixture", case, str(response_path),
         str(verified_response),
     ], cwd=ROOT, check=True)
@@ -185,12 +185,12 @@ def verify(
     if evidence["responseMatrices"] != canonical:
         raise RuntimeError("Displayed Immediate QR matrices differ from canonical native output")
     subprocess.run([
-        "cargo", "run", "--locked", "-p", "seal-test-host", "--",
+        "cargo", "run", "--locked", "-p", "vault-test-host", "--",
         "verify-immediate-corpus-response-frames", case, str(decoded_frames),
         str(response_path),
     ], cwd=ROOT, check=True)
     result = subprocess.run([
-        "cargo", "run", "--locked", "-p", "seal-test-host", "--",
+        "cargo", "run", "--locked", "-p", "vault-test-host", "--",
         "finalize-immediate-corpus-response", case, str(response_path),
     ], cwd=ROOT, check=True, capture_output=True, text=True)
     finalization = json.loads(result.stdout)

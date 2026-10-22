@@ -1,12 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/recovery_service.dart';
-import 'package:seal/data/vault_service.dart';
-import 'package:seal/ui/app_controller.dart';
-import 'package:seal/ui/app_theme.dart';
-import 'package:seal/ui/product_shell.dart';
-import 'package:seal/ui/seal_controller.dart';
-import 'package:seal/ui/vault_problem.dart';
+import 'package:vault/data/recovery_service.dart';
+import 'package:vault/data/vault_service.dart';
+import 'package:vault/ui/app_controller.dart';
+import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/product_shell.dart';
+import 'package:vault/ui/vault_controller.dart';
+import 'package:vault/ui/vault_problem.dart';
 
 import 'support/custody_fakes.dart';
 import 'support/design_capture.dart';
@@ -49,7 +49,7 @@ void main() {
         final setup =
             scenario.contains('preparation') ||
             scenario == 'gallery-restore-selection';
-        final signer = SealController(CustodyObservationNative());
+        final signer = VaultController(CustodyObservationNative());
         final app = AppController(
           signer,
           passphraseService: PassphraseFake(),

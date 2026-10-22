@@ -16,7 +16,7 @@ second setup/removal, migration or fallback exists. See the
 [mobile network contract](G2_MOBILE.md#runtime-signing-network).
 
 Isolated harnesses may select public fixture files with
-`SEAL_E2E_FIXTURE_NETWORK=mainnet|testnet`; this input must not select production
+`VAULT_E2E_FIXTURE_NETWORK=mainnet|testnet`; this input must not select production
 Dart/native policy or a package identity. A fixture selection is not evidence
 that the app selected its network. Verify Settings activation in each app lane.
 Physical custody, protected reads, update continuity and optical
@@ -24,8 +24,8 @@ exchange remain separate acceptance gates.
 
 ## Verification boundaries
 
-- G1 Rust validation commands are `cargo test --locked -p seal-protocol`, `cargo test --locked -p seal-core`, and `cargo test --locked -p seal-test-host`. Run formatting and Clippy for changed crates. Command availability does not establish a passing result.
-- Run `python3 scripts/check-signer-boundary.py` for the independently selected signer graph, `python3 scripts/inspect-dependency-pins.py` for dependency pins, and `python3 scripts/check-clean-source.py` for a source-only rebuild in a separate target directory. Audit the source boundary in addition to the graph. `bash scripts/verify-g2.sh host|android|ios` runs the separate G2.1 lanes; `all` runs them sequentially. `seal-mobile` must never enable `test-authorization`. `bash scripts/verify-qr.sh host|android|ios|ios-tests` adds the camera review/QR raster checks; the host raster decoder requires macOS Vision.
+- G1 Rust validation commands are `cargo test --locked -p vault-protocol`, `cargo test --locked -p vault-core`, and `cargo test --locked -p vault-test-host`. Run formatting and Clippy for changed crates. Command availability does not establish a passing result.
+- Run `python3 scripts/check-signer-boundary.py` for the independently selected signer graph, `python3 scripts/inspect-dependency-pins.py` for dependency pins, and `python3 scripts/check-clean-source.py` for a source-only rebuild in a separate target directory. Audit the source boundary in addition to the graph. `bash scripts/verify-g2.sh host|android|ios` runs the separate G2.1 lanes; `all` runs them sequentially. `vault-mobile` must never enable `test-authorization`. `bash scripts/verify-qr.sh host|android|ios|ios-tests` adds the camera review/QR raster checks; the host raster decoder requires macOS Vision.
 - Use `fvm flutter`, never bare `flutter`. Flutter 3.47.2 and Rust 1.97.1 are pinned. Do not copy Vizor-specific form-factor defines into this project unless it actually implements that build contract.
 - Private companion tooling checks are `python3 scripts/test-private-companion-source.py`, `python3 scripts/test-vizor-integration-verifier.py` and `python3 scripts/test-companion-validation-snapshot.py`; synthetic orchestration tests are separate from the actual direct-source Cargo lane.
 - Rust changes require focused tests plus formatting/static checks for the affected crate. Use authoritative upstream APIs and pin the exact Zcash/PCZT dependency revisions.
@@ -56,13 +56,13 @@ verification of the independent frozen assembly. See
 ## Reference command list
 
 Select the signer independently from the host prover to avoid Cargo feature
-unification. The reference workspace contains `seal-core`, `seal-protocol`,
-`seal-test-host` and `seal-mobile`.
+unification. The reference workspace contains `vault-core`, `vault-protocol`,
+`vault-test-host` and `vault-mobile`.
 
 ```bash
-cargo test --locked -p seal-protocol
-cargo test --locked -p seal-core
-cargo test --locked -p seal-test-host
+cargo test --locked -p vault-protocol
+cargo test --locked -p vault-core
+cargo test --locked -p vault-test-host
 python3 scripts/check-signer-boundary.py
 python3 scripts/inspect-dependency-pins.py
 python3 scripts/check-clean-source.py
@@ -80,7 +80,7 @@ The host CLI uses only synthetic fixtures; `generate` writes or overwrites its g
 
 Two separate opt-in cases use the normal isolated `com.chainapsis.seal.e2e`
 app. Both require an exact 40-character
-`SEAL_EXPECTED_SOURCE_REVISION`, a fresh Root-owned public-fixture installation,
+`VAULT_EXPECTED_SOURCE_REVISION`, a fresh Root-owned public-fixture installation,
 the ordinary profile and no two-app namespace. The normal signing verifier
 still selects its original case; neither walkthrough replaces that lane.
 

@@ -54,16 +54,16 @@ final class IOSPassphraseContextOwner {
   let id: String
   let deadline: TimeInterval
   private let lock = NSLock()
-  private let cancelNative: (SealNativeToken) -> UInt32
-  private var token: SealNativeToken
+  private let cancelNative: (VaultNativeToken) -> UInt32
+  private var token: VaultNativeToken
   private var phase: Phase = .input
   private var cancelDeadline: TimeInterval?
   private static let cleanupBudget: TimeInterval = 120
   private static let retryDelay: TimeInterval = 0.01
 
   init(
-    id: String, deadline: TimeInterval, token: inout SealNativeToken,
-    cancel: @escaping (SealNativeToken) -> UInt32
+    id: String, deadline: TimeInterval, token: inout VaultNativeToken,
+    cancel: @escaping (VaultNativeToken) -> UInt32
   ) {
     self.id = id
     self.deadline = deadline
@@ -74,7 +74,7 @@ final class IOSPassphraseContextOwner {
 
   func submit(
     first: UnsafeBufferPointer<UInt8>, confirmation: UnsafeBufferPointer<UInt8>,
-    body: (SealNativeToken, UnsafeBufferPointer<UInt8>, UnsafeBufferPointer<UInt8>) -> UInt32
+    body: (VaultNativeToken, UnsafeBufferPointer<UInt8>, UnsafeBufferPointer<UInt8>) -> UInt32
   ) -> UInt32? {
     lock.lock()
     guard phase == .input else { lock.unlock(); return nil }
@@ -89,7 +89,7 @@ final class IOSPassphraseContextOwner {
     return status
   }
 
-  func prepare(_ body: (SealNativeToken) -> UInt32) -> UInt32? {
+  func prepare(_ body: (VaultNativeToken) -> UInt32) -> UInt32? {
     lock.lock()
     guard phase == .submitted else { lock.unlock(); return nil }
     var borrowed = token
@@ -103,7 +103,7 @@ final class IOSPassphraseContextOwner {
     return status
   }
 
-  func commit(_ body: (SealNativeToken) -> UInt32) -> Bool {
+  func commit(_ body: (VaultNativeToken) -> UInt32) -> Bool {
     lock.lock()
     guard phase == .prepared else { lock.unlock(); return false }
     var owned = token

@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/signer_network.dart';
+import 'package:vault/data/signer_network.dart';
 
 /// Existing presentation fixtures describe Testnet, after a native activation.
 /// This host-only precondition neither changes the app's Mainnet startup nor

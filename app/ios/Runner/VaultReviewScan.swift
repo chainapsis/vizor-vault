@@ -12,8 +12,8 @@ extension IOSVaultReviewProfile {
 
 final class IOSVaultReviewBinding {
   private enum Value {
-    case ordinary(SealNativeBinding)
-    case independentBatch(SealNativeBatchBinding)
+    case ordinary(VaultNativeBinding)
+    case independentBatch(VaultNativeBatchBinding)
   }
   private var value: Value
   let profile: IOSVaultReviewProfile
@@ -34,8 +34,8 @@ final class IOSVaultReviewBinding {
     default: return false
     }
   }
-  func withBinding<T>(ordinary: (SealNativeBinding) -> T,
-                      independentBatch: (SealNativeBatchBinding) -> T) -> T? {
+  func withBinding<T>(ordinary: (VaultNativeBinding) -> T,
+                      independentBatch: (VaultNativeBatchBinding) -> T) -> T? {
     guard !closed else { return nil }
     switch value {
     case .ordinary(let binding): return ordinary(binding)
@@ -44,7 +44,7 @@ final class IOSVaultReviewBinding {
   }
   // Keeps the released ordinary binding accessor source-compatible while the
   // disjoint batch profile requires callers to name both variants explicitly.
-  func withBinding<T>(_ ordinary: (SealNativeBinding) -> T) -> T? {
+  func withBinding<T>(_ ordinary: (VaultNativeBinding) -> T) -> T? {
     guard !closed else { return nil }
     guard case .ordinary(let binding) = value else { return nil }
     return ordinary(binding)
@@ -97,11 +97,11 @@ final class IOSVaultReviewBinding {
       }
     }
     if profile == .independentTransactionBatchV1 {
-      var binding = SealNativeBatchBinding()
+      var binding = VaultNativeBatchBinding()
       withUnsafeMutableBytes(of: &binding, fill)
       return IOSVaultReviewBinding(.independentBatch(binding), handle: handle, profile: profile)
     }
-    var binding = SealNativeBinding()
+    var binding = VaultNativeBinding()
     withUnsafeMutableBytes(of: &binding, fill)
     return IOSVaultReviewBinding(.ordinary(binding), handle: handle, profile: profile)
   }
@@ -140,7 +140,7 @@ final class IOSVaultReviewScan {
     let profile: IOSVaultReviewProfile
     let storageOwner: IOSVaultStorageGate.Owner
     var phase = Phase.preparing
-    var handle: SealNativeToken?
+    var handle: VaultNativeToken?
     var hex: String?
     var binding: IOSVaultReviewBinding?
     var timer: DispatchWorkItem?
@@ -162,7 +162,7 @@ final class IOSVaultReviewScan {
   private let cameraOccupied: () -> Bool
   private let registerCamera: (String) -> Bool
   private let clearCamera: (String) -> Void
-  private let cancelNative: (SealNativeToken) -> UInt32
+  private let cancelNative: (VaultNativeToken) -> UInt32
   private let revoke: (String) -> Void
   private var operation: Operation?
   private var cleanupFault = false
@@ -170,7 +170,7 @@ final class IOSVaultReviewScan {
   init(coordinator: IOSVaultCoordinator, now: @escaping () -> TimeInterval = IOSMonotonicClock.now,
        foreground: @escaping () -> Bool, cameraOccupied: @escaping () -> Bool,
        registerCamera: @escaping (String) -> Bool, clearCamera: @escaping (String) -> Void,
-       cancelNative: @escaping (SealNativeToken) -> UInt32, revoke: @escaping (String) -> Void) {
+       cancelNative: @escaping (VaultNativeToken) -> UInt32, revoke: @escaping (String) -> Void) {
     self.coordinator = coordinator; self.now = now; self.foreground = foreground
     self.cameraOccupied = cameraOccupied; self.registerCamera = registerCamera
     self.clearCamera = clearCamera; self.cancelNative = cancelNative; self.revoke = revoke

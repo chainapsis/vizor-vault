@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/ui/app_theme.dart';
-import 'package:seal/ui/welcome_screen.dart';
+import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/welcome_screen.dart';
 
 import 'support/design_capture.dart';
 

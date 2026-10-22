@@ -512,29 +512,29 @@ internal class E2EDirectDiceWordRelay {
 }
 
 class E2EMainActivity : MainActivity() {
-    internal val creationMode by lazy { intent.getBooleanExtra("sealCreationMode", false) }
-    internal val directDiceLane by lazy { intent.getBooleanExtra("sealDirectDiceLane", false) }
+    internal val creationMode by lazy { intent.getBooleanExtra("vaultCreationMode", false) }
+    internal val directDiceLane by lazy { intent.getBooleanExtra("vaultDirectDiceLane", false) }
     private val directDiceRelay = E2EDirectDiceWordRelay()
     internal val creationModeLaunches = AtomicInteger()
     internal val nativePublicDraftRestores = AtomicInteger()
     internal val nativeProductionCreates = AtomicInteger()
     internal val creationModeStoreCommits = AtomicInteger()
-    internal val appFaultScenario by lazy { AppFaultScenario.parse(intent.getStringExtra("sealAppFaultScenario")) }
+    internal val appFaultScenario by lazy { AppFaultScenario.parse(intent.getStringExtra("vaultAppFaultScenario")) }
     internal val sourcePartBoundaryScenario by lazy {
-        SourcePartBoundaryScenario.parse(intent.getStringExtra("sealSourcePartBoundaryScenario"))
+        SourcePartBoundaryScenario.parse(intent.getStringExtra("vaultSourcePartBoundaryScenario"))
     }
     internal val intakeBudgetInput by lazy {
-        intent.getStringExtra("sealIntakeBudgetScenario")?.let { E2EIntakeBudgetInput.parse(assets, it) }
+        intent.getStringExtra("vaultIntakeBudgetScenario")?.let { E2EIntakeBudgetInput.parse(assets, it) }
     }
     internal val intakeBudgetCapture by lazy { intakeBudgetInput?.let(::E2EIntakeBudgetCapture) }
     internal val byteBoundaryInput by lazy {
-        intent.getStringExtra("sealByteBoundaryScenario")?.let { E2EByteBoundaryInput.parse(assets, it) }
+        intent.getStringExtra("vaultByteBoundaryScenario")?.let { E2EByteBoundaryInput.parse(assets, it) }
     }
     internal val byteBoundaryCapture by lazy { byteBoundaryInput?.let(::E2EByteBoundaryCapture) }
     internal val hasBoundaryDiagnostics get() =
         appFaultScenario != null || sourcePartBoundaryScenario != null || intakeBudgetInput != null || byteBoundaryInput != null
     internal val signingFaultScenario by lazy {
-        SigningFaultScenario.parse(intent.getStringExtra("sealSigningFaultScenario"))
+        SigningFaultScenario.parse(intent.getStringExtra("vaultSigningFaultScenario"))
     }
     internal val signingFaultControl = E2ESigningFaultControl()
     internal val appFaultCounters = E2EAppFaultCounters()
@@ -625,7 +625,7 @@ class E2EMainActivity : MainActivity() {
     internal override fun createQrCameraViewFactory(
         messenger: io.flutter.plugin.common.BinaryMessenger,
     ): io.flutter.plugin.platform.PlatformViewFactory {
-        if (!intent.getBooleanExtra("sealCameraPath", false)) {
+        if (!intent.getBooleanExtra("vaultCameraPath", false)) {
             return E2EReviewQrViewFactory(this, messenger, requestCaptures)
         }
         productionCameraFactorySelected.set(true)

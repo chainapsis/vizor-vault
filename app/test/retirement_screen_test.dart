@@ -6,12 +6,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/retirement_service.dart';
-import 'package:seal/data/vault_service.dart';
-import 'package:seal/ui/app_controller.dart';
-import 'package:seal/ui/app_theme.dart';
-import 'package:seal/ui/product_shell.dart';
-import 'package:seal/ui/seal_controller.dart';
+import 'package:vault/data/retirement_service.dart';
+import 'package:vault/data/vault_service.dart';
+import 'package:vault/ui/app_controller.dart';
+import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/product_shell.dart';
+import 'package:vault/ui/vault_controller.dart';
 
 import 'support/custody_fakes.dart';
 import 'support/retirement_fakes.dart';
@@ -39,7 +39,7 @@ void main() {
               : const Size(390, 844);
           addTearDown(tester.view.resetDevicePixelRatio);
           addTearDown(tester.view.resetPhysicalSize);
-          final signer = SealController(CustodyObservationNative());
+          final signer = VaultController(CustodyObservationNative());
           final service = RecordingRetirementService();
           final app = AppController(
             signer,
@@ -116,7 +116,7 @@ void main() {
               );
               image.dispose();
               const directory = String.fromEnvironment(
-                'SEAL_CAPTURE_DIRECTORY',
+                'VAULT_CAPTURE_DIRECTORY',
                 defaultValue: '../artifacts/flutter-retirement',
               );
               final output = File(

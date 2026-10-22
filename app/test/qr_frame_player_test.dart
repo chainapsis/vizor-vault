@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/qr_frame.dart';
-import 'package:seal/ui/app_theme.dart';
-import 'package:seal/ui/qr_frame_player.dart';
+import 'package:vault/data/qr_frame.dart';
+import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/qr_frame_player.dart';
 
 import 'support/design_capture.dart';
 

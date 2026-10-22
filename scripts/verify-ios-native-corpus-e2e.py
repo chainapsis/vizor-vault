@@ -103,8 +103,8 @@ def build_lane(build: Path, current: Path, destination: str, network: str) -> tu
         "baseTestRunSha256": base.sha256(manifests[0]), "testRunSha256": base.sha256(selected),
         "installedAppHashes": base.app_identity(app), "testRunnerHashes": base.tree_identity(runner),
         "testBundlePath": target["TestBundlePath"], "packagedFixtures": packaged,
-        "runId": target["EnvironmentVariables"]["SEAL_NATIVE_PRODUCER_RUN_ID"],
-        "runtimeNonce": target["EnvironmentVariables"]["SEAL_NATIVE_PRODUCER_RUNTIME_NONCE"],
+        "runId": target["EnvironmentVariables"]["VAULT_NATIVE_PRODUCER_RUN_ID"],
+        "runtimeNonce": target["EnvironmentVariables"]["VAULT_NATIVE_PRODUCER_RUNTIME_NONCE"],
         "corpusDescriptorSha256": corpus.digest(descriptor),
     }, reviews
 

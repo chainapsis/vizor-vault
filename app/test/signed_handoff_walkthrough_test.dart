@@ -1,16 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/recovery_service.dart';
-import 'package:seal/data/vault_service.dart';
-import 'package:seal/main.dart';
-import 'package:seal/ui/app_controller.dart';
-import 'package:seal/ui/app_theme.dart';
-import 'package:seal/ui/lazy_qr_frame_player.dart';
-import 'package:seal/ui/product_shell.dart';
-import 'package:seal/ui/qr_frame_player.dart';
-import 'package:seal/ui/seal_controller.dart';
-import 'package:seal/ui/shared_request_screen.dart';
+import 'package:vault/data/recovery_service.dart';
+import 'package:vault/data/vault_service.dart';
+import 'package:vault/main.dart';
+import 'package:vault/ui/app_controller.dart';
+import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/lazy_qr_frame_player.dart';
+import 'package:vault/ui/product_shell.dart';
+import 'package:vault/ui/qr_frame_player.dart';
+import 'package:vault/ui/vault_controller.dart';
+import 'package:vault/ui/shared_request_screen.dart';
 
 import 'support/custody_fakes.dart';
 import 'support/design_capture.dart';
@@ -107,7 +107,7 @@ void main() {
           () => messenger.setMockMethodCallHandler(_sharedChannel, null),
         );
 
-        final signer = SealController(CustodyObservationNative());
+        final signer = VaultController(CustodyObservationNative());
         final service = RecordingSharedSpendService();
         addTearDown(service.dispose);
         final app = AppController(
@@ -245,12 +245,12 @@ void main() {
         () => messenger.setMockMethodCallHandler(_sharedChannel, null),
       );
 
-      final signer = SealController(CustodyObservationNative());
+      final signer = VaultController(CustodyObservationNative());
       final service = RecordingSharedSpendService();
       addTearDown(service.dispose);
       addTearDown(signer.dispose);
       await tester.pumpWidget(
-        SealApp(
+        VaultApp(
           passphraseService: PassphraseFake(),
           controller: signer,
           vaultService: MemoryVaultService(

@@ -1,14 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/native_service.dart';
-import 'package:seal/data/retirement_service.dart';
-import 'package:seal/data/signer_network.dart';
-import 'package:seal/data/vault_service.dart';
-import 'package:seal/main.dart';
-import 'package:seal/ui/app_controller.dart';
-import 'package:seal/ui/product_shell.dart';
-import 'package:seal/ui/seal_controller.dart';
+import 'package:vault/data/native_service.dart';
+import 'package:vault/data/retirement_service.dart';
+import 'package:vault/data/signer_network.dart';
+import 'package:vault/data/vault_service.dart';
+import 'package:vault/main.dart';
+import 'package:vault/ui/app_controller.dart';
+import 'package:vault/ui/product_shell.dart';
+import 'package:vault/ui/vault_controller.dart';
 
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
@@ -53,7 +53,7 @@ void main() {
     MemoryVaultService vault, {
     RetirementService? retirement,
   }) {
-    final signer = SealController(CustodyObservationNative());
+    final signer = VaultController(CustodyObservationNative());
     final result = AppController(
       signer,
       vaultService: vault,
@@ -294,10 +294,10 @@ void main() {
   );
 
   testWidgets('successful Settings switch stays on Settings', (tester) async {
-    final signer = SealController(CustodyObservationNative());
+    final signer = VaultController(CustodyObservationNative());
     addTearDown(signer.dispose);
     await tester.pumpWidget(
-      SealApp(
+      VaultApp(
         controller: signer,
         vaultService: MemoryVaultService(
           state: VaultState.locked,
@@ -335,8 +335,8 @@ void main() {
     'Welcome Settings explains why Testnet needs the existing wallet',
     (tester) async {
       await tester.pumpWidget(
-        SealApp(
-          controller: SealController(CustodyObservationNative()),
+        VaultApp(
+          controller: VaultController(CustodyObservationNative()),
           vaultService: MemoryVaultService(),
           passphraseService: PassphraseFake(),
         ),

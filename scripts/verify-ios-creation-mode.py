@@ -46,9 +46,9 @@ def inject_manifest(original, destination, run_id, nonce):
         raise RuntimeError("Unexpected app test targets")
     target = manifest["RunnerAppUITests"]
     for key in ("EnvironmentVariables", "TestingEnvironmentVariables", "UITargetAppEnvironmentVariables"):
-        env = {key: value for key, value in target.get(key, {}).items() if not key.startswith("SEAL_")}
+        env = {key: value for key, value in target.get(key, {}).items() if not key.startswith("VAULT_")}
         if key != "UITargetAppEnvironmentVariables":
-            env.update(SEAL_IOS_CREATION_RUN_ID=run_id, SEAL_IOS_CREATION_NONCE=nonce)
+            env.update(VAULT_IOS_CREATION_RUN_ID=run_id, VAULT_IOS_CREATION_NONCE=nonce)
         target[key] = env
     target["UITargetAppCommandLineArguments"] = []
     target["OnlyTestIdentifiers"] = [REQUIRED_TEST.removesuffix("()")]
@@ -206,7 +206,7 @@ def main():
     verify_ui(json.loads(ui_bytes))
     (current / "ui-cases.json").write_bytes(ui_bytes)
     oracle = current / "pairing-oracle"
-    run(["cargo", "run", "--locked", "-p", "seal-test-host", "--",
+    run(["cargo", "run", "--locked", "-p", "vault-test-host", "--",
          "vault-pairing-context-qr-fixture", oracle], timeout=180)
     frame_count = len(json.loads((oracle / "frames.json").read_text())["frames"])
     if not 1 <= frame_count <= 6:
@@ -230,7 +230,7 @@ def main():
     restored = current / "restored"
     shutil.copyfile(oracle / "frames.json", restored / "frames.json")
     run(["swift", ROOT / "scripts/decode-qr-raster.swift", restored], timeout=180)
-    run(["cargo", "run", "--locked", "-p", "seal-test-host", "--", "verify-pairing-context-frames",
+    run(["cargo", "run", "--locked", "-p", "vault-test-host", "--", "verify-pairing-context-frames",
          restored / "decoded-frames.json", oracle / "pairing-context.cbor"], timeout=180)
     if (data_path / "Documents/seal-app-e2e-signed-response.cbor").exists():
         raise RuntimeError("Creation case unexpectedly produced a signing response")

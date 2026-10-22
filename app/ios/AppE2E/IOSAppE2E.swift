@@ -1,4 +1,4 @@
-#if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+#if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
 import AVFoundation
 import CryptoKit
 import Darwin
@@ -51,8 +51,8 @@ private enum IOSCreationModeE2E {
   static var phase: String { resuming ? "resume" : "fresh" }
   static var createDraftCalls = 0
   static var restoreDraftCalls = 0
-  static var runId: String { requiredEnvironment("SEAL_IOS_CREATION_RUN_ID") }
-  static var nonce: String { requiredEnvironment("SEAL_IOS_CREATION_NONCE") }
+  static var runId: String { requiredEnvironment("VAULT_IOS_CREATION_RUN_ID") }
+  static var nonce: String { requiredEnvironment("VAULT_IOS_CREATION_NONCE") }
   static var directory: URL {
     FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
   }
@@ -93,8 +93,8 @@ private enum IOSDiceCreationE2E {
   static var createCalls = 0
   static var diceCount = 0
   static var finishCalls = 0
-  static var runId: String { requiredEnvironment("SEAL_IOS_DICE_RUN_ID") }
-  static var nonce: String { requiredEnvironment("SEAL_IOS_DICE_NONCE") }
+  static var runId: String { requiredEnvironment("VAULT_IOS_DICE_RUN_ID") }
+  static var nonce: String { requiredEnvironment("VAULT_IOS_DICE_NONCE") }
   static var directory: URL {
     FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
   }
@@ -260,7 +260,7 @@ private enum IOSSigningRoundE2E {
       precondition(receipt["passphraseContextKindAfterDrain"] as? Int == 1)
     }
     backgroundCompletionVerified = true
-    NSLog("SEAL_SIGNING_ROUND_E2E background_drain_verified case=%@", lifecycleCase.rawValue)
+    NSLog("VAULT_SIGNING_ROUND_E2E background_drain_verified case=%@", lifecycleCase.rawValue)
     DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
   }
 
@@ -312,7 +312,7 @@ private enum IOSSigningRoundE2E {
     return frames
   }
 
-  static func recordReview(protectedReads: Int, result: SealRoundReviewResult) {
+  static func recordReview(protectedReads: Int, result: VaultRoundReviewResult) {
     lock.lock()
     precondition(scanBaselines.count > reviews)
     precondition(protectedReads == scanBaselines[reviews]["protectedReads"]!)
@@ -328,7 +328,7 @@ private enum IOSSigningRoundE2E {
     DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
   }
 
-  static func recordApproval(protectedReads: Int, result: SealRoundLeaseResult) {
+  static func recordApproval(protectedReads: Int, result: VaultRoundLeaseResult) {
     lock.lock()
     precondition(scanBaselines.count > approvals)
     precondition(protectedReads == scanBaselines[approvals]["protectedReads"]!)
@@ -341,7 +341,7 @@ private enum IOSSigningRoundE2E {
     DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
   }
 
-  static func recordFinish(protectedReads: Int, result: SealRoundResponseResult) {
+  static func recordFinish(protectedReads: Int, result: VaultRoundResponseResult) {
     lock.lock()
     precondition(scanBaselines.count > finishes)
     precondition(protectedReads == scanBaselines[finishes]["protectedReads"]! + 1
@@ -355,7 +355,7 @@ private enum IOSSigningRoundE2E {
     DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
   }
 
-  static func recordRedisplay(protectedReads: Int, result: SealRoundDisplayResult) {
+  static func recordRedisplay(protectedReads: Int, result: VaultRoundDisplayResult) {
     lock.lock()
     redisplays += 1
     precondition(redisplays <= 2)
@@ -385,7 +385,7 @@ private enum IOSSigningRoundE2E {
     entry["outcome"] = outcome
     nativeResults.append(entry)
     NSLog(
-      "SEAL_SIGNING_ROUND_E2E stage=hiddenAck status=%u remaining_ms=%u usable=%@ outcome=%u",
+      "VAULT_SIGNING_ROUND_E2E stage=hiddenAck status=%u remaining_ms=%u usable=%@ outcome=%u",
       status, remainingMs, (outcome == 1 || outcome == 2) ? "true" : "false", outcome)
     lock.unlock()
     DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
@@ -396,7 +396,7 @@ private enum IOSSigningRoundE2E {
     precondition(["operationMismatch", "roundMismatch"].contains(reason))
     lock.lock()
     coordinatorRejects.append(reason)
-    NSLog("SEAL_SIGNING_ROUND_E2E coordinator_reject=%@", reason)
+    NSLog("VAULT_SIGNING_ROUND_E2E coordinator_reject=%@", reason)
     lock.unlock()
     DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
   }
@@ -408,11 +408,11 @@ private enum IOSSigningRoundE2E {
       "stage": stage, "status": status, "remainingMs": remainingMs, "usable": usable,
     ])
     NSLog(
-      "SEAL_SIGNING_ROUND_E2E stage=%@ status=%u remaining_ms=%u usable=%@",
+      "VAULT_SIGNING_ROUND_E2E stage=%@ status=%u remaining_ms=%u usable=%@",
       stage, status, remainingMs, usable ? "true" : "false")
   }
 
-  private static func nonzero(_ token: SealNativeToken) -> Bool {
+  private static func nonzero(_ token: VaultNativeToken) -> Bool {
     withUnsafeBytes(of: token) { $0.contains { $0 != 0 } }
   }
 
@@ -447,8 +447,8 @@ private enum IOSSigningRoundE2E {
 
 private struct IOSCreationModeRecoveryNative: IOSRecoveryNative {
   let direct: IOSDirectRecoveryNative
-  func dictionary() -> SealNativeFinishResult { direct.dictionary() }
-  func create() -> SealNativeLeaseResult {
+  func dictionary() -> VaultNativeFinishResult { direct.dictionary() }
+  func create() -> VaultNativeLeaseResult {
     precondition(Thread.isMainThread && IOSCreationModeE2E.enabled && !IOSCreationModeE2E.resuming)
     IOSCreationModeE2E.createDraftCalls += 1
     // Exercise genuine generated provenance so backup challenge completion
@@ -457,31 +457,31 @@ private struct IOSCreationModeRecoveryNative: IOSRecoveryNative {
     IOSAppE2E.flushEvidence()
     return result
   }
-  func createDice() -> SealNativeLeaseResult { direct.createDice() }
-  func diceBaseWords(_ token: SealNativeToken) -> SealNativeFinishResult { direct.diceBaseWords(token) }
-  func diceAppend(_ token: SealNativeToken, face: UInt32) -> SealDiceMutationResult {
+  func createDice() -> VaultNativeLeaseResult { direct.createDice() }
+  func diceBaseWords(_ token: VaultNativeToken) -> VaultNativeFinishResult { direct.diceBaseWords(token) }
+  func diceAppend(_ token: VaultNativeToken, face: UInt32) -> VaultDiceMutationResult {
     direct.diceAppend(token, face: face)
   }
-  func diceUndo(_ token: SealNativeToken) -> SealDiceMutationResult { direct.diceUndo(token) }
-  func diceFinish(_ token: SealNativeToken) -> UInt32 { direct.diceFinish(token) }
-  func restore(_ bytes: UnsafeRawBufferPointer) -> SealNativeLeaseResult {
+  func diceUndo(_ token: VaultNativeToken) -> VaultDiceMutationResult { direct.diceUndo(token) }
+  func diceFinish(_ token: VaultNativeToken) -> UInt32 { direct.diceFinish(token) }
+  func restore(_ bytes: UnsafeRawBufferPointer) -> VaultNativeLeaseResult {
     precondition(Thread.isMainThread && IOSCreationModeE2E.enabled && IOSCreationModeE2E.resuming)
     IOSCreationModeE2E.restoreDraftCalls += 1
     let result = direct.restore(bytes)
     IOSAppE2E.flushEvidence()
     return result
   }
-  func words(_ token: SealNativeToken) -> SealNativeFinishResult { direct.words(token) }
-  func challenge(_ token: SealNativeToken) -> SealNativeFinishResult { direct.challenge(token) }
-  func abort(_ token: SealNativeToken) -> UInt32 { direct.abort(token) }
+  func words(_ token: VaultNativeToken) -> VaultNativeFinishResult { direct.words(token) }
+  func challenge(_ token: VaultNativeToken) -> VaultNativeFinishResult { direct.challenge(token) }
+  func abort(_ token: VaultNativeToken) -> UInt32 { direct.abort(token) }
   func reset() -> Bool { direct.reset() }
 }
 
 private struct IOSDiceCreationRecoveryNative: IOSRecoveryNative {
   let direct: IOSDirectRecoveryNative
-  func dictionary() -> SealNativeFinishResult { direct.dictionary() }
-  func create() -> SealNativeLeaseResult { preconditionFailure("Ordinary create is outside the dice lane") }
-  func createDice() -> SealNativeLeaseResult {
+  func dictionary() -> VaultNativeFinishResult { direct.dictionary() }
+  func create() -> VaultNativeLeaseResult { preconditionFailure("Ordinary create is outside the dice lane") }
+  func createDice() -> VaultNativeLeaseResult {
     precondition(Thread.isMainThread && IOSDiceCreationE2E.enabled)
     IOSDiceCreationE2E.createCalls += 1
     IOSDiceCreationE2E.diceCount = 0
@@ -492,31 +492,31 @@ private struct IOSDiceCreationRecoveryNative: IOSRecoveryNative {
     IOSAppE2E.flushEvidence()
     return result
   }
-  func diceBaseWords(_ token: SealNativeToken) -> SealNativeFinishResult { direct.words(token) }
-  func diceAppend(_ token: SealNativeToken, face: UInt32) -> SealDiceMutationResult {
+  func diceBaseWords(_ token: VaultNativeToken) -> VaultNativeFinishResult { direct.words(token) }
+  func diceAppend(_ token: VaultNativeToken, face: UInt32) -> VaultDiceMutationResult {
     precondition((1...6).contains(face) && IOSDiceCreationE2E.diceCount < 256)
     IOSDiceCreationE2E.diceCount += 1
     IOSAppE2E.flushEvidence()
-    return SealDiceMutationResult(status: 0, count: UInt16(IOSDiceCreationE2E.diceCount), reserved: 0)
+    return VaultDiceMutationResult(status: 0, count: UInt16(IOSDiceCreationE2E.diceCount), reserved: 0)
   }
-  func diceUndo(_ token: SealNativeToken) -> SealDiceMutationResult {
+  func diceUndo(_ token: VaultNativeToken) -> VaultDiceMutationResult {
     precondition(IOSDiceCreationE2E.diceCount > 0)
     IOSDiceCreationE2E.diceCount -= 1
     IOSAppE2E.flushEvidence()
-    return SealDiceMutationResult(status: 0, count: UInt16(IOSDiceCreationE2E.diceCount), reserved: 0)
+    return VaultDiceMutationResult(status: 0, count: UInt16(IOSDiceCreationE2E.diceCount), reserved: 0)
   }
-  func diceFinish(_ token: SealNativeToken) -> UInt32 {
+  func diceFinish(_ token: VaultNativeToken) -> UInt32 {
     precondition(IOSDiceCreationE2E.diceCount >= IOSRecoverySession.minimumDiceRolls)
     IOSDiceCreationE2E.finishCalls += 1
     IOSAppE2E.flushEvidence()
     return 0
   }
-  func restore(_ bytes: UnsafeRawBufferPointer) -> SealNativeLeaseResult {
+  func restore(_ bytes: UnsafeRawBufferPointer) -> VaultNativeLeaseResult {
     preconditionFailure("Restore is outside the dice lane")
   }
-  func words(_ token: SealNativeToken) -> SealNativeFinishResult { direct.words(token) }
-  func challenge(_ token: SealNativeToken) -> SealNativeFinishResult { direct.challenge(token) }
-  func abort(_ token: SealNativeToken) -> UInt32 { direct.abort(token) }
+  func words(_ token: VaultNativeToken) -> VaultNativeFinishResult { direct.words(token) }
+  func challenge(_ token: VaultNativeToken) -> VaultNativeFinishResult { direct.challenge(token) }
+  func abort(_ token: VaultNativeToken) -> UInt32 { direct.abort(token) }
   func reset() -> Bool { direct.reset() }
 }
 
@@ -2209,7 +2209,7 @@ enum IOSAppE2E {
         }.count)
     }
     if viewingRouteE2E {
-      let status = seal_viewing_status()
+      let status = vault_viewing_status()
       precondition(status == 0)
       if ordinaryViewingE2E {
         precondition(ordinaryViewingStatuses.count < 3)
@@ -2232,7 +2232,7 @@ enum IOSAppE2E {
     }
     if sharedRouteCase != nil {
       precondition(sharedRouteViewingStatus == nil)
-      sharedRouteViewingStatus = seal_viewing_status()
+      sharedRouteViewingStatus = vault_viewing_status()
       precondition(sharedRouteViewingStatus == 0 && keychain.reads == 0 && authenticationEvents.isEmpty)
     }
     captures.append(["handle": handle, "responses": [[String: Any]]()])
@@ -2348,7 +2348,7 @@ enum IOSAppE2E {
           "authenticationResolved": authenticationEvents.filter {
             $0["event"] as? String == "resolved"
           }.count,
-          "viewingStatus": Int(seal_viewing_status()),
+          "viewingStatus": Int(vault_viewing_status()),
         ])
         writePresentationEvidence()
         CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
@@ -2592,7 +2592,7 @@ enum IOSAppE2E {
     writeEvidence()
   }
 
-  static func recordOrdinaryViewingScanResult(_ result: SealSpendScanResult) {
+  static func recordOrdinaryViewingScanResult(_ result: VaultSpendScanResult) {
     guard ordinaryViewingE2E else { return }
     precondition(Thread.isMainThread && ordinaryViewingScanResults.count < 128)
     ordinaryViewingScanResults.append([
@@ -2600,8 +2600,8 @@ enum IOSAppE2E {
       "handle": IOSSharedSpendBinding.hex(result.handle),
       "uniqueFragments": Int(result.unique_fragments),
       "expectedFragments": Int(result.expected_fragments),
-      "phaseStatus": Int(seal_spend_phase(result.handle).status),
-      "profile": Int(seal_request_profile(result.handle)),
+      "phaseStatus": Int(vault_spend_phase(result.handle).status),
+      "profile": Int(vault_request_profile(result.handle)),
     ])
     writeEvidence()
   }
@@ -2731,7 +2731,7 @@ enum IOSAppE2E {
             !passphraseEvidence.contains(where: { $0["phase"] as? String == phase }) else {
         preconditionFailure("Duplicate passphrase E2E phase")
       }
-      var state = seal_passphrase_context_status()
+      var state = vault_passphrase_context_status()
       passphraseEvidence.append([
         "phase": phase,
         "protectedReads": keychain.reads,
@@ -2862,7 +2862,7 @@ enum IOSAppE2E {
     }
   }
 
-  static func recordPassphraseNativeReview(_ result: SealSpendReviewResult) {
+  static func recordPassphraseNativeReview(_ result: VaultSpendReviewResult) {
     guard passphraseE2E else { return }
     let status = result.status
     let bytes = result.review_json.len
@@ -2946,7 +2946,7 @@ enum IOSAppE2E {
   }
 
   static func recordSharedSpendRender(
-    before: SealSpendPhaseResult, result: SealNativeDisplayResult, after: SealSpendPhaseResult
+    before: VaultSpendPhaseResult, result: VaultNativeDisplayResult, after: VaultSpendPhaseResult
   ) {
     if IOSCurrentSharedPairingE2E.isEnabled {
       IOSCurrentSharedPairingE2E.recordSpendRender(before: before, result: result, after: after)
@@ -3168,56 +3168,56 @@ enum IOSAppE2E {
 }
 
 private struct IOSAppE2ESessions: IOSVaultNativeSessions {
-  func viewingInstallBegin() -> SealViewingInstallResult {
-    let result = seal_viewing_install_begin()
+  func viewingInstallBegin() -> VaultViewingInstallResult {
+    let result = vault_viewing_install_begin()
     IOSAppE2E.recordColdViewingNative(action: "begin", status: result.status)
     return result
   }
   func viewingInstallPrepare(
-    _ install: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>
+    _ install: VaultNativeToken, _ protected: UnsafeBufferPointer<UInt8>
   ) -> UInt32 {
-    let status = seal_vault_viewing_install_prepare(
+    let status = vault_custody_viewing_install_prepare(
       install, protected.baseAddress, protected.count)
     IOSAppE2E.recordColdViewingNative(action: "prepare", status: status)
     return status
   }
-  func viewingInstallCommit(_ install: SealNativeToken) -> UInt32 {
-    let status = seal_viewing_install_commit(install)
+  func viewingInstallCommit(_ install: VaultNativeToken) -> UInt32 {
+    let status = vault_viewing_install_commit(install)
     IOSAppE2E.recordColdViewingNative(action: "commit", status: status)
     return status
   }
-  func viewingInstallCancel(_ install: SealNativeToken) -> UInt32 {
-    let status = seal_viewing_install_cancel(install)
+  func viewingInstallCancel(_ install: VaultNativeToken) -> UInt32 {
+    let status = vault_viewing_install_cancel(install)
     IOSAppE2E.recordColdViewingNative(action: "cancel", status: status)
     return status
   }
-  func begin(_ binding: SealNativeBinding) -> SealNativeLeaseResult { seal_native_begin(binding) }
-  func beginIndependentBatch(_ binding: SealNativeBatchBinding) -> SealNativeLeaseResult {
-    seal_native_begin_independent_batch(binding)
+  func begin(_ binding: VaultNativeBinding) -> VaultNativeLeaseResult { vault_native_begin(binding) }
+  func beginIndependentBatch(_ binding: VaultNativeBatchBinding) -> VaultNativeLeaseResult {
+    vault_native_begin_independent_batch(binding)
   }
-  func finish(_ lease: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> SealNativeFinishResult {
+  func finish(_ lease: VaultNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> VaultNativeFinishResult {
     IOSAppE2E.recordViewingRouteNativeCall(signing: true)
-    return seal_native_finish(lease, protected.baseAddress, protected.count)
+    return vault_native_finish(lease, protected.baseAddress, protected.count)
   }
-  func reviewTransparentOperation(_ handle: SealNativeToken) -> SealNativeFinishResult {
-    let result = seal_vault_transparent_operation_review(handle)
+  func reviewTransparentOperation(_ handle: VaultNativeToken) -> VaultNativeFinishResult {
+    let result = vault_custody_transparent_operation_review(handle)
     IOSAppE2E.recordViewingRouteNativeCall(signing: false)
     return result
   }
-  func renderResponse(_ lease: SealNativeToken, _ response: UnsafeBufferPointer<UInt8>) -> SealNativeDisplayResult {
+  func renderResponse(_ lease: VaultNativeToken, _ response: UnsafeBufferPointer<UInt8>) -> VaultNativeDisplayResult {
     IOSAppE2E.recordSigningResponse(response)
-    return seal_native_render_response(lease, response.baseAddress, response.count)
+    return vault_native_render_response(lease, response.baseAddress, response.count)
   }
-  func renderSpend(_ lease: SealNativeToken, _ response: UnsafeBufferPointer<UInt8>) -> SealNativeDisplayResult {
-    let before = seal_spend_phase(lease)
+  func renderSpend(_ lease: VaultNativeToken, _ response: UnsafeBufferPointer<UInt8>) -> VaultNativeDisplayResult {
+    let before = vault_spend_phase(lease)
     IOSSigningFaultE2E.corruptResponseForRender(response)
-    let result = seal_spend_render_response(lease, response.baseAddress, response.count)
-    IOSAppE2E.recordSharedSpendRender(before: before, result: result, after: seal_spend_phase(lease))
+    let result = vault_spend_render_response(lease, response.baseAddress, response.count)
+    IOSAppE2E.recordSharedSpendRender(before: before, result: result, after: vault_spend_phase(lease))
     IOSAppE2E.recordSigningResponse(response)
     return result
   }
-  func reviewSpend(_ handle: SealNativeToken) -> SealSpendReviewResult {
-    let result = seal_vault_spend_review(handle)
+  func reviewSpend(_ handle: VaultNativeToken) -> VaultSpendReviewResult {
+    let result = vault_custody_spend_review(handle)
     IOSAppE2E.recordPassphraseNativeReview(result)
     IOSAppE2E.recordViewingRouteNativeCall(signing: false)
     IOSSigningFaultE2E.reviewed(result)
@@ -3225,56 +3225,56 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
     IOSNativeProducerE2E.recordSpendReview(result)
     return result
   }
-  func beginSpend(_ binding: SealSpendBinding) -> SealNativeLeaseResult {
+  func beginSpend(_ binding: VaultSpendBinding) -> VaultNativeLeaseResult {
     IOSSigningFaultE2E.beganSpend()
-    let result = seal_spend_begin(binding)
+    let result = vault_spend_begin(binding)
     IOSCurrentSharedPairingE2E.recordSpendBegin(result)
     IOSNativeProducerE2E.recordSpendBegin(result)
     return result
   }
-  func finishSpend(_ lease: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> SealNativeFinishResult {
+  func finishSpend(_ lease: VaultNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> VaultNativeFinishResult {
     IOSAppE2E.recordViewingRouteNativeCall(signing: true)
     let result = IOSSigningFaultE2E.finishSpend(lease: lease, protected: protected) {
-      seal_vault_spend_finish(lease, protected.baseAddress, protected.count)
+      vault_custody_spend_finish(lease, protected.baseAddress, protected.count)
     }
     IOSCurrentSharedPairingE2E.recordSpendFinish(lease: lease, result: result)
     IOSNativeProducerE2E.recordSpendFinish(lease: lease, result: result)
     return result
   }
-  func beginAccountExport(_ kind: IOSAccountExportKind, _ intent: UnsafeBufferPointer<UInt8>) -> SealQrLifetimeLeaseResult {
-    seal_vault_export_begin(kind.rawValue, intent.baseAddress, intent.count)
+  func beginAccountExport(_ kind: IOSAccountExportKind, _ intent: UnsafeBufferPointer<UInt8>) -> VaultQrLifetimeLeaseResult {
+    vault_custody_export_begin(kind.rawValue, intent.baseAddress, intent.count)
   }
-  func finishAccountExport(_ lease: SealNativeToken) -> SealNativeFinishResult {
-    let result = seal_vault_export_finish(lease)
+  func finishAccountExport(_ lease: VaultNativeToken) -> VaultNativeFinishResult {
+    let result = vault_custody_export_finish(lease)
     IOSCanonicalPairedE2E.recordPairingExport(result)
     IOSCurrentSharedPairingE2E.recordPairingExport(result)
     IOSNativeProducerE2E.recordPairingExport(result)
     return result
   }
-  func cancelAccountExport(_ lease: SealNativeToken) -> UInt32 {
-    seal_vault_export_cancel(lease)
+  func cancelAccountExport(_ lease: VaultNativeToken) -> UInt32 {
+    vault_custody_export_cancel(lease)
   }
-  func renderPairingContext(_ pairing: UnsafeBufferPointer<UInt8>) -> SealNativeDisplayResult {
-    let result = seal_vault_render_pairing_context(pairing.baseAddress, pairing.count)
+  func renderPairingContext(_ pairing: UnsafeBufferPointer<UInt8>) -> VaultNativeDisplayResult {
+    let result = vault_custody_render_pairing_context(pairing.baseAddress, pairing.count)
     IOSCanonicalPairedE2E.recordPairingRender(result)
     IOSCurrentSharedPairingE2E.recordPairingRender(result)
     IOSNativeProducerE2E.recordPairingRender(result)
     return result
   }
-  func phaseSpend(_ token: SealNativeToken) -> SealSpendPhaseResult { seal_spend_phase(token) }
-  func statusSpend(_ lease: SealNativeToken) -> UInt32 { seal_spend_status(lease) }
-  func abortSpend(_ lease: SealNativeToken) -> UInt32 {
+  func phaseSpend(_ token: VaultNativeToken) -> VaultSpendPhaseResult { vault_spend_phase(token) }
+  func statusSpend(_ lease: VaultNativeToken) -> UInt32 { vault_spend_status(lease) }
+  func abortSpend(_ lease: VaultNativeToken) -> UInt32 {
     guard IOSNativeProducerE2E.isEnabled || IOSCurrentSharedPairingE2E.isEnabled else {
-      return seal_spend_abort(lease)
+      return vault_spend_abort(lease)
     }
-    let before = seal_spend_phase(lease)
-    let status = seal_spend_abort(lease)
-    IOSCurrentSharedPairingE2E.recordSpendAbort(before: before, status: status, after: seal_spend_phase(lease))
-    IOSNativeProducerE2E.recordSpendAbort(before: before, status: status, after: seal_spend_phase(lease))
+    let before = vault_spend_phase(lease)
+    let status = vault_spend_abort(lease)
+    IOSCurrentSharedPairingE2E.recordSpendAbort(before: before, status: status, after: vault_spend_phase(lease))
+    IOSNativeProducerE2E.recordSpendAbort(before: before, status: status, after: vault_spend_phase(lease))
     return status
   }
-  func reviewRound(_ review: SealNativeToken) -> SealRoundReviewResult {
-    let result = seal_vault_round_review(review)
+  func reviewRound(_ review: VaultNativeToken) -> VaultRoundReviewResult {
+    let result = vault_custody_round_review(review)
     IOSCanonicalPairedE2E.recordReview(result)
     if IOSSigningRoundE2E.enabled {
       IOSSigningRoundE2E.recordReview(
@@ -3283,9 +3283,9 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
     return result
   }
   func approveRound(
-    _ review: SealNativeToken, _ binding: UnsafeBufferPointer<UInt8>
-  ) -> SealRoundLeaseResult {
-    let result = seal_round_approve(review, binding.baseAddress, binding.count)
+    _ review: VaultNativeToken, _ binding: UnsafeBufferPointer<UInt8>
+  ) -> VaultRoundLeaseResult {
+    let result = vault_round_approve(review, binding.baseAddress, binding.count)
     IOSCanonicalPairedE2E.recordApproval(result)
     if IOSSigningRoundE2E.enabled {
       IOSSigningRoundE2E.recordApproval(
@@ -3294,9 +3294,9 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
     return result
   }
   func finishRound(
-    _ lease: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>
-  ) -> SealRoundResponseResult {
-    let result = seal_vault_round_finish(lease, protected.baseAddress, protected.count)
+    _ lease: VaultNativeToken, _ protected: UnsafeBufferPointer<UInt8>
+  ) -> VaultRoundResponseResult {
+    let result = vault_custody_round_finish(lease, protected.baseAddress, protected.count)
     IOSCanonicalPairedE2E.recordFinish(result)
     if IOSSigningRoundE2E.enabled {
       IOSSigningRoundE2E.recordFinish(
@@ -3304,8 +3304,8 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
     }
     return result
   }
-  func redisplayRound(_ response: SealRoundResponseHandle) -> SealRoundDisplayResult {
-    let result = seal_round_redisplay(response)
+  func redisplayRound(_ response: VaultRoundResponseHandle) -> VaultRoundDisplayResult {
+    let result = vault_round_redisplay(response)
     IOSCanonicalPairedE2E.recordRedisplay(result)
     if IOSSigningRoundE2E.enabled {
       IOSSigningRoundE2E.recordRedisplay(
@@ -3313,22 +3313,22 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
     }
     return result
   }
-  func beginPhrase() -> SealPhraseBeginResult { seal_phrase_reveal_begin() }
-  func beginReviewScan(_ profile: IOSVaultReviewProfile) -> SealVaultScanResult {
+  func beginPhrase() -> VaultPhraseBeginResult { vault_phrase_reveal_begin() }
+  func beginReviewScan(_ profile: IOSVaultReviewProfile) -> VaultScanResult {
     switch profile {
-    case .ordinary: return seal_vault_begin_review_scan()
+    case .ordinary: return vault_custody_begin_review_scan()
     case .multipleRecipientV1:
-      return seal_vault_begin_multiple_recipient_review_scan()
+      return vault_custody_begin_multiple_recipient_review_scan()
     case .independentTransactionBatchV1:
-      return seal_vault_begin_independent_batch_review_scan()
+      return vault_custody_begin_independent_batch_review_scan()
     }
   }
-  func revealPhrase(_ handle: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>, _ output: UnsafeMutableBufferPointer<UInt8>) -> UInt32 {
-    seal_vault_reveal_phrase(handle, protected.baseAddress, protected.count, output.baseAddress, output.count)
+  func revealPhrase(_ handle: VaultNativeToken, _ protected: UnsafeBufferPointer<UInt8>, _ output: UnsafeMutableBufferPointer<UInt8>) -> UInt32 {
+    vault_custody_reveal_phrase(handle, protected.baseAddress, protected.count, output.baseAddress, output.count)
   }
-  func abortDraft(_ token: SealNativeToken) -> UInt32 { seal_vault_abort(token) }
-  func abortSigning(_ lease: SealNativeToken) -> UInt32 { seal_native_abort(lease, 1) }
-  func cancelHandle(_ handle: SealNativeToken) -> UInt32 { seal_native_cancel_handle(handle) }
+  func abortDraft(_ token: VaultNativeToken) -> UInt32 { vault_custody_abort(token) }
+  func abortSigning(_ lease: VaultNativeToken) -> UInt32 { vault_native_abort(lease, 1) }
+  func cancelHandle(_ handle: VaultNativeToken) -> UInt32 { vault_native_cancel_handle(handle) }
   func reset() -> Bool { IOSNativeOwner.reset() }
 }
 

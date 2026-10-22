@@ -35,7 +35,7 @@ if __name__ == "__main__":
     parser.add_argument("--require-explicit", action="store_true")
     args = parser.parse_args()
     try:
-        print(fixture_network(os.environ.get("SEAL_E2E_FIXTURE_NETWORK", ""),
+        print(fixture_network(os.environ.get("VAULT_E2E_FIXTURE_NETWORK", ""),
                               require_explicit=args.require_explicit))
     except ValueError as error:
         print(str(error), file=sys.stderr)

@@ -10,7 +10,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 output = Path(os.environ["TARGET_BUILD_DIR"]) / os.environ["UNLOCALIZED_RESOURCES_FOLDER_PATH"] / "seal-app-e2e"
-enabled = os.environ.get("SEAL_APP_TEST_CONDITIONS") == "SEAL_APP_E2E"
+enabled = os.environ.get("VAULT_APP_TEST_CONDITIONS") == "VAULT_APP_E2E"
 if enabled:
     assert os.environ["CONFIGURATION"] == "Debug"
     assert os.environ["PLATFORM_NAME"] == "iphonesimulator"
@@ -20,19 +20,19 @@ if output.is_symlink():
 if output.exists():
     shutil.rmtree(output)
 if enabled:
-    corpus_mode = os.environ.get("SEAL_NATIVE_PRODUCER_CORPUS", "native-roundtrip")
+    corpus_mode = os.environ.get("VAULT_NATIVE_PRODUCER_CORPUS", "native-roundtrip")
     if corpus_mode not in {
             "native-roundtrip", "native-immediate", "shared-routes", "signing-round-v1"}:
         raise RuntimeError("Unknown native-producer fixture corpus")
     generated = Path(os.environ["DERIVED_FILE_DIR"]) / "seal-app-e2e-qr"
-    subprocess.run(["cargo", "run", "--locked", "-p", "seal-test-host", "--",
+    subprocess.run(["cargo", "run", "--locked", "-p", "vault-test-host", "--",
                     "vault-request-qr-fixture", str(generated)], cwd=ROOT, check=True)
     host_sdk = subprocess.run(["xcrun", "--sdk", "macosx", "--show-sdk-path"],
                               check=True, capture_output=True, text=True).stdout.strip()
     subprocess.run(["xcrun", "--sdk", "macosx", "swift", "-sdk", host_sdk,
                     str(ROOT / "scripts/receive-address-qr.swift"), str(generated)], cwd=ROOT, check=True)
     output.mkdir(parents=True)
-    if intake_root := os.environ.get("SEAL_IOS_INTAKE_FAULT_FIXTURE_ROOT"):
+    if intake_root := os.environ.get("VAULT_IOS_INTAKE_FAULT_FIXTURE_ROOT"):
         lane = runpy.run_path(str(ROOT / "scripts/verify-ios-intake-fault-e2e.py"))
         lane["package_intake_fault_fixtures"](
             Path(intake_root), output / "intake-faults")
@@ -40,16 +40,16 @@ if enabled:
     shutil.copyfile(generated / "receive-qr-decoded.json", output / "receive-qr-decoded.json")
     shutil.copyfile(
         ROOT
-        / "crates/seal-mobile/test-fixtures/multiple-recipient-native-vault/request-frames.json",
+        / "crates/vault-mobile/test-fixtures/multiple-recipient-native-vault/request-frames.json",
         output / "multiple-recipient-request-frames.json",
     )
     shutil.copyfile(
         ROOT
-        / "crates/seal-mobile/test-fixtures/independent-batch-native-vault/request-frames.json",
+        / "crates/vault-mobile/test-fixtures/independent-batch-native-vault/request-frames.json",
         output / "independent-batch-request-frames.json",
     )
     for profile in ("multiple-recipient", "independent-batch"):
-        fixture = ROOT / "crates/seal-mobile/test-fixtures" / f"{profile}-native-vault"
+        fixture = ROOT / "crates/vault-mobile/test-fixtures" / f"{profile}-native-vault"
         for name in ("review.json", "manifest.json"):
             shutil.copyfile(fixture / name, output / f"{profile}-{name}")
     for name in ("review.json", "manifest.json"):
@@ -65,7 +65,7 @@ if enabled:
     ):
         shutil.copyfile(source, hidden_target / destination)
     shutil.copyfile(
-        ROOT / "crates/seal-mobile/test-fixtures/spend-v2-review.json",
+        ROOT / "crates/vault-mobile/test-fixtures/spend-v2-review.json",
         output / "shared-spend-v2-review.json",
     )
     if corpus_mode == "shared-routes":
@@ -84,7 +84,7 @@ if enabled:
         from ios_native_corpus import lane_descriptor, select_cases, verify_generated_request
 
         # Fixture selection is test data only; the app always starts Mainnet.
-        network = os.environ.get("SEAL_E2E_FIXTURE_NETWORK", "testnet")
+        network = os.environ.get("VAULT_E2E_FIXTURE_NETWORK", "testnet")
         if network not in {"mainnet", "testnet"}:
             raise ValueError("Unsupported test fixture network")
         reviews = {}
@@ -95,7 +95,7 @@ if enabled:
             if generated_case.exists():
                 shutil.rmtree(generated_case)
             subprocess.run(
-                ["cargo", "run", "--locked", "-p", "seal-test-host", "--",
+                ["cargo", "run", "--locked", "-p", "vault-test-host", "--",
                  "native-corpus-request-qr-fixture", case.identifier, str(generated_case)],
                 cwd=ROOT, check=True,
             )
@@ -115,7 +115,7 @@ if enabled:
         from ios_native_immediate_corpus import lane_descriptor, select_cases, verify_generated_request
 
         # Fixture selection is test data only; the app always starts Mainnet.
-        network = os.environ.get("SEAL_E2E_FIXTURE_NETWORK", "testnet")
+        network = os.environ.get("VAULT_E2E_FIXTURE_NETWORK", "testnet")
         if network not in {"mainnet", "testnet"}:
             raise ValueError("Unsupported test fixture network")
         reviews, manifests = {}, {}
@@ -126,7 +126,7 @@ if enabled:
             if generated_case.exists():
                 shutil.rmtree(generated_case)
             subprocess.run(
-                ["cargo", "run", "--locked", "-p", "seal-test-host", "--",
+                ["cargo", "run", "--locked", "-p", "vault-test-host", "--",
                  "immediate-corpus-request-qr-fixture", case.identifier, str(generated_case)],
                 cwd=ROOT, check=True,
             )
@@ -148,7 +148,7 @@ if enabled:
         if round_fixtures.exists():
             shutil.rmtree(round_fixtures)
         subprocess.run(
-            ["cargo", "run", "--locked", "--offline", "-p", "seal-test-host", "--bin",
+            ["cargo", "run", "--locked", "--offline", "-p", "vault-test-host", "--bin",
              "package_signing_round_app_e2e", "--", str(round_fixtures)],
             cwd=ROOT, check=True,
         )

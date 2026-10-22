@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/ui/app_theme.dart';
-import 'package:seal/ui/design_tokens.dart';
-import 'package:seal/ui/haze_components.dart';
+import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/design_tokens.dart';
+import 'package:vault/ui/haze_components.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();

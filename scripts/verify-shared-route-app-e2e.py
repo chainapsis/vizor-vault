@@ -3,7 +3,7 @@
 
 The app lane uses synthetic custody, authentication and decoded camera frames.
 This verifier binds that UI run to the committed native review fixture and then
-delegates response verification to seal-test-host's independent original-PCZT
+delegates response verification to vault-test-host's independent original-PCZT
 verifier. It makes no device-custody or physical-camera claim.
 """
 from __future__ import annotations
@@ -285,7 +285,7 @@ def verify(platform: str, case: str, evidence_path: Path, response_path: Path,
     details = (verify_ios if platform == "ios" else verify_android)(evidence, review, parts, response)
     if host_verifier is None:
         command = [
-            "cargo", "run", "--locked", "-p", "seal-test-host", "--bin",
+            "cargo", "run", "--locked", "-p", "vault-test-host", "--bin",
             "verify_transparent_capture", "--", fixture_root, response_path,
         ]
     else:

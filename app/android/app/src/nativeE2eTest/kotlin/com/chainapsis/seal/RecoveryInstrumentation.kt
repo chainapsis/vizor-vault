@@ -364,8 +364,8 @@ class RecoveryInstrumentation : Instrumentation() {
             }
             var activity = startActivitySync(fixtureIntent()
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                .putExtra("sealMultipleRecipient", multipleRecipient)
-                .putExtra("sealIndependentBatch", independentBatch)) as E2EMainActivity
+                .putExtra("vaultMultipleRecipient", multipleRecipient)
+                .putExtra("vaultIndependentBatch", independentBatch)) as E2EMainActivity
             currentActivity = activity
             var accessibilitySibling: View? = null
             waitForIdleSync()
@@ -783,18 +783,18 @@ class RecoveryInstrumentation : Instrumentation() {
         byteBoundaryScenario: String? = null,
     ) =
         Intent(targetContext, E2EMainActivity::class.java)
-        .putExtra("sealMultipleRecipient", multipleRecipient)
-        .putExtra("sealIndependentBatch", independentBatch)
-        .putExtra("sealNativeProducerProfile", nativeProducerProfile)
-        .putExtra("sealNativeCorpusCase", nativeCorpusCase)
-        .putExtra("sealNativeImmediateCase", nativeImmediateCase)
-        .putExtra("sealSharedRouteCase", sharedRouteCase)
-        .putExtra("sealDirectDiceLane", diceDirectPath)
-        .putExtra("sealAppFaultScenario", appFaultScenario?.wireName)
-        .putExtra("sealSourcePartBoundaryScenario", sourcePartBoundaryScenario?.wireName)
-        .putExtra("sealIntakeBudgetScenario", intakeBudgetScenario)
-        .putExtra("sealByteBoundaryScenario", byteBoundaryScenario)
-        .putExtra("sealSigningFaultScenario", signingFaultScenario?.wireName)
+        .putExtra("vaultMultipleRecipient", multipleRecipient)
+        .putExtra("vaultIndependentBatch", independentBatch)
+        .putExtra("vaultNativeProducerProfile", nativeProducerProfile)
+        .putExtra("vaultNativeCorpusCase", nativeCorpusCase)
+        .putExtra("vaultNativeImmediateCase", nativeImmediateCase)
+        .putExtra("vaultSharedRouteCase", sharedRouteCase)
+        .putExtra("vaultDirectDiceLane", diceDirectPath)
+        .putExtra("vaultAppFaultScenario", appFaultScenario?.wireName)
+        .putExtra("vaultSourcePartBoundaryScenario", sourcePartBoundaryScenario?.wireName)
+        .putExtra("vaultIntakeBudgetScenario", intakeBudgetScenario)
+        .putExtra("vaultByteBoundaryScenario", byteBoundaryScenario)
+        .putExtra("vaultSigningFaultScenario", signingFaultScenario?.wireName)
 
     private fun runAppFaults(report: Bundle) {
         check(targetContext.packageName == "com.chainapsis.seal.e2e")
@@ -4842,11 +4842,11 @@ class RecoveryInstrumentation : Instrumentation() {
         val activity = startActivitySync(
             fixtureIntent()
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                .putExtra("sealCameraPath", true),
+                .putExtra("vaultCameraPath", true),
         ) as E2EMainActivity
         currentActivity = activity
         waitForIdleSync()
-        check(activity.intent.getBooleanExtra("sealCameraPath", false))
+        check(activity.intent.getBooleanExtra("vaultCameraPath", false))
 
         stage = "camera-path synthetic restoration"
         verifyAppNavigation(activity)
@@ -5039,25 +5039,25 @@ class RecoveryInstrumentation : Instrumentation() {
         val activity = startActivitySync(
             fixtureIntent()
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                .putExtra("sealTwoAppNamespace", namespace)
+                .putExtra("vaultTwoAppNamespace", namespace)
                 .putExtra(
-                    "sealMultipleRecipient",
+                    "vaultMultipleRecipient",
                     profile == TwoAppSigningProfile.MULTIPLE_RECIPIENT,
                 )
                 .putExtra(
-                    "sealIndependentBatch",
+                    "vaultIndependentBatch",
                     profile == TwoAppSigningProfile.INDEPENDENT_BATCH,
                 ),
         ) as E2EMainActivity
         currentActivity = activity
         waitForIdleSync()
-        check(activity.intent.getStringExtra("sealTwoAppNamespace") == namespace)
+        check(activity.intent.getStringExtra("vaultTwoAppNamespace") == namespace)
         check(
-            activity.intent.getBooleanExtra("sealMultipleRecipient", false) ==
+            activity.intent.getBooleanExtra("vaultMultipleRecipient", false) ==
                 (profile == TwoAppSigningProfile.MULTIPLE_RECIPIENT),
         )
         check(
-            activity.intent.getBooleanExtra("sealIndependentBatch", false) ==
+            activity.intent.getBooleanExtra("vaultIndependentBatch", false) ==
                 (profile == TwoAppSigningProfile.INDEPENDENT_BATCH),
         )
         fun publish(

@@ -1,7 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/native_service.dart';
-import 'package:seal/data/passphrase_service.dart';
+import 'package:vault/data/native_service.dart';
+import 'package:vault/data/passphrase_service.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();

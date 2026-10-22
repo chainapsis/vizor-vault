@@ -1,7 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/review_memo.dart';
+import 'package:vault/data/review_memo.dart';
 
 List<int> paddedText(String value) {
   final encoded = utf8.encode(value);

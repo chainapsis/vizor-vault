@@ -2,11 +2,11 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/native_spend_review.dart';
-import 'package:seal/data/spend_review.dart';
+import 'package:vault/data/native_spend_review.dart';
+import 'package:vault/data/spend_review.dart';
 
 // Exact copy of the native encoder fixture at
-// crates/seal-mobile/test-fixtures/spend-v2-review.json, SHA-256
+// crates/vault-mobile/test-fixtures/spend-v2-review.json, SHA-256
 // 00880fcc2f0866a641996b31ce786bd5b8e0869ae60747677b784b28258e7a05.
 // It checks adapter agreement with that candidate; it is not evidence that the
 // validator's cryptography or native session admission has been verified.

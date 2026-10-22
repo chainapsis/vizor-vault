@@ -1,4 +1,4 @@
-import 'package:seal/data/passphrase_service.dart';
+import 'package:vault/data/passphrase_service.dart';
 
 class PassphraseFake implements PassphraseService {
   WalletContextKind selected = WalletContextKind.base;

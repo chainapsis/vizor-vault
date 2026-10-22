@@ -1,6 +1,6 @@
 [workspace]
-members = ["crates/seal-core", "crates/seal-protocol", "crates/seal-test-host", "crates/seal-mobile"]
-default-members = ["crates/seal-core", "crates/seal-protocol"]
+members = ["crates/vault-core", "crates/vault-protocol", "crates/vault-test-host", "crates/vault-mobile"]
+default-members = ["crates/vault-core", "crates/vault-protocol"]
 # Guarded companion assemblies below ignored artifacts keep their own workspace.
 exclude = ["artifacts"]
 resolver = "2"

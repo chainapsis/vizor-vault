@@ -28,12 +28,12 @@ def main():
     files = sorted({name.decode() for name in names if name})
     hashes = {}
     commands = [
-        ["cargo", "test", "--locked", "-p", "seal-protocol"],
-        ["cargo", "test", "--locked", "-p", "seal-core"],
-        ["cargo", "test", "--locked", "-p", "seal-test-host"],
-        ["cargo", "test", "--locked", "-p", "seal-core", "--features", "native-vault"],
-        ["cargo", "test", "--locked", "-p", "seal-mobile"],
-        ["cargo", "build", "--locked", "-p", "seal-mobile"],
+        ["cargo", "test", "--locked", "-p", "vault-protocol"],
+        ["cargo", "test", "--locked", "-p", "vault-core"],
+        ["cargo", "test", "--locked", "-p", "vault-test-host"],
+        ["cargo", "test", "--locked", "-p", "vault-core", "--features", "native-vault"],
+        ["cargo", "test", "--locked", "-p", "vault-mobile"],
+        ["cargo", "build", "--locked", "-p", "vault-mobile"],
         ["python3", "scripts/check-mobile-abi.py"],
         ["python3", "scripts/check-mobile-address.py"],
         ["python3", "scripts/check-mobile-phrase.py"],

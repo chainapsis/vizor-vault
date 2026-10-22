@@ -2,8 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:seal/data/address_service.dart';
-import 'package:seal/data/signer_network.dart';
+import 'package:vault/data/address_service.dart';
+import 'package:vault/data/signer_network.dart';
 
 Map<String, dynamic> addressFields([String name = 'rotated_external']) {
   final fixture = jsonDecode(

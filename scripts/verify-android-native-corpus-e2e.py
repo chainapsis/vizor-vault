@@ -260,7 +260,7 @@ def prepare(case: str, destination: Path) -> None:
     if case not in CASES:
         raise RuntimeError("Unknown native corpus case")
     subprocess.run([
-        "cargo", "run", "--locked", "-p", "seal-test-host", "--",
+        "cargo", "run", "--locked", "-p", "vault-test-host", "--",
         "native-corpus-request-qr-fixture", case, str(destination),
     ], cwd=ROOT, check=True)
 
@@ -289,7 +289,7 @@ def verify(case: str, evidence_path: Path, response_path: Path, fixture: Path,
     ).strip()
     verify_install_receipt(read_object(install_receipt), CASES[case], current_head)
     subprocess.run([
-        "cargo", "run", "--locked", "-p", "seal-test-host", "--",
+        "cargo", "run", "--locked", "-p", "vault-test-host", "--",
         "native-corpus-response-qr-fixture", case, str(response_path),
         str(fixture / "verified-response-qr"),
     ], cwd=ROOT, check=True)
@@ -300,7 +300,7 @@ def verify(case: str, evidence_path: Path, response_path: Path, fixture: Path,
     if evidence["responseMatrices"] != canonical:
         raise RuntimeError("Displayed Android QR pixels differ from the canonical response matrices")
     subprocess.run([
-        "cargo", "run", "--locked", "-p", "seal-test-host", "--",
+        "cargo", "run", "--locked", "-p", "vault-test-host", "--",
         "verify-native-corpus-response-frames", case, str(decoded_frames),
         str(response_path),
     ], cwd=ROOT, check=True)

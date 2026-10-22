@@ -2,11 +2,11 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/native_service.dart';
-import 'package:seal/data/recovery_service.dart';
-import 'package:seal/data/vault_service.dart';
-import 'package:seal/ui/app_controller.dart';
-import 'package:seal/ui/seal_controller.dart';
+import 'package:vault/data/native_service.dart';
+import 'package:vault/data/recovery_service.dart';
+import 'package:vault/data/vault_service.dart';
+import 'package:vault/ui/app_controller.dart';
+import 'package:vault/ui/vault_controller.dart';
 
 import 'support/custody_fakes.dart';
 import 'support/address_fakes.dart';
@@ -16,14 +16,14 @@ import 'support/passphrase_fakes.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late CustodyObservationNative native;
-  late SealController signer;
+  late VaultController signer;
   late MemoryVaultService vault;
   late RecordingRecoveryService recovery;
   late AppController app;
 
   setUp(() {
     native = CustodyObservationNative();
-    signer = SealController(native);
+    signer = VaultController(native);
     vault = MemoryVaultService();
     recovery = RecordingRecoveryService();
     app = AppController(

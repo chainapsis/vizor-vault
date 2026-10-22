@@ -20,7 +20,7 @@ SPEC.loader.exec_module(MODULE)
 
 class SignerReceiptTest(unittest.TestCase):
     def ordinary_evidence(self):
-        review = json.loads((SCRIPT.parent.parent / "crates/seal-mobile/test-fixtures/spend-v2-review.json").read_text())
+        review = json.loads((SCRIPT.parent.parent / "crates/vault-mobile/test-fixtures/spend-v2-review.json").read_text())
         handles = [f"{index:02x}" * 32 for index in (1, 2, 3)]
         binding = [handles[-1]] + [review[key] for key in (
             "request_id", "request_digest", "account_commitment", "review_hash", "effect_hash", "shielded_sighash",

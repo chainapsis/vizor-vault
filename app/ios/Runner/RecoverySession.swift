@@ -30,42 +30,42 @@ struct IOSRecoveryLaunch {
 }
 
 protocol IOSRecoveryNative {
-  func dictionary() -> SealNativeFinishResult
-  func create() -> SealNativeLeaseResult
-  func createDice() -> SealNativeLeaseResult
-  func diceBaseWords(_ token: SealNativeToken) -> SealNativeFinishResult
-  func diceAppend(_ token: SealNativeToken, face: UInt32) -> SealDiceMutationResult
-  func diceUndo(_ token: SealNativeToken) -> SealDiceMutationResult
-  func diceFinish(_ token: SealNativeToken) -> UInt32
-  func restore(_ bytes: UnsafeRawBufferPointer) -> SealNativeLeaseResult
-  func words(_ token: SealNativeToken) -> SealNativeFinishResult
-  func challenge(_ token: SealNativeToken) -> SealNativeFinishResult
-  func abort(_ token: SealNativeToken) -> UInt32
+  func dictionary() -> VaultNativeFinishResult
+  func create() -> VaultNativeLeaseResult
+  func createDice() -> VaultNativeLeaseResult
+  func diceBaseWords(_ token: VaultNativeToken) -> VaultNativeFinishResult
+  func diceAppend(_ token: VaultNativeToken, face: UInt32) -> VaultDiceMutationResult
+  func diceUndo(_ token: VaultNativeToken) -> VaultDiceMutationResult
+  func diceFinish(_ token: VaultNativeToken) -> UInt32
+  func restore(_ bytes: UnsafeRawBufferPointer) -> VaultNativeLeaseResult
+  func words(_ token: VaultNativeToken) -> VaultNativeFinishResult
+  func challenge(_ token: VaultNativeToken) -> VaultNativeFinishResult
+  func abort(_ token: VaultNativeToken) -> UInt32
   func reset() -> Bool
 }
 
 struct IOSDirectRecoveryNative: IOSRecoveryNative {
   private let resetIfOwned: () -> Bool
   init(resetIfOwned: @escaping () -> Bool = { false }) { self.resetIfOwned = resetIfOwned }
-  func dictionary() -> SealNativeFinishResult { seal_vault_dictionary() }
-  func create() -> SealNativeLeaseResult { seal_vault_create() }
-  func createDice() -> SealNativeLeaseResult { seal_vault_create_dice() }
-  func diceBaseWords(_ token: SealNativeToken) -> SealNativeFinishResult {
-    seal_vault_dice_base_words(token)
+  func dictionary() -> VaultNativeFinishResult { vault_custody_dictionary() }
+  func create() -> VaultNativeLeaseResult { vault_custody_create() }
+  func createDice() -> VaultNativeLeaseResult { vault_custody_create_dice() }
+  func diceBaseWords(_ token: VaultNativeToken) -> VaultNativeFinishResult {
+    vault_custody_dice_base_words(token)
   }
-  func diceAppend(_ token: SealNativeToken, face: UInt32) -> SealDiceMutationResult {
-    seal_vault_dice_append(token, face)
+  func diceAppend(_ token: VaultNativeToken, face: UInt32) -> VaultDiceMutationResult {
+    vault_custody_dice_append(token, face)
   }
-  func diceUndo(_ token: SealNativeToken) -> SealDiceMutationResult {
-    seal_vault_dice_undo(token)
+  func diceUndo(_ token: VaultNativeToken) -> VaultDiceMutationResult {
+    vault_custody_dice_undo(token)
   }
-  func diceFinish(_ token: SealNativeToken) -> UInt32 { seal_vault_dice_finish(token) }
-  func restore(_ bytes: UnsafeRawBufferPointer) -> SealNativeLeaseResult {
-    seal_vault_restore(bytes.baseAddress?.assumingMemoryBound(to: UInt8.self), bytes.count)
+  func diceFinish(_ token: VaultNativeToken) -> UInt32 { vault_custody_dice_finish(token) }
+  func restore(_ bytes: UnsafeRawBufferPointer) -> VaultNativeLeaseResult {
+    vault_custody_restore(bytes.baseAddress?.assumingMemoryBound(to: UInt8.self), bytes.count)
   }
-  func words(_ token: SealNativeToken) -> SealNativeFinishResult { seal_vault_words(token) }
-  func challenge(_ token: SealNativeToken) -> SealNativeFinishResult { seal_vault_challenge(token) }
-  func abort(_ token: SealNativeToken) -> UInt32 { seal_vault_abort(token) }
+  func words(_ token: VaultNativeToken) -> VaultNativeFinishResult { vault_custody_words(token) }
+  func challenge(_ token: VaultNativeToken) -> VaultNativeFinishResult { vault_custody_challenge(token) }
+  func abort(_ token: VaultNativeToken) -> UInt32 { vault_custody_abort(token) }
   func reset() -> Bool { resetIfOwned() }
 }
 
@@ -126,7 +126,7 @@ final class IOSRecoverySession {
   private let prefix = IOSRecoveryBytes(8)
   private let positions = IOSRecoveryBytes(3)
   private var hasChallenge = false
-  private var token: SealNativeToken?
+  private var token: VaultNativeToken?
   private var terminalFailure: IOSVaultFailure?
 
   init(mode: Mode, native: IOSRecoveryNative = IOSDirectRecoveryNative(),
@@ -394,8 +394,8 @@ final class IOSRecoverySession {
 
   /// Acceptance synchronously copies the answers inside the native coordinator.
   /// Rejected admission cannot cancel a different signing/export operation.
-  func commit(confirmed: (SealNativeToken, UnsafeRawBufferPointer) -> Bool,
-              restored: (SealNativeToken) -> Bool) throws -> Bool {
+  func commit(confirmed: (VaultNativeToken, UnsafeRawBufferPointer) -> Bool,
+              restored: (VaultNativeToken) -> Bool) throws -> Bool {
     try requireLive()
     let isRestore = phase == .readyToProtect
     guard (isRestore || (phase == .confirming && answerCount == 3)), let token else {
@@ -446,7 +446,7 @@ final class IOSRecoverySession {
     editingPosition = nil; lastEditedPosition = nil
     hasChallenge = false
   }
-  private func takeDraft(_ result: SealNativeLeaseResult) throws {
+  private func takeDraft(_ result: VaultNativeLeaseResult) throws {
     guard result.status == 0 else {
       // Every failed begin leaves this caller without a draft. In particular,
       // Pending belongs to another owner and must never trigger global reset.
@@ -495,7 +495,7 @@ final class IOSRecoverySession {
     try requireLive()
     selectedCount = 24
   }
-  private func diceMutation(_ result: SealDiceMutationResult) throws -> Int? {
+  private func diceMutation(_ result: VaultDiceMutationResult) throws -> Int? {
     guard result.reserved == 0, result.status == 0 || result.count == 0 else {
       throw IOSVaultFailure.native
     }
@@ -510,10 +510,10 @@ final class IOSRecoverySession {
     default: throw IOSVaultFailure.native
     }
   }
-  private static func withResult<T>(_ result: SealNativeFinishResult, exact: Int? = nil,
+  private static func withResult<T>(_ result: VaultNativeFinishResult, exact: Int? = nil,
                                     maximum: Int = 48,
                                     _ body: (UnsafeBufferPointer<UInt8>) throws -> T) throws -> T {
-    defer { seal_mobile_free(result.response) }
+    defer { vault_mobile_free(result.response) }
     guard result.status == 0 else { throw result.status == 5 ? IOSVaultFailure.expired : IOSVaultFailure.native }
     guard let pointer = result.response.data, result.response.len > 0, result.response.len <= maximum,
           exact == nil || result.response.len == exact else { throw IOSVaultFailure.native }

@@ -164,9 +164,9 @@ class OutputBoundaryTests(unittest.TestCase):
                 "RunnerAppUITests": {
                     "TestHostPath": "__TESTROOT__/RunnerAppUITests-Runner.app",
                     "UITargetAppPath": "__TESTROOT__/Runner.app",
-                    "EnvironmentVariables": {"KEEP": "runner", "SEAL_IOS_SIGNING_FAULT_RUN_ID": "stale"},
-                    "TestingEnvironmentVariables": {"KEEP_TEST": "runner", "SEAL_IOS_SIGNING_FAULT_NONCE": "stale"},
-                    "UITargetAppEnvironmentVariables": {"KEEP_APP": "app", "SEAL_IOS_SIGNING_FAULT_RUN_ID": "stale"},
+                    "EnvironmentVariables": {"KEEP": "runner", "VAULT_IOS_SIGNING_FAULT_RUN_ID": "stale"},
+                    "TestingEnvironmentVariables": {"KEEP_TEST": "runner", "VAULT_IOS_SIGNING_FAULT_NONCE": "stale"},
+                    "UITargetAppEnvironmentVariables": {"KEEP_APP": "app", "VAULT_IOS_SIGNING_FAULT_RUN_ID": "stale"},
                     "OnlyTestIdentifiers": ["Other/test"],
                     "SkipTestIdentifiers": ["AppFlowUITests/testIOSSigningFaultBatch"],
                     "UITargetAppCommandLineArguments": ["--stale"],
@@ -184,10 +184,10 @@ class OutputBoundaryTests(unittest.TestCase):
                 "AppFlowUITests/testIOSSigningFaultCameraPermissionDenied"])
             self.assertNotIn("SkipTestIdentifiers", target)
             for key in ("EnvironmentVariables", "TestingEnvironmentVariables"):
-                self.assertEqual(target[key]["SEAL_IOS_SIGNING_FAULT_RUN_ID"], run_id)
-                self.assertEqual(target[key]["SEAL_IOS_SIGNING_FAULT_NONCE"], nonce)
-            self.assertNotIn("SEAL_IOS_SIGNING_FAULT_RUN_ID", target["UITargetAppEnvironmentVariables"])
-            self.assertNotIn("SEAL_IOS_SIGNING_FAULT_NONCE", target["UITargetAppEnvironmentVariables"])
+                self.assertEqual(target[key]["VAULT_IOS_SIGNING_FAULT_RUN_ID"], run_id)
+                self.assertEqual(target[key]["VAULT_IOS_SIGNING_FAULT_NONCE"], nonce)
+            self.assertNotIn("VAULT_IOS_SIGNING_FAULT_RUN_ID", target["UITargetAppEnvironmentVariables"])
+            self.assertNotIn("VAULT_IOS_SIGNING_FAULT_NONCE", target["UITargetAppEnvironmentVariables"])
             self.assertEqual(target["TestHostPath"], "__TESTROOT__/RunnerAppUITests-Runner.app")
             self.assertEqual(target["UITargetAppPath"], "__TESTROOT__/Runner.app")
             self.assertEqual(target["UITargetAppCommandLineArguments"], [])

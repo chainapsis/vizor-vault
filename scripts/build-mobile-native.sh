@@ -21,7 +21,8 @@ case "$lane" in
     export CC_aarch64_linux_android="$task_toolchain/aarch64-linux-android30-clang"
     export AR_aarch64_linux_android="$task_toolchain/llvm-ar"
     task_output="$task_root/app/android/app/src/main/jniLibs/arm64-v8a"
-    task_library="libseal_mobile.so"
+    task_library="libvault_mobile.so"
+    task_old_library="libseal_mobile.so"
     ;;
   ios)
     task_platform="${PLATFORM_NAME:-iphoneos}"
@@ -32,7 +33,8 @@ case "$lane" in
     esac
     export IPHONEOS_DEPLOYMENT_TARGET="${IPHONEOS_DEPLOYMENT_TARGET:-13.0}"
     task_output="$task_root/app/ios/Native/$task_platform"
-    task_library="libseal_mobile.a"
+    task_library="libvault_mobile.a"
+    task_old_library="libseal_mobile.a"
     ;;
   *) echo "Unknown native build lane: $lane" >&2; exit 1 ;;
 esac
@@ -42,17 +44,18 @@ rustup target list --installed | grep -qx "$task_target" || {
   exit 1
 }
 # Cargo resolves environment/config flags before this wrapper adds path maps.
-export SEAL_NATIVE_INHERITED_RUSTC_WRAPPER="${RUSTC_WRAPPER:-${CARGO_BUILD_RUSTC_WRAPPER:-}}"
+export VAULT_NATIVE_INHERITED_RUSTC_WRAPPER="${RUSTC_WRAPPER:-${CARGO_BUILD_RUSTC_WRAPPER:-}}"
 export RUSTC_WRAPPER="$task_root/scripts/native-build-rustc.py"
 
 if [[ "$task_action" == clippy ]]; then
-  cargo clippy --locked --release -p seal-mobile --lib --target "$task_target" --target-dir "$task_root/target" -- -D warnings
+  cargo clippy --locked --release -p vault-mobile --lib --target "$task_target" --target-dir "$task_root/target" -- -D warnings
   exit 0
 fi
-cargo build --locked --release -p seal-mobile --target "$task_target" --target-dir "$task_root/target"
+cargo build --locked --release -p vault-mobile --target "$task_target" --target-dir "$task_root/target"
 python3 "$task_root/scripts/check-rng-backend.py" \
   --library "$lane=$task_root/target/$task_target/release/$task_library" \
   --output "$task_root/artifacts/rng-backend-$task_target.json"
 mkdir -p "$task_output"
+rm -f "$task_output/$task_old_library"
 cp "$task_root/target/$task_target/release/$task_library" "$task_output/$task_library"
 echo "Built runtime-network native session library for $task_target."

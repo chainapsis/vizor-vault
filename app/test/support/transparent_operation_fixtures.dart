@@ -1,4 +1,4 @@
-import 'package:seal/data/transparent_operation_review.dart';
+import 'package:vault/data/transparent_operation_review.dart';
 
 const transparentOperationFixtureHandle =
     'dadadadadadadadadadadadadadadadadadadadadadadadadadadadadadada';

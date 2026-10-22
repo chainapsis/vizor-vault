@@ -2,13 +2,13 @@
 """Require the platform default getrandom backend in built mobile libraries.
 
 Run this on the unstripped cargo outputs that `scripts/build-mobile-native.sh`
-produces, `target/<triple>/release/libseal_mobile.{a,so}`, before packaging.
+produces, `target/<triple>/release/libvault_mobile.{a,so}`, before packaging.
 Custom-backend names are searched in the library bytes, which also covers
 archive members that this llvm-nm cannot read (the prebuilt Rust standard
 library carries newer LLVM bitcode than Xcode's llvm-nm). That search is only
 meaningful on unstripped outputs: Android packaging strips `.symtab` from the
 APK copy, so a packaged library can only supply the positive platform
-evidence. `crates/seal-mobile/build.rs` separately refuses any
+evidence. `crates/vault-mobile/build.rs` separately refuses any
 `getrandom_backend` cfg during the build itself. Only that build guard covers
 getrandom 0.4's `extern_impl` backend, whose symbols have no fixed name.
 """

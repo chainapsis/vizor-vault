@@ -63,7 +63,7 @@ class NativeCacheTests(unittest.TestCase):
             with cache.CacheLease(target, second) as lease:
                 self.assertFalse(lease.reusable())
                 commands = lease.prepare_commands(root / "two/rust/Cargo.toml", [
-                    "rust_lib_zcash_wallet", "seal-core", "seal-protocol",
+                    "rust_lib_zcash_wallet", "vault-core", "vault-protocol",
                 ])
                 self.assertEqual(commands[0].count("-p"), 3)
                 self.assertEqual(commands[0][0], second.cargo_path)
@@ -88,11 +88,11 @@ class NativeCacheTests(unittest.TestCase):
                 self.assertFalse(lease.reusable())
                 command = lease.prepare_commands(
                     checkout / "rust/Cargo.toml",
-                    ["rust_lib_zcash_wallet", "seal-core", "seal-protocol"],
+                    ["rust_lib_zcash_wallet", "vault-core", "vault-protocol"],
                 )
                 self.assertFalse(lease.marker.exists())
                 self.assertEqual(command[0][-6:], [
-                    "-p", "rust_lib_zcash_wallet", "-p", "seal-core", "-p", "seal-protocol",
+                    "-p", "rust_lib_zcash_wallet", "-p", "vault-core", "-p", "vault-protocol",
                 ])
                 self.assertNotIn("--release", command[0])
 
@@ -369,8 +369,8 @@ class NativeCacheTests(unittest.TestCase):
             checkout = self.checkout(root, "source")
             manifests = {
                 "root": checkout / "rust/Cargo.toml",
-                "core": checkout / "rust/vendor/seal/crates/seal-core/Cargo.toml",
-                "protocol": checkout / "rust/vendor/seal/crates/seal-protocol/Cargo.toml",
+                "core": checkout / "rust/vendor/seal/crates/vault-core/Cargo.toml",
+                "protocol": checkout / "rust/vendor/seal/crates/vault-protocol/Cargo.toml",
             }
             for key, path in manifests.items():
                 if key != "root":
@@ -381,33 +381,33 @@ class NativeCacheTests(unittest.TestCase):
                 "packages": [
                     {"id": "root", "name": "rust_lib_zcash_wallet", "source": None,
                      "manifest_path": str(manifests["root"])},
-                    {"id": "core", "name": "seal-core", "source": None,
+                    {"id": "core", "name": "vault-core", "source": None,
                      "manifest_path": str(manifests["core"])},
-                    {"id": "protocol", "name": "seal-protocol", "source": None,
+                    {"id": "protocol", "name": "vault-protocol", "source": None,
                      "manifest_path": str(manifests["protocol"])},
                     {"id": "registry", "name": "serde", "source": "registry+https://example.invalid",
                      "manifest_path": "/registry/serde/Cargo.toml"},
                 ],
             }
             self.assertEqual(cache.local_workspace_packages(metadata, checkout), [
-                "rust_lib_zcash_wallet", "seal-core", "seal-protocol",
+                "rust_lib_zcash_wallet", "vault-core", "vault-protocol",
             ])
 
     def test_canonical_poc_reuses_one_target_but_not_a_different_source(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             checkout = root / "canonical-poc"
-            (checkout / "crates/seal-test-host/src").mkdir(parents=True)
-            (checkout / "Cargo.toml").write_text('[workspace]\nmembers=["crates/seal-test-host"]\n')
+            (checkout / "crates/vault-test-host/src").mkdir(parents=True)
+            (checkout / "Cargo.toml").write_text('[workspace]\nmembers=["crates/vault-test-host"]\n')
             (checkout / "Cargo.lock").write_text("version = 4\n")
-            source = checkout / "crates/seal-test-host/src/lib.rs"
+            source = checkout / "crates/vault-test-host/src/lib.rs"
             source.write_text("pub fn fixture() {}\n")
             tools = root / "tools"
 
             def identity():
                 return cache.make_identity(
                     checkout,
-                    ["Cargo.toml", "Cargo.lock", "crates/seal-test-host/src/lib.rs"],
+                    ["Cargo.toml", "Cargo.lock", "crates/vault-test-host/src/lib.rs"],
                     rustc_path=self.tool(tools, "rustc", b"rustc-binary"),
                     rustc_version="rustc 1.95.0 host-test",
                     cargo_path=self.tool(tools, "cargo", b"cargo-binary"),
@@ -426,7 +426,7 @@ class NativeCacheTests(unittest.TestCase):
                 self.assertEqual(lease.target, target)
                 self.assertFalse(lease.reusable())
                 command = lease.prepare_commands(
-                    checkout / "Cargo.toml", ["seal-core", "seal-protocol", "seal-test-host"]
+                    checkout / "Cargo.toml", ["vault-core", "vault-protocol", "vault-test-host"]
                 )
                 self.assertEqual(command[0].count("-p"), 3)
 

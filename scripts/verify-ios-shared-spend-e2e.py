@@ -48,7 +48,7 @@ def source_identity():
     files += [
         ROOT / "Cargo.toml", ROOT / "Cargo.lock", ROOT / "app/pubspec.yaml",
         ROOT / "app/pubspec.lock", ROOT / "fixtures/native-vault/request-frames.json",
-        ROOT / "crates/seal-mobile/test-fixtures/spend-v2-review.json",
+        ROOT / "crates/vault-mobile/test-fixtures/spend-v2-review.json",
         ROOT / "app/ios/Runner.xcodeproj/project.pbxproj",
         ROOT / "app/ios/Runner.xcodeproj/xcshareddata/xcschemes/RunnerAppE2E.xcscheme",
         ROOT / "scripts/prepare-ios-app-e2e.py",
@@ -64,15 +64,15 @@ def build_command(simulator, build):
         "-configuration", "Debug", "-sdk", "iphonesimulator",
         "-destination", f"platform=iOS Simulator,id={simulator}",
         "-derivedDataPath", build, "CODE_SIGNING_ALLOWED=NO",
-        "SEAL_APP_TEST_CONDITIONS=SEAL_APP_E2E", f"SEAL_APP_BUNDLE_IDENTIFIER={PACKAGE}",
-        f"SEAL_E2E_FIXTURE_NETWORK={TESTNET_FIXTURE_NETWORK}", "-parallel-testing-enabled", "NO",
+        "VAULT_APP_TEST_CONDITIONS=VAULT_APP_E2E", f"VAULT_APP_BUNDLE_IDENTIFIER={PACKAGE}",
+        f"VAULT_E2E_FIXTURE_NETWORK={TESTNET_FIXTURE_NETWORK}", "-parallel-testing-enabled", "NO",
     ]
 
 
 def verify_build_command(command):
     definitions = [
-        str(part).removeprefix("SEAL_E2E_FIXTURE_NETWORK=")
-        for part in command if str(part).startswith("SEAL_E2E_FIXTURE_NETWORK=")
+        str(part).removeprefix("VAULT_E2E_FIXTURE_NETWORK=")
+        for part in command if str(part).startswith("VAULT_E2E_FIXTURE_NETWORK=")
     ]
     if definitions != [TESTNET_FIXTURE_NETWORK]:
         raise RuntimeError("Shared-spend lane requires one exact Testnet public-fixture input")
@@ -364,7 +364,7 @@ def main():
     shutil.copyfile(evidence_path, current / "native-evidence.json")
     request_frames = installed_after / "seal-app-e2e/request-frames.json"
     shutil.copyfile(request_frames, current / "request-frames.json")
-    run(["cargo", "run", "--locked", "-p", "seal-test-host", "--",
+    run(["cargo", "run", "--locked", "-p", "vault-test-host", "--",
          "verify-vault-request-frames", current / "request-frames.json"], timeout=180)
 
     response_path = data / "Documents/seal-app-e2e-signed-response.cbor"
@@ -372,16 +372,16 @@ def main():
         raise RuntimeError("Missing or oversized native shared-spend response")
     response = current / "shared-spend-response.cbor"
     shutil.copyfile(response_path, response)
-    run(["cargo", "run", "--locked", "-p", "seal-test-host", "--", "verify-vault-shared-response", response], timeout=180)
+    run(["cargo", "run", "--locked", "-p", "vault-test-host", "--", "verify-vault-shared-response", response], timeout=180)
     qr = current / "response-qr"
-    run(["cargo", "run", "--locked", "-p", "seal-test-host", "--", "shared-response-qr-fixture", response, qr], timeout=180)
+    run(["cargo", "run", "--locked", "-p", "vault-test-host", "--", "shared-response-qr-fixture", response, qr], timeout=180)
     attachment = runpy.run_path(str(ROOT / "scripts/verify-ios-native-vault.py"))["attachment"]
     pixels = attachment(result, REQUIRED_TEST, "*shared-spend-v2-response*", 16 * 1024 * 1024)
     if not pixels.startswith(b"\x89PNG\r\n\x1a\n"):
         raise RuntimeError("Shared-spend response attachment is not PNG")
     (qr / "frame-000.png").write_bytes(pixels)
     run(["swift", ROOT / "scripts/decode-qr-raster.swift", qr], timeout=180)
-    run(["cargo", "run", "--locked", "-p", "seal-test-host", "--",
+    run(["cargo", "run", "--locked", "-p", "vault-test-host", "--",
          "verify-shared-response-frames", qr / "decoded-frames.json", response], timeout=180)
 
     report = {

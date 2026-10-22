@@ -9,25 +9,25 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
-val nativeE2e = providers.gradleProperty("sealNativeE2e").map { it == "true" }.orElse(false)
-val qrDecoderE2e = providers.gradleProperty("sealQrDecoderE2e")
+val nativeE2e = providers.gradleProperty("vaultNativeE2e").map { it == "true" }.orElse(false)
+val qrDecoderE2e = providers.gradleProperty("vaultQrDecoderE2e")
     .map { it.toBooleanStrict() }.orElse(false)
 require(!qrDecoderE2e.get() || nativeE2e.get()) {
     "QR decoder instrumentation requires the isolated native E2E source set."
 }
-val sourcePartBoundaryE2e = providers.gradleProperty("sealSourcePartBoundaryE2e")
+val sourcePartBoundaryE2e = providers.gradleProperty("vaultSourcePartBoundaryE2e")
     .map { it.toBooleanStrict() }.orElse(false)
-val intakeBudgetE2e = providers.gradleProperty("sealIntakeBudgetE2e")
+val intakeBudgetE2e = providers.gradleProperty("vaultIntakeBudgetE2e")
     .map { it.toBooleanStrict() }.orElse(false)
 require(!intakeBudgetE2e.get() || nativeE2e.get()) {
     "Intake-budget instrumentation requires the isolated native E2E source set."
 }
-val byteBoundaryE2e = providers.gradleProperty("sealByteBoundaryE2e")
+val byteBoundaryE2e = providers.gradleProperty("vaultByteBoundaryE2e")
     .map { it.toBooleanStrict() }.orElse(false)
 require(!byteBoundaryE2e.get() || nativeE2e.get()) {
     "Byte-boundary instrumentation requires the isolated native E2E source set."
 }
-val creationModeE2e = providers.gradleProperty("sealCreationModeE2e")
+val creationModeE2e = providers.gradleProperty("vaultCreationModeE2e")
     .map { it.toBooleanStrict() }.orElse(false)
 require(!creationModeE2e.get() || nativeE2e.get()) {
     "Creation-mode instrumentation requires the isolated native E2E source set."
@@ -365,7 +365,7 @@ val generateE2eNativeProducerQr = nativeProducerProfiles.map { profile ->
     }) {
         workingDir = rootProject.file("../..")
         commandLine(
-            "cargo", "run", "--locked", "-p", "seal-test-host", "--",
+            "cargo", "run", "--locked", "-p", "vault-test-host", "--",
             "native-producer-request-qr-fixture", profile,
             e2eNativeProducerQr.get().dir(profile).asFile.absolutePath,
         )
@@ -395,7 +395,7 @@ val generateE2eNativeCorpusQr = nativeCorpusCases.map { case ->
             project.delete(e2eNativeCorpusQr.get().dir(case))
         }
         commandLine(
-            "cargo", "run", "--locked", "-p", "seal-test-host", "--",
+            "cargo", "run", "--locked", "-p", "vault-test-host", "--",
             "native-corpus-request-qr-fixture", case,
             e2eNativeCorpusQr.get().dir(case).asFile.absolutePath,
         )
@@ -423,7 +423,7 @@ val generateE2eNativeImmediateQr = nativeImmediateCases.map { case ->
             project.delete(e2eNativeImmediateQr.get().dir(case))
         }
         commandLine(
-            "cargo", "run", "--locked", "-p", "seal-test-host", "--",
+            "cargo", "run", "--locked", "-p", "vault-test-host", "--",
             "immediate-corpus-request-qr-fixture", case,
             e2eNativeImmediateQr.get().dir(case).asFile.absolutePath,
         )
@@ -442,7 +442,7 @@ val generateE2eNativeImmediateQr = nativeImmediateCases.map { case ->
 }
 val generateE2eCompiledAccount by tasks.registering(Exec::class) {
     workingDir = rootProject.file("../..")
-    commandLine("cargo", "run", "--locked", "-p", "seal-test-host", "--",
+    commandLine("cargo", "run", "--locked", "-p", "vault-test-host", "--",
         "vault-compiled-account-fixture", e2eCompiledAccount.get().asFile.absolutePath)
     outputs.file(e2eCompiledAccount.map { it.file("compiled-account-export.cbor") })
     outputs.upToDateWhen { false }
@@ -452,11 +452,11 @@ val generateE2eAppFaults by tasks.registering(Exec::class) {
     workingDir = rootProject.file("../..")
     doFirst { project.delete(e2eAppFaults) }
     commandLine(
-        "cargo", "run", "--locked", "-p", "seal-test-host", "--",
+        "cargo", "run", "--locked", "-p", "vault-test-host", "--",
         "app-fault-fixtures", e2eAppFaults.get().asFile.absolutePath,
     )
     inputs.files(
-        rootProject.file("../../crates/seal-test-host/src/app_fault_fixture.rs"),
+        rootProject.file("../../crates/vault-test-host/src/app_fault_fixture.rs"),
         rootProject.file("../../fixtures/native-producer-roundtrip/testnet-ordinary/request.cbor"),
         rootProject.file("../../fixtures/native-producer-roundtrip/testnet-self-payment/request.cbor"),
         rootProject.file("../../fixtures/native-producer-roundtrip/testnet-ordinary/response.cbor"),
@@ -470,25 +470,25 @@ val generateE2eSigningRound by tasks.registering(Exec::class) {
     workingDir = rootProject.file("../..")
     doFirst { project.delete(e2eSigningRound) }
     commandLine(
-        "cargo", "run", "--locked", "--offline", "-p", "seal-test-host", "--bin",
+        "cargo", "run", "--locked", "--offline", "-p", "vault-test-host", "--bin",
         "package_signing_round_app_e2e", "--", e2eSigningRound.get().asFile.absolutePath,
     )
     inputs.files(
-        rootProject.file("../../crates/seal-test-host/src/bin/package_signing_round_app_e2e.rs"),
-        rootProject.file("../../crates/seal-test-host/src/governance_app_fixture.rs"),
-        rootProject.file("../../crates/seal-core/tests/fixtures/signing-round-v1/SHA256SUMS"),
+        rootProject.file("../../crates/vault-test-host/src/bin/package_signing_round_app_e2e.rs"),
+        rootProject.file("../../crates/vault-test-host/src/governance_app_fixture.rs"),
+        rootProject.file("../../crates/vault-core/tests/fixtures/signing-round-v1/SHA256SUMS"),
     )
-    inputs.dir(rootProject.file("../../crates/seal-core/tests/fixtures/signing-round-v1/testnet/base-ordinary-ironwood"))
-    inputs.dir(rootProject.file("../../crates/seal-core/tests/fixtures/signing-round-v1/testnet/base-owned-transparent-two-round"))
-    inputs.dir(rootProject.file("../../crates/seal-core/tests/fixtures/signing-round-v1/testnet/nfkd-hidden-owned-transparent-two-round"))
-    inputs.dir(rootProject.file("../../crates/seal-core/tests/fixtures/governance-bip39-v1"))
+    inputs.dir(rootProject.file("../../crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-ordinary-ironwood"))
+    inputs.dir(rootProject.file("../../crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-owned-transparent-two-round"))
+    inputs.dir(rootProject.file("../../crates/vault-core/tests/fixtures/signing-round-v1/testnet/nfkd-hidden-owned-transparent-two-round"))
+    inputs.dir(rootProject.file("../../crates/vault-core/tests/fixtures/governance-bip39-v1"))
     outputs.dir(e2eSigningRound)
     outputs.upToDateWhen { false }
 }
 
 val generateE2eRequestQr by tasks.registering(Exec::class) {
     workingDir = rootProject.file("../..")
-    commandLine("cargo", "run", "--locked", "-p", "seal-test-host", "--",
+    commandLine("cargo", "run", "--locked", "-p", "vault-test-host", "--",
         "vault-request-qr-fixture", e2eRequestQr.get().asFile.absolutePath)
     outputs.dir(e2eRequestQr)
     outputs.upToDateWhen { false }
@@ -516,9 +516,9 @@ val prepareE2eFixtures by tasks.registering(GenerateE2eAssets::class) {
     )
     source.set(rootProject.file("../../fixtures/native-vault"))
     compiledAccountSource.set(e2eCompiledAccount)
-    multipleRecipientSource.set(rootProject.file("../../crates/seal-mobile/test-fixtures/multiple-recipient-native-vault"))
-    independentBatchSource.set(rootProject.file("../../crates/seal-mobile/test-fixtures/independent-batch-native-vault"))
-    linkedTexSource.set(rootProject.file("../../crates/seal-mobile/test-fixtures/linked-tex-native-vault"))
+    multipleRecipientSource.set(rootProject.file("../../crates/vault-mobile/test-fixtures/multiple-recipient-native-vault"))
+    independentBatchSource.set(rootProject.file("../../crates/vault-mobile/test-fixtures/independent-batch-native-vault"))
+    linkedTexSource.set(rootProject.file("../../crates/vault-mobile/test-fixtures/linked-tex-native-vault"))
     transparentOperationSource.set(rootProject.file("../../fixtures/transparent-operations"))
     nativeProducerSource.set(rootProject.file("../../fixtures/native-producer-roundtrip"))
     nativeProducerQrSource.set(e2eNativeProducerQr)
@@ -544,14 +544,14 @@ abstract class GenerateIntakeBudgetAssets : DefaultTask() {
         check(outputRoot.mkdirs())
         exec.exec {
             workingDir = project.rootProject.file("../..")
-            commandLine("cargo", "run", "--locked", "-p", "seal-test-host", "--",
+            commandLine("cargo", "run", "--locked", "-p", "vault-test-host", "--",
                 "intake-budget-fixtures", outputRoot.resolve("intake-budgets").absolutePath)
         }
     }
 }
 if (intakeBudgetE2e.get()) {
     val generateIntakeBudgetAssets by tasks.registering(GenerateIntakeBudgetAssets::class) {
-        inputs.files(rootProject.file("../../crates/seal-test-host/src/intake_budget_fixture.rs"))
+        inputs.files(rootProject.file("../../crates/vault-test-host/src/intake_budget_fixture.rs"))
         output.set(layout.buildDirectory.dir("generated/intakeBudgetAssets"))
         outputs.upToDateWhen { false }
     }
@@ -570,14 +570,14 @@ abstract class GenerateByteBoundaryAssets : DefaultTask() {
         check(outputRoot.mkdirs())
         exec.exec {
             workingDir = project.rootProject.file("../..")
-            commandLine("cargo", "run", "--locked", "-p", "seal-test-host", "--",
+            commandLine("cargo", "run", "--locked", "-p", "vault-test-host", "--",
                 "byte-boundary-fixtures", outputRoot.resolve("byte-boundaries").absolutePath)
         }
     }
 }
 if (byteBoundaryE2e.get()) {
     val generateByteBoundaryAssets by tasks.registering(GenerateByteBoundaryAssets::class) {
-        inputs.files(rootProject.file("../../crates/seal-test-host/src/byte_boundary_fixture.rs"))
+        inputs.files(rootProject.file("../../crates/vault-test-host/src/byte_boundary_fixture.rs"))
         output.set(layout.buildDirectory.dir("generated/byteBoundaryAssets"))
         outputs.upToDateWhen { false }
     }
@@ -599,7 +599,7 @@ abstract class GenerateSourcePartBoundaryAssets : DefaultTask() {
         exec.exec {
             workingDir = project.rootProject.file("../..")
             commandLine(
-                "cargo", "run", "--locked", "-p", "seal-test-host", "--",
+                "cargo", "run", "--locked", "-p", "vault-test-host", "--",
                 "source-part-boundary-fixtures", destination.absolutePath,
             )
         }
@@ -609,7 +609,7 @@ abstract class GenerateSourcePartBoundaryAssets : DefaultTask() {
 if (sourcePartBoundaryE2e.get()) {
     val generateSourcePartBoundaryAssets by tasks.registering(GenerateSourcePartBoundaryAssets::class) {
         inputs.files(
-            rootProject.file("../../crates/seal-test-host/src/transport_boundary_fixture.rs"),
+            rootProject.file("../../crates/vault-test-host/src/transport_boundary_fixture.rs"),
             rootProject.file("../../fixtures/native-immediate-producer/INDEX.json"),
             rootProject.file("../../fixtures/native-immediate-producer/cases.json"),
             rootProject.file("../../fixtures/native-immediate-producer/test-immediate-17/request.cbor"),
@@ -625,23 +625,23 @@ if (sourcePartBoundaryE2e.get()) {
     }
 }
 
-val buildSealMobileNative by tasks.registering(Exec::class) {
+val buildVaultMobileNative by tasks.registering(Exec::class) {
     group = "build"
-    description = "Builds the arm64 Android seal_mobile native library."
+    description = "Builds the arm64 Android vault_mobile native library."
     workingDir = rootProject.file("../..")
     commandLine(
         "bash",
         rootProject.file("../../scripts/build-mobile-native.sh").absolutePath,
         "android",
     )
-    outputs.file(layout.projectDirectory.file("src/main/jniLibs/arm64-v8a/libseal_mobile.so"))
+    outputs.file(layout.projectDirectory.file("src/main/jniLibs/arm64-v8a/libvault_mobile.so"))
     // The script delegates incremental work to Cargo. Always execute it so a
     // changed Rust source cannot be hidden behind a stale copied .so output.
     outputs.upToDateWhen { false }
 }
 
 tasks.named("preBuild").configure {
-    dependsOn(buildSealMobileNative)
+    dependsOn(buildVaultMobileNative)
 }
 
 kotlin {

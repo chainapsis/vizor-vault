@@ -1,22 +1,22 @@
-import 'package:seal/data/qr_lifetime.dart';
+import 'package:vault/data/qr_lifetime.dart';
 
 import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/account_service.dart';
-import 'package:seal/data/presentation_preferences_service.dart';
-import 'package:seal/data/recovery_service.dart';
-import 'package:seal/data/setup_metadata_service.dart';
-import 'package:seal/data/vault_service.dart';
-import 'package:seal/ui/account_screen.dart';
-import 'package:seal/ui/app_controller.dart';
-import 'package:seal/ui/app_theme.dart';
-import 'package:seal/ui/product_shell.dart';
-import 'package:seal/ui/qr_frame_player.dart';
-import 'package:seal/ui/qr_presentation_surface.dart';
-import 'package:seal/ui/seal_controller.dart';
-import 'package:seal/ui/task_components.dart';
+import 'package:vault/data/account_service.dart';
+import 'package:vault/data/presentation_preferences_service.dart';
+import 'package:vault/data/recovery_service.dart';
+import 'package:vault/data/setup_metadata_service.dart';
+import 'package:vault/data/vault_service.dart';
+import 'package:vault/ui/account_screen.dart';
+import 'package:vault/ui/app_controller.dart';
+import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/product_shell.dart';
+import 'package:vault/ui/qr_frame_player.dart';
+import 'package:vault/ui/qr_presentation_surface.dart';
+import 'package:vault/ui/vault_controller.dart';
+import 'package:vault/ui/task_components.dart';
 
 import 'account_service_test.dart' show fixture;
 import 'support/custody_fakes.dart';
@@ -62,7 +62,7 @@ class _Rig {
     );
   }
 
-  final signer = SealController(CustodyObservationNative());
+  final signer = VaultController(CustodyObservationNative());
   final account = RecordingAccountService();
   final presentation = _Presentation();
   late final AppController app;

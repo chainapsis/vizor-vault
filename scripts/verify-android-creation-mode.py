@@ -68,11 +68,11 @@ def verify_source_boundary() -> None:
     for token in ("createRecoveryNative(resetIfOwned", "DirectRecoveryNative(resetIfOwned)"):
         if token not in main:
             raise RuntimeError("Production recovery-native factory seam is incomplete")
-    for forbidden in ("sealCreationMode", "nativePublicDraftRestores", "publicMnemonicIndices"):
+    for forbidden in ("vaultCreationMode", "nativePublicDraftRestores", "publicMnemonicIndices"):
         if forbidden in main:
             raise RuntimeError("Test creation adapter escaped into the main source set")
     for token in (
-        'intent.getBooleanExtra("sealCreationMode", false)',
+        'intent.getBooleanExtra("vaultCreationMode", false)',
         "direct.restore(publicMnemonicIndices)",
         "publicMnemonicIndices.fill(0)",
         "creationModeStoreCommits.incrementAndGet()",
@@ -83,7 +83,7 @@ def verify_source_boundary() -> None:
         raise RuntimeError("Creation-mode adapter calls production seed creation")
     if 'sourceSets.getByName("androidTest").java.srcDir("src/nativeE2eTest/kotlin")' not in gradle:
         raise RuntimeError("Native e2e test source set is not isolated")
-    for token in ("sealCreationModeE2e", "CreationModeInstrumentation", "RecoveryInstrumentation"):
+    for token in ("vaultCreationModeE2e", "CreationModeInstrumentation", "RecoveryInstrumentation"):
         if token not in gradle:
             raise RuntimeError("Dedicated creation instrumentation selection is incomplete")
     for token in (
@@ -95,7 +95,7 @@ def verify_source_boundary() -> None:
 
 
 def verify_apk_bytes(e2e: bytes, test: bytes, inspection: bytes) -> None:
-    for token in (b"sealCreationMode", b"nativePublicDraftRestores"):
+    for token in (b"vaultCreationMode", b"nativePublicDraftRestores"):
         if token not in e2e or token in inspection:
             raise RuntimeError("Creation adapter source-set exclusion failed")
     if b"CreationModeInstrumentation" in e2e or b"CreationModeInstrumentation" in inspection:
@@ -272,7 +272,7 @@ def main() -> None:
     with (output / "build.log").open("w") as log:
         completed = subprocess.run(
             [
-                "./gradlew", "-PsealNativeE2e=true", "-PsealCreationModeE2e=true",
+                "./gradlew", "-PvaultNativeE2e=true", "-PvaultCreationModeE2e=true",
                 "assembleE2e", "assembleE2eAndroidTest", "assembleInspection",
             ],
             cwd=ROOT / "app/android", stdout=log, stderr=subprocess.STDOUT, timeout=600,
@@ -307,13 +307,13 @@ def main() -> None:
 
     oracle = output / "public-oracle"
     oracle.mkdir(parents=True, exist_ok=True)
-    run(["cargo", "run", "--locked", "-p", "seal-test-host", "--", "vault-compiled-account-fixture", oracle])
+    run(["cargo", "run", "--locked", "-p", "vault-test-host", "--", "vault-compiled-account-fixture", oracle])
     compiled_account = (oracle / "compiled-account-export.cbor").read_bytes()
     verify_compiled_account(e2e_apk, compiled_account)
     receive_address_asset = verify_receive_address_asset(e2e_apk)
     pairing = output / "pairing-context-oracle"
     pairing.mkdir(parents=True, exist_ok=True)
-    run(["cargo", "run", "--locked", "-p", "seal-test-host", "--", "vault-pairing-context-qr-fixture", pairing])
+    run(["cargo", "run", "--locked", "-p", "vault-test-host", "--", "vault-pairing-context-qr-fixture", pairing])
     pairing_cbor = pairing / "pairing-context.cbor"
     pairing_frames = json.loads((pairing / "frames.json").read_text())
     expected_frame_count = len(pairing_frames.get("frames", []))
@@ -355,7 +355,7 @@ def main() -> None:
             (qr / f"frame-{frame - 1:03}.png").write_bytes(decode_capture_packets(raw, phase, frame))
         run(["swift", ROOT / "scripts/decode-qr-raster.swift", qr])
         run([
-            "cargo", "run", "--locked", "-p", "seal-test-host", "--",
+            "cargo", "run", "--locked", "-p", "vault-test-host", "--",
             "verify-pairing-context-frames", qr / "decoded-frames.json", pairing_cbor,
         ])
         evidence.append(parsed)
@@ -397,7 +397,7 @@ def main() -> None:
             "e2e adapter and instrumentation excluded from the production-shaped inspection APK",
         ],
         "notEstablished": [
-            "production seal_vault_create execution or OS CSPRNG generation",
+            "production vault_custody_create execution or OS CSPRNG generation",
             "real Android Keystore or OS authentication",
             "physical-device custody, camera exchange, distribution or device air gap",
         ],

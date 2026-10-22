@@ -1,4 +1,4 @@
-#if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+#if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
 import CryptoKit
 import Darwin
 import Foundation
@@ -41,22 +41,22 @@ enum IOSCurrentSharedPairingE2E {
   static func recordAuthentication(sequence: Int, source: String, accepted: Bool) {
     current?.recordAuthentication(sequence: sequence, source: source, accepted: accepted)
   }
-  static func recordPairingExport(_ result: SealNativeFinishResult) { current?.recordPairingExport(result) }
-  static func recordPairingRender(_ result: SealNativeDisplayResult) { current?.recordPairingRender(result) }
-  static func recordSpendReview(_ result: SealSpendReviewResult) { current?.recordSpendReview(result) }
-  static func recordSpendBegin(_ result: SealNativeLeaseResult) { current?.recordSpendBegin(result) }
-  static func recordSpendFinish(lease: SealNativeToken, result: SealNativeFinishResult) {
+  static func recordPairingExport(_ result: VaultNativeFinishResult) { current?.recordPairingExport(result) }
+  static func recordPairingRender(_ result: VaultNativeDisplayResult) { current?.recordPairingRender(result) }
+  static func recordSpendReview(_ result: VaultSpendReviewResult) { current?.recordSpendReview(result) }
+  static func recordSpendBegin(_ result: VaultNativeLeaseResult) { current?.recordSpendBegin(result) }
+  static func recordSpendFinish(lease: VaultNativeToken, result: VaultNativeFinishResult) {
     current?.recordSpendFinish(lease: lease, result: result)
   }
   static func recordCanonicalResponse(_ response: UnsafeBufferPointer<UInt8>) {
     current?.recordCanonicalResponse(response)
   }
-  static func recordSpendRender(before: SealSpendPhaseResult, result: SealNativeDisplayResult,
-                                after: SealSpendPhaseResult) {
+  static func recordSpendRender(before: VaultSpendPhaseResult, result: VaultNativeDisplayResult,
+                                after: VaultSpendPhaseResult) {
     current?.recordSpendRender(before: before, result: result, after: after)
   }
-  static func recordSpendAbort(before: SealSpendPhaseResult, status: UInt32,
-                               after: SealSpendPhaseResult) {
+  static func recordSpendAbort(before: VaultSpendPhaseResult, status: UInt32,
+                               after: VaultSpendPhaseResult) {
     current?.recordSpendAbort(before: before, status: status, after: after)
   }
   static func flush() { current?.flush() }
@@ -101,7 +101,7 @@ enum IOSCurrentSharedPairingE2E {
     private var expectedReview: [String: Any] = [:]
     private var response: [String: Any] = [:]
     private var responseBytes = Data()
-    private var responseLease: SealNativeToken?
+    private var responseLease: VaultNativeToken?
     private var expectedScanOwner: String?
     private var expectedFrameCount = 0
     private var scanCaptureCount = 0
@@ -127,8 +127,8 @@ enum IOSCurrentSharedPairingE2E {
       self.namespace = namespace
       self.protectedReads = protectedReads
       self.nativeCreations = nativeCreations
-      runId = Self.requiredEnvironment("SEAL_CURRENT_SHARED_RUN_ID", count: 64)
-      profile = ProcessInfo.processInfo.environment["SEAL_CURRENT_SHARED_PROFILE"] ?? ""
+      runId = Self.requiredEnvironment("VAULT_CURRENT_SHARED_RUN_ID", count: 64)
+      profile = ProcessInfo.processInfo.environment["VAULT_CURRENT_SHARED_PROFILE"] ?? ""
       precondition(["ordinary", "ordinary-four-change",
                     "self", "maximum", "immediate"].contains(profile),
                    "Missing or invalid current shared-pairing profile")
@@ -390,7 +390,7 @@ enum IOSCurrentSharedPairingE2E {
       }
     }
 
-    func recordPairingExport(_ result: SealNativeFinishResult) {
+    func recordPairingExport(_ result: VaultNativeFinishResult) {
       guard result.status == 0, let data = Self.data(result.response),
             (1...(96 * 1024)).contains(data.count) else {
         preconditionFailure("Current native pairing export failed")
@@ -403,7 +403,7 @@ enum IOSCurrentSharedPairingE2E {
       }
     }
 
-    func recordPairingRender(_ result: SealNativeDisplayResult) {
+    func recordPairingRender(_ result: VaultNativeDisplayResult) {
       let display = Self.data(result.display), matrices = display.flatMap(Self.matrices) ?? []
       mutate {
         precondition(result.status == 0 && !matrices.isEmpty)
@@ -415,7 +415,7 @@ enum IOSCurrentSharedPairingE2E {
       }
     }
 
-    func recordSpendReview(_ result: SealSpendReviewResult) {
+    func recordSpendReview(_ result: VaultSpendReviewResult) {
       let json = Self.data(result.review_json), binding = Self.binding(result.binding)
       let object = json.flatMap { data in
         (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
@@ -431,13 +431,13 @@ enum IOSCurrentSharedPairingE2E {
               Self.canonicalJSON(object) == Self.canonicalJSON(expectedJSON) else {
           preconditionFailure("Current shared-spend review failed")
         }
-        self.review = ["status": result.status, "bindingBytes": MemoryLayout<SealSpendBinding>.size,
+        self.review = ["status": result.status, "bindingBytes": MemoryLayout<VaultSpendBinding>.size,
           "reviewJsonBytes": json.count, "binding": binding, "json": object]
         self.appendEventLocked(kind: "review", label: "native")
       }
     }
 
-    func recordSpendBegin(_ result: SealNativeLeaseResult) {
+    func recordSpendBegin(_ result: VaultNativeLeaseResult) {
       mutate {
         self.spendBeginCount += 1
         precondition(self.spendBeginCount == 1 && result.status == 0)
@@ -445,7 +445,7 @@ enum IOSCurrentSharedPairingE2E {
       }
     }
 
-    func recordSpendFinish(lease: SealNativeToken, result: SealNativeFinishResult) {
+    func recordSpendFinish(lease: VaultNativeToken, result: VaultNativeFinishResult) {
       guard result.status == 0, let data = Self.data(result.response), !data.isEmpty else {
         preconditionFailure("Current shared-spend finish returned no response")
       }
@@ -463,8 +463,8 @@ enum IOSCurrentSharedPairingE2E {
       mutate { precondition(data == self.responseBytes) }
     }
 
-    func recordSpendRender(before: SealSpendPhaseResult, result: SealNativeDisplayResult,
-                           after: SealSpendPhaseResult) {
+    func recordSpendRender(before: VaultSpendPhaseResult, result: VaultNativeDisplayResult,
+                           after: VaultSpendPhaseResult) {
       let display = Self.data(result.display), matrices = display.flatMap(Self.matrices) ?? []
       mutate {
         self.renderCount += 1
@@ -477,7 +477,7 @@ enum IOSCurrentSharedPairingE2E {
       }
     }
 
-    func recordSpendAbort(before: SealSpendPhaseResult, status: UInt32, after: SealSpendPhaseResult) {
+    func recordSpendAbort(before: VaultSpendPhaseResult, status: UInt32, after: VaultSpendPhaseResult) {
       mutate {
         self.appendEventLocked(kind: "spend", label: "abort", fields: [
           "beforeStatus": before.status, "beforePhase": before.phase,
@@ -499,7 +499,7 @@ enum IOSCurrentSharedPairingE2E {
           && (review["reviewJsonBytes"] as? Int ?? 0) > 0)
       } else if label == "response" {
         guard let lease = responseLease else { preconditionFailure("Missing current response lease") }
-        let phase = seal_spend_phase(lease)
+        let phase = vault_spend_phase(lease)
         precondition(phase.status == 0 && phase.phase == 8 && phase.remaining_ms > 0
           && (response["frameCount"] as? Int ?? 0) > 0)
         Self.writeExclusive(responseBytes, to: output.appendingPathComponent("response.cbor"))
@@ -509,7 +509,7 @@ enum IOSCurrentSharedPairingE2E {
         startConsumedPollingLocked(expectedFrameCount: response["frameCount"] as! Int)
       } else if label == "complete" {
         guard var lease = responseLease else { preconditionFailure("Missing current cleanup lease") }
-        let phase = seal_spend_phase(lease)
+        let phase = vault_spend_phase(lease)
         precondition(consumedAccepted && phase.status == 2 && phase.phase == 0
           && phase.remaining_ms == 0 && sawMatchingRevocation
           && runtimePhase == 3 && runtimeEventCount == expectedFrameCount + 2
@@ -720,11 +720,11 @@ enum IOSCurrentSharedPairingE2E {
       }
       precondition(fsync(descriptor) == 0)
     }
-    private static func data(_ buffer: SealMobileBuffer) -> Data? {
+    private static func data(_ buffer: VaultMobileBuffer) -> Data? {
       guard let pointer = buffer.data, buffer.len > 0 else { return nil }
       return Data(bytes: pointer, count: buffer.len)
     }
-    private static func binding(_ value: SealSpendBinding) -> [String: String] {
+    private static func binding(_ value: VaultSpendBinding) -> [String: String] {
       let bytes = withUnsafeBytes(of: value) { Array($0) }
       guard bytes.count == 224 else { return [:] }
       var result: [String: String] = [:]
@@ -818,16 +818,16 @@ enum IOSCanonicalPairedE2E {
     guard let context else { completion(.failure(.code("not_canonical_paired"))); return }
     context.loadRequest(completion: completion)
   }
-  static func recordPairingExport(_ result: SealNativeFinishResult) {
+  static func recordPairingExport(_ result: VaultNativeFinishResult) {
     context?.recordPairingExport(result)
   }
-  static func recordPairingRender(_ result: SealNativeDisplayResult) {
+  static func recordPairingRender(_ result: VaultNativeDisplayResult) {
     context?.recordPairingRender(result)
   }
-  static func recordReview(_ result: SealRoundReviewResult) { context?.recordReview(result) }
-  static func recordApproval(_ result: SealRoundLeaseResult) { context?.recordApproval(result) }
-  static func recordFinish(_ result: SealRoundResponseResult) { context?.recordFinish(result) }
-  static func recordRedisplay(_ result: SealRoundDisplayResult) { context?.recordRedisplay(result) }
+  static func recordReview(_ result: VaultRoundReviewResult) { context?.recordReview(result) }
+  static func recordApproval(_ result: VaultRoundLeaseResult) { context?.recordApproval(result) }
+  static func recordFinish(_ result: VaultRoundResponseResult) { context?.recordFinish(result) }
+  static func recordRedisplay(_ result: VaultRoundDisplayResult) { context?.recordRedisplay(result) }
 
   fileprivate static func handleNotification(_ name: CFNotificationName?) {
     guard let context, let raw = name?.rawValue as String?,
@@ -897,13 +897,13 @@ enum IOSCanonicalPairedE2E {
       notificationPrefix = "com.chainapsis.seal.canonical-paired.\(namespace)."
       let environment = ProcessInfo.processInfo.environment
       let selectedSource = [
-        "network": environment["SEAL_CANONICAL_PAIRED_NETWORK"] ?? "",
-        "vaultCommit": environment["SEAL_CANONICAL_PAIRED_VAULT_COMMIT"] ?? "",
-        "vaultTree": environment["SEAL_CANONICAL_PAIRED_VAULT_TREE"] ?? "",
-        "companionCommit": environment["SEAL_CANONICAL_PAIRED_COMPANION_COMMIT"] ?? "",
-        "companionTree": environment["SEAL_CANONICAL_PAIRED_COMPANION_TREE"] ?? "",
+        "network": environment["VAULT_CANONICAL_PAIRED_NETWORK"] ?? "",
+        "vaultCommit": environment["VAULT_CANONICAL_PAIRED_VAULT_COMMIT"] ?? "",
+        "vaultTree": environment["VAULT_CANONICAL_PAIRED_VAULT_TREE"] ?? "",
+        "companionCommit": environment["VAULT_CANONICAL_PAIRED_COMPANION_COMMIT"] ?? "",
+        "companionTree": environment["VAULT_CANONICAL_PAIRED_COMPANION_TREE"] ?? "",
       ]
-      let selectedRunId = environment["SEAL_CANONICAL_PAIRED_RUN_ID"] ?? ""
+      let selectedRunId = environment["VAULT_CANONICAL_PAIRED_RUN_ID"] ?? ""
       precondition(["mainnet", "testnet"].contains(selectedSource["network"] ?? ""))
       precondition(Self.isDigest(selectedRunId))
       precondition(["vaultCommit", "vaultTree", "companionCommit", "companionTree"]
@@ -911,7 +911,7 @@ enum IOSCanonicalPairedE2E {
       let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
       let expected = documents.appendingPathComponent("seal-canonical-paired", isDirectory: true)
         .appendingPathComponent(namespace, isDirectory: true)
-      precondition(environment["SEAL_CANONICAL_PAIRED_ROOT"] == expected.path,
+      precondition(environment["VAULT_CANONICAL_PAIRED_ROOT"] == expected.path,
                    "Canonical paired root is not this app's private container")
       source = selectedSource
       expectedRunId = selectedRunId
@@ -934,7 +934,7 @@ enum IOSCanonicalPairedE2E {
       }
     }
 
-    func recordPairingExport(_ result: SealNativeFinishResult) {
+    func recordPairingExport(_ result: VaultNativeFinishResult) {
       guard result.status == 0, let bytes = Self.data(result.response),
             (1...2048).contains(bytes.count) else {
         preconditionFailure("Canonical paired account export failed")
@@ -944,7 +944,7 @@ enum IOSCanonicalPairedE2E {
       pairing = bytes
     }
 
-    func recordPairingRender(_ result: SealNativeDisplayResult) {
+    func recordPairingRender(_ result: VaultNativeDisplayResult) {
       let frames = Self.displayFrames(result.display)
       lock.lock(); defer { lock.unlock() }
       precondition(result.status == 0 && !pairing.isEmpty && !frames.isEmpty)
@@ -983,7 +983,7 @@ enum IOSCanonicalPairedE2E {
       }
     }
 
-    func recordReview(_ result: SealRoundReviewResult) {
+    func recordReview(_ result: VaultRoundReviewResult) {
       guard result.status == 0, let bytes = Self.data(result.review_json),
             let value = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any],
             let operation = value["operation_id"] as? String,
@@ -998,14 +998,14 @@ enum IOSCanonicalPairedE2E {
       reviewOperationId = operation; reviewRoundIndex = round
     }
 
-    func recordApproval(_ result: SealRoundLeaseResult) {
+    func recordApproval(_ result: VaultRoundLeaseResult) {
       lock.lock(); defer { lock.unlock() }
       precondition(result.status == 0 && reviewOperationId != nil && approvals == 0)
       precondition(protectedReads() == requestReadBaseline)
       approvals = 1
     }
 
-    func recordFinish(_ result: SealRoundResponseResult) {
+    func recordFinish(_ result: VaultRoundResponseResult) {
       lock.lock(); defer { lock.unlock() }
       precondition(result.status == 0 && approvals == 1 && finishes == 0)
       precondition(protectedReads() == requestReadBaseline + 1)
@@ -1013,7 +1013,7 @@ enum IOSCanonicalPairedE2E {
       finishes = 1
     }
 
-    func recordRedisplay(_ result: SealRoundDisplayResult) {
+    func recordRedisplay(_ result: VaultRoundDisplayResult) {
       let frames = Self.displayFrames(result.response_json)
       lock.lock(); defer { lock.unlock() }
       precondition(result.status == 0 && finishes == 1 && !frames.isEmpty)
@@ -1316,11 +1316,11 @@ enum IOSCanonicalPairedE2E {
       guard FileManager.default.fileExists(atPath: file.path) else { throw InputError.code("timeout") }
     }
 
-    private static func data(_ buffer: SealMobileBuffer) -> Data? {
+    private static func data(_ buffer: VaultMobileBuffer) -> Data? {
       guard let pointer = buffer.data, buffer.len > 0 else { return nil }
       return Data(bytes: pointer, count: buffer.len)
     }
-    private static func displayFrames(_ buffer: SealMobileBuffer) -> [[String: Any]] {
+    private static func displayFrames(_ buffer: VaultMobileBuffer) -> [[String: Any]] {
       guard let data = data(buffer), data.count <= 192 * 1024,
             let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
             let frames = value["frames"] as? [[String: Any]],

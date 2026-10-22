@@ -4,19 +4,19 @@ import 'package:flutter/material.dart';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/account_display_name.dart';
-import 'package:seal/data/app_version_service.dart';
-import 'package:seal/data/setup_metadata_service.dart';
-import 'package:seal/data/vault_service.dart';
-import 'package:seal/data/retirement_service.dart';
-import 'package:seal/ui/app_controller.dart';
-import 'package:seal/ui/app_theme.dart';
-import 'package:seal/ui/haze_components.dart';
-import 'package:seal/ui/product_shell.dart';
-import 'package:seal/ui/seal_controller.dart';
-import 'package:seal/ui/slide_to_approve.dart';
-import 'package:seal/ui/task_components.dart';
-import 'package:seal/ui/vault_problem.dart';
+import 'package:vault/data/account_display_name.dart';
+import 'package:vault/data/app_version_service.dart';
+import 'package:vault/data/setup_metadata_service.dart';
+import 'package:vault/data/vault_service.dart';
+import 'package:vault/data/retirement_service.dart';
+import 'package:vault/ui/app_controller.dart';
+import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/haze_components.dart';
+import 'package:vault/ui/product_shell.dart';
+import 'package:vault/ui/vault_controller.dart';
+import 'package:vault/ui/slide_to_approve.dart';
+import 'package:vault/ui/task_components.dart';
+import 'package:vault/ui/vault_problem.dart';
 
 import 'support/address_fakes.dart';
 import 'support/custody_fakes.dart';
@@ -78,7 +78,7 @@ void main() {
         configureCaptureViewport(tester, viewport, safeArea: true);
         tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
         addTearDown(tester.view.resetPadding);
-        final signer = SealController(CustodyObservationNative());
+        final signer = VaultController(CustodyObservationNative());
         final addresses = RecordingAddressService();
         final app = AppController(
           signer,
@@ -267,7 +267,7 @@ void main() {
     'exposure guidance returns to removal without native key access',
     (tester) async {
       final native = CustodyObservationNative();
-      final signer = SealController(native);
+      final signer = VaultController(native);
       final retirement = RecordingRetirementService();
       final vault = MemoryVaultService(
         state: VaultState.locked,
@@ -297,7 +297,7 @@ void main() {
   );
 
   testWidgets('pending removal cannot open public guidance', (tester) async {
-    final signer = SealController(CustodyObservationNative());
+    final signer = VaultController(CustodyObservationNative());
     final retirement = RecordingRetirementService();
     final pending = Completer<RetirementStatus>();
     retirement.onLaunch = (_) => pending.future;

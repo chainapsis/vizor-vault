@@ -68,12 +68,12 @@ final class NativeRecoveryTestUI {
 
 private final class ManualRecoveryCommitter: IOSRecoveryCommitter {
   var accept = true
-  var token: SealNativeToken?
+  var token: VaultNativeToken?
   var submitted: ((Result<Void, IOSVaultFailure>) -> Void)?
   var cleanup: ((Result<Void, IOSVaultFailure>) -> Void)?
   var cancels = 0
   var restored = false
-  func protectRecovery(token: SealNativeToken, answers: UnsafeRawBufferPointer, deadline: TimeInterval,
+  func protectRecovery(token: VaultNativeToken, answers: UnsafeRawBufferPointer, deadline: TimeInterval,
                        completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) -> Bool {
     if !accept { completion(.failure(.busy)); return false }
     XCTAssertEqual(answers.count, 6)
@@ -81,7 +81,7 @@ private final class ManualRecoveryCommitter: IOSRecoveryCommitter {
     submitted = completion
     return true
   }
-  func completeRestoredDraft(token: SealNativeToken, deadline: TimeInterval,
+  func completeRestoredDraft(token: VaultNativeToken, deadline: TimeInterval,
                              completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) -> Bool {
     if !accept { completion(.failure(.busy)); return false }
     restored = true
@@ -91,7 +91,7 @@ private final class ManualRecoveryCommitter: IOSRecoveryCommitter {
   }
   func cancelRecovery(completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
     cancels += 1
-    if let token { XCTAssertEqual(seal_vault_abort(token), 0); self.token = nil }
+    if let token { XCTAssertEqual(vault_custody_abort(token), 0); self.token = nil }
     cleanup = completion
   }
 }
@@ -105,22 +105,22 @@ private final class RecoveryFaultNative: IOSRecoveryNative {
   var zeroRestoreToken = false
   var aborts = 0
   var resets = 0
-  func dictionary() -> SealNativeFinishResult { direct.dictionary() }
-  func create() -> SealNativeLeaseResult { direct.create() }
-  func createDice() -> SealNativeLeaseResult { direct.createDice() }
-  func diceBaseWords(_ token: SealNativeToken) -> SealNativeFinishResult { publicWords(direct.diceBaseWords(token)) }
-  func diceAppend(_ token: SealNativeToken, face: UInt32) -> SealDiceMutationResult {
+  func dictionary() -> VaultNativeFinishResult { direct.dictionary() }
+  func create() -> VaultNativeLeaseResult { direct.create() }
+  func createDice() -> VaultNativeLeaseResult { direct.createDice() }
+  func diceBaseWords(_ token: VaultNativeToken) -> VaultNativeFinishResult { publicWords(direct.diceBaseWords(token)) }
+  func diceAppend(_ token: VaultNativeToken, face: UInt32) -> VaultDiceMutationResult {
     direct.diceAppend(token, face: face)
   }
-  func diceUndo(_ token: SealNativeToken) -> SealDiceMutationResult { direct.diceUndo(token) }
-  func diceFinish(_ token: SealNativeToken) -> UInt32 { direct.diceFinish(token) }
-  func restore(_ bytes: UnsafeRawBufferPointer) -> SealNativeLeaseResult {
-    zeroRestoreToken ? SealNativeLeaseResult(status: 0, lease: SealNativeToken()) : direct.restore(bytes)
+  func diceUndo(_ token: VaultNativeToken) -> VaultDiceMutationResult { direct.diceUndo(token) }
+  func diceFinish(_ token: VaultNativeToken) -> UInt32 { direct.diceFinish(token) }
+  func restore(_ bytes: UnsafeRawBufferPointer) -> VaultNativeLeaseResult {
+    zeroRestoreToken ? VaultNativeLeaseResult(status: 0, lease: VaultNativeToken()) : direct.restore(bytes)
   }
-  func words(_ token: SealNativeToken) -> SealNativeFinishResult {
-    failWords ? SealNativeFinishResult(status: 9, response: SealMobileBuffer(data: nil, len: 0)) : publicWords(direct.words(token))
+  func words(_ token: VaultNativeToken) -> VaultNativeFinishResult {
+    failWords ? VaultNativeFinishResult(status: 9, response: VaultMobileBuffer(data: nil, len: 0)) : publicWords(direct.words(token))
   }
-  private func publicWords(_ result: SealNativeFinishResult) -> SealNativeFinishResult {
+  private func publicWords(_ result: VaultNativeFinishResult) -> VaultNativeFinishResult {
     guard publicDisplay, result.status == 0, result.response.len == 48, let data = result.response.data else { return result }
     // Excluded capture adapter: overwrite the native display packet with the
     // fixed public vector before a generated word can reach a test screenshot.
@@ -128,8 +128,8 @@ private final class RecoveryFaultNative: IOSRecoveryNative {
     data[47] = 102 // Public BIP39 vector: 23 x abandon, then art.
     return result
   }
-  func challenge(_ token: SealNativeToken) -> SealNativeFinishResult { direct.challenge(token) }
-  func abort(_ token: SealNativeToken) -> UInt32 { aborts += 1; return abortStatus ?? direct.abort(token) }
+  func challenge(_ token: VaultNativeToken) -> VaultNativeFinishResult { direct.challenge(token) }
+  func abort(_ token: VaultNativeToken) -> UInt32 { aborts += 1; return abortStatus ?? direct.abort(token) }
   func reset() -> Bool { resets += 1; return resetSucceeds && direct.reset() }
 }
 
@@ -314,7 +314,7 @@ final class RecoveryTests: XCTestCase {
   }
 
   func testDirectNativeDiceFlowReachesConfirmedOrdinaryDraftWithoutSecretArtifacts() throws {
-    let begun = seal_vault_create_dice()
+    let begun = vault_custody_create_dice()
     guard begun.status == 0 else {
       XCTFail("Dice draft creation failed")
       return
@@ -323,7 +323,7 @@ final class RecoveryTests: XCTestCase {
     var ownsDraft = true
     defer {
       if ownsDraft {
-        XCTAssertEqual(seal_vault_abort(token), 0)
+        XCTAssertEqual(vault_custody_abort(token), 0)
       }
       withUnsafeMutableBytes(of: &token) {
         _ = memset_s($0.baseAddress, $0.count, 0, $0.count)
@@ -331,8 +331,8 @@ final class RecoveryTests: XCTestCase {
     }
 
     do {
-      let base = seal_vault_dice_base_words(token)
-      defer { seal_mobile_free(base.response) }
+      let base = vault_custody_dice_base_words(token)
+      defer { vault_mobile_free(base.response) }
       guard base.status == 0,
             base.response.len == 48,
             base.response.data != nil else {
@@ -342,7 +342,7 @@ final class RecoveryTests: XCTestCase {
     }
 
     for index in 0..<50 {
-      let mutation = seal_vault_dice_append(token, UInt32(index % 6 + 1))
+      let mutation = vault_custody_dice_append(token, UInt32(index % 6 + 1))
       guard mutation.status == 0,
             mutation.count == UInt16(index + 1),
             mutation.reserved == 0 else {
@@ -350,7 +350,7 @@ final class RecoveryTests: XCTestCase {
         return
       }
     }
-    guard seal_vault_dice_finish(token) == 0 else {
+    guard vault_custody_dice_finish(token) == 0 else {
       XCTFail("Dice mixing failed")
       return
     }
@@ -359,8 +359,8 @@ final class RecoveryTests: XCTestCase {
     words.initialize(repeating: 0, count: 48)
     defer { _ = memset_s(words, 48, 0, 48); words.deallocate() }
     do {
-      let wordResult = seal_vault_words(token)
-      defer { seal_mobile_free(wordResult.response) }
+      let wordResult = vault_custody_words(token)
+      defer { vault_mobile_free(wordResult.response) }
       guard wordResult.status == 0,
             wordResult.response.len == 48,
             let wordData = wordResult.response.data else {
@@ -374,8 +374,8 @@ final class RecoveryTests: XCTestCase {
     answers.initialize(repeating: 0, count: 6)
     defer { _ = memset_s(answers, 6, 0, 6); answers.deallocate() }
     do {
-      let challenge = seal_vault_challenge(token)
-      defer { seal_mobile_free(challenge.response) }
+      let challenge = vault_custody_challenge(token)
+      defer { vault_mobile_free(challenge.response) }
       guard challenge.status == 0,
             challenge.response.len == 3,
             let positions = challenge.response.data else {
@@ -394,8 +394,8 @@ final class RecoveryTests: XCTestCase {
     }
 
     do {
-      let confirmed = seal_vault_confirm(token, answers, 6)
-      defer { seal_mobile_free(confirmed.response) }
+      let confirmed = vault_custody_confirm(token, answers, 6)
+      defer { vault_mobile_free(confirmed.response) }
       guard confirmed.status == 0,
             confirmed.response.len == 80,
             confirmed.response.data != nil else {
@@ -404,7 +404,7 @@ final class RecoveryTests: XCTestCase {
       }
     }
     ownsDraft = false
-    XCTAssertEqual(seal_vault_abort(token), 6)
+    XCTAssertEqual(vault_custody_abort(token), 6)
   }
 
   func testBiasedMaximumDiceSequenceBecomesCancelOnlyAndClearsOnClose() throws {
@@ -565,8 +565,8 @@ final class RecoveryTests: XCTestCase {
       XCTFail("Restore must not use backup answers")
       return false
     }, restored: { token in
-      let result = seal_vault_complete_restore(token)
-      defer { seal_mobile_free(result.response) }
+      let result = vault_custody_complete_restore(token)
+      defer { vault_mobile_free(result.response) }
       XCTAssertEqual(result.status, 0)
       XCTAssertEqual(result.response.len, 80)
       return result.status == 0

@@ -361,7 +361,7 @@ def main():
     source_before = source_identity()
     fixture = output / "generated-intake-budgets"
     with (output / "generate.log").open("x") as log:
-        subprocess.run(["cargo", "run", "--locked", "-p", "seal-test-host", "--",
+        subprocess.run(["cargo", "run", "--locked", "-p", "vault-test-host", "--",
                         "intake-budget-fixtures", fixture], cwd=ROOT,
                        stdout=log, stderr=subprocess.STDOUT, check=True, timeout=300)
     manifest, expected_review = validate_fixture_root(fixture)
@@ -377,7 +377,7 @@ def main():
     command = build_command(args.simulator, build)
     define_sha256 = verify_build_command(command)
     environment = os.environ.copy()
-    environment["SEAL_E2E_FIXTURE_NETWORK"] = TESTNET_FIXTURE_NETWORK
+    environment["VAULT_E2E_FIXTURE_NETWORK"] = TESTNET_FIXTURE_NETWORK
     with (output / "build.log").open("x") as log:
         subprocess.run(command + ["build-for-testing"], cwd=ROOT, env=environment,
                        stdout=log, stderr=subprocess.STDOUT, check=True, timeout=900)

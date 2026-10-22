@@ -2,11 +2,11 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/widgets.dart';
-import 'package:seal/data/native_service.dart';
-import 'package:seal/data/passphrase_service.dart';
-import 'package:seal/data/vault_service.dart';
-import 'package:seal/ui/app_controller.dart';
-import 'package:seal/ui/seal_controller.dart';
+import 'package:vault/data/native_service.dart';
+import 'package:vault/data/passphrase_service.dart';
+import 'package:vault/data/vault_service.dart';
+import 'package:vault/ui/app_controller.dart';
+import 'package:vault/ui/vault_controller.dart';
 
 import 'support/address_fakes.dart';
 import 'support/custody_fakes.dart';
@@ -16,14 +16,14 @@ import 'support/shared_spend_fixture_service.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late AppController app;
-  late SealController signer;
+  late VaultController signer;
   late PassphraseFake passphrase;
   late MemoryVaultService vault;
   var disposed = false;
   setUp(() {
     disposed = false;
     passphrase = PassphraseFake();
-    signer = SealController(CustodyObservationNative());
+    signer = VaultController(CustodyObservationNative());
     vault = MemoryVaultService(
       state: VaultState.locked,
       profile: 'android-strongbox',

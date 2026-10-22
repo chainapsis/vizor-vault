@@ -2,9 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/native_service.dart';
-import 'package:seal/data/shared_response_frame_source.dart';
-import 'package:seal/data/shared_spend_service.dart';
+import 'package:vault/data/native_service.dart';
+import 'package:vault/data/shared_response_frame_source.dart';
+import 'package:vault/data/shared_spend_service.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();

@@ -529,9 +529,9 @@ def build_command(simulator, build, fixture_root):
     return ["xcodebuild", "-workspace", "app/ios/Runner.xcworkspace", "-scheme", "RunnerAppE2E",
             "-configuration", "Debug", "-sdk", "iphonesimulator",
             "-destination", f"platform=iOS Simulator,id={simulator}", "-derivedDataPath", str(build),
-            "CODE_SIGNING_ALLOWED=NO", "SEAL_APP_TEST_CONDITIONS=SEAL_APP_E2E",
-            f"SEAL_APP_BUNDLE_IDENTIFIER={PACKAGE}", f"SEAL_E2E_FIXTURE_NETWORK={TESTNET_FIXTURE_NETWORK}",
-            f"SEAL_IOS_INTAKE_FAULT_FIXTURE_ROOT={fixture_root}", "-parallel-testing-enabled", "NO"]
+            "CODE_SIGNING_ALLOWED=NO", "VAULT_APP_TEST_CONDITIONS=VAULT_APP_E2E",
+            f"VAULT_APP_BUNDLE_IDENTIFIER={PACKAGE}", f"VAULT_E2E_FIXTURE_NETWORK={TESTNET_FIXTURE_NETWORK}",
+            f"VAULT_IOS_INTAKE_FAULT_FIXTURE_ROOT={fixture_root}", "-parallel-testing-enabled", "NO"]
 
 
 def execution_scope(case):
@@ -561,8 +561,8 @@ def inject_test_manifest(original, destination, selector, run_id, nonce):
         raise RuntimeError("Unexpected iOS test manifest schema")
     target = manifest["RunnerAppUITests"]
     bindings = {
-        "SEAL_IOS_SIGNING_FAULT_RUN_ID": run_id,
-        "SEAL_IOS_SIGNING_FAULT_NONCE": nonce,
+        "VAULT_IOS_SIGNING_FAULT_RUN_ID": run_id,
+        "VAULT_IOS_SIGNING_FAULT_NONCE": nonce,
     }
     for key in ("EnvironmentVariables", "TestingEnvironmentVariables",
                 "UITargetAppEnvironmentVariables"):
@@ -586,9 +586,9 @@ def inject_test_manifest(original, destination, selector, run_id, nonce):
     if (effective_target.get("OnlyTestIdentifiers") != [selector.removeprefix("RunnerAppUITests/")]
             or "SkipTestIdentifiers" in effective_target
             or effective_target.get("EnvironmentVariables", {}).get(
-                "SEAL_IOS_SIGNING_FAULT_RUN_ID") != run_id
+                "VAULT_IOS_SIGNING_FAULT_RUN_ID") != run_id
             or effective_target.get("TestingEnvironmentVariables", {}).get(
-                "SEAL_IOS_SIGNING_FAULT_NONCE") != nonce
+                "VAULT_IOS_SIGNING_FAULT_NONCE") != nonce
             or any(name in effective_target.get("UITargetAppEnvironmentVariables", {})
                    for name in bindings)):
         raise RuntimeError("Effective iOS test manifest binding changed")
@@ -804,7 +804,7 @@ def main():
     parser.add_argument("--resource-manifest", required=True)
     parser.add_argument("--resource-key", required=True)
     parser.add_argument("--resource-owner", required=True)
-    parser.add_argument("--fixture-root", default=os.environ.get("SEAL_IOS_INTAKE_FAULT_FIXTURE_ROOT"))
+    parser.add_argument("--fixture-root", default=os.environ.get("VAULT_IOS_INTAKE_FAULT_FIXTURE_ROOT"))
     parser.add_argument("--case", dest="case_name", choices=["consumed_lease_replay"])
     args = parser.parse_args()
     selected_cases, selector_plan = execution_scope(args.case_name)
@@ -871,8 +871,8 @@ def main():
             original_test_run_sha256 = sha256(
                 regular_bytes(original_test_run, 8 * 1024 * 1024))
             environment = os.environ.copy()
-            environment.pop("SEAL_IOS_SIGNING_FAULT_RUN_ID", None)
-            environment.pop("SEAL_IOS_SIGNING_FAULT_NONCE", None)
+            environment.pop("VAULT_IOS_SIGNING_FAULT_RUN_ID", None)
+            environment.pop("VAULT_IOS_SIGNING_FAULT_NONCE", None)
             # subprocess calls inherit through an explicit wrapper to avoid mutating the parent.
             run(["xcrun", "simctl", "privacy", args.simulator, "reset", "camera", PACKAGE])
             effective_test_runs = {}

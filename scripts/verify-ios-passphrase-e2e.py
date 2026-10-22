@@ -81,9 +81,9 @@ def build_command(simulator, build):
         "-configuration", "Debug", "-sdk", "iphonesimulator",
         "-destination", f"platform=iOS Simulator,id={simulator}",
         "-derivedDataPath", str(build), "CODE_SIGNING_ALLOWED=NO",
-        "SEAL_APP_TEST_CONDITIONS=SEAL_APP_E2E",
-        "SEAL_APP_BUNDLE_IDENTIFIER=" + PACKAGE,
-        "SEAL_E2E_FIXTURE_NETWORK=" + testnet_define(), "-parallel-testing-enabled", "NO",
+        "VAULT_APP_TEST_CONDITIONS=VAULT_APP_E2E",
+        "VAULT_APP_BUNDLE_IDENTIFIER=" + PACKAGE,
+        "VAULT_E2E_FIXTURE_NETWORK=" + testnet_define(), "-parallel-testing-enabled", "NO",
     ]
 
 
@@ -105,7 +105,7 @@ def prepare_hidden_test_run(source, destination):
 
     manifest = resolve(manifest)
     target = manifest["RunnerAppUITests"]
-    target.setdefault("EnvironmentVariables", {})["SEAL_PASSPHRASE_REVIEW_JSON"] = review.read_text()
+    target.setdefault("EnvironmentVariables", {})["VAULT_PASSPHRASE_REVIEW_JSON"] = review.read_text()
     destination.write_bytes(plistlib.dumps(manifest))
 
 
@@ -668,9 +668,9 @@ def main():
     verify_hidden_roundtrip_receipt(json.loads((HIDDEN_ROUNDTRIP / "receipt.json").read_text()))
     companion_inputs, companion_input_files = load_companion_verifier_inputs()
     companion_inputs_hash = sha256(COMPANION_VERIFIER_INPUTS)
-    host = ROOT / "target/debug/seal-test-host"
+    host = ROOT / "target/debug/vault-test-host"
     if not host.is_file():
-        raise RuntimeError("Missing frozen seal-test-host verifier")
+        raise RuntimeError("Missing frozen vault-test-host verifier")
 
     devices = json.loads(run(["xcrun", "simctl", "list", "devices", "available", "--json"]))["devices"]
     matches = [device for values in devices.values() for device in values if device["udid"] == args.simulator]
@@ -721,7 +721,7 @@ def main():
     if not runner_hashes:
         raise RuntimeError("Missing passphrase UI test runner")
     test_run_hash = sha256(test_run)
-    native = ROOT / "app/ios/Native/iphonesimulator/libseal_mobile.a"
+    native = ROOT / "app/ios/Native/iphonesimulator/libvault_mobile.a"
     native_hash = sha256(native)
     host_hash = sha256(host)
 

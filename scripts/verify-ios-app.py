@@ -22,8 +22,8 @@ def build_command(simulator, build):
     define = "testnet"
     return ["xcodebuild", "-workspace", "app/ios/Runner.xcworkspace", "-scheme", "RunnerAppE2E",
             "-configuration", "Debug", "-sdk", "iphonesimulator", "-destination", f"platform=iOS Simulator,id={simulator}",
-            "-derivedDataPath", str(build), "CODE_SIGNING_ALLOWED=NO", "SEAL_APP_TEST_CONDITIONS=SEAL_APP_E2E",
-            "SEAL_APP_BUNDLE_IDENTIFIER=" + PACKAGE, f"SEAL_E2E_FIXTURE_NETWORK={define}", "-parallel-testing-enabled", "NO"]
+            "-derivedDataPath", str(build), "CODE_SIGNING_ALLOWED=NO", "VAULT_APP_TEST_CONDITIONS=VAULT_APP_E2E",
+            "VAULT_APP_BUNDLE_IDENTIFIER=" + PACKAGE, f"VAULT_E2E_FIXTURE_NETWORK={define}", "-parallel-testing-enabled", "NO"]
 
 
 def run(command, timeout=60, optional=False):
@@ -245,7 +245,7 @@ def main():
         raise RuntimeError("Basic iOS app lane unexpectedly produced a signing response")
     export_attachment = runpy.run_path(str(ROOT / "scripts/verify-ios-native-vault.py"))["attachment"]
     pairing_qr = current / "pairing-context-qr"
-    run(["cargo", "run", "--locked", "-p", "seal-test-host", "--", "vault-pairing-context-qr-fixture", pairing_qr], timeout=180)
+    run(["cargo", "run", "--locked", "-p", "vault-test-host", "--", "vault-pairing-context-qr-fixture", pairing_qr], timeout=180)
     pairing_frames = json.loads((pairing_qr / "frames.json").read_text())["frames"]
     pairing_cbor = pairing_qr / "pairing-context.cbor"
     if not isinstance(pairing_frames, list) or not 1 <= len(pairing_frames) <= 6 or \
@@ -257,7 +257,7 @@ def main():
             raise RuntimeError("Account pairing QR app capture is not PNG")
         (pairing_qr / f"frame-{index - 1:03}.png").write_bytes(capture)
     run(["swift", ROOT / "scripts/decode-qr-raster.swift", pairing_qr], timeout=180)
-    run(["cargo", "run", "--locked", "-p", "seal-test-host", "--", "verify-pairing-context-frames",
+    run(["cargo", "run", "--locked", "-p", "vault-test-host", "--", "verify-pairing-context-frames",
          pairing_qr / "decoded-frames.json", pairing_cbor], timeout=180)
     for name in ("rotated_external", "internal_change", "other_account"):
         capture = export_attachment(result, REQUIRED_TEST, f"*app-address-{name}*", 16 * 1024 * 1024)

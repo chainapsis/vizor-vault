@@ -5,15 +5,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/native_service.dart';
-import 'package:seal/data/native_support_diagnostic.dart';
-import 'package:seal/data/vault_service.dart';
-import 'package:seal/ui/app_controller.dart';
-import 'package:seal/ui/app_theme.dart';
-import 'package:seal/ui/phrase_screen.dart';
-import 'package:seal/ui/seal_controller.dart';
-import 'package:seal/ui/slide_to_approve.dart';
-import 'package:seal/ui/task_components.dart';
+import 'package:vault/data/native_service.dart';
+import 'package:vault/data/native_support_diagnostic.dart';
+import 'package:vault/data/vault_service.dart';
+import 'package:vault/ui/app_controller.dart';
+import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/phrase_screen.dart';
+import 'package:vault/ui/vault_controller.dart';
+import 'package:vault/ui/slide_to_approve.dart';
+import 'package:vault/ui/task_components.dart';
 
 import 'support/address_fakes.dart';
 import 'support/approval_gesture.dart';
@@ -44,7 +44,7 @@ void main() {
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
         final phrase = RecordingPhraseService();
-        final signer = SealController(CustodyObservationNative());
+        final signer = VaultController(CustodyObservationNative());
         final app = AppController(
           signer,
           passphraseService: PassphraseFake(),
@@ -99,7 +99,7 @@ void main() {
             final image = await boundary.toImage();
             final png = await image.toByteData(format: ui.ImageByteFormat.png);
             const directory = String.fromEnvironment(
-              'SEAL_CAPTURE_DIRECTORY',
+              'VAULT_CAPTURE_DIRECTORY',
               defaultValue: '../artifacts/phrase-app-ui',
             );
             final output = File(
@@ -133,7 +133,7 @@ void main() {
     'phrase failure keeps fixed support details collapsed until requested',
     (tester) async {
       final phrase = RecordingPhraseService();
-      final signer = SealController(CustodyObservationNative());
+      final signer = VaultController(CustodyObservationNative());
       final app = AppController(
         signer,
         passphraseService: PassphraseFake(),

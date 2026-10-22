@@ -3,14 +3,14 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/account_display_name.dart';
-import 'package:seal/data/spend_review.dart';
-import 'package:seal/ui/app_theme.dart';
-import 'package:seal/data/review.dart';
-import 'package:seal/ui/haze_components.dart';
-import 'package:seal/ui/slide_to_approve.dart';
-import 'package:seal/ui/spend_review_body.dart';
-import 'package:seal/ui/verified_value_flow.dart';
+import 'package:vault/data/account_display_name.dart';
+import 'package:vault/data/spend_review.dart';
+import 'package:vault/ui/app_theme.dart';
+import 'package:vault/data/review.dart';
+import 'package:vault/ui/haze_components.dart';
+import 'package:vault/ui/slide_to_approve.dart';
+import 'package:vault/ui/spend_review_body.dart';
+import 'package:vault/ui/verified_value_flow.dart';
 
 import 'support/design_capture.dart';
 import 'support/spend_review_fixtures.dart';
@@ -135,7 +135,7 @@ void main() {
     // presentation facts do not claim native PCZT admission.
     final canonical = jsonDecode(
       File(
-        '../crates/seal-mobile/test-fixtures/multiple-recipient-native-vault/review.json',
+        '../crates/vault-mobile/test-fixtures/multiple-recipient-native-vault/review.json',
       ).readAsStringSync(),
     ) as Map<String, dynamic>;
     final recipients = (canonical['recipients'] as List)

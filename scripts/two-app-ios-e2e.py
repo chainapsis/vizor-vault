@@ -158,8 +158,8 @@ class Run:
                 "decoderSha256": digest(ROOT / "scripts/decode-qr-screenshot.swift")}
 
     def build(self):
-        self.run("response-verifier-build", ["cargo", "build", "--locked", "--offline", "-p", "seal-test-host"])
-        self.response_verifier = ROOT / "target/debug/seal-test-host"
+        self.run("response-verifier-build", ["cargo", "build", "--locked", "--offline", "-p", "vault-test-host"])
+        self.response_verifier = ROOT / "target/debug/vault-test-host"
         self.report["responseVerifierSha256"] = digest(self.response_verifier)
         self.fixture_cache = prepare_companion_cache(
             self.companion, ROOT / "artifacts/vizor-integration-target",
@@ -183,7 +183,7 @@ class Run:
                                   "-scheme", "RunnerAppE2E", "-configuration", "Debug", "-sdk", "iphonesimulator",
                                   "-destination", f"platform=iOS Simulator,id={self.signer}",
                                   "-derivedDataPath", self.signer_build, "CODE_SIGNING_ALLOWED=NO",
-                                  "SEAL_APP_TEST_CONDITIONS=SEAL_APP_E2E", "SEAL_APP_BUNDLE_IDENTIFIER=" + SIGNER_BUNDLE,
+                                  "VAULT_APP_TEST_CONDITIONS=VAULT_APP_E2E", "VAULT_APP_BUNDLE_IDENTIFIER=" + SIGNER_BUNDLE,
                                   "-parallel-testing-enabled", "NO", "build-for-testing"])
         configuration = self.output / "companion.xcconfig"
         configuration.write_text("SWIFT_ACTIVE_COMPILATION_CONDITIONS[config=Debug][sdk=iphonesimulator*] = "
@@ -215,7 +215,7 @@ class Run:
             raise RuntimeError("Expected one signer test manifest")
         manifest = plistlib.loads(manifests[0].read_bytes())
         target = manifest["RunnerAppUITests"]
-        target.setdefault("EnvironmentVariables", {})["SEAL_TWO_APP_NAMESPACE"] = self.namespace
+        target.setdefault("EnvironmentVariables", {})["VAULT_TWO_APP_NAMESPACE"] = self.namespace
         test_run = products / ("TwoApp_" + self.namespace + ".xctestrun")
         with test_run.open("xb") as stream:
             plistlib.dump(manifest, stream)
