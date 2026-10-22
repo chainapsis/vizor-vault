@@ -1174,7 +1174,7 @@ class E2EMainActivity : MainActivity() {
                 throw error
             }
             override fun beginAccountExport(kind: Int, intent: ByteArray) =
-                consumeNativeBeginPacket(NativeBridge.vaultExportBegin(kind, intent))
+                NativeBridge.vaultExportBegin(kind, intent)
             override fun cancelAccountExport(token: ByteArray) = NativeBridge.vaultExportCancel(token)
             override fun beginPassphrase() = consumeNativeBeginPacket(NativeBridge.passphraseBegin())
             override fun submitPassphrase(
