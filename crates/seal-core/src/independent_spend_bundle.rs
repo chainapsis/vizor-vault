@@ -896,11 +896,19 @@ mod tests {
         SeedFingerprint, SigningRequest,
     };
     #[cfg(feature = "native-vault")]
-    use seal_protocol::{AccountCommitment, ActionSignature, RequestDigest};
+    use seal_protocol::{AccountCommitment, ActionSignature, Message, RequestDigest};
     use zcash_address::unified::{Encoding, Fvk, Ufvk};
     use zcash_keys::keys::UnifiedSpendingKey;
     use zcash_protocol::consensus::{Network, Parameters as _};
     use zip32::AccountId;
+
+    #[cfg(feature = "native-vault")]
+    use crate::native_vault::{
+        VaultDraft, VaultMaterial, fresh_signing_context_derivations,
+        reset_fresh_signing_context_derivations,
+    };
+    #[cfg(feature = "native-vault")]
+    use crate::spend_v2::{bundle_sign_observer, reset_bundle_sign_observer};
 
     const SEED: [u8; 32] = [0; 32];
 
@@ -996,6 +1004,76 @@ mod tests {
             items,
         )
         .unwrap()
+    }
+
+    #[cfg(feature = "native-vault")]
+    fn public_vault(network: NetworkId) -> VaultMaterial {
+        // Published BIP39 256-bit entropy-zero vector: 23 `abandon`, then `art`.
+        let mut words = [0_u16; 24];
+        words[23] = 102;
+        let draft = VaultDraft::restore_for_network(&words, network).unwrap();
+        let answers = draft
+            .confirmation_positions()
+            .iter()
+            .map(|position| words[*position as usize])
+            .collect::<Vec<_>>();
+        draft.confirm(&answers).unwrap()
+    }
+
+    #[cfg(feature = "native-vault")]
+    fn foreign_public_vault(network: NetworkId) -> VaultMaterial {
+        let draft = VaultDraft::from_entropy_for_network(zeroize::Zeroizing::new([1; 32]), network)
+            .unwrap();
+        let words = draft.word_indices().unwrap();
+        let answers = draft
+            .confirmation_positions()
+            .iter()
+            .map(|position| words[*position as usize])
+            .collect::<Vec<_>>();
+        draft.confirm(&answers).unwrap()
+    }
+
+    #[cfg(feature = "native-vault")]
+    fn public_producer_request(case: &str) -> SigningRequest {
+        let bytes = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../fixtures/native-producer-roundtrip")
+                .join(case)
+                .join("request.cbor"),
+        )
+        .unwrap();
+        let Message::SigningRequest(request) = Message::decode(&bytes).unwrap() else {
+            panic!("{case} request shape")
+        };
+        request
+    }
+
+    #[cfg(feature = "native-vault")]
+    fn public_validated_bundle() -> (VaultMaterial, ValidatedIndependentSpendBundle) {
+        let material = public_vault(NetworkId::Mainnet);
+        let identity = material.process_viewing_identity().unwrap();
+        let items = ["mainnet-maximum-no-change", "mainnet-ordinary"]
+            .into_iter()
+            .enumerate()
+            .map(|(ordinal, case)| IndependentSpendBundleRequestItem {
+                ordinal: ordinal as u32,
+                request: IndependentSpendRequest::Signing(public_producer_request(case)),
+            })
+            .collect();
+        let request = IndependentSpendBundleRequest::new(
+            seal_protocol::independent_spend_bundle::IndependentSpendBundleId([0x72; 32]),
+            NetworkId::Mainnet,
+            identity.paired_account().account_commitment(),
+            items,
+        )
+        .unwrap();
+        let validated = validate_independent_spend_bundle(
+            &request,
+            identity.legacy_account(),
+            identity.paired_account(),
+        )
+        .unwrap();
+        (material, validated)
     }
 
     #[test]
@@ -1365,5 +1443,47 @@ mod tests {
                 Err(BeginError::BindingMismatch)
             ));
         }
+    }
+
+    #[cfg(feature = "native-vault")]
+    #[test]
+    fn native_bundle_rejects_a_wrong_lease_before_material_derivation() {
+        use crate::native_operation::NativeIndependentSpendBundleOperation;
+
+        let (material, validated) = public_validated_bundle();
+        let binding = native_binding(&validated);
+        let operation = NativeIndependentSpendBundleOperation::begin(validated, binding).unwrap();
+        let mut wrong_lease = *operation.lease_bytes();
+        wrong_lease[0] ^= 1;
+
+        reset_fresh_signing_context_derivations();
+        reset_bundle_sign_observer();
+        assert_eq!(
+            material.finish_independent_spend_bundle(operation, &wrong_lease),
+            Err(crate::native_vault::VaultError::SigningFailed)
+        );
+        assert_eq!(fresh_signing_context_derivations(), 0);
+        assert_eq!(bundle_sign_observer(), 0);
+    }
+
+    #[cfg(feature = "native-vault")]
+    #[test]
+    fn native_bundle_rejects_a_foreign_public_vault_without_a_response() {
+        use crate::native_operation::NativeIndependentSpendBundleOperation;
+
+        let (_, validated) = public_validated_bundle();
+        let binding = native_binding(&validated);
+        let operation = NativeIndependentSpendBundleOperation::begin(validated, binding).unwrap();
+        let lease = *operation.lease_bytes();
+
+        reset_fresh_signing_context_derivations();
+        reset_bundle_sign_observer();
+        assert_eq!(
+            foreign_public_vault(NetworkId::Mainnet)
+                .finish_independent_spend_bundle(operation, &lease),
+            Err(crate::native_vault::VaultError::SigningFailed)
+        );
+        assert_eq!(fresh_signing_context_derivations(), 1);
+        assert_eq!(bundle_sign_observer(), 0);
     }
 }

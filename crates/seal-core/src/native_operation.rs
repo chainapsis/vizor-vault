@@ -180,12 +180,13 @@ pub struct NativeIndependentBatchOperation {
 ///
 /// ```compile_fail
 /// fn cannot_reuse(
-///     vault: &seal_core::native_vault::VaultMaterial,
+///     first_vault: seal_core::native_vault::VaultMaterial,
+///     second_vault: seal_core::native_vault::VaultMaterial,
 ///     operation: seal_core::native_operation::NativeIndependentSpendBundleOperation,
 ///     lease: &[u8; 32],
 /// ) {
-///     let _first = vault.finish_independent_spend_bundle(operation, lease);
-///     let _second = vault.finish_independent_spend_bundle(operation, lease);
+///     let _first = first_vault.finish_independent_spend_bundle(operation, lease);
+///     let _second = second_vault.finish_independent_spend_bundle(operation, lease);
 /// }
 /// ```
 pub struct NativeIndependentSpendBundleOperation {

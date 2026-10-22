@@ -2,8 +2,9 @@ use super::*;
 use crate::{
     RequestId, SigningRequest,
     governance::{CONTEXT_KEY, GovernanceContext, PaddingOpening, RealNoteOpening},
-    native_vault::process_viewing_identity_from_raw_seed_for_test,
+    native_vault::{VaultDraft, VaultMaterial, process_viewing_identity_from_raw_seed_for_test},
     signing_round_verification::{self as rounds, SigningPurpose},
+    spend_v2::{bundle_sign_observer, reset_bundle_sign_observer},
     transparent_operation::TransparentOperationContext,
 };
 use seal_protocol::logical_manifest::{
@@ -14,6 +15,30 @@ use seal_protocol::signing_round::SigningRoundRequestChild;
 mod fixtures;
 #[path = "../../tests/support/governance.rs"]
 mod support;
+
+mod recoverable {
+    use super::fixtures::Fixture;
+
+    macro_rules! fixture {
+        ($name:literal, $($index:literal),+) => { Fixture {
+            manifest: include_str!(concat!("../../tests/fixtures/governance-bip39-v1/", $name, "/manifest.json")),
+            pairing: include_bytes!(concat!("../../tests/fixtures/governance-bip39-v1/", $name, "/pairing.cbor")),
+            pczts: &[$(include_bytes!(concat!("../../tests/fixtures/governance-bip39-v1/", $name, "/bundle-", $index, ".pczt"))),+],
+            signatures: &[$(include_bytes!(concat!("../../tests/fixtures/governance-bip39-v1/", $name, "/bundle-", $index, "-reference-signature.bin"))),+],
+        } };
+    }
+
+    pub const FIXTURES: [Fixture; 8] = [
+        fixture!("mainnet-1-notes", "0"),
+        fixture!("mainnet-5-notes", "0"),
+        fixture!("mainnet-6-notes", "0", "1"),
+        fixture!("mainnet-10-notes", "0", "1"),
+        fixture!("testnet-1-notes", "0"),
+        fixture!("testnet-5-notes", "0"),
+        fixture!("testnet-6-notes", "0", "1"),
+        fixture!("testnet-10-notes", "0", "1"),
+    ];
+}
 
 fn limits() -> NativeSigningRoundLimits {
     NativeSigningRoundLimits::new(64, 4096, 64, 256 * 1024, 256 * 1024, 64).unwrap()
@@ -56,6 +81,20 @@ fn request(f: &fixtures::Fixture) -> SigningRoundRequest {
     .unwrap();
     SigningRoundRequest::round_zero(manifest, children).unwrap()
 }
+fn public_vault(f: &fixtures::Fixture) -> VaultMaterial {
+    let network = fixtures::paired(f).paired_account().base_account.network;
+    // Published BIP39 256-bit entropy-zero vector: 23 `abandon`, then `art`.
+    let mut words = [0_u16; 24];
+    words[23] = 102;
+    let draft = VaultDraft::restore_for_network(&words, network).unwrap();
+    let answers = draft
+        .confirmation_positions()
+        .iter()
+        .map(|position| words[*position as usize])
+        .collect::<Vec<_>>();
+    draft.confirm(&answers).unwrap()
+}
+
 fn identity(f: &fixtures::Fixture) -> VaultProcessViewingIdentity {
     let value: serde_json::Value = serde_json::from_str(f.manifest).unwrap();
     let seed: [u8; 64] = support::bytes(&value["public_synthetic_seed_hex"]);
@@ -117,6 +156,35 @@ fn voting_round_rejects_an_unobserved_review_binding() {
         prepared.approve(wrong),
         Err(SigningRoundApprovalError::BindingMismatch)
     ));
+}
+
+#[test]
+fn voting_round_revalidates_every_member_before_the_first_signature() {
+    let f = &recoverable::FIXTURES[3];
+    let request = request(f);
+    let policy = SpendPolicyV2::provisional(request.network());
+    assert!(request.children().len() > 1);
+
+    for changed in 0..request.children().len() {
+        let material = public_vault(f);
+        let identity = material.process_viewing_identity().unwrap();
+        let mut prepared = identity
+            .prepare_signing_round_zero(policy, request.clone(), limits())
+            .unwrap();
+        prepared.state.members[changed].invalidate_review_hash_for_test();
+        let binding = prepared.review().binding();
+        let operation = prepared.approve(binding).unwrap();
+        let lease = *operation.lease_bytes();
+
+        reset_bundle_sign_observer();
+        assert!(matches!(
+            material.finish_signing_round(operation, &lease),
+            Err(crate::native_vault::VaultSigningRoundFinishError::Round(
+                SigningRoundFinishError::Revalidation
+            ))
+        ));
+        assert_eq!(bundle_sign_observer(), 0, "member {changed}");
+    }
 }
 
 #[test]
