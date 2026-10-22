@@ -278,7 +278,10 @@ pub fn validate_delegation(
         &network_params(policy.network),
         BlockHeight::from_u32(witness.snapshot_height),
     );
-    if branch != BranchId::Nu6_3 || *global.consensus_branch_id() != u32::from(branch) {
+    if crate::SupportedConsensusBranch::try_from(u32::from(branch)).ok()
+        != Some(policy.consensus_branch)
+        || *global.consensus_branch_id() != u32::from(branch)
+    {
         return Err(GovernanceValidationError::Snapshot);
     }
     if *global.tx_version() != V6_TX_VERSION

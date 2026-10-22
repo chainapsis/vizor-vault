@@ -188,6 +188,7 @@ pub enum SigningRoundPrepareError {
     NotRoundZero,
     Binding,
     Validation,
+    ConsensusBranchExpiry,
     Graph,
     FutureTransparentDependencyUnproven,
     Conservation,
@@ -653,7 +654,12 @@ pub(crate) fn spend_error_is_resource(error: &SpendError) -> bool {
 }
 
 pub(crate) fn map_member_prepare_error(error: MemberError) -> SigningRoundPrepareError {
-    if error.is_resource() {
+    if matches!(
+        &error,
+        MemberError::Spend(crate::spend_v2::SpendError::ConsensusBranchExpiry)
+    ) {
+        SigningRoundPrepareError::ConsensusBranchExpiry
+    } else if error.is_resource() {
         SigningRoundPrepareError::ResourceLimit
     } else {
         SigningRoundPrepareError::Validation

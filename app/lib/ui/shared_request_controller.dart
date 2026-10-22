@@ -98,6 +98,8 @@ final class SharedRequestController extends ChangeNotifier {
       'This request exceeds the supported limits. Return to your wallet app to prepare a new request.';
   static const unsupportedAddressMessage =
       'This transaction uses Sapling, which Vizor Vault can’t sign. Use other funds, or ask the recipient for a Unified Address or transparent address.';
+  static const consensusBranchExpiryMessage =
+      'This transaction expires before the selected network upgrade starts. Return to your wallet app to prepare a new request.';
   static const unconfirmedResponseMessage =
       'Check your wallet app before signing this transaction again.';
   static const unconfirmedVotingSignatureMessage =
@@ -1135,6 +1137,8 @@ final class SharedRequestController extends ChangeNotifier {
           resourceLimitMessage,
         NativeFailure(code: 'unsupported_address') when !signing =>
           unsupportedAddressMessage,
+        NativeFailure(code: 'consensus_branch_expiry') when !signing =>
+          consensusBranchExpiryMessage,
         CustodyFault() => walletAccessMessage,
         _ =>
           signing

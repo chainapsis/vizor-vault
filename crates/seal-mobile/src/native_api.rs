@@ -248,6 +248,8 @@ pub enum SealNativeStatus {
     BiasedDiceRolls = 18,
     /// A request contains a Sapling spend or output, which this signer rejects.
     UnsupportedSapling = 19,
+    /// A NU7 transaction expires before its network activates NU7.
+    ConsensusBranchExpiry = 20,
 }
 
 #[repr(C)]

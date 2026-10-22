@@ -560,6 +560,11 @@ void main() {
     ) as SharedSpendError;
     expect(unsupported.failure.code, 'unsupported_address');
 
+    final branchExpiry = SharedSpendEvent.fromNative(
+      _event('error', {'code': 'consensus_branch_expiry'}),
+    ) as SharedSpendError;
+    expect(branchExpiry.failure.code, 'consensus_branch_expiry');
+
     for (final invalid in <Object?>[
       null,
       {
@@ -681,6 +686,7 @@ void main() {
         ('vault_native', 'native'),
         ('vault_camera_permission', 'camera_permission'),
         ('vault_network_mismatch', 'network_mismatch'),
+        ('vault_consensus_branch_expiry', 'consensus_branch_expiry'),
       ]) {
         messenger.setMockMethodCallHandler(
           channel,

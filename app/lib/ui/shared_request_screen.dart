@@ -696,6 +696,12 @@ String? _visibleRoundLabel(SharedRequestController controller) {
       title: 'Request exceeds supported limits',
     );
   }
+  if (message == SharedRequestController.consensusBranchExpiryMessage) {
+    return (
+      icon: Icons.event_busy_outlined,
+      title: 'Expiry height is too early',
+    );
+  }
   if (message == 'The request could not be verified. Try scanning again.') {
     return (icon: Icons.qr_code_scanner, title: "Couldn't read this QR code");
   }

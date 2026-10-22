@@ -25,7 +25,7 @@ use transparent::{
 };
 use zcash_keys::address::Address;
 use zcash_primitives::transaction::txid::{TxIdDigester, to_txid};
-use zcash_protocol::{PoolType, consensus::BranchId};
+use zcash_protocol::PoolType;
 
 use crate::{
     AccountContext, Error as OrdinaryError, Policy, ReviewNetwork, SignatureLocation, bounded,
@@ -260,9 +260,7 @@ fn transparent_wire(pczt: &Pczt) -> Result<TransparentBundleWire, LinkedTexError
 }
 
 fn validate_profile(policy: Policy) -> Result<(), LinkedTexError> {
-    if policy != Policy::nu6_3(policy.network)
-        || policy.consensus_branch_id != u32::from(BranchId::Nu6_3)
-    {
+    if policy != Policy::exact(policy.network, policy.consensus_branch) {
         return Err(LinkedTexError::InvalidProfile);
     }
     Ok(())

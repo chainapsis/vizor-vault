@@ -42,6 +42,7 @@ use zcash_primitives::{
         TxVersion,
         builder::{
             BuildConfig, Builder, BundlePadding, PRE_NU7_DEFAULT_TX_EXPIRY_DELTA, PcztResult,
+            default_tx_expiry_delta,
         },
         fees::zip317,
         txid::{TxIdDigester, to_txid},
@@ -77,14 +78,44 @@ pub const LINKED_TEX_INPUT_VALUE: u64 = 100_000;
 /// more shielded change than its one owned Ironwood spend.
 pub const NEGATIVE_FUNDING_TRANSPARENT_VALUE: u64 = 50_000;
 
-fn linked_tex_network() -> LocalNetwork {
+#[derive(Clone, Copy)]
+enum LinkedTexFixtureEra {
+    Nu6_3,
+    Nu7,
+}
+
+fn linked_tex_regtest_network(era: LinkedTexFixtureEra) -> LocalNetwork {
     let activation = BlockHeight::from_u32(100_000);
     LocalNetwork {
         nu6: Some(activation),
         nu6_1: Some(activation),
         nu6_2: Some(activation),
         nu6_3: Some(activation),
+        nu7: matches!(era, LinkedTexFixtureEra::Nu7).then_some(activation),
         ..TestBuilder::<(), ()>::DEFAULT_NETWORK
+    }
+}
+
+fn linked_tex_expiry(
+    profile_network: NetworkId,
+    era: LinkedTexFixtureEra,
+    proposal_target: BlockHeight,
+) -> Result<BlockHeight> {
+    match era {
+        LinkedTexFixtureEra::Nu6_3 => Ok(proposal_target + PRE_NU7_DEFAULT_TX_EXPIRY_DELTA),
+        LinkedTexFixtureEra::Nu7 => {
+            // The SDK proposal is deliberately produced on LocalNetwork (Regtest). Use a
+            // profile-network height only for the nonzero expiry accepted by the Vault's exact
+            // Mainnet/Testnet policy; this does not claim a standard-network chain fixture.
+            let params = match profile_network {
+                NetworkId::Mainnet => Network::MainNetwork,
+                NetworkId::Testnet => Network::TestNetwork,
+            };
+            let target = BlockHeight::from_u32(crate::fixture::synthetic_nu7_target_height(
+                profile_network,
+            )?);
+            Ok(target + default_tx_expiry_delta(&params, target))
+        }
     }
 }
 
@@ -242,16 +273,35 @@ pub fn build_linked_tex_fixture() -> Result<LinkedTexFixtureBuild> {
 pub fn build_linked_tex_fixture_for_network(
     profile_network: NetworkId,
 ) -> Result<LinkedTexFixtureBuild> {
-    build_linked_tex_fixture_inner(profile_network, FixtureAccount::Historical)
+    build_linked_tex_fixture_inner(
+        profile_network,
+        FixtureAccount::Historical,
+        LinkedTexFixtureEra::Nu6_3,
+    )
+}
+
+/// Produces a fresh NU7 linked-TEX pair through the real SDK proposal builder.
+///
+/// The backing SDK network is a synthetic Regtest schedule. `profile_network` selects the
+/// account metadata and the exact-policy-compatible nonzero expiry, not a Mainnet/Testnet chain.
+pub fn build_linked_tex_nu7_fixture_for_network(
+    profile_network: NetworkId,
+) -> Result<LinkedTexFixtureBuild> {
+    build_linked_tex_fixture_inner(
+        profile_network,
+        FixtureAccount::Historical,
+        LinkedTexFixtureEra::Nu7,
+    )
 }
 
 fn build_linked_tex_fixture_inner(
     profile_network: NetworkId,
     account_source: FixtureAccount<'_>,
+    era: LinkedTexFixtureEra,
 ) -> Result<LinkedTexFixtureBuild> {
     let mut state = TestDsl::from(
         TestBuilder::new()
-            .with_network(linked_tex_network())
+            .with_network(linked_tex_regtest_network(era))
             .with_data_store_factory(TestDbFactory::default())
             .with_block_cache(BlockCache::new())
             .with_account_from_sapling_activation(BlockHash([0; 32])),
@@ -341,7 +391,11 @@ fn build_linked_tex_fixture_inner(
         "TEX proposal is not v6"
     );
 
-    let expiry = BlockHeight::from(proposal.min_target_height()) + 40;
+    let expiry = linked_tex_expiry(
+        profile_network,
+        era,
+        BlockHeight::from(proposal.min_target_height()),
+    )?;
     let first_step = proposal.steps().first().clone();
     let first_proposal = singleton_proposal(&proposal, first_step.clone())?;
     let first_pczt = zcash_client_backend::data_api::wallet::create_pczt_from_proposal::<
@@ -679,7 +733,11 @@ pub fn build_owned_linked_fixture_for_seed_and_network(
     seed: &[u8],
     network: NetworkId,
 ) -> Result<OwnedLinkedFixtureBuild> {
-    let fixture = build_linked_tex_fixture_inner(network, FixtureAccount::CallerSeed(seed))?;
+    let fixture = build_linked_tex_fixture_inner(
+        network,
+        FixtureAccount::CallerSeed(seed),
+        LinkedTexFixtureEra::Nu6_3,
+    )?;
     let funding_effect_hash = crate::fixture::effect_hash(&fixture.funding_pczt)?;
     let payment_effect_hash = crate::fixture::effect_hash(&fixture.payment_pczt)?;
     ensure!(
@@ -819,6 +877,24 @@ pub struct LinkedTexRequestBuild {
 /// the selected network from the real two-step host builder.
 pub fn build_linked_tex_request_for_network(network: NetworkId) -> Result<LinkedTexRequestBuild> {
     let fixture = build_linked_tex_fixture_for_network(network)?;
+    build_linked_tex_request_from_fixture(network, fixture)
+}
+
+/// Produces a fresh NU7 linked-TEX request from the SDK's synthetic Regtest proposal builder.
+///
+/// The request carries the selected profile's account metadata and expiry so the signer can
+/// exercise its exact Mainnet/Testnet policy. It is not a standard-chain producer fixture.
+pub fn build_linked_tex_nu7_request_for_network(
+    network: NetworkId,
+) -> Result<LinkedTexRequestBuild> {
+    let fixture = build_linked_tex_nu7_fixture_for_network(network)?;
+    build_linked_tex_request_from_fixture(network, fixture)
+}
+
+fn build_linked_tex_request_from_fixture(
+    network: NetworkId,
+    fixture: LinkedTexFixtureBuild,
+) -> Result<LinkedTexRequestBuild> {
     let params = match network {
         NetworkId::Mainnet => Network::MainNetwork,
         NetworkId::Testnet => Network::TestNetwork,
@@ -1029,7 +1105,7 @@ pub fn verify_and_finalize_linked_tex(
 /// difference, so the Ironwood value balance is negative while every action,
 /// commitment and dummy signature remains valid.
 pub fn build_negative_shielded_funding_pczt(seed: &[u8], expiry_height: u32) -> Result<Vec<u8>> {
-    let network = linked_tex_network();
+    let network = linked_tex_regtest_network(LinkedTexFixtureEra::Nu6_3);
     let sk = orchard::keys::SpendingKey::from_zip32_seed(
         seed,
         network.network_type().coin_type(),

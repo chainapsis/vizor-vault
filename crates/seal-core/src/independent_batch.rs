@@ -16,7 +16,6 @@ use seal_protocol::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use thiserror::Error;
-use zcash_protocol::consensus::BranchId;
 
 use crate::{
     AccountContext, AuthorizationBinding, Error as OrdinaryError, Policy, Review, ReviewNetwork,
@@ -37,10 +36,14 @@ impl IndependentBatchPolicy {
     }
 
     pub fn bounded(network: NetworkId) -> Self {
+        Self::exact(network, crate::SupportedConsensusBranch::Nu6_3)
+    }
+
+    pub fn exact(network: NetworkId, consensus_branch: crate::SupportedConsensusBranch) -> Self {
         Self {
             ordinary: Policy {
                 network,
-                consensus_branch_id: BranchId::Nu6_3.into(),
+                consensus_branch,
                 max_pczt_bytes: crate::MAX_PCZT_BYTES,
                 max_actions: crate::MAX_ACTIONS,
             },

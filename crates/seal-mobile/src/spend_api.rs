@@ -2038,12 +2038,16 @@ pub(super) fn transparent_operation_preflight_failure(
             | S::ResourceReviewBytes,
         ) => Some(SealNativeStatus::ResourceLimit),
         O::Validation(S::UnsupportedSapling) => Some(SealNativeStatus::UnsupportedSapling),
+        O::Validation(S::ConsensusBranchExpiry) => Some(SealNativeStatus::ConsensusBranchExpiry),
         _ => None,
     }
 }
 
 fn linked_tex_preflight_failure(error: &seal_core::linked_tex::LinkedTexError) -> SealNativeStatus {
     match error {
+        seal_core::linked_tex::LinkedTexError::Pczt(seal_core::Error::ConsensusBranchExpiry) => {
+            SealNativeStatus::ConsensusBranchExpiry
+        }
         seal_core::linked_tex::LinkedTexError::Pczt(seal_core::Error::UnsupportedSapling) => {
             SealNativeStatus::UnsupportedSapling
         }
@@ -2061,6 +2065,7 @@ fn scan_preflight_failure(error: seal_core::spend_v2::SpendError) -> SealNativeS
         | E::ResourceReviewItems
         | E::ResourceReviewBytes => SealNativeStatus::ResourceLimit,
         E::UnsupportedSapling => SealNativeStatus::UnsupportedSapling,
+        E::ConsensusBranchExpiry => SealNativeStatus::ConsensusBranchExpiry,
         _ => SealNativeStatus::InvalidInput,
     }
 }
@@ -2121,9 +2126,18 @@ pub unsafe extern "C" fn seal_spend_scan_frame(
                     ))
                 }
                 Ok(ReceiveStatus::Complete(Message::SigningRequest(request))) => {
-                    let request =
-                        preflight_spend_v2(SpendPolicyV2::provisional(selected_network()), request)
-                            .map_err(scan_preflight_failure)?;
+                    if request.network != selected_network() {
+                        return Err(SealNativeStatus::NetworkMismatch);
+                    }
+                    let request = preflight_spend_v2(
+                        SpendPolicyV2::provisional_exact(
+                            selected_network(),
+                            crate::branch_admission::branch_for_pczts([request.pczt()])
+                                .map_err(crate::branch_admission::failure)?,
+                        ),
+                        request,
+                    )
+                    .map_err(scan_preflight_failure)?;
                     owner.state = SessionState::SpendAwaitingCameraStop(SpendPreflightSession {
                         handle: handle.bytes,
                         opened_at: now,
@@ -2133,8 +2147,18 @@ pub unsafe extern "C" fn seal_spend_scan_frame(
                     Ok((SealNativeStatus::Ok, 0, 0))
                 }
                 Ok(ReceiveStatus::Complete(Message::LinkedTexRequest(request))) => {
+                    if request.network != selected_network() {
+                        return Err(SealNativeStatus::NetworkMismatch);
+                    }
                     let request = seal_core::linked_tex::preflight_linked_tex_request(
-                        Policy::nu6_3(selected_network()),
+                        Policy::exact(
+                            selected_network(),
+                            crate::branch_admission::branch_for_pczts([
+                                request.funding.pczt(),
+                                request.payment.pczt(),
+                            ])
+                            .map_err(crate::branch_admission::failure)?,
+                        ),
                         *request,
                     )
                     .map_err(|error| linked_tex_preflight_failure(&error))?;
@@ -2147,9 +2171,18 @@ pub unsafe extern "C" fn seal_spend_scan_frame(
                     Ok((SealNativeStatus::Ok, 0, 0))
                 }
                 Ok(ReceiveStatus::Complete(Message::TransparentOperationRequest(request))) => {
+                    if request.network != selected_network() {
+                        return Err(SealNativeStatus::NetworkMismatch);
+                    }
                     let request =
                         seal_core::transparent_operation::preflight_transparent_operation(
-                            SpendPolicyV2::provisional(selected_network()),
+                            SpendPolicyV2::provisional_exact(
+                                selected_network(),
+                                crate::branch_admission::branch_for_pczts(
+                                    request.transactions.iter().map(|tx| tx.pczt()),
+                                )
+                                .map_err(crate::branch_admission::failure)?,
+                            ),
                             *request,
                         )
                         .map_err(|error| {
@@ -3212,6 +3245,41 @@ mod tests {
                 &seal_core::linked_tex::LinkedTexError::Topology("shape",)
             ),
             SealNativeStatus::InvalidInput
+        );
+    }
+
+    #[test]
+    fn wrong_network_precedes_pczt_branch_discovery_and_retires_the_native_scan() {
+        let _process_owner = lock_process_owner_for_test();
+        let original = request();
+        let other = match selected_network() {
+            NetworkId::Mainnet => NetworkId::Testnet,
+            NetworkId::Testnet => NetworkId::Mainnet,
+        };
+        let wrong = SigningRequest::new(
+            original.request_id,
+            other,
+            original.account_commitment,
+            b"not a PCZT".to_vec(),
+        )
+        .unwrap();
+        let scan = seal_spend_scan_begin();
+        assert_eq!(scan.status, SealNativeStatus::Ok);
+        let mut status = SealNativeStatus::Pending;
+        for frame in encode_ur_fragments(&Message::SigningRequest(wrong)).unwrap() {
+            status =
+                unsafe { seal_spend_scan_frame(scan.handle, frame.as_ptr(), frame.len()) }.status;
+        }
+        assert_eq!(status, SealNativeStatus::NetworkMismatch);
+        assert_eq!(
+            seal_spend_phase(scan.handle).status,
+            SealNativeStatus::InvalidHandle
+        );
+        let fresh = seal_spend_scan_begin();
+        assert_eq!(fresh.status, SealNativeStatus::Ok);
+        assert_eq!(
+            seal_native_cancel_handle(fresh.handle),
+            SealNativeStatus::Ok
         );
     }
 

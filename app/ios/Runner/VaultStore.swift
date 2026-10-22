@@ -7,7 +7,7 @@ enum IOSVaultFailure: Error, Equatable {
   case inactive, busy, cancelled, expired, denied, unavailable, authenticationRequired
   case authenticationCancelled
   case alreadyExists, missing, corrupt, storage, native, invalidInput, passphraseMismatch
-  case resourceLimit, unsupportedAddress
+  case resourceLimit, unsupportedAddress, consensusBranchExpiry
   case custodyMissing, custodyCorrupt
   /// Request or native-selected transaction network mismatch.
   case networkMismatch
@@ -18,6 +18,7 @@ enum IOSVaultFailure: Error, Equatable {
     case .alreadyExists: return "vault_already_exists"
     case .resourceLimit: return "vault_resource_limit"
     case .unsupportedAddress: return "vault_unsupported_address"
+    case .consensusBranchExpiry: return "vault_consensus_branch_expiry"
     case .networkMismatch: return "vault_network_mismatch"
     case .authenticationRequired: return "vault_authentication_required"
     case .authenticationCancelled: return "vault_authentication_cancelled"

@@ -565,6 +565,11 @@ void main() {
       "This payment can't be signed here",
       Icons.block_outlined,
     ),
+    (
+      SharedRequestController.consensusBranchExpiryMessage,
+      'Expiry height is too early',
+      Icons.event_busy_outlined,
+    ),
   ]) {
     testWidgets('failure status presents $title for its visible cause', (
       tester,

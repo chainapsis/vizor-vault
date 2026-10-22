@@ -116,6 +116,7 @@ class TransactionReview implements ReviewedOperation {
     'action_count',
   };
   static const maximumMoney = 2100000000000000;
+  static const _supportedConsensusBranches = {0x37a5165b, 0x77190ad9};
 
   void _validatePresentation() {
     final expectedKeys = isMultipleRecipient
@@ -128,8 +129,7 @@ class TransactionReview implements ReviewedOperation {
         !_bytes(fields['account_commitment'], 32) ||
         !_integer(fields['transaction_version'], 6) ||
         fields['transaction_version'] != 6 ||
-        !_integer(fields['consensus_branch_id'], 0xffffffff) ||
-        fields['consensus_branch_id'] != 0x37a5165b ||
+        !_supportedConsensusBranch(fields['consensus_branch_id']) ||
         !_integer(fields['expiry_height'], 0xffffffff) ||
         !_integer(fields['fee_zat'], maximumMoney)) {
       throw const FormatException('Invalid native review');
@@ -153,8 +153,7 @@ class TransactionReview implements ReviewedOperation {
         !_bytes(fields['account_commitment'], 32) ||
         !_integer(fields['transaction_version'], 6) ||
         fields['transaction_version'] != 6 ||
-        !_integer(fields['consensus_branch_id'], 0xffffffff) ||
-        fields['consensus_branch_id'] != 0x37a5165b ||
+        !_supportedConsensusBranch(fields['consensus_branch_id']) ||
         !_integer(fields['expiry_height'], 0xffffffff) ||
         !_integer(fields['fee_zat'], maximumMoney) ||
         !_integer(fields['action_count'], 2) ||
@@ -305,6 +304,8 @@ class TransactionReview implements ReviewedOperation {
 
   static bool _integer(Object? value, int maximum) =>
       value is int && value is! double && value >= 0 && value <= maximum;
+  static bool _supportedConsensusBranch(Object? value) =>
+      _integer(value, 0xffffffff) && _supportedConsensusBranches.contains(value);
   static bool _bytes(Object? value, int length) =>
       value is List &&
       value.length == length &&

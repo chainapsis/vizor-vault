@@ -85,7 +85,8 @@ typedef struct SealNativeTransparentOperationBinding {
  * 14 process viewing identity unavailable, 15 stale viewing generation/install,
  * 16 passphrase entries differ after standard NFKD normalization,
  * 17 fewer than 50 physical dice rolls, 18 a dice face exceeds 30 percent,
- * 19 unsupported Sapling spend or output (the matched scan owner is discarded).
+ * 19 unsupported Sapling spend or output (the matched scan owner is discarded),
+ * 20 NU7 expiry precedes network activation (no signing authority is granted).
  * 11 describes request/selection mismatch, never corrupt custody.
  * Failure outputs are empty/zero. */
 typedef struct SealNativeLeaseResult {

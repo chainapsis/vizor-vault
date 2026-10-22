@@ -24,10 +24,14 @@ impl MultipleRecipientPolicy {
     }
 
     pub fn bounded(network: NetworkId) -> Self {
+        Self::exact(network, crate::SupportedConsensusBranch::Nu6_3)
+    }
+
+    pub fn exact(network: NetworkId, consensus_branch: crate::SupportedConsensusBranch) -> Self {
         Self {
             ordinary: Policy {
                 network,
-                consensus_branch_id: BranchId::Nu6_3.into(),
+                consensus_branch,
                 max_pczt_bytes: MAX_PCZT_BYTES,
                 max_actions: MAX_PROFILE_ACTIONS,
             },
@@ -456,7 +460,7 @@ fn analyze_multiple_recipient(
             network: policy.network.into(),
             account_commitment: *account_commitment.as_bytes(),
             transaction_version: V6_TX_VERSION,
-            consensus_branch_id: policy.consensus_branch_id,
+            consensus_branch_id: policy.consensus_branch.into(),
             pool: ReviewPool::Ironwood,
             inputs,
             recipients,

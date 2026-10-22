@@ -26,7 +26,6 @@ use zcash_primitives::transaction::fees::zip317::{
     GRACE_ACTIONS, MARGINAL_FEE, P2PKH_STANDARD_OUTPUT_SIZE,
 };
 use zcash_protocol::{
-    consensus::BranchId,
     constants::{V5_TX_VERSION, V5_VERSION_GROUP_ID, V6_TX_VERSION, V6_VERSION_GROUP_ID},
     value::MAX_MONEY,
 };
@@ -95,7 +94,7 @@ impl OnlineProverPolicyV2 {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SpendPolicyV2 {
     pub network: NetworkId,
-    pub consensus_branch_id: u32,
+    pub consensus_branch: crate::SupportedConsensusBranch,
     pub max_signer_pczt_bytes: usize,
     pub max_actions_per_pool: usize,
     pub max_total_actions: usize,
@@ -107,10 +106,18 @@ pub struct SpendPolicyV2 {
 }
 
 impl SpendPolicyV2 {
+    /// Exact NU6.3 bounds; this helper does not choose the current chain era.
     pub fn provisional(network: NetworkId) -> Self {
+        Self::provisional_exact(network, crate::SupportedConsensusBranch::Nu6_3)
+    }
+
+    pub fn provisional_exact(
+        network: NetworkId,
+        consensus_branch: crate::SupportedConsensusBranch,
+    ) -> Self {
         Self {
             network,
-            consensus_branch_id: BranchId::Nu6_3.into(),
+            consensus_branch,
             max_signer_pczt_bytes: PROVISIONAL_MAX_SIGNER_PCZT_BYTES,
             max_actions_per_pool: PROVISIONAL_MAX_ACTIONS_PER_POOL,
             max_total_actions: PROVISIONAL_MAX_TOTAL_ACTIONS,
@@ -160,9 +167,6 @@ impl SpendPolicyV2 {
         }
         if self.max_fee_overpay_zat > PROVISIONAL_MAX_FEE_OVERPAY_ZAT {
             return Err(SpendError::InvalidPolicy("max_fee_overpay_zat"));
-        }
-        if self.consensus_branch_id != u32::from(BranchId::Nu6_3) {
-            return Err(SpendError::UnsupportedConsensusBranch);
         }
         Ok(())
     }
@@ -479,8 +483,10 @@ fn preflight_spend_bytes_with_transparent(
     Ok(())
 }
 
-fn spend_preflight_error(error: crate::Error) -> SpendError {
+pub(crate) fn spend_preflight_error(error: crate::Error) -> SpendError {
     match error {
+        crate::Error::UnsupportedConsensusBranch => SpendError::UnsupportedConsensusBranch,
+        crate::Error::ConsensusBranchExpiry => SpendError::ConsensusBranchExpiry,
         crate::Error::PcztTooLarge => SpendError::ResourceBytes(error.to_string()),
         crate::Error::CollectionTooLarge => SpendError::ResourceCollections,
         _ => SpendError::Parse(error.to_string()),
@@ -1354,13 +1360,17 @@ fn validate_global(policy: SpendPolicyV2, pczt: &Pczt) -> Result<(), SpendError>
     if !version_ok {
         return Err(SpendError::UnsupportedTransactionVersion);
     }
-    if *global.consensus_branch_id() != policy.consensus_branch_id {
+    if *global.consensus_branch_id() != u32::from(policy.consensus_branch) {
         return Err(SpendError::UnsupportedConsensusBranch);
     }
     let wire = decode_global(global).map_err(|e| SpendError::Parse(e.to_string()))?;
     if wire.coin_type != coin_type(policy.network) {
         return Err(SpendError::NetworkMismatch);
     }
+    policy
+        .consensus_branch
+        .validate_expiry(policy.network, *global.expiry_height())
+        .map_err(|_| SpendError::ConsensusBranchExpiry)?;
     if wire.fallback_lock_time != Some(0) {
         return Err(SpendError::UnsupportedShape("fallback lock time"));
     }
@@ -2210,6 +2220,8 @@ pub enum SpendError {
     UnsupportedTransactionVersion,
     #[error("unsupported consensus branch")]
     UnsupportedConsensusBranch,
+    #[error("NU7 transaction expires before this network activates NU7")]
+    ConsensusBranchExpiry,
     #[error("network mismatch")]
     NetworkMismatch,
     #[error("account mismatch")]

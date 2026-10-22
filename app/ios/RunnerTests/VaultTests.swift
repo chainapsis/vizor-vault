@@ -5733,6 +5733,10 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(IOSVaultFailure.alreadyExists.channelCode, "vault_already_exists")
     XCTAssertEqual(IOSVaultFailure.resourceLimit.channelCode, "vault_resource_limit")
     XCTAssertEqual(IOSVaultFailure.unsupportedAddress.channelCode, "vault_unsupported_address")
+    XCTAssertEqual(
+      IOSVaultFailure.consensusBranchExpiry.channelCode,
+      "vault_consensus_branch_expiry"
+    )
   }
 
   func testPersistentRecordCorruptionInvalidatesProcessViewBeforeSigning() {

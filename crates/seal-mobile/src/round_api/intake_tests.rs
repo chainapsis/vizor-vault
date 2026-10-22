@@ -1179,7 +1179,9 @@ fn scan_reservation_keeps_explicit_policy_and_all_six_limits() {
         let RoundIntakePhase::Collecting(collecting) = &intake.phase else {
             panic!("new intake is collecting")
         };
-        assert_eq!(collecting.context.policy, policy);
+        assert!(
+            matches!(collecting.context.policy, crate::branch_admission::RoundAdmission::Exact(captured) if captured == policy)
+        );
         assert_eq!(collecting.context.limits, explicit_limits);
     }
     assert_eq!(cancel_intake(begun.scan), Ok(()));
