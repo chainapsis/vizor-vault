@@ -666,7 +666,10 @@ String? _visibleRoundLabel(SharedRequestController controller) {
     return (icon: Icons.qr_code_scanner, title: 'Scan a request');
   }
   if (controller.hasUnconfirmedResponse) {
-    return (icon: Icons.timer_off_outlined, title: 'Signed response expired');
+    return (
+      icon: Icons.qr_code_2_outlined,
+      title: 'Signed response unavailable',
+    );
   }
   if (message == SharedRequestController.expiredMessage) {
     return (icon: Icons.timer_off_outlined, title: 'Review expired');
@@ -678,7 +681,29 @@ String? _visibleRoundLabel(SharedRequestController controller) {
       message.startsWith('Camera access')) {
     return (icon: Icons.no_photography_outlined, title: 'Camera access needed');
   }
-  return (icon: Icons.qr_code_scanner, title: "Couldn't read this QR code");
+  if (message == SharedRequestController.cleanupMessage) {
+    return (icon: Icons.restart_alt_rounded, title: 'Restart Vizor Vault');
+  }
+  if (message == SharedRequestController.walletAccessMessage) {
+    return (icon: Icons.wallet_outlined, title: 'Wallet access unavailable');
+  }
+  if (message == SharedRequestController.resourceLimitMessage) {
+    return (
+      icon: Icons.warning_amber_rounded,
+      title: 'Request exceeds supported limits',
+    );
+  }
+  if (message == 'The request could not be verified. Try scanning again.') {
+    return (icon: Icons.qr_code_scanner, title: "Couldn't read this QR code");
+  }
+  if (message ==
+      'Signed response unavailable. Check your wallet app before signing again.') {
+    return (
+      icon: Icons.qr_code_2_outlined,
+      title: 'Signed response unavailable',
+    );
+  }
+  return (icon: Icons.info_outline_rounded, title: 'Request unavailable');
 }
 
 class _PhaseTime extends StatelessWidget {

@@ -176,7 +176,8 @@ internal class AndroidRecoveryOverlay(
         val label = text("", 14f, medium, secondary, 0).apply {
             accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
         }
-        column.addView(label, minOf(1, column.childCount), rowParams(0))
+        val container = entryHeader ?: column
+        container.addView(label, minOf(1, container.childCount), rowParams(0))
         timeRemainingView = label
         updateTimeRemaining()
     }

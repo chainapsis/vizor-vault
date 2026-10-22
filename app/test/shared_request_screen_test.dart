@@ -499,6 +499,31 @@ void main() {
       Icons.qr_code_scanner,
     ),
     (
+      'Signed response unavailable. Check your wallet app before signing again.',
+      'Signed response unavailable',
+      Icons.qr_code_2_outlined,
+    ),
+    (
+      SharedRequestController.cleanupMessage,
+      'Restart Vizor Vault',
+      Icons.restart_alt_rounded,
+    ),
+    (
+      SharedRequestController.walletAccessMessage,
+      'Wallet access unavailable',
+      Icons.wallet_outlined,
+    ),
+    (
+      SharedRequestController.resourceLimitMessage,
+      'Request exceeds supported limits',
+      Icons.warning_amber_rounded,
+    ),
+    (
+      'Request closed. Start a new scan when you are ready.',
+      'Request unavailable',
+      Icons.info_outline_rounded,
+    ),
+    (
       SharedRequestController.unsupportedAddressMessage,
       "This payment can't be signed here",
       Icons.block_outlined,
@@ -519,7 +544,9 @@ void main() {
     });
   }
 
-  testWidgets('an expired signed response names the response', (tester) async {
+  testWidgets('an expired signed response does not claim an unknown cause', (
+    tester,
+  ) async {
     var now = Duration.zero;
     final value = rig(now: () => now)..responseLifetimeMs = 1000;
     await _reachReview(tester, value);
@@ -533,8 +560,8 @@ void main() {
     await value.flush();
     await _pumpFrames(tester, count: 8);
 
-    expect(find.text('Signed response expired'), findsOneWidget);
-    expect(find.byIcon(Icons.timer_off_outlined), findsOneWidget);
+    expect(find.text('Signed response unavailable'), findsOneWidget);
+    expect(find.byIcon(Icons.qr_code_2_outlined), findsOneWidget);
     expect(find.text('Could not open this request'), findsNothing);
   });
 
@@ -1462,6 +1489,7 @@ void main() {
         value.controller.message,
         SharedRequestController.unconfirmedResponseMessage,
       );
+      expect(find.text('Signed response unavailable'), findsOneWidget);
       expect(
         value.calls.where((call) => call.method == 'cancelSigningScan'),
         hasLength(1),
