@@ -323,6 +323,10 @@ class AppController extends ChangeNotifier {
       ++_inventoryEpoch;
       _inventoryAuthenticationEpoch = null;
       inventoryBusy = false;
+      // The exact credential handoff has retired. Its lost channel reply is
+      // not a public observation to drain; native ownership still gates a
+      // replacement protected read requested explicitly by the user.
+      _inventoryFlight = null;
     }
   }
 
