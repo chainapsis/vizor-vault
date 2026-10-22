@@ -3219,7 +3219,7 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
     IOSNativeProducerE2E.recordSpendFinish(lease: lease, result: result)
     return result
   }
-  func beginAccountExport(_ kind: IOSAccountExportKind, _ intent: UnsafeBufferPointer<UInt8>) -> SealNativeLeaseResult {
+  func beginAccountExport(_ kind: IOSAccountExportKind, _ intent: UnsafeBufferPointer<UInt8>) -> SealQrLifetimeLeaseResult {
     seal_vault_export_begin(kind.rawValue, intent.baseAddress, intent.count)
   }
   func finishAccountExport(_ lease: SealNativeToken) -> SealNativeFinishResult {
