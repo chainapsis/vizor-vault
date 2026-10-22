@@ -106,7 +106,7 @@ final class AppFlowUITests: XCTestCase {
   private var signingRoundProfile: String? {
     if name.contains("testCanonicalSigningRoundVotingSingle") { return "voting-single" }
     if name.contains("testCanonicalSigningRoundVotingMulti") { return "voting-multi" }
-    if name.contains("testCanonicalSigningRoundOrdinaryReplay") ||
+    if name.contains("testCanonicalSigningRoundOrdinaryDone") ||
         name.contains("testCanonicalSigningRoundReviewBackgroundDrain") ||
         name.contains("testCanonicalSigningRoundRetainedResponseBackgroundDrain") {
       return "ordinary"
@@ -795,7 +795,7 @@ final class AppFlowUITests: XCTestCase {
     return action.label
   }
 
-  func testCanonicalSigningRoundOrdinaryReplay() throws {
+  func testCanonicalSigningRoundOrdinaryDone() throws {
     prepareCanonicalSigningRoundWallet()
 
     tap("Scan request")
@@ -808,16 +808,10 @@ final class AppFlowUITests: XCTestCase {
     captureCanonicalSigningRoundResponse(
       profile: "signing-round-ordinary", suffix: "signed-response")
 
-    // Product Done conceals the visible QR while retaining the native logical
-    // owner. Scanning the same request must replay without another sign/read.
+    // Final-round Done terminally retires the exact owner before Home.
     tap("Done")
     waitForLockedHome()
-    tap("Scan request")
-    captureCanonicalSigningRoundResponse(
-      profile: "signing-round-ordinary", suffix: "replay-response")
     XCTAssertFalse(app.alerts["Synthetic key access"].exists)
-    // Deliberately leave the replay unacknowledged. Cleanup belongs to test
-    // process teardown, not a second product action in this lane.
   }
 
   func testCanonicalSigningRoundVotingSingle() throws {
@@ -870,8 +864,6 @@ final class AppFlowUITests: XCTestCase {
     captureCanonicalSigningRoundResponse(profile: profile, suffix: "signed-response")
     tap("Done")
     waitForLockedHome()
-    tap("Scan request")
-    captureCanonicalSigningRoundResponse(profile: profile, suffix: "replay-response")
     XCTAssertFalse(app.alerts["Synthetic key access"].exists)
   }
 
@@ -925,10 +917,9 @@ final class AppFlowUITests: XCTestCase {
     captureCanonicalSigningRoundResponse(
       profile: "signing-round-two-round", suffix: "round-0-response")
 
-    // Conceal round 0, retain its accepted prefix, then admit the exact child.
-    tap("Done")
-    waitForLockedHome()
-    tap("Scan request")
+    // Keep the request flow open while retaining the accepted prefix, then
+    // admit the exact child with the response-specific continuation action.
+    tap("Scan next request")
     wait("Review payment")
     XCTAssertFalse(app.alerts["Synthetic key access"].exists)
     slideToApprove(currentSharedSigningAction())
@@ -967,17 +958,21 @@ final class AppFlowUITests: XCTestCase {
     tap("Hide account QR")
     waitForPassphraseHome()
 
+    tap("Scan request")
+    allowCameraIfPrompted()
     for round in 0..<2 {
-      tap("Scan request")
-      if round == 0 { allowCameraIfPrompted() }
       wait("Review payment")
       XCTAssertFalse(app.alerts["Synthetic key access"].exists)
       slideToApprove(currentSharedSigningAction())
       authenticate("Allow")
       captureCanonicalSigningRoundResponse(
         profile: "signing-round-hidden", suffix: "round-\(round)-response")
-      tap("Done")
-      waitForPassphraseHome()
+      if round == 0 {
+        tap("Scan next request")
+      } else {
+        tap("Done")
+        waitForPassphraseHome()
+      }
     }
 
     let backgroundDrain = DarwinSignal(

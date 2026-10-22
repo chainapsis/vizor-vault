@@ -2571,7 +2571,13 @@ class RecoveryInstrumentation : Instrumentation() {
         val frames: List<String>,
         val requestSha256: String,
         val responseSha256: String,
-    )
+    ) {
+        val finalRound: Boolean
+            get() = case !in setOf(
+                "base-owned-transparent-two-round",
+                "nfkd-hidden-owned-transparent-two-round",
+            ) || round == 1
+    }
 
     private fun signingRoundAsset(case: String, round: Int): SigningRoundAsset {
         check(case in setOf(
@@ -2651,13 +2657,14 @@ class RecoveryInstrumentation : Instrumentation() {
         fixture: SigningRoundAsset,
         replay: Boolean,
         assertReviewHasNoAuthorization: Boolean = false,
+        completeResponse: Boolean = true,
     ): JSONObject {
         stage = "signing-round ${fixture.case} round ${fixture.round}${if (replay) " replay" else ""}"
         val reads = E2EVaultKeys.protectedReads.get()
         val auth = activity.testAuth.snapshot().length()
         activity.twoAppRequestFrames = fixture.frames
         scrollFlutterToTop()
-        clickFlutter("Scan request")
+        clickFlutter(if (fixture.round == 0) "Scan request" else "Scan next request")
         if (!replay) {
             val voting = fixture.case in setOf("voting-single", "voting-multi")
             awaitFlutter(if (voting) "Delegate voting power" else "Review payment")
@@ -2680,8 +2687,12 @@ class RecoveryInstrumentation : Instrumentation() {
             replay,
             decodedFrames,
         )
-        clickFlutter("Done")
-        awaitSigningRoundHome()
+        if (completeResponse && fixture.finalRound) {
+            clickFlutter("Done")
+            awaitSigningRoundHome()
+        } else if (completeResponse) {
+            awaitFlutter("Scan next request")
+        }
         val readDelta = E2EVaultKeys.protectedReads.get() - reads
         val authDelta = activity.testAuth.snapshot().length() - auth
         check(readDelta == if (replay) 0 else 1)
@@ -3049,7 +3060,6 @@ class RecoveryInstrumentation : Instrumentation() {
         if (votingOnly) {
             val voting = signingRoundAsset(checkNotNull(signingRoundProfile), 0)
             cases.put(presentSigningRound(activity, voting, replay = false, assertReviewHasNoAuthorization = true))
-            cases.put(presentSigningRound(activity, voting, replay = true))
             check(E2EVaultKeys.protectedReads.get() == 1)
             check(activity.appFaultCounters.finishCalls.get() == 1)
         } else if (hiddenOnly) {
@@ -3085,7 +3095,6 @@ class RecoveryInstrumentation : Instrumentation() {
             check(activity.appFaultCounters.finishCalls.get() == 2)
         } else {
             cases.put(presentSigningRound(activity, ordinary, replay = false))
-            cases.put(presentSigningRound(activity, ordinary, replay = true))
 
             stage = "signing-round future child rejected before parent"
             val readsBeforeBadStage = E2EVaultKeys.protectedReads.get()
@@ -3142,7 +3151,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 .put("hiddenBackground", hiddenBackgroundEvidence)
                 .put("cases", cases)
                 .put("badStageRejectedBeforeProtectedRead", !continuationOnly && !hiddenOnly && !votingOnly)
-                .put("donePreservesNativeReplay", !continuationOnly && !hiddenOnly)
+                .put("doneTerminallyRetiresOwner", true)
                 .put("continuationUsesPrivateNativePrefix", !votingOnly)
                 .put("votingReviewValidated", votingOnly)
                 .toString(),
@@ -3209,7 +3218,12 @@ class RecoveryInstrumentation : Instrumentation() {
         check(activity.testAuth.snapshot().length() == 0)
 
         stage = "signing-round synthetic credential signs while active"
-        cases.put(presentSigningRound(activity, ordinary, replay = false))
+        cases.put(presentSigningRound(
+            activity,
+            ordinary,
+            replay = false,
+            completeResponse = false,
+        ))
         check(E2EVaultKeys.protectedReads.get() == 1)
         val authentication = activity.testAuth.snapshot()
         check(authentication.length() == 2)
@@ -3222,7 +3236,7 @@ class RecoveryInstrumentation : Instrumentation() {
         check(!retained.getBoolean("reviewPresent"))
         check(retained.getBoolean("responsePresent"))
 
-        stage = "signing-round retained response closes on actual Home background"
+        stage = "signing-round visible response closes on actual Home background"
         backgroundAndReturn()
         check(E2EVaultKeys.protectedReads.get() == 1)
         check(activity.testAuth.snapshot().toString() == authentication.toString())

@@ -699,9 +699,9 @@ final class SharedRequestController extends ChangeNotifier {
     }
   }
 
-  /// Conceals the display while retaining the native owner for bound requests.
-  /// Done ends this presentation exchange; a successor scan does not reopen its
-  /// direct redisplay action. Native request classification stays authoritative.
+  /// Conceals a response while this request screen retains its native owner.
+  /// A verified non-final round can continue from this state. Leaving the
+  /// request flow uses [finishResponsePresentation] for terminal cleanup.
   Future<void> hideResponse({bool completedNormally = false}) async {
     final current = _operation;
     final shown = _response;
