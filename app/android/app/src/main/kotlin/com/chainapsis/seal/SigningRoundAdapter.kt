@@ -43,6 +43,8 @@ internal class AndroidSigningRoundAdapter(
     private val clearCamera: (String) -> Unit,
     private val event: (Map<String, Any?>) -> Unit,
     private val jsonDecoder: ((ByteArray) -> Map<String, Any?>)? = null,
+    private val beginKeepAwake: (String) -> Boolean = { true },
+    private val endKeepAwake: (String) -> Unit = {},
 ) {
     private enum class Phase { SCANNING, STOPPING, STOPPED, PREPARING, REVIEW, AUTH, IDLE, CLOSING }
     private class Stage(
@@ -125,6 +127,10 @@ internal class AndroidSigningRoundAdapter(
         current.stage = stage
         current.response?.let { it.displayId = null; it.frames = null }
         if (!registerCamera(alias)) {
+            cancelStage(current, stage) {}
+            fail(VaultFailureCode.BUSY)
+        }
+        if (!beginKeepAwake(id)) {
             cancelStage(current, stage) {}
             fail(VaultFailureCode.BUSY)
         }
@@ -408,7 +414,9 @@ internal class AndroidSigningRoundAdapter(
                     if (!cleanup || protectedCleanup.isFailure) fault = true
                     current.review?.erase(); current.review = null
                     current.lease?.fill(0); current.lease = null
-                    if (!current.prior) { erase(current); operation = null }
+                    if (!current.prior) {
+                        erase(current); operation = null; endKeepAwake(current.id)
+                    }
                     else current.phase = Phase.IDLE
                     completion(if (fault) failure(VaultFailureCode.STORAGE) else Result.success(operation === current))
                 }
@@ -444,7 +452,7 @@ internal class AndroidSigningRoundAdapter(
                     val callbacks = current.cleanup.toList()
                     val stageCallbacks = current.stage?.cancelWaiters?.toList().orEmpty()
                     val terminalCallbacks = current.stage?.terminalWaiters?.toList().orEmpty()
-                    erase(current); operation = null
+                    erase(current); operation = null; endKeepAwake(current.id)
                     stageCallbacks.forEach { it() }
                     terminalCallbacks.forEach { it(if (fault) failure(VaultFailureCode.STORAGE) else Result.success(true)) }
                     callbacks.forEach { it(if (fault) failure(VaultFailureCode.STORAGE) else Result.success(true)) }
@@ -512,7 +520,9 @@ internal class AndroidSigningRoundAdapter(
             return
         }
         stage.erase(); current.stage = null; current.phase = Phase.IDLE
-        if (current.response == null && !current.prior) { erase(current); operation = null }
+        if (current.response == null && !current.prior) {
+            erase(current); operation = null; endKeepAwake(current.id)
+        }
         else arm(current)
         stage.cancelWaiters.toList().forEach { it() }
         stage.cancelWaiters.clear()

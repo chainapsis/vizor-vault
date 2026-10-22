@@ -200,6 +200,8 @@ final class NativeBridge {
       return session
     })
   private var qrPresentation: IOSQrPresentationController<IOSSceneQrPresentationEffects>?
+  private let idlePreferences = IOSIdlePreferenceController()
+  private lazy var requestKeepAwake = IOSRequestKeepAwakeController(idle: idlePreferences)
   private var accountStorageOwner: IOSVaultStorageGate.Owner?
   private let accountCleanup = IOSAccountCleanup()
   private var accountDisplayExpiry: DispatchWorkItem?
@@ -260,6 +262,7 @@ final class NativeBridge {
       _ = self.qrPresentation?.end(id: displayId)
       if self.responseDisplayId == displayId { self.responseDisplayId = nil }
     },
+    endKeepAwake: { [unowned self] id in _ = self.requestKeepAwake.end(id: id) },
     event: { [unowned self] event in
       #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
       IOSAppE2E.recordSharedSpendEvent(event)
@@ -342,6 +345,7 @@ final class NativeBridge {
       _ = self.qrPresentation?.end(id: displayId)
       if self.responseDisplayId == displayId { self.responseDisplayId = nil }
     },
+    endKeepAwake: { [unowned self] id in _ = self.requestKeepAwake.end(id: id) },
     event: { [unowned self] event in
       self.channel?.invokeMethod("sharedSpendEvent", arguments: event)
     }
@@ -848,7 +852,7 @@ final class NativeBridge {
       self?.recoveryPresentationSource().flatMap { $0.viewIfLoaded?.window }
     }
     #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
-    let effects = IOSSceneQrPresentationEffects(window: window) { observation in
+    let effects = IOSSceneQrPresentationEffects(window: window, idle: idlePreferences) { observation in
       switch observation {
       case .began(let boostBrightness):
         IOSAppE2E.recordPresentationSnapshot(
@@ -858,7 +862,7 @@ final class NativeBridge {
       }
     }
     #else
-    let effects = IOSSceneQrPresentationEffects(window: window)
+    let effects = IOSSceneQrPresentationEffects(window: window, idle: idlePreferences)
     #endif
     qrPresentation = IOSQrPresentationController(effects: effects)
     let channel = FlutterMethodChannel(
@@ -1277,6 +1281,12 @@ final class NativeBridge {
         result(Self.sharedSpendError(id: id, failure: failure))
       case .success(let accepted):
         guard rustAdmission.transition({ cameraAdmissions.beginScan(accepted.handle, purpose: .requestReview) }) else {
+          _ = signingRounds.cancelScan(id: id, handle: accepted.handle)
+          result(Self.sharedSpendError(id: id, code: "busy")); return
+        }
+        guard signingRounds.activateKeepAwake(
+          id: id, begin: { self.requestKeepAwake.begin(id: $0) }
+        ) else {
           _ = signingRounds.cancelScan(id: id, handle: accepted.handle)
           result(Self.sharedSpendError(id: id, code: "busy")); return
         }

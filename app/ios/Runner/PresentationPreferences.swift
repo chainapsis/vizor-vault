@@ -389,15 +389,71 @@ final class IOSVaultPresentationStore: IOSQrAutoClosePreferenceStoring {
 
 protocol IOSQrPresentationEffects {
   associatedtype Snapshot
-  func begin(boostBrightness: Bool) throws -> Snapshot
+  func begin(id: String, boostBrightness: Bool) throws -> Snapshot
   func end(_ snapshot: Snapshot)
+}
+
+final class IOSIdlePreferenceController {
+  private let read: () -> Bool
+  private let write: (Bool) -> Void
+  private var prior: Bool?
+  private var owners = Set<String>()
+
+  init(read: @escaping () -> Bool = { UIApplication.shared.isIdleTimerDisabled },
+       write: @escaping (Bool) -> Void = { UIApplication.shared.isIdleTimerDisabled = $0 }) {
+    self.read = read; self.write = write
+  }
+
+  func begin(owner: String) -> Bool {
+    precondition(Thread.isMainThread)
+    if owners.contains(owner) { return true }
+    if owners.isEmpty { prior = read() }
+    owners.insert(owner)
+    if !read() { write(true) }
+    return true
+  }
+
+  @discardableResult
+  func end(owner: String) -> Bool {
+    precondition(Thread.isMainThread)
+    guard owners.remove(owner) != nil else { return false }
+    if owners.isEmpty, let prior {
+      self.prior = nil
+      if read() != prior { write(prior) }
+    }
+    return true
+  }
+}
+
+final class IOSRequestKeepAwakeController {
+  private let idle: IOSIdlePreferenceController
+  private var id: String?
+  init(idle: IOSIdlePreferenceController) { self.idle = idle }
+  func begin(id: String) -> Bool {
+    precondition(Thread.isMainThread)
+    if let current = self.id { return current == id }
+    guard idle.begin(owner: "request:\(id)") else { return false }
+    self.id = id; return true
+  }
+  @discardableResult
+  func end(id: String) -> Bool {
+    precondition(Thread.isMainThread)
+    guard self.id == id else { return false }
+    self.id = nil; return idle.end(owner: "request:\(id)")
+  }
+  @discardableResult
+  func revokeAll() -> Bool {
+    precondition(Thread.isMainThread)
+    guard let id else { return false }
+    self.id = nil; return idle.end(owner: "request:\(id)")
+  }
 }
 
 struct IOSSceneQrPresentationSnapshot {
   let screen: UIScreen
   let priorBrightness: CGFloat
   let appliedBrightness: CGFloat?
-  let priorIdleTimerDisabled: Bool
+  let idleOwner: String
 }
 
 enum IOSSceneQrPresentationObservation: Equatable {
@@ -407,21 +463,23 @@ enum IOSSceneQrPresentationObservation: Equatable {
 
 final class IOSSceneQrPresentationEffects: IOSQrPresentationEffects {
   private let window: () -> UIWindow?
+  private let idle: IOSIdlePreferenceController
   private let observe: (IOSSceneQrPresentationObservation) -> Void
-  init(window: @escaping () -> UIWindow?,
+  init(window: @escaping () -> UIWindow?, idle: IOSIdlePreferenceController = IOSIdlePreferenceController(),
        observe: @escaping (IOSSceneQrPresentationObservation) -> Void = { _ in }) {
     self.window = window
+    self.idle = idle
     self.observe = observe
   }
-  func begin(boostBrightness: Bool) throws -> IOSSceneQrPresentationSnapshot {
+  func begin(id: String, boostBrightness: Bool) throws -> IOSSceneQrPresentationSnapshot {
     guard let window = window(), let scene = window.windowScene, scene.activationState == .foregroundActive else {
       throw IOSPresentationFailure.unavailable
     }
     let screen = scene.screen
+    let idleOwner = "qr:\(id)"
+    _ = idle.begin(owner: idleOwner)
     let snapshot = IOSSceneQrPresentationSnapshot(screen: screen, priorBrightness: screen.brightness,
-      appliedBrightness: boostBrightness ? 1 : nil,
-      priorIdleTimerDisabled: UIApplication.shared.isIdleTimerDisabled)
-    UIApplication.shared.isIdleTimerDisabled = true
+      appliedBrightness: boostBrightness ? 1 : nil, idleOwner: idleOwner)
     if boostBrightness { screen.brightness = 1 }
     observe(.began(boostBrightness: boostBrightness))
     return snapshot
@@ -430,9 +488,7 @@ final class IOSSceneQrPresentationEffects: IOSQrPresentationEffects {
     if let applied = snapshot.appliedBrightness, snapshot.screen.brightness == applied {
       snapshot.screen.brightness = snapshot.priorBrightness
     }
-    if !snapshot.priorIdleTimerDisabled && UIApplication.shared.isIdleTimerDisabled {
-      UIApplication.shared.isIdleTimerDisabled = false
-    }
+    _ = idle.end(owner: snapshot.idleOwner)
     observe(.ended)
   }
 }
@@ -447,7 +503,7 @@ final class IOSQrPresentationController<Effects: IOSQrPresentationEffects> {
     precondition(Thread.isMainThread)
     if let lease { return lease.id == id && authorized(id) }
     guard authorized(id) else { return false }
-    lease = Lease(id: id, snapshot: try effects.begin(boostBrightness: boostBrightness))
+    lease = Lease(id: id, snapshot: try effects.begin(id: id, boostBrightness: boostBrightness))
     return true
   }
   func end(id: String) -> Bool {

@@ -905,6 +905,7 @@ final class IOSSharedSpendCoordinator {
   private let clearCamera: (String) -> Void
   private let makeDisplayId: () -> String?
   private let concealDisplay: (String) -> Void
+  private let endKeepAwake: (String) -> Void
   private let event: Event
   private var operation: Operation?
   private(set) var hasCleanupFault = false
@@ -921,6 +922,7 @@ final class IOSSharedSpendCoordinator {
        clearCamera: @escaping (String) -> Void,
        makeDisplayId: @escaping () -> String? = IOSSharedSpendCoordinator.randomDisplayId,
        concealDisplay: @escaping (String) -> Void = { _ in },
+       endKeepAwake: @escaping (String) -> Void = { _ in },
        event: @escaping Event) {
     self.now = now; self.inspectPhase = inspectPhase; self.inspectProfile = inspectProfile
     self.foreground = foreground; reviewProtected = review
@@ -929,6 +931,7 @@ final class IOSSharedSpendCoordinator {
     self.abortLease = abortLease; self.abortLinkedLease = abortLinkedLease ?? abortLease
     self.clearCamera = clearCamera
     self.makeDisplayId = makeDisplayId; self.concealDisplay = concealDisplay
+    self.endKeepAwake = endKeepAwake
     self.event = event
   }
 
@@ -1420,6 +1423,7 @@ final class IOSSharedSpendCoordinator {
   private func finishRetirement(_ current: Operation) {
     guard operation === current, let cleanup = current.cleanup, !current.waiters.isEmpty else { return }
     operation = nil
+    endKeepAwake(current.id)
     current.storageOwner.close()
     let waiters = current.waiters; current.waiters.removeAll()
     waiters.forEach { waiter in
@@ -1757,6 +1761,7 @@ final class IOSSigningRoundCoordinator {
   private let clearCamera: (String) -> Void
   private let makeAlias: () -> String?
   private let concealDisplay: (String) -> Void
+  private let endKeepAwake: (String) -> Void
   private let event: Event
   private var operation: Operation?
   private(set) var hasCleanupFault = false
@@ -1771,16 +1776,23 @@ final class IOSSigningRoundCoordinator {
        clearCamera: @escaping (String) -> Void,
        makeAlias: @escaping () -> String? = IOSSharedSpendCoordinator.randomDisplayId,
        concealDisplay: @escaping (String) -> Void = { _ in },
+       endKeepAwake: @escaping (String) -> Void = { _ in },
        event: @escaping Event) {
     self.now = now; self.foreground = foreground; self.acknowledge = acknowledge
     self.review = review; finishProtected = finish; redisplayProtected = redisplay
     self.cancelIntake = cancelIntake; self.concealRequest = concealRequest
     self.drainIntake = drainIntake ?? { token, _, completion in completion(cancelIntake(token)) }
     self.terminalCancel = terminalCancel; self.clearCamera = clearCamera
-    self.makeAlias = makeAlias; self.concealDisplay = concealDisplay; self.event = event
+    self.makeAlias = makeAlias; self.concealDisplay = concealDisplay
+    self.endKeepAwake = endKeepAwake; self.event = event
   }
 
   var hasOwner: Bool { operation != nil }
+  func activateKeepAwake(id: String, begin: (String) -> Bool) -> Bool {
+    precondition(Thread.isMainThread)
+    guard operation?.id == id else { return false }
+    return begin(id)
+  }
   var hasPrivatePresentation: Bool {
     guard let current = operation else { return false }
     return current.stage != nil || current.response?.frames != nil
@@ -2476,6 +2488,7 @@ final class IOSSigningRoundCoordinator {
     current.pendingTermination = nil
     current.stage?.review?.close(); current.response?.frames?.close()
     current.stage = nil; current.response = nil; operation = nil
+    endKeepAwake(current.id)
     current.storageOwner.close()
     pending?.completion(.failure(.cancelled))
   }

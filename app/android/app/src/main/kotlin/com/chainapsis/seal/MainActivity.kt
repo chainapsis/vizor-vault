@@ -209,7 +209,17 @@ open class MainActivity : FlutterActivity() {
             },
         )
     }
-    private val qrPresentation by lazy { QrPresentationController(AndroidWindowQrPresentationEffects(window)) }
+    private val idlePreferences by lazy { AndroidIdlePreferenceController(
+        { window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0 },
+        { enabled ->
+            if (enabled) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        },
+    ) }
+    private val requestKeepAwake by lazy { AndroidRequestKeepAwakeController(idlePreferences) }
+    private val qrPresentation by lazy {
+        QrPresentationController(AndroidWindowQrPresentationEffects(window, idlePreferences))
+    }
     private val cameraAdmissions = CameraAdmissionRegistry()
     private val rustAdmission = AndroidRustAdmission()
     private val credentialHandoff: AndroidCredentialHandoff by lazy {
@@ -265,6 +275,8 @@ open class MainActivity : FlutterActivity() {
         { handle -> rustAdmission.transition { cameraAdmissions.beginScan(handle, CameraPurpose.SHARED_SPEND) } },
         { handle -> rustAdmission.transition { cameraAdmissions.clearHandle(handle)?.invoke() } },
         { value -> deliverSharedSpendEvent(value) },
+        beginKeepAwake = requestKeepAwake::begin,
+        endKeepAwake = { requestKeepAwake.end(it) },
     ) }
     private fun deliverSharedSpendEvent(value: Map<String, Any?>) = runOnUiThread {
         val phase = value["phase"] as? String

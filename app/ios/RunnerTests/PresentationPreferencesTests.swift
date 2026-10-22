@@ -221,11 +221,35 @@ final class PresentationPreferencesTests: XCTestCase {
     XCTAssertFalse(controller.end(id: first)); XCTAssertEqual(effects.ends, 1)
     controller.revokeAll(); XCTAssertEqual(effects.ends, 2)
   }
+
+  func testIdleOwnersRestoreExactPriorStateInEitherEndOrder() {
+    for requestFirst in [true, false] {
+      var disabled = false
+      let idle = IOSIdlePreferenceController(read: { disabled }, write: { disabled = $0 })
+      let request = IOSRequestKeepAwakeController(idle: idle)
+      XCTAssertTrue(request.begin(id: "request"))
+      XCTAssertTrue(idle.begin(owner: "qr:response")); XCTAssertTrue(disabled)
+      if requestFirst {
+        XCTAssertTrue(request.end(id: "request")); XCTAssertTrue(disabled)
+        XCTAssertTrue(idle.end(owner: "qr:response"))
+      } else {
+        XCTAssertTrue(idle.end(owner: "qr:response")); XCTAssertTrue(disabled)
+        XCTAssertTrue(request.end(id: "request"))
+      }
+      XCTAssertFalse(disabled)
+    }
+
+    var disabled = true
+    let idle = IOSIdlePreferenceController(read: { disabled }, write: { disabled = $0 })
+    let request = IOSRequestKeepAwakeController(idle: idle)
+    XCTAssertTrue(request.begin(id: "request")); XCTAssertTrue(request.end(id: "request"))
+    XCTAssertTrue(disabled)
+  }
 }
 
 private final class FakeEffects: IOSQrPresentationEffects {
   struct Snapshot {}
   var begins = 0, ends = 0
-  func begin(boostBrightness: Bool) throws -> Snapshot { begins += 1; return Snapshot() }
+  func begin(id: String, boostBrightness: Bool) throws -> Snapshot { begins += 1; return Snapshot() }
   func end(_ snapshot: Snapshot) { ends += 1 }
 }

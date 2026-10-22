@@ -221,10 +221,35 @@ class PresentationPreferencesTest {
         assertEquals(2, effects.ends)
     }
 
+    @Test fun idleOwnersRestoreExactPriorStateInEitherEndOrder() {
+        listOf(true, false).forEach { requestFirst ->
+            var enabled = false
+            val idle = AndroidIdlePreferenceController({ enabled }, { enabled = it })
+            val request = AndroidRequestKeepAwakeController(idle)
+            assertTrue(request.begin("request"))
+            assertTrue(idle.begin("qr:response"))
+            assertTrue(enabled)
+            if (requestFirst) {
+                assertTrue(request.end("request")); assertTrue(enabled)
+                assertTrue(idle.end("qr:response"))
+            } else {
+                assertTrue(idle.end("qr:response")); assertTrue(enabled)
+                assertTrue(request.end("request"))
+            }
+            assertFalse(enabled)
+        }
+
+        var enabled = true
+        val idle = AndroidIdlePreferenceController({ enabled }, { enabled = it })
+        val request = AndroidRequestKeepAwakeController(idle)
+        assertTrue(request.begin("request")); assertTrue(request.end("request"))
+        assertTrue(enabled)
+    }
+
     private class FakeEffects : QrPresentationEffects {
         var begins = 0
         var ends = 0
-        override fun begin(boostBrightness: Boolean): QrPresentationEffects.Snapshot {
+        override fun begin(id: String, boostBrightness: Boolean): QrPresentationEffects.Snapshot {
             begins++
             return QrPresentationEffects.Snapshot(false, -1f, if (boostBrightness) 1f else null)
         }

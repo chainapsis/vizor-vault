@@ -423,19 +423,73 @@ internal class AndroidVaultPresentationStore(
 }
 
 internal interface QrPresentationEffects {
-    data class Snapshot(val keepScreenOn: Boolean, val brightness: Float, val appliedBrightness: Float?)
-    fun begin(boostBrightness: Boolean): Snapshot
+    data class Snapshot(
+        val keepScreenOn: Boolean,
+        val brightness: Float,
+        val appliedBrightness: Float?,
+        val idleOwner: String? = null,
+    )
+    fun begin(id: String, boostBrightness: Boolean): Snapshot
     fun end(snapshot: Snapshot)
 }
 
-internal class AndroidWindowQrPresentationEffects(private val window: Window) : QrPresentationEffects {
-    override fun begin(boostBrightness: Boolean): QrPresentationEffects.Snapshot {
+internal class AndroidIdlePreferenceController(
+    private val read: () -> Boolean,
+    private val write: (Boolean) -> Unit,
+) {
+    private var prior: Boolean? = null
+    private val owners = mutableSetOf<String>()
+    @Synchronized fun begin(owner: String): Boolean {
+        if (owner in owners) return true
+        if (owners.isEmpty()) prior = read()
+        owners += owner
+        if (!read()) write(true)
+        return true
+    }
+    @Synchronized fun end(owner: String): Boolean {
+        if (!owners.remove(owner)) return false
+        if (owners.isEmpty()) prior?.let { value ->
+            prior = null
+            if (read() != value) write(value)
+        }
+        return true
+    }
+}
+
+internal class AndroidRequestKeepAwakeController(private val idle: AndroidIdlePreferenceController) {
+    private var id: String? = null
+    @Synchronized fun begin(id: String): Boolean {
+        this.id?.let { return it == id }
+        if (!idle.begin("request:$id")) return false
+        this.id = id
+        return true
+    }
+    @Synchronized fun end(id: String): Boolean {
+        if (this.id != id) return false
+        this.id = null
+        return idle.end("request:$id")
+    }
+    @Synchronized fun revokeAll(): Boolean {
+        val current = id ?: return false
+        id = null
+        return idle.end("request:$current")
+    }
+}
+
+internal class AndroidWindowQrPresentationEffects(
+    private val window: Window,
+    private val idle: AndroidIdlePreferenceController = AndroidIdlePreferenceController(
+        { window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0 },
+        { enabled -> if (enabled) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) },
+    ),
+) : QrPresentationEffects {
+    override fun begin(id: String, boostBrightness: Boolean): QrPresentationEffects.Snapshot {
         val previousKeep = window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0
         val previousBrightness = window.attributes.screenBrightness
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        idle.begin("qr:$id")
         val applied = if (boostBrightness) 1.0f else null
         if (applied != null) window.attributes = window.attributes.apply { screenBrightness = applied }
-        return QrPresentationEffects.Snapshot(previousKeep, previousBrightness, applied)
+        return QrPresentationEffects.Snapshot(previousKeep, previousBrightness, applied, "qr:$id")
     }
 
     override fun end(snapshot: QrPresentationEffects.Snapshot) {
@@ -444,9 +498,7 @@ internal class AndroidWindowQrPresentationEffects(private val window: Window) : 
                 window.attributes = window.attributes.apply { screenBrightness = snapshot.brightness }
             }
         }
-        if (!snapshot.keepScreenOn && window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0) {
-            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        }
+        snapshot.idleOwner?.let(idle::end)
     }
 }
 
@@ -459,7 +511,7 @@ internal class QrPresentationController(private val effects: QrPresentationEffec
         val existing = lease
         if (existing != null) return existing.id == id && authorized(id)
         if (!authorized(id)) return false
-        lease = Lease(id, effects.begin(boostBrightness))
+        lease = Lease(id, effects.begin(id, boostBrightness))
         return true
     }
 

@@ -244,6 +244,8 @@ internal class AndroidSharedSpendCoordinator(
     private val event: (Map<String, Any?>) -> Unit,
     private val reviewDecoder: (SharedSpendProfile, ByteArray) -> SharedSpendReview? = ::parseSigningReview,
     private val displayDecoder: (SharedSpendProfile, ByteArray, SharedSpendApprovalBinding) -> List<SharedSpendFrame>? = ::parseSigningDisplay,
+    private val beginKeepAwake: (String) -> Boolean = { true },
+    private val endKeepAwake: (String) -> Unit = {},
 ) {
     private enum class Phase { SCANNING, CAPTURE_STOPPING, CAPTURE_STOPPED, REVIEW_AUTH, REVIEW, SIGN_AUTH, RESPONSE, RETIRING }
     private class Operation(val id: String, val handle: ByteArray, var lifetime: AndroidQrLifetime) {
@@ -260,7 +262,8 @@ internal class AndroidSharedSpendCoordinator(
     private var operation: Operation? = null
     private var cleanupFault = false
     private val rounds = AndroidSigningRoundAdapter(scheduler, DirectSigningRoundNative, protected,
-        foreground, registerCamera, clearCamera, event)
+        foreground, registerCamera, clearCamera, event,
+        beginKeepAwake = beginKeepAwake, endKeepAwake = endKeepAwake)
     val hasOwner get() = synchronized(this) { operation != null || rounds.hasOwner }
     val hasCleanupFault get() = synchronized(this) { cleanupFault || rounds.hasCleanupFault }
     fun ownsRound(id: String) = rounds.owns(id)
@@ -303,6 +306,10 @@ internal class AndroidSharedSpendCoordinator(
         val current = Operation(id, handle, phase.lifetime)
         operation = current
         arm(current)
+        if (!beginKeepAwake(id)) {
+            retire(current, VaultFailureCode.BUSY)
+            return Result.failure(VaultFailure(VaultFailureCode.BUSY))
+        }
         return Result.success(SharedSpendAdoption(hex, phase.lifetime))
     }
 
@@ -691,6 +698,7 @@ internal class AndroidSharedSpendCoordinator(
             current.handle.fill(0)
             current.frames = null
             operation = null
+            endKeepAwake(current.id)
             if (reason != VaultFailureCode.CANCELLED) {
                 emit(current, "error", mapOf("code" to reason.name.lowercase(Locale.ROOT)))
             } else {
