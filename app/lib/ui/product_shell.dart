@@ -113,8 +113,7 @@ class _ProductShellState extends State<ProductShell> {
         if (!didPop) unawaited(_goBack());
       },
       child: switch (controller.stage) {
-        AppStage.welcome || AppStage.storageBlocked
-            when controller.section == AppSection.settings =>
+        AppStage.welcome when controller.section == AppSection.settings =>
           Scaffold(
             appBar: AppBar(
               title: const Text('Settings'),

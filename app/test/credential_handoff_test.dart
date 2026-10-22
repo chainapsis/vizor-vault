@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:seal/data/native_service.dart';
 import 'package:seal/data/privacy_events.dart';
@@ -9,6 +9,8 @@ import 'package:seal/data/qr_auto_close_service.dart';
 import 'package:seal/data/shared_spend_service.dart';
 import 'package:seal/data/vault_service.dart';
 import 'package:seal/ui/app_controller.dart';
+import 'package:seal/ui/app_theme.dart';
+import 'package:seal/ui/product_shell.dart';
 import 'package:seal/ui/request_controller.dart';
 import 'package:seal/ui/seal_controller.dart';
 
@@ -251,9 +253,9 @@ void main() {
       final reply = Completer<QrAutoCloseResult>();
       rig.qrPreference.onSet = () => reply.future;
       var completed = false;
-      final changing = rig.app.setQrAutoClose(false).whenComplete(
-        () => completed = true,
-      );
+      final changing = rig.app
+          .setQrAutoClose(false)
+          .whenComplete(() => completed = true);
       await _settle();
       final id = rig.app.qrAutoClose.operationId!;
       final inspections = rig.vault.inspections;
@@ -296,6 +298,29 @@ void main() {
       expect(rig.vault.inspections, inspections);
     },
   );
+
+  testWidgets('a storage fault replaces Settings with its diagnosis', (
+    tester,
+  ) async {
+    rig.vault.state = VaultState.inconsistent;
+    rig.vault.profile = null;
+    await rig.app.refreshInventory();
+    expect(rig.app.stage, AppStage.storageBlocked);
+    rig.app.selectSection(AppSection.settings);
+    expect(rig.app.section, AppSection.settings);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: ProductShell(controller: rig.app),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.byType(StorageScreen), findsOneWidget);
+    expect(find.byType(SettingsScreen), findsNothing);
+    expect(find.text('Vault records do not match'), findsOneWidget);
+  });
 
   test('authorizing alone does not survive actual background', () async {
     await rig.reviewing();

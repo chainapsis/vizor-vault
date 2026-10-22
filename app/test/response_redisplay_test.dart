@@ -263,6 +263,7 @@ void main() {
       expect(app.stage, AppStage.shell);
       expect(app.requests.phase, RequestPhase.idle);
       expect(app.requests.hasOwner, isFalse);
+      expect(app.requests.hasUnconfirmedResponse, isFalse);
       expect(app.requests.canStart, isTrue);
       expect(service.approvals, hasLength(1));
       expect(service.starts, hasLength(1));
