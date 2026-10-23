@@ -10,6 +10,11 @@ plugins {
 }
 
 val nativeE2e = providers.gradleProperty("sealNativeE2e").map { it == "true" }.orElse(false)
+val qrDecoderE2e = providers.gradleProperty("sealQrDecoderE2e")
+    .map { it.toBooleanStrict() }.orElse(false)
+require(!qrDecoderE2e.get() || nativeE2e.get()) {
+    "QR decoder instrumentation requires the isolated native E2E source set."
+}
 val sourcePartBoundaryE2e = providers.gradleProperty("sealSourcePartBoundaryE2e")
     .map { it.toBooleanStrict() }.orElse(false)
 val intakeBudgetE2e = providers.gradleProperty("sealIntakeBudgetE2e")
@@ -68,10 +73,10 @@ android {
         versionCode = flutter.versionCode
         versionName = flutter.versionName
         if (nativeE2e.get()) {
-            testInstrumentationRunner = if (creationModeE2e.get()) {
-                "com.chainapsis.seal.CreationModeInstrumentation"
-            } else {
-                "com.chainapsis.seal.RecoveryInstrumentation"
+            testInstrumentationRunner = when {
+                qrDecoderE2e.get() -> "com.chainapsis.seal.QrDecoderInstrumentation"
+                creationModeE2e.get() -> "com.chainapsis.seal.CreationModeInstrumentation"
+                else -> "com.chainapsis.seal.RecoveryInstrumentation"
             }
         }
 
@@ -124,6 +129,7 @@ android {
     if (nativeE2e.get()) {
         testBuildType = "e2e"
         sourceSets.getByName("androidTest").java.srcDir("src/nativeE2eTest/kotlin")
+        sourceSets.getByName("androidTest").assets.srcDir("src/nativeE2eTest/fixtures")
     }
 }
 
@@ -653,6 +659,6 @@ dependencies {
     implementation("androidx.camera:camera-camera2") { version { strictly("1.6.2") } }
     implementation("androidx.camera:camera-lifecycle") { version { strictly("1.6.2") } }
     implementation("androidx.camera:camera-view") { version { strictly("1.6.2") } }
-    implementation("com.google.zxing:core") { version { strictly("3.5.4") } }
+    implementation("io.github.zxing-cpp:android") { version { strictly("3.1.1") } }
     testImplementation("junit:junit:4.13.2")
 }

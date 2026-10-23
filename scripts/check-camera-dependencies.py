@@ -11,9 +11,9 @@ ROOT = Path(__file__).resolve().parents[1]
 def selected_camera_versions(report):
     selected = {}
     coordinates = ["androidx.camera:camera-core", "androidx.camera:camera-camera2",
-                   "androidx.camera:camera-lifecycle", "androidx.camera:camera-view", "com.google.zxing:core"]
+                   "androidx.camera:camera-lifecycle", "androidx.camera:camera-view", "io.github.zxing-cpp:android"]
     for coordinate in coordinates:
-        expected = "3.5.4" if coordinate.startswith("com.google.zxing") else "1.6.2"
+        expected = "3.1.1" if coordinate.startswith("io.github.zxing-cpp") else "1.6.2"
         matches = re.findall(
             re.escape(coordinate) + r":(?:\{strictly ([\w.+-]+)\}|([\w.+-]+))(?: -> ([\w.+-]+))?",
             report,

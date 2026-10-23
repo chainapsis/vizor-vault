@@ -29,13 +29,13 @@ class AndroidBuildHardeningTests(unittest.TestCase):
             "+--- androidx.camera:camera-camera2:{strictly 1.6.2} -> 1.6.2",
             "+--- androidx.camera:camera-lifecycle:{strictly 1.6.2} -> 1.6.2",
             "+--- androidx.camera:camera-view:{strictly 1.6.2} -> 1.6.2",
-            "+--- com.google.zxing:core:{strictly 3.5.4} -> 3.5.4",
+            "+--- io.github.zxing-cpp:android:{strictly 3.1.1} -> 3.1.1",
         ))
         selected = CAMERA_VERSIONS(report)
         self.assertEqual(len(selected), 5)
-        self.assertEqual(selected["com.google.zxing:core"], "3.5.4")
-        with self.assertRaisesRegex(RuntimeError, "com.google.zxing:core"):
-            CAMERA_VERSIONS(report.replace("-> 3.5.4", "-> 3.5.5"))
+        self.assertEqual(selected["io.github.zxing-cpp:android"], "3.1.1")
+        with self.assertRaisesRegex(RuntimeError, "io.github.zxing-cpp:android"):
+            CAMERA_VERSIONS(report.replace("-> 3.1.1", "-> 3.1.2"))
 
     def test_unsigned_inspection_never_claims_release_identity(self):
         result = ASSESS_SIGNING(
@@ -107,7 +107,7 @@ class AndroidBuildHardeningTests(unittest.TestCase):
                 source,
             )
         self.assertIn(
-            'implementation("com.google.zxing:core") { version { strictly("3.5.4") } }',
+            'implementation("io.github.zxing-cpp:android") { version { strictly("3.1.1") } }',
             source,
         )
 

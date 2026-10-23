@@ -6486,14 +6486,10 @@ class RecoveryInstrumentation : Instrumentation() {
                     val pixels = IntArray(image.width * image.height)
                     image.getPixels(pixels, 0, image.width, 0, 0, image.width, image.height)
                     visible = runCatching {
-                        val source = com.google.zxing.RGBLuminanceSource(image.width, image.height, pixels)
-                        val reader = com.google.zxing.qrcode.QRCodeReader()
-                        try {
-                            val decoded = reader.decode(com.google.zxing.BinaryBitmap(com.google.zxing.common.HybridBinarizer(source)))
-                            decodeSucceeded = true
-                            decoded.text.length in 1..4096 &&
-                                (qrTextPredicate?.invoke(decoded.text) ?: decoded.text.startsWith(checkNotNull(qrPrefix)))
-                        } finally { reader.reset() }
+                        val decoded = ScreenshotQrDecoder.decode(pixels, image.width, image.height).valueOrThrow()
+                        decodeSucceeded = true
+                        decoded.length in 1..4096 &&
+                            (qrTextPredicate?.invoke(decoded) ?: decoded.startsWith(checkNotNull(qrPrefix)))
                     }.getOrDefault(false)
                     pixels.fill(0)
                 }

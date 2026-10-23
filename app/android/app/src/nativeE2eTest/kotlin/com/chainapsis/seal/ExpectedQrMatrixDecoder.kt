@@ -1,20 +1,29 @@
 package com.chainapsis.seal
 
-import com.google.zxing.BinaryBitmap
-import com.google.zxing.DecodeHintType
-import com.google.zxing.RGBLuminanceSource
-import com.google.zxing.common.HybridBinarizer
-import com.google.zxing.qrcode.QRCodeReader
+import android.graphics.Bitmap
+import android.graphics.Rect
+import zxingcpp.BarcodeReader
 
 /** Decodes the expected public native matrix, never a displayed screenshot. */
 internal object ExpectedQrMatrixDecoder {
-    fun decode(size: Int, modules: String): String {
+    fun validate(size: Int, modules: String) {
         check(size in 21..177 && modules.length == size * size)
         check(modules.all { it == '0' || it == '1' })
+        check('1' in modules)
+    }
+
+    fun requireUr(decoded: String): String {
+        check(decoded.startsWith("ur:"))
+        return decoded
+    }
+
+    fun decode(size: Int, modules: String): String {
+        validate(size, modules)
         val quiet = 4
         val scale = 4
         val edge = (size + quiet * 2) * scale
         val pixels = IntArray(edge * edge) { -1 }
+        var bitmap: Bitmap? = null
         try {
             repeat(size) { y ->
                 repeat(size) { x ->
@@ -26,21 +35,14 @@ internal object ExpectedQrMatrixDecoder {
                     }
                 }
             }
-            val source = RGBLuminanceSource(edge, edge, pixels)
-            val reader = QRCodeReader()
-            return try {
-                // These modules already define an exact, unrotated pure raster.
-                // Actual screenshot crops keep their separate detector path.
-                val decoded = reader.decode(
-                    BinaryBitmap(HybridBinarizer(source)),
-                    mapOf(DecodeHintType.PURE_BARCODE to true),
-                ).text
-                check(decoded.startsWith("ur:"))
-                decoded
-            } finally {
-                reader.reset()
-            }
+            bitmap = Bitmap.createBitmap(pixels, edge, edge, Bitmap.Config.ARGB_8888)
+            val options = qrReaderOptions().apply { isPure = true }
+            val results = BarcodeReader(options).read(bitmap, Rect(0, 0, edge, edge), 0)
+            check(results.size == 1)
+            check(results.single().format == BarcodeReader.Format.QR_CODE)
+            return requireUr(checkNotNull(results.single().text))
         } finally {
+            bitmap?.recycle()
             pixels.fill(0)
         }
     }
