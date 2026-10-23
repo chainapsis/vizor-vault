@@ -2242,7 +2242,8 @@ final class NativeBridge {
       if operation == "open" { cameraAdmissions.invalidate()?() }
       return .retain(handle)
     case "scanbegin":
-      guard keys == ["ok", "handle", "status"], value["status"] as? String == "scanning",
+      guard keys == ["ok", "handle", "status", "lifetime"], value["status"] as? String == "scanning",
+            IOSQrLifetime.validatesChannelValue(value["lifetime"]),
             let handle = value["handle"] as? String, Self.nativeToken(handle) != nil,
             cameraAdmissions.beginScan(handle, purpose: .requestReview) else { return nil }
       return .retain(handle)
@@ -2253,7 +2254,8 @@ final class NativeBridge {
         guard let binding = IOSVaultReviewBinding.fromCompleted(value, handle: handle) else { return nil }
         binding.close()
       } else {
-        guard keys == ["ok", "handle", "status", "uniqueFragments", "expectedFragments"],
+        guard keys == ["ok", "handle", "status", "uniqueFragments", "expectedFragments", "lifetime"],
+              IOSQrLifetime.validatesChannelValue(value["lifetime"]),
               IOSQrCameraResponse.classify(response) == .progress else { return nil }
       }
       return .retain(handle)
