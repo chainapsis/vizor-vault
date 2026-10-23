@@ -706,6 +706,7 @@ class RecoveryInstrumentation : Instrumentation() {
         check(targetContext.packageName == "com.chainapsis.seal.e2e")
         check(NativeBridge.signerNetwork() == 1) { "A cold process must start Mainnet" }
         val fixtureNetwork = canonicalPairedSource?.network ?: when {
+            passphraseUiOnly -> "mainnet"
             nativeCorpusCase?.startsWith("mainnet-") == true -> "mainnet"
             nativeImmediateCase?.startsWith("main-") == true -> "mainnet"
             else -> "testnet"
