@@ -24,30 +24,21 @@ fn review() -> GovernanceReview {
 
 #[test]
 fn canonical_review_encoder_returns_a_zeroizing_internal_owner() {
-    trait CleanupOwner {
-        fn clears_on_drop(&self) -> bool;
-    }
-    impl CleanupOwner for Vec<u8> {
-        fn clears_on_drop(&self) -> bool {
-            false
-        }
-    }
-    impl CleanupOwner for Zeroizing<Vec<u8>> {
-        fn clears_on_drop(&self) -> bool {
-            true
-        }
-    }
-
-    let encoded = encode_review(
+    let encoded: Zeroizing<Vec<u8>> = encode_review(
         &review(),
         crate::spend_v2::PROVISIONAL_MAX_REVIEW_CBOR_BYTES,
     )
     .unwrap();
     let mut prior_bytes = Vec::new();
     encode_review_into(&mut Encoder::new(&mut prior_bytes), &review()).unwrap();
-    assert!(encoded.clears_on_drop());
     assert!(!encoded.is_empty());
     assert_eq!(&encoded[..], prior_bytes);
+
+    let mut writer = ReviewWriter::new(prior_bytes.len()).unwrap();
+    let initial_capacity = writer.bytes.capacity();
+    encode_review_into(&mut Encoder::new(&mut writer), &review()).unwrap();
+    assert_eq!(writer.bytes.capacity(), initial_capacity);
+    assert_eq!(writer.into_bytes().as_slice(), prior_bytes.as_slice());
 }
 
 #[test]

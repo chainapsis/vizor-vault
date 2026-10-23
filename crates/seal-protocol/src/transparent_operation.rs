@@ -37,15 +37,7 @@ pub fn compute_operation_context_commitment(
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OperationTransaction {
     pub request_id: RequestId,
-    pczt: Vec<u8>,
-}
-
-impl Drop for OperationTransaction {
-    fn drop(&mut self) {
-        self.pczt.zeroize();
-        #[cfg(test)]
-        crate::record_owned_pczt_drop(self.pczt.is_empty());
-    }
+    pczt: Zeroizing<Vec<u8>>,
 }
 
 impl OperationTransaction {
@@ -57,14 +49,16 @@ impl OperationTransaction {
             crate::record_pczt_constructor_cleanup(pczt.is_empty());
             return Err(error);
         }
-        Ok(Self {
-            request_id,
-            pczt: std::mem::take(&mut *pczt),
-        })
+        Ok(Self { request_id, pczt })
     }
 
     pub fn pczt(&self) -> &[u8] {
         &self.pczt
+    }
+
+    #[cfg(test)]
+    pub(crate) fn into_pczt_for_test(self) -> Zeroizing<Vec<u8>> {
+        self.pczt
     }
 }
 

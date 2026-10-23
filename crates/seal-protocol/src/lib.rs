@@ -236,9 +236,6 @@ impl SensitiveCleanupStats {
 
 #[cfg(test)]
 std::thread_local! {
-    pub(crate) static OWNED_PCZT_DROPS: std::cell::Cell<SensitiveCleanupStats> = const {
-        std::cell::Cell::new(SensitiveCleanupStats { observed: 0, cleared: 0 })
-    };
     pub(crate) static PCZT_CONSTRUCTOR_CLEANUPS: std::cell::Cell<SensitiveCleanupStats> = const {
         std::cell::Cell::new(SensitiveCleanupStats { observed: 0, cleared: 0 })
     };
@@ -248,21 +245,11 @@ std::thread_local! {
     pub(crate) static DER_SIGNATURE_DROPS: std::cell::Cell<SensitiveCleanupStats> = const {
         std::cell::Cell::new(SensitiveCleanupStats { observed: 0, cleared: 0 })
     };
-    pub(crate) static DER_SIGNATURE_CONSTRUCTOR_CLEANUPS: std::cell::Cell<SensitiveCleanupStats> = const {
-        std::cell::Cell::new(SensitiveCleanupStats { observed: 0, cleared: 0 })
-    };
+    pub(crate) static DER_SIGNATURE_CONSTRUCTOR_CLEANUPS: std::cell::Cell<SensitiveCleanupStats> =
+        const { std::cell::Cell::new(SensitiveCleanupStats { observed: 0, cleared: 0 }) };
     pub(crate) static UFVK_TEMP_CLEANUPS: std::cell::Cell<SensitiveCleanupStats> = const {
         std::cell::Cell::new(SensitiveCleanupStats { observed: 0, cleared: 0 })
     };
-}
-
-#[cfg(test)]
-pub(crate) fn record_owned_pczt_drop(cleared: bool) {
-    OWNED_PCZT_DROPS.with(|stats| {
-        let mut value = stats.get();
-        value.record(cleared);
-        stats.set(value);
-    });
 }
 
 #[cfg(test)]
@@ -538,21 +525,13 @@ impl SigningResponse {
 pub struct IndependentBatchRequestItem {
     pub index: u32,
     pub request_id: RequestId,
-    pczt: Vec<u8>,
+    pczt: Zeroizing<Vec<u8>>,
     pub request_digest: RequestDigest,
     pub review_hash: ReviewHash,
     pub effect_hash: EffectHash,
     pub recipient_zat: u64,
     pub fee_zat: u64,
     pub total_debit_zat: u64,
-}
-
-impl Drop for IndependentBatchRequestItem {
-    fn drop(&mut self) {
-        self.pczt.zeroize();
-        #[cfg(test)]
-        record_owned_pczt_drop(self.pczt.is_empty());
-    }
 }
 
 impl IndependentBatchRequestItem {
@@ -586,7 +565,7 @@ impl IndependentBatchRequestItem {
         Ok(Self {
             index,
             request_id,
-            pczt: std::mem::take(&mut *pczt),
+            pczt,
             request_digest,
             review_hash,
             effect_hash,
@@ -598,6 +577,11 @@ impl IndependentBatchRequestItem {
 
     pub fn pczt(&self) -> &[u8] {
         &self.pczt
+    }
+
+    #[cfg(test)]
+    fn into_pczt_for_test(self) -> Zeroizing<Vec<u8>> {
+        self.pczt
     }
 }
 

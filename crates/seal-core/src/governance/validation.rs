@@ -536,7 +536,7 @@ impl CborWrite for &mut ReviewWriter {
             .len()
             .checked_add(incoming.len())
             .ok_or(GovernanceValidationError::Resource)?;
-        if next > self.limit {
+        if next > self.limit || next > self.bytes.capacity() {
             return Err(GovernanceValidationError::Review);
         }
         self.bytes.extend_from_slice(incoming);

@@ -2,6 +2,7 @@ use super::*;
 use crate::signing_round::SigningRoundResponseItem;
 use zcash_address::{ToAddress, ZcashAddress};
 use zcash_protocol::consensus::NetworkType;
+use zeroize::Zeroizing;
 
 fn reset(stats: &'static std::thread::LocalKey<std::cell::Cell<SensitiveCleanupStats>>) {
     stats.with(|value| value.set(SensitiveCleanupStats::default()));
@@ -141,16 +142,10 @@ fn operation_request() -> TransparentOperationRequest {
     .unwrap()
 }
 
-fn assert_all_truncations_clear_pczt(wire: &[u8], minimum_observed: usize) {
-    let mut most_observed = 0;
+fn assert_all_truncations_are_rejected(wire: &[u8]) {
     for end in 0..wire.len() {
-        reset(&OWNED_PCZT_DROPS);
         assert!(Message::decode(&wire[..end]).is_err(), "offset {end}");
-        let cleanup = stats(&OWNED_PCZT_DROPS);
-        assert_eq!(cleanup.observed, cleanup.cleared, "offset {end}");
-        most_observed = most_observed.max(cleanup.observed);
     }
-    assert!(most_observed >= minimum_observed);
 }
 
 fn assert_all_truncations_clear_signatures(wire: &[u8], minimum_observed: usize) {
@@ -166,9 +161,7 @@ fn assert_all_truncations_clear_signatures(wire: &[u8], minimum_observed: usize)
 }
 
 #[test]
-fn owned_pczt_leaf_clones_clear_every_allocation_without_changing_values() {
-    reset(&OWNED_PCZT_DROPS);
-
+fn pczt_leaf_fields_are_zeroizing_cloneable_and_movable() {
     let batch = batch_item(0, 0x31);
     let funding = linked_tex::LinkedTexFundingRequest::new(
         RequestId([0x32; 32]),
@@ -214,17 +207,24 @@ fn owned_pczt_leaf_clones_clear_every_allocation_without_changing_values() {
     assert_eq!(payment, payment_copy);
     assert_eq!(operation, operation_copy);
 
-    drop((batch, batch_copy));
-    drop((funding, funding_copy));
-    drop((payment, payment_copy));
-    drop((operation, operation_copy));
-    assert_eq!(
-        stats(&OWNED_PCZT_DROPS),
-        SensitiveCleanupStats {
-            observed: 8,
-            cleared: 8,
-        }
-    );
+    let owners: [Zeroizing<Vec<u8>>; 8] = [
+        batch.into_pczt_for_test(),
+        batch_copy.into_pczt_for_test(),
+        funding.into_pczt_for_test(),
+        funding_copy.into_pczt_for_test(),
+        payment.into_pczt_for_test(),
+        payment_copy.into_pczt_for_test(),
+        operation.into_pczt_for_test(),
+        operation_copy.into_pczt_for_test(),
+    ];
+    assert_eq!(owners[0].as_slice(), &[0x31; 32]);
+    assert_eq!(owners[1].as_slice(), &[0x31; 32]);
+    assert_eq!(owners[2].as_slice(), &[0x32; 33]);
+    assert_eq!(owners[3].as_slice(), &[0x32; 33]);
+    assert_eq!(owners[4].as_slice(), &[0x36; 34]);
+    assert_eq!(owners[5].as_slice(), &[0x36; 34]);
+    assert_eq!(owners[6].as_slice(), &[0x3a; 35]);
+    assert_eq!(owners[7].as_slice(), &[0x3a; 35]);
 }
 
 #[test]
@@ -388,7 +388,7 @@ fn account_pairing_constructor_clears_owned_ufvk_when_validation_fails() {
 }
 
 #[test]
-fn partial_batch_and_operation_decodes_clear_completed_pczt_children() {
+fn partial_batch_and_operation_decodes_preserve_validation_errors() {
     let account = AccountCommitment([0x21; 32]);
     let batch = IndependentBatchRequest::new(
         BatchId([0x61; 32]),
@@ -398,19 +398,11 @@ fn partial_batch_and_operation_decodes_clear_completed_pczt_children() {
     )
     .unwrap();
     let mut batch_wire = Message::IndependentBatchRequest(batch).encode().unwrap();
-    reset(&OWNED_PCZT_DROPS);
     *batch_wire.last_mut().unwrap() ^= 1;
     assert!(matches!(
         Message::decode(&batch_wire),
         Err(Error::BatchDigestMismatch)
     ));
-    assert_eq!(
-        stats(&OWNED_PCZT_DROPS),
-        SensitiveCleanupStats {
-            observed: 2,
-            cleared: 2,
-        }
-    );
 
     let operation = TransparentOperationRequest::new(
         RequestId([0x64; 32]),
@@ -425,19 +417,11 @@ fn partial_batch_and_operation_decodes_clear_completed_pczt_children() {
     let mut operation_wire = Message::TransparentOperationRequest(Box::new(operation))
         .encode()
         .unwrap();
-    reset(&OWNED_PCZT_DROPS);
     *operation_wire.last_mut().unwrap() ^= 1;
     assert!(matches!(
         Message::decode(&operation_wire),
         Err(Error::InvalidTransparentOperation("request digest"))
     ));
-    assert_eq!(
-        stats(&OWNED_PCZT_DROPS),
-        SensitiveCleanupStats {
-            observed: 1,
-            cleared: 1,
-        }
-    );
 }
 
 #[test]
@@ -601,41 +585,35 @@ fn signing_round_parent_cleanup_remains_compatible_with_signature_leaf_cleanup()
 }
 
 #[test]
-fn request_decoders_clear_every_completed_pczt_leaf_at_all_truncation_offsets() {
+fn request_decoders_reject_every_truncation_offset() {
     let batch_wire = Message::IndependentBatchRequest(batch_request())
         .encode()
         .unwrap();
-    assert_all_truncations_clear_pczt(&batch_wire, 1);
+    assert_all_truncations_are_rejected(&batch_wire);
 
     let linked_wire = Message::LinkedTexRequest(Box::new(linked_request()))
         .encode()
         .unwrap();
-    assert_all_truncations_clear_pczt(&linked_wire, 1);
+    assert_all_truncations_are_rejected(&linked_wire);
 
     let operation_wire = Message::TransparentOperationRequest(Box::new(operation_request()))
         .encode()
         .unwrap();
-    assert_all_truncations_clear_pczt(&operation_wire, 1);
+    assert_all_truncations_are_rejected(&operation_wire);
 }
 
 #[test]
-fn aggregate_and_message_clones_recursively_clear_owned_pczt_leaves() {
+fn aggregate_and_message_clones_preserve_owned_pczt_values() {
     let messages = vec![
         Message::IndependentBatchRequest(batch_request()),
         Message::LinkedTexRequest(Box::new(linked_request())),
         Message::TransparentOperationRequest(Box::new(operation_request())),
     ];
-    reset(&OWNED_PCZT_DROPS);
     let copies = messages.clone();
-    drop(copies);
-    drop(messages);
-    assert_eq!(
-        stats(&OWNED_PCZT_DROPS),
-        SensitiveCleanupStats {
-            observed: 12,
-            cleared: 12,
-        }
-    );
+    assert_eq!(messages, copies);
+    for (message, copy) in messages.iter().zip(&copies) {
+        assert_eq!(message.encode().unwrap(), copy.encode().unwrap());
+    }
 }
 
 #[test]

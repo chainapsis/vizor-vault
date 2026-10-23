@@ -106,7 +106,7 @@ impl TexAccountExtension {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LinkedTexFundingRequest {
     pub request_id: RequestId,
-    pczt: Vec<u8>,
+    pczt: Zeroizing<Vec<u8>>,
     pub request_digest: RequestDigest,
     pub review_hash: ReviewHash,
     pub effect_hash: EffectHash,
@@ -116,14 +116,6 @@ pub struct LinkedTexFundingRequest {
     pub ephemeral_value_zat: u64,
     pub fee_zat: u64,
     pub shielded_change_zat: u64,
-}
-
-impl Drop for LinkedTexFundingRequest {
-    fn drop(&mut self) {
-        self.pczt.zeroize();
-        #[cfg(test)]
-        crate::record_owned_pczt_drop(self.pczt.is_empty());
-    }
 }
 
 impl LinkedTexFundingRequest {
@@ -158,7 +150,7 @@ impl LinkedTexFundingRequest {
         };
         Ok(Self {
             request_id,
-            pczt: std::mem::take(&mut *pczt),
+            pczt,
             request_digest,
             review_hash,
             effect_hash,
@@ -174,12 +166,17 @@ impl LinkedTexFundingRequest {
         &self.pczt
     }
 
+    #[cfg(test)]
+    pub(crate) fn into_pczt_for_test(self) -> Zeroizing<Vec<u8>> {
+        self.pczt
+    }
+
     fn validate(&self, network: NetworkId, account: AccountCommitment) -> Result<(), Error> {
         let rebuilt = Self::new(
             self.request_id,
             network,
             account,
-            self.pczt.clone(),
+            self.pczt.as_slice().to_vec(),
             self.review_hash,
             self.effect_hash,
             self.ephemeral_index,
@@ -199,7 +196,7 @@ impl LinkedTexFundingRequest {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LinkedTexPaymentRequest {
     pub request_id: RequestId,
-    pczt: Vec<u8>,
+    pczt: Zeroizing<Vec<u8>>,
     pub request_digest: RequestDigest,
     pub review_hash: ReviewHash,
     pub effect_hash: EffectHash,
@@ -208,14 +205,6 @@ pub struct LinkedTexPaymentRequest {
     pub input_value_zat: u64,
     pub recipient_value_zat: u64,
     pub fee_zat: u64,
-}
-
-impl Drop for LinkedTexPaymentRequest {
-    fn drop(&mut self) {
-        self.pczt.zeroize();
-        #[cfg(test)]
-        crate::record_owned_pczt_drop(self.pczt.is_empty());
-    }
 }
 
 impl LinkedTexPaymentRequest {
@@ -254,7 +243,7 @@ impl LinkedTexPaymentRequest {
         };
         Ok(Self {
             request_id,
-            pczt: std::mem::take(&mut *pczt),
+            pczt,
             request_digest,
             review_hash,
             effect_hash,
@@ -269,12 +258,17 @@ impl LinkedTexPaymentRequest {
         &self.pczt
     }
 
+    #[cfg(test)]
+    pub(crate) fn into_pczt_for_test(self) -> Zeroizing<Vec<u8>> {
+        self.pczt
+    }
+
     fn validate(&self, network: NetworkId, account: AccountCommitment) -> Result<(), Error> {
         let rebuilt = Self::new(
             self.request_id,
             network,
             account,
-            self.pczt.clone(),
+            self.pczt.as_slice().to_vec(),
             self.review_hash,
             self.effect_hash,
             self.parent_effect_txid,

@@ -53,7 +53,7 @@ use zcash_protocol::{
     constants::{V6_TX_VERSION, V6_VERSION_GROUP_ID},
     memo::{Memo, MemoBytes},
 };
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroizing;
 use zip32::AccountId;
 
 pub use seal_protocol::{
@@ -203,7 +203,7 @@ pub mod native_vault;
 /// The exact input bytes are retained; signing reparses these bytes and checks
 /// every binding before accessing the borrowed seed again.
 pub struct ValidatedRequest {
-    exact_pczt: Vec<u8>,
+    exact_pczt: Zeroizing<Vec<u8>>,
     policy: Policy,
     request_id: RequestId,
     account_commitment: AccountCommitment,
@@ -213,14 +213,6 @@ pub struct ValidatedRequest {
     account: AccountContext,
     required_signatures: Vec<SignatureLocation>,
     review: Review,
-}
-
-impl Drop for ValidatedRequest {
-    fn drop(&mut self) {
-        self.exact_pczt.zeroize();
-        #[cfg(test)]
-        tests::record_validated_pczt_drop(self.exact_pczt.is_empty());
-    }
 }
 
 impl ValidatedRequest {
@@ -526,7 +518,7 @@ pub fn validate_signing_request(
     let review_hash = ReviewHash::new(hash_review(&analysis.review)?);
 
     Ok(ValidatedRequest {
-        exact_pczt: exact_pczt.to_vec(),
+        exact_pczt: Zeroizing::new(exact_pczt.to_vec()),
         policy,
         request_id: request.request_id,
         account_commitment: request.account_commitment,
@@ -551,7 +543,7 @@ pub fn sign_authorized(
         validated.request_id,
         validated.policy.network,
         validated.account_commitment,
-        validated.exact_pczt.clone(),
+        validated.exact_pczt.to_vec(),
     )
     .map_err(|e| Error::Protocol(format!("{e}")))?;
     let fresh = validate_signing_request(validated.policy, &request, &validated.account)?;
@@ -1238,45 +1230,28 @@ pub enum Error {
 mod tests {
     use super::*;
 
-    thread_local! {
-        static VALIDATED_PCZT_DROPS: std::cell::Cell<(usize, usize)> = const {
-            std::cell::Cell::new((0, 0))
-        };
-    }
-
-    pub(super) fn record_validated_pczt_drop(cleared: bool) {
-        VALIDATED_PCZT_DROPS.with(|counts| {
-            let (drops, uncleared) = counts.get();
-            counts.set((drops + 1, uncleared + usize::from(!cleared)));
-        });
+    #[test]
+    fn validated_request_pczt_uses_movable_zeroizing_ownership() {
+        let validated = frozen_validated_request();
+        let cloned: Zeroizing<Vec<u8>> = validated.exact_pczt.clone();
+        assert_eq!(&cloned[..], &validated.exact_pczt[..]);
+        let moved: Zeroizing<Vec<u8>> = validated.exact_pczt;
+        assert_eq!(&moved[..], FROZEN_SIGNER_VIEW);
     }
 
     #[test]
-    fn owned_pczt_is_erased_when_validated_request_is_discarded() {
+    fn ordinary_signing_still_rejects_an_invalid_seed() {
         let validated = frozen_validated_request();
-        assert!(!validated.exact_pczt.is_empty());
-        VALIDATED_PCZT_DROPS.with(|counts| counts.set((0, 0)));
-        drop(validated);
-        VALIDATED_PCZT_DROPS.with(|counts| assert_eq!(counts.get(), (1, 0)));
-    }
-
-    #[test]
-    fn owned_pczt_is_erased_when_ordinary_signing_rejects_seed() {
-        let validated = frozen_validated_request();
-        VALIDATED_PCZT_DROPS.with(|counts| counts.set((0, 0)));
         let result = sign_authorized(AuthorizedRequest { validated }, &[0]);
         assert!(matches!(result, Err(Error::InvalidSeedLength)));
-        VALIDATED_PCZT_DROPS.with(|counts| assert_eq!(counts.get(), (1, 0)));
     }
 
     #[test]
-    fn owned_pczt_is_erased_after_ordinary_fresh_revalidation_and_signing() {
+    fn ordinary_fresh_revalidation_and_signing_still_succeed() {
         let validated = frozen_validated_request();
-        VALIDATED_PCZT_DROPS.with(|counts| counts.set((0, 0)));
         let result = sign_authorized(AuthorizedRequest { validated }, &FROZEN_SEED).unwrap();
         assert!(!result.signatures.is_empty());
         assert_eq!(result.signatures.capacity(), result.signatures.len());
-        VALIDATED_PCZT_DROPS.with(|counts| assert_eq!(counts.get(), (2, 0)));
     }
 
     const SEED: [u8; 32] = [7; 32];

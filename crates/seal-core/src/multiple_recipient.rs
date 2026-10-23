@@ -5,7 +5,7 @@
 //! companion application keeps separate admission policy.
 
 use super::*;
-use zeroize::Zeroize;
+use zeroize::Zeroizing;
 
 pub const MIN_RECIPIENTS: usize = 2;
 /// Software-only bound exercised by the public maximum-size host vector.
@@ -67,7 +67,7 @@ pub struct MultipleRecipientReview {
 }
 
 pub struct ValidatedMultipleRecipientRequest {
-    exact_pczt: Vec<u8>,
+    exact_pczt: Zeroizing<Vec<u8>>,
     policy: MultipleRecipientPolicy,
     request_id: RequestId,
     account_commitment: AccountCommitment,
@@ -77,14 +77,6 @@ pub struct ValidatedMultipleRecipientRequest {
     account: AccountContext,
     required_signatures: Vec<SignatureLocation>,
     review: MultipleRecipientReview,
-}
-
-impl Drop for ValidatedMultipleRecipientRequest {
-    fn drop(&mut self) {
-        self.exact_pczt.zeroize();
-        #[cfg(test)]
-        tests::record_validated_pczt_drop(self.exact_pczt.iter().all(|byte| *byte == 0));
-    }
 }
 
 impl ValidatedMultipleRecipientRequest {
@@ -194,7 +186,7 @@ pub fn validate_multiple_recipient_signing_request(
     let review_hash = ReviewHash::new(hash_multiple_recipient_review(&analysis.review)?);
 
     Ok(ValidatedMultipleRecipientRequest {
-        exact_pczt: exact_pczt.to_vec(),
+        exact_pczt: Zeroizing::new(exact_pczt.to_vec()),
         policy,
         request_id: request.request_id,
         account_commitment: request.account_commitment,
@@ -218,7 +210,7 @@ pub fn sign_multiple_recipient_authorized(
         validated.request_id,
         validated.policy.ordinary.network,
         validated.account_commitment,
-        validated.exact_pczt.clone(),
+        validated.exact_pczt.to_vec(),
     )
     .map_err(|error| Error::Protocol(error.to_string()))?;
     let fresh = validate_multiple_recipient_signing_request(
@@ -546,19 +538,6 @@ mod tests {
 
     const SEED: [u8; 32] = [0x53; 32];
 
-    thread_local! {
-        static VALIDATED_PCZT_DROPS: std::cell::Cell<(usize, usize)> = const {
-            std::cell::Cell::new((0, 0))
-        };
-    }
-
-    pub(super) fn record_validated_pczt_drop(cleared: bool) {
-        VALIDATED_PCZT_DROPS.with(|counts| {
-            let (drops, uncleared) = counts.get();
-            counts.set((drops + 1, uncleared + usize::from(!cleared)));
-        });
-    }
-
     fn fixture() -> (AccountContext, SigningRequest) {
         let Message::AccountExport(account) = Message::decode(include_bytes!(
             "../../../fixtures/multiple-recipient/account-export.cbor"
@@ -592,18 +571,17 @@ mod tests {
     }
 
     #[test]
-    fn owned_pczt_is_erased_when_multiple_recipient_request_is_discarded() {
+    fn multiple_recipient_pczt_uses_movable_zeroizing_ownership() {
         let validated = validated();
-        assert!(!validated.exact_pczt.is_empty());
-        VALIDATED_PCZT_DROPS.with(|counts| counts.set((0, 0)));
-        drop(validated);
-        VALIDATED_PCZT_DROPS.with(|counts| assert_eq!(counts.get(), (1, 0)));
+        let cloned: Zeroizing<Vec<u8>> = validated.exact_pczt.clone();
+        assert_eq!(&cloned[..], &validated.exact_pczt[..]);
+        let moved: Zeroizing<Vec<u8>> = validated.exact_pczt;
+        assert!(!moved.is_empty());
     }
 
     #[test]
-    fn owned_pczt_is_erased_when_multiple_recipient_signing_rejects_seed() {
+    fn multiple_recipient_signing_still_rejects_an_invalid_seed() {
         let validated = validated();
-        VALIDATED_PCZT_DROPS.with(|counts| counts.set((0, 0)));
         assert!(matches!(
             sign_multiple_recipient_authorized(
                 AuthorizedMultipleRecipientRequest { validated },
@@ -611,14 +589,12 @@ mod tests {
             ),
             Err(Error::InvalidSeedLength)
         ));
-        VALIDATED_PCZT_DROPS.with(|counts| assert_eq!(counts.get(), (1, 0)));
     }
 
     #[test]
-    fn signing_erases_revalidated_pczts_and_preallocates_exact_signature_count() {
+    fn signing_revalidates_and_preallocates_exact_signature_count() {
         let validated = validated();
         let required = validated.required_signatures.len();
-        VALIDATED_PCZT_DROPS.with(|counts| counts.set((0, 0)));
         let response = sign_multiple_recipient_authorized(
             AuthorizedMultipleRecipientRequest { validated },
             &SEED,
@@ -626,6 +602,5 @@ mod tests {
         .unwrap();
         assert_eq!(response.signatures.len(), required);
         assert_eq!(response.signatures.capacity(), required);
-        VALIDATED_PCZT_DROPS.with(|counts| assert_eq!(counts.get(), (2, 0)));
     }
 }
