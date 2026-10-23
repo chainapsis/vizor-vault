@@ -415,6 +415,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                         preparing: LazyQrFramePlayer(
                                           source: source,
                                           label: 'Signed response QR',
+                                          maximumFrameCount:
+                                              response.isSigningRound ? 32 : 12,
                                           maxSide: 280,
                                           preparing: true,
                                           onUnavailable: () => _qrUnavailable(
@@ -426,6 +428,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                           source: source,
                                           maxSide: 280,
                                           label: 'Signed response QR',
+                                          maximumFrameCount:
+                                              response.isSigningRound ? 32 : 12,
                                           onUnavailable: () => _qrUnavailable(
                                             response.id,
                                             response.displayId,

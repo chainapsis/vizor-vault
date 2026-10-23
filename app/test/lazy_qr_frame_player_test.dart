@@ -66,6 +66,7 @@ Widget _host(
   Brightness brightness = Brightness.light,
   bool reduceMotion = false,
   bool preparing = false,
+  int maximumFrameCount = 12,
   GlobalKey? boundaryKey,
   GlobalKey<NavigatorState>? navigatorKey,
 }) => MaterialApp(
@@ -87,6 +88,7 @@ Widget _host(
               key: boundaryKey,
               child: LazyQrFramePlayer(
                 source: source,
+                maximumFrameCount: maximumFrameCount,
                 label: 'Signed response QR',
                 onUnavailable: onUnavailable,
                 preparing: preparing,
@@ -352,6 +354,63 @@ void main() {
     expect(unavailable, 1);
     await tester.pump(const Duration(seconds: 1));
     expect(unavailable, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  for (final count in [13, 32, 33]) {
+    testWidgets('explicit round player admits at most 32 frames: $count', (
+      tester,
+    ) async {
+      final source = _FakeSource(count);
+      var unavailable = 0;
+      await tester.pumpWidget(
+        _host(
+          source,
+          maximumFrameCount: 32,
+          onUnavailable: () => unavailable++,
+        ),
+      );
+      await tester.pump();
+      if (count > 32) {
+        expect(source.calls, isEmpty);
+        expect(unavailable, 1);
+      } else {
+        expect(source.calls.single.index, 0);
+        source.calls.single.completer.complete(_frame(0));
+        await tester.pump();
+        await tester.pump();
+        expect(_plate, findsOneWidget);
+        await tester.pump(const Duration(milliseconds: 499));
+        expect(source.calls, hasLength(1));
+        await tester.pump(const Duration(milliseconds: 1));
+        expect(source.calls, hasLength(2));
+        final late = _frame(1);
+        await tester.pumpWidget(const SizedBox.shrink());
+        source.calls.last.completer.complete(late);
+        await tester.pump();
+        expect(late.isDark(1, 0), isFalse);
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  testWidgets('changing admitted capacity invalidates an outstanding load', (
+    tester,
+  ) async {
+    final source = _FakeSource(32);
+    var unavailable = 0;
+    await tester.pumpWidget(
+      _host(source, maximumFrameCount: 32, onUnavailable: () => unavailable++),
+    );
+    final pending = source.calls.single;
+    await tester.pumpWidget(_host(source, onUnavailable: () => unavailable++));
+    await tester.pump();
+    expect(unavailable, 1);
+    final late = _frame(0);
+    pending.completer.complete(late);
+    await tester.pump();
+    expect(late.isDark(0, 0), isFalse);
+    expect(_plate, findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

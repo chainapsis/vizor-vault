@@ -18,6 +18,7 @@ class LazyQrFramePlayer extends StatefulWidget {
     required this.onUnavailable,
     this.maxSide = 360,
     this.preparing = false,
+    this.maximumFrameCount = 12,
   });
 
   final QrFrameSource source;
@@ -25,6 +26,9 @@ class LazyQrFramePlayer extends StatefulWidget {
   final VoidCallback onUnavailable;
   final double maxSide;
   final bool preparing;
+
+  /// Admission limit from the already validated response profile.
+  final int maximumFrameCount;
 
   @override
   State<LazyQrFramePlayer> createState() => _LazyQrFramePlayerState();
@@ -50,7 +54,7 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
     with WidgetsBindingObserver {
   static const _frameInterval = Duration(milliseconds: 500);
   static const _minimumFrameCount = 1;
-  static const _maximumFrameCount = 12;
+  static const _maximumFrameCount = 32;
 
   QrFrame? _frame;
   Timer? _timer;
@@ -87,7 +91,8 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
   @override
   void didUpdateWidget(LazyQrFramePlayer oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!identical(oldWidget.source, widget.source)) {
+    if (!identical(oldWidget.source, widget.source) ||
+        oldWidget.maximumFrameCount != widget.maximumFrameCount) {
       _invalidate(closeFrame: true);
       _eligible = false;
       _sourceSerial++;
@@ -136,8 +141,10 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
     } catch (_) {
       _frameCount = 0;
     }
-    if (_frameCount < _minimumFrameCount ||
-        _frameCount > _maximumFrameCount ||
+    if (widget.maximumFrameCount < _minimumFrameCount ||
+        widget.maximumFrameCount > _maximumFrameCount ||
+        _frameCount < _minimumFrameCount ||
+        _frameCount > widget.maximumFrameCount ||
         _sourceClosed()) {
       _failed = true;
       _reportUnavailable();
