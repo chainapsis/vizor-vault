@@ -26,6 +26,8 @@ mod operation_prototype;
 mod verified_graph;
 
 mod signing_member;
+#[cfg(feature = "test-authorization")]
+pub mod signing_round_capacity_fixture;
 pub mod signing_round_verification;
 
 use orchard::{

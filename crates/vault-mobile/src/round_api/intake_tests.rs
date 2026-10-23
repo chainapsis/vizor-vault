@@ -4,6 +4,9 @@ use super::fixture_tests::{
 };
 use super::*;
 use std::path::Path;
+use vault_core::signing_round_capacity_fixture::{
+    SigningRoundCapacityShape, signing_round_capacity_fixture,
+};
 use vault_protocol::{
     MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS, RequestId, SigningRequest, UrFragmentEncoder,
     logical_manifest::{
@@ -3846,6 +3849,85 @@ fn projection_failures_publish_no_review_and_drain_before_fresh_intake() {
         .unwrap();
         assert_eq!(cancel_intake(replacement.scan), Ok(()));
     }
+}
+
+#[test]
+fn next_request_projected_response_limit_restores_the_exact_live_predecessor() {
+    let _guard = crate::lock_process_owner_for_test();
+    let selection = install_base_selection();
+    let rounds = independent_rounds();
+    let first_scan = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
+    let first = complete_intake(first_scan.scan, &rounds.first);
+    let terminal = first.terminal_cancel();
+    let retire = first.request_retire();
+    let response = sign_response(first, &selection);
+    let (published, selected_identity, generation, origin, deadline) = {
+        let viewing = viewing_api::owner().lock().unwrap();
+        let accepted = viewing.accepted_round.as_ref().unwrap();
+        let owner = OWNER.get().unwrap().lock().unwrap();
+        let SessionState::Round(round) = &owner.state else {
+            panic!()
+        };
+        let RoundSession::Responded(responded) = round.as_ref() else {
+            panic!()
+        };
+        (
+            Arc::clone(&accepted.accepted),
+            Arc::clone(accepted.selected_identity.as_ref().unwrap()),
+            accepted.generation,
+            accepted.origin,
+            responded.value.deadline,
+        )
+    };
+    let staged = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
+    feed(staged.scan, &later_request(&rounds));
+    let hidden = camera_stopped(staged.scan).unwrap().hidden;
+    let one_over = signing_round_capacity_fixture(SigningRoundCapacityShape::OneOver);
+    assert_eq!(one_over.response.encode().unwrap().len(), 12_798);
+    let one_over_count = UrFragmentEncoder::for_signing_round_response(&one_over.response, 400)
+        .unwrap()
+        .fragment_count();
+    assert_eq!(one_over_count, 33);
+
+    PROJECTED_RESPONSE_GEOMETRY_OVERRIDE
+        .with(|value| value.replace(Some((12_798, one_over_count))));
+    assert!(matches!(
+        acknowledge_hidden(hidden),
+        Err(VaultNativeStatus::ResponseLimit)
+    ));
+    {
+        let viewing = viewing_api::owner().lock().unwrap();
+        let accepted = viewing.accepted_round.as_ref().unwrap();
+        let owner = OWNER.get().unwrap().lock().unwrap();
+        let SessionState::Round(round) = &owner.state else {
+            panic!()
+        };
+        let RoundSession::Responded(responded) = round.as_ref() else {
+            panic!()
+        };
+        assert!(Arc::ptr_eq(&accepted.accepted, &published));
+        assert!(Arc::ptr_eq(
+            accepted.selected_identity.as_ref().unwrap(),
+            &selected_identity
+        ));
+        assert_eq!(accepted.generation, generation);
+        assert_eq!(accepted.origin, origin);
+        assert_eq!(responded.value.deadline, deadline);
+        assert_eq!(responded.value.request_retire, retire.0);
+        assert_eq!(responded.value.terminal_cancel, terminal.0);
+        assert!(viewing.closing_round.is_none());
+        assert_eq!(viewing.round_worker_claims, 0);
+    }
+    assert!(redisplay(response).is_ok());
+    terminal_cancel(terminal).unwrap();
 }
 
 #[test]

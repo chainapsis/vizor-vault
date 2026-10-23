@@ -25,6 +25,9 @@ use vault_protocol::{
 use zeroize::Zeroizing;
 
 #[cfg(test)]
+use vault_protocol::signing_round::SigningRoundResponse;
+
+#[cfg(test)]
 #[derive(Default)]
 struct SigningPauseState {
     armed: bool,
@@ -75,6 +78,14 @@ static PREPARE_REPLY_PAUSE: OnceLock<(Mutex<SigningPauseState>, std::sync::Condv
 #[cfg(test)]
 static ROUND_PROJECTION_PAUSE: OnceLock<(Mutex<SigningPauseState>, std::sync::Condvar)> =
     OnceLock::new();
+
+#[cfg(test)]
+thread_local! {
+    static PROJECTED_RESPONSE_GEOMETRY_OVERRIDE: std::cell::RefCell<Option<(usize, usize)>> =
+        const { std::cell::RefCell::new(None) };
+    static COMPLETED_RESPONSE_OVERRIDE: std::cell::RefCell<Option<SigningRoundResponse>> =
+        const { std::cell::RefCell::new(None) };
+}
 
 #[cfg(test)]
 static APPROVE_FINAL_FENCE_PAUSE: OnceLock<(Mutex<SigningPauseState>, std::sync::Condvar)> =
@@ -1338,6 +1349,23 @@ fn map_projection(
         SigningRoundProjectionError::ResourceLimit => VaultNativeStatus::ResourceLimit,
         SigningRoundProjectionError::Protocol => VaultNativeStatus::ResponseLimit,
     }
+}
+
+fn validate_projected_response_fragment_count(
+    fragment_count: usize,
+) -> Result<(), VaultNativeStatus> {
+    if fragment_count > display::MAX_SIGNING_ROUND_RESPONSE_FRAMES {
+        return Err(VaultNativeStatus::ResponseLimit);
+    }
+    Ok(())
+}
+
+fn projected_response_geometry(canonical_bytes: usize, fragment_count: usize) -> (usize, usize) {
+    #[cfg(test)]
+    if let Some(overridden) = PROJECTED_RESPONSE_GEOMETRY_OVERRIDE.with(|value| value.take()) {
+        return overridden;
+    }
+    (canonical_bytes, fragment_count)
 }
 
 fn map_finish(error: vault_core::native_operation::SigningRoundFinishError) -> VaultNativeStatus {
@@ -3833,9 +3861,12 @@ fn complete_preparation(
     .map_err(map_prepare);
     let prepared = prepared?;
     let projection = prepared.response_projection(400).map_err(map_projection)?;
+    let (projected_response_canonical_bytes, projected_response_fragment_count) =
+        projected_response_geometry(projection.canonical_bytes(), projection.fragment_count());
+    validate_projected_response_fragment_count(projected_response_fragment_count)?;
     let geometry = RoundResponseGeometry {
-        canonical_bytes: projection.canonical_bytes(),
-        fragment_count: projection.fragment_count(),
+        canonical_bytes: projected_response_canonical_bytes,
+        fragment_count: projected_response_fragment_count,
         max_qr_side: None,
         qr_payload_bytes: None,
     };
@@ -3864,8 +3895,8 @@ fn complete_preparation(
             review_binding: &aggregate_review_hash,
             fee_zat: prepared.review().fee_zat(),
             total_leaving_zat: prepared.review().total_leaving_zat(),
-            projected_response_canonical_bytes: projection.canonical_bytes(),
-            projected_response_fragment_count: projection.fragment_count(),
+            projected_response_canonical_bytes,
+            projected_response_fragment_count,
             pools: prepared.review().pools(),
             verified_intermediates: prepared.review().verified_intermediates(),
         },
@@ -4002,9 +4033,12 @@ fn complete_staged_preparation(
     }
     .map_err(map_prepare)?;
     let projection = prepared.response_projection(400).map_err(map_projection)?;
+    let (projected_response_canonical_bytes, projected_response_fragment_count) =
+        projected_response_geometry(projection.canonical_bytes(), projection.fragment_count());
+    validate_projected_response_fragment_count(projected_response_fragment_count)?;
     let geometry = RoundResponseGeometry {
-        canonical_bytes: projection.canonical_bytes(),
-        fragment_count: projection.fragment_count(),
+        canonical_bytes: projected_response_canonical_bytes,
+        fragment_count: projected_response_fragment_count,
         max_qr_side: None,
         qr_payload_bytes: None,
     };
@@ -4033,8 +4067,8 @@ fn complete_staged_preparation(
             review_binding: &aggregate_review_hash,
             fee_zat: prepared.review().fee_zat(),
             total_leaving_zat: prepared.review().total_leaving_zat(),
-            projected_response_canonical_bytes: projection.canonical_bytes(),
-            projected_response_fragment_count: projection.fragment_count(),
+            projected_response_canonical_bytes,
+            projected_response_fragment_count,
             pools: prepared.review().pools(),
             verified_intermediates: prepared.review().verified_intermediates(),
         },
@@ -4576,6 +4610,13 @@ pub fn finish(
         }
         vault_core::native_vault::VaultSigningRoundFinishError::Round(error) => map_finish(error),
     })?;
+    #[cfg(test)]
+    let completed = match COMPLETED_RESPONSE_OVERRIDE.with(|value| value.take()) {
+        Some(response) => completed
+            .replace_response_for_test(response)
+            .map_err(|_| VaultNativeStatus::ResponseLimit)?,
+        None => completed,
+    };
     let canonical = completed
         .response()
         .encode_sensitive()
@@ -5712,6 +5753,9 @@ mod tests {
         nonfinal_first_round, retained_round_fixture,
     };
     use sha2::{Digest, Sha256};
+    use vault_core::signing_round_capacity_fixture::{
+        SigningRoundCapacityShape, signing_round_capacity_fixture,
+    };
     use vault_protocol::{
         PoolId, RequestId, ReviewHash, SigningRequest, UrFragmentEncoder,
         logical_manifest::{
@@ -5726,6 +5770,147 @@ mod tests {
 
     fn limits() -> NativeSigningRoundLimits {
         NativeSigningRoundLimits::new(64, 4096, 64, 8 * 1024 * 1024, 8 * 1024 * 1024, 64).unwrap()
+    }
+
+    #[test]
+    fn pre_review_projection_accepts_32_and_rejects_exact_33_frame_shape() {
+        for (shape, expected_count, expected) in [
+            (SigningRoundCapacityShape::LowIndices, 32, Ok(())),
+            (SigningRoundCapacityShape::HighIndices, 32, Ok(())),
+            (
+                SigningRoundCapacityShape::OneOver,
+                33,
+                Err(VaultNativeStatus::ResponseLimit),
+            ),
+        ] {
+            let fixture = signing_round_capacity_fixture(shape);
+            let count = UrFragmentEncoder::for_signing_round_response(&fixture.response, 400)
+                .unwrap()
+                .fragment_count();
+            assert_eq!(count, expected_count);
+            assert_eq!(validate_projected_response_fragment_count(count), expected);
+        }
+    }
+
+    #[test]
+    fn direct_pre_review_response_limit_retires_before_a_fresh_prepare() {
+        let _guard = crate::lock_process_owner_for_test();
+        let _selection = install_base_selection();
+        let request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
+        let one_over = signing_round_capacity_fixture(SigningRoundCapacityShape::OneOver);
+        assert_eq!(one_over.response.encode().unwrap().len(), 12_798);
+        let one_over_count = UrFragmentEncoder::for_signing_round_response(&one_over.response, 400)
+            .unwrap()
+            .fragment_count();
+        assert_eq!(one_over_count, 33);
+
+        PROJECTED_RESPONSE_GEOMETRY_OVERRIDE
+            .with(|value| value.replace(Some((12_798, one_over_count))));
+        assert!(matches!(
+            prepare_round_zero(
+                request.clone(),
+                SpendPolicyV2::provisional(crate::selected_network()),
+                limits(),
+            ),
+            Err(VaultNativeStatus::ResponseLimit)
+        ));
+        assert!(matches!(
+            crate::OWNER.get().unwrap().lock().unwrap().state,
+            SessionState::Idle
+        ));
+        let viewing = viewing_api::owner().lock().unwrap();
+        assert!(viewing.closing_round.is_none());
+        assert_eq!(viewing.round_worker_claims, 0);
+        drop(viewing);
+
+        let fresh = prepare_round_zero(
+            request,
+            SpendPolicyV2::provisional(crate::selected_network()),
+            limits(),
+        )
+        .unwrap();
+        terminal_cancel(fresh.terminal_cancel()).unwrap();
+    }
+
+    #[test]
+    fn accepted_32_frame_capacity_responses_cross_finish_and_indexed_owner_fences() {
+        let _guard = crate::lock_process_owner_for_test();
+        let selection = install_base_selection();
+
+        for (shape, expected_bytes) in [
+            (SigningRoundCapacityShape::LowIndices, 12_651),
+            (SigningRoundCapacityShape::HighIndices, 12_747),
+        ] {
+            let capacity = signing_round_capacity_fixture(shape);
+            assert_eq!(capacity.response.encode().unwrap().len(), expected_bytes);
+            let expected_count =
+                UrFragmentEncoder::for_signing_round_response(&capacity.response, 400)
+                    .unwrap()
+                    .fragment_count();
+            assert_eq!(expected_count, 32);
+            PROJECTED_RESPONSE_GEOMETRY_OVERRIDE
+                .with(|value| value.replace(Some((expected_bytes, expected_count))));
+
+            let request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
+            let begun = prepare_round_zero(
+                request,
+                SpendPolicyV2::provisional(crate::selected_network()),
+                limits(),
+            )
+            .unwrap();
+            let review = review(begun.review()).unwrap();
+            let review_json: serde_json::Value =
+                serde_json::from_slice(review.review_json()).unwrap();
+            assert_eq!(
+                review_json["projected_response_geometry"]["canonical_bytes"].as_u64(),
+                Some(expected_bytes as u64)
+            );
+            assert_eq!(
+                review_json["projected_response_geometry"]["fragment_count"].as_u64(),
+                Some(expected_count as u64)
+            );
+            let binding = review.review_binding();
+            drop(review);
+            let lease = approve(begun.review(), binding).unwrap().lease;
+            COMPLETED_RESPONSE_OVERRIDE.with(|value| {
+                assert!(value.replace(Some(capacity.response)).is_none());
+            });
+            let response = finish(lease, selection.payload.as_slice())
+                .unwrap()
+                .response;
+
+            let metadata_snapshot = redisplay(response).unwrap();
+            let metadata: serde_json::Value =
+                serde_json::from_slice(metadata_snapshot.metadata()).unwrap();
+            drop(metadata_snapshot);
+            assert_eq!(
+                metadata["canonicalBytes"].as_u64(),
+                Some(expected_bytes as u64)
+            );
+            assert_eq!(metadata["frameCount"].as_u64(), Some(expected_count as u64));
+            assert!(metadata.get("frames").is_none());
+            drop(metadata);
+
+            for index in [0, expected_count - 1] {
+                let first = response_frame(response, index).unwrap();
+                assert_eq!(first.index(), index);
+                assert_eq!(first.frame_count(), expected_count);
+                assert!(first.side() <= 117);
+                assert_eq!(first.modules().len(), first.side() * first.side());
+                assert!(
+                    first
+                        .modules()
+                        .iter()
+                        .all(|byte| matches!(byte, b'0' | b'1'))
+                );
+                let modules = first.modules().to_vec();
+                drop(first);
+                let repeated = response_frame(response, index).unwrap();
+                assert_eq!(repeated.modules(), modules);
+                drop(repeated);
+            }
+            terminal_cancel(begun.terminal_cancel()).unwrap();
+        }
     }
 
     struct IndependentRoundPair {

@@ -9,6 +9,10 @@ use pczt::Pczt;
 use secp256k1::{Message as SecpMessage, PublicKey, SecretKey};
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
+#[cfg(feature = "test-authorization")]
+use vault_core::signing_round_capacity_fixture::{
+    SigningRoundCapacityShape, signing_round_capacity_fixture,
+};
 use vault_core::{
     AccountPairingEnvelopeV1, NetworkId,
     signing_round_verification::{
@@ -18,6 +22,8 @@ use vault_core::{
     spend_v2::SpendPolicyV2,
     transparent_operation::TransparentOperationContext,
 };
+#[cfg(feature = "test-authorization")]
+use vault_protocol::UrFragmentEncoder;
 use vault_protocol::{
     Message, RequestId, ReviewHash, SigningRequest, SigningResponse,
     logical_manifest::{
@@ -39,6 +45,25 @@ const CASES: [&str; 8] = [
     "mainnet/base-owned-transparent-two-round",
     "mainnet/nfkd-hidden-owned-transparent-two-round",
 ];
+
+#[cfg(feature = "test-authorization")]
+#[test]
+fn canonical_capacity_responses_project_to_exact_round_frame_edges() {
+    for (shape, canonical_bytes, fragments) in [
+        (SigningRoundCapacityShape::LowIndices, 12_651, 32),
+        (SigningRoundCapacityShape::HighIndices, 12_747, 32),
+        (SigningRoundCapacityShape::OneOver, 12_798, 33),
+    ] {
+        let fixture = signing_round_capacity_fixture(shape);
+        assert_eq!(fixture.response.encode().unwrap().len(), canonical_bytes);
+        assert_eq!(
+            UrFragmentEncoder::for_signing_round_response(&fixture.response, 400)
+                .unwrap()
+                .fragment_count(),
+            fragments
+        );
+    }
+}
 
 fn fixture_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/signing-round-v1")
