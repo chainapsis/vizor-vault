@@ -1,9 +1,10 @@
 use std::{fs, path::PathBuf, time::Duration};
 
 use vault_protocol::{
-    DEFAULT_FRAGMENT_DATA_BYTES, Error, MAX_CUMULATIVE_UR_BYTES, MAX_FRAGMENT_COUNT,
-    MAX_INGEST_ATTEMPTS, MAX_SEQUENCE_NUMBER, MAX_UR_FRAGMENT_BYTES, Message, SESSION_TIMEOUT,
-    UrFragmentEncoder,
+    DEFAULT_FRAGMENT_DATA_BYTES, Error, MAX_FRAGMENT_COUNT, MAX_SEQUENCE_NUMBER,
+    MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES, MAX_SIGNING_ROUND_REQUEST_INGEST_ATTEMPTS,
+    MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS, MAX_UR_FRAGMENT_BYTES, Message, SESSION_TIMEOUT,
+    UrFragmentEncoder, UrReassembler,
     signing_round::{
         SigningRoundRequest, SigningRoundRequestReassembler, SigningRoundRequestReceiveStatus,
     },
@@ -75,6 +76,28 @@ fn reassemble_from(
         }
     }
     completed.expect("primary cycle completes")
+}
+
+fn bounded_base_plus_mixed_fragments(
+    request: &SigningRoundRequest,
+    fragment_bytes: usize,
+) -> (Vec<String>, usize) {
+    let mut encoder =
+        UrFragmentEncoder::for_signing_round_request(request, fragment_bytes).unwrap();
+    let source_count = encoder.fragment_count();
+    assert!(source_count > 3);
+
+    let mut primary = Vec::with_capacity(source_count);
+    for _ in 0..source_count {
+        primary.push(encoder.next_fragment().unwrap());
+    }
+    let first_mixed = encoder.next_fragment().unwrap();
+
+    let mut bounded = primary[..source_count - 2].to_vec();
+    bounded.push(first_mixed);
+    assert_eq!(bounded.len(), source_count - 1);
+    assert!(bounded.len() <= vault_protocol::MAX_SIGNING_ROUND_REQUEST_UNIQUE_FRAGMENTS);
+    (bounded, source_count)
 }
 
 fn single_fragment(envelope: &[u8]) -> String {
@@ -219,7 +242,7 @@ fn transport_limits_cancel_and_reset_preserve_fresh_session_reuse() {
     reassembler.reset();
     assert_eq!(reassemble(&mut reassembler, &request_fragments), request);
 
-    for attempt in 0..MAX_INGEST_ATTEMPTS {
+    for attempt in 0..MAX_SIGNING_ROUND_REQUEST_INGEST_ATTEMPTS {
         let status = reassembler
             .receive(first, Duration::from_millis(attempt as u64))
             .unwrap();
@@ -236,7 +259,10 @@ fn transport_limits_cancel_and_reset_preserve_fresh_session_reuse() {
         }
     }
     assert_eq!(
-        reassembler.receive(first, Duration::from_secs(1)),
+        reassembler.receive(
+            first,
+            Duration::from_millis(MAX_SIGNING_ROUND_REQUEST_INGEST_ATTEMPTS as u64),
+        ),
         Err(Error::IngestAttemptLimit)
     );
     assert_eq!(reassemble(&mut reassembler, &request_fragments), request);
@@ -250,10 +276,15 @@ fn transport_limits_cancel_and_reset_preserve_fresh_session_reuse() {
 
     let (_, suffix) = first.split_once('/').unwrap();
     let (_, payload) = suffix.split_once('/').unwrap();
-    let excessive_count = format!("ur:bytes/1-{}/{payload}", MAX_FRAGMENT_COUNT + 1);
+    let excessive_count = format!(
+        "ur:bytes/1-{}/{payload}",
+        MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS + 1
+    );
     assert_eq!(
         reassembler.receive(&excessive_count, Duration::ZERO),
-        Err(Error::FragmentCountLimit(MAX_FRAGMENT_COUNT + 1))
+        Err(Error::FragmentCountLimit(
+            MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS + 1
+        ))
     );
     assert_eq!(reassemble(&mut reassembler, &request_fragments), request);
 
@@ -268,7 +299,7 @@ fn transport_limits_cancel_and_reset_preserve_fresh_session_reuse() {
     let large_first = &large_fragments[0];
     assert!(large_first.len() > 1024);
     let mut cumulative_rejected = false;
-    for attempt in 0..MAX_INGEST_ATTEMPTS {
+    for attempt in 0..MAX_SIGNING_ROUND_REQUEST_INGEST_ATTEMPTS {
         match reassembler.receive(large_first, Duration::from_millis(attempt as u64)) {
             Ok(_) => {}
             Err(Error::CumulativeByteLimit) => {
@@ -278,7 +309,116 @@ fn transport_limits_cancel_and_reset_preserve_fresh_session_reuse() {
             result => panic!("unexpected cumulative-byte result: {result:?}"),
         }
     }
-    assert!(large_first.len() * MAX_INGEST_ATTEMPTS > MAX_CUMULATIVE_UR_BYTES);
+    assert!(
+        large_first.len() * MAX_SIGNING_ROUND_REQUEST_INGEST_ATTEMPTS
+            > MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES
+    );
     assert!(cumulative_rejected);
     assert_eq!(reassemble(&mut reassembler, &request_fragments), request);
+}
+
+#[test]
+fn request_source_count_expands_without_broadening_generic_intake() {
+    let request_limit = multipart_fragment(
+        1,
+        MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS,
+        MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS,
+        &[0],
+    );
+    assert!(matches!(
+        SigningRoundRequestReassembler::new()
+            .receive(&request_limit, Duration::ZERO)
+            .unwrap(),
+        SigningRoundRequestReceiveStatus::Pending {
+            unique_fragments: 1,
+            expected_fragments: MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS,
+        }
+    ));
+
+    assert_eq!(
+        UrReassembler::new().receive(&request_limit, Duration::ZERO),
+        Err(Error::FragmentCountLimit(
+            MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS
+        ))
+    );
+
+    let request_limit_plus_one = multipart_fragment(
+        1,
+        MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS + 1,
+        MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS + 1,
+        &[0],
+    );
+    assert_eq!(
+        SigningRoundRequestReassembler::new().receive(&request_limit_plus_one, Duration::ZERO),
+        Err(Error::FragmentCountLimit(
+            MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS + 1
+        ))
+    );
+
+    let max_sequence = multipart_fragment(
+        MAX_SEQUENCE_NUMBER,
+        MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS,
+        MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS,
+        &[0],
+    );
+    assert!(matches!(
+        SigningRoundRequestReassembler::new()
+            .receive(&max_sequence, Duration::ZERO)
+            .unwrap(),
+        SigningRoundRequestReceiveStatus::Pending {
+            unique_fragments: 1,
+            expected_fragments: MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS,
+        }
+    ));
+
+    let standard_limit = multipart_fragment(1, MAX_FRAGMENT_COUNT, MAX_FRAGMENT_COUNT, &[0]);
+    assert!(
+        UrReassembler::new()
+            .receive(&standard_limit, Duration::ZERO)
+            .is_ok()
+    );
+}
+
+#[test]
+fn request_untimed_bounded_mixed_set_replays_without_growing_unique_count() {
+    let request = fixture_requests().remove(0);
+    let (bounded, source_count) = bounded_base_plus_mixed_fragments(&request, 32);
+    let mut reassembler = SigningRoundRequestReassembler::new_untimed();
+
+    for (index, fragment) in bounded.iter().enumerate() {
+        let now = if index == 0 {
+            Duration::ZERO
+        } else {
+            SESSION_TIMEOUT + Duration::from_millis(index as u64)
+        };
+        assert_eq!(
+            reassembler.receive(fragment, now).unwrap(),
+            SigningRoundRequestReceiveStatus::Pending {
+                unique_fragments: index + 1,
+                expected_fragments: source_count as u32,
+            }
+        );
+    }
+
+    let replay_start = SESSION_TIMEOUT + Duration::from_secs(1);
+    for (index, fragment) in bounded.iter().enumerate() {
+        assert_eq!(
+            reassembler
+                .receive(fragment, replay_start + Duration::from_millis(index as u64))
+                .unwrap(),
+            SigningRoundRequestReceiveStatus::Duplicate {
+                unique_fragments: bounded.len(),
+                expected_fragments: source_count as u32,
+            }
+        );
+    }
+
+    assert_eq!(
+        reassembler.receive(&bounded[0], Duration::ZERO),
+        Err(Error::ClockWentBackwards)
+    );
+    assert_eq!(
+        reassemble(&mut reassembler, &fragments(&request, 32)),
+        request
+    );
 }

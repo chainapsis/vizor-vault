@@ -54,7 +54,33 @@ pub const MAX_SEQUENCE_NUMBER: u32 = 1024;
 pub const MAX_UNIQUE_FRAGMENTS: usize = 256;
 pub const MAX_INGEST_ATTEMPTS: usize = 512;
 pub const MAX_CUMULATIVE_UR_BYTES: usize = 512 * 1024;
+pub const MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS: u32 = 180;
+pub const MAX_SIGNING_ROUND_REQUEST_UNIQUE_FRAGMENTS: usize = 512;
+pub const MAX_SIGNING_ROUND_REQUEST_INGEST_ATTEMPTS: usize = 2_048;
+pub const MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES: usize = 2 * 1024 * 1024;
 pub const SESSION_TIMEOUT: Duration = Duration::from_secs(120);
+
+#[derive(Clone, Copy)]
+struct UrAdmissionLimits {
+    source_parts: u32,
+    unique_fragments: usize,
+    ingest_attempts: usize,
+    cumulative_ur_bytes: usize,
+}
+
+const STANDARD_UR_ADMISSION: UrAdmissionLimits = UrAdmissionLimits {
+    source_parts: MAX_FRAGMENT_COUNT,
+    unique_fragments: MAX_UNIQUE_FRAGMENTS,
+    ingest_attempts: MAX_INGEST_ATTEMPTS,
+    cumulative_ur_bytes: MAX_CUMULATIVE_UR_BYTES,
+};
+
+const SIGNING_ROUND_REQUEST_UR_ADMISSION: UrAdmissionLimits = UrAdmissionLimits {
+    source_parts: MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS,
+    unique_fragments: MAX_SIGNING_ROUND_REQUEST_UNIQUE_FRAGMENTS,
+    ingest_attempts: MAX_SIGNING_ROUND_REQUEST_INGEST_ATTEMPTS,
+    cumulative_ur_bytes: MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES,
+};
 
 /// Whether one UR reassembly session has the canonical transport timeout.
 ///
@@ -1619,7 +1645,11 @@ pub struct UrFragmentEncoder {
 
 impl UrFragmentEncoder {
     pub fn new(message: &Message, fragment_data_bytes: usize) -> Result<Self, Error> {
-        Self::from_public_envelope(message.encode()?, fragment_data_bytes)
+        Self::from_public_envelope(
+            message.encode()?,
+            fragment_data_bytes,
+            STANDARD_UR_ADMISSION,
+        )
     }
 
     /// Encodes a closed-codec signing-round request without admitting it to
@@ -1628,10 +1658,18 @@ impl UrFragmentEncoder {
         request: &signing_round::SigningRoundRequest,
         fragment_data_bytes: usize,
     ) -> Result<Self, Error> {
-        Self::from_public_envelope(request.encode()?, fragment_data_bytes)
+        Self::from_public_envelope(
+            request.encode()?,
+            fragment_data_bytes,
+            SIGNING_ROUND_REQUEST_UR_ADMISSION,
+        )
     }
 
-    fn from_public_envelope(envelope: Vec<u8>, fragment_data_bytes: usize) -> Result<Self, Error> {
+    fn from_public_envelope(
+        envelope: Vec<u8>,
+        fragment_data_bytes: usize,
+        limits: UrAdmissionLimits,
+    ) -> Result<Self, Error> {
         if fragment_data_bytes == 0 || fragment_data_bytes > MAX_FRAGMENT_DATA_BYTES {
             return Err(Error::FragmentDataLimit(fragment_data_bytes));
         }
@@ -1649,7 +1687,7 @@ impl UrFragmentEncoder {
             });
         }
         let fragment_count = bytes.len().div_ceil(fragment_data_bytes);
-        if fragment_count > MAX_FRAGMENT_COUNT as usize {
+        if fragment_count > limits.source_parts as usize {
             return Err(Error::FragmentCountLimit(fragment_count as u32));
         }
         let inner =
@@ -1998,6 +2036,7 @@ pub struct UrReassembler {
 struct BoundedUrReassembler {
     decoder: ur::Decoder,
     lifetime: ReassemblyLifetime,
+    limits: UrAdmissionLimits,
     started_at: Option<Duration>,
     last_observed_at: Option<Duration>,
     metadata: Option<SessionMetadata>,
@@ -2029,7 +2068,7 @@ impl UrReassembler {
     /// Creates a reassembler with the canonical 120-second timeout.
     pub fn new() -> Self {
         Self {
-            inner: BoundedUrReassembler::new(ReassemblyLifetime::Timed),
+            inner: BoundedUrReassembler::new(ReassemblyLifetime::Timed, STANDARD_UR_ADMISSION),
         }
     }
 
@@ -2038,7 +2077,7 @@ impl UrReassembler {
     /// Clock-regression and resource-limit checks remain active.
     pub fn new_untimed() -> Self {
         Self {
-            inner: BoundedUrReassembler::new(ReassemblyLifetime::Untimed),
+            inner: BoundedUrReassembler::new(ReassemblyLifetime::Untimed, STANDARD_UR_ADMISSION),
         }
     }
 
@@ -2075,10 +2114,11 @@ impl UrReassembler {
 }
 
 impl BoundedUrReassembler {
-    fn new(lifetime: ReassemblyLifetime) -> Self {
+    fn new(lifetime: ReassemblyLifetime, limits: UrAdmissionLimits) -> Self {
         Self {
             decoder: ur::Decoder::default(),
             lifetime,
+            limits,
             started_at: None,
             last_observed_at: None,
             metadata: None,
@@ -2090,7 +2130,7 @@ impl BoundedUrReassembler {
     }
 
     fn reset(&mut self) {
-        *self = Self::new(self.lifetime);
+        *self = Self::new(self.lifetime, self.limits);
     }
 
     fn receive<T>(
@@ -2129,20 +2169,20 @@ impl BoundedUrReassembler {
         if fragment.len() > MAX_UR_FRAGMENT_BYTES {
             return Err(Error::UrFragmentTooLarge(fragment.len()));
         }
-        if self.attempts >= MAX_INGEST_ATTEMPTS {
+        if self.attempts >= self.limits.ingest_attempts {
             return Err(Error::IngestAttemptLimit);
         }
         let next_total = self
             .cumulative_bytes
             .checked_add(fragment.len())
             .ok_or(Error::CumulativeByteLimit)?;
-        if next_total > MAX_CUMULATIVE_UR_BYTES {
+        if next_total > self.limits.cumulative_ur_bytes {
             return Err(Error::CumulativeByteLimit);
         }
         self.attempts += 1;
         self.cumulative_bytes = next_total;
 
-        let parsed = preflight(fragment)?;
+        let parsed = preflight(fragment, self.limits.source_parts)?;
         if let Some(bytes) = parsed.single_message {
             if self.metadata.is_some() || !self.seen.is_empty() {
                 return Err(Error::MixedSession);
@@ -2167,7 +2207,7 @@ impl BoundedUrReassembler {
                 expected_fragments: metadata.sequence_count,
             });
         }
-        if self.seen.len() >= MAX_UNIQUE_FRAGMENTS {
+        if self.seen.len() >= self.limits.unique_fragments {
             return Err(Error::UniqueFragmentLimit);
         }
         if parsed.sequence <= metadata.sequence_count {
@@ -2210,7 +2250,7 @@ struct Preflight {
     part_data: Vec<u8>,
 }
 
-fn preflight(fragment: &str) -> Result<Preflight, Error> {
+fn preflight(fragment: &str, max_source_parts: u32) -> Result<Preflight, Error> {
     if !fragment.is_ascii() {
         return Err(Error::InvalidUrFraming);
     }
@@ -2239,7 +2279,7 @@ fn preflight(fragment: &str) -> Result<Preflight, Error> {
     if sequence == 0 || sequence > MAX_SEQUENCE_NUMBER {
         return Err(Error::SequenceNumberLimit(sequence));
     }
-    if header_count == 0 || header_count > MAX_FRAGMENT_COUNT {
+    if header_count == 0 || header_count > max_source_parts {
         return Err(Error::FragmentCountLimit(header_count));
     }
     let (kind, part_cbor) = ur::decode(fragment).map_err(|_| Error::InvalidUrFraming)?;
@@ -2268,7 +2308,7 @@ fn preflight(fragment: &str) -> Result<Preflight, Error> {
     {
         return Err(Error::InvalidUrFraming);
     }
-    if sequence_count == 0 || sequence_count > MAX_FRAGMENT_COUNT {
+    if sequence_count == 0 || sequence_count > max_source_parts {
         return Err(Error::FragmentCountLimit(sequence_count));
     }
     if message_length == 0 || message_length as usize > MAX_UR_PAYLOAD_BYTES {
@@ -2456,6 +2496,95 @@ mod boundary_tests {
             digest[..8].copy_from_slice(&(value as u64).to_be_bytes());
             reassembler.inner.seen.insert(digest);
         }
+    }
+
+    fn fill_bounded_seen(reassembler: &mut BoundedUrReassembler, count: usize) {
+        for value in 0..count {
+            let mut digest = [0_u8; 32];
+            digest[..8].copy_from_slice(&(value as u64).to_be_bytes());
+            reassembler.seen.insert(digest);
+        }
+    }
+
+    #[test]
+    fn request_encoder_enforces_exact_source_part_boundaries() {
+        let full_envelope = vec![0; MAX_ENVELOPE_BYTES];
+        let request = UrFragmentEncoder::from_public_envelope(
+            full_envelope.clone(),
+            400,
+            SIGNING_ROUND_REQUEST_UR_ADMISSION,
+        )
+        .unwrap();
+        assert_eq!(request.fragment_count(), 180);
+        assert_eq!(
+            UrFragmentEncoder::from_public_envelope(full_envelope, 400, STANDARD_UR_ADMISSION,)
+                .map(|_| ()),
+            Err(Error::FragmentCountLimit(180))
+        );
+
+        let exact_200 = UrFragmentEncoder::from_public_envelope(
+            vec![0; 35_997],
+            200,
+            SIGNING_ROUND_REQUEST_UR_ADMISSION,
+        )
+        .unwrap();
+        assert_eq!(exact_200.fragment_count(), 180);
+        assert_eq!(
+            UrFragmentEncoder::from_public_envelope(
+                vec![0; 35_998],
+                200,
+                SIGNING_ROUND_REQUEST_UR_ADMISSION,
+            )
+            .map(|_| ()),
+            Err(Error::FragmentCountLimit(181))
+        );
+    }
+
+    #[test]
+    fn request_accounting_guards_accept_exact_unique_and_cumulative_limits() {
+        let fragments = fragments();
+        let mut unique = BoundedUrReassembler::new(
+            ReassemblyLifetime::Untimed,
+            SIGNING_ROUND_REQUEST_UR_ADMISSION,
+        );
+        fill_bounded_seen(&mut unique, MAX_SIGNING_ROUND_REQUEST_UNIQUE_FRAGMENTS - 1);
+        assert!(matches!(
+            unique
+                .receive(&fragments[0], Duration::ZERO, Message::decode)
+                .unwrap(),
+            BoundedReceiveStatus::Incomplete {
+                unique_fragments: MAX_SIGNING_ROUND_REQUEST_UNIQUE_FRAGMENTS,
+                ..
+            }
+        ));
+        assert!(matches!(
+            unique.receive(&fragments[1], Duration::from_secs(1), Message::decode),
+            Err(Error::UniqueFragmentLimit)
+        ));
+        assert!(unique.seen.is_empty());
+
+        let mut cumulative = BoundedUrReassembler::new(
+            ReassemblyLifetime::Untimed,
+            SIGNING_ROUND_REQUEST_UR_ADMISSION,
+        );
+        cumulative.cumulative_bytes =
+            MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES - fragments[0].len();
+        cumulative
+            .receive(&fragments[0], Duration::ZERO, Message::decode)
+            .unwrap();
+        assert_eq!(
+            cumulative.cumulative_bytes,
+            MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES
+        );
+        assert!(matches!(
+            cumulative.receive(&fragments[0], Duration::from_secs(1), Message::decode),
+            Err(Error::CumulativeByteLimit)
+        ));
+        assert_eq!(cumulative.cumulative_bytes, 0);
+        assert_eq!(
+            cumulative.limits.cumulative_ur_bytes,
+            MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES
+        );
     }
 
     #[test]

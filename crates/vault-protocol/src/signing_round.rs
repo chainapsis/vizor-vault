@@ -19,8 +19,9 @@ use crate::{
     AccountCommitment, ActionSignature, BoundedReceiveStatus, BoundedUrReassembler, Error,
     MAX_ACTION_SIGNATURES, MAX_ENVELOPE_BYTES, MAX_PCZT_BYTES,
     MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES, MAX_SIGNING_ROUND_MEMBERS, NetworkId, PROTOCOL_VERSION,
-    PoolId, RequestDigest, RequestId, ReviewHash, SigningRequest, SigningResponse,
-    decode_internal_signing_request, encode_internal_signing_request, encode_signing_response,
+    PoolId, RequestDigest, RequestId, ReviewHash, SIGNING_ROUND_REQUEST_UR_ADMISSION,
+    STANDARD_UR_ADMISSION, SigningRequest, SigningResponse, decode_internal_signing_request,
+    encode_internal_signing_request, encode_signing_response,
     logical_manifest::{LogicalManifestDigest, LogicalOperationId, LogicalSigningManifest},
     read_fixed,
     sensitive::{CountingWriter, SensitiveWriter},
@@ -50,8 +51,8 @@ pub enum SigningRoundRequestReceiveStatus {
 
 /// Reassembles only closed-codec [`SigningRoundRequest`] values.
 ///
-/// This shares the global transport's byte, fragment, attempt, duplicate and
-/// timeout limits without admitting the eleven-field envelope to
+/// This uses the closed signing-round request admission profile without
+/// admitting the eleven-field envelope to
 /// [`crate::Message`]. Any error clears the pending session.
 pub struct SigningRoundRequestReassembler {
     inner: BoundedUrReassembler,
@@ -67,7 +68,10 @@ impl SigningRoundRequestReassembler {
     /// Creates a reassembler with the canonical 120-second timeout.
     pub fn new() -> Self {
         Self {
-            inner: BoundedUrReassembler::new(crate::ReassemblyLifetime::Timed),
+            inner: BoundedUrReassembler::new(
+                crate::ReassemblyLifetime::Timed,
+                SIGNING_ROUND_REQUEST_UR_ADMISSION,
+            ),
         }
     }
 
@@ -76,7 +80,10 @@ impl SigningRoundRequestReassembler {
     /// Clock-regression and resource-limit checks remain active.
     pub fn new_untimed() -> Self {
         Self {
-            inner: BoundedUrReassembler::new(crate::ReassemblyLifetime::Untimed),
+            inner: BoundedUrReassembler::new(
+                crate::ReassemblyLifetime::Untimed,
+                SIGNING_ROUND_REQUEST_UR_ADMISSION,
+            ),
         }
     }
 
@@ -159,7 +166,10 @@ impl SigningRoundResponseReassembler {
     /// Creates a reassembler with the canonical 120-second timeout.
     pub fn new() -> Self {
         Self {
-            inner: BoundedUrReassembler::new(crate::ReassemblyLifetime::Timed),
+            inner: BoundedUrReassembler::new(
+                crate::ReassemblyLifetime::Timed,
+                STANDARD_UR_ADMISSION,
+            ),
         }
     }
 
@@ -168,7 +178,10 @@ impl SigningRoundResponseReassembler {
     /// Clock-regression and resource-limit checks remain active.
     pub fn new_untimed() -> Self {
         Self {
-            inner: BoundedUrReassembler::new(crate::ReassemblyLifetime::Untimed),
+            inner: BoundedUrReassembler::new(
+                crate::ReassemblyLifetime::Untimed,
+                STANDARD_UR_ADMISSION,
+            ),
         }
     }
 
