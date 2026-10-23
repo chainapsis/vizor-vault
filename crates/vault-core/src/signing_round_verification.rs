@@ -7,7 +7,8 @@
 use std::sync::Arc;
 
 use vault_protocol::{
-    ActionSignature, MAX_ACTION_SIGNATURES, PoolId, ReviewHash, SigningResponse, UrFragmentEncoder,
+    ActionSignature, MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES, PoolId, ReviewHash, SigningResponse,
+    UrFragmentEncoder,
     logical_manifest::{LogicalManifestRound, LogicalSigningManifest},
     signing_round::{
         AcceptedPrefixDigest, SigningRoundRequest, SigningRoundResponse, SigningRoundResponseItem,
@@ -454,10 +455,7 @@ pub(crate) fn prepare_round(
             sum.checked_add(member.required_signatures().len())
         })
         .ok_or(SigningRoundPrepareError::Arithmetic)?;
-    if fact_count > limits.max_facts
-        || signature_count > limits.max_signatures
-        || signature_count > MAX_ACTION_SIGNATURES
-    {
+    if fact_count > limits.max_facts || !signature_count_fits(signature_count, &limits) {
         return Err(SigningRoundPrepareError::ResourceLimit);
     }
     if member_resource_bytes(&members)? > limits.max_review_bytes {
@@ -486,6 +484,11 @@ pub(crate) fn prepare_round(
         #[cfg(feature = "native-vault")]
         limits,
     })
+}
+
+fn signature_count_fits(signature_count: usize, limits: &SigningRoundLimits) -> bool {
+    signature_count <= limits.max_signatures
+        && signature_count <= MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES
 }
 
 impl PreparedRoundState {
@@ -1078,5 +1081,23 @@ fn pool_index(pool: PoolId) -> Result<usize, SigningRoundPrepareError> {
         PoolId::Sapling => Err(SigningRoundPrepareError::Validation),
         PoolId::Orchard => Ok(2),
         PoolId::Ironwood => Ok(3),
+    }
+}
+
+#[cfg(test)]
+mod budget_tests {
+    use super::*;
+
+    fn limits(max_signatures: usize) -> SigningRoundLimits {
+        SigningRoundLimits::new(40, 1, max_signatures, 1, 1, 40).unwrap()
+    }
+
+    #[test]
+    fn signature_count_obeys_caller_and_protocol_limits() {
+        assert!(signature_count_fits(95, &limits(96)));
+        assert!(signature_count_fits(96, &limits(96)));
+        assert!(!signature_count_fits(97, &limits(97)));
+        assert!(signature_count_fits(95, &limits(95)));
+        assert!(!signature_count_fits(96, &limits(95)));
     }
 }

@@ -73,6 +73,10 @@ pub enum ReassemblyLifetime {
 /// budgets. Production SDK fixtures already require 17 signatures; the final
 /// supported-device bound remains subject to physical performance measurement.
 pub const MAX_ACTION_SIGNATURES: usize = 64;
+/// Maximum number of child transactions in one logical signing round.
+pub const MAX_SIGNING_ROUND_MEMBERS: usize = 40;
+/// Maximum number of action signatures across one logical signing-round response.
+pub const MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES: usize = 96;
 pub const MAX_UFVK_BYTES: usize = 1024;
 pub const MIN_INDEPENDENT_BATCH_ITEMS: usize = 2;
 pub const MAX_INDEPENDENT_BATCH_ITEMS: usize = 4;

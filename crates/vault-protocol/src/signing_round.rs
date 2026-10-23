@@ -17,8 +17,9 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
     AccountCommitment, ActionSignature, BoundedReceiveStatus, BoundedUrReassembler, Error,
-    MAX_ACTION_SIGNATURES, MAX_ENVELOPE_BYTES, MAX_PCZT_BYTES, NetworkId, PROTOCOL_VERSION, PoolId,
-    RequestDigest, RequestId, ReviewHash, SigningRequest, SigningResponse,
+    MAX_ACTION_SIGNATURES, MAX_ENVELOPE_BYTES, MAX_PCZT_BYTES,
+    MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES, MAX_SIGNING_ROUND_MEMBERS, NetworkId, PROTOCOL_VERSION,
+    PoolId, RequestDigest, RequestId, ReviewHash, SigningRequest, SigningResponse,
     decode_internal_signing_request, encode_internal_signing_request, encode_signing_response,
     logical_manifest::{LogicalManifestDigest, LogicalOperationId, LogicalSigningManifest},
     read_fixed,
@@ -388,6 +389,9 @@ impl SigningRoundRequest {
         let round_index = decoder.u32().map_err(|_| Error::CborDecode)?;
         let expected_prefix_digest = decode_optional_prefix(&mut decoder)?;
         let count = read_count(&mut decoder, bytes.len(), REQUEST_CHILD_MIN_ENCODED_BYTES)?;
+        if count > MAX_SIGNING_ROUND_MEMBERS {
+            return Err(invalid("too many round members"));
+        }
         let mut children = Vec::with_capacity(count);
         for _ in 0..count {
             if decoder.array().map_err(|_| Error::CborDecode)? != Some(2) {
@@ -677,6 +681,9 @@ impl SigningRoundResponse {
         let aggregate_review_hash = ReviewHash(read_fixed::<32>(&mut decoder)?);
         let accepted_prefix_digest = AcceptedPrefixDigest(read_fixed::<32>(&mut decoder)?);
         let count = read_count(&mut decoder, bytes.len(), RESPONSE_CHILD_MIN_ENCODED_BYTES)?;
+        if count > MAX_SIGNING_ROUND_MEMBERS {
+            return Err(invalid("too many round members"));
+        }
         let mut children = Vec::with_capacity(count);
         for _ in 0..count {
             if decoder.array().map_err(|_| Error::CborDecode)? != Some(2) {
@@ -824,6 +831,9 @@ fn validate_request_shape(
     if children.is_empty() {
         return Err(invalid("empty round"));
     }
+    if children.len() > MAX_SIGNING_ROUND_MEMBERS {
+        return Err(invalid("too many round members"));
+    }
     if (round_index == 0) != manifest.is_some()
         || (round_index == 0) == expected_prefix_digest.is_some()
     {
@@ -872,6 +882,9 @@ fn validate_response_shape(value: &SigningRoundResponse) -> Result<(), Error> {
     if value.children.is_empty() {
         return Err(invalid("empty round"));
     }
+    if value.children.len() > MAX_SIGNING_ROUND_MEMBERS {
+        return Err(invalid("too many round members"));
+    }
     let first = value.children[0].global_ordinal;
     let mut signature_count = 0usize;
     let mut request_ids = HashSet::with_capacity(value.children.len());
@@ -899,7 +912,7 @@ fn validate_response_shape(value: &SigningRoundResponse) -> Result<(), Error> {
         signature_count = signature_count
             .checked_add(child.response.signatures.len())
             .ok_or(Error::ActionSignatureCount(usize::MAX))?;
-        if signature_count > MAX_ACTION_SIGNATURES {
+        if signature_count > MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES {
             return Err(Error::ActionSignatureCount(signature_count));
         }
         if !request_ids.insert(child.response.request_id)
@@ -1342,23 +1355,27 @@ mod tests {
             .collect()
     }
 
+    fn action_signatures(review: u8, count: usize) -> Vec<ActionSignature> {
+        (0..count)
+            .map(|index| ActionSignature {
+                pool: match index % 3 {
+                    0 => PoolId::Transparent,
+                    1 => PoolId::Orchard,
+                    _ => PoolId::Ironwood,
+                },
+                action_index: (index / 3) as u32,
+                signature: [review; 64],
+            })
+            .collect()
+    }
+
     fn response(request: &SigningRequest, review: u8, signatures: usize) -> SigningResponse {
         SigningResponse::new(
             request.request_id,
             request.account_commitment,
             request.request_digest,
             ReviewHash([review; 32]),
-            (0..signatures)
-                .map(|index| ActionSignature {
-                    pool: match index % 3 {
-                        0 => PoolId::Transparent,
-                        1 => PoolId::Orchard,
-                        _ => PoolId::Ironwood,
-                    },
-                    action_index: (index / 3) as u32,
-                    signature: [review; 64],
-                })
-                .collect(),
+            action_signatures(review, signatures),
         )
         .unwrap()
     }
@@ -1785,8 +1802,8 @@ mod tests {
                 ReviewHash([7; 32]),
                 AcceptedPrefixDigest::new([8; 32]),
                 vec![
-                    SigningRoundResponseItem::new(0, response(&requests[0], 1, 32)),
-                    SigningRoundResponseItem::new(1, response(&requests[1], 2, 32)),
+                    SigningRoundResponseItem::new(0, response(&requests[0], 1, 48)),
+                    SigningRoundResponseItem::new(1, response(&requests[1], 2, 48)),
                 ]
             )
             .is_ok()
@@ -1797,12 +1814,34 @@ mod tests {
                 ReviewHash([7; 32]),
                 AcceptedPrefixDigest::new([8; 32]),
                 vec![
-                    SigningRoundResponseItem::new(0, response(&requests[0], 1, 33)),
-                    SigningRoundResponseItem::new(1, response(&requests[1], 2, 32)),
+                    SigningRoundResponseItem::new(0, response(&requests[0], 1, 49)),
+                    SigningRoundResponseItem::new(1, response(&requests[1], 2, 48)),
                 ]
+            ),
+            Err(Error::ActionSignatureCount(97))
+        ));
+
+        assert!(
+            SigningResponse::new(
+                requests[0].request_id,
+                requests[0].account_commitment,
+                requests[0].request_digest,
+                ReviewHash([1; 32]),
+                action_signatures(1, MAX_ACTION_SIGNATURES),
+            )
+            .is_ok()
+        );
+        assert!(matches!(
+            SigningResponse::new(
+                requests[0].request_id,
+                requests[0].account_commitment,
+                requests[0].request_digest,
+                ReviewHash([1; 32]),
+                action_signatures(1, MAX_ACTION_SIGNATURES + 1),
             ),
             Err(Error::ActionSignatureCount(65))
         ));
+        assert_eq!(crate::MAX_INDEPENDENT_BATCH_ITEMS, 4);
 
         let oversized = vec![request(3, MAX_PCZT_BYTES), request(4, 1)];
         assert!(
@@ -1812,6 +1851,99 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn enforces_round_member_budget_before_decode_allocation() {
+        let requests = (1..=MAX_SIGNING_ROUND_MEMBERS + 1)
+            .map(|index| request(index as u8, 256))
+            .collect::<Vec<_>>();
+        let allowed_manifest = manifest(
+            &requests[..MAX_SIGNING_ROUND_MEMBERS],
+            &[(0, MAX_SIGNING_ROUND_MEMBERS as u32)],
+        );
+        let allowed_request = SigningRoundRequest::round_zero(
+            allowed_manifest,
+            children(&requests, 0, MAX_SIGNING_ROUND_MEMBERS),
+        )
+        .unwrap();
+        assert_eq!(allowed_request.children().len(), MAX_SIGNING_ROUND_MEMBERS);
+
+        let oversized_manifest =
+            manifest(&requests, &[(0, (MAX_SIGNING_ROUND_MEMBERS + 1) as u32)]);
+        assert_eq!(
+            SigningRoundRequest::round_zero(
+                oversized_manifest,
+                children(&requests, 0, MAX_SIGNING_ROUND_MEMBERS + 1),
+            ),
+            Err(Error::InvalidSigningRound("too many round members"))
+        );
+
+        let allowed_items = requests[..MAX_SIGNING_ROUND_MEMBERS]
+            .iter()
+            .enumerate()
+            .map(|(index, request)| {
+                SigningRoundResponseItem::new(index as u32, response(request, 1, 2))
+            })
+            .collect::<Vec<_>>();
+        let allowed_response = SigningRoundResponse::new(
+            &allowed_request,
+            ReviewHash([7; 32]),
+            AcceptedPrefixDigest::new([8; 32]),
+            allowed_items,
+        )
+        .unwrap();
+        assert_eq!(allowed_response.children().len(), MAX_SIGNING_ROUND_MEMBERS);
+
+        let oversized_items = requests
+            .iter()
+            .enumerate()
+            .map(|(index, request)| {
+                SigningRoundResponseItem::new(index as u32, response(request, 1, 1))
+            })
+            .collect();
+        assert_eq!(
+            SigningRoundResponse::new(
+                &allowed_request,
+                ReviewHash([7; 32]),
+                AcceptedPrefixDigest::new([8; 32]),
+                oversized_items,
+            ),
+            Err(Error::InvalidSigningRound("too many round members"))
+        );
+
+        let mut request_bytes = allowed_request.encode().unwrap();
+        let request_count_offset = array_field_offset(&request_bytes, 9);
+        assert_eq!(
+            &request_bytes[request_count_offset..request_count_offset + 2],
+            &[0x98, MAX_SIGNING_ROUND_MEMBERS as u8]
+        );
+        request_bytes[request_count_offset + 1] = (MAX_SIGNING_ROUND_MEMBERS + 1) as u8;
+        assert_eq!(
+            SigningRoundRequest::decode(&request_bytes),
+            Err(Error::InvalidSigningRound("too many round members"))
+        );
+
+        let mut response_bytes = allowed_response.encode().unwrap();
+        let response_count_offset = array_field_offset(&response_bytes, 10);
+        assert_eq!(
+            &response_bytes[response_count_offset..response_count_offset + 2],
+            &[0x98, MAX_SIGNING_ROUND_MEMBERS as u8]
+        );
+        response_bytes[response_count_offset + 1] = (MAX_SIGNING_ROUND_MEMBERS + 1) as u8;
+        assert_eq!(
+            SigningRoundResponse::decode(&response_bytes),
+            Err(Error::InvalidSigningRound("too many round members"))
+        );
+    }
+
+    fn array_field_offset(bytes: &[u8], preceding_fields: usize) -> usize {
+        let mut decoder = Decoder::new(bytes);
+        assert_eq!(decoder.array().unwrap(), Some(11));
+        for _ in 0..preceding_fields {
+            decoder.skip().unwrap();
+        }
+        decoder.position()
     }
 
     #[test]
