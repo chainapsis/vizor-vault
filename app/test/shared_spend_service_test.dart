@@ -238,6 +238,9 @@ void main() {
           ),
         ),
       ) as SharedTransparentOperationReviewReady;
+      final linked = SharedSpendEvent.fromNative(
+        _event('review', linkedTexReviewResult(handle: _handle)),
+      ) as SharedLinkedTexReviewReady;
       final service = PlatformSharedSpendService();
       for (final count in [1, 12, 13, 24]) {
         messenger.setMockMethodCallHandler(
@@ -254,6 +257,7 @@ void main() {
         for (final binding in [
           ready.binding,
           SharedSpendBinding.fromNative(_binding()),
+          linked.binding,
         ]) {
           if (count <= 12) {
             expect((await service.finish(_id, binding)).frameCount, count);

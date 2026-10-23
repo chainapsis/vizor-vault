@@ -147,6 +147,54 @@ void main() {
     },
   );
 
+  testWidgets('round screen passes the admitted thirty-two-frame capacity', (
+    tester,
+  ) async {
+    late final RecordingSharedSpendService service;
+    service = RecordingSharedSpendService(
+      canonicalRound: true,
+      roundReviewBuilder: (id) {
+        final review = service.defaultRoundReview(id);
+        review['projected_response_geometry'] = {
+          ...review['projected_response_geometry'] as Map<String, dynamic>,
+          'fragment_count': 32,
+        };
+        return review;
+      },
+    )..installChannel();
+    service.transformReply = (method, reply) {
+      final value = Map<Object?, Object?>.from(reply as Map);
+      if (method == 'finishSharedSpend') value['frameCount'] = 32;
+      if (method == 'sharedSpendResponseFrame') value['count'] = 32;
+      return value;
+    };
+    final controller = SharedRequestController(
+      service,
+      waitForHiddenFrame: () async {},
+      camera: _AllowedCamera(),
+    );
+    addTearDown(() async {
+      if (controller.hasOwner) await controller.close(terminal: true);
+      controller.dispose();
+      await service.dispose();
+    });
+    await tester.pumpWidget(_screen(controller));
+    await _reachRoundReviewWidget(tester, controller, service);
+    await controller.approve();
+    await _pumpWidgetFrames(tester);
+    expect(controller.phase, RequestPhase.responded);
+    final player = tester.widget<LazyQrFramePlayer>(
+      find.byType(LazyQrFramePlayer),
+    );
+    expect(player.maximumFrameCount, 32);
+    expect(player.source.frameCount, 32);
+    expect(service.frameRequests.single.index, 0);
+    await tester.pumpWidget(const SizedBox.shrink());
+    final closing = controller.close(terminal: true);
+    await _pumpWidgetFrames(tester);
+    await closing;
+  });
+
   testWidgets('canonical single round keeps the ordinary payment title', (
     tester,
   ) async {

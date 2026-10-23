@@ -74,6 +74,28 @@ void main() {
     },
   );
 
+  test('synthetic geometry boundary admits 32 fragments but not 33', () {
+    final source = jsonDecode(
+      File('test/fixtures/signing_round_schema2_review.json')
+          .readAsStringSync(),
+    ) as Map<String, dynamic>;
+    for (final count in [1, 12, 13, 32, 33]) {
+      final geometry = <String, dynamic>{
+        ...source['projected_response_geometry'] as Map<String, dynamic>,
+        'fragment_count': count,
+      };
+      NativeSigningRoundReview parse() => NativeSigningRoundReview.fromNative({
+        ...source,
+        'projected_response_geometry': geometry,
+      }, expectedBinding: source['review_binding'] as String);
+      if (count <= 32) {
+        expect(parse().projectedResponseFragments, count);
+      } else {
+        expect(parse, throwsFormatException);
+      }
+    }
+  });
+
   test(
     'retains already validated intermediate facts immutably for review details',
     () {

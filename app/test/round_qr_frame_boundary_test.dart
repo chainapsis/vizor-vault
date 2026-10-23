@@ -123,18 +123,22 @@ void main() {
     },
   );
 
-  test('round descriptor retains the current twelve-frame limit', () async {
-    for (final count in [12, 13]) {
-      service.transformReply = (method, reply) => method == 'finishSharedSpend'
-          ? (Map<Object?, Object?>.from(reply as Map)..['frameCount'] = count)
-          : reply;
-      if (count == 12) {
-        expect((await response()).frameCount, 12);
-      } else {
-        await expectLater(response(), throwsA(isA<NativeFailure>()));
+  test(
+    'round descriptor accepts thirty-two frames and rejects thirty-three',
+    () async {
+      for (final count in [1, 12, 13, 32, 33]) {
+        service.transformReply = (method, reply) =>
+            method == 'finishSharedSpend'
+            ? (Map<Object?, Object?>.from(reply as Map)..['frameCount'] = count)
+            : reply;
+        if (count <= 32) {
+          expect((await response()).frameCount, count);
+        } else {
+          await expectLater(response(), throwsA(isA<NativeFailure>()));
+        }
       }
-    }
-  });
+    },
+  );
 
   test(
     'lazy round source erases the previous frame and closed late reply',
@@ -291,8 +295,8 @@ void main() {
     () async {
       service.transformReply = (method, reply) {
         final value = Map<Object?, Object?>.from(reply as Map);
-        if (method == 'finishSharedSpend') value['frameCount'] = 12;
-        if (method == 'sharedSpendResponseFrame') value['count'] = 12;
+        if (method == 'finishSharedSpend') value['frameCount'] = 32;
+        if (method == 'sharedSpendResponseFrame') value['count'] = 32;
         return value;
       };
       final descriptor = await response();
@@ -300,11 +304,11 @@ void main() {
         service: service,
         response: descriptor,
       );
-      for (final index in [0, 6, 11]) {
+      for (final index in [0, 16, 31]) {
         await source.load(index);
       }
-      await expectLater(source.load(12), throwsA(isA<NativeFailure>()));
-      expect(service.frameRequests.map((call) => call.index), [0, 6, 11]);
+      await expectLater(source.load(32), throwsA(isA<NativeFailure>()));
+      expect(service.frameRequests.map((call) => call.index), [0, 16, 31]);
       source.close();
     },
   );

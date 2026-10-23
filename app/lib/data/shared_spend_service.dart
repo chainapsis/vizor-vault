@@ -946,7 +946,7 @@ SharedSpendResponse _response(
       reply['phase'] != 'response' ||
       frameCount is! int ||
       frameCount < 1 ||
-      frameCount > 12) {
+      frameCount > (signingRound ? 32 : 12)) {
     throw const FormatException();
   }
   return SharedSpendResponse._(

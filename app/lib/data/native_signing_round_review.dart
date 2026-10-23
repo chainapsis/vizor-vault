@@ -189,7 +189,7 @@ final class NativeSigningRoundReview {
         geometry['canonical_bytes'],
         _maximumResponseEnvelopeBytes,
       );
-      final projectedFragments = _uint(geometry['fragment_count'], 12);
+      final projectedFragments = _uint(geometry['fragment_count'], 32);
       if (projectedBytes == 0 ||
           projectedFragments == 0 ||
           geometry['max_qr_side'] != null ||

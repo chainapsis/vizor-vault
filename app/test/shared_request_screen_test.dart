@@ -1720,6 +1720,12 @@ void main() {
               widget is CustomPaint && widget.painter is QrMatrixPainter,
         ),
       );
+      expect(
+        tester
+            .widget<LazyQrFramePlayer>(find.byType(LazyQrFramePlayer))
+            .maximumFrameCount,
+        12,
+      );
       expect(qr, findsOneWidget);
       final qrRect = tester.getRect(qr);
       expect(qrRect.width, greaterThan(0));
