@@ -36,6 +36,13 @@ final class SharedResponseFrameSource implements QrFrameSource {
         result.close();
         throw const NativeFailure('response_closed');
       }
+      if (result.id != response.id ||
+          result.displayId != response.displayId ||
+          result.index != index ||
+          result.count != response.frameCount) {
+        result.close();
+        throw const NativeFailure('invalid_shared_spend_frame');
+      }
       _issued?.close();
       _issued = result.frame;
       return result.frame;

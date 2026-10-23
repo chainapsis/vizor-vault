@@ -531,6 +531,8 @@ final class SharedRequestController extends ChangeNotifier {
     // profile. Linked flows return the remainder of their original lifetime.
     _setPhaseBudget(event.lifetime);
     _notify();
+    final generation = _generation;
+    final operationId = current.id;
     try {
       await _hiddenFrame();
       while (!_disposed &&
@@ -541,6 +543,8 @@ final class SharedRequestController extends ChangeNotifier {
       }
       if (_disposed ||
           !identical(_operation, current) ||
+          _generation != generation ||
+          current.id != operationId ||
           current.cleanup != null ||
           !_active ||
           phase != RequestPhase.verifying) {
@@ -555,6 +559,8 @@ final class SharedRequestController extends ChangeNotifier {
       );
       if (_disposed ||
           !identical(_operation, current) ||
+          _generation != generation ||
+          current.id != operationId ||
           current.cleanup != null ||
           !_active ||
           phase != RequestPhase.verifying) {
@@ -597,7 +603,13 @@ final class SharedRequestController extends ChangeNotifier {
               : null;
           current.canonicalRound = true;
           current.id = response.id;
-          _publishResponse(current, response, review: retainedReview);
+          _publishResponse(
+            current,
+            response,
+            generation: generation,
+            operationId: response.id,
+            review: retainedReview,
+          );
       }
     } catch (failure) {
       if (current.cleanup == null && identical(_operation, current)) {
@@ -644,8 +656,20 @@ final class SharedRequestController extends ChangeNotifier {
   void _publishResponse(
     _SharedRequestOperation current,
     SharedSpendResponse pending, {
+    required int generation,
+    required String operationId,
     SharedReviewReady? review,
   }) {
+    if (!_matchesResponseAuthority(
+          current,
+          pending,
+          generation: generation,
+          operationId: operationId,
+          allowClosing: false,
+        ) ||
+        !_active) {
+      throw const NativeFailure('invalid_shared_spend_response');
+    }
     _observeLifetime(current, pending.lifetime);
     _retainedResponseTimer?.cancel();
     final presentedReview = review ?? _review;
@@ -671,6 +695,23 @@ final class SharedRequestController extends ChangeNotifier {
     _notify();
   }
 
+  bool _matchesResponseAuthority(
+    _SharedRequestOperation current,
+    SharedSpendResponse pending, {
+    required int generation,
+    required String operationId,
+    required bool allowClosing,
+  }) =>
+      !_disposed &&
+      identical(_operation, current) &&
+      current.id == operationId &&
+      pending.id == operationId &&
+      (allowClosing || current.cleanup == null) &&
+      (_generation == generation ||
+          (allowClosing &&
+              current.cleanup != null &&
+              current.cleanupGeneration == generation + 1));
+
   Future<void> approve() async {
     final current = _operation;
     final frozen = _review;
@@ -679,6 +720,8 @@ final class SharedRequestController extends ChangeNotifier {
       await close(message: expiredMessage);
       return;
     }
+    final generation = _generation;
+    final operationId = current.id;
     final reviewLifetime = _budgetLifetime;
     final reviewDeadline = _deadline;
 
@@ -695,12 +738,20 @@ final class SharedRequestController extends ChangeNotifier {
 
     try {
       current.readReturn = ProtectedReadReturn.pending;
-      final raw = _service.finish(current.id, frozen.binding);
+      final raw = _service.finish(operationId, frozen.binding);
       current.finishRpc = raw;
       unawaited(
         raw.then<void>(
           (pending) {
-            if (_disposed || !identical(_operation, current)) return;
+            if (!_matchesResponseAuthority(
+              current,
+              pending,
+              generation: generation,
+              operationId: operationId,
+              allowClosing: true,
+            )) {
+              return;
+            }
             _recordProtectedReadReturn(current);
             current.finishResult = pending;
             current.displayId = pending.displayId;
@@ -743,10 +794,22 @@ final class SharedRequestController extends ChangeNotifier {
         _markUnconfirmedResponse(current);
         return;
       }
-      if (!identical(_review, frozen) || pending.id != current.id) {
+      if (!identical(_review, frozen) ||
+          !_matchesResponseAuthority(
+            current,
+            pending,
+            generation: generation,
+            operationId: operationId,
+            allowClosing: false,
+          )) {
         throw const NativeFailure('invalid_shared_spend_response');
       }
-      _publishResponse(current, pending);
+      _publishResponse(
+        current,
+        pending,
+        generation: generation,
+        operationId: operationId,
+      );
     } catch (failure) {
       _recordProtectedReadReturn(current, failure: failure);
       if (current.cleanup != null) {
@@ -835,6 +898,8 @@ final class SharedRequestController extends ChangeNotifier {
   Future<void> redisplayResponse() async {
     if (!canRedisplayResponse) return;
     final current = _operation!;
+    final generation = _generation;
+    final operationId = current.id;
     final deadline = _retainedResponseDeadline;
     final lifetime = _retainedResponseLifetime!;
     phase = RequestPhase.verifying;
@@ -859,10 +924,22 @@ final class SharedRequestController extends ChangeNotifier {
           (lifetime is UntimedQrLifetime)) {
         throw const NativeFailure('invalid_shared_spend_response');
       }
-      if (pending.id != current.id) {
+      if (!_matchesResponseAuthority(
+        current,
+        pending,
+        generation: generation,
+        operationId: operationId,
+        allowClosing: false,
+      )) {
         throw const NativeFailure('invalid_shared_spend_response');
       }
-      _publishResponse(current, pending, review: current.responseReview);
+      _publishResponse(
+        current,
+        pending,
+        generation: generation,
+        operationId: operationId,
+        review: current.responseReview,
+      );
       // Native and Dart clocks can sample the same deadline at different
       // instants. Redisplay must not extend the original presentation budget.
       if (deadline != null && _deadline != null && _deadline! > deadline) {
