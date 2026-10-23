@@ -5773,6 +5773,37 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "writes an explicit public schema-2 review artifact"]
+    fn export_actual_schema2_round_review_artifact() {
+        let output = std::env::var_os("VAULT_ROUND_REVIEW_EXPORT_PATH")
+            .map(std::path::PathBuf::from)
+            .expect("VAULT_ROUND_REVIEW_EXPORT_PATH");
+        let _guard = crate::lock_process_owner_for_test();
+        let _selection = install_base_selection();
+        let request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
+        let begun = prepare_round_zero(
+            request,
+            SpendPolicyV2::provisional(crate::selected_network()),
+            limits(),
+        )
+        .unwrap();
+        let review = review(begun.review()).unwrap();
+        let parsed: serde_json::Value = serde_json::from_slice(review.review_json()).unwrap();
+        assert_eq!(parsed["schema_version"].as_u64(), Some(2));
+        assert_eq!(parsed["profile"].as_str(), Some("signing_round_v1"));
+        assert_eq!(parsed["purpose"].as_str(), Some("payment"));
+        assert_eq!(parsed["round_index"].as_u64(), Some(0));
+        assert_eq!(parsed["roundCount"].as_u64(), Some(1));
+        assert_eq!(parsed["final_round"].as_bool(), Some(true));
+        if let Some(parent) = output.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(&output, review.review_json()).unwrap();
+        drop(review);
+        terminal_cancel(begun.terminal_cancel()).unwrap();
+    }
+
+    #[test]
     fn pre_review_projection_accepts_32_and_rejects_exact_33_frame_shape() {
         for (shape, expected_count, expected) in [
             (SigningRoundCapacityShape::LowIndices, 32, Ok(())),
