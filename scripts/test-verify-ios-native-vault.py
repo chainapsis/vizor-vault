@@ -4,6 +4,7 @@ import importlib.util
 import json
 import re
 import tempfile
+from types import SimpleNamespace
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -51,6 +52,39 @@ class IOSNativeVaultVerifierTests(unittest.TestCase):
                 with self.assertRaises(AssertionError):
                     MODULE.attachment(Path(temporary), MODULE.RECOVERY_TEST,
                                       "*native-recovery-restore*", 16 * 1024 * 1024)
+
+    def test_missing_capture_cannot_publish_partial_pass_reports(self):
+        summary = {
+            "result": "Passed", "failedTests": 0, "expectedFailures": 0,
+            "skippedTests": 0, "passedTests": 450,
+            "devicesAndConfigurations": [{"device": {"platform": "iOS Simulator"}}],
+        }
+
+        def result(command, **kwargs):
+            if "--test-id" not in command:
+                return json.dumps(summary)
+            identifier = command[command.index("--test-id") + 1]
+            return json.dumps({"testIdentifier": identifier, "testResult": "Passed",
+                               "testRuns": [{"result": "Passed"}]})
+
+        def attachment(bundle, test, pattern, maximum):
+            if pattern == "*native-recovery-restore*":
+                raise AssertionError("required restore capture is missing")
+            return b"synthetic response"
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "artifacts/ios-native-recovery").mkdir(parents=True)
+            args = SimpleNamespace(network="mainnet", xcresult=root)
+            with mock.patch.object(MODULE, "ROOT", root), \
+                 mock.patch.object(MODULE, "parse_arguments", return_value=args), \
+                 mock.patch.object(MODULE.subprocess, "check_output", side_effect=result), \
+                 mock.patch.object(MODULE, "attachment", side_effect=attachment), \
+                 mock.patch.object(MODULE, "verify_response") as verify:
+                with self.assertRaisesRegex(AssertionError, "required restore capture"):
+                    MODULE.main()
+            self.assertEqual(verify.call_count, 3)
+            self.assertEqual(list((root / "artifacts").rglob("*.json")), [])
 
     def test_every_required_selector_exists_in_the_current_test_sources(self):
         groups = [

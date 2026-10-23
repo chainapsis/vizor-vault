@@ -286,7 +286,7 @@ def main():
     verify_response(approved, ROOT / "artifacts/ios-native-approved-response.cbor", args.network)
     artifact = ROOT / "artifacts/ios-native-vault-response.cbor"
     verify_response(response, artifact, args.network)
-    (ROOT / "artifacts/ios-native-vault-verification.json").write_text(json.dumps({
+    native_report = {
         "result": "passed", "xcresult": str(bundle), "test": TEST, "network": args.network,
         "passed_tests": summary["passedTests"], "required_signing_tests": SIGNING_TESTS,
         "required_address_tests": ADDRESS_TESTS, "required_phrase_tests": PHRASE_TESTS, "required_storage_tests": STORAGE_TESTS,
@@ -298,7 +298,7 @@ def main():
         "response_sha256": hashlib.sha256(response).hexdigest(),
         "synthetic_file_protection_observations": True,
         "scope": "actual Swift/native BIP39 recovery and signing with a test-target-only synthetic Keychain; independent original-PCZT verification; no OS authentication, whole-app E2E or physical custody claim",
-    }, indent=2) + "\n")
+    }
     recovery = ROOT / "artifacts/ios-native-recovery"
     recovered_response = attachment(bundle, RECOVERY_TEST, "*native-recovery-signing-response*", 70 * 1024)
     verify_response(recovered_response, recovery / "response.cbor", args.network)
@@ -308,6 +308,7 @@ def main():
         assert pixels.startswith(b"\x89PNG\r\n\x1a\n")
         (recovery / f"{stage}.png").write_bytes(pixels)
         captures[stage] = hashlib.sha256(pixels).hexdigest()
+    reports[0].write_text(json.dumps(native_report, indent=2) + "\n")
     (recovery / "report.json").write_text(json.dumps({
         "result": "passed", "xcresult": str(bundle), "test": RECOVERY_TEST, "network": args.network,
         "passed_tests": summary["passedTests"],
