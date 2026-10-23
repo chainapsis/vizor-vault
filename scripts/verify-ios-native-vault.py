@@ -158,7 +158,7 @@ CUSTODY_GATE_TESTS = [f"VaultTests/{name}()" for name in (
     "testCoordinatorBorrowedRootOutlivesResponseCleanupAndCannotBeJoinedImplicitly",
     "testCoordinatorUnknownBeginPoisonsSharedGateBeforeAnyOtherCustody",
     "testCoordinatorAmbiguousBeginBlocksExactRootReentryBeforeFailureCallback",
-    "testAcceptedViewingExportDrainsBorrowedRootAfterCallerClosesIt",
+    "testAcceptedViewingExportRejectsPublicationAndDrainsBorrowedRootAfterCallerClosesIt",
     "testCoordinatorRemovalRetainsExclusionThroughTerminalReply",
     "testCoordinatorBorrowedRootTransfersScanWithoutAStorageAdmissionGap",
 )]
