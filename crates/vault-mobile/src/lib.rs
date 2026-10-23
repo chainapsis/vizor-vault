@@ -1903,6 +1903,22 @@ mod tests {
         )
     }
 
+    #[test]
+    fn scan_begin_projects_timed_lifetime_with_camel_case_field() {
+        let _guard = lock_process_owner_for_test();
+        assert_eq!(
+            vault_qr_lifetime_policy_set(qr_lifetime::QR_LIFETIME_TIMED).status,
+            VaultNativeStatus::Ok,
+        );
+        let mut owner = SessionOwner::default();
+        let begun = scan_begin(&mut owner, Instant::now());
+        let lifetime = begun["lifetime"].as_object().unwrap();
+        assert_eq!(lifetime.len(), 2);
+        assert_eq!(lifetime["kind"], "timed");
+        assert!(lifetime["remainingMs"].as_u64().unwrap() > 0);
+        assert!(!lifetime.contains_key("remaining_ms"));
+    }
+
     fn request_fragments() -> Vec<String> {
         encode_ur_fragments(&Message::decode(request()).unwrap()).unwrap()
     }
