@@ -1047,6 +1047,40 @@ final class VaultTests: XCTestCase {
     let removal = try coordinator.storageGate.reserveRemoval(); removal.close()
   }
 
+  func testGenericBridgeRequiresValidatedLifetimeOnReviewCompletion() throws {
+    for mode in ["valid", "missing", "malformed"] {
+      let admission = IOSRustAdmission(), gate = IOSVaultStorageGate()
+      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+        testExpectations: SyntheticVaultExpectations(), admission: admission, storageGate: gate)
+      var resets = 0
+      let bridge = NativeBridge(testVault: coordinator, admission: admission,
+        testGenericResult: { actual in
+          guard mode != "valid", let actual,
+                var value = try? JSONSerialization.jsonObject(with: actual) as? [String: Any],
+                value["review"] != nil else { return actual }
+          if mode == "missing" { value.removeValue(forKey: "lifetime") }
+          else { value["lifetime"] = ["kind": "timed", "remainingMs": 0] }
+          return try? JSONSerialization.data(withJSONObject: value)
+        }, testGenericReset: { resets += 1; return IOSNativeOwner.reset() })
+      let messenger = NativeBridgeTestMessenger()
+      onMain { bridge.configure(messenger: messenger, presenter: { nil }); bridge.didBecomeActive() }
+      let reply = genericCall(messenger, ["op": "open", "account": fixture("account-export", "cbor").hex,
+        "request": fixture("request", "cbor").hex])
+      if mode == "valid" {
+        let completed = try XCTUnwrap(genericValue(reply))
+        XCTAssertTrue(IOSQrLifetime.validatesChannelValue(completed["lifetime"]))
+        let handle = try XCTUnwrap(completed["handle"] as? String)
+        expectRemovalBlocked(gate, by: .busy)
+        XCTAssertEqual(genericValue(genericCall(messenger, ["op": "cancel", "handle": handle]))?["ok"] as? Bool, true)
+        XCTAssertEqual(resets, 0)
+      } else {
+        XCTAssertEqual((reply as? FlutterError)?.code, "native_failure")
+        XCTAssertEqual(resets, 1)
+      }
+      let removal = try gate.reserveRemoval(); removal.close()
+    }
+  }
+
   func testGenericScanFrameErrorVerifiesResetAndDropsConsumedSession() throws {
     let admission = IOSRustAdmission(), gate = IOSVaultStorageGate()
     let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),

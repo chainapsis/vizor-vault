@@ -2232,7 +2232,7 @@ final class NativeBridge {
     }
     guard let command = try? JSONSerialization.jsonObject(with: input) as? [String: Any],
           let operation = command["op"] as? String else { return nil }
-    let reviewKeys: Set<String> = ["ok", "handle", "review", "reviewHash", "requestDigest", "effectHash"]
+    let reviewKeys: Set<String> = ["ok", "handle", "review", "reviewHash", "requestDigest", "effectHash", "lifetime"]
     switch operation {
     case "open", "review":
       guard keys == reviewKeys, let handle = value["handle"] as? String,
