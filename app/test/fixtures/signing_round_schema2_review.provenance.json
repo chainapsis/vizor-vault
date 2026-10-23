@@ -1,0 +1,12 @@
+{
+  "artifact_path": "/Users/rowan/keplr-workspace/vizor-vault-round-review-artifacts/7d80697f/round-review-schema2.json",
+  "bytes": 6252,
+  "producer_command": "cargo test -p vault-mobile round_api::tests::export_actual_schema2_round_review_artifact -- --ignored --exact",
+  "producer_test": "round_api::tests::export_actual_schema2_round_review_artifact",
+  "profile": "signing_round_v1",
+  "purpose": "payment",
+  "schema_version": 2,
+  "sha256": "51fe86783fe023ef17ff3da25f28d1ab09761d3a9ca8a014984e41682cd83542",
+  "source_parent_sha": "9d863c092b9f8d83729946182c32b858a01e751a",
+  "source_sha": "7d80697f6aa67b9f0aba40e8cd110002bc1ebb96"
+}

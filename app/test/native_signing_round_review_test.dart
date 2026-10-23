@@ -24,6 +24,57 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   test(
+    'decodes unchanged schema-2 JSON from the actual Rust round producer',
+    () {
+      final bytes = File('test/fixtures/signing_round_schema2_review.json')
+          .readAsBytesSync();
+      final provenance = jsonDecode(
+        File('test/fixtures/signing_round_schema2_review.provenance.json')
+            .readAsStringSync(),
+      ) as Map<String, dynamic>;
+      expect(bytes, hasLength(provenance['bytes'] as int));
+      final source = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
+      expect(source['schema_version'], 2);
+      expect(source['roundCount'], 1);
+      expect(source.containsKey('round_count'), isFalse);
+      final review = NativeSigningRoundReview.fromNative(
+        source,
+        expectedBinding: source['review_binding'] as String,
+      );
+      expect(review.roundCount, 1);
+      expect(review.roundIndex, 0);
+      expect(review.finalRound, isTrue);
+      expect(review.members, hasLength(1));
+      expect(review.projectedResponseFragments, 2);
+      for (final field in ['roundCount', 'final_round']) {
+        expect(
+          () => NativeSigningRoundReview.fromNative(
+            Map<String, dynamic>.from(source)..remove(field),
+            expectedBinding: source['review_binding'] as String,
+          ),
+          throwsFormatException,
+        );
+      }
+      for (final count in [0, -1, 1.0]) {
+        expect(
+          () => NativeSigningRoundReview.fromNative({
+            ...source,
+            'roundCount': count,
+          }, expectedBinding: source['review_binding'] as String),
+          throwsFormatException,
+        );
+      }
+      expect(
+        () => NativeSigningRoundReview.fromNative({
+          ...source,
+          'round_count': 1,
+        }, expectedBinding: source['review_binding'] as String),
+        throwsFormatException,
+      );
+    },
+  );
+
+  test(
     'retains already validated intermediate facts immutably for review details',
     () {
       final service = RecordingSharedSpendService(canonicalRound: true);
