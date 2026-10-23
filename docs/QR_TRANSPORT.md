@@ -360,10 +360,11 @@ responses retain their separate 12-frame limit. The ordered signing-round
 response alone uses lazy metadata plus one regenerated indexed frame and admits
 at most 32 frames with 400-byte fragment data. Its protocol policy allows at
 most 40 members, 96 aggregate signatures, and 64 signatures in any one child;
-the 64-KiB child PCZT, 70-KiB envelope, 256-KiB bridge review, and 117-module
-side limits remain unchanged. The arithmetic canonical-byte edge at this
-fragment setting is 12,797 bytes, but the actual encoder frame count is the
-admission authority.
+the combined signer PCZT across all round children remains capped at 64 KiB,
+which also bounds any individual child. The 70-KiB canonical envelope, 256-KiB
+bridge review, and 117-module side limits remain unchanged. The arithmetic
+canonical-byte edge at this fragment setting is 12,797 bytes, but the actual
+encoder frame count is the admission authority.
 
 Before review publication, Rust checks the projected canonical response byte
 count and exact `UrFragmentEncoder` frame count. Projected maximum side is

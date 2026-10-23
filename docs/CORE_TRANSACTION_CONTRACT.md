@@ -62,11 +62,13 @@ signatures across its response; each child retains the 64-signature ceiling,
 and the independent-batch profile remains capped at four items. The native
 round factory therefore budgets 5,120 review facts, 2,694,016 bytes for member
 review accounting, 2,787,347 bytes for aggregate review accounting, a 70-KiB
-prefix, and 40 response items. The bridge still encodes the actual review JSON
-through its independent 256-KiB cap. These are bounded software allocation
-limits. They do not claim that every possible 40-member producer shape fits
-the child PCZT, envelope, bridge, or response transport limits, and they do not
-establish supported-device performance.
+prefix, and 40 response items. The combined signer PCZT bytes across all
+children in one round remain capped at 64 KiB, which also bounds any individual
+child. The bridge still encodes the actual review JSON through its independent
+256-KiB cap. These are bounded software allocation limits. They do not claim
+that every possible 40-member producer shape fits the combined PCZT, envelope,
+bridge, or response transport limits, and they do not establish
+supported-device performance.
 
 ## Product boundary
 
