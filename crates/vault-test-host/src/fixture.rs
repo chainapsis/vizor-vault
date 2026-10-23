@@ -74,10 +74,10 @@ pub fn synthetic_nu6_3_target_height(network: vault_protocol::NetworkId) -> Resu
 ///
 /// The target and the builder's default expiry are checked independently so a
 /// fixture cannot straddle a consensus branch boundary.
-pub fn synthetic_nu7_target_height(network: seal_protocol::NetworkId) -> Result<u32> {
+pub fn synthetic_nu7_target_height(network: vault_protocol::NetworkId) -> Result<u32> {
     let params = match network {
-        seal_protocol::NetworkId::Mainnet => Network::MainNetwork,
-        seal_protocol::NetworkId::Testnet => Network::TestNetwork,
+        vault_protocol::NetworkId::Mainnet => Network::MainNetwork,
+        vault_protocol::NetworkId::Testnet => Network::TestNetwork,
     };
     let activation = params
         .activation_height(NetworkUpgrade::Nu7)
@@ -582,7 +582,7 @@ pub fn build_vault_fixture_for_network(network: vault_protocol::NetworkId) -> Re
 /// This separate entry point leaves the historical NU6.3 wrapper and its
 /// checked-in fixture outputs unchanged.
 pub fn build_vault_nu7_fixture_for_network(
-    network: seal_protocol::NetworkId,
+    network: vault_protocol::NetworkId,
 ) -> Result<FixtureBuild> {
     build_for_seed_at_height(
         FixtureVariant::Normal,
@@ -640,7 +640,7 @@ pub fn build_independent_batch_nu7_item_for_seed_and_network(
     seed: &[u8],
     ordinal: usize,
     native_vault: bool,
-    network: seal_protocol::NetworkId,
+    network: vault_protocol::NetworkId,
 ) -> Result<FixtureBuild> {
     build_independent_batch_item_for_seed_and_network_at_height(
         seed,
@@ -655,7 +655,7 @@ fn build_independent_batch_item_for_seed_and_network_at_height(
     seed: &[u8],
     ordinal: usize,
     native_vault: bool,
-    network: seal_protocol::NetworkId,
+    network: vault_protocol::NetworkId,
     target_height: u32,
 ) -> Result<FixtureBuild> {
     let external_value = *INDEPENDENT_BATCH_EXTERNAL_VALUES
@@ -733,7 +733,7 @@ pub fn build_multiple_recipient_vault_fixture_for_seed_and_network(
 pub fn build_multiple_recipient_vault_nu7_fixture_for_seed_and_network(
     seed: &[u8],
     recipient_count: usize,
-    network: seal_protocol::NetworkId,
+    network: vault_protocol::NetworkId,
 ) -> Result<MultipleRecipientFixtureBuild> {
     build_multiple_recipient_fixture_for_seed_and_network_at_height(
         seed,
@@ -763,7 +763,7 @@ fn build_multiple_recipient_fixture_for_seed_and_network_at_height(
     seed: &[u8],
     recipient_count: usize,
     orchard_only: bool,
-    network: seal_protocol::NetworkId,
+    network: vault_protocol::NetworkId,
     target_height: u32,
 ) -> Result<MultipleRecipientFixtureBuild> {
     ensure!(

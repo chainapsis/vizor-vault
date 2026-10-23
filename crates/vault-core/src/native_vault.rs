@@ -774,7 +774,7 @@ impl VaultMaterial {
     fn tex_account_extension_from_transparent(
         &self,
         transparent: &transparent::keys::AccountPrivKey,
-        ordinary_account_commitment: seal_protocol::AccountCommitment,
+        ordinary_account_commitment: vault_protocol::AccountCommitment,
     ) -> Result<TexAccountExtension, VaultError> {
         let transparent_account_pubkey = transparent
             .to_account_pubkey()

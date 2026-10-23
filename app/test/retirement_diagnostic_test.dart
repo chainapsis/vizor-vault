@@ -1,15 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/native_service.dart';
-import 'package:seal/data/retirement_diagnostic.dart';
-import 'package:seal/data/retirement_service.dart';
-import 'package:seal/data/vault_service.dart';
-import 'package:seal/ui/app_controller.dart';
-import 'package:seal/ui/app_theme.dart';
-import 'package:seal/ui/retirement_screen.dart';
-import 'package:seal/ui/seal_controller.dart';
-import 'package:seal/ui/vault_problem_details.dart';
+import 'package:vault/data/native_service.dart';
+import 'package:vault/data/retirement_diagnostic.dart';
+import 'package:vault/data/retirement_service.dart';
+import 'package:vault/data/vault_service.dart';
+import 'package:vault/ui/app_controller.dart';
+import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/retirement_screen.dart';
+import 'package:vault/ui/vault_controller.dart';
+import 'package:vault/ui/vault_problem_details.dart';
 
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
@@ -135,7 +135,7 @@ void main() {
   testWidgets(
     'diagnosed native cancellation preserves custody and shows support cause without a storage fault',
     (tester) async {
-      final signer = SealController(CustodyObservationNative());
+      final signer = VaultController(CustodyObservationNative());
       final retirement = RecordingRetirementService();
       final app = AppController(
         signer,
@@ -192,7 +192,7 @@ void main() {
   testWidgets(
     'first failure survives replay and is visible only in support details',
     (tester) async {
-      final signer = SealController(CustodyObservationNative());
+      final signer = VaultController(CustodyObservationNative());
       final retirement = RecordingRetirementService();
       final app = AppController(
         signer,

@@ -534,7 +534,7 @@ fn hash_multiple_recipient_review(review: &MultipleRecipientReview) -> Result<[u
 #[cfg(test)]
 mod tests {
     use super::*;
-    use seal_protocol::Message;
+    use vault_protocol::Message;
 
     const SEED: [u8; 32] = [0x53; 32];
 
