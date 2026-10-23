@@ -232,20 +232,23 @@ private final class InventoryKeychain: IOSVaultKeychain {
   private(set) var copyTrace: [CopyTrace] = []
   var permitsAuthentication = false
   var onCopy: (() -> Void)?
+  var onProtectedCopy: (() -> Void)?
+  var protectedResult: CFTypeRef?
   func add(_ query: CFDictionary) -> OSStatus { XCTFail("Inventory cannot mutate Keychain"); return errSecParam }
   func delete(_ query: CFDictionary) -> OSStatus { XCTFail("Inventory cannot remove custody"); return errSecParam }
   func copy(_ query: CFDictionary) -> (OSStatus, CFTypeRef?) {
     copies += 1
     let query = query as! [String: Any]
+    let returnsData = query[kSecReturnData as String] as? Bool == true
     XCTAssertEqual(query[kSecReturnAttributes as String] as? Bool, true)
-    for key in [kSecReturnData, kSecReturnRef, kSecReturnPersistentRef, kSecUseAuthenticationUI] {
+    for key in [kSecReturnRef, kSecReturnPersistentRef, kSecUseAuthenticationUI] {
       XCTAssertNil(query[key as String])
     }
     XCTAssertEqual(query[kSecMatchLimit as String] as? String, kSecMatchLimitOne as String)
     XCTAssertEqual(query[kSecAttrSynchronizable as String] as? Bool, false)
     let context = query[kSecUseAuthenticationContext as String] as! LAContext
-    XCTAssertEqual(context.interactionNotAllowed, !permitsAuthentication)
-    let invalidatedAuthentication = permitsAuthentication && context.localizedReason.isEmpty
+    XCTAssertEqual(context.interactionNotAllowed, !returnsData)
+    let invalidatedAuthentication = returnsData && permitsAuthentication && context.localizedReason.isEmpty
     XCTAssertEqual(context.touchIDAuthenticationAllowableReuseDuration, 0)
     contexts.append(context)
     let selected = NetworkVaultKeychain.key(.bound)
@@ -261,9 +264,10 @@ private final class InventoryKeychain: IOSVaultKeychain {
       XCTFail("Inventory requested an unknown identity")
       return (errSecParam, nil)
     }
+    let operationStatus: OSStatus = permitsAuthentication && !returnsData ? errSecSuccess : status
     let returnedStatus: OSStatus = requested != item
       ? errSecItemNotFound
-      : (invalidatedAuthentication ? errSecUserCanceled : status)
+      : (invalidatedAuthentication ? errSecUserCanceled : operationStatus)
     copyTrace.append(CopyTrace(
       identity: identity,
       status: returnedStatus,
@@ -276,12 +280,17 @@ private final class InventoryKeychain: IOSVaultKeychain {
       context: ObjectIdentifier(context)))
     guard requested == item else { return (returnedStatus, nil) }
     if invalidatedAuthentication { return (returnedStatus, nil) }
-    if permitsAuthentication { XCTAssertFalse(context.localizedReason.isEmpty) }
+    if returnsData && permitsAuthentication { XCTAssertFalse(context.localizedReason.isEmpty) }
+    if returnsData {
+      let hook = onProtectedCopy
+      onProtectedCopy = nil
+      hook?()
+    }
     let hook = onCopy
     onCopy = nil
     hook?()
-    guard status == errSecSuccess else { return (status, nil) }
-    return (status, result)
+    guard returnedStatus == errSecSuccess else { return (returnedStatus, nil) }
+    return (returnedStatus, returnsData ? (protectedResult ?? result) : result)
   }
 }
 
@@ -295,6 +304,21 @@ private func protectedInventoryAttributes() -> CFDictionary {
     kSecAttrAccessControl as String: access,
     kSecAttrGeneric as String: IOSVaultQueries.policyMarker,
   ] as CFDictionary
+}
+
+private func protectedInventoryResult() -> CFDictionary {
+  let words = Data(repeating: 0, count: 47) + Data([102])
+  let draft = words.withUnsafeBytes { vault_custody_restore($0.baseAddress, $0.count) }
+  XCTAssertEqual(draft.status, 0)
+  let confirmed = vault_custody_complete_restore(draft.lease)
+  defer { vault_mobile_free(confirmed.response) }
+  XCTAssertEqual(confirmed.status, 0)
+  XCTAssertEqual(confirmed.response.len, IOSVaultQueries.payloadBytes)
+  var attributes = protectedInventoryAttributes() as! [String: Any]
+  if let data = confirmed.response.data {
+    attributes[kSecValueData as String] = Data(bytes: data, count: confirmed.response.len)
+  }
+  return attributes as CFDictionary
 }
 
 private final class RemovalKeychain: IOSVaultKeychain {
@@ -4416,7 +4440,7 @@ final class VaultTests: XCTestCase {
     let invalid = IOSVaultInventory.observe(keychain: keychain, expectations: expectations)
     XCTAssertEqual(invalid.state, .inconsistent)
     XCTAssertEqual(invalid.issue, .attributesInvalid)
-    XCTAssertEqual(keychain.copies, 44)
+    XCTAssertEqual(keychain.copies, 15 * IOSVaultIdentity.known.count + 14)
     for context in keychain.contexts {
       var error: NSError?
       XCTAssertFalse(context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error))
@@ -4816,6 +4840,7 @@ final class VaultTests: XCTestCase {
     let keychain = InventoryKeychain()
     keychain.permitsAuthentication = true
     keychain.result = protectedInventoryAttributes()
+    keychain.protectedResult = protectedInventoryResult()
     let gate = IOSVaultStorageGate()
     let coordinator = IOSVaultCoordinator(testKeychain: keychain,
       testExpectations: SyntheticVaultExpectations(present: true), storageGate: gate)
@@ -4833,7 +4858,8 @@ final class VaultTests: XCTestCase {
       }
     }
     wait(for: [finished], timeout: 8)
-    XCTAssertEqual(keychain.copies, 4)
+    XCTAssertEqual(keychain.copies, 3 * IOSVaultIdentity.known.count + 2)
+    XCTAssertEqual(keychain.copyTrace.filter(\.hasReturnData).count, 1)
     for context in keychain.contexts {
       var error: NSError?
       XCTAssertFalse(context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error))
@@ -4845,12 +4871,13 @@ final class VaultTests: XCTestCase {
     let keychain = InventoryKeychain()
     keychain.permitsAuthentication = true
     keychain.result = protectedInventoryAttributes()
+    keychain.protectedResult = protectedInventoryResult()
     let coordinator = IOSVaultCoordinator(testKeychain: keychain,
       testExpectations: SyntheticVaultExpectations(present: true))
     let inspected = expectation(description: "attributes arrived during expected authentication inactivity")
     let finished = expectation(description: "inspection published only after foreground return")
     var delivered = false
-    keychain.onCopy = {
+    keychain.onProtectedCopy = {
       self.onMain {
         XCTAssertTrue(coordinator.willResignActive(allowIdleReset: false))
         inspected.fulfill()
@@ -4867,7 +4894,7 @@ final class VaultTests: XCTestCase {
     wait(for: [inspected], timeout: 8)
     onMain { XCTAssertFalse(delivered); coordinator.didBecomeActive() }
     wait(for: [finished], timeout: 8)
-    XCTAssertEqual(keychain.copies, 4)
+    XCTAssertEqual(keychain.copies, 3 * IOSVaultIdentity.known.count + 2)
   }
 
   func testBackgroundDuringInventoryAuthenticationDiscardsLateHealthyAttributesAndDrains() {
@@ -4925,20 +4952,20 @@ final class VaultTests: XCTestCase {
       }
       wait(for: [finished], timeout: 8)
       let selected = IOSVaultIdentity.bound
-      let selectedIndex = IOSVaultIdentity.known.firstIndex(of: selected)!
-      let expectedIdentities = Array(IOSVaultIdentity.known.prefix(selectedIndex + 1))
+      let expectedIdentities = IOSVaultIdentity.known + [selected] + IOSVaultIdentity.known + [selected]
       XCTAssertEqual(keychain.copyTrace.map(\.identity), expectedIdentities)
-      XCTAssertEqual(keychain.copyTrace.map(\.status),
-                     Array(repeating: errSecItemNotFound, count: selectedIndex) + [status])
+      XCTAssertEqual(keychain.copyTrace.last?.status, status)
       XCTAssertEqual(keychain.copyTrace.last?.identity, selected)
       XCTAssertEqual(keychain.copyTrace.count, expectedIdentities.count)
       XCTAssertEqual(keychain.copies, keychain.copyTrace.count)
       XCTAssertEqual(keychain.contexts.count, keychain.copyTrace.count)
       XCTAssertTrue(keychain.copyTrace.allSatisfy {
-        $0.returnsAttributes && !$0.hasReturnData && !$0.hasReturnReference
-          && !$0.hasReturnPersistentReference && !$0.hasAuthenticationUI && !$0.interactionNotAllowed
+        $0.returnsAttributes && !$0.hasReturnReference
+          && !$0.hasReturnPersistentReference && !$0.hasAuthenticationUI
       })
-      XCTAssertEqual(Set(keychain.copyTrace.map(\.context)).count, 1)
+      XCTAssertTrue(keychain.copyTrace.dropLast().allSatisfy { !$0.hasReturnData && $0.interactionNotAllowed })
+      XCTAssertEqual(keychain.copyTrace.last?.hasReturnData, true)
+      XCTAssertEqual(keychain.copyTrace.last?.interactionNotAllowed, false)
       for context in keychain.contexts {
         var error: NSError?
         XCTAssertFalse(context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error))
@@ -4971,6 +4998,7 @@ final class VaultTests: XCTestCase {
 
   func testInspectionChannelSeparatesAuthenticationOutcomesFromUnknownProviderFailure() {
     let keychain = InventoryKeychain()
+    keychain.permitsAuthentication = true
     keychain.result = protectedInventoryAttributes()
     let admission = IOSRustAdmission(), gate = IOSVaultStorageGate()
     let coordinator = IOSVaultCoordinator(testKeychain: keychain,
@@ -6296,6 +6324,10 @@ final class VaultTests: XCTestCase {
   }
 
   func testApprovalOriginalDeadlineBoundsAuthenticationAndResponseConversion() {
+    let original = vault_qr_lifetime_policy()
+    XCTAssertEqual(original.status, 0)
+    defer { XCTAssertEqual(vault_qr_lifetime_policy_set(original.lifetime_kind).status, 0) }
+    XCTAssertEqual(vault_qr_lifetime_policy_set(IOSQrLifetime.timedTag).status, 0)
     for point in 0...2 {
       let clock = VaultTestClock()
       let keychain = SyntheticVaultKeychain()
