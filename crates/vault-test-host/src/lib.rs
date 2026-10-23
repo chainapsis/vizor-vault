@@ -71,6 +71,7 @@ pub mod shared_spend_fixture;
 pub mod signed_fixture;
 pub mod signing_round_verification_fixture;
 pub mod transport_boundary_fixture;
+pub mod ufvk_round_measurement;
 
 pub mod qr_fixture;
 pub mod receive_fixture;
