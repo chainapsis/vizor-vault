@@ -8,6 +8,7 @@ import android.graphics.drawable.StateListDrawable
 import android.os.Looper
 import android.os.SystemClock
 import android.text.InputType
+import android.text.method.PasswordTransformationMethod
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -226,6 +227,7 @@ internal class AndroidPassphraseOverlay(
             imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
             privateImeOptions = SECRET_INPUT_PRIVATE_IME_OPTIONS
             isSingleLine = true
+            transformationMethod = PasswordTransformationMethod.getInstance()
             isSaveEnabled = false
             importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO
             importantForContentCapture = IMPORTANT_FOR_CONTENT_CAPTURE_NO
