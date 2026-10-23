@@ -1651,29 +1651,42 @@ final class VaultTests: XCTestCase {
     }
   }
 
-  func testAcceptedViewingExportDrainsBorrowedRootAfterCallerClosesIt() throws {
-    let gate = IOSVaultStorageGate()
+  func testAcceptedViewingExportRejectsPublicationAndDrainsBorrowedRootAfterCallerClosesIt() throws {
+    let gate = IOSVaultStorageGate(), sessions = FaultVaultSessions()
     let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(), storageGate: gate)
+      testExpectations: SyntheticVaultExpectations(), storageGate: gate, sessions: sessions)
     onMain { coordinator.didBecomeActive() }
     create(coordinator)
     let root = try gate.reserveOwner()
-    let finished = expectation(description: "accepted viewing export drains its borrowed use")
-    var display: IOSVaultDisplayBuffer?
+    let entered = expectation(description: "accepted viewing export entered native finish")
+    let finished = expectation(description: "closed root rejects publication after worker drain")
+    let release = DispatchSemaphore(value: 0)
+    sessions.beforePairingFinish = {
+      XCTAssertTrue(root.isCurrent)
+      entered.fulfill()
+      XCTAssertEqual(release.wait(timeout: .now() + 8), .success)
+    }
     onMain {
       coordinator.withStorageOwner(root) {
         coordinator.exportAccount(id: Self.accountRevealId) { result in
-          XCTAssertNil(result.failure)
-          display = try? result.get().0
+          XCTAssertEqual(result.failure, .cancelled)
           finished.fulfill()
         }
       }
-      root.close()
     }
+    wait(for: [entered], timeout: 8)
+    onMain {
+      root.close()
+      XCTAssertFalse(root.isCurrent)
+      XCTAssertTrue(coordinator.isBusy)
+      expectRemovalBlocked(gate, by: .busy)
+    }
+    release.signal()
     wait(for: [finished], timeout: 8)
-    XCTAssertNotNil(display?.withBytes { $0.count })
-    discard(coordinator)
-    XCTAssertNil(display?.withBytes { $0.count })
+    XCTAssertFalse(coordinator.isBusy)
+    XCTAssertEqual(sessions.pairingExports, 1)
+    XCTAssertEqual(sessions.pairingExportCancels, 0)
+    XCTAssertEqual(sessions.pairingRenders, 0)
     XCTAssertFalse(gate.hasCleanupFault)
     let removal = try gate.reserveRemoval(); removal.close()
   }
@@ -4870,34 +4883,44 @@ final class VaultTests: XCTestCase {
   }
 
   func testFailedInventoryNeverTreatsAuthenticationOrStorageFailureAsAnEmptyVault() {
-    let expectations = SyntheticVaultExpectations()
     let keychain = InventoryKeychain()
     keychain.result = protectedInventoryAttributes()
-    for (status, expected, issue) in [
-      (errSecItemNotFound, IOSVaultInventory.empty, nil as IOSVaultInspectionIssue?),
-      (errSecDecode, .corrupt, .keychainCorrupt),
-      (errSecInteractionNotAllowed, .locked, nil),
-      (errSecNotAvailable, .unavailable, .keychainUnavailable),
-      (errSecAuthFailed, .unavailable, .keychainFailure),
-      (errSecMissingEntitlement, .unavailable, .keychainFailure),
-      (errSecParam, .unavailable, .keychainFailure),
-      (errSecUserCanceled, .unavailable, .keychainFailure),
+    keychain.status = errSecInteractionNotAllowed
+    let absentMarker = IOSVaultInventory.observe(
+      keychain: keychain, expectations: SyntheticVaultExpectations())
+    XCTAssertEqual(absentMarker.state, .inconsistent)
+    XCTAssertEqual(absentMarker.issue, .markerMissing)
+    XCTAssertEqual(keychain.copyTrace.map(\.identity), IOSVaultIdentity.known)
+    for (status, markerPresent, expected, issue) in [
+      (errSecItemNotFound, false, IOSVaultInventory.empty, nil as IOSVaultInspectionIssue?),
+      (errSecDecode, true, .corrupt, .keychainCorrupt),
+      (errSecInteractionNotAllowed, true, .locked, nil),
+      (errSecNotAvailable, true, .unavailable, .keychainUnavailable),
+      (errSecAuthFailed, true, .unavailable, .keychainFailure),
+      (errSecMissingEntitlement, true, .unavailable, .keychainFailure),
+      (errSecParam, true, .unavailable, .keychainFailure),
+      (errSecUserCanceled, true, .unavailable, .keychainFailure),
     ] {
       let before = keychain.copyTrace.count
       keychain.status = status
+      let expectations = SyntheticVaultExpectations(present: markerPresent)
       let observed = IOSVaultInventory.observe(keychain: keychain, expectations: expectations)
       XCTAssertEqual(observed.state, expected)
       XCTAssertEqual(observed.issue, issue)
       let trace = Array(keychain.copyTrace.dropFirst(before))
       let selected = IOSVaultIdentity.bound
       let selectedIndex = IOSVaultIdentity.known.firstIndex(of: selected)!
-      let scansEveryIdentity = status == errSecItemNotFound || status == errSecInteractionNotAllowed
-      let expectedIdentities = scansEveryIdentity
-        ? IOSVaultIdentity.known
-        : Array(IOSVaultIdentity.known.prefix(selectedIndex + 1))
+      let expectedIdentities: [IOSVaultIdentity]
+      if status == errSecInteractionNotAllowed {
+        expectedIdentities = IOSVaultIdentity.known + [selected]
+      } else if status == errSecItemNotFound {
+        expectedIdentities = IOSVaultIdentity.known
+      } else {
+        expectedIdentities = Array(IOSVaultIdentity.known.prefix(selectedIndex + 1))
+      }
       XCTAssertEqual(trace.map(\.identity), expectedIdentities)
-      XCTAssertEqual(trace[selectedIndex].status, status)
-      for (index, entry) in trace.enumerated() where index != selectedIndex {
+      XCTAssertTrue(trace.filter { $0.identity == selected }.allSatisfy { $0.status == status })
+      for entry in trace where entry.identity != selected {
         XCTAssertEqual(entry.status, errSecItemNotFound)
       }
     }
@@ -7009,7 +7032,9 @@ final class VaultTests: XCTestCase {
     XCTAssertNotNil(owner?.copyHandle())
     XCTAssertEqual(keychain.readPolicies.count, reads)
     awaitCleanup(coordinator)
-    XCTAssertEqual(sessions.cancellations, 0)
+    XCTAssertNil(owner?.copyHandle())
+    XCTAssertEqual(sessions.cancellations, 1)
+    XCTAssertEqual(sessions.cancellationResults, [0])
     XCTAssertEqual(sessions.resets, 0)
     XCTAssertFalse(coordinator.hasCleanupFault)
   }
