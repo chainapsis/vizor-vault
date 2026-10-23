@@ -7201,6 +7201,24 @@ final class VaultTests: XCTestCase {
     }
   }
 
+  func testScanHandleOwnerCapturesLifetimeWithInjectedClock() {
+    let clock = VaultTestClock()
+    let owner = IOSVaultScanHandleOwner(now: clock.now, cancel: { _ in 0 })
+    XCTAssertTrue(owner.beginAdoption())
+    var result = VaultScanResult()
+    result.status = 0
+    result.lifetime_kind = IOSQrLifetime.timedTag
+    result.remaining_ms = 120_000
+    withUnsafeMutableBytes(of: &result.handle.bytes) {
+      $0.initializeMemory(as: UInt8.self, repeating: 7)
+    }
+    XCTAssertNil(owner.accept(result).failure)
+    XCTAssertEqual(owner.lifetime, .timed(deadline: 220))
+    XCTAssertNil(owner.lifetime?.failure(now: 219.999))
+    XCTAssertEqual(owner.lifetime?.failure(now: 220), .expired)
+    XCTAssertTrue(owner.close())
+  }
+
   func testCameraRegistryRejectsOccupiedScanAndStaleViewAfterReplacement() {
     let registry = IOSCameraAdmissionRegistry()
     let first = String(repeating: "a", count: 64)
