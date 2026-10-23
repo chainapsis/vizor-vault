@@ -331,25 +331,22 @@ fn sign_validated_item(
             .map_err(|error| OrdinaryError::Signing(format!("{error:?}")))?;
     }
     let signed = signer.finish();
-    let signatures = validated
-        .required_signatures
-        .iter()
-        .map(|location| {
-            let signature = signed
-                .ironwood()
-                .actions()
-                .get(location.action_index as usize)
-                .and_then(|action| *action.spend().spend_auth_sig())
-                .ok_or(OrdinaryError::MissingProducedSignature(
-                    location.action_index,
-                ))?;
-            Ok(ActionSignature {
-                pool: PoolId::Ironwood,
-                action_index: location.action_index,
-                signature,
-            })
-        })
-        .collect::<Result<Vec<_>, OrdinaryError>>()?;
+    let mut signatures = Vec::with_capacity(validated.required_signatures.len());
+    for location in &validated.required_signatures {
+        let signature = signed
+            .ironwood()
+            .actions()
+            .get(location.action_index as usize)
+            .and_then(|action| *action.spend().spend_auth_sig())
+            .ok_or(OrdinaryError::MissingProducedSignature(
+                location.action_index,
+            ))?;
+        signatures.push(ActionSignature {
+            pool: PoolId::Ironwood,
+            action_index: location.action_index,
+            signature,
+        });
+    }
     seal_protocol::SigningResponse::new(
         validated.request_id,
         validated.account_commitment,
@@ -473,6 +470,11 @@ mod tests {
                 .items
                 .iter()
                 .all(|item| !item.response.signatures.is_empty())
+        );
+        assert!(
+            response.items.iter().all(|item| {
+                item.response.signatures.capacity() == item.response.signatures.len()
+            })
         );
     }
 

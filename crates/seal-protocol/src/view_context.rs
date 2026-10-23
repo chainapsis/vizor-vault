@@ -1,4 +1,5 @@
 use minicbor::{Decoder, Encoder};
+use zeroize::Zeroize;
 
 use crate::{AccountExport, Error, Message, PROTOCOL_VERSION};
 
@@ -12,8 +13,13 @@ pub struct AccountPairingEnvelopeV1 {
 
 impl AccountPairingEnvelopeV1 {
     pub fn new(base_account: AccountExport) -> Result<Self, Error> {
-        let value = Self { base_account };
-        value.validate()?;
+        let mut value = Self { base_account };
+        if let Err(error) = value.validate() {
+            value.base_account.canonical_ufvk.zeroize();
+            #[cfg(test)]
+            crate::record_ufvk_temp_cleanup(value.base_account.canonical_ufvk.is_empty());
+            return Err(error);
+        }
         Ok(value)
     }
 

@@ -905,8 +905,9 @@ pub(super) fn render_response_guarded(
 /// only this lease. The original request deadline also bounds conversion.
 ///
 /// # Safety
-/// `input` must remain readable for `len` bytes during this call. The native
-/// caller owns and erases the original CBOR after conversion, including errors.
+/// `input` must remain valid, readable, and unchanged for `len` bytes during
+/// this call, with no concurrent mutation. The native caller owns and erases
+/// the original CBOR after conversion, including errors.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn seal_native_render_response(
     lease: SealNativeToken,
@@ -921,7 +922,8 @@ pub unsafe extern "C" fn seal_native_render_response(
         if len > MAX_TRANSPARENT_OPERATION_RESPONSE_DISPLAY_INPUT {
             return Err(SealNativeStatus::ResponseLimit);
         }
-        // SAFETY: The native caller supplies a bounded readable borrowed region.
+        // SAFETY: Bounds were checked above, and the caller contract keeps this
+        // borrowed region valid and unchanged without concurrent mutation.
         let response = Zeroizing::new(unsafe { std::slice::from_raw_parts(input, len) }.to_vec());
         let lifetime = with_owner(|owner| owner.response_lifetime(lease, Instant::now()))??;
         render_response_guarded(lease, response).map(|display| (display, lifetime))
@@ -1250,8 +1252,9 @@ pub extern "C" fn seal_native_abort(lease: SealNativeToken, reason: u32) -> Seal
 /// Returns canonical protocol CBOR, never a JSON success callback.
 ///
 /// # Safety
-/// `input` must remain readable for `len` bytes during this call. The caller
-/// retains ownership and must clear its plaintext as soon as the call returns.
+/// `input` must remain valid, readable, and unchanged for `len` bytes during
+/// this call, with no concurrent mutation. The caller retains ownership and
+/// must clear its plaintext as soon as the call returns.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn seal_native_finish(
     lease: SealNativeToken,
@@ -1264,7 +1267,8 @@ pub unsafe extern "C" fn seal_native_finish(
             let _ = with_owner(|owner| owner.abort_native(lease, Instant::now()));
             return Err(SealNativeStatus::InvalidInput);
         }
-        // SAFETY: The native caller supplies a readable borrowed region.
+        // SAFETY: The exact length was checked above, and the caller contract
+        // keeps this region valid and unchanged without concurrent mutation.
         let borrowed = unsafe { std::slice::from_raw_parts(input, len) };
         let authenticated = Zeroizing::new(borrowed.to_vec());
         finish_guarded(lease, authenticated)

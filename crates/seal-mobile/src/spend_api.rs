@@ -2071,9 +2071,10 @@ fn scan_preflight_failure(error: seal_core::spend_v2::SpendError) -> SealNativeS
 }
 
 /// # Safety
-/// For a nonzero in-range length, `fragment` must remain readable for `len`
-/// bytes during this call. An out-of-range length is never read and may use
-/// a null pointer, so native adapters can reject it without copying input.
+/// For a nonzero in-range length, `fragment` must remain valid, readable, and
+/// unchanged for `len` bytes during this call, with no concurrent mutation. An
+/// out-of-range length is never read and may use a null pointer, so native
+/// adapters can reject it without copying input.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn seal_spend_scan_frame(
     handle: SealNativeToken,
@@ -2105,6 +2106,9 @@ pub unsafe extern "C" fn seal_spend_scan_frame(
             if fragment.is_null() || len == 0 {
                 return Err(SealNativeStatus::InvalidInput);
             }
+            // SAFETY: The non-null pointer and in-range length were checked, and
+            // the caller contract keeps this region valid and unchanged without
+            // concurrent mutation.
             let fragment =
                 std::str::from_utf8(unsafe { std::slice::from_raw_parts(fragment, len) })
                     .map_err(|_| SealNativeStatus::InvalidInput)?;
@@ -2569,8 +2573,9 @@ fn finish_spend(
 }
 
 /// # Safety
-/// `payload` must be the borrowed 80-byte protected record and is cleared by
-/// the native caller after return.
+/// `payload` must be the borrowed 80-byte protected record and remain valid,
+/// readable, and unchanged during this call, with no concurrent mutation. The
+/// native caller clears it after return.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn seal_vault_spend_finish(
     lease: SealNativeToken,
@@ -2582,6 +2587,9 @@ pub unsafe extern "C" fn seal_vault_spend_finish(
         if payload.is_null() || len != seal_core::native_vault::PAYLOAD_BYTES {
             return Err(SealNativeStatus::InvalidInput);
         }
+        // SAFETY: The exact length and non-null pointer were checked, and the
+        // caller contract keeps this payload valid and unchanged without
+        // concurrent mutation.
         finish_spend(lease, unsafe { std::slice::from_raw_parts(payload, len) })
     }))
     .unwrap_or_else(|_| {
@@ -2727,7 +2735,8 @@ pub extern "C" fn seal_spend_abort(lease: SealNativeToken) -> SealNativeStatus {
 /// once. It has no key access and cannot restart signing.
 ///
 /// # Safety
-/// `input` must remain readable for `len` bytes during this call.
+/// `input` must remain valid, readable, and unchanged for `len` bytes during
+/// this call, with no concurrent mutation.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn seal_spend_render_response(
     lease: SealNativeToken,
@@ -2739,6 +2748,8 @@ pub unsafe extern "C" fn seal_spend_render_response(
         if input.is_null() || len == 0 || len > MAX_SPEND_RESPONSE_DISPLAY_INPUT {
             return Err(SealNativeStatus::InvalidInput);
         }
+        // SAFETY: Null and bounds were checked above, and the caller contract
+        // keeps this region valid and unchanged without concurrent mutation.
         let response = Zeroizing::new(unsafe { std::slice::from_raw_parts(input, len) }.to_vec());
         let fingerprint: [u8; 32] = Sha256::digest(response.as_slice()).into();
         let (binding, required, lifetime) = native_api::with_owner(|owner| {

@@ -20,6 +20,7 @@ use zcash_protocol::{
     value::MAX_MONEY,
 };
 use zcash_script::script::Evaluable;
+use zeroize::Zeroize;
 
 use crate::{AccountContext, derive_matching_spending_key, network_params};
 
@@ -163,6 +164,14 @@ pub struct ReviewedTransparentInput {
 pub struct TransparentInputSignature {
     pub action_index: u32,
     pub signature: [u8; 64],
+}
+
+impl Drop for TransparentInputSignature {
+    fn drop(&mut self) {
+        self.signature.zeroize();
+        #[cfg(test)]
+        tests::record_signature_drop(self.signature.iter().all(|byte| *byte == 0));
+    }
 }
 
 /// Ownership classification for one transparent output.
@@ -723,6 +732,19 @@ mod tests {
     use pczt::roles::redactor::Redactor;
     use seal_protocol::Message;
 
+    thread_local! {
+        static SIGNATURE_DROPS: std::cell::Cell<(usize, usize)> = const {
+            std::cell::Cell::new((0, 0))
+        };
+    }
+
+    pub(super) fn record_signature_drop(cleared: bool) {
+        SIGNATURE_DROPS.with(|counts| {
+            let (drops, uncleared) = counts.get();
+            counts.set((drops + 1, uncleared + usize::from(!cleared)));
+        });
+    }
+
     const ACCOUNT: &[u8] = include_bytes!(
         "../../seal-mobile/test-fixtures/linked-tex-native-vault/account-export.cbor"
     );
@@ -768,6 +790,19 @@ mod tests {
             ordinary,
             context,
         )
+    }
+
+    #[test]
+    fn transparent_signature_clones_are_erased_on_drop() {
+        let signature = TransparentInputSignature {
+            action_index: 3,
+            signature: [0x53; 64],
+        };
+        let cloned = signature.clone();
+        assert_eq!(signature, cloned);
+        SIGNATURE_DROPS.with(|counts| counts.set((0, 0)));
+        drop((signature, cloned));
+        SIGNATURE_DROPS.with(|counts| assert_eq!(counts.get(), (2, 0)));
     }
 
     #[test]
@@ -983,6 +1018,7 @@ mod tests {
             sign_transparent_inputs(network, &pczt, &context, &ordinary, &reviewed, &seed).unwrap();
 
         assert_eq!(signatures.len(), 1);
+        assert_eq!(signatures.capacity(), reviewed.len());
         assert_eq!(signatures[0].action_index, 0);
         let signature =
             secp256k1::ecdsa::Signature::from_compact(&signatures[0].signature).unwrap();

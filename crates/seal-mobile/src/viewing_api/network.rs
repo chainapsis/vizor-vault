@@ -157,7 +157,8 @@ pub extern "C" fn seal_network_state() -> SealNetworkStateResult {
 /// No generation supplied by Flutter is accepted by the platform adapters.
 ///
 /// # Safety
-/// `generation` must be readable for exactly 32 bytes.
+/// `generation` must remain valid, readable, and unchanged for exactly 32 bytes
+/// during this call, with no concurrent mutation.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn seal_network_bind_current(
     generation: *const u8,
@@ -175,6 +176,9 @@ pub unsafe extern "C" fn seal_network_bind_current(
         if mutation_pending(&owner) {
             return SealNativeStatus::Pending;
         }
+        // SAFETY: The exact length and non-null pointer were checked, and the
+        // caller contract keeps this region valid and unchanged without
+        // concurrent mutation.
         let bytes: [u8; 32] = unsafe { std::slice::from_raw_parts(generation, len) }
             .try_into()
             .expect("validated generation length");
@@ -222,7 +226,8 @@ fn quiescent(owner: &ViewingOwner, session: &SessionOwner) -> Result<(), SealNat
 /// No empty-wallet or target-storage namespace exists.
 ///
 /// # Safety
-/// `generation` must remain readable for exactly 32 bytes.
+/// `generation` must remain valid, readable, and unchanged for exactly 32 bytes
+/// during this call, with no concurrent mutation.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn seal_network_switch_begin(
     target: u32,
@@ -235,6 +240,9 @@ pub unsafe extern "C" fn seal_network_switch_begin(
         if target == selected_network() || generation.is_null() || len != 32 {
             return Err(SealNativeStatus::InvalidInput);
         }
+        // SAFETY: The exact length and non-null pointer were checked, and the
+        // caller contract keeps this region valid and unchanged without
+        // concurrent mutation.
         let generation: [u8; 32] = unsafe { std::slice::from_raw_parts(generation, len) }
             .try_into()
             .expect("validated custody generation length");
@@ -354,7 +362,8 @@ impl Drop for PreparationGuard {
 }
 
 /// # Safety
-/// The native protected payload must be readable for exactly `len` bytes.
+/// The native protected payload must remain valid, readable, and unchanged for
+/// exactly `len` bytes during this call, with no concurrent mutation.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn seal_network_switch_prepare(
     token: SealNativeToken,
@@ -398,6 +407,9 @@ pub unsafe extern "C" fn seal_network_switch_prepare(
             completed: false,
         };
         let identities = (|| {
+            // SAFETY: The exact length and non-null pointer were checked, and
+            // the caller contract keeps this payload valid and unchanged without
+            // concurrent mutation.
             let bytes = unsafe { std::slice::from_raw_parts(payload, len) };
             let source = vault_api::selected_material(bytes)?;
             let verified_source = source

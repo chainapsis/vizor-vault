@@ -13,7 +13,8 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::{
     AccountCommitment, ActionSignature, Error, MAX_ACTION_SIGNATURES, MAX_ENVELOPE_BYTES,
     MAX_PCZT_BYTES, Message, NetworkId, PROTOCOL_VERSION, PoolId, RequestDigest, RequestId,
-    ReviewHash, SigningRequest, SigningResponse, encode_signing_response, read_fixed,
+    ReviewHash, SigningRequest, SigningResponse, encode_internal_signing_request,
+    encode_signing_response, read_fixed,
     sensitive::{CountingWriter, SensitiveWriter},
     validate_action_signatures,
 };
@@ -39,8 +40,12 @@ pub enum IndependentSpendRequest {
 impl IndependentSpendRequest {
     fn encode(&self) -> Result<Vec<u8>, Error> {
         match self {
-            Self::Signing(value) => Message::SigningRequest(value.clone()).encode(),
+            Self::Signing(value) => encode_internal_signing_request(value),
         }
+    }
+
+    fn encode_sensitive(&self) -> Result<Zeroizing<Vec<u8>>, Error> {
+        Ok(Zeroizing::new(self.encode()?))
     }
 
     fn network(&self) -> NetworkId {
@@ -191,14 +196,15 @@ impl IndependentSpendBundleRequest {
         if value.bundle_digest != claimed {
             return Err(invalid("request digest"));
         }
-        if value.encode()?.as_slice() != bytes {
+        if Zeroizing::new(value.encode()?).as_slice() != bytes {
             return Err(Error::NonCanonicalCbor);
         }
         Ok(value)
     }
 
     fn ensure_envelope_bound(&self) -> Result<(), Error> {
-        check_envelope(encode_request(self)?).map(|_| ())
+        let encoded = Zeroizing::new(encode_request(self)?);
+        check_input_envelope(&encoded)
     }
 }
 
@@ -674,7 +680,7 @@ fn validate_request_items(
         {
             return Err(invalid("child request binding"));
         }
-        item.request.encode()?;
+        let _encoded = item.request.encode_sensitive()?;
         total_pczt_bytes = total_pczt_bytes
             .checked_add(item.request.pczt_len())
             .ok_or(invalid("PCZT bytes"))?;
@@ -735,16 +741,23 @@ fn compute_request_digest(
     account_commitment: AccountCommitment,
     items: &[IndependentSpendBundleRequestItem],
 ) -> Result<IndependentSpendBundleDigest, Error> {
-    let mut encoder = Encoder::new(Vec::new());
+    let mut counter = Encoder::new(CountingWriter::default());
+    encode_request_prefix(&mut counter, bundle_id, network, account_commitment, items)?;
+    let measured = counter.into_writer().len();
+    let mut encoder = Encoder::new(SensitiveWriter::with_capacity(measured));
     encode_request_prefix(&mut encoder, bundle_id, network, account_commitment, items)?;
+    let preimage = encoder
+        .into_writer()
+        .finish()
+        .map_err(|_| Error::CborEncode)?;
     let mut hash = Sha256::new();
     hash.update(REQUEST_DOMAIN);
-    hash.update(encoder.into_writer());
+    hash.update(preimage.as_slice());
     Ok(IndependentSpendBundleDigest(hash.finalize().into()))
 }
 
-fn encode_request_prefix(
-    encoder: &mut Encoder<Vec<u8>>,
+fn encode_request_prefix<W: minicbor::encode::Write>(
+    encoder: &mut Encoder<W>,
     bundle_id: IndependentSpendBundleId,
     network: NetworkId,
     account_commitment: AccountCommitment,
@@ -760,7 +773,7 @@ fn encode_request_prefix(
         .and_then(|e| e.array(items.len() as u64))
         .map_err(|_| Error::CborEncode)?;
     for item in items {
-        let child = item.request.encode()?;
+        let child = item.request.encode_sensitive()?;
         encoder
             .array(2)
             .and_then(|e| e.u32(item.ordinal))
@@ -782,7 +795,7 @@ fn encode_request(value: &IndependentSpendBundleRequest) -> Result<Vec<u8>, Erro
         .and_then(|e| e.array(value.items.len() as u64))
         .map_err(|_| Error::CborEncode)?;
     for item in &value.items {
-        let child = item.request.encode()?;
+        let child = item.request.encode_sensitive()?;
         encoder
             .array(2)
             .and_then(|e| e.u32(item.ordinal))

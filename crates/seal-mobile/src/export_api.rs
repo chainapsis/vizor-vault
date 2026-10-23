@@ -243,7 +243,8 @@ fn finish(lease: SealNativeToken) -> Result<SealNativeFinishResult, SealNativeSt
 /// UI intent remain bound to the returned one-use lease for 120 seconds.
 ///
 /// # Safety
-/// `intent` must be readable for `intent_len` bytes during this call.
+/// `intent` must remain valid, readable, and unchanged for `intent_len` bytes
+/// during this call, with no concurrent mutation.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn seal_vault_export_begin(
     kind: u32,
@@ -256,7 +257,8 @@ pub unsafe extern "C" fn seal_vault_export_begin(
             return Err(SealNativeStatus::InvalidInput);
         }
         let mut owned_intent = [0; EXPORT_INTENT_BYTES];
-        // SAFETY: The caller provides an exact readable intent region.
+        // SAFETY: The exact length was checked above, and the caller contract
+        // keeps this intent valid and unchanged without concurrent mutation.
         owned_intent.copy_from_slice(unsafe { std::slice::from_raw_parts(intent, intent_len) });
         let lifetime = qr_lifetime::QrLifetime::capture(SESSION_TIMEOUT)?;
         begin(

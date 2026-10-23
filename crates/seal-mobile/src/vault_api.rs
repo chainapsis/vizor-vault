@@ -643,7 +643,9 @@ fn decode_words(bytes: &[u8], count: usize) -> Result<Zeroizing<Vec<u16>>, SealN
 }
 
 /// # Safety
-/// `input` must be readable for `len` bytes. Native caller clears it afterwards.
+/// `input` must remain valid, readable, and unchanged for `len` bytes during
+/// this call, with no concurrent mutation. The native caller clears it after
+/// the call returns.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn seal_vault_restore(input: *const u8, len: usize) -> SealNativeLeaseResult {
     let _network_entry = crate::network_api::entry();
@@ -652,7 +654,9 @@ pub unsafe extern "C" fn seal_vault_restore(input: *const u8, len: usize) -> Sea
             if input.is_null() || len != WORD_COUNT * 2 {
                 return Err(SealNativeStatus::InvalidInput);
             }
-            // SAFETY: Native caller's borrowed region is valid for the call.
+            // SAFETY: The exact length was checked above, and the caller
+            // contract keeps this region valid and unchanged without concurrent
+            // mutation.
             let words = decode_words(
                 unsafe { std::slice::from_raw_parts(input, len) },
                 WORD_COUNT,
@@ -700,8 +704,9 @@ pub extern "C" fn seal_vault_challenge(token: SealNativeToken) -> SealNativeFini
 }
 
 /// # Safety
-/// `input` must be readable for `len` bytes. Three big-endian word indices for
-/// a generated or dice-created draft only; restored drafts use
+/// `input` must remain valid, readable, and unchanged for `len` bytes during
+/// this call, with no concurrent mutation. It contains three big-endian word
+/// indices for a generated or dice-created draft only; restored drafts use
 /// [`seal_vault_complete_restore`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn seal_vault_confirm(
@@ -715,7 +720,8 @@ pub unsafe extern "C" fn seal_vault_confirm(
             let _ = with_draft(|draft| draft.abort(token, Instant::now()));
             return Err(SealNativeStatus::InvalidInput);
         }
-        // SAFETY: Native caller's borrowed region is valid for the call.
+        // SAFETY: The exact length was checked above, and the caller contract
+        // keeps this region valid and unchanged without concurrent mutation.
         let words = match decode_words(
             unsafe { std::slice::from_raw_parts(input, len) },
             CONFIRMATION_COUNT,
@@ -749,7 +755,8 @@ pub extern "C" fn seal_vault_abort(token: SealNativeToken) -> SealNativeStatus {
 
 /// Renders a canonical linked-TEX extension without disclosing its CBOR to Dart.
 /// # Safety
-/// `input` must remain readable for `len` bytes during this call.
+/// `input` must remain valid, readable, and unchanged for `len` bytes during
+/// this call, with no concurrent mutation.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn seal_vault_render_tex_account_extension(
     input: *const u8,
@@ -760,6 +767,8 @@ pub unsafe extern "C" fn seal_vault_render_tex_account_extension(
         if input.is_null() || len == 0 || len > 1536 {
             return Err(SealNativeStatus::InvalidInput);
         }
+        // SAFETY: Null and bounds were checked above, and the caller contract
+        // keeps this region valid and unchanged without concurrent mutation.
         display::tex_account_extension_display(unsafe { std::slice::from_raw_parts(input, len) })
             .map_err(|_| SealNativeStatus::InvalidInput)
     }))
@@ -792,7 +801,8 @@ pub unsafe extern "C" fn seal_vault_render_tex_account_extension(
 /// The input is public account data, but remains outside the Dart channel.
 ///
 /// # Safety
-/// `input` must remain readable for `len` bytes during this call.
+/// `input` must remain valid, readable, and unchanged for `len` bytes during
+/// this call, with no concurrent mutation.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn seal_vault_render_pairing_context(
     input: *const u8,
@@ -803,6 +813,8 @@ pub unsafe extern "C" fn seal_vault_render_pairing_context(
         if input.is_null() || len == 0 || len > seal_protocol::MAX_ENVELOPE_BYTES {
             return Err(SealNativeStatus::InvalidInput);
         }
+        // SAFETY: Null and bounds were checked above, and the caller contract
+        // keeps this region valid and unchanged without concurrent mutation.
         display::pairing_account_display(unsafe { std::slice::from_raw_parts(input, len) })
             .map_err(|_| SealNativeStatus::InvalidInput)
     }))
@@ -1124,7 +1136,8 @@ fn begin_linked_tex_review_scan(
 /// network: 0 valid, 1 invalid. Noncanonical record domains are invalid.
 /// This grants no request or signing authority.
 /// # Safety
-/// `input` must be readable for `len` bytes and cleared by the native caller.
+/// `input` must remain valid, readable, and unchanged for `len` bytes during
+/// this call, with no concurrent mutation, and be cleared by the native caller.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn seal_vault_network_status(
     input: *const u8,
@@ -1135,7 +1148,8 @@ pub unsafe extern "C" fn seal_vault_network_status(
         if input.is_null() || len != PAYLOAD_BYTES {
             return SealNativeStatus::InvalidInput;
         }
-        // SAFETY: Native caller's borrowed region is valid for the call.
+        // SAFETY: The exact length was checked above, and the caller contract
+        // keeps this region valid and unchanged without concurrent mutation.
         network_status(unsafe { std::slice::from_raw_parts(input, len) })
     }))
     .unwrap_or(SealNativeStatus::Internal)
@@ -1144,7 +1158,8 @@ pub unsafe extern "C" fn seal_vault_network_status(
 /// Validates the complete canonical Mainnet custody record. Noncanonical
 /// record domains fail validation; request NetworkId checks are separate.
 /// # Safety
-/// `input` must be readable for `len` bytes and cleared by the native caller.
+/// `input` must remain valid, readable, and unchanged for `len` bytes during
+/// this call, with no concurrent mutation, and be cleared by the native caller.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn seal_vault_validate(input: *const u8, len: usize) -> SealNativeStatus {
     let _network_entry = crate::network_api::entry();
@@ -1152,7 +1167,8 @@ pub unsafe extern "C" fn seal_vault_validate(input: *const u8, len: usize) -> Se
         if input.is_null() || len != PAYLOAD_BYTES {
             return SealNativeStatus::InvalidInput;
         }
-        // SAFETY: Native caller's borrowed region is valid for the call.
+        // SAFETY: The exact length was checked above, and the caller contract
+        // keeps this region valid and unchanged without concurrent mutation.
         match seal_core::native_vault::VerifiedVaultCustody::from_protected_payload(unsafe {
             std::slice::from_raw_parts(input, len)
         }) {

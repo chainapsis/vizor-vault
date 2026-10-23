@@ -594,23 +594,20 @@ pub fn sign_linked_tex_authorized(
             .map_err(|error| LinkedTexError::Signing(format!("{error:?}")))?;
     }
     let signed_funding = funding_signer.finish();
-    let funding_signatures = fresh
-        .funding_signatures
-        .iter()
-        .map(|location| {
-            let signature = signed_funding
-                .ironwood()
-                .actions()
-                .get(location.action_index as usize)
-                .and_then(|action| *action.spend().spend_auth_sig())
-                .ok_or_else(|| LinkedTexError::Signing("missing Ironwood signature".into()))?;
-            Ok(ActionSignature {
-                pool: PoolId::Ironwood,
-                action_index: location.action_index,
-                signature,
-            })
-        })
-        .collect::<Result<Vec<_>, LinkedTexError>>()?;
+    let mut funding_signatures = Vec::with_capacity(fresh.funding_signatures.len());
+    for location in &fresh.funding_signatures {
+        let signature = signed_funding
+            .ironwood()
+            .actions()
+            .get(location.action_index as usize)
+            .and_then(|action| *action.spend().spend_auth_sig())
+            .ok_or_else(|| LinkedTexError::Signing("missing Ironwood signature".into()))?;
+        funding_signatures.push(ActionSignature {
+            pool: PoolId::Ironwood,
+            action_index: location.action_index,
+            signature,
+        });
+    }
     let funding_response = SigningResponse::new(
         fresh.request.funding.request_id,
         fresh.request.account_commitment,
@@ -791,7 +788,22 @@ fn verify(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use seal_protocol::NetworkId;
+    use seal_protocol::{Message, NetworkId};
+
+    // Public BIP39 entropy-zero seed used by the checked-in native-vault fixture.
+    const SEED: [u8; 64] = [
+        0x40, 0x8b, 0x28, 0x5c, 0x12, 0x38, 0x36, 0x00, 0x4f, 0x4b, 0x88, 0x42, 0xc8, 0x93, 0x24,
+        0xc1, 0xf0, 0x13, 0x82, 0x45, 0x0c, 0x0d, 0x43, 0x9a, 0xf3, 0x45, 0xba, 0x7f, 0xc4, 0x9a,
+        0xcf, 0x70, 0x54, 0x89, 0xc6, 0xfc, 0x77, 0xdb, 0xd4, 0xe3, 0xdc, 0x1d, 0xd8, 0xcc, 0x6b,
+        0xc9, 0xf0, 0x43, 0xdb, 0x8a, 0xda, 0x1e, 0x24, 0x3c, 0x4a, 0x0e, 0xaf, 0xb2, 0x90, 0xd3,
+        0x99, 0x48, 0x08, 0x40,
+    ];
+    const ACCOUNT: &[u8] = include_bytes!(
+        "../../seal-mobile/test-fixtures/linked-tex-native-vault/account-export.cbor"
+    );
+    const EXTENSION: &[u8] = include_bytes!(
+        "../../seal-mobile/test-fixtures/linked-tex-native-vault/tex-account-extension.cbor"
+    );
 
     #[test]
     fn linked_tex_parse_preserves_the_typed_sapling_rejection() {
@@ -804,5 +816,39 @@ mod tests {
             parse(Policy::nu6_3(NetworkId::Testnet), &bytes),
             Err(LinkedTexError::Pczt(OrdinaryError::UnsupportedSapling))
         ));
+    }
+
+    #[test]
+    fn signing_preallocates_the_exact_funding_signature_count() {
+        let Message::AccountExport(export) = Message::decode(ACCOUNT).unwrap() else {
+            panic!("account fixture")
+        };
+        let Message::TexAccountExtension(extension) = Message::decode(EXTENSION).unwrap() else {
+            panic!("extension fixture")
+        };
+        let Message::LinkedTexRequest(request) = Message::decode(include_bytes!(
+            "../../seal-mobile/test-fixtures/linked-tex-native-vault/request.cbor"
+        ))
+        .unwrap() else {
+            panic!("request fixture")
+        };
+        let account = AccountContext::from_ufvk(
+            export.network,
+            &export.canonical_ufvk,
+            export.account_commitment,
+        )
+        .unwrap();
+        let validated = validate_linked_tex_request(
+            Policy::nu6_3(NetworkId::Testnet),
+            &request,
+            &extension,
+            &account,
+        )
+        .unwrap();
+        let required = validated.funding_signatures.len();
+        let response =
+            sign_linked_tex_authorized(AuthorizedLinkedTexRequest { validated }, &SEED).unwrap();
+        assert_eq!(response.funding.signatures.len(), required);
+        assert_eq!(response.funding.signatures.capacity(), required);
     }
 }

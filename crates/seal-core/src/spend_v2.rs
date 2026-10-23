@@ -50,6 +50,7 @@ use seal_protocol::{
     SigningResponse,
 };
 use zcash_script::script::Evaluable;
+use zeroize::Zeroize;
 
 pub const SPEND_REVIEW_SCHEMA_VERSION: u8 = 2;
 pub const PROVISIONAL_MAX_SIGNER_PCZT_BYTES: usize = 64 * 1024;
@@ -377,6 +378,14 @@ pub struct ValidatedSpendV2 {
     review: SpendReviewV2,
     verified_facts: VerifiedSpendFactsV2,
     dependency_review_items: usize,
+}
+
+impl Drop for ValidatedSpendV2 {
+    fn drop(&mut self) {
+        self.exact_pczt.zeroize();
+        #[cfg(test)]
+        tests::record_validated_pczt_drop(self.exact_pczt.is_empty());
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1233,29 +1242,29 @@ fn finish_revalidated_spend(
     ask: &SpendAuthorizingKey,
     transparent_signatures: Vec<crate::transparent_inputs::TransparentInputSignature>,
 ) -> Result<SignedSpendV2, SpendError> {
+    #[cfg(feature = "native-vault")]
+    let mut validated = validated;
     let signed = sign_shielded_actions(pczt, &validated.review.required_signatures, ask)?;
-    let signatures = validated
-        .review
-        .required_signatures
-        .iter()
-        .map(|location| {
-            if location.pool == ReviewPoolV2::Transparent {
-                let signature = transparent_signatures
-                    .iter()
-                    .find(|signature| signature.action_index == location.action_index)
-                    .ok_or(SpendError::MissingSignature {
-                        pool: location.pool,
-                        action_index: location.action_index,
-                    })?;
-                return Ok(ActionSignature {
-                    pool: PoolId::Transparent,
+    let mut signatures = Vec::with_capacity(validated.review.required_signatures.len());
+    for location in &validated.review.required_signatures {
+        let signature = if location.pool == ReviewPoolV2::Transparent {
+            let signature = transparent_signatures
+                .iter()
+                .find(|signature| signature.action_index == location.action_index)
+                .ok_or(SpendError::MissingSignature {
+                    pool: location.pool,
                     action_index: location.action_index,
-                    signature: signature.signature,
-                });
+                })?;
+            ActionSignature {
+                pool: PoolId::Transparent,
+                action_index: location.action_index,
+                signature: signature.signature,
             }
-            shielded_action_signature(&signed, location)
-        })
-        .collect::<Result<Vec<_>, SpendError>>()?;
+        } else {
+            shielded_action_signature(&signed, location)?
+        };
+        signatures.push(signature);
+    }
 
     Ok(SignedSpendV2 {
         request_id: validated.request_id,
@@ -1263,7 +1272,7 @@ fn finish_revalidated_spend(
         request_digest: validated.request_digest,
         review_hash: validated.review_hash,
         #[cfg(feature = "native-vault")]
-        required: validated.review.required_signatures,
+        required: std::mem::take(&mut validated.review.required_signatures),
         signatures,
     })
 }
@@ -2286,6 +2295,49 @@ pub enum SpendError {
 
 #[cfg(test)]
 mod tests {
+    thread_local! {
+        static VALIDATED_PCZT_DROPS: std::cell::Cell<(usize, usize)> = const {
+            std::cell::Cell::new((0, 0))
+        };
+    }
+
+    pub(super) fn record_validated_pczt_drop(cleared: bool) {
+        VALIDATED_PCZT_DROPS.with(|counts| {
+            let (drops, uncleared) = counts.get();
+            counts.set((drops + 1, uncleared + usize::from(!cleared)));
+        });
+    }
+
+    #[test]
+    fn owned_pczt_is_erased_when_validated_spend_is_discarded() {
+        let validated = fixture("ordinary-zero-change");
+        assert!(!validated.exact_pczt.is_empty());
+        VALIDATED_PCZT_DROPS.with(|counts| counts.set((0, 0)));
+        drop(validated);
+        VALIDATED_PCZT_DROPS.with(|counts| assert_eq!(counts.get(), (1, 0)));
+    }
+
+    #[test]
+    fn owned_pczt_is_erased_when_spend_signing_rejects_seed() {
+        let validated = fixture("ordinary-zero-change");
+        VALIDATED_PCZT_DROPS.with(|counts| counts.set((0, 0)));
+        assert!(sign_operation_member(validated, &[0]).is_err());
+        VALIDATED_PCZT_DROPS.with(|counts| {
+            let (drops, uncleared) = counts.get();
+            assert!(drops >= 1);
+            assert_eq!(uncleared, 0);
+        });
+    }
+
+    #[test]
+    fn owned_pczt_is_erased_after_spend_fresh_revalidation_and_signing() {
+        let validated = fixture("ordinary-zero-change");
+        VALIDATED_PCZT_DROPS.with(|counts| counts.set((0, 0)));
+        let result = sign_operation_member(validated, &SEED).unwrap();
+        assert!(!result.signatures.is_empty());
+        assert_eq!(result.signatures.capacity(), result.signatures.len());
+        VALIDATED_PCZT_DROPS.with(|counts| assert_eq!(counts.get(), (2, 0)));
+    }
     use super::*;
     use serde_json::Value;
 
@@ -3005,7 +3057,8 @@ mod tests {
     #[test]
     fn signing_rejects_request_review_and_exact_set_substitution() {
         let mut request_substitution = fixture("ordinary-positive-change");
-        request_substitution.exact_pczt = fixture("ordinary-zero-change").exact_pczt;
+        request_substitution.exact_pczt =
+            std::mem::take(&mut fixture("ordinary-zero-change").exact_pczt);
         assert_eq!(
             sign_spend_v2(request_substitution.authorize_for_test(), &SEED),
             Err(SpendError::ReviewBinding)
