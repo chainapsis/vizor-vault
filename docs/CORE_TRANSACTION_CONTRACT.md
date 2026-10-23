@@ -56,6 +56,18 @@ KiB, full signing envelope at most 70 KiB, schema-2 review CBOR at most 64 KiB,
 at most 128 review items, and at most 64 action signatures. These are parser
 and allocation bounds, not measured phone or QR performance.
 
+The ordered signing-round outer policy is separate from those per-transaction
+bounds. One logical round admits at most 40 child transactions and 96 action
+signatures across its response; each child retains the 64-signature ceiling,
+and the independent-batch profile remains capped at four items. The native
+round factory therefore budgets 5,120 review facts, 2,694,016 bytes for member
+review accounting, 2,787,347 bytes for aggregate review accounting, a 70-KiB
+prefix, and 40 response items. The bridge still encodes the actual review JSON
+through its independent 256-KiB cap. These are bounded software allocation
+limits. They do not claim that every possible 40-member producer shape fits
+the child PCZT, envelope, bridge, or response transport limits, and they do not
+establish supported-device performance.
+
 ## Product boundary
 
 Vizor owns note selection, transaction proposals, proof generation, submission,
