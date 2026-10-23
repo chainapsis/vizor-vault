@@ -15,6 +15,12 @@ enum IOSSharedSpendRequest {
   }
 
   static func frame(_ arguments: Any?) -> (id: String, displayId: String, index: Int)? {
+    frame(arguments, maximumFrames: IOSSharedSpendFrames.maximumFrames)
+  }
+
+  static func frame(
+    _ arguments: Any?, maximumFrames: Int
+  ) -> (id: String, displayId: String, index: Int)? {
     guard let source = arguments as? [String: Any],
           Set(source.keys) == ["version", "id", "displayId", "index"],
           let version = source["version"], let candidate = source["id"],
@@ -24,7 +30,7 @@ enum IOSSharedSpendRequest {
           let index = source["index"] as? NSNumber,
           CFGetTypeID(index) != CFBooleanGetTypeID(),
           ["c", "s", "i", "l", "q", "C", "S", "I", "L", "Q"].contains(String(cString: index.objCType)),
-          index.int64Value >= 0, index.int64Value < Int64(IOSSharedSpendFrames.maximumFrames)
+          index.int64Value >= 0, index.int64Value < Int64(maximumFrames)
     else { return nil }
     return (id, displayId, index.intValue)
   }
@@ -87,7 +93,7 @@ enum IOSSigningRoundRequest {
   }
 
   static func frame(_ arguments: Any?) -> (id: String, displayId: String, index: Int)? {
-    IOSSharedSpendRequest.frame(arguments)
+    IOSSharedSpendRequest.frame(arguments, maximumFrames: IOSSigningRoundLimits.maximumFrames)
   }
 
   static func conceal(_ arguments: Any?) -> (id: String, displayId: String)? {
@@ -871,6 +877,11 @@ final class IOSSharedSpendFrames {
   }
 }
 
+enum IOSSigningRoundLimits {
+  static let maximumFrames = 32
+  static let maximumMembers = 40
+}
+
 /// Native lifecycle owner for one schema-2 transaction. Protected reads are
 /// injected by IOSVaultCoordinator so this type cannot become a plaintext
 /// custody getter.
@@ -1533,14 +1544,15 @@ final class IOSSigningRoundReview {
           let round = Self.uint(review["round_index"], maximum: 0xffff_ffff),
           let roundCount = Self.uint(review["roundCount"], maximum: 0xffff_ffff), roundCount > 0, round < roundCount,
           let first = Self.uint(review["first_ordinal"], maximum: 0xffff_ffff),
-          let end = Self.uint(review["end_ordinal"], maximum: 0xffff_ffff), end > first, end - first <= 64,
+          let end = Self.uint(review["end_ordinal"], maximum: 0xffff_ffff),
+          end > first, end - first <= IOSSigningRoundLimits.maximumMembers,
           Self.optionalDigest(review["expected_prefix_digest"], required: round > 0),
           Self.boolean(review["final_round"]) == (round + 1 == roundCount),
           let geometry = review["projected_response_geometry"] as? [String: Any],
           Set(geometry.keys) == ["canonical_bytes", "fragment_count", "max_qr_side", "qr_payload_bytes"],
           Self.uint(geometry["canonical_bytes"], maximum: Self.maximumCanonicalResponseBytes)
             .map({ $0 > 0 }) == true,
-          Self.integer(geometry["fragment_count"]).map({ $0 > 0 && $0 <= IOSSharedSpendFrames.maximumFrames }) == true,
+          Self.integer(geometry["fragment_count"]).map({ $0 > 0 && $0 <= IOSSigningRoundLimits.maximumFrames }) == true,
           geometry["max_qr_side"] is NSNull, geometry["qr_payload_bytes"] is NSNull,
           let purpose = review["purpose"] as? String,
           let content = review["content"] as? [String: Any],
@@ -1697,9 +1709,10 @@ final class IOSSigningRoundMetadata {
             return IOSSharedSpendBinding.isDigest(digest)
           }),
           let round = Self.integer(value["roundIndex"]), (0...Int(UInt32.max)).contains(round),
-          let items = Self.integer(value["itemCount"]), (1...64).contains(items),
+          let items = Self.integer(value["itemCount"]),
+          (1...IOSSigningRoundLimits.maximumMembers).contains(items),
           let bytes = Self.integer(value["canonicalBytes"]), (1...70 * 1024).contains(bytes),
-          let count = Self.integer(value["frameCount"]), (1...IOSSharedSpendFrames.maximumFrames).contains(count),
+          let count = Self.integer(value["frameCount"]), (1...IOSSigningRoundLimits.maximumFrames).contains(count),
           let side = Self.integer(value["maxSide"]), (21...IOSSharedSpendFrames.maximumSide).contains(side), side % 4 == 1
     else { return nil }
     identity = Identity(operationId: value["operationId"] as! String, roundIndex: round,
