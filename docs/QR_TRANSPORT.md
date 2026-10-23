@@ -353,6 +353,36 @@ The macOS host lane generates actual QR rasters, decodes them independently with
 
 The direct-native response converter renders only the exact canonical response from the current completed signing lease. It verifies the retained response hash, approved profile bindings and original deadline, reserves one conversion and rechecks ownership after QR generation. It cannot sign, retrieve a protected key, switch networks or accept arbitrary response data through the Dart JSON bridge. Ordinary, multiple-recipient and independent-batch leases retain distinct response schemas and exact immutable bindings. Native matrix output uses square binary modules with error correction M. Presentation must add an explicit white quiet zone; no decorative QR treatment is allowed.
 
+Response admission is profile-specific. Eager ordinary and independent-batch
+responses retain their 12-frame and 192-KiB native display limits, the
+independent batch remains capped at four items, and transparent-operation
+responses retain their separate 12-frame limit. The ordered signing-round
+response alone uses lazy metadata plus one regenerated indexed frame and admits
+at most 32 frames with 400-byte fragment data. Its protocol policy allows at
+most 40 members, 96 aggregate signatures, and 64 signatures in any one child;
+the combined signer PCZT across all round children remains capped at 64 KiB,
+which also bounds any individual child. The 70-KiB canonical envelope, 256-KiB
+bridge review, and 117-module side limits remain unchanged. The arithmetic
+canonical-byte edge at this fragment setting is 12,797 bytes, but the actual
+encoder frame count is the admission authority.
+
+Before review publication, Rust checks the projected canonical response byte
+count and exact `UrFragmentEncoder` frame count. Projected maximum side is
+informational because real signature bytes can change fragment CRCs and QR
+width. Finish canonically re-encodes the real response, requires its canonical
+byte count and frame count to equal the projection, derives each real frame
+serially, and rejects any side above 117; projected and final maximum side need
+not be equal. Response metadata contains no frame list.
+
+Constructor-valid synthetic capacity fixtures encode to 12,651 and 12,747
+bytes at exactly 32 frames and are admitted; the 12,798-byte shape produces 33
+frames and is rejected before review. This is bounded software evidence for
+the outer response contract. It is not a producer-valid 40-member,
+96-signature custody run, signing-time measurement, physical QR result, or
+universal claim that every 40-member operation fits. Platform lazy consumers
+and the separately approved 250-ms application cadence require their own
+implementation and acceptance.
+
 `python3 scripts/verify-response-qr.py` creates a fresh synthetic response through the actual host C ABI, exercises rejection/one-use/free semantics and rasterizes the returned matrices with a four-module quiet zone. The independent online host derives expected UR fragments from that exact response. macOS Vision must decode every native raster to the exact fragment, then a bounded receiver must reassemble the original canonical CBOR. The online verifier checks its signatures against the original PCZT, proofs, finalization and unchanged effects. The runner removes prior pass reports and checks input identity across execution. This is native conversion and software-raster evidence; it does not establish Flutter response rendering, platform buffer transfer, whole-app signing E2E, real OS authentication, a camera exchange or private Vizor integration.
 
 The production request route connects deliberate approval, fresh native protected retrieval, one-use signing and exact-lease conversion to a strict Flutter matrix parser. Raw response CBOR and the native lease never enter Dart. The display matches the immutable account commitment and request/review/effect hashes, retains its captured Untimed policy or expires within the original timed request deadline and uses the same bounded module player as account export. A user scan acknowledgement or discard clears the module buffers before exact revoke, a rendered hidden frame and native hidden ACK; only successful cleanup permits handoff guidance or another request.
