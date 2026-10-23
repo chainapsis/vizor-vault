@@ -305,7 +305,8 @@ class TransactionReview implements ReviewedOperation {
   static bool _integer(Object? value, int maximum) =>
       value is int && value is! double && value >= 0 && value <= maximum;
   static bool _supportedConsensusBranch(Object? value) =>
-      _integer(value, 0xffffffff) && _supportedConsensusBranches.contains(value);
+      _integer(value, 0xffffffff) &&
+      _supportedConsensusBranches.contains(value);
   static bool _bytes(Object? value, int length) =>
       value is List &&
       value.length == length &&

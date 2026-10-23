@@ -1726,8 +1726,12 @@ void main() {
             .maximumFrameCount,
         12,
       );
-      expect(tester.widget<LazyQrFramePlayer>(find.byType(LazyQrFramePlayer))
-          .frameInterval, const Duration(milliseconds: 500));
+      expect(
+        tester
+            .widget<LazyQrFramePlayer>(find.byType(LazyQrFramePlayer))
+            .frameInterval,
+        const Duration(milliseconds: 500),
+      );
       expect(qr, findsOneWidget);
       final qrRect = tester.getRect(qr);
       expect(qrRect.width, greaterThan(0));
