@@ -107,7 +107,7 @@ pub fn write_public_native_vault_batch_fixture(destination: &Path) -> Result<()>
     fs::write(
         destination.join("manifest.json"),
         serde_json::to_vec_pretty(&json!({
-            "schema": "vault-mobile-independent-batch-native-vault-fixture-v1",
+            "schema": "seal-mobile-independent-batch-native-vault-fixture-v1",
             "synthetic_only": true,
             "synthetic_seed_public": true,
             "source": "public BIP39 entropy-zero native vault account",
