@@ -1,12 +1,15 @@
 package com.chainapsis.seal
 
 import androidx.camera.core.ImageProxy
+import com.google.zxing.Binarizer
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
 import com.google.zxing.MultiFormatReader
 import com.google.zxing.NotFoundException
+import com.google.zxing.Result
 import com.google.zxing.PlanarYUVLuminanceSource
+import com.google.zxing.common.GlobalHistogramBinarizer
 import com.google.zxing.common.HybridBinarizer
 
 internal data class LuminanceFrame(
@@ -72,8 +75,11 @@ internal object LuminanceFrames {
     }
 }
 
-internal class QrFrameDecoder {
-    private val reader =
+internal class QrFrameDecoder(
+    private val read: (Binarizer) -> Result,
+    private val reset: () -> Unit,
+) {
+    constructor() : this(
         MultiFormatReader().apply {
             setHints(
                 mapOf(
@@ -81,10 +87,16 @@ internal class QrFrameDecoder {
                     DecodeHintType.CHARACTER_SET to "UTF-8",
                 ),
             )
-        }
+        },
+    )
 
-    fun decode(image: ImageProxy): String? {
-        val frame = LuminanceFrames.denseY(image)
+    private constructor(reader: MultiFormatReader) : this(
+        { reader.decodeWithState(BinaryBitmap(it)) }, reader::reset,
+    )
+
+    fun decode(image: ImageProxy): String? = decode(LuminanceFrames.denseY(image))
+
+    internal fun decode(frame: LuminanceFrame): String? {
         val source =
             PlanarYUVLuminanceSource(
                 frame.bytes,
@@ -97,7 +109,12 @@ internal class QrFrameDecoder {
                 false,
             )
         return try {
-            val result = reader.decodeWithState(BinaryBitmap(HybridBinarizer(source)))
+            val result = try {
+                read(HybridBinarizer(source))
+            } catch (_: NotFoundException) {
+                reset()
+                read(GlobalHistogramBinarizer(source))
+            }
             result.text.takeIf { result.barcodeFormat == BarcodeFormat.QR_CODE }
         } catch (_: NotFoundException) {
             null
@@ -106,7 +123,7 @@ internal class QrFrameDecoder {
         } catch (_: com.google.zxing.FormatException) {
             null
         } finally {
-            reader.reset()
+            reset()
         }
     }
 }
