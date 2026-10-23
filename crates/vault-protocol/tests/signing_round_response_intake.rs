@@ -3,8 +3,9 @@ use std::{fs, path::PathBuf, time::Duration};
 use vault_protocol::{
     ActionSignature, DEFAULT_FRAGMENT_DATA_BYTES, Error, MAX_CUMULATIVE_UR_BYTES,
     MAX_FRAGMENT_COUNT, MAX_FRAGMENT_DATA_BYTES, MAX_INGEST_ATTEMPTS, MAX_SEQUENCE_NUMBER,
-    MAX_UR_FRAGMENT_BYTES, MAX_UR_PAYLOAD_BYTES, Message, PoolId, SESSION_TIMEOUT, SigningResponse,
-    UrFragmentEncoder, UrReassembler,
+    MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES, MAX_UR_FRAGMENT_BYTES, MAX_UR_PAYLOAD_BYTES, Message,
+    PoolId, RequestDigest, RequestId, SESSION_TIMEOUT, SigningResponse, UrFragmentEncoder,
+    UrReassembler,
     signing_round::{
         SigningRoundRequest, SigningRoundResponse, SigningRoundResponseReassembler,
         SigningRoundResponseReceiveStatus,
@@ -124,39 +125,6 @@ fn canonical_outer_with_inner_len(inner_len: usize) -> String {
     let mut encoder = minicbor::Encoder::new(Vec::new());
     encoder.bytes(&vec![0; inner_len]).unwrap();
     outer_fragment(&encoder.into_writer())
-}
-
-fn encode_child_response(template: &SigningResponse, signatures: &[ActionSignature]) -> Vec<u8> {
-    let mut encoder = minicbor::Encoder::new(Vec::new());
-    encoder
-        .array(7)
-        .unwrap()
-        .u8(1)
-        .unwrap()
-        .u8(3)
-        .unwrap()
-        .bytes(template.request_id.as_bytes())
-        .unwrap()
-        .bytes(template.account_commitment.as_bytes())
-        .unwrap()
-        .bytes(template.request_digest.as_bytes())
-        .unwrap()
-        .bytes(template.review_hash.as_bytes())
-        .unwrap()
-        .array(signatures.len() as u64)
-        .unwrap();
-    for signature in signatures {
-        encoder
-            .array(3)
-            .unwrap()
-            .u8(signature.pool as u8)
-            .unwrap()
-            .u32(signature.action_index)
-            .unwrap()
-            .bytes(&signature.signature)
-            .unwrap();
-    }
-    encoder.into_writer()
 }
 
 fn encode_response_with_children(
@@ -472,8 +440,35 @@ fn outer_ur_bytes_cbor_and_response_shape_errors_reset_for_fresh_reuse() {
             })
             .collect::<Vec<_>>()
     };
-    let first_child = encode_child_response(child, &signatures(33, 0));
-    let second_child = encode_child_response(child, &signatures(32, 33));
+    let first_count = MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES / 2 + 1;
+    let second_count = MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES - first_count + 1;
+    let first_response = SigningResponse::new(
+        child.request_id,
+        child.account_commitment,
+        child.request_digest,
+        child.review_hash,
+        signatures(first_count, 0),
+    )
+    .unwrap();
+    let mut second_request_id = *child.request_id.as_bytes();
+    second_request_id[0] ^= 1;
+    let mut second_request_digest = *child.request_digest.as_bytes();
+    second_request_digest[0] ^= 1;
+    let second_response = SigningResponse::new(
+        RequestId::new(second_request_id),
+        child.account_commitment,
+        RequestDigest::new(second_request_digest),
+        child.review_hash,
+        signatures(second_count, 0),
+    )
+    .unwrap();
+    assert_ne!(first_response.request_id, second_response.request_id);
+    assert_ne!(
+        first_response.request_digest,
+        second_response.request_digest
+    );
+    let first_child = Message::SigningResponse(first_response).encode().unwrap();
+    let second_child = Message::SigningResponse(second_response).encode().unwrap();
     let excessive = encode_response_with_children(
         &response,
         &[
@@ -484,7 +479,7 @@ fn outer_ur_bytes_cbor_and_response_shape_errors_reset_for_fresh_reuse() {
     reassemble_error(
         &mut reassembler,
         &raw_fragments(&excessive, 512),
-        Error::ActionSignatureCount(65),
+        Error::ActionSignatureCount(MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES + 1),
     );
     assert_eq!(
         reassemble(&mut reassembler, &valid, 0).encode().unwrap(),
