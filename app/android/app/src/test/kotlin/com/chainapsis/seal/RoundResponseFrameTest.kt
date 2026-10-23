@@ -20,16 +20,48 @@ class RoundResponseFrameTest {
         "aggregateReviewHash" to metadata.aggregateReviewHash, "acceptedPrefixDigest" to metadata.acceptedPrefixDigest,
         "itemCount" to 4, "canonicalBytes" to 4000, "frameCount" to 12, "maxSide" to 117)
 
-    @Test fun metadataIsExactAndKeepsTheCurrentTwelveFrameLimit() {
+    @Test fun metadataIsExactAndKeepsTheRoundOnlyThirtyTwoFrameLimit() {
         val facts = facts()
         assertEquals(metadata, RoundResponseMetadata.parse(facts, operation, 0))
         for (key in facts.keys) rejected { RoundResponseMetadata.parse(facts - key, operation, 0) }
-        for ((key, value) in listOf("frames" to emptyList<Any>(), "frameCount" to 0, "frameCount" to 13,
+        for ((key, value) in listOf("frames" to emptyList<Any>(), "frameCount" to 0, "frameCount" to 33,
             "canonicalBytes" to 0, "canonicalBytes" to 70 * 1024 + 1, "maxSide" to 22, "maxSide" to 121,
-            "maxSide" to null, "itemCount" to 65, "roundDigest" to "private", "roundIndex" to 1)) {
+            "maxSide" to null, "itemCount" to 41, "roundDigest" to "private", "roundIndex" to 1)) {
             rejected { RoundResponseMetadata.parse(facts + (key to value), operation, 0) }
         }
         rejected { RoundResponseMetadata.parse(facts, "55".repeat(32), 0) }
+    }
+
+    @Test fun roundMetadataAcceptsOneTwelveThirteenAndThirtyTwoFramesOnly() {
+        for (count in listOf(1, 12, 13, 32)) {
+            val parsed = RoundResponseMetadata.parse(facts() + mapOf("frameCount" to count, "itemCount" to 40), operation, 0)
+            assertEquals(count, parsed.frameCount)
+            assertEquals(40, parsed.itemCount)
+            assertTrue(signingRoundResponseFrameCountAllowed(count))
+        }
+        for (count in listOf(-1, 0, 33)) {
+            assertFalse(signingRoundResponseFrameCountAllowed(count))
+            rejected { RoundResponseMetadata.parse(facts() + ("frameCount" to count), operation, 0) }
+        }
+        rejected { RoundResponseMetadata.parse(facts() + ("itemCount" to 41), operation, 0) }
+    }
+
+    @Test fun thirtyTwoFrameIndexAndCountRemainExactAtTheSideLimit() {
+        val full = metadata.copy(itemCount = 40, canonicalBytes = 12_651, frameCount = 32)
+        val frame = parseRoundResponseFrame(packet(index = 31, count = 32, side = 117), 31, full, AndroidQrLifetime.Timed(2000), 100)
+        assertEquals(31, frame.index)
+        assertEquals(32, frame.count)
+        assertEquals(117 * 117, frame.modules.size)
+        frame.close()
+        assertTrue(frame.modules.all { it == 0.toByte() })
+        for (bad in listOf(packet(index = 32, count = 32), packet(index = 31, count = 31),
+            packet(index = 31, count = 33), packet(index = 31, count = 32, side = 121))) {
+            rejected { parseRoundResponseFrame(bad, 31, full, AndroidQrLifetime.Timed(2000), 100) }
+        }
+        rejected { parseRoundResponseFrame(packet(index = 32, count = 33), 32,
+            full.copy(frameCount = 33), AndroidQrLifetime.Timed(2000), 100) }
+        rejected { parseRoundResponseFrame(packet(index = 31, count = 32, side = 121), 31,
+            full.copy(maxSide = 121), AndroidQrLifetime.Timed(2000), 100) }
     }
 
     @Test fun firstMiddleAndLastFramesAreMutableExclusiveCopies() {

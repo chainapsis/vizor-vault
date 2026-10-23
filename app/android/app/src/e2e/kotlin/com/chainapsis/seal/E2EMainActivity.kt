@@ -815,7 +815,7 @@ class E2EMainActivity : MainActivity() {
             val id = field(operation, "id") as String
             val display = field(response, "displayId") as? String ?: return completion(Result.success(null))
             val metadata = field(response, "metadata") as? RoundResponseMetadata ?: return completion(Result.success(null))
-            check(metadata.frameCount in 1..12)
+            check(metadata.frameCount in 1..32)
             val scopeField = MainActivity::class.java.getDeclaredField("nativeScope").apply { isAccessible = true }
             val scope = checkNotNull(scopeField.get(this))
             check(field(scope, "kind").toString() == "SHARED_SPEND" && field(scope, "id") == id)

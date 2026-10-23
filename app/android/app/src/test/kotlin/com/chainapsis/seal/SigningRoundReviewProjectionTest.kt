@@ -4,7 +4,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SigningRoundReviewProjectionTest {
-    private fun projection(): MutableMap<String, Any?> {
+    private fun projection(memberCount: Int = 2): MutableMap<String, Any?> {
         val digest = "12".repeat(32)
         fun member(index: Int) = mapOf(
             "global_ordinal" to index,
@@ -20,13 +20,13 @@ class SigningRoundReviewProjectionTest {
         )
         return mutableMapOf(
             "schema_version" to 2, "profile" to "signing_round_v1", "purpose" to "voting_delegation",
-            "operation_id" to digest, "manifest_digest" to digest, "round_index" to 0, "roundCount" to 1, "first_ordinal" to 0, "end_ordinal" to 2,
+            "operation_id" to digest, "manifest_digest" to digest, "round_index" to 0, "roundCount" to 1, "first_ordinal" to 0, "end_ordinal" to memberCount,
             "expected_prefix_digest" to null, "projected_prefix_digest" to digest, "final_round" to true, "review_binding" to digest,
             "projected_response_geometry" to mapOf("canonical_bytes" to 500, "fragment_count" to 2, "max_qr_side" to null, "qr_payload_bytes" to null),
             "content" to mapOf("round_id" to digest, "round_name" to "Public synthetic round", "snapshot_height" to 3_500_000,
                 "hotkey_address" to "utest1publicsynthetic", "hotkey_receiver" to "13".repeat(43),
-                "raw_amount_zat" to 38_000_000, "delegated_amount_zat" to 25_000_000, "ballot_count" to 2,
-                "members" to listOf(member(0), member(1))),
+                "raw_amount_zat" to 19_000_000L * memberCount, "delegated_amount_zat" to 12_500_000L * memberCount, "ballot_count" to memberCount,
+                "members" to List(memberCount) { member(it) }),
         )
     }
     private fun valid(value: Map<String, Any?>) = validSigningRoundReview(value, "12".repeat(32)) { "testnet" }
@@ -45,6 +45,25 @@ class SigningRoundReviewProjectionTest {
         assertEquals(1, native["roundCount"])
         assertTrue(validSigningRoundReview(native, native["review_binding"] as String) { "mainnet" })
     }
+    @Test fun derivedProjectionBoundsFortyMembersIndependentlyOfLogicalRoundCount() {
+        assertTrue(valid(projection(40)))
+        assertFalse(valid(projection(41)))
+        assertFalse(valid(projection(0)))
+        assertTrue(valid(projection(40).also { it["roundCount"] = 41; it["final_round"] = false }))
+    }
+
+    @Test fun derivedRoundProjectionAcceptsThirtyTwoFragmentsAndRejectsThirtyThree() {
+        fun geometry(count: Any, bytes: Int = 12_651) = mapOf("canonical_bytes" to bytes,
+            "fragment_count" to count, "max_qr_side" to null, "qr_payload_bytes" to null)
+        for (count in listOf(1, 12, 13, 32)) {
+            assertTrue(valid(projection(40).also { it["projected_response_geometry"] = geometry(count) }))
+        }
+        assertTrue(valid(projection(40).also { it["projected_response_geometry"] = geometry(32, 12_747) }))
+        for (count in listOf<Any>(0, -1, 33, 32.0, true, Long.MAX_VALUE)) {
+            assertFalse(valid(projection(40).also { it["projected_response_geometry"] = geometry(count) }))
+        }
+    }
+
     @Test fun rejectsOldSchemaPurposeSubstitutionAndUnknownFields() {
         for ((key, value) in listOf("schema_version" to 1, "purpose" to "payment", "extra" to 1, "round_index" to true)) {
             assertFalse(key, valid(projection().also { it[key] = value }))

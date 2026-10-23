@@ -837,6 +837,10 @@ class SharedSpendCoordinatorTest {
         assertTrue(sharedResponseFrameCountAllowed(1))
         assertTrue(sharedResponseFrameCountAllowed(12))
         assertFalse(sharedResponseFrameCountAllowed(13))
+        assertFalse(sharedResponseFrameCountAllowed(32))
+        assertTrue(signingRoundResponseFrameCountAllowed(13))
+        assertTrue(signingRoundResponseFrameCountAllowed(32))
+        assertFalse(signingRoundResponseFrameCountAllowed(33))
     }
 
     @Test fun linkedTexBackgroundDuringReviewAuthenticationDiscardsLateResult() {

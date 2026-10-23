@@ -761,13 +761,13 @@ internal fun validSigningRoundReview(
     if (roundCount == 0L || round >= roundCount || root["final_round"] != (round + 1L == roundCount)) return false
     val first = uint(root["first_ordinal"], 0xffff_ffffL) ?: return false
     val end = uint(root["end_ordinal"], 0xffff_ffffL) ?: return false
-    if (end - first !in 1..64 || if (round == 0L) root["expected_prefix_digest"] != null else !digest(root["expected_prefix_digest"])) return false
+    if (end - first !in 1..MAX_SIGNING_ROUND_MEMBERS.toLong() || if (round == 0L) root["expected_prefix_digest"] != null else !digest(root["expected_prefix_digest"])) return false
     val geometry = obj(root["projected_response_geometry"]) ?: return false
     if (geometry.keys != setOf("canonical_bytes", "fragment_count", "max_qr_side", "qr_payload_bytes") ||
-        uint(geometry["canonical_bytes"], 70 * 1024L) !in 1..70 * 1024L || uint(geometry["fragment_count"], 12) !in 1..12L ||
+        uint(geometry["canonical_bytes"], 70 * 1024L) !in 1..70 * 1024L || uint(geometry["fragment_count"], MAX_SIGNING_ROUND_RESPONSE_FRAMES.toLong()) !in 1..MAX_SIGNING_ROUND_RESPONSE_FRAMES.toLong() ||
         geometry["max_qr_side"] != null || geometry["qr_payload_bytes"] != null) return false
     val content = obj(root["content"]) ?: return false
-    val members = objects(content["members"], 64) ?: return false
+    val members = objects(content["members"], MAX_SIGNING_ROUND_MEMBERS) ?: return false
     if (members.size.toLong() != end - first || members.withIndex().any { (i, member) ->
         member.keys != setOf("global_ordinal", "review") || uint(member["global_ordinal"], 0xffff_ffffL) != first + i || obj(member["review"]) == null
     }) return false
