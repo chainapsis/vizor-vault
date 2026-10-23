@@ -52,10 +52,6 @@ internal object ExpectedQrMatrixDecoderControls {
         passed++
         rejected("blank matrix") { ExpectedQrMatrixDecoder.validate(21, "0".repeat(21 * 21)) }
         passed++
-        rejected("corrupt module") {
-            ExpectedQrMatrixDecoder.validate(native.size, native.modules.replaceRange(0, 1, "x"))
-        }
-        passed++
         rejected("non-UR QR") { ExpectedQrMatrixDecoder.requireUr("https://example.invalid") }
         passed++
         println("Expected native QR matrix controls: $passed passed")

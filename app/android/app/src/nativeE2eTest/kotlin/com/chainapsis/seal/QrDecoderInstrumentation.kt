@@ -49,8 +49,32 @@ class QrDecoderInstrumentation : Instrumentation() {
                 check(decoded == expected) { "Exact decode mismatch for ${fixture.name}" }
                 result.putString("fixture.${fixture.name}", "exact-match")
             }
+            val matrixFixtures = listOf(
+                matrixFixture("native-response-matrix"),
+                matrixFixture("regenerated-detector-refusal"),
+            )
+            matrixFixtures.forEach { fixture ->
+                check(ExpectedQrMatrixDecoder.decode(fixture.size, fixture.modules) == fixture.expected) {
+                    "Exact matrix decode mismatch for ${fixture.name}"
+                }
+                result.putString("matrix.${fixture.name}", "exact-match")
+            }
+            val corrupt = matrixFixtures.first().modules.toCharArray()
+            repeat(matrixFixtures.first().size) { y ->
+                repeat(matrixFixtures.first().size) { x ->
+                    val finder = y < 8 && (x < 8 || x >= matrixFixtures.first().size - 8) ||
+                        y >= matrixFixtures.first().size - 8 && x < 8
+                    if (!finder) corrupt[y * matrixFixtures.first().size + x] = '0'
+                }
+            }
+            val corruptFailure = runCatching {
+                ExpectedQrMatrixDecoder.decode(matrixFixtures.first().size, String(corrupt))
+            }.exceptionOrNull()
+            check(corruptFailure != null) { "Corrupt matrix payload unexpectedly decoded" }
+            result.putString("matrix.corrupt-payload", "rejected")
             result.putString("decoder", "zxing-cpp Android 3.1.1 / libzxingcpp_android.so")
             result.putInt("fixtures", fixtures.size)
+            result.putInt("matrixFixtures", matrixFixtures.size)
             finish(Activity.RESULT_OK, result)
         } catch (failure: Throwable) {
             result.putString("failure", failure.javaClass.name)
@@ -65,6 +89,21 @@ class QrDecoderInstrumentation : Instrumentation() {
         val height: Int,
         val rotation: Int,
     )
+
+    private data class MatrixFixture(
+        val name: String,
+        val expected: String,
+        val size: Int,
+        val modules: String,
+    )
+
+    private fun matrixFixture(name: String): MatrixFixture {
+        val lines = context.assets.open("$name.txt").bufferedReader(Charsets.UTF_8).use { reader ->
+            reader.readLines().filter { it.isNotEmpty() && !it.startsWith("#") }
+        }
+        check(lines.size == 3) { "Unexpected matrix fixture shape for $name" }
+        return MatrixFixture(name, lines[0], lines[1].toInt(), lines[2])
+    }
 }
 
 private class FixtureImageProxy(
