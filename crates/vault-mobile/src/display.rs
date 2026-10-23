@@ -141,7 +141,14 @@ struct SigningRoundResponseDisplay {
     aggregate_review_hash: String,
     accepted_prefix_digest: String,
     item_count: usize,
-    frames: Vec<QrFrame>,
+    canonical_bytes: usize,
+    frame_count: usize,
+    max_side: usize,
+}
+
+pub(crate) struct SigningRoundQrFrame {
+    pub(crate) side: usize,
+    pub(crate) modules: Zeroizing<Vec<u8>>,
 }
 
 impl Drop for QrFrame {
@@ -260,28 +267,64 @@ fn spend_response_qr_frames(message: &Message) -> Result<Vec<QrFrame>, StableErr
     )
 }
 
-fn signing_round_qr_frames(response: &SigningRoundResponse) -> Result<Vec<QrFrame>, StableError> {
+fn signing_round_encoder(
+    response: &SigningRoundResponse,
+) -> Result<UrFragmentEncoder, StableError> {
     let encoder =
         UrFragmentEncoder::for_signing_round_response(response, SPEND_RESPONSE_FRAGMENT_BYTES)
             .map_err(|_| StableError::TransportLimit)?;
-    qr_frames_from_encoder(encoder, MAX_SPEND_RESPONSE_FRAMES)
+    if encoder.fragment_count() > MAX_SPEND_RESPONSE_FRAMES {
+        return Err(StableError::TransportLimit);
+    }
+    Ok(encoder)
+}
+
+fn signing_round_qr_frame(fragment: &str) -> Result<SigningRoundQrFrame, StableError> {
+    let qr = QrCode::with_error_correction_level(fragment.as_bytes(), EcLevel::M)
+        .map_err(|_| StableError::TransportLimit)?;
+    let side = qr.width();
+    if side > MAX_SIDE {
+        return Err(StableError::TransportLimit);
+    }
+    let modules = qr
+        .into_colors()
+        .into_iter()
+        .map(|color| if color == Color::Dark { b'1' } else { b'0' })
+        .collect();
+    Ok(SigningRoundQrFrame {
+        side,
+        modules: Zeroizing::new(modules),
+    })
 }
 
 pub(crate) fn signing_round_response_geometry(
     response: &SigningRoundResponse,
 ) -> Result<SigningRoundResponseGeometry, StableError> {
-    let canonical_bytes = response
+    let canonical = response
         .encode_sensitive()
-        .map_err(|_| StableError::TransportLimit)?
-        .len();
-    let frames = signing_round_qr_frames(response)?;
-    let fragment_count = frames.len();
-    let max_side = frames.iter().map(|frame| frame.size).max().unwrap_or(0);
-    let qr_payload_bytes = frames.iter().try_fold(0usize, |sum, frame| {
-        sum.checked_add(frame.modules.len())
+        .map_err(|_| StableError::TransportLimit)?;
+    let canonical_bytes = canonical.len();
+    drop(canonical);
+    let mut encoder = signing_round_encoder(response)?;
+    let fragment_count = encoder.fragment_count();
+    let mut max_side = 0usize;
+    let mut qr_payload_bytes = 0usize;
+    for _ in 0..fragment_count {
+        let fragment = Zeroizing::new(
+            encoder
+                .next_fragment()
+                .map_err(|_| StableError::TransportLimit)?,
+        );
+        let frame = signing_round_qr_frame(&fragment)?;
+        max_side = max_side.max(frame.side);
+        qr_payload_bytes = qr_payload_bytes
+            .checked_add(frame.modules.len())
             .and_then(|value| value.checked_add(std::mem::size_of::<QrFrame>()))
-            .ok_or(StableError::TransportLimit)
-    })?;
+            .ok_or(StableError::TransportLimit)?;
+        drop(frame);
+        drop(fragment);
+    }
+    drop(encoder);
     if qr_payload_bytes > MAX_SPEND_DISPLAY_BYTES {
         return Err(StableError::TransportLimit);
     }
@@ -295,6 +338,7 @@ pub(crate) fn signing_round_response_geometry(
 
 pub(crate) fn signing_round_response_display(
     response: &SigningRoundResponse,
+    geometry: SigningRoundResponseGeometry,
 ) -> Result<Zeroizing<Vec<u8>>, StableError> {
     let display = SigningRoundResponseDisplay {
         ok: true,
@@ -306,10 +350,44 @@ pub(crate) fn signing_round_response_display(
         aggregate_review_hash: hex::encode(response.aggregate_review_hash().as_bytes()),
         accepted_prefix_digest: hex::encode(response.accepted_prefix_digest().as_bytes()),
         item_count: response.children().len(),
-        frames: signing_round_qr_frames(response)?,
+        canonical_bytes: geometry.canonical_bytes,
+        frame_count: geometry.fragment_count,
+        max_side: geometry.max_side,
     };
-    let bytes = bounded_output_with_limit(&display, MAX_SPEND_DISPLAY_BYTES)?;
+    let bytes = bounded_output_with_limit(&display, MAX_DISPLAY_BYTES)?;
     Ok(Zeroizing::new(bytes))
+}
+
+pub(crate) fn signing_round_response_frame(
+    response: &SigningRoundResponse,
+    expected: SigningRoundResponseGeometry,
+    index: usize,
+) -> Result<SigningRoundQrFrame, StableError> {
+    if index >= expected.fragment_count {
+        return Err(StableError::InvalidInput);
+    }
+    let mut encoder = signing_round_encoder(response)?;
+    if encoder.fragment_count() != expected.fragment_count {
+        return Err(StableError::TransportLimit);
+    }
+    for current in 0..=index {
+        let fragment = Zeroizing::new(
+            encoder
+                .next_fragment()
+                .map_err(|_| StableError::TransportLimit)?,
+        );
+        if current == index {
+            let frame = signing_round_qr_frame(&fragment)?;
+            drop(fragment);
+            drop(encoder);
+            if frame.side > expected.max_side {
+                return Err(StableError::TransportLimit);
+            }
+            return Ok(frame);
+        }
+        drop(fragment);
+    }
+    Err(StableError::TransportLimit)
 }
 
 pub(super) fn transparent_operation_response_shape_fits(

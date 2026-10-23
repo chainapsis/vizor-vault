@@ -195,8 +195,17 @@ impl Drop for NativeRoundReviewBuffer {
 struct NativeRoundDisplayBuffer(VaultRoundDisplayResult);
 impl Drop for NativeRoundDisplayBuffer {
     fn drop(&mut self) {
-        let buffer = std::mem::replace(&mut self.0.response_json, VaultMobileBuffer::empty());
+        let buffer = std::mem::replace(&mut self.0.metadata_json, VaultMobileBuffer::empty());
         // SAFETY: The round redisplay entry point allocated this buffer once.
+        unsafe { vault_mobile_free(buffer) };
+    }
+}
+
+struct NativeRoundFrameBuffer(VaultRoundFrameResult);
+impl Drop for NativeRoundFrameBuffer {
+    fn drop(&mut self) {
+        let buffer = std::mem::replace(&mut self.0.modules, VaultMobileBuffer::empty());
+        // SAFETY: The indexed round-frame entry point allocated this buffer once.
         unsafe { vault_mobile_free(buffer) };
     }
 }
@@ -913,21 +922,75 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_roundRedisplay<'loc
         output.extend_from_slice(&result.0.lifetime_kind.to_be_bytes());
         output.extend_from_slice(&result.0.remaining_ms.to_be_bytes());
         if result.0.status == VaultNativeStatus::Ok {
-            if result.0.response_json.data.is_null()
-                || result.0.response_json.len == 0
-                || result.0.response_json.len > MAX_OUTPUT_BYTES
+            if result.0.metadata_json.data.is_null()
+                || result.0.metadata_json.len == 0
+                || result.0.metadata_json.len > MAX_OUTPUT_BYTES
             {
                 return ptr::null_mut();
             }
             if output
-                .try_reserve_exact(result.0.response_json.len)
+                .try_reserve_exact(result.0.metadata_json.len)
                 .is_err()
             {
                 return ptr::null_mut();
             }
             // SAFETY: The guarded result owns this allocation until return.
             output.extend_from_slice(unsafe {
-                std::slice::from_raw_parts(result.0.response_json.data, result.0.response_json.len)
+                std::slice::from_raw_parts(result.0.metadata_json.data, result.0.metadata_json.len)
+            });
+        }
+        native_packet(&env, result.0.status, &output).unwrap_or(ptr::null_mut())
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_roundResponseFrame<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    display: JByteArray<'local>,
+    acknowledgement: JByteArray<'local>,
+    index: jint,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        let display = match native_token(&env, &display) {
+            Ok(display) => display,
+            Err(status) => return native_packet(&env, status, &[0; 20]).unwrap_or(ptr::null_mut()),
+        };
+        let acknowledgement = match native_token(&env, &acknowledgement) {
+            Ok(acknowledgement) => acknowledgement,
+            Err(status) => return native_packet(&env, status, &[0; 20]).unwrap_or(ptr::null_mut()),
+        };
+        let Ok(index) = u32::try_from(index) else {
+            return native_packet(&env, VaultNativeStatus::InvalidInput, &[0; 20])
+                .unwrap_or(ptr::null_mut());
+        };
+        let result = NativeRoundFrameBuffer(vault_round_response_frame(
+            VaultRoundResponseHandle {
+                display,
+                acknowledgement,
+            },
+            index,
+        ));
+        let mut output = Zeroizing::new(Vec::new());
+        output.extend_from_slice(&result.0.index.to_be_bytes());
+        output.extend_from_slice(&result.0.frame_count.to_be_bytes());
+        output.extend_from_slice(&result.0.side.to_be_bytes());
+        output.extend_from_slice(&result.0.lifetime_kind.to_be_bytes());
+        output.extend_from_slice(&result.0.remaining_ms.to_be_bytes());
+        if result.0.status == VaultNativeStatus::Ok {
+            if result.0.modules.data.is_null()
+                || result.0.modules.len == 0
+                || result.0.modules.len > MAX_OUTPUT_BYTES
+            {
+                return ptr::null_mut();
+            }
+            if output.try_reserve_exact(result.0.modules.len).is_err() {
+                return ptr::null_mut();
+            }
+            // SAFETY: The guarded result owns this allocation until return.
+            output.extend_from_slice(unsafe {
+                std::slice::from_raw_parts(result.0.modules.data, result.0.modules.len)
             });
         }
         native_packet(&env, result.0.status, &output).unwrap_or(ptr::null_mut())

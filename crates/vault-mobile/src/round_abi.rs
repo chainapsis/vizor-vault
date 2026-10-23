@@ -154,7 +154,18 @@ pub struct VaultRoundResponseResult {
 #[repr(C)]
 pub struct VaultRoundDisplayResult {
     pub status: VaultNativeStatus,
-    pub response_json: VaultMobileBuffer,
+    pub metadata_json: VaultMobileBuffer,
+    pub lifetime_kind: u32,
+    pub remaining_ms: u32,
+}
+
+#[repr(C)]
+pub struct VaultRoundFrameResult {
+    pub status: VaultNativeStatus,
+    pub modules: VaultMobileBuffer,
+    pub index: u32,
+    pub frame_count: u32,
+    pub side: u32,
     pub lifetime_kind: u32,
     pub remaining_ms: u32,
 }
@@ -273,7 +284,21 @@ impl VaultRoundDisplayResult {
     fn error(status: VaultNativeStatus) -> Self {
         Self {
             status,
-            response_json: VaultMobileBuffer::empty(),
+            metadata_json: VaultMobileBuffer::empty(),
+            lifetime_kind: 0,
+            remaining_ms: 0,
+        }
+    }
+}
+
+impl VaultRoundFrameResult {
+    fn error(status: VaultNativeStatus) -> Self {
+        Self {
+            status,
+            modules: VaultMobileBuffer::empty(),
+            index: 0,
+            frame_count: 0,
+            side: 0,
             lifetime_kind: 0,
             remaining_ms: 0,
         }
@@ -663,7 +688,7 @@ pub extern "C" fn vault_round_redisplay(
                 Ok(value) => value,
                 Err(status) => return VaultRoundDisplayResult::error(status),
             };
-            let source = snapshot.display();
+            let source = snapshot.metadata();
             let lifetime_kind = snapshot.lifetime_kind();
             let remaining_ms = snapshot.remaining_ms();
             if source.is_empty() || source.len() > MAX_OUTPUT_BYTES {
@@ -681,12 +706,74 @@ pub extern "C" fn vault_round_redisplay(
             drop(snapshot);
             VaultRoundDisplayResult {
                 status: VaultNativeStatus::Ok,
-                response_json: crate::into_buffer(copied),
+                metadata_json: crate::into_buffer(copied),
                 lifetime_kind,
                 remaining_ms,
             }
         },
         || VaultRoundDisplayResult::error(VaultNativeStatus::Internal),
+    )
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vault_round_response_frame(
+    response: VaultRoundResponseHandle,
+    index: u32,
+) -> VaultRoundFrameResult {
+    let _network_entry = crate::network_api::entry();
+    catch_result(
+        || {
+            let snapshot = match round_api::response_frame(response.into_typed(), index as usize) {
+                Ok(value) => value,
+                Err(status) => return VaultRoundFrameResult::error(status),
+            };
+            let source = snapshot.modules();
+            let side = snapshot.side();
+            let frame_count = snapshot.frame_count();
+            if source.is_empty()
+                || source.len() > MAX_OUTPUT_BYTES
+                || source
+                    .iter()
+                    .any(|module| *module != b'0' && *module != b'1')
+                || side < 21
+                || side > 117
+                || side % 4 != 1
+                || side.checked_mul(side) != Some(source.len())
+                || snapshot.index() != index as usize
+                || frame_count == 0
+                || snapshot.index() >= frame_count
+            {
+                return VaultRoundFrameResult::error(VaultNativeStatus::ResponseLimit);
+            }
+            let Ok(frame_count) = u32::try_from(frame_count) else {
+                return VaultRoundFrameResult::error(VaultNativeStatus::ResponseLimit);
+            };
+            let Ok(side) = u32::try_from(side) else {
+                return VaultRoundFrameResult::error(VaultNativeStatus::ResponseLimit);
+            };
+            let lifetime_kind = snapshot.lifetime_kind();
+            let remaining_ms = snapshot.remaining_ms();
+            let mut copied = Vec::new();
+            #[cfg(test)]
+            if FAIL_RESPONSE_COPY.with(|fault| fault.replace(false)) {
+                return VaultRoundFrameResult::error(VaultNativeStatus::ResourceLimit);
+            }
+            if copied.try_reserve_exact(source.len()).is_err() {
+                return VaultRoundFrameResult::error(VaultNativeStatus::ResourceLimit);
+            }
+            copied.extend_from_slice(source);
+            drop(snapshot);
+            VaultRoundFrameResult {
+                status: VaultNativeStatus::Ok,
+                modules: crate::into_buffer(copied),
+                index,
+                frame_count,
+                side,
+                lifetime_kind,
+                remaining_ms,
+            }
+        },
+        || VaultRoundFrameResult::error(VaultNativeStatus::Internal),
     )
 }
 
@@ -844,10 +931,19 @@ mod tests {
         assert_eq!(size_of::<VaultRoundResponseResult>(), 76);
         assert_eq!(align_of::<VaultRoundDisplayResult>(), align_of::<usize>());
         assert_eq!(offset_of!(VaultRoundDisplayResult, status), 0);
-        assert_eq!(offset_of!(VaultRoundDisplayResult, response_json), 8);
+        assert_eq!(offset_of!(VaultRoundDisplayResult, metadata_json), 8);
         assert_eq!(offset_of!(VaultRoundDisplayResult, lifetime_kind), 24);
         assert_eq!(offset_of!(VaultRoundDisplayResult, remaining_ms), 28);
         assert_eq!(size_of::<VaultRoundDisplayResult>(), 32);
+        assert_eq!(align_of::<VaultRoundFrameResult>(), align_of::<usize>());
+        assert_eq!(offset_of!(VaultRoundFrameResult, status), 0);
+        assert_eq!(offset_of!(VaultRoundFrameResult, modules), 8);
+        assert_eq!(offset_of!(VaultRoundFrameResult, index), 24);
+        assert_eq!(offset_of!(VaultRoundFrameResult, frame_count), 28);
+        assert_eq!(offset_of!(VaultRoundFrameResult, side), 32);
+        assert_eq!(offset_of!(VaultRoundFrameResult, lifetime_kind), 36);
+        assert_eq!(offset_of!(VaultRoundFrameResult, remaining_ms), 40);
+        assert_eq!(size_of::<VaultRoundFrameResult>(), 48);
         assert_eq!(align_of::<VaultRoundDeliveryResult>(), align_of::<u32>());
         assert_eq!(offset_of!(VaultRoundDeliveryResult, status), 0);
         assert_eq!(offset_of!(VaultRoundDeliveryResult, delivery_state), 4);
@@ -896,10 +992,18 @@ mod tests {
         assert_eq!(response.lifetime_kind, 0);
         assert_eq!(response.remaining_ms, 0);
         let display = VaultRoundDisplayResult::error(VaultNativeStatus::InvalidInput);
-        assert!(display.response_json.data.is_null());
-        assert_eq!(display.response_json.len, 0);
+        assert!(display.metadata_json.data.is_null());
+        assert_eq!(display.metadata_json.len, 0);
         assert_eq!(display.lifetime_kind, 0);
         assert_eq!(display.remaining_ms, 0);
+        let frame = VaultRoundFrameResult::error(VaultNativeStatus::InvalidInput);
+        assert!(frame.modules.data.is_null());
+        assert_eq!(frame.modules.len, 0);
+        assert_eq!(frame.index, 0);
+        assert_eq!(frame.frame_count, 0);
+        assert_eq!(frame.side, 0);
+        assert_eq!(frame.lifetime_kind, 0);
+        assert_eq!(frame.remaining_ms, 0);
         let delivery = VaultRoundDeliveryResult::error(VaultNativeStatus::InvalidInput);
         assert_eq!(delivery.delivery_state, 0);
     }
@@ -919,7 +1023,8 @@ mod tests {
             "typedef struct VaultRoundLeaseResult { uint32_t status; VaultNativeToken lease; uint32_t lifetime_kind; uint32_t remaining_ms; } VaultRoundLeaseResult;",
             "typedef struct VaultRoundResponseHandle { VaultNativeToken display; VaultNativeToken acknowledgement; } VaultRoundResponseHandle;",
             "typedef struct VaultRoundResponseResult { uint32_t status; VaultRoundResponseHandle response; uint32_t lifetime_kind; uint32_t remaining_ms; } VaultRoundResponseResult;",
-            "typedef struct VaultRoundDisplayResult { uint32_t status; VaultMobileBuffer response_json; uint32_t lifetime_kind; uint32_t remaining_ms; } VaultRoundDisplayResult;",
+            "typedef struct VaultRoundDisplayResult { uint32_t status; VaultMobileBuffer metadata_json; uint32_t lifetime_kind; uint32_t remaining_ms; } VaultRoundDisplayResult;",
+            "typedef struct VaultRoundFrameResult { uint32_t status; VaultMobileBuffer modules; /* mutable ASCII bytes, each 0x30 or 0x31 */ uint32_t index; uint32_t frame_count; uint32_t side; uint32_t lifetime_kind; uint32_t remaining_ms; } VaultRoundFrameResult;",
             "typedef struct VaultRoundDeliveryResult { uint32_t status; uint32_t delivery_state; /* 4 lost */ } VaultRoundDeliveryResult;",
             "VaultRoundScanResult vault_custody_round_scan_begin(void);",
             "VaultRoundScanResult vault_round_scan_frame(VaultNativeToken scan, const uint8_t *fragment, size_t len);",
@@ -931,6 +1036,7 @@ mod tests {
             "VaultRoundLeaseResult vault_round_approve(VaultNativeToken review, const uint8_t *observed_binding, size_t observed_len);",
             "VaultRoundResponseResult vault_custody_round_finish(VaultNativeToken lease, const uint8_t *protected_record, size_t len);",
             "VaultRoundDisplayResult vault_round_redisplay(VaultRoundResponseHandle response);",
+            "VaultRoundFrameResult vault_round_response_frame(VaultRoundResponseHandle response, uint32_t index);",
             "VaultRoundDeliveryResult vault_round_mark_delivery_lost(VaultRoundResponseHandle response);",
             "uint32_t vault_round_conceal_request(VaultNativeToken request_retire);",
             "uint32_t vault_round_terminal_cancel(VaultNativeToken terminal_cancel);",
@@ -1278,8 +1384,8 @@ mod tests {
         };
         let swapped_display = vault_round_redisplay(swapped);
         assert_eq!(swapped_display.status, VaultNativeStatus::InvalidHandle);
-        assert!(swapped_display.response_json.data.is_null());
-        assert_eq!(swapped_display.response_json.len, 0);
+        assert!(swapped_display.metadata_json.data.is_null());
+        assert_eq!(swapped_display.metadata_json.len, 0);
         assert_eq!(swapped_display.remaining_ms, 0);
         let swapped_lost = vault_round_mark_delivery_lost(swapped);
         assert_eq!(swapped_lost.status, VaultNativeStatus::InvalidHandle);
@@ -1288,16 +1394,104 @@ mod tests {
         FAIL_RESPONSE_COPY.with(|fault| fault.set(true));
         let failed_copy = vault_round_redisplay(finished.response);
         assert_eq!(failed_copy.status, VaultNativeStatus::ResourceLimit);
-        assert!(failed_copy.response_json.data.is_null());
+        assert!(failed_copy.metadata_json.data.is_null());
         assert_eq!(failed_copy.remaining_ms, 0);
         let displayed = vault_round_redisplay(finished.response);
         assert_eq!(displayed.status, VaultNativeStatus::Ok);
-        assert!(!displayed.response_json.data.is_null());
-        assert!(displayed.response_json.len > 0);
+        assert!(!displayed.metadata_json.data.is_null());
+        assert!(displayed.metadata_json.len > 0);
         assert_eq!(displayed.lifetime_kind, qr_lifetime::QR_LIFETIME_UNTIMED);
         assert_eq!(displayed.remaining_ms, 0);
+        // SAFETY: this result owns a readable allocation until it is freed below.
+        let metadata: serde_json::Value = serde_json::from_slice(unsafe {
+            std::slice::from_raw_parts(displayed.metadata_json.data, displayed.metadata_json.len)
+        })
+        .unwrap();
+        assert_eq!(
+            metadata
+                .as_object()
+                .unwrap()
+                .keys()
+                .cloned()
+                .collect::<std::collections::BTreeSet<_>>(),
+            [
+                "acceptedPrefixDigest",
+                "aggregateReviewHash",
+                "canonicalBytes",
+                "frameCount",
+                "itemCount",
+                "kind",
+                "maxSide",
+                "ok",
+                "operationId",
+                "protocolVersion",
+                "roundDigest",
+                "roundIndex",
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
+        );
+        assert!(metadata.get("frames").is_none());
+        let frame_count = u32::try_from(metadata["frameCount"].as_u64().unwrap()).unwrap();
+        assert!((1..=12).contains(&frame_count));
+        assert!(metadata["maxSide"].as_u64().is_some_and(|side| side <= 117));
+
+        let invalid = vault_round_response_frame(finished.response, frame_count);
+        assert_eq!(invalid.status, VaultNativeStatus::InvalidInput);
+        assert!(invalid.modules.data.is_null());
+        assert_eq!(invalid.modules.len, 0);
+        assert_eq!(invalid.index, 0);
+        assert_eq!(invalid.frame_count, 0);
+        assert_eq!(invalid.side, 0);
+        assert_eq!(invalid.lifetime_kind, 0);
+        assert_eq!(invalid.remaining_ms, 0);
+
+        FAIL_RESPONSE_COPY.with(|fault| fault.set(true));
+        let failed_frame = vault_round_response_frame(finished.response, 0);
+        assert_eq!(failed_frame.status, VaultNativeStatus::ResourceLimit);
+        assert!(failed_frame.modules.data.is_null());
+        let first = vault_round_response_frame(finished.response, 0);
+        assert_eq!(first.status, VaultNativeStatus::Ok);
+        assert_eq!(first.index, 0);
+        assert_eq!(first.frame_count, frame_count);
+        assert_eq!(first.side as usize * first.side as usize, first.modules.len);
+        // SAFETY: this result owns a readable allocation until it is freed below.
+        let first_modules =
+            unsafe { std::slice::from_raw_parts(first.modules.data, first.modules.len).to_vec() };
+        assert!(
+            first_modules
+                .iter()
+                .all(|module| *module == b'0' || *module == b'1')
+        );
+        unsafe { crate::vault_mobile_free(first.modules) };
+
+        let last = vault_round_response_frame(finished.response, frame_count - 1);
+        assert_eq!(last.status, VaultNativeStatus::Ok);
+        assert_eq!(last.index, frame_count - 1);
+        assert_eq!(last.frame_count, frame_count);
+        assert_eq!(last.side as usize * last.side as usize, last.modules.len);
+        assert!(last.side <= metadata["maxSide"].as_u64().unwrap() as u32);
+        // SAFETY: this result owns a readable allocation until it is freed below.
+        let last_modules =
+            unsafe { std::slice::from_raw_parts(last.modules.data, last.modules.len).to_vec() };
+        assert!(
+            last_modules
+                .iter()
+                .all(|module| *module == b'0' || *module == b'1')
+        );
+        unsafe { crate::vault_mobile_free(last.modules) };
+
+        let repeated = vault_round_response_frame(finished.response, frame_count - 1);
+        assert_eq!(repeated.status, VaultNativeStatus::Ok);
+        // SAFETY: this result owns a readable allocation until it is freed below.
+        assert_eq!(
+            unsafe { std::slice::from_raw_parts(repeated.modules.data, repeated.modules.len) },
+            last_modules
+        );
+        unsafe { crate::vault_mobile_free(repeated.modules) };
         // SAFETY: ownership of this exact Rust allocation is released once.
-        unsafe { crate::vault_mobile_free(displayed.response_json) };
+        unsafe { crate::vault_mobile_free(displayed.metadata_json) };
     }
 
     #[test]
@@ -1327,7 +1521,7 @@ mod tests {
         assert_eq!(displayed.status, VaultNativeStatus::Ok);
         // Product Done hides its copied display bytes without changing native
         // delivery state; the exact request must remain replayable.
-        unsafe { crate::vault_mobile_free(displayed.response_json) };
+        unsafe { crate::vault_mobile_free(displayed.metadata_json) };
 
         let replay = vault_custody_round_scan_begin();
         assert_eq!(replay.status, VaultNativeStatus::Ok);
@@ -1398,7 +1592,7 @@ mod tests {
         let first_display = vault_round_redisplay(first_finished.response);
         assert_eq!(first_display.status, VaultNativeStatus::Ok);
         // Product Done releases only the copied display bytes.
-        unsafe { crate::vault_mobile_free(first_display.response_json) };
+        unsafe { crate::vault_mobile_free(first_display.metadata_json) };
 
         let second_begin = vault_custody_round_scan_begin();
         assert_eq!(second_begin.status, VaultNativeStatus::Ok);
@@ -1427,10 +1621,10 @@ mod tests {
         assert_eq!(second_finished.status, VaultNativeStatus::Ok);
         let second_display = vault_round_redisplay(second_finished.response);
         assert_eq!(second_display.status, VaultNativeStatus::Ok);
-        assert!(!second_display.response_json.data.is_null());
-        assert!(second_display.response_json.len > 0);
+        assert!(!second_display.metadata_json.data.is_null());
+        assert!(second_display.metadata_json.len > 0);
         // SAFETY: ownership of this exact Rust allocation is released once.
-        unsafe { crate::vault_mobile_free(second_display.response_json) };
+        unsafe { crate::vault_mobile_free(second_display.metadata_json) };
         assert_eq!(
             vault_round_terminal_cancel(second.terminal_cancel),
             VaultNativeStatus::Ok,
@@ -1453,12 +1647,12 @@ mod tests {
             let value = vault_round_redisplay(response);
             let result = (
                 value.status,
-                value.response_json.data.is_null(),
-                value.response_json.len,
+                value.metadata_json.data.is_null(),
+                value.metadata_json.len,
             );
-            if !value.response_json.data.is_null() {
+            if !value.metadata_json.data.is_null() {
                 // SAFETY: this thread owns the exact returned allocation.
-                unsafe { crate::vault_mobile_free(value.response_json) };
+                unsafe { crate::vault_mobile_free(value.metadata_json) };
             }
             result
         });

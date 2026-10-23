@@ -234,10 +234,20 @@ typedef struct VaultRoundResponseResult {
 
 typedef struct VaultRoundDisplayResult {
   uint32_t status;
-  VaultMobileBuffer response_json;
+  VaultMobileBuffer metadata_json;
   uint32_t lifetime_kind;
   uint32_t remaining_ms;
 } VaultRoundDisplayResult;
+
+typedef struct VaultRoundFrameResult {
+  uint32_t status;
+  VaultMobileBuffer modules; /* mutable ASCII bytes, each 0x30 or 0x31 */
+  uint32_t index;
+  uint32_t frame_count;
+  uint32_t side;
+  uint32_t lifetime_kind;
+  uint32_t remaining_ms;
+} VaultRoundFrameResult;
 
 typedef struct VaultRoundDeliveryResult {
   uint32_t status;
@@ -260,6 +270,8 @@ VaultRoundResponseResult vault_custody_round_finish(VaultNativeToken lease,
                                                 const uint8_t *protected_record,
                                                 size_t len);
 VaultRoundDisplayResult vault_round_redisplay(VaultRoundResponseHandle response);
+VaultRoundFrameResult vault_round_response_frame(VaultRoundResponseHandle response,
+                                                uint32_t index);
 VaultRoundDeliveryResult vault_round_mark_delivery_lost(VaultRoundResponseHandle response);
 uint32_t vault_round_conceal_request(VaultNativeToken request_retire);
 uint32_t vault_round_terminal_cancel(VaultNativeToken terminal_cancel);

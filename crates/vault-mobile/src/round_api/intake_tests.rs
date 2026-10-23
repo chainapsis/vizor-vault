@@ -3865,7 +3865,7 @@ fn network_target_cancel_and_fault_preserve_the_exact_retained_response() {
                 .digest(),
         )
     };
-    let original = redisplay(response).unwrap().display().to_vec();
+    let original = redisplay(response).unwrap().metadata().to_vec();
     let namespace = [1; 32];
     let staged =
         unsafe { crate::vault_network_switch_begin(2, namespace.as_ptr(), namespace.len()) };
@@ -3884,7 +3884,7 @@ fn network_target_cancel_and_fault_preserve_the_exact_retained_response() {
         VaultNativeStatus::Ok
     );
     assert_eq!(crate::vault_network_state().network, 1);
-    assert_eq!(redisplay(response).unwrap().display(), original);
+    assert_eq!(redisplay(response).unwrap().metadata(), original);
     let viewing = viewing_api::owner().lock().unwrap();
     let session = OWNER.get().unwrap().lock().unwrap();
     let SessionState::Round(round) = &session.state else {

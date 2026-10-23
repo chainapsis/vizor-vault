@@ -427,9 +427,46 @@ pub struct RoundResponseSnapshot {
     remaining_ms: u32,
 }
 
+pub struct RoundResponseFrameSnapshot {
+    frame: Option<display::SigningRoundQrFrame>,
+    claim: Option<RoundWorkerClaim>,
+    index: usize,
+    frame_count: usize,
+    lifetime_kind: u32,
+    remaining_ms: u32,
+}
+
 impl RoundResponseSnapshot {
-    pub fn display(&self) -> &[u8] {
+    pub fn metadata(&self) -> &[u8] {
         self.data.as_deref().map_or(&[], Vec::as_slice)
+    }
+
+    pub const fn remaining_ms(&self) -> u32 {
+        self.remaining_ms
+    }
+
+    pub const fn lifetime_kind(&self) -> u32 {
+        self.lifetime_kind
+    }
+}
+
+impl RoundResponseFrameSnapshot {
+    pub fn modules(&self) -> &[u8] {
+        self.frame
+            .as_ref()
+            .map_or(&[], |frame| frame.modules.as_slice())
+    }
+
+    pub fn side(&self) -> usize {
+        self.frame.as_ref().map_or(0, |frame| frame.side)
+    }
+
+    pub const fn index(&self) -> usize {
+        self.index
+    }
+
+    pub const fn frame_count(&self) -> usize {
+        self.frame_count
     }
 
     pub const fn remaining_ms(&self) -> u32 {
@@ -444,6 +481,13 @@ impl RoundResponseSnapshot {
 impl Drop for RoundResponseSnapshot {
     fn drop(&mut self) {
         drop(self.data.take());
+        drop(self.claim.take());
+    }
+}
+
+impl Drop for RoundResponseFrameSnapshot {
+    fn drop(&mut self) {
+        drop(self.frame.take());
         drop(self.claim.take());
     }
 }
@@ -995,7 +1039,7 @@ struct RoundResponded {
 
 struct RoundResponsePayload {
     response: CompletedSigningRoundResponse,
-    display: Zeroizing<Vec<u8>>,
+    metadata: Zeroizing<Vec<u8>>,
     geometry: RoundResponseGeometry,
 }
 
@@ -4532,6 +4576,14 @@ pub fn finish(
         }
         vault_core::native_vault::VaultSigningRoundFinishError::Round(error) => map_finish(error),
     })?;
+    let canonical = completed
+        .response()
+        .encode_sensitive()
+        .map_err(|_| VaultNativeStatus::ResponseLimit)?;
+    if canonical.as_slice() != completed.canonical_response() {
+        return Err(VaultNativeStatus::ResponseLimit);
+    }
+    drop(canonical);
     let geometry = map_geometry(
         display::signing_round_response_geometry(completed.response())
             .map_err(|_| VaultNativeStatus::ResponseLimit)?,
@@ -4541,12 +4593,24 @@ pub fn finish(
     {
         return Err(VaultNativeStatus::ResponseLimit);
     }
-    let display = display::signing_round_response_display(completed.response())
-        .map_err(|_| VaultNativeStatus::ResponseLimit)?;
+    let metadata = display::signing_round_response_display(
+        completed.response(),
+        display::SigningRoundResponseGeometry {
+            canonical_bytes: geometry.canonical_bytes,
+            fragment_count: geometry.fragment_count,
+            max_side: geometry
+                .max_qr_side
+                .ok_or(VaultNativeStatus::ResponseLimit)?,
+            qr_payload_bytes: geometry
+                .qr_payload_bytes
+                .ok_or(VaultNativeStatus::ResponseLimit)?,
+        },
+    )
+    .map_err(|_| VaultNativeStatus::ResponseLimit)?;
     let (response, prefix) = completed.into_publication_parts();
     let response = Arc::new(RoundResponsePayload {
         response,
-        display,
+        metadata,
         geometry,
     });
     let accepted = Arc::new(AcceptedLogicalPrefix {
@@ -4706,9 +4770,9 @@ pub fn redisplay(handle: RoundResponseHandle) -> Result<RoundResponseSnapshot, V
     let worker = RedisplayWorker::new(response, claim);
     let mut bytes = Zeroizing::new(Vec::new());
     bytes
-        .try_reserve_exact(worker.response().display.len())
+        .try_reserve_exact(worker.response().metadata.len())
         .map_err(|_| VaultNativeStatus::ResourceLimit)?;
-    bytes.extend_from_slice(&worker.response().display);
+    bytes.extend_from_slice(&worker.response().metadata);
     #[cfg(test)]
     pause_before_redisplay_fence_for_test();
     let remaining_ms = {
@@ -4755,6 +4819,141 @@ pub fn redisplay(handle: RoundResponseHandle) -> Result<RoundResponseSnapshot, V
     Ok(RoundResponseSnapshot {
         data: Some(bytes),
         claim: Some(claim),
+        lifetime_kind: lifetime.kind(),
+        remaining_ms,
+    })
+}
+
+pub fn response_frame(
+    handle: RoundResponseHandle,
+    index: usize,
+) -> Result<RoundResponseFrameSnapshot, VaultNativeStatus> {
+    if expire_round_if_needed()? {
+        return Err(VaultNativeStatus::Expired);
+    }
+    let (response, claim, lifetime) = {
+        let mut viewing = viewing_api::owner()
+            .lock()
+            .map_err(|_| VaultNativeStatus::Internal)?;
+        let accepted = viewing
+            .accepted_round
+            .as_ref()
+            .ok_or(VaultNativeStatus::ViewingStale)?;
+        if accepted.delivery != RoundDeliveryState::AwaitingExplicitAcknowledgement {
+            return Err(VaultNativeStatus::ViewingStale);
+        }
+        if !accepted.is_current(&viewing) {
+            return Err(VaultNativeStatus::ViewingStale);
+        }
+        let identity = Arc::clone(
+            accepted
+                .selected_identity
+                .as_ref()
+                .ok_or(VaultNativeStatus::ViewingStale)?,
+        );
+        let session = OWNER
+            .get_or_init(|| Mutex::new(SessionOwner::default()))
+            .lock()
+            .map_err(|_| VaultNativeStatus::Internal)?;
+        let SessionState::Round(round) = &session.state else {
+            return Err(VaultNativeStatus::InvalidHandle);
+        };
+        let responded = match round.as_ref() {
+            RoundSession::Responded(responded) => responded,
+            RoundSession::Staging(staging) => &staging.predecessor,
+            _ => return Err(VaultNativeStatus::InvalidHandle),
+        };
+        if !Arc::ptr_eq(&responded.published, &accepted.accepted) {
+            return Err(VaultNativeStatus::ViewingStale);
+        }
+        let value = &responded.value;
+        if value.handle != handle.handle || value.acknowledgement != handle.acknowledgement {
+            return Err(VaultNativeStatus::InvalidHandle);
+        }
+        not_expired_lifetime(value.lifetime)?;
+        if value.generation != viewing.generation
+            || value.response.geometry.canonical_bytes
+                != value.response.response.canonical_response().len()
+        {
+            return Err(VaultNativeStatus::ViewingStale);
+        }
+        if index >= value.response.geometry.fragment_count {
+            return Err(VaultNativeStatus::InvalidInput);
+        }
+        let response = Arc::clone(&value.response);
+        let claim = arm_worker(&mut viewing, identity, None)?;
+        (response, claim, value.lifetime)
+    };
+    let worker = RedisplayWorker::new(response, claim);
+    let expected = display::SigningRoundResponseGeometry {
+        canonical_bytes: worker.response().geometry.canonical_bytes,
+        fragment_count: worker.response().geometry.fragment_count,
+        max_side: worker
+            .response()
+            .geometry
+            .max_qr_side
+            .ok_or(VaultNativeStatus::ResponseLimit)?,
+        qr_payload_bytes: worker
+            .response()
+            .geometry
+            .qr_payload_bytes
+            .ok_or(VaultNativeStatus::ResponseLimit)?,
+    };
+    let frame = display::signing_round_response_frame(
+        worker.response().response.response(),
+        expected,
+        index,
+    )
+    .map_err(|_| VaultNativeStatus::ResponseLimit)?;
+    #[cfg(test)]
+    pause_before_redisplay_fence_for_test();
+    let remaining_ms = {
+        let viewing = viewing_api::owner()
+            .lock()
+            .map_err(|_| VaultNativeStatus::Internal)?;
+        let accepted = viewing
+            .accepted_round
+            .as_ref()
+            .ok_or(VaultNativeStatus::ViewingStale)?;
+        if accepted.delivery != RoundDeliveryState::AwaitingExplicitAcknowledgement
+            || !accepted.is_current(&viewing)
+        {
+            return Err(VaultNativeStatus::ViewingStale);
+        }
+        let session = OWNER
+            .get_or_init(|| Mutex::new(SessionOwner::default()))
+            .lock()
+            .map_err(|_| VaultNativeStatus::Internal)?;
+        let SessionState::Round(round) = &session.state else {
+            return Err(VaultNativeStatus::ViewingStale);
+        };
+        let responded = match round.as_ref() {
+            RoundSession::Responded(responded) => responded,
+            RoundSession::Staging(staging) => &staging.predecessor,
+            _ => return Err(VaultNativeStatus::ViewingStale),
+        };
+        if !Arc::ptr_eq(&responded.published, &accepted.accepted) {
+            return Err(VaultNativeStatus::ViewingStale);
+        }
+        let current = &responded.value;
+        not_expired_lifetime(current.lifetime)?;
+        if current.handle != handle.handle
+            || current.acknowledgement != handle.acknowledgement
+            || !Arc::ptr_eq(&current.response, worker.response())
+            || current.lifetime != lifetime
+            || current.response.geometry != worker.response().geometry
+        {
+            return Err(VaultNativeStatus::ViewingStale);
+        }
+        current.lifetime.remaining_ms()
+    };
+    let frame_count = worker.response().geometry.fragment_count;
+    let claim = worker.into_claim();
+    Ok(RoundResponseFrameSnapshot {
+        frame: Some(frame),
+        claim: Some(claim),
+        index,
+        frame_count,
         lifetime_kind: lifetime.kind(),
         remaining_ms,
     })
@@ -6383,7 +6582,7 @@ mod tests {
         drop(review);
         let lease = approve(begun.review(), binding).unwrap().lease;
         let response = finish(lease, &selection.payload).unwrap().response;
-        assert!(!redisplay(response).unwrap().display().is_empty());
+        assert!(!redisplay(response).unwrap().metadata().is_empty());
         assert_eq!(terminal_cancel(begun.terminal_cancel()), Ok(()));
         let viewing = viewing_api::owner().lock().unwrap();
         assert!(viewing.accepted_round.is_none());
@@ -6392,6 +6591,48 @@ mod tests {
             crate::OWNER.get().unwrap().lock().unwrap().state,
             SessionState::Idle
         ));
+    }
+
+    #[test]
+    fn response_frames_are_indexed_deterministic_and_not_retained_as_a_list() {
+        let _guard = crate::lock_process_owner_for_test();
+        let (begun, response, _) = publish_base_response(true);
+        let metadata = redisplay(response).unwrap();
+        let value: serde_json::Value = serde_json::from_slice(metadata.metadata()).unwrap();
+        assert!(value.get("frames").is_none());
+        let count = value["frameCount"].as_u64().unwrap() as usize;
+        let max_side = value["maxSide"].as_u64().unwrap() as usize;
+        assert!((1..=12).contains(&count));
+        drop(metadata);
+
+        let first = response_frame(response, 0).unwrap();
+        assert_eq!(first.index(), 0);
+        assert_eq!(first.frame_count(), count);
+        assert!(first.side() <= max_side);
+        assert_eq!(first.modules().len(), first.side() * first.side());
+        assert!(
+            first
+                .modules()
+                .iter()
+                .all(|value| *value == b'0' || *value == b'1')
+        );
+        let first_modules = first.modules().to_vec();
+        drop(first);
+        assert_eq!(
+            response_frame(response, 0).unwrap().modules(),
+            first_modules
+        );
+
+        let last = response_frame(response, count - 1).unwrap();
+        assert_eq!(last.index(), count - 1);
+        assert_eq!(last.frame_count(), count);
+        assert!(last.side() <= max_side);
+        drop(last);
+        assert!(matches!(
+            response_frame(response, count),
+            Err(VaultNativeStatus::InvalidInput)
+        ));
+        terminal_cancel(begun.terminal_cancel()).unwrap();
     }
 
     #[test]
@@ -6556,7 +6797,7 @@ mod tests {
         .unwrap()
         .response;
         let snapshot = redisplay(response).unwrap();
-        assert!(!snapshot.display().is_empty());
+        assert!(!snapshot.metadata().is_empty());
         assert_eq!(
             mark_delivery_lost(response),
             Err(VaultNativeStatus::Pending)
@@ -6593,6 +6834,31 @@ mod tests {
         let worker = std::thread::spawn(move || {
             reset_worker_drain_probe();
             let result = redisplay(response);
+            assert_worker_payloads_drained_before_claim();
+            result
+        });
+        wait_for_redisplay_pause();
+        assert_eq!(
+            conceal_request(begun.request_retire()),
+            Err(VaultNativeStatus::Pending)
+        );
+        release_redisplay_pause();
+        assert!(matches!(
+            worker.join().unwrap(),
+            Err(VaultNativeStatus::ViewingStale)
+        ));
+        conceal_request(begun.request_retire()).unwrap();
+        terminal_cancel(begun.terminal_cancel()).unwrap();
+    }
+
+    #[test]
+    fn revoked_indexed_frame_erases_before_worker_drain_and_cannot_publish() {
+        let _guard = crate::lock_process_owner_for_test();
+        let (begun, response, _) = publish_base_response(true);
+        arm_redisplay_pause();
+        let worker = std::thread::spawn(move || {
+            reset_worker_drain_probe();
+            let result = response_frame(response, 0);
             assert_worker_payloads_drained_before_claim();
             result
         });
@@ -6897,7 +7163,7 @@ mod tests {
             )
             .unwrap()
             .response;
-            assert!(!redisplay(response).unwrap().display().is_empty());
+            assert!(!redisplay(response).unwrap().metadata().is_empty());
             terminal_cancel(begun.terminal_cancel()).unwrap();
         }
     }

@@ -43,14 +43,15 @@ pub use qr_lifetime::{
     vault_qr_lifetime_policy_set,
 };
 pub use round_abi::{
-    VaultRoundDeliveryResult, VaultRoundDisplayResult, VaultRoundHiddenAcknowledgeResult,
-    VaultRoundHiddenResult, VaultRoundLeaseResult, VaultRoundResponseHandle,
-    VaultRoundResponseResult, VaultRoundReviewResult, VaultRoundScanResult,
-    VaultRoundScanStatusResult, vault_custody_round_finish, vault_custody_round_review,
-    vault_custody_round_scan_begin, vault_round_acknowledge_hidden, vault_round_approve,
-    vault_round_camera_stopped, vault_round_cancel_intake, vault_round_conceal_request,
-    vault_round_mark_delivery_lost, vault_round_redisplay, vault_round_rollback,
-    vault_round_scan_frame, vault_round_scan_status, vault_round_terminal_cancel,
+    VaultRoundDeliveryResult, VaultRoundDisplayResult, VaultRoundFrameResult,
+    VaultRoundHiddenAcknowledgeResult, VaultRoundHiddenResult, VaultRoundLeaseResult,
+    VaultRoundResponseHandle, VaultRoundResponseResult, VaultRoundReviewResult,
+    VaultRoundScanResult, VaultRoundScanStatusResult, vault_custody_round_finish,
+    vault_custody_round_review, vault_custody_round_scan_begin, vault_round_acknowledge_hidden,
+    vault_round_approve, vault_round_camera_stopped, vault_round_cancel_intake,
+    vault_round_conceal_request, vault_round_mark_delivery_lost, vault_round_redisplay,
+    vault_round_response_frame, vault_round_rollback, vault_round_scan_frame,
+    vault_round_scan_status, vault_round_terminal_cancel,
 };
 pub use spend_api::{
     VaultSpendBinding, VaultSpendPhaseResult, VaultSpendReviewResult, VaultSpendScanResult,
