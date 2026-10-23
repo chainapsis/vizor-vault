@@ -223,53 +223,54 @@ void main() {
     await controller.close();
   });
 
-  testWidgets('verified multi-round progress follows scan review and response', (
-    tester,
-  ) async {
-    late final RecordingSharedSpendService service;
-    service = RecordingSharedSpendService(
-      canonicalRound: true,
-      roundReviewBuilder: (id) => {
-        ...service.defaultRoundReview(id),
-        'roundCount': 3,
-        'final_round': false,
-      },
-    )..installChannel();
-    final controller = SharedRequestController(
-      service,
-      waitForHiddenFrame: () async {},
-      camera: _AllowedCamera(),
-    );
-    addTearDown(() async {
-      if (controller.hasOwner) await controller.close(terminal: true);
-      controller.dispose();
-      await service.dispose();
-    });
+  testWidgets(
+    'verified multi-round progress follows scan review and response',
+    (tester) async {
+      late final RecordingSharedSpendService service;
+      service = RecordingSharedSpendService(
+        canonicalRound: true,
+        roundReviewBuilder: (id) => {
+          ...service.defaultRoundReview(id),
+          'roundCount': 3,
+          'final_round': false,
+        },
+      )..installChannel();
+      final controller = SharedRequestController(
+        service,
+        waitForHiddenFrame: () async {},
+        camera: _AllowedCamera(),
+      );
+      addTearDown(() async {
+        if (controller.hasOwner) await controller.close(terminal: true);
+        controller.dispose();
+        await service.dispose();
+      });
 
-    await tester.pumpWidget(_screen(controller));
-    await controller.start();
-    await tester.pump();
-    expect(find.textContaining('Round '), findsNothing);
+      await tester.pumpWidget(_screen(controller));
+      await controller.start();
+      await tester.pump();
+      expect(find.textContaining('Round '), findsNothing);
 
-    final id = controller.operationId!;
-    service.emitScanReady(id);
-    await _pumpWidgetFrames(tester);
-    expect(find.text('Round 1 of 3'), findsOneWidget);
+      final id = controller.operationId!;
+      service.emitScanReady(id);
+      await _pumpWidgetFrames(tester);
+      expect(find.text('Round 1 of 3'), findsOneWidget);
 
-    await controller.approve();
-    await _pumpWidgetFrames(tester);
-    expect(controller.phase, RequestPhase.responded);
-    expect(find.text('Round 1 of 3'), findsOneWidget);
+      await controller.approve();
+      await _pumpWidgetFrames(tester);
+      expect(controller.phase, RequestPhase.responded);
+      expect(find.text('Round 1 of 3'), findsOneWidget);
 
-    await controller.hideResponse(completedNormally: true);
-    await controller.start();
-    await tester.pump();
-    expect(controller.phase, RequestPhase.scanning);
-    expect(find.text('Round 2 of 3'), findsOneWidget);
+      await controller.hideResponse(completedNormally: true);
+      await controller.start();
+      await tester.pump();
+      expect(controller.phase, RequestPhase.scanning);
+      expect(find.text('Round 2 of 3'), findsOneWidget);
 
-    await tester.pumpWidget(const SizedBox.shrink());
-    await controller.close(terminal: true);
-  });
+      await tester.pumpWidget(const SizedBox.shrink());
+      await controller.close(terminal: true);
+    },
+  );
 
   testWidgets('canonical transparent-funded round keeps the shielding title', (
     tester,
@@ -338,95 +339,95 @@ void main() {
     },
   );
 
-  test(
-    'in-flow concealment retains the logical id for next scan',
-    () async {
-      final service = RecordingSharedSpendService(canonicalRound: true)
-        ..installChannel();
-      final controller = SharedRequestController(
-        service,
-        waitForHiddenFrame: () async {},
-        camera: _AllowedCamera(),
-      );
-      addTearDown(() async {
-        if (controller.hasOwner) await controller.close();
-        controller.dispose();
-        await service.dispose();
-      });
-
-      await controller.start();
-      final id = controller.operationId!;
-      service.emitScanReady(id);
-      await _flush();
-      await controller.approve();
-      await controller.hideResponse(completedNormally: true);
-
-      expect(controller.phase, RequestPhase.idle);
-      expect(controller.hasOwner, isTrue);
-      expect(controller.canStart, isTrue);
-      expect(controller.hasUnconfirmedResponse, isFalse);
-      expect(controller.canRedisplayResponse, isFalse);
-      await controller.start();
-      expect(controller.operationId, id);
-      expect(service.starts, [id, id]);
-      expect(
-        service.concealedResponses.single.displayId,
-        sharedSpendFixtureDisplayId,
-      );
-
-      await controller.close();
-      expect(controller.hasOwner, isTrue);
-      expect(service.terminated, isEmpty);
-      await controller.close(terminal: true);
-      expect(controller.hasOwner, isFalse);
-      expect(service.terminated, [id]);
-    },
-  );
-
-  test('verified round progress follows current and retained next scan', () async {
-    late final RecordingSharedSpendService service;
-    service = RecordingSharedSpendService(
-      canonicalRound: true,
-      roundReviewBuilder: (id) => {
-        ...service.defaultRoundReview(id),
-        'roundCount': 3,
-        'final_round': false,
-      },
-    )..installChannel();
+  test('in-flow concealment retains the logical id for next scan', () async {
+    final service = RecordingSharedSpendService(canonicalRound: true)
+      ..installChannel();
     final controller = SharedRequestController(
       service,
       waitForHiddenFrame: () async {},
       camera: _AllowedCamera(),
     );
     addTearDown(() async {
-      if (controller.hasOwner) await controller.close(terminal: true);
+      if (controller.hasOwner) await controller.close();
       controller.dispose();
       await service.dispose();
     });
 
-    expect(controller.visibleRoundIndex, isNull);
-    expect(controller.visibleRoundCount, isNull);
     await controller.start();
-    expect(controller.visibleRoundIndex, isNull);
-    service.emitScanReady(controller.operationId!);
+    final id = controller.operationId!;
+    service.emitScanReady(id);
     await _flush();
-    expect(controller.visibleRoundIndex, 0);
-    expect(controller.visibleRoundCount, 3);
-
     await controller.approve();
-    expect(controller.visibleRoundIndex, 0);
-    expect(controller.visibleRoundCount, 3);
     await controller.hideResponse(completedNormally: true);
-    expect(controller.visibleRoundIndex, isNull);
-    expect(controller.visibleRoundCount, isNull);
 
+    expect(controller.phase, RequestPhase.idle);
+    expect(controller.hasOwner, isTrue);
+    expect(controller.canStart, isTrue);
+    expect(controller.hasUnconfirmedResponse, isFalse);
+    expect(controller.canRedisplayResponse, isFalse);
     await controller.start();
-    expect(controller.visibleRoundIndex, 1);
-    expect(controller.visibleRoundCount, 3);
+    expect(controller.operationId, id);
+    expect(service.starts, [id, id]);
+    expect(
+      service.concealedResponses.single.displayId,
+      sharedSpendFixtureDisplayId,
+    );
+
+    await controller.close();
+    expect(controller.hasOwner, isTrue);
+    expect(service.terminated, isEmpty);
     await controller.close(terminal: true);
-    expect(controller.visibleRoundIndex, isNull);
-    expect(controller.visibleRoundCount, isNull);
+    expect(controller.hasOwner, isFalse);
+    expect(service.terminated, [id]);
   });
+
+  test(
+    'verified round progress follows current and retained next scan',
+    () async {
+      late final RecordingSharedSpendService service;
+      service = RecordingSharedSpendService(
+        canonicalRound: true,
+        roundReviewBuilder: (id) => {
+          ...service.defaultRoundReview(id),
+          'roundCount': 3,
+          'final_round': false,
+        },
+      )..installChannel();
+      final controller = SharedRequestController(
+        service,
+        waitForHiddenFrame: () async {},
+        camera: _AllowedCamera(),
+      );
+      addTearDown(() async {
+        if (controller.hasOwner) await controller.close(terminal: true);
+        controller.dispose();
+        await service.dispose();
+      });
+
+      expect(controller.visibleRoundIndex, isNull);
+      expect(controller.visibleRoundCount, isNull);
+      await controller.start();
+      expect(controller.visibleRoundIndex, isNull);
+      service.emitScanReady(controller.operationId!);
+      await _flush();
+      expect(controller.visibleRoundIndex, 0);
+      expect(controller.visibleRoundCount, 3);
+
+      await controller.approve();
+      expect(controller.visibleRoundIndex, 0);
+      expect(controller.visibleRoundCount, 3);
+      await controller.hideResponse(completedNormally: true);
+      expect(controller.visibleRoundIndex, isNull);
+      expect(controller.visibleRoundCount, isNull);
+
+      await controller.start();
+      expect(controller.visibleRoundIndex, 1);
+      expect(controller.visibleRoundCount, 3);
+      await controller.close(terminal: true);
+      expect(controller.visibleRoundIndex, isNull);
+      expect(controller.visibleRoundCount, isNull);
+    },
+  );
 
   testWidgets('same-owner replay restores the signed response presentation', (
     tester,
