@@ -15,6 +15,8 @@ Token, Binding, QrLifetimeLeaseResult = (
     TYPES[name] for name in ("Token", "Binding", "QrLifetimeLeaseResult"))
 Buffer, FinishResult, LeaseResult = (TYPES[name] for name in ("Buffer", "FinishResult", "LeaseResult"))
 ViewingInstallResult = TYPES["ViewingInstallResult"]
+NetworkStateResult = TYPES["NetworkStateResult"]
+NetworkSwitchResult = TYPES["NetworkSwitchResult"]
 
 
 class AddressResult(ctypes.Structure):
@@ -53,12 +55,17 @@ def main():
         "vault_viewing_install_cancel": ([Token], ctypes.c_uint32),
         "vault_viewing_invalidate": ([], ctypes.c_uint32),
         "vault_viewing_status": ([], ctypes.c_uint32),
+        "vault_network_state": ([], NetworkStateResult),
+        "vault_network_bind_current": ([pointer, ctypes.c_size_t], ctypes.c_uint32),
+        "vault_network_switch_begin": ([ctypes.c_uint32, pointer, ctypes.c_size_t], NetworkSwitchResult),
+        "vault_network_switch_prepare": ([Token, pointer, ctypes.c_size_t], ctypes.c_uint32),
+        "vault_network_switch_commit": ([Token], ctypes.c_uint32),
         "vault_native_cancel_handle": ([Token], ctypes.c_uint32),
         "vault_native_begin": ([Binding], LeaseResult),
+        "vault_signer_network": ([], ctypes.c_uint32),
         "vault_custody_create": ([], LeaseResult),
         "vault_custody_restore": ([pointer, ctypes.c_size_t], LeaseResult),
-        "vault_custody_challenge": ([Token], FinishResult),
-        "vault_custody_confirm": ([Token, pointer, ctypes.c_size_t], FinishResult),
+        "vault_custody_complete_restore": ([Token], FinishResult),
         "vault_custody_abort": ([Token], ctypes.c_uint32),
     }
     for name, (arguments, result) in functions.items():
@@ -120,11 +127,19 @@ def main():
         assert library.vault_viewing_status() == 0
         return begun.install
 
+    def prepare_switch(token, data):
+        source = bytes_array(data)
+        try:
+            return library.vault_network_switch_prepare(token, source, len(source))
+        finally:
+            ctypes.memset(source, 0, len(source))
+
     def failed(result, expected):
         assert result.status == expected and result.ownership == 0 and result.address_len == 0
         assert not any(result.canonical_address)
 
     assert call({"op":"reset"}) == {"ok":True}
+    assert library.vault_signer_network() == 1
     words = bytes_array(b"\0\0" * 23 + b"\0\x66")
     payload = None
     results = []
@@ -133,21 +148,38 @@ def main():
         assert draft.status == 0
         occupied = library.vault_address_scan_begin()
         assert occupied.status == 4 and not any(occupied.lease.bytes)
-        positions = take(library.vault_custody_challenge(draft.lease))
-        assert len(positions) == 3
-        answers = bytes_array(b"".join(bytes(words[position * 2:position * 2 + 2]) for position in positions))
-        try:
-            payload = bytes_array(take(library.vault_custody_confirm(draft.lease, answers, len(answers))))
-        finally:
-            ctypes.memset(answers, 0, len(answers))
+        payload = bytes_array(take(library.vault_custody_complete_restore(draft.lease)))
         assert len(payload) == 80
         address_without_view = begin()
-        unavailable_address = json.loads((ROOT / "fixtures/native-vault/receive-addresses.json").read_text())["cases"][0]["address"].encode()
+        fixture = ROOT / "fixtures/native-vault"
+        vector_path = fixture / "receive-addresses.json"
+        manifest_path = fixture / "manifest.json"
+        unavailable_address = json.loads((
+            ROOT / "fixtures/native-vault-v2/mainnet/mainnet-receive-addresses.json"
+        ).read_text())["cases"][0]["address"].encode()
         failed(verify(address_without_view, unavailable_address), 14)
         assert library.vault_native_cancel_handle(address_without_view) == 2
         install_viewing(bytes(payload))
-        vectors = json.loads((ROOT / "fixtures/native-vault/receive-addresses.json").read_text())
-        manifest = json.loads((ROOT / "fixtures/native-vault/manifest.json").read_text())
+        generation = bytes_array(bytes([1]) * 32)
+        initial_network = library.vault_network_state()
+        assert (initial_network.status, initial_network.network, initial_network.epoch) == (0, 1, 1)
+        assert library.vault_network_bind_current(generation, len(generation)) == 0
+        switch = library.vault_network_switch_begin(2, generation, len(generation))
+        assert switch.status == 0 and switch.requires_read == 1
+        assert library.vault_network_switch_commit(switch.token) == 4
+        assert library.vault_network_state().network == 1
+        assert library.vault_network_state().epoch == initial_network.epoch
+        assert prepare_switch(switch.token, bytes(payload)) == 0
+        assert library.vault_network_state().network == 1
+        assert library.vault_network_state().epoch == initial_network.epoch
+        assert library.vault_network_switch_commit(switch.token) == 0
+        assert library.vault_network_switch_commit(switch.token) == 6
+        selected_network = library.vault_network_state()
+        assert (selected_network.status, selected_network.network) == (0, 2)
+        assert selected_network.epoch == initial_network.epoch + 1
+        ctypes.memset(generation, 0, len(generation))
+        vectors = json.loads(vector_path.read_text())
+        manifest = json.loads(manifest_path.read_text())
         assert vectors["syntheticOnly"] is True and vectors["network"] == "testnet" and vectors["accountIndex"] == 0
         assert vectors["accountCommitment"] == manifest["account_commitment"]
         expected = {"default_external":"external", "rotated_external":"external",
@@ -156,7 +188,9 @@ def main():
         assert vectors["schema"] == "seal.native-vault-receive.v1" and len(vectors["cases"]) == len(expected)
         assert {case["name"]:case["ownership"] for case in vectors["cases"]} == expected
         assert len({case["address"] for case in vectors["cases"]}) == len(expected)
-        assert all(len(case["address"].encode("ascii")) == 110 for case in vectors["cases"])
+        address_len = len(vectors["cases"][0]["address"].encode("ascii"))
+        assert address_len == 110
+        assert all(len(case["address"].encode("ascii")) == address_len for case in vectors["cases"])
         for case in vectors["cases"]:
             handle = begin()
             encoded = case["address"].encode()
@@ -189,13 +223,13 @@ def main():
             failed(verify(handle, raw), 1)
             assert library.vault_native_cancel_handle(handle) == 0
         handle = begin()
-        failed(library.vault_custody_verify_address(handle, None, 110), 1)
+        failed(library.vault_custody_verify_address(handle, None, address_len), 1)
         assert library.vault_native_cancel_handle(handle) == 0
 
         invalidated = begin()
         assert library.vault_viewing_invalidate() == 0
         assert library.vault_viewing_status() == 14
-        failed(verify(invalidated, address), 14)
+        failed(verify(invalidated, address), 2)
         assert library.vault_native_cancel_handle(invalidated) == 2
         install_viewing(bytes(payload))
 
@@ -225,7 +259,7 @@ def main():
     output.parent.mkdir(exist_ok=True)
     output.write_text(json.dumps({"schema":"seal.mobile-address-abi.v1","result":"passed","syntheticOnly":True,
         "librarySha256":hashlib.sha256(Path(library._name).read_bytes()).hexdigest(),"cases":results,
-        "fixtureSha256":hashlib.sha256((ROOT / "fixtures/native-vault/receive-addresses.json").read_bytes()).hexdigest(),
+        "fixtureSha256":hashlib.sha256(vector_path.read_bytes()).hexdigest(),
         "checks":["fixed C layout and zero failure shape","canonical plain-UA bounds before protected access",
                   "confirmed public vault, exact returned address and external/internal/not-owned distinction",
                   "one-use address ownership without spending authority","draft exclusion and forbidden JSON command",
