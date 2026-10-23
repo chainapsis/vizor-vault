@@ -1,3 +1,4 @@
+import Flutter
 import Foundation
 import Security
 
@@ -763,6 +764,12 @@ final class IOSSharedSpendFrame {
     return String(bytes: modules, encoding: .utf8)
   }
 
+  func typedData() -> FlutterStandardTypedData? {
+    lock.lock(); defer { lock.unlock() }
+    guard !modules.isEmpty else { return nil }
+    return FlutterStandardTypedData(bytes: Data(modules))
+  }
+
   func close() {
     lock.lock()
     modules.withUnsafeMutableBytes { bytes in
@@ -1502,7 +1509,7 @@ final class IOSSigningRoundReview {
   private static let maximumCanonicalResponseBytes = 70 * 1024
   private static let fields: Set<String> = [
     "schema_version", "profile", "purpose", "operation_id", "manifest_digest",
-    "round_index", "first_ordinal", "end_ordinal", "expected_prefix_digest",
+    "round_index", "round_count", "first_ordinal", "end_ordinal", "expected_prefix_digest",
     "projected_prefix_digest", "final_round", "review_binding", "projected_response_geometry", "content",
   ]
 
@@ -1524,10 +1531,11 @@ final class IOSSigningRoundReview {
           Self.digest(review["review_binding"]),
           review["review_binding"] as? String == IOSSharedSpendBinding.hex(binding),
           let round = Self.uint(review["round_index"], maximum: 0xffff_ffff),
+          let roundCount = Self.uint(review["round_count"], maximum: 40), roundCount > 0, round < roundCount,
           let first = Self.uint(review["first_ordinal"], maximum: 0xffff_ffff),
           let end = Self.uint(review["end_ordinal"], maximum: 0xffff_ffff), end > first, end - first <= 64,
           Self.optionalDigest(review["expected_prefix_digest"], required: round > 0),
-          Self.boolean(review["final_round"]) != nil,
+          Self.boolean(review["final_round"]) == (round + 1 == roundCount),
           let geometry = review["projected_response_geometry"] as? [String: Any],
           Set(geometry.keys) == ["canonical_bytes", "fragment_count", "max_qr_side", "qr_payload_bytes"],
           Self.uint(geometry["canonical_bytes"], maximum: Self.maximumCanonicalResponseBytes)
@@ -1653,58 +1661,123 @@ final class IOSSigningRoundReview {
   }
 }
 
-/// Strict parser for the QR matrices produced by `vault_round_redisplay`.
-final class IOSSigningRoundFrames {
+/// Bounded public response metadata. Matrices are generated individually by
+/// the native indexed-frame ABI; this owner never retains a frame list.
+final class IOSSigningRoundMetadata {
+  struct Identity: Equatable {
+    let operationId: String
+    let roundIndex: Int
+    let roundDigest: String
+    let aggregateReviewHash: String
+    let acceptedPrefixDigest: String
+    let itemCount: Int
+    let canonicalBytes: Int
+    let frameCount: Int
+    let maxSide: Int
+  }
   private static let fields: Set<String> = [
-    "ok", "kind", "protocolVersion", "operationId", "roundIndex",
-    "roundDigest", "aggregateReviewHash", "acceptedPrefixDigest",
-    "itemCount", "frames",
+    "ok", "kind", "protocolVersion", "operationId", "roundIndex", "roundDigest",
+    "aggregateReviewHash", "acceptedPrefixDigest", "itemCount", "canonicalBytes", "frameCount", "maxSide",
   ]
-  private let frames: [IOSSharedSpendFrame]
-  let operationId: String
-  let roundIndex: Int
+  let identity: Identity
+  private(set) var isClosed = false
+  var operationId: String { identity.operationId }
+  var roundIndex: Int { identity.roundIndex }
+  var count: Int { identity.frameCount }
 
   init?(bytes: UnsafeBufferPointer<UInt8>) {
-    guard !bytes.isEmpty, bytes.count <= IOSSharedSpendFrames.maximumDisplayBytes,
+    guard !bytes.isEmpty, bytes.count <= 4 * 1024,
           let object = try? JSONSerialization.jsonObject(with: Data(buffer: bytes)),
           let value = object as? [String: Any], Set(value.keys) == Self.fields,
-          Self.boolean(value["ok"]) == true,
+          let ok = value["ok"] as? NSNumber, CFGetTypeID(ok) == CFBooleanGetTypeID(), ok.boolValue,
           value["kind"] as? String == "signingRoundResponse",
           Self.integer(value["protocolVersion"]) == 1,
           ["operationId", "roundDigest", "aggregateReviewHash", "acceptedPrefixDigest"].allSatisfy({
             guard let digest = value[$0] as? String else { return false }
             return IOSSharedSpendBinding.isDigest(digest)
           }),
-          Self.integer(value["roundIndex"]).map({ $0 >= 0 }) == true,
-          Self.integer(value["itemCount"]).map({ $0 > 0 }) == true,
-          let source = value["frames"] as? [[String: Any]],
-          !source.isEmpty, source.count <= IOSSharedSpendFrames.maximumFrames
+          let round = Self.integer(value["roundIndex"]), (0...Int(UInt32.max)).contains(round),
+          let items = Self.integer(value["itemCount"]), (1...64).contains(items),
+          let bytes = Self.integer(value["canonicalBytes"]), (1...70 * 1024).contains(bytes),
+          let count = Self.integer(value["frameCount"]), (1...IOSSharedSpendFrames.maximumFrames).contains(count),
+          let side = Self.integer(value["maxSide"]), (21...IOSSharedSpendFrames.maximumSide).contains(side), side % 4 == 1
     else { return nil }
-    var parsed: [IOSSharedSpendFrame] = []
-    for frame in source {
-      guard Set(frame.keys) == ["size", "modules"],
-            let size = Self.integer(frame["size"]), (21...IOSSharedSpendFrames.maximumSide).contains(size),
-            size % 4 == 1, let modules = frame["modules"] as? String,
-            modules.utf8.count == size * size,
-            modules.utf8.allSatisfy({ $0 == 48 || $0 == 49 }) else { return nil }
-      parsed.append(IOSSharedSpendFrame(size: size, modules: Array(modules.utf8)))
-    }
-    frames = parsed
-    operationId = value["operationId"] as! String
-    roundIndex = Self.integer(value["roundIndex"])!
+    identity = Identity(operationId: value["operationId"] as! String, roundIndex: round,
+      roundDigest: value["roundDigest"] as! String, aggregateReviewHash: value["aggregateReviewHash"] as! String,
+      acceptedPrefixDigest: value["acceptedPrefixDigest"] as! String, itemCount: items,
+      canonicalBytes: bytes, frameCount: count, maxSide: side)
   }
 
-  var count: Int { frames.count }
-  func frame(at index: Int) -> IOSSharedSpendFrame? { frames.indices.contains(index) ? frames[index] : nil }
-  func close() { frames.forEach { $0.close() } }
-
-  private static func boolean(_ value: Any?) -> Bool? {
-    guard let value = value as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID() else { return nil }
-    return value.boolValue
+  func matches(_ review: IOSSigningRoundReview) -> Bool {
+    guard !isClosed, operationId == review.operationId, roundIndex == review.roundIndex,
+      identity.aggregateReviewHash == review.bindingHex,
+      identity.acceptedPrefixDigest == review.review["projected_prefix_digest"] as? String,
+      let first = Self.integer(review.review["first_ordinal"]), let end = Self.integer(review.review["end_ordinal"]),
+      end - first == identity.itemCount,
+      let geometry = review.review["projected_response_geometry"] as? [String: Any],
+      Self.integer(geometry["canonical_bytes"]) == identity.canonicalBytes,
+      Self.integer(geometry["fragment_count"]) == count else { return false }
+    return true
   }
+
+  func close() { isClosed = true }
+
   private static func integer(_ value: Any?) -> Int? {
-    guard let value = value as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID() else { return nil }
-    return value.intValue
+    guard let value = value as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID(),
+      !["f", "d"].contains(String(cString: value.objCType)) else { return nil }
+    return Int(value.stringValue)
+  }
+}
+
+/// Revokes exactly one display generation before queued work can publish.
+/// The worker reads only this lock-protected bit, never a UIKit/Main predicate.
+final class IOSSigningRoundFrameFence {
+  private let lock = NSLock()
+  private var open = true
+  var isCurrent: Bool { lock.lock(); defer { lock.unlock() }; return open }
+  func close() { lock.lock(); open = false; lock.unlock() }
+}
+
+/// Owns one C allocation through validation/copy. Every path disposes the exact
+/// original allocation once; a successful platform copy has its own erasure.
+final class IOSSigningRoundFrameBuffer {
+  private var result: VaultRoundFrameResult
+  private let free: (VaultMobileBuffer) -> Void
+  private var disposed = false
+  init(_ result: VaultRoundFrameResult, free: @escaping (VaultMobileBuffer) -> Void = vault_mobile_free) {
+    self.result = result; self.free = free
+  }
+  deinit { close() }
+  func close() {
+    guard !disposed else { return }; disposed = true
+    let owned = result.modules
+    result.modules = VaultMobileBuffer(data: nil, len: 0)
+    free(owned)
+  }
+  func copy(index: Int, metadata: IOSSigningRoundMetadata.Identity,
+            lifetime: IOSQrLifetime, now: TimeInterval) -> Result<(IOSSharedSpendFrame, IOSQrLifetime), IOSVaultFailure> {
+    guard !disposed else { return .failure(.native) }
+    if result.status != 0 {
+      guard result.modules.data == nil, result.modules.len == 0, result.index == 0,
+        result.frame_count == 0, result.side == 0, result.lifetime_kind == 0, result.remaining_ms == 0
+      else { return .failure(.native) }
+      switch result.status {
+      case 5: return .failure(.expired)
+      case 11: return .failure(.networkMismatch)
+      case 13: return .failure(.resourceLimit)
+      case 20: return .failure(.consensusBranchExpiry)
+      default: return .failure(.native)
+      }
+    }
+    guard result.index == index, result.frame_count == metadata.frameCount,
+      index >= 0, index < metadata.frameCount,
+      (21...metadata.maxSide).contains(Int(result.side)), result.side % 4 == 1,
+      let data = result.modules.data, result.modules.len == Int(result.side) * Int(result.side),
+      let observed = lifetime.tightened(kind: result.lifetime_kind, remainingMs: result.remaining_ms, now: now),
+      observed.failure(now: now) == nil else { return .failure(.native) }
+    let bytes = UnsafeBufferPointer(start: data, count: result.modules.len)
+    guard bytes.allSatisfy({ $0 == 0x30 || $0 == 0x31 }) else { return .failure(.native) }
+    return .success((IOSSharedSpendFrame(size: Int(result.side), modules: Array(bytes)), observed))
   }
 }
 
@@ -1729,7 +1802,10 @@ final class IOSSigningRoundCoordinator {
   typealias Finish = (VaultNativeToken, [UInt8], TimeInterval, IOSVaultStorageGate.Owner,
                       @escaping (Result<(VaultRoundResponseHandle, IOSQrLifetime), IOSVaultFailure>) -> Void) -> Void
   typealias Redisplay = (VaultRoundResponseHandle, TimeInterval, IOSVaultStorageGate.Owner,
-                         @escaping (Result<(IOSSigningRoundFrames, IOSQrLifetime), IOSVaultFailure>) -> Void) -> Void
+                         @escaping (Result<(IOSSigningRoundMetadata, IOSQrLifetime), IOSVaultFailure>) -> Void) -> Void
+  typealias Frame = (VaultRoundResponseHandle, Int, IOSSigningRoundMetadata.Identity, IOSQrLifetime,
+                    IOSVaultStorageGate.Owner, IOSSigningRoundFrameFence,
+                    @escaping (Result<(IOSSharedSpendFrame, IOSQrLifetime), IOSVaultFailure>) -> Void) -> Void
   typealias Event = ([String: Any]) -> Void
 
   private enum Phase: Equatable {
@@ -1755,13 +1831,17 @@ final class IOSSigningRoundCoordinator {
   }
   private final class Response {
     var handle: VaultRoundResponseHandle
-    var frames: IOSSigningRoundFrames?
+    var metadata: IOSSigningRoundMetadata?
+    let metadataIdentity: IOSSigningRoundMetadata.Identity
+    var frameFence = IOSSigningRoundFrameFence()
+    var framePending = false
     var displayId: String?
     var lifetime: IOSQrLifetime
     let roundIndex: Int
-    init(handle: VaultRoundResponseHandle, frames: IOSSigningRoundFrames?, displayId: String?,
+    init(handle: VaultRoundResponseHandle, metadata: IOSSigningRoundMetadata, displayId: String?,
          lifetime: IOSQrLifetime, roundIndex: Int) {
-      self.handle = handle; self.frames = frames; self.displayId = displayId
+      self.handle = handle; self.metadata = metadata; self.displayId = displayId
+      self.metadataIdentity = metadata.identity
       self.lifetime = lifetime; self.roundIndex = roundIndex
     }
   }
@@ -1786,6 +1866,7 @@ final class IOSSigningRoundCoordinator {
   private let review: Review
   private let finishProtected: Finish
   private let redisplayProtected: Redisplay
+  private let fetchFrame: Frame
   private let cancelIntake: (VaultNativeToken) -> UInt32
   private let drainIntake: DrainIntake
   private let concealRequest: (VaultNativeToken) -> UInt32
@@ -1801,6 +1882,7 @@ final class IOSSigningRoundCoordinator {
   init(now: @escaping () -> TimeInterval = IOSMonotonicClock.now,
        foreground: @escaping () -> Bool, acknowledge: @escaping Acknowledge,
        review: @escaping Review, finish: @escaping Finish, redisplay: @escaping Redisplay,
+       frame: @escaping Frame,
        cancelIntake: @escaping (VaultNativeToken) -> UInt32,
        drainIntake: DrainIntake? = nil,
        concealRequest: @escaping (VaultNativeToken) -> UInt32,
@@ -1811,7 +1893,7 @@ final class IOSSigningRoundCoordinator {
        endKeepAwake: @escaping (String) -> Void = { _ in },
        event: @escaping Event) {
     self.now = now; self.foreground = foreground; self.acknowledge = acknowledge
-    self.review = review; finishProtected = finish; redisplayProtected = redisplay
+    self.review = review; finishProtected = finish; redisplayProtected = redisplay; fetchFrame = frame
     self.cancelIntake = cancelIntake; self.concealRequest = concealRequest
     self.drainIntake = drainIntake ?? { token, _, completion in completion(cancelIntake(token)) }
     self.terminalCancel = terminalCancel; self.clearCamera = clearCamera
@@ -1827,7 +1909,7 @@ final class IOSSigningRoundCoordinator {
   }
   var hasPrivatePresentation: Bool {
     guard let current = operation else { return false }
-    return current.stage != nil || current.response?.frames != nil
+    return current.stage != nil || current.response?.metadata != nil || current.response?.framePending == true
   }
   var requiresPrivacyCover: Bool { hasCleanupFault }
   #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
@@ -1835,12 +1917,12 @@ final class IOSSigningRoundCoordinator {
     precondition(Thread.isMainThread)
     guard let current = operation, current.nativeOperationId == nativeOperationId,
           current.stage == nil, let response = current.response else { return false }
-    return response.roundIndex == roundIndex && response.frames == nil && response.displayId == nil
+    return response.roundIndex == roundIndex && response.metadata == nil && response.displayId == nil
   }
   #endif
   func canStart(id: String) -> Bool {
     guard let current = operation else { return true }
-    return current.id == id && current.stage == nil &&
+    return current.response?.framePending != true && current.id == id && current.stage == nil &&
       (current.response != nil || current.retainedPrefix)
   }
   func reusableStorageOwner(id: String) -> IOSVaultStorageGate.Owner? {
@@ -1939,6 +2021,10 @@ final class IOSSigningRoundCoordinator {
       rollbackStage(current, stage: stage, failure: .native); return nil
     }
     guard Self.same(result.scan, stage.scan) else {
+      rollbackStage(current, stage: stage, failure: .native); return nil
+    }
+    guard (1...512).contains(result.unique_fragments),
+          (1...180).contains(result.expected_fragments) else {
       rollbackStage(current, stage: stage, failure: .native); return nil
     }
     let isProgress = result.status == 4 && [UInt32(1), 2].contains(result.frame_state)
@@ -2087,33 +2173,33 @@ final class IOSSigningRoundCoordinator {
         }
         self.redisplayProtected(native.response, actionDeadline, current.storageOwner) { result in
           guard self.operation === current, current.stage === stage else {
-            if case .success(let (frames, _)) = result { frames.close() }
+            if case .success(let (metadata, _)) = result { metadata.close() }
             return
           }
           if current.lifecycleTerminating {
-            if case .success(let (frames, _)) = result { frames.close() }
+            if case .success(let (metadata, _)) = result { metadata.close() }
             _ = self.terminateNow(current)
             completion(.failure(.cancelled))
             return
           }
           switch result {
           case .failure(let failure): completion(.failure(failure)); self.terminateCurrent(failure)
-          case .success(let (frames, responseLifetime)):
+          case .success(let (metadata, responseLifetime)):
             guard let committedLifetime = lifetime.tightened(with: responseLifetime) else {
-              frames.close(); completion(.failure(.native)); self.terminateCurrent(.native); return
+              metadata.close(); completion(.failure(.native)); self.terminateCurrent(.native); return
             }
-            if let prior = current.nativeOperationId, prior != frames.operationId {
-              frames.close(); completion(.failure(.native)); self.terminateCurrent(.native); return
+            if metadata.identity != predecessor.metadataIdentity {
+              metadata.close(); completion(.failure(.native)); self.terminateCurrent(.native); return
             }
             guard let displayId = self.makeAlias() else {
-              frames.close(); completion(.failure(.native)); self.terminateCurrent(.native); return
+              metadata.close(); completion(.failure(.native)); self.terminateCurrent(.native); return
             }
-            current.nativeOperationId = frames.operationId
-            current.retainedPrefix = frames.roundIndex > 0
+            current.nativeOperationId = metadata.operationId
+            current.retainedPrefix = metadata.roundIndex > 0
             if let display = current.response?.displayId { self.concealDisplay(display) }
-            current.response?.frames?.close()
-            current.response = Response(handle: native.response, frames: frames, displayId: displayId,
-                                        lifetime: committedLifetime, roundIndex: frames.roundIndex)
+            current.response?.frameFence.close(); current.response?.metadata?.close()
+            current.response = Response(handle: native.response, metadata: metadata, displayId: displayId,
+                                        lifetime: committedLifetime, roundIndex: metadata.roundIndex)
             current.stage = nil
             if let pending = current.pendingTermination {
               current.pendingTermination = nil
@@ -2123,9 +2209,9 @@ final class IOSSigningRoundCoordinator {
               return
             }
             guard var descriptor = self.responseDescriptor(
-              current, displayId: displayId, count: frames.count,
+              current, displayId: displayId, count: metadata.count,
               lifetime: committedLifetime, outcome: "replay") else {
-              frames.close(); completion(.failure(.expired)); self.terminateCurrent(.expired); return
+              metadata.close(); completion(.failure(.expired)); self.terminateCurrent(.expired); return
             }
             descriptor["id"] = id
             descriptor["ownerId"] = current.id
@@ -2177,7 +2263,7 @@ final class IOSSigningRoundCoordinator {
           }
           current.nativeOperationId = review.operationId
           if let display = current.response?.displayId { self.concealDisplay(display) }
-          current.response?.frames?.close()
+          current.response?.frameFence.close(); current.response?.metadata?.close()
           current.response = nil
           current.retainedPrefix = review.roundIndex > 0
           stage.review = review; stage.reviewId = reviewId; stage.lifetime = tightenedReviewLifetime
@@ -2249,35 +2335,39 @@ final class IOSSigningRoundCoordinator {
             return
           }
           if current.lifecycleTerminating {
-            if case .success(let (frames, _)) = displayed { frames.close() }
+            if case .success(let (metadata, _)) = displayed { metadata.close() }
             _ = self.terminateNow(current); completion(.failure(.cancelled)); return
           }
           switch displayed {
           case .failure(let failure): completion(.failure(failure)); self.terminateCurrent(failure)
-          case .success(let (frames, displayLifetime)):
-            guard frames.operationId == review.operationId else {
+          case .success(let (metadata, displayLifetime)):
+            guard let originalLifetime = responseLifetime.tightened(with: displayLifetime),
+              originalLifetime.failure(now: self.now()) == nil else {
+              metadata.close(); completion(.failure(.expired)); self.terminateCurrent(.expired); return
+            }
+            guard metadata.matches(review) else {
               #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
               IOSAppE2E.recordSigningRoundCoordinatorReject("operationMismatch")
               #endif
-              frames.close(); completion(.failure(.native)); self.terminateCurrent(.native); return
+              metadata.close(); completion(.failure(.native)); self.terminateCurrent(.native); return
             }
-            guard frames.roundIndex == review.roundIndex else {
+            guard metadata.roundIndex == review.roundIndex else {
               #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
               IOSAppE2E.recordSigningRoundCoordinatorReject("roundMismatch")
               #endif
-              frames.close(); completion(.failure(.native)); self.terminateCurrent(.native); return
+              metadata.close(); completion(.failure(.native)); self.terminateCurrent(.native); return
             }
             guard let displayId = self.makeAlias() else {
-              frames.close(); completion(.failure(.native)); self.terminateCurrent(.native); return
+              metadata.close(); completion(.failure(.native)); self.terminateCurrent(.native); return
             }
             stage.review?.close(); stage.review = nil
             current.stage = nil
-            current.response = Response(handle: response, frames: frames, displayId: displayId,
-                                        lifetime: displayLifetime,
+            current.response = Response(handle: response, metadata: metadata, displayId: displayId,
+                                        lifetime: originalLifetime,
                                         roundIndex: review.roundIndex)
             guard let descriptor = self.responseDescriptor(
-              current, displayId: displayId, count: frames.count, lifetime: displayLifetime) else {
-              frames.close(); completion(.failure(.expired)); self.terminateCurrent(.expired); return
+              current, displayId: displayId, count: metadata.count, lifetime: originalLifetime) else {
+              metadata.close(); completion(.failure(.expired)); self.terminateCurrent(.expired); return
             }
             completion(.success(descriptor))
           }
@@ -2286,17 +2376,56 @@ final class IOSSigningRoundCoordinator {
     }
   }
 
-  func frame(id: String, displayId: String, index: Int) -> Result<[String: Any], IOSVaultFailure> {
+  func frame(id: String, displayId: String, index: Int,
+             completion reply: @escaping (Result<[String: Any], IOSVaultFailure>) -> Void) {
     precondition(Thread.isMainThread)
-    guard let current = operation, current.id == id, let response = current.response,
-          response.displayId == displayId, let frames = response.frames,
-          let frame = frames.frame(at: index), let modules = frame.string(),
-          foreground(), current.storageOwner.isCurrent, response.lifetime.failure(now: now()) == nil
-    else { return .failure(operation == nil ? .cancelled : .native) }
-    return .success([
-      "version": 1, "id": id, "displayId": displayId, "index": index,
-      "count": frames.count, "size": frame.size, "modules": modules,
-    ])
+    guard let current = operation, current.id == id, !current.lifecycleTerminating,
+      let response = current.response, response.displayId == displayId,
+      let metadata = response.metadata, !metadata.isClosed, !response.framePending,
+      (0..<metadata.count).contains(index), foreground(),
+      current.storageOwner.isCurrent, response.lifetime.failure(now: now()) == nil else {
+      reply(.failure(operation == nil ? .cancelled : .native)); return
+    }
+    let fence = response.frameFence
+    response.framePending = true
+    var replied = false
+    fetchFrame(response.handle, index, metadata.identity, response.lifetime, current.storageOwner, fence) { result in
+      precondition(Thread.isMainThread)
+      // A platform adapter owns exactly one callback; reject a broken duplicate
+      // without publishing its matrix or altering an already settled generation.
+      guard !replied else { if case .success(let (frame, _)) = result { frame.close() }; return }
+      replied = true
+      defer {
+        response.framePending = false
+        if current.lifecycleTerminating, self.operation === current {
+          let pending = current.pendingTermination; current.pendingTermination = nil
+          let closed = self.terminateNow(current)
+          pending?.completion(closed)
+        }
+      }
+      guard self.operation === current, current.id == id, current.response === response,
+        response.frameFence === fence, fence.isCurrent, !current.lifecycleTerminating,
+        response.displayId == displayId, response.metadata === metadata, !metadata.isClosed,
+        self.foreground(), current.storageOwner.isCurrent,
+        response.lifetime.failure(now: self.now()) == nil else {
+        if case .success(let (frame, _)) = result { frame.close() }
+        reply(.failure(.cancelled)); return
+      }
+      switch result {
+      case .failure(let failure): reply(.failure(failure))
+      case .success(let (frame, observed)):
+        defer { frame.close() }
+        guard let lifetime = response.lifetime.tightened(with: observed),
+          lifetime.failure(now: self.now()) == nil, let modules = frame.typedData() else {
+          reply(.failure(.expired)); return
+        }
+        response.lifetime = lifetime
+        reply(.success([
+          "version": 1, "id": id, "displayId": displayId,
+          "index": index, "count": metadata.count, "size": frame.size, "modules": modules,
+        ]))
+      }
+    }
   }
 
   func concealResponse(id: String, displayId: String) -> Result<[String: Any], IOSVaultFailure> {
@@ -2305,8 +2434,9 @@ final class IOSSigningRoundCoordinator {
       return .success(["version": 1, "id": id, "status": "absent"])
     }
     guard response.displayId == displayId else { return .failure(.cancelled) }
+    response.frameFence.close()
     concealDisplay(displayId)
-    response.frames?.close(); response.frames = nil; response.displayId = nil
+    response.metadata?.close(); response.metadata = nil; response.displayId = nil
     return .success(["version": 1, "id": id, "status": "hidden"])
   }
 
@@ -2316,33 +2446,32 @@ final class IOSSigningRoundCoordinator {
     guard let current = operation, current.id == id, let response = current.response else {
       completion(.failure(.cancelled)); return
     }
-    guard response.frames == nil, foreground(), current.storageOwner.isCurrent,
+    guard !response.framePending, response.metadata == nil, foreground(), current.storageOwner.isCurrent,
           response.lifetime.failure(now: now()) == nil,
           let actionDeadline = response.lifetime.protectedActionDeadline(now: now())
     else { completion(.failure(.busy)); return }
     redisplayProtected(response.handle, actionDeadline, current.storageOwner) { result in
       guard self.operation === current, current.response === response else {
-        if case .success(let (frames, _)) = result { frames.close() }
+        if case .success(let (metadata, _)) = result { metadata.close() }
         return
       }
       switch result {
       case .failure(let failure): completion(.failure(failure))
-      case .success(let (frames, observed)):
-        guard current.nativeOperationId == frames.operationId,
-              response.roundIndex == frames.roundIndex else {
-          frames.close(); completion(.failure(.native)); return
+      case .success(let (metadata, observed)):
+        guard metadata.identity == response.metadataIdentity else {
+          metadata.close(); completion(.failure(.native)); return
         }
         guard let displayId = self.makeAlias() else {
-          frames.close(); completion(.failure(.native)); return
+          metadata.close(); completion(.failure(.native)); return
         }
         guard let lifetime = response.lifetime.tightened(with: observed) else {
-          frames.close(); completion(.failure(.native)); return
+          metadata.close(); completion(.failure(.native)); return
         }
-        response.frames = frames; response.displayId = displayId
+        response.metadata = metadata; response.displayId = displayId; response.frameFence = IOSSigningRoundFrameFence()
         response.lifetime = lifetime
         guard let descriptor = self.responseDescriptor(
-          current, displayId: displayId, count: frames.count, lifetime: lifetime) else {
-          frames.close(); completion(.failure(.expired)); return
+          current, displayId: displayId, count: metadata.count, lifetime: lifetime) else {
+          metadata.close(); completion(.failure(.expired)); return
         }
         completion(.success(descriptor))
       }
@@ -2385,6 +2514,12 @@ final class IOSSigningRoundCoordinator {
     guard let current = operation, current.id == id else {
       completion(.success(["version": 1, "id": id, "status": "absent"])); return
     }
+    if current.response?.framePending == true {
+      guard current.pendingTermination == nil else { completion(.failure(.busy)); return }
+      current.pendingTermination = (id, completion)
+      interrupt()
+      return
+    }
     if let phase = current.stage?.phase, phase == .preparing || phase == .cancelling {
       guard current.pendingTermination == nil else { completion(.failure(.busy)); return }
       current.pendingTermination = (id, completion)
@@ -2411,6 +2546,12 @@ final class IOSSigningRoundCoordinator {
   func interrupt() {
     precondition(Thread.isMainThread)
     guard let current = operation else { return }
+    if current.response?.framePending == true {
+      current.lifecycleTerminating = true
+      if let display = current.response?.displayId { concealDisplay(display) }
+      current.response?.frameFence.close(); current.response?.metadata?.close(); current.response?.metadata = nil
+      return
+    }
     if let stage = current.stage,
        stage.phase == .preparing || stage.phase == .cancelling ||
          (stage.phase == .reviewing && stage.review == nil) ||
@@ -2418,7 +2559,7 @@ final class IOSSigningRoundCoordinator {
       current.lifecycleTerminating = true
       clearCamera(stage.alias)
       if let display = current.response?.displayId { concealDisplay(display) }
-      current.response?.frames?.close(); current.response?.frames = nil
+      current.response?.frameFence.close(); current.response?.metadata?.close(); current.response?.metadata = nil
       return
     }
     let released: Bool
@@ -2518,7 +2659,7 @@ final class IOSSigningRoundCoordinator {
     if let display = current.response?.displayId { concealDisplay(display) }
     let pending = current.pendingTermination
     current.pendingTermination = nil
-    current.stage?.review?.close(); current.response?.frames?.close()
+    current.stage?.review?.close(); current.response?.frameFence.close(); current.response?.metadata?.close()
     current.stage = nil; current.response = nil; operation = nil
     endKeepAwake(current.id)
     current.storageOwner.close()
@@ -2552,8 +2693,8 @@ final class IOSSigningRoundCoordinator {
     case .storage: return "storage"
     case .resourceLimit: return "resource_limit"
     case .unsupportedAddress: return "unsupported_address"
-    case .consensusBranchExpiry: return "consensus_branch_expiry"
     case .networkMismatch: return "network_mismatch"
+    case .consensusBranchExpiry: return "consensus_branch_expiry"
     default: return "native"
     }
   }

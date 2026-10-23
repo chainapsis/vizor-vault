@@ -560,7 +560,7 @@ fileprivate final class IOSNativeVaultBuffer {
 
   init(_ result: VaultRoundDisplayResult) {
     status = result.status
-    allocation = result.response_json
+    allocation = result.metadata_json
   }
 
   deinit { close() }
@@ -571,6 +571,11 @@ fileprivate final class IOSNativeVaultBuffer {
     allocation = VaultMobileBuffer(data: nil, len: 0)
     lock.unlock()
     vault_mobile_free(owned)
+  }
+
+  var isEmptyAllocation: Bool {
+    lock.lock(); defer { lock.unlock() }
+    return allocation.data == nil && allocation.len == 0
   }
 
   func withBytes<T>(_ body: (UnsafeBufferPointer<UInt8>) -> T) -> T? {
@@ -1846,6 +1851,7 @@ protocol IOSVaultNativeSessions {
   func finishRound(_ lease: VaultNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> VaultRoundResponseResult
   func rollbackRound(_ lease: VaultNativeToken) -> VaultNativeRollbackResult
   func redisplayRound(_ response: VaultRoundResponseHandle) -> VaultRoundDisplayResult
+  func responseFrameRound(_ response: VaultRoundResponseHandle, _ index: UInt32) -> VaultRoundFrameResult
 }
 
 /// Direct native custody ABI for sessions that do not substitute it.
@@ -1904,6 +1910,10 @@ extension IOSVaultNativeSessions {
   func redisplayRound(_ response: VaultRoundResponseHandle) -> VaultRoundDisplayResult {
     vault_round_redisplay(response)
   }
+  func responseFrameRound(_ response: VaultRoundResponseHandle, _ index: UInt32) -> VaultRoundFrameResult {
+    vault_round_response_frame(response, index)
+  }
+
   func beginAccountExport(_ kind: IOSAccountExportKind, _ intent: UnsafeBufferPointer<UInt8>) -> VaultQrLifetimeLeaseResult {
     vault_custody_export_begin(kind.rawValue, intent.baseAddress, intent.count)
   }
@@ -2042,7 +2052,7 @@ final class IOSVaultCoordinator {
   typealias SharedSpendRenderCompletion = (Result<IOSSharedSpendFrames, IOSVaultFailure>) -> Void
   typealias SigningRoundReviewCompletion = (Result<(IOSSigningRoundReview, IOSQrLifetime), IOSVaultFailure>) -> Void
   typealias SigningRoundFinishCompletion = (Result<(VaultRoundResponseHandle, IOSQrLifetime), IOSVaultFailure>) -> Void
-  typealias SigningRoundRedisplayCompletion = (Result<(IOSSigningRoundFrames, IOSQrLifetime), IOSVaultFailure>) -> Void
+  typealias SigningRoundRedisplayCompletion = (Result<(IOSSigningRoundMetadata, IOSQrLifetime), IOSVaultFailure>) -> Void
   typealias AccountExportCompletion = (Result<(IOSVaultDisplayBuffer?, IOSQrLifetime), IOSVaultFailure>) -> Void
   private typealias NativeCompletion = (Result<IOSVaultReadResult, IOSVaultFailure>) -> Void
 
@@ -2974,6 +2984,39 @@ final class IOSVaultCoordinator {
     if let failure { completion(.failure(failure)) }
   }
 
+  /// Acquires the original counted use before enqueueing on the existing
+  /// custody queue. Disposal and the originating Main callback precede release.
+  func signingRoundFrame(response: VaultRoundResponseHandle, index: Int,
+                         metadata: IOSSigningRoundMetadata.Identity, originalLifetime: IOSQrLifetime,
+                         fence: IOSSigningRoundFrameFence,
+                         completion: @escaping (Result<(IOSSharedSpendFrame, IOSQrLifetime), IOSVaultFailure>) -> Void) {
+    precondition(Thread.isMainThread)
+    guard fence.isCurrent, (0..<metadata.frameCount).contains(index),
+      originalLifetime.failure(now: now()) == nil else { completion(.failure(.cancelled)); return }
+    let custody: Custody
+    do { custody = try captureCustody() }
+    catch { completion(.failure((error as? IOSVaultFailure) ?? .storage)); return }
+    let ticket = admission.ticket()
+    worker.async {
+      let parsed: Result<(IOSSharedSpendFrame, IOSQrLifetime), IOSVaultFailure>
+      if custody.isCurrent, fence.isCurrent, self.admission.isCurrent(ticket),
+        originalLifetime.failure(now: self.now()) == nil {
+        let buffer = IOSSigningRoundFrameBuffer(self.sessions.responseFrameRound(response, UInt32(index)))
+        parsed = buffer.copy(index: index, metadata: metadata, lifetime: originalLifetime, now: self.now())
+        buffer.close()
+      } else { parsed = .failure(.cancelled) }
+      DispatchQueue.main.async {
+        defer { custody.close(released: !self.hasCleanupFault) }
+        guard custody.isCurrent, fence.isCurrent, self.admission.isCurrent(ticket),
+          originalLifetime.failure(now: self.now()) == nil else {
+          if case .success(let (frame, _)) = parsed { frame.close() }
+          completion(.failure(.cancelled)); return
+        }
+        completion(parsed)
+      }
+    }
+  }
+
   func redisplaySigningRound(response: VaultRoundResponseHandle, deadline: TimeInterval,
                              completion: @escaping SigningRoundRedisplayCompletion) {
     precondition(Thread.isMainThread)
@@ -2991,24 +3034,31 @@ final class IOSVaultCoordinator {
       }
       let native = self.sessions.redisplayRound(response)
       let buffer = IOSNativeVaultBuffer(native)
-      let parsed: Result<(IOSSigningRoundFrames, IOSQrLifetime), IOSVaultFailure>
+      let parsed: Result<(IOSSigningRoundMetadata, IOSQrLifetime), IOSVaultFailure>
       if native.status == 0,
          let qrLifetime = IOSQrLifetime.capture(
            kind: native.lifetime_kind, remainingMs: native.remaining_ms, now: self.now()),
-         let frames = buffer.withBytes({ IOSSigningRoundFrames(bytes: $0) }) ?? nil {
+         let frames = buffer.withBytes({ IOSSigningRoundMetadata(bytes: $0) }) ?? nil {
         parsed = .success((frames, qrLifetime))
+      } else if native.status != 0 && (!buffer.isEmptyAllocation || native.lifetime_kind != 0 || native.remaining_ms != 0) {
+        parsed = .failure(.native)
       } else {
         switch native.status {
         case 5: parsed = .failure(.expired)
+        case 11: parsed = .failure(.networkMismatch)
         case 13: parsed = .failure(.resourceLimit)
+        case 20: parsed = .failure(.consensusBranchExpiry)
         default: parsed = .failure(.native)
         }
       }
+      buffer.close()
       DispatchQueue.main.async {
-        if !custody.isCurrent, case .success(let value) = parsed {
-          value.0.close(); completion(.failure(.cancelled))
-        } else { completion(parsed) }
-        custody.close(released: !self.hasCleanupFault)
+        defer { custody.close(released: !self.hasCleanupFault) }
+        guard custody.isCurrent, self.admission.isCurrent(ticket), self.now() < deadline else {
+          if case .success(let value) = parsed { value.0.close() }
+          completion(.failure(.cancelled)); return
+        }
+        completion(parsed)
       }
     }
   }

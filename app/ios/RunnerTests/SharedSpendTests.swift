@@ -357,7 +357,7 @@ final class SharedSpendTests: XCTestCase {
     let value: [String: Any] = [
       "schema_version": 2, "profile": "signing_round_v1", "purpose": "payment",
       "operation_id": operationId, "manifest_digest": digest,
-      "round_index": roundIndex, "first_ordinal": roundIndex, "end_ordinal": roundIndex + 1,
+      "round_index": roundIndex, "round_count": roundIndex + 2, "first_ordinal": roundIndex, "end_ordinal": roundIndex + 1,
       "expected_prefix_digest": roundIndex == 0 ? NSNull() : digest,
       "projected_prefix_digest": digest,
       "final_round": false, "review_binding": IOSSharedSpendBinding.hex(approvalBinding),
@@ -406,7 +406,7 @@ final class SharedSpendTests: XCTestCase {
     return [
       "schema_version": 2, "profile": "signing_round_v1",
       "purpose": "voting_delegation", "operation_id": digest,
-      "manifest_digest": digest, "round_index": 0, "first_ordinal": 0,
+      "manifest_digest": digest, "round_index": 0, "round_count": 1, "first_ordinal": 0,
       "end_ordinal": 2, "expected_prefix_digest": NSNull(),
       "projected_prefix_digest": digest, "final_round": true,
       "review_binding": digest,
@@ -453,22 +453,21 @@ final class SharedSpendTests: XCTestCase {
     return [
       "ok": true, "kind": "signingRoundResponse", "protocolVersion": 1,
       "operationId": digest, "roundIndex": roundIndex, "roundDigest": digest,
-      "aggregateReviewHash": digest, "acceptedPrefixDigest": digest,
-      "itemCount": 1,
-      "frames": [["size": 21, "modules": String(repeating: "0", count: 441)]],
+      "aggregateReviewHash": String(repeating: "07", count: 32), "acceptedPrefixDigest": digest,
+      "itemCount": 1, "canonicalBytes": 1, "frameCount": 1, "maxSide": 21,
     ]
   }
 
-  private func parseRoundFrames(_ value: [String: Any]) -> IOSSigningRoundFrames? {
+  private func parseRoundFrames(_ value: [String: Any]) -> IOSSigningRoundMetadata? {
     let data = try! JSONSerialization.data(withJSONObject: value)
     return data.withUnsafeBytes {
-      IOSSigningRoundFrames(bytes: UnsafeBufferPointer(
+      IOSSigningRoundMetadata(bytes: UnsafeBufferPointer(
         start: $0.bindMemory(to: UInt8.self).baseAddress, count: $0.count
       ))
     }
   }
 
-  private func roundFrames(roundIndex: Int = 0) -> IOSSigningRoundFrames {
+  private func roundFrames(roundIndex: Int = 0) -> IOSSigningRoundMetadata {
     parseRoundFrames(roundFrameEnvelope(roundIndex: roundIndex))!
   }
 
@@ -493,7 +492,8 @@ final class SharedSpendTests: XCTestCase {
     XCTAssertEqual(parsed?.operationId, String(repeating: "ab", count: 32))
     XCTAssertEqual(parsed?.roundIndex, 2)
     XCTAssertEqual(parsed?.count, 1)
-    XCTAssertEqual(parsed?.frame(at: 0)?.string(), String(repeating: "0", count: 441))
+    XCTAssertEqual(parsed?.identity.maxSide, 21)
+    XCTAssertEqual(parsed?.identity.canonicalBytes, 1)
 
     var legacy = roundFrameEnvelope(roundIndex: 2)
     for (native, legacyName) in [
@@ -508,6 +508,81 @@ final class SharedSpendTests: XCTestCase {
       legacy[legacyName] = legacy.removeValue(forKey: native)
     }
     XCTAssertNil(parseRoundFrames(legacy))
+  }
+
+  func testSigningRoundMetadataRejectsOldFramesAndEveryMalformedGeometryField() {
+    let exact = roundFrameEnvelope()
+    XCTAssertEqual(exact.count, 12)
+    for key in exact.keys { var value = exact; value.removeValue(forKey: key); XCTAssertNil(parseRoundFrames(value), key) }
+    for (key, bad): (String, Any) in [
+      ("ok", 1), ("kind", "signingResponse"), ("protocolVersion", true),
+      ("roundIndex", -1), ("roundIndex", 1.5), ("roundIndex", UInt64(UInt32.max) + 1),
+      ("itemCount", 0), ("itemCount", 65), ("canonicalBytes", 0), ("canonicalBytes", 70 * 1024 + 1),
+      ("frameCount", 0), ("frameCount", 13), ("frameCount", true), ("frameCount", 1.5),
+      ("maxSide", 20), ("maxSide", 22), ("maxSide", 121), ("maxSide", "21"),
+      ("roundDigest", String(repeating: "AB", count: 32)), ("acceptedPrefixDigest", NSNull()),
+    ] { var value = exact; value[key] = bad; XCTAssertNil(parseRoundFrames(value), "\(key): \(bad)") }
+    var eager = exact; eager["frames"] = [["size":21,"modules":String(repeating:"0",count:441)]]
+    XCTAssertNil(parseRoundFrames(eager))
+    var maximum = exact; maximum["frameCount"] = 12; maximum["maxSide"] = 117; maximum["canonicalBytes"] = 70 * 1024
+    XCTAssertNotNil(parseRoundFrames(maximum))
+    XCTAssertTrue(parseRoundFrames(exact)!.matches(roundReview(operationId:String(repeating:"ab",count:32),roundIndex:0)))
+    var wrong = exact; wrong["aggregateReviewHash"] = String(repeating:"00",count:32)
+    XCTAssertFalse(parseRoundFrames(wrong)!.matches(roundReview(operationId:String(repeating:"ab",count:32),roundIndex:0)))
+    wrong = exact; wrong["acceptedPrefixDigest"] = String(repeating:"00",count:32)
+    XCTAssertFalse(parseRoundFrames(wrong)!.matches(roundReview(operationId:String(repeating:"ab",count:32),roundIndex:0)))
+  }
+
+  func testSigningRoundIndexedCFrameChecksASCIIShapeLifetimeAndDisposesOnce() {
+    var envelope=roundFrameEnvelope();envelope["frameCount"]=12;envelope["maxSide"]=117
+    let metadata=parseRoundFrames(envelope)!.identity
+    func check(_ index:Int, mutate:(inout VaultRoundFrameResult)->Void = {_ in}, expect:IOSVaultFailure?=nil) {
+      let bytes=UnsafeMutablePointer<UInt8>.allocate(capacity:117*117)
+      bytes.initialize(repeating:0x31,count:117*117)
+      var native=VaultRoundFrameResult(status:0,modules:VaultMobileBuffer(data:bytes,len:117*117),
+        index:UInt32(index),frame_count:12,side:117,lifetime_kind:1,remaining_ms:5000)
+      mutate(&native)
+      var frees=0
+      let buffer=IOSSigningRoundFrameBuffer(native,free:{owned in
+        frees+=1;XCTAssertEqual(owned.data,bytes);bytes.update(repeating:0,count:117*117);bytes.deallocate()
+      })
+      let result=buffer.copy(index:index,metadata:metadata,lifetime:.timed(deadline:103),now:100)
+      if let expect {XCTAssertEqual(result.failure,expect)}
+      else {
+        let (frame,lifetime)=try! result.get()
+        XCTAssertEqual(frame.typedData()?.data,Data(repeating:0x31,count:117*117))
+        XCTAssertEqual(lifetime,.timed(deadline:103),"An observation cannot extend the original response")
+        frame.close();XCTAssertNil(frame.string())
+      }
+      buffer.close();buffer.close();XCTAssertEqual(frees,1)
+      XCTAssertEqual(buffer.copy(index:index,metadata:metadata,lifetime:.untimed,now:100).failure,.native)
+    }
+    for index in [0,5,11] {check(index)}
+    check(12,expect:.native)
+    check(0,mutate:{$0.index=1},expect:.native)
+    check(0,mutate:{$0.frame_count=11},expect:.native)
+    check(0,mutate:{$0.side=113},expect:.native)
+    check(0,mutate:{$0.modules.len-=1},expect:.native)
+    check(0,mutate:{$0.modules.data![0]=1},expect:.native)
+    check(0,mutate:{$0.lifetime_kind=2;$0.remaining_ms=0},expect:.native)
+    check(0,mutate:{$0.status=5},expect:.native)
+    for (status,error):(UInt32,IOSVaultFailure) in [(5,.expired),(11,.networkMismatch),(13,.resourceLimit),(20,.consensusBranchExpiry)] {
+      var failure=VaultRoundFrameResult();failure.status=status
+      let buffer=IOSSigningRoundFrameBuffer(failure,free:{XCTAssertNil($0.data);XCTAssertEqual($0.len,0)})
+      XCTAssertEqual(buffer.copy(index:0,metadata:metadata,lifetime:.untimed,now:100).failure,error)
+      buffer.close()
+    }
+  }
+
+  func testSigningRoundReviewRequiresConsistentRoundCount() {
+    let exact=votingRoundProjection()
+    XCTAssertNotNil(parseVotingRound(exact))
+    for bad:Any in [0,41,true,1.5,"1",NSNull()] {
+      var value=exact;value["round_count"]=bad;XCTAssertNil(parseVotingRound(value))
+    }
+    var missing=exact;missing.removeValue(forKey:"round_count");XCTAssertNil(parseVotingRound(missing))
+    var wrongFinal=exact;wrongFinal["final_round"]=false;XCTAssertNil(parseVotingRound(wrongFinal))
+    var atEnd=exact;atEnd["round_index"]=1;XCTAssertNil(parseVotingRound(atEnd))
   }
 
   func testSigningRoundReviewAcceptsVotingPerBundleFloorAndPublicIdentity() {
@@ -1587,7 +1662,7 @@ final class SharedSpendTests: XCTestCase {
         redisplay: { _, _, _, completion in
           completion(.success((self.roundFrames(roundIndex: redisplayRoundIndex), self.roundLifetime())))
         },
-        cancelIntake: { _ in 0 }, concealRequest: { _ in 0 }, terminalCancel: { _ in 0 },
+        frame: { _, _, _, _, _, _, done in done(.failure(.unavailable)) }, cancelIntake: { _ in 0 }, concealRequest: { _ in 0 }, terminalCancel: { _ in 0 },
         clearCamera: { _ in },
         makeAlias: { defer { nextAlias += 1 }; return aliases[nextAlias] },
         event: { _ in }
@@ -1684,7 +1759,7 @@ final class SharedSpendTests: XCTestCase {
           redisplay: { _, _, _, completion in
             completion(.success((self.roundFrames(roundIndex: 0), oldLifetime)))
           },
-          cancelIntake: { _ in 0 }, concealRequest: { _ in 0 }, terminalCancel: { _ in 0 },
+          frame: { _, _, _, _, _, _, done in done(.failure(.unavailable)) }, cancelIntake: { _ in 0 }, concealRequest: { _ in 0 }, terminalCancel: { _ in 0 },
           clearCamera: { _ in },
           makeAlias: {
             defer { alias += 1 }
@@ -1768,6 +1843,125 @@ final class SharedSpendTests: XCTestCase {
     }
   }
 
+  func testSigningRoundFramesAreSerializedTypedAndFencedAfterConceal() {
+    onMain {
+      let id = String(repeating: "a", count: 64)
+      let operationId = String(repeating: "ab", count: 32)
+      var alias = 0
+      var acknowledgement: ((VaultRoundHiddenAcknowledgeResult) -> Void)?
+      var frameRequests = 0
+      var frameCompletions: [
+        (Result<(IOSSharedSpendFrame, IOSQrLifetime), IOSVaultFailure>) -> Void
+      ] = []
+      let gate = IOSVaultStorageGate()
+      let owner = try! gate.reserveOwner()
+      let coordinator = IOSSigningRoundCoordinator(
+        now: { 100 }, foreground: { true },
+        acknowledge: { _, completion in acknowledgement = completion },
+        review: { _, _, _, completion in
+          completion(.success((
+            self.roundReview(operationId: operationId, roundIndex: 0),
+            self.roundLifetime(now: 100)
+          )))
+        },
+        finish: { _, _, _, _, completion in
+          completion(.success((
+            self.roundReplay(30).response, self.roundLifetime(now: 100)
+          )))
+        },
+        redisplay: { _, _, _, completion in
+          completion(.success((
+            self.roundFrames(roundIndex: 0), self.roundLifetime(now: 100)
+          )))
+        },
+        frame: { _, _, _, _, _, _, completion in
+          frameRequests += 1
+          frameCompletions.append(completion)
+        },
+        cancelIntake: { _ in 0 }, concealRequest: { _ in 0 }, terminalCancel: { _ in 0 },
+        clearCamera: { _ in },
+        makeAlias: {
+          defer { alias += 1 }
+          return String(format: "%064llx", UInt64(alias + 1))
+        },
+        event: { _ in }
+      )
+
+      let adopted = try! coordinator.adopt(
+        id: id, begin: roundScan(10), storageOwner: owner
+      ).get()
+      _ = coordinator.acceptFrame(
+        roundScan(10, state: 3, unique: 1, expected: 1), handle: adopted.handle
+      )
+      XCTAssertTrue(coordinator.cameraStopped(
+        handle: adopted.handle, result: roundHidden(11), completeCamera: { true }
+      ))
+      var reviewed: [String: Any]?
+      coordinator.acknowledgeHidden(id: id, handle: adopted.handle) {
+        reviewed = try? $0.get()
+      }
+      acknowledgement?(roundReviewed(12))
+      var response: [String: Any]?
+      coordinator.finish(
+        id: id,
+        reviewId: reviewed!["reviewId"] as! String,
+        binding: reviewed!["binding"] as! String
+      ) { response = try? $0.get() }
+      let firstDisplay = response!["displayId"] as! String
+
+      var firstReply: Result<[String: Any], IOSVaultFailure>?
+      coordinator.frame(id: id, displayId: firstDisplay, index: 0) { firstReply = $0 }
+      var overlappingFailure: IOSVaultFailure?
+      coordinator.frame(id: id, displayId: firstDisplay, index: 0) {
+        overlappingFailure = $0.failure
+      }
+      XCTAssertEqual(frameRequests, 1)
+      XCTAssertEqual(overlappingFailure, .native)
+
+      let firstFrame = IOSSharedSpendFrame(size: 21, modules: [UInt8](repeating: 0x31, count: 441))
+      frameCompletions.removeFirst()(.success((firstFrame, roundLifetime(now: 100))))
+      let value = try! firstReply!.get()
+      XCTAssertEqual(
+        Set(value.keys),
+        ["version", "id", "displayId", "index", "count", "size", "modules"]
+      )
+      XCTAssertEqual(value["version"] as? Int, 1)
+      XCTAssertEqual(value["id"] as? String, id)
+      XCTAssertEqual(value["displayId"] as? String, firstDisplay)
+      XCTAssertEqual(value["index"] as? Int, 0)
+      XCTAssertEqual(value["count"] as? Int, 1)
+      XCTAssertEqual(value["size"] as? Int, 21)
+      XCTAssertEqual(
+        (value["modules"] as? FlutterStandardTypedData)?.data,
+        Data(repeating: 0x31, count: 441)
+      )
+      XCTAssertNil(firstFrame.string())
+
+      XCTAssertEqual(
+        try! coordinator.concealResponse(id: id, displayId: firstDisplay).get()["status"] as? String,
+        "hidden"
+      )
+      var redisplayed: [String: Any]?
+      coordinator.redisplayResponse(id: id) { redisplayed = try? $0.get() }
+      let secondDisplay = redisplayed!["displayId"] as! String
+      var staleFailure: IOSVaultFailure?
+      coordinator.frame(id: id, displayId: secondDisplay, index: 0) {
+        staleFailure = $0.failure
+      }
+      XCTAssertEqual(frameRequests, 2)
+      XCTAssertEqual(
+        try! coordinator.concealResponse(id: id, displayId: secondDisplay).get()["status"] as? String,
+        "hidden"
+      )
+      XCTAssertTrue(coordinator.hasPrivatePresentation)
+      let staleFrame = IOSSharedSpendFrame(size: 21, modules: [UInt8](repeating: 0x30, count: 441))
+      frameCompletions.removeFirst()(.success((staleFrame, roundLifetime(now: 100))))
+      XCTAssertEqual(staleFailure, .cancelled)
+      XCTAssertNil(staleFrame.string())
+      XCTAssertFalse(coordinator.hasPrivatePresentation)
+    }
+  }
+
   func testSigningRoundCancelledFinalCandidateDoesNotRestoreExpiredPredecessor() {
     onMain {
       let id = String(repeating: "a", count: 64)
@@ -1793,7 +1987,7 @@ final class SharedSpendTests: XCTestCase {
         redisplay: { _, _, _, completion in
           completion(.success((self.roundFrames(roundIndex: 0), oldLifetime)))
         },
-        cancelIntake: { _ in 0 }, concealRequest: { _ in 0 },
+        frame: { _, _, _, _, _, _, done in done(.failure(.unavailable)) }, cancelIntake: { _ in 0 }, concealRequest: { _ in 0 },
         terminalCancel: { _ in terminalCount += 1; return 0 },
         clearCamera: { _ in },
         makeAlias: {
@@ -1866,7 +2060,7 @@ final class SharedSpendTests: XCTestCase {
         redisplay: { _, _, _, completion in
           completion(.success((self.roundFrames(), self.roundLifetime())))
         },
-        cancelIntake: { _ in 0 },
+        frame: { _, _, _, _, _, _, done in done(.failure(.unavailable)) }, cancelIntake: { _ in 0 },
         concealRequest: { _ in requestRetireCount += 1; return 0 },
         terminalCancel: { _ in terminalCount += 1; return 0 },
         clearCamera: { _ in },
@@ -1968,7 +2162,7 @@ final class SharedSpendTests: XCTestCase {
           )
           completion(.success((self.roundFrames(roundIndex: 1), self.roundLifetime(now: 100))))
         },
-        cancelIntake: { _ in 0 }, concealRequest: { _ in 0 }, terminalCancel: { _ in 0 },
+        frame: { _, _, _, _, _, _, done in done(.failure(.unavailable)) }, cancelIntake: { _ in 0 }, concealRequest: { _ in 0 }, terminalCancel: { _ in 0 },
         clearCamera: { _ in },
         makeAlias: {
           defer { alias += 1 }
@@ -2091,7 +2285,7 @@ final class SharedSpendTests: XCTestCase {
         redisplay: { _, _, _, completion in
           completion(.success((self.roundFrames(), self.roundLifetime(now: 100))))
         },
-        cancelIntake: { _ in XCTFail("Preparing cancellation must drain off the caller"); return 9 },
+        frame: { _, _, _, _, _, _, done in done(.failure(.unavailable)) }, cancelIntake: { _ in XCTFail("Preparing cancellation must drain off the caller"); return 9 },
         drainIntake: { _, _, completion in
           observedDrainStatuses.append(4)
           drainCompletion = {
