@@ -417,6 +417,12 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                           label: 'Signed response QR',
                                           maximumFrameCount:
                                               response.isSigningRound ? 32 : 12,
+                                          frameInterval: Duration(
+                                            milliseconds:
+                                                response.isSigningRound
+                                                ? 250
+                                                : 500,
+                                          ),
                                           maxSide: 280,
                                           preparing: true,
                                           onUnavailable: () => _qrUnavailable(
@@ -430,6 +436,12 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                           label: 'Signed response QR',
                                           maximumFrameCount:
                                               response.isSigningRound ? 32 : 12,
+                                          frameInterval: Duration(
+                                            milliseconds:
+                                                response.isSigningRound
+                                                ? 250
+                                                : 500,
+                                          ),
                                           onUnavailable: () => _qrUnavailable(
                                             response.id,
                                             response.displayId,

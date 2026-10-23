@@ -10,6 +10,7 @@ import 'package:vault/ui/spend_review_body.dart';
 import 'package:vault/ui/verified_value_flow.dart';
 
 import 'support/shared_spend_fixture_service.dart';
+import 'support/signing_round_display_fixtures.dart';
 
 const _id = 'abababababababababababababababababababababababababababababababab';
 
@@ -154,12 +155,139 @@ void main() {
     expect(find.textContaining('Cross-pool amounts are public.'), findsNothing);
     expect(find.text('Request digest'), findsNothing);
 
-    expect(find.text('Details for support'), findsNWidgets(2));
-    await tester.ensureVisible(find.text('Details for support').first);
-    await tester.tap(find.text('Details for support').first);
+    expect(find.text('Transaction details'), findsOneWidget);
+    await tester.ensureVisible(find.text('Transaction details'));
+    await tester.tap(find.text('Transaction details'));
     await tester.pumpAndSettle();
-    expect(find.text('Request digest'), findsOneWidget);
-    expect(find.text('Transaction fee'), findsOneWidget);
+    expect(find.text('Request digest'), findsNWidgets(2));
+    expect(find.text('Transaction fee'), findsNWidgets(2));
+  });
+
+  testWidgets('forty-member summary precedes all open recipient disclosures', (
+    tester,
+  ) async {
+    final source = repeatIndependentRoundMembers(
+      RecordingSharedSpendService(canonicalRound: true).roundReview(_id),
+      count: 40,
+    );
+    final review = NativeSigningRoundReview.fromNative(
+      source,
+      expectedBinding: sharedSpendFixtureHandle,
+    );
+    await tester.pumpWidget(_frame(review));
+    expect(find.text('Network fee'), findsOneWidget);
+    expect(find.text('Total leaving Account 0'), findsOneWidget);
+    expect(find.byType(VerifiedRecipient), findsNWidgets(40));
+    expect(find.byType(VerifiedValueFlow), findsNothing);
+    final first = find.byKey(const ValueKey('round-recipient-0-0'));
+    expect(
+      tester.getTopLeft(find.text('Network fee')).dy,
+      lessThan(tester.getTopLeft(first).dy),
+    );
+    for (var index = 0; index < 40; index++) {
+      final card = find.byKey(ValueKey('round-recipient-$index-0'));
+      expect(card, findsOneWidget);
+      expect(
+        find.descendant(
+          of: card,
+          matching: _chunkedValue(
+            review.members[index].review.review.payments.single.address,
+          ),
+        ),
+        findsOneWidget,
+      );
+      final recipient = tester.widget<VerifiedRecipient>(
+        find.descendant(of: card, matching: find.byType(VerifiedRecipient)),
+      );
+      expect(
+        recipient.output.amountZat,
+        review.members[index].review.review.payments.single.amountZat,
+      );
+      expect(recipient.showAmountAndPool, isTrue);
+    }
+    expect(find.text('Request digest'), findsNothing);
+    expect(find.text('Transaction details'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'dependent review uses native aggregate rather than summed member inputs',
+    (tester) async {
+      final source = repeatIndependentRoundMembers(
+        RecordingSharedSpendService(canonicalRound: true).roundReview(_id),
+        count: 2,
+      );
+      final content = source['content'] as Map<String, dynamic>;
+      final pool = (content['pools'] as List).singleWhere(
+        (p) => p['pool'] == 'ironwood',
+      );
+      pool['input_zat'] = 1210000;
+      pool['owned_output_zat'] = 790000;
+      content['verified_intermediates'] = [
+        {
+          'parent_ordinal': 0,
+          'pool': 'ironwood',
+          'action_index': 1,
+          'value_zat': 790000,
+        },
+      ];
+      final review = NativeSigningRoundReview.fromNative(
+        source,
+        expectedBinding: sharedSpendFixtureHandle,
+      );
+      await tester.pumpWidget(_frame(review));
+      expect(find.byType(VerifiedValueFlow), findsNothing);
+      expect(find.text('Spending from'), findsNothing);
+      expect(find.bySemanticsLabel('Send 0.004 ZEC'), findsOneWidget);
+      expect(find.text('Total leaving Account 0'), findsOneWidget);
+      expect(find.byType(VerifiedRecipient), findsNWidgets(2));
+      await tester.ensureVisible(find.text('Transaction details'));
+      await tester.tap(find.text('Transaction details'));
+      await tester.pumpAndSettle();
+      expect(find.text('Linked transaction details'), findsOneWidget);
+      expect(find.text('Transaction fee'), findsNWidgets(2));
+    },
+  );
+
+  testWidgets('internal-only batch keeps the fee as its external debit', (
+    tester,
+  ) async {
+    final source = RecordingSharedSpendService(canonicalRound: true)
+        .roundReview(_id);
+    final content = source['content'] as Map<String, dynamic>;
+    final member =
+        (content['members'] as List).single['review'] as Map<String, dynamic>;
+    for (final output in member['outputs'] as List) {
+      output['role'] = 'owned_internal';
+    }
+    member['external_payment_zat'] = 0;
+    member['external_debit_zat'] = member['fee_zat'];
+    for (final pool in content['pools'] as List) {
+      pool['owned_output_zat'] =
+          (pool['owned_output_zat'] as int) +
+          (pool['external_output_zat'] as int);
+      pool['external_output_zat'] = 0;
+      pool['net_zat'] =
+          ((pool['input_zat'] as int) - (pool['owned_output_zat'] as int))
+              .toString();
+    }
+    content['total_leaving_zat'] = content['fee_zat'];
+    final review = NativeSigningRoundReview.fromNative(
+      repeatIndependentRoundMembers(source, count: 2),
+      expectedBinding: sharedSpendFixtureHandle,
+    );
+    await tester.pumpWidget(_frame(review));
+    expect(review.totalLeavingZat, review.feeZat);
+    expect(find.text('Stays in your wallet'), findsOneWidget);
+    expect(find.text('Send'), findsNothing);
+    expect(find.text('To recipients'), findsNothing);
+    expect(find.byType(VerifiedValueFlow), findsNothing);
+    expect(find.text('Network fee'), findsOneWidget);
+    await tester.ensureVisible(find.text('Transaction details'));
+    await tester.tap(find.text('Transaction details'));
+    await tester.pumpAndSettle();
+    expect(find.text('Change pool'), findsNWidgets(4));
+    expect(find.text('Transaction fee'), findsNWidgets(2));
   });
 
   testWidgets(
@@ -227,7 +355,7 @@ void main() {
       );
       await tester.pumpWidget(_frame(review));
       for (final (index, member) in review.members.indexed) {
-        final body = find.byType(SpendReviewBody).at(index);
+        final body = find.byKey(ValueKey('round-recipient-$index-0'));
         final payment = member.review.review.payments.single;
         expect(
           find.descendant(of: body, matching: _chunkedValue(payment.address)),
@@ -256,17 +384,19 @@ void main() {
           payment.memo!.bytes,
           (items[index]['review'] as Map)['external']['memo'],
         );
-        final details = find.descendant(
-          of: body,
-          matching: find.text('Details for support'),
-        );
-        await tester.ensureVisible(details);
-        await tester.tap(details);
-        await tester.pumpAndSettle();
-        expect(_chunkedValue(payment.memo!.hex), findsOneWidget);
-        await tester.tap(find.byTooltip('Close'));
-        await tester.pumpAndSettle();
       }
+      final details = find.text('Transaction details');
+      await tester.ensureVisible(details);
+      await tester.tap(details);
+      await tester.pumpAndSettle();
+      for (final member in review.members) {
+        expect(
+          _chunkedValue(member.review.review.payments.single.memo!.hex),
+          findsWidgets,
+        );
+      }
+      await tester.tap(find.byTooltip('Close'));
+      await tester.pumpAndSettle();
       expect(find.text('Network fee'), findsOneWidget);
       expect(find.text('Total leaving Account 0'), findsOneWidget);
       expect(tester.takeException(), isNull);

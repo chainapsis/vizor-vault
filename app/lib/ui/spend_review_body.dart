@@ -63,20 +63,17 @@ class SigningRoundReviewBody extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        for (final (index, member) in review.members.indexed) ...[
-          ReviewStepChips(count: review.members.length, ordinal: index),
-          const SizedBox(height: 8),
-          SpendReviewBody(
-            review: member.review.review,
-            accountName: accountName,
-            showSigningAccount: showSigningAccount,
-            showResult: false,
-            showFee: false,
-            showDebit: false,
+        if (review.externalOutgoingZat > 0)
+          ReviewActionAmount(
+            action: 'Send',
+            amountZat: review.externalOutgoingZat,
+          )
+        else
+          Text(
+            '${review.members.length} transactions',
+            style: Theme.of(context).textTheme.titleLarge,
           ),
-          const SizedBox(height: HazeSpacing.lg),
-        ],
-        if (review.intermediates.isNotEmpty) _RoundDependencies(review: review),
+        const SizedBox(height: HazeSpacing.md),
         HazeFactRow(
           label: 'Network fee',
           valueChild: HazeAmountText(review.feeZat),
@@ -85,17 +82,18 @@ class SigningRoundReviewBody extends StatelessWidget {
           label: 'Total leaving ${accountName.signingLabel}',
           valueChild: HazeAmountText(review.totalLeavingZat),
         ),
-        HazeFactRow(
-          label: 'To recipients',
-          valueChild: HazeAmountText(review.externalOutgoingZat),
-        ),
+        if (review.externalOutgoingZat > 0)
+          HazeFactRow(
+            label: 'To recipients',
+            valueChild: HazeAmountText(review.externalOutgoingZat),
+          ),
         const SizedBox(height: HazeSpacing.md),
         ReviewResultBox(
           title: publicRecipient
               ? 'Includes a public recipient'
               : publicFunds
               ? 'Includes public funds'
-              : payments.isEmpty
+              : review.externalOutgoingZat == 0
               ? 'Stays in your wallet'
               : crossPool
               ? 'Shielded recipients'
@@ -104,16 +102,146 @@ class SigningRoundReviewBody extends StatelessWidget {
               ? 'Public amounts and addresses will be visible on the blockchain.'
               : publicFunds
               ? 'Transparent addresses and their amounts are public on the blockchain.'
-              : payments.isEmpty
-              ? 'Nothing is sent outside this account. The network fee leaves your wallet.'
+              : review.externalOutgoingZat == 0
+              ? (crossPool
+                    ? 'Nothing is sent outside this account. Cross-pool amounts are public.'
+                    : 'Nothing is sent outside this account. The network fee leaves your wallet.')
               : crossPool
               ? 'The recipients are shielded. Cross-pool amounts are public.'
               : 'Amount, sender and recipients stay shielded.',
           caution: publicRecipient || publicFunds,
         ),
+        const SizedBox(height: HazeSpacing.lg),
+        for (final (index, member) in review.members.indexed)
+          if (member.review.review.payments.isNotEmpty) ...[
+            ReviewStepChips(count: review.members.length, ordinal: index),
+            const SizedBox(height: HazeSpacing.sm),
+            for (final (recipientIndex, payment)
+                in member.review.review.payments.indexed) ...[
+              KeyedSubtree(
+                key: ValueKey('round-recipient-$index-$recipientIndex'),
+                child: VerifiedRecipient(
+                  output: VerifiedValueOutput(
+                    ownership: VerifiedOutputOwnership.recipient,
+                    amountZat: payment.amountZat,
+                    poolLabel: _poolLabel(payment.pool),
+                    address: payment.address,
+                    memo: payment.memo == null
+                        ? null
+                        : VerifiedMemoFacts(
+                            displayText: payment.memo!.displayText,
+                            rawHex: payment.memo!.hex,
+                          ),
+                    ownershipNote:
+                        payment.role == SpendOutputRole.ownedExternalPayment
+                        ? 'This address belongs to ${accountName.signingLabel}'
+                        : null,
+                  ),
+                  index: recipientIndex,
+                  count: member.review.review.payments.length,
+                  compact: !showSigningAccount,
+                  showAmountAndPool: true,
+                ),
+              ),
+              const SizedBox(height: HazeSpacing.md),
+            ],
+          ],
+        HazeDetailsRow(
+          label: 'Transaction details',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (showSigningAccount)
+                HazeFactRow(
+                  label: 'Signing with',
+                  value:
+                      '${accountName.signingLabel} · ${_networkLabel(review.network)}',
+                ),
+              for (final (index, member) in review.members.indexed) ...[
+                ReviewStepChips(count: review.members.length, ordinal: index),
+                _RoundMemberDetails(review: member.review.review),
+                const SizedBox(height: HazeSpacing.lg),
+              ],
+              if (review.intermediates.isNotEmpty)
+                _RoundDependencies(review: review),
+            ],
+          ),
+        ),
       ],
     );
   }
+}
+
+class _RoundMemberDetails extends StatelessWidget {
+  const _RoundMemberDetails({required this.review});
+  final SpendReview review;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      _SupportAmount(label: 'Transaction fee', amount: review.feeZat),
+      HazeFactRow(label: 'Expires at block', value: '${review.expiryHeight}'),
+      Text(_requiredInputCount(review)),
+      if (review.internalOutputs.isEmpty) const Text('No change returned'),
+      for (final balance in review.poolBalances)
+        if (balance.inputZat != 0 || balance.outputZat != 0) ...[
+          _SupportAmount(
+            label: '${_poolLabel(balance.pool)} inputs',
+            amount: balance.inputZat,
+          ),
+          _SupportAmount(
+            label: '${_poolLabel(balance.pool)} outputs',
+            amount: balance.outputZat,
+          ),
+          _PoolNet(balance: balance),
+        ],
+      for (final (index, output) in review.internalOutputs.indexed) ...[
+        _SupportAmount(
+          label: 'Back to you ${index + 1} of ${review.internalOutputs.length}',
+          amount: output.amountZat,
+        ),
+        HazeFactRow(label: 'Change pool', value: _poolLabel(output.pool)),
+        const Text('Verified by this phone'),
+        HazeChunkedValue(
+          output.address,
+          semanticsLabel: 'Full address, ${output.address}',
+        ),
+      ],
+      for (final (index, output) in [
+        ...review.payments,
+        ...review.internalOutputs,
+      ].indexed)
+        if (output.memo case final memo?) ...[
+          Text('Raw memo bytes · Output ${index + 1}'),
+          HazeChunkedValue(
+            memo.hex,
+            semanticsLabel: 'Raw memo bytes, ${memo.hex}',
+          ),
+        ],
+      if (review.scope case final DependentSpendScope scope) ...[
+        HazeFactRow(
+          label: 'Scheduled at block',
+          value: '${scope.scheduledHeight}',
+        ),
+        HazeFactRow(label: 'Target block', value: '${scope.targetHeight}'),
+        for (final (index, hash) in scope.parentEffectHashes.indexed)
+          _HashFact(
+            label: 'Parent transaction ${index + 1} effect hash',
+            value: _hex(hash),
+          ),
+      ],
+      const Text(
+        'This offline signer cannot check the current chain height or whether inputs remain unspent.',
+      ),
+      _HashFact(label: 'Request digest', value: _hex(review.requestDigest)),
+      _HashFact(label: 'Effect hash', value: _hex(review.effectHash)),
+      _HashFact(
+        label: 'Shielded signature hash',
+        value: _hex(review.shieldedSighash),
+      ),
+    ],
+  );
 }
 
 class _RoundDependencies extends StatelessWidget {

@@ -16,6 +16,7 @@ import 'package:vault/ui/haze_components.dart';
 
 import 'support/design_capture.dart';
 import 'support/shared_spend_fixture_service.dart';
+import 'support/signing_round_display_fixtures.dart';
 
 final class _AllowedCamera implements CameraService {
   @override
@@ -40,6 +41,7 @@ void main() {
     for (final scenario in const [
       'payment-single',
       'payment-batch',
+      'payment-forty',
       'voting',
     ]) {
       testWidgets('capture signing round $scenario at ${viewport.name}', (
@@ -50,8 +52,13 @@ void main() {
           canonicalRound: true,
           roundReviewBuilder: switch (scenario) {
             'payment-single' => null,
-            'payment-batch' => (id) => _duplicateMember(
+            'payment-batch' => (id) => repeatIndependentRoundMembers(
               service.defaultRoundReview(id),
+              count: 2,
+            ),
+            'payment-forty' => (id) => repeatIndependentRoundMembers(
+              service.defaultRoundReview(id),
+              count: 40,
             ),
             'voting' => (id) => service.votingRoundReview(id),
             _ => throw StateError('unknown capture scenario'),
@@ -78,13 +85,14 @@ void main() {
         await tester.pump();
         expect(controller.phase, RequestPhase.reviewing);
         await tester.pumpWidget(
-          MaterialApp(
-            theme: buildAppTheme(Brightness.light),
-            darkTheme: buildAppTheme(Brightness.dark),
-            themeMode: ThemeMode.system,
-            home: RepaintBoundary(
-              key: boundaryKey,
-              child: SharedRequestScreen(
+          RepaintBoundary(
+            key: boundaryKey,
+            child: MaterialApp(
+              debugShowCheckedModeBanner: false,
+              theme: buildAppTheme(Brightness.light),
+              darkTheme: buildAppTheme(Brightness.dark),
+              themeMode: ThemeMode.system,
+              home: SharedRequestScreen(
                 controller: controller,
                 accountName: AccountDisplayName.defaultAccount0,
                 presentationService: _PresentationEffects(),
@@ -108,6 +116,7 @@ void main() {
           scenario: switch (scenario) {
             'payment-single' => 'signing-round-single-ordinary',
             'payment-batch' => 'signing-round-two-member',
+            'payment-forty' => 'signing-round-forty-member',
             _ => 'signing-round-voting-delegation',
           },
           viewport: viewport,
@@ -118,18 +127,26 @@ void main() {
           evidence: {
             'renderPath': 'SharedRequestScreen canonical round review',
             'fixture': 'test/fixtures/spend_v2_review.json',
-            'memberCount': scenario == 'payment-single' ? 1 : 2,
+            'memberCount': scenario == 'payment-single'
+                ? 1
+                : scenario == 'payment-forty'
+                ? 40
+                : 2,
             'purpose': scenario == 'voting' ? 'voting_delegation' : 'payment',
             'nativeAuthenticationExecuted': false,
             'physicalDeviceTested': false,
             'capturePosition': 'initial viewport',
           },
         );
-        final target = find.text(
-          scenario == 'voting'
-              ? 'Details for support'
-              : 'Total leaving Account 0',
-        );
+        final target = scenario == 'payment-forty'
+            ? find.byKey(const ValueKey('round-recipient-39-0'))
+            : scenario == 'payment-batch'
+            ? find.text('Transaction details')
+            : find.text(
+                scenario == 'voting'
+                    ? 'Details for support'
+                    : 'Total leaving Account 0',
+              );
         await tester.scrollUntilVisible(
           target,
           280,
@@ -152,6 +169,34 @@ void main() {
             'syntheticOnly': true,
           },
         );
+        if (scenario == 'payment-forty' || scenario == 'payment-batch') {
+          final details = find.text('Transaction details');
+          await tester.ensureVisible(details);
+          await tester.pumpAndSettle();
+          if (scenario == 'payment-batch') {
+            await tester.tap(details);
+            await tester.pumpAndSettle();
+          }
+          await captureDesignSurface(
+            tester,
+            boundaryKey: boundaryKey,
+            scenario: 'signing-round-$scenario-details',
+            viewport: viewport,
+            primaryControls: scenario == 'payment-batch'
+                ? const ['Close']
+                : const ['Cancel request'],
+            evidence: {
+              'syntheticOnly': true,
+              'capturePosition': scenario == 'payment-batch'
+                  ? 'transaction mechanics sheet'
+                  : 'end of the open recipient list',
+            },
+          );
+          if (scenario == 'payment-batch') {
+            await tester.tap(find.byTooltip('Close'));
+            await tester.pumpAndSettle();
+          }
+        }
         final approval = tester
             .widget<SlideToApprove>(find.byType(SlideToApprove))
             .label;
@@ -193,35 +238,4 @@ void main() {
       });
     }
   }
-}
-
-Map<String, dynamic> _duplicateMember(Map<String, dynamic> source) {
-  final content = Map<String, dynamic>.from(source['content'] as Map);
-  final original = Map<String, dynamic>.from(
-    (content['members'] as List).single as Map,
-  );
-  source
-    ..['end_ordinal'] = 2
-    ..['content'] = content;
-  content
-    ..['members'] = [
-      {...original, 'global_ordinal': 0},
-      {...original, 'global_ordinal': 1},
-    ]
-    ..['fee_zat'] = (content['fee_zat'] as int) * 2
-    ..['total_leaving_zat'] = (content['total_leaving_zat'] as int) * 2
-    ..['pools'] = [
-      for (final value in content['pools'] as List)
-        () {
-          final pool = Map<String, dynamic>.from(value as Map);
-          pool['input_zat'] = (pool['input_zat'] as int) * 2;
-          pool['owned_output_zat'] = (pool['owned_output_zat'] as int) * 2;
-          pool['external_output_zat'] =
-              (pool['external_output_zat'] as int) * 2;
-          pool['net_zat'] = (int.parse(pool['net_zat'] as String) * 2)
-              .toString();
-          return pool;
-        }(),
-    ];
-  return source;
 }
