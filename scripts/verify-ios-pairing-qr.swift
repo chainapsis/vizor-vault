@@ -3,7 +3,7 @@ import Foundation
 import Vision
 
 private let requiredTest =
-  "VaultTests/testProtectedAccountRevealExportsAndRendersTheExactPairingContext()"
+  "VaultTests/testViewingAccountRevealExportsExactPairingWithoutProtectedRead()"
 private let evidenceName = "native-pairing-qr-evidence.json"
 private let evidenceSchema = "seal.ios-pairing-qr-evidence.v1"
 private let maximumEvidenceBytes = 96 * 1024

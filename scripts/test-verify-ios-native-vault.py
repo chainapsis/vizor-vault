@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import importlib.util
+import json
 import re
 import tempfile
 import unittest
@@ -16,6 +17,41 @@ SPEC.loader.exec_module(MODULE)
 
 
 class IOSNativeVaultVerifierTests(unittest.TestCase):
+    def test_cli_defaults_to_cold_mainnet_and_preserves_explicit_testnet(self):
+        self.assertEqual(MODULE.parse_arguments(["result.xcresult"]).network, "mainnet")
+        self.assertEqual(MODULE.parse_arguments([
+            "--network", "testnet", "result.xcresult",
+        ]).network, "testnet")
+
+    def test_required_restore_captures_are_emitted_by_the_current_restore_test(self):
+        source = (MODULE.ROOT / "app/ios/RunnerTests/VaultTests.swift").read_text()
+        selector = MODULE.RECOVERY_TEST.split("/")[1].removesuffix("()")
+        body = source.split(f"func {selector}(", 1)[1].split("\n  func ", 1)[0]
+        self.assertEqual(MODULE.RECOVERY_CAPTURE_STAGES, ("restore",))
+        for stage in MODULE.RECOVERY_CAPTURE_STAGES:
+            self.assertIn(f'"native-recovery-{stage}.png"', body)
+        self.assertIn('"native-recovery-signing-response.cbor"', body)
+
+    def test_pairing_selector_exists_and_emits_the_required_evidence(self):
+        script = SCRIPT.with_name("verify-ios-pairing-qr.swift").read_text()
+        selector = re.search(r'private let requiredTest\s*=\s*"VaultTests/([^"()]+)\(\)"', script)
+        self.assertIsNotNone(selector)
+        source = (MODULE.ROOT / "app/ios/RunnerTests/VaultTests.swift").read_text()
+        body = source.split(f"func {selector[1]}(", 1)[1].split("\n  func ", 1)[0]
+        self.assertIn('"native-pairing-qr-evidence.json"', body)
+
+    def test_missing_required_restore_capture_fails_closed(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            def export(*args, **kwargs):
+                destination = Path(args[0][-1])
+                destination.mkdir()
+                (destination / "manifest.json").write_text(json.dumps([]))
+
+            with mock.patch.object(MODULE.subprocess, "run", side_effect=export):
+                with self.assertRaises(AssertionError):
+                    MODULE.attachment(Path(temporary), MODULE.RECOVERY_TEST,
+                                      "*native-recovery-restore*", 16 * 1024 * 1024)
+
     def test_every_required_selector_exists_in_the_current_test_sources(self):
         groups = [
             [MODULE.TEST, MODULE.RECOVERY_TEST], MODULE.SIGNING_TESTS,

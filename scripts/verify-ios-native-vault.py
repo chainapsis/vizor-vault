@@ -12,6 +12,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 TEST = "VaultTests/testActualNativeSigningRetainsResponseUntilExplicitDiscard()"
 RECOVERY_TEST = "VaultTests/testNativeRecoveryControlsRestoreExportAndSignTheOriginalRequest()"
+RECOVERY_CAPTURE_STAGES = ("restore",)
 SIGNING_TESTS = [f"VaultTests/{name}()" for name in (
     "testWrongSigningHandlePreservesCurrentReviewWithoutReadOrReset",
     "testInvalidSigningDeadlinesCannotBeginOrRetrieve",
@@ -248,11 +249,16 @@ def verify_response(response, artifact, network):
     ], cwd=ROOT, check=True)
 
 
-def main():
+def parse_arguments(arguments=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--network", choices=("testnet", "mainnet"), default="testnet")
+    parser.add_argument("--network", choices=("testnet", "mainnet"), default="mainnet",
+                        help="fixture network (default: current cold-launch mainnet)")
     parser.add_argument("xcresult", type=Path)
-    args = parser.parse_args()
+    return parser.parse_args(arguments)
+
+
+def main():
+    args = parse_arguments()
     reports = [ROOT / "artifacts/ios-native-vault-verification.json",
                ROOT / "artifacts/ios-native-recovery/report.json",
                ROOT / "artifacts/ios-native-scan-verification.json"]
@@ -297,7 +303,7 @@ def main():
     recovered_response = attachment(bundle, RECOVERY_TEST, "*native-recovery-signing-response*", 70 * 1024)
     verify_response(recovered_response, recovery / "response.cbor", args.network)
     captures = {}
-    for stage in ("restore", "confirm"):
+    for stage in RECOVERY_CAPTURE_STAGES:
         pixels = attachment(bundle, RECOVERY_TEST, f"*native-recovery-{stage}*", 16 * 1024 * 1024)
         assert pixels.startswith(b"\x89PNG\r\n\x1a\n")
         (recovery / f"{stage}.png").write_bytes(pixels)
@@ -308,7 +314,7 @@ def main():
         "devices": [item["device"] for item in devices],
         "response_sha256": hashlib.sha256(recovered_response).hexdigest(),
         "capture_sha256": captures,
-        "scope": "actual UIKit recovery controls, backup confirmation, native vault persistence, explicit account export and one-use signing with a test-target-only synthetic Keychain; independent original-PCZT verification; no OS authentication, whole-app E2E, real capture behavior or physical custody claim",
+        "scope": "actual UIKit restore controls, native vault persistence, explicit account export and one-use signing with a test-target-only synthetic Keychain; independent original-PCZT verification; no OS authentication, whole-app E2E, real capture behavior or physical custody claim",
     }, indent=2) + "\n")
     reports[2].write_text(json.dumps({
         "result": "passed", "xcresult": str(bundle), "network": args.network, "required_tests": SCAN_TESTS,
