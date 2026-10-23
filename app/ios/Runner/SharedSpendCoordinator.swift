@@ -1509,7 +1509,7 @@ final class IOSSigningRoundReview {
   private static let maximumCanonicalResponseBytes = 70 * 1024
   private static let fields: Set<String> = [
     "schema_version", "profile", "purpose", "operation_id", "manifest_digest",
-    "round_index", "round_count", "first_ordinal", "end_ordinal", "expected_prefix_digest",
+    "round_index", "roundCount", "first_ordinal", "end_ordinal", "expected_prefix_digest",
     "projected_prefix_digest", "final_round", "review_binding", "projected_response_geometry", "content",
   ]
 
@@ -1531,7 +1531,7 @@ final class IOSSigningRoundReview {
           Self.digest(review["review_binding"]),
           review["review_binding"] as? String == IOSSharedSpendBinding.hex(binding),
           let round = Self.uint(review["round_index"], maximum: 0xffff_ffff),
-          let roundCount = Self.uint(review["round_count"], maximum: 40), roundCount > 0, round < roundCount,
+          let roundCount = Self.uint(review["roundCount"], maximum: 0xffff_ffff), roundCount > 0, round < roundCount,
           let first = Self.uint(review["first_ordinal"], maximum: 0xffff_ffff),
           let end = Self.uint(review["end_ordinal"], maximum: 0xffff_ffff), end > first, end - first <= 64,
           Self.optionalDigest(review["expected_prefix_digest"], required: round > 0),
@@ -2023,8 +2023,8 @@ final class IOSSigningRoundCoordinator {
     guard Self.same(result.scan, stage.scan) else {
       rollbackStage(current, stage: stage, failure: .native); return nil
     }
-    guard (1...512).contains(result.unique_fragments),
-          (1...180).contains(result.expected_fragments) else {
+    guard (0...512).contains(result.unique_fragments),
+          (0...180).contains(result.expected_fragments) else {
       rollbackStage(current, stage: stage, failure: .native); return nil
     }
     let isProgress = result.status == 4 && [UInt32(1), 2].contains(result.frame_state)

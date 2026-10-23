@@ -357,7 +357,7 @@ final class SharedSpendTests: XCTestCase {
     let value: [String: Any] = [
       "schema_version": 2, "profile": "signing_round_v1", "purpose": "payment",
       "operation_id": operationId, "manifest_digest": digest,
-      "round_index": roundIndex, "round_count": roundIndex + 2, "first_ordinal": roundIndex, "end_ordinal": roundIndex + 1,
+      "round_index": roundIndex, "roundCount": roundIndex + 2, "first_ordinal": roundIndex, "end_ordinal": roundIndex + 1,
       "expected_prefix_digest": roundIndex == 0 ? NSNull() : digest,
       "projected_prefix_digest": digest,
       "final_round": false, "review_binding": IOSSharedSpendBinding.hex(approvalBinding),
@@ -406,7 +406,7 @@ final class SharedSpendTests: XCTestCase {
     return [
       "schema_version": 2, "profile": "signing_round_v1",
       "purpose": "voting_delegation", "operation_id": digest,
-      "manifest_digest": digest, "round_index": 0, "round_count": 1, "first_ordinal": 0,
+      "manifest_digest": digest, "round_index": 0, "roundCount": 1, "first_ordinal": 0,
       "end_ordinal": 2, "expected_prefix_digest": NSNull(),
       "projected_prefix_digest": digest, "final_round": true,
       "review_binding": digest,
@@ -577,12 +577,46 @@ final class SharedSpendTests: XCTestCase {
   func testSigningRoundReviewRequiresConsistentRoundCount() {
     let exact=votingRoundProjection()
     XCTAssertNotNil(parseVotingRound(exact))
-    for bad:Any in [0,41,true,1.5,"1",NSNull()] {
-      var value=exact;value["round_count"]=bad;XCTAssertNil(parseVotingRound(value))
+    var fortyOne=exact;fortyOne["roundCount"]=41;fortyOne["final_round"]=false
+    XCTAssertNotNil(parseVotingRound(fortyOne))
+    for bad:Any in [0,UInt64(UInt32.max)+1,true,1.5,"1",NSNull()] {
+      var value=exact;value["roundCount"]=bad;XCTAssertNil(parseVotingRound(value))
     }
-    var missing=exact;missing.removeValue(forKey:"round_count");XCTAssertNil(parseVotingRound(missing))
+    var missing=exact;missing.removeValue(forKey:"roundCount");XCTAssertNil(parseVotingRound(missing))
+    var snakeCase=exact;snakeCase["round_count"]=snakeCase.removeValue(forKey:"roundCount");XCTAssertNil(parseVotingRound(snakeCase))
     var wrongFinal=exact;wrongFinal["final_round"]=false;XCTAssertNil(parseVotingRound(wrongFinal))
     var atEnd=exact;atEnd["round_index"]=1;XCTAssertNil(parseVotingRound(atEnd))
+  }
+
+  func testSigningRoundProgressAcceptsInclusiveNativeBounds() {
+    onMain {
+      func accepted(unique: UInt32, expected: UInt32) -> Bool {
+        let id = String(repeating: "a", count: 64)
+        let gate = IOSVaultStorageGate()
+        let owner = try! gate.reserveOwner()
+        let coordinator = IOSSigningRoundCoordinator(
+          foreground: { true },
+          acknowledge: { _, _ in }, review: { _, _, _, _ in },
+          finish: { _, _, _, _, _ in }, redisplay: { _, _, _, _ in },
+          frame: { _, _, _, _, _, _, done in done(.failure(.unavailable)) },
+          cancelIntake: { _ in 0 }, concealRequest: { _ in 0 }, terminalCancel: { _ in 0 },
+          clearCamera: { _ in }, makeAlias: { String(repeating: "1", count: 64) },
+          event: { _ in }
+        )
+        let adopted = try! coordinator.adopt(
+          id: id, begin: roundScan(10), storageOwner: owner
+        ).get()
+        return coordinator.acceptFrame(
+          roundScan(10, state: 1, unique: unique, expected: expected),
+          handle: adopted.handle
+        ) != nil
+      }
+
+      XCTAssertTrue(accepted(unique: 0, expected: 0))
+      XCTAssertTrue(accepted(unique: 512, expected: 180))
+      XCTAssertFalse(accepted(unique: 513, expected: 180))
+      XCTAssertFalse(accepted(unique: 512, expected: 181))
+    }
   }
 
   func testSigningRoundReviewAcceptsVotingPerBundleFloorAndPublicIdentity() {
