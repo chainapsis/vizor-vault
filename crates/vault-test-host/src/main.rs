@@ -1321,7 +1321,7 @@ fn generate(destination: PathBuf) -> Result<()> {
     let unsupported_descriptor = json!({
         "name": "unsupported-batch-signer-view",
         "pczt_artifact": "negative/unsupported-batch-signer-view.pczt",
-        "expected_stage": "vault_core::validate_signing_request",
+        "expected_stage": "seal_core::validate_signing_request",
         "expected_core_error": format!("{unsupported_error:?}"),
         "expected_core_display": unsupported_error.to_string(),
         "purpose": "The pinned batch view strips the dummy FVK, alpha, and signature and is not supported by the G1 high-level signer profile."
@@ -1394,9 +1394,9 @@ fn generate(destination: PathBuf) -> Result<()> {
         },
         "implementation_boundary": {
             "independent": [
-                "vault-protocol canonical CBOR and bounded UR transport",
-                "vault-core database-free semantic validation, review hashing, authorization, and signing",
-                "vault-test-host response binding, exact signature-set verification, and final extraction"
+                "seal-protocol canonical CBOR and bounded UR transport",
+                "seal-core database-free semantic validation, review hashing, authorization, and signing",
+                "seal-test-host response binding, exact signature-set verification, and final extraction"
             ],
             "shared_with_vizor_baseline": [
                 "pinned zakura PCZT representation and role APIs",
@@ -1491,7 +1491,7 @@ fn record_request_core_rejection(
         "request_artifact": request_name,
         "mutation": mutation,
         "request_digest": hex::encode(request.request_digest.as_bytes()),
-        "expected_stage": "vault_core::validate_signing_request",
+        "expected_stage": "seal_core::validate_signing_request",
         "expected_core_error": error_debug,
         "expected_core_display": error.to_string(),
     });
