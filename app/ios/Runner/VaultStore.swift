@@ -619,11 +619,13 @@ final class IOSVaultScanHandleOwner {
   }
   private(set) var lifetime: IOSQrLifetime?
   private let lock = NSLock()
+  private let now: () -> TimeInterval
   private let cancel: (VaultNativeToken) -> UInt32
   private var state: State = .idle
 
-  init(cancel: @escaping (VaultNativeToken) -> UInt32 = { vault_native_cancel_handle($0) }) {
-    self.cancel = cancel
+  init(now: @escaping () -> TimeInterval = IOSMonotonicClock.now,
+       cancel: @escaping (VaultNativeToken) -> UInt32 = { vault_native_cancel_handle($0) }) {
+    self.now = now; self.cancel = cancel
   }
 
   deinit { _ = close() }
@@ -644,7 +646,7 @@ final class IOSVaultScanHandleOwner {
     if result.status == 0, nonzero,
        let captured = IOSQrLifetime.capture(
         kind: result.lifetime_kind, remainingMs: result.remaining_ms,
-        now: IOSMonotonicClock.now()) {
+        now: now()) {
       lifetime = captured
       state = .owned(result.handle)
       return .success(())
@@ -3542,7 +3544,7 @@ final class IOSVaultCoordinator {
     catch { completion(.failure((error as? IOSVaultFailure) ?? .storage)); return }
     let accepted = admission.transitionWithTicket { admissionTicket in
       guard let ticket = lifetime.reserve(deadline: now() + 120) else { return false }
-      let owner = IOSVaultScanHandleOwner(cancel: sessions.cancelHandle)
+      let owner = IOSVaultScanHandleOwner(now: now, cancel: sessions.cancelHandle)
       let operation = Operation(ticket: ticket, intent: .read(.reviewScan(owner, profile)), custody: custody,
                                 context: nil) { result in
         switch result {
