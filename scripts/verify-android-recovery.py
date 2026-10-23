@@ -143,7 +143,9 @@ def verify_basic_authentication_events(raw):
         re.MULTILINE,
     )
     expected_sources = [
-        "deny", "allow", "allow",
+        # RecoveryInstrumentation resets evidence after restore/network setup.
+        # Account QR and receive-address checks are keyless; phrase viewing
+        # covers denial, hide, Back, background and callback isolation.
         "deny", "allow", "allow", "allow", "allow",
     ]
     if len(captures) != 1 or len(captures[0].encode()) > 4096 or reads != [str(len(expected_sources))]:

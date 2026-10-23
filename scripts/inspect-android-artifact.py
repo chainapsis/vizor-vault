@@ -34,6 +34,7 @@ EXPECTED_LIBRARIES = {
     "lib/arm64-v8a/libvault_mobile.so",
     "lib/arm64-v8a/libimage_processing_util_jni.so",
     "lib/arm64-v8a/libsurface_util_jni.so",
+    "lib/arm64-v8a/libzxingcpp_android.so",
 }
 BACKUP_DOMAINS = {
     "root",

@@ -100,8 +100,9 @@ class CompiledAccountAssetTest(unittest.TestCase):
 
 class BasicAuthenticationEvidenceTest(unittest.TestCase):
     sources = [
-        "deny", "allow", "allow",
-        "deny", "allow", "allow", "allow",
+        # Pairing and address verification are keyless. Only the phrase lane
+        # authenticates after the basic-flow evidence reset: denial, hide,
+        # Back, background and callback isolation.
         "deny", "allow", "allow", "allow", "allow",
     ]
 
@@ -121,19 +122,21 @@ class BasicAuthenticationEvidenceTest(unittest.TestCase):
         )
 
     def test_exact_basic_authentication_ownership_is_accepted(self):
-        self.assertEqual(len(lane["verify_basic_authentication_events"](self.raw())), 24)
+        self.assertEqual(len(lane["verify_basic_authentication_events"](self.raw())), 10)
 
     def test_missing_extra_reordered_substituted_or_duplicate_evidence_fails(self):
         valid = self.raw()
         reordered = self.sources.copy()
-        reordered[2], reordered[3] = reordered[3], reordered[2]
+        reordered[0], reordered[1] = reordered[1], reordered[0]
         for changed in (
             self.raw(self.sources[:2] + self.sources[3:]),
             self.raw(self.sources[:3] + ["allow"] + self.sources[3:]),
+            self.raw(["deny", "allow", "allow"] + self.sources),
+            self.raw(["deny", "allow", "allow", "deny", "allow", "allow", "allow"] + self.sources),
             self.raw(reordered),
             valid.replace('"source":"deny"', '"source":"allow"', 1),
             valid.replace('"sequence":2', '"sequence":1', 1),
-            self.raw(protected_reads=11),
+            self.raw(protected_reads=4),
             valid.splitlines()[0],
             valid + "\n" + valid.splitlines()[0],
         ):
