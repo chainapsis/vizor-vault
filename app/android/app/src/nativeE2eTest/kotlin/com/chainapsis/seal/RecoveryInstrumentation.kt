@@ -2820,7 +2820,7 @@ class RecoveryInstrumentation : Instrumentation() {
 
         await { current() != null }
         val total = current()?.second ?: error("Missing signing-round response QR frame count")
-        check(total in 1..12 && expected.length() == total)
+        check(total in 1..32 && expected.length() == total)
         val frames = org.json.JSONArray()
         val captureAttempts = org.json.JSONArray()
         signingRoundFrameCaptureProgress = progress
@@ -2927,7 +2927,7 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         return JSONObject()
             .put("frameCount", total)
-            .put("framePolicy", "1..12")
+            .put("framePolicy", "1..32")
             .put("pixelDecode", "ZXing QR detector from displayed response screenshot crop")
             .put("matchesNativeMatrixFragments", true)
             .put("captureAttempts", captureAttempts)
@@ -2937,7 +2937,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private fun decodeSigningRoundMatrices(source: JSONObject): org.json.JSONArray {
         check(source.getInt("version") == 1)
         val frames = source.getJSONArray("frames")
-        check(frames.length() in 1..12)
+        check(frames.length() in 1..32)
         return org.json.JSONArray().also { decoded ->
             repeat(frames.length()) { index ->
                 val frame = frames.getJSONObject(index)

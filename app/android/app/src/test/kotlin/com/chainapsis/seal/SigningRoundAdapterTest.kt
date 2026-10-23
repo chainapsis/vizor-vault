@@ -85,6 +85,7 @@ private class RoundNativeFake : SigningRoundNative {
     var frameCalls = 0
     var lastPacket: ByteArray? = null
     var responseCount = 1
+    var memberCount = 1
     var canonicalBytes = 400
     var acceptedPrefix = "14".repeat(32)
     var responseSide = 21
@@ -104,17 +105,17 @@ private class RoundNativeFake : SigningRoundNative {
     fun decode(bytes: ByteArray): Map<String, Any?> = if (bytes.single() == 1.toByte()) mapOf(
         "schema_version" to 2, "profile" to "signing_round_v1", "purpose" to "payment", "review_binding" to binding.hex(),
         "operation_id" to nativeId, "manifest_digest" to "12".repeat(32), "round_index" to roundIndex, "roundCount" to roundIndex + 2,
-        "first_ordinal" to roundIndex, "end_ordinal" to roundIndex + 1, "expected_prefix_digest" to if (roundIndex > 0) "13".repeat(32) else null,
+        "first_ordinal" to roundIndex, "end_ordinal" to roundIndex + memberCount, "expected_prefix_digest" to if (roundIndex > 0) "13".repeat(32) else null,
         "projected_prefix_digest" to "14".repeat(32), "final_round" to false,
         "projected_response_geometry" to mapOf("canonical_bytes" to 400, "fragment_count" to responseCount, "max_qr_side" to null, "qr_payload_bytes" to null),
         "content" to mapOf("fee_zat" to 10_000, "total_leaving_zat" to 10_001,
             "pools" to listOf(mapOf("pool" to "ironwood", "input_zat" to 10_001, "owned_output_zat" to 0, "external_output_zat" to 1, "net_zat" to "10001")),
-            "verified_intermediates" to emptyList<Any>(), "members" to listOf(mapOf("global_ordinal" to roundIndex, "review" to emptyMap<String, Any>()))),
+            "verified_intermediates" to emptyList<Any>(), "members" to List(memberCount) { mapOf("global_ordinal" to roundIndex + it, "review" to emptyMap<String, Any>()) }),
     ) else mapOf(
         "ok" to true, "kind" to "signingRoundResponse", "protocolVersion" to 1,
         "operationId" to nativeId, "roundIndex" to roundIndex, "roundDigest" to "22".repeat(32),
         "aggregateReviewHash" to "33".repeat(32), "acceptedPrefixDigest" to acceptedPrefix,
-        "itemCount" to 1, "canonicalBytes" to canonicalBytes, "frameCount" to responseCount, "maxSide" to responseSide,
+        "itemCount" to memberCount, "canonicalBytes" to canonicalBytes, "frameCount" to responseCount, "maxSide" to responseSide,
     )
 }
 
@@ -270,24 +271,85 @@ class SigningRoundAdapterTest {
         assertEquals(0, f.protected.reads)
     }
 
-    @Test fun `metadata finish is lazy and preserves the current twelve frame cap`() {
+    @Test fun `metadata finish is lazy and permits thirty two round frames`() {
         val f = Fixture()
-        f.native.responseCount = 12
+        f.native.responseCount = 32
+        f.native.memberCount = 40
         f.native.responseSide = 117
         val response = f.response()
-        assertEquals(12, response["frameCount"])
+        assertEquals(32, response["frameCount"])
         assertFalse(response.containsKey("frames"))
         assertEquals(0, f.native.frameCalls)
         val display = response["displayId"] as String
-        for (index in listOf(0, 6, 11)) {
+        for (index in listOf(0, 15, 31)) {
             val modules = f.frame(display, index)!!
             assertEquals(117 * 117, modules.size)
             assertEquals(0x31.toByte(), modules[0])
             assertTrue(f.native.lastPacket!!.all { it == 0.toByte() })
         }
-        assertNull(f.frame(display, 12))
+        assertNull(f.frame(display, 32))
         assertEquals(3, f.native.frameCalls)
         assertEquals(1, f.protected.reads)
+    }
+
+    @Test fun `round-only frame edges preserve one approval and exact display ownership`() {
+        for (count in listOf(1, 12, 13, 32)) {
+            val f = Fixture()
+            f.native.responseCount = count
+            val display = f.response()["displayId"] as String
+            assertNotNull(f.frame(display, count - 1))
+            assertNull(f.frame(display, count))
+            assertEquals(1, f.native.frameCalls)
+            assertTrue(f.conceal(display))
+            val redisplay = f.coordinator.redisplay(f.id).getOrThrow()["displayId"] as String
+            assertNotEquals(display, redisplay)
+            assertNull(f.frame(display, 0))
+            assertNotNull(f.frame(redisplay, count - 1))
+            assertEquals(2, f.native.frameCalls)
+            assertEquals(1, f.protected.reads)
+            assertEquals(1, f.native.approvals)
+        }
+    }
+
+    @Test fun `forty one members reject before approval and final metadata must match forty`() {
+        val over = Fixture()
+        over.native.memberCount = 41
+        assertEquals(VaultFailureCode.NATIVE, (runCatching { over.reviewed() }.exceptionOrNull() as VaultFailure).code)
+        assertEquals(0, over.protected.reads)
+        assertEquals(0, over.native.approvals)
+        for ((changedCount, changedMembers) in listOf(31 to 40, 33 to 40, 32 to 39, 32 to 41)) {
+            val f = Fixture()
+            f.native.memberCount = 40
+            f.native.responseCount = 32
+            val review = f.reviewed()
+            f.native.responseCount = changedCount
+            f.native.memberCount = changedMembers
+            var result: Result<Map<String, Any?>>? = null
+            f.coordinator.finish(f.id, review["reviewId"] as String, review["binding"] as String) { result = it }
+            f.scheduler.drain()
+            assertEquals(VaultFailureCode.NATIVE, (result!!.exceptionOrNull() as VaultFailure).code)
+            assertEquals(0, f.native.frameCalls)
+        }
+    }
+
+    @Test fun `thirty two frame packets reject wrong count and side without leaking a child`() {
+        val f = Fixture()
+        f.native.memberCount = 40
+        f.native.responseCount = 32
+        f.native.responseSide = 117
+        val display = f.response()["displayId"] as String
+        f.native.responseCount = 31
+        assertNull(f.frame(display, 31))
+        assertTrue(f.native.lastPacket!!.all { it == 0.toByte() })
+        f.native.responseCount = 32
+        f.native.responseSide = 121
+        assertNull(f.frame(display, 31))
+        assertTrue(f.native.lastPacket!!.all { it == 0.toByte() })
+        f.native.responseSide = 117
+        assertNotNull(f.frame(display, 31))
+        f.owner.close()
+        assertFalse(f.gate.hasForeignOwner(null))
+        f.gate.reserveOwner().close()
     }
 
     @Test fun `metadata must agree with projected bytes count and prefix`() {
@@ -307,9 +369,9 @@ class SigningRoundAdapterTest {
         }
     }
 
-    @Test fun `thirteen frame projection is refused before approval`() {
+    @Test fun `thirty three frame projection is refused before approval`() {
         val f = Fixture()
-        f.native.responseCount = 13
+        f.native.responseCount = 33
         val reviewed = runCatching { f.reviewed() }
         assertEquals(VaultFailureCode.NATIVE, (reviewed.exceptionOrNull() as VaultFailure).code)
         assertEquals(0, f.native.approvals)
@@ -383,10 +445,12 @@ class SigningRoundAdapterTest {
     @Test fun `destroyed original gate owner stays held through frame error and native cleanup`() {
         for (abandon in listOf(false, true)) {
             val f = Fixture()
+            f.native.responseCount = 32
+            f.native.memberCount = 40
             val display = f.response()["displayId"] as String
             f.native.terminalStatus = 4
             var errors = 0
-            f.requestFrame(display, 0) { outcome ->
+            f.requestFrame(display, 31) { outcome ->
                 deliverRoundResponseFrame(f.id, display, outcome, object : io.flutter.plugin.common.MethodChannel.Result {
                     override fun success(result: Any?) = fail("destroyed owner published a frame")
                     override fun error(code: String, message: String?, details: Any?) {
@@ -426,10 +490,12 @@ class SigningRoundAdapterTest {
 
     @Test fun `teardown inside codec success cannot release child before matrix and cleanup drain`() {
         val f = Fixture()
+        f.native.responseCount = 32
+        f.native.memberCount = 40
         val display = f.response()["displayId"] as String
         f.native.terminalStatus = 4
         var borrowed: ByteArray? = null
-        f.requestFrame(display, 0) { outcome ->
+        f.requestFrame(display, 31) { outcome ->
             deliverRoundResponseFrame(f.id, display, outcome, object : io.flutter.plugin.common.MethodChannel.Result {
                 override fun success(result: Any?) {
                     borrowed = (result as Map<*, *>)["modules"] as ByteArray

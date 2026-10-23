@@ -3,6 +3,10 @@ package com.chainapsis.seal
 import java.nio.ByteBuffer
 import io.flutter.plugin.common.MethodChannel
 
+internal const val MAX_SIGNING_ROUND_MEMBERS = 40
+internal const val MAX_SIGNING_ROUND_RESPONSE_FRAMES = 32
+internal fun signingRoundResponseFrameCountAllowed(count: Int): Boolean = count in 1..MAX_SIGNING_ROUND_RESPONSE_FRAMES
+
 /** Public response facts only; the retained native response pair stays in the adapter. */
 internal data class RoundResponseMetadata(
     val roundDigest: String,
@@ -32,7 +36,7 @@ internal data class RoundResponseMetadata(
             val side = integer("maxSide", 21..117)
             if (side % 4 != 1) invalid()
             return RoundResponseMetadata(digest("roundDigest"), digest("aggregateReviewHash"), digest("acceptedPrefixDigest"),
-                integer("itemCount", 1..64), integer("canonicalBytes", 1..70 * 1024), integer("frameCount", 1..12), side)
+                integer("itemCount", 1..MAX_SIGNING_ROUND_MEMBERS), integer("canonicalBytes", 1..70 * 1024), integer("frameCount", 1..MAX_SIGNING_ROUND_RESPONSE_FRAMES), side)
         }
     }
 }
@@ -62,8 +66,9 @@ internal fun parseRoundResponseFrame(
             else -> VaultFailureCode.NATIVE
         })
     }
-    if (requested !in 0 until metadata.frameCount || index != requested || count != metadata.frameCount ||
-        side !in 21..metadata.maxSide || side % 4 != 1 || packet.size != 24 + side * side) invalid()
+    if (!signingRoundResponseFrameCountAllowed(metadata.frameCount) ||
+        requested !in 0 until metadata.frameCount || index != requested || count != metadata.frameCount ||
+        side !in 21..minOf(117, metadata.maxSide) || side % 4 != 1 || packet.size != 24 + side * side) invalid()
     val observed = AndroidQrLifetime.capture(kind, remaining, now) ?: invalid()
     when (retained) {
         AndroidQrLifetime.Untimed -> if (observed !is AndroidQrLifetime.Untimed) invalid()
