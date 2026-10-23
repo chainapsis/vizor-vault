@@ -1,7 +1,9 @@
 //! Closed verification of the evidenced V6/V3 voting-delegation action.
 //! A validated value grants no approval or signing authority.
 
-use minicbor::{Encoder, encode::Write};
+use std::io::Write as _;
+
+use minicbor::{Encoder, encode::Write as CborWrite};
 use orchard::{NoteVersion, keys::Scope, value::Sign};
 use pczt::{
     Pczt,
@@ -15,6 +17,7 @@ use zcash_protocol::{
     consensus::{BlockHeight, BranchId},
     constants::{V6_TX_VERSION, V6_VERSION_GROUP_ID},
 };
+use zeroize::Zeroizing;
 use zip32::ChildIndex;
 
 use super::{CONTEXT_KEY, GovernanceBindings, GovernanceContext, GovernanceError};
@@ -123,10 +126,11 @@ impl ValidatedVotingDelegation {
         &self.bindings
     }
     pub fn canonical_review_bytes(&self) -> Result<Vec<u8>, GovernanceValidationError> {
-        encode_review(
+        let mut bytes = encode_review(
             &self.review,
             crate::spend_v2::PROVISIONAL_MAX_REVIEW_CBOR_BYTES,
-        )
+        )?;
+        Ok(std::mem::take(&mut *bytes))
     }
 
     pub(crate) fn verify_response(
@@ -328,18 +332,20 @@ pub fn validate_delegation(
         }
     }
     if let EncCiphertext::MemoPlaintext(memo) = output.enc_ciphertext() {
-        let expected = format!(
-            "I am authorizing this hotkey managed by my wallet to vote on {}.\nAmount: {}.{:08} ZEC.",
-            witness.round_name,
-            bindings.raw_value_zat / 100_000_000,
-            bindings.raw_value_zat % 100_000_000
-        );
-        let mut expected_bytes = [0; 512];
-        if expected.len() > expected_bytes.len() {
-            return Err(GovernanceValidationError::Witness);
+        let mut expected = Zeroizing::new([0; 512]);
+        {
+            let mut destination = &mut expected[..];
+            write!(
+                &mut destination,
+                "I am authorizing this hotkey managed by my wallet to vote on {}.\nAmount: {}.{:08} ZEC.",
+                witness.round_name,
+                bindings.raw_value_zat / 100_000_000,
+                bindings.raw_value_zat % 100_000_000
+            )
+            .map_err(|_| GovernanceValidationError::Witness)?;
         }
-        expected_bytes[..expected.len()].copy_from_slice(expected.as_bytes());
-        if memo.to_memo() != expected_bytes {
+        let actual = Zeroizing::new(memo.to_memo());
+        if *actual != *expected {
             return Err(GovernanceValidationError::Witness);
         }
     }
@@ -448,7 +454,7 @@ pub fn validate_delegation(
     let encoded = encode_review(&review, policy.max_review_cbor_bytes)?;
     let mut hash = Sha256::new();
     hash.update(REVIEW_DOMAIN);
-    hash.update(&encoded);
+    hash.update(encoded.as_slice());
     let review_hash = ReviewHash::new(hash.finalize().into());
     let (synthetic_commitment, synthetic_nullifier) =
         synthetic_fact.ok_or(GovernanceValidationError::Verification)?;
@@ -466,25 +472,25 @@ pub fn validate_delegation(
     })
 }
 
-fn encode_review(r: &GovernanceReview, bound: usize) -> Result<Vec<u8>, GovernanceValidationError> {
+fn encode_review(
+    r: &GovernanceReview,
+    bound: usize,
+) -> Result<Zeroizing<Vec<u8>>, GovernanceValidationError> {
     let mut measurement = ReviewSize(0);
     encode_review_into(&mut Encoder::new(&mut measurement), r)?;
     if measurement.0 > bound {
         return Err(GovernanceValidationError::Resource);
     }
-    let mut bytes = Vec::new();
-    bytes
-        .try_reserve_exact(measurement.0)
-        .map_err(|_| GovernanceValidationError::Resource)?;
-    encode_review_into(&mut Encoder::new(&mut bytes), r)?;
-    if bytes.len() != measurement.0 {
+    let mut writer = ReviewWriter::new(measurement.0)?;
+    encode_review_into(&mut Encoder::new(&mut writer), r)?;
+    if writer.len() != measurement.0 {
         return Err(GovernanceValidationError::Review);
     }
-    Ok(bytes)
+    Ok(writer.into_bytes())
 }
 
 struct ReviewSize(usize);
-impl Write for &mut ReviewSize {
+impl CborWrite for &mut ReviewSize {
     type Error = GovernanceValidationError;
     fn write_all(&mut self, bytes: &[u8]) -> Result<(), Self::Error> {
         self.0 = self
@@ -495,7 +501,50 @@ impl Write for &mut ReviewSize {
     }
 }
 
-fn encode_review_into<W: Write>(
+struct ReviewWriter {
+    bytes: Zeroizing<Vec<u8>>,
+    limit: usize,
+}
+
+impl ReviewWriter {
+    fn new(limit: usize) -> Result<Self, GovernanceValidationError> {
+        let mut bytes = Vec::new();
+        bytes
+            .try_reserve_exact(limit)
+            .map_err(|_| GovernanceValidationError::Resource)?;
+        Ok(Self {
+            bytes: Zeroizing::new(bytes),
+            limit,
+        })
+    }
+
+    fn len(&self) -> usize {
+        self.bytes.len()
+    }
+
+    fn into_bytes(self) -> Zeroizing<Vec<u8>> {
+        self.bytes
+    }
+}
+
+impl CborWrite for &mut ReviewWriter {
+    type Error = GovernanceValidationError;
+
+    fn write_all(&mut self, incoming: &[u8]) -> Result<(), Self::Error> {
+        let next = self
+            .bytes
+            .len()
+            .checked_add(incoming.len())
+            .ok_or(GovernanceValidationError::Resource)?;
+        if next > self.limit || next > self.bytes.capacity() {
+            return Err(GovernanceValidationError::Review);
+        }
+        self.bytes.extend_from_slice(incoming);
+        Ok(())
+    }
+}
+
+fn encode_review_into<W: CborWrite>(
     e: &mut Encoder<W>,
     r: &GovernanceReview,
 ) -> Result<(), GovernanceValidationError> {
@@ -535,3 +584,7 @@ impl From<GovernanceError> for GovernanceValidationError {
         Self::Context
     }
 }
+
+#[cfg(test)]
+#[path = "validation_cleanup_tests.rs"]
+mod cleanup_tests;

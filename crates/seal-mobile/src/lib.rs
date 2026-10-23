@@ -1134,10 +1134,23 @@ impl SealMobileBuffer {
 }
 
 pub(crate) fn into_buffer(bytes: Vec<u8>) -> SealMobileBuffer {
+    let mut bytes = Zeroizing::new(bytes);
     if bytes.is_empty() || bytes.len() > MAX_OUTPUT_BYTES {
+        bytes.zeroize();
+        #[cfg(test)]
+        tests::record_output_source_drop(bytes.is_empty());
         return SealMobileBuffer::empty();
     }
-    let mut boxed = bytes.into_boxed_slice();
+    // Preserve an exact allocation. With spare capacity, copy into the final
+    // allocation first so shrinking cannot release an unwiped source buffer.
+    let mut boxed = if bytes.len() == bytes.capacity() {
+        std::mem::take(&mut *bytes).into_boxed_slice()
+    } else {
+        Box::<[u8]>::from(bytes.as_slice())
+    };
+    bytes.zeroize();
+    #[cfg(test)]
+    tests::record_output_source_drop(bytes.is_empty());
     let buffer = SealMobileBuffer {
         data: boxed.as_mut_ptr(),
         len: boxed.len(),
@@ -1150,7 +1163,9 @@ pub(crate) fn into_buffer(bytes: Vec<u8>) -> SealMobileBuffer {
 ///
 /// # Safety
 ///
-/// The caller must provide a readable `input` region of exactly `len` bytes.
+/// The caller must provide a valid, readable `input` region of exactly `len` bytes
+/// for the entire call. The region must remain unchanged, including by other
+/// threads, until this function returns.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn seal_mobile_call(input: *const u8, len: usize) -> SealMobileBuffer {
     let _network_entry = crate::network_api::entry();
@@ -1161,7 +1176,8 @@ pub unsafe extern "C" fn seal_mobile_call(input: *const u8, len: usize) -> SealM
         if input.is_null() {
             return error_json(StableError::InvalidInput);
         }
-        // SAFETY: The C ABI contract requires a readable region of `len` bytes.
+        // SAFETY: The C ABI contract requires a valid, readable region of
+        // `len` bytes that remains unchanged for this call, with no concurrent mutation.
         let input = unsafe { std::slice::from_raw_parts(input, len) };
         dispatch_bytes(input, Instant::now())
     }));
@@ -1172,8 +1188,9 @@ pub unsafe extern "C" fn seal_mobile_call(input: *const u8, len: usize) -> SealM
 ///
 /// # Safety
 ///
-/// `buffer` must be an allocation returned by this library that has not
-/// previously been freed or modified.
+/// `buffer` must contain the original pointer and exact length returned by this
+/// library. The allocation must not have been freed, and no other access may
+/// occur concurrently with this call. No pointer into it may be used afterward.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn seal_mobile_free(buffer: SealMobileBuffer) {
     let _network_entry = crate::network_api::entry();
@@ -1556,6 +1573,61 @@ mod android {
 
 #[cfg(test)]
 mod tests {
+    thread_local! {
+        static OUTPUT_SOURCE_DROPS: std::cell::Cell<(usize, usize)> = const {
+            std::cell::Cell::new((0, 0))
+        };
+    }
+
+    pub(super) fn record_output_source_drop(cleared: bool) {
+        OUTPUT_SOURCE_DROPS.with(|counts| {
+            let (drops, uncleared) = counts.get();
+            counts.set((drops + 1, uncleared + usize::from(!cleared)));
+        });
+    }
+
+    #[test]
+    fn owned_output_source_is_erased_before_spare_capacity_is_released() {
+        let mut source = Vec::with_capacity(128);
+        source.extend_from_slice(&[0x53; 32]);
+        let original = source.as_ptr();
+        OUTPUT_SOURCE_DROPS.with(|counts| counts.set((0, 0)));
+        let output = into_buffer(source);
+        assert_eq!(output.len, 32);
+        // The original allocation must remain owned until the exact box exists.
+        assert_ne!(output.data.cast_const(), original);
+        // SAFETY: This is the live allocation returned by into_buffer above.
+        assert_eq!(
+            unsafe { std::slice::from_raw_parts(output.data, output.len) },
+            &[0x53; 32]
+        );
+        OUTPUT_SOURCE_DROPS.with(|counts| assert_eq!(counts.get(), (1, 0)));
+        // SAFETY: The unchanged allocation is returned exactly once.
+        unsafe { seal_mobile_free(output) };
+    }
+
+    #[test]
+    fn owned_output_source_is_erased_when_output_is_rejected() {
+        for source in [Vec::with_capacity(64), vec![0x53; MAX_OUTPUT_BYTES + 1]] {
+            OUTPUT_SOURCE_DROPS.with(|counts| counts.set((0, 0)));
+            let output = into_buffer(source);
+            assert!(output.data.is_null());
+            assert_eq!(output.len, 0);
+            OUTPUT_SOURCE_DROPS.with(|counts| assert_eq!(counts.get(), (1, 0)));
+        }
+    }
+
+    #[test]
+    fn owned_output_exact_allocation_is_transferred_without_copying() {
+        let source = vec![0x53; 32];
+        assert_eq!(source.len(), source.capacity());
+        let original = source.as_ptr();
+        let output = into_buffer(source);
+        assert_eq!(output.data.cast_const(), original);
+        assert_eq!(output.len, 32);
+        // SAFETY: The unchanged allocation is returned exactly once.
+        unsafe { seal_mobile_free(output) };
+    }
     use super::*;
     use seal_core::native_vault::{VaultDraft, WORD_COUNT};
     use seal_protocol::{

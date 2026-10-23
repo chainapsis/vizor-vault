@@ -53,6 +53,7 @@ use zcash_protocol::{
     constants::{V6_TX_VERSION, V6_VERSION_GROUP_ID},
     memo::{Memo, MemoBytes},
 };
+use zeroize::Zeroizing;
 use zip32::AccountId;
 
 pub use seal_protocol::{
@@ -202,7 +203,7 @@ pub mod native_vault;
 /// The exact input bytes are retained; signing reparses these bytes and checks
 /// every binding before accessing the borrowed seed again.
 pub struct ValidatedRequest {
-    exact_pczt: Vec<u8>,
+    exact_pczt: Zeroizing<Vec<u8>>,
     policy: Policy,
     request_id: RequestId,
     account_commitment: AccountCommitment,
@@ -311,7 +312,8 @@ impl AccountContext {
         }
         let ufvk = UnifiedFullViewingKey::decode(&params, canonical_ufvk)
             .map_err(Error::InvalidAccountContext)?;
-        if ufvk.encode(&params) != canonical_ufvk {
+        let encoded_ufvk = Zeroizing::new(ufvk.encode(&params));
+        if encoded_ufvk.as_str() != canonical_ufvk {
             return Err(Error::InvalidAccountContext(
                 "UFVK is not canonically encoded".to_owned(),
             ));
@@ -339,9 +341,12 @@ impl AccountContext {
     /// Builds the host's non-secret context from one explicitly paired
     /// Orchard-plus-P2PKH account envelope.
     pub fn from_pairing_envelope(envelope: &AccountPairingEnvelopeV1) -> Result<Self, Error> {
-        seal_protocol::Message::AccountPairingEnvelopeV1(Box::new(envelope.clone()))
-            .encode()
-            .map_err(|error| Error::Protocol(error.to_string()))?;
+        let encoded = Zeroizing::new(
+            seal_protocol::Message::AccountPairingEnvelopeV1(Box::new(envelope.clone()))
+                .encode()
+                .map_err(|error| Error::Protocol(error.to_string()))?,
+        );
+        drop(encoded);
         if envelope.base_account.account_index != ACCOUNT_INDEX {
             return Err(Error::InvalidAccountContext(
                 "pairing envelope is not for account zero".to_owned(),
@@ -359,13 +364,15 @@ impl AccountContext {
         let transparent_bytes: [u8; 65] = transparent.serialize().try_into().map_err(|_| {
             Error::InvalidAccountContext("invalid transparent account key length".to_owned())
         })?;
-        let orchard_and_transparent = Ufvk::try_from_items(vec![
-            Fvk::Orchard(orchard.to_bytes()),
-            Fvk::P2pkh(transparent_bytes),
-        ])
-        .map_err(|e| Error::InvalidAccountContext(e.to_string()))?
-        .encode(&params.network_type());
-        if orchard_and_transparent != envelope.base_account.canonical_ufvk {
+        let orchard_and_transparent = Zeroizing::new(
+            Ufvk::try_from_items(vec![
+                Fvk::Orchard(orchard.to_bytes()),
+                Fvk::P2pkh(transparent_bytes),
+            ])
+            .map_err(|e| Error::InvalidAccountContext(e.to_string()))?
+            .encode(&params.network_type()),
+        );
+        if orchard_and_transparent.as_str() != envelope.base_account.canonical_ufvk {
             return Err(Error::InvalidAccountContext(
                 "base UFVK is not the canonical Orchard and P2PKH profile".to_owned(),
             ));
@@ -511,7 +518,7 @@ pub fn validate_signing_request(
     let review_hash = ReviewHash::new(hash_review(&analysis.review)?);
 
     Ok(ValidatedRequest {
-        exact_pczt: exact_pczt.to_vec(),
+        exact_pczt: Zeroizing::new(exact_pczt.to_vec()),
         policy,
         request_id: request.request_id,
         account_commitment: request.account_commitment,
@@ -536,7 +543,7 @@ pub fn sign_authorized(
         validated.request_id,
         validated.policy.network,
         validated.account_commitment,
-        validated.exact_pczt.clone(),
+        validated.exact_pczt.to_vec(),
     )
     .map_err(|e| Error::Protocol(format!("{e}")))?;
     let fresh = validate_signing_request(validated.policy, &request, &validated.account)?;
@@ -560,23 +567,20 @@ pub fn sign_authorized(
     }
 
     let signed = signer.finish();
-    let signatures = validated
-        .required_signatures
-        .iter()
-        .map(|location| {
-            let signature = signed
-                .ironwood()
-                .actions()
-                .get(location.action_index as usize)
-                .and_then(|a| *a.spend().spend_auth_sig())
-                .ok_or(Error::MissingProducedSignature(location.action_index))?;
-            Ok(ActionSignature {
-                pool: PoolId::Ironwood,
-                action_index: location.action_index,
-                signature,
-            })
-        })
-        .collect::<Result<Vec<_>, Error>>()?;
+    let mut signatures = Vec::with_capacity(validated.required_signatures.len());
+    for location in &validated.required_signatures {
+        let signature = signed
+            .ironwood()
+            .actions()
+            .get(location.action_index as usize)
+            .and_then(|a| *a.spend().spend_auth_sig())
+            .ok_or(Error::MissingProducedSignature(location.action_index))?;
+        signatures.push(ActionSignature {
+            pool: PoolId::Ironwood,
+            action_index: location.action_index,
+            signature,
+        });
+    }
 
     SigningResponse::new(
         validated.request_id,
@@ -1225,6 +1229,30 @@ pub enum Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn validated_request_pczt_uses_movable_zeroizing_ownership() {
+        let validated = frozen_validated_request();
+        let cloned: Zeroizing<Vec<u8>> = validated.exact_pczt.clone();
+        assert_eq!(&cloned[..], &validated.exact_pczt[..]);
+        let moved: Zeroizing<Vec<u8>> = validated.exact_pczt;
+        assert_eq!(&moved[..], FROZEN_SIGNER_VIEW);
+    }
+
+    #[test]
+    fn ordinary_signing_still_rejects_an_invalid_seed() {
+        let validated = frozen_validated_request();
+        let result = sign_authorized(AuthorizedRequest { validated }, &[0]);
+        assert!(matches!(result, Err(Error::InvalidSeedLength)));
+    }
+
+    #[test]
+    fn ordinary_fresh_revalidation_and_signing_still_succeed() {
+        let validated = frozen_validated_request();
+        let result = sign_authorized(AuthorizedRequest { validated }, &FROZEN_SEED).unwrap();
+        assert!(!result.signatures.is_empty());
+        assert_eq!(result.signatures.capacity(), result.signatures.len());
+    }
 
     const SEED: [u8; 32] = [7; 32];
     const FROZEN_SEED: [u8; 32] = [0x53; 32];

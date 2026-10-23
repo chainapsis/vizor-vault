@@ -642,7 +642,8 @@ pub extern "C" fn seal_viewing_install_begin() -> SealViewingInstallResult {
 }
 
 /// # Safety
-/// The protected payload must be readable for exactly `len` bytes.
+/// The protected payload must remain valid, readable, and unchanged for exactly
+/// `len` bytes during this call, with no concurrent mutation.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn seal_vault_viewing_install_prepare(
     install: SealNativeToken,
@@ -673,6 +674,8 @@ pub unsafe extern "C" fn seal_vault_viewing_install_prepare(
                 return SealNativeStatus::Pending;
             }
         }
+        // SAFETY: The exact length was checked above, and the caller contract
+        // keeps this payload valid and unchanged without concurrent mutation.
         let material =
             match vault_api::selected_material(unsafe { std::slice::from_raw_parts(payload, len) })
             {
@@ -806,8 +809,10 @@ fn parse_passphrase(bytes: Zeroizing<Vec<u8>>) -> Result<NativePassphrase, SealN
 }
 
 /// # Safety
-/// Both inputs must be readable for their exact lengths. The platform clears
-/// its mutable source buffers on return.
+/// Each nonempty input must remain valid, readable, and unchanged for its exact
+/// length during this call, with no concurrent mutation. A zero-length input
+/// may use a null pointer. The platform clears its mutable source buffers on
+/// return.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn seal_passphrase_context_submit(
     context: SealNativeToken,
@@ -847,11 +852,17 @@ pub unsafe extern "C" fn seal_passphrase_context_submit(
         let first = if first_len == 0 {
             Zeroizing::new(Vec::new())
         } else {
+            // SAFETY: The nonzero length and non-null pointer were checked, and
+            // the caller contract keeps this region valid and unchanged without
+            // concurrent mutation.
             Zeroizing::new(unsafe { std::slice::from_raw_parts(first, first_len) }.to_vec())
         };
         let confirmation = if confirmation_len == 0 {
             Zeroizing::new(Vec::new())
         } else {
+            // SAFETY: The nonzero length and non-null pointer were checked, and
+            // the caller contract keeps this region valid and unchanged without
+            // concurrent mutation.
             Zeroizing::new(
                 unsafe { std::slice::from_raw_parts(confirmation, confirmation_len) }.to_vec(),
             )
@@ -894,7 +905,8 @@ pub unsafe extern "C" fn seal_passphrase_context_submit(
 
 /// Consumes custody material before staging only its derived viewing identity.
 /// # Safety
-/// The protected payload must be readable for exactly `len` bytes.
+/// The protected payload must remain valid, readable, and unchanged for exactly
+/// `len` bytes during this call, with no concurrent mutation.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn seal_vault_passphrase_context_prepare(
     context: SealNativeToken,
@@ -938,6 +950,9 @@ pub unsafe extern "C" fn seal_vault_passphrase_context_prepare(
             )
         };
         let identities = {
+            // SAFETY: The exact length was checked above, and the caller
+            // contract keeps this payload valid and unchanged without concurrent
+            // mutation throughout both borrows in this call.
             let material = match vault_api::selected_material(unsafe {
                 std::slice::from_raw_parts(payload, len)
             }) {
@@ -958,6 +973,8 @@ pub unsafe extern "C" fn seal_vault_passphrase_context_prepare(
                 Err(_) => return SealNativeStatus::Internal,
             };
             let other = if let Some((network, retained)) = other_base {
+                // SAFETY: The same caller-owned payload remains valid and
+                // unchanged without concurrent mutation for this second borrow.
                 let material = match vault_api::material_for_network(
                     unsafe { std::slice::from_raw_parts(payload, len) },
                     network,

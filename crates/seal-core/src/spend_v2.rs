@@ -50,6 +50,7 @@ use seal_protocol::{
     SigningResponse,
 };
 use zcash_script::script::Evaluable;
+use zeroize::Zeroizing;
 
 pub const SPEND_REVIEW_SCHEMA_VERSION: u8 = 2;
 pub const PROVISIONAL_MAX_SIGNER_PCZT_BYTES: usize = 64 * 1024;
@@ -366,7 +367,7 @@ pub struct SignatureLocationV2 {
 }
 
 pub struct ValidatedSpendV2 {
-    exact_pczt: Vec<u8>,
+    exact_pczt: Zeroizing<Vec<u8>>,
     policy: SpendPolicyV2,
     request_id: RequestId,
     account_commitment: seal_protocol::AccountCommitment,
@@ -987,7 +988,7 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
     };
 
     Ok(ValidatedSpendV2 {
-        exact_pczt: request.pczt().to_vec(),
+        exact_pczt: Zeroizing::new(request.pczt().to_vec()),
         policy,
         request_id: request.request_id(),
         account_commitment: request.account_commitment(),
@@ -1088,7 +1089,7 @@ fn revalidate_validated_spend(
         validated.request_id,
         validated.policy.network,
         validated.account_commitment,
-        validated.exact_pczt.clone(),
+        validated.exact_pczt.to_vec(),
     )
     .map_err(|e| SpendError::Protocol(e.to_string()))?;
     let fresh = validate_spend_request_with_transparent(
@@ -1234,28 +1235,26 @@ fn finish_revalidated_spend(
     transparent_signatures: Vec<crate::transparent_inputs::TransparentInputSignature>,
 ) -> Result<SignedSpendV2, SpendError> {
     let signed = sign_shielded_actions(pczt, &validated.review.required_signatures, ask)?;
-    let signatures = validated
-        .review
-        .required_signatures
-        .iter()
-        .map(|location| {
-            if location.pool == ReviewPoolV2::Transparent {
-                let signature = transparent_signatures
-                    .iter()
-                    .find(|signature| signature.action_index == location.action_index)
-                    .ok_or(SpendError::MissingSignature {
-                        pool: location.pool,
-                        action_index: location.action_index,
-                    })?;
-                return Ok(ActionSignature {
-                    pool: PoolId::Transparent,
+    let mut signatures = Vec::with_capacity(validated.review.required_signatures.len());
+    for location in &validated.review.required_signatures {
+        let signature = if location.pool == ReviewPoolV2::Transparent {
+            let signature = transparent_signatures
+                .iter()
+                .find(|signature| signature.action_index == location.action_index)
+                .ok_or(SpendError::MissingSignature {
+                    pool: location.pool,
                     action_index: location.action_index,
-                    signature: signature.signature,
-                });
+                })?;
+            ActionSignature {
+                pool: PoolId::Transparent,
+                action_index: location.action_index,
+                signature: signature.signature,
             }
-            shielded_action_signature(&signed, location)
-        })
-        .collect::<Result<Vec<_>, SpendError>>()?;
+        } else {
+            shielded_action_signature(&signed, location)?
+        };
+        signatures.push(signature);
+    }
 
     Ok(SignedSpendV2 {
         request_id: validated.request_id,
@@ -2286,6 +2285,28 @@ pub enum SpendError {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn validated_spend_pczt_uses_movable_zeroizing_ownership() {
+        let validated = fixture("ordinary-zero-change");
+        let cloned: Zeroizing<Vec<u8>> = validated.exact_pczt.clone();
+        assert_eq!(&cloned[..], &validated.exact_pczt[..]);
+        let moved: Zeroizing<Vec<u8>> = validated.exact_pczt;
+        assert!(!moved.is_empty());
+    }
+
+    #[test]
+    fn spend_signing_still_rejects_an_invalid_seed() {
+        let validated = fixture("ordinary-zero-change");
+        assert!(sign_operation_member(validated, &[0]).is_err());
+    }
+
+    #[test]
+    fn spend_fresh_revalidation_and_signing_still_succeed() {
+        let validated = fixture("ordinary-zero-change");
+        let result = sign_operation_member(validated, &SEED).unwrap();
+        assert!(!result.signatures.is_empty());
+        assert_eq!(result.signatures.capacity(), result.signatures.len());
+    }
     use super::*;
     use serde_json::Value;
 

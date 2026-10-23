@@ -200,7 +200,7 @@ pub(crate) fn sign_independent_spend_bundle_with_context(
             }
         };
         let mut signatures = signed.signatures;
-        signatures.sort_by_key(|signature| (signature.pool as u8, signature.action_index));
+        signatures.sort_unstable_by_key(|signature| (signature.pool as u8, signature.action_index));
         if let Err(source) = verify_locations(&signatures, &expected_locations) {
             zeroize_signatures(&mut signatures);
             return Err(IndependentSpendBundleError::Signing { ordinal, source });
@@ -295,7 +295,7 @@ fn sign_independent_spend_bundle_with_observer(
             }
         };
         let mut signatures = signed.signatures;
-        signatures.sort_by_key(|signature| (signature.pool as u8, signature.action_index));
+        signatures.sort_unstable_by_key(|signature| (signature.pool as u8, signature.action_index));
         if let Err(source) = verify_locations(&signatures, &expected_locations) {
             zeroize_signatures(&mut signatures);
             return Err(IndependentSpendBundleError::Signing { ordinal, source });
@@ -1268,6 +1268,14 @@ mod tests {
         let response = sign_independent_spend_bundle_authorized(validated, &SEED).unwrap();
         response.verify_binding(&request).unwrap();
         assert_eq!(response.items.len(), 2);
+        for item in &response.items {
+            let IndependentSpendResponse::Signing(signed) = &item.response;
+            assert_eq!(signed.signatures.capacity(), signed.signatures.len());
+            assert!(signed.signatures.windows(2).all(|pair| {
+                (pair[0].pool as u8, pair[0].action_index)
+                    < (pair[1].pool as u8, pair[1].action_index)
+            }));
+        }
         assert_eq!(response.items[0].ordinal, 0);
         assert!(matches!(
             response.items[0].response,

@@ -2,10 +2,13 @@
 
 use minicbor::{Decoder, Encoder, data::Type};
 use sha2::{Digest, Sha256};
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
     AccountCommitment, AccountPairingEnvelopeV1, Error, MAX_ACTION_SIGNATURES, MAX_PCZT_BYTES,
-    Message, NetworkId, PROTOCOL_VERSION, RequestId, ReviewHash, SigningResponse, read_fixed,
+    Message, NetworkId, PROTOCOL_VERSION, RequestId, ReviewHash, SigningResponse,
+    encode_signing_response_sensitive, read_fixed,
+    sensitive::{CountingWriter, SensitiveWriter},
     validate_pczt,
 };
 
@@ -23,27 +26,38 @@ pub struct OperationDigest(pub [u8; 32]);
 pub fn compute_operation_context_commitment(
     pairing: &AccountPairingEnvelopeV1,
 ) -> Result<OperationContextCommitment, Error> {
-    let bytes = Message::AccountPairingEnvelopeV1(Box::new(pairing.clone())).encode()?;
+    let bytes = Message::AccountPairingEnvelopeV1(Box::new(pairing.clone())).encode_sensitive()?;
     let mut hash = Sha256::new();
     hash.update(b"zcash-offline-signer/account-operation-context/v1\0");
-    hash.update(bytes);
+    hash.update(bytes.as_slice());
     Ok(OperationContextCommitment(hash.finalize().into()))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OperationTransaction {
     pub request_id: RequestId,
-    pczt: Vec<u8>,
+    pczt: Zeroizing<Vec<u8>>,
 }
 
 impl OperationTransaction {
     pub fn new(request_id: RequestId, pczt: Vec<u8>) -> Result<Self, Error> {
-        validate_pczt(&pczt)?;
+        let mut pczt = Zeroizing::new(pczt);
+        if let Err(error) = validate_pczt(&pczt) {
+            pczt.zeroize();
+            #[cfg(test)]
+            crate::record_pczt_constructor_cleanup(pczt.is_empty());
+            return Err(error);
+        }
         Ok(Self { request_id, pczt })
     }
 
     pub fn pczt(&self) -> &[u8] {
         &self.pczt
+    }
+
+    #[cfg(test)]
+    pub(crate) fn into_pczt_for_test(self) -> Zeroizing<Vec<u8>> {
+        self.pczt
     }
 }
 
@@ -117,11 +131,18 @@ impl TransparentOperationRequest {
             tex_recipient,
             operation_digest: OperationDigest([0; 32]),
         };
-        let mut encoder = Encoder::new(Vec::new());
+        let mut counter = Encoder::new(CountingWriter::default());
+        encode_request_body(&mut counter, &value)?;
+        let measured = counter.into_writer().len();
+        let mut encoder = Encoder::new(SensitiveWriter::with_capacity(measured));
         encode_request_body(&mut encoder, &value)?;
+        let preimage = encoder
+            .into_writer()
+            .finish()
+            .map_err(|_| Error::CborEncode)?;
         let mut hash = Sha256::new();
         hash.update(b"zcash-offline-signer/transparent-operation-request/v1\0");
-        hash.update(encoder.into_writer());
+        hash.update(preimage.as_slice());
         value.operation_digest = OperationDigest(hash.finalize().into());
         Ok(value)
     }
@@ -187,7 +208,7 @@ impl TransparentOperationResponse {
             return Err(invalid("response count"));
         }
         for (index, item) in self.transactions.iter().enumerate() {
-            Message::SigningResponse(item.clone()).encode()?;
+            let _encoded = encode_signing_response_sensitive(item)?;
             if item.account_commitment != self.account_commitment
                 || self.transactions[..index]
                     .iter()
@@ -204,48 +225,46 @@ fn invalid(reason: &'static str) -> Error {
     Error::InvalidTransparentOperation(reason)
 }
 
-type CborError = minicbor::encode::Error<std::convert::Infallible>;
-
-fn encode_request_body(
-    e: &mut Encoder<Vec<u8>>,
+fn encode_request_body<W: minicbor::encode::Write>(
+    e: &mut Encoder<W>,
     value: &TransparentOperationRequest,
 ) -> Result<(), Error> {
-    (|| -> Result<(), CborError> {
-        e.bytes(value.operation_id.as_bytes())?
-            .u8(value.network as u8)?
-            .bytes(value.account_commitment.as_bytes())?
-            .bytes(&value.context_commitment.0)?;
-        e.array(value.transactions.len() as u64)?;
-        for item in &value.transactions {
-            e.array(2)?
-                .bytes(item.request_id.as_bytes())?
-                .bytes(&item.pczt)?;
+    e.bytes(value.operation_id.as_bytes())
+        .and_then(|e| e.u8(value.network as u8))
+        .and_then(|e| e.bytes(value.account_commitment.as_bytes()))
+        .and_then(|e| e.bytes(&value.context_commitment.0))
+        .and_then(|e| e.array(value.transactions.len() as u64))
+        .map_err(|_| Error::CborEncode)?;
+    for item in &value.transactions {
+        e.array(2)
+            .and_then(|e| e.bytes(item.request_id.as_bytes()))
+            .and_then(|e| e.bytes(&item.pczt))
+            .map_err(|_| Error::CborEncode)?;
+    }
+    match value.edge {
+        Some(edge) => {
+            e.array(2)
+                .and_then(|e| e.u32(edge.parent_output_index))
+                .and_then(|e| e.u32(edge.child_input_index))
+                .map_err(|_| Error::CborEncode)?;
         }
-        match value.edge {
-            Some(edge) => {
-                e.array(2)?
-                    .u32(edge.parent_output_index)?
-                    .u32(edge.child_input_index)?;
-            }
-            None => {
-                e.null()?;
-            }
+        None => {
+            e.null().map_err(|_| Error::CborEncode)?;
         }
-        match &value.tex_recipient {
-            Some(address) => {
-                e.str(address)?;
-            }
-            None => {
-                e.null()?;
-            }
+    }
+    match &value.tex_recipient {
+        Some(address) => {
+            e.str(address).map_err(|_| Error::CborEncode)?;
         }
-        Ok(())
-    })()
-    .map_err(|_| Error::CborEncode)
+        None => {
+            e.null().map_err(|_| Error::CborEncode)?;
+        }
+    }
+    Ok(())
 }
 
-pub(crate) fn encode_request(
-    e: &mut Encoder<Vec<u8>>,
+pub(crate) fn encode_request<W: minicbor::encode::Write>(
+    e: &mut Encoder<W>,
     value: &TransparentOperationRequest,
 ) -> Result<(), Error> {
     e.array(10)
@@ -258,8 +277,8 @@ pub(crate) fn encode_request(
     Ok(())
 }
 
-pub(crate) fn encode_response(
-    e: &mut Encoder<Vec<u8>>,
+pub(crate) fn encode_response<W: minicbor::encode::Write>(
+    e: &mut Encoder<W>,
     value: &TransparentOperationResponse,
 ) -> Result<(), Error> {
     e.array(8)
@@ -273,8 +292,8 @@ pub(crate) fn encode_response(
         .and_then(|e| e.array(value.transactions.len() as u64))
         .map_err(|_| Error::CborEncode)?;
     for item in &value.transactions {
-        e.bytes(&Message::SigningResponse(item.clone()).encode()?)
-            .map_err(|_| Error::CborEncode)?;
+        let encoded = encode_signing_response_sensitive(item)?;
+        e.bytes(&encoded).map_err(|_| Error::CborEncode)?;
     }
     Ok(())
 }

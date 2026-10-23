@@ -135,6 +135,36 @@ mod tests {
     }
 
     #[test]
+    fn sensitive_writer_preserves_its_allocation_on_partial_and_rejected_writes() {
+        let mut writer = SensitiveWriter::with_capacity(257);
+        let capacity = writer.bytes.as_ref().unwrap().capacity();
+        let allocation = writer.bytes.as_ref().unwrap().as_ptr();
+        writer.write_all(&[0xa5; 128]).unwrap();
+        assert_eq!(writer.bytes.as_ref().unwrap().capacity(), capacity);
+        assert_eq!(writer.bytes.as_ref().unwrap().as_ptr(), allocation);
+        assert!(writer.write_all(&[0x5a; 130]).is_err());
+        assert_eq!(writer.bytes.as_ref().unwrap().len(), 128);
+        assert_eq!(writer.bytes.as_ref().unwrap().capacity(), capacity);
+        assert_eq!(writer.bytes.as_ref().unwrap().as_ptr(), allocation);
+        writer.write_all(&[0x5a; 129]).unwrap();
+        let bytes = writer.finish().unwrap();
+        assert_eq!(bytes.len(), 257);
+        assert_eq!(bytes.capacity(), capacity);
+        assert_eq!(bytes.as_ptr(), allocation);
+    }
+
+    #[test]
+    fn sensitive_writer_rejects_an_incomplete_encoding_without_reallocation() {
+        let mut writer = SensitiveWriter::with_capacity(257);
+        let capacity = writer.bytes.as_ref().unwrap().capacity();
+        let allocation = writer.bytes.as_ref().unwrap().as_ptr();
+        writer.write_all(&[0xa5; 128]).unwrap();
+        assert_eq!(writer.bytes.as_ref().unwrap().capacity(), capacity);
+        assert_eq!(writer.bytes.as_ref().unwrap().as_ptr(), allocation);
+        assert!(writer.finish().is_err());
+    }
+
+    #[test]
     fn sensitive_string_never_grows_past_its_measured_capacity() {
         let mut value = SensitiveString::with_capacity(3);
         value.push_ascii(b"abc").unwrap();

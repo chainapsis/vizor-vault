@@ -322,7 +322,8 @@ pub extern "C" fn seal_vault_round_scan_begin() -> SealRoundScanResult {
 }
 
 /// # Safety
-/// `fragment` must identify a readable region of `len` bytes for this call.
+/// `fragment` must identify a valid, readable region that remains unchanged for
+/// `len` bytes during this call, with no concurrent mutation.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn seal_round_scan_frame(
     scan: SealNativeToken,
@@ -335,7 +336,9 @@ pub unsafe extern "C" fn seal_round_scan_frame(
             if fragment.is_null() || len == 0 || len > MAX_UR_FRAGMENT_BYTES {
                 return SealRoundScanResult::error(SealNativeStatus::InvalidInput);
             }
-            // SAFETY: pointer/length bounds were checked and the caller contract guarantees readability.
+            // SAFETY: Pointer and length bounds were checked, and the caller
+            // contract keeps this region valid and unchanged without concurrent
+            // mutation.
             let bytes = unsafe { std::slice::from_raw_parts(fragment, len) };
             let Ok(fragment) = std::str::from_utf8(bytes) else {
                 return SealRoundScanResult::error(SealNativeStatus::InvalidInput);
@@ -559,7 +562,9 @@ pub extern "C" fn seal_vault_round_review(review: SealNativeToken) -> SealRoundR
 }
 
 /// # Safety
-/// `observed_binding` must identify a readable region of `observed_len` bytes for this call.
+/// `observed_binding` must identify a valid, readable region that remains
+/// unchanged for `observed_len` bytes during this call, with no concurrent
+/// mutation.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn seal_round_approve(
     review: SealNativeToken,
@@ -572,7 +577,8 @@ pub unsafe extern "C" fn seal_round_approve(
             if observed_binding.is_null() || observed_len != 32 {
                 return SealRoundLeaseResult::error(SealNativeStatus::InvalidInput);
             }
-            // SAFETY: exact bounds were checked and the caller contract guarantees readability.
+            // SAFETY: Exact bounds were checked, and the caller contract keeps
+            // this region valid and unchanged without concurrent mutation.
             let observed = unsafe { std::slice::from_raw_parts(observed_binding, observed_len) };
             let Ok(observed) = <&[u8; 32]>::try_from(observed) else {
                 return SealRoundLeaseResult::error(SealNativeStatus::InvalidInput);
@@ -609,7 +615,8 @@ pub extern "C" fn seal_round_rollback(lease: SealNativeToken) -> SealNativeRollb
 }
 
 /// # Safety
-/// `protected_record` must identify a readable region of `len` bytes for this call.
+/// `protected_record` must identify a valid, readable region that remains
+/// unchanged for `len` bytes during this call, with no concurrent mutation.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn seal_vault_round_finish(
     lease: SealNativeToken,
@@ -622,7 +629,8 @@ pub unsafe extern "C" fn seal_vault_round_finish(
             if protected_record.is_null() || len != seal_core::native_vault::PAYLOAD_BYTES {
                 return SealRoundResponseResult::error(SealNativeStatus::InvalidInput);
             }
-            // SAFETY: exact bounds were checked and the caller contract guarantees readability.
+            // SAFETY: Exact bounds were checked, and the caller contract keeps
+            // this region valid and unchanged without concurrent mutation.
             let protected_record = unsafe { std::slice::from_raw_parts(protected_record, len) };
             match round_api::finish(RoundLease::from_bytes(lease.bytes), protected_record) {
                 Ok(finished) => {

@@ -5,6 +5,7 @@
 //! companion application keeps separate admission policy.
 
 use super::*;
+use zeroize::Zeroizing;
 
 pub const MIN_RECIPIENTS: usize = 2;
 /// Software-only bound exercised by the public maximum-size host vector.
@@ -66,7 +67,7 @@ pub struct MultipleRecipientReview {
 }
 
 pub struct ValidatedMultipleRecipientRequest {
-    exact_pczt: Vec<u8>,
+    exact_pczt: Zeroizing<Vec<u8>>,
     policy: MultipleRecipientPolicy,
     request_id: RequestId,
     account_commitment: AccountCommitment,
@@ -185,7 +186,7 @@ pub fn validate_multiple_recipient_signing_request(
     let review_hash = ReviewHash::new(hash_multiple_recipient_review(&analysis.review)?);
 
     Ok(ValidatedMultipleRecipientRequest {
-        exact_pczt: exact_pczt.to_vec(),
+        exact_pczt: Zeroizing::new(exact_pczt.to_vec()),
         policy,
         request_id: request.request_id,
         account_commitment: request.account_commitment,
@@ -209,7 +210,7 @@ pub fn sign_multiple_recipient_authorized(
         validated.request_id,
         validated.policy.ordinary.network,
         validated.account_commitment,
-        validated.exact_pczt.clone(),
+        validated.exact_pczt.to_vec(),
     )
     .map_err(|error| Error::Protocol(error.to_string()))?;
     let fresh = validate_multiple_recipient_signing_request(
@@ -235,23 +236,20 @@ pub fn sign_multiple_recipient_authorized(
             .map_err(|error| Error::Signing(format!("{error:?}")))?;
     }
     let signed = signer.finish();
-    let signatures = validated
-        .required_signatures
-        .iter()
-        .map(|location| {
-            let signature = signed
-                .ironwood()
-                .actions()
-                .get(location.action_index as usize)
-                .and_then(|action| *action.spend().spend_auth_sig())
-                .ok_or(Error::MissingProducedSignature(location.action_index))?;
-            Ok(ActionSignature {
-                pool: PoolId::Ironwood,
-                action_index: location.action_index,
-                signature,
-            })
-        })
-        .collect::<Result<Vec<_>, Error>>()?;
+    let mut signatures = Vec::with_capacity(validated.required_signatures.len());
+    for location in &validated.required_signatures {
+        let signature = signed
+            .ironwood()
+            .actions()
+            .get(location.action_index as usize)
+            .and_then(|action| *action.spend().spend_auth_sig())
+            .ok_or(Error::MissingProducedSignature(location.action_index))?;
+        signatures.push(ActionSignature {
+            pool: PoolId::Ironwood,
+            action_index: location.action_index,
+            signature,
+        });
+    }
     SigningResponse::new(
         validated.request_id,
         validated.account_commitment,
@@ -531,4 +529,78 @@ fn hash_multiple_recipient_review(review: &MultipleRecipientReview) -> Result<[u
     hasher.update([0]);
     hasher.update(encoder.into_writer());
     Ok(hasher.finalize().into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use seal_protocol::Message;
+
+    const SEED: [u8; 32] = [0x53; 32];
+
+    fn fixture() -> (AccountContext, SigningRequest) {
+        let Message::AccountExport(account) = Message::decode(include_bytes!(
+            "../../../fixtures/multiple-recipient/account-export.cbor"
+        ))
+        .unwrap() else {
+            panic!("account fixture")
+        };
+        let Message::SigningRequest(request) = Message::decode(include_bytes!(
+            "../../../fixtures/multiple-recipient/request.cbor"
+        ))
+        .unwrap() else {
+            panic!("request fixture")
+        };
+        let context = AccountContext::from_ufvk(
+            account.network,
+            &account.canonical_ufvk,
+            account.account_commitment,
+        )
+        .unwrap();
+        (context, request)
+    }
+
+    fn validated() -> ValidatedMultipleRecipientRequest {
+        let (account, request) = fixture();
+        validate_multiple_recipient_signing_request(
+            MultipleRecipientPolicy::bounded(request.network),
+            &request,
+            &account,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn multiple_recipient_pczt_uses_movable_zeroizing_ownership() {
+        let validated = validated();
+        let cloned: Zeroizing<Vec<u8>> = validated.exact_pczt.clone();
+        assert_eq!(&cloned[..], &validated.exact_pczt[..]);
+        let moved: Zeroizing<Vec<u8>> = validated.exact_pczt;
+        assert!(!moved.is_empty());
+    }
+
+    #[test]
+    fn multiple_recipient_signing_still_rejects_an_invalid_seed() {
+        let validated = validated();
+        assert!(matches!(
+            sign_multiple_recipient_authorized(
+                AuthorizedMultipleRecipientRequest { validated },
+                &[0],
+            ),
+            Err(Error::InvalidSeedLength)
+        ));
+    }
+
+    #[test]
+    fn signing_revalidates_and_preallocates_exact_signature_count() {
+        let validated = validated();
+        let required = validated.required_signatures.len();
+        let response = sign_multiple_recipient_authorized(
+            AuthorizedMultipleRecipientRequest { validated },
+            &SEED,
+        )
+        .unwrap();
+        assert_eq!(response.signatures.len(), required);
+        assert_eq!(response.signatures.capacity(), required);
+    }
 }

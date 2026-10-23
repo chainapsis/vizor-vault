@@ -172,15 +172,25 @@ impl AccountExport {
         canonical_ufvk: String,
         capabilities: AccountCapabilities,
     ) -> Result<Self, Error> {
-        validate_ufvk(&canonical_ufvk)?;
-        AccountCapabilities::new(capabilities.0)?;
-        let account_commitment =
-            compute_account_commitment(network, account_index, &canonical_ufvk)?;
+        let mut canonical_ufvk = Zeroizing::new(canonical_ufvk);
+        let account_commitment = match (|| {
+            validate_ufvk(&canonical_ufvk)?;
+            AccountCapabilities::new(capabilities.0)?;
+            compute_account_commitment(network, account_index, &canonical_ufvk)
+        })() {
+            Ok(commitment) => commitment,
+            Err(error) => {
+                canonical_ufvk.zeroize();
+                #[cfg(test)]
+                record_ufvk_temp_cleanup(canonical_ufvk.is_empty());
+                return Err(error);
+            }
+        };
         Ok(Self {
             network,
             account_index,
             seed_fingerprint,
-            canonical_ufvk,
+            canonical_ufvk: std::mem::take(&mut *canonical_ufvk),
             capabilities,
             account_commitment,
         })
@@ -208,6 +218,87 @@ impl Drop for SigningRequest {
 std::thread_local! { static SIGNING_REQUEST_DROPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 #[cfg(test)]
 mod signing_request_cleanup_tests;
+
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SensitiveCleanupStats {
+    pub(crate) observed: usize,
+    pub(crate) cleared: usize,
+}
+
+#[cfg(test)]
+impl SensitiveCleanupStats {
+    fn record(&mut self, cleared: bool) {
+        self.observed += 1;
+        self.cleared += usize::from(cleared);
+    }
+}
+
+#[cfg(test)]
+std::thread_local! {
+    pub(crate) static PCZT_CONSTRUCTOR_CLEANUPS: std::cell::Cell<SensitiveCleanupStats> = const {
+        std::cell::Cell::new(SensitiveCleanupStats { observed: 0, cleared: 0 })
+    };
+    pub(crate) static ACTION_SIGNATURE_DROPS: std::cell::Cell<SensitiveCleanupStats> = const {
+        std::cell::Cell::new(SensitiveCleanupStats { observed: 0, cleared: 0 })
+    };
+    pub(crate) static DER_SIGNATURE_DROPS: std::cell::Cell<SensitiveCleanupStats> = const {
+        std::cell::Cell::new(SensitiveCleanupStats { observed: 0, cleared: 0 })
+    };
+    pub(crate) static DER_SIGNATURE_CONSTRUCTOR_CLEANUPS: std::cell::Cell<SensitiveCleanupStats> =
+        const { std::cell::Cell::new(SensitiveCleanupStats { observed: 0, cleared: 0 }) };
+    pub(crate) static UFVK_TEMP_CLEANUPS: std::cell::Cell<SensitiveCleanupStats> = const {
+        std::cell::Cell::new(SensitiveCleanupStats { observed: 0, cleared: 0 })
+    };
+}
+
+#[cfg(test)]
+pub(crate) fn record_pczt_constructor_cleanup(cleared: bool) {
+    PCZT_CONSTRUCTOR_CLEANUPS.with(|stats| {
+        let mut value = stats.get();
+        value.record(cleared);
+        stats.set(value);
+    });
+}
+
+#[cfg(test)]
+pub(crate) fn record_action_signature_drop(cleared: bool) {
+    ACTION_SIGNATURE_DROPS.with(|stats| {
+        let mut value = stats.get();
+        value.record(cleared);
+        stats.set(value);
+    });
+}
+
+#[cfg(test)]
+pub(crate) fn record_der_signature_drop(cleared: bool) {
+    DER_SIGNATURE_DROPS.with(|stats| {
+        let mut value = stats.get();
+        value.record(cleared);
+        stats.set(value);
+    });
+}
+
+#[cfg(test)]
+pub(crate) fn record_der_signature_constructor_cleanup(cleared: bool) {
+    DER_SIGNATURE_CONSTRUCTOR_CLEANUPS.with(|stats| {
+        let mut value = stats.get();
+        value.record(cleared);
+        stats.set(value);
+    });
+}
+
+#[cfg(test)]
+pub(crate) fn record_ufvk_temp_cleanup(cleared: bool) {
+    UFVK_TEMP_CLEANUPS.with(|stats| {
+        let mut value = stats.get();
+        value.record(cleared);
+        stats.set(value);
+    });
+}
+
+#[cfg(test)]
+mod owned_buffer_cleanup_tests;
 
 impl SigningRequest {
     pub fn new(
@@ -299,13 +390,18 @@ fn decode_signing_request_body(
 /// change shape without recursively routing its children through `Message`.
 pub(crate) fn encode_internal_signing_request(value: &SigningRequest) -> Result<Vec<u8>, Error> {
     validate_signing_request(value)?;
-    // Seven fixed fields add at most 128 CBOR bytes to the bounded PCZT.
-    let capacity = value.pczt.len().checked_add(128).ok_or(Error::CborEncode)?;
-    let mut bytes = Zeroizing::new(Vec::with_capacity(capacity));
-    encode_signing_request_body(&mut minicbor::Encoder::new(&mut *bytes), value)?;
-    if bytes.len() > MAX_ENVELOPE_BYTES {
-        return Err(Error::EnvelopeTooLarge(bytes.len()));
+    let mut counter = minicbor::Encoder::new(sensitive::CountingWriter::default());
+    encode_signing_request_body(&mut counter, value)?;
+    let measured = counter.into_writer().len();
+    if measured > MAX_ENVELOPE_BYTES {
+        return Err(Error::EnvelopeTooLarge(measured));
     }
+    let mut encoder = minicbor::Encoder::new(sensitive::SensitiveWriter::with_capacity(measured));
+    encode_signing_request_body(&mut encoder, value)?;
+    let mut bytes = encoder
+        .into_writer()
+        .finish()
+        .map_err(|_| Error::CborEncode)?;
     Ok(std::mem::take(&mut *bytes))
 }
 
@@ -366,6 +462,14 @@ pub struct ActionSignature {
     pub signature: [u8; 64],
 }
 
+impl Drop for ActionSignature {
+    fn drop(&mut self) {
+        self.signature.zeroize();
+        #[cfg(test)]
+        record_action_signature_drop(self.signature.iter().all(|byte| *byte == 0));
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SigningResponse {
     pub request_id: RequestId,
@@ -386,7 +490,7 @@ impl SigningResponse {
         if signatures.is_empty() || signatures.len() > MAX_ACTION_SIGNATURES {
             return Err(Error::ActionSignatureCount(signatures.len()));
         }
-        signatures.sort_by_key(|signature| (signature.pool as u8, signature.action_index));
+        signatures.sort_unstable_by_key(|signature| (signature.pool as u8, signature.action_index));
         for pair in signatures.windows(2) {
             if (pair[0].pool, pair[0].action_index) == (pair[1].pool, pair[1].action_index) {
                 return Err(Error::DuplicateActionSignature {
@@ -426,7 +530,7 @@ impl SigningResponse {
 pub struct IndependentBatchRequestItem {
     pub index: u32,
     pub request_id: RequestId,
-    pczt: Vec<u8>,
+    pczt: Zeroizing<Vec<u8>>,
     pub request_digest: RequestDigest,
     pub review_hash: ReviewHash,
     pub effect_hash: EffectHash,
@@ -449,10 +553,20 @@ impl IndependentBatchRequestItem {
         fee_zat: u64,
         total_debit_zat: u64,
     ) -> Result<Self, Error> {
-        validate_pczt(&pczt)?;
-        validate_item_amounts(recipient_zat, fee_zat, total_debit_zat)?;
-        let request_digest =
-            compute_request_digest(request_id, network, account_commitment, &pczt)?;
+        let mut pczt = Zeroizing::new(pczt);
+        let request_digest = match (|| {
+            validate_pczt(&pczt)?;
+            validate_item_amounts(recipient_zat, fee_zat, total_debit_zat)?;
+            compute_request_digest(request_id, network, account_commitment, &pczt)
+        })() {
+            Ok(digest) => digest,
+            Err(error) => {
+                pczt.zeroize();
+                #[cfg(test)]
+                record_pczt_constructor_cleanup(pczt.is_empty());
+                return Err(error);
+            }
+        };
         Ok(Self {
             index,
             request_id,
@@ -468,6 +582,11 @@ impl IndependentBatchRequestItem {
 
     pub fn pczt(&self) -> &[u8] {
         &self.pczt
+    }
+
+    #[cfg(test)]
+    fn into_pczt_for_test(self) -> Zeroizing<Vec<u8>> {
+        self.pczt
     }
 }
 
@@ -610,8 +729,36 @@ pub enum Message {
 
 impl Message {
     pub fn encode(&self) -> Result<Vec<u8>, Error> {
+        let mut bytes = self.encode_sensitive()?;
+        Ok(std::mem::take(&mut *bytes))
+    }
+
+    pub(crate) fn encode_sensitive(&self) -> Result<Zeroizing<Vec<u8>>, Error> {
         self.validate_for_encode()?;
-        let mut encoder = minicbor::Encoder::new(Vec::new());
+        let mut counter = minicbor::Encoder::new(sensitive::CountingWriter::default());
+        self.encode_to(&mut counter)?;
+        let measured = counter.into_writer().len();
+        if matches!(self, Self::AccountPairingEnvelopeV1(_))
+            && measured > MAX_ACCOUNT_PAIRING_ENVELOPE_BYTES
+        {
+            return Err(Error::AccountPairingEnvelopeTooLarge(measured));
+        }
+        if measured > MAX_ENVELOPE_BYTES {
+            return Err(Error::EnvelopeTooLarge(measured));
+        }
+        let mut encoder =
+            minicbor::Encoder::new(sensitive::SensitiveWriter::with_capacity(measured));
+        self.encode_to(&mut encoder)?;
+        encoder
+            .into_writer()
+            .finish()
+            .map_err(|_| Error::CborEncode)
+    }
+
+    fn encode_to<W: minicbor::encode::Write>(
+        &self,
+        encoder: &mut minicbor::Encoder<W>,
+    ) -> Result<(), Error> {
         match self {
             Self::AccountExport(value) => {
                 encoder
@@ -635,10 +782,10 @@ impl Message {
                     .map_err(|_| Error::CborEncode)?;
             }
             Self::SigningRequest(value) => {
-                encode_signing_request_body(&mut encoder, value)?;
+                encode_signing_request_body(encoder, value)?;
             }
             Self::SigningResponse(value) => {
-                encode_signing_response(&mut encoder, value)?;
+                encode_signing_response(encoder, value)?;
             }
             Self::IndependentBatchRequest(value) => {
                 encoder
@@ -657,7 +804,7 @@ impl Message {
                     .array(value.items.len() as u64)
                     .map_err(|_| Error::CborEncode)?;
                 for item in &value.items {
-                    encode_batch_request_item(&mut encoder, item)?;
+                    encode_batch_request_item(encoder, item)?;
                 }
                 encoder
                     .u64(value.total_recipient_zat)
@@ -686,34 +833,23 @@ impl Message {
                     .array(value.items.len() as u64)
                     .map_err(|_| Error::CborEncode)?;
                 for item in &value.items {
-                    encode_batch_response_item(&mut encoder, item)?;
+                    encode_batch_response_item(encoder, item)?;
                 }
             }
             Self::TexAccountExtension(value) => {
-                linked_tex::encode_account_extension(&mut encoder, value)?
+                linked_tex::encode_account_extension(encoder, value)?
             }
-            Self::LinkedTexRequest(value) => linked_tex::encode_request(&mut encoder, value)?,
-            Self::LinkedTexResponse(value) => linked_tex::encode_response(&mut encoder, value)?,
-            Self::AccountPairingEnvelopeV1(value) => {
-                view_context::encode_pairing(&mut encoder, value)?
-            }
+            Self::LinkedTexRequest(value) => linked_tex::encode_request(encoder, value)?,
+            Self::LinkedTexResponse(value) => linked_tex::encode_response(encoder, value)?,
+            Self::AccountPairingEnvelopeV1(value) => view_context::encode_pairing(encoder, value)?,
             Self::TransparentOperationRequest(value) => {
-                transparent_operation::encode_request(&mut encoder, value)?
+                transparent_operation::encode_request(encoder, value)?
             }
             Self::TransparentOperationResponse(value) => {
-                transparent_operation::encode_response(&mut encoder, value)?
+                transparent_operation::encode_response(encoder, value)?
             }
         }
-        let bytes = encoder.into_writer();
-        if matches!(self, Self::AccountPairingEnvelopeV1(_))
-            && bytes.len() > MAX_ACCOUNT_PAIRING_ENVELOPE_BYTES
-        {
-            return Err(Error::AccountPairingEnvelopeTooLarge(bytes.len()));
-        }
-        if bytes.len() > MAX_ENVELOPE_BYTES {
-            return Err(Error::EnvelopeTooLarge(bytes.len()));
-        }
-        Ok(bytes)
+        Ok(())
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self, Error> {
@@ -730,25 +866,27 @@ impl Message {
             return Err(Error::UnsupportedVersion(version));
         }
         let kind = decoder.u8().map_err(|_| Error::CborDecode)?;
-        let message = match kind {
+        let mut message = match kind {
             1 if length == 8 => {
                 let network = NetworkId::try_from(decoder.u8().map_err(|_| Error::CborDecode)?)?;
                 let account_index = decoder.u32().map_err(|_| Error::CborDecode)?;
                 let seed_fingerprint = SeedFingerprint(read_fixed::<32>(&mut decoder)?);
                 let canonical_ufvk = decoder.str().map_err(|_| Error::CborDecode)?;
                 validate_ufvk(canonical_ufvk)?;
-                let canonical_ufvk = canonical_ufvk.to_owned();
                 let capabilities =
                     AccountCapabilities::new(decoder.u32().map_err(|_| Error::CborDecode)?)?;
                 let claimed = AccountCommitment(read_fixed::<32>(&mut decoder)?);
-                let account = AccountExport::new(
+                let mut account = AccountExport::new(
                     network,
                     account_index,
                     seed_fingerprint,
-                    canonical_ufvk,
+                    canonical_ufvk.to_owned(),
                     capabilities,
                 )?;
                 if account.account_commitment != claimed {
+                    account.canonical_ufvk.zeroize();
+                    #[cfg(test)]
+                    record_ufvk_temp_cleanup(account.canonical_ufvk.is_empty());
                     return Err(Error::AccountCommitmentMismatch);
                 }
                 Self::AccountExport(account)
@@ -864,9 +1002,18 @@ impl Message {
             _ => return Err(Error::UnsupportedMessageKind(kind)),
         };
         if decoder.position() != bytes.len() {
+            clear_temporary_account_export(&mut message);
             return Err(Error::TrailingCbor);
         }
-        if message.encode()?.as_slice() != bytes {
+        let canonical = match message.encode_sensitive() {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                clear_temporary_account_export(&mut message);
+                return Err(error);
+            }
+        };
+        if canonical.as_slice() != bytes {
+            clear_temporary_account_export(&mut message);
             return Err(Error::NonCanonicalCbor);
         }
         Ok(message)
@@ -938,6 +1085,21 @@ impl Message {
     }
 }
 
+fn clear_temporary_account_export(message: &mut Message) {
+    let canonical_ufvk = match message {
+        Message::AccountExport(account) => Some(&mut account.canonical_ufvk),
+        Message::AccountPairingEnvelopeV1(envelope) => {
+            Some(&mut envelope.base_account.canonical_ufvk)
+        }
+        _ => None,
+    };
+    if let Some(canonical_ufvk) = canonical_ufvk {
+        canonical_ufvk.zeroize();
+        #[cfg(test)]
+        record_ufvk_temp_cleanup(canonical_ufvk.is_empty());
+    }
+}
+
 pub(crate) fn encode_signing_response<W: minicbor::encode::Write>(
     encoder: &mut minicbor::Encoder<W>,
     value: &SigningResponse,
@@ -973,8 +1135,23 @@ pub(crate) fn encode_signing_response<W: minicbor::encode::Write>(
     Ok(())
 }
 
-fn encode_batch_request_item(
-    encoder: &mut minicbor::Encoder<Vec<u8>>,
+pub(crate) fn encode_signing_response_sensitive(
+    value: &SigningResponse,
+) -> Result<Zeroizing<Vec<u8>>, Error> {
+    validate_signing_response(value)?;
+    let mut counter = minicbor::Encoder::new(sensitive::CountingWriter::default());
+    encode_signing_response(&mut counter, value)?;
+    let measured = counter.into_writer().len();
+    let mut encoder = minicbor::Encoder::new(sensitive::SensitiveWriter::with_capacity(measured));
+    encode_signing_response(&mut encoder, value)?;
+    encoder
+        .into_writer()
+        .finish()
+        .map_err(|_| Error::CborEncode)
+}
+
+fn encode_batch_request_item<W: minicbor::encode::Write>(
+    encoder: &mut minicbor::Encoder<W>,
     item: &IndependentBatchRequestItem,
 ) -> Result<(), Error> {
     encoder
@@ -1011,7 +1188,7 @@ fn decode_batch_request_item(
     }
     let index = decoder.u32().map_err(|_| Error::CborDecode)?;
     let request_id = RequestId(read_fixed::<32>(decoder)?);
-    let pczt = decoder.bytes().map_err(|_| Error::CborDecode)?.to_vec();
+    let pczt = decoder.bytes().map_err(|_| Error::CborDecode)?;
     let claimed_request_digest = RequestDigest(read_fixed::<32>(decoder)?);
     let review_hash = ReviewHash(read_fixed::<32>(decoder)?);
     let effect_hash = EffectHash(read_fixed::<32>(decoder)?);
@@ -1023,7 +1200,7 @@ fn decode_batch_request_item(
         request_id,
         network,
         account_commitment,
-        pczt,
+        pczt.to_vec(),
         review_hash,
         effect_hash,
         recipient_zat,
@@ -1036,8 +1213,8 @@ fn decode_batch_request_item(
     Ok(item)
 }
 
-fn encode_batch_response_item(
-    encoder: &mut minicbor::Encoder<Vec<u8>>,
+fn encode_batch_response_item<W: minicbor::encode::Write>(
+    encoder: &mut minicbor::Encoder<W>,
     item: &IndependentBatchResponseItem,
 ) -> Result<(), Error> {
     encoder
@@ -1216,7 +1393,50 @@ fn compute_independent_batch_digest(
     total_fee_zat: u64,
     total_debit_zat: u64,
 ) -> Result<BatchDigest, Error> {
-    let mut encoder = minicbor::Encoder::new(Vec::new());
+    let mut counter = minicbor::Encoder::new(sensitive::CountingWriter::default());
+    encode_independent_batch_digest_preimage(
+        &mut counter,
+        batch_id,
+        network,
+        account_commitment,
+        items,
+        total_recipient_zat,
+        total_fee_zat,
+        total_debit_zat,
+    )?;
+    let measured = counter.into_writer().len();
+    let mut encoder = minicbor::Encoder::new(sensitive::SensitiveWriter::with_capacity(measured));
+    encode_independent_batch_digest_preimage(
+        &mut encoder,
+        batch_id,
+        network,
+        account_commitment,
+        items,
+        total_recipient_zat,
+        total_fee_zat,
+        total_debit_zat,
+    )?;
+    let preimage = encoder
+        .into_writer()
+        .finish()
+        .map_err(|_| Error::CborEncode)?;
+    Ok(BatchDigest(domain_hash(
+        INDEPENDENT_BATCH_REQUEST_DOMAIN,
+        &preimage,
+    )))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn encode_independent_batch_digest_preimage<W: minicbor::encode::Write>(
+    encoder: &mut minicbor::Encoder<W>,
+    batch_id: BatchId,
+    network: NetworkId,
+    account_commitment: AccountCommitment,
+    items: &[IndependentBatchRequestItem],
+    total_recipient_zat: u64,
+    total_fee_zat: u64,
+    total_debit_zat: u64,
+) -> Result<(), Error> {
     encoder
         .array(8)
         .map_err(|_| Error::CborEncode)?
@@ -1231,7 +1451,7 @@ fn compute_independent_batch_digest(
         .array(items.len() as u64)
         .map_err(|_| Error::CborEncode)?;
     for item in items {
-        encode_batch_request_item(&mut encoder, item)?;
+        encode_batch_request_item(encoder, item)?;
     }
     encoder
         .u64(total_recipient_zat)
@@ -1240,10 +1460,7 @@ fn compute_independent_batch_digest(
         .map_err(|_| Error::CborEncode)?
         .u64(total_debit_zat)
         .map_err(|_| Error::CborEncode)?;
-    Ok(BatchDigest(domain_hash(
-        INDEPENDENT_BATCH_REQUEST_DOMAIN,
-        &encoder.into_writer(),
-    )))
+    Ok(())
 }
 
 fn validate_signing_response(response: &SigningResponse) -> Result<(), Error> {
@@ -1299,7 +1516,24 @@ pub fn compute_account_commitment(
     canonical_ufvk: &str,
 ) -> Result<AccountCommitment, Error> {
     validate_ufvk(canonical_ufvk)?;
-    let mut encoder = minicbor::Encoder::new(Vec::new());
+    let mut counter = minicbor::Encoder::new(sensitive::CountingWriter::default());
+    encode_account_commitment_preimage(&mut counter, network, account_index, canonical_ufvk)?;
+    let measured = counter.into_writer().len();
+    let mut encoder = minicbor::Encoder::new(sensitive::SensitiveWriter::with_capacity(measured));
+    encode_account_commitment_preimage(&mut encoder, network, account_index, canonical_ufvk)?;
+    let preimage = encoder
+        .into_writer()
+        .finish()
+        .map_err(|_| Error::CborEncode)?;
+    Ok(AccountCommitment(domain_hash(ACCOUNT_DOMAIN, &preimage)))
+}
+
+fn encode_account_commitment_preimage<W: minicbor::encode::Write>(
+    encoder: &mut minicbor::Encoder<W>,
+    network: NetworkId,
+    account_index: u32,
+    canonical_ufvk: &str,
+) -> Result<(), Error> {
     encoder
         .array(3)
         .map_err(|_| Error::CborEncode)?
@@ -1309,10 +1543,7 @@ pub fn compute_account_commitment(
         .map_err(|_| Error::CborEncode)?
         .str(canonical_ufvk)
         .map_err(|_| Error::CborEncode)?;
-    Ok(AccountCommitment(domain_hash(
-        ACCOUNT_DOMAIN,
-        &encoder.into_writer(),
-    )))
+    Ok(())
 }
 
 pub fn compute_request_digest(

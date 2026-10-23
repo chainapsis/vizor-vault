@@ -217,7 +217,8 @@ fn direct_payload<'local>(
     if address.is_null() {
         return Err(SealNativeStatus::InvalidInput);
     }
-    // SAFETY: JNI guarantees this direct buffer remains live through the call.
+    // SAFETY: JNI keeps this direct buffer live, and the native input owner
+    // keeps its bytes unchanged without concurrent mutation through this call.
     Ok(unsafe { std::slice::from_raw_parts(address.cast_const(), capacity) })
 }
 
@@ -332,9 +333,10 @@ fn direct_passphrase<'local>(
     if address.is_null() {
         return Err(SealNativeStatus::InvalidInput);
     }
-    // SAFETY: The native input overlay owns the live direct allocation for this
-    // synchronous call. Only its explicitly bounded prefix is borrowed. Kotlin
-    // wipes the whole allocation after return, including rejected submissions.
+    // SAFETY: The native input overlay owns the live direct allocation and keeps
+    // it unchanged without concurrent mutation for this synchronous call. Only
+    // its explicitly bounded prefix is borrowed. Kotlin wipes the whole
+    // allocation after return, including rejected submissions.
     Ok(unsafe { std::slice::from_raw_parts(address.cast_const(), length) })
 }
 

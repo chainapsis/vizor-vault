@@ -2,11 +2,13 @@ use minicbor::{Decoder, Encoder};
 use sha2::{Digest as _, Sha256};
 use zcash_address::{ConversionError, TryFromAddress, ZcashAddress};
 use zcash_protocol::consensus::NetworkType;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
     AccountCommitment, EffectHash, Error, MAX_LINKED_TEX_TOTAL_PCZT_BYTES, MAX_MONEY_ZAT,
     MAX_PCZT_BYTES, MAX_TEX_ADDRESS_BYTES, NetworkId, PROTOCOL_VERSION, RequestDigest, RequestId,
     ReviewHash, SigningResponse, compute_request_digest,
+    sensitive::{CountingWriter, SensitiveWriter},
 };
 
 const TEX_CONTEXT_DOMAIN: &[u8] = b"zcash-offline-signer/tex-account/v1";
@@ -104,7 +106,7 @@ impl TexAccountExtension {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LinkedTexFundingRequest {
     pub request_id: RequestId,
-    pczt: Vec<u8>,
+    pczt: Zeroizing<Vec<u8>>,
     pub request_digest: RequestDigest,
     pub review_hash: ReviewHash,
     pub effect_hash: EffectHash,
@@ -132,9 +134,20 @@ impl LinkedTexFundingRequest {
         fee_zat: u64,
         shielded_change_zat: u64,
     ) -> Result<Self, Error> {
-        validate_pczt(&pczt)?;
-        validate_money(&[ephemeral_value_zat, fee_zat, shielded_change_zat])?;
-        let request_digest = compute_request_digest(request_id, network, account, &pczt)?;
+        let mut pczt = Zeroizing::new(pczt);
+        let request_digest = match (|| {
+            validate_pczt(&pczt)?;
+            validate_money(&[ephemeral_value_zat, fee_zat, shielded_change_zat])?;
+            compute_request_digest(request_id, network, account, &pczt)
+        })() {
+            Ok(digest) => digest,
+            Err(error) => {
+                pczt.zeroize();
+                #[cfg(test)]
+                crate::record_pczt_constructor_cleanup(pczt.is_empty());
+                return Err(error);
+            }
+        };
         Ok(Self {
             request_id,
             pczt,
@@ -153,12 +166,17 @@ impl LinkedTexFundingRequest {
         &self.pczt
     }
 
+    #[cfg(test)]
+    pub(crate) fn into_pczt_for_test(self) -> Zeroizing<Vec<u8>> {
+        self.pczt
+    }
+
     fn validate(&self, network: NetworkId, account: AccountCommitment) -> Result<(), Error> {
         let rebuilt = Self::new(
             self.request_id,
             network,
             account,
-            self.pczt.clone(),
+            self.pczt.as_slice().to_vec(),
             self.review_hash,
             self.effect_hash,
             self.ephemeral_index,
@@ -178,7 +196,7 @@ impl LinkedTexFundingRequest {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LinkedTexPaymentRequest {
     pub request_id: RequestId,
-    pczt: Vec<u8>,
+    pczt: Zeroizing<Vec<u8>>,
     pub request_digest: RequestDigest,
     pub review_hash: ReviewHash,
     pub effect_hash: EffectHash,
@@ -204,14 +222,25 @@ impl LinkedTexPaymentRequest {
         recipient_value_zat: u64,
         fee_zat: u64,
     ) -> Result<Self, Error> {
-        validate_pczt(&pczt)?;
-        validate_money(&[input_value_zat, recipient_value_zat, fee_zat])?;
-        if recipient_value_zat == 0
-            || recipient_value_zat.checked_add(fee_zat) != Some(input_value_zat)
-        {
-            return Err(Error::LinkedTexAmountMismatch);
-        }
-        let request_digest = compute_request_digest(request_id, network, account, &pczt)?;
+        let mut pczt = Zeroizing::new(pczt);
+        let request_digest = match (|| {
+            validate_pczt(&pczt)?;
+            validate_money(&[input_value_zat, recipient_value_zat, fee_zat])?;
+            if recipient_value_zat == 0
+                || recipient_value_zat.checked_add(fee_zat) != Some(input_value_zat)
+            {
+                return Err(Error::LinkedTexAmountMismatch);
+            }
+            compute_request_digest(request_id, network, account, &pczt)
+        })() {
+            Ok(digest) => digest,
+            Err(error) => {
+                pczt.zeroize();
+                #[cfg(test)]
+                crate::record_pczt_constructor_cleanup(pczt.is_empty());
+                return Err(error);
+            }
+        };
         Ok(Self {
             request_id,
             pczt,
@@ -229,12 +258,17 @@ impl LinkedTexPaymentRequest {
         &self.pczt
     }
 
+    #[cfg(test)]
+    pub(crate) fn into_pczt_for_test(self) -> Zeroizing<Vec<u8>> {
+        self.pczt
+    }
+
     fn validate(&self, network: NetworkId, account: AccountCommitment) -> Result<(), Error> {
         let rebuilt = Self::new(
             self.request_id,
             network,
             account,
-            self.pczt.clone(),
+            self.pczt.as_slice().to_vec(),
             self.review_hash,
             self.effect_hash,
             self.parent_effect_txid,
@@ -362,12 +396,24 @@ impl LinkedTexRequest {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TransparentDerSignature(Vec<u8>);
 
+impl Drop for TransparentDerSignature {
+    fn drop(&mut self) {
+        self.0.zeroize();
+        #[cfg(test)]
+        crate::record_der_signature_drop(self.0.is_empty());
+    }
+}
+
 impl TransparentDerSignature {
     pub fn new(bytes: Vec<u8>) -> Result<Self, Error> {
+        let mut bytes = Zeroizing::new(bytes);
         if !(8..=73).contains(&bytes.len()) || bytes.first() != Some(&0x30) {
+            bytes.zeroize();
+            #[cfg(test)]
+            crate::record_der_signature_constructor_cleanup(bytes.is_empty());
             return Err(Error::InvalidTransparentSignature);
         }
-        Ok(Self(bytes))
+        Ok(Self(std::mem::take(&mut *bytes)))
     }
     pub fn as_bytes(&self) -> &[u8] {
         &self.0
@@ -465,8 +511,8 @@ impl LinkedTexResponse {
     }
 }
 
-pub(crate) fn encode_account_extension(
-    e: &mut Encoder<Vec<u8>>,
+pub(crate) fn encode_account_extension<W: minicbor::encode::Write>(
+    e: &mut Encoder<W>,
     v: &TexAccountExtension,
 ) -> Result<(), Error> {
     e.array(8)
@@ -504,7 +550,10 @@ pub(crate) fn decode_account_extension(d: &mut Decoder<'_>) -> Result<TexAccount
     Ok(value)
 }
 
-pub(crate) fn encode_request(e: &mut Encoder<Vec<u8>>, v: &LinkedTexRequest) -> Result<(), Error> {
+pub(crate) fn encode_request<W: minicbor::encode::Write>(
+    e: &mut Encoder<W>,
+    v: &LinkedTexRequest,
+) -> Result<(), Error> {
     e.array(14)
         .map_err(|_| Error::CborEncode)?
         .u8(PROTOCOL_VERSION)
@@ -569,8 +618,8 @@ pub(crate) fn decode_request(d: &mut Decoder<'_>) -> Result<LinkedTexRequest, Er
     Ok(value)
 }
 
-pub(crate) fn encode_response(
-    e: &mut Encoder<Vec<u8>>,
+pub(crate) fn encode_response<W: minicbor::encode::Write>(
+    e: &mut Encoder<W>,
     v: &LinkedTexResponse,
 ) -> Result<(), Error> {
     e.array(8)
@@ -603,7 +652,10 @@ pub(crate) fn decode_response(d: &mut Decoder<'_>) -> Result<LinkedTexResponse, 
     })
 }
 
-fn encode_funding(e: &mut Encoder<Vec<u8>>, v: &LinkedTexFundingRequest) -> Result<(), Error> {
+fn encode_funding<W: minicbor::encode::Write>(
+    e: &mut Encoder<W>,
+    v: &LinkedTexFundingRequest,
+) -> Result<(), Error> {
     e.array(11)
         .map_err(|_| Error::CborEncode)?
         .bytes(v.request_id.as_bytes())
@@ -639,7 +691,7 @@ fn decode_funding(
         return Err(Error::CborShape);
     }
     let id = RequestId(read_fixed(d)?);
-    let pczt = d.bytes().map_err(|_| Error::CborDecode)?.to_vec();
+    let pczt = d.bytes().map_err(|_| Error::CborDecode)?;
     let claimed = RequestDigest(read_fixed(d)?);
     let r = ReviewHash(read_fixed(d)?);
     let effect = EffectHash(read_fixed(d)?);
@@ -649,14 +701,29 @@ fn decode_funding(
     let value = d.u64().map_err(|_| Error::CborDecode)?;
     let fee = d.u64().map_err(|_| Error::CborDecode)?;
     let change = d.u64().map_err(|_| Error::CborDecode)?;
-    let v =
-        LinkedTexFundingRequest::new(id, n, a, pczt, r, effect, index, pk, oi, value, fee, change)?;
+    let v = LinkedTexFundingRequest::new(
+        id,
+        n,
+        a,
+        pczt.to_vec(),
+        r,
+        effect,
+        index,
+        pk,
+        oi,
+        value,
+        fee,
+        change,
+    )?;
     if v.request_digest != claimed {
         return Err(Error::RequestDigestMismatch);
     }
     Ok(v)
 }
-fn encode_payment(e: &mut Encoder<Vec<u8>>, v: &LinkedTexPaymentRequest) -> Result<(), Error> {
+fn encode_payment<W: minicbor::encode::Write>(
+    e: &mut Encoder<W>,
+    v: &LinkedTexPaymentRequest,
+) -> Result<(), Error> {
     e.array(10)
         .map_err(|_| Error::CborEncode)?
         .bytes(v.request_id.as_bytes())
@@ -690,7 +757,7 @@ fn decode_payment(
         return Err(Error::CborShape);
     }
     let id = RequestId(read_fixed(d)?);
-    let pczt = d.bytes().map_err(|_| Error::CborDecode)?.to_vec();
+    let pczt = d.bytes().map_err(|_| Error::CborDecode)?;
     let claimed = RequestDigest(read_fixed(d)?);
     let r = ReviewHash(read_fixed(d)?);
     let effect = EffectHash(read_fixed(d)?);
@@ -699,14 +766,28 @@ fn decode_payment(
     let input = d.u64().map_err(|_| Error::CborDecode)?;
     let recipient = d.u64().map_err(|_| Error::CborDecode)?;
     let fee = d.u64().map_err(|_| Error::CborDecode)?;
-    let v =
-        LinkedTexPaymentRequest::new(id, n, a, pczt, r, effect, txid, oi, input, recipient, fee)?;
+    let v = LinkedTexPaymentRequest::new(
+        id,
+        n,
+        a,
+        pczt.to_vec(),
+        r,
+        effect,
+        txid,
+        oi,
+        input,
+        recipient,
+        fee,
+    )?;
     if v.request_digest != claimed {
         return Err(Error::RequestDigestMismatch);
     }
     Ok(v)
 }
-fn encode_signing_response(e: &mut Encoder<Vec<u8>>, v: &SigningResponse) -> Result<(), Error> {
+fn encode_signing_response<W: minicbor::encode::Write>(
+    e: &mut Encoder<W>,
+    v: &SigningResponse,
+) -> Result<(), Error> {
     e.array(5)
         .map_err(|_| Error::CborEncode)?
         .bytes(v.request_id.as_bytes())
@@ -761,8 +842,8 @@ fn decode_signing_response(d: &mut Decoder<'_>) -> Result<SigningResponse, Error
     }
     SigningResponse::new(id, account, digest, review, sigs)
 }
-fn encode_payment_response(
-    e: &mut Encoder<Vec<u8>>,
+fn encode_payment_response<W: minicbor::encode::Write>(
+    e: &mut Encoder<W>,
     v: &LinkedTexPaymentResponse,
 ) -> Result<(), Error> {
     e.array(7)
@@ -844,7 +925,62 @@ fn compute_linked_digest(
     fee: u64,
     debit: u64,
 ) -> Result<LinkedTexDigest, Error> {
-    let mut e = Encoder::new(Vec::new());
+    let mut counter = Encoder::new(CountingWriter::default());
+    encode_linked_digest_preimage(
+        &mut counter,
+        id,
+        n,
+        a,
+        c,
+        expiry,
+        tex,
+        hash,
+        funding,
+        payment,
+        recipient,
+        fee,
+        debit,
+    )?;
+    let measured = counter.into_writer().len();
+    let mut encoder = Encoder::new(SensitiveWriter::with_capacity(measured));
+    encode_linked_digest_preimage(
+        &mut encoder,
+        id,
+        n,
+        a,
+        c,
+        expiry,
+        tex,
+        hash,
+        funding,
+        payment,
+        recipient,
+        fee,
+        debit,
+    )?;
+    let preimage = encoder
+        .into_writer()
+        .finish()
+        .map_err(|_| Error::CborEncode)?;
+    Ok(LinkedTexDigest(domain_hash(LINKED_TEX_DOMAIN, &preimage)))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn encode_linked_digest_preimage<W: minicbor::encode::Write>(
+    e: &mut Encoder<W>,
+    id: RequestId,
+    n: NetworkId,
+    a: AccountCommitment,
+    c: TexContextCommitment,
+    expiry: u32,
+    tex: &str,
+    hash: &[u8; 20],
+    funding: &LinkedTexFundingRequest,
+    payment: &LinkedTexPaymentRequest,
+    recipient: u64,
+    fee: u64,
+    debit: u64,
+) -> Result<(), Error> {
     e.array(12)
         .map_err(|_| Error::CborEncode)?
         .bytes(id.as_bytes())
@@ -861,18 +997,15 @@ fn compute_linked_digest(
         .map_err(|_| Error::CborEncode)?
         .bytes(hash)
         .map_err(|_| Error::CborEncode)?;
-    encode_funding(&mut e, funding)?;
-    encode_payment(&mut e, payment)?;
+    encode_funding(e, funding)?;
+    encode_payment(e, payment)?;
     e.u64(recipient)
         .map_err(|_| Error::CborEncode)?
         .u64(fee)
         .map_err(|_| Error::CborEncode)?
         .u64(debit)
         .map_err(|_| Error::CborEncode)?;
-    Ok(LinkedTexDigest(domain_hash(
-        LINKED_TEX_DOMAIN,
-        &e.into_writer(),
-    )))
+    Ok(())
 }
 fn domain_hash(domain: &[u8], bytes: &[u8]) -> [u8; 32] {
     let mut h = Sha256::new();
