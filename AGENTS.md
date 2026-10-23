@@ -65,6 +65,8 @@
 
 ## Verification and commands
 
+Rust-specific implementation rules are in [crates/AGENTS.md](crates/AGENTS.md).
+
 Follow [agent build and verification workflows](docs/AGENT_WORKFLOWS.md) for
 runtime network selection, pinned tools, reference commands, platform
 acceptance limits and commit checks. Read the relevant workflow before changing
