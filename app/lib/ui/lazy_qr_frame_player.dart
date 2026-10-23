@@ -19,6 +19,7 @@ class LazyQrFramePlayer extends StatefulWidget {
     this.maxSide = 360,
     this.preparing = false,
     this.maximumFrameCount = 12,
+    this.frameInterval = const Duration(milliseconds: 500),
   });
 
   final QrFrameSource source;
@@ -29,6 +30,9 @@ class LazyQrFramePlayer extends StatefulWidget {
 
   /// Admission limit from the already validated response profile.
   final int maximumFrameCount;
+
+  /// Full visible dwell after each successful serial frame load.
+  final Duration frameInterval;
 
   @override
   State<LazyQrFramePlayer> createState() => _LazyQrFramePlayerState();
@@ -52,7 +56,6 @@ class _LoadRequest {
 
 class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
     with WidgetsBindingObserver {
-  static const _frameInterval = Duration(milliseconds: 500);
   static const _minimumFrameCount = 1;
   static const _maximumFrameCount = 32;
 
@@ -92,7 +95,8 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
   void didUpdateWidget(LazyQrFramePlayer oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.source, widget.source) ||
-        oldWidget.maximumFrameCount != widget.maximumFrameCount) {
+        oldWidget.maximumFrameCount != widget.maximumFrameCount ||
+        oldWidget.frameInterval != widget.frameInterval) {
       _invalidate(closeFrame: true);
       _eligible = false;
       _sourceSerial++;
@@ -141,7 +145,8 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
     } catch (_) {
       _frameCount = 0;
     }
-    if (widget.maximumFrameCount < _minimumFrameCount ||
+    if (widget.frameInterval <= Duration.zero ||
+        widget.maximumFrameCount < _minimumFrameCount ||
         widget.maximumFrameCount > _maximumFrameCount ||
         _frameCount < _minimumFrameCount ||
         _frameCount > widget.maximumFrameCount ||
@@ -308,7 +313,7 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
   void _scheduleTick() {
     _timer?.cancel();
     if (_disposed || !_eligible || _failed || _frame == null) return;
-    _timer = Timer(_frameInterval, () {
+    _timer = Timer(widget.frameInterval, () {
       _timer = null;
       if (_disposed || !_eligible || _failed) return;
       if (_sourceClosed()) {

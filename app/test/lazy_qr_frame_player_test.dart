@@ -67,6 +67,7 @@ Widget _host(
   bool reduceMotion = false,
   bool preparing = false,
   int maximumFrameCount = 12,
+  Duration frameInterval = const Duration(milliseconds: 500),
   GlobalKey? boundaryKey,
   GlobalKey<NavigatorState>? navigatorKey,
 }) => MaterialApp(
@@ -89,6 +90,7 @@ Widget _host(
               child: LazyQrFramePlayer(
                 source: source,
                 maximumFrameCount: maximumFrameCount,
+                frameInterval: frameInterval,
                 label: 'Signed response QR',
                 onUnavailable: onUnavailable,
                 preparing: preparing,
@@ -174,6 +176,126 @@ void main() {
     source.calls[2].completer.complete(_frame(2));
     await tester.pump();
   });
+
+  testWidgets('round dwell starts after each load and never catches up', (
+    tester,
+  ) async {
+    final source = _FakeSource(32);
+    await tester.pumpWidget(
+      _host(
+        source,
+        maximumFrameCount: 32,
+        frameInterval: const Duration(milliseconds: 250),
+        onUnavailable: () {},
+      ),
+    );
+    final first = _frame(0);
+    source.calls.single.completer.complete(first);
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 249));
+    expect(source.calls, hasLength(1));
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(source.calls, hasLength(2));
+    await tester.pump(const Duration(milliseconds: 900));
+    expect(source.calls, hasLength(2));
+    expect(source.maximumActiveLoads, 1);
+    final second = _frame(1);
+    source.calls.last.completer.complete(second);
+    await tester.pump();
+    await tester.pump();
+    expect(first.isDark(0, 0), isFalse);
+    await tester.pump(const Duration(milliseconds: 249));
+    expect(source.calls, hasLength(2));
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(source.calls, hasLength(3));
+    await tester.pumpWidget(const SizedBox.shrink());
+    final late = _frame(2);
+    source.calls.last.completer.complete(late);
+    await tester.pump();
+    expect(late.isDark(2, 0), isFalse);
+  });
+
+  testWidgets(
+    'round dwell changes retire pending loads without widening authority',
+    (tester) async {
+      final source = _FakeSource(2);
+      await tester.pumpWidget(
+        _host(
+          source,
+          frameInterval: const Duration(milliseconds: 250),
+          onUnavailable: () {},
+        ),
+      );
+      final pending = source.calls.single;
+      await tester.pumpWidget(_host(source, onUnavailable: () {}));
+      final late = _frame(0);
+      pending.completer.complete(late);
+      await tester.pump();
+      await tester.pump();
+      expect(late.isDark(0, 0), isFalse);
+      expect(source.maximumActiveLoads, 1);
+      final current = _frame(1);
+      source.calls.last.completer.complete(current);
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 499));
+      expect(source.calls, hasLength(2));
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(source.calls, hasLength(3));
+      await tester.pumpWidget(const SizedBox.shrink());
+      source.calls.last.completer.complete(_frame(2));
+      await tester.pump();
+    },
+  );
+
+  testWidgets(
+    'round reduced-motion manual controls and lifecycle erase late frames',
+    (tester) async {
+      final source = _FakeSource(3);
+      await tester.pumpWidget(
+        _host(
+          source,
+          reduceMotion: true,
+          frameInterval: const Duration(milliseconds: 250),
+          onUnavailable: () {},
+        ),
+      );
+      final first = _frame(0);
+      source.calls.single.completer.complete(first);
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.text('Pause'));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(source.calls, hasLength(1));
+      await tester.tap(find.text('Next'));
+      await tester.pump();
+      expect(source.calls, hasLength(2));
+      final second = _frame(1);
+      source.calls.last.completer.complete(second);
+      await tester.pump();
+      await tester.pump();
+      expect(first.isDark(0, 0), isFalse);
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(source.calls, hasLength(2));
+      await tester.tap(find.text('Play'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(source.calls, hasLength(3));
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pump();
+      final late = _frame(2);
+      source.calls.last.completer.complete(late);
+      await tester.pump();
+      await tester.pump();
+      expect(second.isDark(1, 0), isFalse);
+      expect(late.isDark(2, 0), isFalse);
+      await tester.pump(const Duration(seconds: 2));
+      expect(source.calls, hasLength(3));
+      expect(source.maximumActiveLoads, 1);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   testWidgets('pause cancels a pending automatic frame and closes it late', (
     tester,

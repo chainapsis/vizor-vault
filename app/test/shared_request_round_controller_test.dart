@@ -187,6 +187,7 @@ void main() {
       find.byType(LazyQrFramePlayer),
     );
     expect(player.maximumFrameCount, 32);
+    expect(player.frameInterval, const Duration(milliseconds: 250));
     expect(player.source.frameCount, 32);
     expect(service.frameRequests.single.index, 0);
     await tester.pumpWidget(const SizedBox.shrink());

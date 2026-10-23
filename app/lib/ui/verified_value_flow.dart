@@ -250,7 +250,7 @@ class VerifiedValueFlow extends StatelessWidget {
             SizedBox(height: compact ? HazeSpacing.xxs : HazeSpacing.md),
           ],
           for (final (i, output) in recipients.indexed) ...[
-            _Recipient(
+            VerifiedRecipient(
               output: output,
               index: i,
               count: recipients.length,
@@ -322,16 +322,20 @@ class VerifiedValueFlow extends StatelessWidget {
   }
 }
 
-class _Recipient extends StatelessWidget {
-  const _Recipient({
+/// Keeps complete verified recipient facts open in ordinary and round reviews.
+class VerifiedRecipient extends StatelessWidget {
+  const VerifiedRecipient({
+    super.key,
     required this.output,
     required this.index,
     required this.count,
     required this.compact,
+    this.showAmountAndPool = false,
   });
   final VerifiedValueOutput output;
   final int index, count;
   final bool compact;
+  final bool showAmountAndPool;
   @override
   Widget build(BuildContext context) => Semantics(
     container: true,
@@ -350,6 +354,11 @@ class _Recipient extends StatelessWidget {
             style: Theme.of(context).textTheme.labelMedium,
           ),
         ),
+        if (showAmountAndPool)
+          HazeFactRow(
+            label: output.poolLabel ?? 'Amount',
+            valueChild: HazeAmountText(output.amountZat),
+          ),
         if (output.ownershipNote case final note?) Text(note),
         if (output.address case final address?)
           Container(

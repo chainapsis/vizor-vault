@@ -301,6 +301,35 @@ void main() {
       );
     });
   }
+  for (final scenario in ['self', 'migration-full-precision']) {
+    for (final viewport in captureViewports) {
+      testWidgets('captures existing $scenario route at ${viewport.name}', (
+        tester,
+      ) async {
+        configureCaptureViewport(tester, viewport, safeArea: true);
+        final boundary = GlobalKey();
+        await tester.pumpWidget(
+          frame(
+            spendReviewFixture(scenario),
+            boundary: boundary,
+            brightness: viewport.brightness,
+          ),
+        );
+        await tester.pumpAndSettle();
+        await captureDesignSurface(
+          tester,
+          boundaryKey: boundary,
+          scenario: 'core-spend-$scenario',
+          viewport: viewport,
+          primaryControls: ['Slide to sign', 'Cancel request'],
+          evidence: const {
+            'presentationOnly': true,
+            'existingSingleTransactionPath': true,
+          },
+        );
+      });
+    }
+  }
 }
 
 Future<void> _openSupport(WidgetTester tester) async {
