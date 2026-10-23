@@ -63,12 +63,20 @@ pub const SHA_ENTRY_COUNT: usize = 109;
 pub const TOTAL_FILE_COUNT: usize = 110;
 const FRAGMENT_DATA_BYTES: usize = 400;
 const MAX_PRIMARY_FRAGMENTS: usize = 12;
-const SOURCE_PATHS: [&str; 4] = [
+const CURRENT_SOURCE_PATHS: [&str; 4] = [
     "crates/vault-test-host/src/lib.rs",
     "crates/vault-test-host/src/signing_round_verification_fixture.rs",
     "crates/vault-test-host/src/bin/generate_signing_round_verification_fixture.rs",
     "crates/vault-test-host/tests/signing_round_verification_fixture.rs",
 ];
+const FROZEN_SOURCE_PATHS: [&str; 4] = [
+    "crates/seal-test-host/src/lib.rs",
+    "crates/seal-test-host/src/signing_round_verification_fixture.rs",
+    "crates/seal-test-host/src/bin/generate_signing_round_verification_fixture.rs",
+    "crates/seal-test-host/tests/signing_round_verification_fixture.rs",
+];
+const CURRENT_INTENDED_RELEASE_COMMAND: &str = "cargo run --locked --offline -p vault-test-host --bin generate_signing_round_verification_fixture";
+const FROZEN_INTENDED_RELEASE_COMMAND: &str = "cargo run --locked --offline -p seal-test-host --bin generate_signing_round_verification_fixture";
 
 /// The comparison class is fixed before generation. No runtime mismatch can
 /// downgrade an exact artifact to semantic comparison.
@@ -505,7 +513,7 @@ fn verify_tree_integrity(root: &Path) -> Result<()> {
     ensure!(
         provenance["sourceManifest"]
             .as_array()
-            .is_some_and(|value| value.len() == SOURCE_PATHS.len())
+            .is_some_and(|value| value.len() == CURRENT_SOURCE_PATHS.len())
             && provenance["sourceClosureDigest"]
                 .as_str()
                 .is_some_and(|value| value.len() == 64),
@@ -591,11 +599,14 @@ fn verify_provenance(provenance: &Value) -> Result<()> {
             == json!({"members":64,"facts":4096,"signatures":64,"prefixBytes":8388608,"reviewBytes":8388608,"responseItems":64}),
         "provenance limits"
     );
-    ensure!(
-        provenance["intendedReleaseCommand"]
-            == "cargo run --locked --offline -p vault-test-host --bin generate_signing_round_verification_fixture",
-        "provenance intended command"
-    );
+    let intended_release_command = provenance["intendedReleaseCommand"]
+        .as_str()
+        .context("provenance intended command")?;
+    let expected_source_paths = match intended_release_command {
+        CURRENT_INTENDED_RELEASE_COMMAND => CURRENT_SOURCE_PATHS,
+        FROZEN_INTENDED_RELEASE_COMMAND => FROZEN_SOURCE_PATHS,
+        _ => bail!("provenance intended command"),
+    };
     ensure!(
         provenance["actualInvocation"]
             .as_array()
@@ -623,8 +634,11 @@ fn verify_provenance(provenance: &Value) -> Result<()> {
     let sources = provenance["sourceManifest"]
         .as_array()
         .context("source manifest")?;
-    ensure!(sources.len() == SOURCE_PATHS.len(), "source manifest count");
-    for (source, expected_path) in sources.iter().zip(SOURCE_PATHS) {
+    ensure!(
+        sources.len() == expected_source_paths.len(),
+        "source manifest count"
+    );
+    for (source, expected_path) in sources.iter().zip(expected_source_paths) {
         ensure!(source["path"] == expected_path, "source manifest path");
         ensure!(source["mode"].as_u64().is_some(), "source manifest mode");
         ensure!(source["bytes"].as_u64().is_some(), "source manifest bytes");
@@ -698,7 +712,7 @@ fn generate_tree(root: &Path, before: &SourceSnapshot) -> Result<()> {
             "digestRecordedInCaptureReceipt": true,
         },
         "actualInvocation": std::env::args_os().map(|value|value.to_string_lossy().into_owned()).collect::<Vec<_>>(),
-        "intendedReleaseCommand": "cargo run --locked --offline -p vault-test-host --bin generate_signing_round_verification_fixture",
+        "intendedReleaseCommand": CURRENT_INTENDED_RELEASE_COMMAND,
         "cases": CASES.iter().map(|case| format!("{}/{}", network_label(case.network), case.directory)).collect::<Vec<_>>(),
         "limits": { "members":64, "facts":4096, "signatures":64, "prefixBytes":8388608, "reviewBytes":8388608, "responseItems":64 },
         "responseEntropy": "producer proofs, PCZT bytes, signing signatures, responses and dependent bindings are capture-randomized; the runtime lease is not retained and is not signature entropy",
@@ -2033,7 +2047,7 @@ fn git_output<const N: usize>(args: [&str; N]) -> Result<String> {
     command_output("git", &args)
 }
 fn source_manifest() -> Result<Vec<Value>> {
-    SOURCE_PATHS
+    CURRENT_SOURCE_PATHS
         .iter()
         .map(|p| {
             let full = workspace_root().join(p);
