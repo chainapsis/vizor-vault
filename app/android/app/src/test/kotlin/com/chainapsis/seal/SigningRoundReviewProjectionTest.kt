@@ -20,7 +20,7 @@ class SigningRoundReviewProjectionTest {
         )
         return mutableMapOf(
             "schema_version" to 2, "profile" to "signing_round_v1", "purpose" to "voting_delegation",
-            "operation_id" to digest, "manifest_digest" to digest, "round_index" to 0, "first_ordinal" to 0, "end_ordinal" to 2,
+            "operation_id" to digest, "manifest_digest" to digest, "round_index" to 0, "roundCount" to 1, "first_ordinal" to 0, "end_ordinal" to 2,
             "expected_prefix_digest" to null, "projected_prefix_digest" to digest, "final_round" to true, "review_binding" to digest,
             "projected_response_geometry" to mapOf("canonical_bytes" to 500, "fragment_count" to 2, "max_qr_side" to null, "qr_payload_bytes" to null),
             "content" to mapOf("round_id" to digest, "round_name" to "Public synthetic round", "snapshot_height" to 3_500_000,
@@ -33,6 +33,17 @@ class SigningRoundReviewProjectionTest {
 
     @Test fun acceptsClosedVotingProjectionWithPerBundleRounding() {
         assertTrue(valid(projection()))
+    }
+
+    @Test fun acceptsTheUnmodifiedActualRustSchema2PaymentProjection() {
+        val bytes = javaClass.getResourceAsStream("/round-review-schema2.json")!!.use { it.readBytes() }
+        assertEquals(6252, bytes.size)
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
+            .joinToString("") { "%02x".format(it) }
+        assertEquals("51fe86783fe023ef17ff3da25f28d1ab09761d3a9ca8a014984e41682cd83542", digest)
+        val native = actualRustSchema2PaymentReview()
+        assertEquals(1, native["roundCount"])
+        assertTrue(validSigningRoundReview(native, native["review_binding"] as String) { "mainnet" })
     }
     @Test fun rejectsOldSchemaPurposeSubstitutionAndUnknownFields() {
         for ((key, value) in listOf("schema_version" to 1, "purpose" to "payment", "extra" to 1, "round_index" to true)) {
@@ -48,6 +59,24 @@ class SigningRoundReviewProjectionTest {
             assertFalse(key, valid(root))
         }
     }
+    @Test fun roundCountUsesTheNativeCamelCaseFieldAndExactRoundPosition() {
+        assertTrue(valid(projection()))
+        assertFalse(valid(projection().also { it.remove("roundCount") }))
+        assertFalse(valid(projection().also { it["round_count"] = it.remove("roundCount") }))
+        for (count in listOf<Any>(0, -1, 1.0, true, 0x1_0000_0000L)) {
+            assertFalse(valid(projection().also { it["roundCount"] = count }))
+        }
+        assertFalse(valid(projection().also { it["roundCount"] = 2 }))
+        assertFalse(valid(projection().also { it["final_round"] = false }))
+        assertFalse(valid(projection().also { it["round_index"] = 1; it["expected_prefix_digest"] = "12".repeat(32) }))
+        assertTrue(valid(projection().also { it["roundCount"] = 2; it["final_round"] = false }))
+        assertTrue(valid(projection().also { it["roundCount"] = 41; it["final_round"] = false }))
+        assertTrue(valid(projection().also { it["roundCount"] = 0xffff_ffffL; it["final_round"] = false }))
+        assertTrue(valid(projection().also {
+            it["round_index"] = 1; it["roundCount"] = 2; it["expected_prefix_digest"] = "12".repeat(32)
+        }))
+    }
+
     @Test fun rejectsForeignNetworkAndNonCanonicalCoordinates() {
         val root = projection()
         @Suppress("UNCHECKED_CAST") val content = (root["content"] as Map<String, Any?>).toMutableMap()
@@ -66,7 +95,7 @@ class SigningRoundReviewProjectionTest {
         assertFalse(valid(projection().also { it["projected_response_geometry"] = geometry(70 * 1024 + 1) }))
         assertFalse(valid(projection().also { it["expected_prefix_digest"] = "12".repeat(32) }))
         assertFalse(valid(projection().also { it["round_index"] = 1 }))
-        assertTrue(valid(projection().also { it["round_index"] = 1; it["expected_prefix_digest"] = "12".repeat(32) }))
+        assertTrue(valid(projection().also { it["round_index"] = 1; it["roundCount"] = 2; it["expected_prefix_digest"] = "12".repeat(32) }))
     }
 
 }

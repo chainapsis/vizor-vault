@@ -403,23 +403,36 @@ internal class AndroidSigningRoundAdapter(
         responseReply(current)
     }
 
-    @Synchronized fun frame(id: String, displayId: String, index: Int, completion: (Result<RoundResponseFrame>) -> Unit) {
+    @Synchronized fun frame(
+        id: String, displayId: String, index: Int, originalUse: AndroidVaultStorageGate.Use,
+        originalCurrent: () -> Boolean, completion: (Result<RoundResponseFrame>) -> Unit,
+    ) {
         scheduler.requireMain()
         val current = operation?.takeIf { it.id == id }
         val response = current?.response
         val metadata = response?.metadata
-        if (current == null || response == null || metadata == null || response.displayId != displayId ||
-            !live(current, response.lifetime) || index !in 0 until metadata.frameCount) {
-            completion(failure(VaultFailureCode.CANCELLED)); return
+        fun reject(code: VaultFailureCode) {
+            try { completion(failure(code)) } finally { originalUse.close() }
         }
-        if (current.frameRunning) { completion(failure(VaultFailureCode.BUSY)); return }
+        if (current == null || response == null || metadata == null || response.displayId != displayId ||
+            !originalCurrent() || !live(current, response.lifetime) || index !in 0 until metadata.frameCount) {
+            reject(VaultFailureCode.CANCELLED); return
+        }
+        if (current.frameRunning) { reject(VaultFailureCode.BUSY); return }
         current.frameRunning = true
         val display = response.pair.copyOfRange(0, 32)
         val acknowledgement = response.pair.copyOfRange(32, 64)
         fun acknowledged() {
             current.frameRunning = false
-            val waiters = current.frameDrain.toList(); current.frameDrain.clear()
-            waiters.forEach { it() }
+            try {
+                val waiters = current.frameDrain.toList(); current.frameDrain.clear()
+                waiters.forEach { it() }
+            } finally {
+                // A destroyed Activity may already have abandoned its exact
+                // root. Keep this child until pending native cleanup also ACKs.
+                if (operation === current && current.terminating) current.cleanup.add { originalUse.close() }
+                else originalUse.close()
+            }
         }
         try { scheduler.worker {
             val result = try { runCatching { native.responseFrame(display, acknowledgement, index) } }
@@ -430,7 +443,7 @@ internal class AndroidSigningRoundAdapter(
                     val reply = result.mapCatching { packet ->
                         try {
                             if (operation !== current || current.response !== response || response.displayId != displayId ||
-                                !live(current, response.lifetime)) fail(VaultFailureCode.CANCELLED)
+                                !originalCurrent() || !live(current, response.lifetime)) fail(VaultFailureCode.CANCELLED)
                             produced = parseRoundResponseFrame(packet, index, metadata, response.lifetime, scheduler.now())
                             response.lifetime = checkNotNull(produced).lifetime
                             arm(current)
@@ -739,11 +752,13 @@ internal fun validSigningRoundReview(
         if (list.size > max || list.any { it !is Map<*, *> }) return null
         return list.map { it as Map<*, *> }
     }
-    val fields = setOf("schema_version", "profile", "purpose", "operation_id", "manifest_digest", "round_index", "first_ordinal", "end_ordinal",
+    val fields = setOf("schema_version", "profile", "purpose", "operation_id", "manifest_digest", "round_index", "roundCount", "first_ordinal", "end_ordinal",
         "expected_prefix_digest", "projected_prefix_digest", "final_round", "review_binding", "projected_response_geometry", "content")
     if (root.keys != fields || uint(root["schema_version"]) != 2L || root["profile"] != "signing_round_v1" || root["review_binding"] != expectedBinding ||
         listOf("operation_id", "manifest_digest", "projected_prefix_digest", "review_binding").any { !digest(root[it]) } || root["final_round"] !is Boolean) return false
     val round = uint(root["round_index"], 0xffff_ffffL) ?: return false
+    val roundCount = uint(root["roundCount"], 0xffff_ffffL) ?: return false
+    if (roundCount == 0L || round >= roundCount || root["final_round"] != (round + 1L == roundCount)) return false
     val first = uint(root["first_ordinal"], 0xffff_ffffL) ?: return false
     val end = uint(root["end_ordinal"], 0xffff_ffffL) ?: return false
     if (end - first !in 1..64 || if (round == 0L) root["expected_prefix_digest"] != null else !digest(root["expected_prefix_digest"])) return false

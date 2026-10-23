@@ -281,11 +281,10 @@ internal class AndroidSharedSpendCoordinator(
     fun finishRound(id: String, reviewId: String, binding: String, completion: (Result<Map<String, Any?>>) -> Unit) =
         rounds.finish(id, reviewId, binding, completion)
     fun concealRound(id: String, displayId: String, completion: (Boolean) -> Unit) = rounds.conceal(id, displayId, completion)
-    fun roundResponseFrame(id: String, displayId: String, index: Int, completion: (Result<RoundResponseFrame>) -> Unit): Boolean {
-        if (!rounds.owns(id)) return false
-        rounds.frame(id, displayId, index, completion)
-        return true
-    }
+    fun roundResponseFrame(
+        id: String, displayId: String, index: Int, originalUse: AndroidVaultStorageGate.Use,
+        originalCurrent: () -> Boolean, completion: (Result<RoundResponseFrame>) -> Unit,
+    ) = rounds.frame(id, displayId, index, originalUse, originalCurrent, completion)
     fun redisplayRound(id: String) = rounds.redisplay(id)
     fun cancelRoundScan(id: String, handle: String, completion: (Result<Boolean>) -> Unit) = rounds.cancelScan(id, handle, completion)
     fun cancelRoundReview(id: String, reviewId: String, completion: (Result<Boolean>) -> Unit) = rounds.cancelReview(id, reviewId, completion)

@@ -44,6 +44,7 @@ private class RoundNativeFake : SigningRoundNative {
     var cancellations = 0
     var conceals = 0
     var terminals = 0
+    var terminalStatus = 0
     var approvals = 0
     var displays = 0
     var lifetimeKind = AndroidQrLifetime.TIMED_TAG
@@ -99,10 +100,10 @@ private class RoundNativeFake : SigningRoundNative {
     }
     override fun cancel(scan: ByteArray): Int { cancellations++; return 0 }
     override fun conceal(request: ByteArray): Int { conceals++; return 0 }
-    override fun terminate(terminal: ByteArray): Int { terminals++; return 0 }
+    override fun terminate(terminal: ByteArray): Int { terminals++; return terminalStatus }
     fun decode(bytes: ByteArray): Map<String, Any?> = if (bytes.single() == 1.toByte()) mapOf(
         "schema_version" to 2, "profile" to "signing_round_v1", "purpose" to "payment", "review_binding" to binding.hex(),
-        "operation_id" to nativeId, "manifest_digest" to "12".repeat(32), "round_index" to roundIndex,
+        "operation_id" to nativeId, "manifest_digest" to "12".repeat(32), "round_index" to roundIndex, "roundCount" to roundIndex + 2,
         "first_ordinal" to roundIndex, "end_ordinal" to roundIndex + 1, "expected_prefix_digest" to if (roundIndex > 0) "13".repeat(32) else null,
         "projected_prefix_digest" to "14".repeat(32), "final_round" to false,
         "projected_response_geometry" to mapOf("canonical_bytes" to 400, "fragment_count" to responseCount, "max_qr_side" to null, "qr_payload_bytes" to null),
@@ -142,6 +143,8 @@ class SigningRoundAdapterTest {
         val native = RoundNativeFake()
         val protected = RoundProtectedFake(native)
         val events = mutableListOf<Map<String, Any?>>()
+        val gate = AndroidVaultStorageGate()
+        val owner = gate.reserveOwner()
         var foreground = true
         val coordinator = AndroidSigningRoundAdapter(scheduler, native, protected, { foreground }, { true }, {}, events::add, native::decode)
         val id = "ab".repeat(32)
@@ -159,9 +162,11 @@ class SigningRoundAdapterTest {
             scheduler.drain()
             return result!!.getOrThrow()
         }
+        fun requestFrame(display: String, index: Int, completion: (Result<RoundResponseFrame>) -> Unit) =
+            coordinator.frame(id, display, index, owner.acquireUse(), { owner.isCurrent }, completion)
         fun frame(display: String, index: Int): ByteArray? {
             var bytes: ByteArray? = null
-            coordinator.frame(id, display, index) { bytes = it.getOrNull()?.modules?.copyOf() }
+            requestFrame(display, index) { bytes = it.getOrNull()?.modules?.copyOf() }
             scheduler.drain()
             return bytes
         }
@@ -317,7 +322,7 @@ class SigningRoundAdapterTest {
         val display = f.response()["displayId"] as String
         var borrowed: ByteArray? = null
         var hidden: Boolean? = null
-        f.coordinator.frame(f.id, display, 0) { reply ->
+        f.requestFrame(display, 0) { reply ->
             borrowed = reply.getOrThrow().modules
             assertTrue(borrowed!!.any { it != 0.toByte() })
             f.coordinator.conceal(f.id, display) { hidden = it }
@@ -325,7 +330,7 @@ class SigningRoundAdapterTest {
             assertTrue(f.coordinator.redisplay(f.id).isFailure)
         }
         var second: Result<RoundResponseFrame>? = null
-        f.coordinator.frame(f.id, display, 0) { second = it }
+        f.requestFrame(display, 0) { second = it }
         assertEquals(VaultFailureCode.BUSY, (second!!.exceptionOrNull() as VaultFailure).code)
         assertEquals(0, f.native.frameCalls)
         f.scheduler.workers.removeFirst()()
@@ -344,7 +349,7 @@ class SigningRoundAdapterTest {
         val display = f.response()["displayId"] as String
         var frame: Result<RoundResponseFrame>? = null
         var closed: Result<Boolean>? = null
-        f.coordinator.frame(f.id, display, 0) { frame = it }
+        f.requestFrame(display, 0) { frame = it }
         f.coordinator.terminate(f.id) { closed = it }
         assertNull(closed)
         assertTrue(f.coordinator.hasOwner)
@@ -366,12 +371,108 @@ class SigningRoundAdapterTest {
             val f = Fixture()
             val display = f.response()["displayId"] as String
             var frame: Result<RoundResponseFrame>? = null
-            f.coordinator.frame(f.id, display, 0) { frame = it }
+            f.requestFrame(display, 0) { frame = it }
             f.scheduler.workers.removeFirst()()
             if (background) f.foreground = false else f.scheduler.clock += 60_000
             f.scheduler.mains.removeFirst()()
             assertTrue(frame!!.isFailure)
             assertTrue(f.native.lastPacket!!.all { it == 0.toByte() })
+        }
+    }
+
+    @Test fun `destroyed original gate owner stays held through frame error and native cleanup`() {
+        for (abandon in listOf(false, true)) {
+            val f = Fixture()
+            val display = f.response()["displayId"] as String
+            f.native.terminalStatus = 4
+            var errors = 0
+            f.requestFrame(display, 0) { outcome ->
+                deliverRoundResponseFrame(f.id, display, outcome, object : io.flutter.plugin.common.MethodChannel.Result {
+                    override fun success(result: Any?) = fail("destroyed owner published a frame")
+                    override fun error(code: String, message: String?, details: Any?) {
+                        errors++
+                        assertEquals("vault_cancelled", code)
+                        assertTrue(f.gate.hasForeignOwner(null))
+                        assertTrue(f.native.lastPacket!!.all { it == 0.toByte() })
+                        assertEquals(0, f.native.terminals)
+                    }
+                    override fun notImplemented() = fail("unexpected fallback")
+                })
+            }
+            f.coordinator.interrupt()
+            if (abandon) f.owner.abandon() else f.owner.close()
+            val blockedCode = if (abandon) VaultFailureCode.STORAGE else VaultFailureCode.BUSY
+            fun blocked() {
+                val failure = runCatching { f.gate.reserveOwner() }.exceptionOrNull() as VaultFailure
+                assertEquals(blockedCode, failure.code)
+            }
+            assertTrue(f.gate.hasForeignOwner(null))
+            blocked()
+            f.scheduler.workers.removeFirst()()
+            assertEquals(0, errors)
+            assertTrue(f.gate.hasForeignOwner(null))
+            f.scheduler.mains.removeFirst()()
+            assertEquals(1, errors)
+            assertTrue(f.gate.hasForeignOwner(null))
+            assertTrue(f.coordinator.hasOwner)
+            blocked()
+            f.native.terminalStatus = 0
+            f.scheduler.advance(20)
+            assertFalse(f.gate.hasForeignOwner(null))
+            assertFalse(f.coordinator.hasOwner)
+            if (abandon) blocked() else f.gate.reserveOwner().close()
+        }
+    }
+
+    @Test fun `teardown inside codec success cannot release child before matrix and cleanup drain`() {
+        val f = Fixture()
+        val display = f.response()["displayId"] as String
+        f.native.terminalStatus = 4
+        var borrowed: ByteArray? = null
+        f.requestFrame(display, 0) { outcome ->
+            deliverRoundResponseFrame(f.id, display, outcome, object : io.flutter.plugin.common.MethodChannel.Result {
+                override fun success(result: Any?) {
+                    borrowed = (result as Map<*, *>)["modules"] as ByteArray
+                    f.coordinator.interrupt()
+                    f.owner.close()
+                    assertTrue(borrowed!!.any { it != 0.toByte() })
+                    assertTrue(f.gate.hasForeignOwner(null))
+                    assertEquals(0, f.native.terminals)
+                }
+                override fun error(code: String, message: String?, details: Any?) = fail(code)
+                override fun notImplemented() = fail("unexpected fallback")
+            })
+        }
+        f.scheduler.workers.removeFirst()()
+        f.scheduler.mains.removeFirst()()
+        assertTrue(borrowed!!.all { it == 0.toByte() })
+        assertTrue(f.native.lastPacket!!.all { it == 0.toByte() })
+        assertTrue(f.gate.hasForeignOwner(null))
+        val failure = runCatching { f.gate.reserveOwner() }.exceptionOrNull() as VaultFailure
+        assertEquals(VaultFailureCode.BUSY, failure.code)
+        f.native.terminalStatus = 0
+        f.scheduler.advance(20)
+        assertFalse(f.gate.hasForeignOwner(null))
+        f.gate.reserveOwner().close()
+    }
+
+    @Test fun `stale owner and wrong operation reject without native frame work or child leaks`() {
+        for (staleOwner in listOf(false, true)) {
+            val f = Fixture()
+            val display = f.response()["displayId"] as String
+            val use = f.owner.acquireUse()
+            if (staleOwner) f.owner.close()
+            var outcome: Result<RoundResponseFrame>? = null
+            f.coordinator.frame(if (staleOwner) f.id else "cd".repeat(32), display, 0,
+                use, { f.owner.isCurrent }) {
+                assertTrue(f.gate.hasForeignOwner(null))
+                outcome = it
+            }
+            assertEquals(VaultFailureCode.CANCELLED, (outcome!!.exceptionOrNull() as VaultFailure).code)
+            assertEquals(0, f.native.frameCalls)
+            f.owner.close()
+            assertFalse(f.gate.hasForeignOwner(null))
+            f.gate.reserveOwner().close()
         }
     }
 

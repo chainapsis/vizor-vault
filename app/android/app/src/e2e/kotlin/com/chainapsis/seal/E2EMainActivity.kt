@@ -816,9 +816,18 @@ class E2EMainActivity : MainActivity() {
             val display = field(response, "displayId") as? String ?: return completion(Result.success(null))
             val metadata = field(response, "metadata") as? RoundResponseMetadata ?: return completion(Result.success(null))
             check(metadata.frameCount in 1..12)
+            val scopeField = MainActivity::class.java.getDeclaredField("nativeScope").apply { isAccessible = true }
+            val scope = checkNotNull(scopeField.get(this))
+            check(field(scope, "kind").toString() == "SHARED_SPEND" && field(scope, "id") == id)
+            val owner = field(scope, "owner") as AndroidVaultStorageGate.Owner
             val frames = org.json.JSONArray()
             fun request(index: Int) {
-                rounds.frame(id, display, index) { outcome ->
+                val use = try { owner.acquireUse() } catch (failure: Throwable) {
+                    completion(Result.failure(failure)); return
+                }
+                rounds.frame(id, display, index, use, {
+                    scopeField.get(this) === scope && field(scope, "id") == id && owner.isCurrent
+                }) { outcome ->
                     val copied = outcome.mapCatching { frame ->
                         check(frame.index == index && frame.count == metadata.frameCount)
                         frames.put(org.json.JSONObject().put("index", frame.index).put("count", frame.count)
