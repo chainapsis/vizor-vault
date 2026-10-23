@@ -735,8 +735,7 @@ pub extern "C" fn vault_round_response_frame(
                 || source
                     .iter()
                     .any(|module| *module != b'0' && *module != b'1')
-                || side < 21
-                || side > 117
+                || !(21..=117).contains(&side)
                 || side % 4 != 1
                 || side.checked_mul(side) != Some(source.len())
                 || snapshot.index() != index as usize
