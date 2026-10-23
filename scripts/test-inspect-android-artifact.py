@@ -31,6 +31,38 @@ class NativeLibraryPolicyTests(unittest.TestCase):
             "lib/arm64-v8a/libzxingcpp_android.so",
         })
 
+    def test_collector_rejects_missing_extra_or_other_abi_libraries(self):
+        exact = inspector.EXPECTED_LIBRARIES
+        for libraries, accepted in (
+            (exact, True),
+            (exact - {"lib/arm64-v8a/libzxingcpp_android.so"}, False),
+            (exact | {"lib/arm64-v8a/libunexpected.so"}, False),
+            (exact | {"lib/x86_64/libzxingcpp_android.so"}, False),
+        ):
+            with self.subTest(libraries=sorted(libraries)), \
+                    mock.patch.object(inspector, "run", side_effect=[
+                        "package: name='com.chainapsis.seal.inspection'\n"
+                        "minSdkVersion:'30'\ntargetSdkVersion:'36'\n"
+                        "application-label:'Vizor Vault'\n",
+                        "", "allowBackup=false", "", "E: full-backup-content",
+                        "E: data-extraction-rules\nE: cloud-backup\nE: device-transfer",
+                    ]), \
+                    mock.patch.object(inspector, "resource_file", side_effect=[
+                        ("0x01", "backup.xml"), ("0x02", "extraction.xml"),
+                    ]), \
+                    mock.patch.object(inspector, "excluded_domains", return_value=(
+                        inspector.BACKUP_DOMAINS, len(inspector.BACKUP_DOMAINS),
+                    )), \
+                    mock.patch.object(inspector, "assess_signing", return_value={"valid": True}), \
+                    mock.patch.object(inspector.subprocess, "run"), \
+                    mock.patch.object(inspector.zipfile, "ZipFile") as archive:
+                archive.return_value.__enter__.return_value.namelist.return_value = sorted(libraries)
+                report = inspector.collect_apk_report(
+                    Path("synthetic.apk"), "inspection", None,
+                    Path("build-tools"), Path("aapt2"), Path("apksigner"),
+                )
+                self.assertEqual(report["checks"]["native_libraries_are_exact_arm64_set"], accepted)
+
 
 class StableApkSnapshotTests(unittest.TestCase):
     def test_all_evidence_and_report_identity_bind_to_one_snapshot(self):
