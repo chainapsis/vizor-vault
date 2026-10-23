@@ -53,6 +53,18 @@ def main():
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, destination)
             hashes[name] = hashlib.sha256(source.read_bytes()).hexdigest()
+        subprocess.run(["git", "init", "--quiet"], cwd=clean, check=True)
+        subprocess.run(["git", "add", "--all"], cwd=clean, check=True)
+        git_environment = dict(environment)
+        git_environment.update({
+            "GIT_AUTHOR_DATE": "2000-01-01T00:00:00Z",
+            "GIT_COMMITTER_DATE": "2000-01-01T00:00:00Z",
+        })
+        subprocess.run([
+            "git", "-c", "user.name=Clean Source",
+            "-c", "user.email=clean-source@local",
+            "commit", "--quiet", "--no-gpg-sign", "-m", "clean source snapshot",
+        ], cwd=clean, env=git_environment, check=True)
         for command in commands:
             subprocess.run(command, cwd=clean, env=environment, check=True)
     report.write_text(json.dumps({
