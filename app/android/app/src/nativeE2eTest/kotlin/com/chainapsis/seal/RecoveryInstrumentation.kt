@@ -5612,11 +5612,25 @@ class RecoveryInstrumentation : Instrumentation() {
         revealFlutter("Open a passphrase wallet")
         clickFlutter("Open a passphrase wallet")
         await { descendants(activity.window.decorView).any { it is AndroidPassphraseOverlay } }
+        verifyPassphraseMasking(activity, report)
         capture(activity, report, "passphraseOverlayPng")
         if (passphraseUiOnly) {
             verifyPassphraseImeReachability(activity, report)
+            val pendingInputs = mainNowResult {
+                val overlay = descendants(activity.window.decorView)
+                    .filterIsInstance<AndroidPassphraseOverlay>().single()
+                descendants(overlay).filterIsInstance<EditText>().toList().also { inputs ->
+                    inputs.forEach { it.setText("public cancellation probe") }
+                }
+            }
             click(activity, "Cancel")
             await { descendants(activity.window.decorView).none { it is AndroidPassphraseOverlay } }
+            mainNow {
+                check(pendingInputs.all { it.editableText.isEmpty() && !it.isAttachedToWindow }) {
+                    "Cancelled passphrase fields must be empty and detached"
+                }
+            }
+            report.putBoolean("passphraseCancellationClearedBothFields", true)
             report.putString(
                 "passphraseUiEvidence",
                 org.json.JSONObject()
@@ -7553,6 +7567,60 @@ class RecoveryInstrumentation : Instrumentation() {
             }
             error("Recovery input must remain fully visible above the actual system keyboard: $geometry")
         }
+    }
+
+    // Execute against the actual production overlay and Android framework. A
+    // source-order check or inputType alone cannot detect a replaced transform.
+    private fun verifyPassphraseMasking(activity: E2EMainActivity, report: Bundle) {
+        stage = "Native passphrase masking on both fields"
+        mainNow {
+            val overlay = descendants(activity.window.decorView)
+                .filterIsInstance<AndroidPassphraseOverlay>().single()
+            val inputs = descendants(overlay).filterIsInstance<EditText>().toList()
+            check(inputs.map { it.hint.toString() } == listOf("Passphrase", "Confirm passphrase"))
+            checkPassphraseInputPrivacy(inputs)
+            val publicProbe = "public masking probe 42"
+            try {
+                inputs.forEach { input ->
+                    check(input.isSingleLine)
+                    check(input.imeOptions and android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI != 0)
+                    check(input.imeOptions and android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0)
+                    check(!input.isSaveEnabled)
+                    check(input.importantForAutofill == View.IMPORTANT_FOR_AUTOFILL_NO)
+                    check(input.importantForContentCapture == View.IMPORTANT_FOR_CONTENT_CAPTURE_NO)
+                    check(input.filterTouchesWhenObscured)
+                    check(!input.isTextSelectable)
+                    input.setText(publicProbe)
+                    val transformation = input.transformationMethod
+                    check(transformation is android.text.method.PasswordTransformationMethod) {
+                        "Passphrase fields must retain the platform password transformation"
+                    }
+                    val masked = transformation.getTransformation(input.editableText, input).toString()
+                    check(masked.length == publicProbe.length && masked != publicProbe &&
+                        masked.all { it == '\u2022' }) {
+                        "The framework must mask the complete fixed public probe on both fields"
+                    }
+                    val node = input.createAccessibilityNodeInfo()
+                    try {
+                        check(node.isPassword && node.text == null && node.contentDescription == input.hint)
+                    } finally {
+                        node.recycle()
+                    }
+                }
+            } finally {
+                inputs.forEach { it.editableText.clear() }
+            }
+            check(inputs.all { it.editableText.isEmpty() })
+        }
+        report.putString("passphraseMaskingEvidence", JSONObject()
+            .put("schema", "seal.android-passphrase-masking.v1")
+            .put("syntheticOnly", true)
+            .put("fieldCount", 2)
+            .put("platformPasswordTransformation", true)
+            .put("publicProbeMasked", true)
+            .put("probeClearedBeforeCapture", true)
+            .put("productionAuthenticationExecuted", false)
+            .toString())
     }
 
     private fun checkPassphraseInputPrivacy(inputs: List<EditText>) {
