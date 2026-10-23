@@ -28,7 +28,7 @@ impl AccountPairingEnvelopeV1 {
     }
 
     pub(crate) fn validate(&self) -> Result<(), Error> {
-        let base = Message::AccountExport(self.base_account.clone()).encode()?;
+        let base = Message::AccountExport(self.base_account.clone()).encode_sensitive()?;
         let Message::AccountExport(_) = Message::decode(&base)? else {
             return Err(Error::CborShape);
         };
@@ -36,11 +36,11 @@ impl AccountPairingEnvelopeV1 {
     }
 }
 
-pub(crate) fn encode_pairing(
-    encoder: &mut Encoder<Vec<u8>>,
+pub(crate) fn encode_pairing<W: minicbor::encode::Write>(
+    encoder: &mut Encoder<W>,
     envelope: &AccountPairingEnvelopeV1,
 ) -> Result<(), Error> {
-    let base = Message::AccountExport(envelope.base_account.clone()).encode()?;
+    let base = Message::AccountExport(envelope.base_account.clone()).encode_sensitive()?;
     encoder
         .array(3)
         .map_err(|_| Error::CborEncode)?

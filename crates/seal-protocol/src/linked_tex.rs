@@ -511,8 +511,8 @@ impl LinkedTexResponse {
     }
 }
 
-pub(crate) fn encode_account_extension(
-    e: &mut Encoder<Vec<u8>>,
+pub(crate) fn encode_account_extension<W: minicbor::encode::Write>(
+    e: &mut Encoder<W>,
     v: &TexAccountExtension,
 ) -> Result<(), Error> {
     e.array(8)
@@ -550,7 +550,10 @@ pub(crate) fn decode_account_extension(d: &mut Decoder<'_>) -> Result<TexAccount
     Ok(value)
 }
 
-pub(crate) fn encode_request(e: &mut Encoder<Vec<u8>>, v: &LinkedTexRequest) -> Result<(), Error> {
+pub(crate) fn encode_request<W: minicbor::encode::Write>(
+    e: &mut Encoder<W>,
+    v: &LinkedTexRequest,
+) -> Result<(), Error> {
     e.array(14)
         .map_err(|_| Error::CborEncode)?
         .u8(PROTOCOL_VERSION)
@@ -615,8 +618,8 @@ pub(crate) fn decode_request(d: &mut Decoder<'_>) -> Result<LinkedTexRequest, Er
     Ok(value)
 }
 
-pub(crate) fn encode_response(
-    e: &mut Encoder<Vec<u8>>,
+pub(crate) fn encode_response<W: minicbor::encode::Write>(
+    e: &mut Encoder<W>,
     v: &LinkedTexResponse,
 ) -> Result<(), Error> {
     e.array(8)
@@ -781,7 +784,10 @@ fn decode_payment(
     }
     Ok(v)
 }
-fn encode_signing_response(e: &mut Encoder<Vec<u8>>, v: &SigningResponse) -> Result<(), Error> {
+fn encode_signing_response<W: minicbor::encode::Write>(
+    e: &mut Encoder<W>,
+    v: &SigningResponse,
+) -> Result<(), Error> {
     e.array(5)
         .map_err(|_| Error::CborEncode)?
         .bytes(v.request_id.as_bytes())
@@ -836,8 +842,8 @@ fn decode_signing_response(d: &mut Decoder<'_>) -> Result<SigningResponse, Error
     }
     SigningResponse::new(id, account, digest, review, sigs)
 }
-fn encode_payment_response(
-    e: &mut Encoder<Vec<u8>>,
+fn encode_payment_response<W: minicbor::encode::Write>(
+    e: &mut Encoder<W>,
     v: &LinkedTexPaymentResponse,
 ) -> Result<(), Error> {
     e.array(7)

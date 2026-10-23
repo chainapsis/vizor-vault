@@ -809,3 +809,60 @@ fn response_decoders_clear_completed_signatures_at_all_truncation_offsets() {
         .unwrap();
     assert_all_truncations_clear_signatures(&operation_wire, 1);
 }
+
+#[test]
+fn message_encoding_uses_the_same_canonical_body_with_a_measured_bounded_writer() {
+    let account = AccountExport::new(
+        NetworkId::Testnet,
+        0,
+        SeedFingerprint([3; 32]),
+        "uviewtest1synthetic".to_owned(),
+        AccountCapabilities::new(1).unwrap(),
+    )
+    .unwrap();
+    let linked = linked_request();
+    let messages = vec![
+        Message::AccountExport(account.clone()),
+        Message::AccountPairingEnvelopeV1(Box::new(
+            AccountPairingEnvelopeV1::new(account).unwrap(),
+        )),
+        Message::SigningRequest(
+            SigningRequest::new(
+                RequestId([1; 32]),
+                NetworkId::Testnet,
+                AccountCommitment([2; 32]),
+                vec![0xa5; MAX_PCZT_BYTES],
+            )
+            .unwrap(),
+        ),
+        Message::IndependentBatchRequest(batch_request()),
+        Message::LinkedTexResponse(Box::new(linked_response(&linked))),
+        Message::LinkedTexRequest(Box::new(linked)),
+        Message::TransparentOperationRequest(Box::new(operation_request())),
+    ];
+    for message in messages {
+        // The growing writer is test-only, to compare the unchanged CBOR body
+        // with both the bounded private path and the public Vec transfer.
+        let mut reference = minicbor::Encoder::new(Vec::new());
+        message.encode_to(&mut reference).unwrap();
+        let reference = Zeroizing::new(reference.into_writer());
+        let mut counter = minicbor::Encoder::new(sensitive::CountingWriter::default());
+        message.encode_to(&mut counter).unwrap();
+        assert_eq!(counter.into_writer().len(), reference.len());
+        assert_eq!(
+            message.encode_sensitive().unwrap().as_slice(),
+            reference.as_slice()
+        );
+        assert_eq!(message.encode().unwrap().as_slice(), reference.as_slice());
+        assert_eq!(Message::decode(&reference).unwrap(), message);
+
+        let mut short = minicbor::Encoder::new(sensitive::SensitiveWriter::with_capacity(
+            reference.len() - 1,
+        ));
+        assert!(matches!(
+            message.encode_to(&mut short),
+            Err(Error::CborEncode)
+        ));
+        assert!(short.into_writer().finish().is_err());
+    }
+}

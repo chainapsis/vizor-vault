@@ -26,8 +26,7 @@ pub struct OperationDigest(pub [u8; 32]);
 pub fn compute_operation_context_commitment(
     pairing: &AccountPairingEnvelopeV1,
 ) -> Result<OperationContextCommitment, Error> {
-    let bytes =
-        Zeroizing::new(Message::AccountPairingEnvelopeV1(Box::new(pairing.clone())).encode()?);
+    let bytes = Message::AccountPairingEnvelopeV1(Box::new(pairing.clone())).encode_sensitive()?;
     let mut hash = Sha256::new();
     hash.update(b"zcash-offline-signer/account-operation-context/v1\0");
     hash.update(bytes.as_slice());
@@ -264,8 +263,8 @@ fn encode_request_body<W: minicbor::encode::Write>(
     Ok(())
 }
 
-pub(crate) fn encode_request(
-    e: &mut Encoder<Vec<u8>>,
+pub(crate) fn encode_request<W: minicbor::encode::Write>(
+    e: &mut Encoder<W>,
     value: &TransparentOperationRequest,
 ) -> Result<(), Error> {
     e.array(10)
@@ -278,8 +277,8 @@ pub(crate) fn encode_request(
     Ok(())
 }
 
-pub(crate) fn encode_response(
-    e: &mut Encoder<Vec<u8>>,
+pub(crate) fn encode_response<W: minicbor::encode::Write>(
+    e: &mut Encoder<W>,
     value: &TransparentOperationResponse,
 ) -> Result<(), Error> {
     e.array(8)

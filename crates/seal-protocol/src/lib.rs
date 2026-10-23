@@ -390,13 +390,18 @@ fn decode_signing_request_body(
 /// change shape without recursively routing its children through `Message`.
 pub(crate) fn encode_internal_signing_request(value: &SigningRequest) -> Result<Vec<u8>, Error> {
     validate_signing_request(value)?;
-    // Seven fixed fields add at most 128 CBOR bytes to the bounded PCZT.
-    let capacity = value.pczt.len().checked_add(128).ok_or(Error::CborEncode)?;
-    let mut bytes = Zeroizing::new(Vec::with_capacity(capacity));
-    encode_signing_request_body(&mut minicbor::Encoder::new(&mut *bytes), value)?;
-    if bytes.len() > MAX_ENVELOPE_BYTES {
-        return Err(Error::EnvelopeTooLarge(bytes.len()));
+    let mut counter = minicbor::Encoder::new(sensitive::CountingWriter::default());
+    encode_signing_request_body(&mut counter, value)?;
+    let measured = counter.into_writer().len();
+    if measured > MAX_ENVELOPE_BYTES {
+        return Err(Error::EnvelopeTooLarge(measured));
     }
+    let mut encoder = minicbor::Encoder::new(sensitive::SensitiveWriter::with_capacity(measured));
+    encode_signing_request_body(&mut encoder, value)?;
+    let mut bytes = encoder
+        .into_writer()
+        .finish()
+        .map_err(|_| Error::CborEncode)?;
     Ok(std::mem::take(&mut *bytes))
 }
 
@@ -724,8 +729,36 @@ pub enum Message {
 
 impl Message {
     pub fn encode(&self) -> Result<Vec<u8>, Error> {
+        let mut bytes = self.encode_sensitive()?;
+        Ok(std::mem::take(&mut *bytes))
+    }
+
+    pub(crate) fn encode_sensitive(&self) -> Result<Zeroizing<Vec<u8>>, Error> {
         self.validate_for_encode()?;
-        let mut encoder = minicbor::Encoder::new(Vec::new());
+        let mut counter = minicbor::Encoder::new(sensitive::CountingWriter::default());
+        self.encode_to(&mut counter)?;
+        let measured = counter.into_writer().len();
+        if matches!(self, Self::AccountPairingEnvelopeV1(_))
+            && measured > MAX_ACCOUNT_PAIRING_ENVELOPE_BYTES
+        {
+            return Err(Error::AccountPairingEnvelopeTooLarge(measured));
+        }
+        if measured > MAX_ENVELOPE_BYTES {
+            return Err(Error::EnvelopeTooLarge(measured));
+        }
+        let mut encoder =
+            minicbor::Encoder::new(sensitive::SensitiveWriter::with_capacity(measured));
+        self.encode_to(&mut encoder)?;
+        encoder
+            .into_writer()
+            .finish()
+            .map_err(|_| Error::CborEncode)
+    }
+
+    fn encode_to<W: minicbor::encode::Write>(
+        &self,
+        encoder: &mut minicbor::Encoder<W>,
+    ) -> Result<(), Error> {
         match self {
             Self::AccountExport(value) => {
                 encoder
@@ -749,10 +782,10 @@ impl Message {
                     .map_err(|_| Error::CborEncode)?;
             }
             Self::SigningRequest(value) => {
-                encode_signing_request_body(&mut encoder, value)?;
+                encode_signing_request_body(encoder, value)?;
             }
             Self::SigningResponse(value) => {
-                encode_signing_response(&mut encoder, value)?;
+                encode_signing_response(encoder, value)?;
             }
             Self::IndependentBatchRequest(value) => {
                 encoder
@@ -771,7 +804,7 @@ impl Message {
                     .array(value.items.len() as u64)
                     .map_err(|_| Error::CborEncode)?;
                 for item in &value.items {
-                    encode_batch_request_item(&mut encoder, item)?;
+                    encode_batch_request_item(encoder, item)?;
                 }
                 encoder
                     .u64(value.total_recipient_zat)
@@ -800,34 +833,23 @@ impl Message {
                     .array(value.items.len() as u64)
                     .map_err(|_| Error::CborEncode)?;
                 for item in &value.items {
-                    encode_batch_response_item(&mut encoder, item)?;
+                    encode_batch_response_item(encoder, item)?;
                 }
             }
             Self::TexAccountExtension(value) => {
-                linked_tex::encode_account_extension(&mut encoder, value)?
+                linked_tex::encode_account_extension(encoder, value)?
             }
-            Self::LinkedTexRequest(value) => linked_tex::encode_request(&mut encoder, value)?,
-            Self::LinkedTexResponse(value) => linked_tex::encode_response(&mut encoder, value)?,
-            Self::AccountPairingEnvelopeV1(value) => {
-                view_context::encode_pairing(&mut encoder, value)?
-            }
+            Self::LinkedTexRequest(value) => linked_tex::encode_request(encoder, value)?,
+            Self::LinkedTexResponse(value) => linked_tex::encode_response(encoder, value)?,
+            Self::AccountPairingEnvelopeV1(value) => view_context::encode_pairing(encoder, value)?,
             Self::TransparentOperationRequest(value) => {
-                transparent_operation::encode_request(&mut encoder, value)?
+                transparent_operation::encode_request(encoder, value)?
             }
             Self::TransparentOperationResponse(value) => {
-                transparent_operation::encode_response(&mut encoder, value)?
+                transparent_operation::encode_response(encoder, value)?
             }
         }
-        let bytes = encoder.into_writer();
-        if matches!(self, Self::AccountPairingEnvelopeV1(_))
-            && bytes.len() > MAX_ACCOUNT_PAIRING_ENVELOPE_BYTES
-        {
-            return Err(Error::AccountPairingEnvelopeTooLarge(bytes.len()));
-        }
-        if bytes.len() > MAX_ENVELOPE_BYTES {
-            return Err(Error::EnvelopeTooLarge(bytes.len()));
-        }
-        Ok(bytes)
+        Ok(())
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self, Error> {
@@ -983,8 +1005,8 @@ impl Message {
             clear_temporary_account_export(&mut message);
             return Err(Error::TrailingCbor);
         }
-        let canonical = match message.encode() {
-            Ok(bytes) => Zeroizing::new(bytes),
+        let canonical = match message.encode_sensitive() {
+            Ok(bytes) => bytes,
             Err(error) => {
                 clear_temporary_account_export(&mut message);
                 return Err(error);
@@ -1191,8 +1213,8 @@ fn decode_batch_request_item(
     Ok(item)
 }
 
-fn encode_batch_response_item(
-    encoder: &mut minicbor::Encoder<Vec<u8>>,
+fn encode_batch_response_item<W: minicbor::encode::Write>(
+    encoder: &mut minicbor::Encoder<W>,
     item: &IndependentBatchResponseItem,
 ) -> Result<(), Error> {
     encoder

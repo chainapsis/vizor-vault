@@ -125,8 +125,8 @@ impl IndependentSpendBundleRequest {
         {
             return Err(invalid("request digest"));
         }
-        let bytes = encode_request(self)?;
-        check_envelope(bytes)
+        let mut bytes = encode_request(self)?;
+        Ok(std::mem::take(&mut *bytes))
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self, Error> {
@@ -203,8 +203,9 @@ impl IndependentSpendBundleRequest {
     }
 
     fn ensure_envelope_bound(&self) -> Result<(), Error> {
-        let encoded = Zeroizing::new(encode_request(self)?);
-        check_input_envelope(&encoded)
+        let mut counter = Encoder::new(CountingWriter::default());
+        encode_request_to(&mut counter, self)?;
+        check_envelope_len(counter.into_writer().len())
     }
 }
 
@@ -783,8 +784,23 @@ fn encode_request_prefix<W: minicbor::encode::Write>(
     Ok(())
 }
 
-fn encode_request(value: &IndependentSpendBundleRequest) -> Result<Vec<u8>, Error> {
-    let mut encoder = Encoder::new(Vec::new());
+fn encode_request(value: &IndependentSpendBundleRequest) -> Result<Zeroizing<Vec<u8>>, Error> {
+    let mut counter = Encoder::new(CountingWriter::default());
+    encode_request_to(&mut counter, value)?;
+    let measured = counter.into_writer().len();
+    check_envelope_len(measured)?;
+    let mut encoder = Encoder::new(SensitiveWriter::with_capacity(measured));
+    encode_request_to(&mut encoder, value)?;
+    encoder
+        .into_writer()
+        .finish()
+        .map_err(|_| Error::CborEncode)
+}
+
+fn encode_request_to<W: minicbor::encode::Write>(
+    encoder: &mut Encoder<W>,
+    value: &IndependentSpendBundleRequest,
+) -> Result<(), Error> {
     encoder
         .array(7)
         .and_then(|e| e.u8(PROTOCOL_VERSION))
@@ -805,7 +821,7 @@ fn encode_request(value: &IndependentSpendBundleRequest) -> Result<Vec<u8>, Erro
     encoder
         .bytes(&value.bundle_digest.0)
         .map_err(|_| Error::CborEncode)?;
-    Ok(encoder.into_writer())
+    Ok(())
 }
 
 fn encode_child_response<W: minicbor::encode::Write>(
@@ -905,15 +921,14 @@ fn encode_response_parts_sensitive(parts: ResponseParts<'_>) -> Result<Zeroizing
 }
 
 fn check_input_envelope(bytes: &[u8]) -> Result<(), Error> {
-    if bytes.len() > MAX_ENVELOPE_BYTES {
-        return Err(Error::EnvelopeTooLarge(bytes.len()));
-    }
-    Ok(())
+    check_envelope_len(bytes.len())
 }
 
-fn check_envelope(bytes: Vec<u8>) -> Result<Vec<u8>, Error> {
-    check_input_envelope(&bytes)?;
-    Ok(bytes)
+fn check_envelope_len(len: usize) -> Result<(), Error> {
+    if len > MAX_ENVELOPE_BYTES {
+        return Err(Error::EnvelopeTooLarge(len));
+    }
+    Ok(())
 }
 
 fn check_sensitive_envelope(bytes: Zeroizing<Vec<u8>>) -> Result<Zeroizing<Vec<u8>>, Error> {
@@ -923,4 +938,49 @@ fn check_sensitive_envelope(bytes: Zeroizing<Vec<u8>>) -> Result<Zeroizing<Vec<u
 
 fn invalid(reason: &'static str) -> Error {
     Error::InvalidIndependentSpendBundle(reason)
+}
+
+#[cfg(test)]
+mod encoding_tests {
+    use super::*;
+
+    #[test]
+    fn request_encoding_is_measured_bounded_and_canonical_at_the_pczt_limit() {
+        let items = (0..2)
+            .map(|ordinal| IndependentSpendBundleRequestItem {
+                ordinal,
+                request: IndependentSpendRequest::Signing(
+                    SigningRequest::new(
+                        RequestId([ordinal as u8; 32]),
+                        NetworkId::Testnet,
+                        AccountCommitment([7; 32]),
+                        vec![ordinal as u8; MAX_PCZT_BYTES / 2],
+                    )
+                    .unwrap(),
+                ),
+            })
+            .collect();
+        let request = IndependentSpendBundleRequest::new(
+            IndependentSpendBundleId([9; 32]),
+            NetworkId::Testnet,
+            AccountCommitment([7; 32]),
+            items,
+        )
+        .unwrap();
+        let encoded = request.encode().unwrap();
+        assert_eq!(
+            IndependentSpendBundleRequest::decode(&encoded).unwrap(),
+            request
+        );
+        let mut counter = Encoder::new(CountingWriter::default());
+        encode_request_to(&mut counter, &request).unwrap();
+        assert_eq!(counter.into_writer().len(), encoded.len());
+
+        let mut short = Encoder::new(SensitiveWriter::with_capacity(encoded.len() - 1));
+        assert!(matches!(
+            encode_request_to(&mut short, &request),
+            Err(Error::CborEncode)
+        ));
+        assert!(short.into_writer().finish().is_err());
+    }
 }
