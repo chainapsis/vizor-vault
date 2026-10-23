@@ -114,7 +114,7 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
         false,
         json!({
             "profile": a.profile.label(),
-            "validation": "vault_core::preflight_spend_v2(...).validate(account)",
+            "validation": "seal_core::preflight_spend_v2(...).validate(account)",
         }),
     )?);
 
@@ -148,7 +148,7 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
         "rejected",
         false,
         json!({
-            "expectedStage": "vault_core context validation",
+            "expectedStage": "seal_core context validation",
             "observedError": wrong_account_error.to_string(),
         }),
     )?);
@@ -182,7 +182,7 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
         "rejected",
         false,
         json!({
-            "expectedStage": "vault_core context preflight",
+            "expectedStage": "seal_core context preflight",
             "observedError": wrong_network_error.to_string(),
         }),
     )?);
@@ -206,7 +206,7 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
         "rejected",
         false,
         json!({
-            "expectedStage": "vault_protocol UR completion",
+            "expectedStage": "seal_protocol UR completion",
             "observedError": format!("{malformed_error:?}"),
         }),
     )?);
@@ -231,7 +231,7 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
         "not-admitted-through-static-app-fixture",
         true,
         json!({
-            "expectedStage": "vault_protocol message decode",
+            "expectedStage": "seal_protocol message decode",
             "observedError": format!("{maximum_error:?}"),
             "boundary": "exactly MAX_ENVELOPE_BYTES",
         }),
@@ -257,7 +257,7 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
         "not-admitted-through-static-app-fixture",
         true,
         json!({
-            "expectedStage": "vault_protocol UR bytes-envelope decode",
+            "expectedStage": "seal_protocol UR bytes-envelope decode",
             "observedError": format!("{over_maximum_error:?}"),
             "boundary": "MAX_ENVELOPE_BYTES + 1",
         }),
@@ -435,7 +435,7 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
             "productAdmission": "the expected public app decision for the named operation and profile",
         },
         "source": {
-            "producer": "vault-test-host native_producer_spend_fixture",
+            "producer": "seal-test-host native_producer_spend_fixture",
             "profiles": [a.profile.label(), b.profile.label()],
             "profileRoles": [
                 {
