@@ -858,7 +858,10 @@ open class MainActivity : FlutterActivity() {
         AndroidVaultStore.reconcileCreationForApp(applicationContext)
     }
 
-    // Android 31/32 route Back through this framework method.
+    // FlutterActivity is not an AndroidX dispatcher owner: API 31/32 still use
+    // this ingress. API 33+ overlays register and retire priority Back callbacks.
+    // GestureBackNavDetector flags this legacy override without checking that split.
+    @android.annotation.SuppressLint("GestureBackNavigation")
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
         retirementFlow?.let { it.cancel {}; return }
@@ -869,6 +872,7 @@ open class MainActivity : FlutterActivity() {
     }
 
     private object RecoveryBack {
+        @androidx.annotation.RequiresApi(33)
         fun register(activity: MainActivity, close: () -> Unit): AutoCloseable {
             val callback = android.window.OnBackInvokedCallback(close)
             activity.onBackInvokedDispatcher.registerOnBackInvokedCallback(

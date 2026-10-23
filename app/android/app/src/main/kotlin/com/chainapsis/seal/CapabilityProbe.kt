@@ -36,13 +36,13 @@ internal class CapabilityProbe(private val context: Context) {
         // API 30 cannot distinguish TEE from StrongBox with KeyInfo. Do not
         // infer a profile from the feature flag or from a requested key spec.
         val strongBoxProbe =
-            if (apiLevel >= 31 && hasStrongBox && authentication.deviceCredential) {
+            if (Build.VERSION.SDK_INT >= 31 && hasStrongBox && authentication.deviceCredential) {
                 probeDisposableKey(requireStrongBox = true)
             } else {
                 null
             }
         val teeProbe =
-            if (apiLevel >= 31 && authentication.deviceCredential) {
+            if (Build.VERSION.SDK_INT >= 31 && authentication.deviceCredential) {
                 probeDisposableKey(requireStrongBox = false)
             } else {
                 null
@@ -71,6 +71,7 @@ internal class CapabilityProbe(private val context: Context) {
         )
     }
 
+    @androidx.annotation.RequiresApi(31)
     private fun probeDisposableKey(requireStrongBox: Boolean): RawKeyProbe {
         val profile = if (requireStrongBox) "strongbox" else "tee"
         val alias = "seal_capability_probe_v1_$profile"
