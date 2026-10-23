@@ -5,7 +5,7 @@ use super::fixture_tests::{
 use super::*;
 use std::path::Path;
 use vault_protocol::{
-    RequestId, SigningRequest, UrFragmentEncoder,
+    MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS, RequestId, SigningRequest, UrFragmentEncoder,
     logical_manifest::{
         LogicalManifestChild, LogicalManifestRound, LogicalOperationId, LogicalSigningManifest,
     },
@@ -46,6 +46,41 @@ fn app_fixture_request(case: &str, round: u32) -> SigningRoundRequest {
         .join(case)
         .join(format!("rounds/{round:03}-request.cbor"));
     SigningRoundRequest::decode(&std::fs::read(fixture).unwrap()).unwrap()
+}
+
+fn expanded_source_count_request() -> SigningRoundRequest {
+    let account = retained_round_fixture(RetainedRoundCase::Ordinary)
+        .pairing
+        .base_account
+        .account_commitment;
+    let pczt = std::fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/multiple-recipient/signer-view.pczt"),
+    )
+    .unwrap();
+    assert!(pczt::Pczt::parse(&pczt).is_ok());
+    let child = SigningRequest::new(
+        RequestId::new([0xd1; 32]),
+        crate::selected_network(),
+        account,
+        pczt,
+    )
+    .unwrap();
+    let manifest = LogicalSigningManifest::new(
+        LogicalOperationId::new([0xd2; 32]),
+        crate::selected_network(),
+        account,
+        vec![LogicalManifestChild::new(
+            0,
+            child.request_id,
+            child.request_digest,
+        )],
+        vec![LogicalManifestRound::new(0, 0, 1)],
+        vec![],
+    )
+    .unwrap();
+    SigningRoundRequest::round_zero(manifest, vec![SigningRoundRequestChild::new(0, child)])
+        .unwrap()
 }
 
 fn begin_base() -> (
@@ -540,6 +575,58 @@ fn abi_progress_is_native_owned_across_all_intake_phases_and_duplicates() {
     release_pause(&PREPARE_FINAL_FENCE_PAUSE);
     let begun = reviewed(worker.join().unwrap().unwrap());
     assert_eq!(terminal_cancel(begun.terminal_cancel()), Ok(()));
+}
+
+#[test]
+fn request_profile_180_source_progress_and_duplicate_stay_native_owned() {
+    let _guard = crate::lock_process_owner_for_test();
+    let _selection = install_base_selection();
+    let request = expanded_source_count_request();
+    let mut encoder = UrFragmentEncoder::for_signing_round_request(&request, 22).unwrap();
+    assert_eq!(
+        encoder.fragment_count(),
+        MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS as usize
+    );
+    let first_fragment = encoder.next_fragment().unwrap();
+    let begun = scan_begin(
+        SpendPolicyV2::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
+
+    let first = scan_frame(begun.scan, &first_fragment).unwrap();
+    assert_eq!(
+        first.status,
+        RoundScanFrameStatus::Incomplete {
+            unique_fragments: 1,
+            expected_fragments: MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS,
+        }
+    );
+    let after_first = scan_status(begun.scan).unwrap();
+    assert_eq!(after_first.phase, RoundScanPhase::Collecting);
+    assert_eq!(
+        (after_first.unique_fragments, after_first.expected_fragments),
+        (1, MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS)
+    );
+
+    let duplicate = scan_frame(begun.scan, &first_fragment).unwrap();
+    assert_eq!(
+        duplicate.status,
+        RoundScanFrameStatus::Duplicate {
+            unique_fragments: 1,
+            expected_fragments: MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS,
+        }
+    );
+    let after_duplicate = scan_status(begun.scan).unwrap();
+    assert_eq!(after_duplicate.phase, after_first.phase);
+    assert_eq!(
+        (
+            after_duplicate.unique_fragments,
+            after_duplicate.expected_fragments,
+        ),
+        (after_first.unique_fragments, after_first.expected_fragments)
+    );
+    assert_eq!(cancel_intake(begun.scan), Ok(()));
 }
 
 #[test]
