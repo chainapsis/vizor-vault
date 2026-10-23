@@ -319,6 +319,12 @@ final class NativeBridge {
           response: response, deadline: deadline, completion: completion)
       }
     },
+    frame: { [unowned self] response, index, metadata, lifetime, owner, fence, completion in
+      self.vault.withStorageOwner(owner) {
+        self.vault.signingRoundFrame(response: response, index: index, metadata: metadata,
+          originalLifetime: lifetime, fence: fence, completion: completion)
+      }
+    },
     cancelIntake: { [unowned self] scan in
       self.rustAdmission.transition { vault_round_cancel_intake(scan) }
     },
@@ -1354,10 +1360,11 @@ final class NativeBridge {
       guard let request = IOSSharedSpendRequest.frame(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid response frame request.")); return
       }
-      switch signingRounds.frame(id: request.id, displayId: request.displayId, index: request.index) {
-      case .success(let frame): result(frame)
-      case .failure(let failure):
-        result(Self.sharedSpendError(id: request.id, failure: failure))
+      signingRounds.frame(id: request.id, displayId: request.displayId, index: request.index) { completion in
+        switch completion {
+        case .success(let frame): result(frame)
+        case .failure(let failure): result(Self.sharedSpendError(id: request.id, failure: failure))
+        }
       }
     case "cancelSigningScan":
       guard let request = IOSSigningRoundRequest.cancelScan(call.arguments) else {
