@@ -107,7 +107,7 @@ fn vectors() -> AddressVectors {
             network: "testnet".to_owned(),
             account_index: 0,
             implementation:
-                "vault-core + zakura-orchard 2.0.0 + zakura-keys 2.0.0".to_owned(),
+                "seal-core + zakura-orchard 2.0.0 + zakura-keys 2.0.0".to_owned(),
             baseline_manifest: "fixtures/baseline/manifest.json".to_owned(),
         },
         valid: vec![
